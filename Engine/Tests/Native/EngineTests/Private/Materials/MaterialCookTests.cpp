@@ -500,8 +500,15 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	ASSERT_TRUE(Instance->IsCompiling());
 	auto* PendingChild = Durin::DMaterialInstance::CreateDynamic(Instance, nullptr, "PendingCookedChild");
 	ASSERT_NE(PendingChild, nullptr);
+	const Durin::FMaterialParameterInfo BaseColor{.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()};
+	const Durin::FMaterialParameterInfo Opacity{.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()};
+	ASSERT_FALSE(PendingChild->GetAcceptedCompiledProgram());
 	ASSERT_TRUE(PendingChild->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.3, 0.6, 0.8)));
+		BaseColor.Name, Durin::FVector3(0.3, 0.6, 0.8)));
+	ASSERT_TRUE(PendingChild->SetScalarParameterValue(Opacity.Name, 0.5f));
+	EXPECT_FALSE(PendingChild->IsParameterValueOrphanByInfo(BaseColor));
+	EXPECT_FALSE(PendingChild->IsParameterValueOrphanByInfo(Opacity));
+	EXPECT_FALSE(PendingChild->SetScalarParameterValue("MissingCookedParameter", 0.5f));
 	for (size_t Index = 0; Index < VariantPaths.size(); ++Index)
 	{
 		Durin::DMaterialInstance* Variant = nullptr;
@@ -527,6 +534,10 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 
 	const std::array<Durin::DObject*, 1> InstanceOwners{Instance};
 	Durin::FShaderCompilingManager::Get().FinishCompilationForObjects(InstanceOwners);
+	ASSERT_TRUE(PendingChild->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(PendingChild->IsParameterValueOrphanByInfo(BaseColor));
+	EXPECT_TRUE(PendingChild->IsParameterValueOrphanByInfo(Opacity));
+	EXPECT_TRUE(PendingChild->ClearParameterValueByInfo(Opacity));
 	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*PendingChild)).BaseColor,
 		Durin::FVector4f(0.3f, 0.6f, 0.8f, 1.0f));
 	auto* Child = Durin::DMaterialInstance::CreateDynamic(Instance, nullptr, "CookedChild");

@@ -31,6 +31,11 @@ namespace Durin
 
 		FMaterialDynamicParameterAtomicCounters GMaterialDynamicParameterCounters;
 
+		auto CanUsePendingCookedParameterSchema(const DMaterialInstance& Instance) -> bool
+		{
+			return GetAssetRuntimeConfiguration().RequiresCookedPayload() && Instance.IsCompiling();
+		}
+
 		auto FindStaticBool(const DMaterialInstance& Instance, const FMaterialParameterInfo& Info, FGuid Id)
 			-> const DMaterialExpressionStaticBool*
 		{
@@ -614,7 +619,7 @@ namespace Durin
 			}
 			// Cooked declarations are available before program publication. Preserve
 			// initialization values in the ordinary override arrays while it loads.
-			if (!Program && !(GetAssetRuntimeConfiguration().RequiresCookedPayload() && IsCompiling()))
+			if (!Program && !CanUsePendingCookedParameterSchema(*this))
 				return Reject("The parameter is not reachable from the material outputs.",
 					Index, Info.Name);
 			const auto* Definition = FindParameterDefinitionByInfo(Info);
@@ -721,9 +726,16 @@ namespace Durin
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
 		if (!bDynamicInstance) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
+		bool bHasAcceptedProgram = false;
 		for (const auto Level : {ERHIFeatureLevel::ES3_1, ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
-			if (auto Program = GetAcceptedCompiledProgram(Level); Program && Program->FindParameterField(Info)) return false;
-		return true;
+		{
+			if (const auto Program = GetAcceptedCompiledProgram(Level))
+			{
+				if (Program->FindParameterField(Info)) return false;
+				bHasAcceptedProgram = true;
+			}
+		}
+		return bHasAcceptedProgram || !CanUsePendingCookedParameterSchema(*this) || GetAcceptedCompiledProgram() != nullptr;
 	}
 
 	auto DMaterialInstance::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>
