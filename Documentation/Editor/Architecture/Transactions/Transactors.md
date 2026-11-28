@@ -54,13 +54,17 @@ and finalizes at zero.
 scope. Applied edits remain. The start index is a nesting depth. The baseline
 for these semantics is [UE 5.8.0, CL 53629095](../../../Plans/Archive/2026-10/UE58TransactionArchitecture.md#reference-identity-and-reproduction).
 
-A scoped recording keeps its Begin index until Cancel or destruction. A disabled
-scope leaves the enclosing recording available. After external cancellation or
-Reset, callers must unwind all outstanding scopes before beginning an independent
-recording. A late scope destructor can otherwise end the new recording.
-This applies across property gesture events and Python yields. Canceling a scope
-releases its own index immediately. Scopes are noncopyable and nonmovable.
-Independent buffer users pair Begin with End or Cancel directly.
+A scoped recording keeps its Begin index, transactor identity, and operation ID
+until Cancel or destruction. A disabled scope leaves the enclosing recording
+available. After external cancellation or Reset, stale scopes cannot end or cancel
+a replacement recording. `IsRecording()` reports whether the scoped operation
+is still active. Scopes are noncopyable and nonmovable. Gesture owners remain
+responsible for restoring any preview values.
+
+`FEditorTransactionAdmission` checks the editor before command preparation.
+At the write boundary it revalidates the same transactor and opens a scope only
+when the command needs a new recording. An edit can join an existing recording
+even when the caller disables creation of a new scope.
 
 ### Everyday Object Editing
 
@@ -111,11 +115,8 @@ including expired entries crossed by Undo. `GetQueueLength() - GetUndoCount()`
 counts entries before the cursor. Redo moves entries across the cursor.
 Throughout recording, the cursor and Redo suffix retain their committed positions.
 An effective outermost End replaces the Redo suffix with the new entry. IDs remain monotonic across
-Reset. Ordinary `Undo(bool bCanRedo = true)` and `Redo()` need no expected ID;
-`Undo(false)` discards the redo suffix. Delayed notification actions use
-`UndoExpected` and `RedoExpected` with the nonzero ID captured from their event.
-The action is available only when its ID matches the checked context at the
-head. Invocation checks the ID again before advancing history.
+Reset. `Undo(bool bCanRedo = true)` and `Redo()` start at the current history
+head in their respective direction. `Undo(false)` discards the redo suffix.
 `CanUndo`/`CanRedo` can explain unavailability;
 Reset retains a caller-supplied reason. GetUndoContext/GetRedoContext return
 owned context values for the adjacent queue entry, including an expired entry. GetUndoContext() is empty
@@ -124,23 +125,23 @@ recording. The current recording exposes its context through `GUndo`. GetRedoCon
 adapters derive owned strings from these contexts, so labels survive history
 replacement/reset. The transactor has no separate description-query interface.
 
-`FCommandChange::HasExpired()` and captured object annotations can
+`FChange::HasExpired()` and captured object annotations can
 expire an entire entry when any one record reports expiry. The buffer advances past expired
 entries without publishing Undo or Redo events and applies the next eligible
 entry within the undo barrier. Each candidate crosses the cursor before its
 expiry check. During Apply, GetUndoCount and GetUndoContext(false) see that
 position; checked contexts and nested replay are unavailable. Undo(false)
 drops the Redo suffix after each candidate, including each expired entry.
-Guarded replay refuses a mismatched or expired head. A read-only record refusal
+A read-only record refusal
 leaves the rejected candidate on its original side; already crossed expired
 entries stay consumed in that direction.
 Expiry is evaluated once per candidate on each operation. Crossing an expired entry
 leaves its objects and package checkpoints untouched. An admitted transaction
 replays every record and exchanges its package dirty checkpoints after success.
 
-Command details describe the recorded edit in its original direction. Undo and Redo treat these strings as optional presentation data. A
-throwing detail provider emits a diagnostic and contributes an empty string;
-other records can still supply details. An exception from required replay work with unknown effects follows the execution-failure contract below.
+`FTransaction::GetDescription()` reads custom change descriptions on demand
+and joins them in record order, one per line. It returns the transaction title
+when no custom change supplies text.
 
 IsActive() reports whether this buffer's recording depth is positive. ActiveCount
 and the pending transaction's ownership of GUndo identify the recording.
@@ -171,14 +172,13 @@ A reset requested during replay is refused.
 SetUndoBarrier pushes the committed cursor, RemoveUndoBarrier pops one bound,
 and ClearUndoBarriers removes all bounds. Only the top bound restricts Undo;
 Redo is unrestricted. GetCurrentUndoBarrier returns `-1` without a
-barrier. CanUndo, Undo, UndoExpected and checked context queries all honor the
+barrier. CanUndo, Undo and checked context queries all honor the
 same bound. Controls require Idle with no global recording, preventing replay
 callbacks from changing admission. Reset clears the stack. Prefix eviction,
 branch removal, package/module retirement and checked reinstancing remap every
 bound by the removed queue positions; a bound never points beyond retained data.
 Reinstancing uses the current history and remaps the current barriers at publication.
-Barrier refusal has its own rejection reason, separate from an unexpected head
-ID. CanTransact, CanUndo and CanRedo all reject another buffer's live GUndo;
+CanTransact, CanUndo and CanRedo all reject another buffer's live GUndo;
 unavailable history queries return a nonempty explanation.
 
 PIE membership comes from the package's session flag. `ContainsPieObjects()`
@@ -275,7 +275,7 @@ direction after each application. `Validate()` checks admission for its next
 direction. The buffer selects direction from the cursor, including after it
 crosses expired entries. Undo and Redo return false on admission refusal or
 exhaustion of expired entries.
-Host, state, barrier, expected-head and read-only record validation refusals
+Host, state, barrier and read-only record validation refusals
 leave the rejected entry and its package dirty flags intact. If any whole-object
 target is unavailable, preflight rejects the entry before object hooks or writes.
 Restoring access to the recorded target allows retry with the same transaction ID.
@@ -299,7 +299,8 @@ or a rejected candidate reports false with an empty context. A record-admission
 refusal restores the candidate cursor before the directional delegate and emits
 no replay state events. Exhaustion of expired entries also reports an empty context. A
 reentrant request during notification returns false without a nested broadcast.
-Durin carries command feedback in the completion context's `Details` field. Queue observers use `OnUndoBufferChanged`.
+Undo and Redo notifications use the transaction title and replay result.
+Queue observers use `OnUndoBufferChanged`.
 
 ## Package Dirty State
 

@@ -45,7 +45,6 @@ namespace Durin
 	// Compatibility, filtering and reference layout belong to transfer, not annotations.
 	struct FTransactionSerializationContext
 	{
-		bool bUsesReferencePaths = false;
 		FByteBuffer Schema;
 		FArchiveVersionContext Versions;
 		std::vector<FName> ExcludedMembers;

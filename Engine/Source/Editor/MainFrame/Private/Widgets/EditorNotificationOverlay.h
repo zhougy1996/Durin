@@ -12,7 +12,6 @@ namespace Durin
 namespace Durin
 {
 	class FNotificationManager;
-	struct FTransactionContext;
 }
 
 namespace Durin::MainFrame
@@ -46,7 +45,7 @@ namespace Durin::MainFrame
 	private:
 		static auto DrawHistory(FNotificationManager& Notifications, bool* bOpen) -> void;
 		auto UnbindTransactions() -> void;
-		static auto PublishTransaction(FNotificationManager& Notifications, DTransactor& Transactions, const FTransactionContext& Context, std::string Message, bool bOffersRedo, bool bSucceeded) -> void;
+		static auto PublishTransaction(FNotificationManager& Notifications, std::string Message, bool bUndo, bool bSucceeded) -> void;
 		FObjectKey TransactionSource;
 		FDelegateHandle StateHandle;
 		FDelegateHandle UndoHandle;

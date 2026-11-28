@@ -76,7 +76,7 @@ namespace Durin
 			++RegisteredCount;
 		}
 		FTransform From, To;
-		auto GetDescription() const -> std::string_view override { return Description; }
+		auto ToString() const -> std::string override { return Description; }
 		auto GetOwningModule() const -> std::string_view override { return "LevelEditor"; }
 
 		auto Apply(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), To); }
@@ -342,7 +342,7 @@ namespace Durin
 		Proxy.RecordingChange = nullptr;
 	}
 
-	auto FTransformProxyChangeSource::EndChange() -> std::unique_ptr<FCommandChange>
+	auto FTransformProxyChangeSource::EndChange() -> std::unique_ptr<FChange>
 	{
 		Change->To = Proxy.GetTransform();
 		Proxy.RecordingChange = nullptr;

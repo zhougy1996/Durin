@@ -147,7 +147,7 @@ namespace
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return !Target.Resolve(); }
 		auto Apply(Durin::DObject* Owner) -> void override { static_cast<DTransactionRecordParticipant*>(Owner)->Value = After; }
 		auto Revert(Durin::DObject* Owner) -> void override { static_cast<DTransactionRecordParticipant*>(Owner)->Value = Before; }
-		auto GetDescription() const -> std::string_view override { return "Reinstanced native value"; }
+		auto ToString() const -> std::string override { return "Reinstanced native value"; }
 		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { return Packages; }
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
@@ -311,7 +311,7 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementPreservesRedoIdentityAc
 	EXPECT_EQ(Buffer->GetUndoCount(), 1u);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Id);
 	EXPECT_EQ(Buffer->GetRedoContext().PrimaryObject, Reinstanced);
-	ASSERT_TRUE(Buffer->RedoExpected(Id)); EXPECT_EQ(Reinstanced->Value, 42);
+	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Reinstanced->Value, 42);
 	EXPECT_EQ(Old->Value, 0);
 	Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Busy reinstancing", Reinstanced});
 	EXPECT_FALSE(Participant->Prepare(Map));
@@ -320,8 +320,10 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementPreservesRedoIdentityAc
 	MarkAsGarbage(Old);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
-	ASSERT_TRUE(Buffer->UndoExpected(Id)); EXPECT_EQ(Reinstanced->Value, 77);
-	ASSERT_TRUE(Buffer->RedoExpected(Id)); EXPECT_EQ(Reinstanced->Value, 42);
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Reinstanced->Value, 77);
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Reinstanced->Value, 42);
 }
 
 TEST_F(FTransactionReinstancingTests, PackageReloadRetiresAnEntryMissingItsReplacementUnderTheNewOwner)
@@ -377,11 +379,13 @@ TEST_F(FTransactionReinstancingTests, ExplicitMapRebindsWeakSlotsAndCommandsWith
 	EXPECT_EQ(Peer->SerializationSaves, Saves);
 	EXPECT_EQ(Peer->Value, 15);
 	Peer->bFailSave = false;
-	ASSERT_TRUE(Buffer->UndoExpected(Id));
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Observer->Weak.Get(), Replacement.Get());
 	EXPECT_EQ(Old->Value, 12);
 	EXPECT_EQ(Peer->Value, 0);
-	ASSERT_TRUE(Buffer->RedoExpected(Id));
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Observer->Weak.Get(), nullptr);
 	EXPECT_EQ(Replacement->Value, 12);
 }
@@ -397,14 +401,12 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementRetiresFailedEntriesOnc
 		ASSERT_TRUE(GUndo->StoreUndo(Old, std::make_unique<FReinstancedValueCommand>(Old, Before, Value, false)));
 	};
 	RecordOpaque(7);
-	const auto FailedUndo = Buffer->GetUndoContext().TransactionId;
 	Buffer->SetUndoBarrier();
 	Record(42);
 	const auto Valid = Buffer->GetUndoContext().TransactionId;
 	RecordOpaque(88);
-	const auto FailedRedo = Buffer->GetUndoContext().TransactionId;
-	ASSERT_TRUE(Buffer->UndoExpected(FailedRedo));
-	ASSERT_TRUE(Buffer->UndoExpected(Valid));
+	ASSERT_TRUE(Buffer->Undo());
+	ASSERT_TRUE(Buffer->Undo());
 
 	const FObjectReplacementMap::FEntry Entry{Old, Replacement.Get()};
 	FObjectReplacementMap Map;
@@ -436,12 +438,12 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementRetiresFailedEntriesOnc
 	EXPECT_EQ(Destructions, 2);
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), Valid);
-	EXPECT_FALSE(Buffer->RedoExpected(FailedRedo));
-	ASSERT_TRUE(Buffer->RedoExpected(Valid));
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Valid);
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Replacement->Value, 42);
 	EXPECT_EQ(Old->Value, 7);
-	EXPECT_FALSE(Buffer->UndoExpected(FailedUndo));
-	ASSERT_TRUE(Buffer->UndoExpected(Valid));
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Valid);
+	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Replacement->Value, 0);
 	EXPECT_EQ(Old->Value, 7);
 }

@@ -422,11 +422,7 @@ namespace Durin::Tests::ObjectState
 		{
 		}
 
-		auto GetDescription() const -> std::string_view override { return "Test custom change"; }
-		auto GetDetails() const -> std::string override
-		{
-			return Details;
-		}
+		auto ToString() const -> std::string override { return "Test custom change"; }
 		auto Revert(Durin::DObject*) -> void override
 		{
 			if (ReplayProbe) ReplayProbe();
@@ -443,7 +439,7 @@ namespace Durin::Tests::ObjectState
 					.CleanupCause = bFailCleanup ? std::make_shared<Durin::FActorChangeError>(
 						Durin::FActorChangeError{.Code = Durin::EActorChangeError::RollbackIncomplete}) : nullptr}));
 			}
-			if (bGrowOnRedo) Details.resize(8192, 'x');
+			if (bGrowOnRedo) Payload.resize(8192, 'x');
 			bOverflowed = bOverflowOnRedo;
 			Value = After;
 			if (bThrowRedo) throw std::runtime_error("replay exception fixture");
@@ -456,7 +452,7 @@ namespace Durin::Tests::ObjectState
 		}
 		auto GetAllocatedSize() const -> size_t override
 		{
-			return bOverflowed ? std::numeric_limits<size_t>::max() : Details.capacity() + Module.capacity();
+			return bOverflowed ? std::numeric_limits<size_t>::max() : Payload.capacity() + Module.capacity();
 		}
 		auto GetOwningModule() const -> std::string_view override { return Module; }
 
@@ -465,7 +461,7 @@ namespace Durin::Tests::ObjectState
 		int After = 0;
 		Durin::TObjectPtr<Durin::DObject> Reference;
 		std::string Module;
-		std::string Details;
+		std::string Payload;
 		bool bFailUndo = false;
 		bool bFailRedo = false;
 		bool bFailCleanup = false;
@@ -479,7 +475,7 @@ namespace Durin::Tests::ObjectState
 	{
 	public:
 		FParticipantDelta(int InDelta, Durin::DObject* InDependency) : Delta(InDelta), Dependency(InDependency) {}
-		auto GetDescription() const -> std::string_view override { return "Edit participant"; }
+		auto ToString() const -> std::string override { return "Edit participant"; }
 		auto Apply(Durin::DObject* Target) -> void override { static_cast<DTransactionRecordParticipant*>(Target)->Value += Delta; }
 		auto Revert(Durin::DObject* Target) -> void override { static_cast<DTransactionRecordParticipant*>(Target)->Value -= Delta; }
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override { Dependency.AddReferencedObjects(Collector); }
@@ -496,7 +492,7 @@ namespace Durin::Tests::ObjectState
 			Durin::DObject* InHistoryOuter)
 			: Owner(InOwner), Child(InChild), HistoryOuter(InHistoryOuter) {}
 
-		auto GetDescription() const -> std::string_view override { return "Detach owned child"; }
+		auto ToString() const -> std::string override { return "Detach owned child"; }
 		auto Revert(Durin::DObject*) -> void override
 		{
 			Child->SetOuterPrivate(Owner);

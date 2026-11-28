@@ -67,7 +67,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraphNode::OnRenameNode(std::string NewName, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto* Graph = Cast<DMaterialGraph>(GetOuter());
 			auto* Owner = Graph ? Graph->GetMaterialOrFunction() : nullptr;
 			auto* Expression = GetMaterialExpression();
@@ -83,14 +83,14 @@ namespace Durin::MaterialEditor
 			if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 			TStrongObjectPtr<DMaterialExpression> Draft(Cast<DMaterialExpression>(*Duplicated));
 			Draft->SetEditableName(std::move(NewName));
-			return CommitExpressionReplacement(*Owner, *Draft, Transactions);
+			return CommitExpressionReplacement(*Owner, *Draft, Recording);
 		});
 	}
 
 	auto DMaterialGraphNode::SetFunctionPort(FMaterialFunctionPort Port, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto* Graph = Cast<DMaterialGraph>(GetOuter());
 			auto* Function = Graph ? Cast<DMaterialFunction>(Graph->GetMaterialOrFunction()) : nullptr;
 			auto* Expression = GetMaterialExpression();
@@ -108,14 +108,14 @@ namespace Durin::MaterialEditor
 				Entry->Name = Port.Name;
 				if (auto Validation = ValidateMaterialFunctionSignature(Signature); !Validation)
 					return RejectCommand("The function signature is invalid.", std::move(Validation.Diagnostics));
-				return EditExpressions(*Function, Transactions, "Rename Function Port", {&Expression, 1},
+				return EditExpressions(*Function, Recording, "Rename Function Port", {&Expression, 1},
 					[&] { Target->Name = std::move(Port.Name); });
 			}
 			const auto Duplicated = DuplicateObject(Expression, nullptr, NAME_None);
 			if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 			TStrongObjectPtr<DMaterialExpression> Draft(Cast<DMaterialExpression>(*Duplicated));
 			*GetTerminalPort(Draft.Get()) = std::move(Port);
-			return CommitExpressionReplacement(*Function, *Draft, Transactions);
+			return CommitExpressionReplacement(*Function, *Draft, Recording);
 		});
 	}
 
@@ -123,7 +123,7 @@ namespace Durin::MaterialEditor
 		-> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto* Graph = Cast<DMaterialGraph>(GetOuter());
 			auto* Owner = Graph ? Graph->GetMaterialOrFunction() : nullptr;
 			if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
@@ -141,13 +141,13 @@ namespace Durin::MaterialEditor
 				{
 					if (Constant->Value == NewValue) return {.Status = EMaterialGraphCommandStatus::NoChange};
 					if (auto Valid = ValidateGraphEdit(*Owner); !Valid) return Valid;
-					return EditExpressions(*Owner, Transactions, "Edit Constant Expression", std::array{Expression},
+					return EditExpressions(*Owner, Recording, "Edit Constant Expression", std::array{Expression},
 						[&] { Constant->Value = NewValue; });
 				}
 				TStrongObjectPtr<T> Replacement(NewObject<T>(nullptr, NAME_None));
 				Replacement->Id = Expression->Id;
 				Replacement->Value = NewValue;
-				return CommitExpressionReplacement(*Owner, *Replacement, Transactions);
+				return CommitExpressionReplacement(*Owner, *Replacement, Recording);
 			};
 			switch (Value.GetType())
 			{
@@ -164,7 +164,7 @@ namespace Durin::MaterialEditor
 		-> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			if (Components.empty() || Components.size() > 4 || std::ranges::any_of(Components, [](uint8 Channel) { return Channel > 3; }))
 				return RejectCommand("Swizzles require one to four valid components.");
 			auto* Graph = Cast<DMaterialGraph>(GetOuter());
@@ -175,7 +175,7 @@ namespace Durin::MaterialEditor
 			auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression);
 			if (!Swizzle) return RejectCommand("The selected expression is not a swizzle.");
 			if (std::ranges::equal(Swizzle->Components, Components)) return {.Status = EMaterialGraphCommandStatus::NoChange};
-			return EditExpressionInputs(*Owner, Transactions, "Edit Swizzle", {Swizzle},
+			return EditExpressionInputs(*Owner, Recording, "Edit Swizzle", {Swizzle},
 				[&] { Swizzle->Components.assign(Components.begin(), Components.end()); }, {}, {},
 				{{Swizzle, static_cast<EMaterialProgramValueType>(Components.size() - 1)}});
 		});
@@ -185,7 +185,7 @@ namespace Durin::MaterialEditor
 		-> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto* Surface = Cast<DMaterialExpressionGetMaterialAttributes>(GetMaterialExpression());
 			if (!Surface) return RejectCommand("The selected node has no material attribute outputs.");
 			const auto* Definition = FMaterialAttributeDefinitionMap::Find(AttributeId);
@@ -217,7 +217,7 @@ namespace Durin::MaterialEditor
 					});
 				}
 			}
-			return EditExpressionInputs(Owner, Transactions, "Edit Material Attribute Outputs", std::move(Objects), [&] {
+			return EditExpressionInputs(Owner, Recording, "Edit Material Attribute Outputs", std::move(Objects), [&] {
 				Surface->AttributeIDs = std::move(Outputs);
 				for (auto* Input : Removed) *Input = {};
 			}, Links);

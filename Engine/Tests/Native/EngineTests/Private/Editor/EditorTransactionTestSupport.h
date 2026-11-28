@@ -13,7 +13,7 @@ namespace Durin
 {
 	struct FTransBufferTestAccess
 	{
-		static auto AddCommand(FTransaction& Transaction, std::unique_ptr<FCommandChange> Change) -> void
+		static auto AddCommand(FTransaction& Transaction, std::unique_ptr<FChange> Change) -> void
 		{ Transaction.AddRecord(*NewObject<DObject>(nullptr, NAME_None), std::move(Change)); }
 
 		static auto CaptureIndex(const FTransaction& Transaction) { return Transaction.CaptureIndex.get(); }
@@ -66,7 +66,7 @@ namespace Durin::Tests
 	// Seed real history for consumers that exercise Undo, Redo or history inspection.
 	inline auto RecordTestEdit(DTransactor& Buffer, DObject& Target, std::unique_ptr<FCommandChange> Change) -> FTransactionId
 	{
-		FBufferRecording Scope(&Buffer, {"TestEdit", std::string(Change->GetDescription())});
+		FBufferRecording Scope(&Buffer, {"TestEdit", Change->ToString()});
 		if (!Scope.IsOutstanding()) return 0;
 		Change->Apply(&Target);
 		const auto Id = GUndo->GetContext().TransactionId;

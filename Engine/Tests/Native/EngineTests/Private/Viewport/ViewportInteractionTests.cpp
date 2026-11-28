@@ -556,7 +556,6 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	const auto Dragged = Actor->GetActorTransform().Translation;
 	EXPECT_GT(Durin::Math::Length(Dragged - InitialLocation), 0.001);
 	ExpectVectorNear(Peer->GetActorTransform().Translation, Dragged);
-	EXPECT_TRUE(Edit->GetDetails().empty());
 	Context.SelectActor(Third);
 	ASSERT_TRUE(Client.GetTransformGizmo().Update(Context, TranslateView, Input, TransformTransactions.Get()));
 	const auto FinalFrame = RecordedProxy->GetTransform();

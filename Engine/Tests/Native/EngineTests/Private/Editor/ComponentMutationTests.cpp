@@ -631,7 +631,7 @@ TEST(FActorMutationTests, UndoRenameDisplacesTheActorUsingTheHistoricalName)
 	ASSERT_TRUE(F.Editor.GetActorEditor()->RenameActor(*Level, F.Actor, "Renamed", {false}));
 	EXPECT_EQ(F.Transactions->GetUndoContext().TransactionId, Head);
 	auto* Conflict = Level->SpawnActor<AActor>(Before);
-	ASSERT_TRUE(F.Transactions->UndoExpected(Head));
+	ASSERT_TRUE(F.Transactions->Undo());
 	const auto DisplacedName = Conflict->GetFName();
 	EXPECT_NE(DisplacedName, Before);
 	EXPECT_EQ(Level->FindActorByName(DisplacedName), Conflict);
@@ -1041,7 +1041,7 @@ TEST(FComponentMutationTests, RenameReservesInactiveNamesAndUndoDisplacesLiveCon
 	const auto After = Component->GetFName();
 	auto* Conflict = F.Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Original");
 	const auto Head = F.Transactions->GetUndoContext().TransactionId;
-	ASSERT_TRUE(F.Transactions->UndoExpected(Head));
+	ASSERT_TRUE(F.Transactions->Undo());
 	EXPECT_NE(Conflict->GetFName(), FName("Original"));
 	EXPECT_EQ(Conflict->GetOuter(), F.Actor);
 	EXPECT_EQ(Component->GetFName(), FName("Original"));

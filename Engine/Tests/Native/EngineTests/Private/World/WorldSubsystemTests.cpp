@@ -1868,7 +1868,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsWorldShutdownRequestBe
 	EXPECT_FALSE(Host->GetTransactor()->CanUndo());
 	EXPECT_FALSE(Host->GetTransactor()->CanRedo());
 	EXPECT_FALSE(Host->GetTransactor()->Undo());
-	EXPECT_FALSE(Host->GetTransactor()->RedoExpected(RedoId));
+	EXPECT_FALSE(Host->GetTransactor()->Redo());
 	EXPECT_EQ(Actor->GetActorLabel(), "First");
 	EXPECT_EQ(Host->GetTransactor()->GetRedoContext().TransactionId, 0u);
 	ASSERT_EQ(Host->GetTransactor()->GetUndoCount(), 1u);

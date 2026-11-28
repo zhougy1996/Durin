@@ -114,7 +114,7 @@ namespace Durin::MaterialEditor
 						const auto Mouse = ImGui::GetMousePos();
 						GraphEditInternals::SetNodeLayout(*Expression, static_cast<int32>((Mouse.x - CanvasMinimum.x - Pan.x) / Zoom),
 							static_cast<int32>((Mouse.y - CanvasMinimum.y - Pan.y) / Zoom));
-						const auto Result = GraphEditInternals::CommitGraphEdit(Material, &Transactions, "Add Texture Sample Parameter", Candidate);
+						const auto Result = GraphEditInternals::CommitGraphEdit(Material, FEditorTransactionAdmission(Transactions), "Add Texture Sample Parameter", Candidate);
 						if (CheckCommand(Result)) SelectedNodes = {Id};
 					}
 				}

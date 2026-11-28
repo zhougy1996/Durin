@@ -162,7 +162,7 @@ namespace Durin::MaterialEditor
 			SetNodeLayout(*Candidate.Expressions[Index], static_cast<int32>(Index % 4) * 320,
 				static_cast<int32>(Index / 4) * 240);
 
-		auto Result = CommitGraphEdit(Preview, nullptr, "Build Function Preview", Candidate, &Root);
+		auto Result = CommitGraphEdit(Preview, {}, "Build Function Preview", Candidate, &Root);
 		if (Result)
 			if (const auto Applied = Preview.SetStaticProperties(Properties); !Applied)
 				return RejectCommand("The preview properties are invalid. " + Applied.error());

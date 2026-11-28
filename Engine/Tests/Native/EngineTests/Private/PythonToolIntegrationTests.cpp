@@ -1049,19 +1049,28 @@ def read():
         public:
             auto Apply(Durin::DObject*) -> void override {}
             auto Revert(Durin::DObject*) -> void override {}
-            auto GetDescription() const -> std::string_view override { return "Fail final details"; }
-            auto GetDetails() const -> std::string override { throw std::runtime_error("Injected final details failure"); }
+            auto ToString() const -> std::string override { return "Fail final inspection"; }
+            auto AddReferencedObjects(FReferenceCollector&) -> void override
+            {
+                if (bFailInspection) throw std::runtime_error("Injected final inspection failure");
+            }
+            bool bFailInspection = false;
         };
         auto Run = [&] {
             Register(FToolSchema(EToolValueType::Object), true, [&](const auto& Request, const auto&) {
-                EXPECT_TRUE(Host->GetTransactor()->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::make_unique<FFailingHistoryChange>()));
+                auto Change = std::make_unique<FFailingHistoryChange>();
+                auto* Probe = Change.get();
+                if (Host->GetTransactor()->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::move(Change)))
+                    Probe->bFailInspection = true;
+                else
+                    ADD_FAILURE() << "Could not record the inspection probe";
                 return FToolResult{EToolStatus::Succeeded, Request.Arguments};
             });
             auto Job = Submit(R"PY(
 import durin
 @durin.defer
 def edit():
-    with durin.ScopedEditorTransaction('Fail final details'):
+    with durin.ScopedEditorTransaction('Fail final inspection'):
         durin.tools.call('python.tests', 'echo', {})
         yield
     print('continued after scope')
@@ -1070,7 +1079,7 @@ def edit():
             ASSERT_TRUE(Host->GetTransactor()->IsActive());
             (void)Wait(Job);
         };
-        EXPECT_DEATH(Run(), "Injected final details failure");
+        EXPECT_DEATH(Run(), "Injected final inspection failure");
     }
 
     TEST_F(FPythonToolIntegrationTests, IntegratedFoundationRevalidatesAndPreservesCancelledGlobalRecording)

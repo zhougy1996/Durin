@@ -177,8 +177,8 @@ namespace Durin
 	class FSerializedObjectDataWriter final : public FTransactionArchive
 	{
 	public:
-		FSerializedObjectDataWriter(DObject& Object, FSerializedObject& InData, FByteBuffer& InBytes, FTransactionSerializationContext& Context, bool FrozenPolicy, bool PropertiesOnly, const FDefaultObjectGraphMap* InGraph)
-			: FTransactionArchive(Object, false, Context.ExcludedMembers), Data(InData), Bytes(InBytes), References(Context.ReferenceSlots), bFrozenPolicy(FrozenPolicy), bPropertiesOnly(PropertiesOnly), Graph(InGraph) {}
+		FSerializedObjectDataWriter(DObject& Object, FSerializedObject& InData, FByteBuffer& InBytes, FTransactionSerializationContext& Context, bool FrozenPolicy, const FDefaultObjectGraphMap* InGraph)
+			: FTransactionArchive(Object, false, Context.ExcludedMembers), Data(InData), Bytes(InBytes), References(Context.ReferenceSlots), bFrozenPolicy(FrozenPolicy), Graph(InGraph) {}
 
 		auto Tell() const -> uint64 override { return Bytes.size(); }
 		auto SerializeRawBytes(FMutableByteView Value) -> void override
@@ -192,26 +192,17 @@ namespace Durin
 			auto Key = Value.GetKey();
 			if (Graph)
 				if (const auto* Instance = Graph->FindInstance(Value.Get())) Key = FObjectKey(Instance);
-			if (bPropertiesOnly) WritePath(Value.Get());
-			else WriteIndex(Data.WeakReferencedObjects, Key, Key.IsNull(), std::identity{});
+			WriteIndex(Data.WeakReferencedObjects, Key, Key.IsNull(), std::identity{});
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override
 		{
 			if (!IsCurrentFieldAvailable()) return;
 			References.push_back({Tell(), false});
-			if (bPropertiesOnly) { WritePath(Value); return; }
 			const auto* Instance = Graph ? Graph->FindInstance(Value) : nullptr;
 			FPersistentObjectRef Reference(Instance ? const_cast<DObject*>(Instance) : Value);
 			WriteIndex(Data.ReferencedObjects, Reference, Reference.IsNull(), &FPersistentObjectRef::GetKey);
 		}
 	private:
-		auto WritePath(DObject* Value) -> void
-		{
-			const FName Path = Value ? FName(Value->GetObjectPath()) : FName();
-			uint64 Token = (Path.IsNone() ? 0 : Path.GetComparisonNameEntry()->GetComparisonId().GetValue())
-				| (uint64(Path.GetNumber()) << 32);
-			*this << Token;
-		}
 		template<typename T, typename Projection>
 		auto WriteIndex(std::vector<T>& Table, const T& Value, bool IsNull, Projection Key) -> void
 		{
@@ -231,7 +222,7 @@ namespace Durin
 		{
 			const auto Policy = FTransactionArchive::OnResolvePropertySaveValue(Property, Container, Index, Out);
 			if (Policy == EArchivePropertySaveDisposition::Omit || Container != &Object) return Policy;
-			if (!bPropertiesOnly && Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
+			if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
 				for (uint32 Element = 0; Element < Property.GetArrayDim(); ++Element)
 					if (auto* Reference = static_cast<const FObjectProperty&>(Property).GetObjectPropertyValue(Container, Element);
 						Reference && Reference->GetConstructionPurpose() == EObjectConstructionPurpose::Generated)
@@ -248,7 +239,6 @@ namespace Durin
 		FByteBuffer& Bytes;
 		std::vector<FSerializedObjectReferenceSlot>& References;
 		bool bFrozenPolicy;
-		bool bPropertiesOnly;
 		const FDefaultObjectGraphMap* Graph;
 	};
 
@@ -295,7 +285,7 @@ namespace Durin
 	};
 
 	static auto CaptureSerializedObjectImpl(DObject& Object, const FSerializedObjectCapture* CapturePolicy, FDiffableObject* Observation,
-		bool bPropertiesOnly, const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {}) -> std::expected<FSerializedObjectCapture, std::string>
+		const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {}) -> std::expected<FSerializedObjectCapture, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!Graph && !CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Info.Target.Get() == &Object && Object.IsGarbage()))
@@ -320,15 +310,11 @@ namespace Durin
 		else Context->ExcludedMembers.assign(ExcludedMembers.begin(), ExcludedMembers.end());
 		try
 		{
-			Context->bUsesReferencePaths = bPropertiesOnly;
-			FSerializedObjectDataWriter Writer(Object, *Data, *Bytes, *Context, CapturePolicy != nullptr, bPropertiesOnly, Graph);
+			FSerializedObjectDataWriter Writer(Object, *Data, *Bytes, *Context, CapturePolicy != nullptr, Graph);
 			{
 				auto Scope = Writer.EnterObject(Object);
 				if (!Writer.IsError())
-				{
-					if (bPropertiesOnly) SerializeDObjectProperties(Writer, Object);
-					else Object.Serialize(Writer);
-				}
+					Object.Serialize(Writer);
 			}
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
 			Context->Schema = std::move(Writer.Schema);
@@ -343,15 +329,7 @@ namespace Durin
 
 	auto CaptureSerializedObject(DObject& Object, const FSerializedObjectCapture* CapturePolicy, FDiffableObject* Observation)
 		-> std::expected<FSerializedObjectCapture, std::string>
-	{ return CaptureSerializedObjectImpl(Object, CapturePolicy, Observation, false); }
-
-	auto DiffUtil::GetDiffableObject(DObject& Object, FGetDiffableObjectOptions Options) -> std::expected<FDiffableObject, std::string>
-	{
-		FDiffableObject Observation;
-		auto Captured = CaptureSerializedObjectImpl(Object, nullptr, &Observation, Options.ObjectSerializationMode == EGetDiffableObjectMode::SerializeProperties);
-		if (!Captured) return std::unexpected(Captured.error());
-		return Observation;
-	}
+	{ return CaptureSerializedObjectImpl(Object, CapturePolicy, Observation); }
 
 	auto DiffUtil::GetArchetypeDiffableObject(const FDiffableObject& Restored) -> std::expected<FDiffableObject, std::string>
 	{
@@ -372,7 +350,7 @@ namespace Durin
 		if (Template)
 		{
 			// The saving archive takes a mutable object even for read-only observations.
-			auto Capture = CaptureSerializedObjectImpl(*const_cast<DObject*>(Template), nullptr, &Baseline, false, &Graph,
+			auto Capture = CaptureSerializedObjectImpl(*const_cast<DObject*>(Template), nullptr, &Baseline, &Graph,
 				Restored.SerializationContext->ExcludedMembers);
 			if (!Capture) return std::unexpected(Capture.error());
 		}
@@ -383,7 +361,6 @@ namespace Durin
 	static auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
 	{
 		if (!Capture.Data || !Capture.Context) return std::unexpected("Transaction capture is incomplete.");
-		if (Capture.Context->bUsesReferencePaths) return std::unexpected("A path observation cannot be replayed.");
 		if (auto Layout = VisitTransactionReferenceIndices(*Capture.Data, *Capture.Context, [](auto&, int32) {}); !Layout) return Layout;
 		if (Capture.Info.Target.Get() != &Object)
 			return std::unexpected("Transaction object identity is no longer available.");
@@ -449,7 +426,7 @@ namespace Durin
 
 	auto FTransactionSerializationContext::IsCompatibleWith(const FTransactionSerializationContext& Other) const -> bool
 	{
-		return bUsesReferencePaths == Other.bUsesReferencePaths && Schema == Other.Schema && Versions.CustomVersions == Other.Versions.CustomVersions
+		return Schema == Other.Schema && Versions.CustomVersions == Other.Versions.CustomVersions
 			&& std::ranges::equal(Versions.Formats, Other.Versions.Formats, [](const auto& Left, const auto& Right) {
 				return Left.Format == Right.Format && Left.Version == Right.Version;
 			});

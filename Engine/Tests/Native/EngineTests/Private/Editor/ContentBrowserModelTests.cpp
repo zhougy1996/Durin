@@ -228,7 +228,7 @@ namespace
 	{
 	public:
 
-		auto GetDescription() const -> std::string_view override { return "No-op"; }
+		auto ToString() const -> std::string override { return "No-op"; }
 		auto Revert(Durin::DObject*) -> void override
 		{}
 		auto Apply(Durin::DObject*) -> void override

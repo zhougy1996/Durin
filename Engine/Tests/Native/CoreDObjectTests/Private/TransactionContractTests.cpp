@@ -21,7 +21,7 @@ namespace
 		FRuntimeChange(DObject* InTarget, int& InValue) : Target(InTarget), Value(InValue) {}
 		auto Apply(Durin::DObject* Owner) -> void override { EXPECT_EQ(Owner, Target); Value = 9; }
 		auto Revert(Durin::DObject* Owner) -> void override { EXPECT_EQ(Owner, Target); Value = 0; }
-		auto GetDescription() const -> std::string_view override { return "Runtime transaction contract"; }
+		auto ToString() const -> std::string override { return "Runtime transaction contract"; }
 	private:
 		DObject* Target;
 		int& Value;
@@ -33,7 +33,7 @@ TEST(FRuntimeTransactionContractTests, RuntimeChangeAndObjectContractsNeedNoEdit
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DObject> Object(NewObject<DObject>(nullptr, "RuntimeTransactionTarget"));
 	int Value = 0;
-	std::unique_ptr<FCommandChange> Change = std::make_unique<FRuntimeChange>(Object.Get(), Value);
+	std::unique_ptr<FChange> Change = std::make_unique<FRuntimeChange>(Object.Get(), Value);
 
 	Change->Apply(Object.Get());
 	EXPECT_EQ(Value, 9);

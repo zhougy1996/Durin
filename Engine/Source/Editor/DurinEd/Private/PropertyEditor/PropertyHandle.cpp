@@ -7,9 +7,11 @@
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
 #include "DObject/Property.h"
+#include "DObject/TransactionObjectReference.h"
 #include "Math/Color.h"
 #include "Math/Vector.h"
 #include "PropertyEditor/PropertyValueDraft.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin::PropertyEditor
 {
@@ -235,17 +237,17 @@ namespace Durin::PropertyEditor
 	static auto StartHandleRecording(const FPropertyEditTarget& Target, EPropertyValueSetFlags::Type Flags,
 		std::optional<FScopedTransaction>& Scope) -> std::expected<void, std::string>
 	{
-		if (!Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
+		if (Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional)) return {};
+		const auto Admission = FEditorTransactionAdmission::Resolve(!(Flags & EPropertyValueSetFlags::NotTransactable));
+		if (!Admission) return std::unexpected(Admission.error());
+		const auto Started = Admission->Start(Scope, "ReflectedProperty",
+			std::format("Edit {}", Target.MemberProperty->NamePrivate), Target.Object);
+		if (!Started) return std::unexpected(Started.error());
+		if (*Started)
 		{
-			const bool bOpenScope = !(Flags & EPropertyValueSetFlags::NotTransactable) && !GUndo;
-			const auto Transactor = ResolveEditorTransactor(bOpenScope);
-			if (!Transactor) return std::unexpected(Transactor.error());
-			if (*Transactor)
-			{
-				auto Recording = BeginPropertyRecording(Target, std::format("Edit {}", Target.MemberProperty->NamePrivate),
-					**Transactor, bOpenScope, Scope);
-				if (!Recording) return Recording;
-			}
+			if (!Target.Object->IsTemplateObject()) Target.Object->SetFlags(EObjectFlags::Transactional);
+			if (!CanTransactObject(*Target.Object) || !Target.Object->HasAnyObjectFlags(EObjectFlags::Transactional))
+				return std::unexpected("The target cannot participate in transaction history.");
 		}
 		return {};
 	}

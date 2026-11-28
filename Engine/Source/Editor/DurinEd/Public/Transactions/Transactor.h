@@ -5,6 +5,7 @@
 #include "DurinEdAPI.h"
 #include "Delegates/Delegate.h"
 #include "DObject/Object.h"
+#include "DObject/ObjectKey.h"
 #include "Misc/ITransaction.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
@@ -112,7 +113,7 @@ namespace Durin
 		public:
 			explicit FObjectRecord(FWholeObjectData Record)
 				: Data(std::move(Record)) {}
-			DURINED_API explicit FObjectRecord(DObject& Target, std::unique_ptr<FCommandChange> Change);
+			DURINED_API explicit FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change);
 
 			DURINED_API auto HasExpired() const noexcept -> bool;
 			DURINED_API auto Validate() const -> FTransactionCaptureResult;
@@ -122,7 +123,6 @@ namespace Durin
 				EPropertyChangeOrigin Origin) -> void;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-			DURINED_API auto GetDetails(bool bReplay) const -> std::string;
 			DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
@@ -137,7 +137,7 @@ namespace Durin
 			struct FCommandRecord
 			{
 				FPersistentObjectRef Target;
-				std::unique_ptr<FCommandChange> Change;
+				std::unique_ptr<FChange> Change;
 				FTransactionObjectReferenceSet DeclaredPackages;
 			};
 			std::variant<FWholeObjectData, FCommandRecord> Data;
@@ -154,7 +154,7 @@ namespace Durin
 		DURINED_API auto SetPrimaryObject(DObject* Object) -> void override;
 		DURINED_API auto BeginOperation() -> FTransactionCaptureResult override;
 		DURINED_API auto EndOperation() -> FTransactionCaptureResult override;
-		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FCommandChange> Change) -> FTransactionCaptureResult override;
+		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> FTransactionCaptureResult override;
 		DURINED_API auto ContainsPieObjects() const -> std::expected<bool, std::string> override;
 		auto GetRecordCount() const -> size_t { return Records.size(); }
 		DURINED_API auto RemoveNoOpRecords() -> void;
@@ -167,7 +167,7 @@ namespace Durin
 		DURINED_API auto Apply() -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 		DURINED_API auto TryGetOwnedSize(size_t& OutBytes) const -> bool;
-		DURINED_API auto GetDetails() const -> std::string;
+		DURINED_API auto GetDescription() const -> std::string;
 		DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 		DURINED_API auto GetTransactionObjects() const -> std::vector<DObject*>;
 		DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
@@ -179,7 +179,6 @@ namespace Durin
 		struct FReplayResult
 		{
 			std::vector<std::pair<FObjectKey, bool>> LifecycleSources;
-			std::string Details;
 		};
 		auto PrepareReplay(bool bUndo, FReplayResult& Replay, bool bCheckExpiry = true) const -> FTransactionCaptureResult;
 		auto Reinstance(const FObjectReplacementMap& Map, std::vector<DPackage*>* OutPreReloadPackages = nullptr)
@@ -198,7 +197,7 @@ namespace Durin
 		bool bNotifyingPreFinalize = false;
 		std::optional<std::string> FailureReason;
 		friend struct FTransBufferTestAccess;
-		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FCommandChange> Change) -> uint64;
+		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> uint64;
 		// The value distinguishes participants with a whole-object baseline from command-only targets.
 		using FObjectIndex = std::unordered_map<FPersistentObjectRef, bool>;
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record) -> void;
@@ -245,12 +244,9 @@ namespace Durin
 		DURINED_API virtual auto IsActive() const -> bool = 0;
 		// Store an already-applied command. Its explicit target suppresses later Modify() snapshots.
 		// Call Modify() before the first write to keep a whole-object baseline alongside the command.
-		DURINED_API virtual auto StoreUndo(DObject* Target, std::unique_ptr<FCommandChange> Change, std::string* OutError = nullptr) -> bool = 0;
+		DURINED_API virtual auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError = nullptr) -> bool = 0;
 		DURINED_API virtual auto Undo(bool bCanRedo = true) -> bool = 0;
-		// Delayed history actions must supply the ID they were created for.
-		DURINED_API virtual auto UndoExpected(FTransactionId ExpectedId, std::string* OutError = nullptr) -> bool = 0;
 		DURINED_API virtual auto Redo() -> bool = 0;
-		DURINED_API virtual auto RedoExpected(FTransactionId ExpectedId, std::string* OutError = nullptr) -> bool = 0;
 		DURINED_API virtual auto Reset(std::string_view Reason = {}) -> void = 0;
 		DURINED_API virtual auto CanTransact() const -> bool = 0;
 		DURINED_API virtual auto SetPrimaryUndoObject(DObject* Object) -> void = 0;
@@ -301,11 +297,9 @@ namespace Durin
 		DURINED_API auto End() -> int32 override;
 		DURINED_API auto Cancel(int32 StartIndex = 0) -> void override;
 		auto IsActive() const -> bool override { return ActiveCount != 0; }
-		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FCommandChange> Change, std::string* OutError = nullptr) -> bool override;
+		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError = nullptr) -> bool override;
 		DURINED_API auto Undo(bool bCanRedo = true) -> bool override;
-		DURINED_API auto UndoExpected(FTransactionId ExpectedId, std::string* OutError = nullptr) -> bool override;
 		DURINED_API auto Redo() -> bool override;
-		DURINED_API auto RedoExpected(FTransactionId ExpectedId, std::string* OutError = nullptr) -> bool override;
 		DURINED_API auto Reset(std::string_view Reason = {}) -> void override;
 		auto CanTransact() const -> bool override { return !GIsTransacting && Guard == EHistoryGuard::None && (!GUndo || OwnsRecording()) && (!Pending || !Pending->IsBusy()); }
 		DURINED_API auto SetPrimaryUndoObject(DObject* Object) -> void override;
@@ -347,14 +341,13 @@ namespace Durin
 		auto AppendCommandRecord(FTransaction::FObjectRecord&& Record) -> void;
 		auto ReleaseRecording() -> void;
 		auto CheckThread() const -> void;
-		auto FinalizePending(FTransactionContext& PostContext) -> void;
+		auto FinalizePending() -> void;
 		auto ClearHistory(std::string Reason) -> void;
 		auto OnObjectsReinstanced(const FObjectReplacementMap& Map, bool bPackageReload,
 			std::vector<std::unique_ptr<FTransaction>>& Retired) -> void;
 		auto RemapUndoBarriers(size_t First, size_t Count) -> void;
 		auto CanReplayInHost(std::string* Reason) const -> bool;
-		auto Replay(bool bUndo, std::optional<FTransactionId> ExpectedId = std::nullopt,
-			bool bCanRedo = true, std::string* OutError = nullptr) -> bool;
+		auto Replay(bool bUndo, bool bCanRedo = true) -> bool;
 
 		size_t MemoryBudget = 64u * 1024u * 1024u;
 		mutable EHistoryGuard Guard = EHistoryGuard::None;
@@ -383,18 +376,36 @@ namespace Durin
 
 namespace Durin
 {
-	// After cancellation, unwind outstanding scopes before starting an independent recording or replacing the editor.
 	class FScopedTransaction
 	{
 	public:
 		DURINED_API explicit FScopedTransaction(std::string_view Description, bool bShouldActuallyTransact = true);
 		DURINED_API FScopedTransaction(std::string_view Context, std::string_view Description, DObject* PrimaryObject, bool bShouldActuallyTransact = true);
+		DURINED_API FScopedTransaction(DTransactor& Transactor, std::string_view Context, std::string_view Description);
 		DURINED_API ~FScopedTransaction();
 		FScopedTransaction(const FScopedTransaction&) = delete;
 		auto operator=(const FScopedTransaction&) -> FScopedTransaction& = delete;
 		DURINED_API auto Cancel() -> void;
 		auto IsOutstanding() const -> bool { return StartIndex >= 0; }
+		DURINED_API auto IsRecording() const -> bool;
 	private:
+		auto Bind(DTransactor& Transactor, int32 Index) -> void;
+		TWeakObjectPtr<DTransactor> Transactor;
+		uint64 OperationId = 0;
 		int32 StartIndex = -1;
+	};
+
+	// Check editor command admission before preparation and again before recording a write.
+	class FEditorTransactionAdmission
+	{
+	public:
+		FEditorTransactionAdmission() = default;
+		explicit FEditorTransactionAdmission(DTransactor& Owner) : Transactor(&Owner) {}
+		DURINED_API static auto Resolve(bool bShouldTransact) -> std::expected<FEditorTransactionAdmission, std::string>;
+		DURINED_API auto Start(std::optional<FScopedTransaction>& Scope, std::string_view Context,
+			std::string_view Description, DObject* PrimaryObject) const -> std::expected<bool, std::string>;
+
+	private:
+		FObjectKey Transactor;
 	};
 }

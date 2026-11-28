@@ -118,7 +118,7 @@ namespace Durin
 		}
 	}
 
-	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FCommandChange> Change)
+	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change)
 		: Data(FCommandRecord{FPersistentObjectRef::FromKey(FObjectKey(&Target)), std::move(Change), {}})
 	{
 		auto& Custom = std::get<FCommandRecord>(Data);
@@ -208,7 +208,22 @@ namespace Durin
 				if (!Record.Change) throw std::runtime_error("The custom transaction change is unavailable.");
 				auto* Target = Record.Target.Get();
 				if (!Target) throw std::runtime_error("The custom transaction target is unavailable.");
-				if (bBefore) Record.Change->Revert(Target);
+				if (Record.Change->GetChangeType() == FChange::EChangeStyle::InPlaceSwap)
+				{
+					const auto* TargetPackage = Target->GetPackage();
+					auto Inverse = Record.Change->Execute(Target);
+					if (!Inverse || Inverse->GetChangeType() != FChange::EChangeStyle::InPlaceSwap)
+						throw std::runtime_error("A swap change must return a non-null swap inverse.");
+					for (const auto* Package : Inverse->GetAffectedPackages())
+					{
+						if (Package && Package != TargetPackage
+							&& !std::ranges::contains(Record.DeclaredPackages.GetReferences(),
+								FPersistentObjectRef::FromKey(FObjectKey(Package))))
+							throw std::runtime_error("A swap inverse declared a package outside the recorded edit.");
+					}
+					Record.Change = std::move(Inverse);
+				}
+				else if (bBefore) Record.Change->Revert(Target);
 				else Record.Change->Apply(Target);
 			}
 			else Record.Apply(Origin);
@@ -238,8 +253,8 @@ namespace Durin
 				if (!Record.Change) return false;
 				const size_t Allocated = Record.Change->GetAllocatedSize();
 				if (Allocated > std::numeric_limits<size_t>::max()
-					- sizeof(FCommandChange)) return false;
-				OutBytes = sizeof(FCommandChange) + Allocated;
+					- sizeof(FChange)) return false;
+				OutBytes = sizeof(FChange) + Allocated;
 				if (!AddSize(OutBytes, Record.Target.GetAllocatedSize())) return false;
 				size_t PackageBytes = 0;
 				if (!Record.DeclaredPackages.TryGetAllocatedSize(PackageBytes) || !AddSize(OutBytes, PackageBytes)) return false;
@@ -247,18 +262,6 @@ namespace Durin
 			}
 			else return Record.TryGetAllocatedSize(OutBytes);
 		}, Data);
-	}
-
-	auto FTransaction::FObjectRecord::GetDetails(bool bReplay) const -> std::string
-	{
-		if (const auto* Custom = std::get_if<FCommandRecord>(&Data); Custom && Custom->Change)
-		{
-			if (!bReplay) return Custom->Change->GetDetails();
-			try { return Custom->Change->GetDetails(); }
-			catch (const std::exception& Error) { DURIN_WARN("Transaction replay details unavailable: {}", Error.what()); }
-			catch (...) { DURIN_WARN("Transaction replay details unavailable."); }
-		}
-		return {};
 	}
 
 	auto FTransaction::FObjectRecord::GetAffectedPackages() const -> std::vector<DPackage*>
@@ -319,7 +322,7 @@ namespace Durin
 		OperationId = 0;
 		return {};
 	}
-	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FCommandChange> Change) -> FTransactionCaptureResult
+	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> FTransactionCaptureResult
 	{
 		if (bBusy || bFinalized) return std::unexpected("Transaction records are closed to capture.");
 		if (!IsValid(Target)) return std::unexpected("The custom transaction target is unavailable.");
@@ -376,7 +379,7 @@ namespace Durin
 		return Records.size();
 	}
 
-	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FCommandChange> Change) -> uint64
+	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> uint64
 	{
 		if (bBusy || bFinalized) return 0;
 		const TGuardValue BusyScope(bBusy, true);
@@ -615,31 +618,26 @@ namespace Durin
 		for (auto& Entry : ChangedObjects)
 			Entry.Annotation = Entry.Record->GetReplayAnnotation();
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::UndoRedo);
-		for (const auto& Record : Records)
-		{
-			if (auto Details = Record.GetDetails(true); !Details.empty())
-			{
-				if (!Replay.Details.empty()) Replay.Details += " ";
-				Replay.Details += std::move(Details);
-			}
-		}
 		bUndoNext = !bUndo;
 	}
 
 	catch (const std::exception& Error) { TransactionFault(Id, bUndo ? "Undo" : "Redo", Error.what()); }
 	catch (...) { TransactionFault(Id, bUndo ? "Undo" : "Redo", "unknown exception"); }
 
-	auto FTransaction::GetDetails() const -> std::string
+	auto FTransaction::GetDescription() const -> std::string
 	{
-		std::string Details;
-		for (const FTransaction::FObjectRecord& Record : Records)
+		std::string Description;
+		for (const auto& Record : Records)
 		{
-			std::string RecordDetails = Record.GetDetails(false);
-			if (RecordDetails.empty()) continue;
-			if (!Details.empty()) Details += " ";
-			Details += std::move(RecordDetails);
+			const auto* Custom = std::get_if<FObjectRecord::FCommandRecord>(&Record.Data);
+			if (!Custom || !Custom->Change) continue;
+			auto Text = Custom->Change->ToString();
+			if (Text.empty()) continue;
+			if (!Description.empty()) Description += '\n';
+			Description += Text;
 		}
-		return Details;
+		if (Description.empty()) return Context.Description;
+		return Description;
 	}
 
 	auto FTransaction::GetTransactionObjects() const -> std::vector<DObject*>
@@ -742,25 +740,64 @@ namespace Durin
 	FScopedTransaction::FScopedTransaction(std::string_view Context, std::string_view Description, DObject* PrimaryObject, bool bShouldActuallyTransact)
 	{
 		if (bShouldActuallyTransact && GEditor && GetTransactionEditor() == GEditor)
-		{
-			StartIndex = GEditor->BeginTransaction(Context, Description, PrimaryObject);
-		}
+			if (auto* Owner = GEditor->GetTransactor())
+				Bind(*Owner, GEditor->BeginTransaction(Context, Description, PrimaryObject));
+	}
+	FScopedTransaction::FScopedTransaction(DTransactor& Owner, std::string_view Context, std::string_view Description)
+	{
+		Bind(Owner, Owner.Begin(Context, Description));
+	}
+	auto FScopedTransaction::Bind(DTransactor& Owner, int32 Index) -> void
+	{
+		if (Index < 0 || !GUndo) return;
+		const auto Context = GUndo->GetContext();
+		if (Context.HistoryId != Owner.GetHistoryId() || !Context.OperationId) return;
+		Transactor = &Owner;
+		OperationId = Context.OperationId;
+		StartIndex = Index;
+	}
+	auto FScopedTransaction::IsRecording() const -> bool
+	{
+		return StartIndex >= 0 && Transactor.IsValid() && GUndo && GUndo->GetContext().OperationId == OperationId;
 	}
 	FScopedTransaction::~FScopedTransaction()
 	{
-		if (!IsOutstanding()) return;
-		if (GEditor && GUndo) GEditor->EndTransaction();
+		if (IsRecording()) Transactor.Get()->End();
 	}
 	auto FScopedTransaction::Cancel() -> void
 	{
-		if (!IsOutstanding()) return;
-		if (GEditor && GUndo)
+		if (IsRecording())
 		{
-			auto* Buffer = GEditor->GetTransactor();
-			if (Buffer && Buffer->IsActive() && !Buffer->CanTransact()) return;
-			GEditor->CancelTransaction(StartIndex);
+			auto* Owner = Transactor.Get();
+			if (!Owner->CanTransact()) return;
+			Owner->Cancel(StartIndex);
 		}
 		StartIndex = -1;
+	}
+
+	auto FEditorTransactionAdmission::Resolve(bool bShouldTransact) -> std::expected<FEditorTransactionAdmission, std::string>
+	{
+		const auto Owner = ResolveEditorTransactor(bShouldTransact);
+		if (!Owner) return std::unexpected(Owner.error());
+		FEditorTransactionAdmission Admission;
+		Admission.Transactor = FObjectKey(*Owner);
+		return Admission;
+	}
+
+	auto FEditorTransactionAdmission::Start(std::optional<FScopedTransaction>& Scope, std::string_view Context,
+		std::string_view Description, DObject* PrimaryObject) const -> std::expected<bool, std::string>
+	{
+		if (Transactor == FObjectKey{}) return false;
+		const auto Owner = ResolveEditorTransactor(true);
+		if (!Owner) return std::unexpected(Owner.error());
+		if (FObjectKey(*Owner) != Transactor)
+			return std::unexpected("The active editor transaction service changed during edit preparation.");
+		if (!(*Owner)->IsActive())
+		{
+			Scope.emplace(Context, Description, PrimaryObject);
+			if (!Scope->IsRecording()) return std::unexpected("Unable to start the edit transaction.");
+		}
+		return true;
 	}
 
 }
@@ -839,7 +876,7 @@ namespace Durin
 		}
 		catch (const std::exception& Error) { TransactionFault(Id, "Begin", Error.what()); }
 		catch (...) { TransactionFault(Id, "Begin", "unknown exception"); }
-		return Pending ? 0 : -1;
+		return Pending && Pending->GetId() == Id ? 0 : -1;
 	}
 	auto DTransBuffer::ReleaseRecording() -> void
 	{
@@ -857,7 +894,7 @@ namespace Durin
 		Pending->AppendRecord(std::move(Record));
 	}
 
-	auto DTransBuffer::StoreUndo(DObject* Target, std::unique_ptr<FCommandChange> Change, std::string* OutError) -> bool
+	auto DTransBuffer::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError) -> bool
 	try
 	{
 		CheckThread();
@@ -909,7 +946,7 @@ namespace Durin
 			Pending->CaptureIndex.reset();
 			FTransactionContext Context;
 			Context.TransactionId = Id;
-			FinalizePending(Context);
+			FinalizePending();
 			OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::PostTransactionFinalized);
 		}
 		catch (const std::exception& Error) { TransactionFault(Id, "End", Error.what()); }
@@ -938,7 +975,7 @@ namespace Durin
 		catch (...) { TransactionFault(Id, "Cancel", "unknown exception"); }
 	}
 
-	auto DTransBuffer::FinalizePending(FTransactionContext& PostContext) -> void
+	auto DTransBuffer::FinalizePending() -> void
 	{
 		const FTransactionId TransactionId = Pending->GetId();
 		const auto Pie = Pending->ContainsPieObjects();
@@ -953,7 +990,6 @@ namespace Durin
 			return;
 		}
 		Pending->PreparePackageRecords();
-		PostContext.Details = Pending->GetDetails();
 		const bool bReplaceRedo = Cursor < History.size();
 		const size_t First = bReplaceRedo ? Cursor : 0;
 		const size_t Count = bReplaceRedo ? History.size() - Cursor : BudgetPrefixCount;
@@ -977,20 +1013,10 @@ namespace Durin
 	}
 	auto DTransBuffer::Undo(bool bCanRedo) -> bool
 	{
-		return Replay(true, std::nullopt, bCanRedo);
-	}
-
-	auto DTransBuffer::UndoExpected(FTransactionId ExpectedId, std::string* OutError) -> bool
-	{
-		return Replay(true, ExpectedId, true, OutError);
+		return Replay(true, bCanRedo);
 	}
 
 	auto DTransBuffer::Redo() -> bool { return Replay(false); }
-
-	auto DTransBuffer::RedoExpected(FTransactionId ExpectedId, std::string* OutError) -> bool
-	{
-		return Replay(false, ExpectedId, true, OutError);
-	}
 
 	auto DTransBuffer::CanReplayInHost(std::string* Reason) const -> bool
 	{
@@ -1000,30 +1026,22 @@ namespace Durin
 		return true;
 	}
 
-	auto DTransBuffer::Replay(bool bUndo, std::optional<FTransactionId> ExpectedId, bool bCanRedo, std::string* OutError) -> bool
+	auto DTransBuffer::Replay(bool bUndo, bool bCanRedo) -> bool
 	{
 		CheckThread();
 		auto& Completed = bUndo ? OnUndo() : OnRedo();
-		auto Reject = [&](std::string_view Reason, EHistoryGuard Mode = EHistoryGuard::Inspecting) {
+		auto Reject = [&](EHistoryGuard Mode = EHistoryGuard::Inspecting) {
 			if (Guard == EHistoryGuard::None)
 			{
 				const TGuardValue Notify(Guard, Mode);
 				Completed.Broadcast({}, false);
 			}
-			return FailWithReason(OutError, Reason);
+			return false;
 		};
-		std::string HostReason;
-		if (!CanReplayInHost(&HostReason)) return Reject(HostReason);
-		if (!CanAccessReplayHistory())
-			return Reject(bUndo ? "Undo requires an idle transactor." : "Redo requires an idle transactor.");
+		if (!CanReplayInHost(nullptr) || !CanAccessReplayHistory()) return Reject();
 		const size_t UndoLimit = UndoBarriers.empty() ? 0 : UndoBarriers.back();
-		if (bUndo && Cursor != 0 && Cursor <= UndoLimit)
-			return Reject("An undo barrier blocks earlier history.");
-		if (bUndo ? Cursor == 0 : Cursor == History.size())
-			return Reject(bUndo ? "Nothing to undo." : "Nothing to redo.");
-		auto ReplayId = History[bUndo ? Cursor - 1 : Cursor]->GetId();
-		if (ExpectedId && *ExpectedId != ReplayId)
-			return Reject(bUndo ? "The expected transaction is not the Undo head." : "The expected transaction is not the Redo head.");
+		if (bUndo ? Cursor <= UndoLimit : Cursor == History.size()) return Reject();
+		FTransactionId ReplayId = 0;
 
 		GIsTransacting = true;
 		Guard = EHistoryGuard::Mutating;
@@ -1042,24 +1060,18 @@ namespace Durin
 				Guard = EHistoryGuard::Notifying;
 				const bool bExpired = Transaction.HasExpired();
 				Guard = EHistoryGuard::Mutating;
-				if (ExpectedId && bExpired)
-				{
-					Cursor = PreviousCursor;
-					FinishReplay();
-					return Reject("The expected transaction has expired.");
-				}
 				if (!bExpired)
 				{
 					const bool bOwnOperation = Transaction.OperationId == 0;
 					if (bOwnOperation)
 						if (const auto Begin = Transaction.BeginOperation(); !Begin) TransactionFault(ReplayId, "BeginOperation", Begin.error());
 					FTransaction::FReplayResult Outcome;
-					if (auto Valid = Transaction.PrepareReplay(bUndo, Outcome, /*bCheckExpiry=*/false); !Valid)
+					if (!Transaction.PrepareReplay(bUndo, Outcome, /*bCheckExpiry=*/false))
 					{
 						Cursor = PreviousCursor;
 						if (bOwnOperation) (void)Transaction.EndOperation();
 						FinishReplay();
-						return Reject(Valid.error(), EHistoryGuard::Notifying);
+						return Reject(EHistoryGuard::Notifying);
 					}
 					auto Context = Transaction.GetContext();
 					Guard = EHistoryGuard::Notifying;
@@ -1084,7 +1096,6 @@ namespace Durin
 						else Package->ClearDirty();
 					}
 					Guard = EHistoryGuard::Notifying;
-					Context.Details = std::move(Outcome.Details);
 					Completed.Broadcast(Context, true);
 					OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::UndoRedoFinalized);
 					if (bOwnOperation) (void)Transaction.EndOperation();
@@ -1104,7 +1115,7 @@ namespace Durin
 				}
 			} while (bUndo ? Cursor > UndoLimit : Cursor < History.size());
 			FinishReplay();
-			return Reject("All remaining transactions have expired.");
+			return Reject();
 		}
 		catch (const std::exception& Error)
 		{

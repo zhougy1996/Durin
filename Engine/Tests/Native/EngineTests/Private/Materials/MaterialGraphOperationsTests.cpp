@@ -4006,7 +4006,7 @@ TEST(FMaterialGraphOperationsTests, MissingExpressionBlocksUndoWithoutChangingGr
 	const auto Before = CaptureExpressions(*Material);
 	const auto Revision = Material->GetMaterialProgramRevision();
 	const auto Id = Transactions->GetUndoContext().TransactionId;
-	EXPECT_FALSE(Transactions->UndoExpected(Id));
+	EXPECT_FALSE(Transactions->Undo());
 	EXPECT_EQ(Transactions->GetUndoContext().TransactionId, Id);
 	EXPECT_FALSE(Transactions->CanRedo());
 	EXPECT_EQ(CaptureExpressions(*Material), Before);
@@ -4176,7 +4176,7 @@ TEST(FMaterialGraphOperationsTests, TypeInferenceSkipsValuesAndUnrelatedBranches
 			Setup.Expressions.emplace_back(E);
 		for (uint32 I = 0; I < 64; ++I)
 			Setup.Expressions.emplace_back(Testing::MakeGraphExpression<DMaterialExpressionAdd>().Get());
-		ASSERT_TRUE(GraphEditInternals::CommitGraphEdit(*Material, nullptr, "Build branches", Setup));
+		ASSERT_TRUE(GraphEditInternals::CommitGraphEdit(*Material, {}, "Build branches", Setup));
 	}
 	Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
@@ -4185,7 +4185,7 @@ TEST(FMaterialGraphOperationsTests, TypeInferenceSkipsValuesAndUnrelatedBranches
 	{
 		const FMaterialExpressionInput Next{Vector.Get()};
 		uint32 Inferred = 0;
-		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, Transactions.Get(), "Connect vector", {Add.Get()},
+		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, FEditorTransactionAdmission(*Transactions.Get()), "Connect vector", {Add.Get()},
 			[&] { Add->A.Connection = Next; }, {{&Add->A.Connection, Next}}, {}, {}, &Inferred));
 		EXPECT_EQ(Inferred, 2u);
 		EXPECT_EQ(Add->ResultType, EMaterialProgramValueType::Float3);
@@ -4199,7 +4199,7 @@ TEST(FMaterialGraphOperationsTests, TypeInferenceSkipsValuesAndUnrelatedBranches
 	{
 		const FMaterialExpressionInput Next{OtherVector.Get()};
 		uint32 Inferred = 0;
-		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, Transactions.Get(), "Reconnect same width", {Add.Get()},
+		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, FEditorTransactionAdmission(*Transactions.Get()), "Reconnect same width", {Add.Get()},
 			[&] { Add->A.Connection = Next; }, {{&Add->A.Connection, Next}}, {}, {}, &Inferred));
 		EXPECT_EQ(Inferred, 1u);
 		EXPECT_EQ(Multiply->ResultType, EMaterialProgramValueType::Float3);
@@ -4774,14 +4774,13 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
 	const auto MoveFailure = Move.Commit();
 	ASSERT_FALSE(MoveFailure);
-	EXPECT_NE(MoveFailure.error().find("The editor transactor is busy."), std::string::npos);
+	EXPECT_EQ(MoveFailure.error(), "The active editor transaction service is unavailable or busy.");
 	EXPECT_TRUE(Move.IsActive());
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_TRUE(Move.Commit());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
-	EXPECT_NE(MoveFailure.error().find("The editor transactor is busy."), std::string::npos);
 }
 
 TEST(FMaterialGraphOperationsTests, PreviewWriteRejectsBusyHistoryAndKeepsPublishedValueWhenObserverCancels)

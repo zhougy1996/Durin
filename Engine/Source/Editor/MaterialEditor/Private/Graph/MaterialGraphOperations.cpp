@@ -142,7 +142,7 @@ namespace Durin::MaterialEditor
 	auto MaterialEditing::CreateParameter(DMaterial& Material, FMaterialParameterDefinition Definition, bool bShouldTransact)
 		-> TMaterialGraphResult<DMaterialExpression*>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<DMaterialExpression*> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<DMaterialExpression*> {
 			if (!Definition.Id.IsValid()) Definition.Id = FGuid::NewGuid();
 			auto Candidate = Material.GetExpressionCollection();
 			auto Created = MakeParameterExpression(Definition);
@@ -151,7 +151,7 @@ namespace Durin::MaterialEditor
 			if (const auto Error = ResolveParameterExpression(Material, Candidate.Expressions, *Parameter); !Error) return std::unexpected(Error);
 			SetNodeLayout(*Parameter, 0, 0);
 			Candidate.Expressions.emplace_back(Parameter.Get());
-			auto Result = CommitGraphEdit(Material, Transactions, "Create Parameter", Candidate);
+			auto Result = CommitGraphEdit(Material, Recording, "Create Parameter", Candidate);
 			if (!Result) return std::unexpected(std::move(Result));
 			return Parameter.Get();
 		});
@@ -160,7 +160,7 @@ namespace Durin::MaterialEditor
 	auto MaterialEditing::RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto Candidate = Material.GetExpressionCollection();
 			DMaterialExpressionParameter* Parameter = nullptr;
 			for (const auto& Expression : Candidate.Expressions)
@@ -176,7 +176,7 @@ namespace Durin::MaterialEditor
 			for (const auto& Expression : Candidate.Expressions)
 				if (auto* Peer = Cast<DMaterialExpressionParameter>(Expression.Get()); Peer && Peer->Metadata.Id == ParameterId)
 					Peers.push_back(Peer);
-			return EditExpressions(Material, Transactions, "Rename Parameter", Peers, [&] {
+			return EditExpressions(Material, Recording, "Rename Parameter", Peers, [&] {
 				for (auto* Peer : Peers)
 				{
 					auto& Metadata = Cast<DMaterialExpressionParameter>(Peer)->Metadata;
@@ -190,7 +190,7 @@ namespace Durin::MaterialEditor
 	auto MaterialEditing::DeleteParameter(DMaterial& Material, const FGuid& ParameterId, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor*) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission&) -> FMaterialGraphCommandResult {
 			std::vector<FGuid> Nodes;
 			for (const auto& Expression : Material.GetExpressionCollection().Expressions)
 				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()); Parameter && Parameter->Metadata.Id == ParameterId)
@@ -203,7 +203,7 @@ namespace Durin::MaterialEditor
 	auto MaterialEditing::PromoteConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto Candidate = Material.GetExpressionCollection();
 			const auto It = std::ranges::find(Candidate.Expressions, NodeId, [](const auto& E) { return E->Id; });
 			if (It == Candidate.Expressions.end()) return RejectCommand("Only a numeric constant can be promoted to a parameter.");
@@ -241,14 +241,14 @@ namespace Durin::MaterialEditor
 				SetNodeLayout(*Parameter, Layout.X - 260, Layout.Y);
 				Candidate.Expressions.emplace_back(Parameter.Get());
 			}
-			return CommitGraphEdit(Material, Transactions, "Promote Constant Parameter", Candidate, &Root, std::move(Links));
+			return CommitGraphEdit(Material, Recording, "Promote Constant Parameter", Candidate, &Root, std::move(Links));
 		});
 	}
 
 	auto MaterialEditing::PromoteSurfaceOutputToParameter(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request, bool bShouldTransact)
 		-> TMaterialGraphResult<DMaterialExpression*>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<DMaterialExpression*> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<DMaterialExpression*> {
 			auto Candidate = Material.GetExpressionCollection();
 			if (!CanPromoteSurfaceOutput(Material, Request.Output))
 				return std::unexpected(RejectCommand("This root input cannot be promoted to a numeric parameter."));
@@ -278,7 +278,7 @@ namespace Durin::MaterialEditor
 				SetNodeLayout(*Mask, Request.X + 260, Request.Y);
 				Candidate.Expressions.emplace_back(Mask.Get());
 			}
-			auto Result = CommitGraphEdit(Material, Transactions, "Promote Surface Parameter", Candidate, &Root);
+			auto Result = CommitGraphEdit(Material, Recording, "Promote Surface Parameter", Candidate, &Root);
 			if (!Result) return std::unexpected(std::move(Result));
 			return Parameter.Get();
 		});
@@ -287,7 +287,7 @@ namespace Durin::MaterialEditor
 	auto MaterialEditing::AddTextureToSurfaceOutput(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request, bool bShouldTransact)
 		-> TMaterialGraphResult<DMaterialExpression*>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<DMaterialExpression*> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<DMaterialExpression*> {
 			auto Candidate = Material.GetExpressionCollection();
 			const auto Channel = SurfaceTextureOutput(Material, Request.Output);
 			if (!Channel) return std::unexpected(RejectCommand("This root input cannot use a compact texture sample."));
@@ -307,7 +307,7 @@ namespace Durin::MaterialEditor
 			*Link = {Texture.Get(), static_cast<int32>(*Channel)};
 			SetNodeLayout(*Texture, Request.X, Request.Y, Texture->Metadata.DisplayName);
 			Candidate.Expressions.emplace_back(Texture.Get());
-			auto Result = CommitGraphEdit(Material, Transactions, "Add Material Surface Texture", Candidate, &Root);
+			auto Result = CommitGraphEdit(Material, Recording, "Add Material Surface Texture", Candidate, &Root);
 			if (!Result) return std::unexpected(std::move(Result));
 			return Texture.Get();
 		});

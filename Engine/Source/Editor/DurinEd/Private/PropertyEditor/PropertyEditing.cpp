@@ -410,29 +410,6 @@ namespace Durin
 		return true;
 	}
 
-	auto PropertyEditor::EnrollPropertyTarget(const FPropertyEditTarget& Target) -> std::expected<void, std::string>
-	{
-		if (!Target.Object->IsTemplateObject()) Target.Object->SetFlags(EObjectFlags::Transactional);
-		if (!GUndo || !CanTransactObject(*Target.Object) || !Target.Object->HasAnyObjectFlags(EObjectFlags::Transactional))
-			return std::unexpected("The target cannot participate in transaction history.");
-		return {};
-	}
-
-	auto PropertyEditor::BeginPropertyRecording(const FPropertyEditTarget& Target, std::string_view Description,
-		DTransactor& Transactor, bool bOpenScope, std::optional<FScopedTransaction>& Scope)
-		-> std::expected<void, std::string>
-	{
-		if (!GEditor || GEditor->GetTransactor() != &Transactor)
-			return std::unexpected("Property recording requires the active editor's transactor.");
-		if (bOpenScope)
-		{
-			Scope.emplace("ReflectedProperty", Description, Target.Object);
-			if (!Scope->IsOutstanding())
-				return std::unexpected("The reflected-property transactor rejected the edit scope.");
-		}
-		return EnrollPropertyTarget(Target);
-	}
-
 	auto PropertyEditor::FPropertyHandleBase::WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
 		FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>
 	{

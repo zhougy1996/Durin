@@ -76,11 +76,7 @@ namespace
 	public:
 
 		explicit FCountingTransaction(int& InValue, int InDelta = 1) : Value(InValue), Delta(InDelta) {}
-		auto GetDescription() const -> std::string_view override { return "Counting"; }
-		auto GetDetails() const -> std::string override
-		{
-			return "Counter changed";
-		}
+		auto ToString() const -> std::string override { return "Counting"; }
 		auto Revert(Durin::DObject*) -> void override
 		{
 			Value -= Delta;
@@ -103,7 +99,7 @@ namespace
 	public:
 
 		FControlledTransaction(int& InValue, FTransactionControl& InControl) : Value(InValue), Control(InControl) {}
-		auto GetDescription() const -> std::string_view override { return "Controlled"; }
+		auto ToString() const -> std::string override { return "Controlled"; }
 		auto Revert(Durin::DObject*) -> void override
 		{
 			if (Control.bFailUndo) throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation}));
@@ -138,7 +134,7 @@ namespace
 		{
 		}
 
-		auto GetDescription() const -> std::string_view override { return "Package Counting"; }
+		auto ToString() const -> std::string override { return "Package Counting"; }
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return Expired && *Expired; }
 		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { return Packages; }
 		auto Revert(Durin::DObject*) -> void override

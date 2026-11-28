@@ -143,27 +143,26 @@ namespace Durin
 	}
 
 	// Only a field explicitly requiring an exact starting state opts into this check.
-	// GenerateObjectDiff compares reference identities through each capture's tables.
 	auto FTransaction::FWholeObjectData::ValidateSource() const -> FTransactionCaptureResult
 	{
 		const auto& SourceState = SerializedObjectFlip ? *SerializedObjectFlip : *SerializedObject;
 		const auto& Source = SourceState.Observation;
 		auto* Object = Target.Get();
-		auto RequiresMatch = [&](FName Name) {
-			const auto* Field = Object->GetClass()->FindPropertyByName(Name);
-			return Field && Field->GetMetaData("ValidateTransactionSource") == "true";
-		};
-		if (!std::ranges::any_of(Source.SerializedTaggedData, [&](const auto& Tag) {
-			return Tag.bReflected && RequiresMatch(Tag.Name);
-		})) return {};
+		std::vector<FName> ProtectedProperties;
+		for (const auto& Tag : Source.SerializedTaggedData)
+		{
+			if (!Tag.bReflected) continue;
+			const auto* Field = Object->GetClass()->FindPropertyByName(Tag.Name);
+			if (Field && Field->GetMetaData("ValidateTransactionSource") == "true") ProtectedProperties.push_back(Tag.Name);
+		}
+		if (ProtectedProperties.empty()) return {};
 		const auto Policy = SourceState.GetSerializedCapture();
 		FDiffableObject Current;
 		if (auto Captured = CaptureSerializedObject(*Object, &Policy, &Current); !Captured) return std::unexpected(Captured.error());
-		auto Diff = DiffUtil::GenerateObjectDiff(Source, Current, {.bFullDiff = false,
-			.ShouldSkipProperty = [&](FName Name) { return !RequiresMatch(Name); }});
-		if (!Diff) return std::unexpected(Diff.error());
-		if (!Diff->ChangedProperties.empty())
-			return std::unexpected(std::format("Transaction source property '{}' changed outside history.", Diff->ChangedProperties.front().ToString()));
+		auto Changed = DiffUtil::FindFirstChangedProperty(Source, Current, ProtectedProperties);
+		if (!Changed) return std::unexpected(Changed.error());
+		if (!Changed->IsNone())
+			return std::unexpected(std::format("Transaction source property '{}' changed outside history.", Changed->ToString()));
 		return {};
 	}
 

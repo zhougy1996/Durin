@@ -96,7 +96,7 @@ namespace Durin::MaterialEditor
 			return Result;
 		}
 
-		auto CommitInputLink(DObject& Owner, DTransactor* Transactions, std::string Description,
+		auto CommitInputLink(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 			FMaterialExpressionCollection& Candidate, FMaterialRootInputs* Root,
 			DMaterialExpression* Expression, FMaterialExpressionInput& Slot, FMaterialExpressionInput Next,
 			std::vector<FMaterialExpressionFunctionInputBinding>& Bindings) -> FMaterialGraphCommandResult
@@ -104,7 +104,7 @@ namespace Durin::MaterialEditor
 			if (Root)
 			{
 				Slot = Next;
-				return CommitGraphEdit(Owner, Transactions, std::move(Description), Candidate, Root);
+				return CommitGraphEdit(Owner, Recording, std::move(Description), Candidate, Root);
 			}
 			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
 			{
@@ -114,13 +114,13 @@ namespace Durin::MaterialEditor
 				if (auto Valid = ValidateProposedGraph(Owner, Candidate, {}, CurrentRoot ? &*CurrentRoot : nullptr, nullptr); !Valid)
 					return Valid;
 				const std::array<DObject*, 2> Objects{&FMaterialExpressionEditing::GetCollectionOwner(Owner), Call};
-				return RecordGraphEdit(Owner, Transactions, std::move(Description), Objects, [&] {
+				return RecordGraphEdit(Owner, Recording, std::move(Description), Objects, [&] {
 					Call->FunctionInputs.swap(Bindings);
 					FMaterialExpressionEditing::GetExpressions(Owner).swap(Candidate.Expressions);
 					FMaterialExpressionEditing::ReconcileOwnership(Owner, {});
 				});
 			}
-			return CommitGraphEdit(Owner, Transactions, std::move(Description), Candidate, nullptr, {{&Slot, Next}});
+			return CommitGraphEdit(Owner, Recording, std::move(Description), Candidate, nullptr, {{&Slot, Next}});
 		}
 
 		auto MakeConstant(std::span<const float> Value, bool bTangentSpaceNormal) -> TStrongObjectPtr<DMaterialExpression>
@@ -161,7 +161,7 @@ namespace Durin::MaterialEditor
 		auto SetConstant(DObject* Owner, DMaterialExpression* Expression, uint32 Index, std::optional<EMaterialProperty> Property,
 			bool Enabled, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
-			return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+			return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 				if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
 				if (!Property && !IsExpressionMember(*Owner, Expression)) return RejectCommand("The input owner is unavailable.");
 				std::optional<FMaterialRootInputs> RootEdit;
@@ -177,13 +177,13 @@ namespace Durin::MaterialEditor
 					if (auto Valid = ValidateProposedGraph(Material, Material.GetExpressionCollection(), {}, &*RootEdit, nullptr); !Valid)
 						return Valid;
 					const std::array<DObject*, 1> Objects{Material.GetEditorOnlyData()};
-					return RecordGraphEdit(Material, Transactions, "Set Material Input Constant", Objects, [&] {
+					return RecordGraphEdit(Material, Recording, "Set Material Input Constant", Objects, [&] {
 						require(FMaterialExpressionEditing::SetRootInputs(Material, std::move(*RootEdit)));
 					});
 				}
 				auto Next = *Input.Numeric;
 				Next.UseConstant = Enabled;
-				return EditExpressionInputs(*Owner, Transactions, Enabled ? "Enable Input Constant" : "Use Definition Default", {Expression},
+				return EditExpressionInputs(*Owner, Recording, Enabled ? "Enable Input Constant" : "Use Definition Default", {Expression},
 					[&] { *Input.Numeric = std::move(Next); }, {}, {{Input.Numeric, Next}});
 			});
 		}
@@ -191,7 +191,7 @@ namespace Durin::MaterialEditor
 		auto WriteDefault(DObject* Owner, DMaterialExpression* Expression, FExpressionInputKey Key, std::optional<EMaterialProperty> Property,
 			FMaterialInputDefault Value, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
-			return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+			return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 				if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
 				if (!Property && !IsExpressionMember(*Owner, Expression)) return RejectCommand("The input owner is unavailable.");
 				std::optional<FMaterialRootInputs> Root;
@@ -219,18 +219,18 @@ namespace Durin::MaterialEditor
 						if (auto Valid = ValidateProposedGraph(Material, Material.GetExpressionCollection(), {}, &*Root, nullptr); !Valid)
 							return Valid;
 						const std::array<DObject*, 1> Objects{Material.GetEditorOnlyData()};
-						return RecordGraphEdit(Material, Transactions, "Edit Input Default", Objects, [&] {
+						return RecordGraphEdit(Material, Recording, "Edit Input Default", Objects, [&] {
 							require(FMaterialExpressionEditing::SetRootInputs(Material, std::move(*Root)));
 						});
 					}
 					if (auto Valid = ValidateGraphEdit(*Owner); !Valid) return Valid;
 					const std::array<DMaterialExpression*, 1> Objects{Call};
-					return EditExpressions(*Owner, Transactions, "Edit Input Default", Objects, [&] { Call->FunctionInputs.swap(Bindings); });
+					return EditExpressions(*Owner, Recording, "Edit Input Default", Objects, [&] { Call->FunctionInputs.swap(Bindings); });
 				}
 				auto Next = *Input.Numeric;
 				if (Components.empty()) Next.UseConstant = false;
 				else Next.SetConstant(Components);
-				return EditExpressionInputs(*Owner, Transactions, "Edit Input Default", {Expression},
+				return EditExpressionInputs(*Owner, Recording, "Edit Input Default", {Expression},
 					[&] { *Input.Numeric = std::move(Next); }, {}, {{Input.Numeric, Next}});
 			});
 		}
@@ -264,7 +264,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::PromoteInputToParameter(const FMaterialGraphPin* Pin, bool bShouldTransact)
 		-> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
 			auto* Material = Cast<DMaterial>(GetMaterialOrFunction());
 			if (!Material) return std::unexpected(RejectCommand("Input parameters require a base material."));
 			auto* Node = Pin ? Pin->GetOwningNode() : nullptr;
@@ -328,7 +328,7 @@ namespace Durin::MaterialEditor
 				SetNodeLayout(*Mask, X, Y);
 				Generated.push_back(Mask->Id);
 			}
-			auto Result = CommitInputLink(*Material, Transactions, "Promote Input Parameter", Candidate, Root ? &*Root : nullptr,
+			auto Result = CommitInputLink(*Material, Recording, "Promote Input Parameter", Candidate, Root ? &*Root : nullptr,
 				Expression, *Destination.Source, Next, Bindings);
 			if (!Result) return std::unexpected(std::move(Result));
 			return GetCreatedNodes(Generated);
@@ -337,7 +337,7 @@ namespace Durin::MaterialEditor
 
 	auto DMaterialGraphNode::ExtractInputDefault(const FMaterialGraphPin* Pin, bool bShouldTransact) -> TMaterialGraphResult<DMaterialGraphNode*>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<DMaterialGraphNode*> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<DMaterialGraphNode*> {
 			auto* Graph = ResolveInputGraph(Pin);
 			auto* Expression = GetMaterialExpression();
 			if (!Graph) return std::unexpected(RejectCommand("The input pin is unavailable."));
@@ -359,7 +359,7 @@ namespace Durin::MaterialEditor
 			SetNodeLayout(*Constant, View.Presentation.X - 320, View.Presentation.Y);
 			const auto Id = Constant->Id;
 			Candidate.Expressions.emplace_back(Constant.Get());
-			auto Result = CommitInputLink(Owner, Transactions, "Extract Input Node", Candidate, Root ? &*Root : nullptr,
+			auto Result = CommitInputLink(Owner, Recording, "Extract Input Node", Candidate, Root ? &*Root : nullptr,
 				Expression, *Input.Source, {Constant.Get()}, Bindings);
 			if (!Result) return std::unexpected(std::move(Result));
 			return Graph->GetCreatedNode(Id);
@@ -368,7 +368,7 @@ namespace Durin::MaterialEditor
 
 	auto DMaterialGraphNode::InlineInputNode(const FMaterialGraphPin* Pin, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto* Graph = ResolveInputGraph(Pin);
 			auto* Expression = GetMaterialExpression();
 			if (!Graph) return RejectCommand("The input pin is unavailable.");
@@ -429,7 +429,7 @@ namespace Durin::MaterialEditor
 					Objects.push_back(&FMaterialExpressionEditing::GetCollectionOwner(Owner));
 					Objects.push_back(Source);
 				}
-				return RecordGraphEdit(Owner, Transactions, "Inline Input Node", Objects, [&] {
+				return RecordGraphEdit(Owner, Recording, "Inline Input Node", Objects, [&] {
 					Call->FunctionInputs.swap(Bindings);
 					if (!bRetained)
 					{
@@ -441,7 +441,7 @@ namespace Durin::MaterialEditor
 			}
 			FProposedNumerics Numerics;
 			if (Numeric) Numerics.emplace(Input.Numeric, std::move(*Numeric));
-			return CommitGraphEdit(Owner, Transactions, "Inline Input Node", Candidate, Root ? &*Root : nullptr,
+			return CommitGraphEdit(Owner, Recording, "Inline Input Node", Candidate, Root ? &*Root : nullptr,
 				std::move(Links), {}, std::move(Numerics));
 		});
 	}

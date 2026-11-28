@@ -1,7 +1,5 @@
 #include "Viewport/TransformGizmoStateTarget.h"
 
-#include "Transactions/Transactor.h"
-
 namespace Durin
 {
 	void DTransformGizmoStateTarget::Initialize(DTransformProxy* InProxy, DTransactor* Transactions, std::string_view InAction)
@@ -14,12 +12,7 @@ namespace Durin
 	bool DTransformGizmoStateTarget::CanContinueWith(const DTransactor* Transactions) const
 	{
 		return !bCancelPending && Transactions == TransactionManager.Get()
-			&& (!(RecordingOperationId || GUndo) || OwnsRecording());
-	}
-
-	auto DTransformGizmoStateTarget::OwnsRecording() const -> bool
-	{
-		return RecordingOperationId && GUndo && GUndo->GetContext().OperationId == RecordingOperationId;
+			&& (Recording ? Recording->IsRecording() : !GUndo);
 	}
 
 	auto DTransformGizmoStateTarget::BeginUpdate() -> void
@@ -27,22 +20,24 @@ namespace Durin
 		auto* Transactions = TransactionManager.Get();
 		if (!Transactions) return;
 		const auto Description = Proxy->DescribeChange(Action);
-		if (GUndo || Transactions->Begin("TransformGizmo", Description) < 0)
+		if (GUndo)
 			throw std::runtime_error("Unable to begin the transform transaction.");
-		RecordingOperationId = GUndo->GetContext().OperationId;
+		Recording = std::make_unique<FScopedTransaction>(*Transactions, "TransformGizmo", Description);
+		if (!Recording->IsRecording())
+			throw std::runtime_error("Unable to begin the transform transaction.");
 		ChangeSource.emplace(*Proxy.Get(), Transactions->GetHistoryId(), Description);
 	}
 
 	auto DTransformGizmoStateTarget::EndUpdate() -> void
 	{
 		auto* Transactions = TransactionManager.Get();
-		if (Transactions && !OwnsRecording()) throw std::runtime_error("Transform transaction is no longer active.");
 		if (Transactions)
 		{
+			if (!Recording || !Recording->IsRecording()) throw std::runtime_error("Transform transaction is no longer active.");
 			if (bCancelPending || !Transactions->StoreUndo(Proxy.Get(), ChangeSource->EndChange()))
 				throw std::runtime_error("Unable to record the transform change.");
-			if (bCancelPending || !OwnsRecording()) throw std::runtime_error("Transform update interrupted.");
-			Transactions->End();
+			if (bCancelPending || !Recording->IsRecording()) throw std::runtime_error("Transform update interrupted.");
+			Recording.reset();
 		}
 		ReleaseGesture();
 	}
@@ -50,7 +45,7 @@ namespace Durin
 	void DTransformGizmoStateTarget::CancelUpdate()
 	{
 		bCancelPending = true;
-		if (auto* Transactions = TransactionManager.Get(); Transactions && OwnsRecording()) Transactions->Cancel();
+		if (Recording) Recording->Cancel();
 		if (GUndo) return;
 		if (Proxy && !Proxy->Restore()) return;
 		ReleaseGesture();
@@ -62,7 +57,7 @@ namespace Durin
 		if (Proxy) Proxy->EndTransformEditSequence();
 		Proxy.Reset();
 		TransactionManager.Reset();
-		RecordingOperationId = 0;
+		Recording.reset();
 		bCancelPending = false;
 	}
 }

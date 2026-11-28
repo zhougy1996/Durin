@@ -74,25 +74,25 @@ namespace Durin::MaterialEditor
 		std::span<const FMaterialGraphNodePresentation> Positions,
 		bool bShouldTransact, std::string* OutError) const -> bool
 	{
-		return WithGraphRecording(bShouldTransact, OutError, [&](DTransactor* Transactions) {
-			return MoveNodesInternal(Positions, Transactions, OutError);
+		return WithGraphRecording(bShouldTransact, OutError, [&](const FEditorTransactionAdmission& Recording) {
+			return MoveNodesInternal(Positions, Recording, OutError);
 		});
 	}
 
 	auto DMaterialGraph::MoveNodesInternal(
 		std::span<const FMaterialGraphNodePresentation> Positions,
-		DTransactor* Transactions, std::string* OutError) const -> bool
+		const FEditorTransactionAdmission& Recording, std::string* OutError) const -> bool
 	{
 		if (OutError) OutError->clear();
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 		if (Positions.empty()) return true;
 		if (Positions.size() > MaterialProgramMaxNodeCount + (GetRootNode() ? 1u : 0u))
 			return FailWithError(OutError, "The material graph move request exceeds the node bound.");
-		return CommitPositions(Positions, Transactions, false, "Move Material Nodes", OutError);
+		return CommitPositions(Positions, Recording, false, "Move Material Nodes", OutError);
 	}
 
 	auto DMaterialGraph::CommitPositions(std::span<const FMaterialGraphNodePresentation> Positions,
-		DTransactor* Transactions, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool
+		const FEditorTransactionAdmission& Recording, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool
 	{
 		auto& Asset = *Owner.Get();
 		auto* Material = Cast<DMaterial>(&Asset);
@@ -125,7 +125,7 @@ namespace Durin::MaterialEditor
 		std::vector<DObject*> Objects;
 		if (RootPosition) Objects.push_back(Material);
 		for (const auto& Change : Changes) Objects.push_back(Change.first);
-		const auto Result = RecordGraphObjects(Asset, Transactions, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
+		const auto Result = RecordGraphObjects(Asset, Recording, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
 			for (const auto& [Expression, Position] : Changes)
 			{
 				auto& Layout = Expression->EditorLayout;
@@ -333,12 +333,12 @@ namespace Durin::MaterialEditor
 		bool bShouldTransact, std::string* OutError) const -> bool
 	{
 		if (OutError) OutError->clear();
-		return WithGraphRecording(bShouldTransact, OutError, [&](DTransactor* Transactions) {
+		return WithGraphRecording(bShouldTransact, OutError, [&](const FEditorTransactionAdmission& Recording) {
 			if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 			auto Presentation = ReadGraphPresentation(*Owner.Get());
 			std::vector<FMaterialGraphNodePresentation> Positions;
 			if (!CalculateLayoutPositions(NodeIds, Presentation, Positions, OutError)) return false;
-			return CommitPositions(Positions, Transactions, true, "Layout Graph Nodes", OutError);
+			return CommitPositions(Positions, Recording, true, "Layout Graph Nodes", OutError);
 		});
 	}
 }

@@ -33,8 +33,8 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	template<class Command>
 	auto WithGraphRecording(bool bShouldTransact, Command&& Edit)
 	{
-		using Result = std::invoke_result_t<Command, DTransactor*>;
-		auto Admission = ResolveEditorTransactor(bShouldTransact);
+		using Result = std::invoke_result_t<Command, const FEditorTransactionAdmission&>;
+		auto Admission = FEditorTransactionAdmission::Resolve(bShouldTransact);
 		if (Admission) return Edit(*Admission);
 		auto Failure = RejectCommand(std::move(Admission.error()));
 		if constexpr (std::is_same_v<Result, FMaterialGraphCommandResult>) return Failure;
@@ -44,13 +44,13 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	template<class Command>
 	auto WithGraphRecording(bool bShouldTransact, std::string* OutError, Command&& Edit) -> bool
 	{
-		auto Admission = ResolveEditorTransactor(bShouldTransact);
+		auto Admission = FEditorTransactionAdmission::Resolve(bShouldTransact);
 		if (!Admission) return FailWithError(OutError, Admission.error());
 		return Edit(*Admission);
 	}
 
 	// Configuration publishes its own change and may reject the write.
-	auto RecordGraphObjects(DObject& Owner, DTransactor* Transactions, std::string_view Description,
+	auto RecordGraphObjects(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string_view Description,
 		std::span<DObject* const> Objects, bool bBatchGraphChanges,
 		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult;
 

@@ -29,27 +29,15 @@ namespace Durin
 
 	namespace DiffUtil
 	{
-		enum class EGetDiffableObjectMode : uint8 { SerializeObject, SerializeProperties };
-		struct FGetDiffableObjectOptions
-		{
-			EGetDiffableObjectMode ObjectSerializationMode = EGetDiffableObjectMode::SerializeObject;
-		};
-		struct FGenerateObjectDiffOptions
-		{
-			bool bFullDiff = true;
-			std::function<bool(FName)> ShouldSkipProperty;
-		};
 		COREDOBJECT_API auto PrepareObjectReplacement(const FDiffableObject& Source,
 			const FObjectReplacementMap& Map) -> std::expected<FDiffableObject, std::string>;
 		// Observe a live object under its recorded serialization policy.
 		COREDOBJECT_API auto GetDiffableObject(DObject& Object,
 			const FSerializedObjectCapture* CapturePolicy = nullptr) -> std::expected<FDiffableObject, std::string>;
-		// Properties-only observation includes generated references that ordinary
-		// replay excludes. It is never an object transfer/replay payload.
-		COREDOBJECT_API auto GetDiffableObject(DObject& Object, FGetDiffableObjectOptions Options)
-			-> std::expected<FDiffableObject, std::string>;
+		// Returns NAME_None when the selected recorded properties match the current capture.
+		COREDOBJECT_API auto FindFirstChangedProperty(const FDiffableObject& Recorded, const FDiffableObject& Current,
+			std::span<const FName> Properties) -> std::expected<FName, std::string>;
 		// An identity-only pending-kill observation compares restored data against the native template.
-		COREDOBJECT_API auto GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject,
-			const FGenerateObjectDiffOptions& Options = {}) -> std::expected<FTransactionObjectChange, std::string>;
+		COREDOBJECT_API auto GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject) -> std::expected<FTransactionObjectChange, std::string>;
 	}
 }

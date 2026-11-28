@@ -20,9 +20,14 @@ run on the game thread under CoreDObject's synchronous collection contract.
 
 ## Custom Replay Results
 
-Undo calls Revert and Redo calls Apply on already-recorded commands.
-Any command reporting expiry through `HasExpired` makes its entire entry ineligible. During execution
-the buffer reports a command error or exception as a terminal fault. A domain
+Undo calls Revert and Redo calls Apply on already-recorded commands. Both
+directions execute a swap change and install its inverse in the same record.
+The inverse supplies its own references, expiration, description and size.
+Affected-package checkpoints remain bound to the original edit. Declare any
+additional modified packages when recording the first swap change so they can be
+captured before replay. Any custom change reporting expiry through `HasExpired`
+makes its entire entry ineligible. During execution the buffer reports a change
+error or exception as a terminal fault. A domain
 error's recovery flag does not change the buffer's behavior.
 See [replay outcomes](Transactors.md#replay-outcomes).
 
@@ -115,7 +120,7 @@ component and attachment state for
 [native construction](../../../Runtime/World/NativeConstruction.md#transaction-reconstruction).
 
 An always-serialized reflected property marked `ValidateTransactionSource=true` opts into Durin's
-checked replay preflight. Undo compares the live property's tagged bytes to the
+checked replay preflight. The first differing protected field identifies the refusal. Undo compares the live property's tagged bytes to the
 recorded after side and Redo compares them to the before side. The check runs
 before replay callbacks and writes. Material and function expression collections
 use this for ordered membership, including the case where a different live

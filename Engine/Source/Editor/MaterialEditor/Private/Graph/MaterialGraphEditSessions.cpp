@@ -23,7 +23,7 @@ namespace Durin::MaterialEditor
 		TWeakObjectPtr<DMaterialGraph> Graph;
 		std::unordered_set<FGuid> NodeIds;
 		std::vector<FMaterialGraphNodePresentation> Draft;
-		DTransactor* Transactions = nullptr;
+		FEditorTransactionAdmission Recording;
 		uint64 AuthoredRevision = 0;
 		bool bActive = false;
 	};
@@ -49,7 +49,7 @@ namespace Durin::MaterialEditor
 		}
 		Impl->Graph = &Graph;
 		Impl->Draft.clear();
-		Impl->Transactions = Transactions;
+		Impl->Recording = Transactions ? FEditorTransactionAdmission(*Transactions) : FEditorTransactionAdmission{};
 		Impl->AuthoredRevision = GraphSemanticRevision(*Owner);
 		Impl->bActive = true;
 		return {};
@@ -95,7 +95,7 @@ namespace Durin::MaterialEditor
 		const auto Validated = Apply({});
 		if (!Validated) return std::unexpected(Validated.error());
 		std::string Error;
-		if (!Impl->Graph.Get()->MoveNodesInternal(Impl->Draft, Impl->Transactions, &Error)) return std::unexpected(std::move(Error));
+		if (!Impl->Graph.Get()->MoveNodesInternal(Impl->Draft, Impl->Recording, &Error)) return std::unexpected(std::move(Error));
 		Cancel();
 		return {};
 	}

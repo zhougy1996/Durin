@@ -4,13 +4,12 @@
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/StrongObjectPtr.h"
 #include "LevelEditorAPI.h"
+#include "Transactions/Transactor.h"
 #include "Viewport/TransformProxy.h"
 #include "TransformGizmoStateTarget.gen.h"
 
 namespace Durin
 {
-	class DTransactor;
-
 	// Transaction and restore lifetime for one transform gesture.
 	DCLASS(NoClassDefaultObject)
 	class DTransformGizmoStateTarget : public DObject
@@ -27,13 +26,12 @@ namespace Durin
 		bool IsCancelPending() const { return bCancelPending; }
 
 	private:
-		bool OwnsRecording() const;
 		void ReleaseGesture();
 		TStrongObjectPtr<DTransformProxy> Proxy;
 		std::optional<FTransformProxyChangeSource> ChangeSource;
+		std::unique_ptr<FScopedTransaction> Recording;
 		TWeakObjectPtr<DTransactor> TransactionManager;
 		std::string Action;
-		uint64 RecordingOperationId = 0;
 		bool bCancelPending = false;
 	};
 }

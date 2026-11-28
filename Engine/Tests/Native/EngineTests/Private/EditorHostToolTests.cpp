@@ -294,84 +294,43 @@ namespace Durin::MainFrame
 
 namespace Durin::MainFrame
 {
-	TEST(FNotificationPresentationTests, HistoryActionsRespectBarriersAndNeverReplayAReplacementHead)
+	TEST(FNotificationPresentationTests, HistoryNotificationsShowResultsWithoutActions)
 	{
-		class FChange final : public FCommandChange
+		class FHistoryTestChange final : public FCommandChange
 		{
 		public:
-			FChange(int& InValue, int InDelta, std::string_view InDescription, const bool* InExpired = nullptr)
-				: Value(InValue), Delta(InDelta), Description(InDescription), Expired(InExpired) {}
-			auto Apply(Durin::DObject*) -> void override { Value += Delta; }
-			auto Revert(Durin::DObject*) -> void override { Value -= Delta; }
-			auto GetDescription() const -> std::string_view override { return Description; }
-			auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return Expired && *Expired; }
+			explicit FHistoryTestChange(int& InValue) : Value(InValue) {}
+			auto Apply(Durin::DObject*) -> void override { ++Value; }
+			auto Revert(Durin::DObject*) -> void override { --Value; }
+			auto ToString() const -> std::string override { return "Edit test value"; }
 		private:
 			int& Value;
-			int Delta;
-			std::string_view Description;
-			const bool* Expired;
 		};
 
 		int Value = 0;
-		bool bExpired = false;
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Tests::FTestTransactorOwner History;
 		FNotificationManager Notifications;
 		FEditorNotificationOverlay Overlay;
 		Overlay.Tick(Notifications, *History);
-		auto Publish = [&] {
+
+		auto ExpectNotice = [&](std::string_view Message, ENotificationType Type) {
 			Notifications.Tick(0);
-		};
-		auto Find = [&](std::string_view Message) -> const FNotification* {
 			const auto& Entries = Notifications.GetHistory();
-			const auto It = std::ranges::find(Entries, Message, &FNotification::Message);
-			return It == Entries.end() ? nullptr : &*It;
+			const auto Notice = std::ranges::find(Entries, Message, &FNotification::Message);
+			ASSERT_NE(Notice, Entries.end());
+			EXPECT_EQ(Notice->Type, Type);
+			EXPECT_FALSE(Notice->Action);
+			EXPECT_FALSE(Notifications.InvokeAction(Notice->Id));
 		};
-
-		const auto First = Durin::Tests::RecordTestEdit(*History, std::make_unique<FChange>(Value, 1, "First"));
-		ASSERT_TRUE(First);
-		Publish();
-		const auto* FirstNotice = Find("First");
-		ASSERT_TRUE(FirstNotice && FirstNotice->Action);
-		const auto FirstUndo = *FirstNotice->Action;
-		const auto FirstNoticeId = FirstNotice->Id;
-		ASSERT_TRUE(FirstUndo.IsEnabled());
-		History->SetUndoBarrier();
-		EXPECT_EQ(History->GetUndoContext().TransactionId, 0u);
-		EXPECT_FALSE(Notifications.InvokeAction(FirstNoticeId));
-		FirstUndo.Invoke();
-		EXPECT_EQ(Value, 1);
-
-		const auto Middle = Durin::Tests::RecordTestEdit(*History, std::make_unique<FChange>(Value, 10, "Middle", &bExpired));
-		ASSERT_TRUE(Middle);
-		Publish();
-		const auto* MiddleNotice = Find("Middle");
-		ASSERT_TRUE(MiddleNotice && MiddleNotice->Action);
-		const auto OldUndo = *MiddleNotice->Action;
-		const auto Last = Durin::Tests::RecordTestEdit(*History, std::make_unique<FChange>(Value, 100, "Last"));
-		ASSERT_TRUE(Last);
+		ASSERT_NE(Durin::Tests::RecordTestEdit(*History, std::make_unique<FHistoryTestChange>(Value)), 0u);
+		ExpectNotice("Edit test value", ENotificationType::Success);
 		ASSERT_TRUE(History->Undo());
-		ASSERT_TRUE(History->Undo());
-		Publish();
-		const auto* MiddleRedoNotice = Find("Undid Middle");
-		ASSERT_TRUE(MiddleRedoNotice && MiddleRedoNotice->Action);
-		const auto OldRedo = *MiddleRedoNotice->Action;
-		ASSERT_TRUE(OldRedo.IsEnabled());
-
-		bExpired = true;
-		EXPECT_EQ(History->GetRedoContext().TransactionId, Middle);
-		EXPECT_TRUE(OldRedo.IsEnabled());
-		OldRedo.Invoke();
-		EXPECT_EQ(Value, 1);
-		EXPECT_EQ(History->GetRedoContext().TransactionId, Middle);
-		History->RemoveUndoBarrier();
-		EXPECT_EQ(History->GetUndoContext().TransactionId, First);
-		EXPECT_FALSE(OldUndo.IsEnabled());
-		OldUndo.Invoke();
-		EXPECT_EQ(Value, 1);
-		EXPECT_EQ(History->GetUndoContext().TransactionId, First);
+		ExpectNotice("Undid Edit test value", ENotificationType::Info);
+		EXPECT_EQ(Value, 0);
 		ASSERT_TRUE(History->Redo());
-		EXPECT_EQ(Value, 101);
+		ExpectNotice("Redid Edit test value", ENotificationType::Success);
+		EXPECT_EQ(Value, 1);
 	}
 
 	TEST(FNotificationPresentationTests, UnknownProgressHasNoFabricatedPercentage)

@@ -11,7 +11,7 @@
 
 namespace Durin
 {
-	class FCommandChange;
+	class FChange;
 	class FTransformProxyChange;
 
 	// The binding is fixed for the lifetime of this proxy.
@@ -79,7 +79,7 @@ namespace Durin
 	public:
 		LEVELEDITOR_API FTransformProxyChangeSource(DTransformProxy& InProxy, uint64 HistoryId, std::string Description);
 		LEVELEDITOR_API ~FTransformProxyChangeSource();
-		LEVELEDITOR_API auto EndChange() -> std::unique_ptr<FCommandChange>;
+		LEVELEDITOR_API auto EndChange() -> std::unique_ptr<FChange>;
 
 	private:
 		DTransformProxy& Proxy;

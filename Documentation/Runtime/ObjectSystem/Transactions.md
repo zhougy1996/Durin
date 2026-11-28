@@ -15,8 +15,16 @@ CoreDObject or an editor module to define a transaction or custom change.
 The editor owns the active recorder and application history, as described in
 [Transactors](../../Editor/Architecture/Transactions/Transactors.md).
 
-`Misc/Transaction.h` owns `FCommandChange`,
-transaction context and operation identity allocation. The public `ITransaction::Apply()` runs a complete replay and returns void. Undo calls `Revert(Target)` and Redo calls `Apply(Target)` with the target resolved by the record. An execution fault terminates replay with the transaction and record diagnostic.
+`Misc/Transaction.h` owns `FChange`, its `FCommandChange` and `FSwapChange`
+specializations, transaction context and operation identity allocation.
+The public `ITransaction::Apply()` runs a complete replay and returns void.
+Undo calls `Revert(Target)` and Redo calls `Apply(Target)` on command changes.
+Both directions call `Execute(Target)` on swap changes and replace the stored
+change with its non-null swap inverse. An execution fault terminates replay with
+the transaction and record diagnostic.
+Both recording interfaces take ownership of an `FChange`. A change can supply
+a diagnostic description with `ToString()`. This query leaves the change,
+edited objects, and history untouched.
 Object listeners receive `ETransactionObjectEventType::UndoRedo` for both directions.
 A custom change implements HasExpired when its target or dependencies can
 become unavailable. A command reporting expiry makes the entire history entry ineligible for that replay.
@@ -129,13 +137,9 @@ operation or annotation. Capture output and observations retain their exact hard
 edges through an enclosing collector owner. There is no mixed runtime object-state
 coordinator.
 
-`FGetDiffableObjectOptions::ObjectSerializationMode` selects UE-shaped
-`SerializeObject` or `SerializeProperties` observation. The default keeps the
-ordinary virtual Serialize path and shared undo allocations. Properties-only
-observation uses the same archive/property machinery but bypasses native
-Serialize overrides and includes references to generated components. It is not
-a historical transfer payload. The properties-only writer records reference paths directly. Ordinary undo
-excludes construction-owned references.
+Observations use the ordinary virtual `Serialize` path and its frozen field policy.
+Strong and weak references use their respective capture tables. Field comparison
+resolves local indices to object identities across the two captures.
 
 `FDiffableObject::TryGetAllocatedSize` accounts its actual retained identity,
 shared transfer allocations and tagged-range capacity. It shares the transfer
@@ -183,17 +187,15 @@ reports actual changed reflected member names and compares the remaining native
 stream, including unnamed bytes. Reflected lengths may change without inventing
 native changes; overlapping or out-of-bounds ranges fail. Full diff compares Name,
 flags, direct Outer and package metadata; owned ancestor path text remains capture
-context. Partial diff excludes metadata and compares shared tagged properties.
-`ShouldSkipProperty` filters reflected results, never native data. Opaque annotation
-changes and editor presence remain distinct from serialized field changes.
+context. Source preflight compares the selected recorded reflected members in
+order supplied by the caller and reports the first mismatch. It uses
+the same reference identities and checked field ranges as the full event diff.
 
 Resurrection reports the historical identity and compares the live tagged and
 native data with its template in the owning native default graph. References to
 corresponding graph nodes compare equal. If the owning graph cannot be matched, the object uses its published
 class default. An object without a template compares against empty data.
 Template observation is read-only and requires no transactional flag.
-Engine annotations separately establish generated-component logical identity
-with the shared instance-source matcher before comparing properties-only data.
 
 Annotations may implement a pure `Validate` preflight for retained participants;
 the default succeeds. Validation failures and exceptions reject replay before

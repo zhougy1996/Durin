@@ -5,7 +5,6 @@
 #include "Notifications/Notification.h"
 #include "Transactions/Transaction.h"
 #include "Icons/FontAwesomeIcons.h"
-#include "Logging/LogMacros.h"
 #include "MonaImGui.h"
 #include "Profiling/Profiling.h"
 
@@ -140,14 +139,14 @@ namespace Durin::MainFrame
 			if (State != ETransactionStateEventType::PostTransactionFinalized) return;
 			const auto Head = Transactions.GetUndoContext(false);
 			if (Head.TransactionId == Context.TransactionId)
-				PublishTransaction(Notifications, Transactions, Context, Head.Description, false, true);
+				PublishTransaction(Notifications, Head.Description, false, true);
 		});
 		UndoHandle = Transactions.OnUndo().AddLambda([&](const auto& Context, bool Succeeded) {
-			PublishTransaction(Notifications, Transactions, Context,
+			PublishTransaction(Notifications,
 				Succeeded ? std::format("Undid {}", Context.Description) : "Failed to undo", true, Succeeded);
 		});
 		RedoHandle = Transactions.OnRedo().AddLambda([&](const auto& Context, bool Succeeded) {
-			PublishTransaction(Notifications, Transactions, Context,
+			PublishTransaction(Notifications,
 				Succeeded ? std::format("Redid {}", Context.Description) : "Failed to redo", false, Succeeded);
 		});
 	}
@@ -469,12 +468,11 @@ namespace Durin::MainFrame
 		ImGui::End();
 	}
 
-	auto FEditorNotificationOverlay::PublishTransaction(FNotificationManager& Notifications, DTransactor& Transactions,
-		const FTransactionContext& Context, std::string Message, bool bOffersRedo, bool bSucceeded) -> void
+	auto FEditorNotificationOverlay::PublishTransaction(FNotificationManager& Notifications,
+		std::string Message, bool bUndo, bool bSucceeded) -> void
 	{
 		FNotificationDesc Desc;
 		Desc.Message = std::move(Message);
-		Desc.Details = Context.Details;
 		if (!bSucceeded)
 		{
 			Desc.Type = ENotificationType::Error;
@@ -482,27 +480,8 @@ namespace Durin::MainFrame
 			Notifications.Post(std::move(Desc));
 			return;
 		}
-		Desc.Type = bOffersRedo ? ENotificationType::Info : ENotificationType::Success;
+		Desc.Type = bUndo ? ENotificationType::Info : ENotificationType::Success;
 		Desc.Presentation = ENotificationPresentation::StatusBar;
-		const FTransactionId Id = Context.TransactionId;
-		const FObjectKey Source(&Transactions);
-		FNotificationAction Action;
-		Action.Label = bOffersRedo ? "Redo" : "Undo";
-		Action.IsEnabled = [Source, Id, bOffersRedo] {
-			const auto* Transactor = Cast<DTransactor>(ResolveObjectKey(Source));
-			return Transactor && Id != 0 && (bOffersRedo ? Transactor->GetRedoContext() : Transactor->GetUndoContext()).TransactionId == Id;
-		};
-		Action.Invoke = [Source, Id, bOffersRedo] {
-			auto* Transactor = Cast<DTransactor>(ResolveObjectKey(Source));
-			if (!Transactor) return;
-			std::string Error;
-			const bool bApplied = bOffersRedo
-				? Transactor->RedoExpected(Id, &Error) : Transactor->UndoExpected(Id, &Error);
-			if (!bApplied)
-				DURIN_ERROR("Unable to apply notification history action: {}",
-					Error);
-		};
-		Desc.Action = std::move(Action);
 		Notifications.Post(std::move(Desc));
 	}
 }

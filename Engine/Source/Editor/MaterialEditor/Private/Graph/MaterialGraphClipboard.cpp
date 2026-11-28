@@ -75,7 +75,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::Paste(const FMaterialGraphClipboardPayload& Payload,
 		int32 X, int32 Y, bool bShouldTransact) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
 			if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 			if (Payload.SchemaVersion != CurrentMaterialGraphClipboardSchemaVersion)
@@ -198,7 +198,7 @@ namespace Durin::MaterialEditor
 					Root->Attributes.Connect(Payload.AggregateSurface.OutputIndex, Source->second);
 				}
 			}
-			auto Result = CommitGraphEdit(*Owner.Get(), Transactions, "Paste Graph Nodes", Candidate, Root ? &*Root : nullptr);
+			auto Result = CommitGraphEdit(*Owner.Get(), Recording, "Paste Graph Nodes", Candidate, Root ? &*Root : nullptr);
 			if (!Result) return std::unexpected(std::move(Result));
 			return GetCreatedNodes(Generated);
 		});
@@ -207,7 +207,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::DuplicateNodes(std::span<const FGuid> NodeIds,
 		int32 OffsetX, int32 OffsetY, bool bShouldTransact) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor*) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission&) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>> {
 			FMaterialGraphClipboardPayload Payload;
 			std::string Error;
 			if (!CopySelection(NodeIds, Payload, &Error))
@@ -242,7 +242,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::CutSelection(std::span<const FGuid> NodeIds,
 		FMaterialGraphClipboardPayload& OutPayload, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor*) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission&) -> FMaterialGraphCommandResult {
 			std::string Error;
 			if (!CopySelection(NodeIds, OutPayload, &Error))
 			{

@@ -299,22 +299,6 @@ TEST(FTransactionDiffTests, ResurrectionWithoutAClassDefaultReportsLiveData)
 	EXPECT_FALSE(std::ranges::contains(Change->ChangedProperties, FName("Ignored")));
 }
 
-TEST(FTransactionDiffTests, PropertiesOnlyObservationBypassesNativeSerialization)
-{
-	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "PropertiesOnlyDiff"));
-	std::vector<std::string> Trace; Object->CaptureTrace = &Trace;
-	const DiffUtil::FGetDiffableObjectOptions Options{DiffUtil::EGetDiffableObjectMode::SerializeProperties};
-	auto Before = DiffUtil::GetDiffableObject(*Object, Options); ASSERT_TRUE(Before);
-	Object->Count = 9; Object->RawNative = 8;
-	auto After = DiffUtil::GetDiffableObject(*Object, Options); ASSERT_TRUE(After);
-	auto Changes = DiffUtil::GenerateObjectDiff(*Before, *After); ASSERT_TRUE(Changes);
-	EXPECT_EQ(Changes->ChangedProperties, std::vector<FName>{"Count"}); EXPECT_FALSE(Changes->bNonPropertyDataChanged);
-	EXPECT_TRUE(Trace.empty()); EXPECT_TRUE(CaptureSerializedObject(*Object));
-	EXPECT_EQ(Trace, std::vector<std::string>{"serialize"}); Object->CaptureTrace = nullptr;
-}
-
-
 TEST(FTransactionDiffTests, DiffRejectsIncompatibleTargetsAndNativeSchemas)
 {
 	Testing::InitializeDObjectSystemForTests();
@@ -389,17 +373,21 @@ TEST(FTransactionDiffTests, LargeObservationsShareTransferStorageAndReleasePrevi
 	RecordProperty("captures", "32");
 }
 
-TEST(FTransactionDiffTests, PartialDiffSkipsMetadataAndFiltersOnlyReflectedProperties)
+TEST(FTransactionDiffTests, SourceComparisonReportsFirstSelectedMismatchAndIgnoresUnselectedChanges)
 {
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "PartialObservation"));
 	auto Before = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Before);
+	const auto InitialSession = Object->Session;
 	Object->Rename("PartialObservationRenamed"); Object->Count = 3; Object->Session = 4; Object->RawNative = 9;
 	auto After = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(After);
-	auto Changes = DiffUtil::GenerateObjectDiff(*Before, *After, {.bFullDiff = false,
-		.ShouldSkipProperty = [](FName Name) { return Name != FName("Session"); }}); ASSERT_TRUE(Changes);
-	EXPECT_FALSE(Changes->bNameChanged); EXPECT_TRUE(Changes->bNonPropertyDataChanged);
-	EXPECT_EQ(Changes->ChangedProperties, (std::vector<FName>{"Session"}));
+	const std::array Selected{FName("Session"), FName("Count")};
+	auto Changed = DiffUtil::FindFirstChangedProperty(*Before, *After, Selected);
+	ASSERT_TRUE(Changed); EXPECT_EQ(*Changed, Selected.front());
+	Object->Session = InitialSession;
+	auto Restored = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Restored);
+	auto Match = DiffUtil::FindFirstChangedProperty(*Before, *Restored, std::span(Selected).first(1));
+	ASSERT_TRUE(Match); EXPECT_TRUE(Match->IsNone());
 }
 
 TEST(FTransactionDiffTests, InvalidAndOverlappingTaggedRangesRejectComparison)

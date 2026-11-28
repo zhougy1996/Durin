@@ -62,7 +62,7 @@ namespace
 		{
 		}
 
-		auto GetDescription() const -> std::string_view override { return "Edit Asset"; }
+		auto ToString() const -> std::string override { return "Edit Asset"; }
 		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override
 		{
 			return Package;

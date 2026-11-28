@@ -510,7 +510,7 @@ TEST(FViewportStatisticsOverlayTests, AlignsWithHudSurfaceAndSuppressesUnreadabl
 	ImGui::DestroyContext(Context);
 }
 
-TEST(FEditorTransactionManagerTests, UsesStableIdsAndRejectsStaleUndoRequests)
+TEST(FEditorTransactionManagerTests, UndoAndRedoPreserveStableHistoryIds)
 {
 	int Value = 0;
 	Durin::Tests::FTestTransactorOwner Manager;
@@ -523,18 +523,14 @@ TEST(FEditorTransactionManagerTests, UsesStableIdsAndRejectsStaleUndoRequests)
 	const ::Durin::FTransactionId SecondId = Manager->GetUndoContext().TransactionId;
 	ASSERT_NE(SecondId, FirstId);
 
-	EXPECT_FALSE(Manager->UndoExpected(0));
-	EXPECT_FALSE(Manager->UndoExpected(FirstId));
 	EXPECT_EQ(Value, 2);
-	ASSERT_TRUE(Manager->UndoExpected(SecondId));
+	ASSERT_TRUE(Manager->Undo());
 	EXPECT_EQ(Value, 1);
 	EXPECT_TRUE(Manager->CanRedo());
-	EXPECT_TRUE(Manager->GetRedoContext().TransactionId == SecondId);
-	EXPECT_FALSE(Manager->RedoExpected(0));
-	ASSERT_TRUE(Manager->RedoExpected(SecondId));
+	ASSERT_EQ(Manager->GetRedoContext().TransactionId, SecondId);
+	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Value, 2);
-	EXPECT_TRUE(Manager->GetUndoContext().TransactionId == SecondId);
-
+	EXPECT_EQ(Manager->GetUndoContext().TransactionId, SecondId);
 }
 
 TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectingThePhysicalHead)
@@ -557,18 +553,20 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_TRUE(Manager->CanUndo());
 	EXPECT_EQ(Manager->GetUndoContext().TransactionId, Middle);
-	EXPECT_FALSE(Manager->UndoExpected(First));
+	EXPECT_FALSE(Manager->Undo());
+	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Middle);
 	Manager->RemoveUndoBarrier();
-	EXPECT_FALSE(Manager->UndoExpected(Middle));
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_EQ(Value, 10);
 
 	// The command owns expiry and may become available in the opposite direction.
 	Expired = false;
-	ASSERT_TRUE(Manager->RedoExpected(First));
+	ASSERT_EQ(Manager->GetRedoContext().TransactionId, First);
+	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Middle);
-	ASSERT_TRUE(Manager->RedoExpected(Middle));
-	ASSERT_TRUE(Manager->RedoExpected(Last));
+	ASSERT_TRUE(Manager->Redo());
+	ASSERT_EQ(Manager->GetRedoContext().TransactionId, Last);
+	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Value, 22);
 }
 
@@ -581,7 +579,7 @@ TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPositio
 	{
 	public:
 		FExpiredChange(DTransactor& InBuffer, std::vector<size_t>& InCounts) : Buffer(InBuffer), Counts(InCounts) {}
-		auto GetDescription() const -> std::string_view override { return "Expired"; }
+		auto ToString() const -> std::string override { return "Expired"; }
 		auto Apply(Durin::DObject*) -> void override {}
 		auto Revert(Durin::DObject*) -> void override {}
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override
@@ -633,12 +631,10 @@ TEST(FEditorTransactionManagerTests, ExpiredCommandSkipsWholeGroupAndPreservesPa
 	ASSERT_EQ(Value, 111);
 	ExpiredPackage->ClearDirty();
 	Expired = true;
-	EXPECT_FALSE(Manager->UndoExpected(Group));
 	EXPECT_EQ(Manager->GetUndoContext().TransactionId, Group);
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_EQ(Value, 11);
 	ASSERT_TRUE(Manager->Redo());
-	EXPECT_FALSE(Manager->RedoExpected(Group));
 	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Group);
 	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Value, 1111);
@@ -670,13 +666,12 @@ TEST(FEditorTransactionManagerTests, NewCommitReplacesRedoBranchAndResetClearsUn
 	Durin::Tests::FTestTransactorOwner Manager;
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
 	EXPECT_EQ(Value, 1);
-	const ::Durin::FTransactionId OldId = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_EQ(Value, 0);
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 2)));
 	EXPECT_EQ(Value, 2);
 	EXPECT_FALSE(Manager->CanRedo());
-	EXPECT_FALSE(Manager->RedoExpected(OldId));
+	EXPECT_FALSE(Manager->Redo());
 
 	Manager->Reset();
 	EXPECT_FALSE(Manager->CanUndo());

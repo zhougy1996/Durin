@@ -18,8 +18,7 @@ namespace
 		~FManagementProbeChange() override { if (OnDestroy) OnDestroy(); }
 		auto Apply(Durin::DObject*) -> void override {}
 		auto Revert(Durin::DObject*) -> void override {}
-		auto GetDescription() const -> std::string_view override { return "Management probe"; }
-		auto GetDetails() const -> std::string override { if (OnDetails) OnDetails(); return "Management probe details"; }
+		auto ToString() const -> std::string override { if (OnDescribe) OnDescribe(); return "Management probe"; }
 		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { if (OnPackages) OnPackages(); return {}; }
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
@@ -34,7 +33,39 @@ namespace
 		std::function<void()> OnInspect;
 		std::function<void()> OnDestroy;
 		std::function<void()> OnMeasure;
-		std::function<void()> OnDetails, OnPackages;
+		std::function<void()> OnDescribe, OnPackages;
+	};
+
+	class FSwapValueChange final : public Durin::FSwapChange
+	{
+	public:
+		explicit FSwapValueChange(int InValue) : Value(InValue) {}
+
+		auto Execute(Durin::DObject* Target) -> std::unique_ptr<Durin::FChange> override
+		{
+			auto& Participant = *Durin::Cast<DTransactionRecordParticipant>(Target);
+			return std::make_unique<FSwapValueChange>(std::exchange(Participant.Value, Value));
+		}
+
+		auto ToString() const -> std::string override { return std::to_string(Value); }
+
+	private:
+		int Value;
+	};
+
+	class FInvalidSwapChange final : public Durin::FSwapChange
+	{
+	public:
+		explicit FInvalidSwapChange(bool bInNullInverse) : bNullInverse(bInNullInverse) {}
+		auto Execute(Durin::DObject*) -> std::unique_ptr<Durin::FChange> override
+		{
+			if (bNullInverse) return nullptr;
+			return std::make_unique<FManagementProbeChange>();
+		}
+		auto ToString() const -> std::string override { return "Invalid swap"; }
+
+	private:
+		bool bNullInverse;
 	};
 
 	auto RecordPair(Durin::DTransactor& Buffer, DTransactionRecordParticipant& First,
@@ -159,7 +190,7 @@ TEST(FTransBufferTests, AdmissionFailurePreservesHistoryAndOwningScope)
 	}
 }
 
-TEST(FTransBufferTests, ReplayDetailsFailurePreservesModelAndCursor)
+TEST(FTransBufferTests, CustomDescriptionsAreReadOnlyOnDemand)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -170,22 +201,74 @@ TEST(FTransBufferTests, ReplayDetailsFailurePreservesModelAndCursor)
 	auto Change = std::make_unique<FManagementProbeChange>();
 	auto* Probe = Change.get();
 	ASSERT_TRUE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::move(Change)));
+	int Queries = 0;
+	Probe->OnDescribe = [&] { ++Queries; };
 	ASSERT_TRUE(Scope.End());
 	const auto Id = Buffer->GetUndoContext().TransactionId;
-	int Queries = 0;
-	Probe->OnDetails = [&] { ++Queries; throw std::runtime_error("Replay detail failure"); };
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Value, 0);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Id);
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, 0u);
 	ASSERT_TRUE(Buffer->Redo());
-	EXPECT_EQ(Queries, 2);
+	EXPECT_EQ(Queries, 0);
+	ASSERT_NE(Buffer->GetTransaction(0), nullptr);
+	EXPECT_EQ(Buffer->GetTransaction(0)->GetDescription(), "Test custom change\nManagement probe");
+	EXPECT_EQ(Queries, 1);
 	EXPECT_EQ(Value, 1);
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, 0u);
 	EXPECT_TRUE(Buffer->CanTransact());
 	EXPECT_FALSE(Buffer->IsActive());
 	EXPECT_EQ(GUndo, nullptr);
+}
+
+TEST(FTransBufferTests, SwapChangesReplaceTheirInverseInMixedReplayOrder)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "SwapTarget"));
+	Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Mixed edit"});
+	Target->Value = 10;
+	ASSERT_TRUE(Buffer->StoreUndo(Target.Get(), std::make_unique<FSwapValueChange>(0)));
+	Target->Value = 30;
+	ASSERT_TRUE(Buffer->StoreUndo(Target.Get(), std::make_unique<FTestCustomChange>(Target->Value, 10, 30)));
+	Target->Value = 70;
+	ASSERT_TRUE(Buffer->StoreUndo(Target.Get(), std::make_unique<FSwapValueChange>(30)));
+	ASSERT_TRUE(Scope.End());
+	const auto Id = Buffer->GetUndoContext().TransactionId;
+	const auto* Entry = Buffer->GetTransaction(0);
+	ASSERT_NE(Entry, nullptr);
+	EXPECT_EQ(Entry->GetDescription(), "0\nTest custom change\n30");
+
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Target->Value, 0);
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Id);
+	EXPECT_EQ(Entry->GetDescription(), "10\nTest custom change\n70");
+
+	Target->Value = 5;
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Target->Value, 70);
+	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
+	EXPECT_EQ(Entry->GetDescription(), "5\nTest custom change\n30");
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Target->Value, 5);
+}
+
+TEST(FTransBufferTests, InvalidSwapInverseTerminatesReplay)
+{
+	auto Run = [](bool bNullInverse) {
+		using namespace Durin;
+		InitializeDObjectSystem();
+		Tests::FTestTransactorOwner Buffer;
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Invalid swap"});
+		ASSERT_TRUE(Buffer->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::make_unique<FInvalidSwapChange>(bNullInverse)));
+		ASSERT_TRUE(Scope.End());
+		(void)Buffer->Undo();
+	};
+
+	EXPECT_DEATH(Run(true), "swap change must return a non-null swap inverse");
+	EXPECT_DEATH(Run(false), "swap change must return a non-null swap inverse");
 }
 
 TEST(FTransBufferTests, LifecycleCallbacksSeePendingAndCommittedHistorySeparately)
@@ -625,17 +708,17 @@ TEST(FTransBufferTests, RetainedPieReferenceRejectsReplayAndPreservesBothHeads)
 	const auto RedoId = Buffer->GetRedoContext().TransactionId;
 	Package->SetPlayInEditor(true);
 	Package->ClearDirty();
-	std::string Reason;
-	EXPECT_FALSE(Buffer->UndoExpected(UndoId, &Reason));
-	EXPECT_NE(Reason.find("Play-in-Editor"), std::string::npos);
+	EXPECT_FALSE(Buffer->Undo());
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, UndoId);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
 	Package->SetPlayInEditor(false);
-	ASSERT_TRUE(Buffer->RedoExpected(RedoId));
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Value, 1);
-	ASSERT_TRUE(Buffer->UndoExpected(RedoId));
-	ASSERT_TRUE(Buffer->UndoExpected(UndoId));
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, RedoId);
+	ASSERT_TRUE(Buffer->Undo());
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, UndoId);
+	ASSERT_TRUE(Buffer->Undo());
 }
 
 TEST(FTransBufferTests, PieQueriesGuardHistoryAndPendingRecordsAgainstReentry)
@@ -707,31 +790,7 @@ TEST(FTransBufferTests, TransientPieEndKeepsDestructorsGuarded)
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr); EXPECT_TRUE(Buffer->Redo());
 }
 
-TEST(FTransBufferTests, FinalizationMetadataRemainsGuardedAfterPieQuery)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	auto Retired = std::make_shared<bool>(false);
-	auto OldRedo = std::make_unique<FManagementProbeChange>(); OldRedo->OnDestroy = [Retired] { *Retired = true; };
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, std::move(OldRedo))); ASSERT_TRUE(Buffer->Undo());
-	Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Finalization metadata"});
-	ITransaction* Recording = GUndo;
-	auto Change = std::make_unique<FManagementProbeChange>(); auto* Probe = Change.get();
-	bool bInspected = false; int DetailsCalls = 0;
-	Probe->OnInspect = [&] { bInspected = true; };
-	Probe->OnDetails = [&] {
-		if (*Retired) throw std::runtime_error("Details callback after Redo retirement");
-		++DetailsCalls; EXPECT_TRUE(bInspected); ASSERT_FALSE(Buffer->CanTransact());
-		if (DetailsCalls == 1) EXPECT_FALSE(Recording->BeginOperation());
-		Buffer->Reset(); EXPECT_FALSE(Buffer->CanTransact()); EXPECT_LT(Buffer->Begin("Reentry", "Details"), 0);
-		RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested());
-	};
-	ASSERT_TRUE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::move(Change))); EXPECT_TRUE(Scope.End());
-	Probe->OnInspect = {}; Probe->OnDetails = {};
-	EXPECT_GT(DetailsCalls, 0); EXPECT_TRUE(*Retired); EXPECT_TRUE(Buffer->CanTransact());
-	CollectGarbage(Durin::EObjectFlags::Standalone); ASSERT_TRUE(Buffer->Undo()); ASSERT_TRUE(Buffer->Redo());
-}
-TEST(FTransBufferTests, UnknownFinalizationExceptionIsDiagnosed)
+TEST(FTransBufferTests, UnknownFinalizationInspectionExceptionIsDiagnosed)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -739,11 +798,12 @@ TEST(FTransBufferTests, UnknownFinalizationExceptionIsDiagnosed)
 		Tests::FTestTransactorOwner Buffer;
 		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Throwing metadata"});
 		auto Change = std::make_unique<FManagementProbeChange>();
-		Change->OnDetails = [] { throw 42; };
+		auto* Probe = Change.get();
 		ASSERT_TRUE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::move(Change)));
+		Probe->OnInspect = [] { throw 42; };
 		Scope.End();
 	};
-	EXPECT_DEATH(Run(), "unknown exception");
+	EXPECT_DEATH(Run(), "PIE inspection failed");
 }
 
 TEST(FTransBufferTests, EndReplayAndRedoBranchReplacementSkipMeasurement)
@@ -759,7 +819,7 @@ TEST(FTransBufferTests, EndReplayAndRedoBranchReplacementSkipMeasurement)
 	ASSERT_EQ(Buffer->Begin("Edit", "Temporary branch"), 0);
 	Buffer->Cancel();
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Id);
-	ASSERT_TRUE(Buffer->RedoExpected(Id));
+	ASSERT_TRUE(Buffer->Redo());
 }
 
 TEST(FTransBufferTests, AggregateSizeOverflowRejectsBudgetedBeginAndZeroBudgetCanSetAsideAllEntries)
@@ -797,8 +857,9 @@ TEST(FTransBufferTests, ScopedDestructionTerminatesOnFinalizationFault)
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Destructor finalization"});
 		auto Change = std::make_unique<FManagementProbeChange>();
-		Change->OnDetails = [] { throw std::runtime_error("Scoped finalization exception"); };
+		auto* Probe = Change.get();
 		ASSERT_TRUE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::move(Change)));
+		Probe->OnInspect = [] { throw std::runtime_error("Scoped finalization exception"); };
 	};
 	EXPECT_DEATH(EndScope(), "Scoped finalization exception");
 }
@@ -1304,45 +1365,9 @@ TEST(FTransBufferTests, OversizedRecordingSurvivesBudgetAndCollectedTargetBlocks
 	TargetRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
 	Durin::MarkAsGarbage(Target);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Buffer->UndoExpected(Id));
 	EXPECT_FALSE(Buffer->Undo());
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	EXPECT_FALSE(Buffer->CanRedo());
-}
-
-TEST(FTransBufferTests, ExpectedIdsPreserveHistoryPosition)
-{
-	InitializeDObjectSystem();
-	auto* Buffer = Durin::NewObject<Durin::DTransBuffer>(nullptr, "AddressedTransBuffer");
-	Durin::TStrongObjectPtr<Durin::DObject> BufferRoot(Buffer);
-	auto* Target = Durin::NewObject<DTransactionRecordParticipant>(nullptr, "AddressedTarget");
-	Durin::TStrongObjectPtr<Durin::DObject> TargetRoot(Target);
-	auto Commit = [&](std::string Description) {
-		Durin::Tests::FBufferRecording Scope(Buffer, {"test", std::move(Description)});
-		(void)Target->Modify();
-		++Target->Value;
-		Scope.End();
-		return Buffer->GetUndoContext().TransactionId;
-	};
-	const auto First = Commit("First");
-	const auto Second = Commit("Second");
-	ASSERT_TRUE(First);
-	ASSERT_TRUE(Second);
-
-	EXPECT_FALSE(Buffer->UndoExpected(First));
-	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Second);
-	EXPECT_EQ((Buffer->GetQueueLength() - Buffer->GetUndoCount()), 2u);
-	ASSERT_TRUE(Buffer->UndoExpected(Second));
-	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Second);
-	EXPECT_FALSE(Buffer->RedoExpected(First));
-	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Second);
-
-	EXPECT_EQ(Buffer->GetQueueLength(), 2u);
-	EXPECT_EQ((Buffer->GetQueueLength() - Buffer->GetUndoCount()), 1u);
-	ASSERT_TRUE(Buffer->RedoExpected(Second));
-	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Second);
-	EXPECT_EQ((Buffer->GetQueueLength() - Buffer->GetUndoCount()), 2u);
-	EXPECT_EQ(Buffer->GetUndoCount(), 0u);
 }
 
 TEST(FTransBufferTests, ForgetPackageRetiresHardSnapshotDependenciesOnBothSidesOfCursor)
@@ -1550,7 +1575,7 @@ TEST(FTransBufferTests, SynchronousChangesJoinNestedRecordingAndPreserveOuterCon
 	ASSERT_TRUE(Buffer->End());
 	auto Second = std::make_unique<FTestCustomChange>(Value, 2, 3);
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, std::move(Second)));
-	EXPECT_FALSE(Buffer->UndoExpected(Buffer->GetUndoContext().TransactionId));
+	EXPECT_FALSE(Buffer->Undo());
 	ASSERT_TRUE(Buffer->End());
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(Buffer->GetUndoContext(false).Description, "Grouped edit");
@@ -1620,7 +1645,7 @@ TEST(FTransBufferTests, JoinedAppliedChangeAndPropertyCaptureShareTheVisibleCand
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, 0u);
 	ASSERT_NE(Buffer->GetTransaction(0), nullptr);
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), Prior);
-	EXPECT_FALSE(Buffer->RedoExpected(Prior));
+	EXPECT_FALSE(Buffer->Redo());
 	ASSERT_TRUE(Outer.End());
 	EXPECT_EQ(Buffer->GetUndoCount(), 0u);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
@@ -1703,14 +1728,15 @@ TEST(FTransBufferTests, MissingSnapshotRejectsMixedEntryUntilSameTargetReturns)
 	EXPECT_EQ(Missing->UndoBegins, 0);
 
 	Missing->ClearGarbage();
-	ASSERT_TRUE(Buffer->UndoExpected(Id));
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Value, 0);
 	EXPECT_EQ(Missing->Value, 0);
 	EXPECT_EQ(Live->Value, 0);
 	EXPECT_FALSE(Package->IsDirty());
 
 	Missing->MarkAsGarbage();
-	EXPECT_FALSE(Buffer->RedoExpected(Id));
+	EXPECT_FALSE(Buffer->Redo());
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Id);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_EQ(Value, 0);
@@ -1718,7 +1744,8 @@ TEST(FTransBufferTests, MissingSnapshotRejectsMixedEntryUntilSameTargetReturns)
 	EXPECT_EQ(Live->UndoBegins, 1);
 
 	Missing->ClearGarbage();
-	ASSERT_TRUE(Buffer->RedoExpected(Id));
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Id);
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Value, 1);
 	EXPECT_EQ(Missing->Value, 11);
 	EXPECT_EQ(Live->Value, 22);
@@ -1742,7 +1769,7 @@ TEST(FTransBufferTests, PartialUndoFaultReportsOriginalRecord)
 		ASSERT_TRUE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::make_unique<FTestCustomChange>(Second, 0, 2)));
 	}
 	const auto Id = Buffer->GetUndoContext().TransactionId;
-	EXPECT_DEATH((void)Buffer->UndoExpected(Id), std::format("Transaction {} during Undo record 0: .*Injected mutation failure", Id));
+	EXPECT_DEATH((void)Buffer->Undo(), std::format("Transaction {} during Undo record 0: .*Injected mutation failure", Id));
 }
 
 TEST(FTransBufferTests, ValidationRejectsUnavailableCustomRecordBeforeExecution)
@@ -1752,7 +1779,7 @@ TEST(FTransBufferTests, ValidationRejectsUnavailableCustomRecordBeforeExecution)
 	InitializeDObjectSystem();
 	FTransaction Transaction(42, {.Description = "Typed validation"});
 	FTransBufferTestAccess::AddCommand(Transaction, std::make_unique<FTestCustomChange>(Value, 1, 2));
-	FTransBufferTestAccess::AddCommand(Transaction, std::unique_ptr<FCommandChange>{});
+	FTransBufferTestAccess::AddCommand(Transaction, std::unique_ptr<FChange>{});
 	const auto Rejected = Transaction.Validate();
 	ASSERT_FALSE(Rejected);
 	EXPECT_NE(Rejected.error().find("record 1:"), std::string::npos);
@@ -2289,10 +2316,10 @@ TEST(FTransBufferTests, NoOpAndCanceledRecordingPreserveRedoBranch)
 		ASSERT_TRUE(Target->Modify());
 		ASSERT_NE(Buffer->GetTransaction(0), nullptr);
 		EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), RedoId);
-		EXPECT_FALSE(Buffer->RedoExpected(RedoId));
+		EXPECT_FALSE(Buffer->Redo());
 	}
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
-	ASSERT_TRUE(Buffer->RedoExpected(RedoId));
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, 5);
 	ASSERT_TRUE(Buffer->Undo());
 	{
@@ -2304,7 +2331,7 @@ TEST(FTransBufferTests, NoOpAndCanceledRecordingPreserveRedoBranch)
 	EXPECT_EQ(Target->Value, 3);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-	ASSERT_TRUE(Buffer->RedoExpected(RedoId));
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, 5);
 	ASSERT_TRUE(Buffer->Undo());
 	{
@@ -2314,7 +2341,6 @@ TEST(FTransBufferTests, NoOpAndCanceledRecordingPreserveRedoBranch)
 	}
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_NE(Buffer->GetRedoContext().TransactionId, RedoId);
-	EXPECT_FALSE(Buffer->RedoExpected(RedoId));
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, 7);
 }
@@ -2432,8 +2458,7 @@ TEST(FTransBufferTests, RedoWithOverflowRetainsHistoryUntilSizeIsNeeded)
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, std::move(Change))); ASSERT_TRUE(Buffer->Undo());
 	Retained->bOverflowOnRedo = true;
 	const auto Id = Buffer->GetRedoContext().TransactionId;
-	Retained->Details = "Redo completed";
-	ASSERT_TRUE(Buffer->RedoExpected(Id));
+	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Value, 1);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
@@ -2441,7 +2466,7 @@ TEST(FTransBufferTests, RedoWithOverflowRetainsHistoryUntilSizeIsNeeded)
 	EXPECT_LT(Buffer->Begin("Edit", "Budget check"), 0);
 	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	EXPECT_EQ(GUndo, nullptr);
-	ASSERT_TRUE(Buffer->UndoExpected(Id));
+	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Value, 0);
 	EXPECT_LT(Buffer->GetUndoSize(), std::numeric_limits<size_t>::max());
 }
@@ -2511,6 +2536,32 @@ TEST(FTransBufferTests, SelfCanceledScopeAllowsImmediateReplacement)
 	Old->Cancel();
 	Old.reset();
 	EXPECT_TRUE(Buffer->IsActive());
+	Replacement.Cancel();
+	EXPECT_FALSE(Buffer->IsActive());
+}
+
+TEST(FTransBufferTests, ExternallyCanceledScopesCannotCloseAReplacement)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner Buffer;
+	std::optional<FScopedTransaction> Old(std::in_place, "Old");
+	std::optional<FScopedTransaction> Nested(std::in_place, "Nested");
+	ASSERT_TRUE(Old->IsRecording());
+	ASSERT_TRUE(Nested->IsRecording());
+	const auto OldOperation = GUndo->GetContext().OperationId;
+	Buffer->Cancel();
+
+	FScopedTransaction Replacement("Replacement");
+	ASSERT_TRUE(Replacement.IsRecording());
+	const auto NewOperation = GUndo->GetContext().OperationId;
+	ASSERT_NE(NewOperation, OldOperation);
+	EXPECT_FALSE(Old->IsRecording());
+	EXPECT_FALSE(Nested->IsRecording());
+	Nested->Cancel();
+	Old.reset();
+	ASSERT_TRUE(Replacement.IsRecording());
+	EXPECT_EQ(GUndo->GetContext().OperationId, NewOperation);
 	Replacement.Cancel();
 	EXPECT_FALSE(Buffer->IsActive());
 }
@@ -2898,9 +2949,9 @@ TEST(FTransBufferTests, ReviewHistoryQueriesMatchGlobalAdmissionAndBarrierDiagno
 	EXPECT_FALSE(Buffer->CanUndo(&Reason)); EXPECT_FALSE(Reason.empty());
 	EXPECT_FALSE(Buffer->CanRedo(&Reason)); EXPECT_FALSE(Reason.empty());
 	Foreign->Cancel(); Buffer->SetUndoBarrier();
-	std::string ReplayError;
-	EXPECT_FALSE(Buffer->UndoExpected(Buffer->GetUndoContext().TransactionId, &ReplayError));
-	EXPECT_NE(ReplayError.find("barrier"), std::string::npos);
+	EXPECT_FALSE(Buffer->CanUndo(&Reason));
+	EXPECT_NE(Reason.find("barrier"), std::string::npos);
+	EXPECT_FALSE(Buffer->Undo());
 	ASSERT_TRUE(Buffer->Redo()); Buffer->RemoveUndoBarrier(); ASSERT_TRUE(Buffer->Undo()); ASSERT_TRUE(Buffer->Undo());
 }
 
@@ -2984,9 +3035,7 @@ TEST(FTransBufferTests, CompletionCallbacksKeepHistoryAndExchangeDirtyState)
 			EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Head);
 			++Rejections;
 		});
-		std::string Reason;
-		EXPECT_FALSE(Buffer->RedoExpected(Head, &Reason));
-		EXPECT_NE(Reason.find("Play-in-Editor"), std::string::npos);
+		EXPECT_FALSE(Buffer->Redo());
 		EXPECT_EQ(StateEvents, 0);
 		EXPECT_EQ(Rejections, 1);
 		Buffer->OnTransactionStateChanged().Remove(State);
@@ -2994,7 +3043,8 @@ TEST(FTransBufferTests, CompletionCallbacksKeepHistoryAndExchangeDirtyState)
 		Target->Trace = {};
 		Target->TransactionObserver = {};
 		Package->SetPlayInEditor(false);
-		ASSERT_TRUE(Buffer->RedoExpected(Head));
+		ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Head);
+		ASSERT_TRUE(Buffer->Redo());
 		EXPECT_EQ(Target->Value, 1);
 		EXPECT_TRUE(Asset->IsDirty());
 	}

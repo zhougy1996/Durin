@@ -12,7 +12,7 @@
 namespace Durin::MaterialEditor::GraphEditInternals
 {
 	// Replacement is a private draft with the ID of a current member.
-	auto CommitExpressionReplacement(DObject& Owner, DMaterialExpression& Replacement, DTransactor* Transactions)
+	auto CommitExpressionReplacement(DObject& Owner, DMaterialExpression& Replacement, const FEditorTransactionAdmission& Recording)
 		-> FMaterialGraphCommandResult;
 
 	using FProposedLinks = std::unordered_map<const FMaterialExpressionInput*, FMaterialExpressionInput>;
@@ -33,7 +33,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement) -> void;
 	MATERIALEDITOR_API auto SetNodeLayout(DMaterialExpression& Expression, int32 X, int32 Y, std::string Label = {}) -> void;
 	// Structural edits prepare detached members and any retained links before recording.
-	MATERIALEDITOR_API auto CommitGraphEdit(DObject& Owner, DTransactor* Transactions, std::string Description,
+	MATERIALEDITOR_API auto CommitGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root = nullptr, FProposedLinks Links = {},
 		FProposedCallOutputs CallOutputs = {}, FProposedNumerics Numerics = {}) -> FMaterialGraphCommandResult;
 
@@ -41,7 +41,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	auto CollectCallOutputEdits(FProposedCallOutputs& Outputs, std::vector<DObject*>& Objects) -> void;
 	auto WriteCallOutputs(FProposedCallOutputs& Outputs) -> void;
 
-	auto RecordGraphEdit(DObject& Owner, DTransactor* Transactions, std::string Description,
+	auto RecordGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		std::span<DObject* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult;
 
 	// Asset writes use the owning expression and its numeric slot or function port.
@@ -62,9 +62,9 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		bool Enabled, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	auto GetExpressionInputKey(const FMaterialGraphPinView& Input) -> FExpressionInputKey;
 	// The command supplies one synchronous mutation after all affected objects have been recorded.
-	auto EditExpressions(DObject& Owner, DTransactor* Transactions, std::string Description,
+	auto EditExpressions(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		std::span<DMaterialExpression* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult;
-	MATERIALEDITOR_API auto EditExpressionInputs(DObject& Owner, DTransactor* Transactions, std::string Description,
+	MATERIALEDITOR_API auto EditExpressionInputs(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
 		const FProposedLinks& Links = {}, const FProposedNumerics& Numerics = {},
 		std::map<DMaterialExpression*, EMaterialProgramValueType> KnownOutputs = {}, uint32* InferredCount = nullptr,

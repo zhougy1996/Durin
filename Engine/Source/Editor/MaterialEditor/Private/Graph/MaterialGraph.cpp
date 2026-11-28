@@ -316,7 +316,7 @@ namespace Durin::MaterialEditor
 			}
 		}
 
-		auto CommitGraphEdit(DObject& Owner, DTransactor* Transactions, std::string Description,
+		auto CommitGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 			FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root, FProposedLinks Links,
 			FProposedCallOutputs CallOutputs, FProposedNumerics Numerics) -> FMaterialGraphCommandResult
 		{
@@ -324,7 +324,7 @@ namespace Durin::MaterialEditor
 			auto Inferred = InferStructuralEdit(Owner, Collection, Links, Numerics, CallOutputs);
 			auto Write = PrepareStructureWrite(Owner, Collection, Root, Links, CallOutputs, Numerics, Inferred);
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
-			return RecordGraphEdit(Owner, Transactions, std::move(Description), Write.Objects, [&] {
+			return RecordGraphEdit(Owner, Recording, std::move(Description), Write.Objects, [&] {
 				WriteExpressionInputs(Links, Numerics);
 				WriteCallOutputs(CallOutputs);
 				Inferred.Write();
@@ -332,7 +332,7 @@ namespace Durin::MaterialEditor
 			});
 		}
 
-		auto EditExpressionInputs(DObject& Owner, DTransactor* Transactions, std::string Description,
+		auto EditExpressionInputs(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 			std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
 			const FProposedLinks& Links, const FProposedNumerics& Numerics,
 			std::map<DMaterialExpression*, EMaterialProgramValueType> KnownOutputs, uint32* InferredCount,
@@ -348,7 +348,7 @@ namespace Durin::MaterialEditor
 			std::vector<DObject*> Participants(Objects.begin(), Objects.end());
 			Participants.insert(Participants.end(), Inferred.Objects.begin(), Inferred.Objects.end());
 			CollectCallOutputEdits(CallOutputs, Participants);
-			return RecordGraphEdit(Owner, Transactions, std::move(Description), Participants, [&] {
+			return RecordGraphEdit(Owner, Recording, std::move(Description), Participants, [&] {
 				WriteCallOutputs(CallOutputs);
 				Apply();
 				Inferred.Write();
@@ -356,7 +356,7 @@ namespace Durin::MaterialEditor
 		}
 
 		auto CommitExpressionReplacement(DObject& Owner, DMaterialExpression& Replacement,
-			DTransactor* Transactions) -> FMaterialGraphCommandResult
+			const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult
 		{
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(Owner)};
 			auto* Existing = FindMaterialExpression(Candidate.Expressions, Replacement.Id);
@@ -419,7 +419,7 @@ namespace Durin::MaterialEditor
 			if (!Fields.empty()) Write.Objects.push_back(Existing);
 			Write.Objects.insert(Write.Objects.end(), Peers.begin(), Peers.end());
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
-			return RecordGraphEdit(Owner, Transactions, "Replace Graph Expression", Write.Objects, [&] {
+			return RecordGraphEdit(Owner, Recording, "Replace Graph Expression", Write.Objects, [&] {
 				for (const auto& [Field, Index] : Fields)
 					require(Field->CopyAssignValue(Field->GetValuePtr(Existing, Index), Field->GetValuePtr(&Replacement, Index)));
 				WriteExpressionInputs(Links, Numerics);
@@ -433,7 +433,7 @@ namespace Durin::MaterialEditor
 	auto GraphEditInternals::RemoveGraphNodes(DObject* Owner, std::span<const FGuid> NodeIds,
 		bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			if (NodeIds.size() > MaterialProgramMaxNodeCount) return RejectCommand("The removal selection exceeds the graph bound.");
 			if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
@@ -458,7 +458,7 @@ namespace Durin::MaterialEditor
 				VisitStoredMaterialInputs(*Expression, [&](const FMaterialExpressionInput& Input) {
 					if (Removed.contains(Input.Expression.Get())) Links.emplace(&Input, FMaterialExpressionInput{});
 				});
-			return CommitGraphEdit(*Owner, Transactions, "Remove Graph Nodes", Candidate, Root ? &*Root : nullptr, std::move(Links));
+			return CommitGraphEdit(*Owner, Recording, "Remove Graph Nodes", Candidate, Root ? &*Root : nullptr, std::move(Links));
 		});
 	}
 
@@ -581,7 +581,7 @@ namespace Durin::MaterialEditor
 		if (const auto* Input = FindInputPin(static_cast<uint32>(Property) + 1))
 			return Graph->GetSchema().TryCreateConnection(&Output, Input, true, bShouldTransact, OutError);
 
-		return WithGraphRecording(bShouldTransact, OutError, [&](DTransactor* Transactions) -> bool {
+		return WithGraphRecording(bShouldTransact, OutError, [&](const FEditorTransactionAdmission& Recording) -> bool {
 			auto* Target = Cast<DMaterialExpressionSetMaterialAttributes>(GetMaterialExpression());
 			auto* Source = Output.GetOwningNode();
 			const auto& Pin = Source->GetView().Outputs[Output.DisplayIndex];
@@ -596,7 +596,7 @@ namespace Durin::MaterialEditor
 				return ConnectionCommitChanged(Valid, OutError);
 			std::vector<DObject*> Objects{Target};
 			CollectCallOutputEdits(Outputs, Objects);
-			return ConnectionCommitChanged(RecordGraphEdit(Owner, Transactions, "Set Material Attribute Input", Objects, [&] {
+			return ConnectionCommitChanged(RecordGraphEdit(Owner, Recording, "Set Material Attribute Input", Objects, [&] {
 				WriteCallOutputs(Outputs);
 				Target->Attributes.swap(Bindings);
 			}), OutError);
@@ -610,10 +610,10 @@ namespace Durin::MaterialEditor
 		if (!Target || !FMaterialAttributeDefinitionMap::Find(Property)) return RejectCommand("The attribute input is unavailable.");
 		const auto It = std::ranges::find(Target->Attributes, Property, &FMaterialExpressionAttributeBinding::GetProperty);
 		if (It == Target->Attributes.end()) return {.Status = EMaterialGraphCommandStatus::NoChange};
-		return WithGraphRecording(bShouldTransact, [&](DTransactor* Transactions) -> FMaterialGraphCommandResult {
+		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			auto& Owner = *Target->GetOuter();
 			if (auto Valid = ValidateGraphEdit(Owner, {{&It->Input, {}}}); !Valid) return Valid;
-			return EditExpressions(Owner, Transactions, "Clear Material Attribute Input",
+			return EditExpressions(Owner, Recording, "Clear Material Attribute Input",
 				std::array<DMaterialExpression*, 1>{Target}, [&] { Target->Attributes.erase(It); });
 		});
 	}
@@ -623,7 +623,7 @@ namespace Durin::MaterialEditor
 		if (OutError) OutError->clear();
 		using namespace GraphEditInternals;
 		auto* Owner = GetMaterialOrFunction();
-		return WithGraphRecording(bShouldTransact, OutError, [&](DTransactor* Transactions) -> bool {
+		return WithGraphRecording(bShouldTransact, OutError, [&](const FEditorTransactionAdmission& Recording) -> bool {
 			auto* Upstream = Output.GetOwningNode()->GetMaterialExpression();
 			struct FConsumer
 			{
@@ -665,7 +665,7 @@ namespace Durin::MaterialEditor
 					FProposedLinks Links;
 					for (const auto& Consumer : Consumers) Links.emplace(Consumer.Input, FMaterialExpressionInput{});
 					auto Candidate = Material->GetExpressionCollection();
-					return ConnectionCommitChanged(CommitGraphEdit(*Material, Transactions, "Break Output Pin Links", Candidate, &Root, std::move(Links)), OutError);
+					return ConnectionCommitChanged(CommitGraphEdit(*Material, Recording, "Break Output Pin Links", Candidate, &Root, std::move(Links)), OutError);
 				}
 			}
 			if (Consumers.empty()) return false;
@@ -676,7 +676,7 @@ namespace Durin::MaterialEditor
 				if (!std::ranges::contains(Objects, Consumer.Expression)) Objects.push_back(Consumer.Expression);
 				Links.emplace(Consumer.Input, FMaterialExpressionInput{});
 			}
-			const auto Result = EditExpressionInputs(*Owner, Transactions, "Break Output Pin Links", std::move(Objects),
+			const auto Result = EditExpressionInputs(*Owner, Recording, "Break Output Pin Links", std::move(Objects),
 				[&] { for (const auto& Consumer : Consumers) *Consumer.Input = {}; }, Links);
 			return ConnectionCommitChanged(Result, OutError);
 		});
@@ -762,7 +762,7 @@ namespace Durin::MaterialEditor
 		auto WriteRootInput(DMaterial* Material, EMaterialProperty Property, DMaterialExpression* Source, int32 Index, FGuid Port,
 			bool Replace, bool bShouldTransact, std::string* Error) -> bool
 		{
-			return WithGraphRecording(bShouldTransact, Error, [&](DTransactor* Transactions) -> bool {
+			return WithGraphRecording(bShouldTransact, Error, [&](const FEditorTransactionAdmission& Recording) -> bool {
 				if (!Material) return FailWithError(Error, "Invalid material root address.");
 				auto Root = Material->CaptureRootInputs();
 				auto* Input = Root.GetExpressionInputForProperty(Property);
@@ -779,7 +779,7 @@ namespace Durin::MaterialEditor
 				if (bRootChanged) Objects.push_back(Material->GetEditorOnlyData());
 				CollectCallOutputEdits(Outputs, Objects);
 				if (Objects.empty()) return ConnectionCommitChanged({.Status = EMaterialGraphCommandStatus::NoChange}, Error);
-				return ConnectionCommitChanged(RecordGraphEdit(*Material, Transactions, "Connect Material Input", Objects, [&] {
+				return ConnectionCommitChanged(RecordGraphEdit(*Material, Recording, "Connect Material Input", Objects, [&] {
 					WriteCallOutputs(Outputs);
 					if (bRootChanged) require(FMaterialExpressionEditing::SetRootInputs(*Material, std::move(Root)));
 				}), Error);
@@ -790,7 +790,7 @@ namespace Durin::MaterialEditor
 			DMaterialExpression* Upstream, int32 SourceIndex, FGuid UnboundPort, bool bReplaceExisting, bool bShouldTransact, std::string* OutError) -> bool
 		{
 			if (OutError) OutError->clear();
-			return WithGraphRecording(bShouldTransact, OutError, [&](DTransactor* Transactions) -> bool {
+			return WithGraphRecording(bShouldTransact, OutError, [&](const FEditorTransactionAdmission& Recording) -> bool {
 				if (!Owner) return GraphEditInternals::FailWithError(OutError, "The material graph owner is no longer available.");
 				FMaterialExpressionInput* Target = nullptr;
 				auto* Call = Cast<DMaterialExpressionFunctionCall>(&Node);
@@ -820,7 +820,7 @@ namespace Durin::MaterialEditor
 					return GraphEditInternals::FailWithError(OutError, "The graph input is already connected.");
 				if (Previous == Connection) return false;
 				if (Target)
-					return ConnectionCommitChanged(EditExpressionInputs(*Owner, Transactions, "Connect Graph Input", {&Node},
+					return ConnectionCommitChanged(EditExpressionInputs(*Owner, Recording, "Connect Graph Input", {&Node},
 						[&] { *Target = Connection; }, {{Target, Connection}}, {}, {}, nullptr, std::move(Outputs)), OutError);
 
 				const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
@@ -831,7 +831,7 @@ namespace Durin::MaterialEditor
 				Bindings.push_back({Port->Id, Port->Type, Connection});
 				std::vector<DObject*> Objects{Call};
 				CollectCallOutputEdits(Outputs, Objects);
-				return ConnectionCommitChanged(RecordGraphEdit(*Owner, Transactions, "Connect Graph Input", Objects, [&] {
+				return ConnectionCommitChanged(RecordGraphEdit(*Owner, Recording, "Connect Graph Input", Objects, [&] {
 					WriteCallOutputs(Outputs);
 					Call->FunctionInputs.swap(Bindings);
 				}), OutError);
