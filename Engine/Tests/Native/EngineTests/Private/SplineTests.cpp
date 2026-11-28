@@ -449,6 +449,7 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 
 	{
 		Durin::FScopedTransaction Scope("Valid spline bulk edit");
+		ASSERT_TRUE(Spline->Modify(false));
 		ASSERT_TRUE(Spline->SetSplinePoints({Start, FSplinePoint({6.0, 0.0, 0.0}), End}, 11.0));
 	}
 	EXPECT_TRUE(Package->IsDirty());
@@ -465,7 +466,7 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 	EXPECT_TRUE(UnloadPackage(Path));
 }
 
-TEST(FSplineEditingTests, PointEditUndoRestoresCurveAndRedoRestoresForeignReorder)
+TEST(FSplineEditingTests, ComponentHistoryRestoresPointsAcrossRecordedReorder)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -475,30 +476,27 @@ TEST(FSplineEditingTests, PointEditUndoRestoresCurveAndRedoRestoresForeignReorde
 	auto Changed = Original[0];
 	Changed.Position = Original[1].Position;
 	Changed.LeaveTangent.y = 2.0;
+	auto Edited = Original;
+	Edited[0] = Changed;
 	{
 		Durin::FScopedTransaction Scope("Edit spline point");
-		ASSERT_TRUE(Spline->UpdateSplinePoint(0, Changed));
+		ASSERT_TRUE(Spline->Modify(false));
+		ASSERT_TRUE(Spline->SetSplinePoint(0, Changed));
 	}
 	{
 		Durin::FScopedTransaction Scope("Reorder in the same history");
+		ASSERT_TRUE(Spline->Modify(false));
 		ASSERT_TRUE(Spline->MoveSplinePoint(0, 1));
 	}
+	const auto ReorderedInHistory = Spline->GetSplinePoints();
 	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Spline->GetSplinePoints(), Edited);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Original);
 	ASSERT_TRUE(History->Redo());
-
-	Tests::FTestTransactorOwner OtherHistory;
-	{
-		Durin::Tests::FBufferRecording Scope(OtherHistory.Get(), {.Description = "Reorder in another history"});
-		ASSERT_TRUE(Spline->MoveSplinePoint(0, 1));
-	}
-	const auto Reordered = Spline->GetSplinePoints();
-	ASSERT_NE(Reordered, Original);
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(Spline->GetSplinePoints(), Original);
+	EXPECT_EQ(Spline->GetSplinePoints(), Edited);
 	ASSERT_TRUE(History->Redo());
-	EXPECT_EQ(Spline->GetSplinePoints(), Reordered);
+	EXPECT_EQ(Spline->GetSplinePoints(), ReorderedInHistory);
 }
 
 TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
@@ -512,6 +510,7 @@ TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 	Changed[0].Position.y += 2.0;
 	{
 		Durin::FScopedTransaction Scope("Replace spline points");
+		ASSERT_TRUE(Spline->Modify(false));
 		ASSERT_TRUE(Spline->SetSplinePoints(Changed));
 	}
 	ASSERT_TRUE(History->CanUndo());
@@ -787,7 +786,9 @@ TEST(FSplineMeshActorEditingTests, ActorModifyRestoresInputsAfterGeneratedCompon
 	{
 		Durin::FScopedTransaction Scope("test", "Edit actor construction input", nullptr);
 		ASSERT_TRUE(Actor->Modify());
-		Actor->GetSplineComponent()->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}), MakePoint({200.0, 0.0, 0.0})});
+		ASSERT_TRUE(Actor->GetSplineComponent()->Modify(false));
+		auto* Spline = Actor->GetSplineComponent();
+		ASSERT_TRUE(Spline->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}), MakePoint({200.0, 0.0, 0.0})}));
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_EQ(Actor->FindComponentsByClass<DSplineMeshComponent>().size(), 1u);

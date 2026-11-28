@@ -47,8 +47,21 @@ operation obtains a fresh nonzero process-wide operation ID. BeginOperation
 rejects an already active operation; EndOperation rejects an inactive one.
 Allocation never wraps into a reused identity; zero reports exhaustion.
 
-The capture interface exposes whole-object recording, finalization, already-applied
-custom changes and PIE reference inspection.
+The capture interface exposes whole-object and array range recording,
+finalization, already-applied custom changes and PIE reference inspection.
+`SaveArray` receives an owner, reflected array path, index, count, and impending
+operation. Call it before mutating the range. If the recorder rejects the range,
+the caller can request a whole-object baseline before writing.
+
+Call `SnapshotObject` after a live edit to compare a whole-object record with
+its previous observation or recorded baseline. It reports reflected property
+changes through a synchronous `Snapshot` object event during recording.
+Objects recorded only through `SaveArray` or custom changes are skipped.
+Optional top-level properties accumulate across calls. An empty list selects all
+properties for the rest of the recording. Snapshot observations are discarded
+at the end of recording. The original undo baseline remains available for
+finalization and replay. The default `PostTransacted` hook broadcasts the event
+through `OnObjectTransacted()`.
 
 Runtime types are declared directly in `Durin`; editor namespace compatibility
 aliases are removed. `DPackage::IsPlayInEditor` identifies a session package

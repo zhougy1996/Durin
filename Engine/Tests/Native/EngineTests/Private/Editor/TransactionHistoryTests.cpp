@@ -2331,6 +2331,14 @@ TEST(FTransBufferTests, NoOpAndCanceledRecordingPreserveRedoBranch)
 	EXPECT_EQ(Target->Value, 3);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	ASSERT_EQ(Buffer->Begin("test", "Restored then canceled"), 0);
+	ASSERT_TRUE(Target->Modify());
+	Target->Value = 9;
+	EXPECT_TRUE(Buffer->CancelAndRestore());
+	EXPECT_EQ(Target->Value, 3);
+	EXPECT_EQ(GUndo, nullptr);
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, 5);
 	ASSERT_TRUE(Buffer->Undo());

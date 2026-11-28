@@ -98,7 +98,7 @@ TEST(FSplineMeshActorQualificationTests, FrozenThirtyTwoSegmentEditsMeetCpuAndSt
 		FSplinePoint Middle = *Actor->GetSplineComponent()->GetSplinePoint(16);
 		Middle.Position.z = static_cast<double>((Iteration % 13) + 1) * 0.25;
 		const auto Start = std::chrono::steady_clock::now();
-		ASSERT_TRUE(Actor->GetSplineComponent()->UpdateSplinePoint(16, Middle));
+		ASSERT_TRUE(Actor->GetSplineComponent()->SetSplinePoint(16, Middle));
 		const auto End = std::chrono::steady_clock::now();
 		if (Iteration >= 20)
 			EditMilliseconds.push_back(std::chrono::duration<double, std::milli>(End - Start).count());

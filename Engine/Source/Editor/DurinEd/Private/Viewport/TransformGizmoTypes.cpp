@@ -26,12 +26,11 @@ namespace Durin::LevelEditor
 		return Bound ? Bound->GetWorldTransform() : FTransform{};
 	}
 
-	bool FTransformComponentBinding::SetTransform(const FTransform& Value, FTransformGizmoWriteContext Context) const
+	void FTransformComponentBinding::SetTransform(const FTransform& Value, FTransformGizmoWriteContext Context) const
 	{
-		if (!IsValid(Context.ReplayHistoryId)) return false;
-		if (Setter) return Setter(Value, Context);
-		Component.Get()->SetWorldTransform(Value);
-		return true;
+		if (!IsValid(Context.ReplayHistoryId)) return;
+		if (Setter) Setter(Value, Context);
+		else Component.Get()->SetWorldTransform(Value);
 	}
 
 	FQuat FTransformComponentBinding::GetParentRotation() const
@@ -53,11 +52,12 @@ namespace Durin::LevelEditor
 		if (Bound) Collector.AddReferencedObject(Bound);
 	}
 
-	void FTransformGizmoTargetSet::AddComponent(DSceneComponent* Component)
+	void FTransformGizmoTargetSet::AddComponent(DSceneComponent* Component, bool bModifyComponentOnTransform)
 	{
 		if (!Component) throw std::invalid_argument("Missing transform component.");
 		auto Binding = std::make_shared<FTransformComponentBinding>();
 		Binding->Component = Component;
+		Binding->Options.bModifyComponentOnTransform = bModifyComponentOnTransform;
 		auto* Actor = Component->GetOwner();
 		if (Actor && Actor->GetRootComponent() == Component)
 		{

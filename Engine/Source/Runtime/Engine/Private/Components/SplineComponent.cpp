@@ -1,9 +1,10 @@
 #include "Components/SplineComponent.h"
 
 #include "DObject/Property.h"
+#include "DObject/PropertyChange.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
-#include "Misc/ITransaction.h"
+#include "Threading/RunnableThread.h"
 
 namespace Durin
 {
@@ -14,6 +15,21 @@ namespace Durin
 			const double LengthSquared = Math::LengthSquared(Value);
 			return LengthSquared > SmallNumber ? Value / std::sqrt(LengthSquared) : FVectorConstants::Zero;
 		}
+
+		auto AreValidSplinePoints(std::span<const FSplinePoint> Points) -> bool
+		{
+			return std::ranges::all_of(Points, [](const FSplinePoint& Point) {
+				return Math::IsFinite(Point.Position) && Math::IsFinite(Point.ArriveTangent)
+					&& Math::IsFinite(Point.LeaveTangent) && Math::IsFinite(Point.Scale)
+					&& std::isfinite(glm::dot(Point.Rotation, Point.Rotation))
+					&& (Point.OutgoingInterpolation == ESplineSegmentInterpolation::Linear
+						|| Point.OutgoingInterpolation == ESplineSegmentInterpolation::Cubic
+						|| Point.OutgoingInterpolation == ESplineSegmentInterpolation::Constant)
+					&& Point.TangentMode <= ESplineTangentMode::ManualBroken;
+			});
+		}
+
+		constexpr auto StructuralChange = ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build;
 	} // namespace
 
 	DSplineComponent::DSplineComponent(const FObjectInitializer& ObjectInitializer)
@@ -24,16 +40,7 @@ namespace Durin
 
 	auto DSplineComponent::SetSplinePoints(std::vector<FSplinePoint> InPoints, std::optional<double> LoopKey) -> bool
 	{
-		if (bPublishingMutation) return false;
-		for (const auto& Point : InPoints)
-			if (!Math::IsFinite(Point.Position) || !Math::IsFinite(Point.ArriveTangent)
-				|| !Math::IsFinite(Point.LeaveTangent) || !Math::IsFinite(Point.Scale)
-				|| !std::isfinite(glm::dot(Point.Rotation, Point.Rotation))
-				|| (Point.OutgoingInterpolation != ESplineSegmentInterpolation::Linear
-					&& Point.OutgoingInterpolation != ESplineSegmentInterpolation::Cubic
-					&& Point.OutgoingInterpolation != ESplineSegmentInterpolation::Constant)
-				|| Point.TangentMode > ESplineTangentMode::ManualBroken)
-				return false;
+		if (bPublishingMutation || !AreValidSplinePoints(InPoints)) return false;
 
 		FSplineCurve Candidate = SplineCurve;
 		if (!Candidate.SetPoints(std::move(InPoints), LoopKey)) return false;
@@ -42,10 +49,9 @@ namespace Durin
 
 		auto Evaluation = Candidate.BuildEvaluationData();
 		if (!std::isfinite(Evaluation->GetLocalLength())) return false;
-		const bool bRecorded = Modify(false);
 		SplineCurve = std::move(Candidate);
 		PublishSplineEvaluation(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build,
-			std::move(Evaluation), bRecorded ? GetRecordingHistoryId() : 0);
+			std::move(Evaluation));
 		MarkPackageDirty();
 		return true;
 	}
@@ -59,11 +65,41 @@ namespace Durin
 
 	auto DSplineComponent::InsertSplinePoint(uint32 PointIndex, FSplinePoint Point) -> bool
 	{
+		if (bPublishingMutation) return false;
 		const auto InputKey = SplineCurve.ResolveInsertionKey(PointIndex, Point.InputKey);
 		if (!InputKey) return false;
 		Point.InputKey = *InputKey;
-		if (!BeginPointEdit() || !SplineCurve.InsertPoint(PointIndex, Point)) return false;
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+		auto& Points = SplineCurve.Points;
+		Points.insert(Points.begin() + PointIndex, std::move(Point));
+		UpdateSpline(StructuralChange);
+		MarkPackageDirty();
+		return true;
+	}
+
+	auto DSplineComponent::InsertSplinePointWithNeighbors(uint32 PointIndex, FSplinePoint Point,
+		const FSplinePoint& Previous, const FSplinePoint& Next, std::optional<double> LoopKey) -> bool
+	{
+		const uint32 Num = GetNumSplinePoints();
+		if (bPublishingMutation || Num < 2 || PointIndex == 0 || PointIndex > Num
+			|| (PointIndex == Num && !IsClosedLoop()) || (LoopKey && PointIndex != Num)) return false;
+		const uint32 PreviousIndex = PointIndex - 1;
+		const uint32 NextIndex = PointIndex == Num ? 0 : PointIndex;
+		if (Previous.InputKey != SplineCurve.Points[PreviousIndex].InputKey
+			|| Next.InputKey != SplineCurve.Points[NextIndex].InputKey) return false;
+
+		FSplineCurve Candidate = SplineCurve;
+		auto CandidatePoints = std::move(Candidate.Points);
+		CandidatePoints[PreviousIndex] = Previous;
+		CandidatePoints[NextIndex] = Next;
+		CandidatePoints.insert(CandidatePoints.begin() + PointIndex, std::move(Point));
+		if (!SplineCurve.HasValidInputKeys()) return SetSplinePoints(std::move(CandidatePoints), LoopKey);
+		if (!AreValidSplinePoints(CandidatePoints) || !Candidate.SetPoints(std::move(CandidatePoints), LoopKey)) return false;
+		auto Evaluation = Candidate.BuildEvaluationData();
+		if (!std::isfinite(Evaluation->GetLocalLength())) return false;
+
+		SplineCurve = std::move(Candidate);
+		PublishSplineEvaluation(StructuralChange, std::move(Evaluation));
+		MarkPackageDirty();
 		return true;
 	}
 
@@ -78,54 +114,81 @@ namespace Durin
 		return DuplicateIndex;
 	}
 
-	auto DSplineComponent::UpdateSplinePoint(uint32 PointIndex, FSplinePoint Point, bool bUpdateSpline) -> bool
+	auto DSplineComponent::SetSplinePoint(uint32 PointIndex, FSplinePoint Point, bool bUpdateSpline) -> bool
 	{
-		const auto* Previous = GetSplinePoint(PointIndex);
-		if (!Previous) return false;
-		if (Point.InputKey == FSplinePoint::AutoInputKey) Point.InputKey = Previous->InputKey;
-		if (!SplineCurve.IsValidPointKey(PointIndex, Point.InputKey)) return false;
-		if (*Previous == Point || bPublishingMutation) return false;
-		(void)Modify(false);
-		if (!SplineCurve.UpdatePoint(PointIndex, Point)) return false;
+		CheckGameThread();
+		if (bPublishingMutation || !SplineCurve.UpdatePoint(PointIndex, std::move(Point))) return false;
 		if (bUpdateSpline) UpdateSpline(ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
 		return true;
 	}
 
 	auto DSplineComponent::RemoveSplinePoint(uint32 PointIndex) -> bool
 	{
-		if (PointIndex >= GetNumSplinePoints() || !BeginPointEdit() || !SplineCurve.RemovePoint(PointIndex)) return false;
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+		if (bPublishingMutation || PointIndex >= GetNumSplinePoints()) return false;
+		SplineCurve.RemovePoint(PointIndex);
+		UpdateSpline(StructuralChange);
+		MarkPackageDirty();
+		return true;
+	}
+
+	auto DSplineComponent::RemoveSplinePoints(std::span<const uint32> PointIndices) -> bool
+	{
+		if (bPublishingMutation || PointIndices.empty()) return false;
+		std::vector<uint32> Sorted(PointIndices.begin(), PointIndices.end());
+		std::ranges::sort(Sorted);
+		Sorted.erase(std::unique(Sorted.begin(), Sorted.end()), Sorted.end());
+		if (Sorted.back() >= GetNumSplinePoints()) return false;
+
+		FSplineCurve Candidate = SplineCurve;
+		auto CandidatePoints = std::move(Candidate.Points);
+		uint32 Index = 0;
+		auto Next = Sorted.begin();
+		std::erase_if(CandidatePoints, [&](const FSplinePoint&) {
+			const uint32 Current = Index++;
+			const bool bRemove = Next != Sorted.end() && *Next == Current;
+			if (bRemove) ++Next;
+			return bRemove;
+		});
+		if (!SplineCurve.HasValidInputKeys()) return SetSplinePoints(std::move(CandidatePoints));
+		if (!AreValidSplinePoints(CandidatePoints) || !Candidate.SetPoints(std::move(CandidatePoints))) return false;
+		auto Evaluation = Candidate.BuildEvaluationData();
+		if (!std::isfinite(Evaluation->GetLocalLength())) return false;
+
+		SplineCurve = std::move(Candidate);
+		PublishSplineEvaluation(StructuralChange, std::move(Evaluation));
+		MarkPackageDirty();
 		return true;
 	}
 
 	auto DSplineComponent::MoveSplinePoint(uint32 FromIndex, uint32 ToIndex) -> bool
 	{
-		if (FromIndex >= GetNumSplinePoints() || ToIndex >= GetNumSplinePoints() || FromIndex == ToIndex) return false;
-		const size_t First = std::min(FromIndex, ToIndex), Last = std::max(FromIndex, ToIndex);
+		if (bPublishingMutation || FromIndex >= GetNumSplinePoints() || ToIndex >= GetNumSplinePoints() || FromIndex == ToIndex) return false;
+		const uint32 First = std::min(FromIndex, ToIndex), Last = std::max(FromIndex, ToIndex);
 		const auto& Points = SplineCurve.GetPoints();
 		const auto SameValue = [&](FSplinePoint Point) {
 			Point.InputKey = Points[First].InputKey;
 			return Point == Points[First];
 		};
 		if (std::all_of(Points.begin() + First + 1, Points.begin() + Last + 1, SameValue)) return false;
-		if (!BeginPointEdit() || !SplineCurve.MovePoint(FromIndex, ToIndex)) return false;
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+		if (!SplineCurve.MovePoint(FromIndex, ToIndex)) return false;
+		UpdateSpline(StructuralChange);
+		MarkPackageDirty();
 		return true;
 	}
 
 	auto DSplineComponent::ClearSplinePoints() -> void
 	{
-		if (SplineCurve.GetNumPoints() == 0 || !BeginPointEdit()) return;
+		if (bPublishingMutation || SplineCurve.GetNumPoints() == 0) return;
 		SplineCurve.ClearPoints();
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+		UpdateSpline(StructuralChange);
+		MarkPackageDirty();
 	}
 
 	auto DSplineComponent::SetClosedLoop(bool bClosedLoop) -> void
 	{
 		if (SplineCurve.IsClosedLoop() == bClosedLoop && SplineCurve.LoopKeyOverride == FSplinePoint::AutoInputKey) return;
-		(void)Modify(false);
 		SplineCurve.SetClosedLoop(bClosedLoop);
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+		UpdateSpline(StructuralChange);
 		MarkPackageDirty();
 	}
 
@@ -134,17 +197,8 @@ namespace Durin
 		if (GetNumSplinePoints() == 0 || !std::isfinite(InputKey - SplineCurve.GetPoints().back().InputKey)
 			|| InputKey <= SplineCurve.GetPoints().back().InputKey) return false;
 		if (IsClosedLoop() && SplineCurve.LoopKeyOverride == InputKey) return true;
-		(void)Modify(false);
 		SplineCurve.SetClosedLoopAtPosition(InputKey);
-		UpdateSpline(ESplineChangeFlags::Topology | ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
-		MarkPackageDirty();
-		return true;
-	}
-
-	auto DSplineComponent::BeginPointEdit() -> bool
-	{
-		if (bPublishingMutation) return false;
-		(void)Modify(false);
+		UpdateSpline(StructuralChange);
 		MarkPackageDirty();
 		return true;
 	}
@@ -314,35 +368,19 @@ namespace Durin
 		return GetEvaluationData()->FindNearestParameter(LocalPosition);
 	}
 
-	auto DSplineComponent::GetRecordingHistoryId() const -> uint64
-	{
-		return GUndo && HasAnyObjectFlags(EObjectFlags::Transactional) && GUndo->ContainsObject(this)
-			? GUndo->GetContext().HistoryId : 0;
-	}
-
 	auto DSplineComponent::UpdateSpline(ESplineChangeFlags ChangeFlags) -> void
 	{
-		UpdateSplineForHistory(ChangeFlags, GetRecordingHistoryId());
-	}
-
-	auto DSplineComponent::UpdateSplineForHistory(ESplineChangeFlags Flags, uint64 HistoryId) -> void
-	{
 		checkf(!bPublishingMutation, "Spline mutation listeners must not mutate the publishing Spline component reentrantly.");
-		if (SplineCurve.RepairInputKeys()) Flags |= ESplineChangeFlags::Geometry;
-		PublishSplineEvaluation(Flags, SplineCurve.BuildEvaluationData(), HistoryId);
+		if (SplineCurve.RepairInputKeys()) ChangeFlags |= ESplineChangeFlags::Geometry;
+		PublishSplineEvaluation(ChangeFlags, SplineCurve.BuildEvaluationData());
 	}
 
 	auto DSplineComponent::PublishSplineEvaluation(ESplineChangeFlags ChangeFlags,
-		std::shared_ptr<const FSplineEvaluationData> PublishedEvaluation, uint64 HistoryId) -> void
+		std::shared_ptr<const FSplineEvaluationData> PublishedEvaluation) -> void
 	{
 		std::atomic_store_explicit(&EvaluationData, PublishedEvaluation, std::memory_order_release);
 		++SplineRevision;
-		if (EnumHasAnyFlags(ChangeFlags, ESplineChangeFlags::Topology))
-		{
-			if (TopologyHistoryId != HistoryId) PreviousHistoryTopologyRevision = SplineTopologyRevision;
-			TopologyHistoryId = HistoryId;
-			++SplineTopologyRevision;
-		}
+		if (EnumHasAnyFlags(ChangeFlags, ESplineChangeFlags::Topology)) ++SplineTopologyRevision;
 		LastSplineChangeFlags = ChangeFlags;
 		bPublishingMutation = true;
 		std::vector<uint64> ListenerIds;
@@ -394,8 +432,7 @@ namespace Durin
 			if ((Event.ChangeType & (EPropertyChangeType::ArrayAdd | EPropertyChangeType::ArrayRemove)) || !Event.LeafProperty
 				|| Event.LeafProperty == Event.MemberProperty || Event.LeafProperty == Points || Event.LeafProperty == ClosedLoop)
 				Flags |= ESplineChangeFlags::Topology;
-			UpdateSplineForHistory(Flags, Event.Origin == EPropertyChangeOrigin::Edit
-				? GetRecordingHistoryId() : FScopedTransactionHistoryReplay::GetHistoryId());
+			UpdateSpline(Flags);
 		}
 	}
 

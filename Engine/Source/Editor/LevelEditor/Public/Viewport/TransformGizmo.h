@@ -60,7 +60,7 @@ namespace Durin
 		LEVELEDITOR_API auto Update(LevelEditor::FLevelEditorContext& Context, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
 		LEVELEDITOR_API auto Update(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
 		LEVELEDITOR_API auto AppendOverlayPrimitives(FSceneView& View) const -> void;
-		// A failed restore keeps IsDragging() true so callers can retry.
+		// Cancellation stays pending while another edit owns the recording.
 		LEVELEDITOR_API auto CancelUpdate() -> void;
 		LEVELEDITOR_API ~DTransformGizmo() override;
 		LEVELEDITOR_API auto GetActiveTarget() const -> DTransformProxy*;
@@ -93,7 +93,7 @@ namespace Durin
 		// Proxies for the same selection can reactivate their frame on history replay.
 		std::shared_ptr<TStrongObjectPtr<DTransformProxy>> ActiveTarget;
 		TStrongObjectPtr<DTransformGizmoStateTarget> StateTarget;
-		TWeakObjectPtr<DTransactor> TransactionProvider;
+		TWeakObjectPtr<DTransactor> Transactor;
 		LevelEditor::ETransformGizmoCapability ActiveCapabilities = LevelEditor::ETransformGizmoCapability::None;
 		FVector3 DragAxis{0.0};
 		FVector3 DragPlaneNormal{0.0};

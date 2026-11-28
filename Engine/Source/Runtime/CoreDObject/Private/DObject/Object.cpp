@@ -11,6 +11,7 @@
 #include "DObject/PropertyChange.h"
 #include "DObject/Property.h"
 #include "DObject/TransactionObjectReference.h"
+#include "DObject/TransactionObjectEvent.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "DeferredRegistry.h"
@@ -504,8 +505,15 @@ namespace Durin
 	{
 		return {};
 	}
-	auto DObject::PostTransacted(const FTransactionObjectEvent&) -> void
+	auto OnObjectTransacted() -> TMulticastDelegate<void(DObject&, const FTransactionObjectEvent&)>&
 	{
+		static TMulticastDelegate<void(DObject&, const FTransactionObjectEvent&)> Event;
+		return Event;
+	}
+
+	auto DObject::PostTransacted(const FTransactionObjectEvent& Event) -> void
+	{
+		OnObjectTransacted().Broadcast(*this, Event);
 	}
 
 	auto DObject::CanEditChange(const FProperty* Property) const -> bool

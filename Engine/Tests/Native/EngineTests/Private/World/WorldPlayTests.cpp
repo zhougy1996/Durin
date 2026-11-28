@@ -101,7 +101,7 @@ TEST(FNativeConstructionPIETests, SplineMeshActorRegeneratesTransientSegmentsAnd
 	for (Durin::DActorComponent* PlaySegment : PlaySegments) EXPECT_TRUE(PlaySegment->HasBegunPlay());
 	Durin::FSplinePoint Edited = *PlayActor->GetSplineComponent()->GetSplinePoint(1);
 	Edited.Position.y = 35.0;
-	ASSERT_TRUE(PlayActor->GetSplineComponent()->UpdateSplinePoint(1, Edited));
+	ASSERT_TRUE(PlayActor->GetSplineComponent()->SetSplinePoint(1, Edited));
 	const auto MutatedSegments = PlayActor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	ASSERT_EQ(MutatedSegments.size(), 2u);
 	EXPECT_EQ(PlayWorld->GetPhysicsScene().GetBodyCount(), 2u);

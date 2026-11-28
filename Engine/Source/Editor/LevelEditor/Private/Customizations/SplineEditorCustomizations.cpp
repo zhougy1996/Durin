@@ -52,6 +52,8 @@ namespace Durin::LevelEditor
 			if (!Service) return false;
 			FScopedTransaction Transaction("SplineEdit", Description, nullptr, bShouldTransact);
 			if (bShouldTransact && !Transaction.IsOutstanding()) return false;
+			if (GUndo && !Spline.IsTemplateObject()) Spline.SetFlags(EObjectFlags::Transactional);
+			if (GUndo) (void)Spline.Modify(false);
 			if (!Edit()) return false;
 			return true;
 		}
@@ -75,11 +77,8 @@ namespace Durin::LevelEditor
 		{
 			auto Indices = GetSelectedPointIndices(Context, Spline);
 			if (Indices.empty()) return false;
-			std::ranges::sort(Indices, std::greater{});
 			return CommitSplineEdit(Spline, bShouldTransact, "Delete Spline Points", [&] {
-				auto Points = Spline.GetSplinePoints();
-				for (uint32 Index : Indices) Points.erase(Points.begin() + Index);
-				return Spline.SetSplinePoints(std::move(Points));
+				return Spline.RemoveSplinePoints(Indices);
 			});
 		}
 
@@ -96,7 +95,10 @@ namespace Durin::LevelEditor
 					const FSplinePoint* Existing = Spline.GetSplinePoint(Index);
 					if (!Existing) continue;
 					FSplinePoint Point = *Existing;
-					if (Edit(Index, Point)) bChanged |= Spline.UpdateSplinePoint(Index, Point, false);
+					if (!Edit(Index, Point)) continue;
+					if (Point.InputKey == FSplinePoint::AutoInputKey) Point.InputKey = Existing->InputKey;
+					if (Point == *Existing || !Spline.GetSplineCurve().IsValidPointKey(Index, Point.InputKey)) continue;
+					bChanged |= Spline.SetSplinePoint(Index, Point, /*bUpdateSpline=*/false);
 				}
 				if (bChanged)
 				{
@@ -148,7 +150,9 @@ namespace Durin::LevelEditor
 		{
 			struct FAlignedTangentState final : FTransformGizmoEditState
 			{
-				FVector3 HandlePosition, Arrive, Leave;
+				FVector3 Tangent;
+				FVector3 OppositeTangent;
+				FVector3 HandlePosition;
 			};
 		public:
 			FSplineElementTransformTarget(DSplineComponent* InSpline, FEditorSubElementSelection InElement)
@@ -156,22 +160,35 @@ namespace Durin::LevelEditor
 
 			auto CaptureEditState() const -> std::shared_ptr<const FTransformGizmoEditState>
 			{
-				if (Element.Kind == EEditorSubElementKind::Point) return {};
 				const auto* Point = ResolvePoint();
-				if (!Point || Point->TangentMode != ESplineTangentMode::ManualAligned) return {};
+				if (!Point || Element.Kind == EEditorSubElementKind::Point
+					|| Point->TangentMode != ESplineTangentMode::ManualAligned) return {};
+				const bool bArrive = Element.Kind == EEditorSubElementKind::ArriveTangent;
 				auto State = std::make_shared<FAlignedTangentState>();
+				State->Tangent = bArrive ? Point->ArriveTangent : Point->LeaveTangent;
+				State->OppositeTangent = bArrive ? Point->LeaveTangent : Point->ArriveTangent;
 				State->HandlePosition = GetTransform().Translation;
-				State->Arrive = Point->ArriveTangent;
-				State->Leave = Point->LeaveTangent;
 				return State;
 			}
-			auto GetTopologyRevisionReader() const -> FTopologyRevisionReader
+			auto GetRestoreTransform() const -> FTransform
 			{
-				return [](const DObject& Component, uint64 HistoryId) {
-					return static_cast<const DSplineComponent&>(Component).GetForeignTopologyRevision(HistoryId);
-				};
+				FTransform Result;
+				const auto* Point = ResolvePoint();
+				if (!Point) return Result;
+				if (Element.Kind == EEditorSubElementKind::Point)
+				{
+					Result.Translation = Point->Position;
+					Result.Rotation = Point->Rotation;
+					Result.Scale3D = Point->Scale;
+				}
+				else
+				{
+					// A tangent's authored offset is independent of the component transform and handle scale.
+					Result.Translation = Element.Kind == EEditorSubElementKind::ArriveTangent ? Point->ArriveTangent : Point->LeaveTangent;
+				}
+				return Result;
 			}
-			auto IsValid(uint64 ReplayHistoryId = 0) const -> bool { return ResolvePoint(ReplayHistoryId) != nullptr; }
+			auto IsValid() const -> bool { return ResolvePoint() != nullptr; }
 			auto GetIdentity() const -> FTransformGizmoTargetIdentity { return {Spline.Get(), Element.Index, static_cast<uint8>(Element.Kind), Element.TopologyRevision}; }
 			auto GetTransform() const -> FTransform
 			{
@@ -191,52 +208,108 @@ namespace Durin::LevelEditor
 				}
 				return Result;
 			}
-			auto SetTransform(const FTransform& Transform, FTransformGizmoWriteContext Context) const -> bool
+			void SetTransform(const FTransform& Transform, FTransformGizmoWriteContext Context) const
 			{
-				DSplineComponent* Resolved = Spline.Get();
-				const FSplinePoint* Existing = ResolvePoint(Context.ReplayHistoryId);
-				if (!Resolved || !Existing) return false;
-				const uint32 Index = static_cast<uint32>(Element.Index);
-				FSplinePoint Point = *Existing;
-				const FVector3 LocalPosition = WorldToLocal(*Resolved, Transform.Translation);
-				if (Element.Kind == EEditorSubElementKind::Point)
-				{
-					Point.Position = LocalPosition;
-					Point.Rotation = glm::inverse(Resolved->GetWorldRotation()) * Transform.Rotation;
-					Point.Scale = Transform.Scale3D;
-				}
-				else
-				{
-					const bool bArrive = Element.Kind == EEditorSubElementKind::ArriveTangent;
-					const FVector3 Tangent = (bArrive ? Point.Position - LocalPosition : LocalPosition - Point.Position)
-						/ GetHandleScale(*Resolved, Index, bArrive);
-					if (Element.Kind == EEditorSubElementKind::ArriveTangent) Point.ArriveTangent = Tangent;
-					else Point.LeaveTangent = Tangent;
-					if (Point.TangentMode == ESplineTangentMode::ManualAligned)
-					{
-						const auto* State = static_cast<const FAlignedTangentState*>(Context.InitialState);
-						if (State && Math::LengthSquared(Transform.Translation - State->HandlePosition) <= 1.e-16)
-						{
-							Point.ArriveTangent = State->Arrive;
-							Point.LeaveTangent = State->Leave;
-						}
-						else Point.ArriveTangent = Point.LeaveTangent = Tangent;
-					}
-				}
-				return Point == *Existing || Resolved->UpdateSplinePoint(Index, Point);
+				const auto Edit = MakePointEdit(Transform, Context);
+				if (Edit && Edit->Point != *Edit->Owner->GetSplinePoint(Edit->Index))
+					Edit->Owner->SetSplinePoint(Edit->Index, Edit->Point);
 			}
+
+			static void SetTransforms(std::span<const FTransformGizmoWrite> Writes)
+			{
+				std::vector<FPointEdit> Edits;
+				Edits.reserve(Writes.size());
+				for (const auto& Write : Writes)
+				{
+					auto* Owner = Cast<DSplineComponent>(Write.Target.GetDataOwner());
+					if (!Owner || !Write.Target.IsValid(Write.Context.ReplayHistoryId)) return;
+					const auto Identity = Write.Target.GetIdentity();
+					FSplineElementTransformTarget Target(Owner, {static_cast<EEditorSubElementKind>(Identity.ElementKind),
+						Identity.ElementIndex, Identity.TopologyRevision});
+					auto Edit = Target.MakePointEdit(Write.Transform, Write.Context);
+					if (!Edit || !Owner->GetSplineCurve().IsValidPointKey(Edit->Index, Edit->Point.InputKey)) return;
+					if (Edit->Point == *Owner->GetSplinePoint(Edit->Index)) continue;
+					Edits.push_back(std::move(*Edit));
+				}
+				std::unordered_set<DSplineComponent*> Changed;
+				std::vector<DSplineComponent*> ChangedSplines;
+				for (auto& [Owner, Index, Point] : Edits)
+					if (Owner->SetSplinePoint(Index, std::move(Point), /*bUpdateSpline=*/false) && Changed.insert(Owner).second)
+						ChangedSplines.push_back(Owner);
+				for (auto* Owner : ChangedSplines)
+					Owner->UpdateSpline(ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
+			}
+
 			auto GetLabel() const -> std::string { return Element.Kind == EEditorSubElementKind::Point ? "Spline Point" : "Spline Tangent"; }
 			auto GetCapabilities() const -> ETransformGizmoCapability { return Element.Kind == EEditorSubElementKind::Point
 				? ETransformGizmoCapability::All
 				: ETransformGizmoCapability::Translate; }
 		private:
-			auto ResolvePoint(uint64 ReplayHistoryId = 0) const -> const FSplinePoint*
+			struct FPointEdit
+			{
+				DSplineComponent* Owner;
+				uint32 Index;
+				FSplinePoint Point;
+			};
+
+			auto MakePointEdit(const FTransform& Transform, FTransformGizmoWriteContext Context) const -> std::optional<FPointEdit>
 			{
 				DSplineComponent* Resolved = Spline.Get();
-				if (!Resolved) return nullptr;
-				// The command checks this component's foreign topology revision before replay.
-				const bool bValidatedReplay = ReplayHistoryId && FScopedTransactionHistoryReplay::GetHistoryId() == ReplayHistoryId;
-				if (!bValidatedReplay && Element.TopologyRevision != Resolved->GetSplineTopologyRevision()) return nullptr;
+				const FSplinePoint* Existing = ResolvePoint();
+				if (!Resolved || !Existing) return std::nullopt;
+				const uint32 Index = static_cast<uint32>(Element.Index);
+				FSplinePoint Point = *Existing;
+				if (Element.Kind == EEditorSubElementKind::Point)
+				{
+					if (Context.bRestore)
+					{
+						Point.Position = Transform.Translation;
+						Point.Rotation = Transform.Rotation;
+						Point.Scale = Transform.Scale3D;
+					}
+					else
+					{
+						Point.Position = WorldToLocal(*Resolved, Transform.Translation);
+						Point.Rotation = glm::inverse(Resolved->GetWorldRotation()) * Transform.Rotation;
+						Point.Scale = Transform.Scale3D;
+					}
+				}
+				else
+				{
+					const bool bArrive = Element.Kind == EEditorSubElementKind::ArriveTangent;
+					auto& Tangent = bArrive ? Point.ArriveTangent : Point.LeaveTangent;
+					auto& Opposite = bArrive ? Point.LeaveTangent : Point.ArriveTangent;
+					const auto* State = static_cast<const FAlignedTangentState*>(Context.InitialState);
+					if (Context.bRestore)
+					{
+						Tangent = Transform.Translation;
+						if (State) Opposite = State->OppositeTangent;
+					}
+					else
+					{
+						const FVector3 LocalPosition = WorldToLocal(*Resolved, Transform.Translation);
+						Tangent = (bArrive ? Point.Position - LocalPosition : LocalPosition - Point.Position)
+							/ GetHandleScale(*Resolved, Index, bArrive);
+						if (Point.TangentMode == ESplineTangentMode::ManualAligned)
+						{
+							if (State && Math::LengthSquared(Transform.Translation - State->HandlePosition) <= 1.e-16)
+							{
+								Tangent = State->Tangent;
+								Opposite = State->OppositeTangent;
+							}
+							else
+							{
+								Opposite = Tangent;
+							}
+						}
+					}
+				}
+				return FPointEdit{Resolved, Index, std::move(Point)};
+			}
+			auto ResolvePoint() const -> const FSplinePoint*
+			{
+				DSplineComponent* Resolved = Spline.Get();
+				if (!Resolved || Element.TopologyRevision != Resolved->GetSplineTopologyRevision()) return nullptr;
 				return Resolved->GetSplinePoint(static_cast<uint32>(Element.Index));
 			}
 			TWeakObjectPtr<DSplineComponent> Spline;
@@ -378,12 +451,30 @@ namespace Durin::LevelEditor
 				if (!Spline) return false;
 				LastSpline = Spline;
 				const FTransformGizmoTargetSet Targets = GetGizmoTargets(Context);
-				const bool bWasDragging = Client.GetTransformGizmo().IsDragging();
-				if (!Client.GetTransformGizmo().Update(Targets, View, Input, Transactions))
+				auto& Gizmo = Client.GetTransformGizmo();
+				const bool bWasDragging = Gizmo.IsDragging();
+				const auto TopologyBeforeUpdate = Spline->GetSplineTopologyRevision();
+				const bool bUpdated = Gizmo.Update(Targets, View, Input, Transactions);
+				if (!bUpdated)
 					Context.SetError("Unable to apply or restore the transform gesture.");
 				if (Input.bCancel)
 				{
-					if (bWasDragging) return true;
+					if (bWasDragging)
+					{
+						// Rebind the current selection after whole-component cancellation replay.
+						if (bUpdated && !Gizmo.IsDragging() && Context.GetSelectedComponent() == Spline
+							&& TopologyBeforeUpdate != Spline->GetSplineTopologyRevision()
+							&& Context.GetSelectedSubElements().empty())
+						{
+							for (const auto& Target : Targets.Targets)
+							{
+								const auto Identity = Target->GetIdentity();
+								Context.ToggleSubElement(Spline, SplineElement(*Spline,
+									static_cast<EEditorSubElementKind>(Identity.ElementKind), static_cast<uint32>(Identity.ElementIndex)));
+							}
+						}
+						return true;
+					}
 					if (!Context.GetSelectedSubElements().empty()) Context.ClearSubElementSelection();
 					else bExitRequested = true;
 					return true;
@@ -426,6 +517,7 @@ namespace Durin::LevelEditor
 				Result.CollectionLabel = "Spline Points";
 				auto* Spline = Cast<DSplineComponent>(Context.GetSelectedComponent());
 				if (!Spline) return Result;
+				Result.SetTransforms = &FSplineElementTransformTarget::SetTransforms;
 				const auto& Elements = Context.GetSelectedSubElements();
 				const FEditorSubElementSelection& Primary = Context.GetSelectedSubElement();
 				const auto AddElement = [&](FEditorSubElementSelection Element)
@@ -435,12 +527,13 @@ namespace Durin::LevelEditor
 					Options.Identity = Target.GetIdentity();
 					Options.Label = Target.GetLabel();
 					Options.Capabilities = Target.GetCapabilities();
-					Options.Validate = [Target](uint64 HistoryId) { return Target.IsValid(HistoryId); };
+					Options.Validate = [Target](uint64) { return Target.IsValid(); };
+					Options.GetRestoreTransform = [Target] { return Target.GetRestoreTransform(); };
 					if (Element.Kind != EEditorSubElementKind::Point)
 						Options.CaptureEditState = [Target] { return Target.CaptureEditState(); };
-					Options.ReadRevision = Target.GetTopologyRevisionReader();
+					Options.bRecordComponentState = true;
 					Result.AddComponentCustom(Spline, [Target] { return Target.GetTransform(); },
-						[Target](const FTransform& Value, FTransformGizmoWriteContext Context) { return Target.SetTransform(Value, Context); },
+						[Target](const FTransform& Value, FTransformGizmoWriteContext Context) { Target.SetTransform(Value, Context); },
 						std::move(Options));
 				};
 				if (Primary.Kind == EEditorSubElementKind::ArriveTangent || Primary.Kind == EEditorSubElementKind::LeaveTangent)
@@ -471,8 +564,8 @@ namespace Durin::LevelEditor
 			{
 				uint32 NewIndex = 0;
 				const bool Changed = CommitSplineEdit(Spline, bShouldTransact, "Append Spline Point", [&] {
-					NewIndex = Spline.AddSplinePoint(FSplinePoint(CalculateSplineAppendPosition(Spline)));
-					return true;
+					NewIndex = Spline.GetNumSplinePoints();
+					return Spline.InsertSplinePoint(NewIndex, FSplinePoint(CalculateSplineAppendPosition(Spline)));
 				});
 				if (Changed) Context.SelectSubElement(&Spline, SplineElement(Spline, EEditorSubElementKind::Point, NewIndex));
 				return Changed;
@@ -523,7 +616,10 @@ namespace Durin::LevelEditor
 						MonaImGui::PropertyEdit::BeginRow("Closed Loop", ViewContext.bReadOnly);
 						bool bClosedLoop = Spline->IsClosedLoop();
 						if (ImGui::Checkbox("##ClosedLoop", &bClosedLoop) && !ViewContext.bReadOnly)
-							Changed |= CommitSplineEdit(*Spline, ViewContext.bShouldTransact, "Toggle Spline Loop", [&] { Spline->SetClosedLoop(bClosedLoop); return true; });
+							Changed |= CommitSplineEdit(*Spline, ViewContext.bShouldTransact, "Toggle Spline Loop", [&] {
+								Spline->SetClosedLoop(bClosedLoop);
+								return true;
+							});
 						ImGui::SameLine();
 						ImGui::TextDisabled(bClosedLoop ? "Last point connects to first" : "Endpoints remain separate");
 						MonaImGui::PropertyEdit::EndRow(ViewContext.bReadOnly);
@@ -549,8 +645,8 @@ namespace Durin::LevelEditor
 						{
 							uint32 Index = 0;
 							if (CommitSplineEdit(*Spline, ViewContext.bShouldTransact, "Append Spline Point", [&] {
-								Index = Spline->AddSplinePoint(FSplinePoint(CalculateSplineAppendPosition(*Spline)));
-								return true;
+								Index = Spline->GetNumSplinePoints();
+								return Spline->InsertSplinePoint(Index, FSplinePoint(CalculateSplineAppendPosition(*Spline)));
 							}))
 							{
 								Context.SelectSubElement(Spline, SplineElement(*Spline, EEditorSubElementKind::Point, Index));
@@ -804,9 +900,8 @@ namespace Durin::LevelEditor
 		const FSplinePoint* StartPtr = Spline.GetSplinePoint(StartIndex);
 		const FSplinePoint* EndPtr = Spline.GetSplinePoint(EndIndex);
 		if (!StartPtr || !EndPtr) return false;
-		auto Points = Spline.GetSplinePoints();
-		FSplinePoint& Start = Points[StartIndex];
-		FSplinePoint& End = Points[EndIndex];
+		FSplinePoint Start = *StartPtr;
+		FSplinePoint End = *EndPtr;
 		const auto Evaluation = Spline.GetEvaluationData();
 		const auto& Segment = Evaluation->GetSegments()[SegmentIndex];
 		const FSplineSample Sample = Evaluation->Evaluate({SegmentIndex, T});
@@ -826,8 +921,8 @@ namespace Durin::LevelEditor
 			Inserted.ArriveTangent = Inserted.LeaveTangent = Sample.FirstDerivative / (Segment.EndKey - Segment.StartKey);
 			Inserted.TangentMode = ESplineTangentMode::ManualBroken;
 		}
-		Points.insert(Points.begin() + SegmentIndex + 1, Inserted);
-		return Spline.SetSplinePoints(std::move(Points), EndIndex == 0 ? std::optional(Segment.EndKey) : std::nullopt);
+		return Spline.InsertSplinePointWithNeighbors(SegmentIndex + 1, std::move(Inserted), Start, End,
+			EndIndex == 0 ? std::optional(Segment.EndKey) : std::nullopt);
 	}
 
 	auto CreateSplineComponentVisualizer() -> std::shared_ptr<IComponentEditorVisualizer> { return std::make_shared<FSplineComponentVisualizer>(); }

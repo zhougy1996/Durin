@@ -59,19 +59,23 @@ The viewport and Details edit persistent points through the component mutation
 API and transactions. Selection and live transform targets address points by
 index and are invalidated by topology revisions. Insert and duplicate may
 select the newly created point, and undo and redo restore authored point order.
-A committed point gesture can replay after a structural undo in the same
-history. Point edits record the component once per transaction. After an unrecorded
-or foreign-history reorder, Undo restores the captured curve and Redo restores
-the curve observed at Undo. A gizmo gesture addresses a point by index, so
-a foreign topology change expires that custom command. The
-[transaction buffer](../../Editor/Architecture/Transactions/Transactors.md#structural-history-and-barriers)
-skips an expired gesture as a whole, including its other targets.
+The viewport and Details call `Modify()` before editing the spline. A drag or
+structural command records one component state per affected spline in one
+transaction. The state includes the point values, order, and loop settings.
+A changed gizmo frame writes all selected points through `SetSplinePoint` with
+deferred updates, then rebuilds the evaluation and notifies
+`AddSplineMutationListener` subscribers once per changed spline. Each callback
+can read the frame's complete point values and its spline's matching
+evaluation. Canceling a drag publishes the restored points together.
+Both tangent vectors of an aligned point belong to the same element. Canceling
+restores the original affected points and discards the pending history.
+Undo and redo restore the captured component state across an unrecorded
+reorder. History size grows with the complete spline data.
 Editable keys use the runtime validation rules. The Up/Right overlay samples
 the runtime transform on segments adjoining selected points and stays outside
 the hit-test pass. Linear and cubic insertion preserves centerline geometry,
 seeds the new point with the sampled rotation and scale, and recomputes
 automatic attribute tangents. A continuous drag creates one history entry.
-Cancellation and net-zero edits restore the original values and Dirty state.
 
 See [Viewport Editing](../../Editor/Architecture/LevelEditing/ViewportEditing.md)
 for ownership and [Scene Viewport Navigation](../../Editor/Guides/SceneViewportNavigation.md#editing-splines)

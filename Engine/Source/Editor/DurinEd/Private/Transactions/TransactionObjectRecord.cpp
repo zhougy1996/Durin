@@ -48,7 +48,8 @@ namespace Durin
 		return Validate();
 	}
 
-	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
+	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
+		const FSerializedObject* PreviousSnapshot) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Observation.ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
@@ -63,7 +64,8 @@ namespace Durin
 		try
 		{
 			// UE 5.8 FSerializedObject::SetObject captures supplemental state before Serialize.
-			const auto Previous = CapturePolicy ? CapturePolicy->Annotation : nullptr;
+			const auto* PreviousState = PreviousSnapshot ? PreviousSnapshot : CapturePolicy;
+			const auto Previous = PreviousState ? PreviousState->Annotation : nullptr;
 			State.Annotation = Previous ? Previous->CreateSnapshot(Object) : Object.FindOrCreateTransactionAnnotation();
 			const auto Policy = CapturePolicy ? CapturePolicy->GetSerializedCapture() : FSerializedObjectCapture{};
 			auto Captured = CaptureSerializedObject(Object, CapturePolicy ? &Policy : nullptr, &State.Observation);
@@ -251,11 +253,37 @@ namespace Durin
 		return {};
 	}
 
+	auto FTransaction::FWholeObjectData::Snapshot(const FTransactionContext& Context,
+		std::span<const FName> Properties) -> FTransactionCaptureResult
+	{
+		auto* Object = Target.Get();
+		if (!Object || !SerializedObject) return std::unexpected("Transaction snapshot baseline is unavailable.");
+		auto Current = Capture(*Object, &*SerializedObject, LastSnapshot.get());
+		if (!Current) return std::unexpected(Current.error());
+		const auto& Previous = LastSnapshot ? *LastSnapshot : *SerializedObject;
+		auto Diff = DiffUtil::GenerateObjectDiff(Previous.Observation, Current->Observation);
+		if (!Diff) return std::unexpected(Diff.error());
+		const auto& Original = Previous.Observation.ObjectInfo;
+		FTransactionObjectChange Change(Original.Identity, Original.Flags);
+		Change.ChangedProperties = std::move(Diff->ChangedProperties);
+		if (!Properties.empty())
+			std::erase_if(Change.ChangedProperties, [&](FName Name) { return !std::ranges::contains(Properties, Name); });
+		auto Annotation = Current->Annotation;
+		LastSnapshot = std::make_shared<const FSerializedObject>(std::move(*Current));
+		Object = Target.Get();
+		if (!Object) return std::unexpected("Transaction snapshot target became unavailable.");
+		if (Change.HasChanges() || Annotation)
+			Object->PostTransacted({Context.TransactionId, Context.OperationId, ETransactionObjectEventType::Snapshot,
+				std::move(Change), std::move(Annotation)});
+		return {};
+	}
+
 	auto FTransaction::FWholeObjectData::AddReferencedObjects(FReferenceCollector& Collector) const -> void
 	{
 		Target.AddReferencedObjects(Collector);
 		if (SerializedObject) SerializedObject->AddReferencedObjects(Collector);
 		if (SerializedObjectFlip) SerializedObjectFlip->AddReferencedObjects(Collector);
+		if (LastSnapshot) LastSnapshot->AddReferencedObjects(Collector);
 	}
 
 	auto FTransaction::FWholeObjectData::TryGetAllocatedSize(size_t& OutBytes) const -> bool

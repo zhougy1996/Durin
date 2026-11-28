@@ -6909,6 +6909,8 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 		auto EndOperation() -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
 		auto Apply() -> void override { ADD_FAILURE() << "Unexpected replay of capture-only recorder"; }
 		auto Finalize() -> void override {}
+		auto SaveArray(const FTransactionArrayCapture&) -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
+		auto SnapshotObject(DObject*, std::span<const FProperty* const>) -> void override {}
 		auto StoreUndo(DObject*, std::unique_ptr<FChange>) -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
 		auto ContainsPieObjects() const -> std::expected<bool, std::string> override { return std::unexpected("Capture-only test recorder."); }
 		int& Captures;

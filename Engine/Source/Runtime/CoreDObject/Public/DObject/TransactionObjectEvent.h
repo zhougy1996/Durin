@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CoreDObjectAPI.h"
+#include "Delegates/Delegate.h"
 #include "Misc/Transaction.h"
 #include "DObject/TransactionObjectId.h"
 
@@ -10,7 +11,7 @@ namespace Durin
 	class ITransactionObjectAnnotation;
 	class DObject;
 
-	enum class ETransactionObjectEventType : uint8 { Finalized, UndoRedo };
+	enum class ETransactionObjectEventType : uint8 { Finalized, UndoRedo, Snapshot };
 
 	// Owns an object's original identity and actual changed-field summary.
 	struct FTransactionObjectChange : FTransactionObjectId
@@ -38,4 +39,6 @@ namespace Durin
 		FTransactionObjectChange Change;
 		std::shared_ptr<ITransactionObjectAnnotation> Annotation;
 	};
+
+	COREDOBJECT_API auto OnObjectTransacted() -> TMulticastDelegate<void(DObject&, const FTransactionObjectEvent&)>&;
 }

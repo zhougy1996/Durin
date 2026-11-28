@@ -176,14 +176,14 @@ transaction snapshot abstraction.
 
 ## Array Edits
 
-Call `Modify()` on the object that serializes the array before the first write.
-Its first snapshot captures element order, values and other transactional fields
-on that owner. Inserts, removals and repeated writes in one scope replay as one
-edit, even when later operations shift the indices used by earlier writes.
-
-Spline point edits, curve replacement and loop changes capture the spline component.
-The component serializes its curve along with its other transactional state.
-Capture cost therefore depends on the serialized component size.
+`SaveArray` records a reflected range before insertion, removal or replacement.
+The record locates the current container through its owner and struct path.
+It retains only the affected serialized elements and their references. Undo
+walks records in reverse and Redo walks them forward. Each range captures its
+inverse when reached, so consecutive operations can shift indices or move the
+container allocation. An earlier whole-object baseline covers subsequent range
+writes on the same owner. A later whole-object snapshot still records sibling
+fields and replays in order with earlier ranges.
 
 ## Controlled Reinstancing
 

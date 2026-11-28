@@ -1,5 +1,6 @@
 #include "Viewport/TransformGizmo.h"
 #include "LevelEditorTransformTargets.h"
+#include "Viewport/TransformGizmoCallbacks.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 
 #include "Components/SceneComponent.h"
@@ -162,7 +163,7 @@ namespace Durin
 			Proxy->Initialize(Targets, Center, Rotation);
 			SetActiveTarget(Proxy, Transactions);
 		}
-		TransactionProvider = Transactions;
+		Transactor = Transactions;
 		Proxy->SyncSelectionFrame(Center, Rotation);
 		Pivot = Proxy->GetTransform().Translation;
 		Basis = FQuatConstants::Identity;
@@ -297,19 +298,17 @@ namespace Durin
 		if (Math::LengthSquared(DragStartVector) > GizmoTolerance) DragStartVector = Math::Normalize(DragStartVector);
 		DragStartMouseY = Input.MousePosition.y;
 		auto* Proxy = GetActiveTarget();
-		if (!Proxy->MatchesTargetTransforms())
-		{
+		if (!InvokeTransformGizmoCallback("binding capture", [&] {
+			if (Proxy->MatchesTargetTransforms()) return;
 			const auto Frame = Proxy->GetTransform();
 			Proxy = NewObject<DTransformProxy>(nullptr, NAME_None);
 			Proxy->Initialize(Targets, Frame.Translation, Frame.Rotation, Frame.Scale3D);
 			Proxy->Activate(ActiveTarget);
-		}
+		})) return false;
 		StateTarget = NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None);
-		Proxy->BeginTransformEditSequence();
 		const char* Action = Mode == ETransformGizmoMode::Translate ? "Translate" : Mode == ETransformGizmoMode::Rotate ? "Rotate" : "Scale";
-		StateTarget->Initialize(Proxy, Transactions, Action);
-		StateTarget->BeginUpdate();
-		return true;
+		StateTarget->Initialize(Proxy, FTransformGizmoTransactionProvider(Transactions), Action);
+		return StateTarget->BeginUpdate();
 	}
 
 	auto DTransformGizmo::ComputeDragFrame(const FSceneView& View, const FLevelEditorViewportInput& Input) -> std::optional<FTransform>
@@ -329,7 +328,7 @@ namespace Durin
 					Snapped += Axis * Snap(Math::Dot(Delta, Axis), SnapSettings.Translation);
 				Delta = Snapped;
 			}
-			auto Frame = GetActiveTarget()->GetInitialTransform();
+			auto Frame = GetActiveTarget()->InitialFrame;
 			Frame.Translation += Delta;
 			return Frame;
 		}
@@ -340,7 +339,7 @@ namespace Durin
 			Vector = Math::Normalize(Vector);
 			double Angle = std::atan2(Math::Dot(DragAxis, Math::Cross(DragStartVector, Vector)), Math::Dot(DragStartVector, Vector));
 			if (bSnap) Angle = Math::DegreesToRadians(Snap(Math::RadiansToDegrees(Angle), SnapSettings.RotationDegrees));
-			auto Frame = GetActiveTarget()->GetInitialTransform();
+			auto Frame = GetActiveTarget()->InitialFrame;
 			Frame.Rotation = Math::Normalize(Math::MakeQuaternionFromAxisAngleRadians(Angle, DragAxis) * Frame.Rotation);
 			return Frame;
 		}
@@ -358,7 +357,7 @@ namespace Durin
 				Factors.y = Factor;
 			else if (ActiveHandle == ETransformGizmoHandle::Z)
 				Factors.z = Factor;
-			auto Frame = GetActiveTarget()->GetInitialTransform();
+			auto Frame = GetActiveTarget()->InitialFrame;
 			Frame.Scale3D *= Factors;
 			return Frame;
 		}
@@ -366,11 +365,11 @@ namespace Durin
 
 	void DTransformGizmo::SetActiveTarget(DTransformProxy* Target, DTransactor* Transactions)
 	{
-		if (Target == GetActiveTarget() && Transactions == TransactionProvider.Get()) return;
+		if (Target == GetActiveTarget() && Transactions == Transactor.Get()) return;
 		CancelUpdate();
 		if (IsDragging()) return;
 		ActiveTarget.reset();
-		TransactionProvider = Transactions;
+		Transactor = Transactions;
 		HoveredHandle = ETransformGizmoHandle::None;
 		WorldScale = 0.0f;
 		if (Target)
@@ -384,7 +383,7 @@ namespace Durin
 	{
 		auto* Proxy = GetActiveTarget();
 		const auto Selection = Proxy ? Proxy->GetSelection() : FTransformGizmoTargetSet{};
-		return Update(Selection, View, Input, TransactionProvider.Get());
+		return Update(Selection, View, Input, Transactor.Get());
 	}
 
 	DTransformProxy* DTransformGizmo::GetActiveTarget() const
@@ -424,30 +423,44 @@ namespace Durin
 		return bSucceeded;
 	}
 
-	auto DTransformGizmo::Update(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool try
+	auto DTransformGizmo::Update(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
 	{
 		if (bUpdating) return true;
+		bool bReady = false;
+		const auto RefreshSelection = [&] {
+			return InvokeTransformGizmoCallback("selection refresh", [&] { bReady = RebuildState(Targets, View, Transactions); });
+		};
 		if (IsDragging())
 		{
 			auto* Proxy = GetActiveTarget();
-			if (Input.bCancel || !StateTarget->CanContinueWith(Transactions) || !Proxy->MatchesSelection(Targets))
+			bool bMatches = false;
+			const auto CheckSelection = [&] {
+				const TGuardValue Guard(bUpdating, true);
+				return InvokeTransformGizmoCallback("selection validation", [&] { bMatches = Proxy->MatchesSelection(Targets); })
+					&& bMatches && StateTarget->CanContinueWith(Transactions);
+			};
+			if (Input.bCancel || !Proxy || !StateTarget->CanContinueWith(Transactions) || !CheckSelection())
 			{
 				CancelUpdate();
-				if (!IsDragging()) RebuildState(Targets, View, Transactions);
-				return !IsDragging() || GUndo != nullptr;
+				return IsDragging() ? GUndo != nullptr : RefreshSelection();
 			}
+			const bool bFinishing = !Input.bLeftMouseDown;
+			bool bSucceeded = true;
 			{
 				const TGuardValue Guard(bUpdating, true);
-				if (!Input.bLeftMouseDown)
+				if (bFinishing) bSucceeded = StateTarget->EndUpdate();
+				else if (const auto Frame = ComputeDragFrame(View, Input))
 				{
-					StateTarget->EndUpdate();
-					ClearDrag();
-					RebuildState(Targets, View, Transactions);
+					bSucceeded = InvokeTransformGizmoCallback("set transform", [&] { Proxy->SetTransform(*Frame); })
+						&& StateTarget->CanContinueWith(Transactions) && CheckSelection();
 				}
-				else if (const auto Frame = ComputeDragFrame(View, Input); Frame && !Proxy->SetTransform(*Frame))
-					StateTarget->RequestCancel();
 			}
-			if (StateTarget && StateTarget->IsCancelPending()) { CancelUpdate(); return false; }
+			if (!bSucceeded) { CancelUpdate(); return false; }
+			if (bFinishing)
+			{
+				ClearDrag();
+				return RefreshSelection();
+			}
 			return true;
 		}
 		if (GUndo || (Transactions && ResolveEditorTransactor(true).value_or(nullptr) != Transactions))
@@ -461,18 +474,21 @@ namespace Durin
 			if (Input.bModeRotate) Mode = ETransformGizmoMode::Rotate;
 			if (Input.bModeScale) Mode = ETransformGizmoMode::Scale;
 		}
-		if (!RebuildState(Targets, View, Transactions))
+		if (!RefreshSelection()) return false;
+		if (!bReady)
 		{
 			HoveredHandle = ETransformGizmoHandle::None;
 			return true;
 		}
 		HoveredHandle = Input.bHovered ? HitTest(View, Input.MousePosition) : ETransformGizmoHandle::None;
 		if (!Input.bLeftMousePressed || HoveredHandle == ETransformGizmoHandle::None) return true;
-		const TGuardValue Guard(bUpdating, true);
-		return BeginDrag(Targets, View, Input, Transactions);
+		{
+			const TGuardValue Guard(bUpdating, true);
+			if (BeginDrag(Targets, View, Input, Transactions)) return true;
+		}
+		CancelUpdate();
+		return false;
 	}
-	catch (const std::exception& Error) { DURIN_WARN("Transform update failed: {}", Error.what()); CancelUpdate(); return false; }
-	catch (...) { DURIN_WARN("Transform update failed."); CancelUpdate(); return false; }
 
 	auto DTransformGizmo::AppendOverlayPrimitives(FSceneView& View) const -> void
 	{

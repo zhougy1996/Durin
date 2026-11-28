@@ -1077,7 +1077,7 @@ TEST(FSplineMeshActorTests, RebuildsIndexedSegmentsFromSplineMutations)
 	EXPECT_EQ(First->GetAttachParent(), Actor->GetSplineComponent());
 
 	B.Position.y = 25.0;
-	ASSERT_TRUE(Actor->GetSplineComponent()->UpdateSplinePoint(1, B));
+	ASSERT_TRUE(Actor->GetSplineComponent()->SetSplinePoint(1, B));
 	Segments = Actor->FindComponentsByClass<DSplineMeshComponent>();
 	ASSERT_EQ(Segments.size(), 2u);
 	EXPECT_EQ(std::ranges::find(Segments, First), Segments.end());

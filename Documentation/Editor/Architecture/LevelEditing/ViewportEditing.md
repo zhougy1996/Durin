@@ -231,43 +231,59 @@ restoration of the whole drag.
 The gizmo binds a `DTransformProxy` to the selection and fixes each target's
 transform relative to its shared frame. On press it reuses the proxy while the
 frame still reproduces the live transforms. A new selection or a changed
-relative transform (for example after clamping) gets a new proxy. Each drag
-captures world transforms for whole-selection cancellation. Only a manual
-aligned tangent also captures its initial handle position and both tangent
-vectors, so each step can restore unequal lengths on replay or cancellation.
+relative transform (for example after clamping) gets a new proxy. Cancellation
+reconstructs starting world transforms from the starting frame and the proxy's
+relative transforms. A target keeps a separate world transform only when the
+mapping cannot reproduce its exact starting value. Spline setters write the
+owning component's transactional `SplineCurve`. If a recording is lost, the proxy
+restores the point's local transform or the handle's authored tangent through
+its regular start transform storage. It retains an exact local override when
+the world transform cannot supply that value directly. Only aligned handles
+capture extra state for the opposite tangent and returning to the starting
+handle position. The fallback preserves fields the gesture did not write and
+uses the original local values even if another transaction moved the component.
 
-`DTransformGizmoStateTarget::BeginUpdate()` starts one transaction and attaches
-a change source. Each preview write calls `Modify()` on the target's data
-owner. The transaction can capture one whole-object snapshot per component.
-A target whose component has no snapshot participates through its proxy binding.
-Before the first write to each target the change records its Actor root identity
-or its spline component's history-specific topology revision.
+`DTransformGizmoStateTarget::BeginUpdate()` opens the gesture through
+`FTransformGizmoTransactionProvider::BeginUndoTransaction()`, then starts the
+edit sequence. The provider owns the scoped transaction and checks that its
+recording still belongs to the gesture. `FTransformProxyChangeSource`
+starts and ends the proxy sequence when the gesture needs a proxy command.
+The change source retains the initial frame at the start.
+Each preview write calls `Modify()` when the
+binding enables it. Spline targets replay their component snapshots.
 
-On normal release, `EndChange()` reads the final frame and `EndUpdate()`
-submits one proxy command. Undo and Redo call `SetTransform()` with the
-recorded frame on the original proxy, driving its targets through their setters
-even after a selection change. Redo applies the released frame after replaying
-component snapshots. While that selection is active, replay also makes its
-recorded proxy the handle's active target. Changing selection detaches the old
-proxies from the viewport.
+On release, `EndUpdate()` closes the edit sequence and records the proxy change
+with both frames. Appending the command after the object snapshots makes its
+final frame authoritative on Redo.
+The command drives its original bindings with the recorded frame on
+Undo and Redo, even after a selection change. While that selection is active,
+replay also restores the command's proxy as the handle target. Changing
+selection detaches the old proxies from the viewport.
 The document controller owns save admission for both commands and direct calls:
 saving and save-producing rename require an idle transactor and no active gesture
 or unfinished restore.
-Cancel, target invalidation and mode exit restore the original targets.
-An empty drag records one proxy command and leaves the scene package's dirty flag unchanged.
+The gizmo validates the selection around each call to the proxy's `SetTransform()`.
+Custom setters return `void`. Target invalidation and mode exit cancel the gesture.
+Transaction admission, change submission and recording ownership checks return
+explicit results. The gizmo uses the cancellation path if the transaction is
+rejected or a callback interrupts the gesture before commit. Exceptions from
+editor callbacks are handled where the gesture invokes those callbacks.
+An empty command-backed drag records one proxy command and leaves the scene
+package's dirty flag unchanged. A spline drag with no state changes leaves no
+history entry.
 A fully clamped write still marks its package dirty. Cancel restores transforms
 and leaves the current dirty flags in place. History-free previews and discarded
 PIE recordings also mark the asset package on each preview write. Target capability masks prevent unsupported operations before mutation.
 
-On Escape, `CancelUpdate()` discards the recording and restores all surviving
-original targets to their initial transforms, including targets edited by another
-writer during the drag. Failed preview writes also restore the complete
-selection, including a setter that partially mutates before failing. A failed
-restore stays active for retry and blocks saving and level changes. History
-replay validates the original Actor root binding and each recorded spline topology
-before applying any component snapshot.
-Restoration verifies the actual values and defers while another recorder owns
-`GUndo`, so it cannot publish a false clean state or join another transaction.
+On Escape, `CancelUpdate()` asks the provider to replay and discard the gesture's
+pending recording. This leaves the Undo/Redo cursor and the existing Redo entries
+in place. Cancellation replays the records already in the transaction and
+discards the staged proxy change. Gesture snapshots restore surviving targets
+whose values remain unrestored after replay, including history-free edits and
+recordings that were lost or cannot be replayed safely. The fallback waits for
+any other recorder to release `GUndo` before writing initial values. The Spline mode rebinds the
+current selection after Escape when component replay refreshes its topology
+revision.
 
 The Actor adapter preserves translation, rotation, scale, shared-pivot,
 hierarchy filtering, local/world axes, snapping, Undo/Redo, and dirty-state
@@ -340,9 +356,8 @@ boundary; domain modes retain authority over their own structural shortcuts.
 `DSplineComponent`. It seeds the first point when entered without a point
 selection, owns point/tangent/segment hits, Ctrl point multi-selection, blank
 click clearing, selected-target focus, structural point shortcuts, segment
-insertion, and spline translation targets. Its structural actions use complete
-spline-authoring snapshots; continuous transforms use the generic gizmo
-transaction lifecycle.
+insertion, and spline translation targets. Structural actions and continuous
+transforms both record complete spline component state.
 
 ## Registration Contract
 

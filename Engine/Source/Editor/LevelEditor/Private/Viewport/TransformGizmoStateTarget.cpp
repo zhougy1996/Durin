@@ -1,63 +1,121 @@
 #include "Viewport/TransformGizmoStateTarget.h"
+#include "Viewport/TransformGizmoCallbacks.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
-	void DTransformGizmoStateTarget::Initialize(DTransformProxy* InProxy, DTransactor* Transactions, std::string_view InAction)
+	void DTransformGizmoStateTarget::Initialize(DTransformProxy* InProxy, FTransformGizmoTransactionProvider InTransactionProvider, std::string_view InAction)
 	{
 		Proxy = InProxy;
-		TransactionManager = Transactions;
+		TransactionProvider = std::move(InTransactionProvider);
 		Action = InAction;
 	}
 
 	bool DTransformGizmoStateTarget::CanContinueWith(const DTransactor* Transactions) const
 	{
-		return !bCancelPending && Transactions == TransactionManager.Get()
-			&& (Recording ? Recording->IsRecording() : !GUndo);
+		return TransactionProvider.Matches(Transactions) && CanContinue();
 	}
 
-	auto DTransformGizmoStateTarget::BeginUpdate() -> void
+	bool DTransformGizmoStateTarget::CanContinue() const
 	{
-		auto* Transactions = TransactionManager.Get();
-		if (!Transactions) return;
+		return !bCancelPending && TransactionProvider.CanContinue();
+	}
+
+	bool DTransformGizmoStateTarget::BeginUpdate()
+	{
+		if (!Proxy || Proxy->bRetainEditState || Proxy->RecordingChange || !CanContinue()) return false;
 		const auto Description = Proxy->DescribeChange(Action);
-		if (GUndo)
-			throw std::runtime_error("Unable to begin the transform transaction.");
-		Recording = std::make_unique<FScopedTransaction>(*Transactions, "TransformGizmo", Description);
-		if (!Recording->IsRecording())
-			throw std::runtime_error("Unable to begin the transform transaction.");
-		ChangeSource.emplace(*Proxy.Get(), Transactions->GetHistoryId(), Description);
+		if (!TransactionProvider.BeginUndoTransaction(Description) || !CanContinue()) return false;
+
+		bPivotEdit = Proxy->bSetPivotMode;
+		bRestoreOnCancel = Proxy->bRetainEditState = true;
+		return InvokeTransformGizmoCallback("edit begin", [&] {
+			if (TransactionProvider.IsRecording() && (bPivotEdit || !Proxy->RecordsComponentState()))
+			{
+				ChangeSource.emplace(Proxy.Get(), TransactionProvider.GetHistoryId(), Description);
+				ChangeSource->BeginChange();
+			}
+			else
+			{
+				bProxySequenceOpen = true;
+				if (bPivotEdit) Proxy->BeginPivotEditSequence();
+				else Proxy->BeginTransformEditSequence();
+			}
+		}) && CanContinue();
 	}
 
-	auto DTransformGizmoStateTarget::EndUpdate() -> void
+	bool DTransformGizmoStateTarget::EndUpdate()
 	{
-		auto* Transactions = TransactionManager.Get();
-		if (Transactions)
+		if (!bRestoreOnCancel || !CanContinue()) return false;
+		std::unique_ptr<FChange> FinalChange;
+		if (!InvokeTransformGizmoCallback("edit end", [&] {
+			if (ChangeSource) FinalChange = ChangeSource->EndChange();
+			else EndProxySequence();
+		}) || !CanContinue()) return false;
+		if (FinalChange)
 		{
-			if (!Recording || !Recording->IsRecording()) throw std::runtime_error("Transform transaction is no longer active.");
-			if (bCancelPending || !Transactions->StoreUndo(Proxy.Get(), ChangeSource->EndChange()))
-				throw std::runtime_error("Unable to record the transform change.");
-			if (bCancelPending || !Recording->IsRecording()) throw std::runtime_error("Transform update interrupted.");
-			Recording.reset();
+			if (!TransactionProvider.EmitObjectChange(ChangeSource->GetChangeTarget(), std::move(FinalChange)) || !CanContinue())
+				return false;
 		}
+		if (!TransactionProvider.EndUndoTransaction()) return false;
 		ReleaseGesture();
+		return true;
 	}
 
 	void DTransformGizmoStateTarget::CancelUpdate()
 	{
 		bCancelPending = true;
-		if (Recording) Recording->Cancel();
-		if (GUndo) return;
-		if (Proxy && !Proxy->Restore()) return;
+		bool bReplay = false;
+		std::unordered_set<size_t> RecordedComponentWrites;
+		if (bRestoreOnCancel && Proxy && TransactionProvider.IsRecording())
+		{
+			InvokeTransformGizmoCallback("cancellation validation", [&] {
+				bReplay = Proxy->HasValidTargets() && TransactionProvider.IsRecording();
+				if (bReplay) RecordedComponentWrites = Proxy->GetRecordedComponentWrites(*GUndo);
+			});
+		}
+		if (TransactionProvider.CancelUndoTransaction(bReplay)) ReplayedComponentWrites = std::move(RecordedComponentWrites);
+		if (TransactionProvider.IsRecording() || (bRestoreOnCancel && GUndo)) return;
+		if (bRestoreOnCancel && Proxy)
+		{
+			bool bRestored = true;
+			InvokeTransformGizmoCallback("restore", [&] {
+				if (bPivotEdit)
+				{
+					const TGuardValue PivotMode(Proxy->bSetPivotMode, true);
+					Proxy->SetTransform(Proxy->InitialFrame);
+				}
+				else bRestored = Proxy->Restore(ReplayedComponentWrites);
+			});
+			if (!bRestored || GUndo) return;
+		}
+		InvokeTransformGizmoCallback("edit cancellation", [&] {
+			if (ChangeSource) ChangeSource->CancelChange();
+			else EndProxySequence();
+		});
 		ReleaseGesture();
+	}
+
+	void DTransformGizmoStateTarget::EndProxySequence()
+	{
+		if (!std::exchange(bProxySequenceOpen, false)) return;
+		if (bPivotEdit) Proxy->EndPivotEditSequence();
+		else Proxy->EndTransformEditSequence();
 	}
 
 	void DTransformGizmoStateTarget::ReleaseGesture()
 	{
 		ChangeSource.reset();
-		if (Proxy) Proxy->EndTransformEditSequence();
+		ReplayedComponentWrites.reset();
+		if (bRestoreOnCancel && Proxy)
+		{
+			Proxy->bRetainEditState = false;
+			Proxy->ClearEditState();
+		}
 		Proxy.Reset();
-		TransactionManager.Reset();
-		Recording.reset();
+		TransactionProvider = {};
+		bPivotEdit = false;
+		bRestoreOnCancel = false;
 		bCancelPending = false;
 	}
 }

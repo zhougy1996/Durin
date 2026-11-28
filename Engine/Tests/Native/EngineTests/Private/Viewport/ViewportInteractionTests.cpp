@@ -1,4 +1,5 @@
 #include "Viewport/TransformProxy.h"
+#include "Viewport/TransformGizmoStateTarget.h"
 #include "ViewportTestSupport.h"
 #include "Viewport/ViewportPickingService.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -48,16 +49,19 @@ namespace
 			Options.Capabilities = Capabilities;
 			Options.ReadRevision = RevisionReader;
 			Options.Validate = [Self](uint64) { return Self->bValid; };
-			Selection.AddComponentCustom(Owner.Get(), [Self] { return Self->GetTransform(); },
-				[Self](const Durin::FTransform& Value, FTransformGizmoWriteContext Context) { return Self->SetTransform(Value, Context); },
-				std::move(Options));
+			if constexpr (std::is_same_v<TSelection, Durin::DTransformProxy>)
+				Selection.AddComponentCustom(Owner.Get(), [Self] { return Self->GetTransform(); },
+					[Self](const Durin::FTransform& Value) { Self->SetTransform(Value); });
+			else
+				Selection.AddComponentCustom(Owner.Get(), [Self] { return Self->GetTransform(); },
+					[Self](const Durin::FTransform& Value, FTransformGizmoWriteContext Context) { Self->SetTransform(Value, Context); },
+					std::move(Options));
 		}
 		auto GetTransform() const -> Durin::FTransform { ++TransformReads; return Owner->GetRelativeTransform(); }
-		auto SetTransform(const Durin::FTransform& Value, Durin::LevelEditor::FTransformGizmoWriteContext = {}) -> bool
+		void SetTransform(const Durin::FTransform& Value, Durin::LevelEditor::FTransformGizmoWriteContext = {})
 		{
-			if (Setter) return Setter(Value);
-			Owner->SetRelativeTransform(Value);
-			return bValid;
+			if (Setter) Setter(Value);
+			else Owner->SetRelativeTransform(Value);
 		}
 		void BindPackage(Durin::DPackage* Package)
 		{
@@ -65,7 +69,7 @@ namespace
 			Owner = Durin::NewObject<Durin::DSceneComponent>(Package, "ProbeComponent", Durin::EObjectFlags::Transactional);
 			Owner->SetRelativeTransform(Initial);
 		}
-		std::function<bool(const Durin::FTransform&)> Setter;
+		std::function<void(const Durin::FTransform&)> Setter;
 		Durin::LevelEditor::ETransformGizmoCapability Capabilities = Durin::LevelEditor::ETransformGizmoCapability::All;
 		bool bValid = true;
 	};
@@ -150,14 +154,15 @@ TEST(FTransformProxyTests, SharedFrameRotatesAndScalesAboutTheInitialPivot)
 	First->Bind(*Proxy.Get());
 	Second->Bind(*Proxy.Get());
 	Proxy->BeginTransformEditSequence();
-	auto Frame = Proxy->GetInitialTransform();
+	const auto InitialFrame = Proxy->GetTransform();
+	auto Frame = InitialFrame;
 	Frame.Rotation = Basis * Frame.Rotation;
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Proxy->SetTransform(Frame);
 	ExpectVectorNear(First->GetTransform().Translation, Pivot + Basis * Axis);
 	ExpectVectorNear(Second->GetTransform().Translation, Pivot - Basis * Axis);
-	Frame = Proxy->GetInitialTransform();
-	Frame.Scale3D.x = 2.0;
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Frame = InitialFrame;
+	Frame.Scale3D = FVector3(2.0);
+	Proxy->SetTransform(Frame);
 	ExpectVectorNear(First->GetTransform().Translation, Pivot + 2.0 * Axis);
 	ExpectVectorNear(Second->GetTransform().Translation, Pivot - 2.0 * Axis);
 }
@@ -175,7 +180,7 @@ TEST(FTransformProxyTests, ComponentRegistrationBindsTheSelectionPivotAndOrigina
 	auto Frame = Proxy->GetTransform();
 	ExpectVectorNear(Frame.Translation, FVector3(2.0, 0.0, 0.0));
 	Frame.Translation *= 2.0;
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Proxy->SetTransform(Frame);
 	ExpectVectorNear(First->GetWorldTransform().Translation, FVector3(2.0, 0.0, 0.0));
 	ExpectVectorNear(Second->GetWorldTransform().Translation, FVector3(6.0, 0.0, 0.0));
 }
@@ -187,18 +192,137 @@ TEST(FTransformProxyTests, RestoreResetsAllTargetsAfterAnOutsideWrite)
 	InitializeDObjectSystem();
 	auto First = std::make_shared<FProbeTransformTarget>();
 	auto Second = std::make_shared<FProbeTransformTarget>();
-	const auto Initial = First->GetTransform();
+	const auto InitialSecond = Second->GetTransform();
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
 	First->Bind(*Proxy.Get());
 	Second->Bind(*Proxy.Get());
-	Proxy->BeginTransformEditSequence();
-	auto Frame = Proxy->GetInitialTransform();
+	First->Owner->SetRelativeLocation(FVector3(3.0, 0.0, 0.0));
+	const auto InitialFirst = First->GetTransform();
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+	State->Initialize(Proxy.Get(), {}, "Restore probe targets");
+	ASSERT_TRUE(State->BeginUpdate());
+	auto Frame = Proxy->GetTransform();
 	Frame.Translation.x += 5.0;
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Proxy->SetTransform(Frame);
 	Second->Owner->SetRelativeLocation(Second->Owner->GetRelativeLocation() + FVector3(2.0, 0.0, 0.0));
-	ASSERT_TRUE(Proxy->Restore());
-	ExpectVectorNear(First->GetTransform().Translation, Initial.Translation);
-	ExpectVectorNear(Second->GetTransform().Translation, Initial.Translation);
+	Proxy->bSetPivotMode = true;
+	Frame.Translation.y += 10.0;
+	Proxy->SetTransform(Frame);
+	Proxy->bSetPivotMode = false;
+	State->CancelUpdate();
+	EXPECT_EQ(First->GetTransform().Translation, InitialFirst.Translation);
+	EXPECT_EQ(Second->GetTransform().Translation, InitialSecond.Translation);
+}
+
+TEST(FTransformProxyTests, PivotUpdatesKeepComponentsInPlaceAndCustomBindingsCanSkipModify)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	int PivotEvents = 0, TransformEvents = 0;
+	Proxy->OnPivotChanged.AddLambda([&](DTransformProxy*, FTransform) { ++PivotEvents; });
+	Proxy->OnTransformChanged.AddLambda([&](DTransformProxy*, FTransform) { ++TransformEvents; });
+	Proxy->AddComponentCustom(Component.Get(),
+		[Owner = Component.Get(), Value = std::make_unique<int>(1)] { EXPECT_EQ(*Value, 1); return Owner->GetWorldTransform(); },
+		[Owner = Component.Get()](const FTransform& Value) { Owner->SetWorldTransform(Value); }, 7, false);
+	EXPECT_EQ(PivotEvents, 1);
+	auto Frame = Proxy->GetTransform();
+	Frame.Translation.x = 3.0;
+	Proxy->bSetPivotMode = true;
+	Proxy->SetTransform(Frame);
+	EXPECT_EQ(PivotEvents, 2);
+	EXPECT_EQ(TransformEvents, 0);
+	EXPECT_EQ(Component->GetWorldTransform().Translation, FVector3(0.0));
+
+	Tests::FTestEditorTransactorOwner History;
+	{
+		FScopedTransaction Scope("Move a custom transform target");
+		Proxy->bSetPivotMode = false;
+		Frame.Translation.x += 2.0;
+		Proxy->SetTransform(Frame);
+	}
+	EXPECT_EQ(Component->GetWorldTransform().Translation, FVector3(2.0, 0.0, 0.0));
+	EXPECT_EQ(TransformEvents, 1);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+}
+
+TEST(FTransformProxyTests, ChangeSourceBracketsEditsWithoutOwningTransaction)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	Proxy->AddComponent(Component.Get());
+	int Begins = 0, Ends = 0;
+	Proxy->OnBeginTransformEdit.AddLambda([&](DTransformProxy*) { ++Begins; EXPECT_EQ(GUndo, nullptr); });
+	Proxy->OnEndTransformEdit.AddLambda([&](DTransformProxy*) { ++Ends; EXPECT_EQ(GUndo, nullptr); });
+	FTransformProxyChangeSource Source(Proxy.Get());
+	EXPECT_EQ(Source.GetChangeTarget(), Proxy.Get());
+	EXPECT_EQ(Source.GetChangeDescription(), "Transform");
+	EXPECT_EQ(Begins, 0);
+	Source.BeginChange();
+	auto Frame = Proxy->GetTransform();
+	Frame.Translation.x = 2.0;
+	Proxy->SetTransform(Frame);
+	Source.CancelChange();
+	EXPECT_EQ(Component->GetWorldTransform().Translation, Frame.Translation);
+	EXPECT_EQ(Source.EndChange(), nullptr);
+	Source.BeginChange();
+	EXPECT_NE(Source.EndChange(), nullptr);
+	EXPECT_EQ(Begins, 2);
+	EXPECT_EQ(Ends, 2);
+}
+
+TEST(FTransformGizmoTests, EndNotificationCanCancelBeforeStateTargetCommits)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+	Proxy->AddComponent(Component.Get());
+	Tests::FTestEditorTransactorOwner History;
+	Proxy->OnBeginTransformEdit.AddLambda([](DTransformProxy*) { EXPECT_NE(GUndo, nullptr); });
+	int Ends = 0;
+	Proxy->OnEndTransformEdit.AddLambda([&](DTransformProxy*) {
+		EXPECT_NE(GUndo, nullptr);
+		++Ends;
+		State->RequestCancel();
+	});
+	State->Initialize(Proxy.Get(), FTransformGizmoTransactionProvider(History.Get()), "Move component");
+	ASSERT_TRUE(State->BeginUpdate());
+	auto Frame = Proxy->GetTransform();
+	Frame.Translation.x = 2.0;
+	Proxy->SetTransform(Frame);
+	EXPECT_FALSE(State->EndUpdate());
+	State->CancelUpdate();
+	EXPECT_FALSE(State->IsCancelPending());
+	EXPECT_EQ(GUndo, nullptr);
+	EXPECT_EQ(Ends, 1);
+	EXPECT_EQ(Component->GetWorldTransform().Translation, FVector3(0.0));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+}
+
+TEST(FTransformProxyTests, PerObjectRotationKeepsOffsetsAndRotatesEachComponent)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>(nullptr, NAME_None));
+	Second->SetRelativeLocation(FVector3(4.0, 0.0, 0.0));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	Proxy->AddComponent(First.Get());
+	Proxy->AddComponent(Second.Get());
+	Proxy->bRotatePerObject = true;
+	auto Frame = Proxy->GetTransform();
+	Frame.Translation.y += 2.0;
+	Frame.Rotation = Math::MakeQuaternionFromAxisAngleRadians(Math::HalfPi<FReal>(), FVectorConstants::Up);
+	Proxy->SetTransform(Frame);
+	ExpectVectorNear(First->GetWorldTransform().Translation, FVector3(0.0, 2.0, 0.0));
+	ExpectVectorNear(Second->GetWorldTransform().Translation, FVector3(4.0, 2.0, 0.0));
+	for (const auto* Component : {First.Get(), Second.Get()})
+		ExpectVectorNear(Component->GetWorldTransform().Rotation * FVectorConstants::Forward, Frame.Rotation * FVectorConstants::Forward);
 }
 
 TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowledge)
@@ -209,14 +333,13 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
 	auto Target = std::make_shared<FProbeTransformTarget>();
 	Target->Owner->SetRelativeLocation(Client.GetCameraTransform().GetLocation() + Client.GetCameraTransform().GetForwardVector() * 5.0);
-	Durin::TStrongObjectPtr<Durin::DTransformProxy> Proxy(Durin::NewObject<Durin::DTransformProxy>(nullptr, Durin::NAME_None));
-	Target->Bind(*Proxy.Get());
+	Durin::LevelEditor::FTransformGizmoTargetSet Targets;
+	Target->Bind(Targets);
 	auto& Gizmo = Client.GetTransformGizmo();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Gizmo.SetActiveTarget(Proxy.Get(), Transactions.Get());
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.ViewportSize = {800.0f, 600.0f};
-	Gizmo.Update(View, Input);
+	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	Durin::FSceneView OverlayView = View;
 	Gizmo.AppendOverlayPrimitives(OverlayView);
 	ASSERT_FALSE(OverlayView.OverlayPrimitives.empty());
@@ -231,14 +354,14 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 	Input.bLeftMousePressed = true;
 	Input.bLeftMouseDown = true;
 	Input.MousePosition = HandleScreen;
-	Gizmo.Update(View, Input);
+	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	ASSERT_TRUE(Gizmo.IsDragging());
 	Input.bLeftMousePressed = false;
 	Input.MousePosition += Durin::Math::Normalize(HandleScreen - CenterScreen) * 30.0f;
-	Gizmo.Update(View, Input);
+	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	EXPECT_GT(Durin::Math::Length(Target->GetTransform().Translation - InitialLocation), 0.001);
 	Input.bLeftMouseDown = false;
-	Gizmo.Update(View, Input);
+	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	ASSERT_TRUE(Transactions->CanUndo());
 	EXPECT_EQ(Transactions->GetUndoContext(false).Description, "Translate 'Probe'");
 	const auto BeforeRejectedUndo = Target->GetTransform();
@@ -251,11 +374,11 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 	EXPECT_EQ(Transactions->GetUndoCount(), 1u);
 	Target->bValid = true;
 	Target->Capabilities = Durin::LevelEditor::ETransformGizmoCapability::Translate;
-	Proxy = Durin::NewObject<Durin::DTransformProxy>(nullptr, Durin::NAME_None);
-	Target->Bind(*Proxy.Get());
-	Gizmo.SetActiveTarget(Proxy.Get());
+	Targets.Targets.clear();
+	Target->Bind(Targets);
+	Gizmo.SetActiveTarget(nullptr);
 	Gizmo.SetMode(Durin::LevelEditor::ETransformGizmoMode::Rotate);
-	Gizmo.Update(View, {});
+	ASSERT_TRUE(Gizmo.Update(Targets, View, {}, Transactions.Get()));
 	Durin::FSceneView UnsupportedView = View;
 	Gizmo.AppendOverlayPrimitives(UnsupportedView);
 	EXPECT_TRUE(UnsupportedView.OverlayPrimitives.empty());
@@ -876,8 +999,10 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 	Probe.Begin(Buffer.Get());
 	ASSERT_TRUE(Buffer->IsActive());
 	const auto Id = GUndo->GetContext().TransactionId;
+	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 0u);
 	Probe.Move(Buffer.Get());
-	EXPECT_TRUE(Buffer->IsActive());
+	ASSERT_TRUE(Buffer->IsActive());
+	EXPECT_FALSE(GUndo->ContainsObject(Probe.Gizmo.GetActiveTarget()));
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	const auto After = Probe.Objects.front()->GetTransform();
 	ASSERT_NE(After.Translation, Before.Translation);
@@ -898,6 +1023,31 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 	Probe.Objects[0]->bValid = false;
 	EXPECT_FALSE(Buffer->Undo());
 	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, After.Translation);
+}
+
+TEST(FTransformGizmoTests, CancelPivotDragRestoresProxyWithoutMovingItsComponent)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	Tests::FTestEditorTransactorOwner History;
+	auto* Proxy = Probe.Gizmo.GetActiveTarget();
+	ASSERT_NE(Proxy, nullptr);
+	const auto BeforePivot = Proxy->GetTransform().Translation;
+	const auto BeforeComponent = Probe.Objects.front()->GetTransform().Translation;
+	Proxy->bSetPivotMode = true;
+	Probe.Begin(History.Get());
+	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	ASSERT_EQ(Probe.Gizmo.GetActiveTarget(), Proxy);
+	Probe.Move(History.Get());
+	EXPECT_NE(Proxy->GetTransform().Translation, BeforePivot);
+	EXPECT_EQ(Probe.Objects.front()->GetTransform().Translation, BeforeComponent);
+	Probe.Gizmo.CancelUpdate();
+	EXPECT_FALSE(Probe.Gizmo.IsDragging());
+	EXPECT_EQ(Proxy->GetTransform().Translation, BeforePivot);
+	EXPECT_EQ(Probe.Objects.front()->GetTransform().Translation, BeforeComponent);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
 }
 
 TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
@@ -931,7 +1081,7 @@ TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
 	ASSERT_TRUE(Probe.AimAtHandle());
 	Probe.Begin(Buffer.Get());
 	ASSERT_TRUE(Probe.Gizmo.IsDragging());
-	ExpectVectorNear(Proxy->GetInitialTransform().Translation, FirstFrame.Translation);
+	ExpectVectorNear(Proxy->GetTransform().Translation, FirstFrame.Translation);
 	Probe.Move(Buffer.Get());
 	Probe.Gizmo.CancelUpdate();
 	ExpectVectorNear(Proxy->GetTransform().Translation, FirstFrame.Translation);
@@ -949,7 +1099,7 @@ TEST(FTransformGizmoTests, RebasedDragAfterClampingUndoesThroughEachOriginalProx
 	auto* Original = Probe.Gizmo.GetActiveTarget();
 	const auto Start = Original->GetTransform();
 	const auto OriginalPosition = Probe.Objects[1]->GetTransform().Translation;
-	Probe.Objects[1]->Setter = [](const FTransform&) { return true; };
+	Probe.Objects[1]->Setter = [](const FTransform&) {};
 	Probe.Begin(Buffer.Get());
 	Probe.Move(Buffer.Get());
 	Probe.Release(Buffer.Get());
@@ -977,7 +1127,7 @@ TEST(FTransformGizmoTests, RebasedDragAfterClampingUndoesThroughEachOriginalProx
 	ExpectVectorNear(Original->GetTransform().Translation, Start.Translation);
 	ExpectVectorNear(Probe.Objects[1]->GetTransform().Translation, OriginalPosition);
 	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Start.Translation);
-	Probe.Objects[1]->Setter = [](const FTransform&) { return true; };
+	Probe.Objects[1]->Setter = [](const FTransform&) {};
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Probe.Gizmo.GetActiveTarget(), Original);
 	ExpectVectorNear(Probe.Objects[1]->GetTransform().Translation, OriginalPosition);
@@ -999,7 +1149,7 @@ TEST(FTransformGizmoTests, SuccessiveScaleSequencesApplyOnlyTheNewScaleRatio)
 		Proxy->BeginTransformEditSequence();
 		auto Frame = Proxy->GetTransform();
 		Frame.Scale3D = FVector3(Scale);
-		ASSERT_TRUE(Proxy->SetTransform(Frame));
+		Proxy->SetTransform(Frame);
 		Proxy->EndTransformEditSequence();
 		ExpectVectorNear(Probe.Objects.front()->GetTransform().Scale3D, Frame.Scale3D);
 	}
@@ -1059,17 +1209,20 @@ TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameA
 	for (auto& Element : Probe.Objects)
 		Element->RevisionReader = [](const DObject&, uint64) { ++RevisionReads; return Revision; };
 
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
-	for (const auto& Element : Probe.Objects) Element->Bind(*Proxy.Get());
-	Proxy->BeginTransformEditSequence();
+	LevelEditor::FTransformGizmoTargetSet Targets;
+	for (const auto& Element : Probe.Objects) Element->Bind(Targets);
+	ASSERT_TRUE(Probe.Gizmo.Update(Targets, Probe.View, {}, nullptr));
+	TStrongObjectPtr<DTransformProxy> Proxy(Probe.Gizmo.GetActiveTarget());
+	ASSERT_NE(Proxy.Get(), nullptr);
 	Tests::FTestEditorTransactorOwner Buffer;
 	ASSERT_GE(Buffer->Begin("TransformGizmo", "Move two elements"), 0);
-	FTransformProxyChangeSource Source(*Proxy.Get(), Buffer->GetHistoryId(), "Translate");
+	FTransformProxyChangeSource Source(Proxy.Get(), Buffer->GetHistoryId(), "Translate");
+	Source.BeginChange();
 	auto Frame = Proxy->GetTransform();
 	Frame.Translation += FVectorConstants::Right;
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Proxy->SetTransform(Frame);
 	EXPECT_EQ(RevisionReads, 1u);
-	ASSERT_TRUE(Proxy->SetTransform(Frame));
+	Proxy->SetTransform(Frame);
 	for (auto& Element : Probe.Objects) Element->TransformReads = 0;
 	++Revision; // A change before release must invalidate the original topology.
 	auto Change = Source.EndChange();
@@ -1166,55 +1319,136 @@ TEST(FTransformGizmoTests, DestroyingAnActiveGizmoCancelsItsRecording)
 	ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
 }
 
-TEST(FTransformGizmoTests, FailedCancelRetainsRetryStateAndNeverClearsDirty)
+TEST(FTransformGizmoTests, TargetInvalidatedDuringWriteCancelsGestureAndRestoresSurvivors)
 {
-	InitializeDObjectSystem(); FGizmoGestureProbe Probe; ASSERT_TRUE(Probe.Initialize(1));
-	Durin::Tests::FTestEditorTransactorOwner Buffer;
-	Durin::TStrongObjectPtr<Durin::DPackage> Package(Durin::NewObject<Durin::DPackage>(nullptr, "FailedGizmoCancel"));
-	Durin::Testing::FScopedMountRegistryFixture Mounts;
-	Durin::Testing::RegisterMountPointForTests("/GestureTests/", Durin::Testing::GetTestWorkDirectory().generic_string() + "/");
-	Durin::FPackagePath Path; ASSERT_TRUE(Durin::FPackagePath::TryCreate("/GestureTests/FailedCancel", Path)); Package->InitializeAssetPackage(Path);
-	Probe.Objects[0]->BindPackage(Package.Get()); Package->ClearDirty();
-	const auto Initial = Probe.Objects[0]->GetTransform();
-	Probe.Begin(Buffer.Get()); Probe.Move(Buffer.Get());
-	Probe.Objects[0]->Setter = [](const Durin::FTransform&) { return false; };
-	Probe.Gizmo.CancelUpdate();
-	EXPECT_TRUE(Probe.Gizmo.IsDragging()); EXPECT_TRUE(Package->IsDirty()); EXPECT_FALSE(Buffer->CanUndo());
-	Probe.Objects[0]->Setter = [](const Durin::FTransform&) { return true; };
-	Probe.Gizmo.CancelUpdate(); EXPECT_TRUE(Probe.Gizmo.IsDragging()); EXPECT_TRUE(Package->IsDirty());
-	Probe.Objects[0]->Setter = {};
-	Probe.Gizmo.CancelUpdate(); EXPECT_FALSE(Probe.Gizmo.IsDragging());
-	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Initial.Translation);
-}
-
-TEST(FTransformGizmoTests, FailedPreviewRollsBackAllTargetsWithoutHistory)
-{
-	InitializeDObjectSystem(); FGizmoGestureProbe Probe; ASSERT_TRUE(Probe.Initialize(2));
-	Durin::Tests::FTestEditorTransactorOwner Buffer;
-	Probe.Objects[1]->Owner->ClearFlags(Durin::EObjectFlags::Transactional);
-	const auto Initial = Probe.Objects[0]->GetTransform();
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(2));
+	Tests::FTestEditorTransactorOwner Buffer;
+	const auto& Survivor = Probe.Objects.front();
+	const auto Initial = Survivor->GetTransform();
 	Probe.Begin(Buffer.Get());
-	bool bFail = true; auto Target = Probe.Objects[1];
-	Target->Setter = [Target, &bFail](const Durin::FTransform& Value) { Target->Owner->SetRelativeTransform(Value); return !std::exchange(bFail, false); };
 	Probe.Move(Buffer.Get());
+	ASSERT_NE(Survivor->GetTransform().Translation, Initial.Translation);
+
+	auto* Expiring = Probe.Objects.back().get();
+	const auto LastTransform = Expiring->GetTransform();
+	Expiring->Setter = [Expiring](const FTransform&) { Expiring->bValid = false; };
+	Probe.Move(Buffer.Get());
+
+	EXPECT_FALSE(Expiring->bValid);
 	EXPECT_FALSE(Probe.Gizmo.IsDragging());
-	for (const auto& Object : Probe.Objects) ExpectVectorNear(Object->GetTransform().Translation, Initial.Translation);
-	EXPECT_FALSE(Buffer->CanUndo());
-	Target->Setter = {};
+	EXPECT_FALSE(Buffer->IsActive());
+	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+	ExpectVectorNear(Survivor->GetTransform().Translation, Initial.Translation);
+	ExpectVectorNear(Expiring->GetTransform().Translation, LastTransform.Translation);
 }
 
 TEST(FTransformGizmoTests, EscapeRestoresTheEntireSelectionIncludingOutsideWrites)
 {
-	InitializeDObjectSystem(); FGizmoGestureProbe Probe; ASSERT_TRUE(Probe.Initialize(2));
-	Durin::Tests::FTestEditorTransactorOwner Buffer; const auto Initial = Probe.Objects[1]->GetTransform();
-	Probe.Begin(Buffer.Get()); Probe.Move(Buffer.Get());
-	Probe.Objects[0]->Owner->SetRelativeLocation(Probe.Objects[0]->Owner->GetRelativeLocation() + Durin::FVector3(100, 200, 300));
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(2));
+	Tests::FTestEditorTransactorOwner Buffer;
+	const auto Initial = Probe.Objects[1]->GetTransform();
+	for (const auto& Target : Probe.Objects) Target->Owner->ClearFlags(EObjectFlags::Transactional);
+	Probe.Begin(Buffer.Get());
+	Probe.Move(Buffer.Get());
+	const auto Released = Probe.Objects[1]->GetTransform();
+	Probe.Release(Buffer.Get());
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
+	ASSERT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
+	ASSERT_TRUE(Buffer->Undo());
+	const auto RedoId = Buffer->GetRedoContext().TransactionId;
+
+	ASSERT_TRUE(Probe.AimAtHandle());
+	Probe.Begin(Buffer.Get());
+	Probe.Move(Buffer.Get());
+	auto* First = Probe.Objects[0].get();
+	First->Owner->SetRelativeLocation(First->Owner->GetRelativeLocation() + FVector3(100, 200, 300));
+	size_t RestoreWrites = 0;
+	First->Setter = [&, First](const FTransform& Value) {
+		++RestoreWrites;
+		EXPECT_FALSE(GIsTransacting);
+		EXPECT_EQ(GUndo, nullptr);
+		First->Owner->SetRelativeTransform(Value);
+	};
+	size_t CanceledRecords = std::numeric_limits<size_t>::max();
+	const auto Listener = Buffer->OnTransactionStateChanged().AddLambda(
+		[&](const FTransactionContext&, ETransactionStateEventType Event) {
+			if (Event == ETransactionStateEventType::TransactionCanceled) CanceledRecords = static_cast<FTransaction*>(GUndo)->GetRecordCount();
+		});
 	Probe.Input.bCancel = true;
-	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
+	const bool bCanceled = Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get());
+	First->Setter = {};
+	Buffer->OnTransactionStateChanged().Remove(Listener);
+	ASSERT_TRUE(bCanceled);
+	EXPECT_EQ(CanceledRecords, 0u);
 	EXPECT_FALSE(Buffer->IsActive());
-	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Initial.Translation);
-	ExpectVectorNear(Probe.Objects[1]->GetTransform().Translation, Initial.Translation);
+	EXPECT_EQ(RestoreWrites, 1u);
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
 	EXPECT_FALSE(Buffer->CanUndo());
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
+	ASSERT_TRUE(Buffer->Redo());
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Released.Translation);
+}
+
+TEST(FTransformGizmoTests, EscapeUsesSnapshotsOnlyForTargetsLeftUnrestoredByReplay)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(2));
+	Tests::FTestEditorTransactorOwner History;
+	Probe.Objects.back()->Owner->ClearFlags(EObjectFlags::Transactional);
+	const auto Initial = Probe.Objects.front()->GetTransform();
+	Probe.Begin(History.Get());
+	Probe.Move(History.Get());
+	ASSERT_NE(GUndo, nullptr);
+	ASSERT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 1u);
+
+	std::array<size_t, 2> RestoreWrites{};
+	for (size_t Index = 0; Index < Probe.Objects.size(); ++Index)
+		Probe.Objects[Index]->Setter = [&, Index](const FTransform& Value) {
+			++RestoreWrites[Index];
+			EXPECT_EQ(GUndo, nullptr);
+			Probe.Objects[Index]->Owner->SetRelativeTransform(Value);
+		};
+	Probe.Input.bCancel = true;
+	const bool bCanceled = Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get());
+	for (const auto& Target : Probe.Objects) Target->Setter = {};
+	ASSERT_TRUE(bCanceled);
+
+	EXPECT_EQ(RestoreWrites[0], 0u);
+	EXPECT_EQ(RestoreWrites[1], 1u);
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+}
+
+TEST(FTransformGizmoTests, EscapeRestoresBeforeAnOutsideWriteThatPrecedesTheFirstPreview)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	Tests::FTestEditorTransactorOwner History;
+	auto& Owner = *Probe.Objects.front()->Owner;
+	const auto Initial = Owner.GetRelativeLocation();
+
+	Probe.Begin(History.Get());
+	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	Owner.SetRelativeLocation(Initial + FVector3(100, 200, 300));
+	Probe.Move(History.Get());
+	ASSERT_NE(GUndo, nullptr);
+	ASSERT_TRUE(GUndo->ContainsObject(&Owner, /*bWholeObjectOnly=*/true));
+	Probe.Input.bCancel = true;
+	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get()));
+
+	ExpectVectorNear(Owner.GetRelativeLocation(), Initial);
+	EXPECT_FALSE(Probe.Gizmo.IsDragging());
+	EXPECT_EQ(History->GetQueueLength(), 0u);
 }
 
 TEST(FTransformGizmoTests, UndoAndRedoDriveEachTargetThroughItsSetter)
@@ -1233,7 +1467,6 @@ TEST(FTransformGizmoTests, UndoAndRedoDriveEachTargetThroughItsSetter)
 		Target->Setter = [Owner = Target->Owner, &Writes](const Durin::FTransform& Value) {
 			++Writes;
 			Owner->SetRelativeTransform(Value);
-			return true;
 		};
 	ASSERT_TRUE(Buffer->Undo());
 	for (auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Before.Translation);
@@ -1250,7 +1483,6 @@ TEST(FTransformGizmoTests, EmptyGestureUndoAndRedoNeverWriteComponents)
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
 	Probe.Objects.front()->Setter = [](const Durin::FTransform&) {
 		ADD_FAILURE() << "Empty gesture wrote a component";
-		return true;
 	};
 	Probe.Begin(Buffer.Get());
 	Probe.Release(Buffer.Get());
@@ -1269,7 +1501,7 @@ TEST(FTransformGizmoTests, ClampedWriteDirtiesPackageAndRecordsFrame)
 	auto* Package = MakeRevisionTestPackage("ClampedGizmoEdit");
 	Probe.Objects[0]->BindPackage(Package);
 	Package->ClearDirty();
-	Probe.Objects[0]->Setter = [Package](const Durin::FTransform&) { if (!Durin::GIsTransacting) EXPECT_TRUE(Package->IsDirty()); return true; };
+	Probe.Objects[0]->Setter = [Package](const Durin::FTransform&) { if (!Durin::GIsTransacting) EXPECT_TRUE(Package->IsDirty()); };
 	Probe.Begin(Buffer.Get());
 	EXPECT_FALSE(Package->IsDirty());
 	auto* Proxy = Probe.Gizmo.GetActiveTarget();
@@ -1414,18 +1646,71 @@ TEST(FTransformGizmoTests, RedoUsesReleasedFrameAfterAnOutsideWriteBeforeUndo)
 
 TEST(FTransformGizmoTests, ForeignRecordingDefersRestoreWithoutJoiningItsHistory)
 {
-	InitializeDObjectSystem(); FGizmoGestureProbe Probe; ASSERT_TRUE(Probe.Initialize(1));
-	Durin::Tests::FTestEditorTransactorOwner Buffer; const auto Initial = Probe.Objects[0]->GetTransform();
-	Probe.Begin(Buffer.Get()); Probe.Move(Buffer.Get()); const auto Preview = Probe.Objects[0]->GetTransform();
-	Buffer->Cancel();
-	ASSERT_EQ(Buffer->Begin("ForeignEdit", "Foreign edit"), 0);
-	Probe.Input.bCancel = true;
-	EXPECT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
-	EXPECT_TRUE(Probe.Gizmo.IsDragging()); ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Preview.Translation);
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(2));
+	Tests::FTestEditorTransactorOwner Buffer;
+	TStrongObjectPtr<DSceneComponent> ForeignComponent(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	const auto Initial = Probe.Objects[0]->GetTransform();
+	Probe.Begin(Buffer.Get());
+	Probe.Move(Buffer.Get());
+	const auto Preview = Probe.Objects[1]->GetTransform();
+	auto* First = Probe.Objects[0].get();
+	bool bReplaceRecording = true;
+	uint64 ForeignOperation = 0;
+	First->Setter = [&](const FTransform& Value) {
+		First->Owner->SetRelativeTransform(Value);
+		if (!std::exchange(bReplaceRecording, false)) return;
+		Buffer->Cancel();
+		ASSERT_EQ(Buffer->Begin("ForeignEdit", "Foreign edit"), 0);
+		ForeignOperation = GUndo->GetContext().OperationId;
+		ForeignComponent->Modify();
+		ForeignComponent->SetRelativeLocation(FVector3(10.0, 0.0, 0.0));
+	};
+	Probe.Move(Buffer.Get());
+	ASSERT_NE(GUndo, nullptr);
+	ASSERT_NE(ForeignOperation, 0u);
+	EXPECT_EQ(GUndo->GetContext().OperationId, ForeignOperation);
+	EXPECT_TRUE(Probe.Gizmo.IsDragging());
+	ExpectVectorNear(Probe.Objects[1]->GetTransform().Translation, Preview.Translation);
+
 	Buffer->End();
 	EXPECT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
-	EXPECT_FALSE(Probe.Gizmo.IsDragging()); ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Initial.Translation);
-	EXPECT_FALSE(Buffer->CanUndo());
+	EXPECT_FALSE(Probe.Gizmo.IsDragging());
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
+	ASSERT_TRUE(Buffer->Undo());
+	ExpectVectorNear(ForeignComponent->GetRelativeLocation(), FVector3(0.0));
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
+}
+
+TEST(FTransformGizmoTests, RejectedTransactionDoesNotStartAnEditSequence)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	Tests::FTestEditorTransactorOwner Buffer;
+	auto* Proxy = Probe.Gizmo.GetActiveTarget();
+	ASSERT_NE(Proxy, nullptr);
+	int Begins = 0;
+	Proxy->OnBeginTransformEdit.AddLambda([&](DTransformProxy*) { ++Begins; });
+	const auto Listener = Buffer->OnTransactionStateChanged().AddLambda(
+		[&](const FTransactionContext&, ETransactionStateEventType Event) {
+			if (Event == ETransactionStateEventType::TransactionStarted) Buffer->Cancel();
+		});
+	const auto Initial = Probe.Objects[0]->GetTransform();
+
+	Probe.Begin(Buffer.Get());
+	Buffer->OnTransactionStateChanged().Remove(Listener);
+
+	EXPECT_EQ(Begins, 0);
+	EXPECT_FALSE(Probe.Gizmo.IsDragging());
+	EXPECT_FALSE(Buffer->IsActive());
+	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, Initial.Translation);
 }
 
 TEST(FTransformGizmoTests, IdleGizmoYieldsToPropertyRecordingWithoutReportingFailure)

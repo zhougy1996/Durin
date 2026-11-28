@@ -54,11 +54,12 @@ namespace Durin::LevelEditor
 	{
 		const FTransformGizmoEditState* InitialState = nullptr;
 		uint64 ReplayHistoryId = 0;
+		bool bRestore = false;
 	};
 
 	using FTopologyRevisionReader = uint64 (*)(const DObject&, uint64 HistoryId);
 	using FComponentTransformGetter = std::function<FTransform()>;
-	using FComponentTransformSetter = std::function<bool(const FTransform&, FTransformGizmoWriteContext)>;
+	using FComponentTransformSetter = std::function<void(const FTransform&, FTransformGizmoWriteContext)>;
 
 	struct FTransformComponentOptions
 	{
@@ -66,8 +67,13 @@ namespace Durin::LevelEditor
 		std::string Label;
 		ETransformGizmoCapability Capabilities = ETransformGizmoCapability::All;
 		std::function<bool(uint64)> Validate;
+		// Optional exact transform passed back to component-backed bindings with bRestore.
+		FComponentTransformGetter GetRestoreTransform;
 		std::function<std::shared_ptr<const FTransformGizmoEditState>()> CaptureEditState;
 		FTopologyRevisionReader ReadRevision = nullptr;
+		bool bRecordComponentState = false;
+		bool bModifyComponentOnTransform = true;
+		int64 UserDefinedIndex = 0;
 	};
 
 	struct FTransformComponentBinding
@@ -82,7 +88,7 @@ namespace Durin::LevelEditor
 		DURINED_API DSceneComponent* GetDataOwner() const;
 		auto GetIdentity() const { return Options.Identity; }
 		DURINED_API FTransform GetTransform() const;
-		DURINED_API bool SetTransform(const FTransform& Value, FTransformGizmoWriteContext Context = {}) const;
+		DURINED_API void SetTransform(const FTransform& Value, FTransformGizmoWriteContext Context = {}) const;
 		DURINED_API FQuat GetParentRotation() const;
 		DURINED_API DPackage* GetPackage() const;
 		DURINED_API void AddReferencedObjects(FReferenceCollector& Collector) const;
@@ -92,12 +98,23 @@ namespace Durin::LevelEditor
 		auto CaptureEditState() const { return Options.CaptureEditState ? Options.CaptureEditState() : nullptr; }
 	};
 
+	struct FTransformGizmoWrite
+	{
+		const FTransformComponentBinding& Target;
+		FTransform Transform;
+		FTransformGizmoWriteContext Context;
+	};
+
+	using FComponentTransformBatchSetter = void (*)(std::span<const FTransformGizmoWrite>);
+
 	struct FTransformGizmoTargetSet
 	{
 		std::vector<std::shared_ptr<const FTransformComponentBinding>> Targets;
 		std::string CollectionLabel = "Targets";
+		// Applies the writes for one gizmo frame together when the selection supports it.
+		FComponentTransformBatchSetter SetTransforms = nullptr;
 		auto IsEmpty() const -> bool { return Targets.empty(); }
-		DURINED_API void AddComponent(DSceneComponent* Component);
+		DURINED_API void AddComponent(DSceneComponent* Component, bool bModifyComponentOnTransform = true);
 		DURINED_API void AddComponentCustom(DSceneComponent* Component, FComponentTransformGetter Getter,
 			FComponentTransformSetter Setter, FTransformComponentOptions Options = {});
 	};

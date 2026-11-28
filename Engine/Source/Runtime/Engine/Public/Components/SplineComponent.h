@@ -5,7 +5,6 @@
 #include "Components/SceneComponent.h"
 #include "Misc/EnumClassFlags.h"
 #include "Spline/SplineCurve.h"
-#include "Misc/Transaction.h"
 
 #include "SplineComponent.gen.h"
 
@@ -45,10 +44,13 @@ namespace Durin
 		ENGINE_API auto SetSplinePoints(std::vector<FSplinePoint> InPoints, std::optional<double> LoopKey = std::nullopt) -> bool;
 		ENGINE_API auto AddSplinePoint(FSplinePoint Point) -> uint32;
 		ENGINE_API auto InsertSplinePoint(uint32 PointIndex, FSplinePoint Point) -> bool;
+		ENGINE_API auto InsertSplinePointWithNeighbors(uint32 PointIndex, FSplinePoint Point,
+			const FSplinePoint& Previous, const FSplinePoint& Next, std::optional<double> LoopKey = std::nullopt) -> bool;
 		ENGINE_API auto DuplicateSplinePoint(uint32 PointIndex) -> std::optional<uint32>;
-		// Supports live previews. The authoring operation marks the package on commit.
-		ENGINE_API auto UpdateSplinePoint(uint32 PointIndex, FSplinePoint Point, bool bUpdateSpline = true) -> bool;
+		// The caller records any transaction baseline before writing.
+		ENGINE_API auto SetSplinePoint(uint32 PointIndex, FSplinePoint Point, bool bUpdateSpline = true) -> bool;
 		ENGINE_API auto RemoveSplinePoint(uint32 PointIndex) -> bool;
+		ENGINE_API auto RemoveSplinePoints(std::span<const uint32> PointIndices) -> bool;
 		ENGINE_API auto MoveSplinePoint(uint32 FromIndex, uint32 ToIndex) -> bool;
 		ENGINE_API auto ClearSplinePoints() -> void;
 
@@ -90,10 +92,6 @@ namespace Durin
 		auto GetLocalSplineBounds() const -> FBox { return GetEvaluationData()->GetLocalBounds(); }
 
 		auto GetSplineTopologyRevision() const -> uint64 { return SplineTopologyRevision; }
-		auto GetForeignTopologyRevision(uint64 HistoryId) const -> uint64
-		{
-			return HistoryId != 0 && HistoryId == TopologyHistoryId ? PreviousHistoryTopologyRevision : SplineTopologyRevision;
-		}
 		auto GetSplineRevision() const -> uint64 { return SplineRevision; }
 		auto GetLastSplineChangeFlags() const -> ESplineChangeFlags { return LastSplineChangeFlags; }
 		ENGINE_API auto AddSplineMutationListener(FSplineMutationListener Listener) -> uint64;
@@ -105,11 +103,7 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	private:
-		auto PublishSplineEvaluation(ESplineChangeFlags Flags, std::shared_ptr<const FSplineEvaluationData> Evaluation,
-			uint64 HistoryId) -> void;
-		auto UpdateSplineForHistory(ESplineChangeFlags Flags, uint64 HistoryId) -> void;
-		auto GetRecordingHistoryId() const -> uint64;
-		auto BeginPointEdit() -> bool;
+		auto PublishSplineEvaluation(ESplineChangeFlags Flags, std::shared_ptr<const FSplineEvaluationData> Evaluation) -> void;
 		auto TransformSampleToWorld(const FSplineSample& LocalSample) const -> FSplineSample;
 
 		DPROPERTY(Category = "Spline", Edit)
@@ -130,8 +124,6 @@ namespace Durin
 		mutable FVector3 EvaluationScale{1.0};
 		uint64 SplineRevision = 0;
 		uint64 SplineTopologyRevision = 0;
-		uint64 TopologyHistoryId = 0;
-		uint64 PreviousHistoryTopologyRevision = 0;
 		ESplineChangeFlags LastSplineChangeFlags = ESplineChangeFlags::None;
 		std::vector<std::pair<uint64, FSplineMutationListener>> MutationListeners;
 		uint64 NextMutationListenerId = 1;
