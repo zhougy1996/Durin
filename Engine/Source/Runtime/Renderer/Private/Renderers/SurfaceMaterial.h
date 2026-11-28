@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/MaterialShaderInputs.h"
 #include "GPUSceneParameters.h"
 
 #include "Materials/MaterialRenderProxy.h"
@@ -90,7 +91,8 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::Forward, .GeometryUsage = 255, .PassUsage = 1}; }
+			{ return {.Entry = EMaterialShaderEntry::Forward,
+				.GetRequiredProperties = MaterialShaderInputs::LitSurface, .GeometryUsage = 255, .PassUsage = 1}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FSurfaceFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
@@ -109,7 +111,8 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::SkyBackground, .GeometryUsage = 255, .PassUsage = 1, .BlendModes = 1}; }
+			{ return {.Entry = EMaterialShaderEntry::SkyBackground,
+				.GetRequiredProperties = MaterialShaderInputs::Emissive, .GeometryUsage = 255, .PassUsage = 1, .BlendModes = 1}; }
 			static auto ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& P) -> bool
 			{ return P.Properties.ShadingModel == EMaterialShadingModel::Unlit; }
 
@@ -128,7 +131,9 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::SingleLayerWater, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3}; }
+			{ return {.Entry = EMaterialShaderEntry::SingleLayerWater,
+				.GetRequiredProperties = MaterialShaderInputs::SurfacePixel, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3,
+				.PassSource = "Material/SingleLayerWaterPass"}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FSingleLayerWaterFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
@@ -147,7 +152,9 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::SingleLayerWaterDepth, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3}; }
+			{ return {.Entry = EMaterialShaderEntry::SingleLayerWaterDepth,
+				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3,
+				.PassSource = "Material/SingleLayerWaterDepthPass"}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FSingleLayerWaterDepthFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
@@ -164,7 +171,8 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::Shadow, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 5}; }
+			{ return {.Entry = EMaterialShaderEntry::Shadow,
+				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 5}; }
 
 			DURIN_DECLARE_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, FMaterialShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
@@ -175,7 +183,8 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::Shadow, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 2}; }
+			{ return {.Entry = EMaterialShaderEntry::Shadow,
+				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 2}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FSurfaceMaskedShadowFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);

@@ -1,3 +1,4 @@
+#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "NativePropertyControlTestSupport.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "Graph/MaterialGraphCommands.h"
@@ -1389,6 +1390,8 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 	const auto Catalog = EnumerateCatalog();
 	ASSERT_TRUE(std::ranges::contains(Catalog, DMaterialExpressionVector3Constant::StaticClass(),
 		&FMaterialGraphCatalogEntry::ExpressionClass));
+	ASSERT_TRUE(std::ranges::contains(Catalog, DMaterialExpressionSingleLayerWaterOutput::StaticClass(),
+		&FMaterialGraphCatalogEntry::ExpressionClass));
 	// Build the immutable source expressions once for the pin compatibility matrix.
 	Testing::FTestMaterialExpressionGraph Graph;
 	FMaterialParameterDefinition Texture;
@@ -1450,7 +1453,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 			ASSERT_FALSE(Entry.AcceptedInputTypes.front().empty());
 			FirstType = Entry.AcceptedInputTypes.front().front();
 		}
-		const bool bWaterOutput = Entry.Opcode == EMaterialProgramOpcode::SingleLayerWaterOutput;
+		const bool bWaterOutput = Entry.ExpressionClass == DMaterialExpressionSingleLayerWaterOutput::StaticClass();
 		if (bWaterOutput)
 		{
 			const auto Blank = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, {}, false);

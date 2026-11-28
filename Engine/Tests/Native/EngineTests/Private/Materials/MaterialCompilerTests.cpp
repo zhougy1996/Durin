@@ -997,6 +997,28 @@ TEST(FMaterialTranslationTests, CancellationDuringCacheIOCompletesAndRetiresWith
 	RecordProperty("CacheCancelRetirementMicroseconds", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count());
 }
 
+TEST(FMaterialProgramOwnershipTests, OrdinaryMaterialReusesShaderMapAcrossWaterPassChanges)
+{
+	using namespace Durin;
+	using namespace MaterialBuildPrivate;
+	InitializeDObjectSystem();
+	MIR::FCompilerInput Input;
+	Input.IR = MakeDefaultMaterialCompilerIR();
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	const auto First = CompileMaterialInput(Input, false);
+	ASSERT_TRUE(First);
+	auto Water = std::ranges::find(Input.Environment.Dependencies, "/Engine/Material/SingleLayerWaterPass",
+		&FMaterialCompilerDependency::VirtualPath);
+	ASSERT_NE(Water, Input.Environment.Dependencies.end());
+	Water->ContentHash.HashLow ^= 1;
+	const auto Before = GetShaderBuildStats().Compilations;
+	const auto Warm = CompileMaterialInput(Input, false);
+	ASSERT_TRUE(Warm);
+	EXPECT_TRUE(Warm.RetainedHit);
+	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
+	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
+}
+
 TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersShareReuseAndForcePolicy)
 {
 	using namespace Durin;
@@ -2709,9 +2731,10 @@ TEST(FMaterialProgramCompilerTests,
 		Input.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
 	ASSERT_GE(Input.Environment.Dependencies.size(), 1u);
-	EXPECT_EQ(Input.Environment.Dependencies.front().VirtualPath,
-		"/Engine/MaterialCompilerEnvironment");
-	EXPECT_FALSE(Input.Environment.Dependencies.front().ContentHash.IsZero());
+	const auto EnvironmentRoot = std::ranges::find(Input.Environment.Dependencies, "/Engine/MaterialCompilerEnvironment",
+		&Durin::FMaterialCompilerDependency::VirtualPath);
+	ASSERT_NE(EnvironmentRoot, Input.Environment.Dependencies.end());
+	EXPECT_FALSE(EnvironmentRoot->ContentHash.IsZero());
 	const auto Normalized = Durin::MIR::Normalize(Input);
 	ASSERT_TRUE(Normalized);
 	std::string FirstSource;
@@ -2726,7 +2749,7 @@ TEST(FMaterialProgramCompilerTests,
 	EXPECT_LE(FirstSource.size(), Durin::MaterialProgramMaxCanonicalBytes);
 	EXPECT_NE(FirstSource.find("module DurinGeneratedMaterial"),
 		std::string::npos);
-	EXPECT_EQ(FirstSource.find(Input.Environment.Dependencies.front().VirtualPath),
+	EXPECT_EQ(FirstSource.find(EnvironmentRoot->VirtualPath),
 		std::string::npos);
 
 	const Durin::FMaterialCompilerResult Compiled =
@@ -2736,6 +2759,16 @@ TEST(FMaterialProgramCompilerTests,
 		: Compiled.Diagnostics.front().Message);
 	EXPECT_EQ(Compiled.GetShaderMap().ShaderMapId, Normalized.Identity);
 	ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Durin::GetDefaultMaterialShaderEntries().size());
+	const auto Translation = Durin::MaterialBuildPrivate::TranslateMaterialInput(Input, false);
+	ASSERT_TRUE(Translation);
+	for (const auto& Job : Durin::MakeMaterialShaderStageRequests(Translation, false))
+	{
+		const bool GBuffer = Job.EntryPoints.front() == "GeometryFragmentMain";
+		EXPECT_TRUE(Job.Source.contains("Material/MaterialVertexOutput.slang"));
+		EXPECT_EQ(Job.Source.contains("Material/GBufferPass.slang"), GBuffer);
+		EXPECT_EQ(std::ranges::contains(Job.AdditionalSourceTrees, "/Engine/Material/GBufferPass",
+			&Durin::FShaderSourceTreeDescription::VirtualPath), GBuffer);
+	}
 	const auto& ForwardBindings = FindCompiledMaterialStage(Compiled.GetShaderMap(), "FragmentMain").Reflection.ResourceBindings;
 	EXPECT_EQ(ForwardBindings.size(), 22u);
 	const auto LocalLights = std::ranges::find_if(ForwardBindings, [](const auto& Binding) {
@@ -3707,7 +3740,8 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
 		NewObject<DMaterialExpressionSingleLayerWaterOutput>(nullptr, NAME_None));
-	const auto Slots = SingleLayerWater::GetOutputDefinition().Outputs;
+	EXPECT_FALSE(Water->GetCreationInfo().Opcode);
+	const auto Slots = Water->GetOutputDefinition().Outputs;
 	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
 	for (int32 Index = 0; Index < Water->GetNumOutputs(); ++Index)
 	{
@@ -3725,6 +3759,7 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 	FMaterialRootInputs Outputs;
 	Outputs.Get(P::MP_Opacity).SetConstant({.2f});
 	Outputs.Get(P::MP_OpacityMask).SetConstant({.7f});
+	Outputs.Get(P::MP_WorldPositionOffset).SetConstant({1, 2, 3});
 	Outputs.Get(P::MP_Refraction).SetConstant({1.25f});
 	FMaterialStaticProperties Properties{.ShadingModel = EMaterialShadingModel::SingleLayerWater};
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
@@ -3753,6 +3788,16 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		const auto Capture = SnapshotMaterialCompilerInput(*Material, Environment);
 		ASSERT_TRUE(Capture) << FormatMaterialProgramDiagnostics(Capture.Diagnostics);
+		auto ChangedWater = Capture.Snapshot->Input;
+		const auto WaterPass = std::ranges::find(ChangedWater.Environment.Dependencies, "/Engine/Material/SingleLayerWaterPass",
+			&FMaterialCompilerDependency::VirtualPath);
+		ASSERT_NE(WaterPass, ChangedWater.Environment.Dependencies.end());
+		WaterPass->ContentHash.HashLow ^= 1;
+		const auto Original = MIR::Normalize(Capture.Snapshot->Input);
+		const auto Changed = MIR::Normalize(ChangedWater);
+		ASSERT_TRUE(Original);
+		ASSERT_TRUE(Changed);
+		EXPECT_NE(Original.Identity, Changed.Identity);
 		const auto& IR = Capture.Snapshot->Input.IR;
 		EXPECT_EQ(IR.GetCustomOutput(SingleLayerWater::Scattering).Literal, FMaterialProgramLiteral{});
 		EXPECT_EQ(IR.GetCustomOutput(SingleLayerWater::PhaseG).Literal, FMaterialProgramLiteral{});
@@ -3769,6 +3814,11 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 			ASSERT_EQ(Job.EntryPoints.size(), 1u);
 			const bool WaterColor = Job.EntryPoints[0] == "SingleLayerWaterFragmentMain";
 			EXPECT_EQ(Job.Source.contains("FMaterialCustomOutputs"), WaterColor) << Job.EntryPoints[0];
+			const bool WaterDepth = Job.EntryPoints[0] == "SingleLayerWaterDepthFragmentMain";
+			EXPECT_EQ(Job.Source.contains("Material/SingleLayerWaterDepthPass.slang"), WaterDepth);
+			EXPECT_EQ(Job.Source.contains("Material/SingleLayerWaterPass.slang"), WaterColor);
+			EXPECT_EQ(std::ranges::contains(Job.AdditionalSourceTrees, "/Engine/Material/SingleLayerWaterPass",
+				&FShaderSourceTreeDescription::VirtualPath), WaterColor);
 		}
 		EXPECT_EQ(IR.GetAttribute(P::MP_Opacity).Literal.X, .2f);
 		EXPECT_EQ(IR.GetAttribute(P::MP_Refraction).Literal.X, Refraction == Method::IndexOfRefractionFromF0 ? 1.0f : 1.25f);
@@ -3778,6 +3828,17 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 		const auto Entry = std::ranges::find(Entries, "FSingleLayerWaterFragmentShader",
 			[](const auto& Request) { return Request.Shader.ShaderType; });
 		ASSERT_NE(Entry, Entries.end());
+		const auto ShaderType = [](const auto& Request) { return Request.Shader.ShaderType; };
+		const auto Depth = std::ranges::find(Entries, "FSingleLayerWaterDepthFragmentShader", ShaderType);
+		ASSERT_NE(Depth, Entries.end());
+		std::vector<FGuid> DepthInputs;
+		if (Blend == EMaterialBlendMode::Masked) DepthInputs.push_back(FMaterialAttributeDefinitionMap::GetID(P::MP_OpacityMask));
+		EXPECT_EQ(Depth->Requirements.AttributeIDs, DepthInputs);
+		EXPECT_EQ(Depth->Requirements.bUsesMask, Blend == EMaterialBlendMode::Masked);
+		const auto Spline = std::ranges::find(Entries, "FSplineMeshVertexShader", ShaderType);
+		ASSERT_NE(Spline, Entries.end());
+		EXPECT_EQ(Spline->Requirements.AttributeIDs, std::vector{FMaterialAttributeDefinitionMap::GetID(P::MP_WorldPositionOffset)});
+		EXPECT_TRUE(Spline->Requirements.bUsesWPO);
 		EXPECT_EQ(Entry->Requirements.bUsesMask, Blend == EMaterialBlendMode::Masked);
 		EXPECT_TRUE(std::ranges::contains(Entry->Requirements.AttributeIDs, FMaterialAttributeDefinitionMap::GetID(P::MP_Opacity)));
 		EXPECT_FALSE(std::ranges::contains(Entries, "FGBufferFragmentShader",

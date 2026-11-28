@@ -35,6 +35,8 @@ namespace Durin
 	struct FMaterialShaderEntryDescriptor
 	{
 		EMaterialShaderEntry Entry;
+		// Required for generated entries. Evaluated with detached material properties during translation and Cook replay.
+		std::vector<EMaterialProperty> (*GetRequiredProperties)(const FMaterialStaticProperties&) = nullptr;
 		std::string_view ShaderType;
 		std::string_view Name;
 		EShaderFrequency Frequency;
@@ -45,6 +47,8 @@ namespace Durin
 		uint8 BlendModes = 7;
 		uint32 PermutationId = 0;
 		const FVertexFactoryType* (*VertexFactory)() = nullptr;
+		// Optional Slang entry implementation, relative to the Engine shader root (without extension).
+		std::string_view PassSource;
 	};
 	// Detached policy input; workers never consult authored objects or UI state.
 	struct FMaterialShaderPermutationParameters : FShaderPermutationParameters
@@ -382,7 +386,6 @@ namespace Durin
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
 		FMaterialProgramIdentity Identity, std::string_view Target, std::span<const FShaderCode> Stages)
 		-> FMaterialLayoutValidationResult;
-	ENGINE_API auto GetMaterialEntryProperties(EMaterialShaderEntry Entry, const FMaterialStaticProperties& Properties) -> std::vector<EMaterialProperty>;
 	ENGINE_API auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity) -> FMaterialCompilationOutput;

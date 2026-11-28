@@ -270,7 +270,7 @@ namespace Durin::MaterialBuildPrivate
 		}
 		for (auto& D : Result.Diagnostics) if (!Remap(D, Consumer)) return {};
 		Result.CompilerIdentity = Consumer.Environment.CompilerIdentity; Result.Target = Consumer.Environment.Target; Result.PassContractVersion = Consumer.Environment.PassContractVersion;
-		Result.Quality = Consumer.Environment.Quality; Result.FeatureLevel = Consumer.Environment.FeatureLevel; Result.StaticBools = Consumer.Environment.StaticBools; Result.Dependencies = Consumer.Environment.Dependencies;
+		Result.Quality = Consumer.Environment.Quality; Result.FeatureLevel = Consumer.Environment.FeatureLevel; Result.StaticBools = Consumer.Environment.StaticBools; Result.Dependencies = SelectMaterialCompilerDependencies(Consumer.Environment, Consumer.StaticProperties, Consumer.IR.Domain);
 		return Product;
 	}
 }

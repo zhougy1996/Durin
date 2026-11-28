@@ -218,8 +218,8 @@ namespace Durin
 		TextureSampleParameterCube,
 		SceneTexture,
 		SceneDepth,
-		SingleLayerWaterOutput,
-		ProceduralSkyRadiance,
+		// Retired terminal opcode 84 remains unassigned.
+		ProceduralSkyRadiance = 85,
 	};
 
 	struct FMaterialTransformPayload
@@ -252,8 +252,7 @@ namespace Durin
 	inline auto MaterialNumericInputAllowsScalarBroadcast(
 		EMaterialProgramOpcode Opcode, uint32 Slot) -> bool
 	{
-		if (Opcode == EMaterialProgramOpcode::SingleLayerWaterOutput
-			|| Opcode == EMaterialProgramOpcode::SceneTexture || Opcode == EMaterialProgramOpcode::SceneDepth
+		if (Opcode == EMaterialProgramOpcode::SceneTexture || Opcode == EMaterialProgramOpcode::SceneDepth
 			|| Opcode == EMaterialProgramOpcode::TextureSample2D
 			|| Opcode == EMaterialProgramOpcode::TextureSampleCube
 			|| Opcode == EMaterialProgramOpcode::TextureSampleParameterCube

@@ -1,6 +1,5 @@
 #include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialCustomOutput.h"
 
 namespace Durin
 {
@@ -159,12 +158,6 @@ namespace Durin
 			for (uint8 Index = 0; Index < Signature.InputCount; ++Index)
 				Signature.Inputs[Index] = One(GetMaterialSurfaceOutputType(
 					FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property));
-			break;
-		case EMaterialProgramOpcode::SingleLayerWaterOutput:
-			if (ResultType != Type::Float) return std::nullopt;
-			Signature.InputCount = static_cast<uint8>(SingleLayerWater::GetOutputDefinition().Outputs.size());
-			for (uint8 Index = 0; Index < Signature.InputCount; ++Index)
-				Signature.Inputs[Index] = One(SingleLayerWater::GetOutputDefinition().Outputs[Index].Semantics.Type);
 			break;
 		case EMaterialProgramOpcode::GetMaterialAttributes:
 		case EMaterialProgramOpcode::SetMaterialAttributes:

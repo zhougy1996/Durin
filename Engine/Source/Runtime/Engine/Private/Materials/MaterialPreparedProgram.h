@@ -16,7 +16,11 @@ namespace Durin
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
 		std::string_view Target, std::span<const FShaderCode> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
-	auto GetMaterialVertexFactorySourceRoots() -> std::vector<std::string>;
+	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
+		FMaterialCookConfiguration Configuration, std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<void, std::string>;
+	auto SelectMaterialCompilerDependencies(const FMaterialCompilerEnvironment& Environment,
+		const FMaterialStaticProperties& Properties, EMaterialDomain Domain) -> std::vector<FMaterialCompilerDependency>;
+	auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr) -> std::vector<std::string>;
 	auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>;
 	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
 

@@ -36,7 +36,8 @@ namespace
 	{
 	public:
 		static auto GetMaterialCompilationDescription() -> Durin::FMaterialShaderEntryDescriptor
-		{ return {.Entry = Durin::EMaterialShaderEntry::LocalVertex, .GeometryUsage = 8, .PassUsage = 1,
+		{ return {.Entry = Durin::EMaterialShaderEntry::LocalVertex, .GetRequiredProperties = [](const FMaterialStaticProperties&) { return std::vector{EMaterialProperty::MP_WorldPositionOffset}; },
+			.GeometryUsage = 8, .PassUsage = 1,
 			.PermutationId = 37, .VertexFactory = &GetM15TestFactory}; }
 		static auto ShouldCompileMaterialPermutation(const Durin::FMaterialShaderPermutationParameters& P) -> bool
 		{

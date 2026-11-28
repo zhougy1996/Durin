@@ -146,8 +146,8 @@ namespace Durin
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
-		std::string& OutSource, std::optional<EMaterialEvaluationStage> StageFilter = {}, const FVertexFactoryType* VertexFactory = nullptr,
-		bool bSkyBackground = false) -> std::expected<void, std::string>
+		std::string& OutSource, std::optional<EMaterialEvaluationStage> StageFilter = {}, const FMaterialShaderEntryDescriptor* Entry = nullptr,
+		const FMaterialShaderEntrySet* Selected = nullptr) -> std::expected<void, std::string>
 	{
 		OutSource.clear();
 		if (IR.bAggregateAttributes || std::ranges::any_of(IR.Nodes, [](const auto& Node) {
@@ -184,36 +184,33 @@ namespace Durin
 			if (IR.Nodes[Index].Opcode == EMaterialProgramOpcode::VertexInterpolator) Interpolators.push_back(Index);
 		if (Interpolators.size() > MaterialProgramMaxVertexInterpolators)
 			return std::unexpected("Invalid material IR for Slang generation.");
-		std::string FactoryImports;
-		if (VertexFactory) for (const auto Module : VertexFactory->GetShaderDescription().ShaderModules) FactoryImports += "import " + std::string(Module) + ";\n";
-		else if (!StageFilter || *StageFilter == EMaterialEvaluationStage::Vertex) {
-			std::set<std::string_view> Modules;
-			for (const auto& D : GetMaterialShaderEntries()) if (D.VertexFactory) for (const auto Module : D.VertexFactory()->GetShaderDescription().ShaderModules) Modules.insert(Module);
-			for (const auto Module : Modules) FactoryImports += "import " + std::string(Module) + ";\n";
+		std::vector<FMaterialShaderEntryDescriptor> Descriptors;
+		if (Entry) Descriptors.push_back(*Entry);
+		else if (Selected)
+			for (const auto& Name : *Selected) Descriptors.push_back(*FindMaterialShaderEntry(Name));
+		else Descriptors = GetMaterialShaderEntries();
+		std::set<std::string_view> Modules, VertexIncludes, PassSources;
+		for (const auto& Descriptor : Descriptors)
+		{
+			if (Descriptor.Domain != IR.Domain) continue;
+			if (!Descriptor.PassSource.empty()) PassSources.insert(Descriptor.PassSource);
+			if (!Descriptor.VertexFactory) continue;
+			const auto& Factory = Descriptor.VertexFactory()->GetShaderDescription();
+			Modules.insert(Factory.ShaderModules.begin(), Factory.ShaderModules.end());
+			VertexIncludes.insert(Factory.MaterialEntryInclude);
 		}
+		std::string FactoryImports;
+		for (const auto Module : Modules) FactoryImports += "import " + std::string(Module) + ";\n";
 		OutSource = "module DurinGeneratedMaterial;\n" + FactoryImports;
 		OutSource += R"(
 import Material.SurfaceMaterial;
 import Material.MeshUniforms;
-import Material.GBufferDecode;
-import Material.SingleLayerWaterLighting;
 import SceneData;
 #include "Material/SurfacePassResources.slang"
 
-struct VSOutput
-{
-    float4 pos : SV_Position;
-    float4 color : COLOR;
-    float3 worldPosition : TEXCOORD0;
-    float3 worldNormal : TEXCOORD1;
-    float4 worldTangent : TEXCOORD2;
-    float2 uv0 : TEXCOORD3;
-    float2 uv1 : TEXCOORD4;
-    float2 uv2 : TEXCOORD5;
-    float2 uv3 : TEXCOORD6;
-)";
+#define DURIN_MATERIAL_DYNAMIC_VARYINGS )";
 		for (uint32 Slot = 0; Slot < Interpolators.size(); ++Slot)
-			OutSource += std::format("    {} interpolator{} : TEXCOORD{};\n",
+			OutSource += std::format("    {} interpolator{} : TEXCOORD{}; ",
 				SlangType(IR.Nodes[Interpolators[Slot]].ResultType), Slot, Slot + 7);
 		// Custom channels are flat varyings, so grouped fragments never read the
 		// representative draw's primitive uniform for another visible instance.
@@ -234,12 +231,12 @@ struct VSOutput
 			for (uint32 Slot = 0; Slot < Slots.size(); ++Slot)
 				if (Slots[Slot])
 				{
-					OutSource += std::format("    nointerpolation float4 {}{} : TEXCOORD{};\n", Name, Slot, CustomLocation++);
+					OutSource += std::format("    nointerpolation float4 {}{} : TEXCOORD{}; ", Name, Slot, CustomLocation++);
 					CopyCustomData += std::format("    input.{}{} = primitive.{}[{}];\n", Name, Slot, UniformName, Slot);
 				}
 		}
-		if (PixelNeedsPrimitiveData) OutSource += std::format("    nointerpolation uint sceneInstanceId : TEXCOORD{};\n", CustomLocation);
-		OutSource += "};\n";
+		if (PixelNeedsPrimitiveData) OutSource += std::format("    nointerpolation uint sceneInstanceId : TEXCOORD{}; ", CustomLocation);
+		OutSource += "\n#include \"Material/MaterialVertexOutput.slang\"\n#undef DURIN_MATERIAL_DYNAMIC_VARYINGS\n";
 		OutSource += CopyCustomData + "}\n";
         const auto MaterialParameters = BuildMaterialBaseParameterSchema(Layout, Collections);
         if (!MaterialParameters) return std::unexpected(MaterialParameters.error());
@@ -305,7 +302,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
     return float3x3(tangent, bitangent, normal);
 }
 )";
-		if (IR.Domain == EMaterialDomain::PostProcess) OutSource += "#include \"Material/SceneTextures.slang\"\n";
 		for (const auto Stage : {EMaterialEvaluationStage::Vertex, EMaterialEvaluationStage::Pixel})
 		{
 			const bool bVertex = Stage == EMaterialEvaluationStage::Vertex;
@@ -332,6 +328,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				});
 			});
 			const bool EmitCustom = !bVertex && !CustomOutputs.empty();
+			const bool bSkyBackground = Entry && Entry->Entry == EMaterialShaderEntry::SkyBackground;
 			const bool EmitSky = bSkyBackground && std::ranges::any_of(IR.Nodes, [](const auto& Node) {
 				return Node.Opcode == EMaterialProgramOpcode::ProceduralSkyRadiance;
 			});
@@ -668,16 +665,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					"    FMaterialCustomOutputs unused;\n    return EvaluateGeneratedMaterial(input, unused);\n}\n";
 			}
 		} // Stage-specific expression closures.
-		if (IR.Domain == EMaterialDomain::PostProcess) OutSource += "#define DURIN_GENERATED_MATERIAL_POSTPROCESS 1\n#include \"Material/PostProcessPass.slang\"\n";
+		if (IR.Domain == EMaterialDomain::PostProcess) OutSource += "#define DURIN_GENERATED_MATERIAL_POSTPROCESS 1\n";
 		else OutSource += std::format("#define DURIN_MATERIAL_AUTHORED_SPECULAR {}\n#define DURIN_GENERATED_MATERIAL 1\n#define DURIN_MATERIAL_VERTEX_STAGE {}\n#define DURIN_MATERIAL_PIXEL_STAGE {}\n#define DURIN_MATERIAL_PIXEL_PRIMITIVE_DATA {}\n#include \"Material/SurfacePasses.slang\"\n",
 			UsesAuthoredSpecular(IR) ? 1 : 0, StageFilter != EMaterialEvaluationStage::Pixel ? 1 : 0,
 			StageFilter != EMaterialEvaluationStage::Vertex ? 1 : 0, PixelNeedsPrimitiveData ? 1 : 0);
-		if (IR.Domain == EMaterialDomain::Surface && (!StageFilter || *StageFilter == EMaterialEvaluationStage::Vertex)) {
+		for (const auto Source : PassSources) OutSource += std::format("#include \"{}.slang\"\n", Source);
+		if (!VertexIncludes.empty())
+		{
 			OutSource += "#include \"VertexFactory/MaterialVertexEvaluation.slang\"\n";
-			std::set<std::string_view> Includes;
-			if (VertexFactory) Includes.insert(VertexFactory->GetShaderDescription().MaterialEntryInclude);
-			else for (const auto& D : GetMaterialShaderEntries()) if (D.VertexFactory) Includes.insert(D.VertexFactory()->GetShaderDescription().MaterialEntryInclude);
-			for (const auto Include : Includes) OutSource += "#include \"" + std::string(Include) + "\"\n";
+			for (const auto Include : VertexIncludes) OutSource += std::format("#include \"{}\"\n", Include);
 		}
 		if (OutSource.size() > MaterialProgramMaxCanonicalBytes)
 		{
@@ -1131,21 +1127,20 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.Layout = Normalized.Layout;
 		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout,
 			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity);
-		Result.Dependencies = Input.Environment.Dependencies;
-		auto Generated = GenerateMaterialProgramSlang(
-			Result.IR, Result.Layout, Result.ActiveCollections);
+		Result.Dependencies = SelectMaterialCompilerDependencies(Input.Environment, Input.StaticProperties, Result.IR.Domain);
+		auto Generated = GenerateMaterialProgramSlangImpl(Result.IR, Result.Layout, Result.ActiveCollections, Result.GeneratedSource,
+			{}, nullptr, &Result.RequiredEntries);
 		if (!Generated)
 		{
-			Result.Diagnostics = std::move(Generated.Diagnostics);
+			Result.Diagnostics.push_back(MakeDiagnostic(Generated.error()));
 			return Translation;
 		}
-		Result.GeneratedSource = std::move(Generated.Source);
 		Translation.Status = EMaterialProgramStatus::Ok;
 		return Translation;
 	}
 
 	static auto MakeCommonMaterialShaderRequest(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile) -> FGeneratedShaderCompileRequest
+		bool bForceRecompile, const FMaterialShaderEntryDescriptor* Entry = nullptr) -> FGeneratedShaderCompileRequest
 	{
 		FGeneratedShaderCompileRequest Request;
 		Request.Target = Translation.Target == "metal-library-1" ? MetalLibraryShaderTarget
@@ -1154,11 +1149,11 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Request.bForceRecompile = bForceRecompile;
 		Request.MaximumOutputBytes = 8ull * 1024 * 1024;
 		const auto ManifestOptions = MakeMaterialShaderCompileOptions(Request.Target, {.OpacityMaskThreshold = 0.5f});
-		const auto FactoryRoots = GetMaterialVertexFactorySourceRoots();
+		const auto SourceRoots = GetMaterialShaderSourceRoots(Entry);
 		for (const auto& Dependency : Translation.Dependencies)
 		{
 			const bool IsMaterialEnvironment = Dependency.VirtualPath == "/Engine/MaterialCompilerEnvironment";
-			if (!IsMaterialEnvironment && !std::ranges::contains(FactoryRoots, Dependency.VirtualPath)) continue;
+			if (!IsMaterialEnvironment && !std::ranges::contains(SourceRoots, Dependency.VirtualPath)) continue;
 			FShaderSourceTreeDescription Tree;
 			Tree.VirtualPath = Dependency.VirtualPath;
 			Tree.ContentHash = Dependency.ContentHash;
@@ -1196,7 +1191,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	{
 		std::vector<FGeneratedShaderCompileRequest> Requests;
 		if (!Translation) return Requests;
-		const auto CommonRequest = MakeCommonMaterialShaderRequest(Translation, bForceRecompile);
 		FMaterialCompilerEnvironment Environment;
 		Environment.Target = Translation.Target;
 		Environment.Quality = Translation.Quality;
@@ -1208,23 +1202,25 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (!Descriptor) return {};
 			const bool Vertex = Descriptor->Frequency == EShaderFrequency::Vertex;
 			auto Projected = Translation.IR;
-			const auto Demanded = GetMaterialEntryProperties(Descriptor->Entry, Translation.StaticProperties);
-			if (!Vertex)
-				for (auto& Root : Projected.AttributeRoots)
+			for (auto& Root : Projected.AttributeRoots)
+			{
+				// Shared vertex stages also use pixel roots to build their interpolator interface.
+				if (Vertex && Root.LegalStages == EMaterialEvaluationStage::Pixel) continue;
+				if (!std::ranges::contains(Contract.Requirements.AttributeIDs, Root.AttributeID))
 				{
-					const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
-					if (!std::ranges::contains(Demanded, Definition->Property)) { Root.bExpression = false; Root.Literal = Definition->DefaultValue; }
+					Root.bExpression = false;
+					Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
 				}
+			}
 			std::erase_if(Projected.CustomOutputRoots, [&](const auto& Root) {
 				for (const auto& Family : GetMaterialCustomOutputs())
 					if (Family.Entry == Descriptor->Entry && std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id))
 						return false;
 				return true;
 			});
-			auto Request = CommonRequest;
+			auto Request = MakeCommonMaterialShaderRequest(Translation, bForceRecompile, Descriptor);
 			if (!GenerateMaterialProgramSlangImpl(Projected, Translation.Layout, Translation.ActiveCollections, Request.Source,
-				Vertex ? EMaterialEvaluationStage::Vertex : EMaterialEvaluationStage::Pixel, Descriptor->VertexFactory ? Descriptor->VertexFactory() : nullptr,
-				Descriptor->Entry == EMaterialShaderEntry::SkyBackground)) return {};
+				Vertex ? EMaterialEvaluationStage::Vertex : EMaterialEvaluationStage::Pixel, Descriptor)) return {};
 			Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 			Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
 			Request.Macros = GetMaterialShaderCompilationOptions(Contract.Shader.ShaderType,

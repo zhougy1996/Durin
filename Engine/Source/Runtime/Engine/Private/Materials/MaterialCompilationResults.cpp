@@ -78,8 +78,7 @@ namespace Durin
 		Identity.WriteHash128(TranslationInput->Identity);
 		const auto& Environment = Captured.Environment;
 		Identity.WriteString(Environment.CompilerIdentity); Identity.WriteString(Environment.Target); Identity.WriteU32(Environment.PassContractVersion);
-		auto Dependencies = Environment.Dependencies;
-		std::ranges::sort(Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
+		const auto Dependencies = SelectMaterialCompilerDependencies(Environment, Captured.StaticProperties, Captured.IR.Domain);
 		for (const auto& Dependency : Dependencies) { Identity.WriteString(Dependency.VirtualPath); Identity.WriteHash128(Dependency.ContentHash); }
 		auto RequestBytes = Identity.TakeBytes();
 		AppendMaterialShaderDependencies(RequestBytes, Captured.StaticProperties, Environment, Captured.IR.Domain);

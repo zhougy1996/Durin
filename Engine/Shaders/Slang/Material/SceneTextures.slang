@@ -1,5 +1,7 @@
 // Logical material scene inputs are supplied by the fullscreen pass adapter.
 // Texture UV conversion stays here; backend orientation is already in pass coordinates.
+import Material.GBufferDecode;
+
 struct FMaterialSceneTextureUniform
 {
     float4 Input0Viewport;

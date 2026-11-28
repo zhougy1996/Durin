@@ -6,6 +6,9 @@
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialPreparationQueue.h"
+#include "MaterialPreparedProgram.h"
+#include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "MaterialLoadedQueryDiagnostics.h"
 #include "MaterialDependencyIndex.h"
@@ -366,7 +369,7 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment;
 		const auto EnvironmentError = RequestedEnvironment
 			? std::expected<void, std::string>{}
-			: BuildDefaultMaterialCompilerEnvironment(Environment);
+			: BuildMaterialCompilerEnvironment(Environment, *this, {Resource->Configuration.Quality, Resource->Configuration.FeatureLevel});
 		if (RequestedEnvironment) Environment = std::move(*RequestedEnvironment);
 		if (!EnvironmentError)
 		{
@@ -417,13 +420,11 @@ namespace Durin
 			|| !IsSupportedMaterialFeatureLevel(FeatureLevel)
 			|| IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
 		FModuleManager::Get().LoadModule("RenderCore");
+		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		if (FeatureLevel > (Capabilities ? Capabilities->FeatureLevel : ERHIFeatureLevel::SM5)) return false;
 		FMaterialCompilerEnvironment Environment;
-		if (!BuildDefaultMaterialCompilerEnvironment(Environment)
-			|| FeatureLevel > Environment.FeatureLevel) return false;
-		Environment.Quality = Quality;
-		Environment.FeatureLevel = FeatureLevel;
-		return RequestProgramCompile(false, nullptr,
-			std::move(Environment));
+		if (!BuildMaterialCompilerEnvironment(Environment, *this, {Quality, FeatureLevel})) return false;
+		return RequestProgramCompile(false, nullptr, std::move(Environment));
 	}
 
 	auto DMaterialInterface::InvalidateMaterialCompilation(bool bIncludeSelf, bool bOnlyIfShaderChanged, FObjectCacheContext* Context) -> void

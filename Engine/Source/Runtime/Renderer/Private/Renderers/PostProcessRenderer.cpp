@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessRenderer.h"
 
 #include "Renderers/DisplayMapping.h"
@@ -130,7 +131,9 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::PostProcess, .Domain = EMaterialDomain::PostProcess}; }
+			{ return {.Entry = EMaterialShaderEntry::PostProcess,
+				.GetRequiredProperties = MaterialShaderInputs::Emissive, .Domain = EMaterialDomain::PostProcess,
+				.PassSource = "Material/PostProcessPass"}; }
 			DURIN_BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBuffer, true, Draw);
 				DURIN_MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);

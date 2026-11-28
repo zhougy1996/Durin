@@ -1,3 +1,5 @@
+#include "SceneTextures.slang"
+
 #if DURIN_GENERATED_MATERIAL_POSTPROCESS
 // A material fragment entry uses the shared fullscreen vertex implementation.
 [shader("fragment")]

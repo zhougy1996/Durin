@@ -1,4 +1,5 @@
 #include "Renderers/SceneRenderingService.h"
+#include "Renderers/MaterialShaderInputs.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialShaderMap.h"
@@ -24,7 +25,8 @@ namespace Durin
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::HitProxy, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
+			{ return {.Entry = EMaterialShaderEntry::HitProxy,
+				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);

@@ -649,7 +649,6 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 TEST_F(FCookFunctionalTests, ClassSchemasDeclareMaterialInputsOnceAndOtherFamiliesIgnoreThem)
 {
 	FObjectCookContext Material;
-	Material.RequestValues["shader-build"] = {std::byte{1}};
 	FBinaryWriter Configurations;
 	Configurations.WriteU32(1);
 	Configurations.WriteU32(static_cast<uint32>(EMaterialQualityLevel::High));
@@ -657,10 +656,8 @@ TEST_F(FCookFunctionalTests, ClassSchemasDeclareMaterialInputsOnceAndOtherFamili
 	Material.RequestValues["material/configurations"] = Configurations.TakeBytes();
 	DMaterial::StaticClass()->AppendCookSchema(Material);
 	ASSERT_TRUE(Material.Result) << Material.Result.Diagnostic;
-	for (const auto Name : {"shader-build", "material/configurations"}) {
-		EXPECT_EQ(std::ranges::count(Material.Dependencies, "request/" + std::string(Name), &FCookDependencyDeclaration::LogicalName), 1);
-		EXPECT_EQ(std::ranges::count(Material.Dependencies, std::string(Name), &FCookDependencyDeclaration::LogicalName), 0);
-	}
+	EXPECT_FALSE(Material.RequestedValues.contains("shader-build"));
+	EXPECT_EQ(std::ranges::count(Material.Dependencies, "request/material/configurations", &FCookDependencyDeclaration::LogicalName), 1);
 	FObjectCookContext Missing;
 	DMaterial::StaticClass()->AppendCookSchema(Missing);
 	EXPECT_FALSE(Missing.Result);

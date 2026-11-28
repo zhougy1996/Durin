@@ -35,11 +35,6 @@ namespace Durin
 			if (!Configurations || !Target) { Context.Result = {EObjectCookError::InvalidInput, "Material Cook target or configuration is unsupported."}; return; }
 			// Per variant: bounded snapshot, translation/assembly, program and family encoding overlap.
 			if (!Preparation.ReserveWorkingSet(Configurations->size() * 64ull * 1024 * 1024)) return;
-			FMaterialCompilerEnvironment BaseEnvironment;
-			if (auto Environment = BuildDefaultMaterialCompilerEnvironment(BaseEnvironment, Target->GetCookedShaderTarget()); !Environment) {
-				Context.Result = {EObjectCookError::Preparation, Environment.error()}; return;
-			}
-			BaseEnvironment.bIncludeEditorPasses = false;
 			struct FMaterialCookWork
 			{
 				std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle> Compiles;
@@ -59,7 +54,10 @@ namespace Durin
 			Work->Results.resize(Configurations->size());
 			for (const auto& Configuration : *Configurations) {
 				if (Context.CheckCancellation()) return;
-				auto Environment = BaseEnvironment; Environment.Quality = Configuration.Quality; Environment.FeatureLevel = Configuration.FeatureLevel;
+				FMaterialCompilerEnvironment Environment;
+				if (auto Built = BuildMaterialCompilerEnvironment(Environment, Material, Configuration, Target->GetCookedShaderTarget()); !Built) {
+					Context.Result = {EObjectCookError::Preparation, Built.error()}; return;
+				}
 				auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment));
 				if (!Snapshot) { Context.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")}; return; }
 				FunctionOwners.insert(FunctionOwners.end(), Snapshot.Snapshot->FunctionOwners.begin(), Snapshot.Snapshot->FunctionOwners.end());

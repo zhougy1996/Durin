@@ -15,18 +15,7 @@ import SceneData;
 
 // Shared geometry vertex stage and independent error material fragments.
 
-struct VSOutput
-{
-    float4 pos : SV_Position;
-    float4 color : COLOR;
-    float3 worldPosition : TEXCOORD0;
-    float3 worldNormal : TEXCOORD1;
-    float4 worldTangent : TEXCOORD2;
-    float2 uv0 : TEXCOORD3;
-    float2 uv1 : TEXCOORD4;
-    float2 uv2 : TEXCOORD5;
-    float2 uv3 : TEXCOORD6;
-};
+#include "Material/MaterialVertexOutput.slang"
 
 
 

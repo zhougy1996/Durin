@@ -1,5 +1,6 @@
 #include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionCustomOutput.h"
 #include "DObject/Class.h"
 #include "Misc/AssertionMacros.h"
 
@@ -27,6 +28,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 				if (!Type) Type = Default.GetOutputValueType(0);
 #endif
+				// The catalog stores a shape key even for terminals with no graph output pin.
+				if (!Type && Cast<DMaterialExpressionCustomOutput>(&Default)) Type = EMaterialProgramValueType::Float;
 				if (!Type) return Result;
 				FMaterialExpressionAuthoringShape Shape{*Type, {}, {}};
 				for (uint32 Index = 0; Index < Default.GetAuthoredInputCount(); ++Index)

@@ -248,19 +248,7 @@ namespace Durin
 				}
 				else
 				{
-					FMaterialCompilerEnvironment Environment;
-					const auto Built = BuildDefaultMaterialCompilerEnvironment(Environment);
-					if (!Built)
-					{
-						Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
-						Resource->Outcome = EMaterialCompileState::Failed;
-						Resource->Diagnostics = {{.Message = Built.error()}};
-						Resource->ClearAcceptedProgram();
-						Resource->bRequested = false;
-						MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
-						return;
-					}
-					RequestProgramCompile(false, nullptr, std::move(Environment), Resource);
+					RequestProgramCompile(false, nullptr, std::nullopt, Resource);
 				}
 				if (!Resource->Compilation.expired())
 				{

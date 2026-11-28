@@ -1,3 +1,4 @@
+#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "RendererModule.h"
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
@@ -426,7 +427,7 @@ int main(int Argc, char** Argv)
 			const auto& Input = Snapshot.Snapshot->Input;
 			Require(Input.StaticProperties == Recipe.StaticProperties, "Saved Water material static properties differ from the recipe.");
 			Require(Input.IR.GetAttribute(EMaterialProperty::MP_Opacity).Literal.X == 0.f, "Saved Water opacity changed.");
-			for (const auto& Definition : SingleLayerWater::GetOutputDefinition().Outputs)
+			for (const auto& Definition : DMaterialExpressionSingleLayerWaterOutput::GetStaticOutputDefinition().Outputs)
 			{
 				const auto& Actual = Input.IR.GetCustomOutput(Definition.Id);
 				const auto& Expected = Recipe.IR.GetCustomOutput(Definition.Id);

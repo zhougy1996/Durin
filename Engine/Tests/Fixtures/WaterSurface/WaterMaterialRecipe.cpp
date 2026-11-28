@@ -1,3 +1,4 @@
+#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "WaterMaterialRecipe.h"
 #include "WaterSurfaceTypes.h"
 

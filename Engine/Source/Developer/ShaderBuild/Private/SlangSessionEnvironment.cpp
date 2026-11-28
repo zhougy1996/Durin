@@ -1,4 +1,5 @@
 #include "SlangSessionEnvironment.h"
+#include "ShaderBuild/ShaderPaths.h"
 
 namespace Durin
 {
@@ -204,6 +205,12 @@ namespace Durin
 				{ return std::unexpected(std::string("Invalid captured shader search root.")); }
 				SearchPaths.push_back(Root);
 			}
+		}
+		else
+		{
+			// Resolve module imports from nested source files against the same mounts as Cook's captured files.
+			for (const auto& Mount : FShaderPaths::GetRegisteredMountPoints())
+				SearchPaths.push_back(Mount.SourceDir);
 		}
 		std::vector<const char*> SearchPathPointers;
 		for (const auto& Path : SearchPaths) SearchPathPointers.push_back(Path.c_str());

@@ -8,6 +8,14 @@
 
 namespace Durin
 {
+	namespace SingleLayerWater
+	{
+		inline constexpr FGuid Scattering{0x4d415454,0x52505250,1,14};
+		inline constexpr FGuid Absorption{0x4d415454,0x52505250,1,15};
+		inline constexpr FGuid PhaseG{0x4d415454,0x52505250,1,16};
+		inline constexpr FGuid ColorScale{0x4d415454,0x52505250,1,17};
+	}
+
 	// Material output terminal. Its inputs become independent pixel roots.
 	DCLASS()
 	class DMaterialExpressionSingleLayerWaterOutput : public DMaterialExpressionCustomOutput
@@ -28,20 +36,15 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::SingleLayerWaterOutput, .Name = GetDisplayName(),
+			return {.Name = GetDisplayName(),
 				.Description = "Sets the pixel inputs for the Single Layer Water shading model.",
 				.Category = "Surface", .SearchKeywords = "water refraction volume"};
 		}
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		ENGINE_API static auto GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&;
+		auto GetOutputDefinition() const -> const FMaterialCustomOutputDefinition& override
 		{
-			const auto Slots = SingleLayerWater::GetOutputDefinition().Outputs;
-			if (Index < 0 || static_cast<size_t>(Index) >= Slots.size()) return {};
-			return {Slots[Index].Name, Slots[Index].Semantics.Type};
+			return GetStaticOutputDefinition();
 		}
-		auto GetFunctionName() const -> std::string_view override { return SingleLayerWater::GetOutputDefinition().FunctionName; }
-		auto GetDisplayName() const -> std::string_view override { return SingleLayerWater::GetOutputDefinition().DisplayName; }
-		auto GetNumOutputs() const -> int32 override { return static_cast<int32>(SingleLayerWater::GetOutputDefinition().Outputs.size()); }
-		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(GetNumOutputs()); }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};

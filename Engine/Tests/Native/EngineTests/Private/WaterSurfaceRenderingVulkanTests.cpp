@@ -1,3 +1,4 @@
+#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "WaterRenderingTestSupport.h"
 #include "CoreMinimal.h"

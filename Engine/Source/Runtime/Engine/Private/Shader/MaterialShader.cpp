@@ -119,6 +119,7 @@ namespace Durin
 		MaterialPolicy(InMaterialPolicy), MaterialEnvironment(InMaterialEnvironment)
 	{
 		if (Description) {
+			checkf(Description->GetRequiredProperties, "Generated Material Shader entries must declare their required properties.");
 			checkf((InFrequency != EShaderFrequency::Vertex || Description->VertexFactory)
 				&& (Description->Domain != EMaterialDomain::PostProcess || (!Description->VertexFactory && InFrequency == EShaderFrequency::Fragment)),
 				"Generated Material Shader descriptions require an applicable VF and domain/stage combination.");

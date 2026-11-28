@@ -232,6 +232,7 @@ namespace Durin
 		}
 		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;
+		ENGINE_API auto OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void override;
 		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
 		// Owner-thread detached preparation; never applies a result to this material.
 		ENGINE_API auto PrepareCookedProgram(ECookTargetPlatform Target,

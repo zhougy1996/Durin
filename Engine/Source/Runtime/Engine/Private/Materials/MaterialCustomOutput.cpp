@@ -1,42 +1,33 @@
 #include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "Materials/MaterialExpressionBuild.h"
-#include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
+#include "MaterialCustomOutputRegistration.h"
+#include "Misc/AssertionMacros.h"
 
 namespace Durin
 {
-	auto SingleLayerWater::GetOutputDefinition() -> const FMaterialCustomOutputDefinition&
+	namespace
 	{
-		using T = EMaterialProgramValueType;
-		constexpr auto Pixel = EMaterialEvaluationStage::Pixel;
-		static constexpr std::array Slots{
-			FMaterialCustomOutputSlot{Scattering, "Scattering Coefficients", {T::Float3, Pixel}, {}},
-			FMaterialCustomOutputSlot{Absorption, "Absorption Coefficients", {T::Float3, Pixel}, {}},
-			FMaterialCustomOutputSlot{PhaseG, "Phase G", {T::Float, Pixel}, {}},
-			FMaterialCustomOutputSlot{ColorScale, "Color Scale Behind Water", {T::Float3, Pixel}, {1,1,1}}
-		};
-		static constexpr FMaterialCustomOutputDefinition Definition{"GetSingleLayerWaterMaterialOutput",
-			"Single Layer Water Material", EMaterialShadingModel::SingleLayerWater, EMaterialShaderEntry::SingleLayerWater, Slots};
-		return Definition;
-	}
-	auto DMaterialExpressionSingleLayerWaterOutput::Build(MIR::FEmitter& Emitter) const -> void
-	{
-		if (Emitter.IsCompilingMaterial() && !ScatteringCoefficients.IsConnected() && !AbsorptionCoefficients.IsConnected() && !PhaseG.IsConnected())
-			return Emitter.Fail("No inputs to Single Layer Water Material.");
-		const std::array Pins{&ScatteringCoefficients, &AbsorptionCoefficients, &PhaseG, &ColorScaleBehindWater};
-		std::array<std::optional<MIR::FValue>, 4> Args;
-		for (size_t Index = 0; Index < Pins.size(); ++Index)
+		auto RegisteredOutputs() -> std::vector<FMaterialCustomOutputDefinition>&
 		{
-			const auto& Pin = *Pins[Index];
-			if (Pin.IsConnected()) Args[Index] = Emitter.Resolve(Pin);
-			else if (Pin.OutputIndex != 0) return Emitter.Fail("Disconnected water input has an output selector.");
+			static std::vector<FMaterialCustomOutputDefinition> Definitions;
+			return Definitions;
 		}
-		Emitter.SetCustomOutputs(GetFunctionName(), Args, EMaterialEvaluationStage::Pixel);
+	}
+
+	FMaterialCustomOutputRegistration::FMaterialCustomOutputRegistration(const FMaterialCustomOutputDefinition& Definition)
+	{
+		auto& Definitions = RegisteredOutputs();
+		requiref(!std::ranges::contains(Definitions, Definition.FunctionName, &FMaterialCustomOutputDefinition::FunctionName),
+			"Custom output function names must be unique.");
+		for (const auto& Slot : Definition.Outputs)
+			requiref(!FindMaterialCustomOutputSlot(Slot.Id) && std::ranges::count(Definition.Outputs, Slot.Id, &FMaterialCustomOutputSlot::Id) == 1,
+				"Custom output slot IDs must be unique.");
+		Definitions.push_back(Definition);
+		std::ranges::sort(Definitions, {}, &FMaterialCustomOutputDefinition::FunctionName);
 	}
 	auto GetMaterialCustomOutputs() -> std::span<const FMaterialCustomOutputDefinition>
 	{
-		static const std::array Definitions{SingleLayerWater::GetOutputDefinition()};
-		return Definitions;
+		return RegisteredOutputs();
 	}
 	auto FindMaterialCustomOutputSlot(FGuid Id) -> const FMaterialCustomOutputSlot*
 	{

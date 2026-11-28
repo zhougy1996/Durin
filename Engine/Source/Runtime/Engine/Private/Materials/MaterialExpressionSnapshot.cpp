@@ -25,16 +25,12 @@ namespace Durin
 			const auto Name = Output->GetFunctionName();
 			if (!Seen.insert(Name).second) { Fail(std::format("Duplicate custom material output {}.", Name)); return; }
 			if (bValidateAuthoring) AuthoringCodeHash.UpdateValue(Id);
-			const auto Families = GetMaterialCustomOutputs();
-			const auto Family = std::ranges::find(Families, Name, &FMaterialCustomOutputDefinition::FunctionName);
-			if (Family == Families.end()) { Fail(std::format("Unknown custom material output {}.", Name)); return; }
-			if (Model && Family->ShadingModel != *Model)
+			const auto& Family = Output->GetOutputDefinition();
+			if (Model && Family.ShadingModel != *Model)
 			{ Fail(std::format("{} is incompatible with the selected shading model.", Name)); return; }
-			if (Output->GetNumOutputs() != static_cast<int32>(Family->Outputs.size()))
-			{ Fail(std::format("{} declares an incompatible number of outputs.", Name)); return; }
 			BuildExpression(*Output);
 			if (!Result.Diagnostics.empty()) return;
-			for (const auto& Slot : Family->Outputs)
+			for (const auto& Slot : Family.Outputs)
 				if (!std::ranges::contains(Result.IR.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
 				{ Fail(std::format("{} did not emit {}.", Name, Slot.Name)); return; }
 		}
@@ -320,7 +316,7 @@ namespace Durin
 		MIR::FCompilerInput Snapshot{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
 			.StaticProperties = Properties, .Environment = std::move(Environment), .Sources = std::move(Built.Sources)};
-		std::ranges::sort(Snapshot.Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
+		Snapshot.Environment.Dependencies = SelectMaterialCompilerDependencies(Snapshot.Environment, Properties, Domain);
 		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
 		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), std::move(Owners)});
 		return Result;

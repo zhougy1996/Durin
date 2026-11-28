@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassRelevance.h"
+#include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/GBufferRenderer.h"
 #include "RHICapabilities.h"
@@ -28,8 +29,15 @@ namespace Durin
 		class FGBufferFragmentShader final : public RendererPrivate::FCompiledSurfaceMaterialShader
 		{
 		public:
+			static auto GetGBufferProperties(const FMaterialStaticProperties& Properties) -> std::vector<EMaterialProperty>
+			{
+				if (Properties.ShadingModel == EMaterialShadingModel::Unlit) return {};
+				return MaterialShaderInputs::LitSurface(Properties);
+			}
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::GBuffer, .GeometryUsage = 255, .PassUsage = 2}; }
+			{ return {.Entry = EMaterialShaderEntry::GBuffer,
+				.GetRequiredProperties = GetGBufferProperties, .GeometryUsage = 255, .PassUsage = 2,
+				.PassSource = "Material/GBufferPass"}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FGBufferFragmentShader)
 				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);

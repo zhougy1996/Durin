@@ -1,6 +1,5 @@
 #include "VertexFactory.h"
 #include "MaterialPreparedProgram.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 
 namespace Durin
 {
@@ -10,29 +9,12 @@ namespace Durin
 			+ (D.Entry == EMaterialShaderEntry::GBuffer && P.ShadingModel == EMaterialShadingModel::ClearCoat ? 0x100u : 0u);
 		return {CurrentMaterialPassContractVersion, {0x4d415450, 0x4f555450, 1, Tag}};
 	}
-	auto GetMaterialEntryProperties(EMaterialShaderEntry Entry, const FMaterialStaticProperties& Properties)
-		-> std::vector<EMaterialProperty>
-	{
-		using P = EMaterialProperty;
-		if (Entry == EMaterialShaderEntry::SkyBackground || Entry == EMaterialShaderEntry::PostProcess) return {P::MP_EmissiveColor};
-		if (Entry == EMaterialShaderEntry::LocalVertex || Entry == EMaterialShaderEntry::SplineVertex) return {P::MP_WorldPositionOffset};
-		if (Entry == EMaterialShaderEntry::Shadow || Entry == EMaterialShaderEntry::HitProxy
-			|| Entry == EMaterialShaderEntry::SingleLayerWaterDepth)
-			return Properties.BlendMode == EMaterialBlendMode::Masked ? std::vector<P>{P::MP_OpacityMask} : std::vector<P>{};
-		if (Entry == EMaterialShaderEntry::GBuffer && Properties.ShadingModel == EMaterialShadingModel::Unlit) return {};
-		auto Result = FMaterialAttributeDefinitionMap::GetActiveProperties(EMaterialDomain::Surface, Properties);
-		std::erase(Result, P::MP_WorldPositionOffset);
-		if (Entry != EMaterialShaderEntry::SingleLayerWater)
-			std::erase(Result, P::MP_Refraction);
-		return Result;
-	}
-
 	auto GetMaterialCompilationProperties(EMaterialDomain Domain, const FMaterialStaticProperties& Properties,
 		const FMaterialCompilerEnvironment& Environment) -> std::set<EMaterialProperty>
 	{
 		std::set<EMaterialProperty> Demanded;
 		for (const auto Entry : SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, Domain, &Environment))
-			for (const auto Property : GetMaterialEntryProperties(FindMaterialShaderEntry(Entry)->Entry, Properties))
+			for (const auto Property : FindMaterialShaderEntry(Entry)->GetRequiredProperties(Properties))
 				Demanded.insert(Property);
 		return Demanded;
 	}
@@ -66,7 +48,7 @@ namespace Durin
 				if (!Vertex && IR.Nodes[Index].Opcode == EMaterialProgramOpcode::VertexInterpolator) return;
 				for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
 			};
-			for (const auto Property : GetMaterialEntryProperties(Descriptor.Entry, Properties))
+			for (const auto Property : Descriptor.GetRequiredProperties(Properties))
 			{
 				const auto& Root = IR.GetAttribute(Property);
 				Requirements.AttributeIDs.push_back(Root.AttributeID);
@@ -95,8 +77,8 @@ namespace Durin
 					for (const auto Input : IR.Nodes[Index].Inputs) VisitPixel(Input);
 				};
 				for (const auto PixelEntry : Selected)
-					if (FindMaterialShaderEntry(PixelEntry)->Frequency == EShaderFrequency::Fragment)
-						for (const auto Property : GetMaterialEntryProperties(FindMaterialShaderEntry(PixelEntry)->Entry, Properties))
+					if (const auto* PixelDescriptor = FindMaterialShaderEntry(PixelEntry); PixelDescriptor->Frequency == EShaderFrequency::Fragment)
+						for (const auto Property : PixelDescriptor->GetRequiredProperties(Properties))
 							if (const auto& Root = IR.GetAttribute(Property); Root.bExpression) VisitPixel(Root.ExpressionIndex);
 				for (const auto& Root : IR.CustomOutputRoots)
 					if (Root.bExpression) VisitPixel(Root.ExpressionIndex);
