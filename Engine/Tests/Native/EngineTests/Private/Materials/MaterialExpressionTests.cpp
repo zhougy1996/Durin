@@ -392,7 +392,7 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	Material = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Material), CaptureMaterialOutputBindings(Outputs));
-	ASSERT_EQ(GDObjectArray.GetObjectsWithOuter(Material, EObjectQueryScope::LiveOnly).size(), Expressions.size());
+	ASSERT_EQ(GDObjectArray.GetObjectsWithOuter(Material, EObjectQueryScope::LiveOnly).size(), Expressions.size() + 1);
 	Owned = Cast<DMaterialExpressionVector4Parameter>(Material->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_NE(Owned, nullptr); EXPECT_EQ(Owned->DefaultValue, FVector4(.6, .7, .8, 0));
 	ASSERT_NE(Material->FindParameterDefinition(ParameterId), nullptr);
@@ -445,7 +445,8 @@ TEST(FMaterialExpressionTests, MaterialCanReplaceItsOwnExpressionsAndClearOwnedC
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
 	EXPECT_TRUE(Material->GetExpressionCollection().Expressions.empty());
 	EXPECT_FALSE(Current.IsValid());
-	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Material.Get(), EObjectQueryScope::IncludeUnpublished, true).empty());
+	EXPECT_EQ(GDObjectArray.GetObjectsWithOuter(Material.Get(), EObjectQueryScope::IncludeUnpublished, true),
+		(std::vector<DObject*>{Material->GetEditorOnlyData()}));
 	ASSERT_TRUE(Material->ValidateLoadedObjectGraph({}));
 }
 
@@ -1131,7 +1132,8 @@ TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFie
 		ASSERT_TRUE(LoadedValue);
 	}
 	const auto Children = GDObjectArray.GetObjectsWithOuter(Owner, EObjectQueryScope::LiveOnly);
-	ASSERT_EQ(Children.size(), Expressions.size());
+	ASSERT_EQ(Children.size(), Expressions.size() + 1);
+	EXPECT_TRUE(std::ranges::contains(Children, Owner->GetEditorOnlyData()));
 	bool bFoundVector = false, bFoundScalar = false, bFoundTexture = false, bFoundAdd = false;
 	bool bFoundAppend = false;
 	for (DObject* Child : Children)

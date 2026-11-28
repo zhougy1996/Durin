@@ -529,7 +529,8 @@ TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsRep
 			if (!bConfigurationFirst) ASSERT_TRUE(MaterialEditing::SetConfiguration(*Material, Configuration));
 		}
 		ASSERT_EQ(History->GetQueueLength(), 1u);
-		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
+		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
+		EXPECT_TRUE(std::ranges::contains(History->GetTransaction(0)->GetTransactionObjects(), Material->GetEditorOnlyData()));
 		const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(Material->GetFName(), OriginalName);

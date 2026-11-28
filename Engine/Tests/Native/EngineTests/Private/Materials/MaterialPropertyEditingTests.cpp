@@ -888,6 +888,7 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 				// Dynamic authored collections are explicitly serialized and have no fixed CDO children.
 				if ((Class == Durin::DMaterialFunction::StaticClass() || Class == Durin::DMaterial::StaticClass())
 					&& Property->NamePrivate == Durin::FName("ExpressionCollection")) return;
+				if (Class == Durin::DMaterial::StaticClass() && Property->NamePrivate == Durin::FName("EditorOnlyData")) return;
 				if (Property->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient)
 					|| Property->NamePrivate == Durin::FName("CollectionId")
 					|| Property->NamePrivate == Durin::FName("VolumetricCloudSceneId")

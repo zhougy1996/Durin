@@ -214,7 +214,7 @@ namespace Durin
 
 	auto DMaterial::ValidateExpressionGraph(FXxHash128* Fingerprint) const -> FMaterialProgramValidationResult
 	{
-		return ValidateOwnedExpressionGraph(ExpressionCollection, *this, Fingerprint);
+		return ValidateOwnedExpressionGraph(GetExpressionCollection(), *this, Fingerprint);
 	}
 
 	auto DMaterial::ValidateExpressionGraph(const FMaterialExpressionCollection& Collection,

@@ -409,7 +409,7 @@ namespace Durin
 			}
 #endif
 			auto OwnerEvent = Event;
-			OwnerEvent.MemberProperty = Owner->GetClass()->FindPropertyByName("ExpressionCollection");
+			OwnerEvent.MemberProperty = (Cast<DMaterial>(Owner) ? DMaterialEditorOnlyData::StaticClass() : Owner->GetClass())->FindPropertyByName("ExpressionCollection");
 			Owner->PostEditChangeProperty(OwnerEvent);
 		}
 	}

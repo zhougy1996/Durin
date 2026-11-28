@@ -33,9 +33,20 @@ namespace Durin
 
 	}
 
+	DMaterialEditorOnlyData::DMaterialEditorOnlyData(const FObjectInitializer& Initializer)
+		: Super(Initializer) {}
+
 	DMaterial::DMaterial(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+#if DURIN_WITH_EDITORONLY_DATA
+		// Package and duplication archives restore the owned reference. The CDO
+		// has no child so inline v6 exports can initialize against its defaults.
+		if (IsTemplateConstructionPurpose(ObjectInitializer.Purpose)
+			|| ObjectInitializer.Purpose == EObjectConstructionPurpose::AssetLoad
+			|| ObjectInitializer.Purpose == EObjectConstructionPurpose::Duplication) return;
+		EditorOnlyData = NewObject<DMaterialEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional);
+#endif
 		if (!IsTemplateConstructionPurpose(ObjectInitializer.Purpose))
 		{
 #if DURIN_WITH_EDITORONLY_DATA
@@ -81,13 +92,13 @@ namespace Durin
 
 	auto DMaterial::GetMaterialGraphPresentation() const -> FMaterialGraphPresentation
 	{
-		return Private::CollectExpressionLayout(ExpressionCollection);
+		return Private::CollectExpressionLayout(GetExpressionCollection());
 	}
 
 	auto DMaterial::SetMaterialGraphPresentation(
 		FMaterialGraphPresentation InPresentation) -> EMaterialGraphPresentationResult
 	{
-		if (!Private::ApplyExpressionLayout(ExpressionCollection, InPresentation))
+		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), InPresentation))
 			return EMaterialGraphPresentationResult::NoChange;
 		MarkPackageDirty();
 		GraphChanges.PublishPresentation(*this);
@@ -106,7 +117,7 @@ namespace Durin
 		Targets.reserve(Positions.size());
 		for (const auto& Position : Positions)
 		{
-			auto* Expression = FindMaterialExpression(ExpressionCollection.Expressions, Position.NodeId);
+			auto* Expression = FindMaterialExpression(GetExpressionCollection().Expressions, Position.NodeId);
 			if (!Position.NodeId.IsValid() || !Expression || !RequestedNodes.insert(Position.NodeId).second
 				|| Position.X < -MaterialGraphPresentationCoordinateLimit || Position.X > MaterialGraphPresentationCoordinateLimit
 				|| Position.Y < -MaterialGraphPresentationCoordinateLimit || Position.Y > MaterialGraphPresentationCoordinateLimit)
@@ -312,6 +323,29 @@ namespace Durin
 	{
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialOutputVersion::Serialize(Ar)) return;
 		Super::Serialize(Ar);
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!Ar.IsError() && Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
+			&& Ar.GetVersionContext().FindCustom(FMaterialOutputVersion::Guid)->Version == FMaterialOutputVersion::InlineRootInputs)
+		{
+			EditorOnlyData = NewObject<DMaterialEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional,
+				EObjectConstructionPurpose::AssetLoad);
+			EditorOnlyData->ExpressionCollection = std::exchange(ExpressionCollection_DEPRECATED, {});
+			EditorOnlyData->BaseColor = std::exchange(BaseColor_DEPRECATED, {});
+			EditorOnlyData->Normal = std::exchange(Normal_DEPRECATED, {});
+			EditorOnlyData->Metallic = std::exchange(Metallic_DEPRECATED, {});
+			EditorOnlyData->Roughness = std::exchange(Roughness_DEPRECATED, {});
+			EditorOnlyData->AmbientOcclusion = std::exchange(AmbientOcclusion_DEPRECATED, {});
+			EditorOnlyData->EmissiveColor = std::exchange(EmissiveColor_DEPRECATED, {});
+			EditorOnlyData->Opacity = std::exchange(Opacity_DEPRECATED, {});
+			EditorOnlyData->OpacityMask = std::exchange(OpacityMask_DEPRECATED, {});
+			EditorOnlyData->WorldPositionOffset = std::exchange(WorldPositionOffset_DEPRECATED, {});
+			EditorOnlyData->Specular = std::exchange(Specular_DEPRECATED, {});
+			EditorOnlyData->ClearCoat = std::exchange(ClearCoat_DEPRECATED, {});
+			EditorOnlyData->ClearCoatRoughness = std::exchange(ClearCoatRoughness_DEPRECATED, {});
+			EditorOnlyData->Refraction = std::exchange(Refraction_DEPRECATED, {});
+			EditorOnlyData->MaterialAttributes = std::exchange(MaterialAttributes_DEPRECATED, {});
+		}
+#endif
 		if (!Ar.IsError() && !IsTemplateObject() && Ar.IsSaving() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 		{
 			const auto Validation = ValidateLoadedObjectGraph({});
@@ -333,7 +367,7 @@ namespace Durin
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
-			&& !DeriveExpressionParameterSchema(ExpressionCollection, ParameterSchema))
+			&& (!EditorOnlyData || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
 		{
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
 			return;
@@ -472,9 +506,9 @@ namespace Durin
 			return;
 		}
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : ExpressionCollection.Expressions)
+		for (const auto& Expression : EditorOnlyData->ExpressionCollection.Expressions)
 			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
-		const auto SchemaValidation = DeriveExpressionParameterSchema(ExpressionCollection, ParameterSchema);
+		const auto SchemaValidation = DeriveExpressionParameterSchema(EditorOnlyData->ExpressionCollection, ParameterSchema);
 		if (!SchemaValidation)
 		{
 			DURIN_ERROR("PostLoad '{}': unsupported material graph; rebuild this material.", GetObjectPath());
@@ -523,7 +557,7 @@ namespace Durin
 		if (bGraphChanged)
 		{
 			std::vector<FMaterialParameterDefinition> Schema;
-			if (DeriveExpressionParameterSchema(ExpressionCollection, Schema))
+			if (DeriveExpressionParameterSchema(EditorOnlyData->ExpressionCollection, Schema))
 			{
 				FXxHash128 Code;
 				// Invalidate failed drafts too, so a previous preview cannot hide the error.

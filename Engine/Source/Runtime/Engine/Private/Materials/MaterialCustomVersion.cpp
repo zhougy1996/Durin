@@ -6,7 +6,7 @@ namespace Durin
 	namespace
 	{
 		const FCustomVersionRegistration OutputRegistration{
-			FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion, "MaterialOutputNode", FMaterialOutputVersion::CurrentVersion,
+			FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion, "MaterialOutputNode", FMaterialOutputVersion::InlineRootInputs,
 			{"Durin::DMaterial", "Durin::DMaterialExpressionMakeMaterialAttributes", "Durin::DMaterialExpressionSetMaterialAttributes"}};
 		const FCustomVersionRegistration GraphRegistration{
 			FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion, "MaterialGraph"};
@@ -25,7 +25,9 @@ namespace Durin
 			if (Ar.IsLoading())
 			{
 				const auto* Version = Ar.GetVersionContext().FindCustom(Guid);
-				if (!Version || Version->Version != CurrentVersion)
+				const bool bInlineRoots = Guid == FMaterialOutputVersion::Guid && Version
+					&& Version->Version == FMaterialOutputVersion::InlineRootInputs && Purpose == EArchivePurpose::AuthoredPackage;
+				if (!Version || (Version->Version != CurrentVersion && !bInlineRoots))
 					Ar.Fail(EArchiveFailureCode::UnsupportedVersion, std::format(
 						"{} requires custom version {} at {}; file version is {}.", Name,
 						Guid.ToString(), CurrentVersion, Version ? std::to_string(Version->Version) : "missing"));

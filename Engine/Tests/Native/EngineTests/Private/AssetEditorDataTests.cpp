@@ -44,8 +44,10 @@ TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 	ExpectEditorFields(DVolumeTexture::StaticClass(), {"BuildSettings"});
 	ExpectEditorFields(DStaticMesh::StaticClass(), {"Source", "AssetImportData"});
 	ExpectEditorFields(DMaterialInterface::StaticClass(), {"ImportProvenance"});
-	ExpectEditorFields(DMaterial::StaticClass(), {"ExpressionCollection", "GraphPresentation"});
-	ExpectEditorFields(DMaterialFunction::StaticClass(), {"ExpressionCollection", "Presentation"});
+	ExpectEditorFields(DMaterial::StaticClass(), {"EditorOnlyData", "EditorX", "bUseMaterialAttributes"});
+	ExpectEditorFields(DMaterialEditorOnlyData::StaticClass(), {"ExpressionCollection", "BaseColor", "MaterialAttributes"});
+	ExpectEditorFields(DMaterialFunction::StaticClass(), {"ExpressionCollection"});
+	ExpectEditorFields(DMaterialExpression::StaticClass(), {"EditorLayout"});
 	ExpectEditorFields(DMaterialExpressionFunctionCall::StaticClass(), {"Function"});
 	ExpectEditorFields(FMeshMaterialSlotDefinition::StaticStruct(), {"SourceName", "SourceMaterialIndex"});
 	ExpectEditorFields(DBodySetup::StaticClass(), {"CollisionBuildRevision"});

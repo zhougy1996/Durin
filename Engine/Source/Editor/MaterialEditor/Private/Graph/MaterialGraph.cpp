@@ -271,7 +271,8 @@ namespace Durin::MaterialEditor
 				const auto& Current = FMaterialExpressionEditing::GetExpressions(Owner);
 				Write.bMembershipChanged = Collection.Expressions != Current;
 				Write.bRootChanged = Root && *Root != Cast<DMaterial>(&Owner)->CaptureRootInputs();
-				if (Write.bMembershipChanged || Write.bRootChanged) Write.Objects.push_back(&Owner);
+				if (Write.bMembershipChanged || Write.bRootChanged) Write.Objects.push_back(&FMaterialExpressionEditing::GetCollectionOwner(Owner));
+				if (Root && Root->bUseMaterialAttributes != Cast<DMaterial>(&Owner)->UsesMaterialAttributes()) Write.Objects.push_back(&Owner);
 				Write.Objects.insert(Write.Objects.end(), Inferred.Objects.begin(), Inferred.Objects.end());
 				std::unordered_set<DMaterialExpression*> Live;
 				for (const auto& Expression : Current) Live.insert(Expression.Get());
@@ -775,7 +776,7 @@ namespace Durin::MaterialEditor
 				if (auto Valid = ValidateProposedGraph(*Material, Material->GetExpressionCollection(), {}, &Root, nullptr); !Valid)
 					return ConnectionCommitChanged(Valid, Error);
 				std::vector<DObject*> Objects;
-				if (bRootChanged) Objects.push_back(Material);
+				if (bRootChanged) Objects.push_back(Material->GetEditorOnlyData());
 				CollectCallOutputEdits(Outputs, Objects);
 				if (Objects.empty()) return ConnectionCommitChanged({.Status = EMaterialGraphCommandStatus::NoChange}, Error);
 				return ConnectionCommitChanged(RecordGraphEdit(*Material, Transactions, "Connect Material Input", Objects, [&] {

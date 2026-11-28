@@ -94,12 +94,12 @@ The package domains are registered when Engine loads. Their source authority is
 | `FMaterialGraphVersion` | 10 | `DMaterial` and `DMaterialFunction` expression graphs |
 | `FMaterialInstanceVersion` | 5 | Requires named parameter info and explicit static switch override flags. |
 | `FMaterialFunctionVersion` | 6 | Terminal-owned function port definitions |
-| `FMaterialOutputVersion` | 6 | Direct typed material fields and connection-only Make/Set inputs |
+| `FMaterialOutputVersion` | 7 | Material editor-data subobject and connection-only Make/Set inputs |
 
 Serializers declare applicable domains during discovery and save. Materials
 require graph and output versions. Functions require graph and port versions.
-Each embedded Make or Set export also requires material output version 6,
-including in standalone functions. A missing or unsupported output record fails
+Embedded Make and Set exports also require the output version, including in standalone functions.
+Authored packages support v6 inline fields and the current v7 subobject layout. A missing or unsupported output record fails
 with `PackageReadErrors::UnsupportedVersion` before reflected fields are bound.
 The output version participates in the cook key. Shader and cooked program
 payloads retain their existing layouts.

@@ -45,8 +45,10 @@ Editor node selection uses expression GUIDs to identify the nodes. Each
 expression stores its editor coordinates and label in `EditorLayout`, and the
 editor assembles the GUID-keyed presentation from the expressions. Material
 instances never own or edit a graph.
-Each base material owns its root input fields, packed connection, mode and root
-position. Its expression collection holds the body. `SetMaterialExpressions`
+Each base material owns the root position, attributes-mode switch and expression
+objects. Its `DMaterialEditorOnlyData` owns the typed root inputs, packed
+connection and expression collection. Graph commands record the object that owns
+each changed field. `SetMaterialExpressions`
 validates the candidate and remaps every body and root connection against the
 same source-to-copy map before publishing. `CaptureRootInputs()` returns a
 detached value for bulk graph assignment. Property queries provide access to
@@ -423,7 +425,7 @@ switches the material root mode as one undoable edit.
 Connection, disconnection, promotion and paste never switch modes or erase the
 other connection set. A source incompatible with Surface produces compiler
 diagnostics. A disconnected aggregate input uses standard surface defaults,
-independently of retained individual defaults. Material output version 6 stores the mode and both connection sets on the material. The editor opens converted v6 packages through the regular loader.
+independently of retained individual defaults. The editor loads inline v6 inputs into the subobject and writes the v7 layout on save.
 
 Semantic commands record participating objects before changing their live fields
 and publish through the owner after storage checks. `ReplaceExpression()` copies

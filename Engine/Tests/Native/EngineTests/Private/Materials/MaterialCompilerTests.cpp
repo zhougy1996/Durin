@@ -2263,7 +2263,7 @@ TEST(FMaterialProgramSchemaTests,
 			Validation.Diagnostics.front().NodeId.ToString()));
 	EXPECT_TRUE(Validation.Diagnostics.empty());
 	EXPECT_NE(FMaterialExpressionCollection::StaticStruct()->FindPropertyByName("Expressions"), nullptr);
-	EXPECT_NE(DMaterial::StaticClass()->FindPropertyByName("BaseColor"), nullptr);
+	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("BaseColor"), nullptr);
 	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("PropertyInputs_DEPRECATED"), nullptr);
 	EXPECT_EQ(DMaterialExpressionMakeMaterialAttributes::StaticClass()->FindPropertyByName("Values_DEPRECATED"), nullptr);
 	EXPECT_EQ(FMaterialExpressionAttributeBinding::StaticStruct()->FindPropertyByName("Source_DEPRECATED"), nullptr);
@@ -2274,7 +2274,7 @@ TEST(FMaterialProgramSchemaTests,
 	EXPECT_EQ(Presentation->FindPropertyByName("MaterialOutputX"), nullptr);
 	EXPECT_EQ(Presentation->FindPropertyByName("MaterialOutputY"), nullptr);
 	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("Program"), nullptr);
-	EXPECT_NE(DMaterial::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
+	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
 	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
 }
 

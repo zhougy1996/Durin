@@ -234,7 +234,7 @@ does not define the fallback. Authored fingerprints include the flag and retaine
 components, while shader identity still uses the resolved compiler representation.
 
 Authored graphs use graph version 10 and function-port version 6. Material roots
-and Make/Set expressions write output version 6. Make and Set pins store expression connections. Set inherits the incoming attribute when its pin is open. [Material version domains](../../ObjectSystem/Versioning.md)
+and Make/Set expressions write output version 7. Make and Set pins store expression connections. Set inherits the incoming attribute when its pin is open. [Material version domains](../../ObjectSystem/Versioning.md)
 
 ## Traversal and invocation state
 

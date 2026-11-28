@@ -16,6 +16,7 @@ class DMaterialExpressionParameter;
 	// Compilation validity is deliberately separate from editable storage validity.
 	struct FMaterialExpressionEditing
 	{
+		ENGINE_API static auto GetCollectionOwner(DObject& Asset) -> DObject&;
 		ENGINE_API static auto GetExpressions(DObject& Owner) -> std::vector<TObjectPtr<DMaterialExpression>>&;
 		ENGINE_API static auto GetParameterDeclarations(const DMaterial& Owner, const FMaterialParameterDefinition& Definition)
 			-> std::expected<std::vector<DMaterialExpressionParameter*>, std::string>;

@@ -485,6 +485,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	EXPECT_TRUE(std::ranges::none_of(Inspection.Objects, [](const auto& Object) {
 		return Object.FindField("Program") != nullptr;
 	}));
+	EXPECT_EQ(Cooked->GetEditorOnlyData(), nullptr);
 	EXPECT_TRUE(Cooked->GetExpressionCollection().Expressions.empty());
 	EXPECT_FALSE(Cooked->GetAcceptedCompiledProgram()->GetShaderMap().ActiveParameters.empty());
 	Durin::DMaterialInstance* Instance = nullptr;

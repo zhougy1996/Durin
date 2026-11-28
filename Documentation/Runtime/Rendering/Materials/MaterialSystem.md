@@ -370,7 +370,12 @@ incompatible selected values. Dynamic Get/Set selections require valid, unique
 attribute IDs.
 Authored and cooked graphs require version 10. Each connected input stores a hard
 reference to an expression in its owning graph and a signed 32-bit output index. Output
-version 6 is written for base materials and functions containing Make or Set. The loader requires this version before binding their fields.
+version 7 stores the base material's expression collection and typed root inputs on
+its owned `DMaterialEditorOnlyData` subobject. Expressions retain the material as
+their Outer. The root coordinates and attributes-mode switch remain on the material.
+Authored v6 packages transfer the former inline fields to the subobject in memory
+on load. Saving writes the current layout. Functions containing Make or Set share
+the output version and retain their existing field layout.
 Function ports use version 6. `asset material-foundation` recreates DefaultMaterial and the three
 standard functions at their existing Engine paths; use `--dry-run` to inspect
 the bounded write set. `asset material-rust --project Sandbox/Sandbox.dproject`
@@ -1379,7 +1384,7 @@ normalization/generator revisions are private producer inputs. Time uses `Materi
 fragments using the old time interpolator and prior Cook hits require rebuilding.
 DMAT has no authored Program version word. Materials use ordinary DAST v11
 default-relative owned-object serialization. Materials and functions require graph version 10.
-Material output writers use version 6, function ports require version 6, and
+Material output writers use version 7, function ports require version 6, and
 material instances require version 5. A standalone Set requires the material-output version even when its prototype is open.
 
 Mesh components persist the positional `DMeshComponent::OverrideMaterials`

@@ -69,19 +69,24 @@ namespace Durin
 		FMaterialExpressionEditing::ReconcileOwnership(Owner, Children);
 	}
 
-	auto DMaterial::PostEditUndo() -> void { RestoreExpressionOwnership(*this); }
+	auto DMaterialEditorOnlyData::PostEditUndo() -> void
+	{
+		if (auto* Material = Cast<DMaterial>(GetOuter())) RestoreExpressionOwnership(*Material);
+	}
+
+	auto DMaterialEditorOnlyData::PostTransacted(const FTransactionObjectEvent& Event) -> void
+	{
+		if (Event.Type != ETransactionObjectEventType::UndoRedo || Event.Change.ChangedProperties.empty()) return;
+		if (auto* Material = Cast<DMaterial>(GetOuter())) FMaterialExpressionEditing::Publish(*Material, Event.OperationId);
+	}
+
 	auto DMaterialFunction::PostEditUndo() -> void { RestoreExpressionOwnership(*this); }
 
 	auto DMaterial::PostTransacted(const FTransactionObjectEvent& Event) -> void
 	{
 		if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
 		if (std::ranges::any_of(Event.Change.ChangedProperties, [](FName Name) {
-			static const std::array AuthoredProperties{
-				FName("Domain"), FName("StaticProperties"), FName("ExpressionCollection"), FName("MaterialAttributes"), FName("bUseMaterialAttributes"),
-				FName("BaseColor"), FName("Normal"), FName("Metallic"), FName("Roughness"),
-				FName("AmbientOcclusion"), FName("EmissiveColor"), FName("Opacity"), FName("OpacityMask"),
-				FName("WorldPositionOffset"), FName("Specular"), FName("ClearCoat"), FName("ClearCoatRoughness"), FName("Refraction")};
-			return std::ranges::contains(AuthoredProperties, Name);
+			return Name == "Domain" || Name == "StaticProperties" || Name == "bUseMaterialAttributes";
 		}))
 			FMaterialExpressionEditing::Publish(*this, Event.OperationId);
 		else if (std::ranges::any_of(Event.Change.ChangedProperties, [](FName Name) { return Name == "EditorX" || Name == "EditorY"; }))
@@ -107,10 +112,16 @@ namespace Durin
 			FMaterialExpressionEditing::Publish(*Owner, Event.OperationId);
 	}
 
+	auto FMaterialExpressionEditing::GetCollectionOwner(DObject& Asset) -> DObject&
+	{
+		if (auto* Material = Cast<DMaterial>(&Asset)) return *Material->GetEditorOnlyData();
+		return Asset;
+	}
+
 	auto FMaterialExpressionEditing::GetExpressions(DObject& Owner) -> std::vector<TObjectPtr<DMaterialExpression>>&
 	{
 		check(IsInGameThread());
-		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->ExpressionCollection.Expressions;
+		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->EditorOnlyData->ExpressionCollection.Expressions;
 		auto* Function = Cast<DMaterialFunction>(&Owner);
 		check(Function);
 		return Function->ExpressionCollection.Expressions;
@@ -134,14 +145,14 @@ namespace Durin
 
 	auto FMaterialExpressionEditing::SetRootInputs(DMaterial& Owner, FMaterialRootInputs Inputs) -> bool
 	{
-		if (Inputs.FindInvalidConstantWidth()) return false;
+		if (!Owner.EditorOnlyData || Inputs.FindInvalidConstantWidth()) return false;
 		Owner.ApplyRootInputs(std::move(Inputs));
 		return true;
 	}
 
 	void FMaterialExpressionEditing::VisitRootConnections(DMaterial& Owner, const std::function<void(FMaterialExpressionInput&)>& Visit)
 	{
-		Visit(Owner.MaterialAttributes);
+		Visit(Owner.EditorOnlyData->MaterialAttributes);
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			Visit(const_cast<FMaterialExpressionInput&>(*Owner.GetExpressionInputForProperty(Field.Property)));
 	}
@@ -213,7 +224,7 @@ namespace Durin
 			if (std::exchange(Published, OperationId) == OperationId) return;
 		}
 		FPropertyChangedEvent Event;
-		Event.MemberProperty = Owner.GetClass()->FindPropertyByName("ExpressionCollection");
+		Event.MemberProperty = GetCollectionOwner(Owner).GetClass()->FindPropertyByName("ExpressionCollection");
 		Owner.MarkPackageDirty();
 		Owner.PostEditChangeProperty(Event);
 	}

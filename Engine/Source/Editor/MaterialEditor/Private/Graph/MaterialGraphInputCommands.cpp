@@ -113,7 +113,7 @@ namespace Durin::MaterialEditor
 				const auto CurrentRoot = Material ? std::optional(Material->CaptureRootInputs()) : std::nullopt;
 				if (auto Valid = ValidateProposedGraph(Owner, Candidate, {}, CurrentRoot ? &*CurrentRoot : nullptr, nullptr); !Valid)
 					return Valid;
-				const std::array<DObject*, 2> Objects{&Owner, Call};
+				const std::array<DObject*, 2> Objects{&FMaterialExpressionEditing::GetCollectionOwner(Owner), Call};
 				return RecordGraphEdit(Owner, Transactions, std::move(Description), Objects, [&] {
 					Call->FunctionInputs.swap(Bindings);
 					FMaterialExpressionEditing::GetExpressions(Owner).swap(Candidate.Expressions);
@@ -176,7 +176,7 @@ namespace Durin::MaterialEditor
 					auto& Material = *Cast<DMaterial>(Owner);
 					if (auto Valid = ValidateProposedGraph(Material, Material.GetExpressionCollection(), {}, &*RootEdit, nullptr); !Valid)
 						return Valid;
-					const std::array<DObject*, 1> Objects{&Material};
+					const std::array<DObject*, 1> Objects{Material.GetEditorOnlyData()};
 					return RecordGraphEdit(Material, Transactions, "Set Material Input Constant", Objects, [&] {
 						require(FMaterialExpressionEditing::SetRootInputs(Material, std::move(*RootEdit)));
 					});
@@ -218,7 +218,7 @@ namespace Durin::MaterialEditor
 						auto& Material = *Cast<DMaterial>(Owner);
 						if (auto Valid = ValidateProposedGraph(Material, Material.GetExpressionCollection(), {}, &*Root, nullptr); !Valid)
 							return Valid;
-						const std::array<DObject*, 1> Objects{&Material};
+						const std::array<DObject*, 1> Objects{Material.GetEditorOnlyData()};
 						return RecordGraphEdit(Material, Transactions, "Edit Input Default", Objects, [&] {
 							require(FMaterialExpressionEditing::SetRootInputs(Material, std::move(*Root)));
 						});
@@ -426,7 +426,7 @@ namespace Durin::MaterialEditor
 				std::vector<DObject*> Objects{Call};
 				if (!bRetained)
 				{
-					Objects.push_back(&Owner);
+					Objects.push_back(&FMaterialExpressionEditing::GetCollectionOwner(Owner));
 					Objects.push_back(Source);
 				}
 				return RecordGraphEdit(Owner, Transactions, "Inline Input Node", Objects, [&] {

@@ -30,6 +30,52 @@ namespace Durin
 		Rejected, NoChange, Changed,
 	};
 
+	DCLASS()
+	class DMaterialEditorOnlyData : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		ENGINE_API explicit DMaterialEditorOnlyData(const FObjectInitializer& Initializer);
+#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto PostEditUndo() -> void override;
+		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
+	private:
+		friend class DMaterial;
+		friend struct FMaterialExpressionEditing;
+		DPROPERTY(EditorOnly, AlwaysSerialize, MetaData="ValidateTransactionSource=true")
+		FMaterialExpressionCollection ExpressionCollection;
+
+		DPROPERTY(EditorOnly)
+		FColorMaterialInput BaseColor;
+		DPROPERTY(EditorOnly)
+		FVectorMaterialInput Normal;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput Metallic;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput Roughness;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput AmbientOcclusion;
+		DPROPERTY(EditorOnly)
+		FColorMaterialInput EmissiveColor;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput Opacity;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput OpacityMask;
+		DPROPERTY(EditorOnly)
+		FVectorMaterialInput WorldPositionOffset;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput Specular;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput ClearCoat;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput ClearCoatRoughness;
+		DPROPERTY(EditorOnly)
+		FScalarMaterialInput Refraction;
+		DPROPERTY(EditorOnly)
+		FMaterialExpressionInput MaterialAttributes;
+#endif
+	};
+
 	// Owns the base-material graph and its parameter definitions.
 	DCLASS()
 	class DMaterial : public DMaterialInterface
@@ -41,9 +87,13 @@ namespace Durin
 
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
 #if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto PostEditUndo() -> void override;
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
-		auto GetExpressionCollection() const -> const FMaterialExpressionCollection& { return ExpressionCollection; }
+		auto GetEditorOnlyData() const -> DMaterialEditorOnlyData* { return EditorOnlyData.Get(); }
+		auto GetExpressionCollection() const -> const FMaterialExpressionCollection&
+		{
+			static const FMaterialExpressionCollection Empty;
+			return EditorOnlyData ? EditorOnlyData->ExpressionCollection : Empty;
+		}
 		// Capture independent input values for whole-graph replacement and ownership rebinding.
 		ENGINE_API auto CaptureRootInputs() const -> FMaterialRootInputs;
 		auto UsesMaterialAttributes() const -> bool { return bUseMaterialAttributes; }
@@ -131,39 +181,43 @@ namespace Durin
 		std::vector<FMaterialParameterDefinition> ParameterSchema;
 
 #if DURIN_WITH_EDITORONLY_DATA
-		DPROPERTY(EditorOnly, AlwaysSerialize, MetaData="ValidateTransactionSource=true")
-		FMaterialExpressionCollection ExpressionCollection;
-
-		DPROPERTY(EditorOnly)
-		FColorMaterialInput BaseColor;
-		DPROPERTY(EditorOnly)
-		FVectorMaterialInput Normal;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput Metallic;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput Roughness;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput AmbientOcclusion;
-		DPROPERTY(EditorOnly)
-		FColorMaterialInput EmissiveColor;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput Opacity;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput OpacityMask;
-		DPROPERTY(EditorOnly)
-		FVectorMaterialInput WorldPositionOffset;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput Specular;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput ClearCoat;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput ClearCoatRoughness;
-		DPROPERTY(EditorOnly)
-		FScalarMaterialInput Refraction;
 		static void VisitNumericField(auto& Owner, EMaterialProperty Property, auto&& Visit);
 		auto ApplyRootInputs(FMaterialRootInputs Inputs) -> void;
-		DPROPERTY(EditorOnly)
-		FMaterialExpressionInput MaterialAttributes;
+		DPROPERTY(EditorOnly, AlwaysSerialize)
+		TObjectPtr<DMaterialEditorOnlyData> EditorOnlyData;
+
+		// Load-only bridge for the v6 packages that stored inputs on the material.
+		DPROPERTY(EditorOnly, Deprecated)
+		FMaterialExpressionCollection ExpressionCollection_DEPRECATED;
+
+		DPROPERTY(EditorOnly, Deprecated)
+		FColorMaterialInput BaseColor_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FVectorMaterialInput Normal_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput Metallic_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput Roughness_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput AmbientOcclusion_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FColorMaterialInput EmissiveColor_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput Opacity_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput OpacityMask_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FVectorMaterialInput WorldPositionOffset_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput Specular_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput ClearCoat_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput ClearCoatRoughness_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FScalarMaterialInput Refraction_DEPRECATED;
+		DPROPERTY(EditorOnly, Deprecated)
+		FMaterialExpressionInput MaterialAttributes_DEPRECATED;
 		DPROPERTY(EditorOnly)
 		bool bUseMaterialAttributes = false;
 		DPROPERTY(EditorOnly)

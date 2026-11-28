@@ -311,6 +311,15 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ASSERT_EQ(Linker.CustomVersions.size(), 2u);
 	EXPECT_EQ(Linker.CustomVersions.front(), (FCustomVersion{FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion}));
 	EXPECT_TRUE(ContainsSerializedField(Linker, "ExpressionCollection"));
+	for (const auto& Export : Linker.Exports)
+		for (const auto& Tag : Export.Properties)
+		{
+			if (Tag.FieldName == "ExpressionCollection")
+				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterialEditorOnlyData");
+			if (Tag.FieldName == "EditorOnlyData")
+				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterial");
+		}
+	EXPECT_TRUE(ContainsSerializedField(Linker, "EditorOnlyData"));
 	EXPECT_TRUE(ContainsSerializedField(Linker, "Expressions"));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "ExpressionOutputs"));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "Program"));
@@ -332,9 +341,9 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	ASSERT_NE(CatalogEntry, nullptr);
 	EXPECT_TRUE(CatalogEntry->Dependencies.empty());
 	// Failed authoring saves leave the previously committed package intact.
-	auto* CollectionProperty = Loaded->GetClass()->FindPropertyByName("ExpressionCollection");
+	auto* CollectionProperty = Loaded->GetEditorOnlyData()->GetClass()->FindPropertyByName("ExpressionCollection");
 	ASSERT_NE(CollectionProperty, nullptr);
-	CollectionProperty->ContainerPtrToValuePtr<FMaterialExpressionCollection>(Loaded)->Expressions.clear();
+	CollectionProperty->ContainerPtrToValuePtr<FMaterialExpressionCollection>(Loaded->GetEditorOnlyData())->Expressions.clear();
 	Loaded->MarkPackageDirty();
 	EXPECT_FALSE(SavePackage(Loaded->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));

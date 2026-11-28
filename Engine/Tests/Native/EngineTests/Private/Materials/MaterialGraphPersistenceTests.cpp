@@ -762,6 +762,9 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 		const auto CheckMaterial = [&](const DMaterial& Candidate) {
 			if constexpr (std::is_same_v<T, DMaterial>)
 			{
+				ASSERT_NE(Candidate.GetEditorOnlyData(), nullptr);
+				EXPECT_EQ(Candidate.GetEditorOnlyData()->GetOuter(), &Candidate);
+				EXPECT_NE(Candidate.GetEditorOnlyData(), Source->GetEditorOnlyData());
 				const auto Root = Candidate.CaptureRootInputs();
 				EXPECT_EQ(CaptureMaterialOutputBindings(Root), CaptureMaterialOutputBindings(*Source));
 				const auto CheckOwner = [&](const FMaterialExpressionInput& Input) {
