@@ -13,7 +13,7 @@ namespace Durin::Testing
 		Invalid.StaticProperties = Material.GetStaticProperties();
 		if (!BuildDefaultMaterialCompilerEnvironment(Invalid.Environment)) return false;
 		FScopedOfflinePreparation Offline;
-		return !Private::FMaterialCompilationLifecycle::Submit(Material, std::move(Invalid), false)
+		return !Private::FMaterialCompilationLifecycle::Submit(Material, std::move(Invalid))
 			&& Material.GetMaterialCompileStatus().State == EMaterialCompileState::Failed;
 	}
 }

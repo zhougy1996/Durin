@@ -2,6 +2,8 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCookedProgram.h"
 #include "MaterialPreparationQueue.h"
+#include "MaterialShaderReload.h"
+#include "MaterialPreparedProgram.h"
 #include "Asset/Asset.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DynamicRHI.h"
@@ -124,11 +126,42 @@ namespace Durin
 	auto DMaterialInterface::GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>
 	{ return GetCompilationResource(PreparationFeatureLevel(), GetMaterialQualityLevel(), true); }
 
-	auto DMaterialInterface::CaptureCompilationInputStamp() const -> FMaterialCompilationInputStamp
+	static auto MaterialShaderRevision(const FMaterialResource& Resource) -> uint64
 	{
-		return {CompilationState.AuthoredRevision, GetShaderReloadGeneration(), CookedProgramData.GetContentRevision(),
+		return GetAssetRuntimeConfiguration().RequiresCookedPayload() ? GetShaderReloadGeneration() : Resource.ShaderDependencyGeneration;
+	}
+
+	auto DMaterialInterface::CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp
+	{
+		return {CompilationState.AuthoredRevision, MaterialShaderRevision(Resource), CookedProgramData.GetContentRevision(),
 			GetAssetRuntimeConfiguration().RequiresCookedPayload(), GetAssetRuntimeConfiguration().GetCookRoot(),
 			GetAssetRuntimeConfiguration().GetCookTargetPlatform()};
+	}
+
+	// A reload generation expires the source fingerprint cache. The material remains current
+	// when its selected roots still match the installed map or the in-flight snapshot.
+	auto DMaterialInterface::RefreshShaderDependencies(FMaterialResource& Resource) const -> void
+	{
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		MaterialReload::Discover();
+		const uint64 Generation = Resource.ShaderDependencyGeneration;
+		if (Resource.LastShaderDependencyCheck == Generation) return;
+		Resource.LastShaderDependencyCheck = Generation;
+
+		const auto Request = Resource.Compilation.lock();
+		const auto* Pending = Request && Request->CompilerInput ? &Request->CompilerInput->Environment : nullptr;
+		const auto* Map = Resource.CompiledProgram ? &Resource.CompiledProgram->GetShaderMap() : nullptr;
+		if ((!Map || Resource.CompiledDependencyRevision == Generation)
+			&& (!Pending || Resource.RequestedInput.ShaderRevision == Generation)) return;
+
+		if (Map && MaterialReload::AreCurrent(Map->Target, Map->Dependencies))
+		{
+			Resource.CompiledDependencyRevision = Generation;
+			if (!Request && Resource.Outcome == EMaterialCompileState::Ready)
+				Resource.RequestedInput.ShaderRevision = Generation;
+		}
+		if (Pending && MaterialReload::AreCurrent(Pending->Target, Request->Selection->Dependencies))
+			Resource.RequestedInput.ShaderRevision = Generation;
 	}
 
 	auto DMaterialInterface::GetResourceCompileStatus(const std::shared_ptr<FMaterialResource>& Resource) const -> FMaterialCompileStatus
@@ -136,11 +169,12 @@ namespace Durin
 		FMaterialCompileStatus Status;
 		Status.bHasUnsubmittedEdits = CompilationState.SubmittedRevision != CompilationState.AuthoredRevision;
 		if (!Resource) return Status;
+		RefreshShaderDependencies(*Resource);
 		Status.State = Resource->Compilation.expired() ? Resource->Outcome : EMaterialCompileState::Running;
 		Status.bCurrent = Resource->CompiledProgram
 			&& Resource->CompiledProgram->GetShaderMap().ShaderMapId.IsValid()
 			&& Resource->CompiledRevision == CompilationState.AuthoredRevision
-			&& Resource->CompiledDependencyRevision == GetShaderReloadGeneration();
+			&& Resource->CompiledDependencyRevision == MaterialShaderRevision(*Resource);
 		return Status;
 	}
 
@@ -219,7 +253,8 @@ namespace Durin
 		}
 		for (;;)
 		{
-			const auto Stamp = CaptureCompilationInputStamp();
+			RefreshShaderDependencies(*Resource);
+			const auto Stamp = CaptureCompilationInputStamp(*Resource);
 			const bool SameInput = Resource->RequestedInput == Stamp;
 			if (!SameInput)
 			{
@@ -248,7 +283,7 @@ namespace Durin
 				}
 				else
 				{
-					RequestProgramCompile(false, nullptr, std::nullopt, Resource);
+					RequestProgramCompile(nullptr, std::nullopt, Resource);
 				}
 				if (!Resource->Compilation.expired())
 				{
@@ -256,7 +291,7 @@ namespace Durin
 					if (Synchronous) FShaderCompilingManager::Get().FinishResourceCompilation(Resource);
 				}
 			}
-			if (!Synchronous || Stamp == CaptureCompilationInputStamp()) return;
+			if (!Synchronous || Stamp == CaptureCompilationInputStamp(*Resource)) return;
 		}
 	}
 
@@ -373,7 +408,27 @@ namespace Durin
 	{
 		CancelResourceCompilation();
 		for (const auto& Resource : CompilationState.Resources)
+		{
+			MaterialReload::Forget(*Resource);
 			ReleaseMaterialRenderProxy_GameThread(std::move(Resource->Proxy));
+		}
+	}
+
+	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void
+	{
+		if (IsDynamicInstance() || IsTemplateObject() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		if (Scope == EMaterialShaderReloadScope::All)
+			Resource->ShaderDependencyGeneration = GetShaderReloadGeneration();
+		else
+		{
+			const bool Demanded = Resource->bRequested || !Resource->Compilation.expired()
+				|| (Resource->Proxy && Resource->Proxy->GetRefCount() > 1)
+				|| (Resource == CompilationState.SelectedResource && MaterialRenderProxy && MaterialRenderProxy->GetRefCount() > 1);
+			if (!Demanded) return;
+			RefreshShaderDependencies(*Resource);
+			if (!Resource->RequestId || Resource->RequestedInput.ShaderRevision == Resource->ShaderDependencyGeneration) return;
+		}
+		RequestProgramCompile(nullptr, std::nullopt, Resource);
 	}
 
 	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool
@@ -386,7 +441,7 @@ namespace Durin
 			if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return true;
 			if (IsDynamicInstance()) continue;
 			const bool Demanded = Resource->bRequested || (Resource->Proxy && Resource->Proxy->GetRefCount() > 1);
-			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp()
+			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp(*Resource)
 				&& CompilationState.SubmittedRevision == CompilationState.AuthoredRevision)
 				CacheResourceShaders(Resource, EMaterialShaderPrecompileMode::Background);
 			PollResourcePreparation(Resource, false);
@@ -406,10 +461,4 @@ namespace Durin
 		}
 	}
 
-	auto DMaterialInterface::HasResourceRenderReferences() const -> bool
-	{
-		return std::ranges::any_of(CompilationState.Resources, [](const auto& Resource) {
-			return Resource->Proxy && Resource->Proxy->GetRefCount() > 1;
-		});
-	}
 }

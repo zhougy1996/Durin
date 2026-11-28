@@ -353,7 +353,7 @@ TEST(FMaterialThumbnailRendererTests,
 		Durin::FThumbnailDrawContext Context(Material);
 		Renderer.Draw(Material, Context);
 		Durin::ProcessAsyncLoading(100.0, 16);
-		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Material, true));
+		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_FALSE(Material->IsCompilationFinished());
 		EXPECT_TRUE(Material->HasValidGameThreadShaderMap());

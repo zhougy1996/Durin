@@ -108,7 +108,7 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	EXPECT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
 	// Apply must wait for a pending attempt even when the installed content is current.
-	ASSERT_TRUE(RequestMaterialRecompile(*Draft, true));
+	ASSERT_TRUE(RequestMaterialRecompile(*Draft));
 	const auto ForcedRequest = Draft->GetMaterialCompileDebugInfo().RequestId;
 	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	ASSERT_FALSE(Draft->IsCompilationFinished());

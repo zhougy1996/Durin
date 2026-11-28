@@ -10,6 +10,7 @@ namespace Durin
 		: FMaterialCompilationOutput(Other), Dependencies(Other.Dependencies), CompiledShaders(Other.CompiledShaders), ShaderMapId(Other.ShaderMapId),
           CompilerIdentity(Other.CompilerIdentity), Target(Other.Target), PassContractVersion(Other.PassContractVersion),
 		  RequiredEntries(Other.RequiredEntries), DebugData(Other.DebugData),
+		  MaterialIdentity(Other.MaterialIdentity),
           CompileTime(Other.CompileTime) {}
 	auto FMaterialProgram::GetShaderMap() const -> const FMaterialShaderMap&
 	{ static const FMaterialShaderMap Empty; return ShaderMap ? *ShaderMap : Empty; }
@@ -52,9 +53,8 @@ namespace Durin
 			std::shared_ptr<const FMaterialShaderMap> Map;
 			uint64 MapBytes;
 			FMaterialProgramIdentity RequestId;
-			struct FSourceIndex { uint32 Ordinal, ExpressionIndex; };
-			std::vector<FSourceIndex> Sources;
-			auto Size() const -> uint64 { return MapBytes + Sources.capacity() * sizeof(FSourceIndex); }
+			std::vector<FMaterialTranslationSourceIndex> Sources;
+			auto Size() const -> uint64 { return MapBytes + Sources.capacity() * sizeof(FMaterialTranslationSourceIndex); }
 		};
 		std::unordered_map<FMaterialProgramIdentity, FRetainedEntry> Programs;
 		std::deque<FMaterialProgramIdentity> Order;
@@ -66,6 +66,7 @@ namespace Durin
 		{
 			if (!Debug) return 0;
 			uint64 Bytes = sizeof(*Debug) + Debug->GeneratedSource.capacity() + Debug->IR.Nodes.capacity() * sizeof(MIR::FNode);
+			Bytes += Debug->Translation.Sources.capacity() * sizeof(FMaterialTranslationSourceIndex);
 			for (const auto& Node : Debug->IR.Nodes)
 			{
 				Bytes += Node.Inputs.capacity() * sizeof(uint32);
@@ -87,7 +88,7 @@ namespace Durin
 		uint64 Size = sizeof(*this) + CompilerIdentity.capacity() + Target.capacity() + DebugBytes(DebugData)
 			+ CollectionBytes(CollectionLayouts)
 			+ ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
-			+ Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FShaderCode);
+			+ Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
 		Size += RequiredEntries.capacity() * sizeof(std::string) + Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
 		for (const auto& Parameter : ActiveParameters)
 			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
@@ -111,7 +112,7 @@ namespace Durin
 		}
 		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
 		for (const auto& Shader : CompiledShaders) {
-			Size += Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity() + Shader.Code.GetRetainedCapacityBytes();
+			Size += Shader.ShaderType.capacity() + Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity() + Shader.Code.GetRetainedCapacityBytes();
 			for (const auto& Binding : Shader.Reflection.ResourceBindings) {
 				Size += sizeof(Binding) + Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
 				for (const auto& M : Binding.ConstantMembers) Size += M.Name.capacity();
@@ -145,10 +146,10 @@ namespace Durin
 		if (Found == Programs.end() || Found->second.Map.get() != &Map) return;
 		auto& Entry = Found->second;
 		if (Entry.RequestId == RequestId) return;
-		std::vector<FRetainedEntry::FSourceIndex> Indices;
+		std::vector<FMaterialTranslationSourceIndex> Indices;
 		Indices.reserve(Sources.size());
 		for (const auto& Location : Sources) Indices.push_back({Location.Ordinal, Location.Source.ExpressionIndex});
-		const auto Size = Entry.MapBytes + Indices.capacity() * sizeof(FRetainedEntry::FSourceIndex);
+		const auto Size = Entry.MapBytes + Indices.capacity() * sizeof(FMaterialTranslationSourceIndex);
 		if (Size > MaxMapBytes || Bytes - Entry.Size() + Size > MaxCacheBytes) return;
 		Bytes = Bytes - Entry.Size() + Size;
 		Entry.Sources = std::move(Indices);

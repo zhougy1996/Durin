@@ -65,27 +65,9 @@ namespace Durin
 		mutable std::mutex MaterialMutex;
 		std::vector<FShaderMapPtr> CompilingShaderMaps;
 #if DURIN_WITH_EDITOR
-		std::unordered_map<FMaterialProgramIdentity, std::weak_ptr<MaterialBuildPrivate::FMaterialCompilation>> CompilingPrograms[2];
+		std::unordered_map<FMaterialProgramIdentity, std::weak_ptr<MaterialBuildPrivate::FMaterialCompilation>> CompilingPrograms;
 #endif
-		struct FMaterialCompileKey
-		{
-			FMaterialProgramIdentity Identity;
-			bool bForceRecompile = false;
-
-			auto operator==(const FMaterialCompileKey&) const -> bool = default;
-		};
-
-		struct FMaterialCompileKeyHash
-		{
-			auto operator()(const FMaterialCompileKey& Key) const
-				noexcept -> size_t
-			{
-				return std::hash<FMaterialProgramIdentity>{}(Key.Identity)
-					^ (Key.bForceRecompile ? size_t{0x9e3779b9} : size_t{});
-			}
-		};
-
-		std::unordered_map<FMaterialCompileKey, FShaderMapPtr, FMaterialCompileKeyHash> RequestedShaderMaps;
+		std::unordered_map<FMaterialProgramIdentity, FShaderMapPtr> RequestedShaderMaps;
 		std::deque<FMaterialCompileResult> MaterialResults;
 		struct FMaterialRequestAssociation { FShaderMapPtr Request; std::shared_ptr<const FMaterialCompileRequest> Association; };
 		std::unordered_map<std::shared_ptr<FMaterialResource>, FMaterialRequestAssociation> MaterialRequests;

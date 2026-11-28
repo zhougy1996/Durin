@@ -10,7 +10,7 @@
 #include "Threading/TaskRuntime.h"
 #endif
 
-namespace Durin { struct FMaterialTranslationInput; struct FMaterialTranslatedProgram; class FShaderBuildHandle; }
+namespace Durin { struct FResolvedMaterialShaders; struct FMaterialTranslationInput; struct FMaterialTranslatedProgram; class FShaderBuildHandle; }
 
 namespace Durin
 {
@@ -19,8 +19,12 @@ namespace Durin
 	{
 		std::shared_ptr<FMaterialResource> Resource;
 		std::shared_ptr<const MIR::FCompilerInput> CompilerInput;
-		bool bForceRecompile = false;
+
 		bool bSingleFlightConsumer = false;
+		bool bFromMaterialGraph = false;
+		FXxHash128 InputIdentity{};
+		std::shared_ptr<const FMaterialShaderMap> ReusableTranslation;
+		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 	};
 
 	// Manager completion handoff; only the still-associated resource may install it.
@@ -41,6 +45,10 @@ namespace Durin
 namespace Durin::MaterialBuildPrivate
 {
 
+	auto FindReusableTranslation(const FMaterialResource& Resource, const MIR::FCompilerInput& Input,
+		FXxHash128 InputIdentity, const FMaterialCompilerEnvironment& Current, const FResolvedMaterialShaders& Selection)
+		-> std::shared_ptr<const FMaterialShaderMap>;
+
 	class FMaterialCompilation;
 	using FMaterialProgramCompileHandle = std::shared_ptr<FMaterialCompilation>;
 
@@ -55,15 +63,15 @@ namespace Durin::MaterialBuildPrivate
 
 	struct FMaterialProgramCompileOptions
 	{
-		bool bForceRecompile = false;
 		std::function<bool()> IsCancellationRequested;
 		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
 		FMaterialProgramCompileHandle Request;
+		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 	};
 	ENGINE_API auto SetMaterialBuildCompletionHookForTests(std::function<void(EMaterialQualityLevel, bool)> Hook) -> void;
 	struct FMaterialProgramCompileStats { uint64 Joins = 0; };
 	ENGINE_API auto GetMaterialProgramCompileStatsForTests() -> FMaterialProgramCompileStats;
-	ENGINE_API auto CompileMaterialInput(const MIR::FCompilerInput& Input, bool Force) -> FMaterialBuildResult;
+	ENGINE_API auto CompileMaterialInput(const MIR::FCompilerInput& Input) -> FMaterialBuildResult;
 
 	// Request lifetime and scheduling state never become part of the published map.
 	class FMaterialCompilation final
@@ -90,7 +98,10 @@ namespace Durin::MaterialBuildPrivate
 		Tasks::FCancellationToken Cancellation;
 		std::function<bool()> IsCancellationRequested;
 		std::mutex CancellationMutex;
-		bool Force = false;
+
+		std::shared_ptr<const FMaterialShaderMap> PreviousShaderMap;
+		bool bReusePreviousTranslation = false;
+		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 		FMaterialProgramIdentity CanonicalIdentity;
 		std::vector<std::shared_ptr<FMaterialCompileRequest>> CompilingMaterialDependencies;
 		std::vector<std::shared_ptr<FMaterialResource>> CompletingResources;

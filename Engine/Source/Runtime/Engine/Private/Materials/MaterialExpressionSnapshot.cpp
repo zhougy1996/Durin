@@ -1,4 +1,5 @@
 #include "MaterialExpressionGraphBuilder.h"
+#include "MaterialCompileTestSupport.h"
 #include "MaterialPreparedProgram.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
@@ -226,7 +227,7 @@ namespace Durin
 	enum class EMaterialCapturePurpose { Compilation, ParameterReachability };
 
 	static auto CaptureMaterialInputs(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
-		EMaterialCapturePurpose Purpose)
+		EMaterialCapturePurpose Purpose, FMaterialShaderSelection& Selection)
 		-> FMaterialCompilerSnapshotResult
 	{
 		check(IsInGameThread());
@@ -244,6 +245,7 @@ namespace Durin
 			return Result;
 		}
 		std::vector<DMaterialExpression*> Expressions;
+		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::WalkGraph);
 		for (const auto& Expression : Owner->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
 		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		std::map<FGuid, std::pair<FName, bool>> StaticDeclarations;
@@ -295,8 +297,9 @@ namespace Durin
 		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
 		const auto Properties = Material.GetStaticProperties();
 		const auto Domain = Owner->GetDomain();
+		if (ForCompilation && !Selection) Selection = ResolveMaterialShaders(Properties, Environment, Domain);
 		const auto Demanded = ForCompilation
-			? std::optional(GetMaterialCompilationProperties(Domain, Properties, Environment)) : std::nullopt;
+			? std::optional(GetMaterialCompilationProperties(Properties, Selection->Names)) : std::nullopt;
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
 		MIR::FGraphBuilderImpl Context(Expressions, {.FindFunction = [&](const DMaterialFunctionInterface& Function)
 			-> std::optional<MIR::FFunctionBody> {
@@ -316,7 +319,7 @@ namespace Durin
 		MIR::FCompilerInput Snapshot{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
 			.StaticProperties = Properties, .Environment = std::move(Environment), .Sources = std::move(Built.Sources)};
-		Snapshot.Environment.Dependencies = SelectMaterialCompilerDependencies(Snapshot.Environment, Properties, Domain);
+		if (Selection) Snapshot.Environment.Dependencies = Selection->Dependencies;
 		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
 		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), std::move(Owners)});
 		return Result;
@@ -326,7 +329,14 @@ namespace Durin
 	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment)
 		-> FMaterialCompilerSnapshotResult
 	{
-		return CaptureMaterialInputs(Material, std::move(Environment), EMaterialCapturePurpose::Compilation);
+		FMaterialShaderSelection Selection;
+		return SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
+	}
+
+	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
+		FMaterialShaderSelection& Selection) -> FMaterialCompilerSnapshotResult
+	{
+		return CaptureMaterialInputs(Material, std::move(Environment), EMaterialCapturePurpose::Compilation, Selection);
 	}
 
 	auto AreMaterialFunctionOwnersCurrent(std::span<const FMaterialFunctionOwnerStamp> Owners) -> bool
@@ -382,7 +392,8 @@ namespace Durin
 			&& AreMaterialFunctionOwnersCurrent(ParameterReachabilityFunctionOwners)) return ParameterReachability;
 
 		auto Result = std::make_shared<FMaterialParameterReachability>();
-		auto Capture = CaptureMaterialInputs(*this, {}, EMaterialCapturePurpose::ParameterReachability);
+		FMaterialShaderSelection Selection;
+		auto Capture = CaptureMaterialInputs(*this, {}, EMaterialCapturePurpose::ParameterReachability, Selection);
 		Result->Validation = {.bSucceeded = static_cast<bool>(Capture), .Diagnostics = std::move(Capture.Diagnostics)};
 		if (!Capture) return Result;
 		const auto& Snapshot = Capture.Snapshot->Input;

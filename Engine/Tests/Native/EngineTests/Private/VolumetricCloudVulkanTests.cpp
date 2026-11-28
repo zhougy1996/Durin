@@ -705,7 +705,7 @@ namespace Durin
 				Output << Text;
 				Output.close();
 				ASSERT_TRUE(Output);
-				CompileGlobalShaderMap(true);
+				CompileGlobalShaderMap();
 				FlushRenderingCommands();
 			};
 			Reload(Code);

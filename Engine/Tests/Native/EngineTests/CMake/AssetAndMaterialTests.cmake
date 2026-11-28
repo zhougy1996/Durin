@@ -677,6 +677,22 @@ durin_add_native_test(MaterialCompileLifecycleTests
 		"Exercises asynchronous compiler scheduling, owner cancellation, editor apply, and shutdown."
 )
 
+durin_add_native_test(MaterialShaderReloadTests
+	KIND integration
+	DOMAINS material material-compilation
+	MODULES engine renderer shader-build
+	SOURCES Private/Materials/MaterialShaderReloadTests.cpp
+	INCLUDE_DIRECTORIES
+		${CMAKE_CURRENT_SOURCE_DIR}/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+		${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private
+	LIBRARIES Core CoreDObject Engine RenderCore Renderer ShaderBuild DerivedDataCache $<TARGET_NAME_IF_EXISTS:Water>
+	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
+	REQUIRES editor
+	REQUIREMENT_RATIONALE "Reloads authored shaders against installed material resources."
+	HEAVY_RUNTIME_RATIONALE "Uses an isolated process to bind a writable shader tree before shader mounts freeze."
+)
+
 durin_add_native_test(MaterialCompileShutdownTests
 	KIND feature
 	DOMAINS material material-compilation

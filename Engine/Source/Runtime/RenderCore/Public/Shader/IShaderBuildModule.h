@@ -85,6 +85,8 @@ namespace Durin
 			FByteBuffer& OutBytes,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
 			const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
+		// Game-thread reload consumer. A missing batch requires validating registered roots.
+		virtual auto TakeChangedSourcePaths() -> std::optional<std::vector<std::string>> { return {}; }
 	};
 
 	RENDERCORE_API auto GetShaderCookInputIdentity(

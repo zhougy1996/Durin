@@ -196,7 +196,7 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 					auto Translation = TranslatePreparedMaterialProgram(Prepared);
 					ASSERT_TRUE(Translation);
 					const auto GenerationUs = Micros(GenerationBegin);
-					auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(MakeMaterialShaderCompileRequest(Translation, false));
+					auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(MakeMaterialShaderCompileRequest(Translation));
 					ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 					auto Candidate = MaterialBuildPrivate::FinalizeMaterialShaderMap(std::move(Translation), std::move(Output));
 					ASSERT_TRUE(Candidate);

@@ -3,6 +3,8 @@
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialPreparedProgram.h"
 #include "Materials/MaterialCompileLifecycle.h"
+#include "Materials/MaterialCompileTestSupport.h"
+#include "Templates/AtomicSharedPtr.h"
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
 	#include "Materials/MaterialTranslation.h"
@@ -13,9 +15,14 @@ namespace Durin
 	namespace
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
+		TAtomicSharedPtr<const std::function<void(std::string_view)>> MaterialJobSubmitHook;
 		auto RaisePeak(std::atomic_uint64_t& Peak, uint64 Value) -> void
 		{ auto Previous = Peak.load(); while (Previous < Value && !Peak.compare_exchange_weak(Previous, Value)) {} }
 
+	}
+	auto MaterialBuildPrivate::SetMaterialJobSubmitHookForTests(std::function<void(std::string_view)> Hook) -> void
+	{
+		MaterialJobSubmitHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
 	}
 	#if DURIN_WITH_EDITOR
 	class FShaderJobsRequest final : public DerivedData::IRequest
@@ -36,7 +43,7 @@ namespace Durin
 		IShaderBuildModule* Backend = nullptr;
 		mutable std::mutex Mutex;
 		std::condition_variable Condition;
-		std::vector<FGeneratedShaderCompileRequest> Jobs;
+		std::vector<FShaderCompileJob> Jobs;
 		std::vector<std::optional<FShaderCompilerOutput>> Outputs;
 		std::vector<std::shared_ptr<FShaderBuildHandle>> Handles;
 		std::string MountedPath;
@@ -105,6 +112,16 @@ namespace Durin
 					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerOutput::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
 					else Retained += Bytes;
 				}
+				if (Output && bMaterialCompilation)
+				{
+					if (Output.CompiledShaders.size() != 1)
+						Output = FShaderCompilerOutput::Failure("Expected one compiled shader per material job.");
+					else
+					{
+						static_cast<FShaderCode&>(*Jobs[Index].MaterialStage) = std::move(Output.CompiledShaders.front());
+						Output.CompiledShaders.clear();
+					}
+				}
 				Outputs[Index] = std::move(Output); --Active;
 			}
 			Drive();
@@ -138,7 +155,7 @@ namespace Durin
 					else {
 						if (Canceled || Failed || Active == 2 || Next == Outputs.size()) { Dispatching = false; return; }
 						Index = Next++; ++Active;
-						Allowance = MountedPath.empty() ? std::min(Jobs[Index].MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
+						Allowance = MountedPath.empty() ? std::min(Jobs[Index].Request.MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
 						Reserved += Allowance;
 						RaisePeak(Manager->PeakActiveJobs, Active); RaisePeak(Manager->PeakOutputBytes, Retained + Reserved);
 						RequestOptions = Options;
@@ -161,8 +178,10 @@ namespace Durin
 				auto Complete = [Self = shared_from_this(), Index, Allowance](FShaderCompilerOutput Output) { Self->FinishJob(Index, Allowance, std::move(Output)); };
 				auto Submitted = [&] {
 					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, MountedOptions, std::move(RequestOptions), std::move(Complete));
-					Jobs[Index].MaximumOutputBytes = Allowance;
-					return Backend->CompileGenerated(std::move(Jobs[Index]), std::move(RequestOptions), std::move(Complete));
+					Jobs[Index].Request.MaximumOutputBytes = Allowance;
+					if (bMaterialCompilation)
+						if (const auto Hook = MaterialJobSubmitHook.Load()) (*Hook)(Jobs[Index].Request.EntryPoints.front());
+					return Backend->CompileGenerated(std::move(Jobs[Index].Request), std::move(RequestOptions), std::move(Complete));
 				}();
 				auto Handle = std::make_shared<FShaderBuildHandle>(std::move(Submitted));
 				{ std::lock_guard Lock(Mutex); Handles.push_back(Handle); }
@@ -206,7 +225,10 @@ namespace Durin
 		FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion) -> FShaderBuildHandle
 	{
 		auto Group = std::make_shared<FJobGroup>(); Group->Manager = this; Group->Outputs.resize(Jobs.size() <= 128 ? Jobs.size() : 0);
-		Group->Jobs = std::move(Jobs); Group->MaximumBytes = MaximumOutputBytes;
+		Group->Jobs.reserve(Group->Outputs.size());
+		if (!Group->Outputs.empty())
+			for (auto& Job : Jobs) Group->Jobs.push_back({std::move(Job)});
+		Group->MaximumBytes = MaximumOutputBytes;
 		Group->Options = std::move(Options); Group->Completion = std::move(Completion);
 		require(Group->Completion);
 		return FShaderBuildHandle(std::move(Group));
@@ -289,8 +311,8 @@ namespace Durin
 		{ std::lock_guard Lock(ShaderMap->Mutex); Priority = static_cast<EShaderBuildPriority>(ShaderMap->BuildOwner->GetPriority()); }
 		auto Group = std::make_shared<FJobGroup>();
 		Group->Manager = &Get(); Group->bMaterialCompilation = true;
-		Group->Jobs = MakeMaterialShaderStageRequests(*ShaderMap->Translation, ShaderMap->Force);
-		Group->Outputs.resize(Group->Jobs.size()); Group->MaximumBytes = std::numeric_limits<uint64>::max();
+		const auto Previous = std::move(ShaderMap->PreviousShaderMap);
+		auto Pending = PrepareMaterialShaderJobs(*ShaderMap->Translation, Previous.get());
 		Group->Options = {.Priority = Priority, .IsCancelled = [Weak = std::weak_ptr(ShaderMap)] { const auto Value = Weak.lock(); return !Value || PollBuildCancellation(Value); }, .bInlineExecution = ShaderMap->Inline};
 		Group->Completion =
 			[ShaderMap](FShaderCompilerOutput Output) {
@@ -301,6 +323,15 @@ namespace Durin
 						{.Output = MaterialBuildPrivate::FinalizeMaterialShaderMap(std::move(*ShaderMap->Translation), std::move(Output))});
 				});
 			};
+		if (!Pending || Pending->empty())
+		{
+			Group->Completion(Pending ? FShaderCompilerOutput{.Status = EShaderBuildStatus::Ok}
+				: FShaderCompilerOutput::Failure(Pending.error()));
+			return;
+		}
+		Group->Jobs = std::move(*Pending);
+		Group->Outputs.resize(Group->Jobs.size());
+		Group->MaximumBytes = std::numeric_limits<uint64>::max();
 		auto Jobs = std::make_shared<FShaderBuildHandle>(Group);
 		auto Request = MakeRefCount<FShaderJobsRequest>(); Request->Jobs = Jobs;
 		Request->Owner = &static_cast<DerivedData::IRequestOwner&>(*ShaderMap->BuildOwner);

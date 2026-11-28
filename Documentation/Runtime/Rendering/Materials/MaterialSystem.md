@@ -76,7 +76,7 @@ program identity on each diagnostic, or task ID forwarded through result/status
 records. Failure details come from the original diagnostic; cancellation and
 installation failures come from the compile diagnostics.
 Synchronous and asynchronous asset compilation use one result assembly function,
-including source attribution, bounded diagnostics and retained/shared/forced cache
+including source attribution, bounded diagnostics and retained and shared cache
 outcomes. Asset requests derive the target from their captured input and retain no
 intermediate program identity or expression-source copies. The asset submission
 entry is private to the manager and material lifecycle. GameThread publication
@@ -704,8 +704,8 @@ as `Durin.Shader`. The material lifecycle owns edit scheduling and installation.
    the current capture. Eviction, replacement or clearing the map drops this association.
 3. On a miss, submit `Material.Translate`, then look up or join by the final
    normalized program identity. Different raw requests can share the same final map.
-   Compile the [required stages](MaterialShaderStages.md) on a final miss. Force
-   bypasses retained lookup and cache reads. Register a successful map before
+   Reuse compatible stage bytecode and compile the remaining [required stages](MaterialShaderStages.md).
+   Register a successful map before
    retiring its in-flight identity.
 4. Deliver asynchronous asset results through the same mailbox on a hit or miss.
    The GameThread checks the
@@ -835,7 +835,7 @@ collection defaults/asset paths and consumer source
 GUIDs/paths. Cached locations use snapshot-relative ordinals and remap for each
 consumer; final program identity binds the current compiler, target and verified
 immutable dependency closure. Typed invalid hits rebuild once without querying
-the cache. A forced request rebuilds the translation and shader outputs.
+the cache.
 Capture and typed cache repair share the immutable encoded bytes and their digest.
 Repair retries once under the same request owner. Engine opens the translation
 session at startup and drains it at shutdown.
@@ -852,7 +852,7 @@ Infrastructure failures and cancellation never become persistent negatives;
 persistence failure retains a validated local product. No complete Material.Program
 record duplicates Shader bytecode. Synchronous, offline and Cook calls use the same
 products with explicit caller-boundary waiting; cooked Game submits no authoring work. The material manager reports retained-result
-hits, shared in-flight work, compilation, or forced compilation; corrupt Shader
+hits, shared in-flight work, and compilation. Corrupt Shader
 artifacts follow ShaderBuild's cache-miss/repair contract.
 
 `CacheResourceShadersForRendering(EMaterialShaderPrecompileMode)` defaults to

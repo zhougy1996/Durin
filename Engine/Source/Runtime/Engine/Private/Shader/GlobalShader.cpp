@@ -93,7 +93,7 @@ namespace Durin
 		std::vector<FSection> Sections;
 	};
 
-	void CompileGlobalShaderMap(bool bForceRecompile)
+	void CompileGlobalShaderMap()
 	{
 		const bool bCooked = GetShaderDataDomain() == EShaderDataDomain::Cooked;
 		auto Batch = std::make_shared<FGlobalShaderMap::FCompilation>();
@@ -115,7 +115,6 @@ namespace Durin
 			if (Result && bCooked) Result = LoadCookedShaderRuntimeRequest(Section.Name, Types, *Section.Output);
 			else if (Result && (Result = BuildShaderMapCompileOptions(Types, nullptr, Options)))
 			{
-				Options.bForceRecompile = bForceRecompile;
 				for (const auto* Type : Types)
 					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
 						Type->GetFrequency(), Options.Target}, Options);

@@ -19,14 +19,13 @@ namespace Durin
 	struct FRendererResourceInvalidationSnapshot
 	{
 		FRenderResourceGeneration Generation;
-		bool bForceShaderRecompile = false;
 	};
 
 	// Supplies the concrete-owner fan-out while the coordinator preserves
 	// generation and invalidation ordering.
 	struct FRendererResourceInvalidationTargets
 	{
-		std::function<void(bool)> InvalidateShaderResources;
+		std::function<void()> InvalidateShaderResources;
 		std::function<void()> ReleaseDeviceResources;
 		std::function<void()> RecreateStartupResources;
 		std::function<void()> RetryFailedResources;
@@ -57,7 +56,6 @@ namespace Durin
 			-> FRendererResourceInvalidationSnapshot;
 		auto GetGeneration_RenderThread() const
 			-> const FRenderResourceGeneration&;
-		auto ShouldForceShaderRecompile_RenderThread() const -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
@@ -68,7 +66,6 @@ namespace Durin
 			std::string Message) -> FConsoleCommandResult;
 
 		FRenderResourceGeneration Generation;
-		std::optional<uint64> ForceRecompileShaderGeneration;
 		std::shared_ptr<FSharedState> SharedState;
 		FConsoleCommandRegistry* Registry = nullptr;
 		FConsoleCommandHandle ReloadShadersHandle = 0;

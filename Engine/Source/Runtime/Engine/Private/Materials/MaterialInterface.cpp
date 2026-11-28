@@ -1,3 +1,4 @@
+#include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
@@ -14,6 +15,7 @@
 #include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
+#include "Asset/OfflinePreparation.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
@@ -355,9 +357,9 @@ namespace Durin
 	}
 
 	auto DMaterialInterface::RequestProgramCompile(
-		bool bForceRecompile, FObjectCacheContext* Context,
+		FObjectCacheContext* Context,
 		std::optional<FMaterialCompilerEnvironment> RequestedEnvironment,
-		std::shared_ptr<FMaterialResource> Resource) -> bool
+		std::shared_ptr<FMaterialResource> Resource, FMaterialShaderSelection Selection) -> bool
 	{
 		if (IsDynamicInstance()) return false;
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
@@ -369,11 +371,13 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment;
 		const auto EnvironmentError = RequestedEnvironment
 			? std::expected<void, std::string>{}
-			: BuildMaterialCompilerEnvironment(Environment, *this, {Resource->Configuration.Quality, Resource->Configuration.FeatureLevel});
+			: BuildMaterialCompilerEnvironment(Environment, *this, {Resource->Configuration.Quality, Resource->Configuration.FeatureLevel}, {}, Selection);
 		if (RequestedEnvironment) Environment = std::move(*RequestedEnvironment);
 		if (!EnvironmentError)
 		{
 			Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
+			Resource->Material = FWeakObjectPtr(this);
+			MaterialReload::TrackFailedEnvironment(Resource);
 			Resource->Outcome = EMaterialCompileState::Failed;
 			Resource->Diagnostics = {{.Message = EnvironmentError.error()}};
 			Resource->bRequested = false;
@@ -394,7 +398,24 @@ namespace Durin
 		}
 		Environment.FeatureLevel = Resource->Configuration.FeatureLevel;
 		Environment.Quality = Resource->Configuration.Quality;
-		auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment));
+#if DURIN_WITH_EDITOR
+		const auto& Saved = Resource->AcceptedGraphInput;
+		if (!RequestedEnvironment && Saved
+			&& Resource->CompiledRevision == CompilationState.AuthoredRevision
+			&& Resource->CompiledDependencyRevision != Resource->ShaderDependencyGeneration
+			&& Saved->StaticProperties == GetStaticProperties()
+			&& IsMaterialCompilationAcceptingRequests() && !FScopedOfflinePreparation::IsActive())
+		{
+			if (auto Map = MaterialBuildPrivate::FindReusableTranslation(*Resource, *Saved, Resource->AcceptedInputIdentity,
+				Environment, *Selection))
+				return Private::FMaterialCompilationLifecycle::SubmitRequest(*this,
+					std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{
+						.Resource = Resource, .CompilerInput = Saved, .bFromMaterialGraph = true,
+						.InputIdentity = Resource->AcceptedInputIdentity, .ReusableTranslation = std::move(Map),
+						.Selection = std::move(Selection)}), Context);
+		}
+#endif
+		auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment), Selection);
 		if (!Snapshot)
 		{
 			Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
@@ -409,8 +430,10 @@ namespace Durin
 		}
 		auto& Input = Snapshot.Snapshot->Input;
 		CompilationState.LastObservedParameters = Input.Parameters;
-		return Private::FMaterialCompilationLifecycle::Submit(
-			*this, std::move(Input), bForceRecompile, Context, std::move(Resource));
+		return Private::FMaterialCompilationLifecycle::SubmitRequest(*this,
+			std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{.Resource = Resource,
+				.CompilerInput = std::make_shared<const MIR::FCompilerInput>(std::move(Input)),
+				.bFromMaterialGraph = true, .Selection = std::move(Selection)}), Context);
 	}
 
 	auto DMaterialInterface::RequestPreviewProgramCompile(
@@ -423,8 +446,9 @@ namespace Durin
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (FeatureLevel > (Capabilities ? Capabilities->FeatureLevel : ERHIFeatureLevel::SM5)) return false;
 		FMaterialCompilerEnvironment Environment;
-		if (!BuildMaterialCompilerEnvironment(Environment, *this, {Quality, FeatureLevel})) return false;
-		return RequestProgramCompile(false, nullptr, std::move(Environment));
+		FMaterialShaderSelection Selection;
+		if (!BuildMaterialCompilerEnvironment(Environment, *this, {Quality, FeatureLevel}, {}, Selection)) return false;
+		return RequestProgramCompile(nullptr, std::move(Environment), {}, std::move(Selection));
 	}
 
 	auto DMaterialInterface::InvalidateMaterialCompilation(bool bIncludeSelf, bool bOnlyIfShaderChanged, FObjectCacheContext* Context) -> void
@@ -603,13 +627,14 @@ namespace Durin
 		FShaderCompilingManager::Get().CancelCompilation(Resource);
 		Resource->CookedPreparation.reset();
 		Resource->AcceptedExpressionSources.clear();
+		Resource->ClearAcceptedProgram();
 		Resource->CompiledProgram = Program;
 		Resource->AcceptedProperties = GetStaticProperties();
 		Resource->Outcome = EMaterialCompileState::Ready;
 		Resource->CompiledRevision = CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
 		Resource->CompiledDependencyRevision = Parent->CompilationState.SelectedResource->CompiledDependencyRevision;
 		Resource->Material = FWeakObjectPtr(this);
-		Resource->RequestedInput = CaptureCompilationInputStamp();
+		Resource->RequestedInput = CaptureCompilationInputStamp(*Resource);
 		Resource->RequestedInput.ShaderRevision = Resource->CompiledDependencyRevision;
 		CompilationState.EditCompileDeadline.reset();
 		return true;

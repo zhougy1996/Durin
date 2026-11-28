@@ -244,6 +244,9 @@ namespace Durin
 				[](FArchive& Inner, FShaderCode& Shader) {
 					SerializeShader(Inner, Shader);
 				});
+			if (Ar.IsLoading() && Artifact.Entries.size() == Artifact.CompiledShaders.size())
+				for (size_t Index = 0; Index < Artifact.Entries.size(); ++Index)
+					Artifact.CompiledShaders[Index].ShaderType = Artifact.Entries[Index].Shader.ShaderType;
 		}
 
 		auto ValidateDecodedProgram(

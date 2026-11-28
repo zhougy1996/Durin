@@ -27,7 +27,7 @@ namespace Durin
 		EXPECT_TRUE(All.bSuccess);
 		EXPECT_TRUE(Retry.bSuccess);
 		EXPECT_NE(Changed.Message.find("refresh"), std::string::npos);
-		EXPECT_NE(All.Message.find("forced"), std::string::npos);
+		EXPECT_NE(All.Message.find("all"), std::string::npos);
 		EXPECT_NE(Retry.Message.find("retry"), std::string::npos);
 		EXPECT_FALSE(
 			Registry.Execute("renderer.reload-shaders unexpected").bSuccess);
@@ -134,7 +134,7 @@ namespace Durin
 	}
 
 	TEST(FRendererResourceInvalidationTests,
-		ChangedRetriesCorrectedShaderAndAllMarksForcedGeneration)
+		ChangedAndAllRefreshShaderResources)
 	{
 		using EDependency = ERenderResourceGenerationDependency;
 		using FResult = TRenderResourceCreateResult<std::string>;
@@ -149,7 +149,6 @@ namespace Durin
 			}));
 
 		FRenderResourceGeneration Generation;
-		std::optional<uint64> ForceRecompileGeneration;
 		TRenderResourceCreationSlot<std::string> Slot{
 			EDependency::Shader};
 		std::vector<FRenderResourceCreateDiagnostic> Diagnostics;
@@ -172,10 +171,7 @@ namespace Durin
 							.RetryDependencies = EDependency::Shader,
 						});
 					}
-					const bool bForced =
-						ForceRecompileGeneration == Generation.Shader;
-					return FResult::Success(
-						bForced ? "forced" : "changed");
+					return FResult::Success("ready");
 				},
 				[&Diagnostics](
 					FRenderResourceCreateDiagnostic Diagnostic) {
@@ -196,11 +192,10 @@ namespace Durin
 			QueuedCauses.front(),
 			ERendererResourceInvalidationCause::ShaderChanged);
 		Generation.Advance(EDependency::Shader);
-		ForceRecompileGeneration.reset();
 		QueuedCauses.clear();
 		auto* Corrected = Resolve();
 		ASSERT_NE(Corrected, nullptr);
-		EXPECT_EQ(*Corrected, "changed");
+		EXPECT_EQ(*Corrected, "ready");
 		EXPECT_EQ(Attempts, 2);
 		ASSERT_EQ(Diagnostics.size(), 2);
 		EXPECT_EQ(
@@ -214,11 +209,10 @@ namespace Durin
 			QueuedCauses.front(),
 			ERendererResourceInvalidationCause::ShaderAll);
 		Generation.Advance(EDependency::Shader);
-		ForceRecompileGeneration = Generation.Shader;
 		QueuedCauses.clear();
-		auto* Forced = Resolve();
-		ASSERT_NE(Forced, nullptr);
-		EXPECT_EQ(*Forced, "forced");
+		auto* Refreshed = Resolve();
+		ASSERT_NE(Refreshed, nullptr);
+		EXPECT_EQ(*Refreshed, "ready");
 		EXPECT_EQ(Attempts, 3);
 	}
 } // namespace Durin

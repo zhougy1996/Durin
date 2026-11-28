@@ -11,6 +11,7 @@
 #include "ShaderBuilder.h"
 #include "ShaderLibraryProducer.h"
 #include "ShaderCookInput.h"
+#include "ShaderSourceChanges.h"
 
 namespace Durin
 {
@@ -49,6 +50,7 @@ namespace Durin
 			return Builder->GetCompilerEnvironmentIdentity();
 		}
 
+		auto TakeChangedSourcePaths() -> std::optional<std::vector<std::string>> override { return SourceChanges->Take(); }
 		auto BuildSourceDependencyManifest(
 			std::string_view VirtualShaderPath,
 			const FShaderCompileOptions& Options,
@@ -100,6 +102,7 @@ namespace Durin
 		{
 			ActiveModule = this;
 			FShaderPaths::InitDefaultMountPoints();
+			SourceChanges = std::make_unique<FShaderSourceChanges>();
 			BuildService = std::make_shared<FShaderBuildService>();
 			Builder = std::make_unique<FShaderBuilder>(BuildService);
 			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
@@ -123,6 +126,7 @@ namespace Durin
 		}
 	private:
 		std::shared_ptr<FShaderBuildService> BuildService;
+		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;
 	};
 	namespace ShaderBuildPrivate

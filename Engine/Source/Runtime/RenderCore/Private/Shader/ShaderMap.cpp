@@ -438,7 +438,6 @@ namespace Durin
 		{
 			OutCompileOptions.Target = InCompileOptions->Target;
 			OutCompileOptions.Macros = InCompileOptions->Macros;
-			OutCompileOptions.bForceRecompile = InCompileOptions->bForceRecompile;
 		}
 
 		if (ShaderTypes.empty())

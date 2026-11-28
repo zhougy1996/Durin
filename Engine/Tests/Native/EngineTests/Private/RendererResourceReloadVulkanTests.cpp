@@ -284,11 +284,8 @@ float4 FragmentMain() : SV_Target
 				FRHICommandListImmediate&) {
 				const FRendererResourceInvalidationTargets Targets{
 					.InvalidateShaderResources =
-						[&OwnershipEvents](bool bForceRecompile) {
-							OwnershipEvents.push_back(
-								bForceRecompile
-									? "shader-all"
-									: "shader-changed");
+						[&OwnershipEvents] {
+							OwnershipEvents.push_back("shader-refresh");
 						},
 					.ReleaseDeviceResources =
 						[&OwnershipEvents] {
@@ -319,11 +316,10 @@ float4 FragmentMain() : SV_Target
 		EXPECT_EQ(OwnershipSnapshot.Generation.Shader, 1);
 		EXPECT_EQ(OwnershipSnapshot.Generation.Device, 1);
 		EXPECT_EQ(OwnershipSnapshot.Generation.Manual, 1);
-		EXPECT_TRUE(OwnershipSnapshot.bForceShaderRecompile);
 		EXPECT_GT(
 			GetShaderReloadGeneration(), PreviousShaderReloadGeneration);
 		const std::array<std::string, 4> ExpectedOwnershipEvents{
-			"shader-all",
+			"shader-refresh",
 			"device-release",
 			"startup-recreate",
 			"manual-retry",
@@ -345,7 +341,6 @@ float4 FragmentMain() : SV_Target
 				| ERenderResourceGenerationDependency::Device};
 		std::vector<FRenderResourceCreateDiagnostic> Diagnostics;
 		int Attempts = 0;
-		std::vector<bool> ForceFlags;
 
 		struct FResolveObservation
 		{
@@ -357,7 +352,7 @@ float4 FragmentMain() : SV_Target
 		auto ResolveOnce = [&]() {
 			auto Observation = std::make_shared<FResolveObservation>();
 			EnqueueRenderCommand("ResolveReloadValidationResource",
-				[&Renderer, &Slot, &Diagnostics, &Attempts, &ForceFlags, Observation](
+				[&Renderer, &Slot, &Diagnostics, &Attempts, Observation](
 					FRHICommandListImmediate&) {
 					Observation->Snapshot =
 						Renderer.GetResourceInvalidationSnapshot_RenderThread();
@@ -365,11 +360,8 @@ float4 FragmentMain() : SV_Target
 						TRenderResourceCreateResult<FReloadTestPayload>;
 					Observation->Payload = Slot.Resolve(
 						Observation->Snapshot.Generation,
-						[&Attempts, &ForceFlags,
-						 Snapshot = Observation->Snapshot]() -> FResult {
+						[&Attempts]() -> FResult {
 							FShaderCompileOptions CompileOptions;
-							CompileOptions.bForceRecompile =
-								Snapshot.bForceShaderRecompile;
 							FShaderType& VertexShaderType =
 								FReloadTestVertexShader::StaticType();
 							FShaderType& FragmentShaderType =
@@ -383,7 +375,6 @@ float4 FragmentMain() : SV_Target
 							const auto ErrorMessage = InitializeShaderMapFromTypes(*ShaderMap, ShaderTypes, CompileOptions);
 							if (ErrorMessage.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
 							++Attempts;
-							ForceFlags.push_back(Snapshot.bForceShaderRecompile);
 							if (ErrorMessage.Status == ERenderResourceAvailability::Canceled) return FResult::Canceled();
 							if (!ErrorMessage)
 							{
@@ -588,8 +579,6 @@ float4 FragmentMain() : SV_Target
 			Initial->Payload->PipelineState;
 		EXPECT_EQ(Attempts, 1);
 		EXPECT_TRUE(Diagnostics.empty());
-		ASSERT_EQ(ForceFlags.size(), 1);
-		EXPECT_FALSE(ForceFlags.back());
 		ExpectReloadColor(
 			*RenderPipeline(Initial->Payload->PipelineState),
 			255,
@@ -642,41 +631,38 @@ float4 FragmentMain() : SV_Target
 			0,
 			255);
 		FGraphicsPipelineStateRHIRef RecoveredPipeline = Recovered->Payload->PipelineState;
-		const FRHIPipelineCacheStatistics CacheBeforeForcedReload =
+		const FRHIPipelineCacheStatistics CacheBeforeAllReload =
 			GDynamicRHI->RHIGetPipelineCacheStatistics();
 
-		const FConsoleCommandResult ForcedAll =
+		const FConsoleCommandResult RefreshAll =
 			FConsoleCommandRegistry::Get().Execute(
 				"renderer.reload-shaders all");
-		ASSERT_TRUE(ForcedAll.bSuccess) << ForcedAll.Message;
+		ASSERT_TRUE(RefreshAll.bSuccess) << RefreshAll.Message;
 		FlushRenderingCommands();
-		const auto Forced = Resolve();
-		ASSERT_NE(Forced->Payload, nullptr);
-		EXPECT_TRUE(Forced->Snapshot.bForceShaderRecompile);
-		EXPECT_EQ(Forced->Payload->PipelineState.GetReference(),
+		const auto Refreshed = Resolve();
+		ASSERT_NE(Refreshed->Payload, nullptr);
+		EXPECT_EQ(Refreshed->Payload->PipelineState.GetReference(),
 			RecoveredPipeline.GetReference());
 		EXPECT_EQ(Attempts, 4);
-		ASSERT_EQ(ForceFlags.size(), 4);
-		EXPECT_TRUE(ForceFlags.back());
-		const FRHIPipelineCacheStatistics CacheAfterForcedReload =
+		const FRHIPipelineCacheStatistics CacheAfterAllReload =
 			GDynamicRHI->RHIGetPipelineCacheStatistics();
-		EXPECT_EQ(CacheAfterForcedReload.GraphicsPipelines.Hits,
-			CacheBeforeForcedReload.GraphicsPipelines.Hits + 1);
-		EXPECT_EQ(CacheAfterForcedReload.GraphicsPipelines.NativeCreations,
-			CacheBeforeForcedReload.GraphicsPipelines.NativeCreations);
-		EXPECT_LT(CacheAfterForcedReload.GraphicsPipelines.Occupancy,
-			CacheAfterForcedReload.GraphicsPipelines.Capacity);
-		EXPECT_EQ(CacheAfterForcedReload.GraphicsPipelines.Evictions, 0u);
-		EXPECT_LT(CacheAfterForcedReload.StructuralLayouts.Occupancy,
-			CacheAfterForcedReload.StructuralLayouts.Capacity);
-		EXPECT_EQ(CacheAfterForcedReload.StructuralLayouts.Evictions, 0u);
+		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.Hits,
+			CacheBeforeAllReload.GraphicsPipelines.Hits + 1);
+		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.NativeCreations,
+			CacheBeforeAllReload.GraphicsPipelines.NativeCreations);
+		EXPECT_LT(CacheAfterAllReload.GraphicsPipelines.Occupancy,
+			CacheAfterAllReload.GraphicsPipelines.Capacity);
+		EXPECT_EQ(CacheAfterAllReload.GraphicsPipelines.Evictions, 0u);
+		EXPECT_LT(CacheAfterAllReload.StructuralLayouts.Occupancy,
+			CacheAfterAllReload.StructuralLayouts.Capacity);
+		EXPECT_EQ(CacheAfterAllReload.StructuralLayouts.Evictions, 0u);
 
 		FGraphicsPipelineStateInitializer PreparedPipeline;
 		FGraphicsPipelineStateRef PrewarmRequest;
 		EnqueueRenderCommand("PrewarmReloadPipeline", [&](FRHICommandListImmediate&) {
 			PreparedPipeline.RenderTargetLayout = MakeReloadRenderTargetLayout();
-			PreparedPipeline.BoundShaders = {Forced->Payload->VertexShader.GetRHIShader(), Forced->Payload->FragmentShader.GetRHIShader()};
-			PreparedPipeline.VertexDeclaration = Forced->Payload->VertexDeclaration;
+			PreparedPipeline.BoundShaders = {Refreshed->Payload->VertexShader.GetRHIShader(), Refreshed->Payload->FragmentShader.GetRHIShader()};
+			PreparedPipeline.VertexDeclaration = Refreshed->Payload->VertexDeclaration;
 			PreparedPipeline.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			PreparedPipeline.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
 			PrewarmRequest = PipelineStateCache::PrecacheGraphicsPipelineState(PreparedPipeline, "AsyncReloadPrewarm");

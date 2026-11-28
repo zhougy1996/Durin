@@ -215,7 +215,7 @@ namespace Durin
 		for (const auto& Entry : GetMaterialShaderEntries()) if (Entry.Frequency == EShaderFrequency::Fragment && (!Entry.bEditorOnly || E.bIncludeEditorPasses)) AvailablePasses |= Entry.PassUsage;
 		P.Properties.PassUsage &= AvailablePasses;
 		P.Quality = E.Quality; P.FeatureLevel = E.FeatureLevel; P.bIncludeEditorPasses = E.bIncludeEditorPasses;
-		auto O = MakeMaterialShaderCompileOptions(P.Target, D->Frequency == EShaderFrequency::Vertex ? FMaterialStaticProperties{} : Properties);
+		auto O = MakeMaterialShaderMacroOptions(P.Target, D->Frequency == EShaderFrequency::Vertex ? FMaterialStaticProperties{} : Properties);
 		O.EntryPoints = {D->Name.data()}; O.Frequencies = {D->Frequency};
 		Type->ModifyMaterialCompilationEnvironment(P, O);
 		checkf(O.Target == P.Target && O.EntryPoints.size() == 1 && O.EntryPoints[0] == D->Name && O.Frequencies.size() == 1 && O.Frequencies[0] == D->Frequency,

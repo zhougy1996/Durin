@@ -1,3 +1,5 @@
+#include "MaterialShaderReload.h"
+#include "MaterialPreparedProgram.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
@@ -48,7 +50,7 @@ namespace Durin
 			CheckMaterialCompileGameThread();
 			FShaderCompilingManager::Get().CancelCompilation(Resource);
 			Resource->CookedPreparation.reset();
-			Resource->RequestedInput = Material.CaptureCompilationInputStamp();
+			Resource->RequestedInput = Material.CaptureCompilationInputStamp(*Resource);
 			Resource->RequestId = Material.CompilationState.NextRequestId = AdvanceNonzero(Material.CompilationState.NextRequestId);
 			Resource->Outcome = EMaterialCompileState::NeverRequested;
 			Resource->CacheInfo = {};
@@ -70,6 +72,7 @@ namespace Durin
 				FShaderCompilingManager::Get().CancelCompilation(Resource);
 				Resource->CookedPreparation.reset();
 				Resource->ClearAcceptedProgram();
+				MaterialReload::Forget(*Resource);
 			};
 			for (const auto& Resource : Material.CompilationState.Resources) Detach(Resource);
 		}
@@ -89,7 +92,7 @@ namespace Durin
 			const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
 			if (Mode == EMaterialEditCompileMode::Immediate)
 			{
-				RequestCurrent(Material, false, Context);
+				RequestCurrent(Material, Context);
 				return;
 			}
 			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
@@ -114,7 +117,7 @@ namespace Durin
 		auto FMaterialCompilationLifecycle::Submit(
 			DMaterialInterface& Material,
 			MIR::FCompilerInput Input,
-			bool bForceRecompile, FObjectCacheContext* Context,
+			FObjectCacheContext* Context,
 			std::shared_ptr<FMaterialResource> Resource) -> bool
 		{
 			CheckMaterialCompileGameThread();
@@ -123,16 +126,24 @@ namespace Durin
 				Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
 				Material.CompilationState.SelectedResource = Resource;
 			}
-			ResetRequest(Material, Resource);
+			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{
+				.Resource = Resource,
+				.CompilerInput = std::make_shared<const MIR::FCompilerInput>(std::move(Input))}), Context);
+		}
 
-			Resource->RequestedExpressionSources = Input.Sources;
+		auto FMaterialCompilationLifecycle::SubmitRequest(DMaterialInterface& Material,
+			std::shared_ptr<FMaterialCompileRequest> Request, FObjectCacheContext* Context) -> bool
+		{
+			const auto Resource = Request->Resource;
+
+			ResetRequest(Material, Resource);
+			Resource->RequestedExpressionSources = Request->CompilerInput->Sources;
 			Resource->Material = FWeakObjectPtr(&Material);
 			Resource->bRequested = true;
-			auto Request = std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{
-				.Resource = Resource,
-				.CompilerInput = std::make_shared<const MIR::FCompilerInput>(std::move(Input)),
-				.bForceRecompile = bForceRecompile});
+			if (!Request->Selection)
+				Request->Selection = ResolveMaterialShaders(Request->CompilerInput->StaticProperties, Request->CompilerInput->Environment, Request->CompilerInput->IR.Domain);
 			Resource->Compilation = Request;
+			MaterialReload::Track(Resource);
 			GetMaterialPreparationQueue().Add(FWeakObjectPtr(&Material));
 #if DURIN_WITH_EDITOR
 			if (FShaderCompilingManager::Get().IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive())
@@ -142,11 +153,11 @@ namespace Durin
 			}
 			MaterialBuildPrivate::FMaterialBuildResult Build;
 			auto& Manager = FShaderCompilingManager::Get();
-			const auto Handle = Manager.Submit(Request->CompilerInput, {.bForceRecompile = bForceRecompile},
+			const auto Handle = Manager.Submit(Request->CompilerInput, {.Selection = Request->Selection},
 				[&](auto Result) { Build = std::move(Result); });
 			if (Handle) Manager.FinishCompilation(Handle);
 #else
-			auto Build = MaterialBuildPrivate::CompileMaterialInput(*Request->CompilerInput, bForceRecompile);
+			auto Build = MaterialBuildPrivate::CompileMaterialInput(*Request->CompilerInput);
 #endif
 			Admit(Material, FShaderCompilingManager::MakeMaterialResult(Request, Build), Context);
 			return Resource->Outcome == EMaterialCompileState::Ready;
@@ -158,8 +169,9 @@ namespace Durin
 			CheckMaterialCompileGameThread();
 			const auto Resource = Result.Request->Resource;
 			if (Resource->Compilation.lock() != Result.Request) return false;
+			Material.RefreshShaderDependencies(*Resource);
 			Resource->Compilation.reset();
-			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp()) return false;
+			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp(*Resource)) return false;
 			auto& Status = *Resource;
 			Resource->bRequested = false;
 
@@ -209,6 +221,10 @@ namespace Durin
 				}
 				if (!Program) { Status.Outcome = EMaterialCompileState::Failed; Retire(); return false; }
 				Resource->CompiledProgram = std::move(Program);
+				Resource->AcceptedGraphInput = Result.Request->bFromMaterialGraph && !Result.Request->InputIdentity.IsZero()
+					? Result.Request->CompilerInput : nullptr;
+				Resource->AcceptedInputIdentity = Result.Request->InputIdentity;
+				MaterialReload::Track(Resource);
 				Resource->AcceptedProperties = std::move(Properties);
 				Resource->AcceptedExpressionSources = Resource->RequestedExpressionSources;
 				Status.CompiledRevision = Resource->RequestedInput.ContentRevision;
@@ -239,11 +255,11 @@ namespace Durin
 		{
 			if (!Material.CompilationState.EditCompileDeadline
 				|| std::chrono::steady_clock::now() < *Material.CompilationState.EditCompileDeadline) return;
-			RequestCurrent(Material, false);
+			RequestCurrent(Material);
 		}
 
 		auto FMaterialCompilationLifecycle::RequestCurrent(
-			DMaterialInterface& Material, bool bForceRecompile, FObjectCacheContext* Context) -> bool
+			DMaterialInterface& Material, FObjectCacheContext* Context) -> bool
 		{
 			if (Material.IsDynamicInstance()) return false;
 			if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
@@ -258,7 +274,7 @@ namespace Durin
 				Material.RetireFailedMaterialGeneration(Context);
 				return false;
 			}
-			return Material.RequestProgramCompile(bForceRecompile, Context);
+			return Material.RequestProgramCompile(Context);
 		}
 	}
 
@@ -283,10 +299,10 @@ namespace Durin
 	}
 
 	auto RequestMaterialRecompile(
-		DMaterialInterface& Material, bool bForceRecompile) -> bool
+		DMaterialInterface& Material) -> bool
 	{
 		return Private::FMaterialCompilationLifecycle::RequestCurrent(
-			Material, bForceRecompile);
+			Material);
 	}
 
 }

@@ -333,7 +333,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
 	EXPECT_EQ(First->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
 	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, RequestsBeforeDynamicEdit);
-	EXPECT_FALSE(RequestMaterialRecompile(*First, true));
+	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_FALSE(First->SetParent(Base));
 	EXPECT_FALSE(First->SetPropertyOverrides({}));
 	EXPECT_FALSE(First->SetImportProvenance({}));

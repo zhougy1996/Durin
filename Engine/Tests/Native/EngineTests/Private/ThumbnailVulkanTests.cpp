@@ -342,9 +342,9 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 	}
 	EXPECT_EQ(GetShaderBuildStats().DependencyResolutions, Prepared.DependencyResolutions);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Prepared.Compilations);
-	InvalidateShaderMapPreparations(true);
+	InvalidateShaderMapPreparations();
 	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().value_or(false); }));
-	EXPECT_GT(GetShaderBuildStats().Compilations, Prepared.Compilations);
+	EXPECT_EQ(GetShaderBuildStats().Compilations, Prepared.Compilations);
 	ClearShaderMapPreparations();
 	auto Invalid = FShaderMapPreparation::Request("DurinEd", {"Missing.Program"});
 	EXPECT_FALSE(Invalid.Poll().has_value());
@@ -421,7 +421,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	}));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_MaterialPublication"), Material));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material, true));
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
@@ -488,7 +488,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_CanceledThumbnail"), Uncompiled));
 	ASSERT_TRUE(SavePackage(Uncompiled->GetPackage()));
 	Mesh->SetMaterialSlotDefaultMaterial(0, Uncompiled);
-	ASSERT_TRUE(RequestMaterialRecompile(*Uncompiled, true));
+	ASSERT_TRUE(RequestMaterialRecompile(*Uncompiled));
 	ASSERT_FALSE(Uncompiled->GetMaterialCompileStatus().IsCurrent());
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Uncompiled);
 	ASSERT_FALSE(Uncompiled->GetAcceptedCompiledProgram());
@@ -1362,7 +1362,7 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsWaitForTheSameRendererScene)
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_IndependentPools"), Material));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material, true));
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));

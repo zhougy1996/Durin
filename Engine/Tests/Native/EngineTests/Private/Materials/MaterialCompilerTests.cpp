@@ -110,11 +110,11 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	const auto Environment = BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget);
 	ASSERT_TRUE(Environment) << Environment.error();
 	Input.Environment.Quality = EMaterialQualityLevel::Low;
-	const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input, false);
+	const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Translation);
 	ASSERT_EQ(Translation.RequiredEntries.size(), 2u);
 	EXPECT_TRUE(std::ranges::contains(Translation.RequiredEntries, std::string("FM15TestVertexShader")));
-	const auto Requests = MakeMaterialShaderStageRequests(Translation, false);
+	const auto Requests = MakeMaterialShaderStageRequests(Translation);
 	const auto Vertex = std::ranges::find_if(Requests, [](const auto& R) { return R.Frequencies[0] == EShaderFrequency::Vertex; });
 	ASSERT_NE(Vertex, Requests.end());
 	EXPECT_TRUE(std::ranges::any_of(Vertex->Macros, [](const auto& M) { return M.Name == "DURIN_M15_VF_PROOF" && M.Value == "37"; }));
@@ -222,11 +222,11 @@ TEST(FMaterialProgramOwnershipTests, ConfigurationCopiesShareArtifactsAndEditorD
 	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto First = MaterialBuildPrivate::CompileMaterialInput(Input, false);
+	const auto First = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_TRUE(First);
 	const auto& Original = First.Output;
 	Input.Environment.Quality = EMaterialQualityLevel::Low;
-	const auto Configured = MaterialBuildPrivate::CompileMaterialInput(Input, false);
+	const auto Configured = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_TRUE(Configured);
 	EXPECT_TRUE(Configured.RetainedHit);
 	EXPECT_EQ(Configured.Output.GetShaderMap().ShaderMapId, Original.GetShaderMap().ShaderMapId);
@@ -374,7 +374,7 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionAndDetachedRoundTripAreExac
 				const auto Translation = TranslatePreparedMaterialProgram({.Normalized = MIR::Normalize(Input),
 					.StaticProperties = Input.StaticProperties, .Environment = Input.Environment});
 				ASSERT_TRUE(Translation);
-				const auto Requests = MakeMaterialShaderStageRequests(Translation, false);
+				const auto Requests = MakeMaterialShaderStageRequests(Translation);
 				size_t Expected = std::popcount(uint8((Geometry & 3) ? EffectivePasses : (EffectivePasses & 2)));
 				if (EffectivePasses)
 				{
@@ -403,8 +403,20 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	const auto PreviousCache = FPaths::DerivedDataCacheDir();
+	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "StageProducts").generic_string());
+	FMaterialShaderMap::ClearCache();
+	ShaderBuildPrivate::ResetServiceForTests();
+	struct FRestoreStageCache {
+		std::string Path;
+		~FRestoreStageCache() {
+			FPaths::SetDerivedDataCacheDirForTests(Path);
+			ShaderBuildPrivate::ResetServiceForTests();
+			FMaterialShaderMap::ClearCache();
+		}
+	} Restore{PreviousCache};
 	const auto Before = GetShaderBuildStats();
-	const auto Cold = MIR::Compile(Input, true);
+	const auto Cold = MIR::Compile(Input);
 	ASSERT_TRUE(Cold) << FormatMaterialProgramDiagnostics(Cold.Diagnostics);
 	const auto AfterCold = GetShaderBuildStats();
 	EXPECT_EQ(AfterCold.Compilations - Before.Compilations, 6u);
@@ -432,7 +444,7 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	}
 	auto MakeRequests = [](const MIR::FCompilerInput& Value) {
 		return MakeMaterialShaderStageRequests(TranslatePreparedMaterialProgram({.Normalized = MIR::Normalize(Value),
-			.StaticProperties = Value.StaticProperties, .Environment = Value.Environment}), false);
+			.StaticProperties = Value.StaticProperties, .Environment = Value.Environment}));
 	};
 	const auto OriginalRequests = MakeRequests(Input);
 	auto VertexChange = Input; VertexChange.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).Literal.X = 0.125f;
@@ -634,8 +646,8 @@ TEST(FMaterialShaderStageTests, VertexClosureOrderIgnoresPixelReachabilityAndNod
 		.StaticProperties = Input.StaticProperties, .Environment = Input.Environment});
 	ASSERT_TRUE(Second);
 	EXPECT_NE(First.Identity, Second.Identity);
-	const auto A = MakeMaterialShaderStageRequests(First, false);
-	const auto B = MakeMaterialShaderStageRequests(Second, false);
+	const auto A = MakeMaterialShaderStageRequests(First);
+	const auto B = MakeMaterialShaderStageRequests(Second);
 	ASSERT_EQ(A.size(), 6u); ASSERT_EQ(B.size(), 6u);
 	for (size_t Index = 0; Index < A.size(); ++Index)
 	{
@@ -655,14 +667,14 @@ TEST(FMaterialTranslationTests, PersistentHitsSkipTransformsAndPayloadResolution
 	FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
 	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDirForTests(Path); } } Restore{Previous};
 	const auto Before = GetTranslationStats();
-	const auto Cold = TranslateMaterialInput(Input, false);
+	const auto Cold = TranslateMaterialInput(Input);
 	ASSERT_TRUE(Cold);
 	const auto Produced = GetTranslationStats();
 	EXPECT_EQ(Produced.Producers, Before.Producers + 1);
 	EXPECT_EQ(Produced.Resolutions, Before.Resolutions + 1);
 	for (auto& Source : Input.Sources) { Source.NodeId = FGuid::NewGuid(); Source.FunctionAssetPath = "RequestingAsset"; }
 	Input.Environment.CompilerIdentity = "OtherCompiler";
-	const auto Warm = TranslateMaterialInput(Input, false);
+	const auto Warm = TranslateMaterialInput(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm.GeneratedSource, Cold.GeneratedSource);
 	EXPECT_NE(Warm.Identity, Cold.Identity);
@@ -676,8 +688,6 @@ TEST(FMaterialTranslationTests, PersistentHitsSkipTransformsAndPayloadResolution
 		ASSERT_LT(Source.Ordinal, Input.Sources.size());
 		EXPECT_EQ(Source.Source.NodeId, Input.Sources[Source.Ordinal].NodeId);
 	}
-	ASSERT_TRUE(TranslateMaterialInput(Input, true));
-	EXPECT_EQ(GetTranslationStats().Producers, Produced.Producers + 1);
 }
 
 TEST(FMaterialTranslationTests, CanonicalInputAndTypedOutputHaveIndependentConsumerIdentity)
@@ -776,12 +786,12 @@ TEST(FMaterialTranslationTests, DeterministicNegativeHitsPreserveMessagesAndLoca
 	const auto Previous = FPaths::DerivedDataCacheDir();
 	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "MaterialTranslationNegative").generic_string());
 	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDirForTests(Path); } } Restore{Previous};
-	const auto Cold = TranslateMaterialInput(Input, false);
+	const auto Cold = TranslateMaterialInput(Input);
 	ASSERT_FALSE(Cold);
 	ASSERT_FALSE(Cold.Diagnostics.empty());
 	const auto Produced = GetTranslationStats();
 	for (auto& Source : Input.Sources) { Source.NodeId = FGuid::NewGuid(); Source.FunctionAssetPath = "NegativeRequestAsset"; Source.PortId = FGuid::NewGuid(); }
-	const auto Warm = TranslateMaterialInput(Input, false);
+	const auto Warm = TranslateMaterialInput(Input);
 	EXPECT_FALSE(Warm);
 	EXPECT_EQ(Warm.Diagnostics.front().Message, Cold.Diagnostics.front().Message);
 	for (const auto& Diagnostic : Warm.Diagnostics) if (Diagnostic.NodeId.IsValid())
@@ -800,9 +810,9 @@ TEST(FMaterialTranslationTests, LateNormalizationFailureRetainsItsNegativeProduc
 	auto Input = MakeSyntheticMaterialCompilerInput(); Input.Environment.ResourceLimits.SampledImages = 0;
 	const auto Previous = FPaths::DerivedDataCacheDir(); FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "MaterialResourceNegative").generic_string());
 	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDirForTests(Path); } } Restore{Previous};
-	const auto Cold = TranslateMaterialInput(Input, false); ASSERT_FALSE(Cold); ASSERT_FALSE(Cold.Diagnostics.empty());
+	const auto Cold = TranslateMaterialInput(Input); ASSERT_FALSE(Cold); ASSERT_FALSE(Cold.Diagnostics.empty());
 	EXPECT_EQ(Cold.Diagnostics.front().Message, "The material layout exceeds the target uniform or descriptor budget. [index 0]");
-	const auto Before = GetTranslationStats(); const auto Warm = TranslateMaterialInput(Input, false); ASSERT_FALSE(Warm);
+	const auto Before = GetTranslationStats(); const auto Warm = TranslateMaterialInput(Input); ASSERT_FALSE(Warm);
 	EXPECT_EQ(Warm.Diagnostics, Cold.Diagnostics); EXPECT_EQ(GetTranslationStats().Producers, Before.Producers); EXPECT_EQ(GetTranslationStats().Hits, Before.Hits + 1);
 }
 
@@ -876,8 +886,8 @@ TEST(FMaterialTranslationTests, RejectedHitsRebuildOnceAndStoreFailureKeepsLocal
 	SetTranslationServiceForTests(Service);
 	struct FRestore { ~FRestore() { SetTranslationServiceForTests({}); } } Restore;
 	auto Input = std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput());
-	auto Run = [&](FMaterialTranslatedProgram& Product, bool Force = false) {
-		FRequestOwner Owner; SubmitTranslation(Input, Force, Owner, [&](auto Value) { Product = std::move(Value); });
+	auto Run = [&](FMaterialTranslatedProgram& Product) {
+		FRequestOwner Owner; SubmitTranslation(Input, Owner, [&](auto Value) { Product = std::move(Value); });
 		Owner.Wait();
 	};
 	FMaterialTranslatedProgram Cold; Run(Cold); ASSERT_TRUE(Cold);
@@ -885,10 +895,10 @@ TEST(FMaterialTranslationTests, RejectedHitsRebuildOnceAndStoreFailureKeepsLocal
 	FMaterialTranslatedProgram Rebuilt; Run(Rebuilt); ASSERT_TRUE(Rebuilt);
 	EXPECT_EQ(GetTranslationStats().Producers, Before.Producers + 1);
 	Cache->FailStore = true;
-	FMaterialTranslatedProgram Local; Run(Local, true); ASSERT_TRUE(Local);
+	FMaterialTranslatedProgram Local; Run(Local); ASSERT_TRUE(Local);
 	EXPECT_EQ(Local.GeneratedSource, Cold.GeneratedSource);
 	FRequestOwner Canceled; Canceled.Cancel(); uint32 Completions = 0;
-	SubmitTranslation(Input, true, Canceled, [&](auto Product) { EXPECT_FALSE(Product); EXPECT_EQ(Product.Status, EMaterialProgramStatus::Canceled); EXPECT_TRUE(Product.Diagnostics.empty()); ++Completions; });
+	SubmitTranslation(Input, Canceled, [&](auto Product) { EXPECT_FALSE(Product); EXPECT_EQ(Product.Status, EMaterialProgramStatus::Canceled); EXPECT_TRUE(Product.Diagnostics.empty()); ++Completions; });
 	Canceled.Wait(); EXPECT_EQ(Completions, 1u);
 }
 
@@ -904,13 +914,16 @@ TEST(FMaterialTranslationTests, PreservesExecutionDiagnostics)
 		auto Configure(FBuildConfigContext& Context) const -> void override { Inner->Configure(Context); }
 		auto Build(FBuildContext& Context) const -> void override { Context.FailExecution("translation producer diagnostic"); }
 	};
+	const auto PreviousCache = FPaths::DerivedDataCacheDir();
+	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "FailingTranslation").generic_string());
+	struct FRestoreCache { std::string Path; ~FRestoreCache() { FPaths::SetDerivedDataCacheDirForTests(Path); } } RestoreCache{PreviousCache};
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFailingTranslation>()));
 	SetTranslationServiceForTests(Service);
 	struct FRestore { ~FRestore() { SetTranslationServiceForTests({}); } } Restore;
 	auto Input = std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput());
 	FMaterialTranslatedProgram Product; FRequestOwner Owner;
-	SubmitTranslation(Input, true, Owner, [&](auto Value) { Product = std::move(Value); });
+	SubmitTranslation(Input, Owner, [&](auto Value) { Product = std::move(Value); });
 	Owner.Wait();
 	EXPECT_EQ(Product.Status, EMaterialProgramStatus::Error);
 	ASSERT_FALSE(Product.Diagnostics.empty());
@@ -1005,21 +1018,21 @@ TEST(FMaterialProgramOwnershipTests, OrdinaryMaterialReusesShaderMapAcrossWaterP
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto First = CompileMaterialInput(Input, false);
+	const auto First = CompileMaterialInput(Input);
 	ASSERT_TRUE(First);
 	auto Water = std::ranges::find(Input.Environment.Dependencies, "/Engine/Material/SingleLayerWaterPass",
 		&FMaterialCompilerDependency::VirtualPath);
 	ASSERT_NE(Water, Input.Environment.Dependencies.end());
 	Water->ContentHash.HashLow ^= 1;
 	const auto Before = GetShaderBuildStats().Compilations;
-	const auto Warm = CompileMaterialInput(Input, false);
+	const auto Warm = CompileMaterialInput(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
 	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 }
 
-TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersShareReuseAndForcePolicy)
+TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersReuseTheSameShaderMap)
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
@@ -1029,37 +1042,28 @@ TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersShareReuseAndFo
 	auto Input = std::make_shared<MIR::FCompilerInput>();
 	Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
-	const auto Build = [&](bool Force) {
+	const auto Build = [&]() {
 		FMaterialBuildResult Result;
 		auto& Manager = FShaderCompilingManager::Get();
-		auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = Force}, [&](auto Value) { Result = std::move(Value); });
+		auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); });
 		if (Compile) Manager.FinishCompilation(Compile);
 		return Result;
 	};
-	const auto First = Build(false);
+	const auto First = Build();
 	ASSERT_TRUE(First);
 	EXPECT_FALSE(First.RetainedHit);
-	const auto Warm = CompileMaterialInput(*Input, false);
+	const auto Warm = CompileMaterialInput(*Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
 	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
 	EXPECT_EQ(FMaterialShaderMap::FindId(First.Output.GetShaderMap().ShaderMapId), First.Output.Resource.ShaderMap);
 	auto LowInput = *Input; LowInput.Environment.Quality = EMaterialQualityLevel::Low;
-	const auto Low = CompileMaterialInput(LowInput, false);
+	const auto Low = CompileMaterialInput(LowInput);
 	ASSERT_TRUE(Low); EXPECT_TRUE(Low.RetainedHit);
 	EXPECT_EQ(Low.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
 	EXPECT_EQ(Low.Output.Resource.Quality, EMaterialQualityLevel::Low);
 	EXPECT_EQ(First.Output.Resource.Quality, Input->Environment.Quality);
-	const auto BeforeForce = GetTranslationStats();
-	const auto Forced = Build(true);
-	ASSERT_TRUE(Forced);
-	EXPECT_FALSE(Forced.RetainedHit);
-	EXPECT_EQ(GetTranslationStats().Producers, BeforeForce.Producers + 1);
-	EXPECT_NE(Forced.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
-	const auto AfterForce = CompileMaterialInput(*Input, false);
-	ASSERT_TRUE(AfterForce);
-	EXPECT_TRUE(AfterForce.RetainedHit);
-	EXPECT_EQ(AfterForce.Output.Resource.ShaderMap, Forced.Output.Resource.ShaderMap);
+
 }
 
 TEST(FMaterialProgramOwnershipTests, RetainedMapWithMissingCollectionReturnsRequestDiagnostic)
@@ -1070,13 +1074,13 @@ TEST(FMaterialProgramOwnershipTests, RetainedMapWithMissingCollectionReturnsRequ
 	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
 	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto Original = MaterialBuildPrivate::CompileMaterialInput(Input, true);
+	const auto Original = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_TRUE(Original);
 	auto Map = std::make_shared<FMaterialShaderMap>(Original.Output.GetShaderMap());
 	const auto Missing = FGuid::NewGuid();
 	Map->CollectionLayouts.push_back({.CollectionId = Missing});
 	ASSERT_EQ(FMaterialShaderMap::Register(Map, true), Map);
-	const auto Rejected = MaterialBuildPrivate::CompileMaterialInput(Input, false);
+	const auto Rejected = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_FALSE(Rejected);
 	EXPECT_EQ(Rejected.Output.Status, EMaterialProgramStatus::Error);
 	EXPECT_FALSE(Rejected.Output.Resource.HasShaderMap());
@@ -1129,9 +1133,9 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 		const auto Before = GetMaterialProgramCompileStatsForTests();
 		std::array<FMaterialBuildResult, 2> Results;
 		std::array<std::atomic_uint32_t, 2> Calls{};
-		auto First = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = true, .IsCancellationRequested = [&] { return Observe && Cancellation[0].IsCanceled(); }}, [&](auto Result) { Results[0] = std::move(Result); ++Calls[0]; });
+		auto First = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.IsCancellationRequested = [&] { return Observe && Cancellation[0].IsCanceled(); }}, [&](auto Result) { Results[0] = std::move(Result); ++Calls[0]; });
 		ASSERT_TRUE(First); ASSERT_TRUE(Cache->FirstEntered.WaitFor(10)); ASSERT_TRUE(Cache->SecondEntered.WaitFor(10));
-		auto Second = MaterialBuildPrivate::FMaterialCompilation::Compile(Other, {.bForceRecompile = true, .IsCancellationRequested = [&] { return Observe && Cancellation[1].IsCanceled(); }}, [&](auto Result) { Results[1] = std::move(Result); ++Calls[1]; });
+		auto Second = MaterialBuildPrivate::FMaterialCompilation::Compile(Other, {.IsCancellationRequested = [&] { return Observe && Cancellation[1].IsCanceled(); }}, [&](auto Result) { Results[1] = std::move(Result); ++Calls[1]; });
 		ASSERT_TRUE(Second);
 		std::shared_ptr<DerivedData::FRequestOwner> FirstOwner, FirstBuildOwner, SecondOwner;
 		{ std::lock_guard Lock((First)->Mutex); FirstOwner = (First)->Owner; FirstBuildOwner = (First)->BuildOwner; }
@@ -1201,7 +1205,7 @@ TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublication
 	auto& Manager = FShaderCompilingManager::Get();
 	std::atomic_uint32_t Calls = 0;
 	FMaterialBuildResult Result;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [&](auto Value) { Result = std::move(Value); ++Calls; });
+	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
 	ASSERT_TRUE(Compile); Manager.FinishCompilation(Compile);
 	EXPECT_FALSE(Manager.IsCompiling(Compile)); EXPECT_EQ(Calls, 1u);
 	ASSERT_FALSE(Result);
@@ -1223,7 +1227,7 @@ TEST(FMaterialProgramOwnershipTests, SuccessfulSubmissionSupportsInlineShaderCal
 	auto& Manager = FShaderCompilingManager::Get();
 	std::atomic_uint32_t Calls = 0;
 	FMaterialBuildResult Result;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [&](auto Value) { Result = std::move(Value); ++Calls; });
+	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
 	ASSERT_TRUE(Compile);
 	if (Inline) EXPECT_EQ(Calls, 1u);
 	Manager.FinishCompilation(Compile); EXPECT_EQ(Calls, 1u);
@@ -1246,7 +1250,7 @@ TEST(FMaterialProgramOwnershipTests, CacheHandoffAllowsLookupBeforeDeliveryRetir
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get();
 	FMaterialBuildResult First, Second;
-	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [&](auto Result) { First = std::move(Result); });
+	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { First = std::move(Result); });
 	ASSERT_TRUE(Producer); ASSERT_TRUE(Ready.WaitFor(10));
 	const auto Before = GetShaderBuildStats();
 	auto Lookup = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { Second = std::move(Result); });
@@ -1277,9 +1281,9 @@ TEST(FMaterialProgramOwnershipTests, StableOwnersDoNotJoinOtherSubscriberCallbac
 	auto Input = std::make_shared<MIR::FCompilerInput>(); Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get(); const auto Before = GetMaterialProgramCompileStatsForTests();
-	auto First = FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [](auto Result) { EXPECT_TRUE(Result); });
+	auto First = FMaterialCompilation::Compile(Input, {}, [](auto Result) { EXPECT_TRUE(Result); });
 	ASSERT_TRUE(First); ASSERT_TRUE(Cache->Entered.WaitFor(10));
-	auto Second = FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [&](auto Result) {
+	auto Second = FMaterialCompilation::Compile(Input, {}, [&](auto Result) {
 		EXPECT_TRUE(Result); Manager.FinishCompilation(First);
 		PeerEntered.Trigger(); EXPECT_TRUE(PeerRelease.WaitFor(10));
 	});
@@ -1301,13 +1305,13 @@ TEST(FMaterialProgramOwnershipTests, CacheRetainsShaderMapWithoutRetainingReques
 	struct FRestore { ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); FMaterialShaderMap::ClearCache(); } } Restore;
 	auto Input = std::make_shared<MIR::FCompilerInput>(); Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
-	auto First = CompileMaterialInput(*Input, true); ASSERT_TRUE(First);
+	auto First = CompileMaterialInput(*Input); ASSERT_TRUE(First);
 	const auto Identity = First.Output.GetShaderMap().ShaderMapId;
 	const auto ShaderMap = First.Output.Resource.ShaderMap;
 	First = {};
 	EXPECT_EQ(FMaterialShaderMap::FindId(Identity), ShaderMap);
 	EXPECT_EQ(FMaterialShaderMap::GetCacheStats().second, ShaderMap->GetRetainedBytes());
-	const auto Warm = CompileMaterialInput(*Input, false);
+	const auto Warm = CompileMaterialInput(*Input);
 	ASSERT_TRUE(Warm); EXPECT_TRUE(Warm.RetainedHit);
 	EXPECT_EQ(Warm.Output.Resource.ShaderMap, ShaderMap);
 	EXPECT_EQ(Warm.Output.GetShaderMap().Target, ShaderMap->Target);
@@ -1324,7 +1328,7 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapOwnsCompiledContentAndCachedMapsDo
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get();
 	FMaterialBuildResult First;
-	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.bForceRecompile = true}, [&](auto Result) { First = std::move(Result); });
+	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { First = std::move(Result); });
 	ASSERT_TRUE(Producer); Manager.FinishCompilation(Producer);
 	ASSERT_TRUE(First);
 	EXPECT_EQ((Producer)->GetShaderMapId(), First.Output.GetShaderMap().ShaderMapId);
@@ -1432,7 +1436,7 @@ TEST(FMaterialTranslationTests, FailedNormalizationNeverConstructsShaderWork)
 	const auto Translation = TranslatePreparedMaterialProgram(Prepared);
 	EXPECT_FALSE(Translation);
 	EXPECT_EQ(Translation.Diagnostics, Prepared.Normalized.Diagnostics);
-	EXPECT_TRUE(MakeMaterialShaderCompileRequest(Translation, false).Source.empty());
+	EXPECT_TRUE(MakeMaterialShaderCompileRequest(Translation).Source.empty());
 	const auto Result = MaterialBuildPrivate::FinalizeMaterialShaderMap(Translation, {});
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Result.Diagnostics, Prepared.Normalized.Diagnostics);
@@ -1450,7 +1454,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	ASSERT_TRUE(Prepared.Normalized);
 	const auto Translation = TranslatePreparedMaterialProgram(Prepared);
 	ASSERT_TRUE(Translation);
-	const auto Request = MakeMaterialShaderCompileRequest(Translation, false);
+	const auto Request = MakeMaterialShaderCompileRequest(Translation);
 	ASSERT_TRUE(Request.ExpectedSourceTree);
 	EXPECT_EQ(Request.ExpectedSourceTree->EntryPoints, Request.EntryPoints);
 	EXPECT_EQ(Request.ExpectedSourceTree->Frequencies, Request.Frequencies);
@@ -1460,7 +1464,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	ASSERT_NE(Threshold, Request.ExpectedSourceTree->Macros.end());
 	EXPECT_EQ(Threshold->Value, "1056964608");
 	FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
-	for (const auto& StageRequest : MakeMaterialShaderStageRequests(Translation, false))
+	for (const auto& StageRequest : MakeMaterialShaderStageRequests(Translation))
 	{
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(StageRequest);
 		ASSERT_TRUE(Stage) << FormatShaderCompilerErrors(Stage.Errors);
@@ -1496,7 +1500,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	FMaterialShaderMap::ClearCache();
 	ASSERT_EQ(FMaterialShaderMap::Register(Warned.Resource.ShaderMap), Warned.Resource.ShaderMap);
 	const auto Before = GetShaderBuildStats();
-	const auto Warm = MaterialBuildPrivate::CompileMaterialInput(Input, false);
+	const auto Warm = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
 	EXPECT_EQ(Warm.Output.Resource.ShaderMap, Warned.Resource.ShaderMap);
@@ -2753,15 +2757,15 @@ TEST(FMaterialProgramCompilerTests,
 		std::string::npos);
 
 	const Durin::FMaterialCompilerResult Compiled =
-		Durin::MIR::Compile(Input, true);
+		Durin::MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty()
 		? "missing diagnostic"
 		: Compiled.Diagnostics.front().Message);
 	EXPECT_EQ(Compiled.GetShaderMap().ShaderMapId, Normalized.Identity);
 	ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Durin::GetDefaultMaterialShaderEntries().size());
-	const auto Translation = Durin::MaterialBuildPrivate::TranslateMaterialInput(Input, false);
+	const auto Translation = Durin::MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Translation);
-	for (const auto& Job : Durin::MakeMaterialShaderStageRequests(Translation, false))
+	for (const auto& Job : Durin::MakeMaterialShaderStageRequests(Translation))
 	{
 		const bool GBuffer = Job.EntryPoints.front() == "GeometryFragmentMain";
 		EXPECT_TRUE(Job.Source.contains("Material/MaterialVertexOutput.slang"));
@@ -3580,7 +3584,7 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileReflectAndSurviveSourceF
 		const auto Translation = TranslatePreparedMaterialProgram({.Normalized = MIR::Normalize(Input), .StaticProperties = Input.StaticProperties, .Environment = Input.Environment});
 		ASSERT_TRUE(Translation) << FormatMaterialProgramDiagnostics(Translation.Diagnostics);
 		ASSERT_EQ(Translation.Entries.size(), 1u);
-        const auto Grouped = MakeMaterialShaderCompileRequest(Translation,false);
+        const auto Grouped = MakeMaterialShaderCompileRequest(Translation);
         EXPECT_EQ(Grouped.EntryPoints,(std::vector<std::string>{"PostProcessMaterialMain"}));
         if (const auto* Directory = std::getenv("DURIN_MATERIAL_SCENE_SOURCE_DIR"))
         {
@@ -3590,7 +3594,7 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileReflectAndSurviveSourceF
 		EXPECT_FALSE(Translation.Entries[0].Mesh);
 		EXPECT_EQ(Translation.Entries[0].Shader.ShaderType, "FPostProcessMaterialShader");
 		EXPECT_EQ(Translation.Entries[0].Requirements.SceneTextures.size(), Depth ? 2u : 1u);
-        const auto Jobs = MakeMaterialShaderStageRequests(Translation, false); ASSERT_EQ(Jobs.size(), 1u);
+        const auto Jobs = MakeMaterialShaderStageRequests(Translation); ASSERT_EQ(Jobs.size(), 1u);
         const auto ShaderOutput = FShaderCompilingManager::Get().CompileGeneratedSync(Jobs[0]);
         ASSERT_TRUE(ShaderOutput) << FormatShaderCompilerErrors(ShaderOutput.Errors);
         std::string Reflected;
@@ -3805,9 +3809,9 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 		EXPECT_TRUE(IR.GetCustomOutput(SingleLayerWater::Absorption).bExpression);
 		EXPECT_EQ(IR.CustomOutputRoots.size(), 4u);
 		EXPECT_FALSE(std::ranges::contains(IR.AttributeRoots, SingleLayerWater::Absorption, &MIR::FModule::FAttributeRoot::AttributeID));
-		const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Capture.Snapshot->Input, false);
+		const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Capture.Snapshot->Input);
 		ASSERT_TRUE(Translation);
-		const auto Jobs = MakeMaterialShaderStageRequests(Translation, false);
+		const auto Jobs = MakeMaterialShaderStageRequests(Translation);
 		ASSERT_FALSE(Jobs.empty());
 		for (const auto& Job : Jobs)
 		{
@@ -3871,11 +3875,11 @@ TEST(FMaterialBindingContractTests, CompilerLocationsSurviveAdmissionAndSourceFr
     auto Input = MakeSyntheticMaterialCompilerInput();
     const auto Environment = BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget);
     ASSERT_TRUE(Environment) << Environment.error();
-    const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input, false);
+    const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
     ASSERT_TRUE(Translation);
-    auto Requests = MakeMaterialShaderStageRequests(Translation, false);
+    auto Requests = MakeMaterialShaderStageRequests(Translation);
     ASSERT_FALSE(Requests.empty());
-    std::vector<FShaderCode> Stages;
+    std::vector<FMaterialCompiledShader> Stages;
     const auto Original = GenerateShaderParameterDeclaration("ConstantBuffer<MaterialUniform>", "Material");
     const std::string Relocated = "[[vk::binding(11, 2)]] ConstantBuffer<MaterialUniform> Material;\n";
     bool FoundMaterial = false;
@@ -3890,7 +3894,7 @@ TEST(FMaterialBindingContractTests, CompilerLocationsSurviveAdmissionAndSourceFr
         ASSERT_EQ(Output.CompiledShaders.size(), 1u);
         for (const auto& B : Output.CompiledShaders[0].Reflection.ResourceBindings)
             if (B.Name == "Material") { FoundMaterial = true; EXPECT_EQ(B.SetIndex, 2u); EXPECT_EQ(B.BindingIndex, 11u); }
-        Stages.push_back(Output.CompiledShaders[0]);
+        Stages.push_back({Output.CompiledShaders[0], Translation.Entries[Stages.size()].Shader.ShaderType});
     }
     ASSERT_TRUE(FoundMaterial);
     auto Accepted = static_cast<FMaterialCompilationOutput>(Translation);
@@ -4011,7 +4015,7 @@ TEST(FMaterialBindingContractTests, PublishedBindingsRejectMissingExtraWrongKind
     ASSERT_NE(Multi, ReorderedMap->Entries.end());
     std::ranges::reverse(Multi->Bindings);
     EXPECT_FALSE(ValidateMaterialCompilerResult(Reordered));
-    auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input, false);
+    auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
     ASSERT_TRUE(Translation);
     const auto EncodedInput = MaterialBuildPrivate::EncodeTranslationInput(Input);
     ASSERT_TRUE(EncodedInput);

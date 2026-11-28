@@ -199,7 +199,7 @@ namespace Durin
 			Output << Text;
 			Output.close();
 			ASSERT_TRUE(Output);
-			CompileGlobalShaderMap(true);
+			CompileGlobalShaderMap();
 			FlushRenderingCommands();
 		};
 		// Publish without advancing the renderer generation. Only the shaders changed.

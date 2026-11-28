@@ -8,5 +8,5 @@ namespace Durin::MaterialBuildPrivate
 	inline constexpr uint32 NormalizationAlgorithmRevision = 21;
 	inline constexpr uint32 GeneratorAlgorithmRevision = 33;
 	// Request/result adaptation is independent of algorithms and cooked payloads.
-	inline constexpr uint32 CompileAdapterVersion = 26;
+	inline constexpr uint32 CompileAdapterVersion = 27;
 }

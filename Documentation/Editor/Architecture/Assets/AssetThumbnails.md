@@ -194,7 +194,7 @@ ShaderBuild performs source capture, DDC access, and compilation on workers.
 Capture consumes completed outputs to initialize typed maps and RHI resources,
 and cannot fall back to synchronous source compilation. TextureCube and StaticMesh
 draws use the same scene profile. Shader reload and manual retry invalidate
-preparation; forced reload also bypasses cached compiler outputs.
+preparation. Refreshed requests reuse matching compiler outputs.
 Pending PSOs defer capture to a later frame without waiting on the rendering
 thread or reporting a resource failure. A reload detected before capture refreshes
 the CPU preparation first. Pending capture retains its renderer scene and immutable

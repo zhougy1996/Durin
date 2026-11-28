@@ -26,14 +26,12 @@ namespace Durin
 		std::mutex PreparationMutex;
 		std::vector<std::weak_ptr<FPreparedShaderMapState>> Preparations;
 		std::atomic<uint64> PreparationEpoch = 1;
-		std::atomic_bool ForcePreparation = false;
 
 		auto MatchesPreparation(const FPreparedShaderMapState& State,
 			std::span<const FShaderType* const> Types, const FShaderCompileOptions& Options) -> bool
 		{
 			if (State.Generation != GetShaderReloadGeneration() || State.Epoch != PreparationEpoch.load() || !std::ranges::equal(State.Types, Types)
 				|| State.Options.Target != Options.Target
-				|| (Options.bForceRecompile && !State.Options.bForceRecompile)
 				|| State.Options.Macros.size() != Options.Macros.size()) return false;
 			for (size_t Index = 0; Index < Options.Macros.size(); ++Index)
 				if (State.Options.Macros[Index].Name != Options.Macros[Index].Name
@@ -153,7 +151,6 @@ namespace Durin
 			for (const auto* Type : Types)
 				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
 					Type->GetFrequency(), Options.Target}, Options);
-			Options.bForceRecompile = ForcePreparation.load();
 			std::vector<FShaderMacroDefinition> Macros;
 			if (auto Result = NormalizeShaderMacros(Options, Macros); !Result)
 			{ Error = std::string(Result.error()); return; }
@@ -179,7 +176,7 @@ namespace Durin
 
 	auto ClearShaderMapPreparations() -> void
 	{
-		InvalidateShaderMapPreparations(false);
+		InvalidateShaderMapPreparations();
 		std::vector<std::shared_ptr<FPreparedShaderMapState>> Retired;
 		{
 			std::lock_guard Lock(PreparationMutex);
@@ -190,9 +187,8 @@ namespace Durin
 		for (const auto& State : Retired) (void)State->Handle.Wait();
 	}
 
-	auto InvalidateShaderMapPreparations(bool bForceRecompile) -> void
+	auto InvalidateShaderMapPreparations() -> void
 	{
-		ForcePreparation = bForceRecompile;
 		++PreparationEpoch;
 	}
 

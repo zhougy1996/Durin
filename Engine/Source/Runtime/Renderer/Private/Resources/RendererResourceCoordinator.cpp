@@ -70,7 +70,7 @@ namespace Durin
 					return QueueRequest(
 						State,
 						ERendererResourceInvalidationCause::ShaderAll,
-						"Queued forced global shader recompile.");
+						"Queued refresh of all shaders.");
 				}
 				return FConsoleCommandResult::Failure(
 					"Usage: renderer.reload-shaders <changed|all>");
@@ -149,18 +149,12 @@ namespace Durin
 			Generation.Advance(
 				ERenderResourceGenerationDependency::Shader);
 			AdvanceShaderReloadGeneration();
-			NotifyMaterialShaderReload(
-				Cause == ERendererResourceInvalidationCause::ShaderAll);
-			ForceRecompileShaderGeneration =
-				Cause == ERendererResourceInvalidationCause::ShaderAll
-					? std::optional<uint64>(Generation.Shader)
-					: std::nullopt;
-			InvalidateShaderMapPreparations(
-				Cause == ERendererResourceInvalidationCause::ShaderAll);
+			NotifyMaterialShaderReload(Cause == ERendererResourceInvalidationCause::ShaderAll
+				? EMaterialShaderReloadScope::All : EMaterialShaderReloadScope::Changed);
+			InvalidateShaderMapPreparations();
 			if (Targets.InvalidateShaderResources)
 			{
-				Targets.InvalidateShaderResources(
-					Cause == ERendererResourceInvalidationCause::ShaderAll);
+				Targets.InvalidateShaderResources();
 			}
 			break;
 		case ERendererResourceInvalidationCause::Device:
@@ -183,7 +177,7 @@ namespace Durin
 		case ERendererResourceInvalidationCause::ManualRetry:
 			Generation.Advance(
 				ERenderResourceGenerationDependency::Manual);
-			InvalidateShaderMapPreparations(false);
+			InvalidateShaderMapPreparations();
 			if (Targets.RetryFailedResources)
 			{
 				Targets.RetryFailedResources();
@@ -203,11 +197,7 @@ namespace Durin
 		-> FRendererResourceInvalidationSnapshot
 	{
 		check(IsInRenderingThread());
-		return {
-			.Generation = Generation,
-			.bForceShaderRecompile =
-				ForceRecompileShaderGeneration == Generation.Shader,
-		};
+		return {.Generation = Generation};
 	}
 
 	auto FRendererResourceCoordinator::GetGeneration_RenderThread() const
@@ -217,18 +207,10 @@ namespace Durin
 		return Generation;
 	}
 
-	auto FRendererResourceCoordinator::
-		ShouldForceShaderRecompile_RenderThread() const -> bool
-	{
-		check(IsInRenderingThread());
-		return ForceRecompileShaderGeneration == Generation.Shader;
-	}
-
 	auto FRendererResourceCoordinator::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
 		Generation = {};
-		ForceRecompileShaderGeneration.reset();
 		GetGlobalShaderMap().Shutdown_RenderThread();
 	}
 

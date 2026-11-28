@@ -6,22 +6,41 @@
 
 namespace Durin
 {
-	auto GetMaterialCompilationProperties(EMaterialDomain Domain, const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment) -> std::set<EMaterialProperty>;
-	auto ValidateMaterialStageSequence(std::span<const FShaderCode> Stages, const FMaterialRenderLayout& Layout,
+	struct FResolvedMaterialShaders
+	{
+		struct FEntry
+		{
+			std::vector<std::string> SourceRoots;
+			std::vector<size_t> SourceTrees;
+			std::vector<FShaderMacroDefinition> Macros;
+		};
+		FMaterialShaderEntrySet Names;
+		std::map<std::string, FEntry, std::less<>> Entries;
+		std::vector<FMaterialCompilerDependency> Dependencies;
+		// Indices into Dependencies, in canonical path order.
+		std::vector<size_t> ExplicitDependencies, SourceTrees;
+		FByteBuffer Contract;
+		FShaderCompileOptions ManifestOptions;
+	};
+	using FMaterialShaderSelection = std::shared_ptr<const FResolvedMaterialShaders>;
+	auto ResolveMaterialShaders(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Env,
+		EMaterialDomain Domain) -> FMaterialShaderSelection;
+	auto GetMaterialCompilationProperties(const FMaterialStaticProperties& Properties, const FMaterialShaderEntrySet& Entries) -> std::set<EMaterialProperty>;
+	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages, const FMaterialRenderLayout& Layout,
 		const FMaterialCompilerResourceLimits& Limits, const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult;
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
-		std::string_view Target, std::span<const FShaderCode> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
+		std::string_view Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderEntrySet* Selected) -> bool;
 	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		FMaterialCookConfiguration Configuration, std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<void, std::string>;
-	auto SelectMaterialCompilerDependencies(const FMaterialCompilerEnvironment& Environment,
-		const FMaterialStaticProperties& Properties, EMaterialDomain Domain) -> std::vector<FMaterialCompilerDependency>;
-	auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr) -> std::vector<std::string>;
+		FMaterialCookConfiguration Configuration, std::optional<FShaderTargetIdentity> CookTarget, FMaterialShaderSelection& Selection) -> std::expected<void, std::string>;
+	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
+		FMaterialShaderSelection& Selection) -> FMaterialCompilerSnapshotResult;
+	inline constexpr std::string_view MaterialEnvironmentPath = "/Engine/MaterialCompilerEnvironment";
 	auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>;
+	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
 	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
 
 	struct FMaterialTranslationInput
@@ -36,6 +55,7 @@ namespace Durin
 		MIR::FNormalizationResult Normalized;
 		FMaterialStaticProperties StaticProperties;
 		FMaterialCompilerEnvironment Environment;
+		FMaterialShaderSelection Selection;
 	};
 
 	// Detached CPU product. Shader binaries and publication success exist only
@@ -47,12 +67,17 @@ namespace Durin
 		std::string CompilerIdentity;
 		std::string Target;
 		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
-		FMaterialShaderEntrySet RequiredEntries = GetDefaultMaterialShaderEntries();
+		FMaterialShaderEntrySet RequiredEntries;
 		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		MIR::FModule IR;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		std::string GeneratedSource;
-		std::vector<FMaterialCompilerDependency> Dependencies;
+		FMaterialShaderSelection Selection;
+		FXxHash128 MaterialIdentity{};
+		std::vector<FMaterialCompiledShader> CompiledShaders;
+		FMaterialTranslationIdentity TranslationIdentity;
+		std::shared_ptr<const FMaterialProgramDebugData> RetainedTranslation;
+		auto GetIR() const -> const MIR::FModule& { return RetainedTranslation ? RetainedTranslation->IR : IR; }
 		float CompileTime = 0;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		FMaterialCompilerResourceLimits ResourceLimits;
@@ -63,13 +88,25 @@ namespace Durin
 
 	ENGINE_API auto TranslatePreparedMaterialProgram(const FMaterialPreparedProgram& Input)
 		-> FMaterialTranslatedProgram;
-	ENGINE_API auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile) -> std::vector<FGeneratedShaderCompileRequest>;
+	ENGINE_API auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>;
+	struct FShaderCompileJob
+	{
+		FGeneratedShaderCompileRequest Request;
+		// Owned by the in-flight translation until the job group has drained.
+		FMaterialCompiledShader* MaterialStage = nullptr;
+	};
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>;
 	auto BuildMaterialProgramRequirements(const MIR::FModule& IR) -> FMaterialProgramRequirements;
-	ENGINE_API auto MakeMaterialShaderCompileRequest(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile) -> FGeneratedShaderCompileRequest;
+	auto BuildMaterialConfigurationIdentity(const FMaterialStaticProperties& StaticProperties,
+		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
+		const FMaterialRenderLayout& Layout, const FResolvedMaterialShaders& Selection) -> FXxHash128;
+	auto HashMaterialIdentity(FByteView CanonicalIR, FXxHash128 Configuration) -> FXxHash128;
+	auto BuildMaterialShaderMapIdentity(FXxHash128 MaterialIdentity, const FResolvedMaterialShaders& Selection, std::vector<FMaterialCompiledShader>* Stages,
+		const FMaterialShaderMap* Previous = nullptr) -> FMaterialProgramIdentity;
+	ENGINE_API auto MakeMaterialShaderCompileRequest(const FMaterialTranslatedProgram& Translation) -> FGeneratedShaderCompileRequest;
 
-	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialPreparedProgram;
+	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> FMaterialPreparedProgram;
 	namespace MaterialBuildPrivate
 	{
 		auto FindShaderMapIdForRequest(FMaterialProgramIdentity RequestId, const MIR::FCompilerInput& Input,
@@ -78,7 +115,10 @@ namespace Durin
 			std::span<const FMaterialTranslationSource> Sources) -> void;
 	}
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string;
-	auto AppendMaterialShaderDependencies(FByteBuffer& Bytes, const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void;
+	namespace MIR { auto Normalize(const FCompilerInput& Input, const FResolvedMaterialShaders& Selection) -> FNormalizationResult; }
+	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity,
+		const FMaterialShaderEntrySet& Selected) -> FMaterialCompilationOutput;
 	auto ValidateMaterialNormalizationEnvironment(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult;
 }

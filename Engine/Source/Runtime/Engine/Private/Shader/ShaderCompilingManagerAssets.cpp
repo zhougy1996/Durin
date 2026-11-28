@@ -1,4 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
+#include "Materials/MaterialShaderReload.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
 #include "Materials/Material.h"
@@ -14,7 +15,7 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic_uint8_t GPendingShaderReloadMode = 0;
+		std::atomic<EMaterialShaderReloadScope> GPendingShaderReloadScope = EMaterialShaderReloadScope::None;
 		auto CheckMaterialCompileGameThread() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); }
 	}
 	namespace Private
@@ -27,13 +28,12 @@ namespace Durin
 		}
 	}
 
-	auto NotifyMaterialShaderReload(bool bForceRecompile) -> void
+	auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void
 	{
-		uint8 Desired = bForceRecompile ? 2 : 1;
-		uint8 Current = GPendingShaderReloadMode.load(std::memory_order_acquire);
-		while (Current < Desired
-			&& !GPendingShaderReloadMode.compare_exchange_weak(
-				Current, Desired, std::memory_order_acq_rel)) {}
+		auto Current = GPendingShaderReloadScope.load(std::memory_order_acquire);
+		while (Current < Scope
+			&& !GPendingShaderReloadScope.compare_exchange_weak(
+				Current, Scope, std::memory_order_acq_rel)) {}
 	}
 
 	auto FShaderCompilingManager::Start() -> FAssetCompilerStartResult
@@ -84,7 +84,7 @@ namespace Durin
 			{
 				while (Material->IsDynamicInstance() && IsValid(Material->GetParent())) Material = Material->GetParent();
 				if (Material->GetMaterialCompileStatus().HasScheduledEdits())
-					Private::FMaterialCompilationLifecycle::RequestCurrent(*Material, false);
+					Private::FMaterialCompilationLifecycle::RequestCurrent(*Material);
 				const auto Resources = Material->CompilationState.Resources;
 				for (const auto& Resource : Resources)
 				{
@@ -111,19 +111,24 @@ namespace Durin
 		if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return;
 		PollMaterialCancellation();
 		CleanupFinishedShaderMaps();
-		const uint8 ReloadMode = GPendingShaderReloadMode.exchange(
-			0, std::memory_order_acq_rel);
-		if (ReloadMode != 0)
+		const auto Scope = GPendingShaderReloadScope.exchange(
+			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
+		if (Scope == EMaterialShaderReloadScope::Changed)
+		{
+			for (auto& Weak : MaterialReload::TakeAffected())
+				if (auto Resource = Weak.lock())
+					if (auto* Material = Cast<DMaterialInterface>(Resource->Material.Get()); IsValid(Material))
+						Material->ReloadResourceShaders(Resource, Scope);
+		}
+		else if (Scope == EMaterialShaderReloadScope::All)
 		{
 			const std::vector<DObject*> Objects =
 				GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
 			for (DObject* Object : Objects)
 				if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 				{
-					const FMaterialRenderProxyRef Proxy =
-						Material->GetRenderProxy();
-					if ((Proxy && Proxy->GetRefCount() > 2) || Material->HasResourceRenderReferences())
-						RequestMaterialRecompile(*Material, ReloadMode > 1);
+					const auto Resources = Material->CompilationState.Resources;
+					for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope);
 				}
 		}
 

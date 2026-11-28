@@ -147,7 +147,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
                 EXPECT_EQ(GetRDGExecutionStatus(Failed),ERDGExecutionStatus::PreparationFailed);
                 EXPECT_FALSE(Recorded); EXPECT_FALSE(FailedOutput);
             }
-			const auto& PixelCode = Program.GetShaderMap().CompiledShaders[0];
+			const FShaderCode& PixelCode = Program.GetShaderMap().CompiledShaders[0];
 			const auto MakeShader = [&](const FShaderCode& Code) { auto Desc=FRHIShaderCreateDesc::Create("SceneInputShader",Code.Frequency,Code.Code,Code.CodeHash); Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str()); return GDynamicRHI->RHICreateShader(Desc); };
 			const auto Vertex=MakeShader(VertexCode), Fragment=MakeShader(PixelCode); ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};

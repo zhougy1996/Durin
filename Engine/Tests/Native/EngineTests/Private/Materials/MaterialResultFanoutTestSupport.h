@@ -7,6 +7,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "Threading/ThreadEvent.h"
 
@@ -20,7 +21,7 @@ inline auto CheckDetachedMaterialResultFanout(bool Shutdown) -> void
 	struct FGateCache final : DerivedData::ICacheBackend
 	{
 		mutable FThreadEvent Entered, Release;
-		auto Get(const DerivedData::FCacheGetBackendRequest& Request) const -> DerivedData::FCacheGetResult override { return DerivedData::GetCacheBackend().Get(Request); }
+		auto Get(const DerivedData::FCacheGetBackendRequest&) const -> DerivedData::FCacheGetResult override { return std::optional<DerivedData::FCacheRecord>{}; }
 		auto Put(const DerivedData::FCachePutBackendRequest& Request) const -> DerivedData::FCachePutResult override
 		{
 			Entered.Trigger();
@@ -30,6 +31,7 @@ inline auto CheckDetachedMaterialResultFanout(bool Shutdown) -> void
 	};
 	SCOPED_TRACE(Shutdown ? "shutdown during fanout" : "cancel one follower during fanout");
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	FMaterialShaderMap::ClearCache();
 	auto Cache = std::make_shared<FGateCache>(); ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
 	auto* A = NewObject<DMaterial>(nullptr, "FanoutCanceled"); auto* B = NewObject<DMaterial>(nullptr, "FanoutLive");
 	A->SetEditCompileMode(EMaterialEditCompileMode::Manual); B->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -43,8 +45,8 @@ inline auto CheckDetachedMaterialResultFanout(bool Shutdown) -> void
 	FMaterialCompilerEnvironment Environment; ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 	auto Snapshot = SnapshotMaterialCompilerInput(*A, Environment); ASSERT_TRUE(Snapshot);
 	const auto Before = GetMaterialCompilationStatistics();
-	ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*A, Snapshot.Snapshot->Input, true)); ASSERT_TRUE(Cache->Entered.WaitFor(5));
-	ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*B, Snapshot.Snapshot->Input, true));
+	ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*A, Snapshot.Snapshot->Input)); ASSERT_TRUE(Cache->Entered.WaitFor(5));
+	ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*B, Snapshot.Snapshot->Input));
 	Cache->Release.Trigger(); ASSERT_TRUE(Entered.WaitFor(5));
 	EXPECT_TRUE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
 	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount + 2);
@@ -68,7 +70,7 @@ inline auto CheckDetachedMaterialResultFanout(bool Shutdown) -> void
 		EXPECT_EQ(A->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, Before.OutstandingConsumerCount);
 		MaterialBuildPrivate::SetResultFanoutHookForTests([] { throw std::runtime_error("fanout failure"); });
-		ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*A, Snapshot.Snapshot->Input, true));
+		ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*A, Snapshot.Snapshot->Input));
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		EXPECT_EQ(A->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
 		EXPECT_FALSE(HasPendingMaterialCompilation(*A));

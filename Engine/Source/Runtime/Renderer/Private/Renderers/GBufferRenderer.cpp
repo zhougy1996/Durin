@@ -117,7 +117,6 @@ namespace Durin
 			[this, ShaderKey, &Processor, &Batch, CompiledProgram = Request.CompiledProgram]() -> FShaderResult {
 				FState::FShaderMapPayload Candidate;
 				FShaderCompileOptions Options;
-				Options.bForceRecompile = Coordinator.ShouldForceShaderRecompile_RenderThread();
 				ERenderResourceCreateErrorCategory FailureCategory;
 				const auto Result = Processor.PrepareShaders(Batch, CompiledProgram.get(), Options, Candidate, &FailureCategory);
 				if (Result.Status == ERenderResourceAvailability::Pending) return FShaderResult::Pending();

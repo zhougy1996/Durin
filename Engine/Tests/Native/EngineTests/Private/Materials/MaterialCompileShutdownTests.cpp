@@ -46,7 +46,7 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanou
 			Release.WaitFor(10);
 		}));
 	ASSERT_TRUE(Started.WaitFor(2));
-	for (auto& Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material, true));
+	for (auto& Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	EXPECT_GE(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
 	Release.Trigger();
 	ASSERT_NO_FATAL_FAILURE(Testing::CheckDetachedMaterialResultFanout(true));

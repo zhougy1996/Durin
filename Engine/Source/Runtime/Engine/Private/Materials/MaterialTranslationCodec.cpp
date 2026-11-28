@@ -1,4 +1,5 @@
 #include "MaterialTranslationCodec.h"
+#include "MaterialCompileTestSupport.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialCompilationOutputSerialization.h"
 
@@ -168,15 +169,17 @@ namespace Durin::MaterialBuildPrivate
 			return true;
 		}
 	}
-	auto CaptureTranslationInput(const MIR::FCompilerInput& Input) -> std::shared_ptr<const FMaterialTranslationInput>
+	auto CaptureTranslationInput(const MIR::FCompilerInput& Input, const FMaterialShaderEntrySet& Selected) -> std::shared_ptr<const FMaterialTranslationInput>
 	{
-		auto Bytes = EncodeTranslationInput(Input);
+		TraceTranslationStep(ETranslationStep::CaptureInput);
+		auto Bytes = EncodeTranslationInput(Input, &Selected);
 		if (!Bytes) return {};
 		return std::make_shared<const FMaterialTranslationInput>(FMaterialTranslationInput{*Bytes, FXxHash128::HashBuffer(Bytes->GetBytes())});
 	}
 
-	auto EncodeTranslationInput(const MIR::FCompilerInput& Captured) -> std::optional<FSharedByteBuffer>
+	auto EncodeTranslationInput(const MIR::FCompilerInput& Captured, const FMaterialShaderEntrySet* Selected) -> std::optional<FSharedByteBuffer>
 	{
+		TraceTranslationStep(ETranslationStep::EncodeInput);
 		auto Parameters = Captured.Parameters;
 		std::ranges::sort(Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 		std::vector<FMaterialParameterCollectionLayout> Collections;
@@ -200,13 +203,27 @@ namespace Durin::MaterialBuildPrivate
 		};
 		const FInputView Input{Captured.IR, Parameters, Collections, Properties, Captured.Environment, Sources};
 		FBinaryWriter Writer({.MaximumTotalBytes = TranslationInputBytes}); FTransfer<false> Transfer{.Writer = &Writer}; Transfer.Input(Input);
+		const auto EncodeEntries = [&](const FMaterialShaderEntrySet& Names) {
+			Transfer.Sequence(Names, MaterialProgramMaxShaderEntries, [&](const auto& Name) { Transfer.String(Name); });
+		};
+		if (Selected) EncodeEntries(*Selected);
+		else EncodeEntries(SelectMaterialShaderEntries(Captured.StaticProperties, Captured.Environment.bIncludeEditorPasses, Captured.IR.Domain, &Captured.Environment));
 		if (!Transfer.Valid()) return {};
 		return FSharedByteBuffer::Take(Writer.TakeBytes());
 	}
-	auto DecodeTranslationInput(FByteView Bytes) -> std::optional<MIR::FCompilerInput>
+	auto DecodeTranslationInput(FByteView Bytes, FMaterialShaderEntrySet* Selected) -> std::optional<MIR::FCompilerInput>
 	{
 		FBinaryReader Reader(Bytes, {.MaximumTotalBytes = TranslationInputBytes}); FTransfer<true> Transfer{.Reader = &Reader}; MIR::FCompilerInput Input;
-		Transfer.Input(Input); if (!Transfer.Valid()) return {}; ProducerEnvironment(Input); return Input;
+		Transfer.Input(Input);
+		FMaterialShaderEntrySet Names;
+		Transfer.Sequence(Names, MaterialProgramMaxShaderEntries, [&](auto& Name) { Transfer.String(Name); });
+		if (!Transfer.Valid()) return {};
+		std::set<std::string_view> Seen;
+		for (const auto& Name : Names)
+			if (!FindMaterialShaderEntry(Name) || !Seen.insert(Name).second) return {};
+		if (Selected) *Selected = std::move(Names);
+		ProducerEnvironment(Input);
+		return Input;
 	}
 	auto EncodeTranslationProduct(const FMaterialTranslatedProgram& Product, FXxHash128 Identity) -> std::optional<FSharedByteBuffer>
 	{
@@ -217,12 +234,14 @@ namespace Durin::MaterialBuildPrivate
 		Transfer.Product(CanonicalProduct, Identity, Digest);
 		if (!Transfer.Valid()) return {}; return FSharedByteBuffer::Take(Writer.TakeBytes());
 	}
-	auto DecodeTranslationProduct(FByteView Bytes, FXxHash128 InputIdentity, const MIR::FCompilerInput& Consumer) -> std::optional<FMaterialTranslatedProgram>
+	auto DecodeTranslationProduct(FByteView Bytes, FXxHash128 InputIdentity, const MIR::FCompilerInput& Consumer, FMaterialShaderSelection Selection) -> std::optional<FMaterialTranslatedProgram>
 	{
+		TraceTranslationStep(ETranslationStep::Decode);
 		FBinaryReader Reader(Bytes, {.MaximumTotalBytes = TranslationOutputBytes}); FTransfer<true> Transfer{.Reader = &Reader}; FMaterialTranslatedProgram Product; FXxHash128 Identity;
 		Transfer.Product(Product, Identity); if (!Transfer.Valid() || Identity != InputIdentity) return {};
 		auto& Result = Product;
-		if (Product.RequiredEntries != SelectMaterialShaderEntries(Consumer.StaticProperties, Consumer.Environment.bIncludeEditorPasses, Consumer.IR.Domain, &Consumer.Environment)) return {};
+		Result.Selection = Selection ? std::move(Selection) : ResolveMaterialShaders(Consumer.StaticProperties, Consumer.Environment, Consumer.IR.Domain);
+		if (Product.RequiredEntries != Result.Selection->Names) return {};
 		if (Product.ResourceLimits != Consumer.Environment.ResourceLimits || Product.StaticProperties != CanonicalizeMaterialShaderProperties(Consumer.StaticProperties)) return {};
 		if (Product)
 		{
@@ -237,9 +256,13 @@ namespace Durin::MaterialBuildPrivate
 			if (!MIR::EncodeCanonical(Result.IR, Canonical)) return {};
 			if (SemanticIdentity(Product) != Result.Identity) return {};
 			const auto& Environment = Consumer.Environment;
-			auto Expected = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Product.StaticProperties, Environment, Result.Identity);
+			auto Expected = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Product.StaticProperties, Environment, Result.Identity, Result.RequiredEntries);
 			if (Result.Domain != Expected.Domain || Result.Entries != Expected.Entries) return {};
-			Result.Identity = BuildMaterialProgramIdentity(Consumer.StaticProperties, Consumer.Environment, Result.ActiveCollections, Canonical, Result.Layout, Consumer.IR.Domain);
+			Result.TranslationIdentity.Configuration = BuildMaterialConfigurationIdentity(Consumer.StaticProperties, Environment,
+				Result.ActiveCollections, Result.Layout, *Result.Selection);
+			Result.MaterialIdentity = HashMaterialIdentity(Canonical, Result.TranslationIdentity.Configuration);
+			Result.Identity = BuildMaterialShaderMapIdentity(Result.MaterialIdentity, *Result.Selection, &Result.CompiledShaders);
+			Result.TranslationIdentity.Input = InputIdentity;
 			for (const auto& Collection : Result.ActiveCollections)
 			{
 				const auto Current = std::ranges::find(Consumer.Collections, Collection.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
@@ -257,7 +280,7 @@ namespace Durin::MaterialBuildPrivate
 			}
 			else
 			{
-				static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Consumer.StaticProperties, Environment, Result.Identity);
+				static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Consumer.StaticProperties, Environment, Result.Identity, Result.RequiredEntries);
 			}
 		}
 		else if (Result.Diagnostics.empty()) return {};
@@ -267,10 +290,11 @@ namespace Durin::MaterialBuildPrivate
 			if (Source.NodeId.A || Source.NodeId.B || Source.NodeId.C || !Source.NodeId.D || Source.NodeId.D > Consumer.Sources.size() || Source.ExpressionIndex >= Result.IR.Nodes.size()) return {};
 			Location.Ordinal = Source.NodeId.D - 1;
 			const auto Index = Source.ExpressionIndex; Source = Consumer.Sources[Source.NodeId.D - 1]; Source.ExpressionIndex = Index;
+			if (Product) Product.TranslationIdentity.Sources.push_back({Location.Ordinal, Index});
 		}
 		for (auto& D : Result.Diagnostics) if (!Remap(D, Consumer)) return {};
 		Result.CompilerIdentity = Consumer.Environment.CompilerIdentity; Result.Target = Consumer.Environment.Target; Result.PassContractVersion = Consumer.Environment.PassContractVersion;
-		Result.Quality = Consumer.Environment.Quality; Result.FeatureLevel = Consumer.Environment.FeatureLevel; Result.StaticBools = Consumer.Environment.StaticBools; Result.Dependencies = SelectMaterialCompilerDependencies(Consumer.Environment, Consumer.StaticProperties, Consumer.IR.Domain);
+		Result.Quality = Consumer.Environment.Quality; Result.FeatureLevel = Consumer.Environment.FeatureLevel; Result.StaticBools = Consumer.Environment.StaticBools;
 		return Product;
 	}
 }

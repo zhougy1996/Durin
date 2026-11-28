@@ -159,7 +159,7 @@ namespace Durin
 				return E.Shader.ShaderType == "FSkydomeMaterialShader";
 			});
 			if (Entry == Map.Entries.end()) return false;
-			const auto& Code = Map.CompiledShaders.at(Entry - Map.Entries.begin());
+			const FShaderCode& Code = Map.CompiledShaders.at(Entry - Map.Entries.begin());
 			auto Pipeline = std::make_shared<FSkyMaterialPipeline>();
 			Pipeline->Program = Program;
 			Pipeline->Layout = FCompiledSurfaceBindingLayout(Entry->Bindings);

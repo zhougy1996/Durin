@@ -59,12 +59,16 @@ namespace Durin::MaterialBuildPrivate
 				if (!Version || *Version != GetMaterialBuildVersion() || !Identity || !Input || Input->Identity != InputReference(*Identity)
 					|| Input->Values.size() != 1 || Input->Values.front().Name != "MIR" || FXxHash128::HashBuffer(Input->Values.front().Data.GetBytes()) != *Identity)
 					return Context.FailExecution("Material translation input identity is invalid.");
-				auto Decoded = DecodeTranslationInput(Input->Values.front().Data.GetBytes());
+				// The detached translator consumes the request's captured entry names. Source trees and
+				// backend options are bound by the consumer and never enter the translation cache key.
+				auto Selection = std::make_shared<FResolvedMaterialShaders>();
+				auto Decoded = DecodeTranslationInput(Input->Values.front().Data.GetBytes(), &Selection->Names);
+				for (const auto& Name : Selection->Names) Selection->Entries.try_emplace(Name);
 				if (!Decoded) return Context.FailExecution("Material translation input encoding is invalid.");
 				if (Context.IsCanceled()) return;
 				++Producers; if (GIsGameThreadIdInitialized && IsInGameThread()) ++GameThreadProducers;
 				const auto Begin = std::chrono::steady_clock::now();
-				auto Product = TranslatePreparedMaterialProgram(PrepareMaterialProgram(*Decoded));
+				auto Product = TranslatePreparedMaterialProgram(PrepareMaterialProgram(*Decoded, Selection));
 				if (!Product) for (auto& Diagnostic : Product.Diagnostics)
 					if (!Diagnostic.NodeId.IsValid() && (Diagnostic.LocationKind == EMaterialProgramDiagnosticLocationKind::Node || Diagnostic.LocationKind == EMaterialProgramDiagnosticLocationKind::Input))
 					{
@@ -83,7 +87,7 @@ namespace Durin::MaterialBuildPrivate
 					}
 				auto Encoded = EncodeTranslationProduct(Product, *Identity);
 				if (!Encoded) return Context.FailExecution("Material translation output exceeds its schema or resource bound.");
-				if (!DecodeTranslationProduct(Encoded->GetBytes(), *Identity, *Decoded)) return Context.FailExecution("Material translation output failed typed validation.");
+				if (!DecodeTranslationProduct(Encoded->GetBytes(), *Identity, *Decoded, Selection)) return Context.FailExecution("Material translation output failed typed validation.");
 				ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count());
 				Context.AddValue(FValueId::FromName("Product"), std::move(*Encoded));
 			}
@@ -93,9 +97,8 @@ namespace Durin::MaterialBuildPrivate
 			FBuildDefinition Definition;
 			std::shared_ptr<const FResolver> Resolver;
 		};
-		auto MakeRequest(const MIR::FCompilerInput& Input, std::shared_ptr<const FMaterialTranslationInput> Encoded = {}) -> std::optional<FRequest>
+		auto MakeRequest(std::shared_ptr<const FMaterialTranslationInput> Encoded) -> std::optional<FRequest>
 		{
-			if (!Encoded) Encoded = CaptureTranslationInput(Input);
 			if (!Encoded) return {};
 			FBuildDefinitionBuilder Builder("Material.Translate");
 			Builder.AddConstant("Generator", GetMaterialBuildVersion()).AddConstant("MIR", uint64(MIR::CurrentVersion))
@@ -104,16 +107,13 @@ namespace Durin::MaterialBuildPrivate
 			auto Definition = std::move(Builder).Build(); if (!Definition) return {};
 			return FRequest{std::move(*Definition), std::make_shared<FResolver>(std::move(Encoded))};
 		}
-		auto Assemble(const FBuildCompleteParams& Completion, FXxHash128 Identity, const MIR::FCompilerInput& Input) -> std::optional<FMaterialTranslatedProgram>
+		auto Assemble(const FBuildCompleteParams& Completion, FXxHash128 Identity, const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> std::optional<FMaterialTranslatedProgram>
 		{
 			const auto& Output = Completion.Output;
 			if (Output.GetSchema() != "Material.Translation" || Output.GetSchemaVersion() != TranslationSchema || Output.GetValues().size() != 1) return {};
 			const auto* Value = Output.FindValue(FValueId::FromName("Product")); if (!Value) return {};
-			auto Product = DecodeTranslationProduct(Value->GetData().GetBytes(), Identity, Input);
-			if (Product)
-			{
-				if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) ++Hits;
-			}
+			auto Product = DecodeTranslationProduct(Value->GetData().GetBytes(), Identity, Input, std::move(Selection));
+			if (Product && HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) ++Hits;
 			return Product;
 		}
 	}
@@ -125,32 +125,35 @@ namespace Durin::MaterialBuildPrivate
 	auto GetTranslationStats() -> FTranslationStats { return {Producers.load(), Resolutions.load(), Hits.load(), ProducerMicroseconds.load(), GameThreadProducers.load()}; }
 	auto SetTranslationServiceForTests(std::shared_ptr<IBuild> Service) -> void { Sessions.SetService(std::move(Service)); }
 	auto ReleaseTranslationSession() -> void { Sessions.Reset(); }
-	static auto SubmitValidatedTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, bool Force, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, bool Query, std::shared_ptr<const FMaterialTranslationInput> EncodedInput)
+	static auto SubmitValidatedTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, bool Query, std::shared_ptr<const FMaterialTranslationInput> EncodedInput, FMaterialShaderSelection Selection)
 		-> void;
-	auto TranslateMaterialInput(const MIR::FCompilerInput& Input, bool Force) -> FMaterialTranslatedProgram
+	auto TranslateMaterialInput(const MIR::FCompilerInput& Input) -> FMaterialTranslatedProgram
 	{
 		if (auto Error = ValidateMaterialCompileRequest(Input); !Error.empty()) return {.Diagnostics = {{.Message = std::move(Error)}}};
-		auto Encoded = CaptureTranslationInput(Input);
+		auto Selection = ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+		auto Encoded = CaptureTranslationInput(Input, Selection->Names);
 		if (!Encoded) return Failure("Material IR canonical bytes exceed the supported byte bound.");
 		FMaterialTranslatedProgram Product; FRequestOwner Owner;
-		SubmitValidatedTranslation(std::make_shared<const MIR::FCompilerInput>(Input), Force, Owner,
-			[&](auto Value) { Product = std::move(Value); }, true, std::move(Encoded));
+		SubmitValidatedTranslation(std::make_shared<const MIR::FCompilerInput>(Input), Owner,
+			[&](auto Value) { Product = std::move(Value); }, true, std::move(Encoded), std::move(Selection));
 		Owner.Wait();
 		return Product;
 	}
-	static auto SubmitValidatedTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, bool Force, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, bool Query, std::shared_ptr<const FMaterialTranslationInput> EncodedInput)
+	static auto SubmitValidatedTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, bool Query, std::shared_ptr<const FMaterialTranslationInput> EncodedInput, FMaterialShaderSelection Selection)
 		-> void
 	{
-		auto Request = MakeRequest(*Input, std::move(EncodedInput)); if (!Request) { Completion(Failure("Material snapshot exceeds the input limit.")); return; }
+		if (!Selection) Selection = ResolveMaterialShaders(Input->StaticProperties, Input->Environment, Input->IR.Domain);
+		if (!EncodedInput) EncodedInput = CaptureTranslationInput(*Input, Selection->Names);
+		auto Request = MakeRequest(std::move(EncodedInput)); if (!Request) { Completion(Failure("Material snapshot exceeds the input limit.")); return; }
 		auto Session = Sessions.Get(Request->Resolver);
-		Session.Build(Request->Definition, {}, Force || !Query ? EBuildPolicy::Build | EBuildPolicy::CacheStore : EBuildPolicy::Default, Owner, [Input, Force, &Owner, Completion = std::move(Completion), Query, Encoded = Request->Resolver->Encoded](FBuildCompleteParams Result) mutable {
+		Session.Build(Request->Definition, {}, !Query ? EBuildPolicy::Build | EBuildPolicy::CacheStore : EBuildPolicy::Default, Owner, [Input, Selection = std::move(Selection), &Owner, Completion = std::move(Completion), Query, Encoded = Request->Resolver->Encoded](FBuildCompleteParams Result) mutable {
 				if (Result.Status == EStatus::Ok)
 				{
-					if (auto Product = Assemble(Result, Encoded->Identity, *Input)) return Completion(std::move(*Product));
+					if (auto Product = Assemble(Result, Encoded->Identity, *Input, Selection)) return Completion(std::move(*Product));
 					if (Query && HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQueryHit))
 					{
 						// Retry ownership joins the same owner; only the final typed callback is delivered.
-						SubmitValidatedTranslation(Input, Force, Owner, std::move(Completion), false, Encoded);
+						SubmitValidatedTranslation(Input, Owner, std::move(Completion), false, Encoded, Selection);
 						return;
 					}
 				}
@@ -166,12 +169,12 @@ namespace Durin::MaterialBuildPrivate
 				Completion(Failure(Diagnostic.empty() ? "Material IR version, node count, or surface output count is invalid."
 					: std::move(Diagnostic))); });
 	}
-	auto SubmitTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, bool Force, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, bool Query, std::shared_ptr<const FMaterialTranslationInput> EncodedInput)
+	auto SubmitTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, std::shared_ptr<const FMaterialTranslationInput> EncodedInput, FMaterialShaderSelection Selection)
 		-> void
 	{
 		const auto Error = ValidateMaterialCompileRequest(*Input);
 		if (!Error.empty()) { Completion(Failure(Error)); return; }
-		SubmitValidatedTranslation(std::move(Input), Force, Owner, std::move(Completion), Query, std::move(EncodedInput));
+		SubmitValidatedTranslation(std::move(Input), Owner, std::move(Completion), true, std::move(EncodedInput), std::move(Selection));
 	}
 
 }

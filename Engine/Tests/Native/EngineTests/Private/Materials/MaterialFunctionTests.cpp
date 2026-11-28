@@ -1153,7 +1153,7 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
-	const auto Compiled = MIR::Compile(Input, true);
+	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "" : Compiled.Diagnostics[0].Message);
 	EXPECT_EQ(Compiled.GetShaderMap().Layout.ResourceFieldCount, 1u);
 	EXPECT_FALSE(Compiled.GetShaderMap().CompiledShaders.empty());

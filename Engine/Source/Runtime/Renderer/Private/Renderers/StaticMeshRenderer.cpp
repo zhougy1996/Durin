@@ -362,7 +362,6 @@ namespace Durin
 				[this, &Material, &Processor, &Batch, bShadowDepth]() -> FShaderMapResult {
 					FState::FShaderMapPayload Candidate;
 					FShaderCompileOptions Options;
-					Options.bForceRecompile = Coordinator.ShouldForceShaderRecompile_RenderThread();
 					ERenderResourceCreateErrorCategory FailureCategory;
 					const auto Result = Processor.PrepareShaders(Batch, Material.CompiledProgram.get(), Options, Candidate, &FailureCategory);
 					if (Profiling::AreStartupDiagnosticsEnabled() && bShadowDepth && GRenderFrameCounterRenderThread <= 5)

@@ -49,19 +49,21 @@ namespace Durin
 				}
 			};
 			auto Work = std::make_shared<FMaterialCookWork>();
-			std::vector<std::shared_ptr<const MIR::FCompilerInput>> Inputs;
+			struct FCookInput { std::shared_ptr<const MIR::FCompilerInput> Graph; FMaterialShaderSelection Selection; };
+			std::vector<FCookInput> Inputs;
 			std::vector<FMaterialFunctionOwnerStamp> FunctionOwners;
 			Work->Results.resize(Configurations->size());
 			for (const auto& Configuration : *Configurations) {
 				if (Context.CheckCancellation()) return;
 				FMaterialCompilerEnvironment Environment;
-				if (auto Built = BuildMaterialCompilerEnvironment(Environment, Material, Configuration, Target->GetCookedShaderTarget()); !Built) {
+				FMaterialShaderSelection Selection;
+				if (auto Built = BuildMaterialCompilerEnvironment(Environment, Material, Configuration, Target->GetCookedShaderTarget(), Selection); !Built) {
 					Context.Result = {EObjectCookError::Preparation, Built.error()}; return;
 				}
-				auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment));
+				auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
 				if (!Snapshot) { Context.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")}; return; }
 				FunctionOwners.insert(FunctionOwners.end(), Snapshot.Snapshot->FunctionOwners.begin(), Snapshot.Snapshot->FunctionOwners.end());
-				Inputs.push_back(std::make_shared<const MIR::FCompilerInput>(std::move(Snapshot.Snapshot->Input)));
+				Inputs.push_back({std::make_shared<const MIR::FCompilerInput>(std::move(Snapshot.Snapshot->Input)), std::move(Selection)});
 			}
 			struct FOwnerStamp { FObjectKey Owner; uint64 Authored; };
 			std::vector<FOwnerStamp> Owners;
@@ -104,8 +106,8 @@ namespace Durin
 				return true;
 			};
 			for (size_t Index = 0; Index < Inputs.size(); ++Index) {
-				auto Submitted = MaterialBuildPrivate::FMaterialCompilation::Compile(Inputs[Index],
-					{.IsCancellationRequested = [Weak = std::weak_ptr(Work)] { auto Owner = Weak.lock(); return !Owner || Owner->Cancellation.IsCanceled(); }},
+				auto Submitted = MaterialBuildPrivate::FMaterialCompilation::Compile(Inputs[Index].Graph,
+					{.IsCancellationRequested = [Weak = std::weak_ptr(Work)] { auto Owner = Weak.lock(); return !Owner || Owner->Cancellation.IsCanceled(); }, .Selection = Inputs[Index].Selection},
 					[Work, Index](MaterialBuildPrivate::FMaterialBuildResult Build) {
 						const auto& Result = Build.Output;
 						std::lock_guard Lock(Work->Mutex);
@@ -219,11 +221,12 @@ namespace Durin
 		{
 			Resource = GetCompilationResource(ProgramCandidate->FeatureLevel, ProgramCandidate->Quality, true);
 			CompilationState.SelectedResource = Resource;
-			Resource->RequestedInput = CaptureCompilationInputStamp();
+			Resource->RequestedInput = CaptureCompilationInputStamp(*Resource);
 		}
 		const auto Validated = ValidatePreparedMaterialProgram(PayloadProperties, std::move(ProgramCandidate));
 		if (!Validated) return std::unexpected(Validated.error());
 		ProgramCandidate = *Validated;
+		Resource->ClearAcceptedProgram();
 		Resource->CompiledProgram = std::move(ProgramCandidate);
 		Resource->AcceptedProperties = PayloadProperties;
 		if (Resource == CompilationState.SelectedResource) Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));

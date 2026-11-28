@@ -568,7 +568,7 @@ namespace Durin
 		const auto* Pipeline = (*Found)->Slot.Resolve(Coordinator.GetGeneration_RenderThread(), [&]() -> FResult {
 			FState::FMaterialPipeline Candidate;
 			Candidate.Vertex = Vertex;
-			const auto& Code = Map.CompiledShaders[0];
+			const FShaderCode& Code = Map.CompiledShaders[0];
 			auto Desc = FRHIShaderCreateDesc::Create("FPostProcessMaterialShader", Code.Frequency, Code.Code, Code.CodeHash);
 			Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str());
 			Candidate.Fragment = GDynamicRHI->RHICreateShader(Desc);

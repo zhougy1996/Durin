@@ -66,11 +66,13 @@ namespace Durin
 			}
 			const FMaterialCookConfiguration Configuration{EMaterialQualityLevel(Quality), ERHIFeatureLevel(Level)};
 			FMaterialCompilerEnvironment Environment;
-			if (auto Built = BuildMaterialCompilerEnvironment(Environment, *this, Configuration, Target->GetCookedShaderTarget()); !Built) {
+			FMaterialShaderSelection Selection;
+			if (auto Built = BuildMaterialCompilerEnvironment(Environment, *this, Configuration, Target->GetCookedShaderTarget(), Selection); !Built) {
 				Context.Result = {EObjectCookError::Preparation, Built.error()}; return;
 			}
 			// The package and its imports already identify authored data. Hash only the external compiler inputs here.
-			const auto Identity = BuildMaterialProgramIdentity(Resolved.Properties, Environment, {}, {}, {}, Root->GetDomain());
+			const auto ConfigHash = BuildMaterialConfigurationIdentity(Resolved.Properties, Environment, {}, {}, *Selection);
+			const auto Identity = BuildMaterialShaderMapIdentity(HashMaterialIdentity({}, ConfigHash), *Selection, nullptr);
 			Inputs.WriteHash128(Identity.Digest);
 		}
 		if (!Reader.IsAtEnd()) { Context.Result = {EObjectCookError::InvalidInput, "Trailing material Cook configurations."}; return; }

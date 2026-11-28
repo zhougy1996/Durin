@@ -377,10 +377,10 @@ generations or clearing exact native PSO cache entries.
 
 Renderer owns these development commands:
 
-- `renderer.reload-shaders changed` advances shader generation and lets normal
-  dependency fingerprints select changed output on next demand.
-- `renderer.reload-shaders all` advances shader generation and forces
-  compilation for each next-demanded shader candidate.
+- `renderer.reload-shaders changed` advances shader generation and uses changed dependencies
+  to find affected materials and shader entries.
+- `renderer.reload-shaders all` advances shader generation and refreshes all loaded
+  compilable materials. Both modes reuse current translations, shader maps and stage bytecode.
 - `renderer.retry-resources` advances manual generation for eligible failed
   shader/content preparation; it does not recover native resource failures.
 

@@ -43,7 +43,6 @@ namespace Durin
 	{
 		bool bRetainedHit = false;
 		bool bSharedCompilation = false;
-		bool bForced = false;
 	};
 
 	struct FMaterialCompileRequest;
@@ -123,10 +122,11 @@ namespace Durin
 	ENGINE_API auto GetMaterialCompilationStatistics()
 		-> FMaterialCompilationStatistics;
 
+	enum class EMaterialShaderReloadScope : uint8 { None, Changed, All };
 	// Thread-safe reload notification; object discovery and requests remain GameThread-only.
-	ENGINE_API auto NotifyMaterialShaderReload(bool bForceRecompile) -> void;
+	ENGINE_API auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void;
 	ENGINE_API auto RequestMaterialRecompile(
-		DMaterialInterface& Material, bool bForceRecompile = false) -> bool;
+		DMaterialInterface& Material) -> bool;
 
 	namespace Private
 	{
@@ -138,7 +138,7 @@ namespace Durin
 			ENGINE_API static auto Submit(
 				DMaterialInterface& Material,
 				MIR::FCompilerInput Input,
-				bool bForceRecompile, FObjectCacheContext* Context = nullptr,
+				FObjectCacheContext* Context = nullptr,
 				std::shared_ptr<FMaterialResource> Resource = {}) -> bool;
 			ENGINE_API static auto Admit(
 				DMaterialInterface& Material,
@@ -146,9 +146,11 @@ namespace Durin
 			ENGINE_API static auto MarkCanceled(DMaterialInterface& Material) -> void;
 			ENGINE_API static auto SubmitScheduledEdit(DMaterialInterface& Material) -> void;
 			ENGINE_API static auto RequestCurrent(
-				DMaterialInterface& Material, bool bForceRecompile, FObjectCacheContext* Context = nullptr) -> bool;
+				DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> bool;
 		private:
 			friend class Durin::DMaterialInterface;
+			static auto SubmitRequest(DMaterialInterface& Material, std::shared_ptr<FMaterialCompileRequest> Request,
+				FObjectCacheContext* Context) -> bool;
 			static auto ResetRequest(DMaterialInterface& Material, const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		};
 	}

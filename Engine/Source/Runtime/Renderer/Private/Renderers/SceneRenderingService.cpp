@@ -252,7 +252,7 @@ namespace Durin
 			Cause,
 			{
 				.InvalidateShaderResources =
-					[](bool bForce) { CompileGlobalShaderMap(bForce); },
+					CompileGlobalShaderMap,
 				.ReleaseDeviceResources =
 					[this] {
 						ReleaseDeviceResources_RenderThread();

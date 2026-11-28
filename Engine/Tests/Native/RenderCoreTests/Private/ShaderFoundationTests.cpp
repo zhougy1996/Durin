@@ -577,8 +577,8 @@ namespace Durin
 				.EntryPoint = std::string(Type->GetEntryPoint()), .Target = Accepted->Target, .Frequency = Type->GetFrequency(),
 				.PassContractVersion = CurrentMaterialPassContractVersion}});
 		Accepted->CompiledShaders = {
-			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51),
-			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52)};
+			{MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51), std::string(VertexType.GetName())},
+			{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52), std::string(FragmentType.GetName())}};
 		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,
 			.VertexFactoryType = &VertexFactoryType, .MeshPassKey = 1, .ShaderTypes = TypesA,
 			.AcceptedMap = Accepted, .bCreateRHIShaders = false};
@@ -609,7 +609,7 @@ namespace Durin
 		const FMeshMaterialShaderMapIdentity Identity{.ProgramIdentity = Accepted->ShaderMapId};
 		Accepted->Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(FragmentType.GetName()),
 			.EntryPoint = "fragmentMain", .Target = Accepted->Target, .Frequency = EShaderFrequency::Fragment}});
-		Accepted->CompiledShaders = {MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 61)};
+		Accepted->CompiledShaders = {{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 61), std::string(FragmentType.GetName())}};
 		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,
 			.ShaderTypes = Types, .AcceptedMap = Accepted, .bCreateRHIShaders = false};
 		FMeshMaterialShaderMap Map;
@@ -1752,7 +1752,7 @@ namespace Durin
 		EXPECT_EQ(Attempts, 1u);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		// A preparation epoch can change without the slot's render generation changing.
-		InvalidateShaderMapPreparations(false);
+		InvalidateShaderMapPreparations();
 		EXPECT_EQ(Slot.Resolve({}, Factory, Report), nullptr);
 		EXPECT_EQ(Attempts, 2u);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
@@ -1849,7 +1849,7 @@ namespace Durin
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		ASSERT_FALSE(Backend.Stub->Priorities.empty());
 		EXPECT_EQ(Backend.Stub->Priorities.back(), EShaderBuildPriority::High);
-		InvalidateShaderMapPreparations(false);
+		InvalidateShaderMapPreparations();
 		{
 			FPreparedShaderMapScope Capture;
 			FShaderMapBase Map;
@@ -1880,7 +1880,7 @@ namespace Durin
 		EXPECT_TRUE(Preparation.Poll().value_or(false));
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		InvalidateShaderMapPreparations(false);
+		InvalidateShaderMapPreparations();
 		EXPECT_FALSE(Preparation.Poll().has_value());
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		First = std::make_unique<FShaderProgramRegistration>("IncrementalPreparation", "First",
@@ -1962,7 +1962,7 @@ namespace Durin
 		EXPECT_EQ(Diagnostics, 1u);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		InvalidateShaderMapPreparations(false);
+		InvalidateShaderMapPreparations();
 		Backend.Stub->DeferMounted = false;
 		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
 		OnRenderThread([&] {
@@ -2133,7 +2133,7 @@ namespace Durin
 			ASSERT_TRUE(Fragment);
 			EXPECT_FALSE(Fragment.GetPipelineLayout().BindingLayouts.empty());
 			Backend.Stub->DeferMounted = true;
-			CompileGlobalShaderMap(true);
+			CompileGlobalShaderMap();
 			Map.ProcessCompilationResults_RenderThread();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Original.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), Fragment.GetShader());
@@ -2150,18 +2150,18 @@ namespace Durin
 			Backend.Stub->DeferMounted = false;
 			const auto GoodOutput = Backend.Stub->Completion;
 			Backend.Stub->Completion = FShaderCompilerOutput::Failure("failed replacement");
-			InvalidateShaderMapPreparations(false);
+			InvalidateShaderMapPreparations();
 			CompileGlobalShaderMap();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
 			Backend.Stub->Completion.Status = EShaderBuildStatus::Canceled;
-			CompileGlobalShaderMap(true);
+			CompileGlobalShaderMap();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
 			EXPECT_EQ(Backend.Stub->Compiles, 4u);
 			// The first section can initialize, but the later one rejects the two-stage output.
 			FGlobalShaderSetRegistration Partial("Tests", "Tests.VertexOnly", EShaderRequestEligibility::GameAndEditor, {&Type});
 			Backend.Stub->Completion = GoodOutput;
-			CompileGlobalShaderMap(true);
+			CompileGlobalShaderMap();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
 			Map.Shutdown_RenderThread();

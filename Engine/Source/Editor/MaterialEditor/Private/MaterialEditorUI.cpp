@@ -75,10 +75,9 @@ namespace Durin::MaterialEditor
 			const auto Debug = Material->GetMaterialCompileDebugInfo();
 			ImGui::Text("Request: %llu; target: %s", static_cast<unsigned long long>(Debug.RequestId),
 				Debug.Target.empty() ? "n/a" : Debug.Target.c_str());
-			ImGui::Text("Retained hit: %s; shared: %s; forced: %s",
+			ImGui::Text("Retained hit: %s; shared: %s",
 				Debug.CacheInfo.bRetainedHit ? "yes" : "no",
-				Debug.CacheInfo.bSharedCompilation ? "yes" : "no",
-				Debug.CacheInfo.bForced ? "yes" : "no");
+				Debug.CacheInfo.bSharedCompilation ? "yes" : "no");
 			const FMaterialProgramStatistics Statistics =
 				GetMaterialProgramStatistics(*Material);
 			const FLoadedMaterialFamilyStatistics Family =

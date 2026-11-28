@@ -21,6 +21,7 @@
 namespace Durin
 {
 	struct FMaterialProgramPreparationState;
+	struct FResolvedMaterialShaders;
 	class IRendererModule;
 	class FObjectCacheContext;
 	struct FAssetCompileProcessParams;
@@ -118,12 +119,16 @@ namespace Durin
 		const FMaterialCompilationConfiguration Configuration;
 		FWeakObjectPtr Material;
 		std::shared_ptr<const FMaterialProgram> CompiledProgram;
+		std::shared_ptr<const MIR::FCompilerInput> AcceptedGraphInput;
+		FXxHash128 AcceptedInputIdentity{};
 		std::optional<FMaterialStaticProperties> AcceptedProperties;
 		FMaterialCompilationInputStamp RequestedInput;
 		std::weak_ptr<const FMaterialCompileRequest> Compilation;
 		std::shared_ptr<FMaterialProgramPreparationState> CookedPreparation;
 		uint64 CompiledRevision = 0;
 		uint64 CompiledDependencyRevision = 0;
+		uint64 ShaderDependencyGeneration = 1;
+		uint64 LastShaderDependencyCheck = 0;
 		uint64 RequestId = 0;
 		EMaterialCompileState Outcome = EMaterialCompileState::NeverRequested;
 		FMaterialCompileCacheInfo CacheInfo;
@@ -137,6 +142,8 @@ namespace Durin
 		auto ClearAcceptedProgram() -> void
 		{
 			CompiledProgram.reset();
+			AcceptedGraphInput.reset();
+			AcceptedInputIdentity = {};
 			AcceptedProperties.reset();
 		}
 	};
@@ -291,9 +298,9 @@ namespace Durin
 		ENGINE_API auto AdoptParentRuntimeProgram() -> bool;
 		FBulkData CookedProgramData;
 		ENGINE_API auto RequestProgramCompile(
-			bool bForceRecompile = false, FObjectCacheContext* Context = nullptr,
+			FObjectCacheContext* Context = nullptr,
 			std::optional<FMaterialCompilerEnvironment> RequestedEnvironment = std::nullopt,
-			std::shared_ptr<FMaterialResource> Resource = {}) -> bool;
+			std::shared_ptr<FMaterialResource> Resource = {}, std::shared_ptr<const FResolvedMaterialShaders> Selection = {}) -> bool;
 		// Invalidates authored dependencies before requesting detached replacements.
 		ENGINE_API auto InvalidateMaterialCompilation(bool bIncludeSelf = true,
 			bool bOnlyIfShaderChanged = false, FObjectCacheContext* Context = nullptr) -> void;
@@ -315,13 +322,14 @@ namespace Durin
 		auto ReleaseCompilationResources() -> void;
 		auto PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool;
 		auto CancelResourceCompilation() -> void;
-		auto HasResourceRenderReferences() const -> bool;
+		auto RefreshShaderDependencies(FMaterialResource& Resource) const -> void;
+		auto ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void;
 		auto ValidatePreparedMaterialProgram(const FMaterialStaticProperties& Properties,
 			std::shared_ptr<const FMaterialProgram> Program) -> std::expected<std::shared_ptr<const FMaterialProgram>, std::string>;
 		friend class FShaderCompilingManager;
 		friend ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface&) -> bool;
 		auto GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>;
-		auto CaptureCompilationInputStamp() const -> FMaterialCompilationInputStamp;
+		auto CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp;
 		auto PollResourcePreparation(const std::shared_ptr<FMaterialResource>& Resource, bool Synchronous) -> void;
 		auto GetResourceCompileStatus(const std::shared_ptr<FMaterialResource>& Resource) const -> FMaterialCompileStatus;
 		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;

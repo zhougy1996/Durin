@@ -1,0 +1,13 @@
+#pragma once
+#include "Materials/MaterialInterface.h"
+
+namespace Durin::MaterialReload
+{
+	// Game-thread subscriptions cover the accepted map and any replacement in flight.
+	auto Track(const std::shared_ptr<FMaterialResource>& Resource) -> void;
+	auto TrackFailedEnvironment(const std::shared_ptr<FMaterialResource>& Resource) -> void;
+	auto Forget(FMaterialResource& Resource) -> void;
+	auto AreCurrent(const std::string& Target, std::span<const FMaterialCompilerDependency> Dependencies) -> bool;
+	auto Discover() -> void;
+	auto TakeAffected() -> std::vector<std::weak_ptr<FMaterialResource>>;
+}

@@ -19,17 +19,23 @@ namespace Durin
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		std::vector<FShaderCode> CompiledShaders;
+		std::vector<FMaterialCompiledShader> CompiledShaders;
 		FMaterialProgramIdentity ShaderMapId;
 		std::string CompilerIdentity;
 		std::string Target;
 		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
 		FMaterialShaderEntrySet RequiredEntries = GetDefaultMaterialShaderEntries();
 		std::shared_ptr<const FMaterialProgramDebugData> DebugData;
+		FXxHash128 MaterialIdentity{};
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
+		auto FindCompiledShader(std::string_view ShaderType) const -> const FMaterialCompiledShader*
+		{
+			const auto It = std::ranges::find(CompiledShaders, ShaderType, &FMaterialCompiledShader::ShaderType);
+			return It == CompiledShaders.end() ? nullptr : &*It;
+		}
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialProgramIdentity;

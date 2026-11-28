@@ -10,7 +10,7 @@ namespace Durin
 {
 	class FGlobalShaderMap;
 	// Startup joins the required jobs. Render-thread reloads leave the current map available.
-	ENGINE_API void CompileGlobalShaderMap(bool bForceRecompile = false);
+	ENGINE_API void CompileGlobalShaderMap();
 	class FGlobalShaderType;
 
 	// Registers one exact Global Shader set for deterministic target inventory.
@@ -150,7 +150,7 @@ namespace Durin
 		ENGINE_API auto Shutdown_RenderThread() -> void;
 
 	private:
-		friend ENGINE_API void CompileGlobalShaderMap(bool bForceRecompile);
+		friend ENGINE_API void CompileGlobalShaderMap();
 		template<typename ShaderType> friend class TShaderMapRef;
 		ENGINE_API auto FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>;
 		struct FCompilation;

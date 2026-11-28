@@ -383,8 +383,18 @@ namespace Durin
 		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
 		std::vector<FMaterialShaderEntryRequest> Entries;
 	};
+	struct FMaterialCompiledShader : FShaderCode
+	{
+		std::string ShaderType;
+		FXxHash128 DependencyHash{};
+		FXxHash128 InputHash{};
+	};
+
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
 		FMaterialProgramIdentity Identity, std::string_view Target, std::span<const FShaderCode> Stages)
+		-> FMaterialLayoutValidationResult;
+	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
+		FMaterialProgramIdentity Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
@@ -392,11 +402,19 @@ namespace Durin
 
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
 	class FMaterialShaderMap;
+	struct FMaterialTranslationSourceIndex { uint32 Ordinal, ExpressionIndex; };
+	struct FMaterialTranslationIdentity
+	{
+		FXxHash128 Input{};
+		FXxHash128 Configuration{};
+		std::vector<FMaterialTranslationSourceIndex> Sources;
+	};
 	// Editor observations are retained separately and absent from cooked programs.
 	struct FMaterialProgramDebugData
 	{
 		MIR::FModule IR;
 		std::string GeneratedSource;
+		FMaterialTranslationIdentity Translation;
 	};
 	// Immutable program shared by material resources and render proxies.
 	// Shader code lives in ShaderMap; defaults are bound from the root material.
@@ -501,12 +519,17 @@ namespace Durin
 		std::span<const FMaterialParameterCollectionLayout> Collections = {},
 		const FMaterialShaderEntrySet& RequiredEntries = GetDefaultMaterialShaderEntries())
 		-> FMaterialLayoutValidationResult;
+	[[nodiscard]] ENGINE_API auto ValidateMaterialCompiledStages(
+		std::span<const FMaterialCompiledShader> Stages, const FMaterialRenderLayout& Layout,
+		const FMaterialCompilerResourceLimits& Limits = {},
+		std::span<const FMaterialParameterCollectionLayout> Collections = {},
+		const FMaterialShaderEntrySet& RequiredEntries = GetDefaultMaterialShaderEntries())
+		-> FMaterialLayoutValidationResult;
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
 		const MIR::FModule& IR) -> FMaterialSourceGenerationResult;
 	namespace MIR
 	{
-		ENGINE_API auto Compile(const FCompilerInput& Input,
-			bool bForceRecompile = false) -> FMaterialCompilerResult;
+		ENGINE_API auto Compile(const FCompilerInput& Input) -> FMaterialCompilerResult;
 	}
 }
 

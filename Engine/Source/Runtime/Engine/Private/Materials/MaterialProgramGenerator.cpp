@@ -1,5 +1,8 @@
 #include "Shader/MaterialShader.h"
 #include "MaterialPreparedProgram.h"
+#include "MaterialCompileTestSupport.h"
+#include "Templates/AtomicSharedPtr.h"
+#include "Hash/CanonicalHash.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -10,6 +13,23 @@
 
 namespace Durin
 {
+	static TAtomicSharedPtr<const std::function<void(std::string_view)>> SlangGenerationHook;
+	namespace MaterialBuildPrivate
+	{
+		static TAtomicSharedPtr<const std::function<void(ETranslationStep)>> TranslationStepHook;
+		auto SetTranslationStepHookForTests(std::function<void(ETranslationStep)> Hook) -> void
+		{
+			TranslationStepHook.Store(Hook ? std::make_shared<const std::function<void(ETranslationStep)>>(std::move(Hook)) : nullptr);
+		}
+		auto TraceTranslationStep(ETranslationStep Step) -> void
+		{
+			if (const auto Hook = TranslationStepHook.Load()) (*Hook)(Step);
+		}
+	}
+	auto MaterialBuildPrivate::SetMaterialSlangGenerationHookForTests(std::function<void(std::string_view)> Hook) -> void
+	{
+		SlangGenerationHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
+	}
 	namespace
 	{
 		auto UsesAuthoredSpecular(const MIR::FModule& IR) -> bool
@@ -128,6 +148,7 @@ namespace Durin
 
     auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>
     {
+		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ValidateDomain);
         for (const auto& Node : IR.Nodes)
         {
 			if ((Node.Opcode == EMaterialProgramOpcode::SceneTexture || Node.Opcode == EMaterialProgramOpcode::SceneDepth) && IR.Domain != EMaterialDomain::PostProcess)
@@ -147,13 +168,17 @@ namespace Durin
 		const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
 		std::string& OutSource, std::optional<EMaterialEvaluationStage> StageFilter = {}, const FMaterialShaderEntryDescriptor* Entry = nullptr,
-		const FMaterialShaderEntrySet* Selected = nullptr) -> std::expected<void, std::string>
+		const FMaterialShaderEntrySet* Selected = nullptr, bool ValidatedTranslation = false) -> std::expected<void, std::string>
 	{
 		OutSource.clear();
-		if (IR.bAggregateAttributes || std::ranges::any_of(IR.Nodes, [](const auto& Node) {
-			return Node.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes;
-		})) return std::unexpected("Material source generation requires lowered property roots; normalize aggregate attributes first.");
-		if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain) return Domain;
+		if (const auto Hook = SlangGenerationHook.Load()) (*Hook)(Entry ? Entry->Name : std::string_view{});
+		if (!ValidatedTranslation)
+		{
+			if (IR.bAggregateAttributes || std::ranges::any_of(IR.Nodes, [](const auto& Node) {
+				return Node.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes;
+			})) return std::unexpected("Material source generation requires lowered property roots; normalize aggregate attributes first.");
+			if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain) return Domain;
+		}
 		if (IR.Version != MIR::CurrentVersion
 			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
 		{
@@ -737,6 +762,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	auto MIR::Validate(const MIR::FModule& IR, std::span<const FMaterialCompilerParameterDeclaration> Parameters)
 		-> FMaterialProgramValidationResult
 	{
+		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ValidateIR);
 		FMaterialProgramValidationResult Result;
 		std::set<FMaterialFieldKey> ParameterIds;
 		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
@@ -1040,7 +1066,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			Artifact.CompiledShaders, Artifact.Layout, {}, Result.ActiveCollections, Artifact.RequiredEntries);
 	}
 
-	auto ValidateMaterialStageSequence(std::span<const FShaderCode> Stages,
+	static auto CheckMaterialStageSequence(const auto& Stages,
 		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
 		const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult
@@ -1064,14 +1090,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return {};
 	}
 
-	auto ValidateMaterialCompiledStages(std::span<const FShaderCode> Stages,
+	static auto CheckMaterialCompiledStages(const auto& Stages,
 		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
 		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialShaderEntrySet& RequiredEntries)
 		-> FMaterialLayoutValidationResult
 	{
 		auto Entries = RequiredEntries;
 		std::ranges::sort(Entries);
-		if (auto Sequence = ValidateMaterialStageSequence(Stages, Layout, Limits, Entries); !Sequence) return Sequence;
+		if (auto Sequence = CheckMaterialStageSequence(Stages, Layout, Limits, Entries); !Sequence) return Sequence;
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = *FindMaterialShaderEntry(Entries[Index]);
@@ -1081,10 +1107,29 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return {};
 	}
 
-	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialPreparedProgram
+	auto ValidateMaterialCompiledStages(std::span<const FShaderCode> Stages,
+		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
+		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialShaderEntrySet& RequiredEntries)
+		-> FMaterialLayoutValidationResult
+	{ return CheckMaterialCompiledStages(Stages, Layout, Limits, Collections, RequiredEntries); }
+
+	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages,
+		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
+		const FMaterialShaderEntrySet& OrderedEntries)
+		-> FMaterialLayoutValidationResult
+	{ return CheckMaterialStageSequence(Stages, Layout, Limits, OrderedEntries); }
+
+	auto ValidateMaterialCompiledStages(std::span<const FMaterialCompiledShader> Stages,
+		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
+		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialShaderEntrySet& RequiredEntries)
+		-> FMaterialLayoutValidationResult
+	{ return CheckMaterialCompiledStages(Stages, Layout, Limits, Collections, RequiredEntries); }
+
+	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> FMaterialPreparedProgram
 	{
 		FMaterialPreparedProgram Prepared;
-		Prepared.Normalized = MIR::Normalize(Input);
+		Prepared.Normalized = MIR::Normalize(Input, *Selection);
+		Prepared.Selection = std::move(Selection);
 		Prepared.StaticProperties = Input.StaticProperties;
 		Prepared.Environment = Input.Environment;
 		return Prepared;
@@ -1095,6 +1140,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	auto TranslatePreparedMaterialProgram(const FMaterialPreparedProgram& Input)
 		-> FMaterialTranslatedProgram
 	{
+		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::Translate);
 		FMaterialTranslatedProgram Translation;
 		Translation.StaticProperties = Input.StaticProperties;
 		Translation.ResourceLimits = Input.Environment.ResourceLimits;
@@ -1103,7 +1149,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.CompilerIdentity = Input.Environment.CompilerIdentity;
 		Result.Target = Input.Environment.Target;
 		Result.PassContractVersion = Input.Environment.PassContractVersion;
-		Result.RequiredEntries = SelectMaterialShaderEntries(Input.StaticProperties, Input.Environment.bIncludeEditorPasses, Input.Normalized.IR.Domain, &Input.Environment);
+		Result.Selection = Input.Selection ? Input.Selection : ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.Normalized.IR.Domain);
+		Result.RequiredEntries = Result.Selection->Names;
 		Result.Quality = Input.Environment.Quality;
 		Result.FeatureLevel = Input.Environment.FeatureLevel;
 		Result.StaticBools = Input.Environment.StaticBools;
@@ -1126,8 +1173,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.ActiveCollections = Normalized.ActiveCollections;
 		Result.Layout = Normalized.Layout;
 		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout,
-			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity);
-		Result.Dependencies = SelectMaterialCompilerDependencies(Input.Environment, Input.StaticProperties, Result.IR.Domain);
+			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries);
 		auto Generated = GenerateMaterialProgramSlangImpl(Result.IR, Result.Layout, Result.ActiveCollections, Result.GeneratedSource,
 			{}, nullptr, &Result.RequiredEntries);
 		if (!Generated)
@@ -1140,20 +1186,20 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	}
 
 	static auto MakeCommonMaterialShaderRequest(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile, const FMaterialShaderEntryDescriptor* Entry = nullptr) -> FGeneratedShaderCompileRequest
+		const FMaterialShaderEntryDescriptor* Entry = nullptr) -> FGeneratedShaderCompileRequest
 	{
 		FGeneratedShaderCompileRequest Request;
 		Request.Target = Translation.Target == "metal-library-1" ? MetalLibraryShaderTarget
 			: Translation.Target == "metal-msl-2.0" ? MetalShaderTarget : VulkanShaderTarget;
 		Request.AllowedImportVirtualPrefixes = {"/Engine/"};
-		Request.bForceRecompile = bForceRecompile;
+
 		Request.MaximumOutputBytes = 8ull * 1024 * 1024;
-		const auto ManifestOptions = MakeMaterialShaderCompileOptions(Request.Target, {.OpacityMaskThreshold = 0.5f});
-		const auto SourceRoots = GetMaterialShaderSourceRoots(Entry);
-		for (const auto& Dependency : Translation.Dependencies)
+		const auto& ManifestOptions = Translation.Selection->ManifestOptions;
+		const auto& Trees = Entry ? Translation.Selection->Entries.at(std::string(Entry->ShaderType)).SourceTrees : Translation.Selection->SourceTrees;
+		for (const auto Index : Trees)
 		{
-			const bool IsMaterialEnvironment = Dependency.VirtualPath == "/Engine/MaterialCompilerEnvironment";
-			if (!IsMaterialEnvironment && !std::ranges::contains(SourceRoots, Dependency.VirtualPath)) continue;
+			const auto& Dependency = Translation.Selection->Dependencies[Index];
+			const bool IsMaterialEnvironment = Dependency.VirtualPath == MaterialEnvironmentPath;
 			FShaderSourceTreeDescription Tree;
 			Tree.VirtualPath = Dependency.VirtualPath;
 			Tree.ContentHash = Dependency.ContentHash;
@@ -1167,14 +1213,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Request;
 	}
 
-	auto MakeMaterialShaderCompileRequest(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile) -> FGeneratedShaderCompileRequest
+	auto MakeMaterialShaderCompileRequest(const FMaterialTranslatedProgram& Translation) -> FGeneratedShaderCompileRequest
 	{
 		if (!Translation) return {};
-		auto Request = MakeCommonMaterialShaderRequest(Translation, bForceRecompile);
+		auto Request = MakeCommonMaterialShaderRequest(Translation);
 		Request.VirtualPath = "/Generated/Materials/" + Translation.Identity.ToString();
-		Request.Source = Translation.GeneratedSource;
-		Request.Macros = MakeMaterialShaderCompileOptions(Request.Target, CanonicalizeMaterialShaderProperties(Translation.StaticProperties)).Macros;
+		Request.Source = Translation.RetainedTranslation ? Translation.RetainedTranslation->GeneratedSource : Translation.GeneratedSource;
+		Request.Macros = MakeMaterialShaderMacroOptions(Request.Target, CanonicalizeMaterialShaderProperties(Translation.StaticProperties)).Macros;
 		auto OrderedEntries = Translation.RequiredEntries;
 		std::ranges::sort(OrderedEntries);
 		for (const auto& Name : OrderedEntries)
@@ -1186,56 +1231,111 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Request;
 	}
 
-	auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation,
-		bool bForceRecompile) -> std::vector<FGeneratedShaderCompileRequest>
+	static auto GenerateStageRequest(const FMaterialTranslatedProgram& Translation, const FMaterialShaderEntryRequest& Contract) -> std::optional<FGeneratedShaderCompileRequest>
+	{
+		const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
+		if (!Descriptor) return {};
+		const bool Vertex = Descriptor->Frequency == EShaderFrequency::Vertex;
+		auto Projected = Translation.GetIR();
+		for (auto& Root : Projected.AttributeRoots)
+		{
+			// Shared vertex stages also use pixel roots to build their interpolator interface.
+			if (Vertex && Root.LegalStages == EMaterialEvaluationStage::Pixel) continue;
+			if (!std::ranges::contains(Contract.Requirements.AttributeIDs, Root.AttributeID))
+			{
+				Root.bExpression = false;
+				Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
+			}
+		}
+		std::erase_if(Projected.CustomOutputRoots, [&](const auto& Root) {
+			for (const auto& Family : GetMaterialCustomOutputs())
+				if (Family.Entry == Descriptor->Entry && std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id))
+					return false;
+			return true;
+		});
+		auto Request = MakeCommonMaterialShaderRequest(Translation, Descriptor);
+		if (!GenerateMaterialProgramSlangImpl(Projected, Translation.Layout, Translation.ActiveCollections, Request.Source,
+			Vertex ? EMaterialEvaluationStage::Vertex : EMaterialEvaluationStage::Pixel, Descriptor, nullptr,
+			bool(Translation.RetainedTranslation))) return {};
+		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
+		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
+		Request.Macros = Translation.Selection->Entries.at(Contract.Shader.ShaderType).Macros;
+		Request.Macros.emplace_back("DURIN_PARAMETER_SCHEMA", std::format("\"{}\"", Contract.ParameterSchemaIdentity.ToString()));
+		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
+			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
+		return Request;
+	}
+
+	static auto HashStageInput(const FMaterialTranslatedProgram& Translation, const FMaterialShaderEntryRequest& Contract,
+		const FGeneratedShaderCompileRequest& Request) -> FXxHash128
+	{
+		FXxHash128Builder Hash;
+		UpdateCanonicalHashString(Hash, Translation.CompilerIdentity);
+		UpdateCanonicalHashString(Hash, Translation.Target);
+		UpdateCanonicalHash(Hash, Translation.PassContractVersion);
+		UpdateCanonicalHashString(Hash, Request.VirtualPath); // Content-addressed projected source.
+		UpdateCanonicalHashString(Hash, Contract.Shader.ShaderType);
+		UpdateCanonicalHashString(Hash, Contract.Shader.EntryPoint);
+		UpdateCanonicalHash(Hash, Contract.Shader.PermutationId);
+		UpdateCanonicalHash(Hash, Contract.Shader.Frequency);
+		UpdateCanonicalHash(Hash, uint64(Request.Macros.size()));
+		for (const auto& Macro : Request.Macros)
+		{
+			UpdateCanonicalHashString(Hash, Macro.Name);
+			UpdateCanonicalHash(Hash, Macro.HasValue());
+			if (Macro.Value) UpdateCanonicalHashString(Hash, *Macro.Value);
+		}
+		const auto AddTree = [&](const FShaderSourceTreeDescription& Tree) {
+			UpdateCanonicalHashString(Hash, Tree.VirtualPath);
+			UpdateCanonicalHash(Hash, Tree.ContentHash);
+		};
+		if (Request.ExpectedSourceTree) AddTree(*Request.ExpectedSourceTree);
+		for (const auto& Tree : Request.AdditionalSourceTrees) AddTree(Tree);
+		return Hash.Finalize();
+	}
+
+	auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>
 	{
 		std::vector<FGeneratedShaderCompileRequest> Requests;
 		if (!Translation) return Requests;
-		FMaterialCompilerEnvironment Environment;
-		Environment.Target = Translation.Target;
-		Environment.Quality = Translation.Quality;
-		Environment.FeatureLevel = Translation.FeatureLevel;
-		Environment.bIncludeEditorPasses = Translation.bIncludeEditorPasses;
 		for (const auto& Contract : Translation.Entries)
 		{
-			const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
-			if (!Descriptor) return {};
-			const bool Vertex = Descriptor->Frequency == EShaderFrequency::Vertex;
-			auto Projected = Translation.IR;
-			for (auto& Root : Projected.AttributeRoots)
-			{
-				// Shared vertex stages also use pixel roots to build their interpolator interface.
-				if (Vertex && Root.LegalStages == EMaterialEvaluationStage::Pixel) continue;
-				if (!std::ranges::contains(Contract.Requirements.AttributeIDs, Root.AttributeID))
-				{
-					Root.bExpression = false;
-					Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
-				}
-			}
-			std::erase_if(Projected.CustomOutputRoots, [&](const auto& Root) {
-				for (const auto& Family : GetMaterialCustomOutputs())
-					if (Family.Entry == Descriptor->Entry && std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id))
-						return false;
-				return true;
-			});
-			auto Request = MakeCommonMaterialShaderRequest(Translation, bForceRecompile, Descriptor);
-			if (!GenerateMaterialProgramSlangImpl(Projected, Translation.Layout, Translation.ActiveCollections, Request.Source,
-				Vertex ? EMaterialEvaluationStage::Vertex : EMaterialEvaluationStage::Pixel, Descriptor)) return {};
-			Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
-			Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-			Request.Macros = GetMaterialShaderCompilationOptions(Contract.Shader.ShaderType,
-				Translation.StaticProperties, Translation.IR.Domain, Environment).Macros;
-			Request.Macros.emplace_back("DURIN_PARAMETER_SCHEMA", std::format("\"{}\"", Contract.ParameterSchemaIdentity.ToString()));
-			if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
-				Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
-			Requests.push_back(std::move(Request));
+			auto Request = GenerateStageRequest(Translation, Contract);
+			if (!Request) return {};
+			Requests.push_back(std::move(*Request));
 		}
 		return Requests;
 	}
 
-
-	auto MIR::Compile(const MIR::FCompilerInput& Input, bool bForceRecompile) -> FMaterialCompilerResult
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>
 	{
-		return MaterialBuildPrivate::CompileMaterialInput(Input, bForceRecompile).Output;
+		std::vector<FShaderCompileJob> Jobs;
+		for (const auto& Contract : Translation.Entries)
+		{
+			const auto& Type = Contract.Shader.ShaderType;
+			const auto Stage = std::ranges::find(Translation.CompiledShaders, Type, &FMaterialCompiledShader::ShaderType);
+			if (Stage == Translation.CompiledShaders.end()) return std::unexpected("Missing material shader entry: " + Type);
+			const auto* Prior = Previous ? Previous->FindCompiledShader(Type) : nullptr;
+			if (Prior && Translation.RetainedTranslation && Translation.RetainedTranslation == Previous->DebugData
+				&& Stage->DependencyHash == Prior->DependencyHash && !Prior->InputHash.IsZero())
+			{
+				*Stage = *Prior;
+				continue;
+			}
+			auto Request = GenerateStageRequest(Translation, Contract);
+			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Type);
+			Stage->InputHash = HashStageInput(Translation, Contract, *Request);
+			if (Prior && Prior->InputHash == Stage->InputHash)
+				static_cast<FShaderCode&>(*Stage) = *Prior;
+			else
+				Jobs.push_back({std::move(*Request), &*Stage});
+		}
+		return Jobs;
+	}
+
+	auto MIR::Compile(const MIR::FCompilerInput& Input) -> FMaterialCompilerResult
+	{
+		return MaterialBuildPrivate::CompileMaterialInput(Input).Output;
 	}
 }

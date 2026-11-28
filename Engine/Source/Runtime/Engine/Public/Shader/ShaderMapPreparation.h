@@ -60,5 +60,5 @@ namespace Durin
 
 	ENGINE_API auto ClearShaderMapPreparations() -> void;
 	// Nonblocking invalidation; in-flight results remain private to retired requests.
-	ENGINE_API auto InvalidateShaderMapPreparations(bool bForceRecompile) -> void;
+	ENGINE_API auto InvalidateShaderMapPreparations() -> void;
 }
