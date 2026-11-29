@@ -134,7 +134,7 @@ namespace Durin::ContentBrowser
 			{EContentBrowserTypeFilter::Materials, "Material"}, {EContentBrowserTypeFilter::Textures, "Texture"}};
 		for (const auto& [Filter, Category] : Cases)
 		{
-			auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+			auto* Definition = NewObject<FBrowserTestDefinition>();
 			Definition->Categories = {{Category}};
 			auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 			ASSERT_TRUE(Registration);
@@ -152,7 +152,7 @@ namespace Durin::ContentBrowser
 	TEST(FContentBrowserExtensionRegistryTests, DefinitionsAndExtrasWithdrawIndependently)
 	{
 		InitializeDObjectSystem();
-		auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FBrowserTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		std::string Error;
@@ -174,7 +174,7 @@ namespace Durin::ContentBrowser
 	TEST(FContentBrowserExtensionRegistryTests, DefinitionsDriveMetadataAndNestedFiltersWithoutLoadingAssets)
 	{
 		InitializeDObjectSystem();
-		auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FBrowserTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		using namespace Private;
@@ -581,7 +581,7 @@ namespace Durin::ContentBrowser
 		std::string Error;
 		int Invocations = 0;
 		InitializeDObjectSystem();
-		auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "Plugin::DNovelAsset"; Definition->DisplayName = "Novel Asset";
 		Definition->Icon = "custom icon"; Definition->Categories = {{"Texture"}};
 		auto DefinitionRegistration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
@@ -729,7 +729,7 @@ namespace Durin::ContentBrowser
 		using namespace Private;
 		std::string Error;
 		InitializeDObjectSystem();
-		auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "FilterTest::DVolumeTexture"; Definition->DisplayName = "Localized Material label";
 		Definition->Icon = "texture"; Definition->Categories = {{"Texture"}};
 		auto Type = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);

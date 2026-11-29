@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "Misc/MountPathTestSupport.h"
@@ -18,7 +19,7 @@ namespace
 {
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
 	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
 		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
 		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
 		return Material;

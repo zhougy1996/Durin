@@ -207,7 +207,7 @@ and script template mutation remain unsupported.
 
 Transaction references follow the ordinary CoreDObject reachability rules. A
 directly referenced child keeps its complete Outer chain alive. Referencing an
-Outer does not retain children or siblings. Record ownership changes on the owner and call `Modify()` on the child before marking it as garbage. Replay applies recorded lifecycle transitions before loading fields and references. When reviving a target, it gives a live sibling occupying its name a unique name before restoring package registration. [Component structure history](../LevelEditing/LevelEditorDetails.md#component-structure-history)
+Outer does not retain children or siblings. Record ownership changes on the owner and call `Modify()` on the child before marking it as garbage. Replay applies recorded lifecycle transitions before loading fields and references. Revival restores liveness directly. Loading a changed historical Name or Outer gives a conflicting sibling a unique name. [Component structure history](../LevelEditing/LevelEditorDetails.md#component-structure-history)
 uses owner and participant snapshots. History enumerates recorded targets, serialized references and annotation dependencies. Unreferenced children with only an Outer relationship can be collected while history survives. Completion reconciles attachment and registration with restored ownership.
 
 Record callbacks request GC; the owner collects after application and native completion. A custom replay exception terminates execution with the transaction, direction and record diagnostic.

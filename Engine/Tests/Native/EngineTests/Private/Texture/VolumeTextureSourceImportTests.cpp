@@ -457,7 +457,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 		"MovedVolume/Noise.png"));
 	ASSERT_TRUE(ReloadedBase->FinishCachePlatformData());
 	ASSERT_TRUE(ReloadedDetail->FinishCachePlatformData());
-	auto* Component = NewObject<DVolumetricCloudComponent>(nullptr, "ImportedCloud");
+	auto* Component = NewObject<DVolumetricCloudComponent>();
 	Component->SetBaseDensityTexture(ReloadedBase);
 	Component->SetDetailDensityTexture(ReloadedDetail);
 	Component->RefreshEligibilityDiagnostic();

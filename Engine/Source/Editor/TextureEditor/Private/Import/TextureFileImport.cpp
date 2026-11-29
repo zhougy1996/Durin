@@ -46,11 +46,11 @@ namespace Durin::TextureEditor
 		FPackagePath Destination;
 		if (!FPackagePath::TryCreate(PackageName, Destination)) return Reject("The texture destination is invalid.");
 		auto* Factory = NewObject<AssetForge::Builtins::DTexture2DFactory>(
-			nullptr, "TextureFileImportFactory", EObjectFlags::Transient);
+			GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 		Factory->SetAutoDetectSettings(true);
 		const bool bBatchImport = bool(Prepared);
 		Factory->SetPreparedImport(std::move(Prepared));
-		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "AssetImportTask", EObjectFlags::Transient));
+		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		Task->Filename = Filename;
 		Task->DestinationPath = PackageName.substr(0, PackageName.find_last_of('/'));
 		Task->DestinationName = AssetName;

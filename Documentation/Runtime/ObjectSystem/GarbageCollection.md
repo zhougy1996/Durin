@@ -17,7 +17,11 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 - a non-owning `Outer -> Direct Children` query index
 - the current count of objects marked as garbage
 
-`DObject::OuterPrivate` is the only source of truth for the hierarchy. Registration, `SetOuterPrivate(...)`, detachment, and physical removal update the Outer index in the same operation. Top-level objects are indexed under `nullptr`, and reparenting rejects any change that would create an Outer cycle.
+`DObject::OuterPrivate` is the only source of truth for the hierarchy. Registration, `SetOuterPrivate(...)`, detachment, and physical removal update the Outer index in the same operation. Root packages are indexed under `nullptr`, and reparenting rejects any change that would create an Outer cycle.
+
+`GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
+
+Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A compatible occupant, including a retained garbage object, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
 `GetObjectsWithOuter(const DObject* Outer, bool bIncludeGarbage = false)` returns direct children only. Normal callers exclude garbage objects. Lifecycle and destruction code may pass `true` while it still needs to find objects awaiting physical removal.
 
@@ -34,8 +38,11 @@ membership.
 ## Controlled Graph Replacement
 
 `ObjectGraphReplacement.h` supplies disk-independent package replacement on the
-game thread. `DPackage::InitializePreparedAssetPackage` gives a candidate the
-same package identity without claiming its registry entry. The caller must keep
+game thread. `CreatePreparedPackage` assigns a private candidate a unique object name under
+`/Temp/` and records the intended logical package path. The live generation
+keeps the formal object name and registry entry throughout preparation.
+Commit transfers both to the candidate and gives its temporary name to the
+retiring generation. Aborting preparation leaves the original identity intact. The caller must keep
 the candidate alive during construction. A successful `FObjectGraphReplacement::Prepare`
 accepts ownership, pins live objects needed for validation, maps package-relative
 Outer/name paths, and prepares writable reference slots and detached container
@@ -264,7 +271,7 @@ Every selected object is first marked as garbage. GC then advances it through th
 
 The private finalizer asserts that Begin, readiness, and Finish have already completed. It does not discover candidates, recurse into children, or synthesize missing callbacks. It removes the object from the Outer and registry indices, invalidates its handle generation, invokes the dynamic destructor, and releases the allocation synchronously. After it returns, no raw access to the object is valid.
 
-The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC detaches that child instead of recursively destroying it. This preserves the rule that hierarchy is not ownership.
+The Outer index is used only to order independently selected candidates so children are physically removed before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
 
 ## Pointer And Handle Semantics
 

@@ -1,4 +1,5 @@
 #include "QualificationViewPreparation.h"
+#include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/StandardMaterialFunctionTestFixture.h"
 #include "CoreGlobals.h"
@@ -439,7 +440,7 @@ namespace
 		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
 		if (!Durin::IsValid(Root))
 		{
-			Root = Durin::NewObject<Durin::DMaterial>(nullptr, "DirectionalShadowVariantRoot");
+			Root = Durin::NewObject<Durin::DMaterial>();
 			if (!Root || !Durin::Testing::SetStandardMaterialExpressionsForTest(*Root))
 			{
 				ADD_FAILURE() << "Failed to create the shared variant graph.";
@@ -447,7 +448,7 @@ namespace
 			}
 			RootHandle = Durin::FObjectKey(Root);
 		}
-		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, std::format("DirectionalShadowMaterial{}", MaterialIndex));
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), std::format("DirectionalShadowMaterial{}", MaterialIndex));
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideShadingModel = true;
@@ -3536,7 +3537,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// bound to forward and deferred consumers, with no direct light contribution.
 	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, DirectionalToken);
 	SetFixtureMaterial(Opaque);
-	auto* SkyWorld = Durin::NewObject<Durin::DWorld>(nullptr, "ParityWorld");
+	auto* SkyWorld = Durin::NewObject<Durin::DWorld>();
 	Durin::AddToRoot(SkyWorld);
 	ASSERT_NO_THROW(SkyWorld->InitializeSubsystems());
 	SkyWorld->SetRenderScene(&Scene);

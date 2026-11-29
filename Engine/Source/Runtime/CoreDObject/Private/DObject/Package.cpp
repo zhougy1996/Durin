@@ -63,9 +63,23 @@ namespace Durin
 		check((bInserted || It->second == Package) && "A different package is already registered for this path.");
 	}
 
+	static auto IsRootNameAvailable(FName Name, const DPackage* Ignore = nullptr) -> bool
+	{
+		const auto& Registry = GetPackageRegistry();
+		const auto It = Registry.find(Name.ToString());
+		return (It == Registry.end() || It->second == Ignore)
+			&& GDObjectArray.IsObjectNameAvailable(nullptr, Name, Ignore);
+	}
+
 	DPackage::DPackage(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
+		if (!GetOuter())
+		{
+			NamePrivate = FName(GetName());
+			requiref(FPackagePath::IsValidPackageName(GetName()), "Invalid root package name '{}'.", GetName());
+			requiref(IsRootNameAvailable(GetFName(), this), "Root package name '{}' is occupied.", GetName());
+		}
 	}
 
 	DPackage::~DPackage()
@@ -85,6 +99,10 @@ namespace Durin
 	{
 		check(GetOuter() == nullptr);
 		check(PackageFlags == EPackageFlags::None);
+		require(InPath.IsValid());
+		const FName PublicName(InPath.GetView());
+		require(IsRootNameAvailable(PublicName, this));
+		NamePrivate = PublicName;
 		PackagePath = InPath;
 		RegisteredPath = InPath.ToString();
 		PackageFlags = EPackageFlags::Asset;
@@ -95,6 +113,7 @@ namespace Durin
 	auto DPackage::RetireGarbageRegistration() -> void
 	{
 		require(IsAssetPackage() && IsGarbage());
+		NamePrivate = MakeUniqueObjectName(nullptr, StaticClass(), "/Temp/RetiredPackage");
 		auto It = GetPackageRegistry().find(RegisteredPath);
 		if (It != GetPackageRegistry().end() && It->second == this) GetPackageRegistry().erase(It);
 		bGraphPrivate = true;
@@ -102,39 +121,64 @@ namespace Durin
 		Durin::Private::InvalidateSoftObjectCaches();
 	}
 
-	auto DPackage::RelocateAssetPackage(const FPackagePath& InPath) -> bool
+	auto DPackage::RelocateAssetPackage(const FPackagePath& InPath, ERenameFlags Flags) -> bool
 	{
-		if (!IsAssetPackage() || bGraphPrivate) return false;
-		const std::string NewPath = InPath.ToString();
+		if (!InPath.IsValid() || !IsAssetPackage() || bGraphPrivate) return false;
+		std::string NewPath = InPath.ToString();
 		if (NewPath == RegisteredPath) return true;
 		auto& Registry = GetPackageRegistry();
-		if (auto Existing = Registry.find(NewPath); Existing != Registry.end() && Existing->second != this) return false;
+		const FName NewName(NewPath);
+		if (!IsRootNameAvailable(NewName, this)) return false;
 		auto Old = Registry.find(RegisteredPath);
 		if (Old == Registry.end() || Old->second != this) return false;
-		Registry.erase(Old);
+		if (Registry.emplace(NewPath, this).second) Registry.erase(RegisteredPath);
+		NamePrivate = NewName;
 		PackagePath = InPath;
-		RegisteredPath = NewPath;
-		Registry.emplace(RegisteredPath, this);
-		MarkDirty();
+		RegisteredPath = std::move(NewPath);
 		Durin::Private::InvalidateSoftObjectCaches();
+		if (!EnumHasAnyFlags(Flags, ERenameFlags::DoNotDirty)) MarkDirty();
+		else Private::NotifyAssetPackageChanged();
 		return true;
 	}
 
-	auto DPackage::InitializePreparedAssetPackage(const FPackagePath& InPath) -> bool
+	auto DPackage::RenameRoot(FName Name) -> bool
 	{
-		if (!InPath.IsValid() || GetOuter() || PackageFlags != EPackageFlags::None) return false;
-		PackagePath = InPath;
-		RegisteredPath = InPath.ToString();
-		PackageFlags = EPackageFlags::Asset;
-		bGraphPrivate = true;
-		bPrepared = true;
+		if (GetName() == Name.ToString()) return true;
+		Name = FName(Name.ToString());
+		if (!FPackagePath::IsValidPackageName(Name.ToString()) || !IsRootNameAvailable(Name, this)) return false;
+		if (IsAssetPackage())
+		{
+			FPackagePath Path;
+			return FPackagePath::TryCreate(Name.ToString(), Path) && RelocateAssetPackage(Path, ERenameFlags::DoNotDirty);
+		}
+		if (!RegisteredPath.empty()) return false;
+		NamePrivate = Name;
+		Private::InvalidateSoftObjectCaches();
 		return true;
+	}
+
+	auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*
+	{
+		if (!Path.IsValid()) return nullptr;
+		auto* Package = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/PreparedPackage"));
+		Package->PackagePath = Path;
+		Package->RegisteredPath = Path.ToString();
+		Package->PreparedPublicName = FName(Path.GetView());
+		Package->PackageFlags = EPackageFlags::Asset;
+		Package->bGraphPrivate = true;
+		Package->bPrepared = true;
+		return Package;
+	}
+
+	auto DPackage::CanPublishRootName(const DPackage* Previous) const -> bool
+	{
+		return GDObjectArray.IsObjectNameAvailable(nullptr, PreparedPublicName, Previous);
 	}
 
 	auto DPackage::ReservePreparedPackageRegistration() -> bool
 	{
 		require(bPrepared && bGraphPrivate);
-		return GetPackageRegistry().emplace(RegisteredPath, this).second;
+		return CanPublishRootName(nullptr) && GetPackageRegistry().emplace(RegisteredPath, this).second;
 	}
 
 	auto DPackage::ReleasePreparedPackageRegistration() noexcept -> void
@@ -149,7 +193,12 @@ namespace Durin
 		auto It = GetPackageRegistry().find(RegisteredPath);
 		require(bPrepared && It != GetPackageRegistry().end() && It->second == (Previous ? Previous : this));
 		It->second = this;
-		if (Previous) Previous->bGraphPrivate = true;
+		if (Previous)
+		{
+			Previous->NamePrivate = GetFName();
+			Previous->bGraphPrivate = true;
+		}
+		NamePrivate = PreparedPublicName;
 		bGraphPrivate = false;
 		bPrepared = false;
 	}
@@ -160,6 +209,7 @@ namespace Durin
 		check(PackageFlags == EPackageFlags::None);
 		check(!ModuleName.IsNone());
 		RegisteredPath = "/Cpp/" + ModuleName.ToString();
+		require(GetFName() == FName(RegisteredPath) && IsRootNameAvailable(GetFName(), this));
 		PackageFlags = EPackageFlags::Cpp;
 		RegisterPackage(this, RegisteredPath);
 	}
@@ -203,20 +253,13 @@ namespace Durin
 		return It == TopLevelAssets.end() ? nullptr : *It;
 	}
 
-	auto DPackage::CanUseTopLevelAssetName(FName Name, const DObject* Ignore) const -> bool
-	{
-		return !Name.IsNone() && std::ranges::none_of(TopLevelAssets, [&](const DObject* Existing) {
-			return Existing != Ignore && !Existing->IsGarbage() && Existing->GetFName() == Name;
-		});
-	}
-
 	auto DPackage::RegisterTopLevelAsset(DObject* InAsset) -> bool
 	{
 		if (!IsAssetPackage() || !InAsset || InAsset->GetOuter() != this
 			|| InAsset->IsTemplateObject()
 			|| EnumHasAnyFlags(InAsset->GetObjectFlags(), EObjectFlags::Transient)) return false;
 		if (std::ranges::contains(TopLevelAssets, InAsset)) return true;
-		if (!CanUseTopLevelAssetName(InAsset->GetFName())) return false;
+		if (InAsset->GetFName().IsNone() || !GDObjectArray.IsObjectNameAvailable(this, InAsset->GetFName(), InAsset)) return false;
 		TopLevelAssets.push_back(InAsset);
 		std::ranges::sort(TopLevelAssets, [](const DObject* Left, const DObject* Right) {
 			return Left->GetName() < Right->GetName();
@@ -238,12 +281,33 @@ namespace Durin
 		return Result;
 	}
 
+	auto GetTransientPackage() -> DPackage*
+	{
+		static DPackage* const Package = [] {
+			auto* Result = NewObject<DPackage>(nullptr, "/Engine/Transient", EObjectFlags::Transient);
+			Result->PackageFlags = EPackageFlags::Transient;
+			Result->RegisteredPath = Result->GetName();
+			RegisterPackage(Result, Result->RegisteredPath);
+			AddToRoot(Result);
+			return Result;
+		}();
+		return Package;
+	}
+
+	auto Private::GetTransientPackageAsObject() -> DObject*
+	{
+		return GetTransientPackage();
+	}
+
 	auto CreatePackage(const FPackagePath& Path) -> DPackage*
 	{
-		if (!Path.IsValid() || GetPackageRegistry().contains(Path.ToString())) return nullptr;
+		if (!Path.IsValid()) return nullptr;
+		if (auto* Existing = FindPackage(Path.GetView()))
+			return Existing->IsAssetPackage() && !Existing->IsGarbage() ? Existing : nullptr;
+		if (!IsRootNameAvailable(FName(Path.GetView()))) return nullptr;
 
 		DPackage* Package = NewObject<DPackage>(
-			nullptr, FName(Path.GetPackageName()));
+			nullptr, FName(Path.GetView()));
 		Package->InitializeAssetPackage(Path);
 		return Package;
 	}
@@ -263,7 +327,7 @@ namespace Durin
 			return Existing;
 		}
 
-		DPackage* Package = NewObject<DPackage>(nullptr, ModuleName);
+		DPackage* Package = NewObject<DPackage>(nullptr, FName(Path));
 		Package->InitializeCppPackage(ModuleName);
 		AddToRoot(Package);
 		return Package;

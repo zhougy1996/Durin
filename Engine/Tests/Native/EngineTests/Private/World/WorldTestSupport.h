@@ -52,7 +52,7 @@ namespace
 	auto CreateEmptyWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game) -> Durin::DWorld*
 	{
 		InitializeDObjectSystem();
-		auto* World = Durin::NewObject<Durin::DWorld>(Outer, "TestWorld");
+		auto* World = Outer ? Durin::NewObject<Durin::DWorld>(Outer, "TestWorld") : Durin::NewObject<Durin::DWorld>();
 		World->SetWorldType(Type);
 		EXPECT_NO_THROW(World->InitializeSubsystems());
 		return World;

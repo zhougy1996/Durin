@@ -39,7 +39,7 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
-	Durin::TStrongObjectPtr<Durin::DEditorEngine> Editor(Durin::NewObject<Durin::DEditorEngine>(nullptr, {}));
+	Durin::TStrongObjectPtr<Durin::DEditorEngine> Editor(Durin::NewObject<Durin::DEditorEngine>());
 	Durin::FEditorEngineTestAccess::StartEditor(*Editor);
 	auto* AssetEditorSubsystem = Editor->GetEditorSubsystem<Durin::DAssetEditorSubsystem>();
 	ASSERT_NE(AssetEditorSubsystem, nullptr);
@@ -141,7 +141,7 @@ TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheS
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints(); ASSERT_TRUE(RefreshAssetRegistry());
 	FMaterialPreviewHarness Harness;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr,NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialConfiguration Configuration; Configuration.Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
@@ -207,7 +207,7 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 		FlushRenderingCommands();
 	});
 	const std::shared_ptr<void> StopCompilation(nullptr, [](void*) { ShutdownAssetCompilingManager(); });
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialStaticProperties Properties;
 	Properties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
@@ -217,9 +217,9 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	Inputs.Get(EMaterialProperty::MP_Roughness).SetConstant({.1f});
 	Inputs.Get(EMaterialProperty::MP_Opacity).SetConstant({.2f});
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> WaterOutput(
-		NewObject<DMaterialExpressionSingleLayerWaterOutput>(nullptr, NAME_None));
+		NewObject<DMaterialExpressionSingleLayerWaterOutput>());
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Absorption(
-		NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None));
+		NewObject<DMaterialExpressionVector3Constant>());
 	Absorption->Id = FGuid::NewGuid();
 	Absorption->Value = {.002f, .001f, .0005f};
 	WaterOutput->Id = FGuid::NewGuid();

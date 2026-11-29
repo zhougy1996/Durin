@@ -7,7 +7,7 @@
 TEST(FReflectedPropertyEditSessionTests, CommitsAndUndoRedoesGuidValues)
 {
 	InitializeDObjectSystem();
-	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>(nullptr, "GuidTransactionTarget");
+	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("GuidValue");
 	const Durin::FGuid Original(1, 2, 3, 4);
@@ -94,7 +94,7 @@ TEST(FReflectedPropertyEditSessionTests, AppliesInteractiveValuesAndCommitsOnce)
 TEST(FReflectedPropertyEditSessionTests, GenericHookRejectsAndNormalizesDetachedProposalsAtomically)
 {
 	InitializeDObjectSystem();
-	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>(nullptr, "ValidatedTransactionTarget");
+	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
 	Object->Value = 7;

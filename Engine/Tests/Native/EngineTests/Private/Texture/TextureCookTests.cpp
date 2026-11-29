@@ -398,8 +398,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(static_cast<Durin::DTexture&>(*CookedTexture).FinishCachePlatformData());
 	EXPECT_EQ(CookedTexture->GetPlatformData(), InstalledPlatform);
 	EXPECT_EQ(CookedTexture->GetPlatformDataShared(), InstalledPlatformDataIdentity);
-	auto* MissingPlatform = Durin::NewObject<Durin::DTexture2D>(
-		nullptr, "MissingCookedPlatformData");
+	auto* MissingPlatform = Durin::NewObject<Durin::DTexture2D>();
 	MissingPlatform->CachePlatformData();
 	EXPECT_FALSE(MissingPlatform->FinishCachePlatformData());
 	EXPECT_EQ(MissingPlatform->GetResource(), nullptr);
@@ -410,7 +409,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	// Complete decode without pumping publication, then invalidate its owner. A
 	// finished old request must not install CPU data or resurrect a GPU update.
 	Durin::TStrongObjectPtr<Durin::DTexture2D> Invalidated(
-		Durin::NewObject<Durin::DTexture2D>(nullptr, "InvalidatedCookedPublication"));
+		Durin::NewObject<Durin::DTexture2D>());
 	const_cast<Durin::FBulkData&>(Invalidated->GetCookedPlatformData()) = CookedTexture->GetCookedPlatformData();
 	Invalidated->PostLoad();
 	const auto PendingIdentity = Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated);
@@ -487,7 +486,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(CookedMaterial->GetAcceptedCompiledProgram());
 	EXPECT_EQ(CookedMaterial->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedMaterialIdentity);
 	ASSERT_TRUE(CookedMaterial->GetMaterialCompileStatus().IsCurrent());
-	auto* SampleMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CookedTextureSampleInstance");
+	auto* SampleMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(SampleMaterial->SetParentEditorOnly(CookedMaterial));
 	EXPECT_EQ(SampleMaterial->GetAcceptedCompiledProgram(), CookedMaterial->GetAcceptedCompiledProgram());
 	const auto MaterialGeneration = SampleMaterial->GetMaterialCompileDebugInfo().RequestId;
@@ -498,7 +497,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_FALSE(CookedMaterial->GetPackage()->IsDirty());
 
 	auto* SampleComponent =
-		Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "CookedTextureSampleMesh");
+		Durin::NewObject<Durin::DStaticMeshComponent>();
 	SampleComponent->SetStaticMesh(SampleMesh);
 	SampleComponent->SetMaterial(SampleMaterial);
 	auto SampleProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
@@ -708,7 +707,7 @@ namespace
 	template<class TTexture>
 	auto CheckTextureFamilyUpdateLifecycle() -> void
 	{
-		auto* Texture = Durin::NewObject<TTexture>(nullptr, "OwnedTextureVulkanLifecycle");
+		auto* Texture = Durin::NewObject<TTexture>();
 		Durin::AddToRoot(Texture);
 		InstallUpdateInput(*Texture, std::byte{0x11});
 		ASSERT_TRUE(Texture->HasPlatformData());
@@ -852,7 +851,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	CheckTextureFamilyUpdateLifecycle<Durin::DTextureCube>();
 	CheckTextureFamilyUpdateLifecycle<Durin::DVolumeTexture>();
 	// A queued upload retains everything it needs after the asset is destroyed.
-	auto* Closing = Durin::NewObject<Durin::DTexture2D>(nullptr, "ClosingQueuedTexture");
+	auto* Closing = Durin::NewObject<Durin::DTexture2D>();
 	InstallUpdateInput(*Closing, std::byte{0x77});
 	std::latch Entered(1), Resume(1);
 	Durin::FThreadEvent AssetClosed;
@@ -875,7 +874,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::FlushRenderingCommands();
 	Durin::PumpGameThreadDeferredWork();
 	// GPU updates and retirement remain operational after task admission closes.
-	auto* Draining = Durin::NewObject<Durin::DTexture2D>(nullptr, "DrainingTexture");
+	auto* Draining = Durin::NewObject<Durin::DTexture2D>();
 	Durin::AddToRoot(Draining);
 	InstallUpdateInput(*Draining, std::byte{0x55});
 	Draining->UpdateResource();
@@ -900,7 +899,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
 	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
-	auto* Canceled = Durin::NewObject<Durin::DTexture2D>(nullptr, "TextureAfterTaskCancellation");
+	auto* Canceled = Durin::NewObject<Durin::DTexture2D>();
 	Durin::AddToRoot(Canceled);
 	InstallUpdateInput(*Canceled, std::byte{0x66});
 	Canceled->UpdateResource();
@@ -922,7 +921,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	});
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
-	auto* Rejected = Durin::NewObject<Durin::DTexture2D>(nullptr, "StoppedTextureAdmission");
+	auto* Rejected = Durin::NewObject<Durin::DTexture2D>();
 	InstallUpdateInput(*Rejected, std::byte{0x44});
 	Rejected->UpdateResource();
 	Durin::PumpGameThreadDeferredWork();

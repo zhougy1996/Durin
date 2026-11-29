@@ -39,7 +39,7 @@ namespace Durin::MaterialEditor
 		if (const auto Result = FPackagePath::TryCreateWithDiagnostic(std::format("{}__FunctionEditorPreview/{}",
 			Mount->Mount->VirtualRoot, FGuid::NewGuid().ToString()), Path); !Result)
 		{ Error = ToString(Result.error()); return false; }
-		WorkingPackage = NewObject<DPackage>(DPackage::StaticClass(), nullptr, NAME_None, EObjectFlags::Transient);
+		WorkingPackage = NewObject<DPackage>(nullptr, FName(Path.GetView()), EObjectFlags::Transient);
 		WorkingPackage->InitializeAssetPackage(Path);
 		const auto Copy = DuplicateObject(&Original, WorkingPackage.Get(), Original.GetFName());
 		if (!Copy) { Error = ToString(Copy.error()); return false; }

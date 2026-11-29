@@ -48,6 +48,7 @@ namespace Durin
 		// Stored references may name a plugin package before its mount is available.
 		COREDOBJECT_API static auto TryCreateSerializedReference(std::string_view InPath, FPackagePath& OutPath) -> bool;
 		static auto IsValid(std::string_view InPath) -> bool { return Validate(InPath).has_value(); }
+		COREDOBJECT_API static auto IsValidPackageName(std::string_view Name) -> bool;
 		auto IsValid() const -> bool { return !Path.IsNone(); }
 		COREDOBJECT_API auto ToString() const -> std::string;
 		COREDOBJECT_API auto GetView() const -> std::string_view;

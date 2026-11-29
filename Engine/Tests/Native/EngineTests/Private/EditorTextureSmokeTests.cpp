@@ -175,8 +175,7 @@ namespace Durin
 		};
 		auto ValidateRenderableGraph = [](DStaticMesh* Mesh,
 			DMaterial* LoadedMaterial, DTexture2D* Texture) {
-			AStaticMeshActor* Actor = NewObject<AStaticMeshActor>(
-				nullptr, "MixedV4RenderActor");
+			AStaticMeshActor* Actor = NewObject<AStaticMeshActor>();
 			DStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
 			Component->SetStaticMesh(Mesh);
 			Component->SetMaterial(LoadedMaterial);
@@ -283,7 +282,7 @@ namespace Durin
 		Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), TextureImport.Asset);
 		FinishMaterialCompilation(*Material);
 
-		AStaticMeshActor* Actor = NewObject<AStaticMeshActor>(nullptr, "TextureSmokeMesh");
+		AStaticMeshActor* Actor = NewObject<AStaticMeshActor>();
 		ASSERT_NE(Actor, nullptr);
 		DStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
 		ASSERT_NE(Component, nullptr);

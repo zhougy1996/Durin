@@ -151,8 +151,7 @@ namespace
 		const std::string Name = std::string(Label) + std::to_string(NextPackageId++);
 		Durin::FPackagePath Path;
 		EXPECT_TRUE(Durin::FPackagePath::TryCreate("/EditorRevisionTests/" + Name, Path));
-		Durin::DPackage* Package = Durin::NewObject<Durin::DPackage>(nullptr, Durin::FName(Name));
-		Package->InitializeAssetPackage(Path);
+		Durin::DPackage* Package = Durin::CreatePackage(Path);
 		return Package;
 	}
 

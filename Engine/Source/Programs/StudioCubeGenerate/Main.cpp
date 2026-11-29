@@ -101,6 +101,7 @@ auto main(int Count, char** Args) -> int
 	const std::string ObjectPath = std::string("/Engine/Renderer/") + AssetName + "." + AssetName;
 	const bool ValidPath = FSoftObjectPath::TryCreate(ObjectPath, CubeObjectPath);
 	require(ValidPath);
+	if (FindPackage(CubeObjectPath.GetPackagePath().GetView())) return 1;
 	auto* Package = CreatePackage(CubeObjectPath.GetPackagePath());
 	if (!Package) return 1;
 	FStaticConstructObjectParameters Construction{DTextureCube::StaticClass(), Package,

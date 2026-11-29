@@ -1,4 +1,5 @@
 #include "NativePropertyControlTestSupport.h"
+#include "DObject/Package.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"
 #include "DObject/PackageFormat.h"
@@ -36,7 +37,7 @@
 TEST(FMaterialGraphPersistenceTests, HiddenRootDefaultResetRetainsLiteralAndHistory)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Pin = EMaterialProperty::MP_Roughness;
@@ -579,7 +580,7 @@ TEST(FMaterialGraphPersistenceTests, TextureCoordinatesRetainChannelLinkAndDefau
 		std::array<DMaterialExpression*, 2>{Channel.Get(), Coordinates.Get()}, {}));
 	const auto Expected = CaptureExpressions(*Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, nullptr, "CopiedCoordinates").value());
+	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedCoordinates").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(CaptureExpressions(*Duplicate), Expected);
 	MarkObjectHierarchyAsGarbage(Duplicate);
@@ -631,7 +632,7 @@ TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirI
 	Parameter->DefaultValue = Definition.Value.GetVector4();
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Parameter.Get()}, {}));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, nullptr, "CopiedCustomDeclarations").value());
+	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedCustomDeclarations").value());
 	ASSERT_NE(Duplicate, nullptr);
 	ASSERT_EQ(Duplicate->GetParameterDefinitions().size(), 1u);
 	EXPECT_EQ(Duplicate->GetParameterDefinitions().front(), Definition);
@@ -687,7 +688,7 @@ TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDelta
 		ASSERT_TRUE(Material) << (Error ? Error->ToString() : "");
 		EXPECT_EQ(CaptureExpressions(*Material), Expected);
 	}
-	auto Copy = DuplicateObject(Material, nullptr, "LargeParameterGraphCopy");
+	auto Copy = DuplicateObject(Material, Durin::GetTransientPackage(), "LargeParameterGraphCopy");
 	ASSERT_TRUE(Copy);
 	EXPECT_EQ(CaptureExpressions(**Copy), Expected);
 	MarkObjectHierarchyAsGarbage(*Copy);
@@ -1150,7 +1151,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	ASSERT_EQ(Hidden.Connection.GetOutputId(), Output->Port.Id);
 	EXPECT_TRUE(std::ranges::equal(Hidden.Constant, std::array{.375f}));
 
-	TStrongObjectPtr<DMaterial> Reference(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Reference(NewObject<DMaterial>());
 	Reference->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Reference->SetMaterialConfiguration(Effect));
 	FMaterialRootInputs ReferenceInputs;
@@ -1223,7 +1224,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	LoadedCall->Function = nullptr;
 	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Material, Environment));
 	{
-		TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideShadingModel = true;
 		Overrides.Values.ShadingModel = EMaterialShadingModel::Unlit;

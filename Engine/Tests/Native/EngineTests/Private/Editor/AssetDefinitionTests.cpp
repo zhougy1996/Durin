@@ -54,7 +54,7 @@ namespace
 		auto TearDown() -> void override { CollectGarbage(Durin::EObjectFlags::Standalone); }
 		auto Definition(std::string Path) -> FTestAssetDefinition*
 		{
-			auto* Object = NewObject<FTestAssetDefinition>(nullptr, {});
+			auto* Object = NewObject<FTestAssetDefinition>();
 			Object->ClassPath = std::move(Path);
 			return Object;
 		}

@@ -74,7 +74,7 @@ namespace
 TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithoutEditingThem)
 {
 	Tests::FTestEditorTransactorOwner Transactions;
-	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>(nullptr, "GraphCallee"));
+	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Callee));
 	const FMaterialFunctionPort Port{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Result"};
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(true, Port, {}, 10, 20, false));
@@ -271,7 +271,7 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 {
 	Tests::FTestEditorTransactorOwner Transactions;
 	const auto Mode = false;
-	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>(nullptr, "PinReconstruction"));
+	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Callee));
 	FMaterialFunctionPort Port{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Value"};
 	FMaterialFunctionPort InputPort{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Amount"};
@@ -428,7 +428,7 @@ TEST_F(FMaterialEditingSessionTests, TypedExpressionCopiesStayIndependentAcrossA
 {
 	TStrongObjectPtr<DMaterial> SourceOwner(Source);
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(
-		NewObject<DMaterialExpressionScalarParameter>(nullptr, "SessionParameter"));
+		NewObject<DMaterialExpressionScalarParameter>());
 	Parameter->Id = FGuid::NewGuid();
 	Parameter->Metadata.Id = FGuid::NewGuid();
 	Parameter->Metadata.Name = FName("SessionValue");
@@ -493,7 +493,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	const auto Original = Source->CaptureRootInputs();
 	const auto Generation = Source->GetMaterialCompileDebugInfo().RequestId;
-	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "ApplyChild");
+	auto* Child = NewObject<DMaterialInstanceConstant>();
 	TStrongObjectPtr<DMaterialInstance> ChildRoot(Child);
 	ASSERT_TRUE(Child->SetParentEditorOnly(Source));
 	const auto ChildRevision = Child->GetMaterialCompileDebugInfo().AuthoredRevision;
@@ -534,7 +534,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Output = First->GetFunctionSignature().Outputs[0];
 	const FGuid CallId{72, 1, 1, 1};
-	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 	Call->Id = CallId; Call->Function = First; Call->FunctionOutputs = {{Output.Id, Output.Type}};
 	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
 	FMaterialRootInputs Outputs;
@@ -595,7 +595,7 @@ TEST_F(FMaterialEditingSessionTests, ParameterDefaultsAndStaticPropertiesStayInT
 	Definition.Name = FName("DraftValue");
 	Definition.Type = EMaterialParameterType::Scalar;
 	Definition.Value.GetScalar() = 0.23f;
-	TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>());
 	Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = Definition.Id, .Name = Definition.Name};
 	Parameter->DefaultValue = Definition.Value.GetScalar();
 	const std::array<DMaterialExpression*, 1> Expressions{Parameter.Get()};

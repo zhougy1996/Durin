@@ -5,6 +5,7 @@
 #include "CoreDObjectAPI.h"
 #include "DObject/ObjectHandle.h"
 #include "DObject/ObjectKey.h"
+#include "Misc/Name.h"
 
 namespace Durin
 {
@@ -23,8 +24,7 @@ namespace Durin
 	class FDObjectArray
 	{
 	public:
-		COREDOBJECT_API auto Add(DObject* ObjToAdd) -> void;
-		COREDOBJECT_API auto Remove(DObject* ObjToRemove) -> void;
+		auto DeleteObject(DObject* Object) -> void;
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
 		COREDOBJECT_API auto MakeHandle(const DObject* Object) const -> FObjectHandle;
 		COREDOBJECT_API auto Resolve(FObjectHandle Handle) const -> DObject*;
@@ -43,6 +43,11 @@ namespace Durin
 			bool bIncludeGarbage = false
 		) const -> std::vector<DObject*>;
 
+		// Registered named objects occupy their Outer until renamed, moved, or removed.
+		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> DObject*;
+		COREDOBJECT_API auto IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> bool;
+		auto IsReconstructingObjects() const -> bool { return !Reconstructing.empty(); }
+
 		COREDOBJECT_API auto NotifyObjectMarkedGarbage() -> void;
 
 	private:
@@ -50,11 +55,22 @@ namespace Durin
 		{
 			DObject* Object = nullptr;
 			uint32 ObjectSerialNumber = 1;
+			size_t OriginalAllocationAlignment = 0;
 			uint32 DenseIndex = 0;
 			// Mutable back-pointer into the current Outer's vector, not a stable object ID.
 			uint32 OuterIndex = std::numeric_limits<uint32>::max();
 		};
 
+		struct FReconstruction
+		{
+			const DObject* Outer;
+			FName Name;
+			DObject* Object;
+		};
+		std::vector<FReconstruction> Reconstructing;
+		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
+		auto DetachFromSlot(DObject* Object) -> uint32;
+		auto ReleaseSlot(uint32 Index) -> void;
 		std::vector<FObjectSlot> Slots;
 		std::vector<uint32> FreeSlots;
 		std::vector<DObject*> Objects;

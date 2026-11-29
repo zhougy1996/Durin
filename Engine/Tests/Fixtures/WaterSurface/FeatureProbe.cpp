@@ -58,7 +58,7 @@ namespace
 		Modules.LoadModuleChecked("Engine");
 		Modules.LoadModuleChecked("DurinEd");
 		Modules.LoadModuleChecked("DurinPython");
-		TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>(nullptr, {}));
+		TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
 		FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host);
 		struct FShutdown { DEditorEngine& Host; ~FShutdown() { Host.PreExit(); } } Shutdown{*Host};
 		World.SetWorldType(EWorldType::Editor);
@@ -252,7 +252,7 @@ namespace
 	auto CheckQueries(const MIR::FCompilerInput& Input = WaterMaterialRecipe::BuildInput()) -> void
 	{
 		std::array<FResolvedWaterSurface, 8> Cases;
-		auto* Generator = NewObject<DWaterWaves>(nullptr, NAME_None);
+		auto* Generator = NewObject<DWaterWaves>();
 		const auto& Group = Generator->GetWaveGroup().value();
 		Cases[0].Amplitude = Group.BaseAmplitude;
 		Cases[0].Wavelength = Group.BaseWavelength;
@@ -321,7 +321,7 @@ namespace
 		Require(!ValidateWaterSurface(Invalid), "Zero wave direction accepted.");
 		Invalid = Cases[0]; Invalid.Waves.front().AmplitudeRatio = 1;
 		Require(!ValidateWaterSurface(Invalid), "Excessive total wave weight accepted.");
-		auto* Component = NewObject<DWaterSurfaceComponent>(nullptr, NAME_None);
+		auto* Component = NewObject<DWaterSurfaceComponent>();
 		Require(bool(Component->SetWaveAsset(nullptr)), "Could not clear preset before registration.");
 		FWaterSurfaceSettings S;
 		S.Elevation = 7;
@@ -332,7 +332,7 @@ namespace
 		Require(Component->GetSettings() == S, "Rejected edit mutated settings.");
 		const auto* Property = Component->GetClass()->FindPropertyByName("Settings");
 		Require(Property != nullptr, "Water settings are not reflected.");
-		auto* Draft = NewObject<DWaterSurfaceComponent>(nullptr, NAME_None);
+		auto* Draft = NewObject<DWaterSurfaceComponent>();
 		*Property->ContainerPtrToValuePtr<FWaterSurfaceSettings>(Draft) = Invalid;
 		FPropertyEditProposal Proposal;
 		Proposal.MemberProperty = Proposal.LeafProperty = Proposal.DraftRootProperty = Property;
@@ -385,8 +385,8 @@ namespace
 
 	auto CheckWaveAssetGeneration() -> void
 	{
-		auto* Asset = NewObject<DWaterWaves>(nullptr, NAME_None);
-		auto* Copy = NewObject<DWaterWaves>(nullptr, NAME_None);
+		auto* Asset = NewObject<DWaterWaves>();
+		auto* Copy = NewObject<DWaterWaves>();
 		const auto& Default = Asset->GetWaveGroup();
 		Require(Default && Default->Waves.size() == 16, "Default generator must produce sixteen waves.");
 		Require(Default->Waves[0].Direction == FVector2(1, 0)

@@ -159,7 +159,7 @@ namespace Durin
 		auto* Proxy = GetActiveTarget();
 		if (!Proxy || !Proxy->MatchesSelection(Targets))
 		{
-			Proxy = NewObject<DTransformProxy>(nullptr, NAME_None);
+			Proxy = NewObject<DTransformProxy>();
 			Proxy->Initialize(Targets, Center, Rotation);
 			SetActiveTarget(Proxy, Transactions);
 		}
@@ -301,11 +301,11 @@ namespace Durin
 		if (!InvokeTransformGizmoCallback("binding capture", [&] {
 			if (Proxy->MatchesTargetTransforms()) return;
 			const auto Frame = Proxy->GetTransform();
-			Proxy = NewObject<DTransformProxy>(nullptr, NAME_None);
+			Proxy = NewObject<DTransformProxy>();
 			Proxy->Initialize(Targets, Frame.Translation, Frame.Rotation, Frame.Scale3D);
 			Proxy->Activate(ActiveTarget);
 		})) return false;
-		StateTarget = NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None);
+		StateTarget = NewObject<DTransformGizmoStateTarget>();
 		const char* Action = Mode == ETransformGizmoMode::Translate ? "Translate" : Mode == ETransformGizmoMode::Rotate ? "Rotate" : "Scale";
 		StateTarget->Initialize(Proxy, FTransformGizmoTransactionProvider(Transactions), Action);
 		return StateTarget->BeginUpdate();

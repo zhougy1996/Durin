@@ -19,8 +19,8 @@
 TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclarations)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "BuildDetailsTexture");
-	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>(nullptr, "DetailsCollection");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
+	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	Durin::FDetailLayoutBuilder TextureLayout;
 	TextureLayout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	EXPECT_EQ(TextureLayout.GetVisibleRowCount(), 7u);
@@ -49,7 +49,7 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRedo)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "UndoBuildDetailsTexture");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	// Undo deserializes the authored texture, including its bulk-data identity.
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(16, std::byte{42}));
@@ -57,7 +57,7 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 	Durin::FTextureSource Source;
 	ASSERT_TRUE(Source.Init2D(Image->GetView(), 4, 0, Durin::ETextureSourceCompression::Raw));
 	Texture->SetSource(std::move(Source));
-	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>(nullptr, "UndoDetailsCollection");
+	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
 	Durin::FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Error = Message; }};
@@ -108,8 +108,8 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 TEST(FAssetDetailCustomizationTests, DrawsBothLayoutsThroughTheSharedPropertyTable)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "DrawBuildDetailsTexture");
-	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>(nullptr, "DrawDetailsCollection");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
+	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	ImGuiContext* ImContext = ImGui::CreateContext();
 	ASSERT_NE(ImContext, nullptr);
 	ImGui::GetIO().DisplaySize = {1000.0f, 800.0f};

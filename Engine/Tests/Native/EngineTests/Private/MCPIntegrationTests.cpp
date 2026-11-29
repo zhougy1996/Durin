@@ -44,7 +44,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
-			Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+			Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			ASSERT_TRUE(FModuleManager::Get().LoadModule("LevelEditor"));
 			ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems()); Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
@@ -478,7 +478,7 @@ TEST(FMCPEditorSessionTests, EditorSubsystemStartsAndStopsTransportWithoutMainFr
     Testing::FScopedEditorEnvironment PortEnvironment("DURIN_MCP_PORT", "0");
     Testing::FScopedEditorEnvironment TokenEnvironment("DURIN_MCP_TOKEN_FILE", File.string());
     auto& Module = FModuleManager::LoadModuleChecked<FDurinMCPModule>("DurinMCP");
-    TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>(nullptr, {}));
+    TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
     struct FCleanup
     {
         TStrongObjectPtr<DEditorEngine>& Editor;

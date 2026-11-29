@@ -408,7 +408,7 @@ namespace Durin
 		{ Error = "Save As requires an idle current level."; return false; }
 		const auto Destination = InspectAssetDestination(Path.GetView());
 		std::error_code FilesystemError;
-		if (!Destination || Destination.AssetExists() || std::filesystem::exists(Destination.PhysicalPath, FilesystemError)
+		if (!Destination || Destination.AssetExists() || FindPackage(Path.GetView()) || std::filesystem::exists(Destination.PhysicalPath, FilesystemError)
 			|| FilesystemError)
 		{ Error = "The destination level package is invalid or occupied."; return false; }
 
@@ -659,7 +659,7 @@ namespace Durin
 		ReleasePlayMouseCapture();
 		ClearGameInputWindow();
 		// A dedicated package identifies this graph independently of runtime world type.
-		auto* PlayPackage = NewObject<DPackage>(nullptr, "PlaySession", EObjectFlags::Transient);
+		auto* PlayPackage = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/PIE/PlaySession"), EObjectFlags::Transient);
 		TStrongObjectPtr<DPackage> PackageGuard(PlayPackage);
 		PlayPackage->SetPlayInEditor(true);
 		EditorToPlayObjects.clear();

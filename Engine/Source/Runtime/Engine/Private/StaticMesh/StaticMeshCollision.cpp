@@ -346,7 +346,7 @@ namespace Durin
 		if (!BodySetup && Mode == EBodySetupCollisionSourceMode::None) return;
 		if (!BodySetup)
 		{
-			BodySetup = NewObject<DBodySetup>(this, "BodySetup", GetConstructionPurpose());
+			BodySetup = NewObject<DBodySetup>(this, "BodySetup", EObjectFlags::NoFlags, GetConstructionPurpose());
 			require(BodySetup);
 		}
 		BodySetup->SetCollisionSourceMode(Mode);
@@ -361,7 +361,7 @@ namespace Durin
 		if (BodySetup && BodySetup->GetCollisionQueryPolicy() == Policy) return;
 		if (!BodySetup)
 		{
-			BodySetup = NewObject<DBodySetup>(this, "BodySetup", GetConstructionPurpose());
+			BodySetup = NewObject<DBodySetup>(this, "BodySetup", EObjectFlags::NoFlags, GetConstructionPurpose());
 			require(BodySetup);
 		}
 		BodySetup->SetCollisionQueryPolicy(Policy);
@@ -457,7 +457,7 @@ namespace Durin
 		const FVector3 HalfExtent = Bounds->GetExtent();
 		if (!FCollisionShape::MakeBox(HalfExtent).IsValid()) return nullptr;
 		// This qualified primitive is reconstructed from accepted geometry, not an authored edit.
-		auto* Setup = NewObject<DBodySetup>(this, "BodySetup", GetConstructionPurpose());
+		auto* Setup = NewObject<DBodySetup>(this, "BodySetup", EObjectFlags::NoFlags, GetConstructionPurpose());
 		if (!Setup || !Setup->SetBox(HalfExtent, Bounds->GetCenter())) return nullptr;
 		BodySetup = Setup;
 		return BodySetup.Get();

@@ -151,7 +151,7 @@ namespace
 		}
 		auto NewHost() -> DEditorEngine*
 		{
-			auto* Host = NewObject<DEditorEngine>(nullptr, {}); Hosts.emplace_back(Host);
+			auto* Host = NewObject<DEditorEngine>(); Hosts.emplace_back(Host);
 			EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host)); return Host;
 		}
 		auto RegisterA() -> std::unique_ptr<FEditorSubsystemRegistration>
@@ -178,7 +178,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		int Opens = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
 			++Opens;
@@ -196,7 +196,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		const auto A = DefinitionTarget(), B = DefinitionTarget("/AssetEditorTests/Other.Asset");
 		auto Conflict = A; Conflict.AssetClassName = "Durin::DPackage";
 		int Calls = 0;
@@ -220,7 +220,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		const auto A = DefinitionTarget(), B = DefinitionTarget("/AssetEditorTests/Nested.Asset");
 		int Calls = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
@@ -239,7 +239,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		Definition->RequiredMode = EToolkitMode::WorldCentric;
 		int Calls = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
@@ -265,8 +265,8 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* First = NewObject<FDynamicOpenDefinition>(nullptr, {});
-		auto* Second = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* First = NewObject<FDynamicOpenDefinition>();
+		auto* Second = NewObject<FDynamicOpenDefinition>();
 		First->RequiredMode = EToolkitMode::WorldCentric;
 		Second->RequiredMode = EToolkitMode::Standalone; Second->ClassPath = "ModeTest::DAsset";
 		First->Open = Second->Open = [](const FAssetOpenArgs&) { ADD_FAILURE() << "Incompatible group must not execute"; return EAssetCommandResult::Unhandled; };
@@ -281,7 +281,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		int Opens = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
 			++Opens;
@@ -372,8 +372,8 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, InitializationRequiresExplicitActivationAndNeverPublishesEditor)
 	{
-		auto* First = NewObject<DEditorEngine>(nullptr, "ExplicitFirstEditor"); Hosts.emplace_back(First);
-		auto* Second = NewObject<DEditorEngine>(nullptr, "ExplicitSecondEditor"); Hosts.emplace_back(Second);
+		auto* First = NewObject<DEditorEngine>(); Hosts.emplace_back(First);
+		auto* Second = NewObject<DEditorEngine>(); Hosts.emplace_back(Second);
 		EXPECT_EQ(GEditor, nullptr);
 		EXPECT_FALSE(First->Init({}));
 		EXPECT_DEATH(FEditorEngineTestAccess::InitializeServices(*First), "active editor");
@@ -398,7 +398,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, ConstructionCannotReplaceActiveEditorAndActivationIsExclusive)
 	{
 		auto* First = NewHost();
-		TStrongObjectPtr<DEditorEngine> Second(NewObject<DEditorEngine>(nullptr, "InactiveEditor"));
+		TStrongObjectPtr<DEditorEngine> Second(NewObject<DEditorEngine>());
 		EXPECT_EQ(GEditor, First);
 		EXPECT_DEATH(FEditorEngineTestAccess::StartEditor(*Second), "Editor activation failed");
 		EXPECT_EQ(GEditor, First);
@@ -454,7 +454,7 @@ namespace
 		auto A = RegisterA();
 		auto B = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 			.Type = FDynamicEditorB::StaticClass()});
-		auto* Host = NewObject<DEditorEngine>(nullptr, {}); Hosts.emplace_back(Host);
+		auto* Host = NewObject<DEditorEngine>(); Hosts.emplace_back(Host);
 		int DependenciesObserved = 0;
 		auto CheckDependency = [&](auto& Object) {
 			if (Object.GetClass() != FDynamicEditorB::StaticClass()) return;
@@ -922,7 +922,7 @@ namespace
 	{
 		FDefinitionTestMount Mount;
 		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
-		auto* Definition = NewObject<FDynamicOpenDefinition>(nullptr, {});
+		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		Definition->Open = [](const FAssetOpenArgs& Args) {
 			return EAssetCommandResult::Unhandled;
 		};
@@ -938,7 +938,7 @@ namespace
 
 TEST_F(FEditorSubsystemTests, AssetEditorCleanupToleratesMissingToolkitAndRepeatedCalls)
 {
-	TStrongObjectPtr<DAssetEditorSubsystem> EditorSubsystem(NewObject<DAssetEditorSubsystem>(nullptr, "UninitializedAssetEditor"));
+	TStrongObjectPtr<DAssetEditorSubsystem> EditorSubsystem(NewObject<DAssetEditorSubsystem>());
 	ASSERT_TRUE(EditorSubsystem);
 	EditorSubsystem->Deinitialize();
 	EditorSubsystem->Deinitialize();
@@ -948,7 +948,7 @@ TEST_F(FEditorSubsystemTests, AssetEditorCleanupToleratesMissingToolkitAndRepeat
 TEST_F(FEditorSubsystemTests, FailedAssetEditorInitializationCleansUpBeforeToolkitCreation)
 {
 	FEditorSubsystemRegistration Token({.Type = FFailingAssetEditorSubsystem::StaticClass()});
-	auto* Host = NewObject<DEditorEngine>(nullptr, {});
+	auto* Host = NewObject<DEditorEngine>();
 	Hosts.emplace_back(Host);
 	EXPECT_THROW(FEditorEngineTestAccess::StartEditor(*Host), std::exception);
 	EXPECT_EQ(FFailingAssetEditorSubsystem::CleanupCalls, 1);
@@ -986,7 +986,7 @@ namespace
 TEST_F(FEditorSubsystemTests, EditorTickablesRunWithoutWorldsAndRemainIsolatedByOwner)
 {
 	auto* First = NewHost();
-	auto* Second = NewObject<DEditorEngine>(nullptr, {}); Hosts.emplace_back(Second);
+	auto* Second = NewObject<DEditorEngine>(); Hosts.emplace_back(Second);
 	FEditorTickCounter A(*First), B(*Second);
 	FEditorEngineTestAccess::SetStartupState(*First, EHostStartupState::Ready);
 	ASSERT_EQ(nullptr, First->GetWorld());

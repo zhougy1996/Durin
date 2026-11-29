@@ -376,8 +376,8 @@ namespace
 		Testing::RegisterMountPointForTests("/QueryPrivate/", "QueryPrivate/");
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/QueryPrivate/Asset", Path));
-		TStrongObjectPtr<DPackage> Package(NewObject<DPackage>(nullptr, "PrivateCandidate"));
-		ASSERT_TRUE(Package->InitializePreparedAssetPackage(Path));
+		TStrongObjectPtr<DPackage> Package(CreatePreparedPackage(Path));
+		ASSERT_TRUE(Package);
 		NewObject<DObject>(Package.Get(), "Asset");
 		FTopLevelAssetPath AssetPath;
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Asset", AssetPath));

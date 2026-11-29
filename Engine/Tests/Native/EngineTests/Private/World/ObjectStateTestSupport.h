@@ -136,7 +136,7 @@ namespace Durin::Tests::ObjectState
 		FTransactionEngineWorld(Durin::EWorldType Type = Durin::EWorldType::Editor)
 		{
 			InitializeDObjectSystem();
-			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>(nullptr, "TransactionAnnotationWorld"));
+			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>());
 			World->SetWorldType(Type);
 			EXPECT_NO_THROW(World->InitializeSubsystems());
 			EXPECT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "Level")));

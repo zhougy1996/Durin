@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "DObject/Package.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"
@@ -54,11 +55,11 @@ TEST(FSourceFileContractTests, TextureLeafIdentityAndPropertyDeclarationsRemainS
 	EXPECT_FALSE(Durin::CanConstructObjectOfClass(
 		TextureClass, Durin::DObject::StaticClass()));
 	EXPECT_EQ(Durin::NewObject(
-		TextureClass, nullptr, Durin::FName("RejectedTexture")), nullptr);
+		TextureClass, Durin::GetTransientPackage(), Durin::NAME_None), nullptr);
 	Durin::DObject* Texture2DObject = Durin::NewObject(
-		Texture2DClass, nullptr, Durin::FName("TextureHierarchy2D"));
+		Texture2DClass, Durin::GetTransientPackage(), Durin::NAME_None);
 	Durin::DObject* TextureCubeObject = Durin::NewObject(
-		TextureCubeClass, nullptr, Durin::FName("TextureHierarchyCube"));
+		TextureCubeClass, Durin::GetTransientPackage(), Durin::NAME_None);
 	ASSERT_NE(Texture2DObject, nullptr);
 	ASSERT_NE(TextureCubeObject, nullptr);
 	EXPECT_EQ(Durin::Cast<Durin::DTexture>(Texture2DObject), Texture2DObject);

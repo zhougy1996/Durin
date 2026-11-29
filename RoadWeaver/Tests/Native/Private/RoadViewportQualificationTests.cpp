@@ -82,7 +82,7 @@ namespace
 			Engine->Install(*Renderer);
 			ASSERT_EQ(GEngine, nullptr);
 			GEngine = Engine.get();
-			World = NewObject<DWorld>(nullptr, "RoadViewportWorld");
+			World = NewObject<DWorld>();
 			AddToRoot(World);
 			ASSERT_NO_THROW(World->InitializeSubsystems());
 			Level = NewObject<DLevel>(World, "RoadViewportLevel");

@@ -30,7 +30,7 @@ inline auto AuthorWaterWaveFunction(const std::filesystem::path& Destination) ->
 		|| !RefreshAssetRegistry()) throw std::runtime_error("Invalid Water function path.");
 	auto* Function = LoadObject<DMaterialFunction>(Path);
 	if (!Function) throw std::runtime_error("Could not load Water function signature.");
-	auto* Waves = NewObject<DMaterialExpressionGerstnerWaves>(nullptr, NAME_None);
+	auto* Waves = NewObject<DMaterialExpressionGerstnerWaves>();
 	Waves->Id = {0x57415452u, 0x57415645u, 2, 1};
 	Waves->EditorLayout = {true, -320, 0};
 	std::vector<DMaterialExpression*> Nodes{Waves};
@@ -38,7 +38,7 @@ inline auto AuthorWaterWaveFunction(const std::filesystem::path& Destination) ->
 	Owners.emplace_back(Waves);
 	for (const auto& Port : Function->GetFunctionSignature().Outputs)
 	{
-		auto* Terminal = NewObject<DMaterialExpressionFunctionOutput>(nullptr, NAME_None);
+		auto* Terminal = NewObject<DMaterialExpressionFunctionOutput>();
 		Terminal->Port = Port;
 		const bool bNormal = Port.Id == FGuid{0x57415452u, 0x504f5254u, 1, 2};
 		Terminal->Id = {0x57415452u, 0x57415645u, 2, bNormal ? 3u : 2u};
@@ -76,7 +76,7 @@ inline auto AuthorWaterMaterial(const std::filesystem::path& Destination) -> voi
 		Owners.emplace_back(E); Nodes.push_back(E);
 		return FMaterialExpressionInput{E};
 	};
-	auto* Call = NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Call->SetMaterialFunction(Waves);
 	Own(Call);
 	Call->EditorLayout = {true, -400, 0};
@@ -84,25 +84,25 @@ inline auto AuthorWaterMaterial(const std::filesystem::path& Destination) -> voi
 	Outputs.Get(EMaterialProperty::MP_BaseColor).SetConstant({.02f, .18f, .24f});
 	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({.22f});
 	Outputs.Get(EMaterialProperty::MP_Opacity).SetConstant({0.f});
-	auto* WorldPosition = NewObject<DMaterialExpressionWorldPosition>(nullptr, NAME_None);
+	auto* WorldPosition = NewObject<DMaterialExpressionWorldPosition>();
 	WorldPosition->EditorLayout = {true, -1520, -300};
-	auto* ViewPosition = NewObject<DMaterialExpressionTransformPosition>(nullptr, NAME_None);
+	auto* ViewPosition = NewObject<DMaterialExpressionTransformPosition>();
 	ViewPosition->Source = EMaterialCoordinateSpace::World;
 	ViewPosition->Destination = EMaterialCoordinateSpace::View;
 	ViewPosition->Input = Own(WorldPosition);
 	ViewPosition->EditorLayout = {true, -1280, -300};
-	auto* ViewDepth = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	auto* ViewDepth = NewObject<DMaterialExpressionComponentMask>();
 	ViewDepth->Input = Own(ViewPosition);
 	ViewDepth->SetChannels({true, false, false, false}); // X is forward in Durin view space.
 	ViewDepth->EditorLayout = {true, -1040, -300};
-	auto* DepthFraction = NewObject<DMaterialExpressionDivide>(nullptr, NAME_None);
+	auto* DepthFraction = NewObject<DMaterialExpressionDivide>();
 	DepthFraction->A = Own(ViewDepth);
 	DepthFraction->ConstB = 50.f;
 	DepthFraction->EditorLayout = {true, -800, -300};
-	auto* ClampDepth = NewObject<DMaterialExpressionSaturate>(nullptr, NAME_None);
+	auto* ClampDepth = NewObject<DMaterialExpressionSaturate>();
 	ClampDepth->Input = Own(DepthFraction);
 	ClampDepth->EditorLayout = {true, -560, -300};
-	auto* Refraction = NewObject<DMaterialExpressionLerp>(nullptr, NAME_None);
+	auto* Refraction = NewObject<DMaterialExpressionLerp>();
 	Refraction->ConstA = 1.15f;
 	Refraction->ConstB = 1.02f;
 	Refraction->Alpha = Own(ClampDepth);
@@ -113,16 +113,16 @@ inline auto AuthorWaterMaterial(const std::filesystem::path& Destination) -> voi
 	Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = FMaterialExpressionInput{Call, 0, WorldDisplacementPort};
 	Outputs.Get(EMaterialProperty::MP_Normal) = FMaterialExpressionInput{Call, 0, TangentNormalPort};
 
-	auto* Water = NewObject<DMaterialExpressionSingleLayerWaterOutput>(nullptr, NAME_None);
+	auto* Water = NewObject<DMaterialExpressionSingleLayerWaterOutput>();
 	const auto Color = [&](FVector3 Value, int32 Y) {
-		auto* Constant = NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None);
+		auto* Constant = NewObject<DMaterialExpressionVector3Constant>();
 		Constant->Value = Value;
 		Constant->EditorLayout = {true, -700, Y};
 		return Own(Constant);
 	};
 	Water->ScatteringCoefficients = Color({.00035f, .00065f, .0009f}, 450);
 	Water->AbsorptionCoefficients = Color({.004f, .0012f, .00065f}, 600);
-	auto* Phase = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	auto* Phase = NewObject<DMaterialExpressionScalarConstant>();
 	Phase->Value = .2f;
 	Phase->EditorLayout = {true, -700, 750};
 	Water->PhaseG = Own(Phase);

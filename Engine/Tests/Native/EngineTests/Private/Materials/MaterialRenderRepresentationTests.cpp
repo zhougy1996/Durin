@@ -96,8 +96,7 @@ TEST(FMaterialProgramIdentityTests,
 {
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("M5FixedPathBase");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-		nullptr, "M5FixedPathInstance");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 
 	const Durin::FMaterialRenderData Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
@@ -181,9 +180,9 @@ TEST(FMaterialProgramIdentityTests,
 	const FGuid RustAmountId = Definitions[5].Id;
 	const auto RustMaskInfo = Definitions[4].GetParameterInfo();
 
-	auto* Root = NewObject<DMaterial>(nullptr, "DualLayerRust");
-	auto* LightRust = NewObject<DMaterialInstanceConstant>(nullptr, "LightRust");
-	auto* HeavyRust = NewObject<DMaterialInstanceConstant>(nullptr, "HeavyRust");
+	auto* Root = NewObject<DMaterial>();
+	auto* LightRust = NewObject<DMaterialInstanceConstant>();
+	auto* HeavyRust = NewObject<DMaterialInstanceConstant>();
 	Program.SetParameterDefaults(Definitions);
 	ASSERT_TRUE(Program.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
@@ -451,7 +450,7 @@ TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelec
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 	ASSERT_TRUE(Base->SetStaticProperties(OpacityProperties));
 	auto* Instance =
-		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "RepresentationInstance");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.15, 0.25, 0.35)));
@@ -492,7 +491,7 @@ TEST(FMaterialRenderRepresentationTests, CompilationPreservesAuthoredInputsAndRe
 	ASSERT_TRUE(Material->SetScalarParameterValue(Durin::FName("BaseColorUVChannel"), 2.6f));
 	ASSERT_TRUE(Material->SetVector2ParameterValue(Durin::FName("BaseColorUVScale"), Durin::FVector2(2.0, -3.0)));
 	ASSERT_TRUE(Material->SetVector2ParameterValue(Durin::FName("BaseColorUVOffset"), Durin::FVector2(2048.0, -2048.0)));
-	Durin::DTexture2D* WrongUsageTexture = Durin::NewObject<Durin::DTexture2D>(nullptr, "WrongNormalUsage");
+	Durin::DTexture2D* WrongUsageTexture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_TRUE(Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::NormalTextureName(), WrongUsageTexture));
 
 	const auto Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Material));
@@ -575,8 +574,8 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Root = NewObject<DMaterial>(nullptr, "CompiledSamplingRoot");
-	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "CompiledSamplingChild");
+	auto* Root = NewObject<DMaterial>();
+	auto* Child = NewObject<DMaterialInstanceConstant>();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid(); Definition.Name = FName("IndependentTexture");
 	Definition.DisplayName = "Independent Texture"; Definition.Type = EMaterialParameterType::Texture;

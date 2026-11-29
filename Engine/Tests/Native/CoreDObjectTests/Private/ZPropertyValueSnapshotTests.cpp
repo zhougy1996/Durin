@@ -468,8 +468,8 @@ namespace
 		);
 		ReferencesProperty.SetInner(&InnerProperty);
 
-		Durin::DObject* First = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("SnapshotReferenceA"));
-		Durin::DObject* Second = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("SnapshotReferenceB"));
+		Durin::DObject* First = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* Second = Durin::NewObject<Durin::DObject>();
 		FSnapshotOwner Owner;
 		Owner.References = {First, Second, First};
 		Durin::FPropertyValueSnapshot Snapshot;
@@ -523,8 +523,7 @@ namespace
 				*static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object;
 			});
 
-		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("RetentionNeutralSnapshotReference"));
+		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectKey Handle = Durin::FObjectKey(Referenced);
 		FObjectOwner Owner{Referenced};
 		Durin::FPropertyValueSnapshotPayload Payload;
@@ -1244,7 +1243,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 			Durin::FFieldVariant(), Durin::FName("Hidden"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, 0, &Struct
 		);
-		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("HiddenSnapshotReference"));
+		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>();
 		FHiddenReference Value{Referenced};
 		Durin::TDStructOpsTraits<FHiddenReference>::CollectCount = 0;
 		Durin::FPropertyValueSnapshot Snapshot;

@@ -29,7 +29,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	inline auto MakeParameterRGMask(DMaterialExpressionParameter& Parameter,
 		FGuid Id = FGuid::NewGuid()) -> TStrongObjectPtr<DMaterialExpressionComponentMask>
 	{
-		TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>());
 		Mask->Id = Id;
 		Mask->Input = {&Parameter, 5};
 		Mask->SetChannels({true, true, false, false});

@@ -52,7 +52,7 @@ namespace
 			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 			bOwnScheduler = !IsTaskSchedulerRunning();
 			if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-			Manager = TStrongObjectPtr<DAssetManager>(NewObject<DAssetManager>(nullptr, FName("TestAssetManager")));
+			Manager = TStrongObjectPtr<DAssetManager>(NewObject<DAssetManager>());
 		}
 		auto TearDown() -> void override
 		{

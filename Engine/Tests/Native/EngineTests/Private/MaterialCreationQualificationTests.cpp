@@ -1,4 +1,5 @@
 #include "QualificationViewPreparation.h"
+#include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/ExplicitMaterialProgramTestFixture.h"
@@ -151,7 +152,7 @@ namespace Durin
 			});
 			FlushRenderingCommands();
 			ASSERT_TRUE(Life.Target);
-			Life.Material = NewObject<DMaterial>(nullptr, std::format("MeasuredMaterial{}", Round));
+			Life.Material = NewObject<DMaterial>(Durin::GetTransientPackage(), std::format("MeasuredMaterial{}", Round));
 			ASSERT_NE(Life.Material, nullptr);
 			FMaterialProgramValidationResult Validation;
 			ASSERT_TRUE((Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Life.Material)));

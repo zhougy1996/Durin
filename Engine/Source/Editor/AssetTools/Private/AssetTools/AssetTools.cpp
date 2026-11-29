@@ -121,7 +121,7 @@ namespace Durin
 			std::vector<DAssetImportTask*> Raw;
 			for (const auto& File : Filenames)
 			{
-				TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "FileImportTask", EObjectFlags::Transient));
+				TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 				Task->Filename = File; Task->DestinationPath = Destination; Task->Factory = Factory; Task->bAsync = Async;
 				const auto Mapping = std::ranges::find(Destinations, File, &std::pair<std::string, std::string>::first);
 				if (Mapping != Destinations.end()) Task->DestinationPath = Mapping->second;
@@ -158,7 +158,7 @@ namespace Durin
 					FStrongObjectPtr Result;
 					~FCompletion() { const std::array Objects{Result.Get()}; FAssetImportTaskAccess::CompleteSynchronous(Task, Objects); }
 				} Completion{*Task};
-				TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(nullptr, "ImportTaskInputs", EObjectFlags::Transient));
+				TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 				Inputs->Filename = Task->Filename;
 				Inputs->DestinationPath = Task->DestinationPath;
 				Inputs->DestinationName = Task->DestinationName;
@@ -204,10 +204,10 @@ namespace Durin
 				{
 					const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
 					if (Candidates.size() != 1) { Reject(nullptr, "Import requires one unambiguous factory for this source extension."); continue; }
-					Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), nullptr, FName("ImportTaskFactory"), EObjectFlags::Transient));
+					Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 				}
 				if (Factory && Factory->IsClassDefaultObject())
-					Factory = Cast<DFactory>(NewObject(Factory->GetClass(), nullptr, FName("ImportTaskFactory"), EObjectFlags::Transient));
+					Factory = Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 				if (!Factory) { Reject(nullptr, "The import factory could not be created."); continue; }
 				FPackagePath PackagePath;
 				FTopLevelAssetPath Path;
@@ -252,7 +252,7 @@ namespace Durin
 			if (Prototype)
 			{
 				auto* Factory = Prototype->IsClassDefaultObject()
-					? Cast<DFactory>(NewObject(Prototype->GetClass(), nullptr, FName("AssetFactoryInvocation"), EObjectFlags::Transient))
+					? Cast<DFactory>(NewObject(Prototype->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient))
 					: RequestedFactory;
 				if (!Factory) return Reject(Warn, "The factory invocation could not be created.");
 				Invocation = TStrongObjectPtr<DFactory>(Factory);
@@ -293,8 +293,8 @@ namespace Durin
 			} Configuration;
 			if (ImportTask && !Invocation->ConfigureImportTask(*ImportTask,
 				Current ? Current->FindTopLevelAsset(FName(Path.GetAssetName())) : nullptr, Warn, Configuration.Restore)) return nullptr;
-			auto* Package = NewObject<DPackage>(nullptr, FName(Path.GetPackagePath().GetPackageName()));
-			if (!Package || !Package->InitializePreparedAssetPackage(Path.GetPackagePath())) return Reject(Warn, "The destination package could not be prepared.");
+			auto* Package = CreatePreparedPackage(Path.GetPackagePath());
+			if (!Package) return Reject(Warn, "The destination package could not be prepared.");
 			const TStrongObjectPtr<DPackage> CandidateOwner(Package);
 			auto Abandon = [&] { MarkObjectHierarchyAsGarbage(Package); RequestGarbageCollection(); };
 			if (Current)

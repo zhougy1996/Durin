@@ -97,7 +97,7 @@ namespace Durin::MaterialEditor
 					auto Candidate = Material.GetExpressionCollection();
 					{
 						TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Expression(
-							NewObject<DMaterialExpressionTextureSampleParameter2D>(nullptr, NAME_None));
+							NewObject<DMaterialExpressionTextureSampleParameter2D>());
 						Expression->Id = FGuid::NewGuid();
 						Expression->Metadata.Id = FGuid::NewGuid();
 						const auto BaseName = Texture->GetName();

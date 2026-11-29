@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 
 #include "Asset/PackageSerialization.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"
@@ -25,7 +26,7 @@ namespace Durin::AssetForge::Builtins
 			return {false, std::move(Error), nullptr};
 		}
 		auto* Factory = NewObject<DTexture2DFactory>(
-			nullptr, "Texture2DTestFactory", EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 		Factory->SetImportSettings(Settings);
 		std::string ImportedError;
 		Durin::FFeedbackContext ImportedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {

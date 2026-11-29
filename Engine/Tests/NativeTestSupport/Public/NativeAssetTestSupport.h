@@ -119,7 +119,7 @@ namespace Durin::Testing
 			|| DestinationProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Object)
 			return {.Error = Durin::UnifiedError::FError{AssetWriteErrors::InvalidData, "The redirector fixture requires a reflected destination object property."}};
 
-		DPackage* Package = CreatePackage(RedirectorPath);
+		DPackage* Package = FindPackage(RedirectorPath.GetView()) ? nullptr : CreatePackage(RedirectorPath);
 		if (!Package)
 			return {.Error = Durin::UnifiedError::FError{AssetWriteErrors::AlreadyExists, "The redirector fixture package could not be created."}};
 		FStaticConstructObjectParameters Parameters{

@@ -915,7 +915,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	FModuleTestHarness Lifecycle("WaterReflection");
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(Lifecycle);
-	TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>(nullptr, NAME_None));
+	TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>());
 	auto CubeData = std::make_unique<FTextureCubePlatformData>();
 	CubeData->PixelFormat = EPixelFormat::RGBA32_FLOAT;
 	for (uint32 Side = 0; Side < CubeData->Faces.size(); ++Side)

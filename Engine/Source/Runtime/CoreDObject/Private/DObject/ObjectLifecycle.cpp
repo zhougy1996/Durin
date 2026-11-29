@@ -143,11 +143,14 @@ namespace Durin
 			// Outer detaches such children instead of treating hierarchy as ownership.
 			for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::IncludeUnpublished, true))
 			{
-				Child->SetOuterPrivate(nullptr);
+				auto* Destination = GetTransientPackage();
+				const FName Name = GDObjectArray.IsObjectNameAvailable(Destination, Child->GetFName(), Child)
+					? Child->GetFName() : MakeUniqueObjectName(Destination, Child->GetClass());
+				require(Child->LowLevelRename(Name, Destination));
 			}
-			Object->SetOuterPrivate(nullptr);
-			GDObjectArray.Remove(Object);
-			delete Object;
+			if (auto* Package = Cast<DPackage>(Object->GetOuter()); Package && Package->IsAssetPackage())
+				Package->UnregisterTopLevelAsset(Object);
+			GDObjectArray.DeleteObject(Object);
 		}
 
 		class FMarkReferenceCollector : public FReferenceCollector
@@ -489,13 +492,14 @@ namespace Durin
 	auto IncrementalPurgeGarbage(bool bUseTimeLimit, double TimeLimit) -> void
 	{
 		CheckObjectThread();
+		if (GDObjectArray.IsReconstructingObjects()) return;
 		const FGarbageCollectionScope CollectionScope;
 		PurgeGarbage(bUseTimeLimit, TimeLimit);
 	}
 
 	auto TryCollectGarbage(EObjectFlags KeepFlags, bool bPerformFullPurge) -> bool
 	{
-		if (IsGarbageCollecting()) return false;
+		if (IsGarbageCollecting() || GDObjectArray.IsReconstructingObjects()) return false;
 		CollectGarbage(KeepFlags, bPerformFullPurge);
 		return true;
 	}
@@ -509,6 +513,7 @@ namespace Durin
 		const std::function<void()>& PostReachability) -> void
 	{
 		CheckObjectThread();
+		if (GDObjectArray.IsReconstructingObjects()) { RequestGarbageCollection(bPerformFullPurge); return; }
 		requiref(!IsGarbageCollecting(),
 			"CollectGarbage cannot run from collector callbacks; request GC instead.");
 		// Complete the previous cycle before starting another reachability snapshot.

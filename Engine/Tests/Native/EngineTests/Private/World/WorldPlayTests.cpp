@@ -27,7 +27,7 @@ TEST(FWorldTests, DuplicatesLevelForPlayWithoutDuplicatingExternalAssets)
 	Durin::DWorld* EditorWorld = CreateWorld();
 	Durin::AStaticMeshActor* SourceActor = EditorWorld->SpawnActor<Durin::AStaticMeshActor>("Mesh");
 	ASSERT_NE(SourceActor, nullptr);
-	Durin::DStaticMesh* SharedMesh = Durin::NewObject<Durin::DStaticMesh>(nullptr, "SharedMesh");
+	Durin::DStaticMesh* SharedMesh = Durin::NewObject<Durin::DStaticMesh>();
 	SourceActor->GetStaticMeshComponent()->SetStaticMesh(SharedMesh);
 	Durin::FTransform SourceTransform;
 	SourceTransform.Translation = {1.0, 2.0, 3.0};
@@ -47,7 +47,7 @@ TEST(FWorldTests, DuplicatesLevelForPlayWithoutDuplicatingExternalAssets)
 	EXPECT_EQ(PlayComponent->GetStaticMesh(), SharedMesh);
 	EXPECT_EQ(PlayActor->GetOuter(), PlayLevel);
 	EXPECT_EQ(PlayLevel->GetOuter(), PlayWorld);
-	EXPECT_EQ(PlayLevel->GetPackage(), nullptr);
+	EXPECT_EQ(PlayLevel->GetPackage(), Durin::GetTransientPackage());
 	ExpectVectorNear(PlayActor->GetActorTransform().Translation, SourceTransform.Translation);
 
 	PlayActor->GetRootComponent()->SetWorldLocation({9.0, 8.0, 7.0});
@@ -306,8 +306,7 @@ TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesTh
 	(void)bMountRegistered;
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CameraComponentTests/AtomicUpdates", Path));
-	auto* Package = Durin::NewObject<Durin::DPackage>(nullptr, Path.GetPackageName());
-	Package->InitializeAssetPackage(Path);
+	auto* Package = Durin::CreatePackage(Path);
 	auto* World = Durin::NewObject<Durin::DWorld>(Package, "World");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_EQ(Package->FindTopLevelAsset(World->GetFName()), World);
@@ -357,7 +356,7 @@ TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesTh
 TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAndStablePaths)
 {
 	InitializeDObjectSystem();
-	auto* Camera = Durin::NewObject<Durin::DCameraComponent>(nullptr, "TransactionalCamera");
+	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	auto* Projection = static_cast<Durin::FStructProperty*>(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
 	ASSERT_NE(Projection, nullptr);
 	ASSERT_EQ(Projection->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Struct);

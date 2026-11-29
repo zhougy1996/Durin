@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 
 #include "Asset/PackageSerialization.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
@@ -36,7 +37,7 @@ namespace Durin::AssetForge::Builtins
 			return {false, std::move(Error), nullptr};
 		}
 		auto* Factory = NewObject<DTextureCubeFactory>(
-			nullptr, "TextureCubeFacesTestFactory", EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 		Factory->ConfigureFaces(FaceFiles, Settings);
 		FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
 			if (Level >= ELogLevel::Error) Error += Message;
@@ -59,7 +60,7 @@ namespace Durin::AssetForge::Builtins
 			return {false, std::move(Error), nullptr};
 		}
 		auto* Factory = NewObject<DTextureCubeFactory>(
-			nullptr, "TextureCubePanoramaTestFactory", EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 		Factory->ConfigurePanorama(Settings);
 		FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
 			if (Level >= ELogLevel::Error) Error += Message;

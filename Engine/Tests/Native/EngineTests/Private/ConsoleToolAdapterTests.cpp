@@ -70,7 +70,7 @@ namespace Durin::MainFrame
 			}
 			auto NewHost() -> DEditorEngine*
 			{
-				auto* Editor = NewObject<DEditorEngine>(nullptr, {});
+				auto* Editor = NewObject<DEditorEngine>();
 				Editors.emplace_back(Editor); EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Editor)); return Editor;
 			}
 			auto Register(FToolDescriptor Descriptor = EchoDescriptor()) -> void
@@ -290,7 +290,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, PIECallsUseTheAdmittingEditorAndRejectRemovedCompatibilityCommands)
 	{
-		auto* Other = NewObject<DEditorEngine>(nullptr, "InactiveConsoleEditor");
+		auto* Other = NewObject<DEditorEngine>();
 		Editors.emplace_back(Other);
 		EXPECT_EQ(Host, GEditor);
 		EXPECT_FALSE(Other->ActivateEditor());

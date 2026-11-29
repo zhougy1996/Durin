@@ -522,10 +522,7 @@ namespace Durin
 					{
 						if (bDesired) Object->MarkAsGarbage();
 						else if (Object->IsGarbage())
-						{
-							Object->DisplaceTransactionNameCollision(Object->GetFName(), Object->GetOuter());
 							Object->ClearGarbage();
-						}
 						if (Object->IsGarbage() != bDesired) TransactionRecordFault(Id, Phase, Index, "Unable to restore object lifecycle.");
 					}
 				}
@@ -580,6 +577,7 @@ namespace Durin
 				for (DPackage* Package : Whole->GetAffectedPackages())
 					if (!std::ranges::contains(Packages, Package)) Packages.push_back(Package);
 		}
+		std::erase_if(Packages, [](const DPackage* Package) { return Package->IsTransientPackage(); });
 		return Packages;
 	}
 

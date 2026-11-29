@@ -21,8 +21,8 @@ TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecrea
 	const FPersistentObjectRef Logical(Default);
 	const auto Exact = FPersistentObjectRef::FromKey(FObjectKey(Default));
 	EXPECT_EQ(Logical.GetReferenceType(), FPersistentObjectRef::EReferenceType::SubObject);
-	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>(nullptr, "TemplateHistory"));
-	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>(nullptr, "TemplateReferenceOwner"));
+	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>());
+	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
 	Owner->Hard = Default;
 	const auto Original = Default->Value;
 	{
@@ -45,15 +45,20 @@ TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecrea
 	EXPECT_EQ(Logical, FPersistentObjectRef(Replacement));
 	EXPECT_EQ(Logical.GetHash(), FPersistentObjectRef(Replacement).GetHash());
 	EXPECT_EQ(Buffer->GetUndoContext().PrimaryObject, Replacement);
+	const auto LiveFlags = EObjectFlags::Public | EObjectFlags::Standalone;
+	const auto PreviousFlags = Replacement->GetObjectFlags() & LiveFlags;
+	Replacement->SetFlags(LiveFlags);
 	Replacement->Value = 81;
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Replacement->Value, Original);
+	EXPECT_EQ(Replacement->GetObjectFlags() & LiveFlags, LiveFlags);
 	EXPECT_EQ(Owner->Hard.Get(), Replacement);
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Replacement->Value, 81);
 	EXPECT_EQ(Owner->Value, 5);
 	Buffer->Reset();
 	Replacement->Value = Original;
+	Replacement->ClearFlags(LiveFlags & ~PreviousFlags);
 }
 
 TEST(FTransactionTemplateTests, DefaultSubobjectHistoryResolvesRecreatedGraphWithoutActivation)
@@ -72,7 +77,7 @@ TEST(FTransactionTemplateTests, DefaultSubobjectHistoryResolvesRecreatedGraphWit
 	Component->SetFlags(EObjectFlags::Transactional);
 	const FPersistentObjectRef Logical(Component);
 	const auto Before = Component->GetRelativeTransform();
-	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>(nullptr, "SubobjectHistory"));
+	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>());
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Edit default subobject", Component});
 		ASSERT_TRUE(Component->Modify(false));
@@ -108,7 +113,7 @@ TEST(FTransactionTemplateTests, ResurrectionUsesTheOwningClassDefaultSubobject)
 	ASSERT_NE(Default, nullptr);
 	auto* Template = Default->GetStaticMeshComponent();
 	ASSERT_NE(Template, nullptr);
-	TStrongObjectPtr<AStaticMeshActor> Actor(NewObject<AStaticMeshActor>(nullptr, "ResurrectionMeshActor"));
+	TStrongObjectPtr<AStaticMeshActor> Actor(NewObject<AStaticMeshActor>());
 	auto* Component = Actor->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
 	const auto Original = Template->GetRelativeTransform();
@@ -172,11 +177,11 @@ namespace
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/TransactionReinstance/History", Path));
 			Current = CreatePackage(Path);
-			Candidate = NewObject<DPackage>(nullptr, "ReinstancingCandidate");
-			ASSERT_TRUE(Candidate->InitializePreparedAssetPackage(Path));
+			Candidate = CreatePreparedPackage(Path);
+			ASSERT_TRUE(Candidate);
 			Old = NewObject<DTransactionRecordParticipant>(Current, "Target", EObjectFlags::Public);
 			New = NewObject<DTransactionRecordParticipant>(Candidate, "Target", EObjectFlags::Public);
-			Buffer = TStrongObjectPtr<DTransBuffer>(NewObject<DTransBuffer>(nullptr, "ReinstancingHistory"));
+			Buffer = TStrongObjectPtr<DTransBuffer>(NewObject<DTransBuffer>());
 			Current->SetFlags(EObjectFlags::Transactional);
 			Current->ClearDirty();
 			Pair = {Current, Candidate};
@@ -213,7 +218,7 @@ TEST(FTransactionTemplateTests, OpaqueCustomParticipantsExpireBeforeRecreatedDef
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 	auto* Default = const_cast<DTransactionRecordParticipant*>(static_cast<const DTransactionRecordParticipant*>(Class->GetDefaultObject()));
 	const auto Original = Default->Value;
-	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>(nullptr, "OpaqueTemplateHistory"));
+	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>());
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Native default command", Default});
 		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, *Default, std::make_unique<FReinstancedValueCommand>(Default, Original, 8, false)));
@@ -229,7 +234,7 @@ TEST(FTransactionTemplateTests, OpaqueCustomParticipantsExpireBeforeRecreatedDef
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FTransactionReinstancingTests, UndoDeletionRestoresTopLevelRegistrationAndRenamesTheOccupant)
+TEST_F(FTransactionReinstancingTests, UndoDeletionAfterSameNameOverwriteUsesTheSameRegisteredIdentity)
 {
 	using namespace Durin;
 	ASSERT_TRUE(std::ranges::contains(Current->GetTopLevelAssets(), Old));
@@ -239,12 +244,14 @@ TEST_F(FTransactionReinstancingTests, UndoDeletionRestoresTopLevelRegistrationAn
 		Old->MarkAsGarbage();
 	}
 	EXPECT_FALSE(std::ranges::contains(Current->GetTopLevelAssets(), Old));
-	auto* Conflict = NewObject<DTransactionRecordParticipant>(Current, "Target", EObjectFlags::Public);
+	const FObjectKey OriginalKey(Old);
+	auto* Reconstructed = NewObject<DTransactionRecordParticipant>(Current, "Target", EObjectFlags::Public);
+	ASSERT_EQ(Reconstructed, Old);
+	EXPECT_EQ(FObjectKey(Reconstructed), OriginalKey);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_FALSE(Old->IsGarbage());
 	EXPECT_EQ(Old->GetFName(), FName("Target"));
-	EXPECT_NE(Conflict->GetFName(), Old->GetFName());
-	EXPECT_TRUE(std::ranges::contains(Current->GetTopLevelAssets(), Conflict));
+	EXPECT_EQ(Current->FindTopLevelAsset("Target"), Reconstructed);
 	EXPECT_TRUE(std::ranges::contains(Current->GetTopLevelAssets(), Old));
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_FALSE(std::ranges::contains(Current->GetTopLevelAssets(), Old));

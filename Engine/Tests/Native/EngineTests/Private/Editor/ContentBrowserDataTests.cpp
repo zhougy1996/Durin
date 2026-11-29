@@ -212,7 +212,7 @@ namespace
 			if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 			if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource"}) FModuleManager::Get().LoadModuleChecked(Name);
-			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
 			Data = Editor->GetEditorSubsystem<DContentBrowserDataSubsystem>();
 			ASSERT_NE(nullptr, Data);
@@ -265,7 +265,7 @@ namespace
 		ASSERT_TRUE(Data->ActivateDataSource(FName("LooseFiles")));
 		struct FOtherServiceScope
 		{
-			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>(nullptr, {})};
+			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>()};
 			FSubsystemCollection Collection{*Editor, DEditorSubsystem::StaticClass()};
 			TStrongObjectPtr<DContentBrowserDataSubsystem> Data;
 			TStrongObjectPtr<FNamedFileSource> Source;

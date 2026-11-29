@@ -43,7 +43,7 @@ TEST(FTransBufferTests, AnnotationOnlyHistoryRestoresDesiredSideAndFlipsLiveSupp
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotationOnlyHistory"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation only"}); ASSERT_TRUE(Target->Modify()); Target->SupplementalValue = 9; }
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
@@ -57,9 +57,9 @@ TEST(FTransBufferTests, AnnotationReferencesSurviveCallbackCollectionAndReleaseW
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotationHistoryReferences"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->bRequestCollectionDuringAnnotation = true;
-	Target->AnnotationReference = NewObject<DObject>(nullptr, "AnnotationRetainedReference");
+	Target->AnnotationReference = NewObject<DObject>();
 	const auto Key = FObjectKey(Target->AnnotationReference);
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation GC"}); ASSERT_TRUE(Target->Modify()); Target->SupplementalValue = 3; }
 	Target->AnnotationReference = nullptr; CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_NE(ResolveObjectKey(Key), nullptr);
@@ -71,7 +71,7 @@ TEST(FTransBufferTests, AnnotatedLoadFaultTerminatesUndo)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "CompensatedAnnotation"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 1;
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation compensation"}); ASSERT_TRUE(Target->Modify());
@@ -85,7 +85,7 @@ TEST(FTransBufferTests, LaterRecordFaultTerminatesAnnotatedUndo)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotatedAtomicRetry"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	int OpaqueValue = 0;
 	auto Failure = std::make_unique<FTestCustomChange>(OpaqueValue, 0, 1); auto* Fault = Failure.get();
@@ -102,7 +102,7 @@ TEST(FTransBufferTests, WholeAnnotationKeepsFirstStateThroughRepeatedCapture)
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "WholeAnnotation"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 1;
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Whole annotation capture"});
@@ -118,7 +118,7 @@ TEST(FEngineTransactionAnnotationTests, StandaloneComponentRecordsAuthoredFields
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionLifecycleScene> Component(NewObject<DTransactionLifecycleScene>(nullptr, "ComponentHistory"));
+	TStrongObjectPtr<DTransactionLifecycleScene> Component(NewObject<DTransactionLifecycleScene>());
 	Component->SetFlags(EObjectFlags::Transactional);
 	{
 		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Change native Tick"});

@@ -21,7 +21,7 @@ namespace Durin::ContentBrowser::Private
 		FProviderServiceFixture()
 		{
 			Testing::InitializeDObjectSystemForTests();
-			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			Collection = std::make_unique<FSubsystemCollection>(*Editor, DEditorSubsystem::StaticClass());
 			Collection->Initialize({{.Type = DContentBrowserDataSubsystem::StaticClass()}});
 			Data = TStrongObjectPtr<DContentBrowserDataSubsystem>(static_cast<DContentBrowserDataSubsystem*>(Collection->Find(DContentBrowserDataSubsystem::StaticClass())));

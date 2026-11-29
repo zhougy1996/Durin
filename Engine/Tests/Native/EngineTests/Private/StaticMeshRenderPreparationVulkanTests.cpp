@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "DObject/Package.h"
 #include "Threading/TaskRuntime.h"
 #include "Threading/ThreadEvent.h"
 #include "Materials/MaterialExpression.h"
@@ -256,7 +257,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 		Durin::GIsGameThreadIdInitialized = true;
 	}
 	InitializeDObjectSystem();
-	auto* StaticMesh = Durin::NewObject<Durin::DStaticMesh>(nullptr, "CpuOnlyStaticMesh");
+	auto* StaticMesh = Durin::NewObject<Durin::DStaticMesh>();
 	EXPECT_FALSE(StaticMesh->HasPendingRenderResourceInitialization());
 	std::string Error;
 	Durin::FStaticMeshTestAccess::SetMaterialSlots(StaticMesh, {
@@ -281,7 +282,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 		ASSERT_TRUE(static_cast<bool>(Repeated)) << Durin::FormatCookedMeshLoadError(Repeated.error());
 		EXPECT_FALSE(Mesh->HasPendingRenderDataLoad());
 		EXPECT_EQ(Mesh->GetRenderResourceStatus().Revision, Before.Revision);
-		auto* Spline = Durin::NewObject<Durin::DSplineMeshComponent>(nullptr, "GpuReadinessSpline");
+		auto* Spline = Durin::NewObject<Durin::DSplineMeshComponent>();
 		std::shared_ptr<const Durin::FSplineMeshDerivedState> SplineState;
 		{
 			FScopedRenderThreadBlocker Blocker;
@@ -413,7 +414,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 				Durin::FCookedMeshLoadManagerConfig{.MaxConcurrentRequests = 1});
 			ASSERT_TRUE(Scheduler->Initialize());
 			Blocker = Durin::TStrongObjectPtr<Durin::DStaticMesh>(
-				Durin::NewObject<Durin::DStaticMesh>(nullptr, "CpuOnlyQueueBlocker"));
+				Durin::NewObject<Durin::DStaticMesh>());
 			auto Bulk = Durin::FBulkData::TryCreateDetached(Durin::FByteBuffer{std::byte{0xff}});
 			ASSERT_TRUE(Bulk);
 			const_cast<Durin::FBulkData&>(Blocker->GetCookedRenderData()) = std::move(*Bulk);
@@ -449,8 +450,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	ASSERT_TRUE(Durin::InitializeCookedMeshLoadManager());
 	FScopedRenderThreadBlocker RenderThreadBlocker;
 
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>(
-		nullptr, Durin::FName("CookedStaticMeshVulkanConsumer"));
+	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(CookedMesh);
 	Component->RegisterComponent();
 	EXPECT_EQ(Component->CreateSceneProxy(), nullptr);
@@ -2450,17 +2450,17 @@ TEST(FMaterialAnimationVulkanTests, CachedCommandsInvalidateResourceChangesAndRe
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(Lifecycle);
 	{
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample(
-			NewObject<DMaterialExpressionTextureSampleParameter2D>(nullptr, NAME_None));
+			NewObject<DMaterialExpressionTextureSampleParameter2D>());
 		Sample->Id = FGuid::NewGuid();
 		Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "EarlyCommandTexture"};
 		TStrongObjectPtr<DMaterialExpressionScalarParameter> Brightness(
-			NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+			NewObject<DMaterialExpressionScalarParameter>());
 		Brightness->Id = FGuid::NewGuid();
 		Brightness->Metadata = {.Id = FGuid::NewGuid(), .Name = "EarlyCommandBrightness"};
 		Brightness->DefaultValue = 1.0f;
-		TStrongObjectPtr<DMaterialExpressionMultiply> Product(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionMultiply> Product(NewObject<DMaterialExpressionMultiply>());
 		Product->Id = FGuid::NewGuid();
 
 		Product->A = {Sample.Get(), 1};
@@ -2668,8 +2668,8 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 	RendererLifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(RendererLifecycle);
 	{
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+		TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 		Time->Id = FGuid::NewGuid();
 		FMaterialRootInputs Outputs;
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Time.Get()};
@@ -2762,11 +2762,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(Lifecycle);
 	{
-		TStrongObjectPtr<DMaterial> Custom(NewObject<DMaterial>(nullptr, NAME_None)), Reference(NewObject<DMaterial>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionInstanceCustomData> Color(NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None)),
-			Mask(NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None)), Offset(NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionPrimitiveCustomData> PrimitiveOffset(NewObject<DMaterialExpressionPrimitiveCustomData>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionAdd> Sum(NewObject<DMaterialExpressionAdd>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Custom(NewObject<DMaterial>()), Reference(NewObject<DMaterial>());
+		TStrongObjectPtr<DMaterialExpressionInstanceCustomData> Color(NewObject<DMaterialExpressionInstanceCustomData>()),
+			Mask(NewObject<DMaterialExpressionInstanceCustomData>()), Offset(NewObject<DMaterialExpressionInstanceCustomData>());
+		TStrongObjectPtr<DMaterialExpressionPrimitiveCustomData> PrimitiveOffset(NewObject<DMaterialExpressionPrimitiveCustomData>());
+		TStrongObjectPtr<DMaterialExpressionAdd> Sum(NewObject<DMaterialExpressionAdd>());
 		Color->Id = FGuid::NewGuid(); Color->ComponentCount = 3; Color->DataIndex = 3;
 		Mask->Id = FGuid::NewGuid(); Mask->DataIndex = 31;
 		Offset->Id = FGuid::NewGuid(); Offset->ComponentCount = 3; Offset->DataIndex = 6;
@@ -2777,10 +2777,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()}; Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Mask.Get()}; Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = {Sum.Get()};
 		// Evaluate object-space data in the fragment stage too. A grouped draw must
 		// fetch the selected instance instead of its representative primitive.
-		TStrongObjectPtr<DMaterialExpressionObjectPosition> ObjectPosition(NewObject<DMaterialExpressionObjectPosition>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionCameraPosition> CameraPosition(NewObject<DMaterialExpressionCameraPosition>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionDistance> ObjectDistance(NewObject<DMaterialExpressionDistance>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionMultiply> PixelColor(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionObjectPosition> ObjectPosition(NewObject<DMaterialExpressionObjectPosition>());
+		TStrongObjectPtr<DMaterialExpressionCameraPosition> CameraPosition(NewObject<DMaterialExpressionCameraPosition>());
+		TStrongObjectPtr<DMaterialExpressionDistance> ObjectDistance(NewObject<DMaterialExpressionDistance>());
+		TStrongObjectPtr<DMaterialExpressionMultiply> PixelColor(NewObject<DMaterialExpressionMultiply>());
 		ObjectPosition->Id = FGuid::NewGuid(); CameraPosition->Id = FGuid::NewGuid();
 		ObjectDistance->Id = FGuid::NewGuid(); ObjectDistance->A = {ObjectPosition.Get()}; ObjectDistance->B = {CameraPosition.Get()};
 		PixelColor->Id = FGuid::NewGuid();
@@ -2792,10 +2792,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		Properties.bTwoSided = true; Properties.OpacityMaskThreshold = .5f;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
 		ASSERT_TRUE(Custom->SetMaterialExpressions(Expressions, Outputs));
-		TStrongObjectPtr<DMaterialExpressionVector4Parameter> Tint(NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionComponentMask> ColorChannels(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionVector4Parameter> DynamicOffset(NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionComponentMask> OffsetChannels(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionVector4Parameter> Tint(NewObject<DMaterialExpressionVector4Parameter>());
+		TStrongObjectPtr<DMaterialExpressionComponentMask> ColorChannels(NewObject<DMaterialExpressionComponentMask>());
+		TStrongObjectPtr<DMaterialExpressionVector4Parameter> DynamicOffset(NewObject<DMaterialExpressionVector4Parameter>());
+		TStrongObjectPtr<DMaterialExpressionComponentMask> OffsetChannels(NewObject<DMaterialExpressionComponentMask>());
 		Tint->Id = FGuid::NewGuid(); Tint->Metadata = {.Id = FGuid::NewGuid(), .Name = "InstanceTint"};
 		ColorChannels->Id = FGuid::NewGuid(); ColorChannels->Input = {Tint.Get()}; ColorChannels->SetChannels({true, true, true, false});
 		DynamicOffset->Id = FGuid::NewGuid(); DynamicOffset->Metadata = {.Id = FGuid::NewGuid(), .Name = "InstanceOffset"};
@@ -2803,7 +2803,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		FMaterialRootInputs ReferenceOutputs;
 		ReferenceOutputs.Get(EMaterialProperty::MP_BaseColor) = {ColorChannels.Get()}; ReferenceOutputs.Get(EMaterialProperty::MP_OpacityMask).SetConstant({1.f});
 		ReferenceOutputs.Get(EMaterialProperty::MP_WorldPositionOffset) = {OffsetChannels.Get()};
-		TStrongObjectPtr<DMaterialExpressionMultiply> ReferencePixelColor(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionMultiply> ReferencePixelColor(NewObject<DMaterialExpressionMultiply>());
 		ReferencePixelColor->Id = FGuid::NewGuid();
 		ReferencePixelColor->A = {ColorChannels.Get()}; ReferencePixelColor->B = {ObjectDistance.Get()};
 		ReferenceOutputs.Get(EMaterialProperty::MP_EmissiveColor) = {ReferencePixelColor.Get()};
@@ -3538,7 +3538,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 	FGeometryRendererCleanup Cleanup(RendererLifecycle);
 	{
 		TStrongObjectPtr<DMaterialParameterCollection> Collection(
-			NewObject<DMaterialParameterCollection>(nullptr, "GPUCollection"));
+			NewObject<DMaterialParameterCollection>());
 		const FGuid ColorId = FGuid::NewGuid();
 		const FGuid MaskId = FGuid::NewGuid();
 		const std::array Declarations{
@@ -3553,11 +3553,11 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		ASSERT_TRUE(Layout);
 
 		TStrongObjectPtr<DMaterial> Material(
-			NewObject<DMaterial>(nullptr, "GPUCollectionMaterial"));
+			NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Color(
-			NewObject<DMaterialExpressionCollectionParameter>(nullptr, "GPUCollectionColor"));
+			NewObject<DMaterialExpressionCollectionParameter>());
 		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Mask(
-			NewObject<DMaterialExpressionCollectionParameter>(nullptr, "GPUCollectionMask"));
+			NewObject<DMaterialExpressionCollectionParameter>());
 		Color->Id = FGuid::NewGuid(); Color->Collection = Collection.Get();
 		Color->ParameterId = ColorId;
 		Mask->Id = FGuid::NewGuid(); Mask->Collection = Collection.Get();
@@ -3845,13 +3845,13 @@ TEST(FMaterialParameterCollectionVulkanTests,
 			});
 		FlushRenderingCommands();
 		// Identical local layouts must not merge different Collection contracts.
-		TStrongObjectPtr<DMaterialParameterCollection> OtherCollection(NewObject<DMaterialParameterCollection>(nullptr, "OtherGPUCollection"));
+		TStrongObjectPtr<DMaterialParameterCollection> OtherCollection(NewObject<DMaterialParameterCollection>());
 		auto OtherDeclarations = Declarations;
 		OtherDeclarations[0].DefaultValue = FVector4(0,0,1,0);
 		ASSERT_TRUE(OtherCollection->SetDeclarations(OtherDeclarations));
 		const auto OtherLayout = OtherCollection->BuildLayout();
 		ASSERT_TRUE(OtherLayout);
-		TStrongObjectPtr<DMaterial> OtherMaterial(NewObject<DMaterial>(nullptr, "OtherGPUCollectionMaterial"));
+		TStrongObjectPtr<DMaterial> OtherMaterial(NewObject<DMaterial>());
 		Color->Collection = OtherCollection.Get(); Mask->Collection = OtherCollection.Get();
 		ASSERT_TRUE(OtherMaterial->SetStaticProperties(Properties));
 		ASSERT_TRUE(OtherMaterial->SetMaterialExpressions(Expressions, Outputs));
@@ -3959,7 +3959,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ReplacementRetiresOldResourcesAndI
 		GIsGameThreadIdInitialized = true;
 	}
 	InitializeDObjectSystem();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, "ReplacementGpuFailure");
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshTestAccess::SetMaterialSlots(Mesh, {
 		{.Name = FName("Section0"), .SourceMaterialIndex = 0},
 		{.Name = FName("Section1"), .SourceMaterialIndex = 1},
@@ -4047,8 +4047,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 	FModuleTestHarness Lifecycle("SplineMirrorGpuRegression");
 	Lifecycle.Start(Renderer);
 	{
-		TStrongObjectPtr<DMaterial> SingleSided(NewObject<DMaterial>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterial> TwoSided(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> SingleSided(NewObject<DMaterial>());
+		TStrongObjectPtr<DMaterial> TwoSided(NewObject<DMaterial>());
 		FMaterialRootInputs Outputs;
 		Outputs.Get(EMaterialProperty::MP_BaseColor).SetConstant({0.8f, 0.2f, 0.1f});
 		// A nonzero tangent-space Y makes an incorrect bitangent sign visible
@@ -4256,8 +4256,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 	Lifecycle.Start(Renderer);
 	std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
 	{
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+		TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>());
 		Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = "PSOScalar"};
 		Parameter->DefaultValue = 0.5f;
 		FMaterialStaticProperties Properties; Properties.ShadingModel = EMaterialShadingModel::DefaultLit;
@@ -4305,7 +4305,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		ASSERT_TRUE(Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate));
 		EXPECT_EQ(Duplicate[0].GetValue(), Root[0].GetValue());
 		EXPECT_EQ(Duplicate[0].GetProgress().State, EMaterialPSOPrecacheState::Ready);
-		TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>(nullptr, NAME_None));
+		TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
 		uint32 Completions = 0;
 		Component->SetMaterialPSOPrecacheData(Dynamic, [&] { ++Completions; });
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().Poll(), EMaterialPSOPrecacheState::Ready);
@@ -4349,17 +4349,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 	} DefaultMaterialCleanup;
 	const auto DefaultMaterialProxy = GetDefaultMaterialRenderProxy();
 	{
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		FMaterialStaticProperties Properties; Properties.ShadingModel = EMaterialShadingModel::DefaultLit;
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
-		TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>());
 		Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = "ComponentPSORoughness"}; Parameter->DefaultValue = 0.5f;
 		FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_Roughness) = {Parameter.Get()};
 		const std::array<DMaterialExpression*, 1> Expressions{Parameter.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-		auto* Mesh = NewObject<DStaticMesh>(nullptr, NAME_None);
+		auto* Mesh = NewObject<DStaticMesh>();
 		struct FMeshCleanup
 		{
 			DStaticMesh* Mesh;
@@ -4375,7 +4375,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		FStaticMeshTestAccess::SetMaterialSlots(Mesh, std::move(Slots));
 		ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(RenderData)));
 		auto SceneOwner = Renderer.CreateScene(); auto& Scene = *static_cast<FScene*>(SceneOwner.get());
-		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, NAME_None));
+		TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 		struct FCleanup
 		{
 			DWorld* World; FScenePtr& Scene;
@@ -4478,7 +4478,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(World.Get());
 		EXPECT_EQ(OldRequests[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
 		Pump(1);
-		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>());
 		ASSERT_TRUE(Component->SetMaterial(0, AddedMaterial.Get()));
 		EXPECT_TRUE(Component->IsPSOPrecaching()); EXPECT_EQ(Count(), 0u);
 		Component->SetPSOPrecacheProxyCreationStrategy(EPSOPrecacheProxyCreationStrategy::AlwaysCreate);
@@ -4762,7 +4762,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	Request.View.ProjectionMatrix[3][2] = 1.1;
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	auto* Masked = NewObject<DMaterial>(nullptr, "HitProxyMasked");
+	auto* Masked = NewObject<DMaterial>();
 	auto* Mask = NewObject<DMaterialExpressionScalarConstant>(Masked, "Mask");
 	Mask->Id = FGuid::NewGuid();
 	Mask->Value = 0.f;
@@ -4924,7 +4924,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, AuthoredLODsInitializeAllResources
 	Lower.Sections.front().Indices = {0, 1, 2};
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.InitializeLODs({std::move(Primary), std::move(Lower)}));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, "AuthoredMultiLODVulkanMesh");
+	auto* Mesh = NewObject<DStaticMesh>();
 	const auto Built = Mesh->BuildFromSource(EStaticMeshBuildMode::Synchronous,
 		{.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(Source)});
 	ASSERT_TRUE(Built) << Built.error();
@@ -5104,10 +5104,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 		FModuleTestHarness& Lifecycle;
 		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); RHIExit(); }
 	} RendererCleanup{Lifecycle};
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionScalarParameter> Low(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionScalarParameter> High(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionFeatureLevelSwitch> Select(NewObject<DMaterialExpressionFeatureLevelSwitch>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialExpressionScalarParameter> Low(NewObject<DMaterialExpressionScalarParameter>());
+	TStrongObjectPtr<DMaterialExpressionScalarParameter> High(NewObject<DMaterialExpressionScalarParameter>());
+	TStrongObjectPtr<DMaterialExpressionFeatureLevelSwitch> Select(NewObject<DMaterialExpressionFeatureLevelSwitch>());
 	Low->Id = FGuid::NewGuid(); Low->Metadata = {.Id = FGuid::NewGuid(), .Name = "LowSceneValue"}; Low->DefaultValue = 0.25f;
 	High->Id = FGuid::NewGuid(); High->Metadata = {.Id = FGuid::NewGuid(), .Name = "HighSceneValue"}; High->DefaultValue = 0.75f;
 	Select->Id = FGuid::NewGuid(); Select->DefaultValue.Connection = {Low.Get()}; Select->SM5 = {High.Get()}; Select->SM6 = {High.Get()};
@@ -5122,8 +5122,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	EXPECT_EQ(HighScene->GetFeatureLevel(), GDynamicRHI->RHIGetCapabilities()->FeatureLevel);
 	EXPECT_EQ(LowScene->GetFeatureLevel(), ERHIFeatureLevel::ES3_1);
 	EXPECT_FALSE(Renderer.CreateScene(static_cast<ERHIFeatureLevel>(255)));
-	TStrongObjectPtr<DWorld> HighWorld(NewObject<DWorld>(nullptr, NAME_None)), LowWorld(NewObject<DWorld>(nullptr, NAME_None));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, NAME_None);
+	TStrongObjectPtr<DWorld> HighWorld(NewObject<DWorld>()), LowWorld(NewObject<DWorld>());
+	auto* Mesh = NewObject<DStaticMesh>();
 	struct FSceneCleanup {
 		DWorld* High; DWorld* Low; FScenePtr& HighScene; FScenePtr& LowScene; DStaticMesh* Mesh;
 		~FSceneCleanup() {
@@ -5639,7 +5639,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		std::array<TStrongObjectPtr<DTextureCube>, 3> Cubes;
 		for (uint32 Variant = 0; Variant < Cubes.size(); ++Variant)
 		{
-			Cubes[Variant] = TStrongObjectPtr<DTextureCube>(NewObject<DTextureCube>(nullptr, NAME_None));
+			Cubes[Variant] = TStrongObjectPtr<DTextureCube>(NewObject<DTextureCube>());
 			auto Platform = std::make_unique<FTextureCubePlatformData>();
 			Platform->PixelFormat = EPixelFormat::RGBA8_UNORM;
 			for (uint32 Face = 0; Face < 6; ++Face)
@@ -5664,19 +5664,19 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			Cubes[Variant]->UpdateResource();
 		}
 		FlushRenderingCommands();
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> Sample(NewObject<DMaterialExpressionTextureSampleParameterCube>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> Sample(NewObject<DMaterialExpressionTextureSampleParameterCube>());
 		Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Cube"};
 		Sample->DefaultValue = FMaterialParameterValue::MakeTextureCube(Cubes[0].Get()).GetTexture();
 		Sample->DefaultValue.SamplerState.MinFilter = EMaterialSamplerMinFilter::NearestMipmapNearest;
 		Sample->DefaultValue.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
 		Sample->ReadMode = EMaterialTextureReadMode::Level;
-		TStrongObjectPtr<DMaterialExpressionVector4Parameter> Direction(NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionVector4Parameter> Direction(NewObject<DMaterialExpressionVector4Parameter>());
 		Direction->Id = FGuid::NewGuid(); Direction->Metadata = {.Id = FGuid::NewGuid(), .Name = "Direction"}; Direction->DefaultValue = Directions[0];
-		TStrongObjectPtr<DMaterialExpressionComponentMask> XYZ(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionComponentMask> XYZ(NewObject<DMaterialExpressionComponentMask>());
 		XYZ->Id = FGuid::NewGuid(); XYZ->Input = {Direction.Get()}; XYZ->SetChannels({true, true, true, false}); Sample->Direction = {XYZ.Get()};
-		TStrongObjectPtr<DMaterialExpressionScalarParameter> Mip(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionScalarParameter> Mip(NewObject<DMaterialExpressionScalarParameter>());
 		Mip->Id = FGuid::NewGuid(); Mip->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mip"}; Sample->MipValue = {Mip.Get()};
 		FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Sample.Get(),1};
 		FMaterialStaticProperties Properties; Properties.ShadingModel = EMaterialShadingModel::Unlit; Properties.bTwoSided = true;
@@ -5753,7 +5753,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 				FMaterialParameterValue::MakeVector4(CornerDirections[Face])));
 			Capture(FaceColors[Corner]);
 		}
-		ASSERT_FALSE(Instance->SetTextureParameterValue("Cube", NewObject<DTexture2D>(nullptr, NAME_None)));
+		ASSERT_FALSE(Instance->SetTextureParameterValue("Cube", NewObject<DTexture2D>()));
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
 		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = Sample->Metadata.Name}, Resolved));
@@ -5803,9 +5803,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 			}
 			return Platform;
 		};
-		TStrongObjectPtr<DTexture2D> Texture(NewObject<DTexture2D>(nullptr, NAME_None));
+		TStrongObjectPtr<DTexture2D> Texture(NewObject<DTexture2D>());
 		Texture->SetPlatformData(MakePlatform()); Texture->UpdateResource();
-		TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>(nullptr, NAME_None));
+		TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>());
 		auto CubePlatform = std::make_unique<FTextureCubePlatformData>();
 		CubePlatform->PixelFormat = EPixelFormat::RGBA8_UNORM;
 		for (auto& Face : CubePlatform->Faces) Face = std::move(*MakePlatform());
@@ -5815,10 +5815,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 		for (const bool bCube : {false, true})
 		{
 			SCOPED_TRACE(bCube ? "Cube" : "Texture2D");
-			TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample2D(NewObject<DMaterialExpressionTextureSampleParameter2D>(nullptr, NAME_None));
-			TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> SampleCube(NewObject<DMaterialExpressionTextureSampleParameterCube>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample2D(NewObject<DMaterialExpressionTextureSampleParameter2D>());
+			TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> SampleCube(NewObject<DMaterialExpressionTextureSampleParameterCube>());
 			DMaterialExpressionTextureParameter* Sample = bCube
 				? static_cast<DMaterialExpressionTextureParameter*>(SampleCube.Get()) : Sample2D.Get();
 			Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Displacement"};
@@ -5826,17 +5826,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 				: FMaterialParameterValue::MakeTexture(Texture.Get())).GetTexture();
 			Sample->DefaultValue.SamplerState.MinFilter = EMaterialSamplerMinFilter::NearestMipmapNearest;
 			Sample->DefaultValue.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
-			TStrongObjectPtr<DMaterialExpressionScalarParameter> Mip(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionScalarParameter> Mip(NewObject<DMaterialExpressionScalarParameter>());
 			Mip->Id = FGuid::NewGuid(); Mip->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mip"};
 			Sample2D->ReadMode = SampleCube->ReadMode = EMaterialTextureReadMode::Level;
 			if (bCube) SampleCube->MipValue = {Mip.Get()};
 			else Sample2D->MipValue = {Mip.Get()};
-			TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 			Time->Id = FGuid::NewGuid();
-			TStrongObjectPtr<DMaterialExpressionMultiply> Animated(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionMultiply> Animated(NewObject<DMaterialExpressionMultiply>());
 			Animated->Id = FGuid::NewGuid();
 			Animated->A = {Sample,1}; Animated->B = {Time.Get()};
-			TStrongObjectPtr<DMaterialExpressionMultiply> Offset(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionMultiply> Offset(NewObject<DMaterialExpressionMultiply>());
 			Offset->Id = FGuid::NewGuid();
 			Offset->A = {Animated.Get()}; Offset->ConstB = .25f;
 			FMaterialRootInputs Outputs;
@@ -5924,7 +5924,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
         std::array<TStrongObjectPtr<DMaterial>,3> Materials;
         for (uint32 Variant=0; Variant<Materials.size(); ++Variant)
         {
-            auto& Material=Materials[Variant]; Material=TStrongObjectPtr<DMaterial>(NewObject<DMaterial>(nullptr,NAME_None));
+            auto& Material=Materials[Variant]; Material=TStrongObjectPtr<DMaterial>(NewObject<DMaterial>());
             Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
             FMaterialStaticProperties Properties; Properties.bTwoSided=true;
             if (Variant==1) Properties.BlendMode=EMaterialBlendMode::Translucent; // Solid forward draw with alpha one.
@@ -5932,8 +5932,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
             FMaterialRootInputs Root; Root.Get(EMaterialProperty::MP_BaseColor).SetConstant({.2f,.4f,.6f});
             Root.Get(EMaterialProperty::MP_Roughness).SetConstant({.6f});
             std::vector<DMaterialExpression*> Expressions;
-            TStrongObjectPtr<DMaterialExpressionScalarParameter> Specular(NewObject<DMaterialExpressionScalarParameter>(nullptr,NAME_None));
-            TStrongObjectPtr<DMaterialExpressionScalarParameter> Metallic(NewObject<DMaterialExpressionScalarParameter>(nullptr,NAME_None));
+            TStrongObjectPtr<DMaterialExpressionScalarParameter> Specular(NewObject<DMaterialExpressionScalarParameter>());
+            TStrongObjectPtr<DMaterialExpressionScalarParameter> Metallic(NewObject<DMaterialExpressionScalarParameter>());
             if (Variant!=2)
             {
                 Specular->Id=FGuid::NewGuid(); Specular->Metadata={.Id=FGuid::NewGuid(),.Name="Specular"}; Specular->DefaultValue=.5f;
@@ -5951,13 +5951,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[0].Get())),
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[1].Get()))};
         FSceneTestOwner Scene;
-        TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr,"SpecularWorld"));
+        TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
         World->InitializeSubsystems(); World->SetRenderScene(&*Scene);
         struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->SetCurrentLevel(nullptr); World->SetRenderScene(nullptr); World->CleanupWorld(); } } WorldCleanup{World.Get()};
         ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World.Get(),"SpecularLevel")));
         auto* SkyLight=World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
         SkyLight->SetEnabled(false); SkyLight->SetRefreshPolicy(false,60.f);
-        TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>(nullptr,NAME_None));
+        TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>());
         auto SkyData=std::make_unique<FTextureCubePlatformData>(); SkyData->PixelFormat=EPixelFormat::RGBA32_FLOAT;
         for(auto& Face:SkyData->Faces)
         {
@@ -6104,7 +6104,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 		std::array<TStrongObjectPtr<DMaterialInstance>, 4> Instances;
 		for (uint32 V = 0; V < 4; ++V)
 		{
-			Materials[V] = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>(nullptr, NAME_None));
+			Materials[V] = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>());
 			auto& M = *Materials[V];
 			M.SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			FMaterialStaticProperties Properties;
@@ -6113,14 +6113,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 			if (V >= 2) Properties.ShadingModel = EMaterialShadingModel::Unlit;
 			if (V == 3) Properties.BlendMode = EMaterialBlendMode::Translucent;
 			ASSERT_TRUE(M.SetStaticProperties(Properties));
-			TStrongObjectPtr<DMaterialExpressionVector4Parameter> Emission(NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionVector4Parameter> Emission(NewObject<DMaterialExpressionVector4Parameter>());
 			Emission->Id = FGuid::NewGuid();
 			Emission->Metadata = {.Id = FGuid::NewGuid(), .Name = "Emission"};
-			TStrongObjectPtr<DMaterialExpressionComponentMask> ColorChannels(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionComponentMask> ColorChannels(NewObject<DMaterialExpressionComponentMask>());
 			ColorChannels->Id = FGuid::NewGuid();
 			ColorChannels->Input = {Emission.Get()};
 			ColorChannels->SetChannels({true, true, true, false});
-			TStrongObjectPtr<DMaterialExpressionScalarParameter> Mask(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionScalarParameter> Mask(NewObject<DMaterialExpressionScalarParameter>());
 			Mask->Id = FGuid::NewGuid();
 			Mask->Metadata = {.Id = FGuid::NewGuid(), .Name = "Mask"};
 			Mask->DefaultValue = 1;
@@ -6322,7 +6322,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		for (uint32 Variant = 0; Variant < Materials.size(); ++Variant)
 		{
 			auto& Material = Materials[Variant];
-			Material = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>(nullptr, NAME_None));
+			Material = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>());
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			FMaterialStaticProperties Properties;
 			Properties.bTwoSided = true;
@@ -6333,9 +6333,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			Root.Get(EMaterialProperty::MP_BaseColor).SetConstant({.2f, .4f, .6f});
 			Root.Get(EMaterialProperty::MP_Roughness).SetConstant({.6f});
 			std::vector<DMaterialExpression*> Expressions;
-			TStrongObjectPtr<DMaterialExpressionScalarParameter> Specular(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
-			TStrongObjectPtr<DMaterialExpressionScalarParameter> CoatRoughness(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
-			TStrongObjectPtr<DMaterialExpressionScalarParameter> Metallic(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionScalarParameter> Specular(NewObject<DMaterialExpressionScalarParameter>());
+			TStrongObjectPtr<DMaterialExpressionScalarParameter> CoatRoughness(NewObject<DMaterialExpressionScalarParameter>());
+			TStrongObjectPtr<DMaterialExpressionScalarParameter> Metallic(NewObject<DMaterialExpressionScalarParameter>());
 			if (Variant != 2)
 			{
 				Specular->Id = FGuid::NewGuid();
@@ -6364,7 +6364,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[1].Get()))
 		};
 		FSceneTestOwner Scene;
-		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "SpecularWorld"));
+		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(), "SpecularWorld"));
 		World->InitializeSubsystems();
 		World->SetRenderScene(&*Scene);
 		struct FWorldCleanup
@@ -6381,7 +6381,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		auto* SkyLight = World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
 		SkyLight->SetEnabled(false);
 		SkyLight->SetRefreshPolicy(false, 60.f);
-		TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>(nullptr, NAME_None));
+		TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>());
 		auto SkyData = std::make_unique<FTextureCubePlatformData>();
 		SkyData->PixelFormat = EPixelFormat::RGBA32_FLOAT;
 		for (auto& Face : SkyData->Faces)
@@ -6715,14 +6715,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			EXPECT_TRUE(Programs[Mode]->GetDebugData().GeneratedSource.empty());
 			EXPECT_FALSE(Programs[Mode]->GetShaderMap().Entries[0].Mesh);
 		}
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr,NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		FMaterialStaticProperties Properties; Properties.ShadingModel=EMaterialShadingModel::Unlit; Properties.bTwoSided=true;
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		FMaterialRootInputs Root; Root.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({.25f,.5f,1.f});
 		ASSERT_TRUE(Material->SetMaterialExpressions({},Root)); ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material); ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-		TStrongObjectPtr<DMaterial> Translucent(NewObject<DMaterial>(nullptr,NAME_None));
+		TStrongObjectPtr<DMaterial> Translucent(NewObject<DMaterial>());
 		Translucent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		Properties.BlendMode=EMaterialBlendMode::Translucent; ASSERT_TRUE(Translucent->SetStaticProperties(Properties));
 		Root.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({.8f,.2f,.1f});

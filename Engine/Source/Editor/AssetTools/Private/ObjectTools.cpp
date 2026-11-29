@@ -80,7 +80,7 @@ namespace Durin
 		if (!FPackagePath::TryCreate(Prefix + std::string(Name), Path) || !FTopLevelAssetPath::TryCreate(Path, Name, Target)) return Reject("The duplicate identity is invalid.");
 		const auto Destination = InspectAssetDestination(Path.GetView());
 		std::error_code Error;
-		if (!Destination || Destination.AssetExists() || std::filesystem::exists(Destination.PhysicalPath, Error) || Error) return Reject("The duplicate destination is occupied or unavailable.");
+		if (!Destination || Destination.AssetExists() || FindPackage(Path.GetView()) || std::filesystem::exists(Destination.PhysicalPath, Error) || Error) return Reject("The duplicate destination is occupied or unavailable.");
 		auto* Package = CreatePackage(Path);
 		if (!Package) return Reject("The duplicate package could not be created.");
 		const TStrongObjectPtr<DPackage> Owner(Package);

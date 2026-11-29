@@ -17,7 +17,7 @@ namespace Durin
 {
 	namespace
 	{
-		constexpr auto MutableFlags = EObjectFlags::Transient | EObjectFlags::Public
+		constexpr auto NonConstructionFlags = EObjectFlags::Transient | EObjectFlags::Public
 			| EObjectFlags::Standalone | EObjectFlags::Transactional;
 
 		auto AppendType(FArchive& Ar, const FArchiveLogicalTypeDescriptor& Type, uint32 Depth = 0) -> void
@@ -248,7 +248,7 @@ namespace Durin
 		FSerializedObjectDataReader(DObject& Object, const FSerializedObjectCapture& InState, std::vector<FName>& Excluded)
 			: FTransactionArchive(Object, true, Excluded, InState.Context->Versions), State(InState) {}
 		auto RestoreMetadata() -> void
-		{ Object.RestoreTransactionMetadata(State.Info.Identity.OriginalName, State.Info.Outer.Get(), State.Info.Flags); }
+		{ Object.RestoreTransactionMetadata(State.Info.Identity.OriginalName, State.Info.Outer.Get(), State.Info.WasTransient()); }
 		auto Tell() const -> uint64 override { return Offset; }
 		auto GetRemainingPayloadBytes() const -> uint64 override { return State.Data->SerializedData->size() - Offset; }
 		auto SerializeRawBytes(FMutableByteView Bytes) -> void override
@@ -304,7 +304,7 @@ namespace Durin
 		State.Info.Class = FPersistentObjectRef(Object.GetClass());
 		State.Info.Outer = FPersistentObjectRef(Object.GetOuter());
 		State.Info.Package = FPersistentObjectRef(Object.GetPackage());
-		State.Info.Identity = CaptureTransactionObjectIdentity(Object); State.Info.Flags = Object.GetObjectFlags();
+		State.Info.Identity = CaptureTransactionObjectIdentity(Object); State.Info.OriginalFlags = Object.GetObjectFlags();
 		State.Info.bIsPendingKill = Object.IsGarbage();
 		if (CapturePolicy) Context->ExcludedMembers = CapturePolicy->Context->ExcludedMembers;
 		else Context->ExcludedMembers.assign(ExcludedMembers.begin(), ExcludedMembers.end());
@@ -367,13 +367,11 @@ namespace Durin
 		if (Capture.Info.Class.Resolve() != Object.GetClass()) return std::unexpected("Transaction object class is no longer compatible.");
 		if (!Object.IsGarbage() && !CanTransactObject(Object)) return std::unexpected("Transaction object is no longer admitted.");
 		if (Object.IsTemplateObject() && (Capture.Info.Identity.OriginalName != Object.GetFName()
-			|| Capture.Info.Outer.Get() != Object.GetOuter() || Capture.Info.Flags != Object.GetObjectFlags()))
+			|| Capture.Info.Outer.Get() != Object.GetOuter() || Capture.Info.WasTransient() != Object.HasAnyObjectFlags(EObjectFlags::Transient)))
 			return std::unexpected("Template transactions cannot change construction identity or flags.");
-		if (Capture.Info.Identity.OriginalName.IsNone() && (!Object.GetFName().IsNone() || Capture.Info.Outer.Get() != Object.GetOuter()))
-			return std::unexpected(std::format("Transaction object '{}' has no captured Name.", Object.GetObjectPath()));
 		if ((!Capture.Info.Outer.IsNull() && !Capture.Info.Outer.Get()) || (!Capture.Info.Package.IsNull() && !Capture.Info.Package.Get()))
 			return std::unexpected(std::format("Transaction object '{}' Outer or package no longer resolves.", Object.GetObjectPath()));
-		if ((Capture.Info.Flags & ~MutableFlags) != (Object.GetObjectFlags() & ~MutableFlags))
+		if ((Capture.Info.OriginalFlags & ~NonConstructionFlags) != (Object.GetObjectFlags() & ~NonConstructionFlags))
 			return std::unexpected("Transaction replay cannot restore object construction flags.");
 		for (auto* Parent = Capture.Info.Outer.Get(); Parent; Parent = Parent->GetOuter())
 			if (Parent == &Object) return std::unexpected("Transaction object Outer would create a cycle.");

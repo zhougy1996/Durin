@@ -597,9 +597,9 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Engine.SetRenderer(&Renderer);
 	Durin::GEngine = &Engine;
 	auto* TextureOnly =
-		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TextureOnlyControl");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* FactorOnly =
-		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FactorOnlyControl");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::FStrongObjectPtr TextureOnlyOwner(TextureOnly);
 	Durin::FStrongObjectPtr FactorOnlyOwner(FactorOnly);
 	ASSERT_TRUE(TextureOnly->SetParentEditorOnly(ReloadedMaterial));
@@ -640,7 +640,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			// A real host advances both renderer PSO work and component publication
 			// before capturing the preview. A render flush alone does neither.
 			auto* PreviewWorld = Pool.GetPreviewScene().GetWorld();
-			auto* PreviewActor = PreviewWorld->FindActorByName("ThumbnailTestMaterialActor");
+			auto* PreviewActor = Pool.GetPreviewActor();
 			auto* PreviewComponent = PreviewActor
 				? PreviewActor->FindComponentByClass<Durin::DStaticMeshComponent>() : nullptr;
 			if (!PreviewComponent)
@@ -891,7 +891,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	EXPECT_EQ(GDObjectArray.Resolve(Key), Mesh);
 	EXPECT_FALSE(Mesh->IsReadyForFinishDestroy());
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>(nullptr, "AfterMeshMark");
+	TObjectPtr<DObject> Fresh = NewObject<DObject>();
 	IncrementalPurgeGarbage(true, 0.0);
 	EXPECT_EQ(GDObjectArray.Resolve(Key), Mesh);
 	{ std::lock_guard Lock(Gate->Mutex); Gate->Open = true; }

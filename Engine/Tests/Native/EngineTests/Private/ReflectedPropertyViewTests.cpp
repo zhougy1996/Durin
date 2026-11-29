@@ -354,7 +354,7 @@ TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBack
 TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChannels)
 {
 	InitializeDObjectSystem();
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "StructPropertyView");
+	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	ASSERT_NE(Component, nullptr);
 	Durin::FProperty* BodyInstance = Component->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(BodyInstance, nullptr);
@@ -421,8 +421,8 @@ TEST(FReflectedPropertyViewTests, ObjectReplacementCommitsDrag)
 	Durin::Testing::InitializeAssetSystemForTests();
 	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
 	(void)Reflection;
-	auto* FirstObject = Durin::NewObject<DPropertyViewHostTestObject>(nullptr, Durin::FName("First"));
-	auto* SecondObject = Durin::NewObject<DPropertyViewHostTestObject>(nullptr, Durin::FName("Second"));
+	auto* FirstObject = Durin::NewObject<DPropertyViewHostTestObject>(Durin::GetTransientPackage(), Durin::FName("First"));
+	auto* SecondObject = Durin::NewObject<DPropertyViewHostTestObject>(Durin::GetTransientPackage(), Durin::FName("Second"));
 	Durin::TStrongObjectPtr<DPropertyViewHostTestObject> FirstStrong(FirstObject);
 	Durin::TStrongObjectPtr<DPropertyViewHostTestObject> SecondStrong(SecondObject);
 	auto& First = *FirstObject;
@@ -448,7 +448,7 @@ TEST(FReflectedPropertyViewTests, ReadOnlyTransitionCommitsDrag)
 	Durin::Testing::InitializeAssetSystemForTests();
 	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
 	(void)Reflection;
-	auto* ObjectPtr = Durin::NewObject<DPropertyViewHostTestObject>(nullptr, Durin::FName("ReadOnly"));
+	auto* ObjectPtr = Durin::NewObject<DPropertyViewHostTestObject>();
 	Durin::TStrongObjectPtr<DPropertyViewHostTestObject> ObjectStrong(ObjectPtr);
 	auto& Object = *ObjectPtr;
 	Durin::FPropertyView View;
@@ -473,8 +473,8 @@ TEST(FReflectedPropertyViewTests, ReadOnlyCommitEndsRecordingAndAllowsImmediateH
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> First(NewObject<DPropertyViewHostTestObject>(nullptr, "Outgoing"));
-	TStrongObjectPtr<DPropertyViewHostTestObject> Next(NewObject<DPropertyViewHostTestObject>(nullptr, "Incoming"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> First(NewObject<DPropertyViewHostTestObject>());
+	TStrongObjectPtr<DPropertyViewHostTestObject> Next(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	std::vector<std::string> Reports;
@@ -500,7 +500,7 @@ TEST(FReflectedPropertyViewTests, ReleaseEscapeAndDisappearanceCommitOneDrag)
 	using namespace MonaImGui::PropertyEdit;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "InteractionCancel"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	int Errors = 0;
@@ -564,7 +564,7 @@ TEST(FReflectedPropertyViewTests, SwitchCommitsOutgoingControlBeforeIncomingCanc
 	using namespace MonaImGui::PropertyEdit;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "WidgetSwitch"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {600, 400}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
@@ -597,7 +597,7 @@ TEST(FReflectedPropertyViewTests, PreFinalizeListenerCanCommitNestedPropertyEdit
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "NestedFinish"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	ASSERT_EQ(Transactions->Begin("test", "Outer"), 0);
 	const auto Listener = Transactions->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
@@ -621,7 +621,7 @@ TEST(FReflectedPropertyViewTests, FinishingPropertyEditFromTransactionCanceledIs
 	const auto FinishDuringCancel = [](bool bCommit, bool bChanged) {
 		Testing::InitializeAssetSystemForTests();
 		auto& Reflection = GetPropertyViewHostTestReflection();
-		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "ReentrantFinish"));
+		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 		FPropertyViewTestTransactorOwner Transactions;
 		PropertyEditor::FPropertyControl Edit;
 		ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property)), true));
@@ -753,7 +753,7 @@ TEST(FReflectedPropertyViewTests, WeakObjectInspectionDistinguishesNullLiveAndEx
 	auto State = Durin::InspectWeakObject(&Property, &Value);
 	EXPECT_EQ(State.State, Durin::EWeakObjectViewState::Null);
 
-	Durin::DObject* Target = Durin::NewObject<Durin::DObject>(nullptr, "WeakViewTarget");
+	Durin::DObject* Target = Durin::NewObject<Durin::DObject>();
 	Value = Target;
 	State = Durin::InspectWeakObject(&Property, &Value);
 	EXPECT_EQ(State.State, Durin::EWeakObjectViewState::Live);
@@ -769,7 +769,7 @@ TEST(FReflectedPropertyViewTests, WeakObjectInspectionDistinguishesNullLiveAndEx
 TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndMapValues)
 {
 	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
-	auto* ManagedObject = Durin::NewObject<DPropertyViewHostTestObject>(nullptr, "SoftTransactions");
+	auto* ManagedObject = Durin::NewObject<DPropertyViewHostTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(ManagedObject);
 	auto& Object = *ManagedObject;
 	const Durin::FSoftObjectPath First = MakeSoftObjectPropertyViewPath("First");
@@ -834,7 +834,7 @@ TEST(FReflectedPropertyViewTests, ArrayAddEditAndRemoveReplayThroughOwnerHistory
 {
 	using namespace Durin;
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>(nullptr, "ArrayHistory"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>());
 	const auto First = MakeSoftObjectPropertyViewPath("First");
 	const auto Added = MakeSoftObjectPropertyViewPath("Added");
 	Owner->SoftArray.emplace_back(First);
@@ -892,7 +892,7 @@ TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHidd
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	for (int EndMode = 0; EndMode < 4; ++EndMode)
 	{
-		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "MapInteraction"));
+		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 		Object->SoftMap["Alpha"] = nullptr;
 		if (EndMode == 3) Object->SoftMap["Reserved"] = nullptr;
 		FPropertyViewTestTransactorOwner Transactions;
@@ -985,7 +985,7 @@ TEST(FReflectedPropertyViewTests, IntegerGestureReturningToOriginalPublishesOneF
 	using namespace Durin::PropertyEditor;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "IntegerGesture"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyControl Control;
 	ASSERT_TRUE(Control.BeginGesture(MakePropertyHandle(*Object, Reflection.Property->NamePrivate), true));
@@ -1008,7 +1008,7 @@ TEST(FReflectedPropertyViewTests, NumberAndTextHandoffHasTheSameUndoBoundariesIn
 	for (bool bTextFirst : {false, true})
 	{
 		SCOPED_TRACE(bTextFirst);
-		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "NumberAndText"));
+		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 		FPropertyViewTestTransactorOwner Transactions;
 		FPropertyView View;
 		const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
@@ -1088,9 +1088,9 @@ TEST(FReflectedPropertyViewTests, ColorPickerHandoffToIntegerHasTheSameHistoryIn
 	{
 		SCOPED_TRACE(bDrawIncomingFirst);
 		TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>(
-			nullptr, bDrawIncomingFirst ? "LightIncomingFirst" : "LightOutgoingFirst"));
+			Durin::GetTransientPackage(), bDrawIncomingFirst ? "LightIncomingFirst" : "LightOutgoingFirst"));
 		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(
-			nullptr, bDrawIncomingFirst ? "NumberIncomingFirst" : "NumberOutgoingFirst"));
+			Durin::GetTransientPackage(), bDrawIncomingFirst ? "NumberIncomingFirst" : "NumberOutgoingFirst"));
 		FPropertyViewTestTransactorOwner Transactions;
 		const auto* ColorProperty = Light->GetClass()->FindPropertyByName("Color");
 		ASSERT_NE(ColorProperty, nullptr);
@@ -1145,7 +1145,7 @@ TEST(FReflectedPropertyViewTests, ReflectedIntegerHandleReadsAndWritesInOneTrans
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	Testing::InitializeAssetSystemForTests();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "IntegerHandle"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FDetailLayoutBuilder Layout;
 	Layout.ApplyRegisteredCustomizations(Object.Get());
@@ -1222,7 +1222,7 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 		Metadata.UIMin = Case.bUIRange ? Original.UIMin : FPropertyMetadataNumber{};
 		Metadata.UIMax = Case.bUIRange ? Original.UIMax : FPropertyMetadataNumber{};
 		Reflection.Property->SetTypedMetadata(&Metadata);
-		auto* Object = NewObject<DPropertyViewHostTestObject>(nullptr, "NumericWidgetBounds");
+		auto* Object = NewObject<DPropertyViewHostTestObject>();
 		TStrongObjectPtr<DObject> ObjectRoot(Object);
 		FPropertyView View;
 		uint32 ErrorReports = 0;
@@ -1298,7 +1298,7 @@ TEST(FReflectedPropertyViewTests, ColorPickerGroupsMultipleDragsAndCancelsAbando
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Light = NewObject<DDirectionalLightComponent>(nullptr, "ColorPickerSession");
+	auto* Light = NewObject<DDirectionalLightComponent>();
 	TStrongObjectPtr<DObject> LightRoot(Light);
 	FProperty* ColorProperty = Light->GetClass()->FindPropertyByName("Color");
 	ASSERT_NE(ColorProperty, nullptr);
@@ -1409,7 +1409,7 @@ TEST(FReflectedPropertyViewTests, PickerCancellationRestoresColorAndPreservesOut
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>(nullptr, "NestedColorPicker"));
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
 	const auto Color = PropertyEditor::MakePropertyHandle(*Light, "Color");
 	const auto Intensity = PropertyEditor::MakePropertyHandle(*Light, "Intensity");
 	FLinearColor Original;
@@ -1441,7 +1441,7 @@ TEST(FReflectedPropertyViewTests, SingleValueSubmissionCreatesOneUndoRedoEntry)
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "SingleValueSubmission"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
@@ -1468,7 +1468,7 @@ TEST(FReflectedPropertyViewTests, SingleSubmissionRechecksEditabilityAfterPropos
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "LockDuringSubmission"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	std::string Error;
@@ -1488,7 +1488,7 @@ TEST(FReflectedPropertyViewTests, InvalidBoundedEditDoesNotMutateOrCreateTransac
 {
 	Durin::Testing::InitializeAssetSystemForTests();
 	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
-	auto* ManagedObject = Durin::NewObject<DPropertyViewHostTestObject>(nullptr, "BoundedEdit");
+	auto* ManagedObject = Durin::NewObject<DPropertyViewHostTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(ManagedObject);
 	auto& Object = *ManagedObject;
 	FPropertyViewTestTransactorOwner Transactions;
@@ -1514,7 +1514,7 @@ TEST(FReflectedPropertyViewTests, TargetValidationOwnsRejectedPathAndBounds)
 	using namespace Durin;
 	using namespace Durin;
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	auto* Object = NewObject<DPropertyViewHostTestObject>(nullptr, "TypedPathTarget");
+	auto* Object = NewObject<DPropertyViewHostTestObject>();
 	TStrongObjectPtr<DObject> Root(Object);
 	const auto MissingOwner = FPropertyEditTarget{}.Validate();
 	ASSERT_FALSE(MissingOwner);
@@ -1568,7 +1568,7 @@ TEST(FReflectedPropertyViewTests, DraftRetainsInitializationAndRestoreCausesAcro
 	using namespace Durin;
 	using namespace Durin;
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	auto* Object = NewObject<DPropertyViewHostTestObject>(nullptr, "TypedDraftTarget");
+	auto* Object = NewObject<DPropertyViewHostTestObject>();
 	TStrongObjectPtr<DObject> Root(Object);
 	auto Target = FPropertyEditTarget::ForMember(Object, Reflection.Property);
 	Target.SnapshotContainer = nullptr;
@@ -1611,7 +1611,7 @@ TEST(FReflectedPropertyViewTests, SessionDiagnosticsAreOptionalAndSurviveRetry)
 	EXPECT_EQ(MissingError, "The edit target has no owning object.");
 
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>(nullptr, "TypedSessionErrors"));
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
 	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
 

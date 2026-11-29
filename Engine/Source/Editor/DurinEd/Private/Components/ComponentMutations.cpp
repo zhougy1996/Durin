@@ -45,9 +45,8 @@ namespace Durin
 
 		auto UniqueName(AActor& Owner, FName Requested, DObject* Ignored = nullptr) -> FName
 		{
-			const auto Existing = GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly);
 			FName Name = Requested;
-			for (uint32 Suffix = 2; std::ranges::any_of(Existing, [&](DObject* Object) { return Object != Ignored && Object->GetFName() == Name; }); ++Suffix)
+			for (uint32 Suffix = 2; !GDObjectArray.IsObjectNameAvailable(&Owner, Name, Ignored); ++Suffix)
 				Name = FName(std::format("{}_{}", Requested, Suffix));
 			return Name;
 		}
@@ -145,7 +144,7 @@ namespace Durin
 			if (!Recording.IsOutstanding() || !CanEditActorOwner(&Owner) || InvalidComponent()) return false;
 			Component->SetFlags(EObjectFlags::Transactional);
 			(void)Component->Modify();
-			return Component->Rename(Name, ERenameFlags::DoNotDirty);
+			return Component->Rename(Name, nullptr, ERenameFlags::DoNotDirty);
 
 		});
 	}

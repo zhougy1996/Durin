@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include <gtest/gtest.h>
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/ObjectLifecycle.h"
@@ -23,13 +24,13 @@ namespace Durin::Tests::Preparation
 		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
 		if (!Durin::IsValid(Root))
 		{
-			Root = Durin::NewObject<Durin::DMaterial>(nullptr, "PreparationVariantRoot");
+			Root = Durin::NewObject<Durin::DMaterial>();
 			RootHandle = Durin::FObjectKey(Root);
 		}
 		// Earlier cases may have enabled asynchronous compilation. Capture only
 		// accepted material programs, regardless of the case execution order.
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
-		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Name);
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;

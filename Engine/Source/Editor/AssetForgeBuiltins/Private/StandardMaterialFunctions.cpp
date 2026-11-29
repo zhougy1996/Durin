@@ -32,7 +32,7 @@ namespace Durin::AssetForge::Builtins
 			template<typename T>
 			auto Add() -> T*
 			{
-				auto* Expression = NewObject<T>(nullptr, NAME_None);
+				auto* Expression = NewObject<T>();
 				Expression->Id = {0xf67a24b1, 0x4378491a, static_cast<uint32>(Family),
 					static_cast<uint32>(Recipe.Expressions.size() + 1)};
 				Recipe.Expressions.emplace_back(Expression);

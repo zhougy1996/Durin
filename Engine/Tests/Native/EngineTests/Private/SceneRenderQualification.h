@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -205,7 +206,7 @@ namespace Durin
 		auto MakeVolumeAsset(std::string_view Name, uint8 Density)
 			-> DVolumeTexture*
 		{
-			auto* Texture = NewObject<DVolumeTexture>(nullptr, Name);
+			auto* Texture = NewObject<DVolumeTexture>(Durin::GetTransientPackage(), Name);
 			FVolumeTextureSourceData Source{
 				.Width = 1, .Height = 1, .Depth = 1, .Format = EVolumeTextureFormat::R8_UNORM
 			};
@@ -755,7 +756,7 @@ namespace Durin
 			InitializeAssetCompilingManager();
 		auto MakeRouteMaterial = [](const char* Name, EMaterialShadingModel Shading,
 			EMaterialBlendMode Blend = EMaterialBlendMode::Opaque) {
-			auto* Material = NewObject<DMaterial>(nullptr, Name);
+			auto* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), Name);
 			AddToRoot(Material);
 			FMaterialStaticProperties Properties;
 			Properties.ShadingModel = Shading;

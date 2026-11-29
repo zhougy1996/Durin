@@ -1,4 +1,5 @@
 #include "QualificationViewPreparation.h"
+#include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/StandardMaterialFunctionTestFixture.h"
 #include "CoreGlobals.h"
@@ -133,7 +134,7 @@ namespace
 		auto* Root = Durin::Cast<Durin::DMaterial>(Durin::ResolveObjectKey(RootHandle));
 		if (!Durin::IsValid(Root))
 		{
-			Root = Durin::NewObject<Durin::DMaterial>(nullptr, "GBufferVariantRoot");
+			Root = Durin::NewObject<Durin::DMaterial>();
 			if (!Root || !Durin::Testing::SetStandardMaterialExpressionsForTest(*Root))
 			{
 				ADD_FAILURE() << "Failed to create the shared variant graph.";
@@ -141,7 +142,7 @@ namespace
 			}
 			RootHandle = Durin::FObjectKey(Root);
 		}
-		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Name);
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideShadingModel = true;

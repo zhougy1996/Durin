@@ -237,10 +237,10 @@ namespace Durin
 		State = EEngineLoopState::Initializing;
 #if DURIN_WITH_EDITOR
 		GIsEditor = true;
-		GEngine = NewObject<DEditorEngine>(nullptr, "EditorEngine");
+		GEngine = NewObject<DEditorEngine>();
 #else
 		GIsEditor = false;
-		GEngine = NewObject<DGameEngine>(nullptr, "GameEngine");
+		GEngine = NewObject<DGameEngine>();
 #endif
 		AddToRoot(GEngine);
 #if DURIN_WITH_EDITOR

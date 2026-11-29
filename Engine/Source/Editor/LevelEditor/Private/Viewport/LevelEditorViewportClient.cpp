@@ -143,7 +143,7 @@ namespace Durin::LevelEditor
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
 		: PickingService(std::make_unique<FViewportPickingService>())
 	{
-		TransformGizmo = NewObject<DTransformGizmo>(nullptr, NAME_None);
+		TransformGizmo = NewObject<DTransformGizmo>();
 	}
 
 	FLevelEditorViewportClient::~FLevelEditorViewportClient()

@@ -1,4 +1,5 @@
 #include "MaterialGraphCanvas.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -197,7 +198,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::ReplaceParameterDefinition(const DMaterialExpressionParameter& Expression,
 		const FMaterialParameterDefinition& Definition) -> FMaterialGraphCommandResult
 	{
-		const auto Duplicated = DuplicateObject(&Expression, nullptr, NAME_None);
+		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return GraphEditInternals::RejectCommand(ToString(Duplicated.error()));
 		TStrongObjectPtr<DMaterialExpressionParameter> Candidate(Duplicated.value());
 		if (const auto Applied = Candidate->SetParameterDefinition(Definition); !Applied)
@@ -469,7 +470,7 @@ namespace Durin::MaterialEditor
 			int Mode = static_cast<int>(*SamplingMode);
 			if (DetailsStyle::EditRow("Sampling", [&] { return ImGui::Combo("##Value", &Mode, "Implicit\0Level\0Bias\0Grad\0"); }))
 			{
-				const auto Duplicated = DuplicateObject(Expression.Get(), nullptr, NAME_None);
+				const auto Duplicated = DuplicateObject(Expression.Get(), GetTransientPackage(), NAME_None);
 				if (!Duplicated) Submit(GraphEditInternals::RejectCommand(ToString(Duplicated.error())));
 				else
 				{
@@ -489,7 +490,7 @@ namespace Durin::MaterialEditor
 				&& DetailsStyle::EditRow("Linear filtering", [&] { return ImGui::Checkbox("##Value", &Filtered); });
 			if (IdChanged || FilterChanged)
 			{
-				TStrongObjectPtr<DMaterialExpressionSceneTexture> Copy(DuplicateObject(Scene, nullptr, NAME_None).value());
+				TStrongObjectPtr<DMaterialExpressionSceneTexture> Copy(DuplicateObject(Scene, GetTransientPackage(), NAME_None).value());
 				Copy->SceneTextureId = static_cast<EMaterialSceneTextureId>(Id); Copy->bFiltered = Filtered;
 				Submit(EditorGraph->ReplaceExpression(*Copy));
 			}

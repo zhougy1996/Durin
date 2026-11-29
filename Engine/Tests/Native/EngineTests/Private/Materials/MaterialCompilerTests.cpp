@@ -300,7 +300,7 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
 	const std::array<float, 4> Values{1.f, 2.f, 3.f, 4.f};
 	ASSERT_TRUE(Component->SetCustomPrimitiveData(28, Values));
 	const auto Before = Component->GetCustomPrimitiveData();
@@ -2325,12 +2325,12 @@ TEST(FMaterialProgramSchemaTests,
 	}
 	{
 		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-		Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+		Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>();
 		ExpectFailure(Graph, "Expression input is disconnected or refers to a missing expression.");
 	}
 	{
 		auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-		auto* Vector = NewObject<DMaterialExpressionVector2Constant>(nullptr, NAME_None);
+		auto* Vector = NewObject<DMaterialExpressionVector2Constant>();
 		Vector->Id = FGuid::NewGuid();
 		Vector->Value = {1, 2};
 		Graph.Expressions.emplace_back(Vector);
@@ -2344,22 +2344,22 @@ TEST(FMaterialProgramSchemaTests,
 	}
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>());
 		Constant->Id = FGuid::NewGuid(); Constant->Value = std::numeric_limits<float>::infinity();
 		Graph.Expressions.emplace_back(Constant.Get());
 		ExpectFailure(Graph, "Expression constant must be finite.");
 	}
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		TStrongObjectPtr<DMaterialExpressionNegate> Invalid(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionNegate> Invalid(NewObject<DMaterialExpressionNegate>());
 		Invalid->Id = FGuid::NewGuid(); Invalid->Input.SetConstant({0, 1, 2, 3, 4});
 		Graph.Expressions.emplace_back(Invalid.Get());
 		ExpectFailure(Graph, "Retained numeric default has an invalid width or non-finite component.");
 	}
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		TStrongObjectPtr<DMaterialExpressionNegate> A(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
-		TStrongObjectPtr<DMaterialExpressionNegate> B(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionNegate> A(NewObject<DMaterialExpressionNegate>());
+		TStrongObjectPtr<DMaterialExpressionNegate> B(NewObject<DMaterialExpressionNegate>());
 		A->Id = FGuid::NewGuid(); B->Id = FGuid::NewGuid(); A->Input = {B.Get()}; B->Input = {A.Get()};
 		Graph.Expressions.emplace_back(A.Get()); Graph.Expressions.emplace_back(B.Get());
 		ExpectFailure(Graph, "Expression inputs contain a cycle or exceed the traversal depth bound.");
@@ -2369,7 +2369,7 @@ TEST(FMaterialProgramSchemaTests,
 		DMaterialExpression* Previous = nullptr;
 		for (uint32 Index = 0; Index <= MaterialProgramMaxDepth; ++Index)
 		{
-			TStrongObjectPtr<DMaterialExpressionNegate> Node(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionNegate> Node(NewObject<DMaterialExpressionNegate>());
 			Node->Id = {0xde770001, 0, 0, Index + 1}; Node->Input = {Previous};
 			Node->Input.SetConstant({0}); Previous = Node.Get();
 			Graph.Expressions.emplace_back(Node.Get());
@@ -2380,7 +2380,7 @@ TEST(FMaterialProgramSchemaTests,
 		Testing::FTestMaterialExpressionGraph Graph;
 		while (Graph.Expressions.size() <= MaterialProgramMaxNodeCount)
 		{
-			TStrongObjectPtr<DMaterialExpressionScalarConstant> Node(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionScalarConstant> Node(NewObject<DMaterialExpressionScalarConstant>());
 			Node->Id = FGuid::NewGuid(); Graph.Expressions.emplace_back(Node.Get());
 		}
 		ExpectFailure(Graph, "Expression collection exceeds the authored node bound.");
@@ -2406,8 +2406,8 @@ TEST(FMaterialProgramSchemaTests,
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>(nullptr, "ExpressionOwningBase"));
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ExpressionSharingInstance"));
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	std::ranges::reverse(Graph.Expressions);
@@ -3278,10 +3278,10 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialExpressionWorldPosition> Position(NewObject<DMaterialExpressionWorldPosition>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionWorldPosition> Position(NewObject<DMaterialExpressionWorldPosition>());
+	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 	Position->Id = FGuid::NewGuid();
 	Time->Id = FGuid::NewGuid();
 	Testing::FTestXYXChannels Color(Position.Get());
@@ -3770,10 +3770,10 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 	using namespace Durin;
 	using P = EMaterialProperty;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
-		NewObject<DMaterialExpressionSingleLayerWaterOutput>(nullptr, NAME_None));
+		NewObject<DMaterialExpressionSingleLayerWaterOutput>());
 	EXPECT_FALSE(Water->GetOutput(0));
 	const auto Slots = Water->GetOutputDefinition().Outputs;
 	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
@@ -3785,7 +3785,7 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 	}
 	EXPECT_FALSE(Water->GetOutput(0));
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Coefficient(
-		NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None));
+		NewObject<DMaterialExpressionVector3Constant>());
 	Water->Id = FGuid::NewGuid();
 	Coefficient->Id = FGuid::NewGuid();
 	Water->ColorScaleBehindWater = {Coefficient.Get()};

@@ -91,7 +91,7 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		<< WaterMaterial->GetMaterialCookDiagnostic(FSceneInterface::GetDefaultFeatureLevel());
 	{
 		FSceneTestOwner Scene;
-		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, NAME_None));
+		TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 		const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
 			World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
 		});

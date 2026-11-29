@@ -88,7 +88,7 @@ namespace
 		{
 			InitializeDObjectSystem();
 			ASSERT_FALSE(Durin::HasCurrentProject());
-			Engine = Durin::NewObject<Durin::DGameEngine>(nullptr, "GameStartupTest");
+			Engine = Durin::NewObject<Durin::DGameEngine>();
 			Window = std::make_shared<FFocusedTestWindow>();
 			Engine->SetGameInputWindow(Window);
 			Durin::FGameEngineTestAccess::QueueStartup(*Engine);
@@ -340,7 +340,7 @@ namespace
 TEST(FGameInputAuthorityTests, ReplacementAndExpiryClearHeldInputAndMouseBaseline)
 {
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DEditorEngine>(nullptr, "GameInputAuthorityEngine");
+	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto First = std::make_shared<FFocusedTestWindow>();
 	auto Second = std::make_shared<FFocusedTestWindow>();
 	Engine->SetGameInputWindow(First);
@@ -372,7 +372,7 @@ TEST(FGameInputAuthorityTests, ReplacementAndExpiryClearHeldInputAndMouseBaselin
 TEST(FEditorMouseCaptureTests, EscapeAndFocusLossRestoreWithoutAutomaticRecapture)
 {
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DEditorEngine>(nullptr, "MouseCaptureEngine");
+	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Durin::FEditorEngineTestAccess::ConfigureMouseCapture(*Engine);
 	Engine->SetGameInputWindow(Window);
@@ -499,7 +499,7 @@ TEST_F(FGameStartupTests, ShutdownAndExitDoNotPublishStartupSuccessOrCaptureInpu
 TEST(FGameMouseCaptureTests, StartupEscapeClickFocusAndCloseManageStandaloneCapture)
 {
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DGameEngine>(nullptr, "StandaloneMouseCaptureEngine");
+	auto* Engine = Durin::NewObject<Durin::DGameEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Engine->SetGameInputWindow(Window);
 
@@ -541,7 +541,7 @@ TEST(FGameMouseCaptureTests, StartupEscapeClickFocusAndCloseManageStandaloneCapt
 TEST(FEditorMouseCaptureTests, NewWindowClickPauseCloseAndRepeatedReleaseAreIdempotent)
 {
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DEditorEngine>(nullptr, "NewWindowMouseCaptureEngine");
+	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Durin::FEditorEngineTestAccess::ConfigureMouseCapture(*Engine, Durin::EPlayDestination::NewWindow);
 	Engine->SetGameInputWindow(Window);
@@ -1070,7 +1070,7 @@ TEST(FNativeGameplayViewTargetTests, RejectsForeignTargetsAndClearsDestroyedTarg
 TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession)
 {
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DEditorEngine>(nullptr, "PlayViewportSettingsEngine");
+	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	Durin::FViewportClient EditorClient;
 	EditorClient.SetViewSettings({
 		.Mode = {
@@ -1136,8 +1136,8 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	};
 
 	int Value = 0;
-	TStrongObjectPtr<DEditorEngine> Engine(NewObject<DEditorEngine>(nullptr, "PlayHistoryEngine"));
-	auto* World = NewObject<DWorld>(nullptr, "PlayHistoryWorld");
+	TStrongObjectPtr<DEditorEngine> Engine(NewObject<DEditorEngine>());
+	auto* World = NewObject<DWorld>();
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = World->InitializePersistentLevel();
@@ -1153,6 +1153,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	const auto Second = Tests::RecordTestEdit(*History, std::move(Change));
 	ASSERT_TRUE(History->Undo());
 	ASSERT_EQ(Value, 1);
+	FName PreviousPlayPackageName;
 	for (bool bValidGameMode : {false, true})
 	{
 		const bool bStarted = FEditorEngineTestAccess::StartPlaySession(*Engine, Request,
@@ -1160,6 +1161,8 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 		ASSERT_EQ(bStarted, bValidGameMode);
 		if (bStarted)
 		{
+			PreviousPlayPackageName = Engine->GetPlayWorld()->GetPackage()->GetFName();
+			EXPECT_TRUE(PreviousPlayPackageName.ToString().starts_with("/Temp/PIE/"));
 			EXPECT_EQ(History->GetCurrentUndoBarrier(), 1);
 			EXPECT_FALSE(History->Undo());
 			EXPECT_FALSE(History->Redo());
@@ -1176,10 +1179,11 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 
 	ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Engine, Request, AGameMode::StaticClass()));
 	auto* PlayPackage = Engine->GetPlayWorld()->GetPackage();
+	EXPECT_NE(PlayPackage->GetFName(), PreviousPlayPackageName);
 	const FObjectKey PackageKey(PlayPackage);
 	RedoCommand->Reference = PlayPackage;
 	{
-		TStrongObjectPtr<DTransBuffer> Foreign(NewObject<DTransBuffer>(nullptr, "BusyStop"));
+		TStrongObjectPtr<DTransBuffer> Foreign(NewObject<DTransBuffer>());
 		Tests::FBufferRecording Busy(Foreign.Get(), {.Description = "Unrelated recording"});
 		Engine->StopPlaySession();
 		EXPECT_EQ(Engine->GetPlayState(), EPlayState::Stopped);
@@ -1197,13 +1201,12 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 {
 	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	auto* Engine = Durin::NewObject<Durin::DEditorEngine>(nullptr, "NativeGameplayPIETestEngine");
+	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	Durin::TStrongObjectPtr<Durin::DEditorEngine> EngineRoot(Engine);
 	Durin::Testing::RegisterMountPointForTests("/PlayApply/", std::filesystem::temp_directory_path().generic_string() + "/");
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/PlayApply/EditorWorld", Path));
-	auto* Package = Durin::NewObject<Durin::DPackage>(nullptr, Path.GetPackageName());
-	Package->InitializeAssetPackage(Path);
+	auto* Package = Durin::CreatePackage(Path);
 	auto* EditorWorld = Durin::NewObject<Durin::DWorld>(Package, "EditorWorld");
 	EditorWorld->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(EditorWorld->InitializeSubsystems());
@@ -1228,7 +1231,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	Durin::FPlayRequest Request;
 	Request.SourceLevel = EditorLevel;
 	std::string Error;
-	Durin::TStrongObjectPtr<Durin::DTransBuffer> Foreign(Durin::NewObject<Durin::DTransBuffer>(nullptr, "ForeignPlayRecording"));
+	Durin::TStrongObjectPtr<Durin::DTransBuffer> Foreign(Durin::NewObject<Durin::DTransBuffer>());
 	{
 		Durin::Tests::FBufferRecording Scope(Foreign.Get(), {.Description = "Foreign recording"});
 		EXPECT_FALSE(Durin::FEditorEngineTestAccess::StartPlaySession(*Engine, Request, Durin::AGameMode::StaticClass(), &Error));

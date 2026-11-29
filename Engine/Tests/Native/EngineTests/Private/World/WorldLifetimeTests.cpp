@@ -1,4 +1,5 @@
 #include "NativePropertyControlTestSupport.h"
+#include "DObject/Package.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
 #include "Components/ShapeComponent.h"
@@ -600,7 +601,7 @@ TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChange
 TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 {
 	InitializeDObjectSystem();
-	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>(nullptr, "TestEngine");
+	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(Engine, "MainWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
@@ -621,7 +622,7 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
 {
 	InitializeDObjectSystem();
-	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>(nullptr, "RootedEngine");
+	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
 
 	Durin::AddToRoot(Engine);
@@ -636,7 +637,7 @@ TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
 TEST(FEngineObjectTests, GameEngineHasConcreteRuntimeClass)
 {
 	InitializeDObjectSystem();
-	Durin::DGameEngine* Engine = Durin::NewObject<Durin::DGameEngine>(nullptr, "GameEngine");
+	Durin::DGameEngine* Engine = Durin::NewObject<Durin::DGameEngine>();
 
 	EXPECT_EQ(Engine->GetClass(), Durin::DGameEngine::StaticClass());
 	EXPECT_TRUE(Engine->IsA<Durin::DEngine>());
@@ -714,7 +715,7 @@ TEST(FWorldTests, WorldShutdownCompletesAfterSubsystemInitializationAlreadyClean
 	FWorldSubsystemRegistration Throwing({.Type = Classes.front()});
 	FThrowingWorldSubsystem::Cleanups = 0;
 	FWorldSceneLifecycleTestScene Scene;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "PartialWorldShutdownHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Host.Get(), "PartialWorldShutdown"));
 	World->SetRenderScene(&Scene);
 	EXPECT_THROW(World->InitializeSubsystems(), std::runtime_error);
@@ -806,7 +807,7 @@ TEST(FWorldTests, CanceledMapChangePreservesTheActiveWorldAndCompletesAtTheFrame
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "SceneCancellationHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
 	Host->SetWorld(Previous);
 	auto* Level = Previous->GetCurrentLevel();
@@ -856,7 +857,7 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapCompletionHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FSoftObjectPath Path;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/SceneCompletion/Candidate.Candidate", Path));
 	uint64 FirstId = 0;
@@ -889,7 +890,7 @@ TEST(FWorldTests, MapChangeCompletionExceptionsDoNotEscapeOrRedeliver)
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapCompletionFailureHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FSoftObjectPath Path;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/CompletionFailure/Candidate.Candidate", Path));
 	for (bool bStandardException : {true, false})
@@ -929,7 +930,7 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 	ASSERT_TRUE(RefreshAssetRegistry());
 
 	FPreviewLifecycleRenderer Renderer;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "SingleLevelTravel"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 	const char* Itinerary[] = {"NewLevel",
 #if DURIN_WORLD_WATER_TESTS
@@ -993,7 +994,7 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
 	auto* Level = Map->GetPersistentLevel();
 	FPreviewLifecycleRenderer Renderer;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapWithoutViewHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 	auto* PreviousEngine = std::exchange(GEngine, Host.Get());
 	struct FRestoreEngine { DEngine* Previous; ~FRestoreEngine() { GEngine = Previous; } } Restore{PreviousEngine};
@@ -1056,7 +1057,7 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	SavePackage(Level->GetPackage(), {}, &Saved);
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(RefreshAssetRegistry());
-	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>(nullptr, "PrimaryMapManager"));
+	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
 	ASSERT_TRUE(Manager->StartInitialLoading());
 	const auto Primary = Map->GetPrimaryAssetId();
 	auto Managed = Manager->LoadPrimaryAsset(Primary);
@@ -1070,7 +1071,7 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	auto Preload = Manager->PreloadPrimaryAssets(std::span(&Primary, 1));
 	ASSERT_NE(Preload, nullptr);
 	FPreviewLifecycleRenderer Renderer;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "PrimaryMapHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 	auto* PreviousEngine = std::exchange(GEngine, Host.Get());
 	struct FRestore { DEngine* Previous; ~FRestore() { GEngine = Previous; } } Restore{PreviousEngine};
@@ -1144,7 +1145,7 @@ TEST(FWorldTests, MapChangeInitializationFailurePreservesTheCurrentWorld)
 		DWorld* Map = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
 		auto* Level = Map->GetPersistentLevel();
-		TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapBuilderFailureHost"));
+		TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 		FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 		auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
 		Host->SetWorld(Previous);
@@ -1186,10 +1187,10 @@ TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOw
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DStaticMesh> Mesh(NewObject<DStaticMesh>(nullptr, "UnpreparedMesh"));
+	TStrongObjectPtr<DStaticMesh> Mesh(NewObject<DStaticMesh>(Durin::GetTransientPackage(), "UnpreparedMesh"));
 	EXPECT_EQ(Mesh->GetRenderData(), nullptr);
 	EXPECT_EQ(Mesh->GetRenderDataLoadError().Code, ECookedMeshLoadError::None);
-	TStrongObjectPtr<DTexture2D> Texture(NewObject<DTexture2D>(nullptr, "UnpreparedTexture"));
+	TStrongObjectPtr<DTexture2D> Texture(NewObject<DTexture2D>());
 	EXPECT_EQ(Texture->GetResource(), nullptr);
 	EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
 	Texture->UpdateResource();
@@ -1265,7 +1266,7 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Disabled);
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
 	auto Request = FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed");
 	Component->SetMaterialPSOPrecacheData({Request});
 	EXPECT_TRUE(Component->IsPSOPrecacheReadyForProxyCreation());

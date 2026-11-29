@@ -351,7 +351,7 @@ namespace Durin::MaterialEditor
 			if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
 			if (!Expression.IsAllowedIn(Owner.Get())) return std::unexpected(RejectCommand("This expression is not supported by the graph."));
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
-			const auto Duplicated = DuplicateObject(&Expression, nullptr, NAME_None);
+			const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 			if (!Duplicated) return std::unexpected(RejectCommand(ToString(Duplicated.error())));
 			auto* Copy = *Duplicated;
 			Candidate.Expressions.emplace_back(Copy);
@@ -374,7 +374,7 @@ namespace Durin::MaterialEditor
 		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
 			if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
 			if (!Expression.IsAllowedIn(Owner.Get())) return RejectCommand("This expression is not supported by the graph.");
-			const auto Duplicated = DuplicateObject(&Expression, nullptr, NAME_None);
+			const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 			if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 			TStrongObjectPtr<DMaterialExpression> Replacement(Duplicated.value());
 			return CommitExpressionReplacement(*Owner.Get(), *Replacement, Recording);

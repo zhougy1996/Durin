@@ -47,7 +47,7 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	RendererLifecycle.Start(Renderer);
 	{
 		TStrongObjectPtr<DMaterialParameterCollection> Collection(
-			NewObject<DMaterialParameterCollection>(nullptr, "GPUCollection"));
+			NewObject<DMaterialParameterCollection>());
 		const FGuid ColorId = FGuid::NewGuid();
 		const FGuid MaskId = FGuid::NewGuid();
 		const std::array Declarations{
@@ -62,11 +62,11 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		ASSERT_TRUE(Layout);
 
 		TStrongObjectPtr<DMaterial> Material(
-			NewObject<DMaterial>(nullptr, "GPUCollectionMaterial"));
+			NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Color(
-			NewObject<DMaterialExpressionCollectionParameter>(nullptr, "GPUCollectionColor"));
+			NewObject<DMaterialExpressionCollectionParameter>());
 		TStrongObjectPtr<DMaterialExpressionCollectionParameter> Mask(
-			NewObject<DMaterialExpressionCollectionParameter>(nullptr, "GPUCollectionMask"));
+			NewObject<DMaterialExpressionCollectionParameter>());
 		Color->Id = FGuid::NewGuid(); Color->Collection = Collection.Get();
 		Color->ParameterId = ColorId;
 		Mask->Id = FGuid::NewGuid(); Mask->Collection = Collection.Get();

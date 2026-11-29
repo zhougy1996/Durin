@@ -1,4 +1,5 @@
 #include "NativePropertyControlTestSupport.h"
+#include "DObject/Package.h"
 #include "Asset/PackageInspection.h"
 #include "Texture/Texture2DBuildDiagnostics.h"
 #include "Misc/UnifiedError.h"
@@ -242,7 +243,7 @@ TEST(FTextureSourceTests, StorageOnlyCommitKeepsCookedPixelsAndOwner)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Texture = NewObject<DTexture2D>(nullptr, "StorageOnlyTexture");
+	auto* Texture = NewObject<DTexture2D>();
 	Image::FImage Image;
 	auto ImageResult6 = Image::FImage::TryCreate({.Width = 16, .Height = 16,
 		.Format = Image::ERawImageFormat::RGBA8, .GammaSpace = Image::EImageGammaSpace::SRGB}, FByteBuffer(16 * 16 * 4, std::byte{71}));
@@ -278,7 +279,7 @@ TEST(FTextureSourceTests, StorageOnlyCommitKeepsCookedPixelsAndOwner)
 TEST(FTextureSourceTests, Texture2DPreservesSuppliedMipChainForBuild)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "SuppliedMipTexture");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	std::vector<Durin::Image::FImage> Images(3);
 	std::vector<Durin::Image::FImageView> Views;
@@ -328,7 +329,7 @@ TEST(FTextureSourceTests, ImageBuildRetainsAlphaPresentOnlyInSuppliedLowerMip)
 TEST(FTextureSourceTests, SourcePreparationFailurePreservesInstalledState)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "AtomicTextureSourceEdit");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	Durin::Image::FImage ImportedImage;
 	auto ImageResult10 = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
@@ -382,7 +383,7 @@ TEST(FTextureSourceTests, ResolvesBlockLayerMipOrderingAndRejectsOversizedLayout
 TEST(FTextureSourceTests, TextureOwnsSourceAndBuildInputCapturesIdentity)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "OwnedTextureSource");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	EXPECT_EQ(Texture->GetSource().GetOwner(), Texture);
 	const auto EmptyCapture = Texture->CreateBuildRequest({});
@@ -410,7 +411,7 @@ TEST(FTextureSourceTests, TextureOwnsSourceAndBuildInputCapturesIdentity)
 TEST(FTextureSourceTests, ImageBuildInputSurvivesSourceReplacementWithoutPixelCopies)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "ImagePayloadOwner");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto ImageResult13 = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(16, std::byte{17}));
 	ASSERT_TRUE(ImageResult13);
@@ -482,7 +483,7 @@ TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 {
 	InitializeDObjectSystem();
 	ASSERT_TRUE(EnsureTextureCompilingManager());
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "TypedCompilationAdmission");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	const auto ObjectPath = Texture->GetObjectPath();
 	uint32 Completions = 0;
@@ -522,7 +523,7 @@ TEST(FTexturePlatformDataTests, EnsureDoesNotBuildMissingAuthoredData)
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	auto ExpectMissingAuthoredData = []<typename TTexture>() {
-		auto* Texture = Durin::NewObject<TTexture>(nullptr, "MissingAuthoredPlatformData");
+		auto* Texture = Durin::NewObject<TTexture>();
 		Durin::DTexture& Base = *Texture;
 		const auto RevisionIdentity = Texture->GetPlatformDataShared();
 		EXPECT_EQ(Texture->GetPlatformData(), nullptr);
@@ -936,7 +937,7 @@ TEST(FTexturePlatformDataTests, ObjectDestroyFlagsStillRouteCancellation)
 	ASSERT_TRUE(Image);
 	Durin::FTextureSource Source;
 	ASSERT_TRUE(Source.Init2D(Image->GetView(), 4));
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "DestroyedTextureCancellation");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	std::optional<Durin::FTextureOperationResult> Terminal;
 	ASSERT_TRUE(Texture->BeginCachePlatformData({.Build = Durin::MakeTexture2DBuildRequest(Source).value()},
 		[&](Durin::FTextureOperationResult Result) { Terminal = std::move(Result); }));
@@ -1005,7 +1006,7 @@ TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
 	for (uint32 Index = 0; Index < PlatformData; ++Index)
 	{
 		auto* Texture = Durin::NewObject<Durin::DTexture2D>(
-			nullptr, Durin::FName(std::format("TextureCompileLifetime{}", Index)));
+			Durin::GetTransientPackage(), Durin::FName(std::format("TextureCompileLifetime{}", Index)));
 		ASSERT_NE(Texture, nullptr);
 		Textures.push_back(Texture);
 		Durin::Image::FImage SourceImage;
@@ -1418,7 +1419,7 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 		return Durin::FTexture2DCompilationRequest{
 			.Build = Durin::MakeTexture2DBuildRequest(Source, {.Usage = static_cast<Durin::ETextureUsage>(255)}).value()};
 	};
-	auto* Overflow = Durin::NewObject<Durin::DTexture2D>(nullptr, Durin::FName("PendingLimitOverflow"));
+	auto* Overflow = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(nullptr, Overflow);
 	Durin::DTexture2D* FirstSubmitted = nullptr;
 	struct FDrainRequests
@@ -1428,7 +1429,7 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 	for (uint32 Index = 0; Index < PendingLimit; ++Index)
 	{
 		auto* Texture = Durin::NewObject<Durin::DTexture2D>(
-			nullptr, Durin::FName(std::format("PendingLimitTexture{}", Index)));
+			Durin::GetTransientPackage(), Durin::FName(std::format("PendingLimitTexture{}", Index)));
 		ASSERT_NE(nullptr, Texture);
 		if (Index == 0) FirstSubmitted = Texture;
 		ASSERT_TRUE(Texture->BeginCachePlatformData(MakeRequest(),
@@ -1501,7 +1502,7 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 	};
 
 	auto* First = Durin::NewObject<Durin::DTexture2D>(
-		nullptr, Durin::FName("ReusedTextureCompileTarget"));
+		Durin::GetTransientPackage(), Durin::FName("ReusedTextureCompileTarget"));
 	ASSERT_NE(First, nullptr);
 	const Durin::FObjectKey FirstHandle = Durin::FObjectKey(First);
 	std::optional<Durin::FTextureOperationResult> FirstResult;
@@ -1520,7 +1521,7 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 
 	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
 	auto* Replacement = Durin::NewObject<Durin::DTexture2D>(
-		nullptr, Durin::FName("ReusedTextureCompileTarget"));
+		Durin::GetTransientPackage(), Durin::FName("ReusedTextureCompileTarget"));
 	ASSERT_NE(Replacement, nullptr);
 	EXPECT_NE(Durin::FObjectKey(Replacement), FirstHandle);
 	std::optional<Durin::FTextureOperationResult> ReplacementResult;
@@ -1554,7 +1555,7 @@ TEST(FVolumeTextureTests, RejectsInvalidMipFilterBeforeSourceReplacement)
 	ASSERT_TRUE(Source.SetVoxelBytes(Durin::FByteBuffer(1, std::byte{17})));
 	auto PreparedSource = Durin::PrepareVolumeTextureSource(Source);
 	ASSERT_TRUE(PreparedSource);
-	auto* Texture = Durin::NewObject<Durin::DVolumeTexture>(nullptr, "VolumeSettingsBoundary");
+	auto* Texture = Durin::NewObject<Durin::DVolumeTexture>();
 	ASSERT_NE(Texture, nullptr);
 	Texture->SetSource(std::move(*PreparedSource));
 	const auto Identity = Texture->GetSource().GetIdentity();
@@ -1931,8 +1932,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	ASSERT_TRUE(static_cast<Durin::DTexture&>(*CookedTexture).FinishCachePlatformData());
 	EXPECT_EQ(CookedTexture->GetPlatformData(), InstalledPlatform);
 	EXPECT_EQ(CookedTexture->GetPlatformDataShared(), InstalledPlatformDataIdentity);
-	auto* MissingPlatform = Durin::NewObject<Durin::DVolumeTexture>(
-		nullptr, "MissingCookedPlatformData");
+	auto* MissingPlatform = Durin::NewObject<Durin::DVolumeTexture>();
 	EXPECT_FALSE(MissingPlatform->FinishCachePlatformData());
 	EXPECT_EQ(MissingPlatform->GetPlatformData(), nullptr);
 	EXPECT_FALSE(CookedTexture->GetSource().IsValid());
@@ -2392,7 +2392,7 @@ TEST(FTexture2DTests, CompilationAppliesSerializedNormalizedProduct)
 TEST(FTexture2DTests, AsyncCompilationRetiresPreviousRequestBeforeReplacement)
 {
 	InitializeDObjectSystem();
-	auto* Unpackaged = Durin::NewObject<Durin::DTexture2D>(nullptr, "UnpackagedRebuild");
+	auto* Unpackaged = Durin::NewObject<Durin::DTexture2D>();
 	const auto RejectedRebuild = Durin::AssetForge::Builtins::RebuildTexture2DFromSource(*Unpackaged, {});
 	EXPECT_FALSE(RejectedRebuild);
 	EXPECT_EQ(RejectedRebuild.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
@@ -3432,7 +3432,7 @@ TEST(FTexture2DTests, PropertySettersRetainInvalidSettingsAndCompilationCauses)
 	InitializeDObjectSystem();
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	auto* Texture = NewObject<DTexture2D>(nullptr, "InvalidTextureSettings", EObjectFlags::Transient);
+	auto* Texture = NewObject<DTexture2D>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	const auto OriginalUsage = Texture->GetUsage();
 	const auto OriginalQuality = Texture->GetCompressionQuality();
 	const auto OriginalMode = Texture->GetAlphaMipMode();

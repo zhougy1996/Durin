@@ -105,12 +105,12 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	EXPECT_TRUE(Aggregate.IsAcceptingRequests());
 
 	std::vector<std::string> Calls;
-	DMaterial* FirstMaterial = NewObject<DMaterial>(nullptr, "FirstRoutedMaterial");
-	DMaterial* SecondMaterial = NewObject<DMaterial>(nullptr, "SecondRoutedMaterial");
-	DTexture2D* Texture = NewObject<DTexture2D>(nullptr, "DerivedRoutedTexture");
-	DTextureCube* TextureCube = NewObject<DTextureCube>(nullptr, "FallbackRoutedTexture");
+	DMaterial* FirstMaterial = NewObject<DMaterial>();
+	DMaterial* SecondMaterial = NewObject<DMaterial>();
+	DTexture2D* Texture = NewObject<DTexture2D>();
+	DTextureCube* TextureCube = NewObject<DTextureCube>();
 	DMaterialInstance* Unregistered =
-		NewObject<DMaterialInstanceConstant>(nullptr, "UnregisteredMaterialInstance");
+		NewObject<DMaterialInstanceConstant>();
 
 	auto BaseState = std::make_shared<FSyntheticState>();
 	BaseState->Calls = &Calls;

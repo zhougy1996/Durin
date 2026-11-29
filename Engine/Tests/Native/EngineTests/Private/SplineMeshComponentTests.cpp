@@ -78,7 +78,7 @@ namespace
 		InitializeDObjectSystem();
 		if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 			InitializeAssetCompilingManager();
-		auto* Component = NewObject<DSplineMeshComponent>(nullptr, "SplineMeshComponent");
+		auto* Component = NewObject<DSplineMeshComponent>();
 		auto* Mesh = DStaticMesh::CreateDebugTriangle();
 		EXPECT_NE(Component, nullptr);
 		EXPECT_NE(Mesh, nullptr);
@@ -180,7 +180,7 @@ TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceAndKeepsPrimaryNormalizat
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionLODs(Mesh);
-	auto* Proxy = NewObject<DStaticMesh>(nullptr, "MultiLODCollisionProxy");
+	auto* Proxy = NewObject<DStaticMesh>();
 	BuildCollisionLODs(Proxy, false, 8);
 	Mesh->SetLODForCollision(1);
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
@@ -192,7 +192,7 @@ TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceAndKeepsPrimaryNormalizat
 	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions.front(), FVector3f(-0.375f, -0.375f, 0.1875f));
 	EXPECT_NE(Mesh->GetPhysicsTriMeshData()->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
 	EXPECT_EQ(Component->GetDerivedState(), State);
-	ASSERT_TRUE(Proxy->SetComplexCollisionMesh(NewObject<DStaticMesh>(nullptr, "IgnoredNestedLODProxy")));
+	ASSERT_TRUE(Proxy->SetComplexCollisionMesh(NewObject<DStaticMesh>()));
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
 	EXPECT_EQ(Component->GetDerivedState(), State);
 }
@@ -220,7 +220,7 @@ TEST(FSplineMeshCollisionTests, ComplexProxyUsesPrimarySourceCoordinatesAndPrese
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionSourceTriangle(Mesh, 10, 4);
-	auto* Proxy = NewObject<DStaticMesh>(nullptr, "OffsetCollisionProxy");
+	auto* Proxy = NewObject<DStaticMesh>();
 	BuildCollisionSourceTriangle(Proxy, 11, 1);
 	const auto Original = Mesh->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Original);
@@ -257,7 +257,7 @@ TEST(FSplineMeshCollisionTests, ProxyChangesRebuildCollisionWithoutChangingRende
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionSourceTriangle(Mesh, 10, 4);
-	auto* Proxy = NewObject<DStaticMesh>(nullptr, "MutableCollisionProxy");
+	auto* Proxy = NewObject<DStaticMesh>();
 	BuildCollisionSourceTriangle(Proxy, 11, 1);
 	ASSERT_TRUE(Mesh->SetComplexCollisionMesh(Proxy));
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
@@ -295,7 +295,7 @@ TEST(FSplineMeshCollisionTests, ProxySelectionIsOneHopAndInvalidProxyNeverFallsB
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	auto* Proxy = DStaticMesh::CreateDebugTriangle();
-	auto* Empty = NewObject<DStaticMesh>(nullptr, "EmptyCollisionProxy");
+	auto* Empty = NewObject<DStaticMesh>();
 	const auto ProxyOwnData = Proxy->GetPhysicsTriMeshData();
 	ASSERT_TRUE(ProxyOwnData);
 	ASSERT_TRUE(Proxy->SetComplexCollisionMesh(Empty));
@@ -353,7 +353,7 @@ TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirrored
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionSourceTriangle(Mesh, 10, 4);
-	auto* Proxy = NewObject<DStaticMesh>(nullptr, "RenormalizedProxy");
+	auto* Proxy = NewObject<DStaticMesh>();
 	BuildCollisionSourceTriangle(Proxy, 11, 1);
 	ASSERT_TRUE(Mesh->SetComplexCollisionMesh(Proxy));
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
@@ -389,7 +389,7 @@ TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirrored
 TEST(FSplineMeshComponentTests, DefaultObjectPublishesDiagnosticStateAndReflectsAuthoredFields)
 {
 	InitializeDObjectSystem();
-	auto* Component = NewObject<DSplineMeshComponent>(nullptr, "DefaultSplineMeshComponent");
+	auto* Component = NewObject<DSplineMeshComponent>();
 	ASSERT_NE(Component, nullptr);
 	const auto State = Component->GetDerivedState();
 	ASSERT_NE(State, nullptr);
@@ -618,7 +618,7 @@ TEST(FSplineMeshComponentTests, SourcePublicationRecoversUnavailableState)
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "SplineSourceRecoveryWorld");
+	auto* World = NewObject<DWorld>();
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineSourceRecoveryLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -626,7 +626,7 @@ TEST(FSplineMeshComponentTests, SourcePublicationRecoversUnavailableState)
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(
 		DSplineMeshComponent::StaticClass(), "SplineMesh"));
 	ASSERT_TRUE(Component->IsRegistered());
-	auto* Pending = NewObject<DStaticMesh>(nullptr, "PendingSplineSource");
+	auto* Pending = NewObject<DStaticMesh>();
 	Component->SetStaticMesh(Pending);
 	EXPECT_FALSE(Component->IsMeshDirty());
 	EXPECT_EQ(Component->GetDerivedState()->Status, ESplineMeshDerivedStateStatus::SourceDataUnavailable);
@@ -650,7 +650,7 @@ TEST(FSplineMeshComponentTests, ReflectedInvalidDraftIsRejectedBeforeMutation)
 {
 	InitializeDObjectSystem();
 	auto [Component, Mesh] = MakeComponentWithMesh();
-	auto* Draft = NewObject<DSplineMeshComponent>(nullptr, "SplineMeshInvalidDraft");
+	auto* Draft = NewObject<DSplineMeshComponent>();
 	DClass* Class = DSplineMeshComponent::StaticClass();
 	FProperty* ParamsProperty = Class->FindPropertyByName(FName("SplineMeshParams"));
 	ASSERT_NE(ParamsProperty, nullptr);
@@ -686,7 +686,7 @@ TEST(FSplineMeshComponentTests, DuplicateRebuildsIndependentEquivalentSnapshot)
 	Source->SetSplineMeshParams(Params);
 	Source->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	auto* Duplicate = Cast<DSplineMeshComponent>(
-		DuplicateObject(Source, nullptr, "SplineMeshDuplicate").value());
+		DuplicateObject(Source, Durin::GetTransientPackage(), "SplineMeshDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Duplicate->GetStaticMesh(), Mesh);
 	EXPECT_EQ(Duplicate->GetSplineMeshParams(), Source->GetSplineMeshParams());
@@ -710,7 +710,7 @@ TEST(FSplineMeshComponentTests, DuplicateRebuildsIndependentEquivalentSnapshot)
 TEST(FSplineMeshComponentTests, MaterialOverridesUseStaticMeshSlotRules)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
-	auto* Material = NewObject<DMaterial>(nullptr, "SplineMeshMaterial");
+	auto* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	EXPECT_EQ(Component->GetNumMaterials(), 1u);
 	EXPECT_TRUE(Component->SetMaterial(0, Material));
@@ -730,7 +730,7 @@ TEST(FSplineMeshComponentTests, MaterialOverridesUseStaticMeshSlotRules)
 	ASSERT_TRUE(Base->SetMaterialByName(FName("Default"), Material));
 	EXPECT_TRUE(Base->HasMaterialOverride(0));
 	EXPECT_EQ(Base->GetMaterialByName(FName("Default")), Material);
-	auto* Duplicate = Cast<DSplineMeshComponent>(DuplicateObject(Component, nullptr, "MaterialOverrideDuplicate").value());
+	auto* Duplicate = Cast<DSplineMeshComponent>(DuplicateObject(Component, Durin::GetTransientPackage(), "MaterialOverrideDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Duplicate->GetMaterialOverride(0), Material);
 	Component->SetStaticMesh(nullptr);
@@ -824,7 +824,7 @@ TEST(FSplineMeshCollisionTests, ComponentsOwnTransientBodiesAndIgnoreSourceColli
 	auto* SourceBody = Mesh->GetBodySetup();
 	ASSERT_NE(SourceBody, nullptr);
 	const uint64 SourceRevision = SourceBody->GetRevision();
-	auto* Second = NewObject<DSplineMeshComponent>(nullptr, "SecondSplineMesh");
+	auto* Second = NewObject<DSplineMeshComponent>();
 	Second->SetStaticMesh(Mesh);
 	EXPECT_EQ(First->GetBodySetup(), nullptr);
 	EXPECT_EQ(Second->GetBodySetup(), nullptr);
@@ -916,7 +916,7 @@ TEST(FSplineMeshCollisionTests, RegisteredMutationReplacesBodiesWithoutStaleHand
 	InitializeDObjectSystem();
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "SplineMeshCollisionWorld");
+	auto* World = NewObject<DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineMeshCollisionLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1161,7 +1161,7 @@ TEST(FSplineMeshActorTests, ClosedLoopReorderRebuildsIndexedSegments)
 	InitializeDObjectSystem();
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "SplineMeshTopologyWorld");
+	auto* World = NewObject<DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineMeshTopologyLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1207,7 +1207,7 @@ TEST(FSplineComponentMutationTests, ListenerRemovalDuringPublicationIsSafe)
 	InitializeDObjectSystem();
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();
-	auto* Spline = NewObject<DSplineComponent>(nullptr, "SplineMutationListeners");
+	auto* Spline = NewObject<DSplineComponent>();
 	uint32 FirstCalls = 0;
 	uint32 RemovedCalls = 0;
 	uint64 RemovedId = 0;
@@ -1291,7 +1291,7 @@ TEST(FSplineMeshCollisionTests, CombinedCollisionRoutesWorldQueriesAndRefreshesS
 {
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "SimpleComplexWorld"); ASSERT_NO_THROW(World->InitializeSubsystems());
+	auto* World = NewObject<DWorld>(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SimpleComplexLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));
@@ -1354,7 +1354,7 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 {
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "CollisionTransactionWorld"); ASSERT_NO_THROW(World->InitializeSubsystems());
+	auto* World = NewObject<DWorld>(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "CollisionTransactionLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level);
 	auto* Source = NewObject<DBodySetup>(Mesh, "Source"); ASSERT_TRUE(Mesh->SetBodySetup(Source));
@@ -1488,7 +1488,7 @@ TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPubli
 {
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	auto* World = NewObject<DWorld>(nullptr, "PublishedSplineQueries"); ASSERT_NO_THROW(World->InitializeSubsystems());
+	auto* World = NewObject<DWorld>(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "PublishedSplineLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	auto* Component = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass(), "Spline"));

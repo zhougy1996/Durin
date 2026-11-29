@@ -186,7 +186,7 @@ namespace Durin
 		const auto& Baseline = SerializedObject;
 		FTransactionObjectChange Change = FinalizedChange.value_or(FTransactionObjectChange{});
 		static_cast<FTransactionObjectId&>(Change) = Baseline->Observation.ObjectInfo.Identity;
-		Change.OriginalFlags = Baseline->Observation.ObjectInfo.Flags;
+		Change.OriginalFlags = Baseline->Observation.ObjectInfo.OriginalFlags;
 		if (Type == ETransactionObjectEventType::UndoRedo && Change.bHasPendingKillChange && !Object->IsGarbage())
 		{
 			const auto Policy = Baseline->GetSerializedCapture();
@@ -215,7 +215,7 @@ namespace Durin
 		auto Diff = DiffUtil::GenerateObjectDiff(Previous.Observation, Current->Observation);
 		if (!Diff) return std::unexpected(Diff.error());
 		const auto& Original = Previous.Observation.ObjectInfo;
-		FTransactionObjectChange Change(Original.Identity, Original.Flags);
+		FTransactionObjectChange Change(Original.Identity, Original.OriginalFlags);
 		Change.ChangedProperties = std::move(Diff->ChangedProperties);
 		if (!Properties.empty())
 			std::erase_if(Change.ChangedProperties, [&](FName Name) { return !std::ranges::contains(Properties, Name); });

@@ -184,8 +184,8 @@ template <typename T>
 auto ConstructSceneCandidate(const FTopLevelAssetPath &AssetPath, T *&OutAsset, std::string &OutError) -> bool
 {
 	OutAsset = nullptr;
-	DPackage *Package = NewObject<DPackage>(nullptr, FName(AssetPath.GetPackagePath().GetPackageName()));
-	if (!Package || !Package->InitializePreparedAssetPackage(AssetPath.GetPackagePath()))
+	DPackage *Package = CreatePreparedPackage(AssetPath.GetPackagePath());
+	if (!Package)
 	{
 		OutError = "The scene candidate package could not be created.";
 		return false;
@@ -1399,7 +1399,7 @@ auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePa
 	FSceneMaterialImportOptions Options) -> bool
 {
 	if (!Task.IsAsyncImportComplete() || Impl->bTaskAccepted || Impl->Progress.Phase != EAssetImportPhase::Ready || Impl->bImportRequested || !Destination.IsValid()) return false;
-	auto* Inputs = NewObject<DSceneImportOptions>(nullptr, "SceneTaskOptions", EObjectFlags::Transient);
+	auto* Inputs = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	Inputs->Prepared = Impl; Inputs->MeshSettings = Impl->Settings; Inputs->Assets = Impl->ImportOptions;
 	Inputs->Materials = std::move(Options);
 	Task.Filename = Impl->SourceFile; Task.DestinationPath = Destination.ToString(); Task.Options = Inputs;

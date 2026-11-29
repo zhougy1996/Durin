@@ -1285,7 +1285,7 @@ int main(int ArgC, char** ArgV)
 			if (!FSoftObjectPath::TryCreate("/Game/Materials/Metal/" + Name + "." + Name, TexturePath)) return 1;
 			auto* Texture = LoadObject<DTexture2D>(TexturePath);
 			if (!Texture) { std::cerr << "Required rust sample texture is missing: " << TexturePath.ToString() << '\n'; return 1; }
-			auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>(nullptr, NAME_None);
+			auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 			Sample->Id = {0x53544735, 0x52555354, 0, I+1};
 			Sample->Metadata = {.Id = GetMaterialSurfaceParameterId(Properties[I], MaterialParameters::EMaterialBuiltinParameterKind::Texture), .Name = Names[I]};
 			Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Texture, {}, I == 1 ? EMaterialTextureFallback::FlatRGNormal : EMaterialTextureFallback::White).GetTexture();
@@ -1294,7 +1294,9 @@ int main(int ArgC, char** ArgV)
 			Outputs.Get(Properties[I]) = {Sample, uint8(I < 2 ? 1 : 2)};
 		}
 		FPackagePath Path; if (!FPackagePath::TryCreate(Destination, Path)) return 1;
-		auto* Material = NewObject<DMaterial>(CreatePackage(Path), "M_MetalRust", EObjectFlags::Public);
+		auto* Package = FindPackage(Path.GetView()) ? nullptr : CreatePackage(Path);
+		if (!Package) return 1;
+		auto* Material = NewObject<DMaterial>(Package, "M_MetalRust", EObjectFlags::Public);
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		std::vector<DMaterialExpression*> Expressions; for (const auto& E : Nodes) Expressions.push_back(E.Get());
 		if (!Material->SetMaterialExpressions(Expressions, std::move(Outputs)) || !Material->CompileEdits()) return 1;
@@ -1329,7 +1331,8 @@ int main(int ArgC, char** ArgV)
 				: std::format("Materials/Functions/{}", Names[Index]);
 			FPackagePath Path;
 			if (!FPackagePath::TryCreate("/Engine/" + Relative, Path)) return 1;
-			auto* Package = CreatePackage(Path);
+			auto* Package = FindPackage(Path.GetView()) ? nullptr : CreatePackage(Path);
+			if (!Package) return 1;
 			if (Index == 0)
 			{
 				auto* Material = NewObject<DMaterial>(Package, Names[Index], EObjectFlags::Public);

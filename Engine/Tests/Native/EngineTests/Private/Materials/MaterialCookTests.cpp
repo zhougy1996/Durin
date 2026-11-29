@@ -1,4 +1,5 @@
 #include "MaterialResourceTestSupport.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -51,7 +52,7 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	SwitchNode->FalseValue.SetConstant({0.25f});
 	SwitchNode->TrueValue.SetConstant({0.75f});
 	Graph.Outputs.Get(EMaterialProperty::MP_Specular) = Testing::MakeLink(Branch);
-	auto* Roughness = NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None);
+	auto* Roughness = NewObject<DMaterialExpressionScalarParameter>();
 	Roughness->Id = FGuid::NewGuid();
 	Roughness->Metadata = {.Id = FGuid::NewGuid(), .Name = AssetForge::Builtins::MaterialParameters::RoughnessName()};
 	Graph.Expressions.emplace_back(Roughness);
@@ -297,7 +298,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	std::vector<Durin::DObject*> BurstOwners;
 	for (uint32 Index = 0; Index < 24; ++Index)
 	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr,
+		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(),
 			Durin::FName(std::format("CookedAdmission{}", Index)));
 		const_cast<Durin::FBulkData&>(Material->GetCookedProgramData()) = SavedCookedData;
 		Material->PostLoad();
@@ -317,7 +318,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	ASSERT_TRUE(Cooked->IsComplete()) << Cooked->GetMaterialCookDiagnostic();
 	const auto DefaultProgram = Cooked->GetAcceptedCompiledProgram();
 	Durin::TStrongObjectPtr<Durin::DMaterialInstanceConstant> RuntimeInstance(
-		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "AdoptedCookedResource", Durin::EObjectFlags::Transient));
+		Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient));
 	ASSERT_TRUE(RuntimeInstance->SetParentEditorOnly(Cooked));
 	EXPECT_EQ(RuntimeInstance->GetAcceptedCompiledProgram(), DefaultProgram);
 	RuntimeInstance->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
@@ -344,7 +345,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		})};
 		for (uint32 Index = 0; Index < 2; ++Index)
 		{
-			auto* Owner = NewObject<DMaterial>(nullptr, FName(std::format("BudgetedCookedResource{}", Index)));
+			auto* Owner = NewObject<DMaterial>(Durin::GetTransientPackage(), FName(std::format("BudgetedCookedResource{}", Index)));
 			EXPECT_EQ(Owner->GetEditorOnlyData(), nullptr);
 			Budgeted.emplace_back(Owner);
 			const_cast<FBulkData&>(Owner->GetCookedProgramData()) = SavedCookedData;
@@ -372,7 +373,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		FShaderCompilingManager::Get().ProcessAsyncTasks({});
 		EXPECT_EQ(NotifiedAssets.size(), BeforeEmptyPump);
 
-		TStrongObjectPtr<DMaterial> FailedTier(NewObject<DMaterial>(nullptr, "CookedTierFailureEvent"));
+		TStrongObjectPtr<DMaterial> FailedTier(NewObject<DMaterial>());
 		const_cast<FBulkData&>(FailedTier->GetCookedProgramData()) = SavedCookedData;
 		FailedTier->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 		ASSERT_TRUE(FailedTier->IsComplete());
@@ -403,7 +404,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		} Restore;
 		Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 		Durin::TStrongObjectPtr<Durin::DMaterial> Pending(
-			Durin::NewObject<Durin::DMaterial>(nullptr, "PendingCookedProgram"));
+			Durin::NewObject<Durin::DMaterial>());
 		const_cast<Durin::FBulkData&>(Pending->GetCookedProgramData()) = SavedCookedData;
 		Pending->CacheResourceShadersForRendering();
 		ASSERT_TRUE(Pending->IsCompiling());
@@ -414,7 +415,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		EXPECT_FALSE(Pending->IsCompiling());
 		EXPECT_TRUE(Pending->GetMaterialCookDiagnostic().empty());
 		Durin::TStrongObjectPtr<Durin::DMaterial> Offline(
-			Durin::NewObject<Durin::DMaterial>(nullptr, "OfflineCookedProgram"));
+			Durin::NewObject<Durin::DMaterial>());
 		const_cast<Durin::FBulkData&>(Offline->GetCookedProgramData()) = SavedCookedData;
 		const auto BeforeNone = Offline->GetMaterialCompileStatus().State;
 		Offline->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::None);
@@ -431,7 +432,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		ASSERT_TRUE(Offline->GetAcceptedCompiledProgram());
 		EXPECT_EQ(Offline->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedIdentity);
 		Durin::TStrongObjectPtr<Durin::DMaterial> Invalid(
-			Durin::NewObject<Durin::DMaterial>(nullptr, "InvalidOfflineCookedProgram"));
+			Durin::NewObject<Durin::DMaterial>());
 		auto InvalidPayload = Durin::FBulkData::TryCreateDetached(InvalidProgramBytes);
 		ASSERT_TRUE(InvalidPayload);
 		const_cast<Durin::FBulkData&>(Invalid->GetCookedProgramData()) = std::move(*InvalidPayload);
@@ -718,7 +719,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	EXPECT_TRUE(Child->IsDynamicInstance());
 	EXPECT_EQ(Child->GetAcceptedCompiledProgram(), Instance->GetAcceptedCompiledProgram());
 	EXPECT_FALSE(Durin::RequestMaterialRecompile(*Child));
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "CookedDynamicTexture");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_TRUE(Texture->GetTextureReferenceRHI());
 	const auto AcceptedProgram = Cooked->GetAcceptedCompiledProgram();
 	ASSERT_TRUE(Cooked->SetTextureParameterValue(
@@ -816,7 +817,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	const auto TextureNode = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, EMaterialProgramValueType::Texture2D, Texture.Id);
 	const auto MeshUV = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
 	const auto UV = Add(MIR::FInstruction{MIR::FVertexInterpolator{}}, EMaterialProgramValueType::Float2, {}, {MeshUV});
-	auto* PrimitiveData = NewObject<DMaterialExpressionPrimitiveCustomData>(nullptr, NAME_None);
+	auto* PrimitiveData = NewObject<DMaterialExpressionPrimitiveCustomData>();
 	PrimitiveData->Id = FGuid::NewGuid();
 	PrimitiveData->ComponentCount = 3;
 	PrimitiveData->DataIndex = 29;
@@ -824,7 +825,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	Graph.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = Testing::MakeLink(*PrimitiveData);
 	const auto Sample = Add(MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4, {}, {TextureNode, UV});
 	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float3, {}, {Sample});
-	auto* InstanceData = NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None);
+	auto* InstanceData = NewObject<DMaterialExpressionInstanceCustomData>();
 	InstanceData->Id = FGuid::NewGuid();
 	InstanceData->ComponentCount = 3;
 	InstanceData->DataIndex = 3;
@@ -946,7 +947,7 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 		}
 		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 		std::vector<TStrongObjectPtr<DMaterialExpression>> Nodes;
-		const auto Add=[&]<class T>() { auto* E=NewObject<T>(nullptr,NAME_None); E->Id=FGuid::NewGuid(); Nodes.emplace_back(E); return E; };
+		const auto Add=[&]<class T>() { auto* E=NewObject<T>(); E->Id=FGuid::NewGuid(); Nodes.emplace_back(E); return E; };
 		auto* Color=Add.template operator()<DMaterialExpressionVector4Parameter>();
 		Color->Metadata={.Id=FGuid::NewGuid(),.Name="Color"}; Color->DefaultValue={.5,1,2,1};
 		auto* RGB = Add.template operator()<DMaterialExpressionComponentMask>();

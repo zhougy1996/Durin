@@ -18,7 +18,7 @@ namespace Durin::Testing
 			if (GEditor && GEditor->GetEditorSubsystem<DAssetEditorSubsystem>()) Editor = GEditor;
 			else
 			{
-				Editor = NewObject<DEditorEngine>(nullptr, {});
+				Editor = NewObject<DEditorEngine>();
 				bOwnEditor = true;
 				FEditorEngineTestAccess::StartEditor(*Editor);
 			}

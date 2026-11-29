@@ -91,7 +91,7 @@ namespace
 			~FScopedLoggerShutdown() { FLogger::Get().Shutdown(); }
 		} LoggerShutdown;
 
-		auto* Texture = NewObject<TTexture>(nullptr, "CookedDecodeBoundary");
+		auto* Texture = NewObject<TTexture>();
 		ASSERT_NE(Texture, nullptr);
 		Texture->SetPlatformData(std::make_unique<TPlatformData>(PlatformData));
 		auto Installed = Texture->GetPlatformData();
@@ -599,7 +599,7 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 TEST(FCookInputTests, DiscoveryLimitsAndRootClassRetainFirstCause)
 {
 	(void)MakePackageBytes();
-	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>(nullptr, "CookInputManager"));
+	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
 	FCookRequest Request;
 	FPackageLoadTransaction LoadScope;
 	AssetPrivate::FCookDependencyDiscovery Limited(Request, CaptureAssetRegistrySnapshot(), LoadScope);

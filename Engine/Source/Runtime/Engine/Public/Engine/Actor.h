@@ -235,7 +235,7 @@ namespace Durin
 			const EObjectConstructionPurpose ComponentPurpose = IsClassDefaultObject()
 				? EObjectConstructionPurpose::ClassDefaultSubobject
 				: GetConstructionPurpose();
-			T* Component = NewObject<T>(this, InComponentName, ComponentPurpose);
+			T* Component = NewObject<T>(this, InComponentName, EObjectFlags::NoFlags, ComponentPurpose);
 			Component->SetCreationMethod(EComponentCreationMethod::Native);
 			AddOwnedComponent(Component);
 			return Component;

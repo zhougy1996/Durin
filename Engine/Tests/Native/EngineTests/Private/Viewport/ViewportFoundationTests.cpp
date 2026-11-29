@@ -848,7 +848,7 @@ TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 	auto* Level = NewObject<DLevel>(Package, "Level", EObjectFlags::Public);
 	auto LoadHandle = GetStreamableManager().RequestSyncLoadPackage(Path);
 	ASSERT_TRUE(LoadHandle->IsActive());
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "ClosingResidencyWorld"));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
@@ -877,7 +877,7 @@ TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwner
 	auto* Level = NewObject<DLevel>(Package, "Level", EObjectFlags::Public);
 	auto LoadHandle = GetStreamableManager().RequestSyncLoadPackage(Path);
 	ASSERT_TRUE(LoadHandle->IsActive());
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "ReactivatedResidencyWorld"));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
 	TWeakObjectPtr<DPackage> WeakPackage(Package);

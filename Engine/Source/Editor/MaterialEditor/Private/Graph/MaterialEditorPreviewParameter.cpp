@@ -1,4 +1,5 @@
 #include "MaterialEditorPreviewParameter.h"
+#include "DObject/Package.h"
 
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
@@ -115,7 +116,7 @@ namespace Durin::MaterialEditor
 			if (Definition.Type != EMaterialParameterType::Scalar && Definition.Type != EMaterialParameterType::Vector4
 				&& Definition.Type != EMaterialParameterType::Texture) continue;
 			auto* Parameter = NewObject<DMaterialEditorPreviewParameter>(DMaterialEditorPreviewParameter::StaticClass(),
-				nullptr, NAME_None, EObjectFlags::Transient | EObjectFlags::Transactional);
+				GetTransientPackage(), NAME_None, EObjectFlags::Transient | EObjectFlags::Transactional);
 			Parameter->Initialize(*this, Definition);
 			Parameters.emplace(Definition.Id, Parameter);
 		}

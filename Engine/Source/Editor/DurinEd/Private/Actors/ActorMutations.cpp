@@ -46,7 +46,11 @@ namespace Durin
 		auto* Raw = Prepared.Get();
 		if (!Raw) return std::unexpected(std::string("Actor construction failed."));
 		auto Reject = [&](std::string Reason) {
-			if (IsValid(Raw)) MarkObjectHierarchyAsGarbage(Raw);
+			if (IsValid(Raw))
+			{
+				require(Raw->Rename(NAME_None, GetTransientPackage(), ERenameFlags::DoNotDirty));
+				MarkObjectHierarchyAsGarbage(Raw);
+			}
 			return std::unexpected(std::move(Reason));
 		};
 		Raw->SetInitialActorLabel(Level.MakeUniqueActorLabel(Label.empty() ? Requested.ToString() : Label));

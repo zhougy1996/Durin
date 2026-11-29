@@ -27,7 +27,7 @@ namespace Durin
 #if !DURIN_WITH_EDITOR
             if (std::getenv("DURIN_PLUGIN_FIXTURE_COOKED"))
             {
-                auto* Component=NewObject<PluginFixture::DFixtureComponent>(nullptr,FName("CookedFixtureComponent"));
+                auto* Component=NewObject<PluginFixture::DFixtureComponent>();
                 if (!Component || Component->Sample!=42) throw std::runtime_error("Cooked plugin component could not construct");
                 std::vector<FShaderRuntimeRequest> Requests;
                 const auto Frozen = FreezeShaderRuntimeInventory(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, Requests);

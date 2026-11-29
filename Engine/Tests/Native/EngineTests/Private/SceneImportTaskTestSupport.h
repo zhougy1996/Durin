@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "AssetImportTask.h"
 #include "DObject/ObjectLifecycle.h"
 #include "AssetTools/IAssetTools.h"
@@ -21,7 +22,7 @@ namespace Durin::Testing
 		{
 			if (!GEditor)
 			{
-				Editor = NewObject<DEditorEngine>(nullptr, "SceneImportTickHost", EObjectFlags::Transient);
+				Editor = NewObject<DEditorEngine>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 				require(Editor->ActivateEditor());
 			}
 		}
@@ -53,7 +54,7 @@ namespace Durin::Testing
 		{
 			if (ValidatePreview && !bLastPreviewValid && !PreviewOutputs(Path, Options).bSucceeded) return false;
 			FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-			Task = NewObject<DAssetImportTask>(nullptr, "SceneTestTask", EObjectFlags::Transient);
+			Task = NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 			if (!Preview->ConfigureTask(*Task, Path, std::move(Options))) return false;
 			Task->bAsync = true; Task->bSave = Save.has_value(); Task->bAutomated = true;
 			IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});

@@ -133,6 +133,7 @@ namespace Durin::Tests
 			Reset();
 		}
 
+		auto GetPreviewActor() const -> AActor* { return Actor; }
 		auto GetPreviewScene() -> FThumbnailPreviewScene& { return Scene; }
 		auto IsAvailable() const -> bool { return Pool.IsAvailable(); }
 		auto GetDiagnostic() const -> std::string { return Pool.GetDiagnostic(); }

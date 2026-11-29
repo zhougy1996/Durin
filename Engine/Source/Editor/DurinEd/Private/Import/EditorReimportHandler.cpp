@@ -76,7 +76,7 @@ namespace Durin
 				if (Result.Succeeded() && Options.bSave)
 				{
 					DPackage* Package = Object.GetPackage();
-					if (Package)
+					if (Package && Package->IsAssetPackage())
 					{
 						Result.SaveResult.emplace();
 						SavePackage(Package, {}, &*Result.SaveResult);

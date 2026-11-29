@@ -1,4 +1,5 @@
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
 #include "AssetTools/IAssetTools.h"
 #include "DObject/DObjectGlobals.h"
 #include "GltfAssetImportDialog.h"
@@ -251,7 +252,7 @@ namespace Durin
 			return false;
 		}
 		const FPackagePath& OutputDirectory = DestinationValidation.DirectoryPath;
-		Task = NewObject<DAssetImportTask>(nullptr, "SceneImportTask", EObjectFlags::Transient);
+		Task = NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 		Task->bAsync = true;
 		bImporting = Session && Session->ConfigureTask(*Task, OutputDirectory, MaterialOptions);
 		if (bImporting) IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});

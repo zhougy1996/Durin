@@ -1,4 +1,5 @@
 #include "DObject/Class.h"
+#include "DObject/Package.h"
 #include "Engine/GarbageCollectionScheduler.h"
 #include "CoreGlobals.h"
 #include "Engine/GarbageCollectionSettings.h"
@@ -19,9 +20,9 @@ TEST(FEngineGarbageCollectionTests, RequestsWaitForSafePointAndAreDeduplicatedAc
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "GCHost"));
-	TStrongObjectPtr<DEngine> Replacement(NewObject<DEngine>(nullptr, "GCReplacement"));
-	TWeakObjectPtr<DObject> First(NewObject<DObject>(nullptr, "GCFirst"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	TStrongObjectPtr<DEngine> Replacement(NewObject<DEngine>());
+	TWeakObjectPtr<DObject> First(NewObject<DObject>());
 	Host->ForceGarbageCollection();
 	EXPECT_TRUE(First.IsValid());
 	// Core records an actual collection independently of this host scheduling check.
@@ -31,7 +32,7 @@ TEST(FEngineGarbageCollectionTests, RequestsWaitForSafePointAndAreDeduplicatedAc
 	Replacement->ConditionalCollectGarbage();
 	EXPECT_FALSE(First.IsValid());
 	EXPECT_FALSE(IsGarbageCollectionRequested());
-	TWeakObjectPtr<DObject> Second(NewObject<DObject>(nullptr, "GCSecond"));
+	TWeakObjectPtr<DObject> Second(NewObject<DObject>());
 	Host->ForceGarbageCollection();
 	Replacement->ConditionalCollectGarbage();
 	EXPECT_TRUE(Second.IsValid());
@@ -52,15 +53,15 @@ TEST(FEngineGarbageCollectionTests, ConditionalEntryExecutesAutomaticPressurePol
 	ConfigureAutomaticGarbageCollection({.IntervalSeconds = 0.0,
 		.PendingKillThreshold = 1, .ObjectGrowthThreshold = 0}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "PressureGCHost"));
-	TObjectPtr<DObject> Garbage = NewObject<DObject>(nullptr, "PressureGarbage");
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	TObjectPtr<DObject> Garbage = NewObject<DObject>();
 	MarkAsGarbage(Garbage.Get());
 	EXPECT_NE(Garbage.Get(), nullptr);
 	EXPECT_FALSE(IsGarbageCollectionRequested());
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
 	EXPECT_EQ(Garbage.Get(), nullptr);
-	TObjectPtr<DObject> Next = NewObject<DObject>(nullptr, "NextPressureGarbage");
+	TObjectPtr<DObject> Next = NewObject<DObject>();
 	MarkAsGarbage(Next.Get());
 	Host->ConditionalCollectGarbage();
 	EXPECT_NE(Next.Get(), nullptr); // Pressure cannot consume the same frame twice.
@@ -151,7 +152,7 @@ TEST(FEngineGarbageCollectionTests, CheckingWithoutCollectionConsumesTheFrameOpp
 	CollectGarbage(EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "CheckedGCHost"));
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	++GFrameCounter;
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	Host->ConditionalCollectGarbage();
@@ -204,14 +205,14 @@ TEST(FEngineGarbageCollectionTests, DisabledPolicyStillAdvancesPendingDestructio
 	CollectGarbage(EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "PurgeGCHost"));
-	auto* Pending = NewObject<DPendingPurgeTestObject>(nullptr, "PendingPurge");
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	auto* Pending = NewObject<DPendingPurgeTestObject>();
 	Pending->bReady = false;
 	TObjectPtr<DObject> Handle = Pending;
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	EXPECT_TRUE(IsIncrementalPurgePending());
-	TObjectPtr<DObject> Fresh = NewObject<DObject>(nullptr, "FreshAfterMark");
+	TObjectPtr<DObject> Fresh = NewObject<DObject>();
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
 	EXPECT_TRUE(IsIncrementalPurgePending());
@@ -238,8 +239,8 @@ TEST(FEngineGarbageCollectionTests, EngineSelectsEditorAndRuntimeKeepFlags)
 	CollectGarbage(EObjectFlags::Standalone);
 	const bool WasEditor = GIsEditor;
 	struct FRestore { bool Editor; ~FRestore() { GIsEditor = Editor; } } Restore{WasEditor};
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "KeepFlagsGCHost"));
-	TObjectPtr<DObject> Standalone = NewObject<DObject>(nullptr, "HostStandalone", EObjectFlags::Standalone);
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	TObjectPtr<DObject> Standalone = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone);
 	GIsEditor = true;
 	Host->ForceGarbageCollection(true);
 	++GFrameCounter;
@@ -258,12 +259,12 @@ TEST(FEngineGarbageCollectionTests, FullRequestDrainsPendingAndCollectsNewGarbag
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "FullPurgeGCHost"));
-	auto* Pending = NewObject<DPendingPurgeTestObject>(nullptr, "OldPendingPurge");
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	auto* Pending = NewObject<DPendingPurgeTestObject>();
 	Pending->bReady = false;
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>(nullptr, "NewGarbageForFullPurge");
+	TObjectPtr<DObject> Fresh = NewObject<DObject>();
 	Pending->bReady = true;
 	Host->ForceGarbageCollection(true);
 	Host->ForceGarbageCollection(false);
@@ -284,7 +285,7 @@ TEST(FEngineGarbageCollectionTests, EnginePolicyObservesExplicitCollectionsAndRe
 	ConfigureAutomaticGarbageCollection({.IntervalSeconds = 60.0, .MaxIntervalSeconds = 600.0,
 		.PendingKillThreshold = 0, .ObjectGrowthThreshold = 0}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
-	TStrongObjectPtr<DObject> Owner(NewObject<DObject>(nullptr, "IntervalFallbackOwner"));
+	TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
 	TObjectPtr<DObject> Handle = Owner.Get();
 	for (int Index = 0; Index < 4; ++Index)
 	{

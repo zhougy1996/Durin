@@ -1,4 +1,5 @@
 #include "Viewport/TransformProxy.h"
+#include "DObject/Package.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "ViewportTestSupport.h"
 #include "Viewport/ViewportPickingService.h"
@@ -46,7 +47,7 @@ namespace
 	{
 	public:
 		Durin::TStrongObjectPtr<Durin::DSceneComponent> Owner{
-			Durin::NewObject<Durin::DSceneComponent>(nullptr, Durin::NAME_None, Durin::EObjectFlags::Transactional)};
+			Durin::NewObject<Durin::DSceneComponent>(Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transactional)};
 		mutable size_t TransformReads = 0;
 		Durin::LevelEditor::FTopologyRevisionReader RevisionReader = nullptr;
 		template<typename TSelection>
@@ -163,7 +164,7 @@ TEST(FTransformProxyTests, SharedFrameRotatesAndScalesAboutTheInitialPivot)
 	First->Owner->SetRelativeRotation(Basis);
 	First->Owner->SetRelativeLocation(Pivot + Axis);
 	Second->Owner->SetRelativeLocation(Pivot - Axis);
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	First->Bind(*Proxy.Get());
 	Second->Bind(*Proxy.Get());
 	Proxy->BeginTransformEditSequence();
@@ -184,10 +185,10 @@ TEST(FTransformProxyTests, ComponentRegistrationBindsTheSelectionPivotAndOrigina
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>(nullptr, NAME_None));
-	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>());
 	Second->SetRelativeLocation(FVector3(4.0, 0.0, 0.0));
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	Proxy->AddComponent(First.Get());
 	Proxy->AddComponent(Second.Get());
 	auto Frame = Proxy->GetTransform();
@@ -206,12 +207,12 @@ TEST(FTransformProxyTests, RestoreResetsAllTargetsAfterAnOutsideWrite)
 	auto First = std::make_shared<FProbeTransformTarget>();
 	auto Second = std::make_shared<FProbeTransformTarget>();
 	const auto InitialSecond = Second->GetTransform();
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	First->Bind(*Proxy.Get());
 	Second->Bind(*Proxy.Get());
 	First->Owner->SetRelativeLocation(FVector3(3.0, 0.0, 0.0));
 	const auto InitialFirst = First->GetTransform();
-	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
 	State->Initialize(Proxy.Get(), {}, "Restore probe targets");
 	ASSERT_TRUE(State->BeginUpdate());
 	auto Frame = Proxy->GetTransform();
@@ -231,8 +232,8 @@ TEST(FTransformProxyTests, PivotUpdatesKeepComponentsInPlaceAndCustomBindingsCan
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	int PivotEvents = 0, TransformEvents = 0;
 	Proxy->OnPivotChanged.AddLambda([&](DTransformProxy*, FTransform) { ++PivotEvents; });
 	Proxy->OnTransformChanged.AddLambda([&](DTransformProxy*, FTransform) { ++TransformEvents; });
@@ -264,8 +265,8 @@ TEST(FTransformProxyTests, ChangeSourceBracketsEditsWithoutOwningTransaction)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None));
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	Proxy->AddComponent(Component.Get());
 	int Begins = 0, Ends = 0;
 	Proxy->OnBeginTransformEdit.AddLambda([&](DTransformProxy*) { ++Begins; EXPECT_EQ(GUndo, nullptr); });
@@ -296,9 +297,9 @@ TEST(FTransformGizmoTests, EndNotificationCanCancelBeforeStateTargetCommits)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
-	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
 	Proxy->AddComponent(Component.Get());
 	Tests::FTestEditorTransactorOwner History;
 	Proxy->OnBeginTransformEdit.AddLambda([](DTransformProxy*) { EXPECT_NE(GUndo, nullptr); });
@@ -326,10 +327,10 @@ TEST(FTransformProxyTests, PerObjectRotationKeepsOffsetsAndRotatesEachComponent)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>(nullptr, NAME_None));
-	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>(nullptr, NAME_None));
+	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>());
 	Second->SetRelativeLocation(FVector3(4.0, 0.0, 0.0));
-	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	Proxy->AddComponent(First.Get());
 	Proxy->AddComponent(Second.Get());
 	Proxy->bRotatePerObject = true;
@@ -406,7 +407,7 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAcrossFrameRates)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "SmoothFlyWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SmoothFlyLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -436,7 +437,7 @@ TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAc
 TEST(FLevelEditorViewportClientTests, CapsFlyMovementAcrossAnAbnormallyLongFrame)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "LongFlyFrameWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "LongFlyFrameLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -545,7 +546,7 @@ TEST(FLevelEditorViewportClientTests, SubmitsVisualizerForActorWithoutStaticMesh
 	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
 	FCustomizationGuard Guard{Registry.RegisterComponentVisualizer(Durin::DCameraComponent::StaticClass(), std::make_shared<FTestComponentVisualizer>())};
 	ASSERT_TRUE(Guard.Handle);
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "VisualizerPickingWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "VisualizerPickingLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -574,7 +575,7 @@ TEST(FLevelEditorViewportClientTests, SubmitsPlayerStartActorVisualizerWithoutSc
 	FCustomizationGuard Guard{Registry.RegisterActorVisualizer(
 		Durin::APlayerStart::StaticClass(), Durin::LevelEditor::CreatePlayerStartActorVisualizer())};
 	ASSERT_TRUE(Guard.Handle);
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "PlayerStartVisualizerPickingWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PlayerStartVisualizerPickingLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -601,7 +602,7 @@ TEST(FLevelEditorViewportClientTests, SubmitsPlayerStartActorVisualizerWithoutSc
 TEST(FLevelEditorViewportClientTests, ResetsIndependentViewUnlessSavedStateExists)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "ViewportResetWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ViewportResetLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -812,7 +813,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "SelectionBoundsWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SelectionBoundsLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -987,7 +988,7 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 TEST(FCameraPreviewViewportClientTests, BuildsViewFromAssignedCameraAndRejectsMissingCamera)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "CameraPreviewWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "CameraPreviewLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1753,7 +1754,7 @@ TEST(FTransformGizmoTests, ForeignRecordingDefersRestoreWithoutJoiningItsHistory
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DSceneComponent> ForeignComponent(NewObject<DSceneComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DSceneComponent> ForeignComponent(NewObject<DSceneComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	const auto Initial = Probe.Objects[0]->GetTransform();
 	Probe.Begin(Buffer.Get());
 	Probe.Move(Buffer.Get());

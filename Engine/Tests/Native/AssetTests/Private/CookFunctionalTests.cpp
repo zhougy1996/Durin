@@ -316,7 +316,7 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FAssetManagerSettings Settings;
 	ASSERT_TRUE(FProjectAssetManagerSettingsStore(Fixture / "Configs/Project.yaml").Load(Settings));
-	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>(nullptr, "PrimaryLifecycleManager"));
+	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
 	ASSERT_TRUE(Manager->StartInitialLoading(Settings));
 	const auto AuthoredMap = Manager->GetPrimaryAssetPath(MapId), AuthoredData = Manager->GetPrimaryAssetPath(DataId);
 	const std::array Bundles{FName("Game")};
@@ -2410,7 +2410,7 @@ TEST_F(FCookFunctionalTests, PlatformCachePollsWithoutAnActivePreparationScope)
 {
 	auto Cache = std::make_shared<FCookedPlatformData>(FCookPackagePreparationOptions{
 		.TargetPlatform = GetHostCookPlatform(), .TargetProfile = ECookTargetProfile::Game});
-	auto* Object = NewObject<DObject>(nullptr, "CookCachePolling");
+	auto* Object = NewObject<DObject>();
 	ASSERT_NE(Cache->GetPlatform(), nullptr);
 	ASSERT_TRUE(Object->SetCookedPlatformData(Cache->GetPlatform(), Cache));
 	uint32 Polls = 0;
@@ -2430,7 +2430,7 @@ TEST_F(FCookFunctionalTests, ClearingPendingPlatformCacheCancelsAndDrainsOnce)
 {
 	FCookPackagePreparationOptions Options{.TargetPlatform = GetHostCookPlatform(), .TargetProfile = ECookTargetProfile::Game};
 	auto Cache = std::make_shared<FCookedPlatformData>(Options);
-	auto* Object = NewObject<DObject>(nullptr, "CookCacheCancellation");
+	auto* Object = NewObject<DObject>();
 	ASSERT_TRUE(Object->SetCookedPlatformData(Cache->GetPlatform(), Cache));
 	uint32 Cancels = 0;
 	Cache->CancelWork = [&] { ++Cancels; };
@@ -2446,9 +2446,9 @@ TEST_F(FCookFunctionalTests, AssetFamiliesBeginAndClearTheirOwnPlatformData)
 {
 	const auto* Platform = ResolveTargetPlatform(GetHostCookPlatform());
 	const std::array<DObject*, 3> Assets{
-		NewObject<DTexture2D>(nullptr, "AutonomousTexture"),
-		NewObject<DStaticMesh>(nullptr, "AutonomousMesh"),
-		NewObject<DMaterial>(nullptr, "AutonomousMaterial")};
+		NewObject<DTexture2D>(),
+		NewObject<DStaticMesh>(),
+		NewObject<DMaterial>()};
 	for (auto* Asset : Assets) {
 		Asset->BeginCacheForCookedPlatformData(Platform);
 		auto First = Asset->GetCachedCookedPlatformData(Platform);

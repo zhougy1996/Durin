@@ -116,7 +116,7 @@ TEST(RoadGraphContract, JunctionRejectsReversedAndDisconnectedLanes)
 
 TEST(RoadGraphContract, RejectedCandidatePreservesPublishedValueAndDoesNotNotify)
 {
-	auto* Asset = NewObject<DRoadNet>(nullptr, "RoadAtomicity");
+	auto* Asset = NewObject<DRoadNet>();
 	ASSERT_NE(Asset, nullptr);
 	std::string Error;
 	auto Definition = MakeRoad();
@@ -329,7 +329,7 @@ TEST(RoadGraphContract, ExplicitAssetFitRemapsMultipleSectionsAndKeepsPlanetFixe
 	Road.LaneSections.push_back(Second);
 	Road.SectionTransitions = {{Road.LaneSections[0].Lanes[0].Id, Second.Lanes[0].Id},
 		{Second.Lanes[1].Id, Road.LaneSections[0].Lanes[1].Id}};
-	auto* Asset = NewObject<DRoadNet>(nullptr, "ExplicitRoadFit");
+	auto* Asset = NewObject<DRoadNet>();
 	std::string Error;
 	ASSERT_TRUE(Asset->SetDefinition(Value, Error)) << Error;
 	int Notifications = 0;

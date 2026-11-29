@@ -525,7 +525,7 @@ namespace Durin
 
 	auto DStaticMesh::CreateDebugTriangle(DObject* Outer) -> DStaticMesh*
 	{
-		DStaticMesh* Mesh = NewObject<DStaticMesh>(Outer, "DebugStaticMesh");
+		DStaticMesh* Mesh = NewObject<DStaticMesh>(Outer ? Outer : GetTransientPackage());
 		Mesh->MaterialSlots.push_back({.Name = FName("Default")});
 		auto RenderData = std::make_unique<FStaticMeshRenderData>();
 		RenderData->MaterialSlots.push_back({"Default", 0});

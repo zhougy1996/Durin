@@ -71,7 +71,7 @@ TEST(FEditorTransactorOwnershipTests, OwnsTransientBufferAndClearsOpenHistoryOnS
 {
 	std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
 	Durin::Testing::InitializeAssetSystemForTests();
-	auto* Editor = Durin::NewObject<Durin::DEditorEngine>(nullptr, "TransactorOwnerEditor");
+	auto* Editor = Durin::NewObject<Durin::DEditorEngine>();
 	ASSERT_NE(Editor, nullptr);
 	auto* Buffer = Durin::Cast<Durin::DTransBuffer>(Editor->GetTransactor());
 	ASSERT_NE(Buffer, nullptr);
@@ -114,8 +114,7 @@ TEST(FEditorTransactorOwnershipTests, OwnsTransientBufferAndClearsOpenHistoryOnS
 TEST(FAssetEditorSessionTests, UndoToActivatedRevisionClearsDirtyState)
 {
 	Durin::Testing::InitializeAssetSystemForTests();
-	auto* Editor = Durin::NewObject<Durin::DEditorEngine>(
-		nullptr, "EditableAssetDocumentEditor");
+	auto* Editor = Durin::NewObject<Durin::DEditorEngine>();
 	ASSERT_NE(Editor, nullptr);
 	ASSERT_TRUE(Editor->ActivateEditor());
 	Durin::Testing::FScopedMountRegistryFixture MountFixture;
@@ -125,10 +124,8 @@ TEST(FAssetEditorSessionTests, UndoToActivatedRevisionClearsDirtyState)
 	Durin::FPackagePath PackagePath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/EditableAssetDocumentTests/UndoCheckpoint", PackagePath));
-	Durin::DPackage* Package = Durin::NewObject<Durin::DPackage>(
-		nullptr, "UndoCheckpointPackage");
+	Durin::DPackage* Package = Durin::CreatePackage(PackagePath);
 	ASSERT_NE(Package, nullptr);
-	Package->InitializeAssetPackage(PackagePath);
 	Durin::DObject* Asset = Durin::NewObject<Durin::DObject>(Package, "Asset");
 	ASSERT_NE(Asset, nullptr);
 	Package->ClearDirty();
@@ -383,9 +380,8 @@ TEST(FAssetPickerTests, KeepsLoadedAssetsInTheSamePackageDistinct)
 		"/AssetPickerTests/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath PackagePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetPickerTests/Furniture", PackagePath));
-	DPackage* Package = NewObject<DPackage>(nullptr, "Furniture");
+	DPackage* Package = CreatePackage(PackagePath);
 	ASSERT_NE(Package, nullptr);
-	Package->InitializeAssetPackage(PackagePath);
 	DObject* Chair = NewObject<DObject>(Package, "Chair");
 	DObject* Table = NewObject<DObject>(Package, "Table");
 	ASSERT_NE(Chair, nullptr);

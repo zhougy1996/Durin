@@ -1,4 +1,5 @@
 #include "TypedMaterialGraphTestFixture.h"
+#include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "NativeRHIBackendTestSupport.h"
@@ -68,14 +69,14 @@ namespace
 		template<typename T>
 		auto Make(std::string_view Name) -> T*
 		{
-			auto* Object = NewObject<T>(nullptr, FName(Name));
+			auto* Object = NewObject<T>(Durin::GetTransientPackage(), FName(Name));
 			Objects.emplace_back(Object);
 			return Object;
 		}
 
 		auto MakeWorld(std::string_view Name) -> DWorld*
 		{
-			auto* World = NewObject<DWorld>(nullptr, FName(Name));
+			auto* World = NewObject<DWorld>(Durin::GetTransientPackage(), FName(Name));
 			Worlds.emplace_back(World);
 			EXPECT_NO_THROW(World->InitializeSubsystems());
 			return World;
@@ -431,8 +432,7 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	const auto Layout = Collection->BuildLayout();
 	ASSERT_TRUE(Layout);
 	ASSERT_TRUE(SavePackage(Collection->GetPackage()));
-	auto* AuthoringMaterial = NewObject<DMaterial>(nullptr,
-		"CollectionGraphAuthoring");
+	auto* AuthoringMaterial = NewObject<DMaterial>();
 	AuthoringMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*AuthoringMaterial));
 	const auto Action = MakeCollectionParameterCreationAction(Collection->GetObjectPath(), Tint.Id, "Tint");

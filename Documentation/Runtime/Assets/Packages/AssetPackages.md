@@ -161,8 +161,13 @@ arbitrary path.
 ## Runtime Lifetime
 
 `DPackage` is an Outer-less object-graph root. CoreDObject's global object and
-package registration is the sole live identity lookup. `CreatePackage` detects
-path collisions but adds no implicit root. NewlyCreated and Dirty record editing state.
+package registry resolve the same published package by its full logical name.
+For example, the package of `/Game/A/Water.Water` has the object name
+`/Game/A/Water` and its export has the name `Water`. `CreatePackage` returns
+the existing live asset package for that path or creates one without rooting it.
+Package relocation updates the object name and registry key together. Compiled-in
+packages use `/Cpp/<Module>`; module lookup uses the module name. PIE sessions
+receive distinct transient package names. NewlyCreated and Dirty record editing state.
 Each reachable export keeps its package alive through Outer. Siblings have independent lifetimes.
 
 [Asset Residency](AssetResidency.md) defines runtime owners, editor Standalone

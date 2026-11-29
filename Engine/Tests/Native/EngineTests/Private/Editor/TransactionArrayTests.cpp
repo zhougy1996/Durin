@@ -1,4 +1,5 @@
 #include "Editor/TransactionRecordTestSupport.h"
+#include "DObject/Package.h"
 
 #include "Components/SplineComponent.h"
 
@@ -9,7 +10,7 @@ TEST(FTransactionArrayTests, SplineComponentMutationsDoNotRecordUndo)
 {
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	auto Point = *Spline->GetSplinePoint(0);
 	Point.Position.y += 4.0;
 	const auto Count = Spline->GetNumSplinePoints();
@@ -31,7 +32,7 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 	{
 		SCOPED_TRACE(Count);
 		Tests::FTestTransactorOwner Buffer;
-		TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+		TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 		std::vector<FSplinePoint> Points;
 		Points.reserve(Count);
 		for (size_t Index = 0; Index < Count; ++Index) Points.emplace_back(FVector3(double(Index), 0, 0));
@@ -85,7 +86,7 @@ TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOr
 		{
 			SCOPED_TRACE(std::format("edit {}, curve points {}", EditIndex, Count));
 			Tests::FTestTransactorOwner Buffer;
-			TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+			TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 			std::vector<FSplinePoint> Points;
 			Points.reserve(Count);
 			for (size_t Index = 0; Index < Count; ++Index)
@@ -135,7 +136,7 @@ TEST(FSplineTransactionTests, RejectedSplineSplitLeavesEarlierPointEditIntact)
 {
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	const auto Before = Spline->GetSplinePoints();
 	auto Changed = Before;
 	Changed[0].Position.y += 4.0;
@@ -161,7 +162,7 @@ TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 {
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	auto* Object = NewObject<DTransactionRecordParticipant>(nullptr, "ArrayDeleteOwner");
+	auto* Object = NewObject<DTransactionRecordParticipant>();
 	Object->Numbers = {1, 2};
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit array and delete owner"});

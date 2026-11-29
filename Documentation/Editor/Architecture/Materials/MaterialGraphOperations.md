@@ -4,7 +4,7 @@ Summary: Define shared MaterialEditor expression ownership, inspection, commands
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-30
 
 ## Task routing
 
@@ -633,9 +633,9 @@ references across GC.
 Native completion repairs expression ownership before graph observers read it.
 A structural record restores the owner's ordered references and recorded child
 allocations. An out-of-history insertion with the same GUID does not redirect
-history. Completion detaches displaced live expressions from the asset. If a
-detached object already occupies the root name, the displaced expression takes
-a fresh temporary name and keeps its authored GUID. A bulk edit that retires a required target without a recorded lifecycle
+history. Completion moves displaced live expressions to the transient package.
+Bulk replacement calls `Rename` before marking the old expression as garbage, so purge observers see its transient Outer. A name collision there gives the incoming expression a unique name. Its
+authored GUID and object key survive the move. A bulk edit that retires a required target without a recorded lifecycle
 transition can still make that target unavailable for replay.
 
 The Details panel binds scalar and vector constant expressions to the shared

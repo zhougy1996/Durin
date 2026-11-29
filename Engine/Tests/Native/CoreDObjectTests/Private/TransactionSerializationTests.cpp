@@ -4,6 +4,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
 #include "DObject/Property.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/TransactionObjectAnnotation.h"
@@ -119,7 +120,7 @@ namespace
 TEST(FTransactionSerializationTests, NativeTransferDoesNotAcquireAnnotations)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "PayloadWithoutAnnotations"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->bEnableAnnotation = true;
 	Object->Count = 11; Object->Session = 12; Object->Native = 13; Object->Ignored = 14;
 	auto Captured = CaptureSerializedObject(*Object); ASSERT_TRUE(Captured);
@@ -135,7 +136,7 @@ TEST(FTransactionSerializationTests, NativeTransferDoesNotAcquireAnnotations)
 TEST(FTransactionSerializationTests, FailedTransferReportsErrorAfterWritingCapturedState)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "PayloadFailureOwner"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->Count = 31;
 	auto Captured = CaptureSerializedObject(*Object); ASSERT_TRUE(Captured);
 	Object->Count = 41;
@@ -148,7 +149,7 @@ TEST(FTransactionSerializationTests, FailedTransferReportsErrorAfterWritingCaptu
 TEST(FTransactionSerializationTests, VirtualSerializationIncludesNativeAndTransientButNotExcludedFields)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "NativeStateValues"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->Count = 3; Object->Session = 4; Object->Ignored = 5; Object->Native = 6;
 	FDiffableObject Observation;
 	auto Before = CaptureSerializedObject(*Object, nullptr, &Observation);
@@ -164,19 +165,23 @@ TEST(FTransactionSerializationTests, VirtualSerializationIncludesNativeAndTransi
 	EXPECT_TRUE(Before->TryGetAllocatedSize(Bytes)); EXPECT_GT(Bytes, 0u);
 }
 
-TEST(FTransactionSerializationTests, RestoresExactNameOuterAndMutableFlagsWithoutResurrection)
+TEST(FTransactionSerializationTests, RestoresExactNameOuterAndTransientWithoutResurrection)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> FirstOuter(NewObject<DObject>(nullptr, "StateFirstOuter"));
-	TStrongObjectPtr<DObject> SecondOuter(NewObject<DObject>(nullptr, "StateSecondOuter"));
+	TStrongObjectPtr<DObject> FirstOuter(NewObject<DObject>());
+	TStrongObjectPtr<DObject> SecondOuter(NewObject<DObject>());
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(FirstOuter.Get(), "Original"));
 	const auto Key = FObjectKey(Object.Get());
 	auto Before = CaptureSerializedObject(*Object); ASSERT_TRUE(Before);
+	auto InvalidConstruction = *Before;
+	InvalidConstruction.Info.OriginalFlags |= EObjectFlags::Intrinsic;
+	EXPECT_FALSE(ValidateSerializedObjectIdentity(*Object, InvalidConstruction));
 	Object->Rename("Edited"); Object->SetOuterPrivate(SecondOuter.Get()); Object->SetFlags(EObjectFlags::Public | EObjectFlags::Transient);
 	ASSERT_TRUE(ValidateSerializedObject(*Object, *Before));
 	LoadSerializedObject(*Object, *Before);
 	EXPECT_EQ(Object->GetFName(), FName("Original")); EXPECT_EQ(Object->GetOuter(), FirstOuter.Get());
-	EXPECT_FALSE(Object->HasAnyObjectFlags(EObjectFlags::Public | EObjectFlags::Transient));
+	EXPECT_TRUE(Object->HasAnyObjectFlags(EObjectFlags::Public));
+	EXPECT_FALSE(Object->HasAnyObjectFlags(EObjectFlags::Transient));
 	EXPECT_EQ(FObjectKey(Object.Get()), Key);
 	auto* GarbageObject = Object.Get();
 	MarkAsGarbage(GarbageObject);
@@ -187,7 +192,7 @@ TEST(FTransactionSerializationTests, RestoresExactNameOuterAndMutableFlagsWithou
 TEST(FTransactionSerializationTests, NameConflictIsDisplacedOnlyWhenLoadingTheHistoricalIdentity)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Outer(NewObject<DObject>(nullptr, "StateCollisionOuter"));
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(Outer.Get(), "Reserved"));
 	auto Before = CaptureSerializedObject(*Object); ASSERT_TRUE(Before);
 	Object->Rename("Moved"); Object->Count = 7;
@@ -202,13 +207,47 @@ TEST(FTransactionSerializationTests, NameConflictIsDisplacedOnlyWhenLoadingTheHi
 	EXPECT_EQ(Impostor->GetOuter(), Outer.Get());
 }
 
+TEST(FTransactionSerializationTests, RestoringRootNameRespectsItsCurrentOccupant)
+{
+	Testing::InitializeDObjectSystemForTests();
+	const FName OriginalName("/Temp/Tests/OriginalTransactionRoot");
+	TStrongObjectPtr<DPackage> Original(NewObject<DPackage>(nullptr, OriginalName));
+	auto Before = CaptureSerializedObject(*Original);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Original->Rename("/Temp/Tests/MovedTransactionRoot"));
+	TStrongObjectPtr<DPackage> Other(NewObject<DPackage>(nullptr, OriginalName));
+	const FObjectKey OriginalKey(Original.Get());
+	const FObjectKey OtherKey(Other.Get());
+	ASSERT_NO_THROW(LoadSerializedObject(*Original, *Before));
+	EXPECT_NE(Other->GetFName(), OriginalName);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, Other->GetFName()), Other.Get());
+	EXPECT_EQ(OtherKey.ResolveObjectPtr(), Other.Get());
+	EXPECT_EQ(OriginalKey.ResolveObjectPtr(), Original.Get());
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, OriginalName), Original.Get());
+}
+
+TEST(FTransactionSerializationTests, TemplateOccupantKeepsItsConstructionIdentity)
+{
+	Testing::InitializeDObjectSystemForTests();
+	TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
+	auto* Object = NewObject<DTransactionStateObject>(Owner.Get(), "Slot");
+	auto Before = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Object->Rename("Moved"));
+	auto* Template = NewObject<DObject>(Owner.Get(), "Slot", EObjectFlags::DefaultSubobject);
+	ASSERT_TRUE(Template->IsTemplateObject());
+	EXPECT_THROW(LoadSerializedObject(*Object, *Before), std::runtime_error);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Slot"), Template);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Moved"), Object);
+}
+
 TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardReferencesButNotWeakReferences)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "StateReferenceTarget"));
-	TStrongObjectPtr<DTransactionStateObject> Owner(NewObject<DTransactionStateObject>(nullptr, "StateReferenceOwner"));
-	Object->NativeHard = NewObject<DObject>(nullptr, "StateHard");
-	auto* Weak = NewObject<DObject>(nullptr, "StateWeak"); Object->NativeWeak = Weak;
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
+	TStrongObjectPtr<DTransactionStateObject> Owner(NewObject<DTransactionStateObject>());
+	Object->NativeHard = NewObject<DObject>();
+	auto* Weak = NewObject<DObject>(); Object->NativeWeak = Weak;
 	const auto HardKey = FObjectKey(Object->NativeHard); const auto WeakKey = FObjectKey(Weak);
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Owner->ManagedState = std::move(*State); Object->NativeHard = nullptr; Object->NativeWeak = nullptr;
@@ -225,7 +264,7 @@ TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardReferencesBut
 TEST(FTransactionSerializationTests, NativeLoadExceptionPreservesItsDiagnosticAndAppliedWrites)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "TransferNativeException"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	auto Capture = CaptureSerializedObject(*Object); ASSERT_TRUE(Capture);
 	Object->Count = 17; Object->Native = 27;
 	ASSERT_TRUE(ValidateSerializedObject(*Object, *Capture));
@@ -237,8 +276,8 @@ TEST(FTransactionSerializationTests, NativeLoadExceptionPreservesItsDiagnosticAn
 TEST(FTransactionSerializationTests, IncompatibleNativeSchemaAndExpiredHardReferenceRejectBeforeLoad)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "StateSchemaExpiry"));
-	TStrongObjectPtr<DObject> Reference(NewObject<DObject>(nullptr, "StateExpiringHardReference"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
+	TStrongObjectPtr<DObject> Reference(NewObject<DObject>());
 	Object->NativeHard = Reference.Get();
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Object->Count = 8; Object->Native = 9; Object->NativeVersion = 2;
@@ -251,8 +290,8 @@ TEST(FTransactionSerializationTests, IncompatibleNativeSchemaAndExpiredHardRefer
 TEST(FTransactionDiffTests, DiffReportsActualFieldsNativeDataAndOriginalIdentity)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Outer(NewObject<DObject>(nullptr, "DiffOriginalOuter"));
-	TStrongObjectPtr<DObject> NextOuter(NewObject<DObject>(nullptr, "DiffNextOuter"));
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+	TStrongObjectPtr<DObject> NextOuter(NewObject<DObject>());
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(Outer.Get(), "DiffOriginalName"));
 	const auto OriginalPath = Outer->GetObjectPath();
 	auto Before = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Before);
@@ -272,7 +311,7 @@ TEST(FTransactionDiffTests, DiffReportsActualFieldsNativeDataAndOriginalIdentity
 TEST(FTransactionDiffTests, VariableReflectedRangesDoNotInventNativeChanges)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "DiffVariableRanges"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	auto Before = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Before);
 	Object->Text = std::string(200, 'x');
 	auto After = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(After);
@@ -287,7 +326,7 @@ TEST(FTransactionDiffTests, VariableReflectedRangesDoNotInventNativeChanges)
 TEST(FTransactionDiffTests, ResurrectionWithoutAClassDefaultReportsLiveData)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "NoArchetype"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	ASSERT_EQ(Object->GetClass()->GetDefaultObject(), nullptr);
 	auto Live = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Live);
 	FDiffableObject Dead{.ObjectInfo = Live->ObjectInfo};
@@ -302,8 +341,8 @@ TEST(FTransactionDiffTests, ResurrectionWithoutAClassDefaultReportsLiveData)
 TEST(FTransactionDiffTests, DiffRejectsIncompatibleTargetsAndNativeSchemas)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "DiffCompatible"));
-	TStrongObjectPtr<DTransactionStateObject> Other(NewObject<DTransactionStateObject>(nullptr, "DiffDifferentTarget"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
+	TStrongObjectPtr<DTransactionStateObject> Other(NewObject<DTransactionStateObject>());
 	auto Before = DiffUtil::GetDiffableObject(*Object); auto Different = DiffUtil::GetDiffableObject(*Other);
 	ASSERT_TRUE(Before); ASSERT_TRUE(Different); EXPECT_FALSE(DiffUtil::GenerateObjectDiff(*Before, *Different));
 	Object->NativeVersion = 2;
@@ -313,7 +352,7 @@ TEST(FTransactionDiffTests, DiffRejectsIncompatibleTargetsAndNativeSchemas)
 TEST(FTransactionDiffTests, SharedObservationUsesTransferOnceWithoutAcquiringAnnotations)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "SharedObservation"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->bEnableAnnotation = true;
 	FDiffableObject Observation;
 	auto Capture = CaptureSerializedObject(*Object, nullptr, &Observation); ASSERT_TRUE(Capture);
@@ -338,7 +377,7 @@ TEST(FTransactionDiffTests, SharedObservationUsesTransferOnceWithoutAcquiringAnn
 TEST(FTransactionDiffTests, LargeObservationsShareTransferStorageAndReleasePreviousSnapshots)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "LargeSharedObservation"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->Text.assign(1024u * 1024u, 'x');
 	std::vector<std::string> Trace; Object->CaptureTrace = &Trace;
 	Object->bEnableAnnotation = true;
@@ -376,7 +415,7 @@ TEST(FTransactionDiffTests, LargeObservationsShareTransferStorageAndReleasePrevi
 TEST(FTransactionDiffTests, InvalidAndOverlappingTaggedRangesRejectComparison)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "InvalidObservation"));
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	auto Before = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Before);
 	auto After = *Before;
 	ASSERT_GE(After.SerializedTaggedData.size(), 2u);

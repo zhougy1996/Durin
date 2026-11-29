@@ -46,7 +46,7 @@ namespace
 TEST(FSharedDetailCustomizationTests, CustomizesTextureAssetWithoutLevelEditorHost)
 {
 	InitializeDObjectSystem();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "SharedDetailsTexture");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	auto* Property = Texture->GetClass()->FindPropertyByName("bSRGB");
 	ASSERT_NE(Property, nullptr);
@@ -89,8 +89,8 @@ TEST(FSharedDetailCustomizationTests, ResolvesAssetInheritanceAndRejectsStaleHan
 TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAndArrayIndex)
 {
 	InitializeDObjectSystem();
-	auto* First = Durin::NewObject<Durin::DTexture2D>(nullptr, "FirstLayoutObject");
-	auto* Second = Durin::NewObject<Durin::DTexture2D>(nullptr, "SecondLayoutObject");
+	auto* First = Durin::NewObject<Durin::DTexture2D>();
+	auto* Second = Durin::NewObject<Durin::DTexture2D>();
 	// A synthetic descriptor exercises fixed-array placement without touching object storage.
 	Durin::FNumericProperty Values(Durin::FFieldVariant(First->GetClass()), Durin::FName("Values"),
 		Durin::EObjectFlags::Transient, Durin::EPropertyFlags::Edit, 3, 0, sizeof(int32),
@@ -120,8 +120,8 @@ TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAnd
 TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaultRows)
 {
 	InitializeDObjectSystem();
-	auto* First = Durin::NewObject<Durin::DSceneComponent>(nullptr, "SharedPanelFirst");
-	auto* Second = Durin::NewObject<Durin::DSceneComponent>(nullptr, "SharedPanelSecond");
+	auto* First = Durin::NewObject<Durin::DSceneComponent>();
+	auto* Second = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Transform = First->GetClass()->FindPropertyByName("RelativeTransform");
 	ASSERT_NE(Transform, nullptr);
 	ImGuiContext* ImContext = ImGui::CreateContext();
@@ -162,7 +162,7 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 TEST(FSharedDetailCustomizationTests, DefaultsShareCategoriesAndRemainIdempotent)
 {
 	InitializeDObjectSystem();
-	auto* Component = Durin::NewObject<Durin::DSceneComponent>(nullptr, "UnifiedDefaultRows");
+	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeTransform");
 	auto* World = Component->GetClass()->FindPropertyByName("ComponentToWorld");
 	ASSERT_NE(Transform, nullptr);
@@ -215,7 +215,7 @@ TEST(FSharedDetailCustomizationTests, CachedRowsFollowDeclarationsAndCategoryLab
 TEST(FSharedDetailCustomizationTests, DeferredTargetsPreserveDragReleaseEscapeAndUndoRedo)
 {
 	InitializeDObjectSystem();
-	auto* Light = Durin::NewObject<Durin::DPointLightComponent>(nullptr, "DeferredTargetLight");
+	auto* Light = Durin::NewObject<Durin::DPointLightComponent>();
 	auto* Intensity = Light->GetClass()->FindPropertyByName("Intensity");
 	ASSERT_NE(Intensity, nullptr);
 	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), &ImGui::DestroyContext);

@@ -2,6 +2,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DefaultObjectGraph.h"
 #include "DObject/DefaultDeltaPlan.h"
+#include "DObject/TransactionSerialization.h"
 #include "DObject/Object.h"
 #include "Misc/ITransaction.h"
 #include "DObject/ObjectPtr.h"
@@ -94,7 +95,7 @@ namespace StructOpsTest
 	auto ConstructSideEffectDefault(void* Destination) -> void
 	{
 		SideEffectObjects.push_back(Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName(std::format("StructDefaultSideEffect{}", ++SideEffectSequence))));
+			Durin::GetTransientPackage(), Durin::FName(std::format("StructDefaultSideEffect{}", ++SideEffectSequence))));
 		std::construct_at(static_cast<int32*>(Destination), 7);
 	}
 
@@ -726,6 +727,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				(void)Durin::NewObject<DLifecycleTestObject>(
 					this,
 					Durin::FName("RecursiveDefaultInner"),
+					Durin::EObjectFlags::NoFlags,
 					Durin::EObjectConstructionPurpose::ClassDefaultSubobject);
 				(void)StaticClass()->GetDefaultObject();
 			}
@@ -774,7 +776,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			const Durin::EObjectConstructionPurpose ChildPurpose = IsClassDefaultObject()
 				? Durin::EObjectConstructionPurpose::ClassDefaultSubobject
 				: Durin::EObjectConstructionPurpose::RuntimeObject;
-			Child = Durin::NewObject<DLifecycleTestObject>(this, Durin::FName("StableChild"), ChildPurpose);
+			Child = Durin::NewObject<DLifecycleTestObject>(this, Durin::FName("StableChild"), Durin::EObjectFlags::NoFlags, ChildPurpose);
 		}
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& X)
@@ -2479,7 +2481,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Testing::InitializeDObjectSystemForTests();
 		const std::array Classes{DTypeDefaultOwnerForTest::StaticClass()};
 		ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-		auto* Owner = NewObject<DTypeDefaultOwnerForTest>(nullptr, FName("TypeDefaultPlan"));
+		auto* Owner = NewObject<DTypeDefaultOwnerForTest>();
 		Owner->Values[1].Translation.x = 42.0;
 		FDefaultDeltaPlan Plan;
 		FDefaultDeltaDiagnostic Diagnostic;
@@ -2521,7 +2523,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		using namespace Durin;
 		Testing::InitializeDObjectSystemForTests();
-		auto* Root = NewObject<DObject>(nullptr, FName("SelectedPlanRoot"));
+		auto* Root = NewObject<DObject>();
 		ASSERT_NE(NewObject<DObject>(Root, FName("ExcludedChild")), nullptr);
 		const std::array<DObject*, 1> Selected{Root};
 		FDefaultDeltaPlan Plan;
@@ -2545,7 +2547,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Testing::InitializeDObjectSystemForTests();
 		const std::array Classes{DEditorOnlyArchiveOwnerForTest::StaticClass()};
 		ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>(nullptr, FName("MissingTypeDefault"));
+		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>();
 		Owner->Array[0].RuntimeValue = 99;
 		FDefaultDeltaPlan Plan;
 		FDefaultDeltaDiagnostic Diagnostic;
@@ -2618,7 +2620,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(DefaultObject->IsGarbage());
 		EXPECT_FALSE(DefaultObject->HasAnyInternalFlags(Durin::EObjectInternalFlags::RootSet));
 		EXPECT_FALSE(Durin::DuplicateObject(
-			MutableDefault, nullptr, Durin::FName("RejectedDefaultDuplicate")));
+			MutableDefault, Durin::GetTransientPackage(), Durin::FName("RejectedDefaultDuplicate")));
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_TRUE(Durin::GDObjectArray.Contains(DefaultObject));
 		EXPECT_EQ(Class->GetDefaultObject(), DefaultObject);
@@ -2666,7 +2668,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		const std::array Batch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
 		const auto* DefaultObject = static_cast<const DDefaultGraphOwnerForTest*>(Class->GetDefaultObject());
-		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>(nullptr, Durin::FName("DefaultGraphInstance"));
+		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>();
 		ASSERT_NE(DefaultObject, nullptr);
 		ASSERT_NE(DefaultObject->Child, nullptr);
 		ASSERT_NE(Instance->Child, nullptr);
@@ -2709,21 +2711,22 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Instance, Durin::FName("AllowedExtraChild"));
 		EXPECT_TRUE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
 
-		auto* DuplicateChild = Durin::NewObject<DLifecycleTestObject>(
+		auto* RebuiltChild = Durin::NewObject<DLifecycleTestObject>(
 			Instance, Durin::FName("StableChild"));
-		EXPECT_FALSE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
-		EXPECT_EQ(GraphDiagnostic.Reason, Durin::EDefaultObjectGraphFailureReason::DuplicateInstanceIdentity);
-		Durin::MarkAsGarbage(DuplicateChild);
+		ASSERT_EQ(RebuiltChild, OriginalChild);
+		EXPECT_TRUE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
 
-		OriginalChild->SetOuterPrivate(nullptr);
+		OriginalChild->SetOuterPrivate(Durin::GetTransientPackage());
 		EXPECT_FALSE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
 		EXPECT_EQ(GraphDiagnostic.Reason, Durin::EDefaultObjectGraphFailureReason::MissingInstanceNode);
 		auto* WrongClassChild = Durin::NewObject<Durin::DObject>(
 			Instance, Durin::FName("StableChild"));
 		EXPECT_FALSE(Graph.Build(DefaultObject, Instance, &GraphDiagnostic));
 		EXPECT_EQ(GraphDiagnostic.Reason, Durin::EDefaultObjectGraphFailureReason::ClassMismatch);
+		ASSERT_TRUE(WrongClassChild->Rename("RetiredWrongClassChild"));
 		Durin::MarkAsGarbage(WrongClassChild);
 		OriginalChild->SetOuterPrivate(Instance);
+		EXPECT_EQ(OriginalChild->GetOuter(), Instance);
 		EXPECT_FALSE(Graph.Build(Instance, DefaultObject, &GraphDiagnostic));
 		EXPECT_EQ(GraphDiagnostic.Reason, Durin::EDefaultObjectGraphFailureReason::InvalidTemplateRoot);
 
@@ -2738,8 +2741,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* Class = DDefaultGraphOwnerForTest::StaticClass();
 		const std::array Batch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
-		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>(
-			nullptr, Durin::FName("DefaultDeltaInstance"));
+		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>();
 		Instance->bReverseNativeOrder = true;
 
 		Durin::FDefaultDeltaPlan DefaultPlan;
@@ -2919,8 +2921,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* Class = DAuthoritativeDeltaOwnerForTest::StaticClass();
 		const std::array Batch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
-		auto* Instance = Durin::NewObject<DAuthoritativeDeltaOwnerForTest>(
-			nullptr, Durin::FName("AuthoritativeDeltaInstance"));
+		auto* Instance = Durin::NewObject<DAuthoritativeDeltaOwnerForTest>();
 		Instance->Value.Value = "DEFAULT";
 		Durin::FDefaultDeltaPlan Plan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
@@ -3022,7 +3023,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		using namespace Durin;
 		Testing::InitializeDObjectSystemForTests();
-		auto* Instance = NewObject<DDefaultGraphOwnerForTest>(nullptr, "ManagerQueries");
+		auto* Instance = NewObject<DDefaultGraphOwnerForTest>();
 		const FAuthoredOverridePath Parent{FAuthoredOverridePathToken::Field(
 			Instance->GetClass()->GetQualifiedName(), FName("ClassSpecific"))};
 		auto Child = Parent;
@@ -3067,8 +3068,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* Class = DDefaultGraphOwnerForTest::StaticClass();
 		const std::array Batch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
-		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>(
-			nullptr, Durin::FName("AuthoredLedgerInstance"));
+		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>();
 		ASSERT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Instance));
 
 		const Durin::FName Owner = Class->GetQualifiedName();
@@ -3182,7 +3182,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		EXPECT_TRUE(Durin::FOverridableManager::ClearOverriddenProperty(*Instance, RemovedNativePath));
 
-		auto* NewOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("LedgerDuplicateOuter"));
+		auto* NewOuter = Durin::NewObject<Durin::DObject>();
 		const DDefaultGraphOwnerForTest* ConstInstance = Instance;
 		auto* Duplicate = Durin::DuplicateObject(ConstInstance, NewOuter).value();
 		ASSERT_NE(Duplicate, nullptr);
@@ -3213,8 +3213,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* Class = DOverrideContainerOwnerForTest::StaticClass();
 		const std::array ClassBatch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(ClassBatch));
-		auto* Instance = Durin::NewObject<DOverrideContainerOwnerForTest>(
-			nullptr, Durin::FName("ContainerLedgerInstance"));
+		auto* Instance = Durin::NewObject<DOverrideContainerOwnerForTest>();
 
 		const Durin::FName Owner = Class->GetQualifiedName();
 		Durin::FAuthoredOverridePath ArrayPath{
@@ -3293,8 +3292,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* NativeClass = DDefaultGraphOwnerForTest::StaticClass();
 		const std::array NativeBatch{NativeClass};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(NativeBatch));
-		auto* Native = Durin::NewObject<DDefaultGraphOwnerForTest>(
-			nullptr, Durin::FName("NativeMapLedgerInstance"));
+		auto* Native = Durin::NewObject<DDefaultGraphOwnerForTest>();
 		const Durin::FAuthoredOverridePath UnavailableMapPath{
 			Durin::FAuthoredOverridePathToken::Field(
 				Durin::FName("Tests::DDefaultGraphOwnerForTest"), Durin::FName("NativeMap")),
@@ -3315,8 +3313,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DClass* Class = DDefaultGraphOwnerForTest::StaticClass();
 		const std::array Batch{Class};
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
-		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>(
-			nullptr, Durin::FName("NoDeltaInstance"));
+		auto* Instance = Durin::NewObject<DDefaultGraphOwnerForTest>();
 		Instance->NativeOnlyStructValue = 99;
 		Durin::FDefaultDeltaPlan Plan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
@@ -3377,8 +3374,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
 		const auto* DefaultObject = static_cast<const DLifecycleReferenceOwnerForTest*>(
 			Class->GetDefaultObject());
-		auto* Instance = Durin::NewObject<DLifecycleReferenceOwnerForTest>(
-			nullptr, Durin::FName("ArchiveParityInstance"));
+		auto* Instance = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		ASSERT_NE(DefaultObject, nullptr);
 		ASSERT_NE(Instance, nullptr);
 
@@ -3477,7 +3473,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		EXPECT_EQ(Struct->GetName(), "Durin::FTemporaryRegistrationTest");
 		ASSERT_NE(Struct->GetOuter(), nullptr);
-		EXPECT_EQ(Struct->GetOuter()->GetName(), "CoreDObjectTests");
+		EXPECT_EQ(Struct->GetOuter()->GetName(), "/Cpp/CoreDObjectTests");
 		Durin::MarkAsGarbage(Struct);
 	}
 
@@ -3485,7 +3481,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("CoreDObjectTestObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 
 		ASSERT_NE(Object, nullptr);
 		EXPECT_EQ(Object->GetClass(), Durin::DObject::StaticClass());
@@ -3517,15 +3513,15 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(Durin::CanConstructObjectOfClass(
 			&AbstractClass, Durin::DObject::StaticClass()
 		));
-		EXPECT_EQ(Durin::NewObject(&AbstractClass, nullptr, Durin::FName("RejectedAbstractObject")), nullptr);
+		EXPECT_EQ(Durin::NewObject(&AbstractClass, Durin::GetTransientPackage(), Durin::NAME_None), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, OuterIndexTracksRegistrationRenameReparentGarbageAndRemoval)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* FirstOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("OuterIndexFirst"));
-		Durin::DObject* SecondOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("OuterIndexSecond"));
+		Durin::DObject* FirstOuter = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* SecondOuter = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* FirstChild = Durin::NewObject<Durin::DObject>(FirstOuter, Durin::FName("OuterIndexFirstChild"));
 		Durin::DObject* MiddleChild = Durin::NewObject<Durin::DObject>(FirstOuter, Durin::FName("OuterIndexMiddleChild"));
 		Durin::DObject* LastChild = Durin::NewObject<Durin::DObject>(FirstOuter, Durin::FName("OuterIndexLastChild"));
@@ -3550,15 +3546,17 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Durin::GDObjectArray.GetObjectsWithOuter(SecondOuter, Durin::EObjectQueryScope::LiveOnly).size(), 3);
 
 		MiddleChild->SetOuterPrivate(nullptr);
+		EXPECT_EQ(MiddleChild->GetOuter(), SecondOuter);
+		MiddleChild->SetOuterPrivate(Durin::GetTransientPackage());
 		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(SecondOuter, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
-		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(nullptr, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
+		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly), MiddleChild));
 
 		Durin::MarkAsGarbage(MiddleChild);
-		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(nullptr, Durin::EObjectQueryScope::LiveOnly), MiddleChild));
-		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(nullptr, Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
+		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly), MiddleChild));
+		EXPECT_TRUE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(nullptr, Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
+		EXPECT_FALSE(Contains(Durin::GDObjectArray.GetObjectsWithOuter(Durin::GetTransientPackage(), Durin::EObjectQueryScope::LiveOnly, true), MiddleChild));
 	}
 
 	TEST(FCoreDObjectReflectionTests, HierarchyGarbageMarkingVisitsPrivateDeepAndReorderedChildren)
@@ -3568,9 +3566,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EnsurePackageTestMount();
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/PrivateGarbage", Path));
-		auto* Package = NewObject<DPackage>(nullptr, "PrivateGarbage");
-		ASSERT_TRUE(Package->InitializePreparedAssetPackage(Path));
-		auto* Outside = NewObject<DObject>(nullptr, "OutsideGarbageHierarchy");
+		auto* Package = CreatePreparedPackage(Path);
+		ASSERT_TRUE(Package);
+		auto* Outside = NewObject<DObject>();
 		AddToRoot(Outside);
 		auto* First = NewObject<DObject>(Package, "First");
 		auto* Moved = NewObject<DObject>(Package, "Moved");
@@ -3607,12 +3605,13 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 
 		constexpr size_t ChildCount = 1024;
-		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WideOuter"));
+		Durin::TStrongObjectPtr<Durin::DObject> OccupiedRoot(Durin::NewObject<Durin::DObject>(Durin::GetTransientPackage(), "WideOuterChild_0"));
+		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		std::vector<Durin::DObject*> Children;
 		Children.reserve(ChildCount);
 		for (size_t Index = 0; Index < ChildCount; ++Index)
 		{
-			Durin::DObject* Child = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("WideOuterChild"));
+			auto* Child = Durin::NewObject<Durin::DObject>(Outer, Durin::FName(std::format("WideOuterChild_{}", Index)));
 			Durin::AddToRoot(Child);
 			Children.push_back(Child);
 		}
@@ -3620,11 +3619,11 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::MarkAsGarbage(Outer);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_FALSE(ObjectArrayContains(Outer));
-		std::unordered_set<Durin::FName> RootNames;
+		std::unordered_set<Durin::FName> RootNames{OccupiedRoot->GetFName()};
 		for (Durin::DObject* Child : Children)
 		{
 			EXPECT_TRUE(ObjectArrayContains(Child));
-			EXPECT_EQ(Child->GetOuter(), nullptr);
+			EXPECT_EQ(Child->GetOuter(), Durin::GetTransientPackage());
 			EXPECT_TRUE(RootNames.insert(Child->GetFName()).second);
 			Durin::RemoveFromRoot(Child);
 		}
@@ -3637,8 +3636,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EnsurePackageTestMount();
 		Durin::FPackagePath Path;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CoreTests/Package", Path));
-		auto* Package = Durin::NewObject<Durin::DPackage>(nullptr, "Package");
-		Package->InitializeAssetPackage(Path);
+		auto* Package = Durin::CreatePackage(Path);
 		Durin::AddToRoot(Package);
 		Durin::DObject* Asset = Durin::NewObject<Durin::DObject>(Package, "Package");
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Asset, "Inner");
@@ -3652,13 +3650,217 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ASSERT_EQ(Package->GetTopLevelAssets().size(), 2u);
 		EXPECT_EQ(Package->FindTopLevelAsset("Package"), Asset);
 		EXPECT_EQ(Package->FindTopLevelAsset("Secondary"), Secondary);
-		Secondary->Rename("Package");
-		EXPECT_EQ(Secondary->GetFName(), Durin::FName("Secondary"));
+		EXPECT_FALSE(Secondary->Rename("Package"));
+		auto* Scratch = Durin::NewObject<Durin::DObject>(Package, "Scratch", Durin::EObjectFlags::Transient);
+		ASSERT_NE(Scratch, nullptr);
+		EXPECT_EQ(Package->FindTopLevelAsset("Scratch"), nullptr);
+		EXPECT_FALSE(Secondary->Rename("Scratch"));
+		const Durin::FObjectKey ScratchKey(Scratch);
+		EXPECT_EQ(Durin::NewObject<Durin::DObject>(Package, "Scratch"), Scratch);
+		EXPECT_EQ(ScratchKey.ResolveObjectPtr(), Scratch);
+		EXPECT_FALSE(Scratch->HasAnyObjectFlags(Durin::EObjectFlags::Transient));
+		EXPECT_EQ(Package->FindTopLevelAsset("Scratch"), Scratch);
+		Durin::MarkAsGarbage(Asset);
+		EXPECT_EQ(Package->FindTopLevelAsset("Package"), nullptr);
+		EXPECT_FALSE(Durin::GDObjectArray.IsObjectNameAvailable(Package, "Package"));
+		EXPECT_FALSE(Secondary->Rename("Package"));
+		const Durin::FObjectKey OriginalKey(Asset);
+		EXPECT_EQ(Durin::NewObject<Durin::DObject>(Package, "Package", Durin::EObjectFlags::Transient), Asset);
+		EXPECT_EQ(OriginalKey.ResolveObjectPtr(), Asset);
+		EXPECT_FALSE(Asset->IsGarbage());
+		EXPECT_EQ(Package->FindTopLevelAsset("Package"), nullptr);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		EXPECT_TRUE(Durin::GDObjectArray.IsObjectNameAvailable(Package, "Package"));
+		auto* Replacement = Durin::NewObject<Durin::DObject>(Package, "Package");
+		ASSERT_NE(Replacement, nullptr);
+		EXPECT_EQ(Package->FindTopLevelAsset("Package"), Replacement);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_TRUE(Package->GetTopLevelAssets().empty());
 
 		Durin::RemoveFromRoot(Package);
 		Durin::MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, GeneratedNamesAndDefaultDuplicateNamesPreserveIndependentObjects)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		auto* Package = GetTransientPackage();
+		TStrongObjectPtr<DObject> First(NewObject<DObject>());
+		TStrongObjectPtr<DObject> Second(NewObject<DObject>());
+		ASSERT_EQ(First->GetOuter(), Package);
+		ASSERT_EQ(Second->GetOuter(), Package);
+		EXPECT_FALSE(First->GetFName().IsNone());
+		EXPECT_NE(First->GetFName(), Second->GetFName());
+		EXPECT_EQ(First->GetName().find_first_of("/\\.:"), std::string::npos);
+		auto* Root = NewObject<DObject>();
+		EXPECT_EQ(Root->GetOuter(), Package);
+		EXPECT_DEATH((void)NewObject<DObject>(nullptr, "InvalidRoot"), "explicitly named root package");
+		EXPECT_DEATH((void)NewObject<DPackage>(nullptr, NAME_None), "explicitly named root package");
+		EXPECT_FALSE(DuplicateObject(Root, nullptr));
+		auto* Source = NewObject<DObject>(Root, "Original");
+		const FObjectKey Key(Source);
+		const auto SameOuter = DuplicateObject(Source, Root);
+		ASSERT_TRUE(SameOuter);
+		EXPECT_NE((*SameOuter)->GetFName(), Source->GetFName());
+		const auto Across = DuplicateObject(Source, Package);
+		ASSERT_TRUE(Across);
+		EXPECT_EQ((*Across)->GetFName(), Source->GetFName());
+		const auto Again = DuplicateObject(Source, Package);
+		ASSERT_TRUE(Again);
+		EXPECT_NE(*Across, *Again);
+		EXPECT_NE((*Again)->GetFName(), Source->GetFName());
+		EXPECT_EQ(Key.ResolveObjectPtr(), Source);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package, Source->GetFName()), *Across);
+		EXPECT_TRUE(Package->GetTopLevelAssets().empty());
+		EXPECT_FALSE(std::ranges::contains(GetLiveAssetPackages(), Package));
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GetTransientPackage(), Package);
+		EXPECT_TRUE(IsValid(Package));
+	}
+
+	TEST(FCoreDObjectReflectionTests, RenameWithoutNameKeepsOrGeneratesNameInDestinationOuter)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
+		TStrongObjectPtr<DObject> Other(NewObject<DObject>());
+		auto* Child = NewObject<DObject>(Owner.Get(), "Slot");
+		const FObjectKey Key(Child);
+		ASSERT_TRUE(Child->Rename(NAME_None, Other.Get()));
+		EXPECT_EQ(Child->GetFName(), FName("Slot"));
+		auto* Occupant = NewObject<DObject>(Owner.Get(), "Slot");
+		ASSERT_TRUE(Child->Rename(NAME_None, Owner.Get()));
+		EXPECT_NE(Child->GetFName(), FName("Slot"));
+		EXPECT_EQ(Child->GetOuter(), Owner.Get());
+		EXPECT_EQ(Key.ResolveObjectPtr(), Child);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Slot"), Occupant);
+	}
+
+	TEST(FCoreDObjectReflectionTests, NamedChildrenReserveTheirOuterAndNameUntilMoved)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
+		TStrongObjectPtr<DObject> Other(NewObject<DObject>());
+		auto* Reserved = NewObject<DObject>(Owner.Get(), "Slot");
+		Reserved->MarkAsGarbage();
+		auto* Sibling = NewObject<DObject>(Owner.Get(), "Sibling");
+		EXPECT_FALSE(Sibling->Rename("Slot"));
+		auto* Incoming = NewObject<DObject>(Other.Get(), "Slot");
+		Incoming->SetOuterPrivate(Owner.Get());
+		EXPECT_EQ(Incoming->GetOuter(), Other.Get());
+		Incoming->MarkAsGarbage();
+		Incoming->SetOuterPrivate(Owner.Get());
+		EXPECT_EQ(Incoming->GetOuter(), Other.Get());
+		ASSERT_TRUE(Reserved->Rename("Retired"));
+		Incoming->SetOuterPrivate(Owner.Get());
+		EXPECT_EQ(Incoming->GetOuter(), Owner.Get());
+		EXPECT_EQ(NewObject<DObject>(Owner.Get(), "Slot"), Incoming);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Retired"), Reserved);
+	}
+
+	TEST(FCoreDObjectReflectionTests, NamedOverwriteRunsDestructionAndKeepsTheRegisteredSlot)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/Overwrite", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		ASSERT_TRUE(Package);
+		auto* Original = NewObject<DLifecycleTestObject>(Package.Get(), "Resource");
+		const FObjectKey Key(Original);
+		auto* Child = NewObject<DObject>(Original, "Child");
+		const FObjectKey ChildKey(Child);
+		Original->ReadinessPollsRemaining = 2;
+		AddToRoot(Original);
+		DLifecycleTestObject::ResetLifecycleCounts();
+		auto* Rebuilt = NewObject<DObject>(Package.Get(), "Resource");
+		ASSERT_EQ(Rebuilt, static_cast<DObject*>(Original));
+		EXPECT_EQ(Key.ResolveObjectPtr(), Rebuilt);
+		EXPECT_EQ(Rebuilt->GetClass(), DObject::StaticClass());
+		EXPECT_TRUE(Rebuilt->HasAnyInternalFlags(EObjectInternalFlags::RootSet));
+		EXPECT_EQ(ChildKey.ResolveObjectPtr(), Child);
+		EXPECT_EQ(Child->GetOuter(), Rebuilt);
+		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
+		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
+		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
+		EXPECT_DEATH((void)NewObject<DLifecycleTestObject>(Package.Get(), "Resource"), "different class");
+		RemoveFromRoot(Rebuilt);
+	}
+
+	TEST(FCoreDObjectReflectionTests, RestoringAssetIdentityMaintainsExportsWithoutDirtyingEitherPackage)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		EnsurePackageTestMount();
+		FPackagePath A, B;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/RenameSource", A));
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/RenameDestination", B));
+		TStrongObjectPtr<DPackage> Source(CreatePackage(A)), Destination(CreatePackage(B));
+		ASSERT_TRUE(Source && Destination);
+		auto* Asset = NewObject<DObject>(Source.Get(), "Slot");
+		const FObjectKey Key(Asset);
+		auto Original = CaptureSerializedObject(*Asset);
+		ASSERT_TRUE(Original);
+		Source->ClearDirty();
+		Destination->ClearDirty();
+		ASSERT_TRUE(Asset->Rename("Moved", Destination.Get(), ERenameFlags::DoNotDirty));
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), nullptr);
+		EXPECT_EQ(Destination->FindTopLevelAsset("Moved"), Asset);
+		auto* Occupant = NewObject<DObject>(Source.Get(), "Slot");
+		const FObjectKey OccupantKey(Occupant);
+		LoadSerializedObject(*Asset, *Original);
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), Asset);
+		EXPECT_EQ(Source->FindTopLevelAsset(Occupant->GetFName()), Occupant);
+		EXPECT_EQ(Destination->FindTopLevelAsset("Moved"), nullptr);
+		EXPECT_EQ(Key.ResolveObjectPtr(), Asset);
+		EXPECT_EQ(OccupantKey.ResolveObjectPtr(), Occupant);
+		Asset->SetTransient(true);
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), nullptr);
+		LoadSerializedObject(*Asset, *Original);
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), Asset);
+		ASSERT_TRUE(Asset->Rename(NAME_None, GetTransientPackage(), ERenameFlags::DoNotDirty));
+		auto Detached = CaptureSerializedObject(*Asset);
+		ASSERT_TRUE(Detached);
+		LoadSerializedObject(*Asset, *Original);
+		MarkAsGarbage(Asset);
+		LoadSerializedObject(*Asset, *Detached);
+		EXPECT_TRUE(Asset->IsGarbage());
+		Asset->ClearGarbage();
+		ASSERT_FALSE(Asset->IsGarbage());
+		EXPECT_EQ(Asset->GetOuter(), GetTransientPackage());
+		EXPECT_EQ(Key.ResolveObjectPtr(), Asset);
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), nullptr);
+		EXPECT_FALSE(Source->IsDirty());
+		EXPECT_FALSE(Destination->IsDirty());
+	}
+
+	TEST(FCoreDObjectReflectionTests, RootPackagesWithTheSameLeafHaveIndependentFullNames)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		EnsurePackageTestMount();
+		FPackagePath A, B, C;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/A/Shared", A));
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/B/Shared", B));
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/C/Shared", C));
+		TStrongObjectPtr<DPackage> First(CreatePackage(A)), Second(CreatePackage(B));
+		ASSERT_TRUE(First && Second);
+		ASSERT_NE(First.Get(), Second.Get());
+		EXPECT_EQ(First->GetFName(), FName(A.GetView()));
+		EXPECT_EQ(Second->GetFName(), FName(B.GetView()));
+		EXPECT_DEATH((void)NewObject<DPackage>(nullptr, FName(B.GetView())), "occupied");
+		EXPECT_DEATH((void)NewObject<DPackage>(nullptr, "Shared"), "Invalid root package name");
+		EXPECT_FALSE(First->Rename(FName(B.GetView())));
+		EXPECT_EQ(FindPackage(A.GetView()), First.Get());
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(B.GetView())), Second.Get());
+		ASSERT_TRUE(First->Rename(FName(C.GetView())));
+		EXPECT_EQ(FindPackage(A.GetView()), nullptr);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(A.GetView())), nullptr);
+		EXPECT_EQ(CreatePackage(C), First.Get());
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(C.GetView())), First.Get());
 	}
 
 	TEST(FCoreDObjectReflectionTests, NewlyCreatedPackageRegistrationDoesNotRetainIt)
@@ -3673,12 +3875,12 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_TRUE(Package->IsAssetPackage());
 		EXPECT_FALSE(Package->IsNewlyCreated());
 		EXPECT_EQ(Package->GetPackagePath(), Path.ToString());
-		EXPECT_EQ(Package->GetFName(), Durin::FName("CreatedPackage"));
+		EXPECT_EQ(Package->GetFName(), Durin::FName(Path.GetView()));
 		EXPECT_EQ(Durin::FindPackage(Path.GetView()), Package);
 		EXPECT_FALSE(Package->HasAnyObjectFlags(Durin::EObjectFlags::Standalone));
 		EXPECT_FALSE(Package->HasAnyInternalFlags(
 			Durin::EObjectInternalFlags::RootSet));
-		EXPECT_EQ(Durin::CreatePackage(Path), nullptr);
+		EXPECT_EQ(Durin::CreatePackage(Path), Package);
 		EXPECT_EQ(Durin::CreatePackage({}), nullptr);
 		Package->MarkAsNewlyCreated();
 		EXPECT_TRUE(Package->IsNewlyCreated());
@@ -3692,7 +3894,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::DObject* Object = Durin::NewObject(
-			Durin::DObject::StaticClass(), nullptr, "FlaggedObject",
+			Durin::DObject::StaticClass(), Durin::GetTransientPackage(), Durin::NAME_None,
 			Durin::EObjectFlags::Public | Durin::EObjectFlags::Standalone);
 		ASSERT_NE(Object, nullptr);
 		EXPECT_TRUE(Object->HasAnyObjectFlags(Durin::EObjectFlags::Public));
@@ -3705,7 +3907,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(ObjectArrayContains(Object));
 
 		Durin::DObject* ExplicitGarbage = Durin::NewObject(
-			Durin::DObject::StaticClass(), nullptr, "StandaloneGarbageObject",
+			Durin::DObject::StaticClass(), Durin::GetTransientPackage(), Durin::NAME_None,
 			Durin::EObjectFlags::Standalone);
 		Durin::MarkAsGarbage(ExplicitGarbage);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -3732,6 +3934,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Durin::DPackage::StaticClass()->GetObjectPath(), "/Cpp/CoreDObject.Durin::DPackage");
 		EXPECT_EQ(Durin::FindClassByPath("/Cpp/CoreDObject.Durin::DPackage"), Durin::DPackage::StaticClass());
 		EXPECT_EQ(Durin::FindOrCreateCppPackage("CoreDObject"), CorePackage);
+		EXPECT_EQ(CorePackage->GetFName(), Durin::FName("/Cpp/CoreDObject"));
+		EXPECT_EQ(CorePackage->GetCppModuleName(), Durin::FName("CoreDObject"));
 
 		Durin::DPackage* OtherPackage = Durin::FindOrCreateCppPackage("CoreDObjectTests");
 		ASSERT_NE(OtherPackage, nullptr);
@@ -3748,7 +3952,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		DLifecycleTestObject::ResetLifecycleCounts();
 
-		auto* Object = Durin::NewObject<DLifecycleTestObject>(nullptr, Durin::FName("GarbageRequestTestObject"));
+		auto* Object = Durin::NewObject<DLifecycleTestObject>();
 		const Durin::FObjectKey Handle = Durin::FObjectKey(Object);
 		ASSERT_TRUE(ObjectArrayContains(Object));
 
@@ -3775,8 +3979,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_DEATH(
 			([] {
 				Durin::Testing::InitializeDObjectSystemForTests();
-				auto* Object = Durin::NewObject<DLifecycleTestObject>(
-					nullptr, Durin::FName("RecursiveGarbageCollectionObject"));
+				auto* Object = Durin::NewObject<DLifecycleTestObject>();
 				Object->bCollectGarbageInBeginDestroy = true;
 				Durin::MarkAsGarbage(Object);
 				Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -3790,7 +3993,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		DLifecycleTestObject::ResetLifecycleCounts();
-		auto* Object = Durin::NewObject<DLifecycleTestObject>(nullptr, Durin::FName("DeferredFinishTestObject"));
+		auto* Object = Durin::NewObject<DLifecycleTestObject>();
 		Object->bReadyForFinishDestroy = false;
 		Durin::MarkAsGarbage(Object);
 
@@ -3825,9 +4028,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		DLifecycleTestObject::ResetLifecycleCounts();
 		FShutdownDestroyScheduler Scheduler;
-		auto* Object = Durin::NewObject<DLifecycleTestObject>(
-			nullptr, Durin::FName("ShutdownDeferredFinishTestObject")
-		);
+		auto* Object = Durin::NewObject<DLifecycleTestObject>();
 		Object->ShutdownDestroyScheduler = &Scheduler;
 		Durin::MarkAsGarbage(Object);
 
@@ -3851,8 +4052,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("RootedGCTestObject"));
-		Durin::DObject* UnreachableObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("UnreachableGCTestObject"));
+		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* UnreachableObject = Durin::NewObject<Durin::DObject>();
 		Durin::AddToRoot(RootedObject);
 
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -3867,7 +4068,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, GarbageObjectIsCollectedEvenWhenRooted)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("RootedGarbageObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::TObjectPtr<Durin::DObject> ObjectPtr = Object;
 		Durin::AddToRoot(Object);
 		Durin::MarkAsGarbage(Object);
@@ -3883,9 +4084,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(nullptr, Durin::FName("GCReferenceOwner"));
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCReferencedObject"));
-		Durin::DObject* ObjectPtrReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCObjectPtrReferencedObject"));
+		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* ObjectPtrReferencedObject = Durin::NewObject<Durin::DObject>();
 		Owner->Reference = ReferencedObject;
 		Owner->ObjectPtrReference = ObjectPtrReferencedObject;
 		Durin::AddToRoot(Owner);
@@ -3904,7 +4105,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCOuterObject"));
+		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		auto* Inner = Durin::NewObject<DLifecycleTestObject>(Outer, Durin::FName("GCInnerObject"));
 		Durin::AddToRoot(Outer);
 
@@ -3922,7 +4123,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		DLifecycleTestObject::ResetLifecycleCounts();
 
-		auto* Outer = Durin::NewObject<DLifecycleTestObject>(nullptr, Durin::FName("GCUnreachableOuter"));
+		auto* Outer = Durin::NewObject<DLifecycleTestObject>();
 		auto* Inner = Durin::NewObject<DLifecycleTestObject>(Outer, Durin::FName("GCUnreachableInner"));
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
@@ -3937,7 +4138,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCReverseOuter"));
+		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCReverseInner"));
 		Durin::DObject* Sibling = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCReverseSibling"));
 		Durin::AddToRoot(Inner);
@@ -3958,8 +4159,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(nullptr, Durin::FName("GCNativeReferenceOwner"));
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCNativeReferencedObject"));
+		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Owner->NativeReference = ReferencedObject;
 		Durin::AddToRoot(Owner);
 
@@ -3977,7 +4178,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCExplicitOuter"));
+		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("GCExplicitInner"));
 		Durin::AddToRoot(Inner);
 		Durin::MarkAsGarbage(Outer);
@@ -3985,7 +4186,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		EXPECT_FALSE(ObjectArrayContains(Outer));
 		EXPECT_TRUE(ObjectArrayContains(Inner));
-		EXPECT_EQ(Inner->GetOuter(), nullptr);
+		EXPECT_EQ(Inner->GetOuter(), Durin::GetTransientPackage());
 		Durin::RemoveFromRoot(Inner);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_FALSE(ObjectArrayContains(Inner));
@@ -3995,10 +4196,10 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* OriginalOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("HierarchyOriginalOuter"));
+		Durin::DObject* OriginalOuter = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* DoomedChild = Durin::NewObject<Durin::DObject>(OriginalOuter, Durin::FName("HierarchyDoomedChild"));
 		Durin::DObject* DoomedGrandchild = Durin::NewObject<Durin::DObject>(DoomedChild, Durin::FName("HierarchyDoomedGrandchild"));
-		Durin::DObject* NewOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("HierarchyNewOuter"));
+		Durin::DObject* NewOuter = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* ReparentedChild = Durin::NewObject<Durin::DObject>(OriginalOuter, Durin::FName("HierarchyReparentedChild"));
 		ReparentedChild->SetOuterPrivate(NewOuter);
 		Durin::AddToRoot(ReparentedChild);
@@ -4028,7 +4229,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::TObjectPtr<Durin::DObject> Object = Durin::NewObject<Durin::DObject>(nullptr, "RequestedCollection");
+		Durin::TObjectPtr<Durin::DObject> Object = Durin::NewObject<Durin::DObject>();
 		auto Callback = [&] {
 			Durin::MarkAsGarbage(Object.Get());
 			Durin::RequestGarbageCollection();
@@ -4046,7 +4247,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("AutomaticHierarchyOuter"));
+		Durin::DObject* Outer = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Child = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("AutomaticHierarchyChild"));
 		Durin::MarkObjectHierarchyAsGarbage(Outer);
 
@@ -4063,8 +4264,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(nullptr, Durin::FName("AdaptiveGCReferenceOwner"));
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("AdaptiveGCReferencedObject"));
+		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::TObjectPtr<Durin::DObject> ReferencedObjectPtr = ReferencedObject;
 		Owner->ObjectPtrReference = ReferencedObject;
 		Durin::AddToRoot(Owner);
@@ -4087,7 +4288,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, RootSetIsIdempotentAndStrongPointersAreComposable)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCIdempotentRoot"));
+		Durin::DObject* RootedObject = Durin::NewObject<Durin::DObject>();
 
 		Durin::AddToRoot(RootedObject);
 		Durin::AddToRoot(RootedObject);
@@ -4095,7 +4296,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_FALSE(ObjectArrayContains(RootedObject));
 
-		Durin::DObject* StrongObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCStrongObject"));
+		Durin::DObject* StrongObject = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectKey StrongHandle = Durin::FObjectKey(StrongObject);
 		Durin::TStrongObjectPtr<Durin::DObject> First(StrongObject);
 		Durin::TStrongObjectPtr<Durin::DObject> Second(First);
@@ -4116,7 +4317,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		constexpr uint32 ChainLength = 10000;
-		Durin::DObject* Outermost = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCDeepOuter0"));
+		Durin::DObject* Outermost = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Innermost = Outermost;
 		for (uint32 Index = 1; Index < ChainLength; ++Index)
 		{
@@ -4138,10 +4339,10 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(nullptr, Durin::FName("GCVectorReferenceOwner"));
-		Durin::DObject* RawReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCRawVectorReferencedObject"));
-		Durin::DObject* ObjectPtrReferencedObjectA = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCObjectPtrVectorReferencedObjectA"));
-		Durin::DObject* ObjectPtrReferencedObjectB = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCObjectPtrVectorReferencedObjectB"));
+		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
+		Durin::DObject* RawReferencedObject = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* ObjectPtrReferencedObjectA = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* ObjectPtrReferencedObjectB = Durin::NewObject<Durin::DObject>();
 		Owner->RawReferences.push_back(RawReferencedObject);
 		Owner->ObjectPtrReferences.push_back(ObjectPtrReferencedObjectA);
 		Owner->ObjectPtrReferences.push_back(ObjectPtrReferencedObjectB);
@@ -4166,21 +4367,20 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		DGCReferenceSchemaDerivedForTest::StaticClass();
 		DGCReferenceSchemaBaseForTest::StaticClass();
 
-		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>(nullptr, Durin::FName("GCReferenceSchemaOwner"));
-		Durin::DObject* SharedReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaShared"));
-		Durin::DObject* RawReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaRaw"));
-		Durin::DObject* NestedReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaNested"));
-		Durin::DObject* StaticReferenceA = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaStaticA"));
-		Durin::DObject* StaticReferenceB = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaStaticB"));
-		Durin::DObject* StructArrayReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaStructArray"));
-		Durin::DObject* NestedArrayReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaNestedArray"));
-		Durin::DObject* DirectMapReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaDirectMap"));
-		Durin::DObject* ArrayMapReference = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCSchemaArrayMap"));
+		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>();
+		Durin::DObject* SharedReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* RawReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* NestedReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* StaticReferenceA = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* StaticReferenceB = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* StructArrayReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* NestedArrayReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* DirectMapReference = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* ArrayMapReference = Durin::NewObject<Durin::DObject>();
 		EnsurePackageTestMount();
 		Durin::FPackagePath SoftAssetPath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CoreTests/GCSchemaSoft", SoftAssetPath));
-		Durin::DPackage* SoftPackage = Durin::NewObject<Durin::DPackage>(nullptr, Durin::FName("GCSchemaSoft"));
-		SoftPackage->InitializeAssetPackage(SoftAssetPath);
+		Durin::DPackage* SoftPackage = Durin::CreatePackage(SoftAssetPath);
 		Durin::DObject* SoftReference =
 			Durin::NewObject<Durin::DObject>(SoftPackage, Durin::FName("GCSchemaSoft"));
 
@@ -4225,7 +4425,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, MapPropertySupportsEditorMutationOperations)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>(nullptr, Durin::FName("MapPropertyMutationOwner"));
+		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>();
 		auto* Property = static_cast<Durin::FMapProperty*>(Owner->GetClass()->FindPropertyByName("DirectMap"));
 		ASSERT_NE(Property, nullptr);
 		ASSERT_TRUE(Property->HasMapOps());
@@ -4236,7 +4436,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ASSERT_EQ(Property->Num(Owner), 1u);
 		EXPECT_TRUE(Property->Contains(Owner, &InitialKey));
 
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("MapPropertyMutationReference"));
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		void* MutableValueAddress = nullptr;
 		ASSERT_EQ(Property->FindMutableValue(Owner, &InitialKey, &MutableValueAddress), Durin::EContainerOpResult::Success);
 		auto* MutableValue = static_cast<Durin::TObjectPtr<Durin::DObject>*>(MutableValueAddress);
@@ -4280,7 +4480,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorVisitsNestedStorageAndFixedArrays)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>(nullptr, "ValueIteratorOwner");
+		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>();
 		Durin::FPropertyValueIterator It(Owner->GetClass(), Owner);
 		std::vector<int32> Values;
 		std::vector<const void*> FixedValues;
@@ -4319,7 +4519,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorSkipsOnlyCurrentSubtree)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>(nullptr, "ValueIteratorSkipOwner");
+		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>();
 		auto* Fixed = Owner->GetClass()->FindPropertyByName("Fixed");
 		Durin::FPropertyValueIterator It(Fixed, Owner);
 		ASSERT_TRUE(It);
@@ -4417,7 +4617,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		using namespace Durin;
 		Durin::Testing::InitializeDObjectSystemForTests();
 		DGCReferenceSchemaBaseForTest::StaticClass();
-		auto* Owner = NewObject<DGCReferenceSchemaDerivedForTest>(nullptr, "ValueIteratorDerived");
+		auto* Owner = NewObject<DGCReferenceSchemaDerivedForTest>();
 		FPropertyValueIterator Inherited(Owner->GetClass(), Owner, {.bRecursive = false});
 		ASSERT_TRUE(Inherited);
 		EXPECT_EQ(Inherited.Key()->NamePrivate, FName("BaseReference"));
@@ -4450,7 +4650,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		using namespace Durin;
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>(nullptr, "ValueIteratorPaths");
+		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>();
 		Owner->Array.push_back({13, 14});
 		FPropertyValueIterator It(Owner->GetClass(), Owner, {.Kind = DurinCodeGen::EPropertyGenFlags::Int32});
 		std::vector<std::string> Paths;
@@ -4548,8 +4748,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			}
 		};
 
-		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>(
-			nullptr, "EditorOnlyArchiveOwner");
+		auto* Owner = Durin::NewObject<DEditorOnlyArchiveOwnerForTest>();
 		auto Serialize = [&](FFieldRecordingArchive& Archive) {
 			auto Scope = Archive.EnterObject(*Owner);
 			Owner->Serialize(Archive);
@@ -4572,14 +4771,11 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, DuplicateArchiveRemapsInternalReferencesSharesExternalAndCleansFailures)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Source = Durin::NewObject<DLifecycleReferenceOwnerForTest>(
-			nullptr, Durin::FName("DuplicateArchiveSource"));
+		auto* Source = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		auto* Inner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(
 			Source, Durin::FName("DuplicateArchiveInner"));
-		Durin::DObject* External = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("DuplicateArchiveExternal"));
-		auto* NewOuter = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("DuplicateArchiveNewOuter"));
+		Durin::DObject* External = Durin::NewObject<Durin::DObject>();
+		auto* NewOuter = Durin::NewObject<Durin::DObject>();
 		Source->Value = 37;
 		Source->bEnabled = true;
 		Source->Label = "Duplicated";
@@ -4648,8 +4844,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Source->SerializePurposes.back(), Durin::EArchivePurpose::Duplicate);
 		EXPECT_EQ(Duplicate->SerializePurposes.back(), Durin::EArchivePurpose::Duplicate);
 
-		auto* FailingSource = Durin::NewObject<DLifecycleReferenceOwnerForTest>(
-			nullptr, Durin::FName("DuplicateArchiveFailingSource"));
+		auto* FailingSource = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		FailingSource->bInjectSerializeFailure = true;
 		const auto Failed = Durin::DuplicateObject(FailingSource, NewOuter,
 			Durin::FName("DuplicateArchiveFailedResult"), &Duplicates);
@@ -4674,8 +4869,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, GenericMemoryArchiveRejectsProcessObjectAddresses)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("GenericMemoryArchiveReference"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::FByteBuffer Bytes;
 		Durin::FMemoryWriter Writer(Bytes);
 		Writer.SerializeObjectReference(Object);
@@ -4689,7 +4883,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("ObjectPtrReferencedObject"));
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::TObjectPtr<Durin::DObject> ObjectPtr;
 
 		EXPECT_FALSE(ObjectPtr);
@@ -4726,7 +4920,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_TRUE(Durin::IsObjectKeyNull(NullHandle));
 		EXPECT_EQ(Durin::ResolveObjectKey(NullHandle), nullptr);
 
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("ObjectHandleStorageReferencedObject"));
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::FObjectKey ObjectHandle = Durin::FObjectKey(ReferencedObject);
 		EXPECT_FALSE(Durin::IsObjectKeyNull(ObjectHandle));
 		EXPECT_EQ(Durin::ResolveObjectKey(ObjectHandle), ReferencedObject);
@@ -4738,7 +4932,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		auto* First = Durin::NewObject<Durin::DObject>(nullptr, "ObjectKeyFirst");
+		auto* First = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectKey Key(First);
 		const Durin::TObjectKey<Durin::DObject> Typed(First);
 		const Durin::FWeakObjectPtr Weak(Key);
@@ -4752,7 +4946,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Weak.Get(), nullptr);
 		EXPECT_EQ(std::hash<Durin::FObjectKey>{}(Key), Hash);
 		EXPECT_NE(Key, Durin::FObjectKey{});
-		auto* Second = Durin::NewObject<Durin::DObject>(nullptr, "ObjectKeySecond");
+		auto* Second = Durin::NewObject<Durin::DObject>();
 		EXPECT_NE(Key, Durin::FObjectKey(Second));
 		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
 		const Durin::FObjectKey SecondKey(Second);
@@ -4771,7 +4965,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(WeakObject.IsValid());
 		EXPECT_TRUE(Durin::IsObjectKeyNull(WeakObject.GetKey()));
 
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrLiveObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		WeakObject = Object;
 		EXPECT_EQ(WeakObject.Get(), Object);
 		EXPECT_TRUE(WeakObject.IsValid());
@@ -4793,7 +4987,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrGarbageObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakObject = Object;
 		const Durin::FObjectKey Handle = WeakObject.GetKey();
 
@@ -4812,13 +5006,13 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		Durin::DObject* First = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrFirst"));
+		Durin::DObject* First = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakFirst = First;
 		const Durin::FObjectKey FirstHandle = WeakFirst.GetKey();
 		Durin::MarkAsGarbage(First);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		Durin::DObject* Second = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrSecond"));
+		Durin::DObject* Second = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakSecond = Second;
 		const Durin::FObjectKey SecondHandle = WeakSecond.GetKey();
 		EXPECT_NE(FirstHandle, SecondHandle);
@@ -4840,7 +5034,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrCarriedObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakObject = Object;
 		Durin::TWeakObjectPtr<Durin::DObject> ReturnedWeak;
 
@@ -4857,7 +5051,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("WeakObjectPtrWorkerLifetimeObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		Durin::TWeakObjectPtr<Durin::DObject> WeakObject = Object;
 		Durin::TWeakObjectPtr<Durin::DObject> ReturnedWeak;
 		std::mutex Mutex;
@@ -5006,8 +5200,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(Reference.IsNull());
 		EXPECT_TRUE(Reference.IsPending());
 		EXPECT_EQ(Reference.Get(), nullptr);
-		auto* Package = NewObject<DPackage>(nullptr, "SoftObjectValue");
-		Package->InitializeAssetPackage(Path);
+		auto* Package = CreatePackage(Path);
 		AddToRoot(Package);
 		DObject* Asset = NewObject<DObject>(Package, "SoftObjectValue");
 		EXPECT_EQ(Reference.Get(), Asset);
@@ -5034,8 +5227,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Reference.Get(), nullptr);
 		EXPECT_TRUE(Reference.IsPending());
 		EXPECT_EQ(Moved.Get(), nullptr);
-		Package = NewObject<DPackage>(nullptr, "SoftObjectValue");
-		Package->InitializeAssetPackage(Path);
+		Package = CreatePackage(Path);
 		AddToRoot(Package);
 		Asset = NewObject<DObject>(Package, "SoftObjectValue");
 		EXPECT_EQ(Reference.Get(), Asset);
@@ -5117,8 +5309,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::FPackagePath Path;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CoreTests/SoftObjectValidation", Path));
 
-		auto* Package = Durin::NewObject<Durin::DPackage>(nullptr, "SoftObjectValidation");
-		Package->InitializeAssetPackage(Path);
+		auto* Package = Durin::CreatePackage(Path);
 		Durin::AddToRoot(Package);
 		Durin::DObject* Asset = Durin::NewObject<Durin::DObject>(Package, "SoftObjectValidation");
 		Durin::DObject* Inner = Durin::NewObject<Durin::DObject>(Asset, "Inner");
@@ -5137,7 +5328,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(ClassFailure.error().Subject, Asset->GetObjectPath());
 		EXPECT_EQ(ClassFailure.error().Expected, Durin::DPackage::StaticClass()->GetQualifiedName().ToString());
 		EXPECT_EQ(ClassFailure.error().Actual, Asset->GetClass()->GetQualifiedName().ToString());
-		Durin::DObject* Unpackaged = Durin::NewObject<Durin::DObject>(nullptr, "UnpackagedSoftObject");
+		Durin::DObject* Unpackaged = Durin::NewObject<Durin::DObject>();
 		EXPECT_EQ(Reference.TrySetObject(Unpackaged).error().Code, Durin::ESoftObjectError::UnpackagedObject);
 
 		auto* TransientType = new Durin::DStruct(
@@ -5240,8 +5431,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ASSERT_TRUE(Detached.CopyAssign(&Replacement));
 		EXPECT_EQ(DetachedValue->ToSoftObjectPath(), Replacement.ToSoftObjectPath());
 
-		auto* Package = Durin::NewObject<Durin::DPackage>(nullptr, "SoftObjectProperty");
-		Package->InitializeAssetPackage(AssetPath);
+		auto* Package = Durin::CreatePackage(AssetPath);
 		Durin::AddToRoot(Package);
 		Durin::DObject* Asset = Durin::NewObject<Durin::DObject>(Package, "SoftObjectProperty");
 		FSoftObjectPropertyOwnerForTest CachedOwner;
@@ -5292,7 +5482,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Direct->GetExpectedClass(), Durin::DObject::StaticClass());
 		EXPECT_TRUE(Direct->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient));
 
-		Durin::DObject* Target = Durin::NewObject<Durin::DObject>(nullptr, "WeakPropertyTarget");
+		Durin::DObject* Target = Durin::NewObject<Durin::DObject>();
 		FWeakObjectPropertyOwnerForTest Owner;
 		Owner.Direct = Target;
 		Owner.Fixed[1] = Target;
@@ -5320,8 +5510,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, WeakObjectPropertySchemaIgnoresDirectArrayAndMapTargets)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>(nullptr, "WeakSchemaOwner");
-		Durin::DObject* Target = Durin::NewObject<Durin::DObject>(nullptr, "WeakSchemaTarget");
+		auto* Owner = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
+		Durin::DObject* Target = Durin::NewObject<Durin::DObject>();
 		Owner->WeakReference = Target;
 		Owner->WeakReferences.emplace_back(Target);
 		Owner->WeakMap.emplace("Target", Target);
@@ -5360,12 +5550,12 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		Durin::DObject* First = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("ObjectHandleFirst"));
+		Durin::DObject* First = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectHandle FirstHandle = Durin::MakeObjectHandle(First);
 		Durin::MarkAsGarbage(First);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-		Durin::DObject* Second = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("ObjectHandleSecond"));
+		Durin::DObject* Second = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectHandle SecondHandle = Durin::MakeObjectHandle(Second);
 		EXPECT_EQ(FirstHandle.ObjectIndex, SecondHandle.ObjectIndex);
 		EXPECT_NE(FirstHandle.ObjectSerialNumber, SecondHandle.ObjectSerialNumber);
@@ -5379,8 +5569,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		const uint64 InitialCount = Durin::GDObjectArray.GetNum();
-		Durin::DObject* A = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCCountA"));
-		Durin::DObject* B = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("GCCountB"));
+		Durin::DObject* A = Durin::NewObject<Durin::DObject>();
+		Durin::DObject* B = Durin::NewObject<Durin::DObject>();
 		EXPECT_EQ(Durin::GDObjectArray.GetNum(), InitialCount + 2);
 		EXPECT_EQ(Durin::GetGarbageObjectCount(), 0u);
 
@@ -5722,7 +5912,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(ObjectProperty->GetReferencedClass(), Durin::DObject::StaticClass());
 		EXPECT_TRUE(ObjectProperty->HasAnyPropertyFlags(Durin::EPropertyFlags::Edit));
 
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("PropertyReferencedObject"));
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Instance.ObjectValue = ReferencedObject;
 		EXPECT_EQ(ObjectProperty->GetObjectPropertyValue(&Instance), ReferencedObject);
 		Instance.ObjectValue = nullptr;
@@ -5852,9 +6042,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Source.EnumUInt16 = 6;
 		Source.EnumUInt32 = 7;
 		Source.EnumUInt64 = 8;
-		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("TypedLeafReferencedObject")
-		);
+		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Source.RawObject = ReferencedObject;
 		Source.ObjectPtr = ReferencedObject;
 
@@ -5968,8 +6156,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Unsupported.GetFailure()->Code, Durin::EArchiveFailureCode::UnsupportedCapability);
 
 		Durin::Testing::InitializeDObjectSystemForTests();
-		Durin::DObject* Object = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("SemanticArchiveScopeObject"));
+		Durin::DObject* Object = Durin::NewObject<Durin::DObject>();
 		ASSERT_NE(Object, nullptr);
 
 		Durin::FByteBuffer MissingBaseBytes;
@@ -6465,8 +6652,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	TEST(FCoreDObjectReflectionTests, PublishedStructDefaultsRootReferencesUntilModuleRelease)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
-		StructOpsTest::DefaultReferenceTarget = Durin::NewObject<Durin::DObject>(
-			nullptr, Durin::FName("StructDefaultReferenceTarget"));
+		StructOpsTest::DefaultReferenceTarget = Durin::NewObject<Durin::DObject>();
 		Durin::DObject* Target = StructOpsTest::DefaultReferenceTarget;
 
 		static Durin::FDStructOps ReferenceOps;
@@ -6895,7 +7081,7 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 {
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Object(NewObject<DObject>(nullptr, "RuntimeModifyBridge"));
+	TStrongObjectPtr<DObject> Object(NewObject<DObject>());
 	EXPECT_FALSE(Object->Modify(false));
 	int Captures = 0;
 	struct FRecorder final : ITransaction
@@ -6930,7 +7116,7 @@ TEST(FCoreDObjectReflectionTests, DestructionRequestsSurviveSuccessfulTryAndDefe
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto* Object = NewObject<DLifecycleTestObject>(nullptr, "DestructionRequest");
+	auto* Object = NewObject<DLifecycleTestObject>();
 	Object->bRequestGarbageInBeginDestroy = true;
 	Object->bReadyForFinishDestroy = false;
 	MarkAsGarbage(Object);
@@ -6949,8 +7135,8 @@ TEST(FCoreDObjectReflectionTests, RequestsDoNotChangeExecutionKeepFlags)
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	TObjectPtr<DObject> Public = NewObject<DObject>(nullptr, "KeepPublic", EObjectFlags::Public);
-	TObjectPtr<DObject> Standalone = NewObject<DObject>(nullptr, "KeepStandalone", EObjectFlags::Standalone);
+	TObjectPtr<DObject> Public = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Public);
+	TObjectPtr<DObject> Standalone = NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Standalone);
 	RequestGarbageCollection();
 	RequestGarbageCollection(true);
 	RequestGarbageCollection();
@@ -6968,13 +7154,13 @@ TEST(FCoreDObjectReflectionTests, FullPurgeWaitsForReadinessAndPurgeDoesNotScanN
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
-	auto* Deferred = NewObject<DLifecycleTestObject>(nullptr, "FullPurgeReadiness");
+	auto* Deferred = NewObject<DLifecycleTestObject>();
 	Deferred->bReadyForFinishDestroy = false;
 	MarkAsGarbage(Deferred);
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	const auto Serial = GetLastGarbageCollectionStats().CollectionSerial;
 	const auto Frame = GetLastGarbageCollectionStats().CollectionFrame;
-	TObjectPtr<DObject> Fresh = NewObject<DObject>(nullptr, "AfterReachability");
+	TObjectPtr<DObject> Fresh = NewObject<DObject>();
 	RequestGarbageCollection(true);
 	RequestGarbageCollection(false);
 	Deferred->bReadyForFinishDestroy = true;
@@ -7008,7 +7194,7 @@ TEST(FCoreDObjectReflectionTests, FullCollectionFinishesDelayedCandidatesBeforeR
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	DLifecycleTestObject::ResetLifecycleCounts();
-	auto* Object = NewObject<DLifecycleTestObject>(nullptr, "FullCollectionReadiness");
+	auto* Object = NewObject<DLifecycleTestObject>();
 	Object->ReadinessPollsRemaining = 3;
 	MarkAsGarbage(Object);
 	CollectGarbage(EObjectFlags::NoFlags, true);
@@ -7024,8 +7210,8 @@ TEST(FCoreDObjectReflectionTests, ZeroBudgetAdvancesFairlyAndFinishRequestSurviv
 	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	DLifecycleTestObject::ResetLifecycleCounts();
-	auto* First = NewObject<DLifecycleTestObject>(nullptr, "BudgetFirst");
-	auto* Second = NewObject<DLifecycleTestObject>(nullptr, "BudgetSecond");
+	auto* First = NewObject<DLifecycleTestObject>();
+	auto* Second = NewObject<DLifecycleTestObject>();
 	First->bReadyForFinishDestroy = false;
 	Second->bReadyForFinishDestroy = false;
 	First->bRequestGarbageInFinishDestroy = true;

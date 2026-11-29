@@ -25,6 +25,7 @@ namespace Durin
 		NewlyCreated = 1 << 2,
 		// Session-only identity; never inferred from a world type or saved to disk.
 		PlayInEditor = 1 << 3,
+		Transient = 1 << 4,
 	};
 	ENUM_CLASS_FLAGS(EPackageFlags);
 
@@ -75,7 +76,9 @@ namespace Durin
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
 		auto GetPackageFlags() const -> EPackageFlags { return PackageFlags; }
 		auto IsAssetPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Asset); }
+		auto GetCppModuleName() const -> FName { return IsCppPackage() ? FName(std::string_view(RegisteredPath).substr(5)) : NAME_None; }
 		auto IsCppPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Cpp); }
+		auto IsTransientPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Transient); }
 		auto IsPlayInEditor() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::PlayInEditor); }
 		auto SetPlayInEditor(bool bValue) -> void
 		{
@@ -95,12 +98,9 @@ namespace Durin
 		// Withdraw a garbage-marked asset generation before physical GC.
 		// Keeps its diagnostic identity; later destruction cannot remove a replacement.
 		COREDOBJECT_API auto RetireGarbageRegistration() -> void;
-		// Creates an isolated graph identity without claiming its live registry entry.
-		// The caller owns this graph until a replacement coordinator accepts it.
-		COREDOBJECT_API auto InitializePreparedAssetPackage(const FPackagePath& InPath) -> bool;
 		auto IsGraphPrivate() const -> bool { return bGraphPrivate; }
 		auto IsPreparedAssetPackage() const -> bool { return bPrepared; }
-		COREDOBJECT_API auto RelocateAssetPackage(const FPackagePath& InPath) -> bool;
+		COREDOBJECT_API auto RelocateAssetPackage(const FPackagePath& InPath, ERenameFlags Flags = ERenameFlags::None) -> bool;
 		COREDOBJECT_API auto InitializeCppPackage(FName ModuleName) -> void;
 		COREDOBJECT_API auto MarkAsNewlyCreated() -> void;
 		COREDOBJECT_API auto MarkAsPublished() -> void;
@@ -112,6 +112,9 @@ namespace Durin
 		}
 
 	private:
+		auto RenameRoot(FName Name) -> bool;
+		auto CanPublishRootName(const DPackage* Previous) const -> bool;
+		FName PreparedPublicName;
 		bool bGraphPrivate = false;
 		bool bPrepared = false;
 		bool bFullyLoaded = true;
@@ -144,13 +147,14 @@ namespace Durin
 
 		COREDOBJECT_API auto RegisterTopLevelAsset(DObject* Asset) -> bool;
 
-		COREDOBJECT_API auto CanUseTopLevelAssetName(FName Name, const DObject* Ignore = nullptr) const -> bool;
 
 		friend class DObject;
+		friend COREDOBJECT_API auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*;
+		friend COREDOBJECT_API auto GetTransientPackage() -> DPackage*;
 	};
 
-	// Creates an empty asset package. Invalid paths and paths already owned
-	// by another live package are rejected.
+	COREDOBJECT_API auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*;
+	// Returns the live asset package or creates it if its name is available.
 	COREDOBJECT_API auto CreatePackage(const FPackagePath& Path) -> DPackage*;
 	COREDOBJECT_API auto FindPackage(std::string_view PackagePath) -> DPackage*;
 	COREDOBJECT_API auto FindOrCreateCppPackage(FName ModuleName) -> DPackage*;

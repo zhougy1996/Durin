@@ -21,7 +21,7 @@ namespace Durin::AssetForge::Builtins::Private
 		template<typename T>
 		auto Add(uint32 Role, int32 X, int32 Y) -> T*
 		{
-			auto* N = NewObject<T>(nullptr, NAME_None);
+			auto* N = NewObject<T>();
 			N->Id = {GuidA, GuidB, Role, static_cast<uint32>(Recipe.Expressions.size() + 1)};
 			Recipe.Expressions.emplace_back(N);
 			Recipe.Presentation.Nodes.push_back({N->Id, X, Y});

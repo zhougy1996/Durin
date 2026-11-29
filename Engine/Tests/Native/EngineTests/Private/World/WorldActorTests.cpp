@@ -835,7 +835,7 @@ TEST(FNativeConstructionTests, InstanceSourceUsesExactIdentityOwnerKeyAndClass)
 	Durin::FComponentInstanceDataCache DefaultCache(*Actor);
 	static_cast<Durin::DSceneComponent*>(Scene)->SetRelativeLocation({3.0, 0.0, 0.0});
 	Durin::FComponentInstanceDataCache Cache(*Actor);
-	Durin::TStrongObjectPtr<Durin::AActor> Other(Durin::NewObject<Durin::AActor>(nullptr, "WrongCacheOwner"));
+	Durin::TStrongObjectPtr<Durin::AActor> Other(Durin::NewObject<Durin::AActor>());
 	EXPECT_FALSE(Cache.Validate(Other.Get()));
 	Durin::FActorRootComponentReconstructionData WrongRoot(*Other);
 	EXPECT_FALSE(WrongRoot.Validate(Actor));

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "DObject/Package.h"
 #include <semaphore>
 
 #include "Asset/CookedMeshLoadManagerPrivate.h"
@@ -148,7 +149,7 @@ namespace
 		}
 		auto MakeMesh(FBulkData Bulk) -> DStaticMesh*
 		{
-			auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("CookedMeshUpdate" + std::to_string(Meshes.size())));
+			auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("CookedMeshUpdate" + std::to_string(Meshes.size())));
 			Meshes.emplace_back(Mesh);
 			FStaticMeshTestAccess::SetMaterialSlots(Mesh, {{.Name = FName("Slot0")}});
 			const_cast<FBulkData&>(Mesh->GetCookedRenderData()) = std::move(Bulk);
@@ -389,7 +390,7 @@ TEST_F(FCookedMeshLoadManagerTests, BlockingRetryRetiresCancelledQueuedAndReadin
 TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRenderAndCollisionAreInstalled)
 {
 	FPublicationTestScene Scene;
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "CookedPublicationWorld"));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	struct FWorldCleanup
 	{
 		TStrongObjectPtr<DWorld>& World;

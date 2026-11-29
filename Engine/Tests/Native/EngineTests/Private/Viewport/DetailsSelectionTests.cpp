@@ -1,4 +1,5 @@
 #include "Panels/DetailsPanelTargeting.h"
+#include "DObject/Package.h"
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
@@ -14,7 +15,7 @@
 TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 {
 	InitializeDObjectSystem();
-	auto* RootlessActor = Durin::NewObject<Durin::AActor>(nullptr, "RootlessDetailsActor");
+	auto* RootlessActor = Durin::NewObject<Durin::AActor>();
 	ASSERT_NE(RootlessActor, nullptr);
 	auto* LogicComponent = RootlessActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Logic");
 	ASSERT_NE(LogicComponent, nullptr);
@@ -42,14 +43,14 @@ TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 TEST(FDetailsPanelTargetingTests, PreservesExplicitActorSelectionAndRecoversInvalidComponents)
 {
 	InitializeDObjectSystem();
-	auto* RootedActor = Durin::NewObject<Durin::AActor>(nullptr, "RootedDetailsActor");
+	auto* RootedActor = Durin::NewObject<Durin::AActor>();
 	auto* RootComponent = Durin::Cast<Durin::DSceneComponent>(
 		RootedActor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
 	ASSERT_NE(RootComponent, nullptr);
 	auto* OwnedComponent = RootedActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Owned");
 	ASSERT_NE(OwnedComponent, nullptr);
 
-	auto* OtherActor = Durin::NewObject<Durin::AActor>(nullptr, "OtherDetailsActor");
+	auto* OtherActor = Durin::NewObject<Durin::AActor>();
 	auto* ForeignComponent = OtherActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Foreign");
 	ASSERT_NE(ForeignComponent, nullptr);
 
@@ -66,7 +67,7 @@ TEST(FDetailsPanelTargetingTests, PreservesExplicitActorSelectionAndRecoversInva
 TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsExplicitComponentTarget)
 {
 	InitializeDObjectSystem();
-	auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "SharedSelectionWorld");
+	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SharedSelectionLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -103,7 +104,7 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElementSelection)
 {
 	InitializeDObjectSystem();
-	auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "SharedSelectionWorld");
+	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SharedSelectionLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));

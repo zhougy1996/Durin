@@ -800,7 +800,7 @@ namespace Durin
 		return GDObjectInitialized.load(std::memory_order_acquire);
 	}
 
-	auto StaticAllocateObject(DClass* Class, DObject* Outer, FName Name, size_t Size) -> DObject*
+	static auto StaticAllocateObject(DClass* Class, DObject* Outer, FName Name, size_t Size) -> DObject*
 	{
 		require(Class);
 		const size_t Alignment = Class->GetMinAlignment();
@@ -814,13 +814,70 @@ namespace Durin
 		return Obj;
 	}
 
+	auto MakeUniqueObjectName(const DObject* Outer, const DClass* Class, FName BaseName) -> FName
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(Class);
+		const std::string Base = BaseName.IsNone() ? Class->GetShortName() : BaseName.ToString();
+		static uint64 NextNumber = 0;
+		FName Candidate;
+		do { Candidate = FName(std::format("{}_{}", Base, NextNumber++)); }
+		while (!GDObjectArray.IsObjectNameAvailable(Outer, Candidate));
+		return Candidate;
+	}
+
 	auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*
 	{
 		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultObject
 			|| (Params.Class && Params.Outer == Params.Class));
 		check(Params.Purpose != EObjectConstructionPurpose::ClassDefaultSubobject
 			|| (Params.Outer && Params.Outer->IsClassDefaultObject()));
-		DObject* Obj = StaticAllocateObject(Params.Class, Params.Outer, Params.Name, Params.Size);
+		requiref(Params.Outer || (Params.Class == DPackage::StaticClass() && !Params.Name.IsNone()),
+			"Only an explicitly named root package can be constructed without an Outer (class {}, name {}).", Params.Class->GetName(), Params.Name.ToString());
+		const FName Name = Params.Name.IsNone() ? MakeUniqueObjectName(Params.Outer, Params.Class) : Params.Name;
+		DObject* Obj = nullptr;
+		std::optional<uint32> ReusedSlot;
+		size_t AllocationAlignment = Params.Class->GetMinAlignment();
+		EObjectInternalFlags PreservedFlags = EObjectInternalFlags::None;
+		struct FOverwriteScope
+		{
+			std::vector<FDObjectArray::FReconstruction>& Active;
+			bool bEntered = false;
+			~FOverwriteScope() { if (bEntered) Active.pop_back(); }
+		} Overwrite{GDObjectArray.Reconstructing};
+
+		if (Params.Outer && !Params.Name.IsNone())
+		{
+			requiref(std::ranges::none_of(Overwrite.Active, [&](const auto& Entry) {
+				return Entry.Outer == Params.Outer && Entry.Name == Params.Name;
+			}), "Recursive construction while overwriting '{}'.", Params.Name.ToString());
+			Obj = GDObjectArray.FindObjectWithOuter(Params.Outer, Params.Name);
+		}
+		if (Obj)
+		{
+			requiref(Obj->IsA(Params.Class), "Cannot replace an object of a different class at '{}'.", Obj->GetObjectPath());
+			requiref(!Obj->IsTemplateObject() && !IsGarbageCollecting() && !Obj->HasAnyInternalFlags(
+				EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed), "Cannot reconstruct '{}' during destruction.", Obj->GetObjectPath());
+			Overwrite.Active.push_back({Params.Outer, Params.Name, Obj});
+			Overwrite.bEntered = true;
+			PreservedFlags = Obj->GetInternalFlags() & EObjectInternalFlags::RootSet;
+			const size_t OldAlignment = Obj->GetClass()->GetMinAlignment();
+			Obj->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
+			Obj->BeginDestroy();
+			while (!Obj->IsReadyForFinishDestroy()) std::this_thread::yield();
+			Obj->FinishDestroy();
+			Obj->SetInternalFlags(EObjectInternalFlags::FinishDestroyed);
+			if (auto* DirectPackage = Cast<DPackage>(Params.Outer)) DirectPackage->UnregisterTopLevelAsset(Obj);
+			ReusedSlot = GDObjectArray.DetachFromSlot(Obj);
+			auto& Slot = GDObjectArray.Slots[*ReusedSlot];
+			if (!Slot.OriginalAllocationAlignment) Slot.OriginalAllocationAlignment = OldAlignment;
+			AllocationAlignment = Slot.OriginalAllocationAlignment;
+			Obj->~DObject();
+		}
+		else
+		{
+			Obj = StaticAllocateObject(Params.Class, Params.Outer, Name, Params.Size);
+		}
 
 		DClass* InClass = Params.Class;
 
@@ -830,7 +887,7 @@ namespace Durin
 		ObjectInitializer.Obj = Obj;
 		ObjectInitializer.Class = InClass;
 		ObjectInitializer.Outer = Params.Outer;
-		ObjectInitializer.Name = Params.Name;
+		ObjectInitializer.Name = Name;
 		ObjectInitializer.Flags = Params.Flags;
 		ObjectInitializer.Purpose = Params.Purpose;
 
@@ -853,14 +910,15 @@ namespace Durin
 					else MarkObjectHierarchyAsGarbage(Child);
 				}
 			}
-			const size_t Alignment = InClass->GetMinAlignment();
-			if (Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Obj, std::align_val_t(Alignment));
+			if (ReusedSlot) GDObjectArray.ReleaseSlot(*ReusedSlot);
+			if (AllocationAlignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Obj, std::align_val_t(AllocationAlignment));
 			else ::operator delete(Obj);
 			throw;
 		}
 
 		Obj->SetOuterPrivate(Params.Outer);
-		Obj->AddObject(Params.Name);
+		Obj->SetInternalFlags(PreservedFlags);
+		Obj->AddObject(Name, ReusedSlot);
 		try
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();

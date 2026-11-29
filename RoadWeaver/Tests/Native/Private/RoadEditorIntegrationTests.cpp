@@ -45,14 +45,13 @@ namespace
 			Testing::RegisterMountPointForTests("/RoadEditor/",
 				Testing::CreateTestFixtureDirectory("RoadEditor").generic_string() + "/");
 			const std::string PackageName = "Network" + FGuid::NewGuid().ToString();
-			Package = NewObject<DPackage>(nullptr, FName(PackageName));
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/RoadEditor/" + PackageName, Path));
-			Package->InitializeAssetPackage(Path);
+			Package = CreatePackage(Path);
 			PackageRoot = TStrongObjectPtr<DObject>(Package);
 			Asset = NewObject<DRoadNet>(Package, "Network", EObjectFlags::Transactional);
 			Draft = NewObject<DRoadNet>(Asset, "Draft");
-			Editor = NewObject<DEditorEngine>(nullptr, "RoadEditor");
+			Editor = NewObject<DEditorEngine>(Durin::GetTransientPackage(), "RoadEditor");
 			ASSERT_TRUE(Editor->ActivateEditor());
 			Transactor = static_cast<DTransBuffer*>(Editor->GetTransactor());
 			Property = Asset->GetClass()->FindPropertyByName(FName("Definition"));
@@ -177,7 +176,7 @@ namespace
 		std::optional<UnifiedError::FError> LoadError;
 		auto* World = LoadObject<DWorld>(Path, nullptr, &LoadError);
 		ASSERT_NE(World, nullptr) << (LoadError ? LoadError->ToString() : "");
-		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>(nullptr, "PartitionEditor"));
+		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
 		ASSERT_TRUE(Editor->ActivateEditor());
 		World->SetWorldType(EWorldType::Editor);
 		World->InitializeSubsystems(Editor.Get());

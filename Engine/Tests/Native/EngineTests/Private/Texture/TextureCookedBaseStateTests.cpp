@@ -1,4 +1,5 @@
 #include "DObject/PackageFormat.h"
+#include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "TextureTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -71,7 +72,7 @@ namespace
 		ASSERT_TRUE(Texture.FinishCachePlatformData());
 		EXPECT_EQ(Texture.GetPlatformData(), Installed);
 		EXPECT_EQ(Texture.GetPlatformDataShared(), InstalledPlatformDataIdentity);
-		Durin::TStrongObjectPtr<T> Offline(Durin::NewObject<T>(nullptr, Durin::FName{}));
+		Durin::TStrongObjectPtr<T> Offline(Durin::NewObject<T>(Durin::GetTransientPackage(), Durin::FName{}));
 		const_cast<Durin::FBulkData&>(Offline->GetCookedPlatformData()) = Texture.GetCookedPlatformData();
 		Offline->PostLoad();
 		EXPECT_FALSE(Offline->HasPlatformData());

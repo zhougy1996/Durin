@@ -65,7 +65,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         Lifecycle.Start(Renderer);
         auto SceneOwner = Renderer.CreateScene();
         auto& Scene = static_cast<FScene&>(*SceneOwner);
-        auto* World = NewObject<DWorld>(nullptr, "MetalSkyWorld");
+        auto* World = NewObject<DWorld>();
         AddToRoot(World);
         ASSERT_NO_THROW(World->InitializeSubsystems());
         World->SetRenderScene(&Scene);

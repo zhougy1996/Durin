@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "AssetImportTask.h"
 #include "DObject/ObjectLifecycle.h"
 #include "AssetTools/IAssetTools.h"
@@ -16,13 +17,13 @@ namespace Durin::Testing
 		DFactory* Factory = nullptr, FFeedbackContext* Warn = nullptr) -> DObject*
 	{
 		FScopedFeedbackContext Scope(Warn ? *Warn : FFeedbackContext::Get());
-		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "FactoryTestTask", EObjectFlags::Transient));
+		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 		Task->Filename = Filename; Task->DestinationName = Path.GetPackageName();
 		const auto Package = Path.ToString(); Task->DestinationPath = Package.substr(0, Package.find_last_of('/'));
 		if (!Factory)
 		{
 			const auto Candidates = DFactory::FindFactories(Class, std::filesystem::path(Filename).extension().generic_string());
-			if (Candidates.size() == 1) Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), nullptr, "FactoryTestInvocation", EObjectFlags::Transient));
+			if (Candidates.size() == 1) Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 		}
 		Task->Factory = Factory;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});

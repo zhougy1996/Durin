@@ -1,4 +1,5 @@
 #include "NativeRHIBackendTestSupport.h"
+#include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
@@ -211,7 +212,7 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicatesAnd
 	ASSERT_TRUE(Recipe.Graph.Apply(*Material));
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, nullptr, "CopiedNormalParent").value());
+	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedNormalParent").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_TRUE(Recipe.Graph.MatchesGraph(*Duplicate));
 	MarkAsGarbage(Duplicate);
@@ -408,7 +409,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto* Call = NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Call->Id = {0x752c, 0, 0, 1};
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	ASSERT_EQ(Call->FunctionInputs.size(), 4u);
@@ -419,34 +420,34 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 	ASSERT_GE(Rotation, 0);
 	Call->FunctionInputs[Offset].InputDefault = {.25f, -.5f};
 	Call->FunctionInputs[Rotation].InputDefault = {.75f};
-	auto* Green = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	auto* Green = NewObject<DMaterialExpressionComponentMask>();
 	Green->Id = {0x752c, 0, 0, 10};
 	Green->Input = {Call};
 	Green->SetChannels({false, true, false, false});
-	auto* RGB = NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None);
+	auto* RGB = NewObject<DMaterialExpressionAppendVector>();
 	RGB->Id = {0x752c, 0, 0, 2};
 	RGB->A = {Call};
 	RGB->B = {Green};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB};
-	auto* FreshAdd = NewObject<DMaterialExpressionAdd>(nullptr, NAME_None);
+	auto* FreshAdd = NewObject<DMaterialExpressionAdd>();
 	const FGuid FreshId{0x752c, 0, 0, 3};
 	FreshAdd->Id = FreshId;
-	auto* FreshSubtract = NewObject<DMaterialExpressionSubtract>(nullptr, NAME_None);
+	auto* FreshSubtract = NewObject<DMaterialExpressionSubtract>();
 	const FGuid SubtractId{0x752c, 0, 0, 4};
 	FreshSubtract->Id = SubtractId;
-	auto* Divide = NewObject<DMaterialExpressionDivide>(nullptr, NAME_None);
-	auto* Minimum = NewObject<DMaterialExpressionMinimum>(nullptr, NAME_None);
-	auto* Maximum = NewObject<DMaterialExpressionMaximum>(nullptr, NAME_None);
+	auto* Divide = NewObject<DMaterialExpressionDivide>();
+	auto* Minimum = NewObject<DMaterialExpressionMinimum>();
+	auto* Maximum = NewObject<DMaterialExpressionMaximum>();
 	Divide->Id = {0x752c, 0, 0, 5};
 	Minimum->Id = {0x752c, 0, 0, 6};
 	Maximum->Id = {0x752c, 0, 0, 7};
-	auto* Smooth = NewObject<DMaterialExpressionSmoothStep>(nullptr, NAME_None);
+	auto* Smooth = NewObject<DMaterialExpressionSmoothStep>();
 	Smooth->Id = {0x752c, 0, 0, 8};
 	Smooth->ConstMin = .125f;
 	Smooth->ConstMax = .75f;
 	Smooth->ConstValue = .25f;
-	auto* Clamp = NewObject<DMaterialExpressionClamp>(nullptr, NAME_None);
+	auto* Clamp = NewObject<DMaterialExpressionClamp>();
 	Clamp->Id = {0x752c, 0, 0, 9};
 	Clamp->Input = {Smooth};
 	Clamp->ClampMode = EMaterialClampMode::ClampMax;

@@ -112,7 +112,7 @@ TEST(FAssetPlacementTests, RegisteredMeshFactoryPlacesAtRequestedTransformAndSup
 	std::string Error;
 	EXPECT_TRUE(Placement->PlaceAsset({Data, Info.PreferredLevel, {true}}, &Error).empty());
 	EXPECT_TRUE(Error.contains("read-only"));
-	TStrongObjectPtr<DLevel> Foreign(NewObject<DLevel>(nullptr, "ForeignPlacementLevel"));
+	TStrongObjectPtr<DLevel> Foreign(NewObject<DLevel>());
 	EXPECT_TRUE(Placement->PlaceAsset({Data, Foreign.Get(), {false}}, &Error).empty());
 	EXPECT_TRUE(Error.contains("current editor level"));
 	EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
@@ -141,8 +141,7 @@ TEST(FAssetPlacementTests, BatchRequiresInitialRecordingAndFinishesAfterFirstPla
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	FPackagePath LevelPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/PlacementCancellation/Level", LevelPath));
-	TStrongObjectPtr<DPackage> Package(NewObject<DPackage>(nullptr, LevelPath.GetPackageName()));
-	Package->InitializeAssetPackage(LevelPath);
+	TStrongObjectPtr<DPackage> Package(CreatePackage(LevelPath));
 	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
 	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
 	std::vector<FAssetPlacementInfo> Infos;

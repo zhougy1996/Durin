@@ -20,8 +20,8 @@ TEST(FExplicitObjectReplacementMapTests, FailedBuildPreservesMapAndCollectedDest
 {
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Old(NewObject<DObject>(nullptr, "ExplicitOld"));
-	auto* Replacement = NewObject<DObject>(nullptr, "ExplicitReplacement");
+	TStrongObjectPtr<DObject> Old(NewObject<DObject>());
+	auto* Replacement = NewObject<DObject>(Durin::GetTransientPackage(), "ExplicitReplacement");
 	const FObjectKey ReplacementKey(Replacement);
 	FObjectReplacementMap Map;
 	const FObjectReplacementMap::FEntry Entry{Old.Get(), Replacement};
@@ -34,7 +34,7 @@ TEST(FExplicitObjectReplacementMapTests, FailedBuildPreservesMapAndCollectedDest
 	MarkAsGarbage(Replacement);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_FALSE(Map.ValidateIdentities());
-	auto* Impostor = NewObject<DObject>(nullptr, "ExplicitReplacement");
+	auto* Impostor = NewObject<DObject>(Durin::GetTransientPackage(), "ExplicitReplacement");
 	EXPECT_NE(FObjectKey(Impostor), ReplacementKey);
 	EXPECT_FALSE(Map.RemapObjectKey(FObjectKey(Old.Get())));
 	MarkAsGarbage(Impostor);
@@ -187,11 +187,11 @@ namespace
 			ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Package", Path));
 			Current = CreatePackage(Path);
 			ASSERT_NE(Current, nullptr);
-			Prepared = NewObject<DPackage>(nullptr, "Prepared");
-			ASSERT_TRUE(Prepared->InitializePreparedAssetPackage(Path));
+			Prepared = CreatePreparedPackage(Path);
+			ASSERT_TRUE(Prepared);
 			Old = NewObject<DReplacementOwner>(Current, "Asset", EObjectFlags::Public);
 			New = NewObject<DReplacementOwner>(Prepared, "Asset", EObjectFlags::Public);
-			Owner = NewObject<DReplacementOwner>(nullptr, "Outside");
+			Owner = NewObject<DReplacementOwner>();
 			Owner->Reference = Old;
 			Pair = {Current, Prepared};
 			Operation = std::make_unique<FObjectGraphReplacement>();
@@ -290,8 +290,8 @@ TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
 {
 	FPackagePath AddedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Added", AddedPath));
-	auto* Added = NewObject<DPackage>(nullptr, "AddedCandidate");
-	ASSERT_TRUE(Added->InitializePreparedAssetPackage(AddedPath));
+	auto* Added = CreatePreparedPackage(AddedPath);
+	ASSERT_TRUE(Added);
 	auto* AddedAsset = NewObject<DReplacementOwner>(Added, "Asset", EObjectFlags::Public);
 	AddedAsset->Reference = New;
 	const FObjectReplacementPackagePair Pairs[]{Pair, {nullptr, Added}};
@@ -315,8 +315,8 @@ TEST_F(FObjectGraphReplacementTests, AbortingNewPackageReleasesInvisiblePathRese
 {
 	FPackagePath AddedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/AbortAdded", AddedPath));
-	auto* Added = NewObject<DPackage>(nullptr, "AbortAddedCandidate");
-	ASSERT_TRUE(Added->InitializePreparedAssetPackage(AddedPath));
+	auto* Added = CreatePreparedPackage(AddedPath);
+	ASSERT_TRUE(Added);
 	NewObject<DReplacementOwner>(Added, "Asset", EObjectFlags::Public);
 	const FObjectReplacementPackagePair AddedPair{nullptr, Added};
 	ASSERT_TRUE(Operation->Prepare(std::span(&AddedPair, 1)));
@@ -434,7 +434,7 @@ TEST_F(FObjectGraphReplacementTests, RejectsNewReferenceAndContainerChangesAfter
 TEST_F(FObjectGraphReplacementTests, RejectsNewOwnerAfterPreparation)
 {
 	ASSERT_TRUE(Prepare());
-	auto* Late = NewObject<DReplacementOwner>(nullptr, "LateOwner");
+	auto* Late = NewObject<DReplacementOwner>();
 	Late->Reference = Old;
 	EXPECT_EQ(Operation->TryCommit().error().Code, EObjectReplacementError::Stale);
 	EXPECT_EQ(Late->Reference.Get(), Old);
@@ -577,8 +577,8 @@ TEST_F(FObjectGraphReplacementTests, CrossPackageCyclesPublishTogetherAndRejectS
 	FPackagePath OtherPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Other", OtherPath));
 	auto* OtherCurrent = CreatePackage(OtherPath);
-	auto* OtherPrepared = NewObject<DPackage>(nullptr, "OtherPrepared");
-	ASSERT_TRUE(OtherPrepared->InitializePreparedAssetPackage(OtherPath));
+	auto* OtherPrepared = CreatePreparedPackage(OtherPath);
+	ASSERT_TRUE(OtherPrepared);
 	auto* OtherOld = NewObject<DReplacementOwner>(OtherCurrent, "Asset");
 	auto* OtherNew = NewObject<DReplacementOwner>(OtherPrepared, "Asset");
 	Old->Reference = OtherOld;
@@ -593,10 +593,10 @@ TEST_F(FObjectGraphReplacementTests, CrossPackageCyclesPublishTogetherAndRejectS
 	EXPECT_EQ(FindPackage(OtherPath.GetView()), OtherCurrent);
 	Operation->Abort();
 	// Abort owns both candidates. Recreate them for a fresh batch.
-	Prepared = NewObject<DPackage>(nullptr, "PreparedAgain");
-	ASSERT_TRUE(Prepared->InitializePreparedAssetPackage(Path));
-	OtherPrepared = NewObject<DPackage>(nullptr, "OtherPreparedAgain");
-	ASSERT_TRUE(OtherPrepared->InitializePreparedAssetPackage(OtherPath));
+	Prepared = CreatePreparedPackage(Path);
+	ASSERT_TRUE(Prepared);
+	OtherPrepared = CreatePreparedPackage(OtherPath);
+	ASSERT_TRUE(OtherPrepared);
 	New = NewObject<DReplacementOwner>(Prepared, "Asset");
 	OtherNew = NewObject<DReplacementOwner>(OtherPrepared, "Asset");
 	New->Reference = OtherOld;

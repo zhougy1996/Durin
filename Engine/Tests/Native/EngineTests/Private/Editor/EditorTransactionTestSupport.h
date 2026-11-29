@@ -14,7 +14,7 @@ namespace Durin
 	struct FTransBufferTestAccess
 	{
 		static auto AddCommand(FTransaction& Transaction, std::unique_ptr<FChange> Change) -> void
-		{ Transaction.AddRecord(*NewObject<DObject>(nullptr, NAME_None), std::move(Change)); }
+		{ Transaction.AddRecord(*NewObject<DObject>(), std::move(Change)); }
 
 		static auto CaptureIndex(const FTransaction& Transaction) { return Transaction.CaptureIndex.get(); }
 
@@ -77,7 +77,7 @@ namespace Durin::Tests
 	// Counter-only fixtures still need an explicit, independently collectible record target.
 	inline auto RecordTestEdit(DTransactor& Buffer, std::unique_ptr<FCommandChange> Change) -> FTransactionId
 	{
-		return RecordTestEdit(Buffer, *NewObject<DObject>(nullptr, NAME_None), std::move(Change));
+		return RecordTestEdit(Buffer, *NewObject<DObject>(), std::move(Change));
 	}
 
 	// Editor-command tests exercise the real process editor and its own history.
@@ -85,7 +85,7 @@ namespace Durin::Tests
 	{
 	public:
 		explicit FTestEditorTransactorOwner(std::string_view NamePrefix = "TestEditor", size_t MemoryBudget = 64u * 1024u * 1024u)
-			: Editor(NewObject<DEditorEngine>(nullptr, MakeName(NamePrefix)))
+			: Editor(NewObject<DEditorEngine>(Durin::GetTransientPackage(), MakeName(NamePrefix)))
 		{
 			FTransBufferTestAccess::InitializeMemoryBudget(*Get(), MemoryBudget);
 			if (!Editor->ActivateEditor()) throw std::runtime_error("Test editor activation failed.");
@@ -112,7 +112,7 @@ namespace Durin::Tests
 	{
 	public:
 		explicit FTestTransactorOwner(std::string_view NamePrefix = "TestTransactor", size_t MemoryBudget = 64u * 1024u * 1024u)
-			: Transactor(NewObject<DTransBuffer>(nullptr, MakeName(NamePrefix)))
+			: Transactor(NewObject<DTransBuffer>(Durin::GetTransientPackage(), MakeName(NamePrefix)))
 			, TransactorRoot(Transactor)
 		{ FTransBufferTestAccess::InitializeMemoryBudget(*Transactor, MemoryBudget); }
 

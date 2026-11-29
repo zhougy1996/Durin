@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class DObject;
+	class DPackage;
 	class FFieldVariant;
 	class FProperty;
 	class DClass;
@@ -86,7 +87,6 @@ namespace Durin
 
 	COREDOBJECT_API auto DObjectForceRegistration(DObject* Object) -> void;
 
-	COREDOBJECT_API auto StaticAllocateObject(DClass* Class, DObject* Outer, FName Name, size_t Size) -> DObject*;
 
 	// Identifies the exact scalar channel used by numeric property metadata.
 	enum class EPropertyMetadataNumericKind : uint8
@@ -143,6 +143,12 @@ namespace Durin
 		FPropertyMetadataNumber UIMax;
 	};
 
+	COREDOBJECT_API auto GetTransientPackage() -> DPackage*;
+	namespace Private
+	{
+		COREDOBJECT_API auto GetTransientPackageAsObject() -> DObject*;
+	}
+	COREDOBJECT_API auto MakeUniqueObjectName(const DObject* Outer, const DClass* Class, FName BaseName = NAME_None) -> FName;
 	COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 	COREDOBJECT_API auto NewObject(
 		DClass* Class,
@@ -153,31 +159,9 @@ namespace Durin
 
 	template<typename T>
 	auto NewObject(
-		DObject* Outer,
-		FName Name,
-		EObjectConstructionPurpose Purpose = EObjectConstructionPurpose::RuntimeObject
-	) -> T*
-	{
-		static_assert(std::is_base_of_v<DObject, T>, "T must be derived from DObject");
-
-		FStaticConstructObjectParameters Params;
-		Params.Class = T::StaticClass();
-		Params.Outer = Outer;
-		Params.Name = Name;
-		Params.Size = sizeof(T);
-		Params.Purpose = Purpose;
-
-		DObject* Obj = StaticConstructObject(Params);
-
-		DObjectForceRegistration(Obj);
-		return static_cast<T*>(Obj);
-	}
-
-	template<typename T>
-	auto NewObject(
-		DObject* Outer,
-		FName Name,
-		EObjectFlags Flags,
+		DObject* Outer = Private::GetTransientPackageAsObject(),
+		FName Name = NAME_None,
+		EObjectFlags Flags = EObjectFlags::NoFlags,
 		EObjectConstructionPurpose Purpose = EObjectConstructionPurpose::RuntimeObject
 	) -> T*
 	{

@@ -33,7 +33,7 @@ inline auto CheckDetachedMaterialResultFanout(bool Shutdown) -> void
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FMaterialShaderMap::ClearCache();
 	auto Cache = std::make_shared<FGateCache>(); ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
-	auto* A = NewObject<DMaterial>(nullptr, "FanoutCanceled"); auto* B = NewObject<DMaterial>(nullptr, "FanoutLive");
+	auto* A = NewObject<DMaterial>(); auto* B = NewObject<DMaterial>();
 	A->SetEditCompileMode(EMaterialEditCompileMode::Manual); B->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FThreadEvent Entered, Release;
 	struct FRestore

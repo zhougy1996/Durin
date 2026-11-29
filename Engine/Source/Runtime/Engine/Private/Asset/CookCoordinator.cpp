@@ -410,7 +410,7 @@ namespace Durin
 			: FindClassByQualifiedName(FName(Management.AssetManagerClass));
 		if (!ManagerClass || !CanConstructObjectOfClass(ManagerClass, DAssetManager::StaticClass()))
 			return PolicyFailure("AssetManager.Class must name an exact registered DAssetManager subclass.");
-		TStrongObjectPtr<DAssetManager> AssetManager(Cast<DAssetManager>(NewObject(ManagerClass, nullptr, FName("CookAssetManager"))));
+		TStrongObjectPtr<DAssetManager> AssetManager(Cast<DAssetManager>(NewObject(ManagerClass, GetTransientPackage(), NAME_None)));
 		if (const auto Initialized = AssetManager->StartInitialLoading(std::move(Management)); !Initialized)
 			return PolicyFailure(Initialized.error());
 		struct FStopManager { DAssetManager& Manager; ~FStopManager() { Manager.Shutdown(); } } StopManager{*AssetManager};

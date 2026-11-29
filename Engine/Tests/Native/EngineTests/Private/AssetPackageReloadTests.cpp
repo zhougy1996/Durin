@@ -1,4 +1,6 @@
+#include "DObject/DObjectArray.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -53,7 +55,7 @@ namespace
 	{
 		std::vector<Durin::TStrongObjectPtr<Durin::DMaterialExpression>> Result;
 		for (const auto& Expression : Function.GetExpressionCollection().Expressions)
-			Result.emplace_back(Durin::DuplicateObject(Expression.Get(), nullptr, Durin::NAME_None).value());
+			Result.emplace_back(Durin::DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), Durin::NAME_None).value());
 		for (const auto& Node : Result)
 			Durin::VisitStoredMaterialInputs(*Node, [&](Durin::FMaterialExpressionInput& Input) {
 				if (!Input.Expression) return;
@@ -75,7 +77,7 @@ namespace
 	{
 		using namespace Durin;
 		auto Body = CaptureFunctionExpressions(Caller);
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 		const auto& Output = Callee.GetFunctionSignature().Outputs[0];
 		Call->Id = Id; Call->Function = &Callee; Call->FunctionOutputs = {{Output.Id, Output.Type}};
 		for (const auto& Expression : Body)
@@ -119,7 +121,7 @@ namespace
 			Durin::Testing::RegisterMountPointForTests(
 				"/AssetDiscardTests/", Root.generic_string() + "/");
 			Cloud = Durin::TStrongObjectPtr<Durin::DVolumetricCloudComponent>(
-				Durin::NewObject<Durin::DVolumetricCloudComponent>(nullptr, "DiscardConsumer"));
+				Durin::NewObject<Durin::DVolumetricCloudComponent>());
 		}
 
 		auto TearDown() -> void override
@@ -293,7 +295,7 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Material->GetPackage(), "Instance");
 	ASSERT_NE(Instance, nullptr);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
-	TStrongObjectPtr<DMaterialInstanceConstant> External(NewObject<DMaterialInstanceConstant>(nullptr, "ExternalMaterialChild"));
+	TStrongObjectPtr<DMaterialInstanceConstant> External(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(External->SetParentEditorOnly(Material));
 	ASSERT_TRUE(Material->SetStaticProperties({.bTwoSided = true}));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -349,16 +351,16 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	const auto Name = Function->GetFName();
-	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>(nullptr, "ReloadWrapper"));
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
 	const FGuid InnerCall{61, 1, 1, 1}, RootCall{61, 1, 1, 2};
 	ASSERT_TRUE(ConnectFunction(*Wrapper, *Function, InnerCall));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "ReloadFunctionCaller"));
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadFunctionInstance"));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	{
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 		Call->Id = RootCall; Call->Function = Wrapper.Get(); Call->FunctionOutputs = {{Output.Id, Output.Type}};
 		const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
 		FMaterialRootInputs Outputs;
@@ -677,7 +679,7 @@ TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatch
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	ASSERT_TRUE(Textures[1]->GetPackage()->IsDirty());
 
-	TStrongObjectPtr<DObject> Unrelated(NewObject<DObject>(nullptr, "UnrelatedReloadHistory", EObjectFlags::Transactional));
+	TStrongObjectPtr<DObject> Unrelated(NewObject<DObject>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	{
 		Tests::FBufferRecording Scope(Transactions, {"test", "Unrelated redo entry"});
 		ASSERT_TRUE(Unrelated->Modify());
@@ -784,6 +786,16 @@ TEST_F(FAssetPackageReloadTests, EveryCoordinatorFailurePreservesTheEditedGraphA
 	std::string Error;
 	ASSERT_TRUE(SetSource(*Texture, std::byte{17}, Error));
 	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
+	auto* OriginalPackage = Texture->GetPackage();
+	const FName FormalName(Path.GetView());
+	const auto ExpectPublishedRoot = [&](DPackage* Expected)
+	{
+		EXPECT_EQ(Expected->GetFName(), FormalName);
+		EXPECT_EQ(FindPackage(Path.GetView()), Expected);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FormalName), Expected);
+		const auto Roots = GDObjectArray.GetObjectsWithOuter(nullptr, EObjectQueryScope::LiveOnly);
+		EXPECT_EQ(std::ranges::count(Roots, FormalName, &DObject::GetFName), 1);
+	};
 	const auto Saved = Texture->GetSource().GetIdentity();
 	ASSERT_TRUE(SetSource(*Texture, std::byte{91}, Error));
 	Texture->GetPackage()->MarkDirty();
@@ -814,6 +826,7 @@ TEST_F(FAssetPackageReloadTests, EveryCoordinatorFailurePreservesTheEditedGraphA
 		Testing::FScopedPackageReloadFault FaultScope([&](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
 			if (Point != Fault) return false;
 			Reached = true;
+			if (Point == Testing::EPackageReloadFaultPoint::BeforeCommit) ExpectPublishedRoot(OriginalPackage);
 			return true;
 		});
 		const auto Result = ReloadPackages(Request).GetResult();
@@ -832,12 +845,16 @@ TEST_F(FAssetPackageReloadTests, EveryCoordinatorFailurePreservesTheEditedGraphA
 				? AssetLoadErrors::InvalidObjectGraph : PackageReadErrors::CorruptFile));
 		}
 		CollectGarbage(Durin::EObjectFlags::Standalone);
+		ExpectPublishedRoot(OriginalPackage);
 		EXPECT_EQ(FindResidentPackage(Path), Texture->GetPackage());
 		EXPECT_EQ(Cloud->GetWeatherTexture(), Texture);
 		EXPECT_EQ(Texture->GetSource().GetIdentity(), Edited);
 		EXPECT_TRUE(Texture->GetPackage()->IsDirty());
 	}
 	ASSERT_TRUE(ReloadPackages({.Packages = {Texture->GetPackage()}}).Wait());
+	auto* Published = Cloud->GetWeatherTexture()->GetPackage();
+	EXPECT_NE(Published, OriginalPackage);
+	ExpectPublishedRoot(Published);
 	EXPECT_EQ(Cloud->GetWeatherTexture()->GetSource().GetIdentity(), Saved);
 	Cloud->SetWeatherTexture(nullptr);
 	ASSERT_TRUE(UnloadPackage(Path));
@@ -881,7 +898,7 @@ TEST_F(FAssetPackageReloadTests, SkyLightUndoRedoAndPackageReopenPreserveSourceA
     auto* Light=Actor->GetSkyLightComponent();
     const auto Identity=Light->GetPersistentId();
     Light->SetFlags(EObjectFlags::Transactional);
-    auto* Transactions=NewObject<DTransBuffer>(nullptr,"SkyLightHistory");
+    auto* Transactions=NewObject<DTransBuffer>();
     TStrongObjectPtr<DTransBuffer> Root(Transactions);
     {
         Tests::FBufferRecording Scope(Transactions, {"test", "Change Sky Light"});

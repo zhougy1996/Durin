@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
@@ -23,7 +24,7 @@ namespace
 		Durin::Testing::FTestMaterialExpressionGraph Graph;
 		Graph.Outputs = Material.CaptureRootInputs();
 		for (const auto& Expression : Material.GetExpressionCollection().Expressions)
-			Graph.Expressions.emplace_back(Durin::DuplicateObject(Expression.Get(), nullptr, Durin::NAME_None).value());
+			Graph.Expressions.emplace_back(Durin::DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), Durin::NAME_None).value());
 		const auto Rebind = [&](Durin::FMaterialExpressionInput& Input) {
 			if (!Input.Expression) return;
 			const auto Source = std::ranges::find_if(Graph.Expressions, [&](const auto& E) { return E->Id == Input.GetExpressionId(); });
@@ -95,7 +96,7 @@ namespace
 
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
 	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
 		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
 		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
 		return Material;

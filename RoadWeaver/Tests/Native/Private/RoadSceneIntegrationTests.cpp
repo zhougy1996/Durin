@@ -100,7 +100,7 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, "PendingPreviewMesh");
+	auto* Mesh = NewObject<DStaticMesh>();
 	FMeshDescription Geometry;
 	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
 	auto& Section = Geometry.Sections.emplace_back();
@@ -116,9 +116,9 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 		.PreparedMaterialSlots = std::vector<FMeshMaterialSlotDefinition>{{.Name = FName("Default"), .SourceName = "Default", .SourceMaterialIndex = 0}},
 		.bPersistDerivedData = false, .bMarkPackageDirty = false})) << Error;
 	EXPECT_EQ(Mesh->GetRenderData(), nullptr);
-	auto* Asset = NewObject<DRoadNet>(nullptr, "LoadedSceneRoad");
+	auto* Asset = NewObject<DRoadNet>();
 	ASSERT_TRUE(Asset->SetDefinition(Definition(), Error)) << Error;
-	auto* Actor = NewObject<ARoadNetActor>(nullptr, "LoadedRoadPreview");
+	auto* Actor = NewObject<ARoadNetActor>();
 	Actor->SetPreviewMesh(Mesh);
 	Actor->SetRoadNet(Asset);
 	EXPECT_EQ(Mesh->GetCompilationDiagnostic().Status, EStaticMeshCompilationStatus::Succeeded)
@@ -142,10 +142,10 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 TEST(RoadSceneIntegration, RecreationFailureCleanupRecoveryAndDetach)
 {
 	Testing::InitializeAssetSystemForTests();
-	auto* Asset = NewObject<DRoadNet>(nullptr, "SceneRoad");
+	auto* Asset = NewObject<DRoadNet>();
 	std::string Error;
 	ASSERT_TRUE(Asset->SetDefinition(Definition(), Error)) << Error;
-	auto* Actor = NewObject<ARoadNetActor>(nullptr, "RoadPreview");
+	auto* Actor = NewObject<ARoadNetActor>();
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();
 	Actor->SetPreviewMesh(Mesh);
 	Actor->SetRoadNet(Asset);
@@ -221,8 +221,8 @@ TEST(RoadSceneIntegration, AssetRoundTripPreservesIdsAndRejectedMutationDirtySta
 TEST(RoadSceneIntegration, ReflectedDraftRejectsBeforeApplyAndReplayNotifies)
 {
 	Testing::InitializeAssetSystemForTests();
-	auto* Asset = NewObject<DRoadNet>(nullptr, "ReflectedRoad");
-	auto* Draft = NewObject<DRoadNet>(nullptr, "RoadDraft");
+	auto* Asset = NewObject<DRoadNet>();
+	auto* Draft = NewObject<DRoadNet>();
 	std::string Error;
 	ASSERT_TRUE(Asset->SetDefinition(Definition(), Error));
 	auto* Property = Asset->GetClass()->FindPropertyByName(FName("Definition"));

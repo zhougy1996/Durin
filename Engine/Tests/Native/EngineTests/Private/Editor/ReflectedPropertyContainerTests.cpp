@@ -8,10 +8,8 @@ TEST(FReflectedPropertyEditSessionTests,
 	GenericVolumetricCloudPropertyCommitsAndUndoRedoes)
 {
 	InitializeDObjectSystem();
-	auto* Component = Durin::NewObject<Durin::DVolumetricCloudComponent>(
-		nullptr, "CloudDetailsTarget");
-	auto* Proposal = Durin::NewObject<Durin::DVolumetricCloudComponent>(
-		nullptr, "CloudDetailsProposal");
+	auto* Component = Durin::NewObject<Durin::DVolumetricCloudComponent>();
+	auto* Proposal = Durin::NewObject<Durin::DVolumetricCloudComponent>();
 	auto* Priority = Component->GetClass()->FindPropertyByName(
 		Durin::FName("Priority"));
 	ASSERT_NE(Priority, nullptr);
@@ -64,8 +62,8 @@ TEST(FReflectedPropertyEditSessionTests,
 TEST(FReflectedPropertyEditSessionTests, GenericHookPipelineAppliesNestedStructField)
 {
 	InitializeDObjectSystem();
-	auto* Camera = Durin::NewObject<Durin::DCameraComponent>(nullptr, "GenericNestedCamera");
-	auto* ProposedCamera = Durin::NewObject<Durin::DCameraComponent>(nullptr, "GenericNestedProposal");
+	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
+	auto* ProposedCamera = Durin::NewObject<Durin::DCameraComponent>();
 	auto* Projection = static_cast<Durin::FStructProperty*>(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
 	ASSERT_NE(Projection, nullptr);
 	auto* NearClip = Projection->GetStruct()->FindPropertyByName(Durin::FName("NearClip"));
@@ -93,9 +91,9 @@ TEST(FReflectedPropertyEditSessionTests, GenericHookPipelineAppliesNestedStructF
 TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefreshesHierarchyAcrossCancel)
 {
 	InitializeDObjectSystem();
-	auto* Parent = Durin::NewObject<Durin::DSceneComponent>(nullptr, "HookTransformParent");
-	auto* Child = Durin::NewObject<Durin::DSceneComponent>(nullptr, "HookTransformChild");
-	auto* ProposalObject = Durin::NewObject<Durin::DSceneComponent>(nullptr, "HookTransformProposal");
+	auto* Parent = Durin::NewObject<Durin::DSceneComponent>();
+	auto* Child = Durin::NewObject<Durin::DSceneComponent>();
+	auto* ProposalObject = Durin::NewObject<Durin::DSceneComponent>();
 	Durin::FTransform ParentTransform;
 	ParentTransform.Translation = {10.0, 0.0, 0.0};
 	Parent->SetRelativeTransform(ParentTransform);

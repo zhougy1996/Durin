@@ -176,79 +176,84 @@ namespace Durin
 		if (HasAnyObjectFlags(EObjectFlags::Transient) == bTransient) return;
 		if (bTransient) ObjectFlags |= EObjectFlags::Transient;
 		else ObjectFlags &= ~EObjectFlags::Transient;
-		if (const auto* Package = Cast<DPackage>(GetOuter()); Package && !Package->IsGraphPrivate())
-			Private::NotifyAssetPackageChanged();
+		UpdateTopLevelAssetRegistration();
 	}
 
-	static auto IsSiblingNameAvailable(const DObject& Object, const DObject* Outer, FName Name) -> bool
+	auto DObject::UpdateTopLevelAssetRegistration() -> void
 	{
-		const auto Siblings = GDObjectArray.GetObjectsWithOuter(Outer,
-			Outer ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::IncludeTemplates);
-		return std::ranges::none_of(Siblings, [&](const DObject* Sibling) {
-			return Sibling != &Object && Sibling->GetFName() == Name;
-		});
-	}
-
-	auto DObject::Rename(FName InName, ERenameFlags Flags) -> bool
-	{
-		if (IsTemplateObject()) return false;
-		if (NamePrivate.ToString() == InName.ToString()) return true;
-		if (!IsSiblingNameAvailable(*this, GetOuter(), InName)) return false;
-		if (auto* Package = Cast<DPackage>(GetOuter()); Package && Package->IsAssetPackage()
-			&& !Package->CanUseTopLevelAssetName(InName, this)) return false;
-		NamePrivate = InName;
-		Durin::Private::InvalidateSoftObjectCaches();
-		if (!EnumHasAnyFlags(Flags, ERenameFlags::DoNotDirty)) MarkPackageDirty();
-		return true;
-	}
-
-	auto DObject::Rename(FName InName, DObject* NewOuter) -> bool
-	{
-		CheckGameThread();
-		if (IsTemplateObject() || IsGarbage() || !NewOuter || NewOuter->IsGarbage() || InName.IsNone()) return false;
-		for (auto* Outer = NewOuter; Outer; Outer = Outer->GetOuter()) if (Outer == this) return false;
-		auto* Package = Cast<DPackage>(NewOuter);
-		if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate()
-			|| !IsSiblingNameAvailable(*this, NewOuter, InName) || !Package->CanUseTopLevelAssetName(InName, this)) return false;
-		auto* OldPackage = GetPackage();
-		if (auto* Previous = Cast<DPackage>(OuterPrivate)) Previous->UnregisterTopLevelAsset(this);
-		NamePrivate = InName;
-		if (OuterPrivate != NewOuter) GDObjectArray.ReparentObject(this, NewOuter);
-		require(Package->RegisterTopLevelAsset(this));
-		if (OldPackage) OldPackage->MarkDirty();
-		Package->MarkDirty();
-		Durin::Private::InvalidateSoftObjectCaches();
-		return true;
-	}
-
-	auto DObject::DisplaceTransactionNameCollision(FName Name, DObject* Outer) -> void
-	{
-		if (Name.IsNone()) return;
-		for (auto* Sibling : GDObjectArray.GetObjectsWithOuter(Outer, EObjectQueryScope::LiveOnly))
+		auto* Package = Cast<DPackage>(GetOuter());
+		const bool bExport = Package && Package->IsAssetPackage() && !IsTemplateObject()
+			&& !HasAnyObjectFlags(EObjectFlags::Transient);
+		if (IsGarbage())
 		{
-			if (Sibling == this || Sibling->GetFName() != Name) continue;
-			size_t Suffix = 1;
-			FName Unique;
-			do { Unique = FName(std::format("{}_{}", Name.ToString(), Suffix++)); }
-			while (!IsSiblingNameAvailable(*Sibling, Outer, Unique));
-			Sibling->RestoreTransactionMetadata(Unique, Outer, Sibling->GetObjectFlags());
+			// ClearGarbage restores membership at the identity reached during replay.
+			if (bExport) SetInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
+			else ClearInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
 		}
+		else if (bExport) require(Package->RegisterTopLevelAsset(this));
+		else if (Package && Package->IsAssetPackage()) Package->UnregisterTopLevelAsset(this);
 	}
 
-	auto DObject::RestoreTransactionMetadata(FName Name, DObject* Outer, EObjectFlags Flags) -> void
+	auto DObject::Rename(FName Name, DObject* NewOuter, ERenameFlags Flags) -> bool
 	{
 		CheckGameThread();
-		if (NamePrivate == Name && OuterPrivate == Outer && ObjectFlags == Flags) return;
-		if (NamePrivate != Name || OuterPrivate != Outer) DisplaceTransactionNameCollision(Name, Outer);
-		if (auto* OldPackage = Cast<DPackage>(OuterPrivate); OldPackage && OldPackage->IsAssetPackage())
-			OldPackage->UnregisterTopLevelAsset(this);
+		if (IsTemplateObject()) return false;
+		if (NewOuter)
+		{
+			if (IsGarbage() || NewOuter->IsGarbage() || Cast<DPackage>(this)) return false;
+			for (auto* Parent = NewOuter; Parent; Parent = Parent->GetOuter()) if (Parent == this) return false;
+			if (const auto* Package = Cast<DPackage>(NewOuter); Package && Package->IsGraphPrivate()) return false;
+		}
+		auto* Destination = NewOuter ? NewOuter : OuterPrivate;
+		if (Name.IsNone())
+		{
+			if (Destination != OuterPrivate && GDObjectArray.IsObjectNameAvailable(Destination, NamePrivate, this))
+				Name = NamePrivate;
+			else if (auto* Root = Cast<DPackage>(this); Root && !Destination)
+				Name = MakeUniqueObjectName(nullptr, GetClass(), Root->IsAssetPackage() ? NamePrivate : FName("/Temp/Package"));
+			else Name = MakeUniqueObjectName(Destination, GetClass());
+		}
+		if (Destination == OuterPrivate && Name.ToString() == NamePrivate.ToString()) return true;
+		if (!GDObjectArray.IsObjectNameAvailable(Destination, Name, this)) return false;
+		auto* OldPackage = GetPackage();
+		if (!LowLevelRename(Name, Destination)) return false;
+		if (!EnumHasAnyFlags(Flags, ERenameFlags::DoNotDirty))
+		{
+			if (NewOuter && OldPackage) OldPackage->MarkDirty();
+			if (!NewOuter || GetPackage() != OldPackage) MarkPackageDirty();
+		}
+		return true;
+	}
+
+	auto DObject::LowLevelRename(FName Name, DObject* Outer) -> bool
+	{
+		if (!Outer) Outer = OuterPrivate;
+		if (!Outer)
+			if (auto* Root = Cast<DPackage>(this)) return Root->RenameRoot(Name);
+		if (auto* Previous = Cast<DPackage>(OuterPrivate); Previous && Previous->IsAssetPackage())
+			Previous->UnregisterTopLevelAsset(this);
 		NamePrivate = Name;
-		ObjectFlags = Flags;
 		if (OuterPrivate != Outer) GDObjectArray.ReparentObject(this, Outer);
-		if (auto* NewPackage = Cast<DPackage>(OuterPrivate); NewPackage && NewPackage->IsAssetPackage() && !IsGarbage()
-			&& !HasAnyObjectFlags(EObjectFlags::Transient))
-			require(NewPackage->RegisterTopLevelAsset(this));
-		Durin::Private::InvalidateSoftObjectCaches();
+		UpdateTopLevelAssetRegistration();
+		Private::InvalidateSoftObjectCaches();
+		return true;
+	}
+
+	auto DObject::RestoreTransactionMetadata(FName Name, DObject* Outer, bool bWasTransient) -> void
+	{
+		CheckGameThread();
+		if (NamePrivate != Name || OuterPrivate != Outer)
+		{
+			if (auto* Occupant = GDObjectArray.FindObjectWithOuter(Outer, Name, this))
+			{
+				if (Occupant->IsTemplateObject() || !Occupant->LowLevelRename(
+					MakeUniqueObjectName(Outer, Occupant->GetClass(), Name), Outer))
+					throw std::runtime_error(std::format("Cannot displace '{}' while restoring transaction identity.", Occupant->GetObjectPath()));
+			}
+			if (!LowLevelRename(Name, Outer))
+				throw std::runtime_error(std::format("Cannot restore object name '{}'.", Name.ToString()));
+		}
+		SetTransient(bWasTransient);
 	}
 
 
@@ -288,11 +293,11 @@ namespace Durin
 		}
 	}
 
-	auto DObject::AddObject(FName InName) -> void
+	auto DObject::AddObject(FName InName, std::optional<uint32> ReusedSlot) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		NamePrivate = InName;
-		GDObjectArray.Add(this);
+		GDObjectArray.Add(this, ReusedSlot);
 		if (auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->IsAssetPackage()
 			&& !IsTemplateObject()
 			&& !EnumHasAnyFlags(ObjectFlags, EObjectFlags::Transient))
@@ -306,7 +311,7 @@ namespace Durin
 	auto DObject::SetOuterPrivate(DObject* NewOuter) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (OuterPrivate == NewOuter) return;
+		if (!NewOuter || OuterPrivate == NewOuter) return;
 		if (IsTemplateObject() && GDObjectArray.Contains(this) && !IsGarbage()) return;
 
 		// Outer is structural hierarchy, so accepting a descendant would make every
@@ -318,30 +323,8 @@ namespace Durin
 
 		if (GDObjectArray.Contains(this))
 		{
-			if (!IsGarbage() && !IsSiblingNameAvailable(*this, NewOuter, GetFName()))
-			{
-				// A reachable child must leave its destroyed Outer even when a root
-				// already uses its name. Ordinary reparent requests keep their name.
-				if (NewOuter || !OuterPrivate || !OuterPrivate->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed)) return;
-				const std::string Base = GetName();
-				size_t Suffix = FObjectKey(this).GetHash();
-				FName Available;
-				do { Available = FName(std::format("{}_{}", Base, Suffix++)); }
-				while (!IsSiblingNameAvailable(*this, nullptr, Available));
-				NamePrivate = Available;
-				Durin::Private::InvalidateSoftObjectCaches();
-			}
-			auto* OldPackage = Cast<DPackage>(OuterPrivate);
-			auto* NewPackage = Cast<DPackage>(NewOuter);
-			const bool bPersistentTopLevel = !IsTemplateObject()
-				&& !EnumHasAnyFlags(ObjectFlags, EObjectFlags::Transient);
-			if (NewPackage && NewPackage->IsAssetPackage() && bPersistentTopLevel
-				&& !NewPackage->CanUseTopLevelAssetName(GetFName(), this)) return;
-			if (OldPackage && OldPackage->IsAssetPackage() && bPersistentTopLevel)
-				OldPackage->UnregisterTopLevelAsset(this);
-			GDObjectArray.ReparentObject(this, NewOuter);
-			if (NewPackage && NewPackage->IsAssetPackage() && bPersistentTopLevel)
-				require(NewPackage->RegisterTopLevelAsset(this));
+			if (!GDObjectArray.IsObjectNameAvailable(NewOuter, NamePrivate, this)) return;
+			require(LowLevelRename(NamePrivate, NewOuter));
 			return;
 		}
 		OuterPrivate = NewOuter;
@@ -364,14 +347,15 @@ namespace Durin
 	{
 		const DPackage* Package = GetPackage();
 		if (!Package) return GetName();
-		if (this == Package) return Package->GetPackagePath();
-		if (Package->IsCppPackage()) return Package->GetPackagePath() + "." + GetName();
+		const auto& Path = Package->GetPackagePath();
+		if (this == Package) return Path.empty() ? Package->GetName() : Path;
+		if (Package->IsCppPackage()) return Path + "." + GetName();
 
 		const DObject* TopLevel = this;
 		while (TopLevel->GetOuter() && TopLevel->GetOuter() != Package)
 			TopLevel = TopLevel->GetOuter();
 		if (TopLevel->GetOuter() != Package) return GetName();
-		std::string Result = std::format("{}.{}", Package->GetPackagePath(), TopLevel->GetName());
+		std::string Result = std::format("{}.{}", Path.empty() ? Package->GetName() : Path, TopLevel->GetName());
 		if (this == TopLevel) return Result;
 
 		std::vector<std::string> Segments;
@@ -842,6 +826,7 @@ namespace Durin
 		// Defaults may load static assets whose serialized classes use canonical names.
 		// Publish intrinsic identities before either struct defaults or CDO constructors.
 		AttachCoreIntrinsicTypesToCppPackage();
+		GetTransientPackage();
 		std::vector<DStruct*> BatchStructs;
 		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
 		{

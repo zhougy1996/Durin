@@ -364,7 +364,7 @@ TEST(FSplineCurveTests, ImmutableSnapshotSupportsConcurrentReads)
 TEST(FSplineComponentTests, PublishesWorldSpaceSamplesAndRevisionFlags)
 {
 	InitializeDObjectSystem();
-	auto* Spline = Durin::NewObject<Durin::DSplineComponent>(nullptr, "Spline");
+	auto* Spline = Durin::NewObject<Durin::DSplineComponent>(Durin::GetTransientPackage(), "Spline");
 	const uint64 InitialRevision = Spline->GetSplineRevision();
 	Spline->SetSplinePoints({
 		MakePoint({0.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear),
@@ -472,7 +472,7 @@ TEST(FSplineEditingTests, ComponentHistoryRestoresPointsAcrossRecordedReorder)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, "PointRangeHistorySpline", EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	Tests::FTestEditorTransactorOwner History;
 	const auto Original = Spline->GetSplinePoints();
 	auto Changed = Original[0];
@@ -506,8 +506,8 @@ TEST(FSplineEditingTests, ReplayPublishesEachSplineOnceAfterBothCurvesAreRestore
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
-	TStrongObjectPtr<DSplineComponent> First(NewObject<DSplineComponent>(nullptr, "FirstCurve", EObjectFlags::Transactional));
-	TStrongObjectPtr<DSplineComponent> Second(NewObject<DSplineComponent>(nullptr, "SecondCurve", EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> First(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Second(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	auto Start = First->GetSplinePoints().front();
 	auto End = Start;
 	End.Position.y += 10;
@@ -543,7 +543,7 @@ TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, "ReflectedPointHistorySpline", EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	Tests::FTestEditorTransactorOwner History;
 	const auto Original = Spline->GetSplinePoints();
 	auto Changed = Original;
@@ -565,7 +565,7 @@ TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 TEST(FSplineComponentTests, DuplicateObjectPreservesPointsAndPublishesSnapshot)
 {
 	InitializeDObjectSystem();
-	auto* Source = Durin::NewObject<Durin::DSplineComponent>(nullptr, "SourceSpline");
+	auto* Source = Durin::NewObject<Durin::DSplineComponent>();
 	Durin::FSplinePoint First = MakePoint({2.0, 3.0, 4.0}, Durin::ESplineSegmentInterpolation::Cubic,
 		Durin::ESplineTangentMode::ManualBroken);
 	First.LeaveTangent = {20.0, 5.0, 0.0};
@@ -575,7 +575,7 @@ TEST(FSplineComponentTests, DuplicateObjectPreservesPointsAndPublishesSnapshot)
 	Source->SetSplinePoints({First, Second});
 	Source->SetClosedLoop(true);
 
-	auto* Duplicate = Durin::DuplicateObject(Source, nullptr, "DuplicateSpline").value();
+	auto* Duplicate = Durin::DuplicateObject(Source, Durin::GetTransientPackage(), "DuplicateSpline").value();
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Duplicate->GetSplinePoints(), Source->GetSplinePoints());
 	EXPECT_TRUE(Duplicate->IsClosedLoop());
@@ -591,7 +591,7 @@ TEST(FSplineComponentTests, DuplicateObjectPreservesPointsAndPublishesSnapshot)
 TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePaths)
 {
 	InitializeDObjectSystem();
-	auto* Spline = Durin::NewObject<Durin::DSplineComponent>(nullptr, "TransactionalSpline");
+	auto* Spline = Durin::NewObject<Durin::DSplineComponent>();
 	Spline->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear),
 		MakePoint({10.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear)});
 	const FSplineReflection Reflection = FSplineReflection::Resolve(Spline);
@@ -638,7 +638,7 @@ TEST(FSplineEditingTests, StructuralUndoAndRedoRestoreOrderAndInvalidateOldIndic
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, "RangeSpline", EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	const auto Before = Spline->GetSplinePoints();
 	{
 		Durin::FScopedTransaction Scope("Spline point edits");
@@ -820,7 +820,7 @@ TEST(FSplineMeshActorEditingTests, ActorModifyRestoresInputsAfterGeneratedCompon
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Level = NewObject<DLevel>(nullptr, "GeneratedTransactionLevel");
+	auto* Level = NewObject<DLevel>();
 	TStrongObjectPtr<DLevel> Root(Level);
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("GeneratedTransactionActor");
 	Actor->SetPathMesh(DStaticMesh::CreateDebugTriangle(Level));

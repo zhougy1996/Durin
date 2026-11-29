@@ -12,7 +12,7 @@ TEST(FPythonRuntimeUnavailableTests, KeepsNativeEditorHostsUsableWithoutAnInterp
     ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("Engine"));
     ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("DurinEd"));
     ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("DurinPython"));
-    Durin::TStrongObjectPtr<Durin::DEditorEngine> Host(Durin::NewObject<Durin::DEditorEngine>(nullptr, {}));
+    Durin::TStrongObjectPtr<Durin::DEditorEngine> Host(Durin::NewObject<Durin::DEditorEngine>());
     ASSERT_NO_THROW(Durin::FEditorEngineTestAccess::StartEditor(*Host));
     EXPECT_NE(Host->GetEditorSubsystem<Durin::DEditorToolSubsystem>(), nullptr);
     Durin::FPythonRuntime Runtime;

@@ -1,4 +1,5 @@
 #include "MaterialGraph.h"
+#include "DObject/Package.h"
 #include "MaterialExpressionParameters.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -48,7 +49,7 @@ namespace Durin::MaterialEditor
 		{
 			const auto It = std::ranges::find(Expressions, Id, [](const auto& Expression) { return Expression->Id; });
 			const auto& Position = Positions.at(Id);
-			const auto Duplicated = DuplicateObject(It->Get(), nullptr, NAME_None);
+			const auto Duplicated = DuplicateObject(It->Get(), GetTransientPackage(), NAME_None);
 			if (!Duplicated)
 			{
 				if (OutError) *OutError = ToString(Duplicated.error());
@@ -156,7 +157,7 @@ namespace Durin::MaterialEditor
 			std::vector<FGuid> Generated;
 			for (const auto& Entry : Payload.Nodes)
 			{
-				const auto Duplicated = DuplicateObject(Entry.Expression.Get(), nullptr, NAME_None);
+				const auto Duplicated = DuplicateObject(Entry.Expression.Get(), GetTransientPackage(), NAME_None);
 				if (!Duplicated) return std::unexpected(RejectCommand(ToString(Duplicated.error())));
 				TStrongObjectPtr<DMaterialExpression> Expression(*Duplicated);
 				do Expression->Id = FGuid::NewGuid(); while (!UsedIds.insert(Expression->Id).second);

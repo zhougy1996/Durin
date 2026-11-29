@@ -1,4 +1,5 @@
 #include "ExplicitMaterialProgramTestFixture.h"
+#include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "Materials/ObjectCacheContext.h"
 
@@ -19,9 +20,9 @@ namespace
 TEST(FMaterialDependencyTests, ScopedResultsSurviveLaterQueriesAndFilterRetiredMaterials)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "CacheBase");
-	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CacheChild");
-	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CacheLeaf");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Child));
 	const auto Expected = LegacyDependents(Base);
@@ -60,19 +61,19 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Base = NewObject<DMaterial>(nullptr, "IndexedBase");
-	auto* Other = NewObject<DMaterial>(nullptr, "IndexedOther");
+	auto* Base = NewObject<DMaterial>();
+	auto* Other = NewObject<DMaterial>();
 	AddToRoot(Base);
 	AddToRoot(Other);
-	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "IndexedChild");
-	auto* Leaf = NewObject<DMaterialInstanceConstant>(nullptr, "IndexedLeaf");
+	auto* Child = NewObject<DMaterialInstanceConstant>();
+	auto* Leaf = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Child));
 	std::vector<DObject*> Unrelated;
-	for (uint32 I = 0; I < 512; ++I) Unrelated.push_back(NewObject<DObject>(nullptr, NAME_None));
+	for (uint32 I = 0; I < 512; ++I) Unrelated.push_back(NewObject<DObject>());
 	for (uint32 I = 0; I < 32; ++I)
 	{
-		auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, NAME_None);
+		auto* Instance = NewObject<DMaterialInstanceConstant>();
 		ASSERT_TRUE(Instance->SetParentEditorOnly(Other));
 		Unrelated.push_back(Instance);
 	}
@@ -114,7 +115,7 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(RetiredChild.ResolveObjectPtr(), nullptr);
 	EXPECT_TRUE(GetLoadedDirectMaterialChildren(Base).empty());
-	auto* Replacement = NewObject<DMaterialInstanceConstant>(nullptr, "IndexedReplacement");
+	auto* Replacement = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Replacement->SetParentEditorOnly(Base));
 	const auto Children = GetLoadedDirectMaterialChildren(Base);
 	ASSERT_EQ(Children.size(), 1u);
@@ -132,9 +133,9 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 TEST(FMaterialDependencyTests, ScopedQueriesPreserveExcludedAncestorsAndCorruptCycles)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "CacheCycleBase");
-	auto* Middle = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CacheCycleMiddle");
-	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CacheCycleLeaf");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	auto* Middle = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Middle->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Middle));
 	Durin::MarkAsGarbage(Middle);
@@ -162,10 +163,10 @@ TEST(FMaterialDependencyTests, ScopedQueriesPreserveExcludedAncestorsAndCorruptC
 TEST(FMaterialDependencyTests, CanonicalParentChainDefinesDependencySemantics)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "DependencyBase");
-	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>(nullptr, "DependencyUnrelated");
-	auto* Direct = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "DependencyDirect");
-	auto* Transitive = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "DependencyTransitive");
+	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>();
+	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>();
+	auto* Direct = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Transitive = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Direct->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Transitive->SetParentEditorOnly(Direct));
 
@@ -188,10 +189,10 @@ TEST(FMaterialDependencyTests, CanonicalParentChainDefinesDependencySemantics)
 TEST(FMaterialDependencyTests, CorruptParentCycleTerminatesDependencyQueries)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>(nullptr, "CycleGuardUnrelated");
-	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleGuardFirst");
-	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleGuardSecond");
-	auto* Third = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleGuardThird");
+	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>();
+	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Third = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::FProperty* ParentProperty = First->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
 	auto* ObjectParentProperty = static_cast<Durin::FObjectProperty*>(ParentProperty);
@@ -223,11 +224,11 @@ TEST(FMaterialDependencyTests, CorruptParentCycleTerminatesDependencyQueries)
 TEST(FMaterialDependencyTests, LoadedQueriesSeparateDirectChildrenFromTransitiveDependents)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "LoadedQueryBase");
-	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>(nullptr, "LoadedQueryUnrelated");
-	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "LoadedQueryFirst");
-	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "LoadedQuerySecond");
-	auto* Other = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "LoadedQueryOther");
+	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>();
+	Durin::DMaterial* Unrelated = Durin::NewObject<Durin::DMaterial>();
+	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Other = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(First->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Second->SetParentEditorOnly(First));
 	ASSERT_TRUE(Other->SetParentEditorOnly(Unrelated));
@@ -260,10 +261,10 @@ TEST(FMaterialDependencyTests, LoadedQueriesSeparateDirectChildrenFromTransitive
 TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "EditNotificationBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "EditNotificationInstance");
-	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "EditNotificationChild");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Instance));
 
@@ -309,11 +310,11 @@ TEST(FMaterialDependencyTests, InstancePropertyEditPublishesDependentsOnce)
 TEST(FMaterialDependencyTests, ParameterNotificationsFollowCompleteDependentPublication)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "NotificationOrderBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "NotificationOrderInstance");
-	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "NotificationOrderChild");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Instance));
 	const auto InstanceVersion = Instance->GetRenderChangeCount();
@@ -354,9 +355,9 @@ TEST(FMaterialDependencyTests, ParameterNotificationsFollowCompleteDependentPubl
 TEST(FMaterialDependencyTests, LoadedQueriesFilterGarbageAndReturnGenerationSafeHandles)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "FilteredQueryBase");
-	auto* Live = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FilteredQueryLive");
-	auto* Garbage = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FilteredQueryGarbage");
+	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>();
+	auto* Live = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Garbage = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Live->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Garbage->SetParentEditorOnly(Base));
 	const Durin::FObjectKey GarbageHandle = Durin::FObjectKey(Garbage);
@@ -371,7 +372,7 @@ TEST(FMaterialDependencyTests, LoadedQueriesFilterGarbageAndReturnGenerationSafe
 	Durin::AddToRoot(Live);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::ResolveObjectKey(GarbageHandle), nullptr);
-	auto* Replacement = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FilteredQueryReplacement");
+	auto* Replacement = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	const Durin::FObjectKey ReplacementHandle = Durin::FObjectKey(Replacement);
 	EXPECT_NE(ReplacementHandle, GarbageHandle);
 	EXPECT_EQ(Durin::ResolveObjectKey(GarbageHandle), nullptr);
@@ -387,12 +388,12 @@ TEST(FMaterialDependencyTests, LoadedQueriesFilterGarbageAndReturnGenerationSafe
 TEST(FMaterialDependencyTests, ReentrantParentEditUsesFreshBatchAndCompletesSynchronously)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "ReentrantBase");
-	auto* Other = Durin::NewObject<Durin::DMaterial>(nullptr, "ReentrantOther");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	auto* Other = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	Other->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "ReentrantInstance");
-	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "ReentrantLeaf");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance));
 	const auto Before = Leaf->GetRenderChangeCount();
@@ -423,10 +424,10 @@ TEST(FMaterialDependencyTests, ReentrantParentEditUsesFreshBatchAndCompletesSync
 TEST(FMaterialDependencyTests, NotificationMayRetireLaterRecipientWithoutDanglingPointers)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "RetireNotificationBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "RetireNotificationInstance");
-	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "RetireNotificationLeaf");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Leaf = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance));
 	const Durin::FObjectKey LeafKey(Leaf);
@@ -449,11 +450,11 @@ TEST(FMaterialDependencyTests, NotificationMayRetireLaterRecipientWithoutDanglin
 TEST(FMaterialDependencyTests, DependencyCacheDoesNotApplyPropertyResolutionDepthLimit)
 {
 	InitializeDObjectSystem();
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "DeepQueryBase");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	std::vector<Durin::DMaterialInterface*> Chain{Base};
 	for (uint32 I = 0; I < Durin::MaterialMaximumParentDepth + 2; ++I)
 	{
-		auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, Durin::FName(std::format("DeepQuery{}", I).c_str()));
+		auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Durin::FName(std::format("DeepQuery{}", I).c_str()));
 		auto* Parent = static_cast<Durin::FObjectProperty*>(Child->GetClass()->FindPropertyByName("Parent"));
 		Parent->SetObjectPropertyValue(Child, Chain.back());
 		Child->RefreshReloadedAssetBindings();

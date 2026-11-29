@@ -192,7 +192,7 @@ namespace Durin::AssetForge::Builtins
 			if (const auto Valid = Settings.Validate(); !Valid)
 				return std::unexpected(FormatStaticMeshImportSettingsError(Valid.error()));
 			std::filesystem::path PackagePath;
-			if (auto* Package = Mesh.GetPackage())
+			if (auto* Package = Mesh.GetPackage(); Package && Package->IsAssetPackage())
 			{
 				auto Resolved = FMountPaths::ResolveAssetPath(Package->GetPackagePath(), EMountPathExistence::AllowMissing);
 				if (!Resolved) return std::unexpected(std::string("Cannot resolve StaticMesh package mount."));
@@ -508,7 +508,7 @@ namespace Durin::AssetForge::Builtins
 		std::error_code Error;
 		const auto Path = std::filesystem::absolute(FilePath, Error).lexically_normal();
 		if (Error) return std::unexpected("Cannot resolve StaticMesh source path: " + Error.message());
-		auto* Mesh = NewObject<DStaticMesh>(Outer, ObjectName);
+		auto* Mesh = NewObject<DStaticMesh>(Outer ? Outer : GetTransientPackage(), ObjectName);
 		if (!Mesh) return std::unexpected(std::string("Cannot create StaticMesh object."));
 		if (auto Imported = ImportFromFilename(*Mesh, {}, ESourceHintBase::Absolute, Settings, Path); !Imported)
 		{

@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "MaterialCompileFailureTestSupport.h"
 #include "MaterialResourceTestSupport.h"
@@ -18,7 +19,7 @@ namespace
 		-> Durin::DMaterial*
 	{
 		auto* Material = Durin::NewObject<Durin::DMaterial>(
-			Outer, std::forward<TName>(Name));
+			Outer ? Outer : Durin::GetTransientPackage(), std::forward<TName>(Name));
 		if (!Material) return nullptr;
 		if (BlendMode != Durin::EMaterialBlendMode::Opaque)
 		{
@@ -264,7 +265,7 @@ TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(nullptr, "ChangingContract");
 	ASSERT_NE(Base, nullptr);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "DormantOverride");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.3, 0.8)));
@@ -379,12 +380,9 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(
 		nullptr, "CanonicalProxyBase");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-		nullptr, "CanonicalProxyInstance");
-	auto* BaseTexture = Durin::NewObject<Durin::DTexture2D>(
-		nullptr, "CanonicalProxyBaseTexture");
-	auto* OverrideTexture = Durin::NewObject<Durin::DTexture2D>(
-		nullptr, "CanonicalProxyOverrideTexture");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* BaseTexture = Durin::NewObject<Durin::DTexture2D>();
+	auto* OverrideTexture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const auto TextureForUsage = [=](
 		Durin::ETextureUsage, bool bOverride) {
@@ -619,8 +617,8 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclarations)
 {
 	FRenderSceneHarness Harness;
-	auto* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "EditedTemplate");
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "EditedTemplateTexture");
+	auto* Base = Durin::NewObject<Durin::DMaterial>();
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto Definitions = Durin::AssetForge::Builtins::MakePBRMaterialParameterDefinitions();
 	for (auto& Definition : Definitions)
 	{
@@ -662,7 +660,7 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(nullptr, "NonFiniteTemplate");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "NonFiniteOverride");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	auto Proxy = Instance->GetRenderProxy();
 	const auto Initial = CaptureMaterialProxy(Proxy);
@@ -762,7 +760,7 @@ TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMulti
 	for (uint32 Index = 0; Index < ChainLength; ++Index)
 	{
 		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-			nullptr,
+			Durin::GetTransientPackage(),
 			Durin::FName(std::format("ProxyChainInstance{}", Index)));
 		ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
 		Chain.push_back(Instance);
@@ -832,8 +830,7 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(
 		nullptr, "ProxyLifetimeBase");
-	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-		nullptr, "ProxyLifetimeSource");
+	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
 		Durin::FVector3(0.3, 0.5, 0.7)));
@@ -843,7 +840,7 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 
 	auto* Duplicate = Durin::Cast<Durin::DMaterialInstance>(
 		Durin::DuplicateObject(
-			Source, nullptr, "ProxyLifetimeDuplicate").value());
+			Source, Durin::GetTransientPackage(), "ProxyLifetimeDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
 	Durin::FMaterialRenderProxyRef DuplicateProxy =
 		Duplicate->GetRenderProxy();
@@ -911,7 +908,7 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 	for (uint32 Index = 0; Index < ChainLength; ++Index)
 	{
 		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-			nullptr,
+			Durin::GetTransientPackage(),
 			Durin::FName(std::format("ProxyInterleavedChain{}", Index)));
 		ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
 		Chain.push_back(Instance);
@@ -1114,7 +1111,7 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "FailedCompileProxyRoot");
 	ASSERT_NE(Root, nullptr);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FailedCompileProxyInstance");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (Durin::DMaterialInterface* Owner : {static_cast<Durin::DMaterialInterface*>(Instance), static_cast<Durin::DMaterialInterface*>(Root)})
@@ -1199,8 +1196,8 @@ TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextur
 	ASSERT_NE(Root, nullptr);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
 	ASSERT_NE(Dynamic, nullptr);
-	auto* Asset = NewObject<DTexture2D>(nullptr, "BoundTextureAsset");
-	auto* External = NewObject<DTexture2D>(nullptr, "ExternalTextureSource");
+	auto* Asset = NewObject<DTexture2D>();
+	auto* External = NewObject<DTexture2D>();
 	{
 		const FMaterialParameterInfo Info{.Name = AssetForge::Builtins::MaterialParameters::BaseColorTextureName()};
 		const auto AssetRef = Asset->GetTextureReferenceRHI();
@@ -1237,11 +1234,11 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 	using namespace Durin;
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "UnifiedTextureValues");
-	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "UnifiedTextureInstance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
 	ASSERT_TRUE(Dynamic);
-	auto* Texture = NewObject<DTexture2D>(nullptr, "UnifiedTextureResource");
+	auto* Texture = NewObject<DTexture2D>();
 	{
 		const auto Id = Root->FindParameterDefinition(AssetForge::Builtins::MaterialParameters::BaseColorTextureName())->Id;
 		const auto Authored = FMaterialParameterValue::MakeTexture(Texture, {}, EMaterialTextureFallback::Black);

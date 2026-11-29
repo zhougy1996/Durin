@@ -66,7 +66,7 @@ namespace
 		std::vector<FGuid> Sources;
 		auto CaptureNode(DMaterialExpression& Expression) -> void
 		{
-			auto* Copy = DuplicateObject(&Expression, nullptr, NAME_None).value();
+			auto* Copy = DuplicateObject(&Expression, Durin::GetTransientPackage(), NAME_None).value();
 			VisitStoredMaterialInputs(*Copy, [&](FMaterialExpressionInput& Input) {
 				Sources.push_back(Input.GetExpressionId());
 				Input.Expression.Reset();
@@ -144,7 +144,7 @@ namespace
 
 	auto MakeExpandedGraphMaterial(const char* Name) -> DMaterial*
 	{
-		DMaterial* Material = NewObject<DMaterial>(nullptr, Name);
+		DMaterial* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), Name);
 		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)
 			|| !DMaterialGraph::Create(*Material)->Layout({}, false)) return nullptr;
 		return Material;

@@ -89,7 +89,7 @@ namespace
 		}
 		auto MakeHost() -> DEditorEngine*
 		{
-			auto* Host = NewObject<DEditorEngine>(nullptr, {});
+			auto* Host = NewObject<DEditorEngine>();
 			Hosts.emplace_back(Host);
 			EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			return Host;

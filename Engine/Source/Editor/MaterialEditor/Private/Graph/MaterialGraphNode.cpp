@@ -1,4 +1,5 @@
 #include "Graph/MaterialGraphCatalog.h"
+#include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "MaterialGraphCommands.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -82,7 +83,7 @@ namespace Durin::MaterialEditor
 				Port.Name = std::move(NewName);
 				return SetFunctionPort(std::move(Port), bShouldTransact);
 			}
-			const auto Duplicated = DuplicateObject(Expression, nullptr, NAME_None);
+			const auto Duplicated = DuplicateObject(Expression, GetTransientPackage(), NAME_None);
 			if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 			TStrongObjectPtr<DMaterialExpression> Draft(Cast<DMaterialExpression>(*Duplicated));
 			Draft->SetEditableName(std::move(NewName));
@@ -114,7 +115,7 @@ namespace Durin::MaterialEditor
 				return EditExpressions(*Function, Recording, "Rename Function Port", {&Expression, 1},
 					[&] { Target->Name = std::move(Port.Name); });
 			}
-			const auto Duplicated = DuplicateObject(Expression, nullptr, NAME_None);
+			const auto Duplicated = DuplicateObject(Expression, GetTransientPackage(), NAME_None);
 			if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 			TStrongObjectPtr<DMaterialExpression> Draft(Cast<DMaterialExpression>(*Duplicated));
 			*GetTerminalPort(Draft.Get()) = std::move(Port);
@@ -147,7 +148,7 @@ namespace Durin::MaterialEditor
 					return EditExpressions(*Owner, Recording, "Edit Constant Expression", std::array{Expression},
 						[&] { Constant->Value = NewValue; });
 				}
-				TStrongObjectPtr<T> Replacement(NewObject<T>(nullptr, NAME_None));
+				TStrongObjectPtr<T> Replacement(NewObject<T>());
 				Replacement->Id = Expression->Id;
 				Replacement->Value = NewValue;
 				return CommitExpressionReplacement(*Owner, *Replacement, Recording);
@@ -172,7 +173,7 @@ namespace Durin::MaterialEditor
 		if (Dimension != EMaterialTextureDimension::Texture2D && Dimension != EMaterialTextureDimension::TextureCube)
 			return RejectCommand("Unknown texture dimension.");
 		if (Parameter->DefaultValue.Dimension == Dimension) return {.Status = EMaterialGraphCommandStatus::NoChange};
-		const auto Copy = DuplicateObject(Parameter, nullptr, NAME_None);
+		const auto Copy = DuplicateObject(Parameter, GetTransientPackage(), NAME_None);
 		if (!Copy) return RejectCommand(ToString(Copy.error()));
 		TStrongObjectPtr<DMaterialExpressionTextureParameter> Draft(*Copy);
 		auto& Value = Draft->DefaultValue;

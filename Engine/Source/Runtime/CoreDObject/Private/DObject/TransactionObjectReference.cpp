@@ -1,6 +1,7 @@
 #include "DObject/TransactionObjectReference.h"
 
 #include "DObject/Object.h"
+#include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -11,7 +12,7 @@ namespace Durin
 	auto CanTransactObject(const DObject& Object) -> bool
 	{
 		if (!IsValid(&Object) || !Object.GetClass()) return false;
-		if (!Object.IsTemplateObject()) return true;
+		if (!Object.IsTemplateObject()) return Object.GetOuter() || Object.IsA(DPackage::StaticClass());
 		if (!Object.HasAnyObjectFlags(EObjectFlags::Transactional)) return false;
 		const DObject* Root = &Object;
 		while (Root->HasAnyObjectFlags(EObjectFlags::DefaultSubobject))

@@ -87,9 +87,9 @@ namespace
             ASSERT_TRUE(FModuleManager::Get().LoadModule("DurinEd"));
             ASSERT_TRUE(FModuleManager::Get().LoadModule("ContentBrowser"));
             Python = &FModuleManager::LoadModuleChecked<FDurinPythonModule>("DurinPython");
-            BrowserSource = NewObject<FPythonBrowserSource>(nullptr, {});
+            BrowserSource = NewObject<FPythonBrowserSource>();
             BrowserSource->Initialize(); BrowserSource->SetDataSink(&BrowserSink);
-            Host = NewObject<DEditorEngine>(nullptr, {});
+            Host = NewObject<DEditorEngine>();
             ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
             Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>(); ASSERT_NE(Tools, nullptr);
             Panel = std::make_unique<FPythonScriptPanel>(*Host);
@@ -105,7 +105,7 @@ namespace
         auto RestartHostWithoutPanel() -> void
         {
             Panel.reset(); Host->PreExit(); MarkObjectHierarchyAsGarbage(Host.Get()); Host.Reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
-            Host = NewObject<DEditorEngine>(nullptr, {});
+            Host = NewObject<DEditorEngine>();
             ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
             Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
             ASSERT_NE(Tools, nullptr);

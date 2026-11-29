@@ -242,7 +242,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			MapSrgbReferenceThroughDisplay(SourceColors[FaceIndex]);
 	}
 	auto* OcclusionMesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* OcclusionMaterial = Durin::NewObject<Durin::DMaterial>(nullptr, "SkyBoxOcclusionMaterial");
+	auto* OcclusionMaterial = Durin::NewObject<Durin::DMaterial>();
 	const auto OcclusionMaterialValidation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*OcclusionMaterial);
 	ASSERT_TRUE(OcclusionMaterialValidation);
 	Durin::FMaterialStaticProperties OcclusionProperties;
@@ -253,7 +253,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 		std::span<Durin::DObject* const>(&OcclusionMaterialCompilationObject, 1));
 	ASSERT_TRUE(OcclusionMaterial->GetMaterialCompileStatus().IsCurrent());
-	auto* OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "SkyBoxOcclusionMesh");
+	auto* OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
 	OcclusionComponent->SetStaticMesh(OcclusionMesh);
 	OcclusionComponent->SetMaterial(OcclusionMaterial);
 	auto OcclusionProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
@@ -643,7 +643,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto* Sphere = LoadObject<DStaticMesh>(Path);
 			ASSERT_NE(Sphere, nullptr);
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);
-			auto* Material = NewObject<DMaterial>(nullptr, "SkyDomePrototype");
+			auto* Material = NewObject<DMaterial>();
 			FMaterialRootInputs Outputs;
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({0.f, 4.f, 0.f});
 			ASSERT_TRUE(Material->SetMaterialExpressions({}, Outputs));
@@ -653,7 +653,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto SkyProperties = Material->GetStaticProperties();
 			SkyProperties.bIsSky = true;
 			ASSERT_TRUE(Material->SetStaticProperties(SkyProperties));
-			auto* Triangle = NewObject<DStaticMeshComponent>(nullptr, "MarkedSkyTriangle");
+			auto* Triangle = NewObject<DStaticMeshComponent>();
 			Triangle->SetStaticMesh(OcclusionMesh);
 			Triangle->SetMaterial(Material);
 			const FPrimitiveComponentId TriangleId(3);
@@ -672,7 +672,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			}
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, TriangleId);
 			FlushRenderingCommands();
-			auto* Dome = NewObject<DStaticMeshComponent>(nullptr, "SkyDomeInterior");
+			auto* Dome = NewObject<DStaticMeshComponent>();
 			Dome->SetStaticMesh(Sphere);
 			Dome->SetMaterial(Material);
 			auto Proxy = Dome->CreateSceneProxy();
@@ -693,7 +693,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto* CubeParent = LoadObject<DMaterial>(MaterialPath);
 			ASSERT_NE(CubeParent, nullptr);
 			ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
-			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>(nullptr, "CubeSkyMaterial");
+			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>();
 			ASSERT_NE(CubeMaterial, nullptr);
 			ASSERT_TRUE(CubeMaterial->SetParentEditorOnly(CubeParent));
 			ASSERT_TRUE(CubeMaterial->SetTextureParameterValue("SkyTexture", HdrCubeResult.Asset));
@@ -721,7 +721,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			ASSERT_TRUE(MaterialDrawn);
 			ExpectRgbNear(MaterialPixels, 17, 8, 8, HdrSourceColors[0], 12);
 			ExpectRgbNear(EditorPixels, 17, 8, 8, HdrSourceColors[0], 12);
-			auto* UVMaterial = NewObject<DMaterial>(nullptr, "SkydomeUVProbe");
+			auto* UVMaterial = NewObject<DMaterial>();
 			auto* UV = NewObject<DMaterialExpressionTextureCoordinates>(UVMaterial, "DomeUV");
 			auto* RGB = NewObject<DMaterialExpressionAppendVector>(UVMaterial, "UVColor");
 			UV->Id = FGuid::NewGuid();
@@ -906,7 +906,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
     EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { GDynamicRHI->RHIBeginFrame_RenderThread(Cmd); });
     auto SceneOwner=Renderer.CreateScene();
     auto& Scene=static_cast<FScene&>(*SceneOwner);
-    auto* World=NewObject<DWorld>(nullptr,"DynamicSkyWorld");
+    auto* World=NewObject<DWorld>();
     AddToRoot(World);
     EXPECT_NO_THROW(World->InitializeSubsystems());
     World->SetRenderScene(&Scene);
@@ -915,7 +915,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
     auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
     auto OtherSceneOwner=Renderer.CreateScene();
     auto& OtherScene=static_cast<FScene&>(*OtherSceneOwner);
-    auto* OtherWorld=NewObject<DWorld>(nullptr,"OtherSkyWorld");
+    auto* OtherWorld=NewObject<DWorld>();
     AddToRoot(OtherWorld); EXPECT_NO_THROW(OtherWorld->InitializeSubsystems());
     OtherWorld->SetRenderScene(&OtherScene);
     EXPECT_TRUE(OtherWorld->SetCurrentLevel(NewObject<DLevel>(OtherWorld,"OtherSkyLevel")));

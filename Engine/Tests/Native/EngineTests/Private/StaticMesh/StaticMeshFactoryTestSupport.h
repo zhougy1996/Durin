@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 
 #include "Asset/PackageSerialization.h"
@@ -30,7 +31,7 @@ namespace Durin::AssetForge::Builtins
 			return {false, std::move(Error), nullptr};
 		}
 		auto* Factory = NewObject<DStaticMeshFactory>(
-			nullptr, "StaticMeshTestFactory", EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 		Factory->SetImportSettings(Settings);
 		std::string ImportedError;
 		Durin::FFeedbackContext ImportedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {

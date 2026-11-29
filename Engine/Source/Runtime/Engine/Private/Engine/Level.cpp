@@ -301,7 +301,7 @@ namespace Durin
 		// Freeze the fallback label of a legacy object before changing its internal name.
 		const bool bFreezeLabel = Actor->ActorLabel.empty();
 		if (bFreezeLabel) Actor->ActorLabel = Actor->GetActorLabel();
-		if (!Actor->Rename(Name, Flags))
+		if (!Actor->Rename(Name, nullptr, Flags))
 		{
 			if (bFreezeLabel) Actor->ActorLabel.clear();
 			return false;
@@ -336,8 +336,7 @@ namespace Durin
 	auto DLevel::IsActorNameAvailable(FName Name, const AActor* IgnoredActor) const -> bool
 	{
 		if (Name.IsNone()) return false;
-		const auto Objects = GDObjectArray.GetObjectsWithOuter(this, EObjectQueryScope::LiveOnly);
-		return std::ranges::none_of(Objects, [&](DObject* Object) { return Object != IgnoredActor && Object->GetFName() == Name; });
+		return GDObjectArray.IsObjectNameAvailable(this, Name, IgnoredActor);
 	}
 
 	auto DLevel::ResolveActorName(FName RequestedName, ESpawnActorNameMode NameMode, const AActor* IgnoredActor) const -> FName

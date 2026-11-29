@@ -10,6 +10,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "DObject/Package.h"
 #include "DObject/Property.h"
 #include "DObject/TransactionObjectEvent.h"
 
@@ -36,11 +37,8 @@ namespace Durin::Private
 
 		auto Reserve(const DMaterialExpression& Expression) -> FName
 		{
-			// Game-thread allocation also keeps new names distinct from expressions
-			// temporarily detached by transaction replay.
-			static uint64 NextSuffix = 0;
 			FName Candidate;
-			do { Candidate = FName(std::format("{}_{}", Expression.GetClass()->GetName(), NextSuffix++)); }
+			do { Candidate = MakeUniqueObjectName(Expression.GetOuter(), Expression.GetClass()); }
 			while (!Occupied.insert(Candidate).second);
 			return Candidate;
 		}
@@ -101,11 +99,7 @@ namespace Durin
 		{
 			auto* Expression = Cast<DMaterialExpression>(Child);
 			if (!Expression || Members.contains(Expression)) continue;
-			Expression->SetOuterPrivate(nullptr);
-			// Independent graphs can detach identically named exports at the root.
-			// Give this instance a private Outer so both keep their recorded names.
-			if (Expression->GetOuter())
-				Expression->SetOuterPrivate(NewObject<DObject>(nullptr, NAME_None));
+			require(Expression->Rename(NAME_None, GetTransientPackage(), ERenameFlags::DoNotDirty));
 		}
 		for (const auto& Expression : Expressions)
 		{
@@ -255,7 +249,7 @@ namespace Durin
 			if (!Names) Names.emplace(Owner);
 			// Rename still checks siblings in the draft's current Outer.
 			if (DraftOuters.insert(Expression->GetOuter()).second) Names->IncludeOuter(Expression->GetOuter());
-			require(Expression->Rename(Names->Reserve(*Expression), ERenameFlags::DoNotDirty));
+			require(Expression->Rename(Names->Reserve(*Expression), nullptr, ERenameFlags::DoNotDirty));
 			Expression->SetOuterPrivate(&Owner);
 			check(Expression->GetOuter() == &Owner);
 		}
@@ -311,7 +305,7 @@ namespace Durin::Private
 		std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs* Root) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
-		TStrongObjectPtr<DObject> Staging(NewObject<DObject>(nullptr, "MaterialExpressionApply"));
+		TStrongObjectPtr<DObject> Staging(NewObject<DObject>());
 		FMaterialExpressionCollection Copies;
 		Copies.Expressions.reserve(Expressions.size());
 		FExpressionObjectNames Names(Owner);
@@ -354,8 +348,8 @@ namespace Durin::Private
 		for (auto& Expression : Collection.Expressions)
 			if (Expression)
 			{
+				require(Expression->Rename(NAME_None, GetTransientPackage(), ERenameFlags::DoNotDirty));
 				Expression->MarkAsGarbage();
-				Expression->SetOuterPrivate(nullptr);
 			}
 		for (auto& Expression : Copies.Expressions) Expression->SetOuterPrivate(&Owner);
 		Collection = std::move(Copies);

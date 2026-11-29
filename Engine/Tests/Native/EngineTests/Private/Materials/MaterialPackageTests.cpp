@@ -1,4 +1,5 @@
 #include "MaterialResourceTestSupport.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -192,8 +193,8 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Switch);
@@ -221,8 +222,8 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto AddSwitch = [&](FName Name) {
 		auto& Node = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
@@ -337,7 +338,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	EXPECT_FALSE(ContainsSerializedField(Linker, "ExpressionOutputs"));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "Program"));
 	EXPECT_FALSE(ContainsSerializedField(Linker, "FunctionCalls"));
-	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, nullptr, "DuplicatedExpressions").value());
+	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "DuplicatedExpressions").value());
 	ASSERT_NO_FATAL_FAILURE(CheckGraph(Duplicate));
 	ASSERT_TRUE(Duplicate->GetEditorOnlyData());
 	EXPECT_NE(Duplicate->GetEditorOnlyData(), Material->GetEditorOnlyData());
@@ -482,7 +483,7 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Base->GetPackage(), "Overrides");
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .25f));
-	auto* Copy = Cast<DMaterialInstance>(DuplicateObject(Instance, nullptr, "CopiedOverrides").value());
+	auto* Copy = Cast<DMaterialInstance>(DuplicateObject(Instance, Durin::GetTransientPackage(), "CopiedOverrides").value());
 	ASSERT_NE(Copy, nullptr);
 	ASSERT_TRUE(Copy->GetEditorOnlyData());
 	EXPECT_NE(Copy->GetEditorOnlyData(), Instance->GetEditorOnlyData());
@@ -553,9 +554,9 @@ TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsF
 	ASSERT_TRUE(FPackagePath::TryCreate("/MakeOutputVersion/Function", Path));
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
-	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Make(NewObject<DMaterialExpressionMakeMaterialAttributes>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Make(NewObject<DMaterialExpressionMakeMaterialAttributes>());
 	Make->Id = FGuid::NewGuid();
-	TStrongObjectPtr<DMaterialExpressionScalarConstant> Value(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionScalarConstant> Value(NewObject<DMaterialExpressionScalarConstant>());
 	Value->Id = FGuid::NewGuid();
 	Value->Value = .375f;
 	Make->Roughness = {Value.Get()};
@@ -619,9 +620,9 @@ TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
 
-	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionSetMaterialAttributes> Set(NewObject<DMaterialExpressionSetMaterialAttributes>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionFunctionInput> Input(NewObject<DMaterialExpressionFunctionInput>());
+	TStrongObjectPtr<DMaterialExpressionSetMaterialAttributes> Set(NewObject<DMaterialExpressionSetMaterialAttributes>());
+	TStrongObjectPtr<DMaterialExpressionFunctionOutput> Output(NewObject<DMaterialExpressionFunctionOutput>());
 	Input->Id = FGuid::NewGuid();
 	Input->Port = Function->GetFunctionSignature().Inputs.front();
 	Set->Id = FGuid::NewGuid();
@@ -703,7 +704,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	const auto CosineId = Cosine.Id;
 	const auto StepId = Step.Id;
 	const auto SourceId = Source.Id;
-	auto* Mask = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	auto* Mask = NewObject<DMaterialExpressionComponentMask>();
 	const auto MaskId = Mask->Id = FGuid::NewGuid();
 	Mask->Input = {&Source};
 	Mask->SetChannels({true, false, true, false});
@@ -748,7 +749,7 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 		{
 			EXPECT_EQ(Function->GetFunctionSignature(), ExpectedSignature);
 			EXPECT_EQ(Function->GetExpressionCollection().Expressions.size(), ExpectedExpressionCount);
-			auto* Copy = Cast<DMaterialFunction>(DuplicateObject(Function, nullptr, NAME_None).value());
+			auto* Copy = Cast<DMaterialFunction>(DuplicateObject(Function, Durin::GetTransientPackage(), NAME_None).value());
 			ASSERT_NE(Copy, nullptr);
 			EXPECT_EQ(Copy->GetExpressionCollection().Expressions.size(), Function->GetExpressionCollection().Expressions.size());
 			EXPECT_EQ(Copy->GetFunctionSignature(), ExpectedSignature);
@@ -822,7 +823,7 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Packed(NewObject<DMaterialExpressionMakeMaterialAttributes>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Packed(NewObject<DMaterialExpressionMakeMaterialAttributes>());
 	Packed->Id = FGuid::NewGuid();
 	for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		*Packed->GetExpressionInputForProperty(Field.Property) = Graph.Outputs.Get(Field.Property).Connection;

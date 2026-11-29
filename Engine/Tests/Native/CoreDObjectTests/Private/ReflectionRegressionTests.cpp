@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -56,7 +57,7 @@ namespace
 TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConstructionAndIdentityRegistration)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Outer(NewObject<DObject>(nullptr, "PostInitOuter"));
+	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
 	TStrongObjectPtr<DPostInitProbe> Object(NewObject<DPostInitProbe>(Outer.Get(), "PostInitObject"));
 	ASSERT_TRUE(Object); EXPECT_EQ(Object->Calls, 1u); EXPECT_EQ(Object->ObservedValue, 37);
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
@@ -71,12 +72,12 @@ TEST(FCoreDObjectReflectionRegressionTests, ThrowingPostInitPropertiesRetiresReg
 	const auto Destroyed = DPostInitProbe::Destroyed;
 	struct FReset { ~FReset() { DPostInitProbe::bThrow = false; } } Reset;
 	DPostInitProbe::bThrow = true;
-	EXPECT_THROW(NewObject<DPostInitProbe>(nullptr, "FailedPostInit"), std::runtime_error);
+	EXPECT_THROW(NewObject<DPostInitProbe>(Durin::GetTransientPackage(), "FailedPostInit"), std::runtime_error);
 	const auto FailedKey = DPostInitProbe::LastKey;
 	EXPECT_EQ(ResolveObjectKey(FailedKey), nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(DPostInitProbe::Destroyed, Destroyed + 1);
 	DPostInitProbe::bThrow = false;
-	TStrongObjectPtr<DPostInitProbe> Retry(NewObject<DPostInitProbe>(nullptr, "FailedPostInit"));
+	TStrongObjectPtr<DPostInitProbe> Retry(NewObject<DPostInitProbe>(Durin::GetTransientPackage(), "FailedPostInit"));
 	ASSERT_TRUE(Retry); EXPECT_EQ(Retry->Calls, 1u); EXPECT_NE(FObjectKey(Retry.Get()), FailedKey);
 }
 
@@ -106,7 +107,7 @@ TEST(FCoreDObjectReflectionRegressionTests, FieldClassNameRegistryRetainsRegistr
 TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddressNativeMembersAndRetainReferences)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DLargePropertyTarget> Target(NewObject<DLargePropertyTarget>(nullptr, "LargePropertyTarget"));
+	TStrongObjectPtr<DLargePropertyTarget> Target(NewObject<DLargePropertyTarget>());
 	ASSERT_TRUE(Target);
 	auto* Value = Target->GetClass()->FindPropertyByName("Value");
 	auto* Text = Target->GetClass()->FindPropertyByName("Text");
@@ -129,7 +130,7 @@ TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddres
 	auto NativeProperty = DurinCodeGen::ConstructProperty(FFieldVariant{}, NativeValue.Params);
 	ASSERT_EQ(NativeProperty->GetValuePtr(Target.Get()), &Target->Value);
 
-	auto* Object = NewObject<DObject>(nullptr, "LargePropertyReference");
+	auto* Object = NewObject<DObject>();
 	const FObjectKey Key(Object);
 	Target->Reference = Object;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -148,7 +149,7 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocat
 	const auto Destroyed = DAlignedAllocationTarget::Destroyed;
 	const auto Deallocated = DAlignedAllocationTarget::Deallocated;
 	DAlignedAllocationTarget::bThrowOnConstruction = false;
-	auto* Object = NewObject<DAlignedAllocationTarget>(nullptr, "AlignedAllocationTarget");
+	auto* Object = NewObject<DAlignedAllocationTarget>();
 	ASSERT_NE(Object, nullptr);
 	EXPECT_EQ(Object->GetClass()->GetMinAlignment(), alignof(DAlignedAllocationTarget));
 	EXPECT_TRUE(DAlignedAllocationTarget::bConstructorWasAligned);
@@ -169,12 +170,12 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedConstructionFailureCleans
 	DAlignedAllocationTarget::bThrowOnConstruction = true;
 	for (uint32 Attempt = 0; Attempt < 8; ++Attempt)
 	{
-		EXPECT_THROW(NewObject<DAlignedAllocationTarget>(nullptr, "FailedAlignedTarget"), std::runtime_error);
+		EXPECT_THROW(NewObject<DAlignedAllocationTarget>(Durin::GetTransientPackage(), "FailedAlignedTarget"), std::runtime_error);
 		EXPECT_TRUE(DAlignedAllocationTarget::bConstructorWasAligned);
 	}
 	DAlignedAllocationTarget::bThrowOnConstruction = false;
 	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed);
-	TStrongObjectPtr<DAlignedAllocationTarget> Object(NewObject<DAlignedAllocationTarget>(nullptr, "FailedAlignedTarget"));
+	TStrongObjectPtr<DAlignedAllocationTarget> Object(NewObject<DAlignedAllocationTarget>(Durin::GetTransientPackage(), "FailedAlignedTarget"));
 	ASSERT_TRUE(Object);
 	EXPECT_TRUE(DAlignedAllocationTarget::bConstructorWasAligned);
 	Object.Reset();

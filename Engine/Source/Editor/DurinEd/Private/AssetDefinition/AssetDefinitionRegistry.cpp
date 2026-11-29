@@ -56,7 +56,7 @@ namespace Durin::AssetDefinitionPrivate
 		State.Entries.emplace(ClassPath, FRegistryEntry{
 			.Definition = FObjectKey(&Definition),
 			.OwnedDefinition = bOwn ? FStrongObjectPtr(&Definition) : FStrongObjectPtr{},
-			.Id = Id, .Provider = Package && Package->IsCppPackage() ? Package->GetFName() : FName{}});
+			.Id = Id, .Provider = Package ? Package->GetCppModuleName() : FName{}});
 		++State.Revision;
 		return Id;
 	}

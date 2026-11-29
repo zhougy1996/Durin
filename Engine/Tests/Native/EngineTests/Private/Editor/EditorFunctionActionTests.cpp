@@ -155,8 +155,7 @@ namespace
 		const auto Name = "Package" + std::to_string(++Next);
 		FPackagePath Path;
 		require(FPackagePath::TryCreate("/FunctionActionTests/" + Name, Path));
-		auto* Package = NewObject<DPackage>(nullptr, FName(Name));
-		Package->InitializeAssetPackage(Path);
+		auto* Package = CreatePackage(Path);
 		return Package;
 	}
 
@@ -170,7 +169,7 @@ namespace
 TEST_F(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvokesOnReplay)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>(nullptr, "InheritedAction"));
+	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	FPropertyView View;
 	FPropertyViewContext Context{};
 	const auto Action = ExecuteEditorFunction(View, Context, Request(Target));
@@ -191,14 +190,14 @@ TEST_F(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvoke
 	Target->GetClass()->ForEachFunction([&](const auto&) { ++Count; });
 	EXPECT_EQ(Count, 1u);
 	EXPECT_EQ(Target->GetClass()->FindFunctionByName("Run", false), nullptr);
-	TStrongObjectPtr<DObject> Wrong(NewObject<DObject>(nullptr, "WrongActionType"));
+	TStrongObjectPtr<DObject> Wrong(NewObject<DObject>());
 	EXPECT_EQ(ValidateFunctionInvocation(Wrong.Get(), Target->GetClass()->FindFunctionByName("Run"), {}), EFunctionInvokeError::WrongClass);
 }
 
 TEST_F(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "RejectedAction"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	FPropertyView View;
 	FPropertyViewContext Context{.bReadOnly = true};
 	EXPECT_EQ(ExecuteEditorFunction(View, Context, Request(Target)).Error, EEditorFunctionError::ReadOnly);
@@ -244,7 +243,7 @@ TEST_F(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoin
 
 TEST_F(FEditorFunctionTests, LayoutDeduplicatesHidesAndSearchesInheritedActions)
 {
-	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>(nullptr, "ActionLayout"));
+	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Run");
 	FDetailLayoutBuilder Layout("Test action");
 	Layout.ApplyRegisteredCustomizations(Target);
@@ -298,7 +297,7 @@ TEST_F(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp
 TEST_F(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "EditedBeforeAction"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	FPropertyView View;
 	FPropertyViewContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target, Target->GetClass()->FindPropertyByName("Value"));
@@ -331,7 +330,7 @@ TEST_F(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefresh)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "ClickedAction"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	FPropertyView View;
 	FPropertyViewContext Context{};
 	struct FImGuiScope
@@ -383,7 +382,7 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 TEST_F(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DParameterizedFunctionTarget> Target(NewObject<DParameterizedFunctionTarget>(nullptr, "ParameterizedEditorAction"));
+	TStrongObjectPtr<DParameterizedFunctionTarget> Target(NewObject<DParameterizedFunctionTarget>());
 	FPropertyViewContext Context{};
 	const auto* Function = Target->GetClass()->FindFunctionByName("WithArgs");
 	ASSERT_NE(Function, nullptr);
@@ -406,7 +405,7 @@ TEST_F(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEd
 TEST_F(FEditorFunctionTests, EffectiveOverrideCanRemoveTheInheritedEditorButton)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DOptOutFunctionTarget> Target(NewObject<DOptOutFunctionTarget>(nullptr, "OptOutAction"));
+	TStrongObjectPtr<DOptOutFunctionTarget> Target(NewObject<DOptOutFunctionTarget>());
 	FPropertyViewContext Context{};
 	EXPECT_EQ(CanExecuteEditorFunction(Context, Request(Target)), EEditorFunctionError::FunctionUnavailable);
 	const auto* Effective = Target->GetClass()->FindFunctionByName("Run");
@@ -448,7 +447,7 @@ TEST_F(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "RetiredAction"));
-	TStrongObjectPtr<DFunctionTarget> Other(NewObject<DFunctionTarget>(nullptr, "CallbackTarget"));
+	TStrongObjectPtr<DFunctionTarget> Other(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
 	FPropertyView View;
 	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
@@ -470,7 +469,7 @@ TEST_F(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 TEST_F(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "NestedAction"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	FPropertyView View;
 	{
 		FScopedTransaction Outer("Grouped action");
@@ -492,7 +491,7 @@ TEST_F(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 TEST_F(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "UnrecordedAction"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
 	FPropertyView View;
 	FPropertyViewContext Context{};
@@ -506,7 +505,7 @@ TEST_F(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 TEST_F(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestActionRemainsUndoable)
 {
 	Tests::FTestEditorTransactorOwner Buffer("OversizedAction", 1);
-	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(nullptr, "UnfinishedActionEdit"));
+	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	FPropertyView View;
 	FPropertyViewContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target, Target->GetClass()->FindPropertyByName("Value"));

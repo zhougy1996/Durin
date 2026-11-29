@@ -167,7 +167,7 @@ namespace Durin::MaterialEditor
 			ErrorMessage = ToString(PathValidation.error());
 			return false;
 		}
-		auto* Package = NewObject<DPackage>(DPackage::StaticClass(), nullptr, NAME_None, EObjectFlags::Transient);
+		auto* Package = NewObject<DPackage>(nullptr, FName(PreviewPath.GetView()), EObjectFlags::Transient);
 		Package->InitializeAssetPackage(PreviewPath);
 		Document->PreviewPackage = FStrongObjectPtr(Package);
 		auto* Material = NewObject<DMaterial>(DMaterial::StaticClass(), Package, "Preview", EObjectFlags::Transient);

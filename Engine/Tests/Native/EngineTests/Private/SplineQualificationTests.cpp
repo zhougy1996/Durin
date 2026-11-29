@@ -73,7 +73,7 @@ TEST(FSplineMeshCollisionQualificationTests, FrozenRoadStripMeetsSynchronousBuil
 TEST(FSplineMeshActorQualificationTests, FrozenThirtyTwoSegmentEditsMeetCpuAndStructuralMemoryBudgets)
 {
 	InitializeDObjectSystem();
-	auto* World = NewObject<DWorld>(nullptr, "SplineMeshBudgetWorld");
+	auto* World = NewObject<DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineMeshBudgetLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));

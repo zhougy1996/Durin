@@ -18,7 +18,7 @@ namespace Durin
 		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
-		auto* Source = NewObject<DMaterial>(nullptr, "CookedSceneMaterial");
+		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
 		auto CookProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialProgram> {
 			Durin::FBulkData CookedData;
@@ -37,7 +37,7 @@ namespace Durin
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
 		auto Program = CookProgram(*Source, Properties);
 		ASSERT_TRUE(Program);
-		auto* InstanceSource = NewObject<DMaterialInstanceConstant>(nullptr, "CookedSceneInstance");
+		auto* InstanceSource = NewObject<DMaterialInstanceConstant>();
 		AddToRoot(InstanceSource);
 		ASSERT_TRUE(InstanceSource->SetParentEditorOnly(Source));
 		auto InstanceProgram = CookProgram(*InstanceSource, InstanceProperties);

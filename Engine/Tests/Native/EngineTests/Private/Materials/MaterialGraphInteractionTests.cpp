@@ -144,7 +144,7 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 TEST(FMaterialGraphInteractionTests, ColorPopupGroupsDragsAndRestoresOriginalOnCancel)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
@@ -373,7 +373,7 @@ namespace Durin::MaterialEditor
 TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyThatCollectionsHandles)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Id = FGuid::NewGuid();
 	ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, {.Id = Id, .Name = "Weight",
@@ -420,7 +420,7 @@ TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyTha
 TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSources)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialGraphCanvas Canvas(*DMaterialGraph::Create(*Material));
 	const auto& Parameters = FMaterialGraphCanvasTestAccess::Parameters(Canvas);
@@ -494,14 +494,14 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingExpressionsByAddress)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Expression = Testing::CreateGraphConstant(*Graph, .25f);
 	ASSERT_TRUE(Expression);
 	FMaterialGraphCanvas Original(*Graph);
 	FMaterialGraphCanvasTestAccess::Prepare(Original, *Material);
 	Original.RestoreSelection({EMaterialGraphEndpoint::MaterialRoot, *Expression});
-	const auto Copy = DuplicateObject(Material.Get(), nullptr, NAME_None);
+	const auto Copy = DuplicateObject(Material.Get(), Durin::GetTransientPackage(), NAME_None);
 	ASSERT_TRUE(Copy);
 	TStrongObjectPtr<DMaterialGraph> Replacement(DMaterialGraph::Create(**Copy));
 	FMaterialGraphCanvas Canvas(*Replacement);
@@ -517,7 +517,7 @@ TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingEx
 TEST(FMaterialGraphInteractionTests, RemovedDragEndpointClearsGestureAndKeepsSurvivingSelection)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Source = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
 	ASSERT_TRUE(Source);
@@ -540,7 +540,7 @@ TEST(FMaterialGraphInteractionTests, ParameterHandoffHasTheSameHistoryInBothDraw
 	for (bool bDrawIncomingFirst : {false, true})
 	{
 		SCOPED_TRACE(bDrawIncomingFirst);
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		FMaterialParameterDefinition Outgoing;
 		Outgoing.Id = FGuid::NewGuid();
@@ -634,7 +634,7 @@ TEST(FMaterialGraphInteractionTests, DeactivateCommitsParameterDragAndAllowsRelo
 	ASSERT_EQ(Editors.size(), 1u);
 	const auto Toolkit = Editors.front()->GetToolkit();
 	auto& Editor = static_cast<FMaterialEditor&>(*Toolkit);
-	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
 	Preview->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid(); Definition.Name = "RetryClose";
@@ -744,7 +744,7 @@ TEST(FMaterialGraphInteractionTests, FunctionNodesCanBeCreatedFromSearchBeforeWi
 	Required.bRequired = true;
 	ASSERT_TRUE(DMaterialGraph::Create(*Callee)->AddPort(false, Required, {}, 0, 0, false));
 	ASSERT_TRUE(SavePackage(Callee->GetPackage()));
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "MenuFunctionOutput");
+	auto* Function = NewObject<DMaterialFunction>();
 	const auto Original = Function->GetFunctionSignature();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::vector<std::string> Errors;
@@ -887,7 +887,7 @@ TEST(FMaterialGraphInteractionTests, CanvasGeometryUsesStableMetricsAndZoomHyste
 TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Property = EMaterialProperty::MP_Roughness;
 	const auto Address = Property;
@@ -966,9 +966,9 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 	for (const auto& Case : Cases)
 	{
 		SCOPED_TRACE(Case.Name);
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "DefaultControls"));
+		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, Case.Name));
+		TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(Durin::GetTransientPackage(), Case.Name));
 		const FGuid PortId = FGuid::NewGuid();
 		ASSERT_TRUE(DMaterialGraph::Create(*Function)->AddPort(false, {.Id = PortId, .Type = Case.Type, .Name = Case.Name,
 			.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = Case.Default}}, {}, 0, 0, false));
@@ -1028,9 +1028,9 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 TEST(FMaterialGraphInteractionTests, HiddenAdvancedPinsRetainStableIdentitiesAndRevealBindings)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "AdvancedPins");
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "AdvancedFunction");
+	auto* Function = NewObject<DMaterialFunction>();
 
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Material));
@@ -1076,9 +1076,9 @@ TEST(FMaterialGraphInteractionTests, HiddenAdvancedPinsRetainStableIdentitiesAnd
 TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithoutEditing)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "NodePinChevron"));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "OptionalInput"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Material));
 	const FGuid Advanced = FGuid::NewGuid();
@@ -1134,7 +1134,7 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithoutChangingLinks)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "CompactTextureOutputs");
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Added = MaterialEditing::AddTextureToSurfaceOutput(*Material, {}, false).transform(Testing::ExpressionNodeId);
 	ASSERT_TRUE(Added);
@@ -1194,7 +1194,7 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutputIdentity)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "FrameScope"));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	FMaterialGraphView View;
 	FMaterialGraphNodeView Node;
 	Node.Node.Id = FGuid::NewGuid();
@@ -1243,8 +1243,8 @@ TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLoc
 	const FGuid FirstNode = FGuid::NewGuid();
 	const FGuid SecondNode = FGuid::NewGuid();
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> FirstMaterial(NewObject<DMaterial>(nullptr, "FirstDiagnostic"));
-	TStrongObjectPtr<DMaterial> SecondMaterial(NewObject<DMaterial>(nullptr, "SecondDiagnostic"));
+	TStrongObjectPtr<DMaterial> FirstMaterial(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterial> SecondMaterial(NewObject<DMaterial>());
 	FMaterialGraphCanvas FirstCanvas{*DMaterialGraph::Create(*FirstMaterial)};
 	FMaterialGraphCanvas SecondCanvas{*DMaterialGraph::Create(*SecondMaterial)};
 	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({
@@ -1286,7 +1286,7 @@ TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLoc
 TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStorage)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "CanvasPositionCache");
+	auto* Material = NewObject<DMaterial>();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "CanvasParameter";
@@ -1350,7 +1350,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 {
 	FScopedGraphClipboard Clipboard;
 	InitializeDObjectSystem();
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "InteractiveFunction");
+	auto* Function = NewObject<DMaterialFunction>();
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	const auto Constant = Testing::CreateGraphConstant(*AuthoringGraph, 0.5f, 0, 300);
@@ -1444,8 +1444,8 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefreshesItsInterface)
 {
 	InitializeDObjectSystem();
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "CanvasMultiOutputFunction");
-	auto* Material = NewObject<DMaterial>(nullptr, "CanvasMultiOutputCaller");
+	auto* Function = NewObject<DMaterialFunction>(GetTransientPackage(), "CanvasMultiOutputFunction");
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
@@ -1565,7 +1565,7 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 	InitializeDObjectSystem();
 	for (const auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float4})
 	{
-		auto* Material = NewObject<DMaterial>(nullptr, NAME_None);
+		auto* Material = NewObject<DMaterial>();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -1634,7 +1634,7 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "CanvasLinkRelease");
+	auto* Material = NewObject<DMaterial>();
 	const FGuid Source = FGuid::NewGuid();
 	const FGuid Destination = FGuid::NewGuid();
 	const FGuid PreviousSource = FGuid::NewGuid();
@@ -1737,7 +1737,7 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscapeEndsTheDrag)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Constant = Testing::CreateGraphCatalogNode(*Graph, Testing::GetConstantExpressionClass(EMaterialProgramValueType::Float3), {}, 0, 0, false);
@@ -1821,7 +1821,7 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCancelsOnEscape)
 {
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition First{.Id = FGuid::NewGuid(), .Name = "FirstTextParameter",
 		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(1.0f)};
@@ -1893,7 +1893,7 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "NumericNodeDisplay");
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -1936,7 +1936,7 @@ TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUndo)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "CanvasCreationShortcuts");
+	auto* Material = NewObject<DMaterial>();
 	ImGuiContext* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 720};
@@ -2026,7 +2026,7 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchRanking)
 {
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, "MoveMenuRegression");
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(Testing::CreateGraphConstant(*AuthoringGraph, 0.5f, 0, 200));
@@ -2087,8 +2087,8 @@ TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchR
 TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDependencies)
 {
 	InitializeDObjectSystem();
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "CachedFunction");
-	auto* Dependency = NewObject<DMaterialFunction>(nullptr, "CachedDependency");
+	auto* Function = NewObject<DMaterialFunction>();
+	auto* Dependency = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> DependencyDocumentAuthoringGraph(DMaterialGraph::Create(*Dependency));
 	const auto Call = AuthoringGraph->InsertFunctionCall(*Dependency, 100, 200, false).transform(Testing::GraphNodeId);
@@ -2114,7 +2114,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDepend
 	const auto& Updated = FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 	EXPECT_EQ(FindViewNode(Updated, Call.value())->Outputs.size(), Details->Outputs.size());
-	auto* Leaf = NewObject<DMaterialFunction>(nullptr, "CachedLeafDependency");
+	auto* Leaf = NewObject<DMaterialFunction>();
 	ASSERT_TRUE(DependencyDocumentAuthoringGraph->InsertFunctionCall(*Leaf, 0, 0, false));
 	FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
@@ -2129,7 +2129,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDepend
 TEST(FMaterialGraphInteractionTests, CanvasProducesValidDrawDataAcrossZoomAndGraphSizes)
 {
 	InitializeDObjectSystem();
-	DMaterial* Material = NewObject<DMaterial>(nullptr, "RenderedGraphMaterial");
+	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	ImGuiContext* Context = ImGui::CreateContext();
 	ASSERT_NE(Context, nullptr);
@@ -2203,7 +2203,7 @@ TEST(FMaterialGraphInteractionTests, SurfaceTexturesUseCompactSamplesAndPreserve
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	auto* Material = NewObject<DMaterial>(nullptr, "CompactSurfaceTextures");
+	auto* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	// Keep every output and Undo/Redo assertion without compiling each intermediate graph.
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -2417,8 +2417,8 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	FScopedGraphClipboard Clipboard;
 	InitializeDObjectSystem();
 	const bool bFunction = GetParam();
-	DObject* Owner = bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>(nullptr, "FunctionGestures"))
-		: static_cast<DObject*>(NewObject<DMaterial>(nullptr, "MaterialGestures"));
+	DObject* Owner = bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>())
+		: static_cast<DObject*>(NewObject<DMaterial>());
 
 	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Owner));
 	{
@@ -2532,7 +2532,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 
 	// Stable function-call input IDs also reconnect through either owner.
-	auto* Dependency = NewObject<DMaterialFunction>(nullptr, "GestureDependency");
+	auto* Dependency = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> DependencyDocumentAuthoringGraph(DMaterialGraph::Create(*Dependency));
 	ASSERT_TRUE(DependencyDocumentAuthoringGraph->AddPort(false, {.Name = "Amount", .Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}}, {}, 0, 0, false));
 	const auto PortId = Dependency->GetFunctionSignature().Inputs.back().Id;
@@ -2598,8 +2598,8 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndUndo)
 {
 	InitializeDObjectSystem();
-	DObject* Owner = GetParam() ? static_cast<DObject*>(NewObject<DMaterialFunction>(nullptr, "FunctionDetails"))
-		: static_cast<DObject*>(NewObject<DMaterial>(nullptr, "MaterialDetails"));
+	DObject* Owner = GetParam() ? static_cast<DObject*>(NewObject<DMaterialFunction>())
+		: static_cast<DObject*>(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Owner));
 	auto Surface = Testing::MakeGraphExpression<DMaterialExpressionGetMaterialAttributes>();
 	const auto BaseColorID = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_BaseColor);
@@ -2711,7 +2711,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	Port.Id = FGuid::NewGuid(); Port.Type = EMaterialProgramValueType::Float3; Port.Name = "Vector"; Port.bRequired = true; Port.DisplayOrder = 1;
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(false, Port, {}, 0, 0, false));
 	ASSERT_TRUE(SavePackage(Callee->GetPackage()));
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Actors/EditorActorSubsystem.h"
 #include "DObject/StrongObjectPtr.h"
+#include "DObject/Package.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -17,8 +18,9 @@ namespace Durin::Tests
 		FActorEditorFixture()
 		{
 			Testing::InitializeDObjectSystemForTests();
-			Editor = NewObject<DEditorEngine>(nullptr, "ActorTestEditor");
-			World = NewObject<DWorld>(Editor.Get(), "ActorTestWorld");
+			Editor = NewObject<DEditorEngine>();
+			auto* WorldPackage = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/ActorTestWorld"));
+			World = NewObject<DWorld>(WorldPackage, "ActorTestWorld");
 			if (!World->SetWorldType(EWorldType::Editor)) throw std::runtime_error("Actor fixture world type is immutable.");
 			World->InitializeSubsystems();
 			if (!World->SetCurrentLevel(NewObject<DLevel>(World.Get(), "ActorTestLevel")))
@@ -29,6 +31,7 @@ namespace Durin::Tests
 		~FActorEditorFixture()
 		{
 			Shutdown();
+			MarkObjectHierarchyAsGarbage(World->GetOuter());
 			MarkObjectHierarchyAsGarbage(Editor.Get());
 			World = nullptr;
 			Editor = nullptr;

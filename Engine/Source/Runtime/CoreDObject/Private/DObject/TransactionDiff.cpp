@@ -91,11 +91,11 @@ namespace Durin
 		if (!NewObject.SerializedObject || !NewObject.SerializationContext || Before.Target != After.Target || Before.Class != After.Class
 			|| (!bResurrection && !CompatibleCaptures(OldObject, NewObject)))
 			return std::unexpected("Transaction object diff requires the same compatible target and schema.");
-		FTransactionObjectChange Change(Before.Identity, Before.Flags);
+		FTransactionObjectChange Change(Before.Identity, Before.OriginalFlags);
 		Change.bHasPendingKillChange = Before.bIsPendingKill != After.bIsPendingKill;
 		Change.bNameChanged = Before.Identity.OriginalName != After.Identity.OriginalName;
 		Change.bOuterChanged = Before.Outer != After.Outer;
-		Change.bNonPropertyDataChanged = Before.Flags != After.Flags || Before.Package != After.Package
+		Change.bNonPropertyDataChanged = Before.WasTransient() != After.WasTransient() || Before.Package != After.Package
 			|| Before.Identity.OriginalPackagePath != After.Identity.OriginalPackagePath;
 		FDiffableObject Archetype;
 		if (bResurrection)

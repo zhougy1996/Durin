@@ -43,7 +43,7 @@ namespace
         auto SetUp() -> void override
         {
             Testing::InitializeDObjectSystemForTests();
-            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
             ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
             ASSERT_TRUE(FModuleManager::Get().LoadModule("LevelEditor"));
             ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems()); Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();

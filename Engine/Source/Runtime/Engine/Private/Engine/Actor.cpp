@@ -270,9 +270,7 @@ namespace Durin
 	{
 		const std::string BaseName = RequestedName.ToString();
 		FName UniqueName = RequestedName;
-		for (uint32 Suffix = 2; std::ranges::any_of(OwnedComponents, [&](const TObjectPtr<DActorComponent>& Entry) {
-				 return Entry && Entry.Get() != IgnoredComponent && Entry->GetFName() == UniqueName;
-			 }); ++Suffix)
+		for (uint32 Suffix = 2; !GDObjectArray.IsObjectNameAvailable(this, UniqueName, IgnoredComponent); ++Suffix)
 		{
 			UniqueName = FName(std::format("{}_{}", BaseName, Suffix));
 		}

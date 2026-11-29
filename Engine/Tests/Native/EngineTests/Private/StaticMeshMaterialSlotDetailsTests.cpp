@@ -58,14 +58,14 @@ namespace
 TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantOverridesHidden)
 {
 	InitializeDObjectSystem();
-	auto* Default = Durin::NewObject<Durin::DMaterial>(nullptr, "SlotDefault");
-	auto* Override = Durin::NewObject<Durin::DMaterial>(nullptr, "SlotOverride");
+	auto* Default = Durin::NewObject<Durin::DMaterial>();
+	auto* Override = Durin::NewObject<Durin::DMaterial>();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* FirstSlot = const_cast<Durin::FMeshMaterialSlotDefinition*>(Mesh->GetMaterialSlot(0));
 	FirstSlot->Name = Durin::FName("Body");
 	FirstSlot->DefaultMaterial = Default;
 	const uint32 SecondIndex = AddSlot(Mesh, "Glass");
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "SlotDetailsComponent");
+	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 	ASSERT_TRUE(Component->SetMaterial(SecondIndex, Override));
 
@@ -119,12 +119,12 @@ TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantO
 TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScopedRootTransactions)
 {
 	InitializeDObjectSystem();
-	auto* First = Durin::NewObject<Durin::DMaterial>(nullptr, "SlotFirstMaterial");
-	auto* Second = Durin::NewObject<Durin::DMaterial>(nullptr, "SlotSecondMaterial");
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "NotAMaterial");
+	auto* First = Durin::NewObject<Durin::DMaterial>();
+	auto* Second = Durin::NewObject<Durin::DMaterial>();
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	const uint32 SecondIndex = AddSlot(Mesh, "Second");
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "SlotTransactionComponent");
+	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 
 	EXPECT_TRUE(Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel::IsSupportedMaterialClass(First->GetClass()));
@@ -197,7 +197,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 	// participate in whole-object recording through Transactional.
 	Component->SetFlags(Durin::EObjectFlags::Transactional);
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr, "DirtySlotMaterial");
+	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	Component->SetStaticMesh(Mesh);
 	Component->GetPackage()->ClearDirty();
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "NativeDObjectTestSupport.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Thumbnail/ThumbnailRenderer.h"
@@ -28,7 +29,7 @@ namespace Durin
 			auto Registration = Manager.RegisterRendererInstance(Renderer,
 				AssetClassName);
 			if (Registration) Manager.SetLoadedObjectOverride(AssetClassName,
-				NewObject<DObject>(nullptr, {}, EObjectFlags::Transient));
+				NewObject<DObject>(Durin::GetTransientPackage(), {}, EObjectFlags::Transient));
 			return Registration;
 		}
 		static auto Register(DThumbnailManager& Manager, DThumbnailRenderer* Renderer, std::string AssetClassName)
@@ -51,7 +52,7 @@ namespace Durin
 	auto MakeThumbnailRenderer(TArgs&&... Args) -> TStrongObjectPtr<T>
 	{
 		Testing::InitializeDObjectSystemForTests();
-		TStrongObjectPtr<T> Result(NewObject<T>(nullptr, {}, EObjectFlags::Transient));
+		TStrongObjectPtr<T> Result(NewObject<T>(Durin::GetTransientPackage(), {}, EObjectFlags::Transient));
 		if constexpr (sizeof...(Args) != 0)
 			Result->Configure(std::forward<TArgs>(Args)...);
 		return Result;

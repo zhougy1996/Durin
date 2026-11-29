@@ -1,4 +1,5 @@
 #include "Asset/PackageInspection.h"
+#include "DObject/Package.h"
 #include "FactoryImportTestSupport.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Misc/UnifiedError.h"
@@ -57,7 +58,7 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/TextureImportTests/Transparent", AssetPath));
 	auto* Factory = Durin::NewObject<Durin::AssetForge::Builtins::DTexture2DFactory>(
-		nullptr, "Texture2DFactoryImportTest", Durin::EObjectFlags::Transient);
+		Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
 	std::string CreatedError;
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }

@@ -1,4 +1,5 @@
 #include "Thumbnail/ThumbnailManager.h"
+#include "DObject/Package.h"
 
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/ThumbnailRenderer.h"
@@ -127,7 +128,7 @@ namespace Durin
 		if (State->bShuttingDown) return {};
 		const auto Name = AssetClass->GetQualifiedName().ToString();
 		if (State->Renderers.contains(Name)) return {};
-		TStrongObjectPtr<DThumbnailRenderer> Renderer(static_cast<DThumbnailRenderer*>(NewObject(RendererClass, nullptr, {}, EObjectFlags::Transient)));
+		TStrongObjectPtr<DThumbnailRenderer> Renderer(static_cast<DThumbnailRenderer*>(NewObject(RendererClass, GetTransientPackage(), NAME_None, EObjectFlags::Transient)));
 		return RegisterRendererInstance(Renderer.Get(), Name, AssetClass);
 	}
 

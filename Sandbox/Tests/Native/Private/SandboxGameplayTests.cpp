@@ -111,7 +111,7 @@ namespace
 		Durin::Testing::InitializeAssetSystemForTests();
 		ResolveSandboxGameMode();
 		EXPECT_NE(Durin::FModuleManager::Get().LoadModule("Engine"), nullptr);
-		auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "SandboxGameplayWorld");
+		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_NO_THROW(World->InitializeSubsystems());
 		auto* Level = Durin::NewObject<Durin::DLevel>(World, "SandboxGameplayLevel");
 		EXPECT_TRUE(World->SetCurrentLevel(Level));

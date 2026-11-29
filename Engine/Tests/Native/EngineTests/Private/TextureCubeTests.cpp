@@ -207,7 +207,7 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesSixFaceAsset)
 	EXPECT_TRUE(Result.Asset->HasPlatformData());
 	EXPECT_EQ(Result.Asset->GetPlatformData()->PixelFormat, Durin::EPixelFormat::BC1_UNORM_SRGB);
 	EXPECT_TRUE(Result.Asset->HasPlatformData());
-	auto* SourceOnly = Durin::NewObject<Durin::DTextureCube>(nullptr, "SourceOnlyCube");
+	auto* SourceOnly = Durin::NewObject<Durin::DTextureCube>();
 	const auto& Source = Result.Asset->GetSource();
 	SourceOnly->SetSource(Source);
 	ASSERT_TRUE(SourceOnly->GetSource().IsValid());
@@ -658,7 +658,7 @@ TEST(FTextureCubeTests, RejectsInvalidAuthoredSettingsBeforeSourceReplacement)
 	ASSERT_TRUE(Faces.IsValid());
 	auto Source = Durin::PrepareTextureCubeSource(Faces);
 	ASSERT_TRUE(Source);
-	auto* Texture = Durin::NewObject<Durin::DTextureCube>(nullptr, "CubeSettingsBoundary");
+	auto* Texture = Durin::NewObject<Durin::DTextureCube>();
 	ASSERT_NE(Texture, nullptr);
 	Texture->SetSource(std::move(*Source));
 	Texture->SetBuildSettings(Durin::ETextureCubeSourceLayout::SixFaces, 1, 0, 1, 1, true);
@@ -695,8 +695,7 @@ TEST(FTextureCubeTests, SourceLayoutReflectionRetainsSixFaceCompatibilityValue)
 	EXPECT_NE(SourceLayoutEnum->FindValueRecordByValue(0), nullptr);
 	EXPECT_NE(SourceLayoutEnum->FindValueRecordByValue(1), nullptr);
 	EXPECT_EQ(SourceLayoutEnum->FindValueRecordByValue(2), nullptr);
-	auto* CompatibilityAsset = Durin::NewObject<Durin::DTextureCube>(
-		nullptr, "PreSourceLayoutCompatibility");
+	auto* CompatibilityAsset = Durin::NewObject<Durin::DTextureCube>();
 	EXPECT_EQ(CompatibilityAsset->GetSourceLayout(), Durin::ETextureCubeSourceLayout::SixFaces);
 }
 
@@ -950,8 +949,7 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 	ASSERT_TRUE(static_cast<Durin::DTexture&>(*Cooked).FinishCachePlatformData());
 	EXPECT_EQ(Cooked->GetPlatformData(), InstalledPlatform);
 	EXPECT_EQ(Cooked->GetPlatformDataShared(), InstalledPlatformDataIdentity);
-	auto* MissingPlatform = Durin::NewObject<Durin::DTextureCube>(
-		nullptr, "MissingCookedPlatformData");
+	auto* MissingPlatform = Durin::NewObject<Durin::DTextureCube>();
 	EXPECT_FALSE(MissingPlatform->FinishCachePlatformData());
 	EXPECT_EQ(MissingPlatform->GetPlatformData(), nullptr);
 	EXPECT_EQ(Cooked->GetAssetImportData(), nullptr);

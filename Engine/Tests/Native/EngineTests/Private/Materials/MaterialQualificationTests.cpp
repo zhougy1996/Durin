@@ -1,4 +1,5 @@
 #include "MaterialGraph.h"
+#include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Graph/MaterialGraphInteraction.h"
@@ -140,12 +141,12 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
-	auto* Small = NewObject<DMaterial>(nullptr, "BaselineSmall");
-	auto* Functions = NewObject<DMaterial>(nullptr, "BaselineFunctions");
+	auto* Small = NewObject<DMaterial>();
+	auto* Functions = NewObject<DMaterial>();
 	Functions->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Functions));
-	auto* First = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedFirst");
-	auto* Second = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedSecond");
+	auto* First = NewObject<DMaterialInstanceConstant>();
+	auto* Second = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(First->SetParentEditorOnly(Functions));
 	ASSERT_TRUE(Second->SetParentEditorOnly(Functions));
 	const auto PreviousCache = FPaths::DerivedDataCacheDir();
@@ -305,7 +306,7 @@ static void MeasurePublicationWorkloads(bool Async)
 			FPaths::SetDerivedDataCacheDirForTests((Root / std::format("cache-{}-{}", Workload, Sample)).generic_string());
 			for (uint32 Mode = 0; Mode < 3; ++Mode)
 			{
-				auto* Material = NewObject<DMaterial>(nullptr, NAME_None);
+				auto* Material = NewObject<DMaterial>();
 				Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 				if (Workload) ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
 				auto Outputs = Material->CaptureRootInputs(); Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.527f + Sample * 0.013f});
@@ -316,7 +317,7 @@ static void MeasurePublicationWorkloads(bool Async)
 				if (Workload == 2)
 				{
 					Owners.clear();
-					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, NAME_None); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
+					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
 				}
 				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); MaterialBuildPrivate::ReleaseTranslationSession(); }
 				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
@@ -379,7 +380,7 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 			ShaderBuildPrivate::ResetServiceForTests({}, Cache);
 			FMaterialShaderMap::ClearCache();
 			MaterialBuildPrivate::ReleaseTranslationSession();
-			auto* Material = NewObject<DMaterial>(nullptr, NAME_None);
+			auto* Material = NewObject<DMaterial>();
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			auto Properties = Material->GetStaticProperties();
 			Properties.ShadingModel = Model;
@@ -429,7 +430,7 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Material = NewObject<DMaterial>(nullptr, NAME_None);
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
@@ -462,7 +463,7 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 TEST_F(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 {
 	InitializeDObjectSystem();
-	DMaterial* Material = NewObject<DMaterial>(nullptr, "MaximumLayoutMaterial");
+	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
 	while (Graph.Expressions.size() < MaterialProgramMaxNodeCount)
@@ -575,7 +576,7 @@ TEST_F(FMaterialQualificationTests, LargeGraphLoadBaseline)
 		ASSERT_NE(Material, nullptr);
 		EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Material));
 		EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), ParameterCount);
-		auto* Copy = Cast<DMaterial>(DuplicateObject(Material, nullptr, "GraphWithoutLedgerCopy").value());
+		auto* Copy = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "GraphWithoutLedgerCopy").value());
 		ASSERT_NE(Copy, nullptr);
 		EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Copy));
 		EXPECT_EQ(Copy->GetExpressionCollection().Expressions.size(), ParameterCount);
@@ -715,7 +716,7 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 		FScopedRenderingThread() { if (bOwns) InitRenderingThread(); }
 		~FScopedRenderingThread() { if (bOwns) ShutdownRenderingThread(); }
 	} RenderingThread;
-	auto* Base = NewObject<DMaterial>(nullptr, "DynamicUpdateWorkloadBase");
+	auto* Base = NewObject<DMaterial>();
 	{
 		FScopedOfflinePreparation Offline;
 		ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
@@ -853,11 +854,11 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 {
 	InitializeDObjectSystem();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto* Base = NewObject<DMaterial>(nullptr, "MeasuredQueryBase");
+	auto* Base = NewObject<DMaterial>();
 	std::vector<DMaterialInterface*> Materials{Base};
 	for (uint32 I = 1; I < 32; ++I)
 	{
-		auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, FName(std::format("MeasuredQuery{}", I).c_str()));
+		auto* Child = NewObject<DMaterialInstanceConstant>(Durin::GetTransientPackage(), FName(std::format("MeasuredQuery{}", I).c_str()));
 		auto* Parent = static_cast<FObjectProperty*>(Child->GetClass()->FindPropertyByName("Parent"));
 		Parent->SetObjectPropertyValue(Child, Materials.back());
 		Child->RefreshReloadedAssetBindings();
@@ -870,7 +871,7 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	};
 	for (const uint32 Count : {0u, 2000u, 20000u})
 	{
-		while (Unrelated.size() < Count) Unrelated.push_back(NewObject<DObject>(nullptr, NAME_None));
+		while (Unrelated.size() < Count) Unrelated.push_back(NewObject<DObject>());
 		std::vector<double> LegacyTimes, ColdTimes, WarmTimes;
 		uint64 ScannedObjects = 0, ScannedMaterials = 0;
 		// One warm-up and sixteen recorded samples. Diagnostic CPU measurements,

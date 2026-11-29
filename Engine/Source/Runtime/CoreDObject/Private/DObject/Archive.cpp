@@ -2,6 +2,7 @@
 #include "DObject/ObjectGroupDuplication.h"
 
 #include "DObject/Class.h"
+#include "DObject/Package.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -1970,6 +1971,14 @@ namespace Durin
 			return ObjectGraphFailure({.Code = EObjectGraphError::TemplateRoot, .ObjectName = RootObject->GetObjectPath()});
 		}
 
+		if (!Parameters.DestOuter && (RootObject->GetClass() != DPackage::StaticClass() || Parameters.DestName.IsNone()))
+			return ObjectGraphFailure({.Code = EObjectGraphError::OuterIdentity, .ObjectName = RootObject->GetObjectPath()});
+
+		FName RootName = Parameters.DestName;
+		if (RootName.IsNone() && RootObject->GetOuter() != Parameters.DestOuter
+			&& GDObjectArray.IsObjectNameAvailable(Parameters.DestOuter, RootObject->GetFName()))
+			RootName = RootObject->GetFName();
+
 		std::vector<DObject*> Sources;
 		std::unordered_set<DObject*> Visited;
 		std::function<void(DObject*)> GatherInnerTree = [&](DObject* Object) {
@@ -2032,7 +2041,7 @@ namespace Durin
 				FStaticConstructObjectParameters Params;
 				Params.Class = Class;
 				Params.Outer = DuplicateOuter;
-				Params.Name = Source == RootObject && !Parameters.DestName.IsNone() ? Parameters.DestName : Source->GetFName();
+				Params.Name = Source == RootObject ? RootName : Source->GetFName();
 				Params.Size = Class->GetStructureSize();
 				if (Source == RootObject) Params.Flags = Parameters.ApplyFlags;
 				Params.Purpose = EObjectConstructionPurpose::Duplication;

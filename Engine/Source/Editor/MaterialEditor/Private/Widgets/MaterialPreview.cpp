@@ -362,7 +362,7 @@ namespace Durin::MaterialEditor
 			if (RootInputPreviewParameters.empty()) return;
 
 			TStrongObjectPtr<DMaterial> PreviewMaterial(NewObject<DMaterial>(
-				DMaterial::StaticClass(), nullptr, NAME_None, EObjectFlags::Transient));
+				DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 			PreviewMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			if (!PreviewMaterial->SetMaterialConfiguration({Working.GetDomain(), Properties})
 				|| !PreviewMaterial->SetMaterialExpressions(Expressions, std::move(Root))) return;

@@ -183,11 +183,11 @@ namespace Durin
 				{
 					if (SourcePackage->GetTopLevelAssets().size() != 1 && OldPackagePath.ToString() != NewPackagePath.ToString()) return Reject("A package spelling change cannot silently rename sibling assets.");
 					if (!SourcePackage->RelocateAssetPackage(NewPackagePath)) return Reject("The package identity could not be updated.");
-					SourcePackage->Rename(FName(NewPackagePath.GetPackageName()));
 					DestinationPackage = SourcePackage;
 				}
 				else if (NewPackagePath == OldPackagePath) DestinationPackage = SourcePackage;
-				else DestinationPackage = CreatePackage(NewPackagePath);
+				else if (!FindPackage(NewPackagePath.GetView())) DestinationPackage = CreatePackage(NewPackagePath);
+				else return Reject("The rename destination package is occupied.");
 				if (!DestinationPackage) return Reject("The destination package could not be created.");
 				KeepPackage(DestinationPackage, Owners);
 				const auto PreviousName = Object->GetFName();
@@ -323,14 +323,12 @@ namespace Durin
 			if (References.Found) { Reject("A selected redirector is still referenced by a live object."); continue; }
 			if (HasPersistentAliasReferences(Old, Facts)) { Reject("Persistent references still require the selected redirector; it is retained."); continue; }
 			Alias->SetTransient(true);
-			Package->UnregisterTopLevelAsset(Alias);
 			Package->MarkDirty();
 			FAssetWriteResult Written;
 			const bool Saved = SavePackage(Package, {}, &Written);
 			if (!Saved && Written.Effect != EAssetWriteEffect::ContentCommittedProjectionPending)
 			{
 				Alias->SetTransient(false);
-				Alias->Rename(Alias->GetFName(), Package);
 				Reject(Written.Error ? Written.Error->ToString() : "Could not save the remaining sibling assets.");
 				continue;
 			}

@@ -41,13 +41,14 @@ namespace Durin
 		return Slot.ObjectSerialNumber == Key.ObjectSerialNumber ? Slot.Object : nullptr;
 	}
 
-	auto FDObjectArray::Add(DObject* ObjToAdd) -> void
+	auto FDObjectArray::Add(DObject* ObjToAdd, std::optional<uint32> ExistingSlot) -> void
 	{
 		check(ObjToAdd);
 		check(!Contains(ObjToAdd));
 
 		uint32 SlotIndex;
-		if (FreeSlots.empty())
+		if (ExistingSlot) SlotIndex = *ExistingSlot;
+		else if (FreeSlots.empty())
 		{
 			SlotIndex = static_cast<uint32>(Slots.size());
 			Slots.emplace_back();
@@ -59,6 +60,7 @@ namespace Durin
 		}
 
 		FObjectSlot& Slot = Slots[SlotIndex];
+		check(!Slot.Object);
 		Slot.Object = ObjToAdd;
 		Slot.DenseIndex = static_cast<uint32>(Objects.size());
 		Objects.push_back(ObjToAdd);
@@ -67,16 +69,13 @@ namespace Durin
 		++Revision;
 	}
 
-	auto FDObjectArray::Remove(DObject* ObjToRemove) -> void
+	auto FDObjectArray::DetachFromSlot(DObject* ObjToRemove) -> uint32
 	{
-		if (!ObjToRemove) return;
 		auto It = ObjectToSlot.find(ObjToRemove);
-		if (It == ObjectToSlot.end()) return;
+		check(It != ObjectToSlot.end());
 
 		const uint32 SlotIndex = It->second;
 		FObjectSlot& Slot = Slots[SlotIndex];
-		const auto ChildrenIt = OuterToObjects.find(ObjToRemove);
-		check(ChildrenIt == OuterToObjects.end() || ChildrenIt->second.empty());
 		RemoveFromOuterIndex(ObjToRemove, ObjToRemove->GetOuter());
 		const uint32 DenseIndex = Slot.DenseIndex;
 		DObject* MovedObject = Objects.back();
@@ -99,10 +98,34 @@ namespace Durin
 		Slot.Object = nullptr;
 		Slot.DenseIndex = 0;
 		Slot.OuterIndex = std::numeric_limits<uint32>::max();
+		++Revision;
+		return SlotIndex;
+	}
+
+	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> void
+	{
+		auto& Slot = Slots[SlotIndex];
+		Slot.OriginalAllocationAlignment = 0;
 		++Slot.ObjectSerialNumber;
 		if (Slot.ObjectSerialNumber == 0) Slot.ObjectSerialNumber = 1;
 		FreeSlots.push_back(SlotIndex);
-		++Revision;
+	}
+
+	auto FDObjectArray::DeleteObject(DObject* Object) -> void
+	{
+		check(!OuterToObjects.contains(Object));
+		const auto Index = DetachFromSlot(Object);
+		const size_t Alignment = Slots[Index].OriginalAllocationAlignment;
+		ReleaseSlot(Index);
+		if (!Alignment)
+		{
+			delete Object;
+			return;
+		}
+		// An overwrite can replace an over-aligned subclass with its base.
+		Object->~DObject();
+		if (Alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) ::operator delete(Object, std::align_val_t(Alignment));
+		else ::operator delete(Object);
 	}
 
 	auto FDObjectArray::Contains(const DObject* Object) const -> bool
@@ -163,6 +186,32 @@ namespace Durin
 			}
 		}
 		return Result;
+	}
+
+	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
+	{
+		const auto It = OuterToObjects.find(Outer);
+		if (It == OuterToObjects.end()) return nullptr;
+		for (auto* Object : It->second)
+		{
+			if (Object == Ignore || Object->GetFName() != Name || Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
+			if (Object->IsGarbage() && (!Outer || Name.IsNone() || Object->IsTemplateObject()))
+			{
+				const auto* Package = Outer ? Outer->GetPackage() : nullptr;
+				if (!Package || !Package->IsAssetPackage()) continue;
+			}
+			// Prepared package roots have their own unpublished namespace.
+			const auto* Package = Outer ? nullptr : Object->GetPackage();
+			if (!Package || !Package->IsGraphPrivate()) return Object;
+		}
+		return nullptr;
+	}
+
+	auto FDObjectArray::IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore) const -> bool
+	{
+		return !FindObjectWithOuter(Outer, Name, Ignore) && std::ranges::none_of(Reconstructing, [&](const auto& Entry) {
+			return Entry.Outer == Outer && Entry.Name == Name && Entry.Object != Ignore;
+		});
 	}
 
 	auto FDObjectArray::ReparentObject(DObject* Object, DObject* NewOuter) -> void

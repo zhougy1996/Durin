@@ -1,4 +1,5 @@
 #include "MaterialParameterValidation.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialParameterMutation.h"
 #include "MaterialDependencyIndex.h"
@@ -137,7 +138,7 @@ namespace Durin
 		uint32 Depth = 1;
 		for (auto* Node = InParent; Node; Node = Node->GetParent())
 			if (++Depth > MaterialMaximumParentDepth) return nullptr;
-		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer, Name);
+		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer ? Outer : GetTransientPackage(), Name);
 		Instance->Parent = InParent;
 		Private::RefreshMaterialDependency(*Instance);
 		Instance->MarkRenderDataDirty(EMaterialRenderDirtyFlags::AllRenderState);

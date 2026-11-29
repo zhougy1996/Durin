@@ -321,7 +321,7 @@ namespace Durin::ContentBrowser::Private
 			Testing::InitializeDObjectSystemForTests();
 			ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser"}) FModuleManager::Get().LoadModuleChecked(Name);
-			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
 			BrowserData = Editor->GetEditorSubsystem<DContentBrowserDataSubsystem>();
 			ASSERT_NE(nullptr, BrowserData);
@@ -576,7 +576,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanel Panel({}, {}, {.DataSubsystem = BrowserData});
 		std::string Error;
 		int TypeDetailCalls = 0;
-		auto* Definition = NewObject<FBrowserTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "PanelTest::DNovelAsset"; Definition->DisplayName = "Novel asset"; Definition->Icon = "*";
 		auto DefinitionRegistration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(DefinitionRegistration);

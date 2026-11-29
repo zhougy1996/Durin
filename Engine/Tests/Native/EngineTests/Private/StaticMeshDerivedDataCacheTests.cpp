@@ -418,7 +418,7 @@ TEST(FStaticMeshLODTests, CookedCollisionLODLoadsWithoutEditorSourceAndDrivesRun
 	EXPECT_EQ(Mesh->GetBodySetup()->GetResidentComplexGeometry().GetTriangleCount(), 1u);
 	Mesh->SetLODForCollision(0);
 	EXPECT_EQ(Mesh->GetLODForCollision(), 1); // Cook fixes selection; there is no runtime source rebuild.
-	auto* Component = NewObject<DSplineMeshComponent>(nullptr, "CookedCollisionLODSpline");
+	auto* Component = NewObject<DSplineMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	ASSERT_TRUE(Component->GetBodySetup()->GetResidentComplexGeometry());
@@ -436,7 +436,7 @@ TEST(FStaticMeshAuthoredCompilationTests, BuildRequiresAuthoredSlotsAndPreserves
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("FixedBuildSlots"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	const auto Geometry = MakeResidencyGeometry();
 	EXPECT_FALSE(FStaticMeshTestAccess::BuildCandidate(Mesh, Geometry));
 	EXPECT_EQ(Mesh->GetNumMaterialSlots(), 0u);
@@ -469,7 +469,7 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedSlotsAreDiscardedWhenOwnerChan
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("PreparedSlotRejection"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	const auto* PreviousRender = Mesh->GetRenderData();
 	auto Slots = CaptureStaticMeshReconciliation(*Mesh).MaterialSlots;
@@ -797,7 +797,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeed
 	// The primary need not enable static collision for runtime spline consumers.
 	Primary.Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
 	auto* SelectedProxy = Primary.Mesh->GetComplexCollisionMesh();
-	auto* EmptyProxy = NewObject<DStaticMesh>(nullptr, "UnusableCookProxy");
+	auto* EmptyProxy = NewObject<DStaticMesh>();
 	ASSERT_TRUE(Primary.Mesh->SetComplexCollisionMesh(EmptyProxy));
 	FCookContext RejectedCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	EXPECT_FALSE(RejectedCook.AddPackage("/Game/ComplexProxy", Primary.Mesh->GetPackage()));
@@ -830,7 +830,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeed
 	EXPECT_EQ(InputWithoutRender->Indices, Expected->Indices);
 	ASSERT_TRUE(Mesh->EnsureRenderDataLoadedBlocking());
 	EXPECT_EQ(Mesh->GetRenderData()->GetNumInitializedResources(), 0u);
-	auto* Spline = NewObject<DSplineMeshComponent>(nullptr, "CookedProxySpline");
+	auto* Spline = NewObject<DSplineMeshComponent>();
 	Spline->SetStaticMesh(Mesh);
 	Spline->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	ASSERT_NE(Spline->GetBodySetup(), nullptr);
@@ -852,7 +852,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ReimportedProxyUpdatesDependentsWithoutRe
 	ASSERT_NE(Primary.Mesh, nullptr);
 	ASSERT_NE(Proxy.Mesh, nullptr);
 	ASSERT_TRUE(Primary.Mesh->SetComplexCollisionMesh(Proxy.Mesh));
-	auto* Spline = NewObject<DSplineMeshComponent>(nullptr, "ReimportedProxySpline");
+	auto* Spline = NewObject<DSplineMeshComponent>();
 	Spline->SetStaticMesh(Primary.Mesh);
 	Spline->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	const auto OldInput = Primary.Mesh->GetPhysicsTriMeshData();
@@ -936,8 +936,7 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedPackageLoadsWithoutSourceOrDerivedD
 		ASSERT_TRUE(Loaded) << (*LoadedError);
 		ASSERT_EQ(CookedMesh->GetRenderData(), nullptr);
 		EXPECT_FALSE(CookedMesh->RequestRenderDataAndResources());
-		auto* FirstConsumer = Durin::NewObject<Durin::DStaticMeshComponent>(
-			nullptr, Durin::FName("CookedStaticMeshFirstConsumer"));
+		auto* FirstConsumer = Durin::NewObject<Durin::DStaticMeshComponent>();
 		FirstConsumer->SetStaticMesh(CookedMesh);
 		EXPECT_FALSE(CookedMesh->RequestRenderDataAndResources());
 		ASSERT_TRUE(Durin::InitializeCookedMeshLoadManager());
@@ -975,8 +974,7 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedPackageLoadsWithoutSourceOrDerivedD
 			<< " in_flight=" << RecoveredDiagnostics.InFlightCount;
 		ASSERT_NE(CookedMesh->GetRenderData(), nullptr);
 		EXPECT_TRUE(CookedMesh->RequestRenderDataAndResources());
-		auto* SplineConsumer = Durin::NewObject<Durin::DSplineMeshComponent>(
-			nullptr, Durin::FName("CookedSplineMeshConsumer"));
+		auto* SplineConsumer = Durin::NewObject<Durin::DSplineMeshComponent>();
 		SplineConsumer->SetStaticMesh(CookedMesh);
 		ASSERT_NE(SplineConsumer->CreateSceneProxy(), nullptr);
 		Durin::ShutdownCookedMeshLoadManager();
@@ -1468,7 +1466,7 @@ TEST(FStaticMeshSourceResidencyTests, ExistingAuthoredPackageAndDuplicateRetainC
 	std::string Error;
 	const auto Geometry = Mesh->GetSource().AcquireGeometry().value();
 	ASSERT_TRUE(Geometry) << Error;
-	auto* Duplicate = Cast<DStaticMesh>(DuplicateObject(Mesh, nullptr, "ResidencyDuplicate").value());
+	auto* Duplicate = Cast<DStaticMesh>(DuplicateObject(Mesh, Durin::GetTransientPackage(), "ResidencyDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Duplicate->GetSource().GetIdentity(), Mesh->GetSource().GetIdentity());
 	Mesh->GetSource().ReleaseGeometry();
@@ -1555,7 +1553,7 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousConstructionCompletesWhileS
 TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesWithoutRebuildingOrReconstruction)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("PreparedRenderTest"));
+	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("PreparedRenderTest"));
 	std::string Error;
 	const auto SynchronousBuild1 = FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry());
 	ASSERT_TRUE(SynchronousBuild1) << SynchronousBuild1.error();
@@ -1583,7 +1581,7 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesWithoutRebuildi
 TEST(FStaticMeshAuthoredCompilationTests, StaleRenderPreservesLiveState)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("PreparedRenderTest"));
+	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("PreparedRenderTest"));
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	const auto Snapshot = CaptureStaticMeshReconciliation(*Mesh);
 	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots, Snapshot.NormalizedSize), .Source = Mesh->GetSource()});
@@ -1714,7 +1712,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerSupersedesOnceAndRetainsLateWor
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerSupersession"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -1755,9 +1753,9 @@ TEST(FStaticMeshAuthoredCompilationTests, QueuedCancellationHasNoFailureOrAdmiss
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	FStaticMeshWorkerBarrier Barrier;
-	auto* First = NewObject<DStaticMesh>(nullptr, FName("QueuedCancellationFirst"));
-	auto* Second = NewObject<DStaticMesh>(nullptr, FName("QueuedCancellationSecond"));
-	auto* Queued = NewObject<DStaticMesh>(nullptr, FName("QueuedCancellationPending"));
+	auto* First = NewObject<DStaticMesh>();
+	auto* Second = NewObject<DStaticMesh>();
+	auto* Queued = NewObject<DStaticMesh>();
 	EXPECT_FALSE(Queued->GetCompilationDiagnostic().Status);
 	for (auto* Mesh : {First, Second, Queued})
 		ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous,
@@ -1790,7 +1788,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerQueuesBeyondFormerRecordLimitAn
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerCountBounds"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -1829,7 +1827,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerRejectsMutationAndDestructionDu
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerOwnerMutation"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	std::string Error;
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	const auto* Original = Mesh->GetRenderData();
@@ -1859,7 +1857,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerQueuesBeyondFormerByteLimitAndR
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerByteBounds"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	auto Geometry = MakeResidencyGeometry();
 	FStaticMeshSource Source;
 	std::string Error;
@@ -1898,7 +1896,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerShutdownDrainsAndCanRestart)
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerRestart"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -1927,7 +1925,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerFairnessAndHistoryStayBounded)
 	std::vector<uint64> Dispatches;
 	std::vector<DStaticMesh*> Meshes;
 	for (uint32 Index = 0; Index < 8; ++Index)
-		Meshes.push_back(NewObject<DStaticMesh>(nullptr, FName(std::format("ManagerFairness{}", Index))));
+		Meshes.push_back(NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("ManagerFairness{}", Index))));
 	{
 		FStaticMeshWorkerBarrier Barrier;
 		ASSERT_TRUE(Meshes[0]->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry())}));
@@ -1989,7 +1987,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerDiscardsSourceMutationAndAccept
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ManagerReflectedFacts"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -2007,7 +2005,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerDiscardsSourceMutationAndAccept
 	EXPECT_FLOAT_EQ(3.0f, Mesh->GetNormalizedSize());
 	EXPECT_EQ(nullptr, Mesh->GetRenderData());
 
-	auto* Initial = NewObject<DStaticMesh>(nullptr, FName("ManagerInitialCollision"));
+	auto* Initial = NewObject<DStaticMesh>();
 	FStaticMeshTestAccess::SetMaterialSlots(Initial, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
 	ASSERT_TRUE(Initial->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source}));
 	Initial->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -2054,8 +2052,8 @@ TEST(FStaticMeshAuthoredCompilationTests, FactoryAdmissionRetainsMissingImportDa
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	InitializeDObjectSystem();
-	auto* Factory = NewObject<DStaticMeshFactory>(nullptr, "ReimportAdmissionFactory");
-	auto* Empty = NewObject<DStaticMesh>(nullptr, "MissingImportDataMesh");
+	auto* Factory = NewObject<DStaticMeshFactory>();
+	auto* Empty = NewObject<DStaticMesh>();
 	ASSERT_NE(Empty, nullptr);
 	std::optional<FReimportResult> Result;
 	uint32 Calls = 0;
@@ -2140,7 +2138,7 @@ TEST(FStaticMeshAuthoredCompilationTests, InitialMutationRequeuesAtCapacityAndEx
 	FStaticMeshWorkerBarrier Barrier;
 	for (size_t Index = 0; Index < Meshes.size(); ++Index)
 	{
-		Meshes[Index] = NewObject<DStaticMesh>(nullptr, FName(std::format("CapacityMutation{}", Index)));
+		Meshes[Index] = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("CapacityMutation{}", Index)));
 		FStaticMeshTestAccess::SetMaterialSlots(Meshes[Index], FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
 		ASSERT_TRUE(Meshes[Index]->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .bPersistDerivedData = false}));
 	}
@@ -2223,7 +2221,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerQualifiesAllChannelsManySection
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(std::move(Geometry)));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("AllChannelManagerFixture"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()), .bPersistDerivedData = false}));
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
 	ASSERT_EQ(EStaticMeshCompilationStatus::Succeeded, InspectCompilationOperation(*Mesh).Status);
@@ -2249,7 +2247,7 @@ TEST(FStaticMeshAuthoredCompilationTests, LatestCompletedObservationWinsOverReta
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("LatestObservationWhileOldWorkerRetained"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshWorkerBarrier Barrier(EStaticMeshCompilationPhase::Building, true);
 	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry())}));
 	ASSERT_TRUE(Barrier.Wait(1));
@@ -2376,7 +2374,7 @@ TEST(FStaticMeshReplacementTests, CollisionConfigurationCanPrecedeCpuData)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, "DeferredCollisionMesh");
+	auto* Mesh = NewObject<DStaticMesh>();
 	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	EXPECT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Unavailable);
@@ -2644,7 +2642,7 @@ TEST(FStaticMeshDerivedDataCacheTests, BuildBoundariesTranslateModuleFailure)
 		.Source = Source, .bPersistDerivedData = false});
 	ASSERT_FALSE(Authored);
 	EXPECT_EQ(Authored.error(), Outcome.error());
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("TypedWorkerFailure"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshTestAccess::SetMaterialSlots(Mesh, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
 	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()), .bPersistDerivedData = false})) << Error;
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -2715,7 +2713,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CancellationRetainsNativeBuildAndDisca
 	Info->Module = std::make_unique<FBlockingBuilder>(static_cast<IMeshBuilderModule&>(*Restore.Original), Gate);
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("NativeBuildCancellation"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshTestAccess::SetMaterialSlots(Mesh, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
 	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .bPersistDerivedData = false}));
 	{
@@ -2787,12 +2785,12 @@ TEST(FStaticMeshAuthoredCompilationTests, ApplicationFailurePreservesSourceSlots
 	using namespace Durin;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ApplicationCauseMesh"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	const auto Invalid = CommitStaticMeshBuild(*Mesh, {}, {}, {});
 	ASSERT_FALSE(Invalid);
 	EXPECT_FALSE(Invalid.error().empty());
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
-	auto* Other = NewObject<DStaticMesh>(nullptr, FName("ForeignImportOwner"));
+	auto* Other = NewObject<DStaticMesh>();
 	auto* ForeignImport = NewObject<DAssetImportData>(Other, FName("ForeignImport"));
 	const auto* OriginalRender = Mesh->GetRenderData();
 	const auto OriginalRevision = Mesh->GetRenderResourceStatus().Revision;
@@ -2813,7 +2811,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ApplicationFailurePreservesSourceSlots
 TEST(FStaticMeshAuthoredCompilationTests, SynchronousFailureExposesOwnedMessage)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("SynchronousTypedFailure"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().Indices.back() = 77;
 	const auto SourceFailure = FStaticMeshTestAccess::BuildCandidate(Mesh, std::move(Geometry));
@@ -2847,7 +2845,7 @@ TEST(FStaticMeshCookedLoadTests, QueuedUpdatesProgressWithoutRepeatedRequests)
 	// invalid products prove every queued update eventually reaches its decoder.
 	for (uint32 Index = 0; Index < 24; ++Index)
 	{
-		auto* Mesh = NewObject<DStaticMesh>(nullptr, FName(std::format("AdmissionMesh{}", Index)));
+		auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("AdmissionMesh{}", Index)));
 		Meshes.emplace_back(Mesh);
 		auto Payload = FBulkData::TryCreateDetached(Bytes);
 		ASSERT_TRUE(Payload);
@@ -2880,7 +2878,7 @@ TEST(FStaticMeshCookedLoadTests, BlockingFailureRetainsDecodeCauseAcrossRetry)
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "TypedCookedFailure");
 	std::filesystem::create_directories(Root);
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("TypedCookedFailureMesh"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	// Inject a malformed detached payload into the otherwise ordinary runtime object.
 	auto& Payload = const_cast<FBulkData&>(Mesh->GetCookedRenderData());
 	const FByteBuffer Bytes{std::byte{0xff}};
@@ -3087,8 +3085,8 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousBuildRetiresSelectedWorkerW
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("DirectBuild"));
-	auto* Other = NewObject<DStaticMesh>(nullptr, FName("OtherAsyncBuild"));
+	auto* Mesh = NewObject<DStaticMesh>();
+	auto* Other = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	FStaticMeshWorkerBarrier Barrier;
@@ -3123,7 +3121,7 @@ TEST(FStaticMeshAuthoredCompilationTests, RunningCookAbortFinalizesAfterRetireme
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("CancellationRetirementObserver"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Mesh->FinishCompilation();
@@ -3221,7 +3219,7 @@ TEST(FPhysicsCookTests, CookAndAsyncInstallationUseIndependentCollisionWork)
 		auto GetPhysicsTriMeshData() const -> std::expected<FTriMeshCollisionData, std::string> override
 		{ return FTriMeshCollisionData{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 2}}; }
 	} DataProvider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("ProviderIndependentCook"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	auto Data = DataProvider.GetPhysicsTriMeshData();
 	ASSERT_TRUE(Data);
@@ -3256,7 +3254,7 @@ TEST(FStaticMeshSeparatedBuildTests, CollisionWorkersRejectSupersededGeometrySet
 	for (uint32 Scenario = 0; Scenario != 7; ++Scenario)
 	{
 		SCOPED_TRACE(Scenario);
-		auto* Mesh = NewObject<DStaticMesh>(nullptr, FName(std::format("CollisionLifecycle{}", Scenario)));
+		auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("CollisionLifecycle{}", Scenario)));
 		ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 		Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
@@ -3319,7 +3317,7 @@ TEST(FStaticMeshSeparatedBuildTests, IndependentCollisionHonorsPersistenceAndPre
 	const FScopedDerivedDataCacheRestore RestoreCache;
 	const auto Cache = Testing::GetTestWorkDirectory() / "IndependentCollisionPersistence";
 	FPaths::SetDerivedDataCacheDirForTests(Cache.generic_string());
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("IndependentCollisionPersistence"));
+	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("IndependentCollisionPersistence"));
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -3357,7 +3355,7 @@ TEST(FPhysicsMeshLifecycleTests, DetachedProviderBuildsWithoutStaticMeshOrRender
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}};
 		}
 	};
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("IndependentPhysicsBody"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	EXPECT_EQ(Body->GetPhysicsMeshBuildStatus(), EPhysicsMeshBuildStatus::Unavailable);
 	uint32 CompletionCount = 0;
@@ -3429,7 +3427,7 @@ TEST(FPhysicsMeshLifecycleTests, PhysicsCompilationDoesNotDependOnRenderCompiler
 		auto GetPhysicsTriMeshData() const -> std::expected<FTriMeshCollisionData, std::string> override
 		{ FTriMeshCollisionData Data; Data.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}; Data.Indices = {0, 1, 2}; return Data; }
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("IndependentPhysicsCompiler"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->CreatePhysicsMeshesAsync(Provider, false);
 	EXPECT_TRUE(Body->IsCompiling());
@@ -3445,7 +3443,7 @@ TEST(FPhysicsMeshLifecycleTests, PhysicsCompilationDoesNotDependOnRenderCompiler
 TEST(FPhysicsMeshLifecycleTests, RenderOnlyBarrierDoesNotWaitForPhysics)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("PhysicsBarrierMesh"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	FStaticMeshWorkerBarrier Barrier;
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -3463,7 +3461,7 @@ TEST(FPhysicsMeshLifecycleTests, RenderOnlyBarrierDoesNotWaitForPhysics)
 TEST(FPhysicsMeshLifecycleTests, CollisionProjectionMatchesRenderNormalizationAndOwnsSource)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("PhysicsProjectionParity"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().Positions = {{-7, 2, 4}, {5, 2, 4}, {1, 8, 9}};
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
@@ -3498,7 +3496,7 @@ TEST(FPhysicsMeshLifecycleTests, CollisionProjectionMatchesRenderNormalizationAn
 TEST(FPhysicsMeshLifecycleTests, SameGeometryAssetCommitPreservesPhysicsResources)
 {
 	using namespace Durin;
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("SameGeometryPhysics"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Mesh->GetBodySetup()->FinishPhysicsMeshes();
@@ -3542,7 +3540,7 @@ TEST(FPhysicsMeshLifecycleTests, ResidentInputTaskAndCookInfoOwnRepeatableSnapsh
 	ASSERT_TRUE(Cancelled);
 	EXPECT_TRUE(Control.IsCancelled());
 
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("CookInfoSnapshot"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	auto Info = Body->GetCookInfo(std::move(*First), false);
@@ -3588,7 +3586,7 @@ TEST(FPhysicsCookTests, InputFailuresOwnBoundedTextAndLocalCancellationCannotAbo
 			return std::unexpected(MakeAssetBuildDiagnostic(Message, "Input"));
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsFailureOwnership"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	uint32 Completions = 0;
 	std::optional<FPhysicsCookCompletionResult> Failed;
@@ -3630,7 +3628,7 @@ TEST(FPhysicsMeshLifecycleTests, ImmediateFailuresCanReenterWithANewRequest)
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsImmediateFailureReentry"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	std::optional<FPhysicsCookCompletionResult> InputFailure, AdmissionFailure;
 	uint32 Notifications = 0;
@@ -3763,7 +3761,7 @@ TEST(FPhysicsMeshLifecycleTests, WaitingDDCFreesCpuSlotsAndPhysicsWaitResumesRen
 	std::array<DStaticMesh*, 2> Meshes;
 	for (uint32 Index = 0; Index < Meshes.size(); ++Index)
 	{
-		Meshes[Index] = NewObject<DStaticMesh>(nullptr, FName(std::format("HeldDdcCpuSlot{}", Index)));
+		Meshes[Index] = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("HeldDdcCpuSlot{}", Index)));
 		ASSERT_TRUE(Meshes[Index]->BuildFromSource(EStaticMeshBuildMode::Asynchronous,
 			{.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(Geometry), .bPersistDerivedData = false}));
 	}
@@ -3775,7 +3773,7 @@ TEST(FPhysicsMeshLifecycleTests, WaitingDDCFreesCpuSlotsAndPhysicsWaitResumesRen
 	EXPECT_EQ(Held.OutstandingRecords, 2u);
 	ASSERT_GT(Held.EstimatedWorkingSetBytes, 0u);
 	EXPECT_EQ(AssetPrivate::GetAssetBuildScheduler()->GetScheduledMemory(), 0u);
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsWhileRenderWaitsForDdc"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	FThreadEvent PhysicsFinished;
 	std::jthread Watchdog([&] { if (!PhysicsFinished.WaitFor(2.0)) Cache->Release.Trigger(); });
@@ -3943,7 +3941,7 @@ TEST(FPhysicsMeshLifecycleTests, QueuedAbortWithdrawsInputWithoutStartingCook)
 	for (uint32 Index = 0; Index != 2; ++Index)
 		Scheduler->Enqueue(false, 1, [&](auto Slot) { Slots.push_back(std::move(Slot)); return true; });
 	ASSERT_EQ(Slots.size(), 2u);
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("QueuedPhysicsAbort"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->CreatePhysicsMeshesAsync(Provider, false, [&](const auto& Result) {
 		++Notifications;
@@ -3973,7 +3971,7 @@ TEST(FPhysicsMeshLifecycleTests, ShutdownWaitsForStartedCookAndDiscardsItsResult
 	} Provider;
 	uint32 Notifications = 0;
 	FStaticMeshWorkerBarrier Barrier;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("RunningPhysicsShutdown"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->CreatePhysicsMeshesAsync(Provider, false, [&](const auto& Result) {
 		++Notifications;
@@ -4021,7 +4019,7 @@ TEST(FPhysicsMeshLifecycleTests, DdcWaitReleasesMemoryAndAbortLetsCookRetireBefo
 		auto GetPhysicsTriMeshData() const -> std::expected<FTriMeshCollisionData, std::string> override
 		{ return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}}; }
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsDdcMemoryRetirement"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	uint32 Notifications = 0;
 	FDrain Drain{Cache};
@@ -4064,7 +4062,7 @@ TEST(FPhysicsMeshLifecycleTests, NotificationExceptionPreservesInstalledProductA
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsNotificationException"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	uint32 Notifications = 0;
 	Body->CreatePhysicsMeshesAsync(Provider, false, [&](const FPhysicsCookCompletionResult& Result) {
@@ -4102,7 +4100,7 @@ TEST(FPhysicsMeshLifecycleTests, CompletionPreservesCookFailureWithoutOwnerWrapp
 			return FTriMeshCollisionData{{{0, 0, 0}}, {0, 0}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsCookFailureCompletion"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	std::optional<FPhysicsCookCompletionResult> Completed;
 	uint32 Completions = 0;
@@ -4135,7 +4133,7 @@ TEST(FPhysicsMeshLifecycleTests, SupersededCompletionPreservesInstalledGeometryW
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, FName("PhysicsSupersededCompletion"));
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->CreatePhysicsMeshes(Provider, false);
 	ASSERT_EQ(Body->GetPhysicsMeshBuildStatus(), EPhysicsMeshBuildStatus::Ready);
@@ -4213,7 +4211,7 @@ TEST(FStaticMeshBuildModuleTests, SharedVerticesPreserveInstanceSeamsAndCollisio
 	Attributes.GetVertexInstanceUVs(0, 0) = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(Description));
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("InstanceSeamMesh"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Synchronous,
 		{.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(Description), .bPersistDerivedData = false}));
 	const auto& LOD = Mesh->GetRenderData()->LODResources.front();
@@ -4237,7 +4235,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CurrentSourceBuildUsesExplicitModeAndO
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("ExplicitBuildMode"));
+	auto* Mesh = NewObject<DStaticMesh>();
 	EXPECT_FALSE(Mesh->Build(EStaticMeshBuildMode::Synchronous));
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	const auto Identity = Mesh->GetSource().GetIdentity();
@@ -4495,7 +4493,7 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 		EBodySetupCollisionTraceMode::ComplexAsSimple})
 	{
 		SCOPED_TRACE(std::format("mode={} policy={} trace={}", int(Mode), int(Policy), int(TraceMode)));
-		auto* Body = NewObject<DBodySetup>(nullptr, "GeometryOnlyCook");
+		auto* Body = NewObject<DBodySetup>();
 		Body->SetCollisionSourceMode(Mode);
 		Body->SetCollisionQueryPolicy(Policy);
 		Body->SetCollisionTraceMode(TraceMode);
@@ -4554,7 +4552,7 @@ TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndepe
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, {0, 1, 2}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, "IndependentCollisionDomains");
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	std::optional<FPhysicsCookCompletionResult> Completion;
 	uint32 Completions = 0;
@@ -4625,7 +4623,7 @@ TEST(FPhysicsMeshLifecycleTests, ExternalPublicationSupersedesAnOlderFailedCook)
 			return FTriMeshCollisionData{{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}}, bDegenerate ? std::vector<uint32>{0, 0, 0} : std::vector<uint32>{0, 1, 2}};
 		}
 	} Provider;
-	auto* Body = NewObject<DBodySetup>(nullptr, "FailedCookSupersededByPublication");
+	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Body->CreatePhysicsMeshes(Provider, false);
 	const auto Published = Body->GetResidentComplexGeometry(); ASSERT_TRUE(Published);
@@ -4693,7 +4691,7 @@ TEST(FPhysicsMeshLifecycleTests, ScopedUpdateToleratesOwnerDestructionFromInline
 	} Provider;
 	for (const auto Mode : {EBodySetupCollisionSourceMode::None, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0})
 	{
-		auto* Body = NewObject<DBodySetup>(nullptr, "DestroyedScopedCollisionOwner");
+		auto* Body = NewObject<DBodySetup>();
 		const FObjectKey Key(Body);
 		uint32 Completions = 0;
 		{

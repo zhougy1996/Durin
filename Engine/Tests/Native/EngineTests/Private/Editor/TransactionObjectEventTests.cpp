@@ -6,7 +6,7 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "MixedDomainFields"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	Target->SupplementalValue = 17;
 	EXPECT_FALSE(Target->Modify(false));
@@ -39,17 +39,17 @@ TEST(FTransactionObjectEventTests, ExternalReferenceReplayFaultIsTerminal)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "RetryHistory"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	int DomainValue = 1;
 	auto Change = std::make_unique<FTestCustomChange>(DomainValue, 0, 1);
 	auto* Control = Change.get();
 	Control->bFailUndo = true;
 	ASSERT_EQ(Buffer->Begin("test", "Failed replay history"), 0);
-	Durin::GUndo->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::move(Change));
+	Durin::GUndo->StoreUndo(NewObject<DObject>(), std::move(Change));
 	ASSERT_TRUE(Target->Modify(false));
 	Target->Value = 9;
 	EXPECT_EQ(Buffer->End(), 1);
-	auto* External = NewObject<DTransactionRecordParticipant>(nullptr, "ExternalReference");
+	auto* External = NewObject<DTransactionRecordParticipant>();
 	Target->Hard = External;
 	const FObjectKey ExternalKey(External);
 	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
@@ -59,7 +59,7 @@ TEST(FTransactionObjectEventTests, ChangedTransactionRetainsAnUnchangedObjectBas
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "UnchangedBaseline"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	int DomainValue = 1;
 	ASSERT_EQ(Buffer->Begin("test", "Keep complete transaction"), 0);
 	ASSERT_TRUE(Target->Modify());
@@ -79,7 +79,7 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "SynchronousObjectEvents"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	std::vector<FTransactionObjectEvent> Events; std::vector<std::string> Trace;
 	Target->Trace = [&](std::string_view Value) { Trace.emplace_back(Value); };
 	ITransaction* Recording = nullptr;
@@ -117,7 +117,7 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "LiveSnapshots"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	const auto* Value = Target->GetClass()->FindPropertyByName("Value");
 	const auto* Numbers = Target->GetClass()->FindPropertyByName("Numbers");
 	ASSERT_NE(Value, nullptr);
@@ -173,14 +173,14 @@ TEST(FTransactionObjectEventTests, RepeatedFinalizeDispatchesRecordedDeltaWithou
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "RepeatedFinalize"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	FTransaction Transaction(42, {.Description = "Finalize twice"});
 	ASSERT_TRUE(Transaction.BeginOperation());
 	Target->bAnnotationEnabled = true;
 	Transaction.SaveObject(Target.Get());
 	Target->Value = 4;
 	// The nested call captures the second record while the first is serializing.
-	TStrongObjectPtr<DTransactionRecordParticipant> Second(NewObject<DTransactionRecordParticipant>(nullptr, "InnerCapture"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Second(NewObject<DTransactionRecordParticipant>());
 	Second->bAnnotationEnabled = true;
 	Transaction.SaveObject(Second.Get());
 	Second->Value = 1;
@@ -217,7 +217,7 @@ TEST(FTransactionObjectEventTests, CancelNoOpAndCustomOnlyDoNotInventObjectEvent
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "SilentObjectEvents"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	uint32 Events = 0; Target->TransactionObserver = [&](const auto&) { ++Events; };
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "No op"}); ASSERT_TRUE(Target->Modify()); }
 	EXPECT_EQ(Events, 0u); EXPECT_EQ(Buffer->GetQueueLength(), 0u);
@@ -233,7 +233,7 @@ TEST(FTransactionObjectEventTests, LoadFaultTerminatesUndo)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "CompensatedObjectEvents"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	uint32 Events = 0; Target->TransactionObserver = [&](const auto&) { ++Events; };
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Failure"}); ASSERT_TRUE(Target->Modify()); Target->Value = 4; }
 	ASSERT_EQ(Events, 1u); Target->bFailLoadOnce = true;
@@ -245,7 +245,7 @@ TEST(FTransactionObjectEventTests, FinalizedObserverFaultIsTerminal)
 	auto Run = [&] {
 		using namespace Durin;
 		InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-		TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "ThrowingFinalizedEvent"));
+		TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 		Target->TransactionObserver = [](const auto&) { throw std::runtime_error("Injected object event failure."); };
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Observer failure"});
 		ASSERT_TRUE(Target->Modify());
@@ -258,7 +258,7 @@ TEST(FTransactionObjectEventTests, ReplayObserverFaultIsTerminal)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "ThrowingReplayEvent"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Replay observer"}); ASSERT_TRUE(Target->Modify()); Target->Value = 4; }
 	Target->TransactionObserver = [](const auto&) { throw std::runtime_error("Injected replay object event failure."); };
 	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
@@ -268,7 +268,7 @@ TEST(FTransactionObjectEventTests, EachRecordNotifiesOnlyItsTargetInOperationOrd
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotationEventOwner"));
+	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>());
 	TStrongObjectPtr<DTransactionRecordParticipant> Second(NewObject<DTransactionRecordParticipant>(First.Get(), "AnnotationEventPeer"));
 	First->bAnnotationEnabled = true; First->AnnotationReference = Second.Get();
 	std::vector<std::string> Trace; std::vector<FTransactionObjectEvent> PeerEvents;

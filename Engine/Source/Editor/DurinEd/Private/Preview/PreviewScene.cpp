@@ -1,5 +1,6 @@
 #include "Preview/PreviewScene.h"
 
+#include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Engine.h"
@@ -28,7 +29,11 @@ namespace Durin
 		}
 
 		const std::string BaseName = Name.IsNone() ? "PreviewScene" : Name.ToString();
-		World = NewObject<DWorld>(GEngine, std::format("{}World", BaseName));
+		const std::string WorldBase = BaseName + "World";
+		FName WorldName(WorldBase);
+		for (uint32 Suffix = 2; !GDObjectArray.IsObjectNameAvailable(GEngine, WorldName); ++Suffix)
+			WorldName = FName(std::format("{}_{}", WorldBase, Suffix));
+		World = NewObject<DWorld>(GEngine, WorldName);
 		Level = NewObject<DLevel>(World.Get(), std::format("{}Level", BaseName));
 		if (World == nullptr || Level == nullptr)
 		{

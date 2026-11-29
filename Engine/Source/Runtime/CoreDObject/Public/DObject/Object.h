@@ -85,9 +85,9 @@ namespace Durin
 		virtual auto GetPrimaryAssetId() const -> FPrimaryAssetId { return {}; }
 		virtual auto GetAssetBundleData() const -> FAssetBundleData { return {}; }
 
-		COREDOBJECT_API auto Rename(FName InName, ERenameFlags Flags = ERenameFlags::None) -> bool;
-		// Checked identity change; preserves object pointers and package export indexes.
-		COREDOBJECT_API auto Rename(FName InName, DObject* NewOuter) -> bool;
+		COREDOBJECT_API auto Rename(FName Name, DObject* NewOuter = nullptr, ERenameFlags Flags = ERenameFlags::None) -> bool;
+		// Internal identity update. Caller owns collision resolution and lifecycle checks.
+		COREDOBJECT_API auto LowLevelRename(FName Name, DObject* Outer) -> bool;
 
 		auto GetFName() const -> FName { return NamePrivate; }
 
@@ -236,7 +236,7 @@ namespace Durin
 		 * Add a newly created object to the object array
 		 * The name of the object is set here
 		 */
-		COREDOBJECT_API auto AddObject(FName InName) -> void;
+		COREDOBJECT_API auto AddObject(FName InName, std::optional<uint32> ReusedSlot = {}) -> void;
 
 		FName NamePrivate;
 
@@ -265,11 +265,10 @@ namespace Durin
 		COREDOBJECT_API auto GetCachedCookedPlatformData(const ITargetPlatform* Target) const -> std::shared_ptr<ICookedPlatformData>;
 	private:
 		std::unordered_map<const ITargetPlatform*, std::shared_ptr<ICookedPlatformData>> CookedPlatformDataCache;
+		auto UpdateTopLevelAssetRegistration() -> void;
 		friend class FSerializedObjectDataReader;
-		friend class FTransaction;
-		COREDOBJECT_API auto DisplaceTransactionNameCollision(FName Name, DObject* Outer) -> void;
 		// Called only after transaction metadata/reference preflight; preserves package indexes.
-		COREDOBJECT_API auto RestoreTransactionMetadata(FName Name, DObject* Outer, EObjectFlags Flags) -> void;
+		COREDOBJECT_API auto RestoreTransactionMetadata(FName Name, DObject* Outer, bool bWasTransient) -> void;
 		friend COREDOBJECT_API auto DObjectForceRegistration(DObject* Object) -> void;
 
 		friend COREDOBJECT_API auto Z_Construct_DClass_DObject_NoRegister() -> DClass*;

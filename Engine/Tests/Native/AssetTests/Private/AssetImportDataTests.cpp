@@ -183,7 +183,7 @@ TEST_F(FAssetImportDataTests, SourceHintsSupportAssetProjectAndAbsoluteBases)
 
 TEST_F(FAssetImportDataTests, ValidatesDetachedStateBeforePublication)
 {
-	auto* Data = Durin::NewObject<Durin::DAssetImportData>(nullptr, "ValidatedImportData");
+	auto* Data = Durin::NewObject<Durin::DAssetImportData>();
 	ASSERT_NE(Data, nullptr);
 	const auto Initial = Data->GetState();
 	Durin::FAssetImportDataState State;

@@ -2480,7 +2480,7 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "DeletionWorld"));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
 	FAssetDeletionOperation Operation;
@@ -2515,7 +2515,7 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	DPackage* Package = Level->GetPackage();
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(nullptr, "LateDeletionWorld"));
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	FAssetDeletionOperation Operation;
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
@@ -4636,7 +4636,7 @@ TEST_F(FContentBrowserModelTests, TwoServiceQueriesShareProviderDataWithoutShari
 				Editor->PreExit();
 		}
 	} Scope;
-	Scope.Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+	Scope.Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 	FEditorEngineTestAccess::StartEditor(*Scope.Editor);
 	auto *Data = Scope.Editor->GetEditorSubsystem<DContentBrowserDataSubsystem>();
 	ASSERT_NE(Data, nullptr);

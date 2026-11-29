@@ -1,4 +1,5 @@
 #include "MaterialGraph.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -63,7 +64,13 @@ namespace Durin::MaterialEditor
 					if (bRootChanged) require(FMaterialExpressionEditing::SetRootInputs(*Cast<DMaterial>(&Owner), std::move(*Root)));
 					if (!bMembershipChanged) return;
 					FMaterialExpressionEditing::GetExpressions(Owner).swap(Collection.Expressions);
-					for (auto* Node : Removed) Node->MarkAsGarbage();
+					for (auto* Node : Removed)
+					{
+						VisitStoredMaterialInputs(*Node, [&](FMaterialExpressionInput& Input) {
+							if (std::ranges::contains(Removed, Input.Expression.Get())) Input = {};
+						});
+						Node->MarkAsGarbage();
+					}
 					FMaterialExpressionEditing::AdoptNewExpressions(Owner);
 				}
 			};
@@ -517,7 +524,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::Create(DObject& MaterialOrFunction) -> DMaterialGraph*
 	{
 		if (!Cast<DMaterial>(&MaterialOrFunction) && !Cast<DMaterialFunction>(&MaterialOrFunction)) return nullptr;
-		auto* Graph = NewObject<DMaterialGraph>(StaticClass(), nullptr, NAME_None, EObjectFlags::Transient);
+		auto* Graph = NewObject<DMaterialGraph>(StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 		Graph->Owner = &MaterialOrFunction;
 		Graph->Schema = &FMaterialGraphSchema::ForOwner(MaterialOrFunction);
 		Graph->OwnerHandle = GetMaterialGraphChangeSource(MaterialOrFunction).Subscribe(MaterialOrFunction,

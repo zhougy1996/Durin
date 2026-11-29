@@ -5,13 +5,13 @@ using namespace Durin::Tests::ObjectState;
 TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardReferences)
 {
 	InitializeDObjectSystem();
-	auto* Owner = Durin::NewObject<DTransactionRecordOwner>(nullptr, Durin::FName("TransactionRecordOwner"));
+	auto* Owner = Durin::NewObject<DTransactionRecordOwner>();
 	Durin::TStrongObjectPtr<Durin::DObject> OwnerRoot(Owner);
-	auto* Outer = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("TransactionRecordOuter"));
+	auto* Outer = Durin::NewObject<Durin::DObject>();
 	auto* Target = Durin::NewObject<DTransactionRecordParticipant>(Outer, Durin::FName("TransactionRecordTarget"));
 	auto* Sibling = Durin::NewObject<Durin::DObject>(Outer, Durin::FName("TransactionRecordSibling"));
-	auto* Hard = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("TransactionRecordHard"));
-	auto* Weak = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("TransactionRecordWeak"));
+	auto* Hard = Durin::NewObject<Durin::DObject>();
+	auto* Weak = Durin::NewObject<Durin::DObject>();
 	const Durin::FObjectKey SiblingHandle = Durin::FObjectKey(Sibling);
 	const Durin::FObjectKey WeakHandle = Durin::FObjectKey(Weak);
 	Target->Hard = Hard;
@@ -49,9 +49,9 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardRefere
 TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 {
 	InitializeDObjectSystem();
-	auto* Owner = Durin::NewObject<DTransactionRecordOwner>(nullptr, Durin::FName("GarbageRecordOwner"));
+	auto* Owner = Durin::NewObject<DTransactionRecordOwner>();
 	Durin::TStrongObjectPtr<Durin::DObject> OwnerRoot(Owner);
-	auto* Target = Durin::NewObject<DTransactionRecordParticipant>(nullptr, Durin::FName("GarbageRecordTarget"));
+	auto* Target = Durin::NewObject<DTransactionRecordParticipant>();
 	Owner->Records.push_back(CaptureRecord(Target));
 	const Durin::FObjectKey Handle = Durin::FObjectKey(Target);
 	Durin::MarkAsGarbage(Target);
@@ -64,7 +64,7 @@ TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndCountsAsAC
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotationCaptureOwner"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	std::vector<std::string> Trace; Target->CaptureTrace = &Trace;
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 17;
 	auto Record = FRecordAccess::Capture(*Target); ASSERT_TRUE(Record);
@@ -79,7 +79,7 @@ TEST(FTransactionObjectRecordTests, AnnotationAllocationOverflowRejectsAccountin
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "AnnotationOverflowOwner"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->AnnotationBytes = std::numeric_limits<size_t>::max();
 	auto Record = FRecordAccess::Capture(*Target); ASSERT_TRUE(Record);
 	size_t Bytes = 0; EXPECT_FALSE(Record->TryGetAllocatedSize(Bytes));
@@ -89,7 +89,7 @@ TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCo
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "DefaultAnnotation"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	auto Annotation = Target->FindOrCreateTransactionAnnotation();
 	ASSERT_TRUE(Annotation);
@@ -98,18 +98,99 @@ TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCo
 	EXPECT_EQ(Target->UndoCompletions, 0);
 }
 
+TEST(FTransactionObjectRecordTests, UndoRedoRestoreTheGeneratedNameAndExactKey)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
+	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "Original");
+	const FObjectKey Key(Child);
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Generate child name"});
+		ASSERT_TRUE(Child->Modify());
+		ASSERT_TRUE(Child->Rename(NAME_None));
+	}
+	const FName Generated = Child->GetFName();
+	ASSERT_FALSE(Generated.IsNone());
+	ASSERT_NE(Generated, FName("Original"));
+	for (int Cycle = 0; Cycle < 2; ++Cycle)
+	{
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_TRUE(Buffer->Undo());
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Original"), Child);
+		EXPECT_EQ(Key.ResolveObjectPtr(), Child);
+		ASSERT_TRUE(Buffer->Redo());
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), Generated), Child);
+		EXPECT_EQ(Key.ResolveObjectPtr(), Child);
+	}
+}
+
+TEST(FTransactionObjectRecordTests, UndoOuterMoveDisplacesOccupantAndPreservesBothKeys)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DObject> From(NewObject<DObject>());
+	TStrongObjectPtr<DObject> To(NewObject<DObject>());
+	const FName Name("Slot");
+	auto* Moved = NewObject<DTransactionRecordParticipant>(From.Get(), Name);
+	const FObjectKey MovedKey(Moved);
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Move child"});
+		ASSERT_TRUE(Moved->Modify());
+		ASSERT_TRUE(Moved->Rename(NAME_None, To.Get()));
+		ASSERT_EQ(Moved->GetFName(), Name);
+	}
+	TStrongObjectPtr<DObject> Occupant(NewObject<DObject>(From.Get(), Name));
+	const FObjectKey OccupantKey(Occupant.Get());
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(Buffer->Undo());
+	const FName Displaced = Occupant->GetFName();
+	EXPECT_NE(Displaced, Name);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(From.Get(), Name), Moved);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(To.Get(), Name), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(From.Get(), Displaced), Occupant.Get());
+	EXPECT_EQ(MovedKey.ResolveObjectPtr(), Moved);
+	EXPECT_EQ(OccupantKey.ResolveObjectPtr(), Occupant.Get());
+
+	// Occupy the redo destination with the same independent object.
+	ASSERT_TRUE(Occupant->Rename(Name, To.Get()));
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_NE(Occupant->GetFName(), Name);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(From.Get(), Name), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(To.Get(), Name), Moved);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(To.Get(), Occupant->GetFName()), Occupant.Get());
+	EXPECT_EQ(MovedKey.ResolveObjectPtr(), Moved);
+	EXPECT_EQ(OccupantKey.ResolveObjectPtr(), Occupant.Get());
+}
+
 TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcrossGC)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>(nullptr, "DeleteOwner"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
 	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "DeleteChild");
 	const FObjectKey Key(Child);
 	const std::array Classes{DTransactionRecordParticipant::StaticClass()};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 	Child->Value = 17;
 	Owner->Hard = Child;
+	{
+		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Remove child"});
+		ASSERT_TRUE(Child->Modify());
+		ASSERT_TRUE(Owner->Modify());
+		Owner->Hard = nullptr;
+		Child->MarkAsGarbage();
+	}
+	const FName OriginalName = Child->GetFName();
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(GDObjectArray.Resolve(Key), Child);
+	auto* Rebuilt = NewObject<DTransactionRecordParticipant>(Owner.Get(), OriginalName);
+	ASSERT_EQ(Rebuilt, Child);
+	ASSERT_EQ(FObjectKey(Rebuilt), Key);
+	Rebuilt->Value = 41;
 	int Events = 0;
 	Child->TransactionObserver = [&](const FTransactionObjectEvent& Event) {
 		if (Event.Type != ETransactionObjectEventType::UndoRedo || !Event.Change.bHasPendingKillChange) return;
@@ -122,33 +203,21 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 			EXPECT_EQ(Event.Change.ChangedProperties, (std::vector<FName>{"Value"}));
 		}
 	};
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Remove child"});
-		ASSERT_TRUE(Child->Modify());
-		ASSERT_TRUE(Owner->Modify());
-		Owner->Hard = nullptr;
-		Child->MarkAsGarbage();
-	}
-	const FName OriginalName = Child->GetFName();
-	TStrongObjectPtr<DTransactionRecordParticipant> Replacement(NewObject<DTransactionRecordParticipant>(Owner.Get(), OriginalName));
-	ASSERT_EQ(Replacement->GetFName(), OriginalName);
-	ASSERT_NE(FObjectKey(Replacement.Get()), Key);
-	Replacement->Value = 41;
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(ResolveObjectKey(Key), nullptr);
+		EXPECT_EQ(ResolveObjectKey(Key), Cycle == 0 ? Child : nullptr);
 		ASSERT_EQ(GDObjectArray.Resolve(Key), Child);
 		ASSERT_TRUE(Buffer->Undo());
 		EXPECT_EQ(ResolveObjectKey(Key), Child);
 		EXPECT_EQ(Owner->Hard.Get(), Child);
 		EXPECT_EQ(Child->Value, 17);
 		EXPECT_EQ(Child->GetFName(), OriginalName);
-		EXPECT_NE(Replacement->GetFName(), OriginalName);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), OriginalName), Child);
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_TRUE(Buffer->Redo());
-		EXPECT_TRUE(IsValid(Replacement.Get()));
-		EXPECT_EQ(Replacement->Value, 41);
+		EXPECT_EQ(GDObjectArray.Resolve(Key), Child);
+		EXPECT_EQ(Child->Value, 41);
 		EXPECT_TRUE(Child->IsGarbage());
 		EXPECT_EQ(Owner->Hard.Get(), nullptr);
 	}
@@ -163,7 +232,7 @@ TEST(FTransactionObjectRecordTests, ApplyBeforeCancelRestoresDeletedObjectAndIts
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>(nullptr, "CancelOwner"));
+	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
 	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "CancelChild");
 	Owner->Hard = Child;
 	Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Cancel deletion"});
@@ -183,7 +252,7 @@ TEST(FTransactionObjectRecordTests, FailedDeleteUndoTerminatesExecution)
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
-	auto* Child = NewObject<DTransactionRecordParticipant>(nullptr, "RetryDeletedChild");
+	auto* Child = NewObject<DTransactionRecordParticipant>();
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Delete without changing fields"});
 		ASSERT_TRUE(Child->Modify());

@@ -638,7 +638,7 @@ TEST(FTextureResourceAdmissionTests, MissingPlatformDataDoesNotAdmitWork)
 {
 	InitializeDObjectSystem();
 
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "MissingPlatformData");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Texture->UpdateResource();
 	EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
 	EXPECT_EQ(Texture->GetResource(), nullptr);
@@ -648,7 +648,7 @@ TEST(FTextureResourceAdmissionTests, MissingRHIRejectsSynchronouslyWithoutTaskEx
 {
 	InitializeDObjectSystem();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "RejectedResourceInputs");
+	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Texture->SetPlatformData(std::make_unique<Durin::FTexturePlatformData>(MakeSingleMipPlatformData()));
 	for (int Attempt = 0; Attempt < 3; ++Attempt)
 	{

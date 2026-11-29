@@ -430,6 +430,8 @@ to complete reflected traversal.
 
 ### Duplication and Graph Validation
 
+For a duplicate root with no requested name, duplication preserves the source name when moving into a different Outer where that name is available. Copying under the same Outer or into an occupied name generates a new name. Nested copies preserve their source names under the new root. An explicit destination name follows the ordinary named construction contract.
+
 Duplication and asset package loading both invoke the read-only
 `ValidateLoadedObjectGraph` hook after restoring values and Outer links and
 before PostLoad. The hook returns `std::expected<void, FObjectValidationError>`
@@ -479,13 +481,14 @@ original generation keys; soft references remain paths. Collector traversal is
 explicit and creates no per-snapshot roots. Direct construction-owned generated
 members are excluded under a stable capture policy.
 
-State captures Name, exact Outer and owning package, class identity and supported
-object flags. Replay rejects stale identities, incompatible schemas, Outer cycles,
-name reservations and construction-flag changes before loading. Garbage is
-irreversible. Metadata restoration maintains the object's Outer index and direct
-package export registration; dirty/checkpoint state remains the history owner's
-authority. A failed native load attempts restoration from a fresh inverse;
-unknown native exceptions or unsuccessful compensation require recovery.
+State captures Name, exact Outer and owning package, class identity and original
+object flags. Loading applies the recorded `Transient` bit and leaves current
+visibility, lifetime and recording eligibility flags intact. Events expose the
+complete captured flags. Identity validation checks the target, class, Outer
+chain, construction flags and template eligibility before loading. Metadata
+restoration maintains the Outer index and direct package export registration.
+The [transaction contract](Transactions.md) covers lifecycle changes, occupied
+historical names, package dirty checkpoints and replay faults.
 
 Focused-to-object promotion supplies earlier member values as detached save
 overrides; it never edits the live object to manufacture a before snapshot.

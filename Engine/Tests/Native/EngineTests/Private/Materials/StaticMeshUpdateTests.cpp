@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "DObject/Package.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
@@ -11,7 +12,7 @@ namespace
 {
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
 	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
 		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
 		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
 		return Material;
@@ -87,8 +88,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 	auto* SecondMesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* Registered = Harness.CreateStaticMeshComponent("RecreateRegistered");
 	Registered->SetStaticMesh(FirstMesh);
-	auto* Unregistered = Durin::NewObject<Durin::DStaticMeshComponent>(
-		nullptr, "RecreateUnregistered");
+	auto* Unregistered = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Unregistered->SetStaticMesh(FirstMesh);
 	ASSERT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
 
@@ -114,8 +114,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	InitializeDObjectSystem();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::AddToRoot(Mesh);
-	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>(
-		nullptr, "RecreatePreviousGeneration");
+	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Previous->SetStaticMesh(Mesh);
 	Previous->RegisterComponent();
 	const Durin::FObjectKey PreviousHandle = Durin::FObjectKey(Previous);
@@ -125,8 +124,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_EQ(Durin::ResolveObjectKey(PreviousHandle), nullptr);
 
-	auto* Replacement = Durin::NewObject<Durin::DStaticMeshComponent>(
-		nullptr, "RecreateReplacementGeneration");
+	auto* Replacement = Durin::NewObject<Durin::DStaticMeshComponent>();
 	const Durin::FObjectKey ReplacementHandle = Durin::FObjectKey(Replacement);
 	ASSERT_NE(ReplacementHandle, PreviousHandle);
 	Replacement->SetStaticMesh(Mesh);
@@ -222,7 +220,7 @@ TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCu
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* SecondMesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>(nullptr, "PreviousStaticMeshScanComponent");
+	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Previous->SetStaticMesh(FirstMesh);
 	const Durin::FObjectKey PreviousHandle = Durin::FObjectKey(Previous);
 

@@ -1,4 +1,5 @@
 #include "Threading/Task.h"
+#include "DObject/Package.h"
 #include "Threading/TaskRuntime.h"
 #include "WorldTestSupport.h"
 #include "Editor/EditorEngineTestSupport.h"
@@ -150,7 +151,7 @@ namespace
 		}
 		auto MakeWorld(EWorldType Type = EWorldType::Game) -> DWorld*
 		{
-			auto* World = NewObject<DWorld>(nullptr, "SubsystemWorld");
+			auto* World = NewObject<DWorld>();
 			World->SetWorldType(Type);
 			Worlds.emplace_back(World);
 			return World;
@@ -504,7 +505,7 @@ TEST_F(FWorldSubsystemTests, EligibilityExceptionFailsWithoutConstructingService
 
 TEST_F(FWorldSubsystemTests, FailedEngineWorldInitializationDoesNotPublishContext)
 {
-	TStrongObjectPtr<DEngine> Engine(NewObject<DEngine>(nullptr, "FailedWorldOwner"));
+	TStrongObjectPtr<DEngine> Engine(NewObject<DEngine>());
 	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = NewObject<DWorld>(Engine.Get(), "FailedContextWorld");
 	Worlds.emplace_back(World);
@@ -846,7 +847,7 @@ TEST_F(FWorldSubsystemTests, CollisionStateIsIsolatedAndClearedAcrossDetachShutd
 	EXPECT_FALSE(Editor->CaptureCollisionDebugSnapshot().LastBlockingHit.has_value());
 	EXPECT_TRUE(Editor->IsCollisionDebugDrawEnabled());
 	std::unordered_map<DObject*, DObject*> Copies;
-	auto* Copy = DuplicateObject(Editor, nullptr, "Copy", &Copies).value();
+	auto* Copy = DuplicateObject(Editor, Durin::GetTransientPackage(), "Copy", &Copies).value();
 	ASSERT_NE(Copy, nullptr); Worlds.emplace_back(Copy);
 	EXPECT_EQ(Copy->GetSubsystem<DCollisionDebugSubsystem>(), nullptr);
 	EXPECT_EQ(Copies.size(), 1u);
@@ -922,7 +923,7 @@ TEST_F(FWorldSubsystemTests, InitializationRequestsCollectionWithoutDestroyingUn
 	FSubsystemProbeA::Callback = [](FSubsystemProbeA& Object, std::string_view Event) {
 		if (Event == "Init") { RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_FALSE(Object.IsPendingKill()); EXPECT_NE(Object.GetWorld(), nullptr); }
 	};
-	auto* World = NewObject<DWorld>(nullptr, "UnpublishedWorld");
+	auto* World = NewObject<DWorld>(Durin::GetTransientPackage(), "UnpublishedWorld");
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	Worlds.emplace_back(World);
 	EXPECT_NE(World->GetSubsystem<FSubsystemProbeA>(), nullptr);
@@ -1056,7 +1057,7 @@ TEST_F(FWorldSubsystemTests, TickRequestsCollectionAndRejectsRecursiveWorldOpera
 	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	TObjectPtr<DObject> Garbage = NewObject<DObject>(nullptr, "DeferredGarbage");
+	TObjectPtr<DObject> Garbage = NewObject<DObject>();
 	int Ticks = 0;
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA&, std::string_view Event) {
 		if (Event != "Tick") return;
@@ -1246,7 +1247,7 @@ TEST_F(FWorldSubsystemTests, UninitializedSubsystemGcDoesNotRetireHosts)
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
 	FEditorSubsystemRegistration EditorToken({.Type = FEditorSubsystemProbe::StaticClass()});
 	FWorldSubsystemRegistration WorldToken({.Type = FSubsystemProbeA::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
@@ -1276,7 +1277,7 @@ TEST_F(FWorldSubsystemTests, UninitializedSubsystemGcDoesNotRetireHosts)
 
 TEST_F(FWorldSubsystemTests, DeinitializedEngineAndWorldObjectsDoNotShutDownTheirHostsDuringGc)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	FSubsystemCollection EngineCollection(*Host, DEngineSubsystem::StaticClass());
@@ -1300,7 +1301,7 @@ TEST_F(FWorldSubsystemTests, DeinitializedEngineAndWorldObjectsDoNotShutDownThei
 TEST_F(FWorldSubsystemTests, PendingHostShutdownDoesNotStartEngineServices)
 {
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	int Constructions = 0;
 	FEngineSubsystemProbe::ConstructorCallback = [&](auto&) { ++Constructions; };
 	{ Host->RequestShutdown(); }
@@ -1314,7 +1315,7 @@ TEST_F(FWorldSubsystemTests, PendingHostShutdownDoesNotStartEngineServices)
 TEST_F(FWorldSubsystemTests, EngineEligibilityRunsOnCdoBeforeConstruction)
 {
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	int Constructions = 0;
 	FEngineSubsystemProbe::ConstructorCallback = [&](auto&) { ++Constructions; };
 	FEngineSubsystemProbe::Create = [&](const auto& Default, DObject* Outer) {
@@ -1334,7 +1335,7 @@ TEST_F(FWorldSubsystemTests, EngineEligibilityRunsOnCdoBeforeConstruction)
 
 TEST_F(FWorldSubsystemTests, PlayInitializationExceptionCleansUnpublishedWorldAndAllowsRetry)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = NewObject<DWorld>(Host.Get(), "PlayExceptionEditorWorld");
@@ -1364,8 +1365,8 @@ TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWor
 {
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
 	FEditorSubsystemRegistration EditorToken({.Type = FEditorSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> First(NewObject<FSubsystemEditorHost>(nullptr, {}));
-	TStrongObjectPtr<FSubsystemEditorHost> Second(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> First(NewObject<FSubsystemEditorHost>());
+	TStrongObjectPtr<FSubsystemEditorHost> Second(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(First->StartEngine());
 	ASSERT_NO_THROW(First->StartEditor());
 	auto* EngineService = First->GetSubsystem<FEngineSubsystemProbe>();
@@ -1417,7 +1418,7 @@ TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWor
 TEST_F(FWorldSubsystemTests, HostShutdownDuringInitializationAndDispatchIsDeferred)
 {
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	int Cleanups = 0;
 	FEngineSubsystemProbe::Callback = [&](FEngineSubsystemProbe& Service, bool bInit) {
 		if (bInit) {
@@ -1432,7 +1433,7 @@ TEST_F(FWorldSubsystemTests, HostShutdownDuringInitializationAndDispatchIsDeferr
 	Host->PreExit();
 	EXPECT_EQ(Cleanups, 1);
 	FEngineSubsystemProbe::Callback = {};
-	TStrongObjectPtr<FSubsystemEditorHost> Ready(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Ready(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Ready->StartEngine());
 
 	Ready->Dispatch([&] {
@@ -1449,7 +1450,7 @@ TEST_F(FWorldSubsystemTests, HostShutdownDuringInitializationAndDispatchIsDeferr
 TEST_F(FWorldSubsystemTests, ReentrantShutdownRequestsNotifyOnceAndRetireAfterTheHostOperation)
 {
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	int Cleanups = 0;
@@ -1484,7 +1485,7 @@ TEST_F(FWorldSubsystemTests, WorldAndEditorCleanupRetainEngineDependencies)
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
 	FEditorSubsystemRegistration EditorToken({.Type = FEditorSubsystemProbe::StaticClass()});
 	FWorldSubsystemRegistration WorldToken({.Type = FSubsystemProbeA::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = NewObject<DWorld>(Host.Get(), {}); Worlds.emplace_back(World);
@@ -1510,7 +1511,7 @@ TEST_F(FWorldSubsystemTests, EngineAndEditorRegistrationsRejectUnrelatedTypes)
 {
 	FEngineSubsystemRegistration EngineToken({.Type = FEditorSubsystemProbe::StaticClass()});
 	FEditorSubsystemRegistration EditorToken({.Type = FSubsystemProbeA::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	EXPECT_DEATH(Host->StartEngine(), "concrete service in scope");
 	EXPECT_DEATH(Host->StartEditor(), "concrete service in scope");
 	Host->PreExit();
@@ -1519,7 +1520,7 @@ TEST_F(FWorldSubsystemTests, EngineAndEditorRegistrationsRejectUnrelatedTypes)
 TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdownOrThrow)
 {
 	FEditorSubsystemRegistration Token({.Type = FEditorSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	int Cleanups = 0;
 	FEditorSubsystemProbe::Callback = [&](FEditorSubsystemProbe& Service, bool bInit) {
@@ -1535,7 +1536,7 @@ TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdownOrThrow)
 	Host->PreExit();
 	EXPECT_EQ(Cleanups, 1);
 	FEditorSubsystemProbe::Callback = {};
-	TStrongObjectPtr<FSubsystemEditorHost> Failed(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Failed(NewObject<FSubsystemEditorHost>());
 	FEditorSubsystemProbe::Callback = [](FEditorSubsystemProbe&, bool bInit) { if (bInit) throw std::runtime_error("fixture"); };
 	EXPECT_THROW(Failed->StartEditor(), std::exception);
 	EXPECT_EQ(Failed->GetEditorSubsystem<FEditorSubsystemProbe>(), nullptr);
@@ -1545,7 +1546,7 @@ TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdownOrThrow)
 
 TEST_F(FWorldSubsystemTests, NotificationServiceOwnsFacadeAndRejectsRetainedActionsAfterShutdown)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* Service = Host->GetEditorSubsystem<DEditorNotificationSubsystem>();
@@ -1572,7 +1573,7 @@ TEST_F(FWorldSubsystemTests, EngineRetirementCompletesAdmittedWorldTickBatch)
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	auto* World = MakeWorld(EWorldType::EditorPreview);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
@@ -1605,7 +1606,7 @@ TEST_F(FWorldSubsystemTests, EngineRetirementCompletesAdmittedWorldTickBatch)
 TEST_F(FWorldSubsystemTests, ConstructorShutdownRequestFinishesInitializeBeforeHostCleanup)
 {
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	int Initializations = 0;
 	int Cleanups = 0;
 	FEngineSubsystemProbe::ConstructorCallback = [&](FEngineSubsystemProbe&) { Host->RequestShutdown(); };
@@ -1624,7 +1625,7 @@ TEST_F(FWorldSubsystemTests, ConstructorShutdownRequestFinishesInitializeBeforeH
 
 TEST_F(FWorldSubsystemTests, NotificationShutdownCallbackRetiresAtTheNextHostBoundary)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* Service = Host->GetEditorSubsystem<DEditorNotificationSubsystem>();
@@ -1657,7 +1658,7 @@ TEST_F(FWorldSubsystemTests, HostGarbageFallbackRetiresWorldAndServiceCollection
 	TWeakObjectPtr<DWorld> WeakWorld;
 	std::vector<std::string> CleanupOrder;
 	{
-		TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+		TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 		ASSERT_NO_THROW(Host->StartEngine());
 		ASSERT_NO_THROW(Host->StartEditor());
 
@@ -1682,7 +1683,7 @@ TEST_F(FWorldSubsystemTests, WrongScopeDependencyIsRejectedDuringInitialization)
 {
 	FSubsystemProbeA::Dependencies[FEngineSubsystemProbe::StaticClass()] = {FEditorSubsystemProbe::StaticClass()};
 	FEngineSubsystemRegistration Token({.Type = FEngineSubsystemProbe::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	EXPECT_DEATH(Host->StartEngine(), "concrete service in scope");
 }
 
@@ -1705,7 +1706,7 @@ TEST_F(FWorldSubsystemTests, UnpublishedWorldClosesAdmissionWhenItsEngineRetires
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	auto* World = NewObject<DWorld>(Host.Get(), "UnpublishedWorld");
 	Worlds.emplace_back(World);
@@ -1732,7 +1733,7 @@ TEST_F(FWorldSubsystemTests, UnpublishedWorldClosesAdmissionWhenItsEngineRetires
 TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStoppedDocument)
 {
 	using namespace Durin;
-	TStrongObjectPtr<FSubsystemEditorHost> First(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> First(NewObject<FSubsystemEditorHost>());
 	for (auto* Host : {First.Get()})
 	{
 		ASSERT_NO_THROW(Host->StartEngine());
@@ -1781,7 +1782,7 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 
 TEST_F(FWorldSubsystemTests, ActorPreparationCannotPublishAfterItsHostClosesAdmission)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = NewObject<DWorld>(Host.Get(), {});
@@ -1807,7 +1808,7 @@ TEST_F(FWorldSubsystemTests, ActorPreparationCannotPublishAfterItsHostClosesAdmi
 TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsSubsystemBeginPlayBeforeActorPlayDispatch)
 {
 	FWorldSubsystemRegistration Registration({.Type = FSubsystemProbeA::StaticClass()});
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = NewObject<DWorld>(Host.Get(), {});
@@ -1843,7 +1844,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsSubsystemBeginPlayBefo
 
 TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsWorldShutdownRequestBeforeTeardown)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	ASSERT_NO_THROW(Host->StartEngine());
 	ASSERT_NO_THROW(Host->StartEditor());
 	auto* World = NewObject<DWorld>(Host.Get(), {});
@@ -1883,7 +1884,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsWorldShutdownRequestBe
 
 TEST_F(FWorldSubsystemTests, EngineDispatchesWorldlessBatchBeforeApplyingShutdown)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	Host->StartEngine();
 	auto* World = MakeWorld();
 	World->InitializeSubsystems();
@@ -1891,7 +1892,7 @@ TEST_F(FWorldSubsystemTests, EngineDispatchesWorldlessBatchBeforeApplyingShutdow
 	std::vector<std::string> Events;
 	FTickableProbe WorldObject(World), Global, Later;
 	WorldObject.Callback = [&] { Events.emplace_back("World"); };
-	TWeakObjectPtr<DObject> Garbage(NewObject<DObject>(nullptr, "WorldlessCallbackGarbage"));
+	TWeakObjectPtr<DObject> Garbage(NewObject<DObject>());
 	Global.Callback = [&] { Events.emplace_back("Global"); Host->ForceGarbageCollection(); Host->RequestShutdown(); };
 	Later.Callback = [&] { Events.emplace_back("Later"); };
 	Host->Tick(0.25f, false);
@@ -1909,7 +1910,7 @@ TEST_F(FWorldSubsystemTests, EngineDispatchesWorldlessBatchBeforeApplyingShutdow
 
 TEST_F(FWorldSubsystemTests, EditorWorldlessTickRequiresAWorldDispatch)
 {
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>(nullptr, {}));
+	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
 	Host->StartEngine();
 	FTickableProbe Object;
 	Host->Tick(0.25f, false);
@@ -1930,7 +1931,7 @@ TEST_F(FWorldSubsystemTests, EditorWorldlessTickRequiresAWorldDispatch)
 TEST_F(FWorldSubsystemTests, GameEngineDispatchesWorldlessObjectsWithoutAWorld)
 {
 	GIsEditor = false;
-	TStrongObjectPtr<DGameEngine> Host(NewObject<DGameEngine>(nullptr, {}));
+	TStrongObjectPtr<DGameEngine> Host(NewObject<DGameEngine>());
 	FTickableProbe Object;
 	Host->Tick(0.25f, false);
 	EXPECT_EQ(Object.Ticks, 1);

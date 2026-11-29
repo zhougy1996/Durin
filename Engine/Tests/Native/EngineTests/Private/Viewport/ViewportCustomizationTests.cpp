@@ -1,4 +1,5 @@
 #include "ViewportTestSupport.h"
+#include "DObject/Package.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "DObject/Class.h"
@@ -36,8 +37,7 @@ TEST(FVolumetricCloudDetailsCustomizationTests,
 	HidesRawEligibilityAndPreservesFrozenPropertyGroups)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>(
-		nullptr, "CloudDetailsActor");
+	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -67,7 +67,7 @@ TEST(FVolumetricCloudDetailsCustomizationTests,
 TEST(FSplineComponentVisualizerTests, PublishesStableTypedSplineElements)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "TypedSplineActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Durin::FSplinePoint First = *Spline->GetSplinePoint(0);
@@ -96,7 +96,7 @@ TEST(FSplineComponentVisualizerTests, PreviewsRuntimeAttributeCurvesAcrossTheClo
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	auto* Actor = NewObject<AActor>(nullptr, "SplineAttributePreviewActor");
+	auto* Actor = NewObject<AActor>();
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 
@@ -138,7 +138,7 @@ TEST(FSplineComponentVisualizerTests, PreviewsRuntimeAttributeCurvesAcrossTheClo
 TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCurve)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "SplineDetailsActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Durin::FProperty* SplineCurve = Spline->GetClass()->FindPropertyByName("SplineCurve");
@@ -161,7 +161,7 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 {
 	InitializeDObjectSystem();
-	auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "SplineDetailsRowsWorld");
+	auto* World = Durin::NewObject<Durin::DWorld>();
 	World->SetWorldType(Durin::EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SplineDetailsRowsLevel");
@@ -212,7 +212,7 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 TEST(FSplineViewportAuthoringTests, CubicSplitPreservesShapeAtInsertedIndex)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "SplitSplineActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Durin::FSplinePoint Start = *Spline->GetSplinePoint(0);
@@ -255,7 +255,7 @@ TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 		for (const size_t Count : {size_t{8}, size_t{128}})
 		{
 			SCOPED_TRACE(std::format("closed {}, curve points {}", bClosed, Count));
-			TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(nullptr, NAME_None, EObjectFlags::Transactional));
+			TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 			std::vector<FSplinePoint> Points;
 			Points.reserve(Count);
 			for (size_t Index = 0; Index < Count; ++Index)
@@ -310,7 +310,7 @@ TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 TEST(FSplineViewportAuthoringTests, AppendContinuesTheTailWithoutAFullLengthJump)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "AppendSplineActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Durin::FSplinePoint Start = *Spline->GetSplinePoint(0);
@@ -331,7 +331,7 @@ TEST(FSplineViewportAuthoringTests, AppendContinuesTheTailWithoutAFullLengthJump
 TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemainsTransactional)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "SplineModeWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	World->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SplineModeLevel");
@@ -418,7 +418,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	auto* World = NewObject<DWorld>(nullptr, "SplineUndoWorld");
+	auto* World = NewObject<DWorld>();
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineUndoLevel");
@@ -484,7 +484,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		TStrongObjectPtr<DTransformProxy> Proxy(Client.GetTransformGizmo().GetActiveTarget());
 		ASSERT_NE(Proxy.Get(), nullptr);
 		const auto DragTangent = [&](const FVector3& Offset) {
-			TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+			TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
 			State->Initialize(Proxy.Get(), FTransformGizmoTransactionProvider(History.Get()), "Move spline tangent");
 			ASSERT_TRUE(State->BeginUpdate());
 			auto Frame = Proxy->GetTransform();
@@ -605,7 +605,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	auto* World = NewObject<DWorld>(nullptr, "SplineTangentModeWorld");
+	auto* World = NewObject<DWorld>();
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineTangentModeLevel");
@@ -648,7 +648,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	ASSERT_TRUE(Client.GetTransformGizmo().Update(Targets, View, {}, History.Get()));
 	auto* Proxy = Client.GetTransformGizmo().GetActiveTarget();
 	ASSERT_NE(Proxy, nullptr);
-	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>(nullptr, NAME_None));
+	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
 	State->Initialize(Proxy, FTransformGizmoTransactionProvider(History.Get()), "Move spline points");
 	ASSERT_TRUE(State->BeginUpdate());
 	auto Frame = Proxy->GetTransform();
@@ -700,7 +700,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	auto* World = NewObject<DWorld>(nullptr, "SplineRangeDragWorld");
+	auto* World = NewObject<DWorld>();
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineRangeDragLevel");
@@ -988,7 +988,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCancelRestoresOutput)
 {
 	InitializeDObjectSystem();
-	auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "SplineMeshViewportWorld");
+	auto* World = Durin::NewObject<Durin::DWorld>();
 	World->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SplineMeshViewportLevel");
@@ -1093,7 +1093,7 @@ TEST(FLevelEditorCustomizationRegistryTests, RejectsDuplicatesFindsBaseClassAndU
 TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsComponentSearch)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>(nullptr, "CuratedMeshActor");
+	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
 	ASSERT_NE(Actor->GetStaticMeshComponent(), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	for (const auto& [Search, Expected] : std::array{
@@ -1117,7 +1117,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>(nullptr, "CuratedUndoActor");
+	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
 	auto* Component = Actor->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -1159,7 +1159,7 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSingle)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "AggregatedActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Root = Actor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root");
 	ASSERT_NE(Root, nullptr);
 	auto* First = Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "PrimaryMesh");
@@ -1191,7 +1191,7 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 		Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization())};
 	ASSERT_TRUE(CameraGuard.Handle);
 	ASSERT_TRUE(MeshGuard.Handle);
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "AggregatedCustomActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DCameraComponent::StaticClass(), "ViewCamera"), nullptr);
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Mesh"), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -1234,11 +1234,11 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 TEST(FActorComponentDetailsTests, ActorCustomizationSelectsOnlyOwnedPrimaryComponents)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "SelectiveActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Primary = Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Primary");
 	ASSERT_NE(Primary, nullptr);
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Secondary"), nullptr);
-	auto* Other = Durin::NewObject<Durin::AActor>(nullptr, "ForeignActor");
+	auto* Other = Durin::NewObject<Durin::AActor>();
 	auto* Foreign = Other->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Foreign");
 	ASSERT_NE(Foreign, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -1264,12 +1264,12 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 {
 	InitializeDObjectSystem();
 	Durin::LevelEditor::FLevelEditorContext Context;
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "RootlessAggregatedActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::FDetailLayoutBuilder EmptyBuilder;
 	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, EmptyBuilder, {});
 	EXPECT_EQ(EmptyBuilder.GetVisibleRowCount(), 0u);
 	EXPECT_EQ(Actor->GetRootComponent(), nullptr);
-	auto* Level = Durin::NewObject<Durin::DLevel>(nullptr, "GeneratedDetailsLevel");
+	auto* Level = Durin::NewObject<Durin::DLevel>();
 	auto* SplineActor = Level->SpawnActor<Durin::ASplineMeshActor>("GeneratedDetailsActor");
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	SplineActor->SetPathMesh(Mesh);
@@ -1288,7 +1288,7 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 TEST(FDetailLayoutBuilderTests, ComposesPropertiesHidingReplacementAndSearch)
 {
 	InitializeDObjectSystem();
-	auto* RootComponent = Durin::NewObject<Durin::DSceneComponent>(nullptr, "BuilderComponent");
+	auto* RootComponent = Durin::NewObject<Durin::DSceneComponent>();
 	ASSERT_NE(RootComponent, nullptr);
 	Durin::FProperty* TransformProperty = RootComponent->GetClass()->FindPropertyByName("RelativeTransform");
 	ASSERT_NE(TransformProperty, nullptr);
@@ -1309,7 +1309,7 @@ TEST(FDetailLayoutBuilderTests, ComposesPropertiesHidingReplacementAndSearch)
 TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDefaultRows)
 {
 	InitializeDObjectSystem();
-	auto* Component = Durin::NewObject<Durin::DSceneComponent>(nullptr, "CategoryComponent");
+	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Property = Component->GetClass()->FindPropertyByName("RelativeTransform");
 	ASSERT_NE(Property, nullptr);
 	Durin::FDetailLayoutBuilder Layout("Spatial Controls");
@@ -1330,7 +1330,7 @@ TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDef
 TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AActor>(nullptr, "CategoryActor");
+	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	std::vector<int> Order;
 	// Exercises the public interface without depending on the concrete builder.
@@ -1388,7 +1388,7 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 TEST(FObjectPropertyViewCustomizationTests, CameraDetailsOnlyCustomizeTheCameraComponent)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "PropertyCustomizationWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PropertyCustomizationLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1422,7 +1422,7 @@ TEST(FObjectPropertyViewCustomizationTests, CameraDetailsOnlyCustomizeTheCameraC
 TEST(FEditorVisualizationCollectorTests, UsesTheSameLinesForRenderingAndPicking)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "VisualizationWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "VisualizationLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1476,7 +1476,7 @@ TEST(FLevelEditorViewportClientTests, PublishesWorldGridStateToTheSceneView)
 TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthIndependentPicking)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "IconVisualizationWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "IconVisualizationLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1506,7 +1506,7 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthInd
 TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPicking)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "BoxVisualizationWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "BoxVisualizationLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1541,7 +1541,7 @@ TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPick
 TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegeneratingPrimitives)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "HoverColorWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "HoverColorLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1580,7 +1580,7 @@ TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegener
 TEST(FEditorVisualizationCollectorTests, PreservesExactComponentAndSubElementHitIdentity)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "ElementHitWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ElementHitLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1612,7 +1612,7 @@ TEST(FLevelEditorViewportClientTests, ReusesOneVisualizationSnapshotAcrossInputA
 	FCustomizationGuard Guard{Registry.RegisterComponentVisualizer(
 		Durin::DCameraComponent::StaticClass(), std::make_shared<FTestComponentVisualizer>(&DrawCount))};
 	ASSERT_TRUE(Guard.Handle);
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "ViewportSnapshotWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ViewportSnapshotLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1649,7 +1649,7 @@ TEST(FLevelEditorViewportClientTests, ReusesOneVisualizationSnapshotAcrossInputA
 TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "CameraVisualizerWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "CameraVisualizerLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1691,7 +1691,7 @@ TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "TruncatedCameraVisualizerWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "TruncatedCameraVisualizerLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1722,7 +1722,7 @@ TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDirectionCue)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "DirectionalLightVisualizerWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "DirectionalLightVisualizerLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1762,7 +1762,7 @@ TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDi
 TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 {
 	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(nullptr, "PlayerStartVisualizerWorld");
+	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PlayerStartVisualizerLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
@@ -1814,7 +1814,7 @@ TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 TEST(FObjectPropertyViewCustomizationTests, CameraViewDistanceSearchAndUndoUseOriginalMembers)
 {
 	InitializeDObjectSystem();
-	auto* Camera = Durin::NewObject<Durin::DCameraComponent>(nullptr, "ViewDistanceCamera");
+	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	for (const auto Search : {"Projection", "Fade Start", "Render Distance", "View Distance"})
 	{

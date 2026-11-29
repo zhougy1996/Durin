@@ -31,7 +31,7 @@ namespace
 TEST(FRuntimeTransactionContractTests, RuntimeChangeAndObjectContractsNeedNoEditor)
 {
 	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DObject> Object(NewObject<DObject>(nullptr, "RuntimeTransactionTarget"));
+	TStrongObjectPtr<DObject> Object(NewObject<DObject>());
 	int Value = 0;
 	std::unique_ptr<FChange> Change = std::make_unique<FRuntimeChange>(Object.Get(), Value);
 
@@ -56,8 +56,8 @@ TEST(FRuntimeTransactionContractTests, RenameAndOuterChangeRespectLiveSiblingNam
 {
 	using namespace Durin;
 	Testing::InitializeDObjectSystemForTests();
-	auto* First = NewObject<DObject>(nullptr, "RenameFirstOuter");
-	auto* Second = NewObject<DObject>(nullptr, "RenameSecondOuter");
+	auto* First = NewObject<DObject>();
+	auto* Second = NewObject<DObject>();
 	auto* Target = NewObject<DObject>(First, "Movable");
 	auto* Sibling = NewObject<DObject>(First, "Reserved");
 	auto* Occupant = NewObject<DObject>(Second, "Movable");
@@ -73,8 +73,8 @@ TEST(FRuntimeTransactionContractTests, RenameAndOuterChangeRespectLiveSiblingNam
 TEST(FRuntimeTransactionContractTests, ExactReferencePreservesIdentityAndRejectsGarbageAndSlotReuse)
 {
 	Durin::Testing::InitializeDObjectSystemForTests();
-	auto* FirstOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("PersistentFirstOuter"));
-	auto* SecondOuter = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("PersistentSecondOuter"));
+	auto* FirstOuter = Durin::NewObject<Durin::DObject>();
+	auto* SecondOuter = Durin::NewObject<Durin::DObject>();
 	auto* Object = Durin::NewObject<Durin::DObject>(FirstOuter, Durin::FName("PersistentObject"));
 	const Durin::FPersistentObjectRef Reference(Object);
 	EXPECT_EQ(Durin::FPersistentObjectRef(), Durin::FPersistentObjectRef(nullptr));
@@ -94,7 +94,7 @@ TEST(FRuntimeTransactionContractTests, ExactReferencePreservesIdentityAndRejects
 	EXPECT_EQ(Reference.Resolve(), nullptr);
 	EXPECT_TRUE(Durin::FPersistentObjectRef(Object).IsNull());
 
-	auto* Reused = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("PersistentReusedSlot"));
+	auto* Reused = Durin::NewObject<Durin::DObject>();
 	EXPECT_NE(Durin::FObjectKey(Reused), Reference.GetKey());
 	EXPECT_EQ(Reference.Get(), nullptr);
 	EXPECT_EQ(Reference.Resolve(), nullptr);

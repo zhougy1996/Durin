@@ -811,6 +811,9 @@ namespace Durin
 				return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::ValidationMutation,
 					.ActualRevision = GDObjectArray.GetRevision(), .ExpectedRevision = Impl->ArrayRevision});
 			if (auto Owners = Impl->CheckStrongOwners(E::Stale, R::ValidationMutation); !Owners) return Owners;
+			for (const auto& Pair : Impl->Packages)
+				if (!Pair.Prepared->CanPublishRootName(Pair.Current))
+					return Fail(E::Stale, R::PackageChanged);
 			// All fallible traversal, copies, collision checks and participant validation precede this call.
 			CommitPrepared();
 			return {};

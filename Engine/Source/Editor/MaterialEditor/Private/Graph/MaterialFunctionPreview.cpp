@@ -77,7 +77,7 @@ namespace Durin::MaterialEditor
 		FMaterialExpressionCollection Candidate;
 		FMaterialRootInputs Root;
 		const auto Add = [&]<typename Expression>() -> Expression* {
-			auto* Value = NewObject<Expression>(nullptr, NAME_None);
+			auto* Value = NewObject<Expression>();
 			Value->Id = FGuid::NewGuid();
 			Candidate.Expressions.emplace_back(Value);
 			return Value;

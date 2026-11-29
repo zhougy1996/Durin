@@ -553,9 +553,9 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	ASSERT_NE(StaticMeshAssetMaterial, nullptr);
 	auto Recipe = Durin::Testing::MakePBRMaterialExpressionsForTest();
 	// Exercise environment inputs through shader compilation, vertex linkage and thumbnail rendering.
-	Durin::TStrongObjectPtr<Durin::DMaterialExpressionWorldPosition> Position(Durin::NewObject<Durin::DMaterialExpressionWorldPosition>(nullptr, Durin::NAME_None));
+	Durin::TStrongObjectPtr<Durin::DMaterialExpressionWorldPosition> Position(Durin::NewObject<Durin::DMaterialExpressionWorldPosition>());
 	Durin::Testing::FTestXYXChannels Color(Position.Get());
-	Durin::TStrongObjectPtr<Durin::DMaterialExpressionTime> Time(Durin::NewObject<Durin::DMaterialExpressionTime>(nullptr, Durin::NAME_None));
+	Durin::TStrongObjectPtr<Durin::DMaterialExpressionTime> Time(Durin::NewObject<Durin::DMaterialExpressionTime>());
 	Position->Id = Durin::FGuid::NewGuid(); Time->Id = Durin::FGuid::NewGuid();
 	Recipe.Expressions.emplace_back(Position.Get()); Recipe.Expressions.emplace_back(Color.XY.Get());
 	Recipe.Expressions.emplace_back(Color.X.Get()); Recipe.Expressions.emplace_back(Color.Result.Get()); Recipe.Expressions.emplace_back(Time.Get());

@@ -159,7 +159,7 @@ namespace
 			ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 			LifecycleRegistration.emplace(FSubsystemDescriptor{.Type = Classes.front()});
 			Module = &FModuleManager::LoadModuleChecked<FLevelEditorModule>("LevelEditor");
-			Host = NewObject<FLevelEditorTestEngine>(nullptr, {});
+			Host = NewObject<FLevelEditorTestEngine>();
 			FEditorEngineTestAccess::StartEditor(*Host);
 			FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 			FPackagePath PackagePath;
@@ -412,7 +412,7 @@ namespace
 	{
 		auto* Levels = Host->GetEditorSubsystem<DLevelEditorSubsystem>();
 		auto* Modes = &GLevelEditorModeTools(*Host);
-		TStrongObjectPtr<DEditorEngine> OtherHost(NewObject<DEditorEngine>(nullptr, "OtherModeHost"));
+		TStrongObjectPtr<DEditorEngine> OtherHost(NewObject<DEditorEngine>());
 		EXPECT_NE(&GLevelEditorModeTools(*OtherHost), Modes);
 		EXPECT_EQ(GLevelEditorModeTools(*OtherHost).GetActiveMode(), nullptr);
 		ASSERT_EQ(Modes->GetActiveModeId(), "Select");
@@ -688,7 +688,7 @@ namespace
 		std::shared_ptr<FAssetEditorToolkit> ClosedToolkit;
 		for (int Index = 0; Index != 2; ++Index)
 		{
-			auto* Host = NewObject<FLevelEditorTestEngine>(nullptr, {});
+			auto* Host = NewObject<FLevelEditorTestEngine>();
 			Hosts.emplace_back(Host);
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			auto* World = NewObject<DWorld>(Host, "LevelEditorWorld");

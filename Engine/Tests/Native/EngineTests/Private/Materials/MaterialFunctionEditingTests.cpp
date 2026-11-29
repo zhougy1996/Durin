@@ -15,7 +15,7 @@ TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRang
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "DuplicateFunction"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	Tests::FTestEditorTransactorOwner Transactions;
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, 0.5f, 500, 300);
@@ -53,9 +53,9 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "PasteCycleRoot"));
-	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>(nullptr, "PasteCycleWrapper"));
-	TStrongObjectPtr<DMaterialFunction> Donor(NewObject<DMaterialFunction>(nullptr, "PasteCycleDonor"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Donor(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> NestedAuthoringGraph(DMaterialGraph::Create(*Wrapper));
 	TStrongObjectPtr<DMaterialGraph> SourceAuthoringGraph(DMaterialGraph::Create(*Donor));
@@ -94,9 +94,9 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "UnfinishedFunction"));
-	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>(nullptr, "UnfinishedWrapper"));
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "UnfinishedCaller"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
@@ -154,8 +154,8 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "RequiredCallFunction");
-	auto* Material = NewObject<DMaterial>(nullptr, "RequiredCallMaterial");
+	auto* Function = NewObject<DMaterialFunction>();
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
@@ -186,8 +186,8 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -269,9 +269,9 @@ TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesW
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "CommandFunction");
-	auto* Wrapper = NewObject<DMaterialFunction>(nullptr, "CommandWrapper");
-	auto* Material = NewObject<DMaterial>(nullptr, "CommandMaterial");
+	auto* Function = NewObject<DMaterialFunction>();
+	auto* Wrapper = NewObject<DMaterialFunction>();
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Tests::FTestEditorTransactorOwner Transactions;
 
@@ -324,8 +324,8 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "AuthoredFunction");
-	auto* Material = NewObject<DMaterial>(nullptr, "AuthoredFunctionCaller");
+	auto* Function = NewObject<DMaterialFunction>();
+	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
@@ -403,7 +403,7 @@ TEST(FMaterialFunctionEditingTests, TerminalPortEditsUpdateTheSignatureAndReplay
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "NodeOwnedInterface"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	Tests::FTestEditorTransactorOwner Transactions;
 	const auto Before = Function->GetFunctionSignature();

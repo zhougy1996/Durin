@@ -27,7 +27,7 @@ namespace
         auto SetUp() -> void override
         {
             Testing::InitializeDObjectSystemForTests();
-            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
             ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
             ASSERT_TRUE(FModuleManager::Get().LoadModule("LevelEditor"));
             ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems()); Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
@@ -773,7 +773,7 @@ probe.cycle = probe
             Register(FToolSchema(EToolValueType::Object), true, [&](const auto& Request, const auto&) {
                 auto Change = std::make_unique<FFailingHistoryChange>();
                 auto* Probe = Change.get();
-                GUndo->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::move(Change));
+                GUndo->StoreUndo(NewObject<DObject>(), std::move(Change));
                 Probe->bFailInspection = true;
                 return FToolResult{EToolStatus::Succeeded, Request.Arguments};
             });

@@ -517,7 +517,7 @@ TEST(FStaticMeshMaterialTests, OverrideValidationRetainsCountsAndIncompatibleObj
 	EXPECT_EQ(Count.error().ActualCount, MaximumMeshMaterialSlots + 1);
 	EXPECT_EQ(Count.error().MaximumCount, MaximumMeshMaterialSlots);
 	ASSERT_TRUE(ValidateStaticMeshMaterialOverrides(Overrides));
-	auto* Object = NewObject<DObject>(nullptr, "IncompatibleMaterialOverride");
+	auto* Object = NewObject<DObject>();
 	const auto Path = Object->GetObjectPath();
 	const auto Type = Object->GetClass()->GetQualifiedName().ToString();
 	Overrides.emplace_back(reinterpret_cast<DMaterialInterface*>(Object));

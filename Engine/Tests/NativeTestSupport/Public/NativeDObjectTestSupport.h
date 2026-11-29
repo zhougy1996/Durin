@@ -73,6 +73,7 @@ namespace Durin
 	{
 		OutAsset = nullptr;
 		if (!PackagePath.IsValid()) return {"The fixture package path is invalid."};
+		if (FindPackage(PackagePath.GetView())) return {"The fixture package already exists."};
 		DPackage* Package = CreatePackage(PackagePath);
 		if (!Package) return {"The fixture package could not be created."};
 		FStaticConstructObjectParameters Parameters{

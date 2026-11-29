@@ -638,7 +638,7 @@ namespace
 		explicit DPackageAssetForTest(const Durin::FObjectInitializer& Initializer = Durin::FObjectInitializer::Get())
 			: DObject(Initializer)
 		{
-			DefaultChild = Durin::NewObject<Durin::DObject>(this, "DefaultChild", IsClassDefaultObject()
+			DefaultChild = Durin::NewObject<Durin::DObject>(this, "DefaultChild", Durin::EObjectFlags::NoFlags, IsClassDefaultObject()
 				? Durin::EObjectConstructionPurpose::ClassDefaultSubobject
 				: Durin::EObjectConstructionPurpose::RuntimeObject);
 			if (GPackageConstructorLoadProbe) GPackageConstructorLoadProbe();
@@ -2064,7 +2064,7 @@ TEST_F(FAsyncAssetLoadTests, RestoresFlagsPerExportBeforeEditorCollection)
 TEST_F(FAsyncAssetLoadTests, EditorUnloadCanPreserveOrResetTransactionRetention)
 {
 	using namespace Durin;
-	TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>(nullptr, "UnloadPolicyEditor"));
+	TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
 	FScopedEditorTransactionContext Context(Editor.Get());
 	const auto Path = SaveAsset("UnloadHistory");
 	auto* Package = FindResidentPackage(Path);
@@ -3352,7 +3352,7 @@ TEST(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExpor
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	InitializeAssetTests();
-	TStrongObjectPtr<DImportMetadataForTest> Asset(NewObject<DImportMetadataForTest>(nullptr, "LoadContextFailure"));
+	TStrongObjectPtr<DImportMetadataForTest> Asset(NewObject<DImportMetadataForTest>());
 	ObjectPackage::FPropertyTag Field{.DeclaringType = Asset->GetClass()->GetQualifiedName().ToString(),
 		.FieldName = "SchemaVersion", .Type = {.Kind = ObjectPackage::EValueKind::U32}, .Value = {.Unsigned = 7}};
 	ObjectPackage::FLinkerTables Linker;
@@ -3390,8 +3390,8 @@ TEST(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFaile
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	InitializeAssetTests();
-	TStrongObjectPtr<DImportMetadataForTest> Fast(NewObject<DImportMetadataForTest>(nullptr, "ObservedFast"));
-	TStrongObjectPtr<DImportMetadataForTest> Strict(NewObject<DImportMetadataForTest>(nullptr, "ObservedStrict"));
+	TStrongObjectPtr<DImportMetadataForTest> Fast(NewObject<DImportMetadataForTest>());
+	TStrongObjectPtr<DImportMetadataForTest> Strict(NewObject<DImportMetadataForTest>());
 	const auto Owner = Fast->GetClass()->GetQualifiedName();
 	const FAuthoredOverridePath Path{FAuthoredOverridePathToken::Field(Owner, "SchemaVersion")};
 	const FAuthoredOverridePath OldPath{FAuthoredOverridePathToken::Field(Owner, "SourcePath")};
@@ -3520,8 +3520,8 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 			StrictEntries.push_back({std::move(Path)});
 		}
 	}
-	TStrongObjectPtr<DObservedMathAssetForTest> Fast(NewObject<DObservedMathAssetForTest>(nullptr, "ObservedContainersFast"));
-	TStrongObjectPtr<DObservedMathAssetForTest> Strict(NewObject<DObservedMathAssetForTest>(nullptr, "ObservedContainersStrict"));
+	TStrongObjectPtr<DObservedMathAssetForTest> Fast(NewObject<DObservedMathAssetForTest>());
+	TStrongObjectPtr<DObservedMathAssetForTest> Strict(NewObject<DObservedMathAssetForTest>());
 	DObject* Objects[] = {Fast.Get()};
 	const FPackageOverrideRestore Restore = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext> Context) -> void {
 		if (!Context || !Context->IsEligible()) return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, "Expected pure reflected container proof."});
@@ -4417,8 +4417,8 @@ TEST(FPackageAssetTests, ExplicitLoadScopeNeverClaimsPublishedReplacementWhileOl
 		ASSERT_TRUE(LoadedValue);
 	}
 	const TWeakObjectPtr<DPackage> WeakPrevious(Previous);
-	DPackage* Candidate = NewObject<DPackage>(nullptr, FName(Path.GetPackageName()));
-	ASSERT_TRUE(Candidate->InitializePreparedAssetPackage(Path));
+	DPackage* Candidate = CreatePreparedPackage(Path);
+	ASSERT_TRUE(Candidate);
 	ASSERT_NE(NewObject<DObject>(Candidate, Previous->GetTopLevelAssets()[0]->GetFName(), EObjectFlags::Public), nullptr);
 	FObjectGraphReplacement Replacement;
 	const FObjectReplacementPackagePair Pair{Previous, Candidate};
@@ -5018,7 +5018,7 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 	}
 	ASSERT_EQ(Durin::FOverridableManager::GetOverriddenPropertyEntries(*Asset).size(), 1u);
 	EXPECT_EQ(CompareAuthoredOverridePaths(Durin::FOverridableManager::GetOverriddenPropertyEntries(*Asset)[0].Path, Parent), std::strong_ordering::equal);
-	auto* Duplicate = DuplicateObject(Asset, nullptr, "SparseReplacementCopy").value();
+	auto* Duplicate = DuplicateObject(Asset, Durin::GetTransientPackage(), "SparseReplacementCopy").value();
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Durin::FOverridableManager::GetOverriddenPropertyEntries(*Duplicate).size(), 1u);
 	MarkObjectHierarchyAsGarbage(Duplicate);
@@ -5479,8 +5479,8 @@ TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFall
 	Live->GetPackage()->MarkDirty();
 	Live->SetFlags(Durin::EObjectFlags::Standalone);
 	const bool bWasDirty = Live->GetPackage()->IsDirty();
-	DPackage* Private = NewObject<DPackage>(nullptr, FName(Path.GetPackageName()));
-	ASSERT_TRUE(Private->InitializePreparedAssetPackage(Path));
+	DPackage* Private = CreatePreparedPackage(Path);
+	ASSERT_TRUE(Private);
 	auto* Candidate = NewObject<DPackageAssetForTest>(Private, Live->GetFName());
 	const auto PathToResolve = Testing::MakePackageLeafAssetObjectPathForTests(Path);
 	ObjectPackage::FLinkerTables Linker;
@@ -6230,8 +6230,8 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	Field.Value.BulkStorage = ObjectPackage::EBulkStorageKind::External;
 	Field.Value.bBulkPayloadAvailable = false;
 	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
-	DPackage* Private = NewObject<DPackage>(nullptr, FName(Path.GetPackageName()));
-	ASSERT_TRUE(Private->InitializePreparedAssetPackage(Path));
+	DPackage* Private = CreatePreparedPackage(Path);
+	ASSERT_TRUE(Private);
 	auto* Candidate = NewObject<DBulkPackageAssetForTest>(Private, Live->GetFName());
 	DObject* Objects[] = {Candidate};
 	// A live resource exists at the same path, but cannot satisfy a missing binding.
@@ -8989,13 +8989,13 @@ TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePos
 	EXPECT_FALSE(DImportMetadataOwnerForTest::bLastValidationPrivate);
 	ASSERT_EQ(Owner->Graph[0]->SchemaVersion, 7u);
 	DImportMetadataOwnerForTest::GraphPostLoadCount = 0;
-	auto* ValidCopy = DuplicateObject(Owner, nullptr, "ValidGraphCopy").value();
+	auto* ValidCopy = DuplicateObject(Owner, Durin::GetTransientPackage(), "ValidGraphCopy").value();
 	ASSERT_NE(ValidCopy, nullptr);
 	EXPECT_EQ(DImportMetadataOwnerForTest::GraphPostLoadCount, 1u);
 	MarkObjectHierarchyAsGarbage(ValidCopy);
 	Owner->Graph[0]->SchemaVersion = 8;
 	DImportMetadataOwnerForTest::GraphPostLoadCount = 0;
-	const auto InvalidCopy = DuplicateObject(Owner, nullptr, "InvalidGraphCopy");
+	const auto InvalidCopy = DuplicateObject(Owner, Durin::GetTransientPackage(), "InvalidGraphCopy");
 	EXPECT_FALSE(InvalidCopy);
 	EXPECT_FALSE(InvalidCopy.has_value());
 	EXPECT_EQ(InvalidCopy.error().Code, EObjectGraphError::Validation);
@@ -9186,7 +9186,7 @@ TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescend
 	EXPECT_EQ(Derived->GetOuter(), Owner);
 	EXPECT_EQ(GDObjectArray.GetObjectsWithOuter(Derived, EObjectQueryScope::LiveOnly).size(), 1u);
 
-	auto* Working = DuplicateObject(Owner, nullptr, "WorkingGraph").value();
+	auto* Working = DuplicateObject(Owner, Durin::GetTransientPackage(), "WorkingGraph").value();
 	ASSERT_NE(Working, nullptr);
 	ASSERT_EQ(Working->Graph.size(), 2u);
 	auto* WorkingDerived = Cast<DReplayImportMetadataForTest>(Working->Graph[1].Get());
@@ -9195,17 +9195,23 @@ TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescend
 	EXPECT_EQ(WorkingDerived->GetOuter(), Working);
 	WorkingDerived->Fingerprint = 99;
 	EXPECT_EQ(Derived->Fingerprint, 42u);
-	// Apply constructs an independent graph before retiring the old owned children.
+	// Retain the old graph under a separate Outer while building independent replacements.
+	TStrongObjectPtr<DObject> Retired(NewObject<DObject>());
+	for (const auto& Expression : Owner->Graph)
+	{
+		Expression->SetOuterPrivate(Retired.Get());
+		ASSERT_EQ(Expression->GetOuter(), Retired.Get());
+	}
 	std::vector<TObjectPtr<DImportMetadataForTest>> Candidate;
 	for (const auto& Expression : Working->Graph)
 	{
 		auto* Copy = DuplicateObject(Expression.Get(), Owner, Expression->GetFName()).value();
 		ASSERT_NE(Copy, nullptr);
+		EXPECT_NE(Copy, Owner->Graph[Candidate.size()].Get());
 		Candidate.emplace_back(Copy);
 	}
-	for (const auto& Expression : Owner->Graph)
-		MarkObjectHierarchyAsGarbage(Expression.Get());
 	Owner->Graph = std::move(Candidate);
+	MarkObjectHierarchyAsGarbage(Retired.Get());
 	MarkObjectHierarchyAsGarbage(Working);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_EQ(Owner->Graph.size(), 2u);
@@ -9242,7 +9248,7 @@ TEST(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAndRe
 	Owner->Graph = {Child};
 	// History must retain the detached object; clearing a collection alone does not
 	// remove a structural Outer descendant from authored package discovery.
-	auto* History = NewObject<DImportMetadataOwnerForTest>(nullptr, "GraphHistory");
+	auto* History = NewObject<DImportMetadataOwnerForTest>();
 	AddToRoot(History);
 	History->Graph = {Child};
 	const auto InspectCount = [&](size_t Expected) {

@@ -1,4 +1,5 @@
 #include "Actors/ProceduralSkyActor.h"
+#include "DObject/Package.h"
 #include "DObject/Archive.h"
 #include "Misc/UnifiedError.h"
 #include "Components/ProceduralSkyComponent.h"
@@ -31,7 +32,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	ASSERT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World, "PendingCubeLevel")));
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::ASkyLightActor>("PendingCubeSkyLight");
-	auto* Cube = Durin::NewObject<Durin::DTextureCube>(nullptr, "PendingStudioCube");
+	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
 	ASSERT_FALSE(Cube->HasPlatformData());
 	auto* Component = Actor->GetSkyLightComponent();
 	Logger.Flush();
@@ -58,7 +59,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::ASkyLightActor>(nullptr, "AuthoredSkyLight");
+	auto* Actor = Durin::NewObject<Durin::ASkyLightActor>();
 	auto* Component = Actor->GetSkyLightComponent();
 	ASSERT_NE(Component, nullptr);
 	Component->SetIntensity(100.0f);
@@ -70,7 +71,7 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 	Component->SetSource(Durin::ESkyLightSourceMode::CapturedSky, nullptr);
 	const auto Id = Component->GetPersistentId();
 	EXPECT_TRUE(Id.IsValid());
-	const auto Copy = Durin::DuplicateObject(Actor, nullptr, "CopiedSkyLight");
+	const auto Copy = Durin::DuplicateObject(Actor, Durin::GetTransientPackage(), "CopiedSkyLight");
 	ASSERT_TRUE(Copy) << Durin::ToString(Copy.error());
 	auto* Loaded = *Copy;
 	EXPECT_EQ(Loaded->GetSkyLightComponent()->GetPersistentId(), Id);

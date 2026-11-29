@@ -55,8 +55,7 @@ namespace Durin::MaterialEditor
 		}
 		if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(std::format("{}__MaterialEditorPreview/{}",
 			Mount->Mount->VirtualRoot, FGuid::NewGuid().ToString()), Path); !PathValidation) { Error = ToString(PathValidation.error()); return false; }
-		WorkingPackage = NewObject<DPackage>(DPackage::StaticClass(), nullptr,
-			NAME_None, EObjectFlags::Transient);
+		WorkingPackage = NewObject<DPackage>(nullptr, FName(Path.GetView()), EObjectFlags::Transient);
 		WorkingPackage->InitializeAssetPackage(Path);
 		Working = NewObject<DMaterial>(DMaterial::StaticClass(), WorkingPackage.Get(),
 			InSource.GetFName(), EObjectFlags::Transient);

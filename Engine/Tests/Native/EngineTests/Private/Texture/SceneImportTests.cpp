@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionParameter.h"
+#include "DObject/Package.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "AssetForge/Builtins/SceneImportOptions.h"
 #include "Materials/MaterialExpression.h"
@@ -523,7 +524,7 @@ TEST(FSceneImportTests, AsyncSessionPublishesIndependentImports)
 		ASSERT_TRUE(Session.BeginImport(Destination, {}, FAssetPackageSaveArgs{}));
 		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Saving)) << Session.GetResult().Message;
 		// Normal editor frames may create unrelated objects while disk staging runs.
-		TStrongObjectPtr<DStaticMeshComponent> Unrelated(NewObject<DStaticMeshComponent>(nullptr,
+		TStrongObjectPtr<DStaticMeshComponent> Unrelated(NewObject<DStaticMeshComponent>(Durin::GetTransientPackage(),
 			FName(Pass == 0 ? "AsyncUnrelatedFirst" : "AsyncUnrelatedSecond")));
 		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 		ASSERT_TRUE(Session.GetResult()) << Session.GetResult().Message;
@@ -1440,7 +1441,7 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;
 	// Resident asset admission must not construct and discard a reference graph.
 	EXPECT_EQ(GDObjectArray.GetRevision(), ObjectRevision);
-	TStrongObjectPtr<DMaterial> MaterialOwner(NewObject<DMaterial>(nullptr, "StandardLibraryFixture"));
+	TStrongObjectPtr<DMaterial> MaterialOwner(NewObject<DMaterial>());
 	auto* Material = MaterialOwner.Get();
 	ASSERT_NE(Material, nullptr);
 	auto Compact = Testing::MakeStandardMaterialExpressionsForTest(Functions);
@@ -1474,7 +1475,7 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 		std::unordered_map<DMaterialExpression*, DMaterialExpression*> Copies;
 		for (const auto& Expression : Expressions)
 		{
-			Result.emplace_back(DuplicateObject(Expression.Get(), nullptr, NAME_None).value());
+			Result.emplace_back(DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), NAME_None).value());
 			Copies.emplace(Expression.Get(), Result.back().Get());
 		}
 		for (const auto& Node : Result)
@@ -1555,9 +1556,9 @@ TEST(FSceneImportTests, AsyncTasksPollWithoutAdvancingAndGetObjectsWaitsForMulti
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("TaskAsyncManaged");
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "AsyncSceneTask", EObjectFlags::Transient));
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
-	Task->Options = NewObject<DSceneImportOptions>(nullptr, "AsyncSceneOptions", EObjectFlags::Transient);
+	Task->Options = NewObject<DSceneImportOptions>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	for (int Index = 0; Index < 100; ++Index) EXPECT_FALSE(Task->IsAsyncImportComplete());
 	const auto& Objects = Task->GetObjects();
@@ -1580,7 +1581,7 @@ TEST(FSceneImportTests, FileListSceneAdapterReturnsAllOutputsAndSupportsExplicit
 	const auto Objects = IAssetTools::Get().ImportAssets(Files, Fixture.DestinationDirectory.ToString(), nullptr, false, nullptr, true, true);
 	ASSERT_GT(Objects.size(), 1u);
 	for (auto* Object : Objects) EXPECT_TRUE(IsValid(Object));
-	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "NamedSceneTask", EObjectFlags::Transient));
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Filename = Fixture.Source; Task->DestinationPath = "/SceneImportTests/NamedTask"; Task->DestinationName = "ExplicitMesh";
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	ASSERT_GT(Task->GetObjects().size(), 1u);
@@ -1596,7 +1597,7 @@ TEST(FSceneImportTests, PreparedTaskOptionsRejectContradictionsAndReuseTheCaptur
 	FSceneImportPreview Preview(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
 		{.bCreateMaterials = false, .bCreateTextures = false});
 	ASSERT_TRUE(AdvanceSceneSession(Preview, EAssetImportPhase::Ready));
-	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "PreparedSceneTask", EObjectFlags::Transient));
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	ASSERT_TRUE(Preview.ConfigureTask(*Task, Fixture.DestinationDirectory));
 	auto* Options = Cast<DSceneImportOptions>(Task->Options.Get()); ASSERT_NE(Options, nullptr);
 	Options->MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
@@ -1623,7 +1624,7 @@ TEST(FSceneImportTests, ProviderShutdownCancelsAndDrainsActiveTaskBeforeRetiring
 	const auto Fixture = InitializeFixture("TaskProviderShutdown");
 	Testing::FSceneImportTickHost TickHost;
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "ShutdownSceneTask", EObjectFlags::Transient));
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	TickHost.Tick(); // Queue source capture through the owning editor lane before the provider safe point.

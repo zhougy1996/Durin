@@ -109,17 +109,31 @@ and references, compares the live inverse schema, then calls
 `LoadSerializedObject` to transfer the historical data. The load returns void. Archive errors and native
 exceptions propagate with their original reason, including after partial writes.
 Editor replay reports the transaction ID, direction and record index, then terminates.
-An anonymous object can replay against its exact recorded generation while its
-name remains empty and its Outer matches. Transferring an anonymous identity
-to a different Outer or replacing a named identity with an anonymous one fails
-validation.
+Renaming with `NAME_None` assigns an available name. A move to another Outer keeps
+the current name when available. Undo and Redo load the recorded names and Outers
+on the original object key, including the generated name.
 Construction flags and physical destruction are irreversible. A whole-object record
 captures `bIsPendingKill`. When that bit changes during an edit, the transactor
 can resolve the retained generation during replay and apply `ClearGarbage()` or
 `MarkAsGarbage()` before loading fields. Failure to resolve a required target faults the affected record.
-Loading a historical Name or Outer gives a live occupant a unique sibling name
-before restoring the recorded identity. Undoing a recorded deletion also frees
-the name before reviving and registering the retained object.
+When either the Name or the Outer changes, replay looks up the occupant at the
+recorded position. An ordinary occupant keeps its Outer and receives a unique
+name based on the recorded name before the original object moves back. Both
+object keys survive. Replay uses `LowLevelRename` for the occupant and the
+restored object. Public `Rename` uses the same operation to update package
+registration and path caches. The low-level operation leaves dirty state intact.
+Published root packages reclaim their full logical package names through the same
+displacement rule. Template identities are fixed. A template collision faults
+the load before either object moves. Replay restores only `Transient`, updating top-level export membership.
+`Public`, `Standalone` and `Transactional` keep their current values. Changes to
+those bits alone produce no history entry. Events expose the full flags captured
+at the start of the reported change through `OriginalFlags`. Templates still
+require transaction admission and retain their construction identity.
+
+Recordable ordinary objects have an Outer. Detached graph expressions and rejected
+editor Actor spawns move to the transient package before garbage notification.
+Undoing a recorded deletion restores liveness directly. An ordinary named child
+retains its occupied name and exact key across garbage marking and compatible same-name reconstruction.
 Once liveness changes begin, a required load or application fault is terminal.
 The [serialization contract](Serialization.md) owns archive filtering and
 detached parent-baseline requirements.

@@ -195,8 +195,7 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>(
-		nullptr, "MaterialThumbnailPreviewComponent");
+	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Fixtures.Material);
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Fixtures.MaterialInstance);

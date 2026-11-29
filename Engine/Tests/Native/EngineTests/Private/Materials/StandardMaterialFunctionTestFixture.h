@@ -30,7 +30,7 @@ namespace Durin::Testing
 			return FMaterialExpressionInput{&Expression};
 		};
 		const auto Call = [&](DMaterialFunction* Function, std::vector<FMaterialExpressionFunctionInputBinding> Inputs) {
-			TStrongObjectPtr<DMaterialExpressionFunctionCall> Expression(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionFunctionCall> Expression(NewObject<DMaterialExpressionFunctionCall>());
 			Expression->Id = {0xf67a24b1, 0x4378491a, 6, static_cast<uint32>(Graph.Expressions.size() + 1)};
 			Expression->Function = Function; Expression->FunctionInputs = std::move(Inputs);
 			for (const auto& Port : Function->GetFunctionSignature().Outputs) Expression->FunctionOutputs.push_back({Port.Id, Port.Type});

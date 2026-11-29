@@ -144,7 +144,7 @@ namespace
 			Testing::InitializeDObjectSystemForTests();
 			Mounts = std::make_unique<Testing::FScopedMountRegistryFixture>();
 			Testing::RegisterMountPointForTests("/AssetEditorLifecycle/", Testing::GetTestWorkDirectory().generic_string() + "/");
-			Host = NewObject<DEditorEngine>(nullptr, {});
+			Host = NewObject<DEditorEngine>();
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 			AssetEditorSubsystemLifetime = AssetEditorSubsystem;
@@ -347,7 +347,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DefinitionWithdrawalKeepsDirtyEditorAliveUntilItsOwnClose)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		Definition->EditorClassOverride = FLifecycleTestEditor::StaticClass();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
@@ -381,7 +381,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DirectAdmissionRejectsWritableEditBeforeCreatingAHostButAllowsReadOnlyView)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		int Hosts = 0;
@@ -420,7 +420,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DefaultDefinitionFocusesNewAndReusedEditorsExactlyOnce)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		Definition->EditorClassOverride = FLifecycleTestEditor::StaticClass();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
@@ -441,7 +441,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DirectToolkitAdmissionNormalizesRequiredModeAndRejectsExplicitConflict)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		Definition->RequiredMode = EToolkitMode::WorldCentric;
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
@@ -463,7 +463,7 @@ namespace
 		public:
 			auto AttachToolkit(std::shared_ptr<FAssetEditorToolkit>) -> bool override { return false; }
 		};
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto Toolkit = std::make_shared<FReadOnlyDirectTestToolkit>();
@@ -487,7 +487,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DirectToolkitRetainsWithdrawnProviderWithoutCreatingAReflectedEditor)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		const FObjectKey Provider(Definition);
@@ -535,7 +535,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DirectToolkitRestoreReopensAssetsAsPrimaryTabsInMainWindow)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		Definition->OpenOverride = [&](const FAssetOpenArgs& Args) {
@@ -606,7 +606,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, GroupDispatchCreatesOnceAndOrdinaryBatchKeepsIndividualEditors)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		auto* A = Asset("BatchA"); auto* B = Asset("BatchB");
 		FSoftObjectPath PathA, PathB;
@@ -630,8 +630,8 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, MixedDefinitionGroupExecutesOnceAndInvalidGroupsPublishNothing)
 	{
-		auto* First = NewObject<FGenericEditorTestDefinition>(nullptr, {});
-		auto* Second = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* First = NewObject<FGenericEditorTestDefinition>();
+		auto* Second = NewObject<FGenericEditorTestDefinition>();
 		Second->AssetClassPath = FLifecycleTestEditor::StaticClass()->GetQualifiedName().ToString();
 		auto RegistrationA = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*First);
 		auto RegistrationB = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Second);
@@ -694,13 +694,13 @@ namespace
 		ASSERT_TRUE(A->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_EQ(SharedHost, B->GetToolkitHost());
 		EXPECT_TRUE(SharedHost->IsAvailable()); EXPECT_FALSE(B->IsClosed());
-		auto* Foreign = NewObject<FLifecycleTestEditor>(nullptr, {});
+		auto* Foreign = NewObject<FLifecycleTestEditor>();
 		EXPECT_EQ(nullptr, AssetEditorSubsystem->InitializeAssetEditor(*Foreign, Args));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, DirectAdmissionResolvesDefinitionRequirementsBeforeCreatingToolkit)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		Definition->RequiredMode = EToolkitMode::WorldCentric;
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		int Created = 0;
@@ -716,7 +716,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, OpeningLocationIsIndependentOfHostModeAndExistingEditorIdentity)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Object = Asset("OpeningLocation");
@@ -757,7 +757,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, RestorationResolvesCurrentRegistryType)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Original = Asset("RegistryTypedAsset");
@@ -789,7 +789,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, RestoreRoundTripsAssetListAndViewAndReportsMissingItems)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* A = Asset("RestoreA"); auto* B = Asset("RestoreB");
@@ -859,7 +859,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, RestorationUsesOrdinaryFocusWithoutRefocusingOnLaterTicks)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Object = Asset("OrdinaryRestoreFocus");
@@ -1161,7 +1161,7 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, DefaultDefinitionCreatesAndReusesGenericEditAndViewEditors)
 	{
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Object = Asset("GenericAsset");
@@ -1206,7 +1206,7 @@ namespace
 	TEST_F(FAssetEditorLifecycleTests, GenericEditorPreventsEditsOnReadOnlyMount)
 	{
 		Testing::RegisterMountPointForTests("/AssetEditorLifecycle/", Testing::GetTestWorkDirectory().generic_string(), true, false);
-		auto* Definition = NewObject<FGenericEditorTestDefinition>(nullptr, {});
+		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Object = Asset("ReadOnlyWaves");
@@ -1225,7 +1225,7 @@ namespace
 	TEST_F(FAssetEditorLifecycleTests, TransactionScopesRestoreTheirOwnerWithoutChangingTheProcessEditor)
 	{
 		const auto ProcessEditor = GEditor;
-		const TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>(nullptr, {}));
+		const TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>());
 		EXPECT_EQ(ProcessEditor, GetTransactionEditor());
 		{
 			FScopedEditorTransactionContext Scope(Other.Get());

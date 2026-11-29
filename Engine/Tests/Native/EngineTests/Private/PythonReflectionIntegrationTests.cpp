@@ -45,7 +45,7 @@ namespace
             ASSERT_TRUE(FModuleManager::Get().LoadModule("DurinEd"));
             ASSERT_TRUE(FModuleManager::Get().LoadModule("DurinPython"));
             First = Register(DReflectionService::StaticClass()); Second = Register(DSecondaryService::StaticClass());
-            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>(nullptr, {}));
+            Host = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
             ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host)); Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>(); ASSERT_NE(Tools, nullptr);
             const auto Started = Runtime.Start(); ASSERT_TRUE(Started) << Started.error();
             const auto Created = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Created); Session = *Created;
@@ -89,8 +89,7 @@ namespace
             static uint64 NextId = 1;
             FPackagePath Path;
             ASSERT_TRUE(FPackagePath::TryCreate(std::format("/PythonReflectionTests/Scene_{}", NextId++), Path));
-            ScenePackage = NewObject<DPackage>(nullptr, Path.GetPackageName());
-            ScenePackage->InitializeAssetPackage(Path);
+            ScenePackage = CreatePackage(Path);
             auto* World = NewObject<DWorld>(Host.Get(), "PropertyWorld"); World->SetWorldType(EWorldType::Editor);
             ASSERT_NO_THROW(World->InitializeSubsystems());
             EditLevel = NewObject<DLevel>(ScenePackage.Get(), "PropertyLevel"); ASSERT_TRUE(World->SetCurrentLevel(EditLevel));
@@ -783,7 +782,7 @@ camera.get_editor_property('RelativeTransform')
         PrepareScene();
         Pass("builtins.closed_setter = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget().set_editor_property");
         Host->PreExit();
-        TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>(nullptr, {}));
+        TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>());
         ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Other));
         auto* OtherTools = Other->GetEditorSubsystem<DEditorToolSubsystem>(); ASSERT_NE(OtherTools, nullptr);
         const auto Created = Runtime.CreateSession(OtherTools->GetService()); ASSERT_TRUE(Created);
@@ -1151,7 +1150,7 @@ for operation in (lambda: builtins.reflected(1), lambda: builtins.value.Target):
     TEST_F(PythonReflectionTests, RetiredEditorCachedMethodsRejectAfterSequentialReplacement)
     {
         Save(); Host->PreExit();
-        TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>(nullptr, {})); ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Other));
+        TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>()); ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Other));
         auto* OtherTools = Other->GetEditorSubsystem<DEditorToolSubsystem>(); ASSERT_NE(OtherTools, nullptr);
         auto Created = Runtime.CreateSession(OtherTools->GetService()); ASSERT_TRUE(Created);
         const auto Result = Run(R"(

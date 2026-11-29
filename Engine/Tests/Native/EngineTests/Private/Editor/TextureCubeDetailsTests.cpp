@@ -30,7 +30,7 @@ namespace Durin::TextureEditor
 		FModuleManager::Get().LoadModuleChecked("ContentBrowser");
 		struct FEditorScope
 		{
-			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>(nullptr, {})};
+			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>()};
 			~FEditorScope() { Editor->PreExit(); }
 		} EditorScope;
 		FEditorEngineTestAccess::StartEditor(*EditorScope.Editor);

@@ -11,8 +11,8 @@ TEST(FMaterialFunctionInteractionTests, PreviewWrappersCompileEveryOutputTypeWit
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	auto* Function = NewObject<DMaterialFunction>(nullptr, "PreviewFunction");
-	auto* Preview = NewObject<DMaterial>(nullptr, "PreviewWrapper");
+	auto* Function = NewObject<DMaterialFunction>();
+	auto* Preview = NewObject<DMaterial>();
 	Preview->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	for (uint32 Index = 0; Index <= static_cast<uint32>(EMaterialProgramValueType::MaterialAttributes); ++Index)
 	{
@@ -21,9 +21,9 @@ TEST(FMaterialFunctionInteractionTests, PreviewWrappersCompileEveryOutputTypeWit
 		Input.bRequired = true;
 		const auto Output = FunctionPort(2, Type, "Output");
 		const FMaterialFunctionSignature Signature{{Input}, {Output}};
-		auto* InputExpression = NewObject<DMaterialExpressionFunctionInput>(nullptr, NAME_None);
+		auto* InputExpression = NewObject<DMaterialExpressionFunctionInput>();
 		InputExpression->Id = {1, 1, 1, 1}; InputExpression->Port.Id = Input.Id;
-		auto* OutputExpression = NewObject<DMaterialExpressionFunctionOutput>(nullptr, NAME_None);
+		auto* OutputExpression = NewObject<DMaterialExpressionFunctionOutput>();
 		OutputExpression->Id = {1, 1, 1, 2}; OutputExpression->Port.Id = Output.Id; OutputExpression->Source = {InputExpression};
 		ASSERT_TRUE(Function->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(Signature, std::array<DMaterialExpression*, 2>{InputExpression, OutputExpression})));
 		const auto SourceExpressions = Function->GetExpressionCollection().Expressions;
@@ -62,10 +62,10 @@ TEST(FMaterialFunctionInteractionTests, PreviewInvalidationTracksTransitiveEdits
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>(nullptr, "PreviewLeaf"));
-	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>(nullptr, "PreviewParent"));
-	TStrongObjectPtr<DMaterialFunction> Root(NewObject<DMaterialFunction>(nullptr, "PreviewRoot"));
-	TStrongObjectPtr<DMaterialFunction> Other(NewObject<DMaterialFunction>(nullptr, "PreviewOther"));
+	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Root(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Other(NewObject<DMaterialFunction>());
 	ASSERT_TRUE(DMaterialGraph::Create(*Wrapper)->InsertFunctionCall(*Leaf, 0, 100, false));
 	ASSERT_TRUE(DMaterialGraph::Create(*Root)->InsertFunctionCall(*Wrapper, 0, 100, false));
 	FMaterialFunctionPreviewInvalidation First, Second;

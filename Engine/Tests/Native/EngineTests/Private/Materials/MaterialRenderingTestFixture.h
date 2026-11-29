@@ -48,7 +48,7 @@ namespace
 	auto MakeExpandedMaterial(Durin::DObject* Outer, const char* Name)
 		-> Durin::DMaterial*
 	{
-		auto* Material = Durin::NewObject<Durin::DMaterial>(Outer, Name);
+		auto* Material = Outer ? Durin::NewObject<Durin::DMaterial>(Outer, Name) : Durin::NewObject<Durin::DMaterial>();
 		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
 		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
 		return Material;

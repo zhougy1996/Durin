@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Package.h"
 #include "../AssetCacheLogTestSupport.h"
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshCompilation.h"
@@ -268,7 +269,7 @@ namespace StaticMeshBuildTestSupport
 		FStaticMeshSource Source;
 		ASSERT_TRUE(Source.Initialize(std::move(Geometry)));
 		Source.ReleaseGeometry();
-		auto* Mesh = NewObject<DStaticMesh>(nullptr, FName("RenderPublicationTiming"));
+		auto* Mesh = NewObject<DStaticMesh>();
 		auto* Body = NewObject<DBodySetup>(Mesh, FName("BodySetup"));
 		Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		ASSERT_TRUE(Mesh->SetBodySetup(Body));
@@ -330,7 +331,7 @@ namespace StaticMeshBuildTestSupport
 		FStaticMeshWorkerBarrier Barrier(EStaticMeshCompilationPhase::Mailbox);
 		for (size_t Index = 0; Index < Meshes.size(); ++Index)
 		{
-			Meshes[Index] = NewObject<DStaticMesh>(nullptr, FName(std::format("ConcurrentRenderBuild{}", Index)));
+			Meshes[Index] = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName(std::format("ConcurrentRenderBuild{}", Index)));
 			auto* Body = NewObject<DBodySetup>(Meshes[Index], FName("BodySetup"));
 			Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 			ASSERT_TRUE(Meshes[Index]->SetBodySetup(Body));

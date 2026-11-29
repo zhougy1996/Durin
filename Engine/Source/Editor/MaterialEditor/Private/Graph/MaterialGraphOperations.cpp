@@ -115,19 +115,19 @@ namespace Durin::MaterialEditor
 			{
 			case EMaterialParameterType::Scalar:
 			{
-				auto* E = NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None);
+				auto* E = NewObject<DMaterialExpressionScalarParameter>();
 				E->DefaultValue = Definition.Value.GetScalar();
 				E->bHasRange = Definition.bHasRange; E->MinimumValue = Definition.MinimumValue; E->MaximumValue = Definition.MaximumValue;
 				Result = E; break;
 			}
 			case EMaterialParameterType::Vector4:
 			{
-				auto* E = NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None);
+				auto* E = NewObject<DMaterialExpressionVector4Parameter>();
 				E->DefaultValue = Definition.Value.GetVector4(); Result = E; break;
 			}
 			case EMaterialParameterType::Texture:
 			{
-				auto* E = NewObject<DMaterialExpressionTextureParameter>(nullptr, NAME_None);
+				auto* E = NewObject<DMaterialExpressionTextureParameter>();
 				const auto& Value = Definition.Value.GetTexture();
 				E->DefaultValue = Value;
 				E->TextureUsage = Definition.TextureUsage; Result = E; break;
@@ -257,7 +257,7 @@ namespace Durin::MaterialEditor
 			if (!Channel) return std::unexpected(RejectCommand("This root input cannot use a compact texture sample."));
 			auto Root = Material.CaptureRootInputs();
 			auto* Link = Root.GetExpressionInputForProperty(Request.Output);
-			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Texture(NewObject<DMaterialExpressionTextureSampleParameter2D>(nullptr, NAME_None));
+			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Texture(NewObject<DMaterialExpressionTextureSampleParameter2D>());
 			Texture->Id = FGuid::NewGuid();
 			Texture->Metadata.Id = FGuid::NewGuid(); Texture->Metadata.Name = "TextureParameter";
 			for (uint32 Suffix = 1; Material.FindParameterDefinition(Texture->Metadata.Name); ++Suffix)

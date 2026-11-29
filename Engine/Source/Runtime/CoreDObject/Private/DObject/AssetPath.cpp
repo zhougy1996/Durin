@@ -84,6 +84,8 @@ namespace Durin
 		}
 	}
 
+	auto FPackagePath::IsValidPackageName(std::string_view Name) -> bool { return ValidatePackageSyntax(Name).has_value(); }
+
 	auto FPackagePath::TryCreateWithDiagnostic(std::string_view InPath, FPackagePath& OutPath) -> std::expected<void, FObjectPathError>
 	{
 		return Parse(InPath, OutPath, false);

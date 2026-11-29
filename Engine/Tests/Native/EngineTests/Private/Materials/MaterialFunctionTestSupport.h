@@ -1,4 +1,5 @@
 #include "FunctionPortTestFixture.h"
+#include "DObject/Package.h"
 #pragma once
 
 #include "CoreMinimal.h"
@@ -71,7 +72,7 @@ namespace
 		FFunctionTestExpressions Graph;
 		Graph.Signature = Function.GetFunctionSignature();
 		for (const auto& Expression : Function.GetExpressionCollection().Expressions)
-			Graph.Expressions.emplace_back(Durin::DuplicateObject(Expression.Get(), nullptr, Durin::NAME_None).value());
+			Graph.Expressions.emplace_back(Durin::DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), Durin::NAME_None).value());
 		for (auto& Node : Graph.Expressions)
 			Durin::VisitStoredMaterialInputs(*Node, [&](Durin::FMaterialExpressionInput& Input) {
 				if (!Input.Expression) return;

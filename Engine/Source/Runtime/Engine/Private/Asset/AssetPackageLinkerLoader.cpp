@@ -898,8 +898,8 @@ namespace Durin::AssetPrivate
 				auto& State = Candidates[Index].State;
 				State = std::make_unique<FPreparedPackageGraph::FState>();
 				State->Storage = Sources[Index].Storage;
-				State->Package = NewObject<DPackage>(nullptr, FName(CurrentPath.GetPackageName()));
-				if (!State->Package || !State->Package->InitializePreparedAssetPackage(CurrentPath))
+				State->Package = CreatePreparedPackage(CurrentPath);
+				if (!State->Package)
 					return {.Status = S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::PackageConstruction};
 				State->Pins.emplace_back(State->Package);
 				Application.Package = State->Package;
@@ -1009,6 +1009,8 @@ namespace Durin::AssetPrivate
 		{
 			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Live linker application requires a validated package path."});
 		}
+		if (Options.bPrivateGraph && Options.ExistingPackage)
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Private package loading requires a separate candidate."});
 		if (Options.bPrivateGraph && (!Options.DependencyLoadPolicy
 			|| !Options.DependencyLoadPolicy->bRejectImplicitLiveLoads))
 		{
@@ -1037,9 +1039,8 @@ namespace Durin::AssetPrivate
 		auto& Objects = Application.Objects;
 		auto& Report = Application.Compatibility;
 
-		DPackage* Package = Options.ExistingPackage ? Options.ExistingPackage : NewObject<DPackage>(
-			nullptr,
-			FName(PackagePath.GetPackageName()));
+		DPackage* Package = Options.ExistingPackage ? Options.ExistingPackage
+			: Options.bPrivateGraph ? CreatePreparedPackage(PackagePath) : CreatePackage(PackagePath);
 		if (!Package)
 		{
 			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Could not allocate the package skeleton."});
@@ -1083,15 +1084,7 @@ namespace Durin::AssetPrivate
 			}
 		} Scope{Rollback};
 
-		if (Options.bPrivateGraph)
-		{
-			if (!Package->InitializePreparedAssetPackage(PackagePath))
-			{
-				return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Could not initialize a private capture package."});
-			}
-		}
-		else if (Options.ExistingPackage) Application.ExistingObjects = Options.ExistingObjects;
-		else Package->InitializeAssetPackage(PackagePath);
+		if (Options.ExistingPackage) Application.ExistingObjects = Options.ExistingObjects;
 		Application.Package = Package;
 		Objects.resize(Exports.size(), nullptr);
 

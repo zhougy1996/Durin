@@ -173,7 +173,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(VolumePath, Volume));
 	SetWeather(*Weather, 255);
 	SetDensity(*Volume, 220);
-	auto* Detail = NewObject<DVolumeTexture>(nullptr, "Detail");
+	auto* Detail = NewObject<DVolumeTexture>();
 	SetDensity(*Detail, 0);
 	ASSERT_TRUE(SavePackage(Weather->GetPackage()));
 	ASSERT_TRUE(SavePackage(Volume->GetPackage()));

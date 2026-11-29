@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "DObject/Package.h"
 #include "MaterialShaderRegistrationTestFixture.h"
 #include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialExpression.h"
@@ -103,7 +104,7 @@ namespace
 			}
 		};
 		auto Cache = std::make_shared<FGate>(); ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
-		auto* A = NewObject<DMaterial>(nullptr, "SemanticConvergenceA"); auto* B = NewObject<DMaterial>(nullptr, "SemanticConvergenceB");
+		auto* A = NewObject<DMaterial>(); auto* B = NewObject<DMaterial>();
 		struct FRestore { std::shared_ptr<FGate> Cache; DMaterial* A; DMaterial* B; ~FRestore() { Cache->Release.Trigger(); FAssetCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); MarkAsGarbage(A); MarkAsGarbage(B); CollectGarbage(Durin::EObjectFlags::Standalone); } } Restore{Cache, A, B};
 		A->SetEditCompileMode(EMaterialEditCompileMode::Manual); B->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		ASSERT_TRUE(EditRoughnessDefault(*A, .141971f)); ASSERT_TRUE(EditRoughnessDefault(*B, .141971f));
@@ -131,7 +132,7 @@ namespace
 auto QualifyCanceledFlightResubmission() -> void
 {
 	using namespace Durin;
-	auto* Material = NewObject<DMaterial>(nullptr, "CanceledFlightResubmission");
+	auto* Material = NewObject<DMaterial>();
 	struct FObjectCleanup
 	{
 		DMaterial* Material;
@@ -179,8 +180,8 @@ auto QualifyCanceledFlightResubmission() -> void
 auto QualifyEditScheduling() -> void
 {
 	using namespace Durin;
-	auto* Root = NewObject<DMaterial>(nullptr, "ScheduledRoot");
-	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "ScheduledChild");
+	auto* Root = NewObject<DMaterial>();
+	auto* Child = NewObject<DMaterialInstanceConstant>();
 	struct FObjects
 	{
 		DMaterial* Root;
@@ -209,7 +210,7 @@ auto QualifyEditScheduling() -> void
 	Extra.Id = FGuid::NewGuid();
 	Extra.Name = FName("PendingScalar");
 	Extra.Type = EMaterialParameterType::Scalar;
-	auto Parameter = TStrongObjectPtr<DMaterialExpressionScalarParameter>(NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None));
+	auto Parameter = TStrongObjectPtr<DMaterialExpressionScalarParameter>(NewObject<DMaterialExpressionScalarParameter>());
 	Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = Extra.Id, .Name = Extra.Name};
 	std::vector<DMaterialExpression*> Expressions;
 	for (const auto& Expression : Root->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
@@ -221,7 +222,7 @@ auto QualifyEditScheduling() -> void
 		.MemberProperty = Root->GetEditorOnlyData()->GetClass()->FindPropertyByName("ExpressionCollection")});
 	EXPECT_EQ(Root->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	auto Invalid = Root->CaptureRootInputs();
-	Invalid.Get(EMaterialProperty::MP_Roughness).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	Invalid.Get(EMaterialProperty::MP_Roughness).Connection.Expression = NewObject<DMaterialExpressionScalarConstant>();
 	Expressions.clear();
 	for (const auto& Expression : Root->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
 	EXPECT_FALSE(Root->SetMaterialExpressions(Expressions, Invalid));
@@ -300,7 +301,7 @@ TEST(FMaterialCompileLifecycleTests, RetryQueueBoundsChecksAndRotatesWithoutDupl
 	constexpr uint32 Budget = Private::MaterialPreparationMaxChecks;
 	std::vector<FWeakObjectPtr> Visited;
 	std::vector<FWeakObjectPtr> Owners;
-	for (uint32 I = 0; I < Budget + 3; ++I) Owners.emplace_back(NewObject<DObject>(nullptr, NAME_None));
+	for (uint32 I = 0; I < Budget + 3; ++I) Owners.emplace_back(NewObject<DObject>());
 	const auto Keep = [&](FWeakObjectPtr Owner) { Visited.push_back(Owner); return true; };
 	Queue.Process(Budget, Keep);
 	EXPECT_TRUE(Visited.empty());
@@ -340,13 +341,13 @@ TEST(FMaterialCompileLifecycleTests, RetryQueueRemovesOwnersAndDistinguishesSlot
 	Private::FMaterialPreparationQueue Queue;
 	Queue.Add({});
 	EXPECT_EQ(Queue.Num(), 0u);
-	auto* Old = NewObject<DObject>(nullptr, NAME_None);
+	auto* Old = NewObject<DObject>();
 	const FWeakObjectPtr First(Old);
 	Queue.Add(First);
 	MarkAsGarbage(Old);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const FWeakObjectPtr Second(NewObject<DObject>(nullptr, NAME_None));
-	const FWeakObjectPtr Third(NewObject<DObject>(nullptr, NAME_None));
+	const FWeakObjectPtr Second(NewObject<DObject>());
+	const FWeakObjectPtr Third(NewObject<DObject>());
 	Queue.Add(Second);
 	Queue.Add(Third);
 	Queue.Remove(First);
@@ -398,7 +399,7 @@ namespace
 
 		template<class T> auto MakeObject(const char* Name) -> T*
 		{
-			auto* Object = Durin::NewObject<T>(nullptr, Name);
+			auto* Object = Durin::NewObject<T>(Durin::GetTransientPackage(), Name);
 			Objects.push_back(Object);
 			return Object;
 		}
@@ -723,7 +724,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 	} Scope;
-	auto* Root = Durin::NewObject<Durin::DMaterial>(nullptr, "VariantFixtureRoot");
+	auto* Root = Durin::NewObject<Durin::DMaterial>();
 	Scope.Objects.push_back(Root);
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
@@ -742,7 +743,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	for (size_t Index = 0; Index < Instances.size(); ++Index)
 	{
 		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
-			nullptr, Durin::FName(std::format("VariantFixture{}", Index)));
+			Durin::GetTransientPackage(), Durin::FName(std::format("VariantFixture{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Instances[Index] = Instance;
 		ASSERT_TRUE(Instance->SetParentEditorOnly(Index == 7 ? Instances[6]
@@ -1072,12 +1073,12 @@ auto QualifyInstanceCompilationStates() -> void
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 		}
 	} Scope;
-	auto* Root = Durin::NewObject<Durin::DMaterial>(nullptr, "InstanceCompileRoot");
+	auto* Root = Durin::NewObject<Durin::DMaterial>();
 	Scope.Objects.push_back(Root);
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
-	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "InstanceCompileChild");
-	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "InstanceCompileGrandchild");
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Scope.Objects.push_back(Child);
 	Scope.Objects.push_back(Grandchild);
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
@@ -1124,7 +1125,7 @@ auto QualifyInstanceCompilationStates() -> void
 	std::vector<Durin::DMaterialInstance*> Fanout;
 	for (uint32 Index = 0; Index < 264; ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr,
+		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(),
 			Durin::FName(std::format("InstanceFanout{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Fanout.push_back(Instance);
@@ -1175,17 +1176,17 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		}
 		~FHoldWorkers() { Release.Trigger(); for (const auto& Task : Tasks) Task.Wait(); }
 	};
-	auto* Leaf = NewObject<DMaterialFunction>(nullptr, "AsyncFunctionLeaf");
-	auto* Wrapper = NewObject<DMaterialFunction>(nullptr, "AsyncFunctionWrapper");
-	auto* First = NewObject<DMaterial>(nullptr, "AsyncFunctionFirst");
-	auto* Second = NewObject<DMaterial>(nullptr, "AsyncFunctionSecond");
+	auto* Leaf = NewObject<DMaterialFunction>();
+	auto* Wrapper = NewObject<DMaterialFunction>();
+	auto* First = NewObject<DMaterial>();
+	auto* Second = NewObject<DMaterial>();
 	Fixture.Objects = {First, Second, Wrapper, Leaf};
 	const auto LeafOutput = Leaf->GetFunctionSignature().Outputs[0];
 	std::vector<TStrongObjectPtr<DMaterialExpression>> Body;
 	for (const auto& Expression : Wrapper->GetExpressionCollection().Expressions)
-		Body.emplace_back(DuplicateObject(Expression.Get(), nullptr, NAME_None).value());
+		Body.emplace_back(DuplicateObject(Expression.Get(), Durin::GetTransientPackage(), NAME_None).value());
 	const FGuid NestedCall{71, 2, 3, 1};
-	TStrongObjectPtr<DMaterialExpressionFunctionCall> Nested(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionFunctionCall> Nested(NewObject<DMaterialExpressionFunctionCall>());
 	Nested->Id = NestedCall; Nested->Function = Leaf; Nested->FunctionOutputs = {{LeafOutput.Id, LeafOutput.Type}};
 	for (const auto& Expression : Body)
 		if (auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Expression.Get()))
@@ -1199,7 +1200,7 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 	{
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		const FGuid Call{71, 2, 3, Material == First ? 2u : 3u};
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Expression(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionFunctionCall> Expression(NewObject<DMaterialExpressionFunctionCall>());
 		Expression->Id = Call; Expression->Function = Wrapper; Expression->FunctionOutputs = {{Output.Id, Output.Type}};
 		const std::array<DMaterialExpression*, 1> Expressions{Expression.Get()};
 		FMaterialRootInputs Outputs;
@@ -1260,10 +1261,10 @@ TEST(FMaterialCompileLifecycleTests,
 	using namespace Durin;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsAbsent");
+	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>();
 	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
 		EMaterialProgramStatisticsState::Absent);
-	auto* Root = NewObject<DMaterial>(nullptr, "StatisticsRoot");
+	auto* Root = NewObject<DMaterial>();
 	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(Root->GetAcceptedCompiledProgram());
@@ -1284,9 +1285,9 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(Current.CompiledCodeBytes, ExpectedCodeBytes);
 	EXPECT_FALSE(Current.bSizeOverflow);
 
-	auto* Same = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsSame");
+	auto* Same = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Same->SetParentEditorOnly(Root));
-	auto* Variant = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsVariant");
+	auto* Variant = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Variant->SetParentEditorOnly(Root));
 	FMaterialPropertyOverrides Overrides;
 	Overrides.bOverrideBlendMode = true;
@@ -1329,8 +1330,7 @@ TEST(FMaterialCompileLifecycleTests,
 	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
 	InitializeDObjectSystem();
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	auto* Material = Durin::NewObject<Durin::DMaterial>(
-		nullptr, "CookedProgramRoundTrip");
+	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	auto Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material);
 	ASSERT_TRUE(Validation);
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
@@ -1469,7 +1469,7 @@ TEST(FMaterialCompileLifecycleTests, MetalCookedProgramPreservesStageBindingMaps
 {
 	InitializeDObjectSystem();
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	auto* Material = Durin::NewObject<Durin::DMaterial>(nullptr, "MetalCookedProgramRoundTrip");
+	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material));
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());

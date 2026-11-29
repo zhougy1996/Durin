@@ -252,7 +252,7 @@ namespace Durin::StaticMeshEditor
 			return false;
 		}
 		auto* Factory = NewObject<AssetForge::Builtins::DStaticMeshFactory>(
-			nullptr, "StaticMeshDialogFactory", EObjectFlags::Transient);
+			GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 		Factory->SetImportSettings(Coordinates.GetSettings());
 		Operation = std::make_shared<FOperationState>();
 		Operation->Package = AssetPath;
@@ -264,7 +264,7 @@ namespace Durin::StaticMeshEditor
 				ResultError += Message;
 			}
 		});
-		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "AssetImportTask", EObjectFlags::Transient));
+		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		Task->Filename = SourcePathBuffer.data();
 		const auto PackageName = AssetPath.ToString();
 		Task->DestinationPath = PackageName.substr(0, PackageName.find_last_of('/'));

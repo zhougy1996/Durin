@@ -13,14 +13,14 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanou
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	InitializeAssetCompilingManager();
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "ShutdownFunction"));
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	const auto Output = Function->GetFunctionSignature().Outputs.front();
 	std::array<TStrongObjectPtr<DMaterial>, 2> Materials;
 	for (auto& Material : Materials)
 	{
-		Material = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>(nullptr, NAME_None));
+		Material = TStrongObjectPtr<DMaterial>(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 		Call->Id = FGuid::NewGuid();
 		Call->Function = Function.Get();
 		Call->FunctionOutputs = {{Output.Id, Output.Type}};

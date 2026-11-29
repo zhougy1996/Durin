@@ -1,4 +1,5 @@
 #include "FactoryImportTestSupport.h"
+#include "DObject/Package.h"
 #include "AssetImportTask.h"
 #include "DObject/StrongObjectPtr.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
@@ -191,7 +192,7 @@ TEST(FSingleAssetImportTests, DerivedValidationRejectsInvalidAxisAtlasAndRole)
 	EXPECT_EQ(InvalidMesh.error().Code, EAssetImportDataError::ModuleRejected);
 	Mesh.ImportSettings = {};
 	ASSERT_TRUE(Mesh.Validate());
-	auto* MeshData = NewObject<DStaticMeshImportData>(nullptr, "TypedMeshImportData");
+	auto* MeshData = NewObject<DStaticMeshImportData>();
 	ASSERT_NE(MeshData, nullptr);
 	MeshData->SetState(Mesh);
 	const DAssetImportData& Base = *MeshData;
@@ -226,7 +227,7 @@ TEST(FSingleAssetImportTests, FactorySourceAdmissionReportsDiagnosticBeforeDisca
 	for (const auto& Source : {Missing, Unsupported})
 	{
 		auto* Factory = Durin::NewObject<Durin::AssetForge::Builtins::DStaticMeshFactory>(
-			nullptr, "SourceRejectionFactory", Durin::EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
 		std::string ResultError;
 		Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 			if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
@@ -246,7 +247,7 @@ TEST(FSingleAssetImportTests, FactoryReportsInvalidSettingsBeforeDiscard)
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/SingleAssetStage2/SettingsRejection", Path));
 	auto* Factory = Durin::NewObject<Durin::AssetForge::Builtins::DStaticMeshFactory>(
-		nullptr, "SettingsRejectionFactory", Durin::EObjectFlags::Transient);
+		Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
 	Durin::FStaticMeshImportSettings Settings;
 	Settings.RightAxis = Settings.ForwardAxis;
 	Factory->SetImportSettings(Settings);
@@ -272,7 +273,7 @@ TEST(FSingleAssetImportTests, VolumeFactoryRetainsDiagnosticAfterPackageDiscard)
 	for (const bool InvalidSettings : {true, false})
 	{
 		auto* Factory = Durin::NewObject<Durin::AssetForge::Builtins::DVolumeTextureFactory>(
-			nullptr, "DomainFailureFactory", Durin::EObjectFlags::Transient);
+			Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
 		Factory->SetImportSettings({.SliceWidth = InvalidSettings ? 0u : 1u,
 			.SliceHeight = 1, .Depth = 1, .TilesX = 1, .TilesY = 1});
 		const auto Expected = InvalidSettings
@@ -313,8 +314,8 @@ TEST(FSingleAssetImportTests, TasksPreserveOrReplaceAuthoredSettingsWithoutMutat
 	using namespace Durin::AssetForge::Builtins;
 	InitializeSingleAssetImportTests();
 	FScopedDerivedDataCacheRoot CacheRoot(Testing::GetTestWorkDirectory() / "ImportTaskSettingsDdc");
-	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(nullptr, "MeshImportTask", EObjectFlags::Transient));
-	auto* Factory = NewObject<DStaticMeshFactory>(nullptr, "TaskMeshFactory", EObjectFlags::Transient);
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
+	auto* Factory = NewObject<DStaticMeshFactory>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	const auto OriginalSettings = FStaticMeshImportSettings::MakeDurin();
 	const auto IncomingSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 	Factory->SetImportSettings(OriginalSettings);

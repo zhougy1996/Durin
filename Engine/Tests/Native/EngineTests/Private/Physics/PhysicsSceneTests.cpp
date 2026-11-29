@@ -63,7 +63,7 @@ namespace
 	{
 		Durin::Testing::InitializeAssetSystemForTests();
 		RegisterWorldServicesForTests();
-		auto* World = Durin::NewObject<Durin::DWorld>(nullptr, "PhysicsWorld");
+		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_NO_THROW(World->InitializeSubsystems());
 		EXPECT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World, "PhysicsLevel")));
 		return World;
@@ -88,7 +88,7 @@ namespace
 TEST(FPrimitiveComponentCollisionEditingTests, DirectFilterEditsLeaveThePreviousProfile)
 {
 	Durin::Testing::InitializeAssetSystemForTests();
-	auto* Actor = Durin::NewObject<Durin::ACameraActor>(nullptr, "CollisionEditingActor");
+	auto* Actor = Durin::NewObject<Durin::ACameraActor>();
 	auto* Component = Durin::Cast<Durin::DBoxComponent>(
 		Actor->AddInstanceComponent(Durin::DBoxComponent::StaticClass(), "Collision"));
 	ASSERT_NE(Component, nullptr);
@@ -156,7 +156,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, RestoringSettingsDoesNotConvertPr
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Box = NewObject<DBoxComponent>(nullptr, "RestoredProfile");
+	auto* Box = NewObject<DBoxComponent>();
 	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(Property, nullptr);
 	auto* Enabled = static_cast<FStructProperty*>(Property)->GetStruct()->FindPropertyByName("CollisionEnabled");
@@ -240,7 +240,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRe
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Box = NewObject<DBoxComponent>(nullptr, "ProfileArchive");
+	auto* Box = NewObject<DBoxComponent>();
 	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(Property, nullptr);
 	auto* Body = Property->ContainerPtrToValuePtr<FBodyInstance>(Box);
@@ -312,7 +312,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, LevelPackageAndDuplicatePreserveC
 		ASSERT_TRUE(LoadedValue);
 	}
 	ASSERT_NE(Loaded, nullptr);
-	auto* Copy = DuplicateObject(Loaded, nullptr, "CollisionCopy").value();
+	auto* Copy = DuplicateObject(Loaded, Durin::GetTransientPackage(), "CollisionCopy").value();
 	ASSERT_NE(Copy, nullptr);
 	for (auto* Current : {Loaded, Copy})
 	{
@@ -1344,7 +1344,7 @@ TEST(FPhysicsCollisionGeometryResourceTests, ValidatesIdentityBoundsChildrenAndR
 TEST(FPhysicsBodySetupTests, CachesOneGeometryIdentityPerAuthoredRevision)
 {
 	Durin::Testing::InitializeAssetSystemForTests();
-	auto* Setup = Durin::NewObject<Durin::DBodySetup>(nullptr, "CachedGeometrySetup");
+	auto* Setup = Durin::NewObject<Durin::DBodySetup>();
 	ASSERT_TRUE(Setup->SetCapsule(0.5, 1.5, {1.0, 2.0, 3.0}));
 	Durin::FCollisionGeometryRef First;
 	Durin::FCollisionGeometryRef Second;
@@ -2354,7 +2354,7 @@ TEST(FPhysicsBodySetupTests, AggregateArchivesReconstructRuntimeGeometryAndRejec
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Source = NewObject<DBodySetup>(nullptr, "AggregateArchiveSource");
+	auto* Source = NewObject<DBodySetup>();
 	FSimpleCollisionElement Box; Box.Type = EBodySetupShapeType::Box; Box.Dimensions = {1, 2, 3}; Box.Transform.Translation = {2, 3, 4};
 	FSimpleCollisionElement Convex; Convex.Type = EBodySetupShapeType::Convex;
 	Convex.Vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -2370,7 +2370,7 @@ TEST(FPhysicsBodySetupTests, AggregateArchivesReconstructRuntimeGeometryAndRejec
 	{
 		FByteBuffer Bytes; FObjectMemoryWriter Writer(Bytes, Purpose);
 		SerializeReflectedPropertyValue(Writer, *Property, Source); ASSERT_FALSE(Writer.IsError());
-		auto* Loaded = NewObject<DBodySetup>(nullptr, "AggregateArchiveTarget");
+		auto* Loaded = NewObject<DBodySetup>();
 		FObjectMemoryReader Reader(Bytes, Purpose); SerializeReflectedPropertyValue(Reader, *Property, Loaded); ASSERT_FALSE(Reader.IsError());
 		FCollisionGeometryRef Geometry; ASSERT_TRUE(Loaded->BuildSimpleGeometry(Geometry));
 		EXPECT_EQ(Geometry.GetChildCount(), 2u);
@@ -2418,7 +2418,7 @@ TEST(FPhysicsBodySetupTests, ExplicitQueriesRespectAvailabilityAndRejectInvalidS
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Body = NewObject<DBodySetup>(nullptr, "Availability"); ASSERT_TRUE(Body->SetBox(FVector3(1)));
+	auto* Body = NewObject<DBodySetup>(); ASSERT_TRUE(Body->SetBox(FVector3(1)));
 	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	FPhysicsBodyDesc Desc; EXPECT_FALSE(Body->PopulateCollisionGeometry(Desc, FTransform()));
 	EXPECT_FALSE(Desc.SimpleGeometry); EXPECT_FALSE(Desc.ComplexGeometry);
@@ -2452,7 +2452,7 @@ TEST(FPhysicsBodySetupTests, PrimitiveSettersUseOneAggregateAndClearWithoutHidde
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Body = NewObject<DBodySetup>(nullptr, "UnifiedSimpleAuthoring");
+	auto* Body = NewObject<DBodySetup>();
 	for (const auto Type : {EBodySetupShapeType::Box, EBodySetupShapeType::Sphere, EBodySetupShapeType::Capsule})
 	{
 		const auto Set = [&] {
@@ -2492,7 +2492,7 @@ TEST(FPhysicsBodySetupTests, StaticMeshPublishesCompleteAggregateWithOneWorldTra
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Mesh = NewObject<DStaticMesh>(nullptr, "AggregatePublicationMesh");
+	auto* Mesh = NewObject<DStaticMesh>();
 	auto* Body = NewObject<DBodySetup>(Mesh, "BodySetup");
 	FSimpleCollisionElement Box;
 	Box.Type = EBodySetupShapeType::Box;
@@ -2504,7 +2504,7 @@ TEST(FPhysicsBodySetupTests, StaticMeshPublishesCompleteAggregateWithOneWorldTra
 	Sphere.Transform.Translation = {0, -3, 0};
 	ASSERT_TRUE(Body->SetSimpleCollision({Box, Sphere}));
 	ASSERT_TRUE(Mesh->SetBodySetup(Body));
-	auto* Component = NewObject<DStaticMeshComponent>(nullptr, "AggregatePublicationComponent");
+	auto* Component = NewObject<DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 	Component->SetWorldLocation({10, 0, 0});
 	Component->SetCollisionProfileName(CollisionProfile::WorldStatic);
@@ -2533,7 +2533,7 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveQueriesApplyElementAndWorldTransfor
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Body = NewObject<DBodySetup>(nullptr, "UnifiedSimpleCoordinates");
+	auto* Body = NewObject<DBodySetup>();
 	for (const auto Type : {EBodySetupShapeType::Box, EBodySetupShapeType::Sphere, EBodySetupShapeType::Capsule})
 	{
 		if (Type == EBodySetupShapeType::Box) ASSERT_TRUE(Body->SetBox({0.5, 0.5, 0.5}, {0, 4, 0}));
@@ -2626,7 +2626,7 @@ TEST(FPhysicsBodySetupTests, PrimitiveAggregatePackagesAndDuplicatesPreserveGeom
 		ASSERT_TRUE(SavePackage(Body->GetPackage())); ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		const auto Loaded = LoadObject<DBodySetup>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
 		ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
-		const auto Copied = DuplicateObject(Loaded, nullptr, "UnifiedSimpleDuplicate"); ASSERT_TRUE(Copied);
+		const auto Copied = DuplicateObject(Loaded, Durin::GetTransientPackage(), "UnifiedSimpleDuplicate"); ASSERT_TRUE(Copied);
 		for (auto* Current : {Loaded, *Copied})
 		{
 			EXPECT_EQ(Current->GetSimpleCollision().size(), Kind == 3 ? 2u : 1u);
@@ -2643,7 +2643,7 @@ TEST(FPhysicsBodySetupTests, AuthoringEntriesShareSelectionAndDoNotRepublishIden
 	Testing::InitializeAssetSystemForTests();
 	for (const auto Mode : {EBodySetupCollisionSourceMode::ConvexHullFromLOD0, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0})
 	{
-		auto* Body = NewObject<DBodySetup>(nullptr, "UnifiedCollisionSelection");
+		auto* Body = NewObject<DBodySetup>();
 		Body->SetCollisionSourceMode(Mode);
 		const auto Generated = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? MakeStage1CubeHull()
 			: FCollisionGeometryRef::MakeTriangleMesh(std::array<FVector3, 3>{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}, std::array<uint32, 3>{0, 1, 2});
@@ -2677,7 +2677,7 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveArchivesReconstructGeometryAndTrace
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	auto* Source = NewObject<DBodySetup>(nullptr, "UnifiedSimpleArchive");
+	auto* Source = NewObject<DBodySetup>();
 	for (const bool bAggregateAuthoring : {false, true})
 	{
 		ASSERT_TRUE(Source->SetCapsule(0.5, 1.5, {1, 2, 3}));
@@ -2687,7 +2687,7 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveArchivesReconstructGeometryAndTrace
 		{
 			FByteBuffer Bytes; FObjectMemoryWriter Writer(Bytes, Purpose);
 			Source->Serialize(Writer); ASSERT_FALSE(Writer.IsError());
-			auto* Loaded = NewObject<DBodySetup>(nullptr, "UnifiedSimpleArchiveLoaded");
+			auto* Loaded = NewObject<DBodySetup>();
 			FObjectMemoryReader Reader(Bytes, Purpose); Loaded->Serialize(Reader); ASSERT_FALSE(Reader.IsError());
 			ASSERT_EQ(Loaded->GetSimpleCollision().size(), 1u);
 			EXPECT_EQ(Loaded->GetCollisionTraceMode(), EBodySetupCollisionTraceMode::SimpleAsComplex);

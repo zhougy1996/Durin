@@ -207,9 +207,7 @@ namespace
 		static auto CreateObject() -> DReflectedTransactionTestObject*
 		{
 			InitializeDObjectSystem();
-			static uint64 NextId = 1;
-			return Durin::NewObject<DReflectedTransactionTestObject>(
-				nullptr, Durin::FName("ManagedEditObserver" + std::to_string(NextId++)));
+			return Durin::NewObject<DReflectedTransactionTestObject>();
 		}
 
 		DReflectedTransactionTestObject* ManagedObject = nullptr;
@@ -349,8 +347,7 @@ namespace
 		const std::string Name = "Package" + std::to_string(NextPackageId++);
 		Durin::FPackagePath Path;
 		EXPECT_TRUE(Durin::FPackagePath::TryCreate("/ReflectedRevisionTests/" + Name, Path));
-		Durin::DPackage* Package = Durin::NewObject<Durin::DPackage>(nullptr, Durin::FName(Name));
-		Package->InitializeAssetPackage(Path);
+		Durin::DPackage* Package = Durin::CreatePackage(Path);
 		return Package;
 	}
 }

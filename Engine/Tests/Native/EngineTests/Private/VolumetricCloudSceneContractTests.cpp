@@ -1,4 +1,5 @@
 #include "Actors/VolumetricCloudActor.h"
+#include "DObject/Package.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "DObject/Archive.h"
 #include "DObject/Class.h"
@@ -142,9 +143,7 @@ TEST(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityA
 	EXPECT_EQ(BaseFrequencyProperty->GetStruct()->GetQualifiedName().ToString(), "Durin::FVector3f");
 	EXPECT_EQ(WeatherFrequencyProperty->GetStruct()->GetQualifiedName().ToString(), "Durin::FVector2f");
 
-	auto* Runtime = Durin::NewObject<Durin::DVolumetricCloudComponent>(
-		nullptr, "RuntimeCloud"
-	);
+	auto* Runtime = Durin::NewObject<Durin::DVolumetricCloudComponent>();
 	ASSERT_NE(Runtime, nullptr);
 	EXPECT_TRUE(Runtime->GetVolumetricCloudSceneId().IsValid());
 	Runtime->SetPriority(5000);
@@ -369,7 +368,7 @@ TEST(FVolumetricCloudSceneContractTests,
 TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
 {
 	InitializeDObjectSystem();
-	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>(nullptr, "CloudActor");
+	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
 	ASSERT_NE(Component, nullptr);
 	Component->SetEnabled(false);
@@ -377,7 +376,7 @@ TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAn
 	Component->SetLayer(900.0, 4100.0, 75000.0);
 	Component->SetOpticalProperties(0.7f, 0.2f, 0.004f, 0.006f, 0.3f);
 	const Durin::FGuid PersistentId = Component->GetVolumetricCloudSceneId();
-	const auto Copy = Durin::DuplicateObject(Actor, nullptr, "CopiedCloudActor");
+	const auto Copy = Durin::DuplicateObject(Actor, Durin::GetTransientPackage(), "CopiedCloudActor");
 	ASSERT_TRUE(Copy) << Durin::ToString(Copy.error());
 	auto* Loaded = *Copy;
 	auto* LoadedComponent = Loaded->GetVolumetricCloudComponent();

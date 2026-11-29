@@ -835,8 +835,7 @@ namespace Durin
 
 		FRendererResourceCoordinator Coordinator;
 		FGBufferRenderer GBuffer(Coordinator);
-		auto* MaterialObject = NewObject<DMaterial>(
-			nullptr, "GBufferRecoveryMaterial");
+		auto* MaterialObject = NewObject<DMaterial>();
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
 		const FMaterialRenderData MaterialData = Testing::CaptureMaterialRenderData(*MaterialObject);
