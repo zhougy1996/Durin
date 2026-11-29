@@ -19,6 +19,7 @@ namespace Durin
 	{
 		using FParameters = FEditorAssistancePassResources;
 		static const std::array Members = {
+			DURIN_ATTACHMENT(EditorOutputFamily, ERHIAccess::ColorAttachmentReadWrite),
 			DURIN_ATTACHMENT(EditorOutputPresent, ERHIAccess::Present),
 			DURIN_ATTACHMENT(EditorOutputOffscreen, ERHIAccess::GraphicsShaderRead),
 			DURIN_ATTACHMENT(EditorDepth, ERHIAccess::DepthStencilReadWrite)};
@@ -49,7 +50,7 @@ namespace Durin
 	{
 		auto RecordEditorAssistance(FRHICommandListImmediate& CommandList,
 			const FSceneView& RenderView, FRHITexture* OutputTarget,
-			FRHITexture* DepthTarget, bool bPresentOutput,
+			FRHITexture* DepthTarget, bool bPresentOutput, bool bFamilyOutput,
 			const RendererEditorAssistance::FPrepared& Prepared,
 			FEditorAssistanceRenderer& Renderer) -> void;
 
@@ -76,7 +77,8 @@ namespace Durin
 			.Texture = Inputs.PostProcess.Output,
 			.Range = {GetTextureAspects(OutputTarget->GetFormat()), 0,
 				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
-		if (bPresentOutput)
+		if (Inputs.bFamilyOutput) Parameters->Resources.EditorOutputFamily = Output;
+		else if (bPresentOutput)
 			Parameters->Resources.EditorOutputPresent = Output;
 		else
 			Parameters->Resources.EditorOutputOffscreen = Output;
@@ -87,7 +89,7 @@ namespace Durin
 			Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
 				[Renderer,
 					RecordView = &RecordView, &PreparedEditorAssistance,
-					bPresentOutput](FRHICommandListImmediate& Commands,
+					bPresentOutput, bFamilyOutput = Inputs.bFamilyOutput](FRHICommandListImmediate& Commands,
 					const FEditorAssistancePassParameters& PassParameters,
 					const FRDGParameterResolver& Resolver) {
 					const auto& PostProcess = Resolver.ReadValue(
@@ -95,7 +97,7 @@ namespace Durin
 					if (PostProcess.Result
 						!= ERenderViewResult::Success) return;
 					FRHITexture* Output = Resolver.GetColorAttachment(
-						PassParameters.Resources.EditorOutputPresent).Texture;
+						bFamilyOutput ? PassParameters.Resources.EditorOutputFamily : PassParameters.Resources.EditorOutputPresent).Texture;
 					if (Output == nullptr)
 						Output = Resolver.GetColorAttachment(
 							PassParameters.Resources.EditorOutputOffscreen).Texture;
@@ -103,7 +105,7 @@ namespace Durin
 							Commands, *RecordView,
 							Output, Resolver.GetDepthStencilAttachment(
 								PassParameters.Resources.EditorDepth).Texture,
-							bPresentOutput, PreparedEditorAssistance, *Renderer);
+							bPresentOutput, bFamilyOutput, PreparedEditorAssistance, *Renderer);
 				});
 		Graph.MarkPassRoot(EditorAssistancePass,
 			bPresentOutput ? "present" : "offscreen-output");
@@ -116,7 +118,7 @@ namespace Durin
 		const FSceneView& RenderView,
 		FRHITexture* OutputTarget,
 		FRHITexture* DepthTarget,
-		bool bPresentOutput,
+		bool bPresentOutput, bool bFamilyOutput,
 		const RendererEditorAssistance::FPrepared& Prepared,
 		FEditorAssistanceRenderer& Renderer
 	) -> void
@@ -128,6 +130,9 @@ namespace Durin
 		EditorAssistancePassInfo.RenderTargetLayout =
 			RenderTargetLayouts::MakeEditorAssistanceOutput(
 				ViewportOutput, OutputTarget->GetFormat());
+		if (bFamilyOutput)
+			EditorAssistancePassInfo.RenderTargetLayout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
+				OutputTarget->GetFormat(), ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Load);
 		EditorAssistancePassInfo.ColorRenderTargets[0] = OutputTarget;
 		EditorAssistancePassInfo.DepthStencilRenderTarget =
 			DepthTarget;

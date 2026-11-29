@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "PipelineStateCache.h"
+#include "RDG/RDGDefinitions.h"
 
 #include "Shader/GlobalShader.h"
 #include "RHIResources.h"
@@ -15,6 +16,8 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FScene;
 	struct FSceneView;
+	struct FViewInfo;
+	class FRDGBuilder;
 	struct FSceneViewRenderOptions;
 	struct FMaterialSceneTextureUniform;
 	class FPostProcessVertexShader;
@@ -65,6 +68,7 @@ namespace Durin
 
 	struct FPreparedPostProcess
 	{
+		bool bClearFamilyOutput = false;
 		TShaderMapRef<FPostProcessVertexShader> VertexShader;
 		TShaderMapRef<FCopySceneColorFragmentShader> CopyFragmentShader;
 		TShaderMapRef<FFXAAFragmentShader> FXAAFragmentShader;
@@ -121,6 +125,8 @@ namespace Durin
 		auto operator=(const FPostProcessRenderer&)
 			-> FPostProcessRenderer& = delete;
 
+		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+			std::span<const FViewInfo> Views, FRDGTextureHandle Color, FRDGTextureHandle Depth) -> bool;
 		auto Prepare_RenderThread(
 			FRHICommandListImmediate& CommandList, bool bEnableFXAA, const FRHIRenderTargetLayout& Targets, FPreparedPostProcess& Draw)
 			-> bool;
@@ -141,7 +147,7 @@ namespace Durin
 			bool bRejectPreparation = false, bool bRejectBindings = false)
 			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
-			const FPreparedPostProcessMaterial& Prepared, FRHITexture* Input0,
+			const FPreparedPostProcessMaterial& Prepared, const FSceneView& View, FRHITexture* Input0,
 			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> bool;
 		auto PrepareWaterSnapshot_RenderThread(FRHICommandListImmediate& Commands,
 			FPreparedWaterSnapshot& Out) -> bool;

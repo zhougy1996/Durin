@@ -18,6 +18,7 @@ namespace Durin
 
 	struct FPostProcessPassResources final
 	{
+		std::optional<FRDGColorAttachmentParameter> OutputLoad;
 		std::optional<FRDGColorAttachmentParameter> OutputPresent;
 		std::optional<FRDGColorAttachmentParameter> OutputOffscreen;
 		std::optional<FRDGColorAttachmentParameter> OutputForEditor;
@@ -37,6 +38,7 @@ namespace Durin
 
 	struct FPostProcessPassParameters final
 	{
+		std::optional<TRDGValueRead<FSceneColorPassResult>> FamilyReady;
 		TRDGValueRead<FSceneColorPassResult> SceneColor;
 		std::optional<TRDGValueRead<FIsolatedDeferredPassResult>> DeferredLighting;
 		std::optional<TRDGValueRead<FGBufferPassResult>> BasePassDebugCompletion;
@@ -56,7 +58,6 @@ namespace Durin
 
 	struct FPostProcessFeatureInputs final
 	{
-		const FSceneView& RecordView;
 		const FSceneView& View;
 		const FSceneViewRenderOptions& Options;
 		const FSceneColorGraphOutput& SceneColor;
@@ -71,6 +72,7 @@ namespace Durin
 		uint32 Height;
 		const FSceneFeatureDecision& GBufferDebugFeature;
 		const FSceneFeatureDecision& EditorAssistanceFeature;
+		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material;

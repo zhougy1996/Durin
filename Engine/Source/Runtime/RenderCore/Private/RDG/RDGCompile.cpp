@@ -108,7 +108,8 @@ namespace Durin::RDGPrivate
 							auto& Textures = FBarrierBatchAccess::Textures(Batch(Entry.Consumer.Index));
 							auto& A = Textures[Previous.TransitionIndex];
 							const auto& B = Textures[Entry.TransitionIndex];
-							const bool bCompatible = A.ResourceId == B.ResourceId
+							// Each tracked subresource may have a different native source layout.
+							const bool bCompatible = A.ExpectedBefore != ERHIAccess::Tracked && A.ResourceId == B.ResourceId
 								&& A.ExpectedBefore == B.ExpectedBefore && A.RequiredAfter == B.RequiredAfter
 								&& A.bDiscardContents == B.bDiscardContents && A.Range.Aspects == B.Range.Aspects;
 							if (bCompatible && (bLayers
@@ -318,7 +319,7 @@ namespace Durin::RDGPrivate
 						FRDGIdentityErrorContext{.Name = Resource.Name,
 							.Index = ResourceIndex,
 							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-				if (EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard))
+				if (EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
 					return std::unexpected(FRDGIdentityError{ERDGIdentityError::FinalAccessInvalid,
 						FRDGIdentityErrorContext{.Name = Resource.Name,
 							.Index = ResourceIndex,
@@ -603,7 +604,7 @@ namespace Durin::RDGPrivate
 			}
 			if (Use.Kind != ERDGResourceKind::Token
 				&& (Use.Access == ERHIAccess::None
-					|| EnumHasAnyFlags(Use.Access, ERHIAccess::Discard)))
+					|| EnumHasAnyFlags(Use.Access, ERHIAccess::Discard | ERHIAccess::Tracked)))
 			{
 				return std::unexpected(FRDGUseError{ERDGUseError::RequiredAccessInvalid, UseContext(Pass, Use, &Resource, UseIndex)});
 			}
@@ -642,7 +643,7 @@ namespace Durin::RDGPrivate
 			}
 			if (Use.bPassManagedTransition
 				&& (Use.ResultAccess == ERHIAccess::None
-					|| EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard)))
+					|| EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked)))
 			{
 				return std::unexpected(FRDGUseError{ERDGUseError::ManagedResultAccessInvalid, UseContext(Pass, Use, &Resource, UseIndex)});
 			}

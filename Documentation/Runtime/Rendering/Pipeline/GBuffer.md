@@ -164,8 +164,12 @@ range.
 
 ## Pass and Resource Lifecycle
 
-The geometry pass clears once, writes every attachment, and
-leaves the three records shader-readable. SceneColor retains the HDR seed;
+A ViewFamily allocates one set of material, normal and surface records at the
+output extent when its first deferred view is prepared. ModelData is shared
+and bound only by views whose material layout requires it. The first writer
+clears each attachment and subsequent writers load it. Each geometry pass
+draws in its fitted view rectangle. Production lighting reads those same
+texels and accumulates into the corresponding scene-color rectangle. SceneColor retains the HDR seed;
 HybridBootstrap loads it; sky draws test equality against the view far depth
 without depth writes, so covered receivers retain their seed. Production deferred
 lighting adds lighting using

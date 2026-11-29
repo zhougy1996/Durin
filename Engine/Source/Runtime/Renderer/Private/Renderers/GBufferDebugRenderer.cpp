@@ -1,3 +1,4 @@
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/GBufferDebugRenderer.h"
 
 #include "RenderPipelineCreation.h"
@@ -50,11 +51,12 @@ namespace Durin
 			float ProjectionRows[16]{};
 			float InverseProjection[16]{};
 			float Mode = 0.0f;
-			float InverseViewportX = 1.0f;
-			float InverseViewportY = 1.0f;
+			float ViewMinX = 0.0f;
+			float ViewMinY = 0.0f;
 			float PositionScale = 0.01f;
+			FVector4f InvViewSize{};
 		};
-		static_assert(sizeof(FGBufferDebugUniform) == 144);
+		static_assert(sizeof(FGBufferDebugUniform) == 160);
 	} // namespace
 
 	struct FGBufferDebugRenderer::FState
@@ -177,19 +179,19 @@ namespace Durin
 			}
 		}
 		Uniform.Mode = static_cast<float>(Mode);
-		Uniform.InverseViewportX = 1.0f / static_cast<float>(Width);
-		Uniform.InverseViewportY = 1.0f / static_cast<float>(Height);
+		const auto Rect = View.ViewRect.Width && View.ViewRect.Height ? View.ViewRect : FSceneViewRect{0, 0, Width, Height};
+		Uniform.ViewMinX = float(Rect.X);
+		Uniform.ViewMinY = float(Rect.Y);
+		Uniform.InvViewSize = {1.f / Rect.Width, 1.f / Rect.Height, 0.f, 0.f};
 
 		FRHIRenderPassInfo PassInfo{};
 		PassInfo.RenderTargetLayout =
 			RenderTargetLayouts::MakeGBufferDebugOutput();
 		PassInfo.ColorRenderTargets[0] = Output;
+		PassInfo.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		CommandList.BeginRenderPass(PassInfo, "GBufferDebugRenderPass");
 		SetGraphicsPipelineState(CommandList, Payload->PipelineInitializer, "GBufferDebugPipeline");
-		CommandList.SetViewport(0.0f, 0.0f, 0.0f,
-			static_cast<float>(Width), static_cast<float>(Height), 1.0f);
-		CommandList.SetScissor(0.0f, 0.0f,
-			static_cast<float>(Width), static_cast<float>(Height));
+		RendererPrivate::SetViewportAndScissor(CommandList, Rect);
 		CommandList.BindVertexBuffer(0,
 			FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 		CommandList.BindIndexBuffer(

@@ -1,4 +1,5 @@
 #include "Renderers/SceneRenderer.h"
+#include "IRendererModule.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRenderingService.h"
 #include "RDG/RDG.h"
@@ -23,41 +24,134 @@
 
 namespace Durin
 {
-	struct FSceneRenderer::FGraphResources
+	FSceneRenderer::FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& InFamily, FRHITexture& InOutput,
+		std::vector<std::shared_ptr<FPipelineState>>* InPreparationRequests)
+		: PreparationRequests(InPreparationRequests), Service(Service), Family(InFamily), Output(InOutput), Views(InFamily.GetViews().size())
 	{
-		std::optional<FRDGTextureHandle> DirectionalShadow;
-		FRDGTextureHandle SceneColor;
-		FRDGTextureHandle SceneDepth;
-		FRDGTextureHandle Output;
-		std::optional<FRDGTextureHandle> VolumetricCloudBaseDensity;
-		std::optional<FRDGTextureHandle> VolumetricCloudDetailDensity;
-		std::optional<FRDGTextureHandle> VolumetricCloudWeather;
-		std::optional<FRDGTextureHandle> DefaultWhite;
-		std::optional<FRDGTextureHandle> DefaultShadowArray;
-		FSceneEnvironmentInputs Environment;
-	};
+		check(!Views.empty());
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			auto& View = Views[Index];
+			static_cast<FSceneView&>(View) = InFamily.GetViews()[Index];
+			auto& Logical = View.Logical;
+			Logical.Scene = dynamic_cast<FScene*>(InFamily.Scene);
+			Logical.OutputTarget = &Output;
+			Logical.Options = InFamily.Options;
+			Logical.Width = Output.GetSizeX();
+			Logical.Height = Output.GetSizeY();
+			Logical.bPresentOutput = InFamily.bPresentOutput;
+		}
+	}
 
-	auto FSceneRenderer::Render(FRDGBuilder& Graph) -> void
+	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options, size_t ViewCount) -> void
+	{
+		const auto Limit = [ViewCount](uint32 PerView) -> uint32 {
+			constexpr auto Max = std::numeric_limits<uint32>::max();
+			return ViewCount > Max / PerView ? Max : uint32(ViewCount) * PerView;
+		};
+		Graph.SetAsyncComputeEnabled(Options.bEnableAsyncCompute);
+		Graph.SetTransientAliasingEnabled(Options.bEnableTransientAliasing);
+		Graph.SetBudget({
+			.MaxPasses = Limit(256),
+			.MaxDependencies = Limit(4096),
+			.MaxBufferTransitions = Limit(4096),
+			.MaxTextureTransitions = Limit(4096),
+			.MaxCompileMicroseconds = Limit(5000),
+			.MaxExecuteMicroseconds = Limit(250000),
+		});
+		Graph.EnablePassCulling();
+	}
+
+	namespace
+	{
+		struct FFamilySceneColorParameters
+		{
+			TRDGValueRead<FSceneColorPassResult> Previous, Current;
+			TRDGValueWrite<FSceneColorPassResult> Result;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				using P = FFamilySceneColorParameters;
+				static const std::array Members{
+					MakeRDGValueParameterMemberMetadata<P, decltype(Previous), FSceneColorPassResult>("Previous", offsetof(P, Previous)),
+					MakeRDGValueParameterMemberMetadata<P, decltype(Current), FSceneColorPassResult>("Current", offsetof(P, Current)),
+					MakeRDGValueParameterMemberMetadata<P, decltype(Result), FSceneColorPassResult>("Result", offsetof(P, Result))};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FFamilySceneColorParameters", Members);
+				return &Metadata;
+			}
+		};
+	}
+
+	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands) -> bool
 	{
 		const auto AuthoringSink = GetSceneGraphAuthoringTimingSink();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeGraph");
-		check(!bAuthored && Context.Logical.PreparedView.has_value());
-		bAuthored = true;
-		const auto& Logical = Context.Logical;
-		auto& Resolved = Context.Resolved;
+		check(!OutputTexture);
+		const auto& Logical = Views.front().Logical;
+		ConfigureGraph(Graph, Logical.Options, Views.size());
+		SceneTextures = CreateSceneTextures(Graph, Logical.Width, Logical.Height);
+		if (Logical.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
+			return false;
+		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(Logical.OutputTarget), "Scene.Output",
+			Logical.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
+			Logical.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
+
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			auto& View = Views[Index];
+			check(View.Logical.PreparedView.has_value());
+			std::optional<FGBufferViewBindings> Bindings;
+			if (View.Features.GBuffer.IsEnabled())
+			{
+				if (Logical.bFamilyOutput) Graph.SetNameScope({});
+				Bindings = AcquireGBufferTextures(Graph, SceneTextures.GBuffer, Logical.Width, Logical.Height,
+					FStaticMeshRenderer::NeedsGBufferModelData(View.Logical.PreparedView->Receiver.StaticMeshes));
+			}
+			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			AddBasePasses(Graph, View, Bindings);
+		}
+
+		std::optional<TRDGValueHandle<FSceneColorPassResult>> Ready;
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			auto& View = Views[Index];
+			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			AddLightingPasses(Graph, View);
+			if (!Logical.bFamilyOutput) continue;
+			if (!Ready) Ready = View.SceneColorOutput.Completion;
+			else
+			{
+				auto Parameters = Graph.AllocParameters<FFamilySceneColorParameters>();
+				Parameters->Previous = {*Ready};
+				Parameters->Current = {View.SceneColorOutput.Completion};
+				Ready = Graph.CreateValue<FSceneColorPassResult>("ViewFamily.SceneColorReady", "scene-color-result");
+				Parameters->Result = {*Ready};
+				(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, std::move(Parameters),
+					[](FRHICommandListImmediate&, const FFamilySceneColorParameters& P, const FRDGParameterResolver& Resolver) {
+						const auto& Previous = Resolver.ReadValue(P.Previous);
+						Resolver.WriteValue(P.Result) = Previous.IsSuccess() ? Resolver.ReadValue(P.Current) : Previous;
+					});
+			}
+		}
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			AddOutputPasses(Graph, Views[Index], Ready);
+		}
+		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
+		return true;
+	}
+
+	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeBasePass");
+		const auto& Logical = View.Logical;
+		auto& Resolved = View.Resolved;
 		const auto& PreparedView = *Logical.PreparedView;
-		const auto& View = *Logical.CallerView;
-		auto* OutputTarget = Logical.OutputTarget;
 		const auto& Options = Logical.Options;
-		Graph.SetAsyncComputeEnabled(Options.bEnableAsyncCompute);
-		Graph.SetTransientAliasingEnabled(Options.bEnableTransientAliasing);
-		const auto& Features = Context.Features;
-		const auto& PreparedEditorAssistance = Logical.EditorAssistance;
+		const auto& Features = View.Features;
 		const uint32 Width = Logical.Width;
 		const uint32 Height = Logical.Height;
-		const bool bPresentOutput = Logical.bPresentOutput;
-		auto& Telemetry = Context.Observation.Telemetry;
+		auto& Telemetry = View.Observation.Telemetry;
 		auto& Lighting = Resolved.Scene.Lighting;
 		if (Lighting.LocalBuffer)
 		{
@@ -73,70 +167,82 @@ namespace Durin
 			}
 			Lighting.LocalRead = FRDGBufferAccess{Buffer, 0, Range.Size, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 		}
-		const auto GraphResources = PrepareGraphResources(Graph);
-		OutputTexture = GraphResources.Output;
+		PrepareGraphResources(Graph, View);
+		View.GBufferOutput = AddGBufferPasses(Graph, { .View = View,
+			.Receiver = PreparedView.Receiver,
+			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
+			.CullingManager = Service.InstanceCullingManager,
+			.StaticMeshes = Service.StaticMeshRenderer,
+			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
+			.Depth = SceneTextures.Depth, .SceneColor = SceneTextures.Color, .bLoadSceneTextures = Logical.bFamilyOutput,
+			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
+			.Failure = Logical.Qualification.GPUCullingFailure,
+			.Width = Width, .Height = Height, .Feature = Features.GBuffer,
+			.DeferredFeature = Features.Deferred});
+		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
+			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, PreparedView.OcclusionFeedback);
+	}
 
+	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FViewInfo& View) -> void
+	{
+		const auto& GraphResources = View.GraphResources;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
+		const auto& Logical = View.Logical;
+		auto& Resolved = View.Resolved;
+		const auto& PreparedView = *Logical.PreparedView;
+		const auto& Options = Logical.Options;
+		const auto& Features = View.Features;
+		const uint32 Width = Logical.Width;
+		const uint32 Height = Logical.Height;
+		auto& Telemetry = View.Observation.Telemetry;
 		const FCloudDensityInputs CloudDensity{
 			.BaseDensity = GraphResources.VolumetricCloudBaseDensity,
 			.DetailDensity = GraphResources.VolumetricCloudDetailDensity,
 			.Weather = GraphResources.VolumetricCloudWeather};
-		const FSceneView& PreparedRenderView = PreparedView.View;
 		const FPreparedDirectionalShadow* DirectionalShadow =
 			PreparedView.DirectionalShadow ? &*PreparedView.DirectionalShadow : nullptr;
 		const FPreparedVolumetricCloud* VolumetricCloud =
 			PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr;
 		const FPreparedEnvironment* Environment =
 			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
-		const auto GBufferOutput = AddGBufferPasses(Graph, { .View = PreparedRenderView,
-			.Receiver = PreparedView.Receiver,
-			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.CullingManager = Service.InstanceCullingManager,
-			.StaticMeshes = Service.StaticMeshRenderer,
-			.MeshDrawCommandStats = Context.Observation.MeshDrawCommandStats,
-			.Depth = GraphResources.SceneDepth, .SceneColor = GraphResources.SceneColor, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
-			.Failure = Logical.Qualification.GPUCullingFailure,
-			.Width = Width, .Height = Height, .Feature = Features.GBuffer,
-			.DeferredFeature = Features.Deferred});
-		if (PreparedView.OcclusionFeedback && Context.Transaction.ViewState)
-			Context.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, GBufferOutput, PreparedView.OcclusionFeedback);
 		const auto DirectionalShadowOutput =
 			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
 				.Shadow = GraphResources.DirectionalShadow,
 				.Renderer = Service.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry});
 		const auto AmbientOcclusionOutput =
-			AddAmbientOcclusionPasses(Graph, { .View = PreparedRenderView,
-				.Options = Options, .GBuffer = GBufferOutput,
+			AddAmbientOcclusionPasses(Graph, { .View = View,
+				.Options = Options, .GBuffer = View.GBufferOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.GroundTruthAmbientOcclusionRenderer,
 				.Telemetry = Telemetry,
 				.Width = Width, .Height = Height,
 				.Feature = Features.AmbientOcclusion});
 		const auto ContactShadowOutput =
-			AddContactShadowVisibilityPasses(Graph, { .View = PreparedRenderView,
+			AddContactShadowVisibilityPasses(Graph, { .View = View,
 				.Shadow = DirectionalShadow,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.ContactShadowRenderer,
 				.DirectionalShadow = DirectionalShadowOutput,
-				.GBuffer = GBufferOutput, .Feature = Features.ContactVisibility,
+				.GBuffer = View.GBufferOutput, .Feature = Features.ContactVisibility,
 				.Width = Width, .Height = Height});
 		const auto CloudShadowOutput =
 			AddVolumetricCloudShadowPasses(Graph, {
-				.Record = {PreparedRenderView, VolumetricCloud, PreparedView.Lighting},
-				.GBuffer = GBufferOutput,
+				.Record = {View, VolumetricCloud, PreparedView.Lighting},
+				.GBuffer = View.GBufferOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.VolumetricCloudShadowRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.Qualification = Context.Logical.Qualification,
-				.SceneDepth = GraphResources.SceneDepth,
+				.Qualification = View.Logical.Qualification,
+				.SceneDepth = SceneTextures.Depth,
 				.Density = CloudDensity,
 				.Feature = Features.CloudShadow,
 				.Width = Width, .Height = Height});
-		const auto DeferredOutput =
-			AddDeferredDirectionalLightingPasses(Graph, { .View = PreparedRenderView,
+		View.DeferredOutput =
+			AddDeferredDirectionalLightingPasses(Graph, { .View = View,
 				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
-				.GBuffer = GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
+				.GBuffer = View.GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
 				.DefaultTextures = Service.DefaultTextures,
 				.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
@@ -149,10 +255,10 @@ namespace Durin
 				.Feature = Features.Deferred,
 				.AmbientOcclusionFeature = Features.AmbientOcclusion});
 		const FSceneGeometryRecordInputs GeometryInputs{
-			PreparedRenderView, Environment, PreparedView.Receiver};
+			View, Environment, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, { .Record = GeometryInputs,
-			.Deferred = DeferredOutput, .SceneColor = GraphResources.SceneColor,
-			.SceneDepth = GraphResources.SceneDepth,
+			.Deferred = View.DeferredOutput, .SceneColor = SceneTextures.Color,
+			.SceneDepth = SceneTextures.Depth, .bLoadSceneTextures = Logical.bFamilyOutput,
 			.DirectionalShadow = DirectionalShadowOutput,
 			.DefaultTextures = Service.DefaultTextures,
 			.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
@@ -166,16 +272,16 @@ namespace Durin
 			.DeferredFeature = Features.Deferred,
 			.Failure = Logical.Qualification.RasterFailure});
 		const FVolumetricCloudRecordInputs CloudInputs{
-			PreparedRenderView, VolumetricCloud};
+			View, VolumetricCloud};
 		const auto CloudSpatialOutput =
 			AddVolumetricCloudSpatialPasses(Graph, { .Record = CloudInputs,
 				.BaseScene = BaseSceneOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.VolumetricCloudRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.Temporal = Context.Transaction.Temporal,
-				.ViewState = Context.Transaction.ViewState,
-				.Qualification = Context.Logical.Qualification,
+				.Temporal = View.Transaction.Temporal,
+				.ViewState = View.Transaction.ViewState,
+				.Qualification = View.Logical.Qualification,
 				.Density = CloudDensity,
 				.Feature = Features.CloudSpatial,
 				.Width = Width, .Height = Height});
@@ -186,15 +292,15 @@ namespace Durin
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.VolumetricCloudRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.Temporal = Context.Transaction.Temporal,
-				.ViewState = Context.Transaction.ViewState,
+				.Temporal = View.Transaction.Temporal,
+				.ViewState = View.Transaction.ViewState,
 				.Density = CloudDensity,
 				.Feature = Features.CloudSpatial});
-		const auto WaterCompletion = AddSingleLayerWaterPasses(Graph, PreparedRenderView,
+		const auto WaterCompletion = AddSingleLayerWaterPasses(Graph, View,
 			BaseSceneOutput, CloudCompositeOutput, Resolved.Scene, Service.PostProcessRenderer,
 			GraphResources.Environment, GraphResources.DirectionalShadow, Width, Height,
 			Logical.Qualification);
-		const auto SceneColorOutput = AddSceneColorPasses(Graph, { .Record = GeometryInputs,
+		View.SceneColorOutput = AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = BaseSceneOutput, .VolumetricCloud = CloudCompositeOutput,
 			.WaterCompletion = WaterCompletion,
 			.StaticMeshes = Service.StaticMeshRenderer,
@@ -202,48 +308,49 @@ namespace Durin
 			.DeferredFeature = Features.Deferred,
 			.Failure = Logical.Qualification.RasterFailure,
 			.CloudFeature = Features.CloudSpatial});
-		const auto PostProcessOutput = AddPostProcessPasses(Graph, { .RecordView = PreparedRenderView,
-			.View = View, .Options = Options, .SceneColor = SceneColorOutput,
-			.GBuffer = GBufferOutput, .Deferred = DeferredOutput,
-			.GBufferDebug = Service.GBufferDebugRenderer,
-			.Renderer = Service.PostProcessRenderer, .Telemetry = Telemetry,
-			.Output = GraphResources.Output, .OutputTarget = OutputTarget,
-			.Width = Width, .Height = Height,
-			.GBufferDebugFeature = Features.GBufferDebug,
-			.EditorAssistanceFeature = Features.EditorAssistance,
-			.bPresentOutput = bPresentOutput, .Draw = std::move(Resolved.Scene.PostProcess), .Material = Resolved.Scene.PostProcessMaterial});
-		Completion = PostProcessOutput.Completion;
-		AddEditorAssistancePasses(Graph, { .View = PreparedRenderView,
-			.Prepared = PreparedEditorAssistance, .PostProcess = PostProcessOutput,
-			.Renderer = Service.EditorAssistanceRenderer,
-			.SceneDepth = GraphResources.SceneDepth, .OutputTarget = OutputTarget,
-			.Feature = Features.EditorAssistance,
-			.bPresentOutput = bPresentOutput});
-		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 	}
 
-	auto FSceneRenderer::PrepareGraphResources(FRDGBuilder& Graph) -> FGraphResources
+	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View,
+		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady) -> void
 	{
-		const auto& Logical = Context.Logical;
+		const auto& Logical = View.Logical;
+		const auto PostProcessOutput = AddPostProcessPasses(Graph, { .View = View, .Options = Logical.Options, .SceneColor = View.SceneColorOutput,
+			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
+			.GBufferDebug = Service.GBufferDebugRenderer,
+			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
+			.Output = GetOutputTexture(), .OutputTarget = Logical.OutputTarget,
+			.Width = Logical.Width, .Height = Logical.Height,
+			.GBufferDebugFeature = View.Features.GBufferDebug,
+			.EditorAssistanceFeature = View.Features.EditorAssistance,
+			.FamilyReady = FamilyReady,
+			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess), .Material = View.Resolved.Scene.PostProcessMaterial});
+		View.Completion = PostProcessOutput.Completion;
+		AddEditorAssistancePasses(Graph, { .View = View,
+			.Prepared = Logical.EditorAssistance, .PostProcess = PostProcessOutput,
+			.Renderer = Service.EditorAssistanceRenderer,
+			.SceneDepth = SceneTextures.Depth, .OutputTarget = Logical.OutputTarget,
+			.bFamilyOutput = Logical.bFamilyOutput, .Feature = View.Features.EditorAssistance,
+			.bPresentOutput = Logical.bPresentOutput});
+	}
+
+	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, uint32 Width, uint32 Height) -> FSceneTextures
+	{
+		const auto Descs = FPostProcessRenderer::DescribeSceneTargets(Width, Height);
+		const auto Tag = static_cast<uint32>(ERDGAllocationObservation::Scene);
+		return {Graph.CreateTexture({.Texture = Descs[0], .ObservationTag = Tag}, "Scene.Color"),
+			Graph.CreateTexture({.Texture = Descs[1], .ObservationTag = Tag}, "Scene.Depth")};
+	}
+
+	auto FSceneRenderer::PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void
+	{
+		auto& GraphResources = View.GraphResources;
+		const auto& Logical = View.Logical;
 		const auto& PreparedView = *Logical.PreparedView;
-		const auto& Resolved = Context.Resolved;
-		const auto& Features = Context.Features;
+		const auto& Resolved = View.Resolved;
+		const auto& Features = View.Features;
 		const bool bWantsDeferredInputs = Features.RequiresDeferredInputs();
-		const uint32 Width = Logical.Width;
-		const uint32 Height = Logical.Height;
-		auto* OutputTarget = Logical.OutputTarget;
-		const bool bPresentOutput = Logical.bPresentOutput;
 		auto* CloudWeatherTexture = Resolved.Scene.VolumetricCloud ? Resolved.Scene.VolumetricCloud->Weather : nullptr;
-		FGraphResources GraphResources;
-		Graph.SetBudget({
-			.MaxPasses = 256,
-			.MaxDependencies = 4096,
-			.MaxBufferTransitions = 4096,
-			.MaxTextureTransitions = 4096,
-			.MaxCompileMicroseconds = 5000,
-			.MaxExecuteMicroseconds = 250000,
-		});
-		Graph.EnablePassCulling();
+
 		auto ImportPersistentTexture = [&](std::string_view Name,
 			FRHITexture* Texture) -> std::optional<FRDGTextureHandle> {
 			if (!Texture) return std::nullopt;
@@ -307,26 +414,6 @@ namespace Durin
 			GraphResources.Environment.SelectedPrefiltered = Prefiltered;
 			GraphResources.Environment.SelectedBrdfLut = BrdfLut;
 		}
-		GraphResources.SceneColor = Graph.CreateTexture(
-			FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
-				"SceneColor", Width, Height, EPixelFormat::RGBA16_FLOAT)
-				.SetFlags(ETextureCreateFlags::RenderTargetable
-					| ETextureCreateFlags::ShaderResource
-					| ETextureCreateFlags::SourceCopy),
-			.ObservationTag = static_cast<uint32>(
-				ERDGAllocationObservation::Scene)}, "Scene.Color");
-		GraphResources.SceneDepth = Graph.CreateTexture(
-			FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
-				"SceneDepth", Width, Height, EPixelFormat::D32)
-				.SetFlags(ETextureCreateFlags::DepthStencilTargetable
-					| ETextureCreateFlags::ShaderResource),
-			.ObservationTag = static_cast<uint32>(
-				ERDGAllocationObservation::Scene)}, "Scene.Depth");
-		GraphResources.Output = Graph.RegisterExternalTexture(
-			FTextureRHIRef(OutputTarget), "Scene.Output",
-			ERHIAccess::Discard,
-			bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
-		return GraphResources;
 	}
 
 } // namespace Durin

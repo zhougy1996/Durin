@@ -1106,8 +1106,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 				View.ProjectionMatrix[3][2] = -0.1;
 				View.ProjectionMatrix[3][3] = 1.0;
 				View.ViewProjectionMatrix = View.ProjectionMatrix;
-				View.ViewportWidth = 800;
-				View.ViewportHeight = 800;
+				View.ViewRect.Width = 800;
+				View.ViewRect.Height = 800;
 				return View;
 			};
 			auto MakePerspectiveView = [](
@@ -1124,8 +1124,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 				View.ProjectionMatrix[0][3] = 1.0;
 				View.ViewProjectionMatrix =
 					View.ProjectionMatrix * View.ViewMatrix;
-				View.ViewportWidth = Width;
-				View.ViewportHeight = Height;
+				View.ViewRect.Width = Width;
+				View.ViewRect.Height = Height;
 				return View;
 			};
 			auto Prepare = [&](Durin::FSceneView View) {
@@ -1303,8 +1303,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			View.ProjectionMatrix[3][2] = -0.1;
 			View.ProjectionMatrix[3][3] = 1.0;
 			View.ViewProjectionMatrix = View.ProjectionMatrix;
-			View.ViewportWidth = 800;
-			View.ViewportHeight = 800;
+			View.ViewRect.Width = 800;
+			View.ViewRect.Height = 800;
 			const Durin::FPreparedStaticMeshView Nonuniform =
 				Durin::PrepareStaticMeshView_RenderThread(
 					CommandList, MultiLODScene.GetPrimitiveSceneInfos(), View,
@@ -1901,7 +1901,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 	FPreparedStaticMeshView Snapshot;
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& CommandList) {
 		FSceneView View;
-		View.ViewportWidth = 192; View.ViewportHeight = 108;
+		View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		FViewRenderTelemetry Telemetry;
 		const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
@@ -2139,7 +2139,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 	});
 	FlushRenderingCommands();
 	FSceneView InitialView;
-	InitialView.ViewportWidth = 192; InitialView.ViewportHeight = 108;
+	InitialView.ViewRect.Width = 192; InitialView.ViewRect.Height = 108;
 	InitialView.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 	for (auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
 	{
@@ -2234,7 +2234,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 	}
 	FlushRenderingCommands();
 	FSceneView View;
-	View.ViewportWidth = 1920; View.ViewportHeight = 1080;
+	View.ViewRect.Width = 1920; View.ViewRect.Height = 1080;
 	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 	View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 	for (auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
@@ -2346,7 +2346,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		FlushRenderingCommands();
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			FSceneView View;
-			View.ViewportWidth = 192; View.ViewportHeight = 108;
+			View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
@@ -2361,7 +2361,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		});
 		FlushRenderingCommands();
 		FSceneView View;
-		View.ViewportWidth = 192; View.ViewportHeight = 108;
+		View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
@@ -2520,7 +2520,7 @@ TEST(FMaterialAnimationVulkanTests, CachedCommandsInvalidateResourceChangesAndRe
 		};
 		Publish(Data);
 		FSceneView View;
-		View.ViewportWidth = 192; View.ViewportHeight = 108;
+		View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.MaterialTimeSeconds = 0;
@@ -2691,7 +2691,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 			FPrimitiveComponentId(400), std::move(Proxy), FMatrix(1.0));
 		FlushRenderingCommands();
 		FSceneView PreparedView;
-		PreparedView.ViewportWidth = 192; PreparedView.ViewportHeight = 108;
+		PreparedView.ViewRect.Width = 192; PreparedView.ViewRect.Height = 108;
 		PreparedView.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		PreparedView.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		PreparedView.MaterialTimeSeconds = 0.125;
@@ -2701,7 +2701,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 			ERenderViewResult::Success);
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			FSceneView View;
-			View.ViewportWidth = 192; View.ViewportHeight = 108;
+			View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -2880,7 +2880,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
         auto ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
 		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result) {
 			static FObservation* Sink = nullptr;
-			FSceneView View; View.ViewportWidth = 192; View.ViewportHeight = 192;
+			FSceneView View; View.ViewRect.Width = 192; View.ViewRect.Height = 192;
 			View.ViewLocation = ViewOrigin; View.ViewMatrix = Math::TranslationMatrix(-ViewOrigin);
             if (ShadowCandidate == EDirectionalShadowCandidate::ThreeCascades)
             {
@@ -3641,7 +3641,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels, bool bExpectedSuccess = true) {
 			FViewRenderTelemetry Observation;
 			FSceneView View;
-			View.ViewportWidth = 192; View.ViewportHeight = 108;
+			View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			if (PreparedCollectionScenes.insert(Scene).second)
@@ -3708,7 +3708,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		EXPECT_EQ(Repeated, Green);
 
 		FSceneView LitView;
-		LitView.ViewportWidth = 192; LitView.ViewportHeight = 108;
+		LitView.ViewRect.Width = 192; LitView.ViewRect.Height = 108;
 		LitView.Settings.Mode.RenderMode = ERenderMode::Lit;
 		LitView.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		LitView.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
@@ -3720,7 +3720,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
 				FSceneView View;
-				View.ViewportWidth = 192; View.ViewportHeight = 108;
+				View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 				View.Settings.Mode.VisibilityMode =
 					EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.DirectionalShadow.Candidate =
@@ -3811,7 +3811,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		EnqueueRenderCommand("CapturePreparedStaticMeshView",
 			[&](FRHICommandListImmediate& Commands) {
 				FSceneView View;
-				View.ViewportWidth = 192; View.ViewportHeight = 108;
+				View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode =
 					EViewVisibilityMode::FrustumCullingDisabled;
@@ -4081,7 +4081,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 		};
 		auto Render = [&](FScene* Scene, ERenderMode Mode, FObservation& Observation) {
 			FSceneView View;
-			View.ViewportWidth = View.ViewportHeight = 96;
+			View.ViewRect.Width = View.ViewRect.Height = 96;
 			View.Settings.Mode.RenderMode = Mode;
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			static FObservation* Capture = nullptr;
@@ -4432,7 +4432,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			EXPECT_EQ(&MaterialProxy->GetMaterialWithFallback(), DefaultMaterial);
 			FRenderPipelinePreparationBatch Batch;
 			FSceneView View;
-			View.ViewportWidth = View.ViewportHeight = 64;
+			View.ViewRect.Width = View.ViewRect.Height = 64;
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
 				ERasterMode::Solid, ERenderPreparationMode::Full);
 			EXPECT_TRUE(FRenderPipelinePreparationBatch::HasPending());
@@ -4444,7 +4444,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&, bExpectError](FRHICommandListImmediate& Commands) {
 				FRenderPipelinePreparationBatch Batch;
 				FSceneView View;
-				View.ViewportWidth = View.ViewportHeight = 64;
+				View.ViewRect.Width = View.ViewRect.Height = 64;
 				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
 					ERasterMode::Solid, ERenderPreparationMode::Full);
 				ASSERT_FALSE(Prepared.Opaque.empty());
@@ -4511,7 +4511,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		auto CheckParticipation = [&](bool bMain, bool bShadow) {
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				FSceneView View;
-				View.ViewportWidth = View.ViewportHeight = 64;
+				View.ViewRect.Width = View.ViewRect.Height = 64;
 				for (const auto* Info : Scene.GetPrimitiveSceneInfos()) {
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bRenderInMainPass, bMain);
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bCastShadow, bShadow);
@@ -4599,7 +4599,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	Request.View.ProjectionMatrix[3][2] = -0.1;
 	Request.View.ProjectionMatrix[3][3] = 1.0;
 	Request.View.ViewProjectionMatrix = Request.View.ProjectionMatrix;
-	Request.View.ViewportWidth = Request.View.ViewportHeight = 64;
+	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 64;
 	Request.View.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
 	Request.Primitives = {{501, {0xabcdef12}}, {502, {17}}};
 	Request.Cache = std::make_shared<FHitProxyMapCache>();
@@ -4630,8 +4630,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 		} while (std::chrono::steady_clock::now() < Deadline);
 		if (!LastMap) { ADD_FAILURE() << "Hit proxy preparation or readback timed out"; return 0; }
 		FHitProxyPixel Center;
-		if (!LastMap->ReadPixel(Request.View.ViewportX + Request.View.ViewportWidth / 2,
-			Request.View.ViewportY + Request.View.ViewportHeight / 2, Center)) { ADD_FAILURE(); return 0; }
+		if (!LastMap->ReadPixel(Request.View.ViewRect.X + Request.View.ViewRect.Width / 2,
+			Request.View.ViewRect.Y + Request.View.ViewRect.Height / 2, Center)) { ADD_FAILURE(); return 0; }
 		CenterDistance = Center.Distance;
 		EXPECT_TRUE(std::isfinite(CenterDistance));
 		FHitProxyPixel Background;
@@ -4690,11 +4690,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	FlushRenderingCommands();
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	EXPECT_NE(LastMap, BeforeTexturePublication);
-	Request.View.ViewportWidth = Request.View.ViewportHeight = 32;
+	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 32;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	EXPECT_NE(LastMap, InitialMap);
 	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, RenderCount + 2);
-	Request.View.ViewportWidth = Request.View.ViewportHeight = 64;
+	Request.View.ViewRect.Width = Request.View.ViewRect.Height = 64;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	const float OriginDistance = CenterDistance;
 	const auto BeforeVisibilityChange = LastMap;
@@ -4786,14 +4786,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	const auto BeforeInvalidOutput = Request.Cache->GetStatistics().RenderCount;
 	const auto BeforeInvalidMap = LastMap;
-	Request.View.ViewportWidth = 0;
+	Request.View.ViewRect.Width = 0;
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		LastMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
 	});
 	FlushRenderingCommands();
 	EXPECT_FALSE(LastMap);
 	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, BeforeInvalidOutput);
-	Request.View.ViewportWidth = 64;
+	Request.View.ViewRect.Width = 64;
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
 	EXPECT_EQ(LastMap, BeforeInvalidMap);
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
@@ -5040,7 +5040,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(831), std::move(Proxy), FMatrix(1.0), false);
 	FlushRenderingCommands();
 	FSceneView View;
-	View.ViewportWidth = View.ViewportHeight = 32;
+	View.ViewRect.Width = View.ViewRect.Height = 32;
 	View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 	const auto Target = FRHITextureCreateDesc::Create2D("HiddenStaticMesh", 32, 32, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
@@ -5215,7 +5215,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	}
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		for (auto* Scene : {static_cast<FScene*>(HighScene.get()), static_cast<FScene*>(LowScene.get())}) {
-			FSceneView View; View.ViewportWidth = View.ViewportHeight = 64; View.FeatureLevel = Scene->GetFeatureLevel();
+			FSceneView View; View.ViewRect.Width = View.ViewRect.Height = 64; View.FeatureLevel = Scene->GetFeatureLevel();
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(), View, ERasterMode::Solid);
 			ASSERT_GT(Prepared.GetNumSections(), 0u);
 			for (const auto& Draw : Prepared.Opaque) {
@@ -5319,7 +5319,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 				if (CommandReady && !BindingContextsValidated) {
 					PSOPrecacheValidation::SetEnabled(true);
 					struct FValidationCleanup { ~FValidationCleanup() { PSOPrecacheValidation::SetEnabled(false); } } ValidationCleanup;
-					FSceneView BindingView; BindingView.ViewportWidth = BindingView.ViewportHeight = 64;
+					FSceneView BindingView; BindingView.ViewRect.Width = BindingView.ViewRect.Height = 64;
 					BindingView.FeatureLevel = LowScene->GetFeatureLevel();
 					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos(), BindingView, ERasterMode::Solid);
 					ASSERT_FALSE(Prepared.Opaque.empty());
@@ -5527,7 +5527,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 		}
 	} TargetCleanup{ConfigTarget};
 	FSceneView ConfigView;
-	ConfigView.ViewportWidth = ConfigView.ViewportHeight = 64;
+	ConfigView.ViewRect.Width = ConfigView.ViewRect.Height = 64;
 	const auto ViewPreparation = FRenderResourcePreparation::Create();
 	const auto PrepareDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	do {
@@ -5692,7 +5692,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		FProceduralGeometry Geometry;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) { Geometry = FProceduralGeometry::Create(Commands,1,false); });
 		FlushRenderingCommands();
-		FSceneView View; View.ViewportWidth = 96; View.ViewportHeight = 96;
+		FSceneView View; View.ViewRect.Width = 96; View.ViewRect.Height = 96;
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		const auto Capture = [&](const std::array<uint8,3>& Expected) {
@@ -5873,7 +5873,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 					ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene,FPrimitiveComponentId(8002),std::move(Proxy),FMatrix(1.0)));
 				});
 				FlushRenderingCommands();
-				FSceneView View; View.ViewportWidth = View.ViewportHeight = 96;
+				FSceneView View; View.ViewRect.Width = View.ViewRect.Height = 96;
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 				View.MaterialTimeSeconds = T;
@@ -5970,7 +5970,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
         SkyLight->SetSource(ESkyLightSourceMode::SpecifiedCube,Sky.Get());
         FProceduralGeometry Geometry;
         EnqueueRenderCommand("SpecularGeometry",[&](FRHICommandListImmediate& C) { Geometry=FProceduralGeometry::Create(C,1,false); }); FlushRenderingCommands();
-        FSceneView View; View.ViewportWidth=View.ViewportHeight=96; View.ViewLocation={0,0,2};
+        FSceneView View; View.ViewRect.Width=View.ViewRect.Height=96; View.ViewLocation={0,0,2};
         View.Settings.Mode.RenderMode=ERenderMode::Lit; View.Settings.Mode.bEnableSpecularAA=false;
         View.Settings.Mode.VisibilityMode=EViewVisibilityMode::FrustumCullingDisabled;
         View.Settings.AmbientOcclusion.bEnabled=false;
@@ -6177,10 +6177,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 		const auto Half = [](const FByteBuffer& Bytes, size_t Index) { uint16 B; std::memcpy(&B,Bytes.data()+Index*2,2); return glm::unpackHalf2x16(uint32(B)).x; };
 		const auto Render = [&](uint32 Extent, float EV, bool bDebug, FCapture& Out, EGBufferDebugMode DebugMode = EGBufferDebugMode::Emissive) {
 			FSceneView View;
-			View.ViewportX = 8;
-			View.ViewportY = 4;
-			View.ViewportWidth = Extent - 16;
-			View.ViewportHeight = Extent - 8;
+			View.ViewRect.X = 8;
+			View.ViewRect.Y = 4;
+			View.ViewRect.Width = Extent - 16;
+			View.ViewRect.Height = Extent - 8;
 			View.ViewLocation = {0, 0, 2};
 			View.ClearColor = {.07f, .11f, .13f, .3f};
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
@@ -6409,7 +6409,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		EnqueueRenderCommand("SpecularGeometry", [&](FRHICommandListImmediate& C) { Geometry=FProceduralGeometry::Create(C,1,false); ForwardGeometry=FProceduralGeometry::Create(C,2,true); ForwardGeometry.Binding->bForwardOnly=true; });
 		FlushRenderingCommands();
 		FSceneView View;
-		View.ViewportWidth = View.ViewportHeight = 96;
+		View.ViewRect.Width = View.ViewRect.Height = 96;
 		View.ViewLocation = {0, 0, 2};
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
 		View.Settings.Mode.bEnableSpecularAA = false;
@@ -6752,7 +6752,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		static FCapture* Sink=nullptr;
 		const auto Render=[&](uint32 Extent,float EV,bool FXAA,bool Reverse,FCapture& Out,
 			bool Debug=false, uint32 Failure=0, bool Bloom=false) {
-			FSceneView View; View.ViewportWidth=Extent; View.ViewportHeight=Extent; View.AspectRatioConstraint=2;
+			FSceneView View; View.ViewRect.Width=Extent; View.ViewRect.Height=Extent; View.AspectRatioConstraint=2;
 			View.ClearColor={.07f,.11f,.13f,.3f}; View.Settings.AmbientOcclusion.bEnabled=false;
 			View.Settings.Mode.VisibilityMode=EViewVisibilityMode::FrustumCullingDisabled;
 			View.Settings.PostProcess.Material=Slot; View.Settings.PostProcess.ExposureEV=EV; View.Settings.PostProcess.bEnableFXAA=FXAA;

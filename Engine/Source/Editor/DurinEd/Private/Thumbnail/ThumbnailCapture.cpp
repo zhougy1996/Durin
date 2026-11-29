@@ -85,8 +85,8 @@ namespace Durin
 			View.FarClipDistance = FarClip;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewportWidth = Output.Width;
-			View.ViewportHeight = Output.Height;
+			View.ViewRect.Width = Output.Width;
+			View.ViewRect.Height = Output.Height;
 			View.Settings.Mode.LODMode = Preview.bForceLOD0 ? EViewLODMode::ForceLOD0 : EViewLODMode::Automatic;
 			View.ClearColor = {
 				Preview.ClearRed,

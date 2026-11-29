@@ -357,7 +357,7 @@ namespace Durin::VulkanRHI
 					const ERHIAccess Tracked = Get(Aspect, Mip, Layer);
 					if (Ownership.IsReleased(GetIndex(Aspect, Mip, Layer), 1)) bValid = false;
 					if (!bFound) { OutTracked = Tracked; bFound = true; }
-					if (Expected != ERHIAccess::Discard && Tracked != Expected) bValid = false;
+					if (Expected != ERHIAccess::Discard && Expected != ERHIAccess::Tracked && Tracked != Expected) bValid = false;
 				}
 		});
 		return bFound && bValid;

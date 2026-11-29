@@ -1,4 +1,5 @@
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "Renderers/EditorAssistance/EditorGridRenderer.h"
 #include "Renderers/EditorAssistance/GizmoRenderer.h"
@@ -186,18 +187,7 @@ namespace Durin
 		const FPrepared& Prepared) -> void
 	{
 		check(IsInRenderingThread());
-		CommandList.SetViewport(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			0.0f,
-			static_cast<float>(View.ViewportX + View.ViewportWidth),
-			static_cast<float>(View.ViewportY + View.ViewportHeight),
-			1.0f);
-		CommandList.SetScissor(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(View.ViewportWidth),
-			static_cast<float>(View.ViewportHeight));
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
 		for (const EDrawOperation Operation : GetDrawOrder())
 		{

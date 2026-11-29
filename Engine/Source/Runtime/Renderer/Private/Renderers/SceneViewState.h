@@ -62,10 +62,7 @@ namespace Durin
 	{
 		FMatrix ProjectionMatrix{1.0};
 		FMatrix ViewProjectionMatrix{1.0};
-		uint32 ViewportX = 0;
-		uint32 ViewportY = 0;
-		uint32 ViewportWidth = 0;
-		uint32 ViewportHeight = 0;
+		FSceneViewRect ViewRect;
 		uint32 OutputWidth = 0;
 		uint32 OutputHeight = 0;
 		ESceneDepthConvention DepthConvention =

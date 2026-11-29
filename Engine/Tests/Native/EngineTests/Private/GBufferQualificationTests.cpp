@@ -660,8 +660,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				ASSERT_NE(Target, nullptr);
 				Durin::FSceneView View;
 				View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-				View.ViewportWidth = Width;
-				View.ViewportHeight = Height;
+				View.ViewRect.Width = Width;
+				View.ViewRect.Height = Height;
 				View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -744,8 +744,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 							Durin::FVector3{Scale, Scale, 1.0});
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 					View.ViewLocation = {0.0, 0.0, 1.0};
-					View.ViewportWidth = Width;
-					View.ViewportHeight = Height;
+					View.ViewRect.Width = Width;
+					View.ViewRect.Height = Height;
 					View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 					View.Settings.Mode.VisibilityMode =
 						Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -877,8 +877,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportWidth = TimingWidth;
-			View.ViewportHeight = TimingHeight;
+			View.ViewRect.Width = TimingWidth;
+			View.ViewRect.Height = TimingHeight;
 			// Keep the qualification target isolated from the production deferred
 			// interval while exercising the same Lit material records.
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
@@ -1042,8 +1042,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportWidth = TimingWidth;
-			View.ViewportHeight = TimingHeight;
+			View.ViewRect.Width = TimingWidth;
+			View.ViewRect.Height = TimingHeight;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -1210,8 +1210,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				View.ProjectionMatrix[0][3] = 1.0;
 				View.ViewProjectionMatrix =
 					View.ProjectionMatrix * View.ViewMatrix;
-				View.ViewportWidth = Width;
-				View.ViewportHeight = Height;
+				View.ViewRect.Width = Width;
+				View.ViewRect.Height = Height;
 				View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -1398,10 +1398,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				ASSERT_NE(Target, nullptr);
 				Durin::FSceneView View;
 				View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-				View.ViewportX = ProductionViewportX;
-				View.ViewportY = ProductionViewportY;
-				View.ViewportWidth = ProductionViewportWidth;
-				View.ViewportHeight = ProductionViewportHeight;
+				View.ViewRect.X = ProductionViewportX;
+				View.ViewRect.Y = ProductionViewportY;
+				View.ViewRect.Width = ProductionViewportWidth;
+				View.ViewRect.Height = ProductionViewportHeight;
 				View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -1995,8 +1995,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportWidth = 320;
-			View.ViewportHeight = 180;
+			View.ViewRect.Width = 320;
+			View.ViewRect.Height = 180;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -2037,10 +2037,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportX = 32;
-			View.ViewportY = 18;
-			View.ViewportWidth = 320;
-			View.ViewportHeight = 180;
+			View.ViewRect.X = 32;
+			View.ViewRect.Y = 18;
+			View.ViewRect.Width = 320;
+			View.ViewRect.Height = 180;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -2108,8 +2108,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportWidth = 384;
-			View.ViewportHeight = 216;
+			View.ViewRect.Width = 384;
+			View.ViewRect.Height = 216;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -2158,8 +2158,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			ASSERT_NE(Target, nullptr);
 			Durin::FSceneView View;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
-			View.ViewportWidth = 128;
-			View.ViewportHeight = 128;
+			View.ViewRect.Width = 128;
+			View.ViewRect.Height = 128;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
@@ -2315,8 +2315,8 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 			const auto Target = GDynamicRHI->RHICreateTexture(Commands, Desc);
 			ASSERT_TRUE(Target);
 			FSceneView View;
-			View.ViewportWidth = TimingWidth;
-			View.ViewportHeight = TimingHeight;
+			View.ViewRect.Width = TimingWidth;
+			View.ViewRect.Height = TimingHeight;
 			View.ClearColor = {0.04f, 0.04f, 0.04f, 1.0f};
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			View.Settings.PostProcess.bEnableBloom = Route.bBloom;

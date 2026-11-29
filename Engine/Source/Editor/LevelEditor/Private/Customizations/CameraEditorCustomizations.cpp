@@ -26,7 +26,7 @@ namespace Durin::LevelEditor
 			{
 				auto* Camera = Cast<DCameraComponent>(Component);
 				AActor* Actor = Camera ? Camera->GetOwner() : nullptr;
-				if (!Camera || !Actor || Context.View.ViewportHeight == 0) return;
+				if (!Camera || !Actor || Context.View.ViewRect.Height == 0) return;
 
 				const bool bPrimary = Context.Level && Context.Level->GetPrimaryCameraActor() == Actor;
 				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary
@@ -62,7 +62,7 @@ namespace Durin::LevelEditor
 				const double FarDistance = Camera->GetFarClip();
 				const double HalfFovTangent = std::tan(
 					Math::DegreesToRadians(static_cast<double>(Camera->GetFieldOfViewDegrees())) * 0.5);
-				const double ViewportAspectRatio = static_cast<double>(Context.View.ViewportWidth) / Context.View.ViewportHeight;
+				const double ViewportAspectRatio = static_cast<double>(Context.View.ViewRect.Width) / Context.View.ViewRect.Height;
 				const double AspectRatio = Camera->ResolveAspectRatio(static_cast<float>(ViewportAspectRatio));
 				const double SafeAspectRatio = std::max(AspectRatio, 0.001);
 				auto MakePlaneCorners = [&](double PlaneDistance) {

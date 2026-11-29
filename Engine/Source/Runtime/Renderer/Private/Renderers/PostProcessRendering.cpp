@@ -29,6 +29,8 @@ namespace Durin
 	{
 		using FParameters = FPostProcessPassResources;
 		static const std::array Members = {
+			MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::OutputLoad)>("OutputLoad", offsetof(FParameters, OutputLoad),
+				ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store, ERHIAccess::ColorAttachmentReadWrite),
 			DURIN_COLOR(OutputPresent, ERHIAccess::Present),
 			DURIN_COLOR(OutputOffscreen, ERHIAccess::GraphicsShaderRead),
 			DURIN_COLOR(OutputForEditor, ERHIAccess::ColorAttachmentReadWrite),
@@ -48,6 +50,8 @@ namespace Durin
 	{
 		using FParameters = FPostProcessPassParameters;
 		static const std::array Members = {
+			MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::FamilyReady), FSceneColorPassResult>(
+				"FamilyReady", offsetof(FParameters, FamilyReady)),
 			MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::SceneColor), FSceneColorPassResult>(
 				"SceneColor", offsetof(FParameters, SceneColor)
 			),
@@ -94,7 +98,7 @@ namespace Durin
 			FSceneRenderTelemetry& Telemetry;
 
 			auto RenderPostProcess_RenderThread(FRHICommandListImmediate&,
-				const FSceneView&, const FSceneView&, FRHITexture*, bool,
+				const FSceneView&, FRHITexture*, bool,
 				const FSceneViewRenderOptions&,
 				const FPostProcessRenderer::FSceneTargets&,
 				const FGBufferRenderer::FTargets*,
@@ -173,7 +177,7 @@ namespace Durin
 
 			std::array<FIntPoint, MaxLevels> Extents;
 			std::array<FRDGTextureParameter, MaxLevels> Levels;
-			FIntPoint Extent(static_cast<int32>(View.ViewportWidth), static_cast<int32>(View.ViewportHeight));
+			FIntPoint Extent(static_cast<int32>(View.ViewRect.Width), static_cast<int32>(View.ViewRect.Height));
 			FRDGTextureParameter Result = *PostProcess.Resources.SceneColor;
 			uint32 NumLevels = 0;
 			for (; NumLevels < LevelLimit; ++NumLevels)
@@ -207,7 +211,6 @@ namespace Durin
 	{
 		FPostProcessRecorder Recorder{
 			Inputs.GBufferDebug, Inputs.Renderer, std::move(Inputs.Draw), Inputs.Telemetry};
-		const auto& RecordView = Inputs.RecordView;
 		const auto& View = Inputs.View;
 		auto* OutputTarget = Inputs.OutputTarget;
 		const auto& Options = Inputs.Options;
@@ -241,11 +244,11 @@ namespace Durin
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			FMaterialSceneTextureInputs Textures;
 			Textures.PostProcessInput0 = FScreenPassTexture{Inputs.SceneColor.Color,
-				{RecordView.ViewportX, RecordView.ViewportY}, {RecordView.ViewportWidth, RecordView.ViewportHeight}};
+				{View.ViewRect.X, View.ViewRect.Y}, {View.ViewRect.Width, View.ViewRect.Height}};
 			Textures.SceneDepth = FScreenPassTexture{Inputs.SceneColor.Depth, Textures.PostProcessInput0->ViewMin, Textures.PostProcessInput0->ViewSize};
-			const auto Projection = Math::TransposeToFloat(RecordView.ProjectionMatrix);
+			const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 			for (uint32 Row = 0; Row < 4; ++Row) Textures.ProjectionRows[Row] = Projection[Row];
-			Textures.ClearDepth = RecordView.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f;
+			Textures.ClearDepth = View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f;
 			auto Plan = PlanMaterialSceneTextures(Graph, Prepared->Material.CompiledProgram->GetShaderMap().Entries[0], Textures, Output);
 			if (Plan)
 			{
@@ -254,16 +257,17 @@ namespace Durin
 				Effect->Scene.PostProcessInput0 = Plan->Parameters->PostProcessInput0;
 				Effect->Scene.SceneDepth = Plan->Parameters->SceneDepth;
 				Effect->Scene.Output = Plan->Parameters->Output;
+				Effect->Scene.Output.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Effect->Input = {Inputs.SceneColor.Completion}; Effect->Applied = {Applied};
 				if (Inputs.SceneColor.CloudComposite) Effect->Cloud = {*Inputs.SceneColor.CloudComposite, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 				Graph.AddPass("Scene.PostProcessMaterial", ERDGPassType::Graphics, std::move(Effect),
-					[Prepared, Uniform = Plan->Uniform, Renderer = &Inputs.Renderer](FRHICommandListImmediate& Commands,
+					[Prepared, &View, Uniform = Plan->Uniform, Renderer = &Inputs.Renderer](FRHICommandListImmediate& Commands,
 						const FMaterialEffectParameters& P, const FRDGParameterResolver& Resolver) {
 						const auto& Result = Resolver.ReadValue(P.Input);
 						auto* Input = Resolver.GetTexture(P.Scene.PostProcessInput0);
 						if (Result.bUsesVolumetricCloudComposite && P.Cloud) Input = Resolver.GetTexture(P.Cloud);
 						Resolver.WriteValue(P.Applied) = Result.IsSuccess() && Renderer->DrawMaterial_RenderThread(
-							Commands, *Prepared, Input, Resolver.GetTexture(P.Scene.SceneDepth), Uniform);
+							Commands, *Prepared, View, Input, Resolver.GetTexture(P.Scene.SceneDepth), Uniform);
 					});
 				Parameters->MaterialCompletion = TRDGValueRead<bool>{Applied};
 				Parameters->Resources.MaterialOutput = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}};
@@ -282,7 +286,7 @@ namespace Durin
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Recorder.Draw.Bloom)
 			Parameters->Resources.Bloom = AddBloomPasses(Graph, Recorder.PostProcessRenderer,
-				Recorder.Draw.Bloom, RecordView, Parameters.Get());
+				Recorder.Draw.Bloom, View, Parameters.Get());
 		if (bGBufferDebug)
 			Parameters->Resources.SceneDepth = {Inputs.SceneColor.Depth,
 				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
@@ -290,7 +294,10 @@ namespace Durin
 			Inputs.Output,
 			{GetTextureAspects(OutputTarget->GetFormat()), 0,
 				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
-		if (bHasEditorAssistance)
+		if (Inputs.FamilyReady) Parameters->FamilyReady = {*Inputs.FamilyReady};
+		if (Inputs.FamilyReady)
+			Parameters->Resources.OutputLoad = Output;
+		else if (bHasEditorAssistance)
 			Parameters->Resources.OutputForEditor = Output;
 		else if (bPresentOutput)
 			Parameters->Resources.OutputPresent = Output;
@@ -310,7 +317,7 @@ namespace Durin
 		const auto PostProcessPass =
 			Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, std::move(Parameters),
 			[Recorder = std::move(Recorder),
-				RecordView = &RecordView, &View, bGBufferDebug, &Options,
+				&View, bGBufferDebug, &Options,
 				bPresentOutput](
 				FRHICommandListImmediate& Commands,
 				const FPostProcessPassParameters& PassParameters,
@@ -319,6 +326,11 @@ namespace Durin
 					PassParameters.SceneColor);
 				auto& PostProcessResult = Resolver.WriteValue(
 					PassParameters.Completion);
+				if (const auto* Ready = Resolver.ReadValue(PassParameters.FamilyReady); Ready && !Ready->IsSuccess())
+				{
+					PostProcessResult.Result = Ready->Result;
+					return;
+				}
 				if (!SceneColorResult.IsSuccess())
 				{
 					PostProcessResult.Result = SceneColorResult.Result;
@@ -351,6 +363,7 @@ namespace Durin
 						PassParameters.Resources.IsolatedDeferred);
 				FRHITexture* Output = Resolver.GetColorAttachment(
 					PassParameters.Resources.OutputForEditor).Texture;
+				if (Output == nullptr) Output = Resolver.GetColorAttachment(PassParameters.Resources.OutputLoad).Texture;
 				if (Output == nullptr)
 					Output = Resolver.GetColorAttachment(
 						PassParameters.Resources.OutputPresent).Texture;
@@ -372,7 +385,7 @@ namespace Durin
 						++Recorder.Telemetry.View.GBuffer.GBufferDebugFailures;
 				}
 				PostProcessResult = Recorder.RenderPostProcess_RenderThread(
-					Commands, *RecordView, View,
+					Commands, View,
 					Output,
 					bPresentOutput, LocalOptions, SceneTargets,
 					GBufferTargets ? &*GBufferTargets : nullptr,
@@ -391,7 +404,6 @@ namespace Durin
 
 	auto FPostProcessRecorder::RenderPostProcess_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		const FSceneView& RenderView,
 		const FSceneView& View,
 		FRHITexture* OutputTarget,
 		bool bPresentOutput,
@@ -405,8 +417,8 @@ namespace Durin
 		FRHITexture* Bloom
 	) -> FPostProcessPassResult
 	{
-		const uint32 Width = OutputTarget->GetSizeX();
-		const uint32 Height = OutputTarget->GetSizeY();
+		const uint32 Width = SceneColor->GetSizeX();
+		const uint32 Height = SceneColor->GetSizeY();
 		FRHITexture* PostProcessInput = MaterialColor ? MaterialColor : SceneColor;
 		if (Options.GBufferDebugMode != EGBufferDebugMode::Disabled
 			&& GBufferTargets != nullptr)
@@ -420,7 +432,7 @@ namespace Durin
 					GBufferTargets->Material,
 					SceneTargets.Depth,
 					GBufferDebugTargets->Color,
-					RenderView,
+					View,
 					Options.GBufferDebugMode,
 					Width,
 					Height
@@ -452,7 +464,7 @@ namespace Durin
 		);
 		PostProcessRenderer.Draw_RenderThread(CommandList, PostProcessInput, OutputTarget, Draw,
 			FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a),
-			bPresentOutput, RenderView, Bloom);
+			bPresentOutput, View, Bloom);
 		PostProcessTiming.Commit();
 		return {.Result = ERenderViewResult::Success};
 	}

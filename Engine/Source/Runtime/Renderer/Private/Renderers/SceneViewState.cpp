@@ -174,10 +174,7 @@ namespace Durin
 				|| Committed->OutputHeight != Current.OutputHeight)
 				Context.Discontinuities |=
 					ESceneViewDiscontinuity::OutputExtentChange;
-			if (Committed->ViewportX != Current.ViewportX
-				|| Committed->ViewportY != Current.ViewportY
-				|| Committed->ViewportWidth != Current.ViewportWidth
-				|| Committed->ViewportHeight != Current.ViewportHeight)
+			if (Committed->ViewRect != Current.ViewRect)
 				Context.Discontinuities |=
 					ESceneViewDiscontinuity::ViewportRectChange;
 			if (!MatricesEqual(
@@ -272,10 +269,7 @@ namespace Durin
 		return {
 			.ProjectionMatrix = View.ProjectionMatrix,
 			.ViewProjectionMatrix = View.ViewProjectionMatrix,
-			.ViewportX = View.ViewportX,
-			.ViewportY = View.ViewportY,
-			.ViewportWidth = View.ViewportWidth,
-			.ViewportHeight = View.ViewportHeight,
+			.ViewRect = View.ViewRect,
 			.OutputWidth = OutputWidth,
 			.OutputHeight = OutputHeight,
 			.DepthConvention = View.DepthConvention,

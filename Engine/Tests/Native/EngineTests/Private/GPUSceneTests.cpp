@@ -777,7 +777,7 @@ namespace
             }
             FParallelMeshDrawCommandPass Pass;
             FMeshDrawCommandPassTestAccess::SetCommands(Pass, std::move(Visible));
-            FSceneView View; View.ViewportX = 7; View.ViewportY = 9; View.ViewportWidth = 64; View.ViewportHeight = 32;
+            FSceneView View; View.ViewRect.X = 7; View.ViewRect.Y = 9; View.ViewRect.Width = 64; View.ViewRect.Height = 32;
             for (const bool Parallel : {true, false}) {
                 FRHIRenderPassInfo PassInfo;
                 PassInfo.RenderTargetLayout = Description.RenderTargetLayout;

@@ -48,18 +48,7 @@ namespace Durin
 			if (Camera.GetAspectRatioMode() == ECameraAspectRatioMode::Viewport) return CameraAspectRatio;
 			View.AspectRatioConstraint = CameraAspectRatio;
 
-			// Fit a centered content rectangle so a constrained camera never stretches on a differently shaped target.
-			uint32 ContentWidth = TargetWidth;
-			uint32 ContentHeight = static_cast<uint32>(std::round(ContentWidth / CameraAspectRatio));
-			if (ContentHeight > TargetHeight)
-			{
-				ContentHeight = TargetHeight;
-				ContentWidth = static_cast<uint32>(std::round(ContentHeight * CameraAspectRatio));
-			}
-			View.ViewportWidth = std::max(1u, ContentWidth);
-			View.ViewportHeight = std::max(1u, ContentHeight);
-			View.ViewportX = (TargetWidth - View.ViewportWidth) / 2;
-			View.ViewportY = (TargetHeight - View.ViewportHeight) / 2;
+			View.SetViewRectangle({0, 0, TargetWidth, TargetHeight});
 			return CameraAspectRatio;
 		}
 	} // namespace
@@ -387,135 +376,89 @@ namespace Durin
 	auto DEngine::RedrawViewports() -> void
 	{
 		if (bShutdownRequested || (GetStartupState() != EHostStartupState::Ready && !ShouldDrawStartupScene())) return;
-		auto RenderTargetViewport = [this](const std::shared_ptr<FSceneViewport>& SceneViewport, bool bAllowCameraFallback) {
-			if (SceneViewport == nullptr || SceneViewport->IsWindowBacked()) return;
-			if (!SceneViewport->ConsumeDisplayRequest()) return;
-			const FVector2f DesiredSize = SceneViewport->GetDesiredSize();
-			const uint32 ViewWidth = static_cast<uint32>(FMath::Max(8, FMath::CeilToInt(DesiredSize.x)));
-			const uint32 ViewHeight = static_cast<uint32>(FMath::Max(8, FMath::CeilToInt(DesiredSize.y)));
-			FSceneView View;
-			if (!BuildSceneView(SceneViewport.get(), ViewWidth, ViewHeight, bAllowCameraFallback, View)) return;
+		auto SubmitViewport = [this](const std::shared_ptr<FSceneViewport>& Viewport, bool bMain) {
+			if (!Viewport || !RendererModule) return;
+			const bool Window = Viewport->IsWindowBacked();
+			if (Window && !bMain) return;
+			if (!Window && !Viewport->ConsumeDisplayRequest()) return;
+			Viewport->UpdateRHIViewport();
+			const auto WindowTarget = Viewport->GetRHIViewport();
+			const auto Texture = Viewport->GetRenderTargetRHI();
+			if (Window ? !WindowTarget : !Texture) return;
 
-			SceneViewport->UpdateRHIViewport();
-			FTextureRHIRef RenderTargetRHI = SceneViewport->GetRenderTargetRHI();
-			if (RenderTargetRHI == nullptr) return;
-			const bool bCaptureRenderGraph =
-				SceneViewport->ConsumeRenderGraphCaptureRequest();
-			FSceneInterface* Scene = SceneViewport->GetRenderScene() != nullptr ? SceneViewport->GetRenderScene() : MainScene.get();
-			ENQUEUE_RENDER_COMMAND(RenderSceneRenderTarget)(
-				[RenderTargetRHI, View, Scene, SceneViewport, Generation = SceneViewport->GetSceneGeneration(), Receipt = SceneViewport->GetOutputReceipt(),
-				 RendererModule = RendererModule,
-				 bCaptureRenderGraph](FRHICommandListImmediate& CommandList) {
-					CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-					FSceneViewStatistics Statistics;
-					auto RenderGraphCapture = bCaptureRenderGraph
-						? std::make_shared<FRDGCapture>() : nullptr;
-					ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
-					if (RendererModule != nullptr)
-					{
-						const FSceneViewRenderOptions Options{};
-						const FSceneViewRenderRequest Request{Scene, View, RenderTargetRHI, false, Options, &Statistics, RenderGraphCapture.get()};
-						Result = SceneViewport->RenderView_RenderThread(*RendererModule, CommandList, Request);
-					}
-					SceneViewport->PublishRenderStatistics_RenderThread(
-						Statistics, Result == ERenderViewResult::Success
-					);
-					SceneViewport->PublishRenderOutcome_RenderThread(Result);
-					Receipt->RecordProduced(Result == ERenderViewResult::Success ? Generation : 0);
-					if (bCaptureRenderGraph)
-						SceneViewport->PublishRenderGraphCapture_RenderThread(
-							std::move(RenderGraphCapture),
-							Result == ERenderViewResult::Success);
-				}
-			);
-		};
-
-		if (MainSceneViewport != nullptr && !MainSceneViewport->IsWindowBacked())
-		{
-			RenderTargetViewport(MainSceneViewport, true);
-		}
-		else if (MainSceneViewport != nullptr)
-		{
-			MainSceneViewport->UpdateRHIViewport();
-			const TRefCountPtr<FRHIViewport>& ViewportRHI = MainSceneViewport->GetRHIViewport();
-			if (ViewportRHI != nullptr)
+			const auto Size = Viewport->GetDesiredSize();
+			const uint32 Width = FMath::Max(8, FMath::CeilToInt(Size.x));
+			const uint32 Height = FMath::Max(8, FMath::CeilToInt(Size.y));
+			FSceneViewFamily Family;
+			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : MainScene.get();
+			const auto* Client = Viewport->GetViewportClient();
+			if (Client && Client->CalcSceneViewFamily(Width, Height, Family))
 			{
-				const FVector2f DesiredSize = MainSceneViewport->GetDesiredSize();
-				const uint32 ViewWidth = static_cast<uint32>(FMath::Max(8, FMath::CeilToInt(DesiredSize.x)));
-				const uint32 ViewHeight = static_cast<uint32>(FMath::Max(8, FMath::CeilToInt(DesiredSize.y)));
-				FSceneView View;
-				if (BuildSceneView(MainSceneViewport.get(), ViewWidth, ViewHeight, true, View))
+				if (Family.GetViews().empty()) return;
+				const bool Reset = Viewport->ConsumeHistoryReset();
+				for (auto& View : Family.GetViews())
 				{
-					const std::shared_ptr<FSceneViewport> SceneViewport = MainSceneViewport;
-					const bool bCaptureRenderGraph =
-						SceneViewport->ConsumeRenderGraphCaptureRequest();
-					ENQUEUE_RENDER_COMMAND(RenderMainSceneViewport)(
-						[ViewportRHI, View, SceneViewport, Scene = MainScene.get(),
-						 Generation = SceneViewport->GetSceneGeneration(), Receipt = SceneViewport->GetOutputReceipt(),
-						 RendererModule = RendererModule,
-						 bCaptureRenderGraph](FRHICommandListImmediate& CommandList) {
-							CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-							CommandList.BeginDrawingViewport(ViewportRHI, nullptr);
-
-							FTextureRHIRef BackBuffer = GDynamicRHI->RHIGetViewportBackBuffer(ViewportRHI);
-							if (BackBuffer == nullptr)
-							{
-								SceneViewport->PublishRenderStatistics_RenderThread({}, false);
-								if (bCaptureRenderGraph)
-									SceneViewport->PublishRenderGraphCapture_RenderThread(
-										nullptr, false);
-								CommandList.EndDrawingViewport(ViewportRHI, false, false);
-								return;
-							}
-
-							FSceneViewStatistics Statistics;
-							auto RenderGraphCapture = bCaptureRenderGraph
-								? std::make_shared<FRDGCapture>() : nullptr;
-							ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
-							if (RendererModule != nullptr)
-							{
-								const FSceneViewRenderOptions Options{};
-								const FSceneViewRenderRequest Request{Scene, View, BackBuffer, true, Options, &Statistics, RenderGraphCapture.get()};
-								Result = SceneViewport->RenderView_RenderThread(*RendererModule, CommandList, Request);
-							}
-							SceneViewport->PublishRenderStatistics_RenderThread(
-								Statistics, Result == ERenderViewResult::Success
-							);
-							if (bCaptureRenderGraph)
-								SceneViewport->PublishRenderGraphCapture_RenderThread(
-									std::move(RenderGraphCapture),
-									Result == ERenderViewResult::Success);
-
-							SceneViewport->PublishRenderOutcome_RenderThread(Result);
-							Receipt->RecordProduced(Result == ERenderViewResult::Success ? Generation : 0);
-							if (Result == ERenderViewResult::RendererResourcesPending)
-							{
-								// Return the acquired swapchain image without acknowledging scene output.
-								FRHIRenderPassInfo Clear;
-								Clear.RenderTargetLayout.NumColorRenderTargets = 1;
-								auto& Attachment = Clear.RenderTargetLayout.ColorAttachments[0].RenderTarget;
-								Attachment.Format = BackBuffer->GetFormat();
-								Attachment.FinalLayout = ERHITextureLayout::Present;
-								Attachment.FinalAccess = ERHIAccess::Present;
-								Clear.ColorRenderTargets[0] = BackBuffer;
-								Clear.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
-								CommandList.BeginRenderPass(Clear, "PendingSceneWindow");
-								CommandList.EndRenderPass();
-								CommandList.EndDrawingViewport(ViewportRHI, true, false);
-								return;
-							}
-							EndDrawingViewportWithReceipts(CommandList, ViewportRHI,
-								Result == ERenderViewResult::Success, {{Receipt, Generation}});
-						}
-					);
+					View.bDiscardHistory |= Reset;
+					FViewPrimitiveDrawInterface(View).Seal();
 				}
 			}
-		}
-
-		for (const std::shared_ptr<FSceneViewport>& SceneViewport : AuxiliarySceneViewports)
-		{
-			RenderTargetViewport(SceneViewport, false);
-		}
+			else
+			{
+				FSceneView View;
+				if (!BuildSceneView(Viewport.get(), Width, Height, bMain, View)) return;
+				// A full viewport follows the acquired texture across resizes.
+				FSceneViewInitOptions InitOptions(Family, std::move(View));
+				if (InitOptions.UnconstrainedViewRect == FSceneViewRect{0, 0, Width, Height})
+					InitOptions.UnconstrainedViewRect = {};
+				AddSceneView(std::move(InitOptions));
+			}
+			Family.bPresentOutput = Window;
+			Family.bCollectStatistics = true;
+			Family.bCaptureGraph = Viewport->ConsumeRenderGraphCaptureRequest();
+			Family.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
+				if (!Window) return Texture;
+				Commands.BeginDrawingViewport(WindowTarget, nullptr);
+				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
+			};
+			Family.PrepareView = [Viewport, Renderer = RendererModule, Count = Family.GetViews().size()](FRHICommandListImmediate& Commands, size_t Index, const FSceneViewRenderRequest& Request) {
+				Viewport->PrepareView_RenderThread(*Renderer, Commands, Request, Index, Count);
+			};
+			Family.FinishOutput = [Viewport, WindowTarget, Window, Capture = Family.bCaptureGraph,
+				Generation = Viewport->GetSceneGeneration(), Receipt = Viewport->GetOutputReceipt()](
+				FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
+				const bool Success = Result.Result == ERenderViewResult::Success;
+				Viewport->PublishRenderStatistics_RenderThread(Success ? Result.Statistics.front() : FSceneViewStatistics{}, Success);
+				if (Capture) Viewport->PublishRenderGraphCapture_RenderThread(
+					Success ? std::move(Result.Captures.front()) : nullptr, Success);
+				if (!Target)
+				{
+					if (Window) Commands.EndDrawingViewport(WindowTarget, false, false);
+					return;
+				}
+				Viewport->PublishRenderOutcome_RenderThread(Result.Result);
+				Receipt->RecordProduced(Success ? Generation : 0);
+				if (!Window) return;
+				if (Result.Result == ERenderViewResult::RendererResourcesPending)
+				{
+					FRHIRenderPassInfo Clear;
+					Clear.RenderTargetLayout.NumColorRenderTargets = 1;
+					auto& Attachment = Clear.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+					Attachment.Format = Target->GetFormat();
+					Attachment.FinalLayout = ERHITextureLayout::Present;
+					Attachment.FinalAccess = ERHIAccess::Present;
+					Clear.ColorRenderTargets[0] = Target;
+					Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+					Commands.BeginRenderPass(Clear, "PendingSceneWindow");
+					Commands.EndRenderPass();
+					Commands.EndDrawingViewport(WindowTarget, true, false);
+					return;
+				}
+				EndDrawingViewportWithReceipts(Commands, WindowTarget, Success, {{Receipt, Generation}});
+			};
+			RendererModule->BeginRenderingViewFamily(std::move(Family));
+		};
+		SubmitViewport(MainSceneViewport, true);
+		for (const auto& Viewport : AuxiliarySceneViewports) SubmitViewport(Viewport, false);
 	}
 
 	auto DEngine::SetMainSceneViewport(std::shared_ptr<FSceneViewport> InSceneViewport) -> void
@@ -696,7 +639,7 @@ namespace Durin
 	auto DEngine::BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView
 	{
 		FSceneView View;
-		View.ViewportWidth = Width; View.ViewportHeight = Height;
+		View.SetViewRectangle({0, 0, Width, Height});
 		if (const auto* Camera = GetWorldCamera(&World))
 		{
 			const float AspectRatio = ApplyCameraAspectRatio(*Camera, Width, Height, View);
@@ -725,8 +668,7 @@ namespace Durin
 		OutView = {};
 		if (SceneViewport != nullptr)
 			OutView.ViewStateId = SceneViewport->GetViewStateId();
-		OutView.ViewportWidth = Width;
-		OutView.ViewportHeight = Height;
+		OutView.SetViewRectangle({0, 0, Width, Height});
 		auto FinalizePersistentState = [&] {
 			FViewPrimitiveDrawInterface(OutView).Seal();
 			if (SceneViewport != nullptr)

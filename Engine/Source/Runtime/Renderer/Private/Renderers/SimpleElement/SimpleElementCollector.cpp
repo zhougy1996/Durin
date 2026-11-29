@@ -128,9 +128,9 @@ namespace Durin
 			const FVector2 NdcEnd = FVector2(Clipped->End) / Clipped->End.w;
 			const FVector2f PixelDelta{
 				static_cast<float>((NdcEnd.x - NdcStart.x) * 0.5
-					* View.ViewportWidth),
+					* View.ViewRect.Width),
 				static_cast<float>((NdcEnd.y - NdcStart.y) * 0.5
-					* View.ViewportHeight)};
+					* View.ViewRect.Height)};
 			const float PixelLength = Math::Length(PixelDelta);
 			if (!std::isfinite(PixelLength) || PixelLength <= 0.001f)
 				return false;
@@ -140,9 +140,9 @@ namespace Durin
 				Line.Style.WidthPixels * 0.5f);
 			const FVector2 NdcOffset{
 				static_cast<double>(PixelNormal.x * HalfWidth * 2.0f
-					/ std::max(1u, View.ViewportWidth)),
+					/ std::max(1u, View.ViewRect.Width)),
 				static_cast<double>(PixelNormal.y * HalfWidth * 2.0f
-					/ std::max(1u, View.ViewportHeight))};
+					/ std::max(1u, View.ViewRect.Height))};
 			const float PatternPeriod =
 				Line.Style.Pattern == ESimpleElementLinePattern::Dashed
 				? std::max(2.0f, Line.Style.PatternPeriodPixels) : 0.0f;
@@ -175,9 +175,9 @@ namespace Durin
 			if (!IsFinite(Clip) || Clip.w <= ClipEpsilon || Clip.z < 0.0)
 				return false;
 			const double HalfNdcX = static_cast<double>(SizePixels.x)
-				/ std::max(1u, View.ViewportWidth);
+				/ std::max(1u, View.ViewRect.Width);
 			const double HalfNdcY = static_cast<double>(SizePixels.y)
-				/ std::max(1u, View.ViewportHeight);
+				/ std::max(1u, View.ViewRect.Height);
 			AddQuad(Batch, {{
 				{MakeClipPosition(Clip, {-HalfNdcX, -HalfNdcY}), MinUV, Color, {}},
 				{MakeClipPosition(Clip, {HalfNdcX, -HalfNdcY}),

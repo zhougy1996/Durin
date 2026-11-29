@@ -34,7 +34,6 @@
 namespace Durin
 {
 	class FConsoleCommandRegistry;
-	class FSceneRenderPipeline;
 	class FSceneRenderer;
 	class FRHICommandListImmediate;
 	class FRHITexture;
@@ -77,17 +76,6 @@ namespace Durin
 		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 			const FSceneView& View, FRHITexture* OutputTarget, bool bPresentOutput,
 			const FSceneViewRenderOptions& Options, const FRenderResourcePreparation& Preparation) -> void;
-		auto RenderView_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			FScene* Scene,
-			const FSceneView& View,
-			FRHITexture* OutputTarget,
-			bool bPresentOutput,
-			const FSceneViewRenderOptions& Options,
-			FSceneViewStatistics* OutStatistics,
-			FRDGCapture* OutRenderGraphCapture
-		) -> ERenderViewResult;
-
 		auto GetResourceCoordinator() -> FRendererResourceCoordinator&
 		{
 			return Coordinator;
@@ -100,8 +88,8 @@ namespace Durin
 
 	private:
 		friend class FPrimitiveSceneInfo;
-		friend class FSceneRenderPipeline;
 		friend class FSceneRenderer;
+		friend class FRendererModule;
 		auto ReleaseDeviceResources_RenderThread() -> void;
 		auto EnqueueResourceInvalidation(
 			ERendererResourceInvalidationCause Cause

@@ -263,7 +263,7 @@ namespace Durin
 				{
 					const FVolumetricCloudShadowRenderer::FRenderInput Shadow{
 						.bRequested = true, .View = Input.View, .QualityTier = Input.QualityTier,
-						.Width = Input.View->ViewportWidth, .Height = Input.View->ViewportHeight};
+						.Width = Input.View->ViewRect.Width, .Height = Input.View->ViewRect.Height};
 					Ready &= Shadows->PrepareRoute_RenderThread(Commands, Shadow, true, true).Route == FVolumetricCloudShadowRenderer::ERoute::Compute;
 				}
 				return Ready ? ERenderResourcePreparationState::Ready : ERenderResourcePreparationState::Pending;
@@ -416,10 +416,10 @@ namespace Durin
 						continue;
 					}
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-					View.ViewportX = Extent.ViewportX;
-					View.ViewportY = Extent.ViewportY;
-					View.ViewportWidth = Extent.ViewportWidth;
-					View.ViewportHeight = Extent.ViewportHeight;
+					View.ViewRect.X = Extent.ViewportX;
+					View.ViewRect.Y = Extent.ViewportY;
+					View.ViewRect.Width = Extent.ViewportWidth;
+					View.ViewRect.Height = Extent.ViewportHeight;
 					View.DepthConvention = Extent.DepthConvention;
 					const FVolumetricCloudRenderer::FRenderInput Input{
 						.bRequested = true,
@@ -636,8 +636,8 @@ namespace Durin
 					);
 					View.ViewProjectionMatrix =
 						View.ProjectionMatrix * View.ViewMatrix;
-					View.ViewportWidth = OutputWidth;
-					View.ViewportHeight = OutputHeight;
+					View.ViewRect.Width = OutputWidth;
+					View.ViewRect.Height = OutputHeight;
 					View.DepthConvention = ESceneDepthConvention::ReversedZ;
 					return View;
 				};

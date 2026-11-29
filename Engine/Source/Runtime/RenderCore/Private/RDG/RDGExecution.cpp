@@ -631,9 +631,15 @@ namespace Durin
 						auto Recorded = PrepareRecordingWave(Index);
 						if (!Recorded)
 							return std::unexpected(FRDGPreparationError{ERDGStateError::RecordingIncomplete});
+						Compiled->Passes[Index].RecordedDraws = Recorded->GetNumRecordedDrawCommands();
 						CommandList.QueueCommandList(std::move(*Recorded));
 					}
-					else (*Runtime.ParameterizedExecute)(CommandList, Resolver);
+					else
+					{
+						const auto Before = CommandList.GetNumRecordedDrawCommands();
+						(*Runtime.ParameterizedExecute)(CommandList, Resolver);
+						Compiled->Passes[Index].RecordedDraws = CommandList.GetNumRecordedDrawCommands() - Before;
+					}
 				}
 				if (Pass.bRasterEnd)
 				{

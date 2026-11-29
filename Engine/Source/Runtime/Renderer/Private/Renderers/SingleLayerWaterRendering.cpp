@@ -1,4 +1,5 @@
 #include "Renderers/SingleLayerWaterRendering.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "RDG/RDG.h"
 #include "Math/Operations.h"
@@ -19,9 +20,7 @@ namespace Durin
 
 		void SetWaterViewRect(FRHICommandListImmediate& Commands, const FSceneView& View)
 		{
-			Commands.SetViewport(float(View.ViewportX), float(View.ViewportY), 0,
-				float(View.ViewportX + View.ViewportWidth), float(View.ViewportY + View.ViewportHeight), 1);
-			Commands.SetScissor(float(View.ViewportX), float(View.ViewportY), float(View.ViewportWidth), float(View.ViewportHeight));
+			RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
 		}
 
 #define WATER_READ(Field) MakeRDGTextureAccessMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))

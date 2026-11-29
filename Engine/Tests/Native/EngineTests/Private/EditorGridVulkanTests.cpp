@@ -213,8 +213,8 @@ namespace Durin
 				View.ProjectionMatrix
 			));
 			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewportWidth = 129;
-			View.ViewportHeight = 129;
+			View.ViewRect.Width = 129;
+			View.ViewRect.Height = 129;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -629,8 +629,8 @@ namespace Durin
 			});
 			FlushRenderingCommands();
 			FSceneView View;
-			View.ViewportWidth = Route.Width;
-			View.ViewportHeight = Route.Height;
+			View.ViewRect.Width = Route.Width;
+			View.ViewRect.Height = Route.Height;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = Route.ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
@@ -1017,8 +1017,8 @@ namespace Durin
 		FTextureRHIRef Normals, Surface, Depth;
 		std::optional<FGroundTruthAmbientOcclusionRenderer::FTargets> ReleasedTargets;
 		FSceneView View;
-		View.ViewportWidth = 64;
-		View.ViewportHeight = 32;
+		View.ViewRect.Width = 64;
+		View.ViewRect.Height = 32;
 		EnqueueRenderCommand("FailDisplayPayloadContract",
 			[&Coordinator, &AmbientOcclusion,
 				&FullscreenGeometry, Results, &Normals, &Surface, &Depth, &ReleasedTargets](
@@ -1157,8 +1157,8 @@ namespace Durin
 		std::optional<FContactShadowVisibilityRenderer::FComputeTargets> DispatchTargets;
 		FSceneView View;
 		View.ViewProjectionMatrix = FMatrix(1.0);
-		View.ViewportWidth = 65;
-		View.ViewportHeight = 33;
+		View.ViewRect.Width = 65;
+		View.ViewRect.Height = 33;
 		EnqueueRenderCommand("ContactVisibilityTargetLifecycle",
 			[&Coordinator, &ContactVisibility,
 				&FullscreenGeometry, Results, &Material, &Normals, &Surface, &Depth, &FragmentTargets, &DispatchTargets](
@@ -1467,8 +1467,8 @@ namespace Durin
 			FTextureRHIRef PreparationTarget;
 			FSceneView View = bEditorAssistance ? MakeGridView({1.0, 1.0, -0.5}) : FSceneView{};
 			View.ViewStateId = ViewStateId;
-			View.ViewportWidth = Width;
-			View.ViewportHeight = Height;
+			View.ViewRect.Width = Width;
+			View.ViewRect.Height = Height;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;

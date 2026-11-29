@@ -13,8 +13,8 @@ namespace Durin::LevelEditor
 
 		const float AspectRatio = CameraComponent->ResolveAspectRatio(static_cast<float>(Width) / static_cast<float>(Height));
 		OutView = {};
-		OutView.ViewportWidth = Width;
-		OutView.ViewportHeight = Height;
+		OutView.ViewRect.Width = Width;
+		OutView.ViewRect.Height = Height;
 		if (CameraComponent->GetAspectRatioMode() != ECameraAspectRatioMode::Viewport) OutView.AspectRatioConstraint = AspectRatio;
 		OutView.ViewMatrix = CameraComponent->GetViewMatrix();
 		OutView.ProjectionMatrix = CameraComponent->GetProjectionMatrix(AspectRatio);

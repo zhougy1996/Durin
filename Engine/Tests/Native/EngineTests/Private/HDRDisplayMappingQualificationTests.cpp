@@ -99,8 +99,8 @@ namespace Durin
 						GDynamicRHI->RHICreateTexture(CommandList, Desc);
 					ASSERT_NE(Target, nullptr);
 					FSceneView View;
-					View.ViewportWidth = TimingWidth;
-					View.ViewportHeight = TimingHeight;
+					View.ViewRect.Width = TimingWidth;
+					View.ViewRect.Height = TimingHeight;
 					View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 					View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
 					const FSceneViewRenderRequest Request{Scene.get(), View, Target, false, {}};

@@ -1,4 +1,5 @@
 #include "Renderers/SceneColorRendering.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/StaticMeshRenderer.h"
@@ -182,21 +183,7 @@ namespace Durin
 		if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 			|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
 			return BaseScene;
-		auto SetViewRect = [&CommandList, &View]() {
-			CommandList.SetViewport(
-				static_cast<float>(View.ViewportX),
-				static_cast<float>(View.ViewportY), 0.0f,
-				static_cast<float>(View.ViewportX + View.ViewportWidth),
-				static_cast<float>(View.ViewportY + View.ViewportHeight), 1.0f
-			);
-			CommandList.SetScissor(
-				static_cast<float>(View.ViewportX),
-				static_cast<float>(View.ViewportY),
-				static_cast<float>(View.ViewportWidth),
-				static_cast<float>(View.ViewportHeight)
-			);
-		};
-		SetViewRect();
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		FMeshDrawCommandStateCache TranslucentBindings;
 		for (const FPreparedStaticMeshDraw& Draw :
 			 Inputs.Receiver.StaticMeshes.Translucent)

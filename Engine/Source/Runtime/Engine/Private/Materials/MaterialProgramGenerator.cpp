@@ -362,6 +362,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			const bool EmitSky = bSkyBackground && std::ranges::any_of(IR.Nodes, [](const auto& Node) {
 				return MIR::Matches(Node.GetInstruction(), MIR::EExternal::ProceduralSkyRadiance);
 			});
+			if (bSkyBackground) OutSource += "float4 SampleSkyViewRay(TextureCube<float4> texture, SamplerState samplerState, float2 pixel);\n";
 			if (EmitSky) OutSource += "#define DURIN_MATERIAL_PROCEDURAL_SKY 1\n";
 			if (EmitCustom)
 			{
@@ -649,6 +650,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->CompactIndex, Coordinates);
 						for (size_t Slot = 2; Slot < Node.Inputs.size(); ++Slot) Expression += ", " + Input(Slot);
 						Expression += ")";
+						if (bSkyBackground && TextureRead->Op == MIR::ETexture::TextureSampleCube && Mode == EMaterialTextureReadMode::Implicit)
+						{
+							const auto& Direction = IR.Nodes[Node.Inputs[1]];
+							const bool bViewRay = MIR::Matches(Direction.GetInstruction(), MIR::EExternal::WorldPosition)
+								|| (MIR::Matches(Direction.GetInstruction(), MIR::EOperator::Subtract)
+									&& MIR::Matches(IR.Nodes[Direction.Inputs[0]].GetInstruction(), MIR::EExternal::WorldPosition)
+									&& MIR::Matches(IR.Nodes[Direction.Inputs[1]].GetInstruction(), MIR::EExternal::CameraPosition));
+							if (bViewRay) Expression = std::format("SampleSkyViewRay({}, MaterialSampler{}, input.pos.xy)", Input(0), Field->CompactIndex);
+						}
 					}
 				}
 				else if (const auto* Composite = std::get_if<MIR::EComposite>(&Node.Instruction))

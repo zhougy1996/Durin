@@ -90,7 +90,7 @@ namespace Durin
 			View.FeatureLevel = Config.FeatureLevel;
 			Matrix(View.ViewMatrix); Matrix(View.ProjectionMatrix); Matrix(View.ViewProjectionMatrix);
 			Add(View.ViewLocation.x); Add(View.ViewLocation.y); Add(View.ViewLocation.z);
-			Add(View.ViewportX); Add(View.ViewportY); Add(View.ViewportWidth); Add(View.ViewportHeight);
+			Add(View.ViewRect.X); Add(View.ViewRect.Y); Add(View.ViewRect.Width); Add(View.ViewRect.Height);
 			Add(View.MaterialTimeSeconds); Add(View.DepthConvention); Add(View.FeatureLevel);
 			Add(View.AspectRatioConstraint); Add(View.bDiscardHistory);
 			Add(View.NearClipDistance); Add(View.FarClipDistance); Add(View.ViewFadeStart); Add(View.ViewRenderDistance);
@@ -144,9 +144,9 @@ namespace Durin
 		View.FeatureLevel = Scene ? Scene->GetFeatureLevel() : PreparationConfigRenderThread.FeatureLevel;
 		const auto Config = GetPreparationConfig_RenderThread(View.GetFeatureLevel());
 		if (!Config.Version || !Config.Settings.bHitProxy) return {};
-		const uint64 Width = uint64(View.ViewportX) + View.ViewportWidth;
-		const uint64 Height = uint64(View.ViewportY) + View.ViewportHeight;
-		if ((Request.bSceneGeometry && !Scene) || !View.ViewportWidth || !View.ViewportHeight || !FHitProxyMap::IsValidExtent(Width, Height) || Commands.IsInsideRenderPass()) { return {}; }
+		const uint64 Width = uint64(View.ViewRect.X) + View.ViewRect.Width;
+		const uint64 Height = uint64(View.ViewRect.Y) + View.ViewRect.Height;
+		if ((Request.bSceneGeometry && !Scene) || !View.ViewRect.Width || !View.ViewRect.Height || !FHitProxyMap::IsValidExtent(Width, Height) || Commands.IsInsideRenderPass()) { return {}; }
 		auto& Preparations = Request.Cache ? Request.Cache->GetPreparations_RenderThread() : *Request.Preparations;
 		FRenderPipelinePreparationScope PreparationScope(Preparations, Coordinator.GetGeneration_RenderThread());
 		struct FReleasePreparations
@@ -337,7 +337,7 @@ namespace Durin
 		Pass.DepthStencilRenderTarget = Depth;
 		Pass.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
 		Commands.BeginRenderPass(Pass, "HitProxies");
-		Commands.SetViewport(float(View.ViewportX), float(View.ViewportY), 0.f, float(Width), float(Height), 1.f);
+		Commands.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(Width), float(Height), 1.f);
 		for (const auto& Item : Draws)
 		{
 			const auto* Command = Item.Command;

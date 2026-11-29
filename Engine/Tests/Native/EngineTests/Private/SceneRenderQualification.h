@@ -196,8 +196,8 @@ namespace Durin
 				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
 			));
 			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewportWidth = Width;
-			View.ViewportHeight = Height;
+			View.ViewRect.Width = Width;
+			View.ViewRect.Height = Height;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
 			return View;
@@ -577,9 +577,8 @@ namespace Durin
 		// Logical handoffs preserve each of the three directional-shadow layers.
 		// Former native-pass transitions now appear as graph barriers. Fragment
 		// cloud visibility also needs two explicit depth handoffs around raster work.
-		const std::array<uint32, 6> ExpectedTextureSubresources{22, 22, 39, 27, 39, 27};
-		// Each independent shadow list now has its own entry barrier.
-		const std::array<uint32, 6> ExpectedTextureTransitions{22, 22, 39, 27, 39, 27};
+		// RDG transitions the three GBuffer records and scene depth from base-pass writes to sampling.
+		const std::array<uint32, 6> ExpectedTextureTransitions{26, 26, 43, 31, 43, 31};
 		for (size_t Index = 0; Index < GSceneCloudGraphCaptures.size(); ++Index)
 		{
 			const auto& Statistics = GSceneCloudGraphCaptures[Index].Statistics;
@@ -610,6 +609,11 @@ namespace Durin
 				EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
 					return Use.PassDeclarationIndex == Lighting->DeclarationIndex && Use.ResourceId == Resource->ResourceId
 						&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
+				})) << Name;
+				const auto AttachmentAccess = Resource->Name == "Scene.Depth" ? ERHIAccess::DepthStencilReadWrite : ERHIAccess::ColorAttachmentReadWrite;
+				EXPECT_TRUE(std::ranges::any_of(Capture.Transitions, [&](const auto& Transition) {
+					return Transition.ResourceId == Resource->ResourceId && Transition.Kind == ERDGTransitionKind::RHIBarrier
+						&& Transition.Before == AttachmentAccess && Transition.After == ERHIAccess::GraphicsShaderRead;
 				})) << Name;
 			}
 			const auto Shadow = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &FRDGResourceCapture::Name);
@@ -664,7 +668,7 @@ namespace Durin
 			EXPECT_EQ(Statistics.ScheduledPasses, ExpectedPasses[Index]) << Index;
 			EXPECT_EQ(Statistics.Dependencies, ExpectedDependencies[Index]) << Index;
 			EXPECT_EQ(Statistics.BufferTransitions, 0u) << Index;
-			EXPECT_EQ(Statistics.TextureTransitionSubresources, ExpectedTextureSubresources[Index]) << Index;
+			EXPECT_EQ(Statistics.TextureTransitionSubresources, ExpectedTextureTransitions[Index]) << Index;
 			EXPECT_EQ(Statistics.TextureTransitions,
 				ExpectedTextureTransitions[Index]) << Index << '\n' << GSceneCloudGraphCaptures[Index].Dump;
 			EXPECT_LE(Capture.ExecutionPlan.Batches.size(), 4u) << Index;

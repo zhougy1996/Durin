@@ -2,19 +2,38 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-11-26
+Last reviewed: 2026-11-30
 
 ## Ownership Boundary
 
 `FSceneRenderingService` owns persistent renderers, feature resources, view state
 and the allocator. `FScene` owns its mesh draw command storage and retained mesh
 preparation data through `GetCachedMeshDrawCommands`.
-Each render command creates one `FSceneRenderPipeline` and `FSceneRenderer` with a
-submission-local `FSceneFrameContext`. The context separates logical plan, resolved
-resources, feature policy, temporal transaction and observations. Only the private
-renderer/pipeline inspect the whole context; features receive narrow inputs.
+A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
+of `FViewInfo` records and the family scene color,
+depth, GBuffer and output handles. The synchronous render-thread
+`RenderView` entry wraps its request in a one-view family. Both queued and
+synchronous submissions acquire the output and invoke the family renderer.
+`InitViews` runs each view's preparation callback, resolves its resources and
+begins its temporal transaction. The renderer then builds one graph in stages
+across those same views and executes it once. After execution, `FinishViews`
+reads each completion and collects per-view statistics. The submission passes
+the family result to the output callback. Each `FViewInfo` inherits `FSceneView`
+and owns its resources, temporal transaction, observations and graph outputs.
+Synchronous rendering, resource preparation and split-screen clients add their
+views with `FSceneViewInitOptions`. The options carry camera transforms and drawing settings along with the
+destination family, view-state identity and assigned rectangle in shared-target
+pixels. Existing capture snapshots retain their explicit world-to-clip transform
+when it differs from the product of their projection and view matrices.
+`InitViews` resolves an all-zero singleton rectangle against the acquired target,
+validates the entire layout and derives the centered, aspect-fitted `ViewRect`.
+Preparation callbacks receive both resolved rectangles on the view. BasePass, lighting, overlays and scene-texture inputs use
+`ViewRect`. Family clear and final display mapping cover `UnconstrainedViewRect`
+so each view retains its own clear color in the bars. Final color sampling
+is clamped to the same assigned region.
+Features receive only the inputs they consume.
 
-`FSceneRenderPlan` owns the fitted view and immutable environment, lighting,
+`FSceneRenderPlan` owns immutable environment, lighting,
 receiver/shadow geometry and cloud inputs. It contains no game-thread objects,
 execution resources or telemetry. Material time is resolved once in the fitted
 view. Logical preparation publishes the receiver and cascade descriptors. The

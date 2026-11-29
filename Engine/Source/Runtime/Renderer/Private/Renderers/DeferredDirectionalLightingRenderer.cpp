@@ -1,4 +1,5 @@
 #include "Renderers/DeferredDirectionalLightingRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -219,7 +220,7 @@ namespace Durin
 		check(!CommandList.IsInsideRenderPass());
 		const FSceneView* View = Parameters.View;
 		if (SceneColor == nullptr || View == nullptr
-			|| View->ViewportWidth == 0 || View->ViewportHeight == 0
+			|| View->ViewRect.Width == 0 || View->ViewRect.Height == 0
 			|| Parameters.Material == nullptr || Parameters.Normals == nullptr
 			|| Parameters.Surface == nullptr || (!bProduction && Parameters.BasePassColor == nullptr)
 			|| Parameters.Depth == nullptr
@@ -279,8 +280,8 @@ namespace Durin
 		}
 		Uniform.ClearColor = View->ClearColor;
 		Uniform.Params = {
-			1.0f / static_cast<float>(View->ViewportWidth),
-			1.0f / static_cast<float>(View->ViewportHeight),
+			1.0f / static_cast<float>(View->ViewRect.Width),
+			1.0f / static_cast<float>(View->ViewRect.Height),
 			Parameters.bGroundTruthAmbientOcclusionEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
 			bProduction ? 1.0f :
 						  -static_cast<float>(Parameters.GroundTruthAmbientOcclusionDebugMode)
@@ -306,18 +307,7 @@ namespace Durin
 		if (ProductionPass) PassInfo = *ProductionPass;
 		CommandList.BeginRenderPass(PassInfo, bProduction ? "DeferredProductionLightingRenderPass" : "DeferredDirectionalQualificationRenderPass");
 		SetGraphicsPipelineState(CommandList, Pipeline);
-		CommandList.SetViewport(
-			static_cast<float>(View->ViewportX),
-			static_cast<float>(View->ViewportY), 0.0f,
-			static_cast<float>(View->ViewportX + View->ViewportWidth),
-			static_cast<float>(View->ViewportY + View->ViewportHeight), 1.0f
-		);
-		CommandList.SetScissor(
-			static_cast<float>(View->ViewportX),
-			static_cast<float>(View->ViewportY),
-			static_cast<float>(View->ViewportWidth),
-			static_cast<float>(View->ViewportHeight)
-		);
+		RendererPrivate::SetViewportAndScissor(CommandList, View->ViewRect);
 		CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 		CommandList.BindIndexBuffer(
 			FullscreenGeometry.GetIndexBuffer_RenderThread(), 0

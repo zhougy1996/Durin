@@ -5591,7 +5591,7 @@ namespace Durin
 	TEST_F(FRDGTests, ExtractionRejectsInvalidFinalAccess)
 	{
 		for (const auto Access : {ERHIAccess::None, ERHIAccess::Discard,
-			ERHIAccess::Present, static_cast<ERHIAccess>(1u << 30)})
+			ERHIAccess::Tracked, ERHIAccess::Present, static_cast<ERHIAccess>(1u << 29)})
 		{
 			FRDGBuilder Builder;
 			FBufferRHIRef Destination;
@@ -5603,7 +5603,7 @@ namespace Durin
 			Builder.QueueBufferExtraction(Buffer, &Destination, Access);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_FALSE(Result.has_value());
-			EXPECT_TRUE(Access == ERHIAccess::None || Access == ERHIAccess::Discard
+			EXPECT_TRUE(Access == ERHIAccess::None || Access == ERHIAccess::Discard || Access == ERHIAccess::Tracked
 				? HasRDGTestReason(Result.error(), ERDGIdentityError::BufferExtractionInvalid)
 				: HasRDGTestReason(Result.error(), ERDGUseError::FinalAccessInvalid));
 			EXPECT_FALSE(Destination);

@@ -123,16 +123,9 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
     }
 
     float depth = SceneDepth.Load(int3(pixel, 0));
-    uint targetWidth;
-    uint targetHeight;
-    GBufferMaterial.GetDimensions(targetWidth, targetHeight);
-    // FitViewToOutput centers constrained content. Recover that integer origin
-    // from the frozen inverse-viewport ABI so letterboxed views reconstruct in
-    // viewport-local NDC while still loading absolute GBuffer pixels.
-    float2 viewportSize = round(rcp(View.Params.xy));
-    float2 viewportOrigin = floor(
-        (float2(targetWidth, targetHeight) - viewportSize) * 0.5);
-    float2 uv = (float2(pixel) + 0.5 - viewportOrigin) * View.Params.xy;
+    float2 uv = input.uv;
+    int2 viewportOrigin = int2(round(input.pos.xy - uv / View.Params.xy));
+    int2 viewportEnd = viewportOrigin + int2(round(1.0 / View.Params.xy));
     float3 viewPosition;
     if (!ReconstructViewPositionAnalytic(
             View.ProjectionRow0,
@@ -273,9 +266,9 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
 				uint local = selector - 1u;
 				int2 representativePixel = halfPixel * 2
 					+ int2(local & 1u, local >> 1u);
-				if (any(representativePixel < int2(0, 0))
+				if (any(representativePixel < viewportOrigin)
 					|| any(representativePixel
-						>= int2(targetWidth, targetHeight)))
+						>= viewportEnd))
 					continue;
 				FGBufferRecord representativeRecord = DecodeGBuffer(
 					GBufferMaterial.Load(int3(representativePixel, 0)),
@@ -314,9 +307,6 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
 			return MakeDeferredLightingOutput(
 				float4(confidence, 1.0), directional);
 		}
-		uint width;
-		uint height;
-		GBufferSurface.GetDimensions(width, height);
 		bool acceptedNeighbor = false;
 		bool rejectedEdge = false;
 		static const int2 offsets[4] = {
@@ -326,8 +316,8 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
 		for (uint index = 0u; index < 4u; ++index)
 		{
 			int2 neighbor = pixel + offsets[index];
-			if (any(neighbor < int2(0, 0))
-				|| any(neighbor >= int2(width, height)))
+			if (any(neighbor < viewportOrigin)
+				|| any(neighbor >= viewportEnd))
 			{
 				rejectedEdge = true;
 				continue;

@@ -80,6 +80,7 @@ namespace Durin
 		const FDeferredLightingGraphOutput& Deferred;
 		FRDGTextureHandle SceneColor;
 		FRDGTextureHandle SceneDepth;
+		bool bLoadSceneTextures = false;
 		const FDirectionalShadowGraphOutput& DirectionalShadow;
 		FDefaultTextureResources& DefaultTextures;
 		FDirectionalShadowRenderer& DirectionalShadowRenderer;

@@ -44,8 +44,8 @@ namespace Durin::LevelEditor
 				Clip /= Clip.w;
 				const double Half = Source.SizePixels * 0.5 + Source.HitPaddingPixels;
 				if (!std::isfinite(Half) || Half <= 0.0) return;
-				const FVector4 X(2.0 * Half / View.ViewportWidth, 0.0, 0.0, 0.0);
-				const FVector4 Y(0.0, 2.0 * Half / View.ViewportHeight, 0.0, 0.0);
+				const FVector4 X(2.0 * Half / View.ViewRect.Width, 0.0, 0.0, 0.0);
+				const FVector4 Y(0.0, 2.0 * Half / View.ViewRect.Height, 0.0, 0.0);
 				const float Distance = float(Math::Length(Source.WorldPosition - View.ViewLocation));
 				AddQuad(Source, {Clip-X-Y, Clip+X-Y, Clip+X+Y, Clip-X+Y},
 					{Distance, Distance, Distance, Distance}, Source.bDepthIndependentHit);
@@ -75,11 +75,11 @@ namespace Durin::LevelEditor
 				}
 				if (!bVisible) continue;
 				A /= A.w; B /= B.w;
-				const FVector2 Delta((B.x-A.x)*View.ViewportWidth, (B.y-A.y)*View.ViewportHeight);
+				const FVector2 Delta((B.x-A.x)*View.ViewRect.Width, (B.y-A.y)*View.ViewRect.Height);
 				const double Length = Math::Length(Delta);
 				if (Length <= 1.e-8 || !std::isfinite(Line.HitTolerancePixels)) continue;
 				const double Radius = std::max(double(Line.WidthPixels)*0.5, double(Line.HitTolerancePixels));
-				const FVector4 Offset(-Delta.y/Length*2.0*Radius/View.ViewportWidth, Delta.x/Length*2.0*Radius/View.ViewportHeight, 0.0, 0.0);
+				const FVector4 Offset(-Delta.y/Length*2.0*Radius/View.ViewRect.Width, Delta.x/Length*2.0*Radius/View.ViewRect.Height, 0.0, 0.0);
 				AddQuad(Line, {A-Offset, B-Offset, B+Offset, A+Offset}, {DA, DB, DB, DA}, false);
 			}
 			return !bOverflow;

@@ -14,6 +14,7 @@ namespace Durin
 
 	struct FEditorAssistancePassResources final
 	{
+		std::optional<FRDGColorAttachmentParameter> EditorOutputFamily;
 		std::optional<FRDGColorAttachmentParameter> EditorOutputPresent;
 		std::optional<FRDGColorAttachmentParameter> EditorOutputOffscreen;
 		std::optional<FRDGDepthStencilAttachmentParameter> EditorDepth;
@@ -39,6 +40,7 @@ namespace Durin
 		FEditorAssistanceRenderer& Renderer;
 		FRDGTextureHandle SceneDepth;
 		FRHITexture* OutputTarget;
+		bool bFamilyOutput = false;
 		const FSceneFeatureDecision& Feature;
 		bool bPresentOutput;
 	};

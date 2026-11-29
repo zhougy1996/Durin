@@ -17,12 +17,36 @@ struct VSOutput
     float2 uv  : TEXCOORD;
 };
 
+struct SceneRectClearUniform
+{
+    float4 Color;
+    float4 Depth;
+};
+
+ConstantBuffer<SceneRectClearUniform> RectClear;
+
+struct SceneRectClearOutput
+{
+    float4 color : SV_Target;
+    float depth : SV_Depth;
+};
+
+[shader("fragment")]
+SceneRectClearOutput ClearSceneRect(VSOutput input)
+{
+    SceneRectClearOutput result;
+    result.color = RectClear.Color;
+    result.depth = RectClear.Depth.x;
+    return result;
+}
+
 struct ViewUniform
 {
     float2 InvRenderTargetSize;
     float ExposureScale;
     float BloomIntensity;
     float4 BloomRect;
+    float4 SourceRect;
 };
 
 Texture2D<float4> SceneColor;
@@ -83,6 +107,8 @@ static float3 DisplaySample(float3 sceneLinear, float2 uv)
 
 static float3 SampleDisplay(float2 uv)
 {
+    uv = clamp(uv, View.SourceRect.xy + 0.5 * View.InvRenderTargetSize,
+        View.SourceRect.xy + View.SourceRect.zw - 0.5 * View.InvRenderTargetSize);
     return DisplaySample(SceneColor.Sample(SceneColorSampler, uv).rgb, uv);
 }
 
@@ -193,20 +219,22 @@ float4 WaterReflectionFragmentMain(VSOutput input) : SV_Target0
 [shader("fragment")]
 float4 CopyFragmentMain(VSOutput input) : SV_Target
 {
-    const float4 center = SceneColor.Sample(SceneColorSampler, input.uv);
-    return float4(DisplaySample(center.rgb, input.uv), DisplayAlpha(center.a));
+    const float2 uv = input.pos.xy * View.InvRenderTargetSize;
+    const float4 center = SceneColor.Load(int3(int2(input.pos.xy), 0));
+    return float4(DisplaySample(center.rgb, uv), DisplayAlpha(center.a));
 }
 
 [shader("fragment")]
 float4 FXAAFragmentMain(VSOutput input) : SV_Target
 {
+    const float2 uv = input.pos.xy * View.InvRenderTargetSize;
     float2 texel = View.InvRenderTargetSize;
-    float3 rgbNW = SampleDisplay(input.uv + texel * float2(-1.0, -1.0));
-    float3 rgbNE = SampleDisplay(input.uv + texel * float2( 1.0, -1.0));
-    float3 rgbSW = SampleDisplay(input.uv + texel * float2(-1.0,  1.0));
-    float3 rgbSE = SampleDisplay(input.uv + texel * float2( 1.0,  1.0));
-    float4 center = SceneColor.Sample(SceneColorSampler, input.uv);
-    float3 centerDisplay = DisplaySample(center.rgb, input.uv);
+    float3 rgbNW = SampleDisplay(uv + texel * float2(-1.0, -1.0));
+    float3 rgbNE = SampleDisplay(uv + texel * float2( 1.0, -1.0));
+    float3 rgbSW = SampleDisplay(uv + texel * float2(-1.0,  1.0));
+    float3 rgbSE = SampleDisplay(uv + texel * float2( 1.0,  1.0));
+    float4 center = SceneColor.Load(int3(int2(input.pos.xy), 0));
+    float3 centerDisplay = DisplaySample(center.rgb, uv);
     const float alpha = DisplayAlpha(center.a);
 
     float lumaNW = Luma(rgbNW);
@@ -230,11 +258,11 @@ float4 FXAAFragmentMain(VSOutput input) : SV_Target
     direction = clamp(direction * inverseDirectionAdjustment, float2(-8.0, -8.0), float2(8.0, 8.0)) * texel;
 
     float3 rgbA = 0.5 * (
-        SampleDisplay(input.uv + direction * (1.0 / 3.0 - 0.5)) +
-        SampleDisplay(input.uv + direction * (2.0 / 3.0 - 0.5)));
+        SampleDisplay(uv + direction * (1.0 / 3.0 - 0.5)) +
+        SampleDisplay(uv + direction * (2.0 / 3.0 - 0.5)));
     float3 rgbB = rgbA * 0.5 + 0.25 * (
-        SampleDisplay(input.uv + direction * -0.5) +
-        SampleDisplay(input.uv + direction * 0.5));
+        SampleDisplay(uv + direction * -0.5) +
+        SampleDisplay(uv + direction * 0.5));
 
     float lumaB = Luma(rgbB);
     float3 resolved = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;

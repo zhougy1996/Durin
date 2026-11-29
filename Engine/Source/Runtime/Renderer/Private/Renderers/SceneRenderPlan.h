@@ -105,7 +105,6 @@ namespace Durin
 	struct FSceneRenderPlan
 	{
 		FSceneRenderPreparationConfig PreparationConfig;
-		FSceneView View;
 		std::optional<FPreparedEnvironment> Environment;
 		FPreparedLighting Lighting;
 		FPreparedReceiverGeometry Receiver;

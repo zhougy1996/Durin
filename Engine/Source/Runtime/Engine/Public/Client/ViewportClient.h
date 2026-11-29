@@ -10,6 +10,7 @@
 namespace Durin
 {
 	class DMaterialInterface;
+	struct FSceneViewFamily;
 
 	// Owns persistent view policy and builds transient render snapshots for one viewport.
 	class FViewportClient
@@ -17,6 +18,10 @@ namespace Durin
 	public:
 		ENGINE_API virtual ~FViewportClient();
 		ENGINE_API virtual auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
+
+		// A split-screen client adds its cameras to Family with FSceneViewInitOptions.
+		// Return false to use CalcSceneView and the engine camera fallback.
+		virtual auto CalcSceneViewFamily(uint32 Width, uint32 Height, FSceneViewFamily& Family) const -> bool { return false; }
 
 		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy = {}) -> void;
 

@@ -15,7 +15,7 @@ namespace Durin
 		for (const auto Access : {ERHIAccess::None, ERHIAccess::Discard,
 			ERHIAccess::Discard | ERHIAccess::TransferWrite,
 			ERHIAccess::TransferRead | ERHIAccess::TransferWrite,
-			static_cast<ERHIAccess>(1u << 30)})
+			ERHIAccess::Tracked, static_cast<ERHIAccess>(1u << 29)})
 		{
 			const auto BufferResult = ValidateBufferTransition(
 				FRHIBufferTransition::Whole(&Buffer, ERHIAccess::Discard, Access));
@@ -26,6 +26,9 @@ namespace Durin
 			ASSERT_FALSE(TextureResult);
 			EXPECT_EQ(TextureResult.error(), ERHITextureTransitionError::InvalidAccess);
 		}
+
+		EXPECT_TRUE(ValidateTextureTransition(FRHITextureTransition::Whole(&Texture, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
+		EXPECT_FALSE(ValidateBufferTransition(FRHIBufferTransition::Whole(&Buffer, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
 
 		const std::array Transitions{
 			FRHIBufferTransition{&Buffer, 0, 32, ERHIAccess::None, ERHIAccess::TransferWrite},

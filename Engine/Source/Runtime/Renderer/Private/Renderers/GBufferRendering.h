@@ -25,8 +25,8 @@ namespace Durin
 	struct FGBufferPassParameters final
 	{
 		TRDGValueWrite<FGBufferPassResult> Completion;
-		std::array<std::optional<FRDGColorAttachmentParameter>, 5> Colors;
-		std::optional<FRDGDepthStencilAttachmentParameter> Depth;
+		std::array<std::optional<FRDGColorAttachmentBinding>, 5> Colors;
+		FRDGDepthStencilAttachmentBinding Depth;
 		FInstanceCullingDrawParams InstanceCulling;
 
 		static RENDERER_API auto GetRDGParametersMetadata()
@@ -39,6 +39,17 @@ namespace Durin
 		std::array<FRDGTextureHandle, 3> Colors;
 		std::optional<FRDGTextureHandle> ModelData;
 	};
+
+	// The first writer clears each attachment. Later writers preserve sibling rectangles.
+	struct FGBufferViewBindings final
+	{
+		FGBufferTextureHandles Textures;
+		bool bLoadColors;
+		bool bLoadModelData;
+	};
+
+	auto AcquireGBufferTextures(FRDGBuilder& Graph, std::optional<FGBufferTextureHandles>& Storage,
+		uint32 Width, uint32 Height, bool bNeedsModelData) -> FGBufferViewBindings;
 
 	struct FGBufferGraphOutput final
 	{
@@ -61,6 +72,8 @@ namespace Durin
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;
 		FRDGTextureHandle Depth;
 		FRDGTextureHandle SceneColor;
+		bool bLoadSceneTextures = false;
+		const std::optional<FGBufferViewBindings>& GBuffer;
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
 		EGPUCullingFailure Failure = EGPUCullingFailure::None;

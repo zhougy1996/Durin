@@ -40,10 +40,10 @@ namespace Durin
 		// Pending never joins PSOs or draws; callers retain the handle through activation.
 		RENDERER_API auto PrepareViewResources(FRHICommandListImmediate& CommandList,
 			const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress override;
-		RENDERER_API auto RenderView(FRHICommandListImmediate& CommandList,
-			const FSceneViewRenderRequest& Request) -> ERenderViewResult override;
 
 	private:
+		auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
+			const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult override;
 		static auto ReleaseViewState(FSceneViewStateId Id) -> void;
 
 		std::unique_ptr<FSceneRenderingService> RenderingService;

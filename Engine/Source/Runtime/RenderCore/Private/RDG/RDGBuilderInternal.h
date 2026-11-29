@@ -9,6 +9,11 @@ namespace Durin
 {
 	struct FRDGBuilder::FState
 	{
+		std::string NameScope;
+		auto Qualify(std::string_view Name) const -> std::string
+		{
+			return Name.empty() || NameScope.empty() ? std::string(Name) : std::format("{}/{}", NameScope, Name);
+		}
 		bool bAsyncComputeEnabled = false;
 		bool bTransientAliasingEnabled = false;
 		uint64 CompileMicroseconds = 0;

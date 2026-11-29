@@ -1,4 +1,5 @@
 #include "Renderers/ContactShadowRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -245,12 +246,12 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const double LightLengthSquared = Math::Dot(LightDirection, LightDirection);
-		const bool bViewFits = View.ViewportX <= Width && View.ViewportY <= Height
-			&& View.ViewportWidth <= Width - View.ViewportX
-			&& View.ViewportHeight <= Height - View.ViewportY;
+		const bool bViewFits = View.ViewRect.X <= Width && View.ViewRect.Y <= Height
+			&& View.ViewRect.Width <= Width - View.ViewRect.X
+			&& View.ViewRect.Height <= Height - View.ViewRect.Y;
 		const bool bPhysicalInputsValid = Material != nullptr && Normals != nullptr
 			&& Surface != nullptr && SceneDepth != nullptr
-			&& View.ViewportWidth != 0 && View.ViewportHeight != 0 && bViewFits
+			&& View.ViewRect.Width != 0 && View.ViewRect.Height != 0 && bViewFits
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
 		const bool bInputsValid = bPhysicalInputsValid;
 		if (bRequested && bInputsValid && Width != 0 && Height != 0)
@@ -311,10 +312,10 @@ namespace Durin
 		Uniform.ToLightMaxDistance[2] = static_cast<float>(ToLight.z);
 		Uniform.SurfaceBiasReversedZ[2] =
 			View.DepthConvention == ESceneDepthConvention::ReversedZ ? 1.0f : 0.0f;
-		Uniform.Viewport[0] = 1.0f / static_cast<float>(View.ViewportWidth);
-		Uniform.Viewport[1] = 1.0f / static_cast<float>(View.ViewportHeight);
-		Uniform.Viewport[2] = static_cast<float>(View.ViewportX);
-		Uniform.Viewport[3] = static_cast<float>(View.ViewportY);
+		Uniform.Viewport[0] = 1.0f / static_cast<float>(View.ViewRect.Width);
+		Uniform.Viewport[1] = 1.0f / static_cast<float>(View.ViewRect.Height);
+		Uniform.Viewport[2] = static_cast<float>(View.ViewRect.X);
+		Uniform.Viewport[3] = static_cast<float>(View.ViewRect.Y);
 
 		const FRHIUniformBufferRange UniformBuffer =
 			CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
@@ -406,14 +407,7 @@ namespace Durin
 		PassInfo.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
 		CommandList.BeginRenderPass(PassInfo, "ContactVisibilityRenderPass");
 		SetGraphicsPipelineState(CommandList, FragmentPayload->PipelineInitializer);
-		CommandList.SetViewport(static_cast<float>(View.ViewportX),
-					static_cast<float>(View.ViewportY), 0.0f,
-					static_cast<float>(View.ViewportX + View.ViewportWidth),
-					static_cast<float>(View.ViewportY + View.ViewportHeight), 1.0f);
-		CommandList.SetScissor(static_cast<float>(View.ViewportX),
-					static_cast<float>(View.ViewportY),
-					static_cast<float>(View.ViewportWidth),
-					static_cast<float>(View.ViewportHeight));
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		CommandList.BindVertexBuffer(0, VertexBuffer, 0);
 		CommandList.BindIndexBuffer(IndexBuffer, 0);
 		FContactVisibilityFragmentShader::FParameters Parameters;
@@ -460,11 +454,11 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const double LightLengthSquared = Math::Dot(LightDirection, LightDirection);
-		const bool bViewFits = View.ViewportX <= Width && View.ViewportY <= Height
-			&& View.ViewportWidth <= Width - View.ViewportX
-			&& View.ViewportHeight <= Height - View.ViewportY;
-		const bool bInputsValid = bInputsExpected && View.ViewportWidth != 0
-			&& View.ViewportHeight != 0 && bViewFits
+		const bool bViewFits = View.ViewRect.X <= Width && View.ViewRect.Y <= Height
+			&& View.ViewRect.Width <= Width - View.ViewRect.X
+			&& View.ViewRect.Height <= Height - View.ViewRect.Y;
+		const bool bInputsValid = bInputsExpected && View.ViewRect.Width != 0
+			&& View.ViewRect.Height != 0 && bViewFits
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
 		if (bRequested && bInputsValid && Width != 0 && Height != 0)
 			EnsureComputeResources_RenderThread();

@@ -17,6 +17,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "VulkanEngineTestSupport.h"
 #include "SkyBoxTestSupport.h"
+#include "../LightSceneTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Materials/DefaultMaterialService.h"
@@ -444,7 +445,10 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			const Durin::FSceneViewRenderOptions& Options,
 			Durin::ERenderMode RenderMode = Durin::ERenderMode::Unlit, bool bCaptureTelemetry = false, Durin::FSceneViewStatistics* OutStatistics = nullptr) {
 			Durin::FSceneView RenderView = View;
+			// Standalone reference images use the entire validation texture.
+			RenderView.UnconstrainedViewRect = {};
 			RenderView.Settings.Mode.RenderMode = RenderMode;
+
 			Durin::FSceneViewStatistics Statistics;
 			bool bReadback = false;
 			auto ViewOptions = Options;
@@ -491,6 +495,289 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
 		{
 			if (!Render(MakePrincipalAxisView(Directions[FaceIndex], {}, 17, 17), Result->PrincipalAxes[FaceIndex])) return;
+		}
+		{
+			using namespace Durin;
+			// Compare every texel, including both sides of the seam, with independent camera renders.
+			auto Sky = FCubeSkyCaptureMaterial::Create(*Environment);
+			ASSERT_TRUE(Sky);
+			auto OtherState = Renderer.CreateViewState();
+			FSceneViewFamily Family;
+			Family.Scene = &Scene;
+			Family.Options.Environment = (*Sky)->GetEnvironment();
+			Family.bCollectStatistics = true;
+			Family.bCaptureGraph = true;
+			auto Single = Family;
+			FSceneViewInitOptions SingleOptions(Single);
+			SingleOptions.ViewState = ViewStateId;
+			SingleOptions.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[0], {});
+			SingleOptions.Settings.Mode.RenderMode = ERenderMode::Unlit;
+			AddSceneView(std::move(SingleOptions));
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				FSceneViewInitOptions Options(Family);
+				Options.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Eye], {});
+				Options.ViewState = Eye == 0 ? ViewStateId : OtherState.GetId();
+				Options.UnconstrainedViewRect = {17 * Eye, 0, 17, 17};
+				Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
+				if (Eye == 1) Options.ClearColor = {0.125f, 0.25f, 0.375f, 1.f};
+				AddSceneView(std::move(Options));
+			}
+			// A queued singleton resolves its implicit rectangle and matches synchronous RenderView.
+			size_t Acquires = 0, Prepares = 0, Finishes = 0;
+			Single.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+				++Acquires;
+				++GRenderFrameCounterRenderThread;
+				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				return Color;
+			};
+			Single.PrepareView = [&](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest& Request) {
+				++Prepares;
+				EXPECT_EQ(Index, 0u);
+				EXPECT_EQ(Request.View.ViewStateId, ViewStateId);
+				EXPECT_EQ(Request.View.UnconstrainedViewRect, (FSceneViewRect{0, 0, 17, 17}));
+			};
+			Single.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+				++Finishes;
+				EXPECT_EQ(Target, Color.GetReference());
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				EXPECT_EQ(Outcome.Statistics.size(), 1u);
+				EXPECT_EQ(Outcome.Captures.size(), 1u);
+				FByteBuffer Pixels;
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
+				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			};
+			Renderer.BeginRenderingViewFamily(std::move(Single));
+			FlushRenderingCommands();
+			EXPECT_EQ(Acquires, 1u);
+			EXPECT_EQ(Prepares, 1u);
+			EXPECT_EQ(Finishes, 1u);
+
+			// Reject a bad second slot before preparing the valid first view.
+			auto Invalid = Family;
+			Invalid.GetViews()[0].UnconstrainedViewRect = {0, 0, 8, 17};
+			Invalid.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
+			uint32 InvalidPrepares = 0, InvalidFinishes = 0;
+			Invalid.PrepareView = [&](FRHICommandListImmediate&, size_t, const FSceneViewRenderRequest&) { ++InvalidPrepares; };
+			Invalid.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
+				++InvalidFinishes;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
+			};
+			for (const auto BadRect : {FSceneViewRect{7, 0, 9, 17}, FSceneViewRect{16, 0, 2, 17}, FSceneViewRect{}})
+			{
+				Invalid.GetViews()[1].UnconstrainedViewRect = BadRect;
+				Renderer.BeginRenderingViewFamily(Invalid);
+			}
+			FlushRenderingCommands();
+			EXPECT_EQ(InvalidPrepares, 0u);
+			EXPECT_EQ(InvalidFinishes, 3u);
+
+			Family.PrepareView = [&, RightState = OtherState.GetId()](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest& Request) {
+				EXPECT_EQ(Request.View.ViewStateId, Index == 0 ? ViewStateId : RightState);
+				const uint32 X = 17u * uint32(Index);
+				EXPECT_EQ(Request.View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
+				const bool bConstrained = Request.View.AspectRatioConstraint == 0.5f;
+				EXPECT_EQ(Request.View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
+			};
+			size_t Completions = 0;
+			FByteBuffer SplitPixels;
+			FTextureRHIRef SplitTarget;
+			Family.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+				++GRenderFrameCounterRenderThread;
+				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				if (SplitTarget) return SplitTarget;
+				SplitTarget = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+					"SplitScreenValidation", 34, 17, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+				return SplitTarget;
+			};
+			Family.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+				++Completions;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				EXPECT_EQ(Outcome.Statistics.size(), 2u);
+				for (const auto& Stats : Outcome.Statistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
+				if (Outcome.Captures.size() == 2 && Outcome.Captures.front())
+				{
+					EXPECT_EQ(Outcome.Captures[0], Outcome.Captures[1]);
+					const auto& Capture = *Outcome.Captures.front();
+					auto ExpectUse = [&](std::string_view PassName, std::string_view TextureName, ERHIAccess Access, std::optional<bool> Discard = {}) {
+						const auto Pass = std::ranges::find(Capture.Passes, PassName, &FRDGPassCapture::Name);
+						const auto Texture = std::ranges::find(Capture.Resources, TextureName, &FRDGResourceCapture::Name);
+						ASSERT_NE(Pass, Capture.Passes.end()) << PassName;
+						ASSERT_NE(Texture, Capture.Resources.end()) << TextureName;
+						EXPECT_EQ(Texture->TextureExtent, FIntPoint(34, 17));
+						EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const FRDGUseCapture& Use) {
+							return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Texture->ResourceId && Use.Access == Access
+								&& (!Discard || Use.bDiscard == *Discard);
+						})) << PassName << " / " << TextureName;
+					};
+					if (std::ranges::all_of(Family.GetViews(), [](const auto& Entry) { return Entry.Settings.Mode.RenderMode == ERenderMode::Lit; }))
+					{
+						// Capture.Passes lists the live passes in compiled execution order.
+						auto Next = Capture.Passes.begin();
+						for (const auto Stage : {"Scene.GBuffer", "Scene.ProductionDeferred", "Scene.PostProcess"})
+							for (size_t Index = 0; Index < Family.GetViews().size(); ++Index)
+							{
+								const auto Name = std::format("View[{}]/{}", Index, Stage);
+								Next = std::ranges::find(Next, Capture.Passes.end(), Name, &FRDGPassCapture::Name);
+								EXPECT_NE(Next, Capture.Passes.end()) << "Missing or out-of-order pass: " << Name;
+								if (Next != Capture.Passes.end()) ++Next;
+							}
+					}
+					bool bFirstDeferredView = true;
+					for (size_t Index = 0; Index < 2; ++Index)
+					{
+						const auto Scope = std::format("View[{}]/", Index);
+						const auto GeometryPass = Scope + (Family.GetViews()[Index].Settings.Mode.RenderMode == ERenderMode::Lit ? "Scene.GBuffer" : "Scene.Forward");
+						if (Family.GetViews()[Index].Settings.Mode.RenderMode == ERenderMode::Lit)
+						{
+							const auto LightingPass = Scope + "Scene.ProductionDeferred";
+							for (const auto Name : {"Scene.GBuffer.Material", "Scene.GBuffer.Normals", "Scene.GBuffer.Surface"})
+							{
+								ExpectUse(GeometryPass, Name, ERHIAccess::ColorAttachmentReadWrite, bFirstDeferredView);
+								ExpectUse(LightingPass, Name, ERHIAccess::GraphicsShaderRead);
+							}
+							ExpectUse(LightingPass, "Scene.Color", ERHIAccess::ColorAttachmentReadWrite);
+							bFirstDeferredView = false;
+						}
+						ExpectUse(GeometryPass, "Scene.Color", ERHIAccess::ColorAttachmentReadWrite);
+						ExpectUse(GeometryPass, "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
+						ExpectUse(Scope + "Scene.PostProcess", "Scene.Color", ERHIAccess::GraphicsShaderRead);
+						ExpectUse(Scope + "Scene.PostProcess", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite);
+					}
+					EXPECT_TRUE(std::ranges::none_of(Capture.Passes, [](const auto& P) { return P.Name.ends_with("EditorAssistance.CopyDepth"); }));
+					if (Family.GetViews()[1].EditorGrid.bVisible)
+						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
+				}
+				else ADD_FAILURE() << "Expected one shared family graph capture";
+				if (Outcome.Result == ERenderViewResult::Success)
+					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
+				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			};
+			Renderer.BeginRenderingViewFamily(Family);
+			FlushRenderingCommands();
+			EXPECT_EQ(Completions, 1u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			ASSERT_NE(Result->PrincipalAxes[0], Result->PrincipalAxes[1]);
+			for (size_t Row = 0; Row < 17; ++Row)
+				for (size_t Eye = 0; Eye < 2; ++Eye)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(Result->PrincipalAxes[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+
+			// A depth-tested overlay in the right rectangle must match its standalone render.
+			auto& GridView = Family.GetViews()[1];
+			GridView = MakePrincipalAxisView({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0}, 17, 17);
+			GridView.UnconstrainedViewRect = {17, 0, 17, 17};
+			GridView.ViewStateId = OtherState.GetId();
+			GridView.Settings.Mode.RenderMode = ERenderMode::Unlit;
+
+			GridView.ViewMatrix = GridView.ViewProjectionMatrix;
+			GridView.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+			GridView.ViewProjectionMatrix = GridView.ProjectionMatrix * GridView.ViewMatrix;
+			FByteBuffer Plain, WithGrid;
+			ASSERT_TRUE(Render(GridView, Plain));
+			GridView.EditorGrid.bVisible = true;
+			ASSERT_TRUE(Render(GridView, WithGrid));
+			EXPECT_NE(WithGrid, Plain);
+			Renderer.BeginRenderingViewFamily(Family);
+			FlushRenderingCommands();
+			EXPECT_EQ(Completions, 2u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+			{
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
+					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+					std::span(WithGrid).subspan(Row * 17 * 4, 17 * 4)));
+			}
+
+			// The GBuffer pass must load the same attachments written by the left forward view.
+			GridView.Settings.Mode.RenderMode = ERenderMode::Lit;
+			GridView.EditorGrid.bVisible = false;
+			GridView.AspectRatioConstraint = 0.5f;
+			GridView.ClearColor = {0.0625f, 0.25f, 0.5f, 1.f};
+			GridView.DepthConvention = ESceneDepthConvention::ReversedZ;
+			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 0.5, GridView.NearClipDistance,
+				GridView.FarClipDistance, GridView.DepthConvention, GridView.ProjectionMatrix));
+			GridView.ViewProjectionMatrix = GridView.ProjectionMatrix * GridView.ViewMatrix;
+			FByteBuffer Hybrid;
+			ASSERT_TRUE(RenderWithOptions(GridView, Hybrid, Family.Options, ERenderMode::Lit));
+			Renderer.BeginRenderingViewFamily(Family);
+			FlushRenderingCommands();
+			ASSERT_EQ(Completions, 3u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+			{
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
+					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+					std::span(Hybrid).subspan(Row * 17 * 4, 17 * 4)));
+			}
+
+			// Both cameras see the same opaque triangle at different positions in their rectangles.
+			const auto OriginalLeft = Family.GetViews()[0];
+			const FPrimitiveComponentId SplitTriangle(4);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, SplitTriangle, OcclusionComponent->CreateSceneProxy(),
+				glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
+			FDirectionalLightSceneData Sun;
+			Sun.Direction = {0, 0, -1};
+			Sun.Intensity = 1;
+			Sun.bCastShadows = false;
+			auto* SplitLight = PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(4), Sun);
+			ASSERT_NE(SplitLight, nullptr);
+			std::array<FByteBuffer, 2> References;
+			for (size_t Eye = 0; Eye < 2; ++Eye)
+			{
+				auto& Camera = Family.GetViews()[Eye];
+				const auto State = Camera.ViewStateId;
+				Camera = MakePrincipalAxisView(Directions[4], FVector3(Eye * 0.25, 0, 0), 17, 17);
+				Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
+				Camera.ViewMatrix = Camera.ViewProjectionMatrix;
+				Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+				Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
+				Camera.ViewStateId = State;
+				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
+				FSceneViewStatistics Stats;
+				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, false, &Stats));
+				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
+			}
+			EXPECT_NE(References[0], References[1]);
+			Renderer.BeginRenderingViewFamily(Family);
+			FlushRenderingCommands();
+			ASSERT_EQ(Completions, 4u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+				for (size_t Eye = 0; Eye < 2; ++Eye)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
+			FByteBuffer WithoutLight;
+			ASSERT_TRUE(RenderWithOptions(Family.GetViews()[1], WithoutLight, Family.Options, ERenderMode::Lit));
+			EXPECT_NE(WithoutLight, References[1]);
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
+			Family.GetViews()[0] = OriginalLeft;
+
+			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
+			Family.PrepareView = [&](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest&) {
+				if (Index == 1) InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::Forward});
+			};
+			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
+			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);
+			Family.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+				++Completions;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::RequiredEnvironmentUnavailable);
+				EXPECT_TRUE(Outcome.Statistics.empty());
+				InjectedFailure.reset();
+				FByteBuffer AfterFailure;
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, AfterFailure));
+				EXPECT_EQ(AfterFailure, SplitPixels);
+				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				SplitTarget = {};
+			};
+			Renderer.BeginRenderingViewFamily(std::move(Family));
+			FlushRenderingCommands();
+			EXPECT_EQ(Completions, 5u);
 		}
 		Durin::FSceneView StatefulView =
 			MakePrincipalAxisView(Directions[0], {}, 17, 17);

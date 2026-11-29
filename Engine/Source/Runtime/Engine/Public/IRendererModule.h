@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "EngineAPI.h"
 #include "SceneOwnership.h"
 #include "HitProxy.h"
 #include "SceneView.h"
@@ -40,10 +41,43 @@ namespace Durin
 		FRDGCapture* Capture = nullptr;
 	};
 
+	struct FSceneViewFamilyResult
+	{
+		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
+		std::vector<FSceneViewStatistics> Statistics;
+		std::vector<std::shared_ptr<FRDGCapture>> Captures;
+	};
+
+	ENGINE_API auto AddSceneView(FSceneViewInitOptions InitOptions) -> void;
+
+	// Moved into the render queue. Scene destruction is ordered behind submitted families.
+	struct FSceneViewFamily
+	{
+		FSceneInterface* Scene = nullptr;
+		// Each view submits its UnconstrainedViewRect in output pixels. A zero rectangle
+		// on a singleton selects the entire acquired output. InitViews computes ViewRect.
+		auto GetViews() -> std::span<FSceneView> { return Views; }
+		auto GetViews() const -> std::span<const FSceneView> { return Views; }
+		FSceneViewRenderOptions Options;
+		bool bPresentOutput = false;
+		bool bCollectStatistics = false;
+		bool bCaptureGraph = false;
+		// Output owner acquires and releases the target exactly once on the render thread.
+		std::function<FTextureRHIRef(FRHICommandListImmediate&)> AcquireOutput;
+		std::function<void(FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult)> FinishOutput;
+		std::function<void(FRHICommandListImmediate&, size_t, const FSceneViewRenderRequest&)> PrepareView;
+
+	private:
+		friend ENGINE_API auto AddSceneView(FSceneViewInitOptions) -> void;
+		std::vector<FSceneView> Views;
+	};
+
 	// Defines scene ownership and frame rendering services exposed by the renderer module.
 	class IRendererModule : public IModuleInterface
 	{
 	public:
+		// Game thread submission. Completion is delivered on the render thread.
+		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family) -> void;
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }
 		virtual auto SetPreparationSettings(const FRendererPreparationSettings&) -> bool { return false; }
@@ -70,7 +104,12 @@ namespace Durin
 		{ Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed); return Preparation.GetProgress(); }
 		// Draw ready components and selected feature fallbacks. Capture owners first
 		// wait through PrepareViewResources; Capture requests a graph snapshot only.
-		virtual auto RenderView(FRHICommandListImmediate& CommandList,
-			const FSceneViewRenderRequest& Request) -> ERenderViewResult = 0;
+		ENGINE_API auto RenderView(FRHICommandListImmediate& CommandList,
+			const FSceneViewRenderRequest& Request) -> ERenderViewResult;
+	protected:
+		virtual auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
+			const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult = 0;
+	private:
+		auto SubmitFamily_RenderThread(FRHICommandListImmediate& Commands, FSceneViewFamily& Family) -> void;
 	};
 }

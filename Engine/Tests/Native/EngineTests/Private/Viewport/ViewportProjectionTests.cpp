@@ -96,8 +96,8 @@ TEST(FLevelEditorViewportClientTests, FocusesTheSelectedActorFromViewportInput)
 TEST(FSceneViewProjectionTests, ProjectsAndBuildsRayFromSceneView)
 {
 	Durin::FSceneView View;
-	View.ViewportWidth = 800;
-	View.ViewportHeight = 600;
+	View.ViewRect.Width = 800;
+	View.ViewRect.Height = 600;
 	View.ViewProjectionMatrix = Durin::FMatrix(1.0);
 	Durin::FVector2f ViewportPosition;
 	ASSERT_TRUE(Durin::SceneViewProjection::ProjectWorldToViewport(View, {0.0, 0.0, 0.5}, ViewportPosition));

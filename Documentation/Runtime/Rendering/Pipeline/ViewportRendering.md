@@ -26,13 +26,42 @@ Engine scene viewport by the runtime or editor composition owner.
 
 The renderer's `BeginFrame_RenderThread` runs inside the active RHI frame before
 views, even when no scene requires an update. It advances shared retirement and
-preparation maintenance as well as world-driven sky work. Both
-`PrepareViewResources` and `RenderView` consume `FSceneViewRenderRequest`, carrying
-the same scene, view, output, presentation policy and options. SceneViewport
-passes its preparation observer through one `RenderView` call, which prepares
-and draws the current view without a second complete traversal. Scene/output and
-optional observation pointers are borrowed for the synchronous render-thread
-call; recorded work retains its own resource references.
+preparation maintenance as well as world-driven sky work.
+
+The game thread moves a populated `FSceneViewFamily` into
+`IRendererModule::BeginRenderingViewFamily`. Its views share a scene, render
+options and output. `AddSceneView` constructs a view in the destination family from
+`FSceneViewInitOptions`. Supply the camera's world-space location, view and
+projection matrices, persistent view state and `UnconstrainedViewRect` in output
+pixels. The constructor computes world-to-clip as projection times view. The family stores the initialized view
+by value, so a queued copy or move preserves membership. A single view with a zero rectangle
+fills the acquired target. Explicit rectangles must fit the target and be
+disjoint. Persistent view identities must be distinct.
+A viewport client can implement `CalcSceneViewFamily` to supply split views.
+The default viewport builder uses the existing client or active camera.
+
+The render thread acquires the output once and executes one RDG for the family.
+The family allocates one HDR scene-color texture and one depth texture at the
+output extent. Forward and GBuffer passes load these attachments and draw in
+the view's fitted rectangle. The family clears both attachments once and draws
+rectangle clears for views with a different background color or depth convention.
+The family submits every deferred view's GBuffer base pass before the first
+view's deferred lighting pass. After all views finish scene color, each view's
+final post-process pass samples its rectangle and writes directly to the
+corresponding rectangle on the shared output. The first view clears the output
+attachment and subsequent views load it. Editor overlays bind the family depth
+attachment directly.
+All views must finish scene color successfully before any pass writes the shared
+output. A scene-color failure preserves the previous output pixels.
+
+The output owner receives one completion and the requested statistics in view
+order. Each capture entry references the same family graph. Split-view pass
+names carry a view index. The viewport diagnostics panel displays the first
+view. Window presentation and its receipt follow completion. Scene lifetime must extend through queued rendering.
+
+Strict captures can pump `PrepareViewResources` until ready before calling
+`RenderView` on the render thread. Interactive viewports can pump a requested
+preparation and still draw available components in that frame.
 
 ## Ownership
 
@@ -76,8 +105,8 @@ scene abstraction. See
 [Renderer Scene Representation](../Scene/SceneRepresentation.md) for its identity,
 ownership, and mutation contracts.
 
-`FSceneRenderingService` submits views over that scene through per-attempt
-`FSceneRenderer` instances. Its preparation, feature
+`FSceneRenderingService` submits each view family over that scene through one
+`FSceneRenderer`. Its preparation, feature
 composition, and transient resources are owned by
 [Renderer Frame Preparation](RendererFramePreparation.md); fixed non-Material
 shader maps are owned by [Global Shaders](../Shaders/GlobalShaders.md).
@@ -410,7 +439,7 @@ publishes an unavailable capture instead of retaining misleading stale data.
 
 The Level Editor camera preview uses this auxiliary path. Selecting an actor with a camera component supplies a camera-backed `FViewportClient`; the resulting target follows the camera's reflected aspect-ratio mode and is drawn as a non-interactive overlay in the main scene panel. The preview stays dormant when no camera is selected, the panel is hidden, or PIE owns the active scene.
 
-Camera aspect ratios support viewport-driven framing, common fixed presets, and a custom numeric ratio. Fixed ratios produce a centered content rectangle inside a mismatched output target. The scene pass clears the complete target first, so the unused area remains black instead of stretching the camera image. `FSceneView::ViewportX/Y/Width/Height` describe this content rectangle and must be respected by projection helpers and renderer viewport/scissor setup.
+Camera aspect ratios support viewport-driven framing, common fixed presets, and a custom numeric ratio. Fixed ratios produce a centered content rectangle inside a mismatched output target. Each view clears its assigned `UnconstrainedViewRect`, including any bars. Projection, scene drawing and scissor setup use the fitted `ViewRect` in target pixels.
 
 Perspective scene views use the shared finite-far reversed-Z projection
 builder. `FSceneView` carries the depth convention and validated near/far

@@ -86,7 +86,7 @@ namespace Durin
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Output);
 					FSceneView View;
-					View.ViewportWidth = 32; View.ViewportHeight = 32;
+					View.ViewRect.Width = 32; View.ViewRect.Height = 32;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.PostProcess.bEnableFXAA = FXAA;
 					View.Settings.PostProcess.bEnableBloom = Bloom;
@@ -109,8 +109,8 @@ namespace Durin
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 					Renderer.BeginFrame_RenderThread(Commands);
 					FSceneView View;
-					View.ViewportWidth = 32;
-					View.ViewportHeight = 32;
+					View.ViewRect.Width = 32;
+					View.ViewRect.Height = 32;
 					View.ClearColor = {Brightness, Brightness, Brightness, 1.0f};
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.PostProcess.bEnableFXAA = FXAA;

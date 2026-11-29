@@ -124,8 +124,8 @@ namespace Durin
 
 	static auto ProjectBounds(const FSceneView& View, const FMatrix& Matrix, const FBox& Bounds, uint32 Width, uint32 Height) -> FHZBProjectedBounds
 	{
-		if (!Width || !Height || Width > MaxExtent || Height > MaxExtent || !View.ViewportWidth || !View.ViewportHeight
-			|| uint64(View.ViewportX) + View.ViewportWidth > Width || uint64(View.ViewportY) + View.ViewportHeight > Height
+		if (!Width || !Height || Width > MaxExtent || Height > MaxExtent || !View.ViewRect.Width || !View.ViewRect.Height
+			|| uint64(View.ViewRect.X) + View.ViewRect.Width > Width || uint64(View.ViewRect.Y) + View.ViewRect.Height > Height
 			|| !Bounds.bIsValid
 			|| !Math::IsFinite(Bounds.Min) || !Math::IsFinite(Bounds.Max) || glm::any(glm::greaterThan(Bounds.Min, Bounds.Max))) return {};
 		const bool bReversed = View.DepthConvention == ESceneDepthConvention::ReversedZ;
@@ -147,7 +147,7 @@ namespace Durin
 			Max = glm::max(Max, FVector2(Ndc));
 			Nearest = bReversed ? std::max(Nearest, Ndc.z) : std::min(Nearest, Ndc.z);
 		}
-		const FVector2 Extent(View.ViewportWidth, View.ViewportHeight), Origin(View.ViewportX, View.ViewportY);
+		const FVector2 Extent(View.ViewRect.Width, View.ViewRect.Height), Origin(View.ViewRect.X, View.ViewRect.Y);
 		const auto First = glm::floor(Origin + (Min * 0.5 + 0.5) * Extent) - 1.0;
 		const auto Last = glm::ceil(Origin + (Max * 0.5 + 0.5) * Extent) + 1.0;
 		if (glm::any(glm::lessThan(First, Origin)) || glm::any(glm::greaterThanEqual(Last, Origin + Extent))) return {};
@@ -236,7 +236,7 @@ namespace Durin
 		LastRenderTime = RealTimeSeconds;
 		LastFrame = Frame;
 		const FOcclusionViewKey Key{Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), Generation, View.ViewMatrix,
-			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance}, View.ViewLocation, {View.ViewportX, View.ViewportY, View.ViewportWidth, View.ViewportHeight},
+			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance}, View.ViewLocation, {View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height},
 			Width, Height, View.DepthConvention, View.Settings.Mode.LODMode};
 		const bool SameMembers = CurrentBatch && CurrentBatch->MapCandidates(Candidates, CandidateOrder);
 		if (!SameMembers)

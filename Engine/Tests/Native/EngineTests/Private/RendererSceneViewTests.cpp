@@ -381,28 +381,28 @@ namespace Durin
 	TEST(FRendererSceneViewTests, UnconstrainedViewsFitIndependentOutputs)
 	{
 		FSceneView View;
-		View.ViewportX = 11;
-		View.ViewportY = 13;
-		View.ViewportWidth = 17;
-		View.ViewportHeight = 19;
+		View.ViewRect.X = 11;
+		View.ViewRect.Y = 13;
+		View.ViewRect.Width = 17;
+		View.ViewRect.Height = 19;
 
-		const FSceneView MainView =
-			FitSceneViewToOutput(View, 800, 600);
-		const FSceneView AuxiliaryView =
-			FitSceneViewToOutput(View, 320, 180);
+		FSceneView MainView = View;
+		MainView.SetViewRectangle({0, 0, 800, 600});
+		FSceneView AuxiliaryView = View;
+		AuxiliaryView.SetViewRectangle({0, 0, 320, 180});
 
-		EXPECT_EQ(MainView.ViewportX, 0u);
-		EXPECT_EQ(MainView.ViewportY, 0u);
-		EXPECT_EQ(MainView.ViewportWidth, 800u);
-		EXPECT_EQ(MainView.ViewportHeight, 600u);
-		EXPECT_EQ(AuxiliaryView.ViewportX, 0u);
-		EXPECT_EQ(AuxiliaryView.ViewportY, 0u);
-		EXPECT_EQ(AuxiliaryView.ViewportWidth, 320u);
-		EXPECT_EQ(AuxiliaryView.ViewportHeight, 180u);
-		EXPECT_EQ(View.ViewportX, 11u);
-		EXPECT_EQ(View.ViewportY, 13u);
-		EXPECT_EQ(View.ViewportWidth, 17u);
-		EXPECT_EQ(View.ViewportHeight, 19u);
+		EXPECT_EQ(MainView.ViewRect.X, 0u);
+		EXPECT_EQ(MainView.ViewRect.Y, 0u);
+		EXPECT_EQ(MainView.ViewRect.Width, 800u);
+		EXPECT_EQ(MainView.ViewRect.Height, 600u);
+		EXPECT_EQ(AuxiliaryView.ViewRect.X, 0u);
+		EXPECT_EQ(AuxiliaryView.ViewRect.Y, 0u);
+		EXPECT_EQ(AuxiliaryView.ViewRect.Width, 320u);
+		EXPECT_EQ(AuxiliaryView.ViewRect.Height, 180u);
+		EXPECT_EQ(View.ViewRect.X, 11u);
+		EXPECT_EQ(View.ViewRect.Y, 13u);
+		EXPECT_EQ(View.ViewRect.Width, 17u);
+		EXPECT_EQ(View.ViewRect.Height, 19u);
 	}
 
 	TEST(FRendererSceneViewTests, TranslucentSortPolicyFollowsProjectionAndOverrides)
@@ -496,23 +496,24 @@ namespace Durin
 	{
 		FSceneView WideView;
 		WideView.AspectRatioConstraint = 16.0f / 9.0f;
-		const FSceneView WideResult =
-			FitSceneViewToOutput(WideView, 800, 600);
+		FSceneView WideResult = WideView;
+		WideResult.SetViewRectangle({0, 0, 800, 600});
 
-		EXPECT_EQ(WideResult.ViewportX, 0u);
-		EXPECT_EQ(WideResult.ViewportY, 75u);
-		EXPECT_EQ(WideResult.ViewportWidth, 800u);
-		EXPECT_EQ(WideResult.ViewportHeight, 450u);
+		EXPECT_EQ(WideResult.ViewRect.X, 0u);
+		EXPECT_EQ(WideResult.ViewRect.Y, 75u);
+		EXPECT_EQ(WideResult.ViewRect.Width, 800u);
+		EXPECT_EQ(WideResult.ViewRect.Height, 450u);
 
 		FSceneView TallView;
 		TallView.AspectRatioConstraint = 0.5f;
-		const FSceneView TallResult =
-			FitSceneViewToOutput(TallView, 800, 600);
+		FSceneView TallResult = TallView;
+		TallResult.SetViewRectangle({19, 11, 800, 600});
 
-		EXPECT_EQ(TallResult.ViewportX, 250u);
-		EXPECT_EQ(TallResult.ViewportY, 0u);
-		EXPECT_EQ(TallResult.ViewportWidth, 300u);
-		EXPECT_EQ(TallResult.ViewportHeight, 600u);
+		EXPECT_EQ(TallResult.UnconstrainedViewRect, (FSceneViewRect{19, 11, 800, 600}));
+		EXPECT_EQ(TallResult.ViewRect.X, 269u);
+		EXPECT_EQ(TallResult.ViewRect.Y, 11u);
+		EXPECT_EQ(TallResult.ViewRect.Width, 300u);
+		EXPECT_EQ(TallResult.ViewRect.Height, 600u);
 	}
 
 	TEST(FRendererSceneViewTests, ProjectionGoldensUseForwardXAndOrdinaryZeroToOneDepth)
@@ -578,8 +579,8 @@ namespace Durin
 			ESceneDepthConvention::ReversedZ, View.ProjectionMatrix));
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		View.DepthConvention = ESceneDepthConvention::ReversedZ;
-		View.ViewportWidth = 1920;
-		View.ViewportHeight = 1080;
+		View.ViewRect.Width = 1920;
+		View.ViewRect.Height = 1080;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {-0.5, -0.5, -1.0};
 		Light.Intensity = 1.0f;
@@ -618,8 +619,8 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		View.Settings.DirectionalShadow.Candidate =
 			EDirectionalShadowCandidate::SingleMap;
-		View.ViewportWidth = 1920;
-		View.ViewportHeight = 1080;
+		View.ViewRect.Width = 1920;
+		View.ViewRect.Height = 1080;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
 		Light.Intensity = 1.0f;
@@ -630,7 +631,7 @@ namespace Durin
 		EXPECT_EQ(Shadow.LightId.Value, 7u);
 		ASSERT_EQ(Shadow.CascadeCount, 1u);
 		const auto& Cascade = Shadow.Cascades[0];
-		EXPECT_EQ(Cascade.CasterView.ViewportWidth, DirectionalShadowResolution);
+		EXPECT_EQ(Cascade.CasterView.ViewRect.Width, DirectionalShadowResolution);
 		EXPECT_EQ(Cascade.CasterView.Settings.Mode.RasterMode, ERasterMode::Solid);
 		EXPECT_TRUE(Math::IsFinite(Cascade.WorldToShadowMatrix));
 		EXPECT_GT(Cascade.TexelWorldSize.x, 0.0);
@@ -666,8 +667,8 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		View.Settings.DirectionalShadow.Candidate =
 			EDirectionalShadowCandidate::SingleMap;
-		View.ViewportWidth = 800;
-		View.ViewportHeight = 400;
+		View.ViewRect.Width = 800;
+		View.ViewRect.Height = 400;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {-0.5, -0.5, -1.0};
 		Light.Intensity = 1.0f;
@@ -838,8 +839,8 @@ namespace Durin
 			for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
 			{
 				const auto& Cascade = Shadow.Cascades[Index];
-				EXPECT_EQ(Cascade.CasterView.ViewportWidth, 1024u);
-				EXPECT_EQ(Cascade.CasterView.ViewportHeight, 1024u);
+				EXPECT_EQ(Cascade.CasterView.ViewRect.Width, 1024u);
+				EXPECT_EQ(Cascade.CasterView.ViewRect.Height, 1024u);
 				EXPECT_FLOAT_EQ(Uniform.DirectionalShadow.Cascades[Index].Filter.x, 1.0f / 1024.0f);
 				EXPECT_FLOAT_EQ(Uniform.DirectionalShadow.Cascades[Index].ValidRegion.x, 2.0f / 1024.0f);
 			}
@@ -923,8 +924,8 @@ namespace Durin
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewportWidth = 64;
-		View.ViewportHeight = 64;
+		View.ViewRect.Width = 64;
+		View.ViewRect.Height = 64;
 		FPreparedLightView Lights;
 		FPreparedDirectionalLight Light;
 		Light.Id = FLightComponentId(4);
@@ -963,8 +964,8 @@ namespace Durin
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewportWidth = 64;
-		View.ViewportHeight = 64;
+		View.ViewRect.Width = 64;
+		View.ViewRect.Height = 64;
 		FPreparedLightView Lights;
 		FPreparedDirectionalLight Light;
 		Light.Id = FLightComponentId(4);
@@ -1041,8 +1042,8 @@ namespace Durin
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewportWidth = 64;
-		View.ViewportHeight = 64;
+		View.ViewRect.Width = 64;
+		View.ViewRect.Height = 64;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
 		FPreparedDirectionalShadowView First;
@@ -1074,8 +1075,8 @@ namespace Durin
 		FSceneView View;
 		View.ProjectionMatrix = MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewportWidth = 64;
-		View.ViewportHeight = 64;
+		View.ViewRect.Width = 64;
+		View.ViewRect.Height = 64;
 		FDirectionalLightSceneData Light;
 		Light.Direction = {0.0, 0.0, -1.0};
 
@@ -1179,13 +1180,13 @@ namespace Durin
 			MakePerspectiveProjection(90.0, 2.0, 1.0, 11.0);
 		PerspectiveView.ViewProjectionMatrix =
 			PerspectiveView.ProjectionMatrix;
-		PerspectiveView.ViewportWidth = 1600;
-		PerspectiveView.ViewportHeight = 800;
+		PerspectiveView.ViewRect.Width = 1600;
+		PerspectiveView.ViewRect.Height = 800;
 		const FBox PerspectiveBounds({5.0, -1.0, -1.0}, {5.0, 1.0, 1.0});
 		const FProjectedScreenSizeResult LargeOutput =
 			ComputeProjectedScreenSize(PerspectiveView, PerspectiveBounds);
-		PerspectiveView.ViewportWidth = 800;
-		PerspectiveView.ViewportHeight = 400;
+		PerspectiveView.ViewRect.Width = 800;
+		PerspectiveView.ViewRect.Height = 400;
 		const FProjectedScreenSizeResult SmallOutput =
 			ComputeProjectedScreenSize(PerspectiveView, PerspectiveBounds);
 		ASSERT_EQ(LargeOutput.Status, EProjectedScreenSizeStatus::Valid);
@@ -1200,8 +1201,8 @@ namespace Durin
 			MakeOrthographicProjection(2.0, 1.0, 1.0, 11.0);
 		OrthographicView.ViewProjectionMatrix =
 			OrthographicView.ProjectionMatrix;
-		OrthographicView.ViewportWidth = 1600;
-		OrthographicView.ViewportHeight = 800;
+		OrthographicView.ViewRect.Width = 1600;
+		OrthographicView.ViewRect.Height = 800;
 		const FProjectedScreenSizeResult OrthographicSize =
 			ComputeProjectedScreenSize(
 				OrthographicView,
@@ -1222,8 +1223,8 @@ namespace Durin
 	TEST(FRendererSceneViewTests, OrthographicBoxProjectionPreservesCornerSizeAndNearPlane)
 	{
 		FSceneView View;
-		View.ViewportWidth = 1600;
-		View.ViewportHeight = 900;
+		View.ViewRect.Width = 1600;
+		View.ViewRect.Height = 900;
 		View.ProjectionMatrix = FMatrix(1.0);
 		View.ViewProjectionMatrix = FMatrix(1.0);
 		const auto Check = [&](const FBox& Box) {
@@ -1263,7 +1264,7 @@ namespace Durin
 		// can round away in the reference even with finite world bounds.
 		View.ViewProjectionMatrix[3][0] = 1.0e16;
 		Check(FBox({0.0, 0.0, 0.5}, {1.0, 0.0, 0.5}));
-		View.ViewportWidth = 0;
+		View.ViewRect.Width = 0;
 		Check(FBox({0.0, 0.0, 0.5}, {1.0, 1.0, 0.5}));
 	}
 

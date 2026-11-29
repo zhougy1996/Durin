@@ -985,11 +985,15 @@ namespace Durin
 		if (Transition.Range.FirstArrayLayer > Transition.Texture->GetArraySize()
 			|| Transition.Range.NumArrayLayers > Transition.Texture->GetArraySize() - Transition.Range.FirstArrayLayer)
 			return std::unexpected(ERHITextureTransitionError::LayerOutOfBounds);
-		if (!IsValidAccessShape(Transition.ExpectedBefore, true)
+		const bool FromTracked = Transition.ExpectedBefore == ERHIAccess::Tracked;
+		if (FromTracked && (Transition.Range.NumMips != 1 || Transition.Range.NumArrayLayers != 1
+			|| !std::has_single_bit(static_cast<uint8>(Transition.Range.Aspects)) || Transition.bDiscardContents))
+			return std::unexpected(ERHITextureTransitionError::InvalidAccess);
+		if ((!FromTracked && !IsValidAccessShape(Transition.ExpectedBefore, true))
 			|| !IsValidAccessShape(Transition.RequiredAfter, false))
 			return std::unexpected(ERHITextureTransitionError::InvalidAccess);
 		ERHITextureLayout IgnoredLayout;
-		if (!GetTextureLayoutForAccess(Transition.ExpectedBefore, IgnoredLayout)
+		if ((!FromTracked && !GetTextureLayoutForAccess(Transition.ExpectedBefore, IgnoredLayout))
 			|| !GetTextureLayoutForAccess(Transition.RequiredAfter, IgnoredLayout))
 			return std::unexpected(ERHITextureTransitionError::IndeterminateLayout);
 		if (!TextureUsageAdmits(*Transition.Texture, Transition.ExpectedBefore)
@@ -1272,11 +1276,11 @@ namespace Durin
 			uint32 FirstLayer,
 			uint32 NumLayers,
 			const FRHITextureOffset3D& Offset,
-			const FRHITextureExtent3D& Extent) -> std::expected<void, ERHITextureCopyRegionError>
+			const FRHITextureExtent3D& Extent, bool bTextureToTexture) -> std::expected<void, ERHITextureCopyRegionError>
 		{
 			if (!IsSingleCopyAspect(Aspect) || !EnumHasAllFlags(GetTextureAspects(Texture.GetFormat()), Aspect))
 				return std::unexpected(ERHITextureCopyRegionError::UnsupportedAspect);
-			if (Aspect != ERHITextureAspect::Color)
+			if (Aspect != ERHITextureAspect::Color && !(bTextureToTexture && Texture.GetFormat() == EPixelFormat::D32))
 				return std::unexpected(ERHITextureCopyRegionError::UnsupportedDepthStencil);
 			if (Mip >= Texture.GetNumMips()) return std::unexpected(ERHITextureCopyRegionError::MipOutOfBounds);
 			if (NumLayers == 0 || FirstLayer > Texture.GetArraySize()
@@ -1437,7 +1441,7 @@ namespace Durin
 			const auto& Region = Regions[Index];
 			if (auto Validation = ValidateCopyTextureRegion(*Texture, Region.TextureAspect, Region.TextureMip,
 				Region.TextureFirstArrayLayer, Region.TextureNumArrayLayers,
-				Region.TextureOffset, Region.TextureExtent); !Validation)
+				Region.TextureOffset, Region.TextureExtent, false); !Validation)
 			{
 				return std::unexpected(FRHIBufferTextureCopyError{Validation.error(), static_cast<uint32>(Index)});
 			}
@@ -1499,10 +1503,10 @@ namespace Durin
 				return std::unexpected(FRHITextureCopyError{ERHITextureCopyError::AspectMismatch, static_cast<uint32>(Index)});
 			if (!(Validation = ValidateCopyTextureRegion(*Source, Region.SourceAspect, Region.SourceMip,
 				Region.SourceFirstArrayLayer, Region.NumArrayLayers,
-				Region.SourceOffset, Region.Extent))
+				Region.SourceOffset, Region.Extent, true))
 				|| !(Validation = ValidateCopyTextureRegion(*Destination, Region.DestinationAspect,
 					Region.DestinationMip, Region.DestinationFirstArrayLayer,
-					Region.NumArrayLayers, Region.DestinationOffset, Region.Extent)))
+					Region.NumArrayLayers, Region.DestinationOffset, Region.Extent, true)))
 			{
 				return std::unexpected(FRHITextureCopyError{Validation.error(), static_cast<uint32>(Index)});
 			}

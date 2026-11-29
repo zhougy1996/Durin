@@ -173,7 +173,7 @@ namespace Durin
 		switch (Code)
 		{
 		case ERHITextureCopyRegionError::UnsupportedAspect: return "Texture copy aspect is unsupported by the texture format.";
-		case ERHITextureCopyRegionError::UnsupportedDepthStencil: return "Depth and stencil copies are deferred by the current transfer contract.";
+		case ERHITextureCopyRegionError::UnsupportedDepthStencil: return "Depth transfers require a D32 texture-to-texture copy.";
 		case ERHITextureCopyRegionError::MipOutOfBounds: return "Texture copy mip exceeds the texture.";
 		case ERHITextureCopyRegionError::LayerOutOfBounds: return "Texture copy layer range exceeds the texture.";
 		case ERHITextureCopyRegionError::NegativeOffset: return "Texture copy offsets must be nonnegative.";

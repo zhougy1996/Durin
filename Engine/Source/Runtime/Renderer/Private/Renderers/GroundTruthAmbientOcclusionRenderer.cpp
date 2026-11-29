@@ -1,4 +1,5 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -254,8 +255,8 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		if (Targets.Raw == nullptr || Normals == nullptr || Surface == nullptr
-			|| Depth == nullptr || View.ViewportWidth == 0
-			|| View.ViewportHeight == 0
+			|| Depth == nullptr || View.ViewRect.Width == 0
+			|| View.ViewRect.Height == 0
 			|| (Targets.Quality
 					== EGroundTruthAmbientOcclusionQuality::HalfResolution
 				&& Targets.Selector == nullptr))
@@ -295,13 +296,13 @@ namespace Durin
 			}
 		}
 		Uniform.Viewport = {
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(View.ViewportWidth),
-			static_cast<float>(View.ViewportHeight)};
+			static_cast<float>(View.ViewRect.X),
+			static_cast<float>(View.ViewRect.Y),
+			static_cast<float>(View.ViewRect.Width),
+			static_cast<float>(View.ViewRect.Height)};
 		const FRectangle HalfViewport = MapFullRectangleToHalf({
-			View.ViewportX, View.ViewportY,
-			View.ViewportWidth, View.ViewportHeight});
+			View.ViewRect.X, View.ViewRect.Y,
+			View.ViewRect.Width, View.ViewRect.Height});
 		Uniform.HalfViewport = {
 			static_cast<float>(HalfViewport.X),
 			static_cast<float>(HalfViewport.Y),
@@ -313,8 +314,8 @@ namespace Durin
 		if (ViewUniform.Buffer == nullptr || ViewUniform.Size != sizeof(Uniform))
 			return false;
 		const FRectangle RenderViewport = bHalf ? HalfViewport : FRectangle{
-			View.ViewportX, View.ViewportY,
-			View.ViewportWidth, View.ViewportHeight};
+			View.ViewRect.X, View.ViewRect.Y,
+			View.ViewRect.Width, View.ViewRect.Height};
 		if (bHalf)
 		{
 			FRHIRenderPassInfo SelectorPassInfo{};
@@ -411,7 +412,7 @@ namespace Durin
 		check(!CommandList.IsInsideRenderPass());
 		if (Targets.Raw == nullptr || Targets.Scratch == nullptr
 			|| Normals == nullptr || Surface == nullptr || Depth == nullptr
-			|| View.ViewportWidth == 0 || View.ViewportHeight == 0
+			|| View.ViewRect.Width == 0 || View.ViewRect.Height == 0
 			|| (Targets.Quality
 					== EGroundTruthAmbientOcclusionQuality::HalfResolution
 				&& Targets.Selector == nullptr))
@@ -445,21 +446,21 @@ namespace Durin
 			}
 		}
 		Uniform.Viewport = {
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(View.ViewportWidth),
-			static_cast<float>(View.ViewportHeight)};
+			static_cast<float>(View.ViewRect.X),
+			static_cast<float>(View.ViewRect.Y),
+			static_cast<float>(View.ViewRect.Width),
+			static_cast<float>(View.ViewRect.Height)};
 		const FRectangle HalfViewport = MapFullRectangleToHalf({
-			View.ViewportX, View.ViewportY,
-			View.ViewportWidth, View.ViewportHeight});
+			View.ViewRect.X, View.ViewRect.Y,
+			View.ViewRect.Width, View.ViewRect.Height});
 		Uniform.HalfViewport = {
 			static_cast<float>(HalfViewport.X),
 			static_cast<float>(HalfViewport.Y),
 			static_cast<float>(HalfViewport.Width),
 			static_cast<float>(HalfViewport.Height)};
 		const FRectangle RenderViewport = bHalf ? HalfViewport : FRectangle{
-			View.ViewportX, View.ViewportY,
-			View.ViewportWidth, View.ViewportHeight};
+			View.ViewRect.X, View.ViewRect.Y,
+			View.ViewRect.Width, View.ViewRect.Height};
 
 		auto RenderDirection = [&](FRHITexture* Input, FRHITexture* Output,
 			float DirectionX, float DirectionY, const char* PassName) {
@@ -545,7 +546,7 @@ namespace Durin
 		if (Targets.Raw == nullptr || Targets.Selector == nullptr
 			|| Targets.Resolved == nullptr || Normals == nullptr
 			|| Surface == nullptr || Depth == nullptr
-			|| View.ViewportWidth == 0 || View.ViewportHeight == 0)
+			|| View.ViewRect.Width == 0 || View.ViewRect.Height == 0)
 			return false;
 		if (!EnsureGeometry_RenderThread(CommandList)) return false;
 		const auto& Map = GetGlobalShaderMap();
@@ -565,13 +566,13 @@ namespace Durin
 			}
 		}
 		Uniform.Viewport = {
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(View.ViewportWidth),
-			static_cast<float>(View.ViewportHeight)};
+			static_cast<float>(View.ViewRect.X),
+			static_cast<float>(View.ViewRect.Y),
+			static_cast<float>(View.ViewRect.Width),
+			static_cast<float>(View.ViewRect.Height)};
 		const FRectangle HalfViewport = MapFullRectangleToHalf({
-			View.ViewportX, View.ViewportY,
-			View.ViewportWidth, View.ViewportHeight});
+			View.ViewRect.X, View.ViewRect.Y,
+			View.ViewRect.Width, View.ViewRect.Height});
 		Uniform.HalfViewport = {
 			static_cast<float>(HalfViewport.X),
 			static_cast<float>(HalfViewport.Y),
@@ -593,16 +594,7 @@ namespace Durin
 		CommandList.BeginRenderPass(
 			PassInfo, "GroundTruthAmbientOcclusionResolvePass");
 		SetGraphicsPipelineState(CommandList, Pipeline);
-		CommandList.SetViewport(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY), 0.0f,
-			static_cast<float>(View.ViewportX + View.ViewportWidth),
-			static_cast<float>(View.ViewportY + View.ViewportHeight), 1.0f);
-		CommandList.SetScissor(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(View.ViewportWidth),
-			static_cast<float>(View.ViewportHeight));
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		CommandList.BindVertexBuffer(0,
 			FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 		CommandList.BindIndexBuffer(

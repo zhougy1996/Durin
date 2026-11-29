@@ -1,4 +1,5 @@
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/GBufferDebugRenderer.h"
 #include "RDG/RDG.h"
@@ -10,7 +11,6 @@
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 
@@ -26,9 +26,7 @@ namespace Durin
 			FResolvedSceneResources& Resolved,
 			FSceneRenderTelemetry& Telemetry,
 			FStaticMeshRenderer& StaticMeshRenderer,
-			FRHITexture* SceneDepth,
-			FRHITexture* SceneColor,
-			const FGBufferRenderer::FTargets* GBufferTargets,
+			FRHIRenderPassInfo& GBufferPassInfo,
 			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
@@ -46,18 +44,8 @@ namespace Durin
 				FGBufferPassParameters, decltype(Completion),
 				FGBufferPassResult>("Completion",
 					offsetof(FGBufferPassParameters, Completion)),
-			MakeRDGAttachmentMetadata<FGBufferPassParameters, decltype(Colors)>(
-				"Colors",
-				offsetof(FGBufferPassParameters, Colors),
-				ERHIRenderTargetLoadAction::Clear,
-				ERHIRenderTargetStoreAction::Store,
-				ERHIAccess::GraphicsShaderRead),
-			MakeRDGAttachmentMetadata<FGBufferPassParameters, decltype(Depth)>(
-				"Depth",
-				offsetof(FGBufferPassParameters, Depth),
-				ERHIRenderTargetLoadAction::Clear,
-				ERHIRenderTargetStoreAction::Store,
-				ERHIAccess::GraphicsShaderRead),
+			MakeRDGColorAttachmentBindingMetadata<FGBufferPassParameters, decltype(Colors)>("Colors", offsetof(FGBufferPassParameters, Colors)),
+			MakeRDGDepthStencilAttachmentBindingMetadata<FGBufferPassParameters, decltype(Depth)>("Depth", offsetof(FGBufferPassParameters, Depth)),
 			MakeRDGNestedParameterMemberMetadata<FGBufferPassParameters, decltype(InstanceCulling)>("InstanceCulling", offsetof(FGBufferPassParameters, InstanceCulling), FInstanceCullingDrawParams::GetRDGParametersMetadata()),
 		};
 		static const auto Metadata =
@@ -65,6 +53,26 @@ namespace Durin
 				"FGBufferPassParameters", Members);
 		return &Metadata;
 	}
+
+	struct FGBufferCaptureParameters final
+	{
+		std::array<FRDGTextureParameter, 3> Colors;
+		FRDGTextureParameter SceneColor, Depth;
+		std::optional<FRDGTextureParameter> ModelData;
+
+		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+		{
+			using P = FGBufferCaptureParameters;
+			static const std::array Members{
+				MakeRDGTextureReadMetadata<P, decltype(Colors)>("Colors", offsetof(P, Colors)),
+				MakeRDGTextureReadMetadata<P, decltype(SceneColor)>("SceneColor", offsetof(P, SceneColor)),
+				MakeRDGTextureReadMetadata<P, decltype(Depth)>("Depth", offsetof(P, Depth)),
+				MakeRDGTextureReadMetadata<P, decltype(ModelData)>("ModelData", offsetof(P, ModelData))
+			};
+			static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGBufferCaptureParameters", Members);
+			return &Metadata;
+		}
+	};
 
 	struct FBasePassDebugPassParameters final
 	{
@@ -89,6 +97,25 @@ namespace Durin
 			return &Metadata;
 		}
 	};
+
+	auto AcquireGBufferTextures(FRDGBuilder& Graph, std::optional<FGBufferTextureHandles>& Storage,
+		uint32 Width, uint32 Height, bool bNeedsModelData) -> FGBufferViewBindings
+	{
+		const auto Create = [&](const char* Name) {
+			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Width, Height, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
+				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBuffer)}, Name);
+		};
+		const bool bLoadColors = Storage.has_value();
+		if (!Storage)
+			Storage.emplace(FGBufferTextureHandles{{Create("Scene.GBuffer.Material"), Create("Scene.GBuffer.Normals"), Create("Scene.GBuffer.Surface")}});
+		const bool bLoadModelData = Storage->ModelData.has_value();
+		if (bNeedsModelData && !bLoadModelData)
+			Storage->ModelData = Create("Scene.GBuffer.ModelData");
+		FGBufferViewBindings Bindings{*Storage, bLoadColors, bLoadModelData};
+		if (!bNeedsModelData) Bindings.Textures.ModelData.reset();
+		return Bindings;
+	}
 
 	auto AddGBufferPasses(
 		FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
@@ -119,23 +146,10 @@ namespace Durin
 			Inputs.DeferredFeature.HasPurpose(ESceneFeaturePurpose::Debug)
 			|| Inputs.DeferredFeature.HasPurpose(
 				ESceneFeaturePurpose::Qualification);
-		std::optional<FGBufferTextureHandles> GBuffer;
+		const auto& Bindings = Inputs.GBuffer.value();
+		const auto& GBuffer = Bindings.Textures;
 		const auto GBufferCompletion = Graph.CreateValue<FGBufferPassResult>(
 			"Scene.GBufferValue", "gbuffer-result");
-		GBuffer.emplace();
-		const std::array Formats{EPixelFormat::RGBA8_UNORM, EPixelFormat::RGBA8_UNORM, EPixelFormat::RGBA8_UNORM};
-		const std::array Names{"Scene.GBuffer.Material", "Scene.GBuffer.Normals", "Scene.GBuffer.Surface"};
-		for (uint32 Index = 0; Index < GBuffer->Colors.size(); ++Index)
-			GBuffer->Colors[Index] = Graph.CreateTexture(
-				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
-					Names[Index], Width, Height, Formats[Index])
-					.SetFlags(ETextureCreateFlags::RenderTargetable
-						| ETextureCreateFlags::ShaderResource
-						| ETextureCreateFlags::SourceCopy),
-					.ObservationTag = static_cast<uint32>(
-						ERDGAllocationObservation::GBuffer)}, Names[Index]);
-		if (FStaticMeshRenderer::NeedsGBufferModelData(Prepared))
-			GBuffer->ModelData = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Scene.GBuffer.ModelData", Width, Height, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBuffer)}, "Scene.GBuffer.ModelData");
 		const auto CullingMode = Inputs.Feature.InstanceCullingMode;
 		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
 		size_t OverflowCandidates = 0;
@@ -176,13 +190,16 @@ namespace Durin
 
 		auto Parameters = Graph.AllocParameters<FGBufferPassParameters>();
 		Parameters->Completion = {GBufferCompletion};
-		for (uint32 Index = 0; Index < GBuffer->Colors.size(); ++Index)
-			Parameters->Colors[Index] = FRDGColorAttachmentParameter{GBuffer->Colors[Index], {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		Parameters->Colors[3] = FRDGColorAttachmentParameter{Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (GBuffer->ModelData) Parameters->Colors[4] = FRDGColorAttachmentParameter{*GBuffer->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		Parameters->Depth = FRDGDepthStencilAttachmentParameter{
-			.Texture = Inputs.Depth,
-			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+		const auto ColorBinding = [](FRDGTextureHandle Texture, bool bLoad) {
+			return FRDGColorAttachmentBinding{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
+				bLoad ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
+		};
+		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
+			Parameters->Colors[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
+		Parameters->Colors[3] = ColorBinding(Inputs.SceneColor, Inputs.bLoadSceneTextures);
+		if (GBuffer.ModelData) Parameters->Colors[4] = ColorBinding(*GBuffer.ModelData, Bindings.bLoadModelData);
+		Parameters->Depth = {Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
 		const auto GBufferPass = Graph.AddPass(GBufferPassName, ERDGPassType::Graphics,
 			std::move(Parameters),
@@ -194,19 +211,29 @@ namespace Durin
 				FRHICommandListImmediate& Commands,
 				const FGBufferPassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) {
-				const FRDGAttachmentView Depth =
-					Resolver.GetDepthStencilAttachment(PassParameters.Depth);
-				FRHITexture* SceneDepth = Depth.Texture;
-				auto GBufferTargets = SceneTextureGroups::ResolveGBuffer(
-					Resolver, PassParameters.Colors[0], PassParameters.Colors[1], PassParameters.Colors[2]
-				);
-				if (GBufferTargets) GBufferTargets->ModelData = Resolver.GetColorAttachment(PassParameters.Colors[4]).Texture;
+				const auto Depth = Resolver.GetDepthStencilAttachment(PassParameters.Depth);
+				FRHIRenderPassInfo Native{};
+				auto& Layout = Native.RenderTargetLayout;
+				Layout.NumColorRenderTargets = PassParameters.Colors[4] ? 5 : 4;
+				for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
+				{
+					const auto Attachment = Resolver.GetColorAttachment(PassParameters.Colors[Index]);
+					if (!Attachment) break;
+					Native.ColorRenderTargets[Index] = Attachment.Texture;
+					Layout.ColorAttachments[Index].RenderTarget = MakeRDGAttachmentLayout(
+						Attachment.Texture->GetFormat(), Attachment.Access, Attachment.LoadAction);
+				}
+				if (Depth)
+				{
+					Layout.bHasDepthStencil = true;
+					Native.DepthStencilRenderTarget = Depth.Texture;
+					Layout.DepthStencilAttachment = MakeRDGAttachmentLayout(Depth.Texture->GetFormat(), Depth.Access, Depth.LoadAction);
+				}
 				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling, Resolver);
 				Resolver.WriteValue(PassParameters.Completion) =
 					RecordGBuffer_RenderThread(
 						Commands, View, Receiver, Resolved, Telemetry,
-						StaticMeshes, SceneDepth, Resolver.GetColorAttachment(PassParameters.Colors[3]).Texture,
-						GBufferTargets ? &*GBufferTargets : nullptr,
+						StaticMeshes, Native,
 						Options, Width, Height,
 						bWantsIsolatedDeferred, OverrideArgs
 					);
@@ -218,7 +245,27 @@ namespace Durin
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this()](const FGBufferPassResult& Result) {
 					return Plan->IsCullingDispatched() && Result.IsComplete();
 				});
-		if (GetGBufferCaptureSink() || GetGBufferModelDataCaptureSink() || GetGBufferTimingQuerySink())
+		const auto Capture = GetGBufferCaptureSink();
+		const auto CaptureModelData = GetGBufferModelDataCaptureSink();
+		if (Capture || CaptureModelData)
+		{
+			auto Reads = Graph.AllocParameters<FGBufferCaptureParameters>();
+			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+			for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
+				Reads->Colors[Index] = {GBuffer.Colors[Index], ColorRange};
+			Reads->SceneColor = {Inputs.SceneColor, ColorRange};
+			Reads->Depth = {Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			if (GBuffer.ModelData) Reads->ModelData = {*GBuffer.ModelData, ColorRange};
+			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, std::move(Reads),
+				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P,
+					const FRDGParameterResolver& Resolver) {
+					if (Capture) Capture(Commands, Resolver.GetTexture(P.Colors[0]), Resolver.GetTexture(P.Colors[1]),
+						Resolver.GetTexture(P.Colors[2]), Resolver.GetTexture(P.SceneColor), Resolver.GetTexture(P.Depth));
+					if (CaptureModelData) CaptureModelData(Commands, Resolver.GetTexture(P.ModelData));
+				});
+			Graph.MarkPassRoot(Pass, "GBuffer capture");
+		}
+		if (GetGBufferTimingQuerySink())
 			Graph.MarkPassRoot(GBufferPass, "GBuffer qualification observation");
 		FGBufferGraphOutput Output{.Completion = GBufferCompletion, .Textures = GBuffer, .Depth = Inputs.Depth, .BasePassColor = Inputs.SceneColor};
 		if (Inputs.Options.GBufferDebugMode == EGBufferDebugMode::Emissive
@@ -253,9 +300,7 @@ namespace Durin
 			FResolvedSceneResources& ResolvedSceneResources,
 			FSceneRenderTelemetry& Telemetry,
 			FStaticMeshRenderer& StaticMeshRenderer,
-			FRHITexture* SceneDepth,
-			FRHITexture* SceneColor,
-			const FGBufferRenderer::FTargets* GBufferTargets,
+			FRHIRenderPassInfo& GBufferPassInfo,
 			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
@@ -264,7 +309,8 @@ namespace Durin
 		) -> FGBufferPassResult
 		{
 			FGBufferPassResult Result;
-			if (GBufferTargets == nullptr)
+			const auto Colors = std::span(GBufferPassInfo.ColorRenderTargets).first(GBufferPassInfo.RenderTargetLayout.NumColorRenderTargets);
+			if (!GBufferPassInfo.DepthStencilRenderTarget || std::ranges::contains(Colors, nullptr))
 			{
 				Result.Status = EScenePassStatus::Failed;
 				++Telemetry.View.GBuffer.GBufferUnavailableViews;
@@ -275,19 +321,6 @@ namespace Durin
 			}
 			else
 			{
-				FRHIRenderPassInfo GBufferPassInfo{};
-				GBufferPassInfo.RenderTargetLayout =
-					RenderTargetLayouts::MakeGBufferTargets(GBufferTargets->ModelData != nullptr);
-				GBufferPassInfo.ColorRenderTargets[0] =
-					GBufferTargets->Material;
-				GBufferPassInfo.ColorRenderTargets[1] =
-					GBufferTargets->Normals;
-				GBufferPassInfo.ColorRenderTargets[2] =
-					GBufferTargets->Surface;
-				GBufferPassInfo.ColorRenderTargets[3] =
-					SceneColor;
-				GBufferPassInfo.DepthStencilRenderTarget = SceneDepth;
-				if (GBufferTargets->ModelData) GBufferPassInfo.ColorRenderTargets[4] = GBufferTargets->ModelData;
 				for (uint32 Index = 0; Index < GBufferPassInfo.RenderTargetLayout.NumColorRenderTargets; ++Index)
 				{
 					GBufferPassInfo.ColorClearValues[Index] =
@@ -306,20 +339,7 @@ namespace Durin
 				CommandList.BeginRenderPass(
 					GBufferPassInfo, "GBufferQualificationRenderPass"
 				);
-				CommandList.SetViewport(
-					static_cast<float>(RenderView.ViewportX),
-					static_cast<float>(RenderView.ViewportY),
-					0.0f,
-					static_cast<float>(RenderView.ViewportX + RenderView.ViewportWidth),
-					static_cast<float>(RenderView.ViewportY + RenderView.ViewportHeight),
-					1.0f
-				);
-				CommandList.SetScissor(
-					static_cast<float>(RenderView.ViewportX),
-					static_cast<float>(RenderView.ViewportY),
-					static_cast<float>(RenderView.ViewportWidth),
-					static_cast<float>(RenderView.ViewportHeight)
-				);
+				RendererPrivate::SetViewportAndScissor(CommandList, RenderView.ViewRect);
 				const FGeometryExecutionResult StaticResult = StaticMeshRenderer.ExecuteGBuffer_RenderThread(
 					CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
 					RenderView,
@@ -335,23 +355,9 @@ namespace Durin
 				Result.Status = StaticResult.bComplete ? EScenePassStatus::Complete : EScenePassStatus::Failed;
 				Result.bRenderedGeometry = StaticResult.bRenderedGeometry;
 				GBufferTiming.Commit();
-				const FGBufferCaptureSink GBufferCaptureSink =
-					GetGBufferCaptureSink();
-				if (GBufferCaptureSink != nullptr)
-				{
-					GBufferCaptureSink(
-						CommandList,
-						GBufferTargets->Material,
-						GBufferTargets->Normals,
-						GBufferTargets->Surface,
-						SceneColor,
-						SceneDepth
-					);
-				}
-				if (const auto Sink = GetGBufferModelDataCaptureSink()) Sink(CommandList, GBufferTargets->ModelData);
 				++Telemetry.View.GBuffer.GBufferEnabledViews;
 				Telemetry.View.GBuffer.GBufferAttachmentBytes =
-					FGBufferRenderer::CalculateTargetBytes(Width, Height, GBufferTargets->ModelData != nullptr);
+					FGBufferRenderer::CalculateTargetBytes(Width, Height, GBufferPassInfo.ColorRenderTargets[4] != nullptr);
 				Telemetry.View.GBuffer.GBufferAttemptedDraws =
 					ResolvedSceneResources.Receiver.StaticMeshes.Observations.GBufferAttemptedDraws;
 				Telemetry.View.GBuffer.GBufferSuccessfulDraws =

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RenderCoreAPI.h"
 #include "RHIFeatureLevel.h"
 
 #include "Math/DurinMath.h"
@@ -307,19 +308,66 @@ namespace Durin
 		FVector4f AxisYColor{0.28f, 0.9f, 0.38f, 0.8f};
 	};
 
-	// Captures the matrices, viewport policy, and editor overlays required to render one view.
-	struct FSceneView
+	// Pixel coordinates relative to the top-left corner of the render target.
+	struct FSceneViewRect
 	{
-		// Invalid keeps this submission fully stateless.
-		FSceneViewStateId ViewStateId;
+		uint32 X = 0, Y = 0, Width = 0, Height = 0;
+		auto operator==(const FSceneViewRect&) const -> bool = default;
+	};
+
+	struct FSceneViewFamily;
+	struct FSceneView;
+
+	// Camera and drawing inputs shared by initialization options and the constructed view.
+	struct FSceneViewParameters
+	{
 		// Negative selects elapsed real time; nonnegative freezes material animation for captures.
 		double MaterialTimeSeconds = -1.0;
 		// Explicitly rejects continuity for this submission without guessing from motion.
 		bool bDiscardHistory = false;
 		FMatrix ViewMatrix{1.0};
 		FMatrix ProjectionMatrix{1.0};
-		FMatrix ViewProjectionMatrix{1.0};
 		FVector3 ViewLocation{0.0};
+		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
+		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
+		double NearClipDistance = 0.1;
+		double FarClipDistance = 500000.0;
+		// Horizontal radial distance policy; the transition ends before the projection far plane.
+		double ViewFadeStart = 180000.0;
+		double ViewRenderDistance = 200000.0;
+		FVector4f ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+		// Zero means fill the output target; positive values are fitted and centered by the renderer.
+		float AspectRatioConstraint = 0.0f;
+		FSceneViewSettings Settings;
+		FViewEditorGrid EditorGrid;
+		std::vector<FViewOverlayPrimitive> OverlayPrimitives;
+		FSimpleElementViewSubmission SimpleElements;
+	};
+
+	struct FSceneViewInitOptions : FSceneViewParameters
+	{
+		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(Family) {}
+		RENDERCORE_API FSceneViewInitOptions(FSceneViewFamily& Family, FSceneView Snapshot);
+
+		FSceneViewFamily& ViewFamily;
+		FSceneViewStateId ViewState{};
+		FSceneViewRect UnconstrainedViewRect{};
+		// Some capture cameras supply an independent world-to-clip transform.
+		std::optional<FMatrix> ViewProjectionMatrixOverride;
+	};
+
+	struct FSceneView : FSceneViewParameters
+	{
+		FSceneView() = default;
+		RENDERCORE_API explicit FSceneView(FSceneViewInitOptions InitOptions);
+
+		FSceneViewStateId ViewStateId;
+		FMatrix ViewProjectionMatrix{1.0};
+		FSceneViewRect UnconstrainedViewRect; // Assigned output region, including aspect-ratio bars.
+		FSceneViewRect ViewRect;              // Fitted region used for scene rendering.
+		RENDERCORE_API auto SetViewRectangle(FSceneViewRect OutputRect) -> void;
+
+		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
 		// GPU world positions are relative to this view's double-precision ViewLocation.
 		[[nodiscard]] auto TranslateWorldPosition(const FVector3& Position) const -> FVector3
 		{
@@ -340,25 +388,5 @@ namespace Durin
 		{
 			return ProjectionMatrix * GetTranslatedWorldToView();
 		}
-
-		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
-		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
-		double NearClipDistance = 0.1;
-		double FarClipDistance = 500000.0;
-		// Horizontal radial distance policy; the transition ends before the projection far plane.
-		double ViewFadeStart = 180000.0;
-		double ViewRenderDistance = 200000.0;
-		FVector4f ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
-		uint32 ViewportX = 0;
-		uint32 ViewportY = 0;
-		uint32 ViewportWidth = 0;
-		uint32 ViewportHeight = 0;
-		// Zero means fill the output target; positive values are fitted and centered by the renderer.
-		float AspectRatioConstraint = 0.0f;
-		FSceneViewSettings Settings;
-		FViewEditorGrid EditorGrid;
-		std::vector<FViewOverlayPrimitive> OverlayPrimitives;
-		FSimpleElementViewSubmission SimpleElements;
 	};
 } // namespace Durin

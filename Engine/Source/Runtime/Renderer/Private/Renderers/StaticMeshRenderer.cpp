@@ -983,8 +983,8 @@ namespace Durin
 			// Only fill pixels at clear depth, regardless of the authored mesh's distance.
 			const float FarDepth = View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f;
 			ParallelCommandLists.MinDepth = ParallelCommandLists.MaxDepth = FarDepth;
-			CommandList.SetViewport(float(View.ViewportX), float(View.ViewportY), FarDepth,
-				float(View.ViewportX + View.ViewportWidth), float(View.ViewportY + View.ViewportHeight), FarDepth);
+			CommandList.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), FarDepth,
+				float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), FarDepth);
 		}
 		const auto Result = Pass.DispatchDraw(&ParallelCommandLists, CommandList, Range.FirstCommand, Range.NumCommands);
 		ResolvedView.Observations.AttemptedDraws += Result.Attempted;

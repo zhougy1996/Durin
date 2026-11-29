@@ -1,4 +1,4 @@
-#include "Renderers/SceneRenderPipeline.h"
+#include "Renderers/SceneRenderer.h"
 #include "Materials/DefaultMaterialService.h"
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/GPUSceneRendering.h"
@@ -60,30 +60,27 @@ namespace Durin
 		return Result;
 	}
 
-	auto FSceneRenderPipeline::PrepareView_RenderThread(
+	auto FSceneRenderer::PrepareView_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FSceneFrameContext& Context, bool bPrepareOnly
+		FViewInfo& ViewInfo, bool bPrepareOnly
 	) -> std::expected<FSceneRenderPlan, ERenderViewResult>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareView");
-		FScene* Scene = Context.Logical.Scene;
-		const FSceneViewRenderOptions& Options = Context.Logical.Options;
-		FSceneRenderTelemetry& Telemetry = Context.Observation.Telemetry;
+		FScene* Scene = ViewInfo.Logical.Scene;
+		const FSceneViewRenderOptions& Options = ViewInfo.Logical.Options;
+		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		FSceneRenderPlan PreparedView;
 		if (!Scene) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 		PreparedView.PreparationConfig = Service.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
 		if (!PreparedView.PreparationConfig.Version
-			|| (Context.Logical.CallerView->Settings.Mode.RasterMode == ERasterMode::Wireframe
+			|| (ViewInfo.Settings.Mode.RasterMode == ERasterMode::Wireframe
 				&& !PreparedView.PreparationConfig.bSupportsWireframe))
 			return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-		PreparedView.View = FitSceneViewToOutput(
-			*Context.Logical.CallerView, Context.Logical.Width, Context.Logical.Height);
-		PreparedView.View.FeatureLevel = PreparedView.PreparationConfig.FeatureLevel;
-		if (!std::isfinite(PreparedView.View.MaterialTimeSeconds)
-			|| PreparedView.View.MaterialTimeSeconds < 0.0)
-			PreparedView.View.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
-		const FSceneView& RenderView = PreparedView.View;
-		Context.Logical.Requirements = BuildSceneViewRequirements(RenderView, Options, Context.Logical.Qualification);
+		ViewInfo.FeatureLevel = PreparedView.PreparationConfig.FeatureLevel;
+		if (!std::isfinite(ViewInfo.MaterialTimeSeconds)
+			|| ViewInfo.MaterialTimeSeconds < 0.0)
+			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
+		ViewInfo.Logical.Requirements = BuildSceneViewRequirements(ViewInfo, Options, ViewInfo.Logical.Qualification);
 		FStaticMeshPreparationCache MeshPreparationCache;
 		auto& Cache = Scene->GetCachedMeshDrawCommands(CommandList, Service.Coordinator.GetGeneration_RenderThread()).MeshPreparation;
 		const auto DirtyStaticMeshes = Scene->UpdateStaticMeshes();
@@ -116,7 +113,7 @@ namespace Durin
 			}
 		} EndCommandSubmission{Cache,
 			bObserveCache ? &Telemetry.View.StaticMesh.PreparationCache : nullptr,
-			bObserveCache && Context.Logical.Qualification.bMeasurePreparationCacheMemory, Cache.GetEvictions()};
+			bObserveCache && ViewInfo.Logical.Qualification.bMeasurePreparationCacheMemory, Cache.GetEvictions()};
 		if (EndCommandSubmission.Observation)
 			EndCommandSubmission.Observation->AtStart = EndCommandSubmission.GetEntries();
 		MeshPreparationCache.Commands = &Cache;
@@ -139,27 +136,27 @@ namespace Durin
 		{
 			FSceneVisibilityResult& Visibility = Service.VisibilityScratch;
 			PrepareSceneVisibility(
-				*Scene, Context.Logical.Requirements.MainViewCulling, Telemetry.View, Visibility
+				*Scene, ViewInfo.Logical.Requirements.MainViewCulling, Telemetry.View, Visibility
 			);
 			if (!bPrepareOnly)
-				if (auto* State = Service.ViewStates.Find(RenderView.ViewStateId))
+				if (auto* State = Service.ViewStates.Find(ViewInfo.ViewStateId))
 				{
-					if (RenderView.Settings.Mode.bEnableOcclusionCulling && Options.bEnableOcclusionHistory
+					if (ViewInfo.Settings.Mode.bEnableOcclusionCulling && Options.bEnableOcclusionHistory
 						&& !State->GetVolumetricCloudHistory().IsSubmissionActive()
-						&& Context.Logical.Requirements.MainViewCulling.Frustum)
+						&& ViewInfo.Logical.Requirements.MainViewCulling.Frustum)
 					{
 						const auto Before = Visibility.SceneInfos.size();
 						Scene->UpdatePrimitiveOcclusion_RenderThread();
-						PreparedView.OcclusionFeedback = State->HZBOcclusionTester.Prepare(CommandList, RenderView, *Scene,
-							Service.Coordinator.GetGeneration_RenderThread(), Context.Logical.Width, Context.Logical.Height,
+						PreparedView.OcclusionFeedback = State->HZBOcclusionTester.Prepare(CommandList, ViewInfo, *Scene,
+							Service.Coordinator.GetGeneration_RenderThread(), ViewInfo.Logical.Width, ViewInfo.Logical.Height,
 							GRenderFrameCounterRenderThread, FTime::Seconds(), Visibility.SceneInfos);
 						Telemetry.View.Visibility.OcclusionCulledPrimitives = Before - Visibility.SceneInfos.size();
 					}
 					else State->HZBOcclusionTester.Invalidate();
 				}
-			PreparedView.Receiver.CullingFrustum = Context.Logical.Requirements.MainViewCulling.Frustum;
-			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, RenderView,
-				RenderView.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
+			PreparedView.Receiver.CullingFrustum = ViewInfo.Logical.Requirements.MainViewCulling.Frustum;
+			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
+				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
 			Visibility.SceneInfos.clear();
 			if (!PreparedView.Environment)
 				if (const auto Sky = Scene->GetProceduralSky_RenderThread())
@@ -167,13 +164,13 @@ namespace Durin
 					PreparedView.Environment.emplace();
 					PreparedView.Environment->SkyBox.ProceduralSky = MakeProceduralSkyUniform(Sky->Parameters);
 				}
-			const bool MeasureLights = Context.Logical.Qualification.bMeasureLocalLights;
+			const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 			const auto GatherStart = MeasureLights ? FTime::Nanoseconds() : 0;
 			PreparedView.Lighting.Lights = GatherAndSortLights_RenderThread(
-				*Scene, Context.Logical.Requirements, Telemetry.View
+				*Scene, ViewInfo.Logical.Requirements, Telemetry.View
 			);
 			if (MeasureLights) Telemetry.View.Lighting.GatherNanoseconds = FTime::Nanoseconds() - GatherStart;
-			if (Context.Logical.Requirements.DirectionalShadow.IsEnabled() && !PreparedView.Lighting.Lights.Directional.empty())
+			if (ViewInfo.Logical.Requirements.DirectionalShadow.IsEnabled() && !PreparedView.Lighting.Lights.Directional.empty())
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
 				++Telemetry.View.DirectionalShadow.ShadowSelectedLights;
@@ -183,7 +180,7 @@ namespace Durin
 					std::chrono::steady_clock::now();
 				PreparedView.DirectionalShadow.emplace();
 				if (TryPrepareDirectionalShadowView(
-						RenderView, Selected.Id, Selected.Data,
+						ViewInfo, Selected.Id, Selected.Data,
 						PreparedView.DirectionalShadow->View
 					))
 				{
@@ -222,7 +219,7 @@ namespace Durin
 												std::chrono::steady_clock::now() - DiscoveryStart
 						)
 												.count());
-					auto& CascadeWork = Context.Logical.PendingShadowCascades;
+					auto& CascadeWork = ViewInfo.Logical.PendingShadowCascades;
 					CascadeWork.reserve(PreparedView.DirectionalShadow->View.CascadeCount);
 					for (uint32 CascadeIndex = 0;
 						CascadeIndex < PreparedView.DirectionalShadow->View.CascadeCount; ++CascadeIndex)
@@ -345,13 +342,13 @@ namespace Durin
 		return PreparedView;
 	}
 
-	static auto FinishShadowCascade(FSceneFrameContext& Context, uint32 Index) -> void
+	static auto FinishShadowCascade(FViewInfo& ViewInfo, uint32 Index) -> void
 	{
-		auto& Shadow = *Context.Logical.PreparedView->DirectionalShadow;
-		auto& Telemetry = Context.Observation.Telemetry.View.DirectionalShadow;
+		auto& Shadow = *ViewInfo.Logical.PreparedView->DirectionalShadow;
+		auto& Telemetry = ViewInfo.Observation.Telemetry.View.DirectionalShadow;
 		const auto Start = FTime::Nanoseconds();
 		auto& Meshes = Shadow.StaticMeshes[Index];
-		Meshes = FinishStaticMeshView(std::move(Context.Logical.PendingShadowCascades[Index]));
+		Meshes = FinishStaticMeshView(std::move(ViewInfo.Logical.PendingShadowCascades[Index]));
 		Telemetry.ShadowStaticSplinePreparationNanoseconds += FTime::Nanoseconds() - Start;
 
 		const auto& Bias = Shadow.View.Cascades[Index].Bias;
@@ -373,19 +370,19 @@ namespace Durin
 		Telemetry.ShadowLogicalPreparationNanoseconds += FTime::Nanoseconds() - Start;
 	}
 
-	auto FSceneRenderPipeline::ResolveSceneRenderResources_RenderThread(
+	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FSceneFrameContext& Context, bool bPrepareOnly
+		FViewInfo& ViewInfo, bool bPrepareOnly
 	) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveSceneResources");
 		Timings.Next("CollectGPUScene");
-		const auto& PreparedView = *Context.Logical.PreparedView;
-		FResolvedSceneResources& ResolvedSceneResources = Context.Resolved.Scene;
-		if (!Context.Resolved.GPUSceneDynamicContext)
+		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
+		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
+		if (!ViewInfo.Resolved.GPUSceneDynamicContext)
 		{
-			auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Context.Logical.Scene ? Context.Logical.Scene->GPUScene : nullptr);
+			auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(ViewInfo.Logical.Scene ? ViewInfo.Logical.Scene->GPUScene : nullptr);
 			ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, Dynamic);
 			if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 			if (PreparedView.DirectionalShadow)
@@ -393,7 +390,7 @@ namespace Durin
 				ResolvedSceneResources.DirectionalShadow.emplace();
 				for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
 				{
-					FinishShadowCascade(Context, Cascade);
+					FinishShadowCascade(ViewInfo, Cascade);
 					const auto& Prepared = PreparedView.DirectionalShadow->StaticMeshes[Cascade];
 					auto& Resolved = ResolvedSceneResources.DirectionalShadow->StaticMeshes[Cascade];
 					Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
@@ -406,18 +403,18 @@ namespace Durin
 			ResolvedSceneResources.Receiver.StaticMeshes.GPUSceneDynamicContext = Dynamic;
 			if (ResolvedSceneResources.DirectionalShadow)
 				for (auto& Resolved : ResolvedSceneResources.DirectionalShadow->StaticMeshes) Resolved.GPUSceneDynamicContext = Dynamic;
-			Context.Resolved.GPUSceneDynamicContext = std::move(Dynamic);
+			ViewInfo.Resolved.GPUSceneDynamicContext = std::move(Dynamic);
 		}
 
 		Timings.Next("StaticMeshResources");
-		FSceneRenderTelemetry& Telemetry = Context.Observation.Telemetry;
-		const FSceneView& View = PreparedView.View;
+		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
+		const FSceneView& View = ViewInfo;
 		if (PreparedView.Receiver.StaticMeshes.bResourceFailure
 			&& (bPrepareOnly || PreparedView.Receiver.StaticMeshes.ResourceFailurePrimitives.empty()))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		const bool bRequiresDeferredOpaque =
-			Context.Logical.Requirements.Deferred.HasPurpose(ESceneFeaturePurpose::Production);
-		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(Context.Logical.Scene);
+			ViewInfo.Logical.Requirements.Deferred.HasPurpose(ESceneFeaturePurpose::Production);
+		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(ViewInfo.Logical.Scene);
 		FStaticMeshSectionResourceContext SectionResources;
 		const FGeometryResolutionResult GeometryResolution =
 			Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, PreparedView.Receiver.StaticMeshes,
@@ -427,7 +424,7 @@ namespace Durin
 		if (bPrepareOnly && !GeometryResolution) return ERenderViewResult::RendererResourcesUnavailable;
 		if (PreparedView.DirectionalShadow)
 		{
-			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Context.Logical.Scene,
+			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, ViewInfo.Logical.Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
 				Telemetry.View, &SectionResources, !bPrepareOnly);
 			if (bPrepareOnly && PreparedView.DirectionalShadow->View.bEnabled && !bShadowReady)
@@ -450,9 +447,9 @@ namespace Durin
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (!Capabilities || Capabilities->MaxStorageBufferRange < sizeof(FForwardLocalLightUniform))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		const auto Budget = std::min(Context.Logical.Requirements.LocalLightRecordBudget, static_cast<uint32>(
+		const auto Budget = std::min(ViewInfo.Logical.Requirements.LocalLightRecordBudget, static_cast<uint32>(
 			Capabilities->MaxStorageBufferRange / sizeof(FForwardLocalLightUniform)));
-		const bool MeasureLights = Context.Logical.Qualification.bMeasureLocalLights;
+		const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 		const auto PackStart = MeasureLights ? FTime::Nanoseconds() : 0;
 		Resources.LocalRecords = BuildLocalLightRecords(PreparedView.Lighting.Lights, View, Budget, Telemetry.View);
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
@@ -465,7 +462,7 @@ namespace Durin
 					static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)].AllocationBytes;
 			};
 			const uint64 Before = MeasureLights ? DeviceAllocatedBytes() : 0;
-			if (!Context.Logical.Qualification.bFailLocalLightAllocation)
+			if (!ViewInfo.Logical.Qualification.bFailLocalLightAllocation)
 				Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
 					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(FForwardLocalLightUniform),
 						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy));
@@ -486,7 +483,7 @@ namespace Durin
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
 		Lighting.Counts[1] = Count;
-        if (const auto* Scene = Context.Logical.Scene)
+        if (const auto* Scene = ViewInfo.Logical.Scene)
             if (const auto Light = Scene->GetSkyLight_RenderThread())
             {
                 Lighting.EnvironmentControl.x = Light->Intensity;
@@ -516,23 +513,18 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderPipeline::BuildSceneFrameFeaturePlan(
-		const FSceneViewRequirements& Requirements,
-		const FSceneRenderPlan& PreparedView,
-		const FSceneViewRenderOptions& Options,
-		uint32 Width,
-		uint32 Height,
-		const FRendererQualificationPolicy& Qualification
-	) const -> FSceneFrameFeaturePlan
+	auto FSceneRenderer::BuildSceneFrameFeaturePlan(const FViewInfo& View) const -> FSceneFrameFeaturePlan
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildFeaturePlan");
-		const FSceneView& View = PreparedView.View;
+		const auto& PreparedView = *View.Logical.PreparedView;
+		const auto& Options = View.Logical.Options;
+		const auto& Qualification = View.Logical.Qualification;
 		FSceneFrameFeaturePlan Plan;
 		auto AddPurpose = [](FSceneFeatureDecision& Feature,
 			ESceneFeaturePurpose Purpose, bool bEnabled) {
 			if (bEnabled) Feature.Purposes = Feature.Purposes | Purpose;
 		};
-		Plan.Deferred = Requirements.Deferred;
+		Plan.Deferred = View.Logical.Requirements.Deferred;
 		const bool bProductionDeferred = Plan.RequiresProductionDeferred();
 		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Production,
 			bProductionDeferred && View.Settings.AmbientOcclusion.bEnabled);
@@ -573,7 +565,7 @@ namespace Durin
 			FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(CloudQuality);
 		const auto CloudExtent =
 			FVolumetricCloudSpatialRenderer::CalculateScaledExtent(
-				Width, Height, CloudPolicy);
+				View.Logical.Width, View.Logical.Height, CloudPolicy);
 		Plan.CloudSpatial.Extent = {
 			static_cast<int32>(CloudExtent.Width),
 			static_cast<int32>(CloudExtent.Height)};

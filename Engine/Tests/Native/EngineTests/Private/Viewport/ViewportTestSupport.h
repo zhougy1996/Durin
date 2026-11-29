@@ -160,8 +160,8 @@ namespace
 	public:
 		auto CalcSceneView(uint32 Width, uint32 Height, Durin::FSceneView& OutView) const -> bool override
 		{
-			OutView.ViewportWidth = Width;
-			OutView.ViewportHeight = Height;
+			OutView.ViewRect.Width = Width;
+			OutView.ViewRect.Height = Height;
 			OutView.ViewLocation = {11.0, 12.0, 13.0};
 			return true;
 		}
@@ -169,10 +169,10 @@ namespace
 
 	inline auto MakeHitProxyTestMap(const Durin::FSceneView& View, uint32 Token, float Distance = 3.f) -> std::shared_ptr<const Durin::FHitProxyMap>
 	{
-		const uint32 Width = View.ViewportX + View.ViewportWidth, Height = View.ViewportY + View.ViewportHeight;
+		const uint32 Width = View.ViewRect.X + View.ViewRect.Width, Height = View.ViewRect.Y + View.ViewRect.Height;
 		Durin::FByteBuffer Pixels(uint64(Width) * Height * sizeof(Durin::FHitProxyPixel));
 		const Durin::FHitProxyPixel Pixel{{Token}, Distance};
-		const uint64 Index = uint64(View.ViewportY + View.ViewportHeight / 2) * Width + View.ViewportX + View.ViewportWidth / 2;
+		const uint64 Index = uint64(View.ViewRect.Y + View.ViewRect.Height / 2) * Width + View.ViewRect.X + View.ViewRect.Width / 2;
 		std::memcpy(Pixels.data() + Index * sizeof(Pixel), &Pixel, sizeof(Pixel));
 		return Durin::FHitProxyMap::Create(Width, Height, std::move(Pixels));
 	}

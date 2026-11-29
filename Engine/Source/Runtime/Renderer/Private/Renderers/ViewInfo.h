@@ -1,6 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SceneView.h"
+#include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/PostProcessRendering.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
@@ -15,12 +18,11 @@ namespace Durin
 	class FGPUSceneDynamicContext;
 	// Owns all submission-local state and keeps policy, resources, transaction,
 	// and observation lifetimes distinct.
-	struct FSceneFrameContext final
+	struct FViewInfo final : FSceneView
 	{
 		struct FLogical final
 		{
 			FScene* Scene = nullptr;
-			const FSceneView* CallerView = nullptr;
 			FRHITexture* OutputTarget = nullptr;
 			FSceneViewRenderOptions Options;
 			FRendererQualificationPolicy Qualification;
@@ -29,6 +31,8 @@ namespace Durin
 			// Each cascade is joined by its GPUScene consumer. Unconsumed work drains on teardown.
 			std::vector<FStaticMeshPreparationWork> PendingShadowCascades;
 			RendererEditorAssistance::FPrepared EditorAssistance;
+			bool bFamilyOutput = false;
+			bool bFirstFamilyView = false;
 			uint32 Width = 0;
 			uint32 Height = 0;
 			bool bPresentOutput = false;
@@ -52,11 +56,27 @@ namespace Durin
 			RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
 		};
 
+		struct FGraphResources
+		{
+			std::optional<FRDGTextureHandle> DirectionalShadow;
+			std::optional<FRDGTextureHandle> VolumetricCloudBaseDensity;
+			std::optional<FRDGTextureHandle> VolumetricCloudDetailDensity;
+			std::optional<FRDGTextureHandle> VolumetricCloudWeather;
+			std::optional<FRDGTextureHandle> DefaultWhite;
+			std::optional<FRDGTextureHandle> DefaultShadowArray;
+			FSceneEnvironmentInputs Environment;
+		};
+
 		FLogical Logical;
 		FResolved Resolved;
 		FSceneFrameFeaturePlan Features;
 		FTransaction Transaction;
 		FObservation Observation;
+		FGraphResources GraphResources;
+		FSceneColorGraphOutput SceneColorOutput;
+		FGBufferGraphOutput GBufferOutput;
+		FDeferredLightingGraphOutput DeferredOutput;
+		std::optional<TRDGValueHandle<FPostProcessPassResult>> Completion;
 	};
 
 } // namespace Durin

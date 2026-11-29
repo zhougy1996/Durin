@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassRelevance.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/MeshRendererShared.h"
@@ -44,12 +45,6 @@ namespace Durin
 
 	namespace
 	{
-		auto SetViewRect(FRHICommandListImmediate& Commands, const FSceneView& View) -> void
-		{
-			Commands.SetViewport(static_cast<float>(View.ViewportX), static_cast<float>(View.ViewportY), 0.0f, static_cast<float>(View.ViewportX + View.ViewportWidth), static_cast<float>(View.ViewportY + View.ViewportHeight), 1.0f);
-			Commands.SetScissor(static_cast<float>(View.ViewportX), static_cast<float>(View.ViewportY), static_cast<float>(View.ViewportWidth), static_cast<float>(View.ViewportHeight));
-		}
-
 		struct FBaseSceneTiming final
 		{
 			FGPUTimingQueryRHIRef Query;
@@ -119,7 +114,7 @@ namespace Durin
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
 		if (!bHybrid)
 		{
-			auto Parameters = MakeGeometryParameters(Completion, true, true);
+			auto Parameters = MakeGeometryParameters(Completion, !Inputs.bLoadSceneTextures, !Inputs.bLoadSceneTextures);
 			// Sky can alias a declared environment fallback; retain one range declaration.
 			SceneTextureGroups::AssignSkyRead(Parameters->Resources, Sky, SkyTexture);
 			(void)Graph.AddRasterPass(BaseScenePassName, std::move(Parameters), [Recorder, RecordInputs, Sky, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
@@ -202,7 +197,7 @@ namespace Durin
 	{
 		const auto& View = Inputs.View;
 		check(CommandList.IsInsideRenderPass());
-		SetViewRect(CommandList, View);
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		bool bBootstrapRendered = true;
 		if (Inputs.Environment)
 		{
@@ -226,7 +221,7 @@ namespace Durin
 	{
 		const auto& View = Inputs.View;
 		check(CommandList.IsInsideRenderPass());
-		SetViewRect(CommandList, View);
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		for (const auto Bucket : {EMeshBasePass::Opaque, EMeshBasePass::Masked})
 			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
 				{RendererPrivate::EMeshPipelinePass::HybridRetainedForward}, Bucket, View);
@@ -242,27 +237,14 @@ namespace Durin
 		check(CommandList.IsInsideRenderPass());
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderScene");
 		const FSceneView& View = Inputs.View;
-		const uint32 Width = View.ViewportWidth;
-		const uint32 Height = View.ViewportHeight;
+		const uint32 Width = View.ViewRect.Width;
+		const uint32 Height = View.ViewRect.Height;
 		if (RenderTarget == nullptr || Width == 0 || Height == 0)
 		{
 			return false;
 		}
 
-		CommandList.SetViewport(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			0.0f,
-			static_cast<float>(View.ViewportX + Width),
-			static_cast<float>(View.ViewportY + Height),
-			1.0f
-		);
-		CommandList.SetScissor(
-			static_cast<float>(View.ViewportX),
-			static_cast<float>(View.ViewportY),
-			static_cast<float>(Width),
-			static_cast<float>(Height)
-		);
+		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
 		if (Inputs.Environment)
 		{

@@ -71,11 +71,13 @@ namespace Durin
 
 		// Explicit loading barrier; later streamed combinations use demand preparation.
 		auto RequestResourcePreparation() -> void { bResourcePreparationRequested = true; }
+		ENGINE_API auto PrepareView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
+			const FSceneViewRenderRequest& Request, size_t ViewIndex, size_t ViewCount) -> void;
 		ENGINE_API auto RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 			FSceneViewRenderRequest Request) -> ERenderViewResult;
-		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparation; }
+		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparations.front(); }
 		auto GetResourcePreparationProgress_RenderThread() const -> FRenderResourcePreparationProgress
-		{ return ResourcePreparation.GetProgress(); }
+		{ return ResourcePreparations.front().GetProgress(); }
 		auto SetSceneGeneration(uint64 Generation) -> void
 		{ SceneGeneration = Generation; OutputReceipt = std::make_shared<FViewportOutputReceipt>(); bRenderFailed = false; }
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
@@ -129,7 +131,7 @@ namespace Durin
 		std::shared_ptr<FViewportOutputReceipt> OutputReceipt = std::make_shared<FViewportOutputReceipt>();
 		std::atomic_bool bRenderFailed = false;
 		bool bDisplayRequested = false;
-		FRenderResourcePreparation ResourcePreparation;
+		std::vector<FRenderResourcePreparation> ResourcePreparations{1};
 		EOutputPolicy OutputPolicy = EOutputPolicy::Window;
 		std::weak_ptr<MWindow> Window;
 		FVector2f OffscreenExtent = {640.0f, 360.0f};

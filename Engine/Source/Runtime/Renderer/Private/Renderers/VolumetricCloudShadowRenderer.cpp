@@ -1,4 +1,5 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "Math/Operations.h"
 #include "RenderPipelineCreation.h"
@@ -235,10 +236,10 @@ namespace Durin
 		const FSceneView* View = Input.View;
 		const double LightLengthSquared = Math::Dot(
 			Input.Parameters.LightDirection, Input.Parameters.LightDirection);
-		const bool bViewFits = View && View->ViewportX <= Input.Width
-			&& View->ViewportY <= Input.Height
-			&& View->ViewportWidth <= Input.Width - View->ViewportX
-			&& View->ViewportHeight <= Input.Height - View->ViewportY;
+		const bool bViewFits = View && View->ViewRect.X <= Input.Width
+			&& View->ViewRect.Y <= Input.Height
+			&& View->ViewRect.Width <= Input.Width - View->ViewRect.X
+			&& View->ViewRect.Height <= Input.Height - View->ViewRect.Y;
 		const bool bPhysicalInputsValid = View && Input.BaseDensity
 			&& Input.DetailDensity && Input.Weather
 			&& Input.SceneDepth && Input.DensitySampler;
@@ -323,10 +324,10 @@ namespace Durin
 		Uniform.Weather[2] = Phases.Weather.x;
 		Uniform.Weather[3] = Phases.Weather.y;
 		Copy3(Uniform.LightDirection, Math::Normalize(Input.Parameters.LightDirection));
-		Uniform.Viewport[0] = 1.0f / static_cast<float>(View->ViewportWidth);
-		Uniform.Viewport[1] = 1.0f / static_cast<float>(View->ViewportHeight);
-		Uniform.Viewport[2] = static_cast<float>(View->ViewportX);
-		Uniform.Viewport[3] = static_cast<float>(View->ViewportY);
+		Uniform.Viewport[0] = 1.0f / static_cast<float>(View->ViewRect.Width);
+		Uniform.Viewport[1] = 1.0f / static_cast<float>(View->ViewRect.Height);
+		Uniform.Viewport[2] = static_cast<float>(View->ViewRect.X);
+		Uniform.Viewport[3] = static_cast<float>(View->ViewRect.Y);
 		const FRHIUniformBufferRange Buffer = CommandList.CreateUniformBufferRange(
 			&Uniform, sizeof(Uniform));
 		if (!Buffer.Buffer || Buffer.Size != sizeof(Uniform))
@@ -386,11 +387,7 @@ namespace Durin
 			Pass.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
 			CommandList.BeginRenderPass(Pass, "VolumetricCloudShadowRenderPass");
 			SetGraphicsPipelineState(CommandList, FragmentPayload->PipelineInitializer);
-			CommandList.SetViewport(static_cast<float>(View->ViewportX), static_cast<float>(View->ViewportY), 0.0f,
-				static_cast<float>(View->ViewportX + View->ViewportWidth),
-				static_cast<float>(View->ViewportY + View->ViewportHeight), 1.0f);
-			CommandList.SetScissor(static_cast<float>(View->ViewportX), static_cast<float>(View->ViewportY),
-				static_cast<float>(View->ViewportWidth), static_cast<float>(View->ViewportHeight));
+			RendererPrivate::SetViewportAndScissor(CommandList, View->ViewRect);
 			CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 			CommandList.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
 			FCloudShadowFragmentShader::FParameters Params;
@@ -433,10 +430,10 @@ namespace Durin
 		const FSceneView* View = Input.View;
 		const double LightLengthSquared = Math::Dot(
 			Input.Parameters.LightDirection, Input.Parameters.LightDirection);
-		const bool bViewFits = View && View->ViewportX <= Input.Width
-			&& View->ViewportY <= Input.Height
-			&& View->ViewportWidth <= Input.Width - View->ViewportX
-			&& View->ViewportHeight <= Input.Height - View->ViewportY;
+		const bool bViewFits = View && View->ViewRect.X <= Input.Width
+			&& View->ViewRect.Y <= Input.Height
+			&& View->ViewRect.Width <= Input.Width - View->ViewRect.X
+			&& View->ViewRect.Height <= Input.Height - View->ViewRect.Y;
 		const bool bInputsValid = View && bViewFits && Input.Parameters.IsValid()
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
 		if (!bInputsValid)

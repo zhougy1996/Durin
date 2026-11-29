@@ -28,16 +28,30 @@ namespace Durin
 	auto FSceneViewport::RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 		FSceneViewRenderRequest Request) -> ERenderViewResult
 	{
-		CheckRenderingThread();
-		if (bResourcePreparationRequested.exchange(false)
-			|| ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Stale)
-			ResourcePreparation = FRenderResourcePreparation::Create();
-		if (!ResourcePreparation.IsValid()) return Renderer.RenderView(Commands, Request);
-		if (ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Pending)
-		{
-			Renderer.PrepareViewResources(Commands, Request, ResourcePreparation);
-		}
+		PrepareView_RenderThread(Renderer, Commands, Request, 0, 1);
 		return Renderer.RenderView(Commands, Request);
+	}
+
+	auto FSceneViewport::PrepareView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
+		const FSceneViewRenderRequest& Request, size_t ViewIndex, size_t ViewCount) -> void
+	{
+		CheckRenderingThread();
+		if (ViewIndex == 0)
+		{
+			const bool Requested = bResourcePreparationRequested.exchange(false);
+			const bool Active = ResourcePreparations.front().IsValid();
+			if (Requested || ViewCount != ResourcePreparations.size())
+			{
+				ResourcePreparations.assign(ViewCount, {});
+				if (Requested || Active)
+					for (auto& Preparation : ResourcePreparations) Preparation = FRenderResourcePreparation::Create();
+			}
+		}
+		auto& ResourcePreparation = ResourcePreparations.at(ViewIndex);
+		if (ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Stale)
+			ResourcePreparation = FRenderResourcePreparation::Create();
+		if (ResourcePreparation.IsValid() && ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Pending)
+			Renderer.PrepareViewResources(Commands, Request, ResourcePreparation);
 	}
 
 	auto FSceneViewport::CreateWindowBacked(

@@ -661,10 +661,10 @@ namespace
 		auto CreateViewState() -> Durin::FSceneViewStateOwner override { return {}; }
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
-		auto RenderView(Durin::FRHICommandListImmediate&, const Durin::FSceneViewRenderRequest&) -> Durin::ERenderViewResult override
+		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily&, Durin::FRHITexture&) -> Durin::FSceneViewFamilyResult override
 		{
 			++RenderCalls;
-			return Durin::ERenderViewResult::Success;
+			return {.Result = Durin::ERenderViewResult::Success};
 		}
 	};
 	class FPreviewLifecycleEngine : public Durin::DEngine

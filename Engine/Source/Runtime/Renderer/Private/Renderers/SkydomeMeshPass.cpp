@@ -226,7 +226,15 @@ namespace Durin
 		const auto Payload = Data.Representation.GetUniformPayload();
 		Draw->Projection = Uniform.DomeProjection;
 		const auto MaterialBuffer = Payload.empty() ? FRHIUniformBufferRange{} : Commands.CreateUniformBufferRange(Payload.data(),Payload.size());
-		const auto SkyBuffer = Commands.CreateUniformBufferRange(&Sky.ProceduralSky, sizeof(Sky.ProceduralSky));
+		struct FSkyMaterialUniform
+		{
+			FProceduralSkyUniform ProceduralSky;
+			std::array<FVector4f, 3> RayBasis;
+			FVector4f Viewport;
+		};
+		const FSkyMaterialUniform SkyUniform{Sky.ProceduralSky, Uniform.RayBasis,
+			{float(View.ViewRect.X), float(View.ViewRect.Y), 1.f / View.ViewRect.Width, 1.f / View.ViewRect.Height}};
+		const auto SkyBuffer = Commands.CreateUniformBufferRange(&SkyUniform, sizeof(SkyUniform));
 		const auto ViewBuffer = PrepareMeshViewUniform(Commands, View, false);
 		std::vector<FRHIUniformBufferRange> Collections;
 		for (const auto& Required : Program->ActiveCollections)

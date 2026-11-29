@@ -43,27 +43,27 @@ namespace Durin::SceneViewProjection
 
 	auto ProjectWorldToViewport(const FSceneView& View, const FVector3& WorldPosition, FVector2f& OutPosition) -> bool
 	{
-		if (View.ViewportWidth == 0 || View.ViewportHeight == 0) return false;
+		if (View.ViewRect.Width == 0 || View.ViewRect.Height == 0) return false;
 		const FVector4 Clip = View.ViewProjectionMatrix * FVector4(WorldPosition, 1.0);
 		if (!std::isfinite(Clip.w) || Clip.w <= ProjectionEpsilon) return false;
 		const FVector2 Ndc = FVector2(Clip) / Clip.w;
 		if (!std::isfinite(Ndc.x) || !std::isfinite(Ndc.y)) return false;
 		OutPosition = {
-			static_cast<float>(View.ViewportX + (Ndc.x + 1.0) * 0.5 * View.ViewportWidth),
-			static_cast<float>(View.ViewportY + (Ndc.y + 1.0) * 0.5 * View.ViewportHeight)
+			static_cast<float>(View.ViewRect.X + (Ndc.x + 1.0) * 0.5 * View.ViewRect.Width),
+			static_cast<float>(View.ViewRect.Y + (Ndc.y + 1.0) * 0.5 * View.ViewRect.Height)
 		};
 		return true;
 	}
 
 	auto BuildViewportRay(const FSceneView& View, const FVector2f& ViewportPosition, FVector3& OutOrigin, FVector3& OutDirection) -> bool
 	{
-		if (View.ViewportWidth == 0 || View.ViewportHeight == 0) return false;
-		if (ViewportPosition.x < View.ViewportX || ViewportPosition.y < View.ViewportY
-			|| ViewportPosition.x >= View.ViewportX + View.ViewportWidth || ViewportPosition.y >= View.ViewportY + View.ViewportHeight) return false;
+		if (View.ViewRect.Width == 0 || View.ViewRect.Height == 0) return false;
+		if (ViewportPosition.x < View.ViewRect.X || ViewportPosition.y < View.ViewRect.Y
+			|| ViewportPosition.x >= View.ViewRect.X + View.ViewRect.Width || ViewportPosition.y >= View.ViewRect.Y + View.ViewRect.Height) return false;
 		FMatrix ClipToWorld;
 		if (!Math::TryInverse(View.ViewProjectionMatrix, ClipToWorld, ProjectionEpsilon)) return false;
-		const double NdcX = (static_cast<double>(ViewportPosition.x) - View.ViewportX) / View.ViewportWidth * 2.0 - 1.0;
-		const double NdcY = (static_cast<double>(ViewportPosition.y) - View.ViewportY) / View.ViewportHeight * 2.0 - 1.0;
+		const double NdcX = (static_cast<double>(ViewportPosition.x) - View.ViewRect.X) / View.ViewRect.Width * 2.0 - 1.0;
+		const double NdcY = (static_cast<double>(ViewportPosition.y) - View.ViewRect.Y) / View.ViewRect.Height * 2.0 - 1.0;
 		const double NearDepth = GetNearDeviceDepth(View.DepthConvention);
 		const double FarDepth = GetFarDeviceDepth(View.DepthConvention);
 		FVector4 Near = ClipToWorld * FVector4(NdcX, NdcY, NearDepth, 1.0);

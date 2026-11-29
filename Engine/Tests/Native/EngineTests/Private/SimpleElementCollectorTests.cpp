@@ -11,8 +11,8 @@ namespace Durin
 		{
 			FSceneView View;
 			View.ViewProjectionMatrix = FMatrix(1.0);
-			View.ViewportWidth = 200;
-			View.ViewportHeight = 100;
+			View.ViewRect.Width = 200;
+			View.ViewRect.Height = 100;
 			return View;
 		}
 	} // namespace

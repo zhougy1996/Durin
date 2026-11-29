@@ -29,8 +29,8 @@ namespace Durin
 		FrozenView.ViewProjectionMatrix = View.ViewProjectionMatrix;
 		FrozenView.ViewMatrix = View.ViewMatrix;
 		FrozenView.ProjectionMatrix = View.ProjectionMatrix;
-		FrozenView.ViewportWidth = View.ViewportWidth;
-		FrozenView.ViewportHeight = View.ViewportHeight;
+		FrozenView.ViewRect.Width = View.ViewRect.Width;
+		FrozenView.ViewRect.Height = View.ViewRect.Height;
 		FrozenView.Settings.Mode = View.Settings.Mode;
 		FrozenView.DepthConvention = View.DepthConvention;
 		const FBoxScreenSizeProjection Projection(FrozenView);
@@ -323,8 +323,8 @@ namespace Durin
 		Collected->View.ViewMatrix = View.ViewMatrix;
 		Collected->View.ProjectionMatrix = View.ProjectionMatrix;
 		Collected->View.ViewProjectionMatrix = View.ViewProjectionMatrix;
-		Collected->View.ViewportWidth = View.ViewportWidth;
-		Collected->View.ViewportHeight = View.ViewportHeight;
+		Collected->View.ViewRect.Width = View.ViewRect.Width;
+		Collected->View.ViewRect.Height = View.ViewRect.Height;
 		Collected->View.ViewLocation = View.ViewLocation;
 		Collected->View.DepthConvention = View.DepthConvention;
 		Collected->View.FeatureLevel = View.FeatureLevel;

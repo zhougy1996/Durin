@@ -1,4 +1,5 @@
 #include "Renderers/VolumetricCloudRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -441,29 +442,29 @@ namespace Durin
 		);
 		const bool bTargetMatchesPolicy = ExpectedExtent.Width == Input.Width
 										  && ExpectedExtent.Height == Input.Height;
-		const bool bViewFits = View != nullptr && View->ViewportX <= OutputWidth
-							   && View->ViewportY <= OutputHeight
-							   && View->ViewportWidth <= OutputWidth - View->ViewportX
-							   && View->ViewportHeight <= OutputHeight - View->ViewportY;
+		const bool bViewFits = View != nullptr && View->ViewRect.X <= OutputWidth
+							   && View->ViewRect.Y <= OutputHeight
+							   && View->ViewRect.Width <= OutputWidth - View->ViewRect.X
+							   && View->ViewRect.Height <= OutputHeight - View->ViewRect.Y;
 		FSceneView CloudView = View != nullptr ? *View : FSceneView{};
 		if (bViewFits && bTargetMatchesPolicy)
 		{
 			const auto Scaled = FSpatial::CalculateScaledViewport(
-				{View->ViewportX, View->ViewportY, View->ViewportWidth,
-				 View->ViewportHeight},
+				{View->ViewRect.X, View->ViewRect.Y, View->ViewRect.Width,
+				 View->ViewRect.Height},
 				{OutputWidth, OutputHeight}, {Input.Width, Input.Height}
 			);
-			CloudView.ViewportX = Scaled.X;
-			CloudView.ViewportY = Scaled.Y;
-			CloudView.ViewportWidth = Scaled.Width;
-			CloudView.ViewportHeight = Scaled.Height;
+			CloudView.ViewRect.X = Scaled.X;
+			CloudView.ViewRect.Y = Scaled.Y;
+			CloudView.ViewRect.Width = Scaled.Width;
+			CloudView.ViewRect.Height = Scaled.Height;
 		}
 		FParameters Parameters = Input.Parameters;
 		Parameters.PrimarySampleCount = Quality.PrimarySampleCount;
 		Parameters.LightSampleCount = Quality.LightSampleCount;
 		const bool bBaseInputsValid = Input.Textures.HasRequiredInputs()
 									  && Parameters.IsValid() && bViewFits && bTargetMatchesPolicy
-									  && CloudView.ViewportWidth != 0 && CloudView.ViewportHeight != 0;
+									  && CloudView.ViewRect.Width != 0 && CloudView.ViewRect.Height != 0;
 
 		using FFallbackResult = TRenderResourceCreateResult<FState::FFallbackPayload>;
 		FState::FFallbackPayload* Fallback = nullptr;
@@ -532,7 +533,7 @@ namespace Durin
 					RouteInputs, Decision, 0, 0)};
 			Decision = *Policy.PreparedRoute;
 		}
-		const uint64 Pixels = bBaseInputsValid ? static_cast<uint64>(CloudView.ViewportWidth) * CloudView.ViewportHeight : 0;
+		const uint64 Pixels = bBaseInputsValid ? static_cast<uint64>(CloudView.ViewRect.Width) * CloudView.ViewRect.Height : 0;
 		FExecutionCounters Counters = FSpatial::MakeExecutionCounters(RouteInputs, Decision, Pixels * Parameters.PrimarySampleCount, Pixels * Parameters.PrimarySampleCount * Parameters.LightSampleCount);
 		auto DescribeRoute = [&](FExecutionCounters& Value) {
 			Value.TargetWidth = Input.Width;
@@ -586,14 +587,14 @@ namespace Durin
 		Uniform.CameraPosition[0] = 0.0f;
 		Uniform.CameraPosition[1] = 0.0f;
 		Uniform.CameraPosition[2] = 0.0f;
-		Uniform.Viewport[0] = 1.0f / static_cast<float>(CloudView.ViewportWidth);
-		Uniform.Viewport[1] = 1.0f / static_cast<float>(CloudView.ViewportHeight);
-		Uniform.Viewport[2] = static_cast<float>(CloudView.ViewportX);
-		Uniform.Viewport[3] = static_cast<float>(CloudView.ViewportY);
-		Uniform.OutputViewport[0] = static_cast<float>(View->ViewportX);
-		Uniform.OutputViewport[1] = static_cast<float>(View->ViewportY);
-		Uniform.OutputViewport[2] = static_cast<float>(View->ViewportWidth);
-		Uniform.OutputViewport[3] = static_cast<float>(View->ViewportHeight);
+		Uniform.Viewport[0] = 1.0f / static_cast<float>(CloudView.ViewRect.Width);
+		Uniform.Viewport[1] = 1.0f / static_cast<float>(CloudView.ViewRect.Height);
+		Uniform.Viewport[2] = static_cast<float>(CloudView.ViewRect.X);
+		Uniform.Viewport[3] = static_cast<float>(CloudView.ViewRect.Y);
+		Uniform.OutputViewport[0] = static_cast<float>(View->ViewRect.X);
+		Uniform.OutputViewport[1] = static_cast<float>(View->ViewRect.Y);
+		Uniform.OutputViewport[2] = static_cast<float>(View->ViewRect.Width);
+		Uniform.OutputViewport[3] = static_cast<float>(View->ViewRect.Height);
 		Uniform.Target[0] = static_cast<float>(Input.Width);
 		Uniform.Target[1] = static_cast<float>(Input.Height);
 		Uniform.Target[2] = static_cast<float>(OutputWidth);
@@ -666,8 +667,7 @@ namespace Durin
 			PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 			CommandList.BeginRenderPass(PassInfo, "VolumetricCloudRenderPass");
 			SetGraphicsPipelineState(CommandList, FragmentPayload->PipelineInitializer);
-			CommandList.SetViewport(static_cast<float>(CloudView.ViewportX), static_cast<float>(CloudView.ViewportY), 0.0f, static_cast<float>(CloudView.ViewportX + CloudView.ViewportWidth), static_cast<float>(CloudView.ViewportY + CloudView.ViewportHeight), 1.0f);
-			CommandList.SetScissor(static_cast<float>(CloudView.ViewportX), static_cast<float>(CloudView.ViewportY), static_cast<float>(CloudView.ViewportWidth), static_cast<float>(CloudView.ViewportHeight));
+			RendererPrivate::SetViewportAndScissor(CommandList, CloudView.ViewRect);
 			CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 			CommandList.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
 			FCloudFragmentShader::FParameters Params;
@@ -711,23 +711,23 @@ namespace Durin
 			OutputWidth, OutputHeight, Quality);
 		const bool bTargetMatchesPolicy = ExpectedExtent.Width == Input.Width
 			&& ExpectedExtent.Height == Input.Height;
-		const bool bViewFits = View != nullptr && View->ViewportX <= OutputWidth
-			&& View->ViewportY <= OutputHeight
-			&& View->ViewportWidth <= OutputWidth - View->ViewportX
-			&& View->ViewportHeight <= OutputHeight - View->ViewportY;
+		const bool bViewFits = View != nullptr && View->ViewRect.X <= OutputWidth
+			&& View->ViewRect.Y <= OutputHeight
+			&& View->ViewRect.Width <= OutputWidth - View->ViewRect.X
+			&& View->ViewRect.Height <= OutputHeight - View->ViewRect.Y;
 		FSceneView CloudView = View != nullptr ? *View : FSceneView{};
 		if (bViewFits && bTargetMatchesPolicy)
 		{
 			const auto Scaled = FSpatial::CalculateScaledViewport(
-				{View->ViewportX, View->ViewportY, View->ViewportWidth,
-					View->ViewportHeight},
+				{View->ViewRect.X, View->ViewRect.Y, View->ViewRect.Width,
+					View->ViewRect.Height},
 				{OutputWidth, OutputHeight}, {Input.Width, Input.Height});
-			CloudView.ViewportWidth = Scaled.Width;
-			CloudView.ViewportHeight = Scaled.Height;
+			CloudView.ViewRect.Width = Scaled.Width;
+			CloudView.ViewRect.Height = Scaled.Height;
 		}
 		const bool bInputsValid = Input.Parameters.IsValid() && bViewFits
-			&& bTargetMatchesPolicy && CloudView.ViewportWidth != 0
-			&& CloudView.ViewportHeight != 0;
+			&& bTargetMatchesPolicy && CloudView.ViewRect.Width != 0
+			&& CloudView.ViewRect.Height != 0;
 		if (Input.bRequested && bInputsValid && Input.Width != 0
 			&& Input.Height != 0 && bComputeTargetExpected)
 			EnsureComputeResources_RenderThread();
@@ -833,8 +833,8 @@ namespace Durin
 		Uniform.CameraPosition[1] = 0.0f;
 		Uniform.CameraPosition[2] = 0.0f;
 		const auto Viewport = FSpatial::CalculateScaledViewport(
-			{Input.View->ViewportX, Input.View->ViewportY,
-			 Input.View->ViewportWidth, Input.View->ViewportHeight},
+			{Input.View->ViewRect.X, Input.View->ViewRect.Y,
+			 Input.View->ViewRect.Width, Input.View->ViewRect.Height},
 			{Input.TemporalContext->OutputWidth,
 			 Input.TemporalContext->OutputHeight},
 			{Width, Height}
@@ -902,8 +902,8 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		if (SceneColor == nullptr || Cloud == nullptr || SceneDepth == nullptr
-			|| View.ViewportWidth == 0
-			|| View.ViewportHeight == 0) return nullptr;
+			|| View.ViewRect.Width == 0
+			|| View.ViewRect.Height == 0) return nullptr;
 		if (!CompositeTargets.Cloud) return nullptr;
 		const auto& Payload = State->CompositeResources;
 		if (!Payload) return nullptr;
@@ -912,10 +912,10 @@ namespace Durin
 		Uniform.Extent[1] = static_cast<float>(SceneColor->GetSizeY());
 		Uniform.Extent[2] = static_cast<float>(Cloud->GetSizeX());
 		Uniform.Extent[3] = static_cast<float>(Cloud->GetSizeY());
-		Uniform.Viewport[0] = static_cast<float>(View.ViewportX);
-		Uniform.Viewport[1] = static_cast<float>(View.ViewportY);
-		Uniform.Viewport[2] = static_cast<float>(View.ViewportWidth);
-		Uniform.Viewport[3] = static_cast<float>(View.ViewportHeight);
+		Uniform.Viewport[0] = static_cast<float>(View.ViewRect.X);
+		Uniform.Viewport[1] = static_cast<float>(View.ViewRect.Y);
+		Uniform.Viewport[2] = static_cast<float>(View.ViewRect.Width);
+		Uniform.Viewport[3] = static_cast<float>(View.ViewRect.Height);
 		const EVolumetricCloudDebugMode DebugMode =
 			CanonicalizeVolumetricCloudDebugMode(
 				View.Settings.VolumetricCloud.DebugMode);

@@ -563,8 +563,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
 			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
 			View.ViewLocation = {0.0, 0.0, -1.0};
-			View.ViewportWidth = 17;
-			View.ViewportHeight = 17;
+			View.ViewRect.Width = 17;
+			View.ViewRect.Height = 17;
 			Renderer.BeginFrame_RenderThread(CommandList);
 			Renderer.PrepareViewResources(CommandList, {&Scene, View, Color, false, {}}, Preparation);
 			Pending = Preparation.GetProgress().State == Durin::ERenderResourcePreparationState::Pending;

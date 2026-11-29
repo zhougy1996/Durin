@@ -10,7 +10,7 @@
 namespace Durin::RendererPrivate
 {
 	FParallelCommandListSet::FParallelCommandListSet(const FSceneView& View, FRHICommandList& InParent)
-		: Parent(InParent), ViewRect{float(View.ViewportX), float(View.ViewportY), float(View.ViewportWidth), float(View.ViewportHeight)}
+		: Parent(InParent), ViewRect{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}
 	{
 		require(Parent.IsInsideRenderPass());
 		const char* Setting = std::getenv("DURIN_MESH_DRAW_RECORDING");

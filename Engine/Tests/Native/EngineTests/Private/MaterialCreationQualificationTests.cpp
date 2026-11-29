@@ -201,7 +201,7 @@ namespace Durin
 					View.ProjectionMatrix = FMatrix(1);
 					View.ProjectionMatrix[2][2] = -1;
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-					View.ViewportWidth = CaptureSize; View.ViewportHeight = CaptureSize;
+					View.ViewRect.Width = CaptureSize; View.ViewRect.Height = CaptureSize;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, {Life.Scene->Get(), View, Life.Target, false, {}}));

@@ -16,10 +16,23 @@ import ProceduralSky;
 struct MaterialSkyUniform
 {
     FProceduralSkyUniform ProceduralSky;
+    float4 RayBasis[3];
+    float4 Viewport;
 };
 #define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "SkyParameters.inl"
 #undef DURIN_MATERIAL_PARAMETER
+
+// The cube direction is homogeneous. Its unnormalized camera ray is affine in
+// screen space, so its footprint is independent of framebuffer quad alignment.
+float4 SampleSkyViewRay(TextureCube<float4> texture, SamplerState samplerState, float2 pixel)
+{
+    float2 uv = (pixel - MaterialSky.Viewport.xy) * MaterialSky.Viewport.zw;
+    float2 ndc = uv * 2.0 - 1.0;
+    float3 ray = MaterialSky.RayBasis[2].xyz + ndc.x * MaterialSky.RayBasis[0].xyz + ndc.y * MaterialSky.RayBasis[1].xyz;
+    return texture.SampleGrad(samplerState, ray, 2.0 * MaterialSky.Viewport.z * MaterialSky.RayBasis[0].xyz,
+        2.0 * MaterialSky.Viewport.w * MaterialSky.RayBasis[1].xyz);
+}
 
 [shader("fragment")]
 float4 SkydomeMain(float4 position : SV_Position, float3 localDirection : TEXCOORD0, float2 uv : TEXCOORD1) : SV_Target0

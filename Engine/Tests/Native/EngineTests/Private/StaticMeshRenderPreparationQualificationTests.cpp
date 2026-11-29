@@ -254,7 +254,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 			for (size_t Index = 0; Index < Views.size(); ++Index)
 			{
 				auto& View = Views[Index];
-				View.ViewportWidth = View.ViewportHeight = Extent;
+				View.ViewRect.Width = View.ViewRect.Height = Extent;
 				View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 				View.ViewLocation = FVector3(ViewCenters[Index], 0.0, 0.0);
 				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);

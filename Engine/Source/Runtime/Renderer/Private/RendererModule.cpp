@@ -3,6 +3,7 @@
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
 #include "Renderers/SceneRenderingService.h"
+#include "Renderers/SceneRenderer.h"
 #include "RDG/RDGDiagnostics.h"
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -285,40 +286,11 @@ namespace Durin
 		return Preparation.GetProgress();
 	}
 
-	auto FRendererModule::RenderView(FRHICommandListImmediate& CommandList,
-		const FSceneViewRenderRequest& Request) -> ERenderViewResult
+	auto FRendererModule::RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
+		const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult
 	{
-		auto* Scene = Request.Scene;
-		const auto& View = Request.View;
-		auto* OutputTarget = Request.OutputTarget;
-		const bool bPresentOutput = Request.bPresentOutput;
-		const auto& Options = Request.Options;
-		auto* OutStatistics = Request.Statistics;
-		auto* OutRenderGraphCapture = Request.Capture;
-		if (OutStatistics != nullptr) *OutStatistics = {};
-		if (OutRenderGraphCapture != nullptr)
-			*OutRenderGraphCapture = FRDGCapture{};
-		auto* RendererScene = dynamic_cast<FScene*>(Scene);
-		const uint64 DrawsBefore = CommandList.GetNumRecordedDrawCommands();
-		const ERenderViewResult Result = RenderingService->RenderView_RenderThread(
-			CommandList,
-			RendererScene,
-			View,
-			OutputTarget,
-			bPresentOutput,
-			Options,
-			OutStatistics,
-			OutRenderGraphCapture
-		);
-		if (OutStatistics != nullptr)
-		{
-			if (Result == ERenderViewResult::Success)
-				OutStatistics->Summary.DrawCalls =
-					CommandList.GetNumRecordedDrawCommands() - DrawsBefore;
-			else
-				*OutStatistics = {};
-		}
-		return Result;
+		if (Family.GetViews().empty() || Output.GetNumSamples() != 1) return {};
+		return FSceneRenderer(*RenderingService, Family, Output).ExecuteFamily(Commands);
 	}
 
 	IMPLEMENT_MODULE(FRendererModule, Renderer)

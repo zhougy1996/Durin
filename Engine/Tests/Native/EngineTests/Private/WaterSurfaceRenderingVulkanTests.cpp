@@ -238,7 +238,7 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 				std::make_unique<FStaticMeshSceneProxy>(CPUGrids[I].get(), std::vector{ReferenceProxy}), FMatrix(1));
 			ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*CPU, FLightComponentId(741), Light), nullptr);
 			FSceneView View;
-			View.ViewportWidth = 192; View.ViewportHeight = 108;
+			View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 			View.MaterialTimeSeconds = Times[I];
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::Normal;
@@ -413,8 +413,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		if (Variant.bBack) Add(Variant.bSwap ? 702 : 703, .65, Water);
 		if (Variant.bPost) Add(704, Variant.bMixedDepth ? .33 : .15, Post, .18);
 		FSceneView View;
-		View.ViewportWidth = 86;
-		View.ViewportHeight = 64;
+		View.ViewRect.Width = 86;
+		View.ViewRect.Height = 64;
 		View.AspectRatioConstraint = 2.0;
 		View.MaterialTimeSeconds = .7;
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
@@ -587,7 +587,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Add(713, 0.0, 0.0, 6.0, 6.0, Water);
 	Add(714, 0.0, -.1, 1.0, 1.0, Water);
 	FSceneView View;
-	View.ViewportWidth = 320; View.ViewportHeight = 240;
+	View.ViewRect.Width = 320; View.ViewRect.Height = 240;
 	View.ViewLocation = {0, 0, 3};
 	View.ViewMatrix = FMatrix(0.0);
 	View.ViewMatrix[2][0] = -1.0;
@@ -606,7 +606,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	std::filesystem::create_directories(Evidence);
 	static FByteBuffer* Sink = nullptr;
 	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
-		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.ViewportWidth, View.ViewportHeight, EPixelFormat::SRGBA8_UNORM)
+		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.ViewRect.Width, View.ViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
 			Sink = &HDR;
@@ -617,11 +617,11 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		SetHDRSceneColorCaptureSink(nullptr);
 		Sink = nullptr;
 		ASSERT_EQ(Result, ERenderViewResult::Success);
-		ASSERT_EQ(HDR.size(), View.ViewportWidth * View.ViewportHeight * 8u);
+		ASSERT_EQ(HDR.size(), View.ViewRect.Width * View.ViewRect.Height * 8u);
 	};
 	const auto ReadChannel = [&](const FByteBuffer& HDR, uint32 X, uint32 Y, uint32 Channel) -> float {
 		uint16 Half = 0;
-		std::memcpy(&Half, HDR.data() + (Y * View.ViewportWidth + X) * 8 + Channel * 2, sizeof(Half));
+		std::memcpy(&Half, HDR.data() + (Y * View.ViewRect.Width + X) * 8 + Channel * 2, sizeof(Half));
 		return glm::unpackHalf2x16(Half).x;
 	};
 	const auto CheckColor = [&](const FByteBuffer& HDR, uint32 X, uint32 Y, FVector3f Expected) {
@@ -803,8 +803,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Add(718, 0.0, -.999, 1.0, .18, Foreground);
 	for (uint32 Scale : {1u, 2u})
 	{
-		View.ViewportWidth = 320 * Scale;
-		View.ViewportHeight = 240 * Scale;
+		View.ViewRect.Width = 320 * Scale;
+		View.ViewRect.Height = 240 * Scale;
 		std::array<float, 2> StripeCenter{};
 		for (uint32 Enabled : {0u, 1u})
 		{
@@ -813,12 +813,12 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 			PublishWater();
 			CaptureHDR(HDR);
 			ASSERT_FALSE(HasFailure());
-			const auto File = std::format("refraction-{}x{}-{}.rgba16f", View.ViewportWidth, View.ViewportHeight, Enabled);
+			const auto File = std::format("refraction-{}x{}-{}.rgba16f", View.ViewRect.Width, View.ViewRect.Height, Enabled);
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(HDR, Evidence / File));
 			uint32 Count = 0;
-			for (uint32 X = 0; X < View.ViewportWidth; ++X)
+			for (uint32 X = 0; X < View.ViewRect.Width; ++X)
 			{
-				const auto Y = View.ViewportHeight / 2;
+				const auto Y = View.ViewRect.Height / 2;
 				if (ReadChannel(HDR, X, Y, 1) - ReadChannel(HDR, X, Y, 0) > .5f)
 				{
 					StripeCenter[Enabled] += float(X) + .5f;
@@ -830,8 +830,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		}
 		EXPECT_NEAR((StripeCenter[0] - StripeCenter[1]) / float(Scale * Scale), Offset, 1.0f);
 	}
-	View.ViewportWidth = 320;
-	View.ViewportHeight = 240;
+	View.ViewRect.Width = 320;
+	View.ViewRect.Height = 240;
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(718));
 
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::None;
@@ -989,7 +989,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	};
 	Surface(720, 0.0);
 	FSceneView View;
-	View.ViewportWidth = 96; View.ViewportHeight = 96;
+	View.ViewRect.Width = 96; View.ViewRect.Height = 96;
 	View.Settings.Mode.RenderMode = ERenderMode::Lit;
 	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 	View.Settings.Mode.bEnableSpecularAA = false;

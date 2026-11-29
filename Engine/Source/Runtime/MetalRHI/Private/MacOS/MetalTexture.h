@@ -31,7 +31,7 @@ namespace Durin
 			for (const auto Aspect : {ERHITextureAspect::Color, ERHITextureAspect::Depth, ERHITextureAspect::Stencil})
 				if (EnumHasAnyFlags(Range.Aspects, Aspect))
 					for (uint32 Layer = Range.FirstArrayLayer; Layer < Range.FirstArrayLayer + Range.NumArrayLayers; ++Layer)
-						if (!StateTracker.Validate(StateIndex(Aspect, Range.FirstMip, Layer), Range.NumMips, Expected, Tracked)) return false;
+						if (!StateTracker.Validate(StateIndex(Aspect, Range.FirstMip, Layer), Range.NumMips, Expected == ERHIAccess::Tracked ? ERHIAccess::Discard : Expected, Tracked)) return false;
 			return true;
 		}
 		auto ApplyAccess(const FRHITextureSubresourceRange& Range, ERHIAccess Access) -> void

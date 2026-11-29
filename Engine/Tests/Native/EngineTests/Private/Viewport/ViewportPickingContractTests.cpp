@@ -399,7 +399,7 @@ TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMapAndHandlesM
 	auto State = std::make_shared<FFakePickingState>();
 	Fixture.Client.SetPickingBackendForTesting(std::make_unique<FImmediatePickingBackend>(State));
 	FSceneView View = Fixture.View;
-	View.ViewportWidth = View.ViewportHeight = 2;
+	View.ViewRect.Width = View.ViewRect.Height = 2;
 	const std::array Values{FHitProxyPixel{{1}, 3.f}, FHitProxyPixel{}, FHitProxyPixel{}, FHitProxyPixel{{1}, 4.f}};
 	FByteBuffer Bytes(sizeof(Values));
 	std::memcpy(Bytes.data(), Values.data(), Bytes.size());

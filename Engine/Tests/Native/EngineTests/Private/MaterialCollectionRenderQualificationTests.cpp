@@ -149,7 +149,7 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 			std::string Csv = "run,sample,render_view_ns,command_hits,command_misses,surface_preparations,binding_batches\n";
 			EnqueueRenderCommand("CaptureMaterialCollectionView", [&](FRHICommandListImmediate& Commands) {
 				FSceneView View;
-				View.ViewportWidth = 192; View.ViewportHeight = 108;
+				View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 				View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 				View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,

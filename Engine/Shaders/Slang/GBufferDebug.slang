@@ -35,7 +35,8 @@ struct GBufferDebugUniform
     float4 ProjectionRow2;
     float4 ProjectionRow3;
     float4x4 InverseProjection;
-    float4 Params; // x = mode, yz = inverse viewport, w = position scale
+    float4 Params; // x = mode, yz = viewport origin, w = position scale
+    float4 InvViewSize;
 };
 
 Texture2D<float4> GBufferMaterial;
@@ -90,7 +91,7 @@ float4 DebugFragmentMain(VSOutput input) : SV_Target
             record.effectiveOpacity);
 
     float depth = SceneDepth.Load(int3(pixel, 0));
-    float2 uv = (float2(pixel) + 0.5) * Params.Params.yz;
+    float2 uv = (input.pos.xy - Params.Params.yz) * Params.InvViewSize.xy;
     float2 ndc = uv * 2.0 - 1.0;
     float3 analyticPosition;
     bool valid = ReconstructViewPositionAnalytic(

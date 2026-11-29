@@ -78,8 +78,8 @@ namespace Durin
 		const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
 
 		OutView = {};
-		OutView.ViewportWidth = Width;
-		OutView.ViewportHeight = Height;
+		OutView.ViewRect.Width = Width;
+		OutView.ViewRect.Height = Height;
 		OutView.ViewLocation = Eye;
 		OutView.ViewMatrix[0][0] = Forward.x;
 		OutView.ViewMatrix[1][0] = Forward.y;

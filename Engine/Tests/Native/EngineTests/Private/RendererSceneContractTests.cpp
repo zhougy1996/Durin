@@ -31,8 +31,8 @@
 #include "Threading/TaskRuntime.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshRendererShared.h"
-#include "Renderers/SceneRenderPipeline.h"
 #include "Renderers/SceneRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/BaseSceneRendering.h"
@@ -639,16 +639,16 @@ namespace
 			const Durin::FRenderResourcePreparation& Preparation) -> Durin::FRenderResourcePreparationProgress override
 		{
 			++PrepareCount;
-			Preparation.Complete_RenderThread(Request.View.ViewportWidth == 64 ? Durin::ERenderResourcePreparationState::Ready
+			Preparation.Complete_RenderThread(Request.View.ViewRect.Width == 64 ? Durin::ERenderResourcePreparationState::Ready
 				: Durin::ERenderResourcePreparationState::Pending);
 			return Preparation.GetProgress();
 		}
 		uint32 PrepareCount = 0;
 		uint32 RenderCount = 0;
-		auto RenderView(Durin::FRHICommandListImmediate&, const Durin::FSceneViewRenderRequest& Request) -> Durin::ERenderViewResult override
+		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily&, Durin::FRHITexture&) -> Durin::FSceneViewFamilyResult override
 		{
 			++RenderCount;
-			return Durin::ERenderViewResult::Success;
+			return {.Result = Durin::ERenderViewResult::Success};
 		}
 
 		uint64 NextId = 1000;
@@ -862,7 +862,7 @@ TEST(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTile
 {
 	using namespace Durin;
 	FSceneView View;
-	View.ViewportWidth = View.ViewportHeight = 64;
+	View.ViewRect.Width = View.ViewRect.Height = 64;
 	const FBox Bounds({-0.25, -0.25, 0.6}, {0.25, 0.25, 0.7});
 	std::array<FVector2f, 16> Tiles;
 	Tiles.fill(FVector2f(0.2f));
@@ -885,7 +885,7 @@ TEST(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearCli
 {
 	using namespace Durin;
 	FSceneView View;
-	View.ViewportWidth = View.ViewportHeight = 64;
+	View.ViewRect.Width = View.ViewRect.Height = 64;
 	// Positive-Z perspective with near=1, far=10. The thin box straddles a tile edge.
 	for (const bool Reversed : {false, true})
 	{
@@ -988,8 +988,8 @@ TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFit
 			ASSERT_NE(State, nullptr);
 
 			Durin::FSceneView View;
-			View.ViewportWidth = 640;
-			View.ViewportHeight = 360;
+			View.ViewRect.Width = 640;
+			View.ViewRect.Height = 360;
 			Durin::FSceneViewTemporalMetadata First =
 				Durin::BuildSceneViewTemporalMetadata(
 					View, nullptr, 640, 360
@@ -1088,8 +1088,8 @@ TEST(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAn
 		[Observed](Durin::FRHICommandListImmediate&) {
 			Durin::FSceneViewState State;
 			Durin::FSceneView View;
-			View.ViewportWidth = 640;
-			View.ViewportHeight = 360;
+			View.ViewRect.Width = 640;
+			View.ViewRect.Height = 360;
 			const auto Metadata = Durin::BuildSceneViewTemporalMetadata(
 				View, nullptr, 640, 360
 			);
@@ -1216,8 +1216,8 @@ TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
 		[Contexts](Durin::FRHICommandListImmediate&) {
 			Durin::FSceneViewState State;
 			Durin::FSceneView View;
-			View.ViewportWidth = 320;
-			View.ViewportHeight = 180;
+			View.ViewRect.Width = 320;
+			View.ViewRect.Height = 180;
 			const Durin::FSceneViewTemporalMetadata Baseline =
 				Durin::BuildSceneViewTemporalMetadata(
 					View, nullptr, 320, 180
@@ -1239,7 +1239,7 @@ TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
 			Candidate.OutputWidth = 640;
 			ObserveAbort(Candidate, 3);
 			Candidate = Baseline;
-			Candidate.ViewportX = 1;
+			Candidate.ViewRect.X = 1;
 			ObserveAbort(Candidate, 4);
 			Candidate = Baseline;
 			Candidate.DepthConvention =
@@ -1724,8 +1724,8 @@ TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	View.ViewProjectionMatrix = View.ProjectionMatrix;
 	View.Settings.DirectionalShadow.Candidate =
 		Durin::EDirectionalShadowCandidate::SingleMap;
-	View.ViewportWidth = 1920;
-	View.ViewportHeight = 1080;
+	View.ViewRect.Width = 1920;
+	View.ViewRect.Height = 1080;
 	Durin::FViewRenderTelemetry CameraTelemetry;
 	const Durin::FSceneVisibilityResult Camera =
 		Durin::PrepareSceneVisibility(Scene, View, CameraTelemetry);
@@ -3223,8 +3223,8 @@ namespace Durin
 {
 	struct FSceneRendererTestAccess
 	{
-		static auto Context(FSceneRenderer& Renderer) -> FSceneFrameContext&
-		{ return Renderer.Context; }
+		static auto FirstView(FSceneRenderer& Renderer) -> FViewInfo&
+		{ return Renderer.Views.front(); }
 	};
 
 	class FRejectAllocation final : public FRDGAllocator
@@ -3263,26 +3263,64 @@ namespace Durin
 		FlushRenderingCommands();
 	}
 
+	TEST(FRendererSceneContractTests, InitOptionsAssignCameraToFamilyAndLeaveViewRectForInitViews)
+	{
+		FSceneView Camera;
+		Camera.ViewStateId = FSceneViewStateIdAccess::Make(1);
+		Camera.AspectRatioConstraint = 0.5f;
+		Camera.SetViewRectangle({0, 0, 64, 32});
+
+		FSceneViewFamily Left, Right;
+		FSceneViewInitOptions Options(Right);
+		Options.ViewState = FSceneViewStateIdAccess::Make(2);
+		Options.UnconstrainedViewRect = {17, 0, 17, 17};
+		Options.AspectRatioConstraint = Camera.AspectRatioConstraint;
+		Options.ViewLocation = {4.0, 7.0, 2.0};
+		Options.ViewMatrix = Math::TranslationMatrix(-Options.ViewLocation);
+		Options.ProjectionMatrix[0][0] = 2.0;
+		AddSceneView(Options);
+		AddSceneView(FSceneViewInitOptions(Left));
+		const auto Moved = std::move(Right);
+		ASSERT_EQ(Left.GetViews().size(), 1u);
+		ASSERT_EQ(Moved.GetViews().size(), 1u);
+		const auto& Submitted = Moved.GetViews().front();
+		EXPECT_EQ(Submitted.ViewStateId, Options.ViewState);
+		EXPECT_EQ(Submitted.ViewLocation, Options.ViewLocation);
+		EXPECT_EQ(Submitted.ViewMatrix, Options.ViewMatrix);
+		EXPECT_EQ(Submitted.ProjectionMatrix, Options.ProjectionMatrix);
+		EXPECT_EQ(Submitted.ViewProjectionMatrix, Options.ProjectionMatrix * Options.ViewMatrix);
+		EXPECT_EQ(Submitted.UnconstrainedViewRect, Options.UnconstrainedViewRect);
+		EXPECT_EQ(Submitted.ViewRect, FSceneViewRect{});
+		EXPECT_EQ(Submitted.AspectRatioConstraint, Camera.AspectRatioConstraint);
+		EXPECT_FALSE(Left.GetViews().front().ViewStateId.IsValid());
+		EXPECT_EQ(Left.GetViews().front().UnconstrainedViewRect, FSceneViewRect{});
+		EXPECT_EQ(Camera.ViewRect, (FSceneViewRect{24, 0, 16, 32}));
+		Camera.ViewProjectionMatrix = Options.ViewMatrix;
+		const FSceneView Capture{FSceneViewInitOptions(Left, Camera)};
+		EXPECT_EQ(Capture.ViewProjectionMatrix, Camera.ViewProjectionMatrix);
+		EXPECT_EQ(Capture.ViewRect, FSceneViewRect{});
+	}
+
 	TEST(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphAndAllocationFailureDoesNotPublish)
 	{
 		FRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate& Commands) {
 			Tests::FRDGAllocationTestRHI RHI;
 			FSceneRenderingService Service;
-			FSceneRenderer Submission(Service);
-			auto& Context = FSceneRendererTestAccess::Context(Submission);
 			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 				"CallerOutput", 32, 32, EPixelFormat::RGBA16_FLOAT)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-			Context.Logical.Width = Context.Logical.Height = 32;
-			Context.Logical.OutputTarget = Output.GetReference();
-			Context.Logical.PreparedView.emplace();
-			Context.Logical.CallerView = &Context.Logical.PreparedView->View;
+			FSceneViewFamily Family;
+			FSceneViewInitOptions Options(Family);
+			Options.UnconstrainedViewRect = {0, 0, 32, 32};
+			AddSceneView(std::move(Options));
+			FSceneRenderer Submission(Service, Family, *Output);
+			FSceneRendererTestAccess::FirstView(Submission).Logical.PreparedView.emplace();
 			FRDGBuilder Graph;
-			Submission.Render(Graph);
+			ASSERT_TRUE(Submission.Render(Graph, Commands));
 			EXPECT_FALSE(Graph.HasCompiledPlan());
 			EXPECT_EQ(RHI.Creates, 0u);
-			EXPECT_TRUE(Submission.GetCompletion().IsValid());
+			EXPECT_TRUE(Submission.GetCompletion(0).IsValid());
 			const auto Consumer = FRDGBuilderTestAccessor::AddPass(Graph, "Caller.ReadScene", ERDGPassType::Graphics);
 			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, Submission.GetOutputTexture(),
 				{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead);
@@ -3508,18 +3546,20 @@ TEST(FRendererSceneContractTests, ViewportPreparationNeverBlocksInteractiveRende
     EnqueueRenderCommand("RecheckViewportPreparation", [&](FRHICommandListImmediate& Commands) {
         FTestViewStateRenderer Renderer;
         FSceneViewRenderRequest Request;
-        Request.View.ViewportWidth = 64;
+        auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Viewport", 128, 64, EPixelFormat::RGBA16_FLOAT));
+        Request.OutputTarget = Output.GetReference();
+        Request.View.ViewRect.Width = 64;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
-        Request.View.ViewportWidth = 128;
+        Request.View.ViewRect.Width = 128;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
         EXPECT_EQ(Renderer.PrepareCount, 1u);
         EXPECT_EQ(Renderer.RenderCount, 2u);
-        Request.View.ViewportWidth = 64;
+        Request.View.ViewRect.Width = 64;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Renderer.RenderCount, 3u);
         Viewport->RequestResourcePreparation();
-        Request.View.ViewportWidth = 128;
+        Request.View.ViewRect.Width = 128;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Renderer.PrepareCount, 2u);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Pending);

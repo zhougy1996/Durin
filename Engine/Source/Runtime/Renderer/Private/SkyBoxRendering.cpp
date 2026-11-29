@@ -32,6 +32,7 @@ namespace Durin::SkyBoxRendering
 		const auto Rows = glm::transpose(glm::inverse(Basis));
 		for (int Axis = 0; Axis < 3; ++Axis)
 		{
+			OutUniform.RayBasis[Axis] = FVector4f(FVector3f(Basis[Axis]), 0.f);
 			const FVector3f Row(Rows[Axis]);
 			if (!std::isfinite(Row.x) || !std::isfinite(Row.y) || !std::isfinite(Row.z)) return false;
 			OutUniform.DomeProjection[Axis] = FVector4f(Row, Axis == 2 ? FarDepth : 0.0f);

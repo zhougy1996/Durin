@@ -370,8 +370,8 @@ namespace Durin
 			Candidate.CasterView.ProjectionMatrix = Candidate.LightProjectionMatrix;
 			Candidate.CasterView.ViewProjectionMatrix =
 				Candidate.LightViewProjectionMatrix;
-			Candidate.CasterView.ViewportWidth = Resolution;
-			Candidate.CasterView.ViewportHeight = Resolution;
+			Candidate.CasterView.ViewRect.Width = Resolution;
+			Candidate.CasterView.ViewRect.Height = Resolution;
 			Candidate.CasterView.DepthConvention = ESceneDepthConvention::ForwardZ;
 			Candidate.CasterView.Settings.Mode.RasterMode = ERasterMode::Solid;
 			Candidate.bEnabled = true;

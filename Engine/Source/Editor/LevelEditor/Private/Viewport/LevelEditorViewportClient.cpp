@@ -172,8 +172,8 @@ namespace Durin::LevelEditor
 		if ((EditorOwner.Get() && EditorOwner.Get()->IsPlaying()) || Width == 0 || Height == 0) return false;
 		OutView = {};
 		const float AspectRatio = Height > 0 ? static_cast<float>(Width) / static_cast<float>(Height) : 1.0f;
-		OutView.ViewportWidth = Width;
-		OutView.ViewportHeight = Height;
+		OutView.ViewRect.Width = Width;
+		OutView.ViewRect.Height = Height;
 		OutView.ViewMatrix = CameraTransform.GetViewMatrix();
 		if (!SceneViewProjection::BuildPerspectiveProjection(FieldOfViewDegrees,
 			AspectRatio, NearClip, FarClip, ESceneDepthConvention::ReversedZ,

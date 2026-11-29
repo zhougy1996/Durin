@@ -4,7 +4,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/MeshPassProcessor.h"
 
-#include "Renderers/SceneRenderPipeline.h"
+#include "Renderers/SceneRenderer.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 
 #include "Asset/Asset.h"
@@ -14,7 +14,8 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "SceneView.h"
-#include "Rendering/SceneInterface.h"
+#include "Scene.h"
+#include "IRendererModule.h"
 #include "RHICapabilities.h"
 
 namespace Durin
@@ -297,28 +298,15 @@ namespace Durin
 		auto& Owner = PreparationOwners[Scene];
 		if (!Owner) Owner = std::make_shared<const uint8>(0);
 		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		const auto Result = FSceneRenderPipeline(*this).Execute_RenderThread(CommandList, Scene, View,
-			OutputTarget, bPresentOutput, Options, nullptr, nullptr, true, &Requests);
+		FSceneViewFamily Family;
+		Family.Scene = Scene;
+		Family.Options = Options;
+		Family.bPresentOutput = bPresentOutput;
+		AddSceneView(FSceneViewInitOptions(Family, View));
+		const auto Result = FSceneRenderer(*this, Family, *OutputTarget, &Requests).ExecuteFamily(CommandList).Result;
 		Preparation.Complete_RenderThread(Result == ERenderViewResult::Success ? ERenderResourcePreparationState::Ready
 			: Result == ERenderViewResult::RendererResourcesPending ? ERenderResourcePreparationState::Pending
 			: ERenderResourcePreparationState::Failed, std::move(Requests), Owner);
-	}
-
-	auto FSceneRenderingService::RenderView_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		FScene* Scene,
-		const FSceneView& View,
-		FRHITexture* OutputTarget,
-		bool bPresentOutput,
-		const FSceneViewRenderOptions& Options,
-		FSceneViewStatistics* OutStatistics,
-		FRDGCapture* OutRenderGraphCapture
-	) -> ERenderViewResult
-	{
-		return FSceneRenderPipeline(*this).Execute_RenderThread(
-			CommandList, Scene, View, OutputTarget, bPresentOutput,
-			Options, OutStatistics, OutRenderGraphCapture
-		);
 	}
 
 } // namespace Durin

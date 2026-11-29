@@ -969,17 +969,17 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 	Engine.SetTestWorld(World);
 
 	Durin::FSceneView View = Engine.BuildMainSceneView(800, 600);
-	EXPECT_EQ(View.ViewportX, 0u);
-	EXPECT_EQ(View.ViewportY, 0u);
-	EXPECT_EQ(View.ViewportWidth, 800u);
-	EXPECT_EQ(View.ViewportHeight, 600u);
+	EXPECT_EQ(View.ViewRect.X, 0u);
+	EXPECT_EQ(View.ViewRect.Y, 0u);
+	EXPECT_EQ(View.ViewRect.Width, 800u);
+	EXPECT_EQ(View.ViewRect.Height, 600u);
 
 	CameraActor->GetCameraComponent()->SetAspectRatio(Durin::ECameraAspectRatioMode::Ratio16By9, 16.0f / 9.0f);
 	View = Engine.BuildMainSceneView(800, 600);
-	EXPECT_EQ(View.ViewportX, 0u);
-	EXPECT_EQ(View.ViewportY, 75u);
-	EXPECT_EQ(View.ViewportWidth, 800u);
-	EXPECT_EQ(View.ViewportHeight, 450u);
+	EXPECT_EQ(View.ViewRect.X, 0u);
+	EXPECT_EQ(View.ViewRect.Y, 75u);
+	EXPECT_EQ(View.ViewRect.Width, 800u);
+	EXPECT_EQ(View.ViewRect.Height, 450u);
 	EXPECT_FLOAT_EQ(View.AspectRatioConstraint, 16.0f / 9.0f);
 	Engine.SetTestWorld(nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -1002,8 +1002,8 @@ TEST(FCameraPreviewViewportClientTests, BuildsViewFromAssignedCameraAndRejectsMi
 	EXPECT_FALSE(Client.CalcSceneView(320, 180, View));
 	Client.SetCamera(CameraActor->GetCameraComponent());
 	ASSERT_TRUE(Client.CalcSceneView(320, 180, View));
-	EXPECT_EQ(View.ViewportWidth, 320u);
-	EXPECT_EQ(View.ViewportHeight, 180u);
+	EXPECT_EQ(View.ViewRect.Width, 320u);
+	EXPECT_EQ(View.ViewRect.Height, 180u);
 	ExpectVectorNear(View.ViewLocation, {3.0, 4.0, 5.0});
 	CameraActor->GetCameraComponent()->SetAspectRatio(Durin::ECameraAspectRatioMode::Ratio4By3, 4.0f / 3.0f);
 	ASSERT_TRUE(Client.CalcSceneView(320, 180, View));

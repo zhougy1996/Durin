@@ -147,7 +147,7 @@ namespace Durin
 	FBoxScreenSizeProjection::FBoxScreenSizeProjection(const FSceneView& InView) : View(InView)
 	{
 		const auto& M = View.ViewProjectionMatrix;
-		bValid = View.ViewportWidth && View.ViewportHeight && Math::IsFinite(M)
+		bValid = View.ViewRect.Width && View.ViewRect.Height && Math::IsFinite(M)
 			&& IsSupportedProjection(View.ProjectionMatrix);
 		bUnitW = bValid && GetRow(M, 3) == FVector4(0.0, 0.0, 0.0, 1.0);
 		if (!bUnitW) return;
@@ -173,7 +173,7 @@ namespace Durin
 		// Bound rounding error for both the affine extrema and the eight-corner
 		// calculation. At a classification or float rounding boundary use the latter.
 		const double Magnitude = std::max(1.0, GetBoundsScale(Bounds) * MaxAxisSum + MaxTranslation);
-		const double MaxDimension = std::max(View.ViewportWidth, View.ViewportHeight);
+		const double MaxDimension = std::max(View.ViewRect.Width, View.ViewRect.Height);
 		if (Magnitude * MaxDimension >= std::numeric_limits<double>::max() * 0.25)
 			return {};
 		const double Error = 32.0 * std::numeric_limits<double>::epsilon() * Magnitude;
@@ -182,8 +182,8 @@ namespace Durin
 		if (NearDistance < PlaneTouchRelativeEpsilon)
 			return FProjectedScreenSizeResult{1.0f, EProjectedScreenSizeStatus::NearPlaneOrCameraCrossing};
 
-		const double MinDimension = std::min(View.ViewportWidth, View.ViewportHeight);
-		const double Size = std::max(Radius.x * View.ViewportWidth, Radius.y * View.ViewportHeight) / MinDimension;
+		const double MinDimension = std::min(View.ViewRect.Width, View.ViewRect.Height);
+		const double Size = std::max(Radius.x * View.ViewRect.Width, Radius.y * View.ViewRect.Height) / MinDimension;
 		const double SizeError = Error * MaxDimension / MinDimension;
 		const float Lower = static_cast<float>(std::clamp(Size - SizeError, 0.0, 1.0));
 		const float Upper = static_cast<float>(std::clamp(Size + SizeError, 0.0, 1.0));
@@ -247,10 +247,10 @@ namespace Durin
 		}
 
 		const double MinimumDimension = static_cast<double>(
-			std::min(View.ViewportWidth, View.ViewportHeight));
+			std::min(View.ViewRect.Width, View.ViewRect.Height));
 		const double DiameterPixels = 0.5 * std::max(
-			(MaximumX - MinimumX) * View.ViewportWidth,
-			(MaximumY - MinimumY) * View.ViewportHeight);
+			(MaximumX - MinimumX) * View.ViewRect.Width,
+			(MaximumY - MinimumY) * View.ViewRect.Height);
 		const double NormalizedSize = DiameterPixels / MinimumDimension;
 		if (!std::isfinite(NormalizedSize) || NormalizedSize < 0.0)
 		{

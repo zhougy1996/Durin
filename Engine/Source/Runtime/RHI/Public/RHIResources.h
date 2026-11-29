@@ -862,6 +862,8 @@ namespace Durin
 		HostWrite = 1u << 13,
 		Present = 1u << 14,
 		IndirectArgumentRead = 1u << 15,
+		// Single texture subresource: use its tracked source layout and preserve its contents.
+		Tracked = 1u << 30,
 		// Legacy expected-state wildcard: discard contents, but retain tracked synchronization.
 		Discard = 1u << 31,
 	};

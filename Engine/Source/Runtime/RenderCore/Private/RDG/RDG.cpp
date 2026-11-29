@@ -387,7 +387,7 @@ namespace Durin
 		auto Allocation = std::make_shared<FGraphParameterAllocation>(
 			Size, Alignment, Destroy);
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Token;
 		Resource.ValueTypeIdentity = TypeIdentity;
 		Resource.ValueTypeName = StableTypeName;
@@ -409,6 +409,12 @@ namespace Durin
 			State->ValueStorage.Allocations[StorageIndex]->bConstructed = true;
 	}
 
+	auto FRDGBuilder::SetNameScope(std::string_view Scope) -> void
+	{
+		RequireBuilding();
+		State->NameScope = Scope;
+	}
+
 	auto FRDGBuilder::RegisterExternalTexture(
 		const FTextureRHIRef& Texture, std::string_view Name,
 		ERHIAccess InitialAccess, ERHIAccess FinalAccess)
@@ -416,7 +422,7 @@ namespace Durin
 	{
 		RequireBuilding();
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Texture;
 		Resource.Texture = Texture;
 		if (Texture) Resource.TextureDesc = DescribeTexture(*Texture);
@@ -448,7 +454,7 @@ namespace Durin
 		RequireBuilding();
 		const uint32 Index = static_cast<uint32>(State->Resources.size());
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Texture;
 		Resource.TextureDesc = Desc.Texture;
 		Resource.ObservationTag = Desc.ObservationTag;
@@ -480,7 +486,7 @@ namespace Durin
 		RequireBuilding();
 
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Buffer;
 		Resource.Buffer = Buffer;
 		if (Buffer) Resource.BufferDesc = Buffer->GetDesc();
@@ -512,7 +518,7 @@ namespace Durin
 		RequireBuilding();
 		const uint32 Index = static_cast<uint32>(State->Resources.size());
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Buffer;
 		Resource.BufferDesc = Desc.Buffer;
 		Resource.ObservationTag = Desc.ObservationTag;
@@ -704,7 +710,7 @@ namespace Durin
 		RequireBuilding();
 		const uint32 Index = static_cast<uint32>(State->Resources.size());
 		FGraphResource Resource;
-		Resource.Name = Name;
+		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Token;
 		State->Resources.push_back(std::move(Resource));
 		return {State->Owner, Index};
@@ -725,7 +731,7 @@ namespace Durin
 			return;
 		}
 		if (Destination == nullptr || FinalAccess == ERHIAccess::None
-			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard))
+			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
 		{
 			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::TextureExtractionInvalid,
 				FRDGIdentityErrorContext{.Index = Texture.Index,
@@ -763,7 +769,7 @@ namespace Durin
 			return;
 		}
 		if (Destination == nullptr || FinalAccess == ERHIAccess::None
-			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard))
+			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
 		{
 			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::BufferExtractionInvalid,
 				FRDGIdentityErrorContext{.Index = Buffer.Index,
@@ -793,7 +799,7 @@ namespace Durin
 		RequireBuilding();
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
 		FGraphPass Pass;
-		Pass.Name = Name;
+		Pass.Name = State->Qualify(Name);
 		Pass.Type = Type;
 		if (Execute)
 			Pass.ParameterizedExecute = [Callback = std::move(Execute)](
@@ -840,7 +846,7 @@ namespace Durin
 		Allocation->bFrozen = true;
 
 		FGraphPass ParameterizedPass;
-		ParameterizedPass.Name = Name;
+		ParameterizedPass.Name = State->Qualify(Name);
 		ParameterizedPass.Type = Type;
 		ParameterizedPass.ParameterizedExecute = std::move(ParameterizedExecute);
 		ParameterizedPass.RecordingExecute = std::move(RecordingExecute);

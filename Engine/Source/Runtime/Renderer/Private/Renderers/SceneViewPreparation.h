@@ -7,14 +7,20 @@
 namespace Durin
 {
 	struct FSceneView;
+	struct FSceneViewRect;
+	struct FSceneViewRenderOptions;
+	struct FRendererQualificationPolicy;
+	struct FSceneViewRequirements;
+	RENDERER_API auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options,
+		const FRendererQualificationPolicy& Qualification) -> FSceneViewRequirements;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;
-	RENDERER_API auto FitSceneViewToOutput(const FSceneView& View,
-		uint32 Width, uint32 Height) -> FSceneView;
 } // namespace Durin
 
 namespace Durin::RendererPrivate
 {
+	auto SetViewportAndScissor(FRHICommandListImmediate& Commands, const FSceneViewRect& Rect) -> void;
+
 	struct FMaterialViewUniform
 	{
 		FVector4f Parameters{0.0f};

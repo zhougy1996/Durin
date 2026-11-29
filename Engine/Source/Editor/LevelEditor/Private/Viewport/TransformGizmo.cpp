@@ -180,7 +180,7 @@ namespace Durin
 			return false;
 		}
 		const double Distance = std::max(0.05, Math::Length(Pivot - View.ViewLocation));
-		WorldScale = static_cast<float>(Distance * 2.0 * std::tan(Math::DegreesToRadians(60.0) * 0.5) * GizmoPixels / std::max(1u, View.ViewportHeight));
+		WorldScale = static_cast<float>(Distance * 2.0 * std::tan(Math::DegreesToRadians(60.0) * 0.5) * GizmoPixels / std::max(1u, View.ViewRect.Height));
 		return std::isfinite(WorldScale) && WorldScale > 0.0f;
 	}
 

@@ -30,6 +30,8 @@ namespace Durin
 		RENDERCORE_API auto GetGraphId() const -> uint64;
 
 		// 1. Declare graph resources, uploads, and outputs. No GPU work runs here.
+		// Qualify subsequent resource and pass declarations for a repeated graph section.
+		RENDERCORE_API auto SetNameScope(std::string_view Scope) -> void;
 		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
 			std::string_view Name, ERHIAccess InitialAccess,
 			ERHIAccess FinalAccess) -> FRDGTextureHandle;

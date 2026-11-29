@@ -22,6 +22,7 @@ namespace Durin::SkyBoxRendering
 	{
 		// Homogeneous clip X, Y and W rows. The last row also carries far depth.
 		std::array<FVector4f, 3> DomeProjection{};
+		std::array<FVector4f, 3> RayBasis{};
 	};
 
 	// Builds the shader snapshot without retaining scene objects or camera

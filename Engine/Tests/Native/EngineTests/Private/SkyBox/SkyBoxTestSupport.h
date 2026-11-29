@@ -94,12 +94,7 @@ namespace
 		return Root;
 	}
 
-	auto MakePrincipalAxisView(
-		const Durin::FVector3& Direction,
-		const Durin::FVector3& Location,
-		uint32 Width,
-		uint32 Height
-	) -> Durin::FSceneView
+	auto MakePrincipalAxisViewMatrix(const Durin::FVector3& Direction, const Durin::FVector3& Location) -> Durin::FMatrix
 	{
 		const Durin::FVector3 Forward = glm::normalize(Direction);
 		const Durin::FVector3 UpHint = std::abs(glm::dot(Forward, Durin::FVectorConstants::Up)) > 0.99
@@ -111,11 +106,21 @@ namespace
 		ClipToWorld[1] = Durin::FVector4(Up, 0.0);
 		ClipToWorld[2] = Durin::FVector4(Forward, 0.0);
 		ClipToWorld[3] = Durin::FVector4(Location, 1.0);
+		return glm::inverse(ClipToWorld);
+	}
+
+	auto MakePrincipalAxisView(
+		const Durin::FVector3& Direction,
+		const Durin::FVector3& Location,
+		uint32 Width,
+		uint32 Height
+	) -> Durin::FSceneView
+	{
 		Durin::FSceneView View;
 		View.ViewLocation = Location;
-		View.ViewProjectionMatrix = glm::inverse(ClipToWorld);
-		View.ViewportWidth = Width;
-		View.ViewportHeight = Height;
+		View.ViewProjectionMatrix = MakePrincipalAxisViewMatrix(Direction, Location);
+		View.ViewRect.Width = Width;
+		View.ViewRect.Height = Height;
 		return View;
 	}
 

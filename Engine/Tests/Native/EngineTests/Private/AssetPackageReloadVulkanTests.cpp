@@ -82,8 +82,8 @@ public:
 				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
 			));
 			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewportWidth = Width;
-			View.ViewportHeight = Height;
+			View.ViewRect.Width = Width;
+			View.ViewRect.Height = Height;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
 			return View;

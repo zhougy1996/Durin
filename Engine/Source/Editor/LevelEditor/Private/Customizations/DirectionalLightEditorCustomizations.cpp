@@ -16,7 +16,7 @@ namespace Durin::LevelEditor
 			{
 				auto* Light = Cast<DDirectionalLightComponent>(Component);
 				AActor* Actor = Light ? Light->GetOwner() : nullptr;
-				if (!Light || !Actor || Context.View.ViewportHeight == 0) return;
+				if (!Light || !Actor || Context.View.ViewRect.Height == 0) return;
 
 				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::Warning;
 				const ImVec4& ImColor = MonaImGui::GetThemeColor(ThemeColor);

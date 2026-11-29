@@ -144,7 +144,7 @@ namespace Durin
 				++GRenderFrameCounterRenderThread;
 				GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
 				FSceneView View;
-				View.ViewportWidth=64; View.ViewportHeight=32;
+				View.ViewRect.Width=64; View.ViewRect.Height=32;
 				FVolumetricCloudRenderer::FRenderInput Input;
 				Input.bRequested=true; Input.View=&View; Input.Width=64; Input.Height=32;
 				Input.QualityTier=FVolumetricCloudRenderer::EQualityTier::Reference;
@@ -251,10 +251,10 @@ namespace Durin
 					return;
 				}
 				View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-				View.ViewportX = 7;
-				View.ViewportY = 5;
-				View.ViewportWidth = 40;
-				View.ViewportHeight = 20;
+				View.ViewRect.X = 7;
+				View.ViewRect.Y = 5;
+				View.ViewRect.Width = 40;
+				View.ViewRect.Height = 20;
 				View.DepthConvention = ESceneDepthConvention::ReversedZ;
 				FVolumetricCloudRenderer::FRenderInput Input{
 					.bRequested = true,
@@ -349,11 +349,11 @@ namespace Durin
 									 && FragmentShadowPixels.size() == ComputeShadowPixels.size()
 									 && !ComputeShadowPixels.empty();
 				bool bHasOcclusion = false;
-				for (uint32 Y = View.ViewportY;
-					 bShadowParity && Y < View.ViewportY + View.ViewportHeight; ++Y)
+				for (uint32 Y = View.ViewRect.Y;
+					 bShadowParity && Y < View.ViewRect.Y + View.ViewRect.Height; ++Y)
 				{
-					for (uint32 X = View.ViewportX;
-						 bShadowParity && X < View.ViewportX + View.ViewportWidth; ++X)
+					for (uint32 X = View.ViewRect.X;
+						 bShadowParity && X < View.ViewRect.X + View.ViewRect.Width; ++X)
 					{
 						const size_t Index = static_cast<size_t>(Y) * 64u + X;
 						bShadowParity = std::abs(
@@ -533,10 +533,10 @@ namespace Durin
 						EdgeDepthTexture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					FSceneView EdgeView = View;
-					EdgeView.ViewportX = 0;
-					EdgeView.ViewportY = 0;
-					EdgeView.ViewportWidth = 64;
-					EdgeView.ViewportHeight = 32;
+					EdgeView.ViewRect.X = 0;
+					EdgeView.ViewRect.Y = 0;
+					EdgeView.ViewRect.Width = 64;
+					EdgeView.ViewRect.Height = 32;
 					FRHITexture* EdgeComposite = Clouds.Composite_RenderThread(
 						CommandList, *CompositeTargets, SceneColor, EdgeCloudTexture,
 						EdgeDepthTexture, EdgeView
@@ -668,8 +668,8 @@ namespace Durin
 					++GRenderFrameCounterRenderThread;
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 					FSceneView View;
-					View.ViewportWidth = 64;
-					View.ViewportHeight = 32;
+					View.ViewRect.Width = 64;
+					View.ViewRect.Height = 32;
 					FVolumetricCloudRenderer::FRenderInput Input;
 					Input.bRequested = true;
 					Input.View = &View;
