@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Misc/CoreStd.h"
+#include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
 
 #include "Templates/MoveOnlyFunction.h"
@@ -8,7 +9,6 @@
 #include "CoreAPI.h"
 
 #include "HAL/Platform.h"
-#include "Threading/TaskError.h"
 
 namespace Durin
 {
@@ -72,9 +72,7 @@ namespace Durin
 		using FTask = Private::FTaskHandle;
 	}
 	class FTaskScheduler;
-	class FTaskStateData;
-	template<typename T>
-	class TTaskResultState;
+	class FTaskBase;
 	struct FTaskLaunchOptions;
 	enum class ETaskPriority : uint8
 	{
@@ -85,19 +83,6 @@ namespace Durin
 
 	namespace Private
 	{
-		using FMoveOnlyTaskFunction = TMoveOnlyFunction<void()>;
-
-		using FTaskCompletionFunction = TMoveOnlyFunction<void()>;
-
-		// Bound with the body and completion callback before node activation.
-		struct FTaskResultStorage
-		{
-			std::shared_ptr<void> Storage;
-			bool bHasValue = false;
-		};
-
-		// Valid construction returns a handle; contract and allocation failures are fatal.
-		CORE_API auto LaunchTaskWithCompletion(const char* Name, FMoveOnlyTaskFunction&& Function, FTaskCompletionFunction&& CompletionFunction, const FTaskLaunchOptions& Options, uint64 AdditionalStorageBytes = 0, FTaskResultStorage Result = {}) -> Tasks::FTask;
 		// Native-test seam for pausing after Close is claimed, before result publication.
 		CORE_API auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void;
 		// Native-test seam for pausing after the active cohort is pinned and scheduler locks are released.
@@ -270,10 +255,11 @@ namespace Durin
 		{
 		public:
 			CORE_API FTaskHandle();
-			FTaskHandle(const FTaskHandle&) = default;
-			FTaskHandle(FTaskHandle&&) noexcept = default;
-			auto operator=(const FTaskHandle&) -> FTaskHandle& = default;
-			auto operator=(FTaskHandle&&) noexcept -> FTaskHandle& = default;
+			CORE_API FTaskHandle(const FTaskHandle&) noexcept;
+			CORE_API FTaskHandle(FTaskHandle&&) noexcept;
+			CORE_API auto operator=(const FTaskHandle&) noexcept -> FTaskHandle&;
+			CORE_API auto operator=(FTaskHandle&&) noexcept -> FTaskHandle&;
+			CORE_API ~FTaskHandle();
 
 			CORE_API auto IsValid() const -> bool;
 			CORE_API auto IsCompleted() const -> bool;
@@ -291,34 +277,32 @@ namespace Durin
 			auto SetHandle(FTaskHandle InHandle) -> void { *this = std::move(InHandle); }
 
 		private:
-			explicit FTaskHandle(std::shared_ptr<FTaskStateData> InState);
+			explicit FTaskHandle(TRefCountPtr<FTaskBase> InState);
 			friend class Durin::FTaskScheduler;
+			friend class Durin::FTaskBase;
 			friend struct Durin::Private::FTaskRuntimeAccess;
 			friend struct Durin::Tasks::Detail::FTaskAccess;
-			friend CORE_API auto Durin::Private::LaunchTaskWithCompletion(const char* Name, Durin::Private::FMoveOnlyTaskFunction&& Function, Durin::Private::FTaskCompletionFunction&& CompletionFunction, const FTaskLaunchOptions& Options, uint64 AdditionalStorageBytes, Durin::Private::FTaskResultStorage Result) -> FTaskHandle;
 			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> bool;
 			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> int32;
 
-			std::shared_ptr<FTaskStateData> State;
+			TRefCountPtr<FTaskBase> State;
 		};
 	}
 
 	namespace Private
 	{
-		// Internal settlement before public completion. Bind before the node closes.
-		// Binding this preallocated hook never admits another scheduled node.
 		struct FTaskRuntimeAccess
 		{
-			CORE_API static auto CreateCompletedTask(const char* DebugName, FTaskResultStorage Result) -> Tasks::FTask;
 			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
-			CORE_API static auto AddTaskEventPrerequisites(const Tasks::FTask& Event, std::span<const Tasks::FTask> Prerequisites) -> std::optional<Tasks::FTaskConstructionError>;
+			CORE_API static auto AddTaskEventPrerequisites(const Tasks::FTask& Event, std::span<const Tasks::FTask> Prerequisites) -> void;
 			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
 			CORE_API static auto SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void;
 			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
 			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
+			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
 			CORE_API static auto GetCurrentTaskId() -> uint64;
 			CORE_API static auto GetAttribution(const Tasks::FTask& Task) -> FTaskAttribution;
-			CORE_API static auto AddNested(const Tasks::FTask& Child) -> std::optional<Tasks::FTaskConstructionError>;
+			CORE_API static auto AddNested(const Tasks::FTask& Child) -> void;
 		};
 	}
 
@@ -362,63 +346,5 @@ namespace Durin
 	CORE_API auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics;
 	// Publishes fixed task aggregates at the engine profiling/frame boundary.
 	CORE_API auto PublishTaskSchedulerProfilerPlots() -> void;
-
-	template<typename T>
-	class TTaskResultState
-	{
-	public:
-		~TTaskResultState()
-		{
-			Discard();
-		}
-
-		auto SetPending(T&& InValue) -> void
-		{
-			// A producer owns construction until completion publication. Construct
-			// outside the mutex: a user move constructor can reenter task APIs.
-			try
-			{
-				std::construct_at(reinterpret_cast<T*>(ValueStorage), std::move(InValue));
-			}
-			catch (const std::bad_alloc&) { requiref(false, "Task result allocation failed."); std::terminate(); }
-			std::lock_guard Lock(Mutex);
-			check(!bHasValue && !bPublished);
-			bHasValue = true;
-		}
-
-		auto Complete() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			require(bHasValue && !bPublished);
-			bPublished = true;
-		}
-
-		// Shared access never consumes or invalidates another task handle.
-		auto PeekPublished() const -> T*
-		{
-			std::lock_guard Lock(Mutex);
-			return bPublished ? Value() : nullptr;
-		}
-
-		auto Discard() -> void
-		{
-			T* DetachedValue = nullptr;
-			{
-				std::lock_guard Lock(Mutex);
-				bPublished = false;
-				if (bHasValue) DetachedValue = Value();
-				bHasValue = false;
-			}
-			if (DetachedValue) std::destroy_at(DetachedValue);
-		}
-
-	private:
-
-		mutable std::mutex Mutex;
-		auto Value() const -> T* { return std::launder(reinterpret_cast<T*>(ValueStorage)); }
-		alignas(T) mutable std::byte ValueStorage[sizeof(T)];
-		bool bHasValue = false;
-		bool bPublished = false;
-	};
 
 } // namespace Durin

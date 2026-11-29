@@ -41,7 +41,7 @@ namespace Durin
 		{
 			struct FLane
 			{
-				std::shared_ptr<Private::FQueuedWorkNode> Head;
+				TRefCountPtr<Private::FQueuedWorkNode> Head;
 				Private::FQueuedWorkNode* Tail = nullptr;
 				size_t Count = 0;
 			};
@@ -71,18 +71,18 @@ namespace Durin
 			}
 			auto IsEmpty() const -> bool { return Num() == 0; }
 			auto Num() const -> size_t { return Lanes[0].Count + Lanes[1].Count + Lanes[2].Count; }
-			auto Enqueue(const std::shared_ptr<Private::FQueuedWorkNode>& Node) -> void
+			auto Enqueue(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> void
 			{
 				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority)];
 				Node->Previous = Lane.Tail;
 				if (Lane.Tail) Lane.Tail->Next = Node;
 				else Lane.Head = Node;
-				Lane.Tail = Node.get();
+				Lane.Tail = Node.GetReference();
 				++Lane.Count;
 				Node->bQueued = true;
 				Node->Sequence = NextSequence++;
 			}
-			auto Remove(const std::shared_ptr<Private::FQueuedWorkNode>& Node) -> bool
+			auto Remove(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 			{
 				if (!Node->bQueued) return false;
 				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority)];
@@ -96,7 +96,7 @@ namespace Durin
 				--Lane.Count;
 				return true;
 			}
-			auto Take() -> std::shared_ptr<Private::FQueuedWorkNode>
+			auto Take() -> TRefCountPtr<Private::FQueuedWorkNode>
 			{
 				size_t Selected = 3;
 				for (size_t Index = 0; Index < 3; ++Index)
@@ -270,22 +270,18 @@ namespace Durin
 			const char* TaskName,
 			FQueuedWorkFunction&& Work,
 			FQueuedWorkDiscardFunction&& Discard,
-			EQueuedWorkPriority Priority,
-			FQueuedWorkHandle* OutHandle
+			EQueuedWorkPriority Priority
 		) -> bool
 		{
-			if (OutHandle) *OutHandle = {};
 			if (!Work || static_cast<uint8>(Priority) > static_cast<uint8>(EQueuedWorkPriority::Low))
 			{
 				return false;
 			}
-			auto Node = std::make_shared<FCallbackWorkNode>(TaskName, std::move(Work), std::move(Discard));
-			if (!EnqueueNode(Node, Priority)) return false;
-			if (OutHandle) OutHandle->Node = Node;
-			return true;
+			auto Node = MakeRefCount<FCallbackWorkNode>(TaskName, std::move(Work), std::move(Discard));
+			return EnqueueNode(Node, Priority);
 		}
 
-		auto EnqueueNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
+		auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
 		{
 			if (!Node || static_cast<uint8>(Priority) > static_cast<uint8>(EQueuedWorkPriority::Low)) return false;
 			{
@@ -300,10 +296,8 @@ namespace Durin
 			return true;
 		}
 
-		auto TryExecuteQueuedTask(const FQueuedWorkHandle& Handle) -> bool
-		{ return TryExecuteNode(Handle.Node.lock()); }
 
-		auto SetPriorityNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
+		auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
 		{
 			std::lock_guard Lock(Mutex);
 			if (!Node || Node->Pool.load() != this || !Node->bQueued || Node->QueuePriority == Priority) return;
@@ -311,7 +305,7 @@ namespace Durin
 			Queue.Remove(Node); Node->QueuePriority = Priority; Queue.Enqueue(Node);
 			Node->Sequence = Sequence;
 		}
-		auto TryExecuteNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node) -> bool
+		auto TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 		{
 			if (!Node || Node->Pool.load() != this) return false;
 			{
@@ -386,7 +380,7 @@ namespace Durin
 			GCurrentQueuedThreadPool = this;
 			while (true)
 			{
-				std::shared_ptr<Private::FQueuedWorkNode> Work;
+				TRefCountPtr<Private::FQueuedWorkNode> Work;
 				{
 					std::unique_lock Lock(Mutex);
 					WorkAvailableCV.wait(Lock, [this]() {
@@ -412,7 +406,7 @@ namespace Durin
 			GCurrentQueuedThreadPool = PreviousPool;
 		}
 
-		auto ExecuteQueuedWork(std::shared_ptr<Private::FQueuedWorkNode> Work) -> void
+		auto ExecuteQueuedWork(TRefCountPtr<Private::FQueuedWorkNode> Work) -> void
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("QueuedTask.Execute");
 			try
@@ -427,7 +421,7 @@ namespace Durin
 			{
 				DURIN_ERROR("Queued task escaped its callable boundary with an unknown exception. (task: {})", Work->GetName());
 			}
-			Work.reset();
+			Work = nullptr;
 
 			{
 				std::lock_guard Lock(Mutex);
@@ -499,23 +493,20 @@ namespace Durin
 		const char* TaskName,
 		FQueuedWorkFunction&& Work,
 		FQueuedWorkDiscardFunction&& Discard,
-		EQueuedWorkPriority Priority,
-		FQueuedWorkHandle* OutHandle
+		EQueuedWorkPriority Priority
 	) -> bool
 	{
-		return Impl->Enqueue(TaskName, std::move(Work), std::move(Discard), Priority, OutHandle);
+		return Impl->Enqueue(TaskName, std::move(Work), std::move(Discard), Priority);
 	}
 
-	auto FQueuedThreadPool::TryExecuteQueuedTask(const FQueuedWorkHandle& Handle) -> bool
-	{ return Impl->TryExecuteQueuedTask(Handle); }
 
-	auto FQueuedThreadPool::EnqueueNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
+	auto FQueuedThreadPool::EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
 	{ return Impl->EnqueueNode(Node, Priority); }
 
-	auto FQueuedThreadPool::SetPriorityNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
+	auto FQueuedThreadPool::SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
 	{ Impl->SetPriorityNode(Node, Priority); }
 
-	auto FQueuedThreadPool::TryExecuteNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node) -> bool
+	auto FQueuedThreadPool::TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 	{ return Impl->TryExecuteNode(Node); }
 
 	auto FQueuedThreadPool::WaitForIdle() -> bool

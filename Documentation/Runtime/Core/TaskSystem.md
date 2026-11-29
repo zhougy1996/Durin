@@ -56,19 +56,18 @@ not declare scheduler capture/result byte budgets. Actual domain payload limits
 and producer throttling belong to resource owners; see
 [Asset Compilation](../Assets/Build/AssetCompilation.md).
 
-Invalid dependencies/executors and submission after
-closure are programming/lifetime violations. Ordinary construction uses the
-always-enabled `requiref` failure path, including Shipping. Allocation failure and an
+Invalid dependencies, unsupported executors and submission after closure trigger
+an always-enabled Core contract diagnostic at the point of detection. Dependency
+diagnostics identify the affected task when available. Internal pipe/limiter launch
+options, activation and dependency bookkeeping use development checks. Shipping
+retains the admission and direct self-dependency guards. Allocation failure and an
 exception escaping a task body are fatal. The executor logs the task name and the
 exception message when available. Operations return recoverable errors in their results.
 
-`Threading/TaskRuntime.h` defines the common task handle, shared result storage,
-wait operations, lifecycle and kernel primitives. The ordinary API
-includes this lower-level header in one direction. Internal erased submissions
-also return handles directly and use the same fatal
-construction contract. There is no checked capacity-admission API or admission
-result wrapper. Terminal callbacks remain available internally for owners that
-must settle a domain operation before the task publishes completion.
+`Threading/TaskRuntime.h` defines the common task handle, wait operations and
+scheduler diagnostics. A node completes when its close phase reaches Closed.
+Diagnostic snapshots also report execution progress and support scheduler
+accounting and long-wait inspection.
 
 ## Storage And Execution Limits
 
@@ -106,7 +105,7 @@ admitted tasks awaiting prerequisites or dispatch; events alone do not register
 scheduler work. Running bodies include suspended parents while helping a child. Threshold transitions emit
 power-of-two rate-limited warnings outside internal locks. This accounting
 includes node and callable-wrapper storage, prerequisite references, and the
-concrete callable, completion callback, result-state and value sizes known before
+concrete callable size and aligned result bytes known during
 type erasure. It excludes allocator overhead and dynamic allocations behind
 captures and results, and is not process RSS. `FTaskDiagnostics::EstimatedStorageBytes`
 reports the same per-task estimate. No separate callable or result byte gauges,
@@ -140,6 +139,8 @@ an exception escaping a body terminates the process.
 
 Each push creates one scheduler-tracked void task. Ready tasks wait in the
 limiter's FIFO without occupying a worker or allocating another completion task.
+The FIFO borrows nodes from the scheduler's active tasks. A published slot owns
+a reference that a waiter can claim under the limiter lock and use after unlocking.
 A slot transfers to the next ready task when the callable returns,
 before capture retirement and nested completion. This matches the body-return
 handoff in UE 5.8.0 (CL 53629095), `Tasks/TaskConcurrencyLimiter.h` and
@@ -184,15 +185,21 @@ share one execution node and result; the result type itself may be move-only.
 The node retains successful result storage until its final reference is released,
 including generic `FTask` references. Releasing a
 typed handle does not discard a result still retained by another handle.
-Non-void results occupy aligned storage in their result state without a separate
-value allocation. Task nodes store their move-only callback directly; execution
-and capture retirement happen outside the node mutex.
-Result storage, the task body, the completion callback and the node kind are
+Each non-void task uses a concrete `TTaskWithResult<T>` node. Its result member
+has the alignment of `T` and is constructed directly from the callable. Handles, execution queues and scheduler tracking share the node's
+atomic intrusive reference count. A blocking wait pins its original node while
+helping can execute user callbacks. The final strong reference destroys the typed node and its constructed result.
+Ordinary launches store the concrete callable in a `TExecutableTaskBase` node.
+The node destroys the callable after invocation and result construction, before
+waiting for nested work. Limiter slots pass to the next task before capture
+destruction. The module defining the concrete node must remain loaded through
+its final release, including for void tasks.
+Result storage, the task body and the node kind are
 bound during construction for executable tasks and events. The node's result-storage binding and kind cannot change afterward.
 Ordinary dependencies accept task/event objects directly. Constructing or assigning
 a generic `FTask` from an lvalue task/event copies observation; an rvalue transfers
 the execution handle and leaves the source invalid. Moving a complete typed task
-transfers its execution and typed result references together.
+transfers its single node reference.
 Empty handles report `IsCompleted() == true` and wait successfully. Use `IsValid()`
 to distinguish an empty handle. Typed result access requires a valid handle.
 
@@ -208,17 +215,16 @@ separate shared task type, sharing conversion, or framework consuming accessor.
 Handle a rejected wait before accessing the result. The value carries recoverable errors and cancellation.
 Callers that share a value beyond the task lifetime return an owning value such as
 `std::shared_ptr<const T>` and copy it from `GetResult()` after success.
-Void tasks compose without a value argument and allocate no result state or result
-publication callback. They expose no `GetResult()`; use
-`Wait()` and inspect its outcome. Retained void handles require neither a submitting module's result destructor
-code nor a module result reservation. Nested completion does not alias child
+Void tasks compose without a value argument and allocate no result state. They expose no `GetResult()`; use
+`Wait()` and inspect its outcome. Nested completion does not alias child
 result storage; retain a child handle or copy an owning value when the value
 must outlive its producer.
 
-Result publication precedes externally visible completion and dependent release.
-Published results remain until the node is released. Captures and results are destroyed outside task, scheduler and
+The producer constructs its result before recording BodyFinished under the node mutex.
+A successful wait observes Closed under that same mutex, including when a nested
+child closes the parent on another thread. The result remains until the node is released. Captures and results are destroyed outside task, scheduler and
 executor queue locks. Before a task exposes terminal state or completes a wait,
-its scheduler-owned callable and completion callback have been released. This
+its callable has been released. This
 does not release results or shared captures still owned by callers.
 Executor entries retain task state rather than user callables. `Tasks::FCancellationToken`
 matches UE's lightweight cooperative interface: one atomic flag, `Cancel()` and
@@ -395,8 +401,9 @@ task scheduling.
 `Launch(Name, Callable[, Prerequisites][, Priority[, Attribution]])` returns the same
 typed task and preserves ordinary result and cooperative cancellation
 semantics. Pipes currently dispatch Worker tasks with the existing priority set.
-Construction allocates no task or queue; the pipe keeps a weak tail and a count
-of all outstanding tasks, including tasks still waiting on prerequisites.
+Construction allocates no task or queue; the pipe owns its current tail and tracks the count
+of all outstanding tasks, including tasks still waiting on prerequisites. Each closing
+node clears the tail only if it still owns that position, before decrementing the count.
 
 As in [UE pipes](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Core/FPipe),
 prerequisites resolve **before** tasks enter the serial chain. An earlier launch
@@ -406,9 +413,8 @@ therefore execute FIFO. Concurrent launches and prerequisite completion races
 have no guaranteed order. Different pipes can execute concurrently.
 Each task waits for its pipe predecessor's full completion, including nested
 tasks and result publication. Pipe edges participate in dependency retraction,
-wait restrictions and cycle detection. Waiting for or nesting a successor from
-the same pipe creates a dependency cycle; a cycle discovered during delayed
-pipe entry is a programming-contract violation.
+wait-time dependency checks and thread restrictions. A task must allow its
+pipe successors to progress by completing before they run.
 
 `IsInContext()` identifies the currently executing task's pipe, including during
 wait retraction; `HasWork()` includes all accepted unfinished work.
@@ -425,8 +431,8 @@ Completed task handles and result aliases may outlive the pipe.
 
 `Tasks::AddNested(Task)` adds a completion dependency to the currently executing
 task. It must be called from a running, non-independent task body, accepts typed
-tasks, events, or a generic `Tasks::FTask`, and rejects cycles and foreign
-schedulers. The parent publishes its result and terminal state only after its
+tasks, events, or a generic `Tasks::FTask`, and rejects direct self-dependencies and foreign
+schedulers. Callers must keep the dependency graph acyclic. The parent publishes its result and terminal state only after its
 body and all registered children finish. Its worker is available after the body
 returns. Canceling a captured token leaves both tasks scheduled. The child retains its own result.
 
@@ -469,8 +475,7 @@ Nodes move through Open, BodyFinished, Closing and Closed phases independently
 of the returned value. BodyFinished records callable retirement; nested work can still keep the
 node open. Ordinary tasks, events and external producers all use
 the same Close path once the body has finished and no nested work remains.
-Close publishes result storage, then atomically closes dependent registration
-and exposes the terminal outcome.
+Close atomically closes dependent registration and exposes the completed task and its result.
 Diagnostic snapshots expose Waiting, Queued or Running until that point; bound
 result-storage metadata is independent of completion. Closure releases waiters and graph dependents.
 Synchronous close propagation is limited to 128 levels. Deeper closures retain
@@ -480,12 +485,15 @@ cascades without requiring scheduler work or unbounded native recursion.
 
 Execution prerequisites and nested completion have separate phase counters.
 Execution and nested dependencies share one phase-aware edge collection.
-Each edge stores its stable task identity, weak backlink and optional owning pin;
-there are no parallel graph and lifetime arrays. Execution edges occupy a fixed
-prefix, while nested edges occupy the completion suffix. Construction-time
-cycle checks use the backlink view. Closing trims completion
-edges while preserving execution identities for diagnostics.
+Each edge stores its stable task ID and an optional owning pin. Execution edges
+occupy a fixed prefix, while nested edges occupy the completion suffix. Late
+registration updates the two endpoints under their node locks. Registrations survive
+retraction until the prerequisite closes. Closing drops nested edges and keeps
+the execution prerequisite IDs for diagnostics.
 One subsequent list carries both execution-ready and nested-complete notifications.
+Ordinary entries borrow their task node. The scheduler owns accepted tasks through
+Close. An event must have an owner until Trigger, then holds itself while waiting
+for outstanding unlocks. Close pins each recipient for the duration of Unlock.
 Nested registration reserves both sides before publishing an edge and honors
 slots already reserved by ordinary task admission.
 Unfinished prerequisites hold their nodes and results alive after outside handles
@@ -498,8 +506,7 @@ A retraction attempt consumes the corresponding execution/nested pins as its
 local traversal takes ownership, even if the target cannot finish in that pass.
 Pins are detached under the node lock and destroyed outside it, so result
 destructors may reenter scheduler diagnostics without taking a held node lock.
-Retraction consumes each batch of owning prerequisite links once. Weak backlinks
-remain available to construction-time cycle checks and diagnostics.
+Retraction consumes each batch of owning prerequisite links once.
 
 Each blocking wait registers a weak observer on its target. Ready insertion,
 new dependency registration on that target and terminal publication wake the
@@ -575,9 +582,9 @@ pool callbacks use an adapter. Retraction pins the task node and detaches it in
 constant time under the owning pool's lock;
 there is no ID lookup or queue scan. The priority lanes use owning forward links
 and non-owning backward links, with iterative teardown. Normal dispatch and
-retraction share the same removal path; stale and wrong-pool handles fail. Generic handles
-do not retain callable captures, and callable/discard storage is released outside
-the queue lock. Retraction never runs unrelated queue entries. Recursive retraction stops at depth 200, matching UE 5.8. Kernel Worker
+retraction share the same removal path. A live node can be claimed only once
+from its owning pool. Ordinary callbacks release their callable and discard storage
+outside the queue lock. Retraction never runs unrelated queue entries. Recursive retraction stops at depth 200, matching UE 5.8. Kernel Worker
 helping runs CPU work; I/O helping stays within the blocking-I/O authority,
 including a single-thread I/O parent waiting for its child. Ordinary callers can
 execute eligible Worker bodies on their own thread; they do not gain BlockingIO

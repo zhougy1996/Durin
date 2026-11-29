@@ -5,25 +5,14 @@
 #include "Misc/CoreTypes.h"
 #include "Misc/CoreMiscDefines.h"
 
-#include "Threading/TaskRuntime.h"
+#include "Threading/Private/TaskBase.h"
 
 namespace Durin::Tasks
 {
 
 	namespace Detail
 	{
-		// Construction failures are programming/lifetime violations or allocation failure.
-		// This is never used to turn ordinary scheduler saturation into an assertion.
-		[[noreturn]] CORE_API auto FailConstruction(FTaskConstructionError Error) -> void;
-	}
-
-	namespace Detail
-	{
-		// Result access requires both a supported wait and successful execution in every build.
-	}
-	namespace Detail
-	{
-		template<typename T> using TResultState = std::conditional_t<std::is_void_v<T>, std::nullptr_t, std::shared_ptr<TTaskResultState<T>>>;
+		[[noreturn]] CORE_API auto FailTaskAllocation() -> void;
 	}
 
 	enum class EParallelForFlags : uint8 { None, ForceSingleThread };
@@ -61,7 +50,7 @@ namespace Durin::Tasks
 				for (const auto& Input : Inputs) Handles.push_back(DependencyHandle(Input));
 				return Handles;
 			}
-			catch (const std::bad_alloc&) { FailConstruction({ETaskConstructionErrorCode::AllocationFailure}); }
+			catch (const std::bad_alloc&) { FailTaskAllocation(); }
 		}
 	}
 
@@ -129,6 +118,56 @@ namespace Durin::Tasks
 
 
 	namespace Detail { struct FTaskAccess; }
+	namespace Detail
+	{
+		template<typename T>
+		class TTaskWithResult : public FTaskBase
+		{
+		public:
+			explicit TTaskWithResult(size_t NodeBytes = sizeof(TTaskWithResult)) : FTaskBase(NodeBytes, true) {}
+			~TTaskWithResult() override { if (bConstructed) std::destroy_at(std::addressof(Result)); }
+
+			template<typename F>
+			auto Construct(F&& Function) -> void
+			{
+				::new (const_cast<void*>(static_cast<const volatile void*>(std::addressof(Result)))) T(std::invoke(std::forward<F>(Function)));
+				bConstructed = true;
+			}
+			auto GetResult() -> T& { return Result; }
+		private:
+			union { T Result; };
+			bool bConstructed = false;
+		};
+
+		template<>
+		class TTaskWithResult<void> : public FTaskBase
+		{
+		protected:
+			explicit TTaskWithResult(size_t NodeBytes) : FTaskBase(NodeBytes) {}
+		};
+
+		template<typename F, typename T = std::invoke_result_t<F&>>
+		class TExecutableTaskBase final : public TTaskWithResult<T>
+		{
+		public:
+			template<typename U>
+			explicit TExecutableTaskBase(U&& Function)
+				: TTaskWithResult<T>(sizeof(TExecutableTaskBase)), Body(std::in_place, std::forward<U>(Function)) {}
+
+			auto ExecuteBody() -> void override
+			{
+				if constexpr (std::is_void_v<T>) std::invoke(*Body);
+				else this->Construct(*Body);
+
+				// Hand the slot to its next task before retiring user captures.
+				auto LimiterLifetime = this->CompleteConcurrencyWork();
+				Body.reset();
+			}
+		private:
+			std::optional<F> Body;
+		};
+	}
+
 	// Copyable handles share the task node and its result. Erased FTask handles
 	// retain the same result lifetime without exposing a typed accessor.
 	template<typename T>
@@ -158,56 +197,24 @@ namespace Durin::Tasks
 			const TTask Original = *this;
 			require(Original.IsValid());
 			Original.Wait();
-			return *Original.Storage->PeekPublished();
+			return static_cast<Detail::TTaskWithResult<T>&>(Durin::Private::FTaskRuntimeAccess::GetNode(Original.Handle)).GetResult();
 		}
 	private:
 		friend struct Detail::FTaskAccess;
 		FTask Handle;
-		std::conditional_t<std::is_void_v<T>, std::nullptr_t, TTaskResultState<T>*> Storage = nullptr;
 	};
 
 	namespace Detail
 	{
 		struct FTaskAccess
 		{
-			template<typename T> static auto Make(FTask Handle, Detail::TResultState<T> State) -> TTask<T>
+			template<typename T> static auto Make(FTask Handle) -> TTask<T>
 			{
 				TTask<T> Task;
 				Task.Handle = std::move(Handle);
-				if constexpr (!std::is_void_v<T>) Task.Storage = State.get();
 				return Task;
 			}
-
 		};
-		template<typename T>
-		auto MakeResultState() -> Detail::TResultState<T>
-		{
-			if constexpr (std::is_void_v<T>) return nullptr;
-			else return std::make_shared<TTaskResultState<T>>();
-		}
-
-		template<typename T>
-		auto MakeResultCompletion(const TResultState<T>& Result) -> Durin::Private::FTaskCompletionFunction
-		{
-			if constexpr (std::is_void_v<T>) return {};
-			else return [Result] { Result->Complete(); };
-		}
-
-		// Void tasks have neither a result allocation nor a result publication callback.
-		template<typename T, typename Body>
-		constexpr auto ResultStorageBytes() -> uint64
-		{
-			if constexpr (std::is_void_v<T>) return sizeof(Body);
-			else return sizeof(Body) + sizeof(TResultState<T>) + sizeof(TTaskResultState<T>);
-		}
-		template<typename T, typename Body>
-		auto LaunchWithStorage(const char* Name, const TResultState<T>& Result,
-			Body&& Function, const FTaskLaunchOptions& Options)
-		{
-			return Durin::Private::LaunchTaskWithCompletion(Name, std::forward<Body>(Function),
-				MakeResultCompletion<T>(Result), Options, ResultStorageBytes<T, std::decay_t<Body>>(), {Result, !std::is_void_v<T>});
-		}
-
 	}
 
 	// Publishes an existing value without submitting work or requiring a scheduler.
@@ -216,13 +223,13 @@ namespace Durin::Tasks
 	{
 		try
 		{
-			auto State = Detail::MakeResultState<T>();
-			State->SetPending(std::move(Value));
-			State->Complete();
-			auto Handle = Durin::Private::FTaskRuntimeAccess::CreateCompletedTask(Name, {State, true});
-			return Detail::FTaskAccess::Make<T>(std::move(Handle), std::move(State));
+			auto Node = MakeRefCount<Detail::TTaskWithResult<T>>();
+			Node->Construct([&Value]() -> T&& { return std::move(Value); });
+			auto Handle = Node->InitEvent(Name);
+			Durin::Private::FTaskRuntimeAccess::TriggerTaskEvent(Handle);
+			return Detail::FTaskAccess::Make<T>(std::move(Handle));
 		}
-		catch (const std::bad_alloc&) { Detail::FailConstruction({ETaskConstructionErrorCode::AllocationFailure}); }
+		catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
 	}
 
 	namespace Detail
@@ -234,19 +241,11 @@ namespace Durin::Tasks
 		{
 			try
 			{
-				auto State = Detail::MakeResultState<T>();
 				Launch.EstimatedPayloadBytes = sizeof(std::decay_t<F>);
-				auto Handle = Detail::LaunchWithStorage<T>(Name, State,
-					[State, Function = std::forward<F>(Function)]() mutable {
-						auto Invoke = [&]() -> T {
-							return std::invoke(Function);
-						};
-						if constexpr (std::is_void_v<T>) Invoke();
-						else State->SetPending(Invoke());
-					}, Launch);
-				return Detail::FTaskAccess::Make<T>(std::move(Handle), std::move(State));
+				auto Node = MakeRefCount<TExecutableTaskBase<std::decay_t<F>, T>>(std::forward<F>(Function));
+				return FTaskAccess::Make<T>(Node->Launch(Name, Launch));
 			}
-			catch (const std::bad_alloc&) { Detail::FailConstruction({ETaskConstructionErrorCode::AllocationFailure}); }
+			catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
 		}
 
 		// Snapshot inputs before moving the user callable, which may reenter the caller.

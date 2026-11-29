@@ -4,6 +4,7 @@
 #include "HAL/PlatformLTS.h"
 #include "Threading/TaskConcurrencyLimiter.h"
 #include "Threading/ThreadEvent.h"
+#include "Threading/TaskPipe.h"
 
 namespace Durin
 {
@@ -23,6 +24,62 @@ namespace Durin
 			FEngineThreadPoolTestGuard() { EnsureGameThreadForTaskTest(); }
 			~FEngineThreadPoolTestGuard() { ShutdownTaskScheduler(); }
 		};
+	}
+
+	TEST(FTaskConcurrencyLimiterTests, PipeAndPermitWaitsUseQueuedGaugeBeforeExecutorDispatch)
+	{
+		ShutdownTaskScheduler();
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FPipe Pipe;
+		Tasks::FTaskConcurrencyLimiter Limiter(1);
+		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
+		FThreadEvent HeadStarted, Started, Release;
+		auto Head = Pipe.Launch("Pipe head", [&] { Tasks::AddNested(Nested); HeadStarted.Trigger(); });
+		EXPECT_TRUE(HeadStarted.WaitFor(2));
+		Limiter.Push("Permit holder", [&](uint32) { Started.Trigger(); Release.WaitFor(10); });
+		EXPECT_TRUE(Started.WaitFor(2));
+		Limiter.Push("Permit waiter", [](uint32) {});
+		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
+		const auto CategoryId = Tail.GetDiagnostics().AttributionCategoryId;
+		auto CheckCounts = [&](uint64 Waiting, uint64 Queued, uint64 Running, uint64 Completed) {
+			const auto Snapshot = GetTaskSchedulerDiagnostics();
+			const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics, CategoryId, &FTaskOwnerCategoryDiagnostics::CategoryId);
+			ASSERT_NE(Category, Snapshot.OwnerCategoryDiagnostics.end());
+			EXPECT_EQ(Waiting, Category->CurrentWaitingCount);
+			EXPECT_EQ(Queued, Category->CurrentQueuedCount);
+			EXPECT_EQ(Running, Category->CurrentRunningCount);
+			EXPECT_EQ(Waiting + Queued + Running, Category->CurrentNonterminalCount);
+			EXPECT_EQ(Completed, Category->CompletedCount);
+			EXPECT_EQ(4u, Category->AcceptedCount);
+		};
+
+		EXPECT_EQ(FTaskDiagnostics::EState::Running, Head.GetDiagnostics().State);
+		EXPECT_EQ(FTaskDiagnostics::EState::Waiting, Tail.GetDiagnostics().State);
+		CheckCounts(1, 1, 2, 0);
+		const auto Snapshot = GetTaskSchedulerDiagnostics();
+		const auto Pending = std::ranges::find(Snapshot.NonterminalTasks, "Permit waiter", &FTaskDiagnostics::DebugName);
+		if (Pending != Snapshot.NonterminalTasks.end())
+		{
+			EXPECT_EQ(FTaskDiagnostics::EState::Queued, Pending->State);
+			EXPECT_EQ(0u, Pending->DispatchTimeNanoseconds);
+		}
+		EXPECT_NE(Pending, Snapshot.NonterminalTasks.end());
+
+		Ready.Trigger();
+		EXPECT_EQ(FTaskDiagnostics::EState::Queued, Tail.GetDiagnostics().State);
+		EXPECT_EQ(0u, Tail.GetDiagnostics().DispatchTimeNanoseconds);
+		CheckCounts(0, 2, 2, 0);
+		Nested.Trigger();
+		EXPECT_TRUE(Head.IsCompleted());
+		EXPECT_EQ(FTaskDiagnostics::EState::Queued, Tail.GetDiagnostics().State);
+		EXPECT_GT(Tail.GetDiagnostics().DispatchTimeNanoseconds, 0u);
+		CheckCounts(0, 2, 1, 1);
+		Release.Trigger();
+		EXPECT_TRUE(Tail.Wait());
+		EXPECT_TRUE(Limiter.Wait(5));
+		ShutdownTaskScheduler();
+		CheckCounts(0, 0, 0, 4);
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentProducersRespectLimitAndAllWorkCompletes)
@@ -157,6 +214,27 @@ namespace Durin
 		EXPECT_EQ(1, Destroyed.load());
 		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
 		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
+	}
+
+	TEST(FTaskConcurrencyLimiterTests, ScheduledAndPendingWorkOutliveAllExternalHandles)
+	{
+		ShutdownTaskScheduler();
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		FThreadEvent Submitted;
+		std::vector<int> Order;
+		Tasks::LaunchTask("Submit from the only worker", [&] {
+			{
+				Tasks::FTaskConcurrencyLimiter Limiter(1);
+				Limiter.Push("Scheduled", [&](uint32) { Order.push_back(1); });
+				Limiter.Push("Pending", [&](uint32) { Order.push_back(2); });
+			}
+			Submitted.Trigger();
+		});
+		EXPECT_TRUE(Submitted.WaitFor(5));
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Order, (std::vector<int>{1, 2}));
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount, 0u);
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, ZeroTimeoutDrainsQueuedWorkOnTheWaitingWorker)

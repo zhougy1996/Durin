@@ -59,20 +59,25 @@ namespace Durin
 			}
 		}
 
-		class FTaskWaitDeadline
+	}
+
+	class FTaskWaitDeadline
+	{
+	public:
+		explicit FTaskWaitDeadline(double Seconds) : TimeoutSeconds(Seconds >= 0 ? Seconds : 0) {}
+		auto Remaining() const -> double
 		{
-		public:
-			explicit FTaskWaitDeadline(double Seconds) : TimeoutSeconds(Seconds >= 0 ? Seconds : 0) {}
-			auto Remaining() const -> double
-			{
-				return std::max(0.0, TimeoutSeconds - std::chrono::duration<double>(
-					std::chrono::steady_clock::now() - Start).count());
-			}
-			auto IsExpired() const -> bool { return Remaining() == 0; }
-		private:
-			std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
-			double TimeoutSeconds;
-		};
+			return std::max(0.0, TimeoutSeconds - std::chrono::duration<double>(
+				std::chrono::steady_clock::now() - Start).count());
+		}
+		auto IsExpired() const -> bool { return Remaining() == 0; }
+	private:
+		std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
+		double TimeoutSeconds;
+	};
+
+	namespace
+	{
 
 		constexpr uint16 UnattributedAttributionId = 0;
 		constexpr uint16 OverflowAttributionId = 1;
@@ -347,21 +352,25 @@ namespace Durin
 			std::array<std::array<std::atomic<uint64>, 32>, AggregateIndex(ETaskAggregateHistogram::Count)> Histograms{};
 		};
 
-		struct FTaskAccountingSnapshot
-		{
-			FTaskAttribution Attribution;
-			ETaskState State = ETaskState::Invalid;
-			ETaskState ExecutionState = ETaskState::Invalid;
-			uint64 PayloadBytes = 0;
-			uint64 QueueResidencyNanoseconds = 0;
-			uint64 ExecutionNanoseconds = 0;
-		};
+	}
 
-		struct FTaskSchedulerLifetimeAccounting
-		{
-			std::atomic<uint64> RetainedTerminalTaskCount = 0;
-			std::atomic<uint64> RetainedTerminalResultCount = 0;
-		};
+	struct FTaskAccountingSnapshot
+	{
+		FTaskAttribution Attribution;
+		ETaskState State = ETaskState::Invalid;
+		uint64 PayloadBytes = 0;
+		uint64 QueueResidencyNanoseconds = 0;
+		uint64 ExecutionNanoseconds = 0;
+	};
+
+	struct FTaskSchedulerLifetimeAccounting
+	{
+		std::atomic<uint64> RetainedTerminalTaskCount = 0;
+		std::atomic<uint64> RetainedTerminalResultCount = 0;
+	};
+
+	namespace
+	{
 
 		enum class ETaskSchedulerLifetime : uint8
 		{
@@ -372,7 +381,6 @@ namespace Durin
 
 		std::atomic<uint64> GNextTaskId = 1;
 		std::mutex GTaskSchedulerMutex;
-		std::mutex GTaskDependencyMutex;
 		std::condition_variable GTaskSchedulerCV;
 		std::shared_ptr<FTaskScheduler> GTaskScheduler;
 		ETaskSchedulerLifetime GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
@@ -390,7 +398,7 @@ namespace Durin
 		FGameThreadDeferredWorkQueueDiagnostics GLastGameThreadDeferredQueueDiagnostics;
 		std::atomic<uint64> GNextGameThreadDeferredAdapterGeneration = 1;
 
-		thread_local FTaskStateData* GCurrentTaskState = nullptr;
+		thread_local FTaskBase* GCurrentTaskState = nullptr;
 		class FPipeExecutionScope
 		{
 		public:
@@ -429,11 +437,6 @@ namespace Durin
 			).count());
 		}
 
-		auto IsTerminalState(ETaskState State) -> bool
-		{
-			return State == ETaskState::Completed;
-		}
-
 		auto InvokeTaskTerminalPublicationTestHook(uint64 TaskId) -> void
 		{
 			if (!GTaskTerminalPublicationTestHookEnabled.load(std::memory_order::acquire))
@@ -467,126 +470,61 @@ namespace Durin
 	}
 
 
-	enum class ETaskDependencyKind : uint8 { Execution, Nested };
+	auto FTaskDependencyEdges::Reserve(size_t Count) -> void
+	{ Edges.reserve(Count); }
 
-	// Execution edges occupy a fixed prefix. Nested completion edges occupy
-	// the suffix; weak backlinks survive consumption of their owning refs.
-	// The owning node's mutex protects every operation on this collection.
-	class FTaskDependencyEdges
+	auto FTaskDependencyEdges::ReserveAdditional() -> void
 	{
-	public:
-		enum class ERelease : uint8 { ExecutionStarted, RetractionAttempt, Closed };
-		auto Reserve(size_t Count) -> void { Edges.reserve(Count); }
-		auto ReserveAdditional() -> void
-		{
-			if (Edges.size() == Edges.capacity())
-				Edges.reserve(Edges.size() + std::max(size_t{1}, Edges.size() / 2));
-		}
-		auto Add(const std::shared_ptr<FTaskStateData>& Node, uint64 TaskId, ETaskDependencyKind Kind) -> void
-		{
-			if (Kind == ETaskDependencyKind::Execution) check(Edges.size() == ExecutionCount);
-			Edges.push_back({Node, Node, TaskId});
-			if (Kind == ETaskDependencyKind::Execution) ++ExecutionCount;
-		}
-		auto TakeExecutionPin(size_t Index) -> std::shared_ptr<FTaskStateData>
-		{ check(Index < ExecutionCount); return std::move(Edges[Index].Lifetime); }
-		auto AppendTo(std::vector<std::shared_ptr<FTaskStateData>>& Out) const -> void
-		{
-			for (const auto& Edge : Edges)
-				if (auto Node = Edge.Backlink.lock()) Out.push_back(std::move(Node));
-		}
-		auto Release(ERelease Phase) -> std::vector<std::shared_ptr<FTaskStateData>>
-		{
-			auto Select = [&](size_t Index) {
-				return Phase != ERelease::ExecutionStarted || Index < ExecutionCount;
-			};
-			size_t Count = 0;
-			for (size_t Index = 0; Index < Edges.size(); ++Index)
-				if (Select(Index) && Edges[Index].Lifetime) ++Count;
-			std::vector<std::shared_ptr<FTaskStateData>> Released;
-			Released.reserve(Count);
-			for (size_t Index = 0; Index < Edges.size(); ++Index)
-				if (Select(Index) && Edges[Index].Lifetime) Released.push_back(std::move(Edges[Index].Lifetime));
-			if (Phase == ERelease::Closed)
-			{
-				Edges.resize(ExecutionCount);
-			}
-			return Released; // The caller destroys refs after releasing the node lock.
-		}
-		auto GetExecutionTaskIds() const -> std::vector<uint64>
-		{
-			std::vector<uint64> Ids;
-			Ids.reserve(ExecutionCount);
-			for (size_t Index = 0; Index < ExecutionCount; ++Index) Ids.push_back(Edges[Index].TaskId);
-			return Ids;
-		}
-		auto GetStorageBytes() const -> uint64 { return Edges.capacity() * sizeof(FEdge); }
-	private:
-		struct FEdge
-		{
-			std::weak_ptr<FTaskStateData> Backlink;
-			std::shared_ptr<FTaskStateData> Lifetime;
-			uint64 TaskId = 0;
+		if (Edges.size() == Edges.capacity())
+			Edges.reserve(Edges.size() + std::max(size_t{1}, Edges.size() / 2));
+	}
+
+	auto FTaskDependencyEdges::Add(const TRefCountPtr<FTaskBase>& Node, uint64 TaskId, ETaskDependencyKind Kind) -> void
+	{
+		if (Kind == ETaskDependencyKind::Execution) check(Edges.size() == ExecutionCount);
+		Edges.push_back({Node, TaskId});
+		if (Kind == ETaskDependencyKind::Execution) ++ExecutionCount;
+	}
+
+	auto FTaskDependencyEdges::TakeExecutionPin(size_t Index) -> TRefCountPtr<FTaskBase>
+	{ check(Index < ExecutionCount); return std::move(Edges[Index].Lifetime); }
+
+	auto FTaskDependencyEdges::Release(ERelease Phase) -> std::vector<TRefCountPtr<FTaskBase>>
+	{
+		auto Select = [&](size_t Index) {
+			return Phase != ERelease::ExecutionStarted || Index < ExecutionCount;
 		};
-		std::vector<FEdge> Edges;
-		size_t ExecutionCount = 0;
-	};
+		size_t Count = 0;
+		for (size_t Index = 0; Index < Edges.size(); ++Index)
+			if (Select(Index) && Edges[Index].Lifetime) ++Count;
+		std::vector<TRefCountPtr<FTaskBase>> Released;
+		Released.reserve(Count);
+		for (size_t Index = 0; Index < Edges.size(); ++Index)
+			if (Select(Index) && Edges[Index].Lifetime) Released.push_back(std::move(Edges[Index].Lifetime));
+		if (Phase == ERelease::Closed)
+			Edges.resize(ExecutionCount);
+		return Released; // The caller destroys refs after releasing the node lock.
+	}
 
-	// The recipient owns the state needed to consume a prerequisite's completion.
-	struct FTaskSubsequent
+	auto FTaskDependencyEdges::GetExecutionTaskIds() const -> std::vector<uint64>
 	{
-		virtual auto Unlock() -> void = 0;
-	protected:
-		~FTaskSubsequent() = default;
-	};
+		std::vector<uint64> Ids;
+		Ids.reserve(ExecutionCount);
+		for (size_t Index = 0; Index < ExecutionCount; ++Index) Ids.push_back(Edges[Index].TaskId);
+		return Ids;
+	}
 
-	// Task nodes already own their prerequisites. Inline publishers have no backlink
-	// and are owned by the prerequisite until its terminal notification.
-	using FSubsequentRef = std::variant<std::weak_ptr<FTaskStateData>, std::shared_ptr<FTaskSubsequent>>;
+	auto FTaskDependencyEdges::GetStorageBytes() const -> uint64
+	{ return Edges.capacity() * sizeof(FEdge); }
 
 	enum class ETaskNodeKind : uint8 { Executable, Event };
-
-	// A serial closes the gap between inspecting graph progress and sleeping.
-	class FTaskWaitSignal
-	{
-	public:
-		enum class EWake { TaskProgress, QueueArrival };
-
-		auto Notify(EWake Wake = EWake::TaskProgress) -> void
-		{
-			{
-				std::lock_guard Lock(Mutex);
-				++Serial;
-				if (Wake == EWake::TaskProgress) ++TaskProgress;
-			}
-			CV.notify_all();
-		}
-		auto PrepareWait(uint64* OutTaskProgress = nullptr) -> uint64
-		{
-			std::lock_guard Lock(Mutex);
-			if (OutTaskProgress) *OutTaskProgress = TaskProgress;
-			return Serial;
-		}
-		auto WaitFor(uint64 Observed, double TimeoutSeconds) -> void
-		{
-			std::unique_lock Lock(Mutex);
-			auto Changed = [&] { return Serial != Observed; };
-			if (std::isinf(TimeoutSeconds)) CV.wait(Lock, Changed);
-			else CV.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds), Changed);
-		}
-	private:
-		std::mutex Mutex;
-		std::condition_variable CV;
-		uint64 Serial = 0;
-		uint64 TaskProgress = 0;
-	};
 
 	// Only the queue owner installs waiters. Nested synchronous waits restore
 	// the suspended owner's subscription before it can resume queue processing.
 	class FNamedQueueNotifications
 	{
 	public:
-		auto ExchangeWaiter(FTaskWaitSignal* Next) -> FTaskWaitSignal*
+		auto ExchangeWaiter(Private::FEventCount* Next) -> Private::FEventCount*
 		{
 			std::lock_guard Lock(Mutex);
 			return std::exchange(Waiter, Next);
@@ -595,12 +533,12 @@ namespace Durin
 		auto NotifyArrival() -> void
 		{
 			std::lock_guard Lock(Mutex);
-			if (Waiter) Waiter->Notify(FTaskWaitSignal::EWake::QueueArrival);
+			if (Waiter) Waiter->Notify();
 		}
 
 	private:
 		std::mutex Mutex;
-		FTaskWaitSignal* Waiter = nullptr;
+		Private::FEventCount* Waiter = nullptr;
 	};
 
 	namespace Private
@@ -610,7 +548,7 @@ namespace Durin
 
 		struct FRenderThreadLocalQueue::FWaitState
 		{
-			FTaskWaitSignal MainLoop;
+			Private::FEventCount MainLoop;
 			FNamedQueueNotifications LocalWait;
 		};
 
@@ -637,7 +575,7 @@ namespace Durin
 			GCurrentRenderQueue = nullptr;
 		}
 
-		auto FRenderThreadLocalQueue::Enqueue(const std::shared_ptr<FQueuedWorkNode>& Task) -> void
+		auto FRenderThreadLocalQueue::Enqueue(const TRefCountPtr<FQueuedWorkNode>& Task) -> void
 		{
 			{
 				std::lock_guard Lock(Mutex);
@@ -650,12 +588,12 @@ namespace Durin
 		auto FRenderThreadLocalQueue::ProcessOne(const FQueuedWorkNode* Target) -> bool
 		{
 			check(GCurrentRenderQueue == this);
-			std::shared_ptr<FQueuedWorkNode> Task;
+			TRefCountPtr<FQueuedWorkNode> Task;
 			{
 				std::lock_guard Lock(Mutex);
 				if (Tasks.empty()) return false;
 				auto It = Tasks.begin();
-				if (Target) It = std::ranges::find(Tasks, Target, &std::shared_ptr<FQueuedWorkNode>::get);
+				if (Target) It = std::ranges::find(Tasks, Target, &TRefCountPtr<FQueuedWorkNode>::GetReference);
 				if (It == Tasks.end()) return false;
 				Task = std::move(*It);
 				Tasks.erase(It);
@@ -665,7 +603,7 @@ namespace Durin
 			return true;
 		}
 
-		auto FRenderThreadLocalQueue::ExchangeWaiter(FTaskWaitSignal* Next) -> FTaskWaitSignal*
+		auto FRenderThreadLocalQueue::ExchangeWaiter(Private::FEventCount* Next) -> Private::FEventCount*
 		{
 			check(GCurrentRenderQueue == this);
 			return WaitState->LocalWait.ExchangeWaiter(Next);
@@ -681,11 +619,12 @@ namespace Durin
 	{
 		std::mutex Mutex;
 		std::unique_ptr<FThreadEvent> CompletionEvent;
-		std::deque<std::weak_ptr<FTaskStateData>> Pending;
+		// ActiveTasks owns pending nodes until they receive a permit and execute.
+		std::deque<FTaskBase*> Pending;
 		uint64 TaskCount = 0;
 		std::vector<uint32> FreeSlots;
-		std::vector<std::weak_ptr<FTaskStateData>> Scheduled;
-		ETaskPriority Priority;
+		// A waiter takes the slot reference before retracting outside Mutex.
+		std::vector<TRefCountPtr<FTaskBase>> Scheduled;
 		auto AddTask() -> void { std::lock_guard Lock(Mutex); ++TaskCount; }
 		auto RemoveTask(uint32 Slot) -> void;
 	};
@@ -697,435 +636,359 @@ namespace Durin
 		const char* DebugName = "Task";
 		std::weak_ptr<FTaskScheduler> Scheduler;
 		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
-		std::vector<std::shared_ptr<FTaskStateData>> Prerequisites;
+		std::vector<TRefCountPtr<FTaskBase>> Prerequisites;
 		uint64 ParentTaskId = 0;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		ETaskPriority Priority = ETaskPriority::Normal;
 		uint64 EstimatedPayloadBytes = 0;
-		uint64 AdditionalStorageBytes = 0;
 		std::shared_ptr<Private::FRenderThreadLocalQueue> RenderQueue;
 		FTaskAttribution Attribution;
 		ETaskNodeKind Kind = ETaskNodeKind::Executable;
-		Private::FMoveOnlyTaskFunction Function;
-		Private::FTaskCompletionFunction Completion;
-		Private::FTaskResultStorage Result;
 	};
 
-	// Owns one scheduler task node independently of public handles and pool work items.
-	class FTaskStateData final : public Private::FQueuedWorkNode, public FTaskSubsequent, public std::enable_shared_from_this<FTaskStateData>
+	FTaskBase::FTaskBase(size_t NodeBytes, bool bHasResult)
+		: bHasResultStorage(bHasResult), SchedulerStorageBytes(NodeBytes)
+	{}
+
+	auto FTaskBase::Initialize(FTaskNodeInit& Init) -> void
 	{
-	public:
-		explicit FTaskStateData(FTaskNodeInit& Init)
-			: TaskId(GNextTaskId.fetch_add(1, std::memory_order::acq_rel))
-			, ParentTaskId(Init.ParentTaskId)
-			, DebugName(Init.DebugName ? Init.DebugName : "Task")
-			, Scheduler(Init.Scheduler)
-			, LifetimeAccounting(Init.LifetimeAccounting)
-			, bHasResultStorage(Init.Result.bHasValue)
-			, bConstructionPending(Init.Kind == ETaskNodeKind::Executable)
-			, Event(Init.Kind == ETaskNodeKind::Event ? std::make_unique<FEventData>() : nullptr)
-			, RemainingPrerequisites(static_cast<uint32>(Init.Prerequisites.size()))
-			, ExecutionState(!bConstructionPending ? ETaskState::Running : Init.Prerequisites.empty() ? ETaskState::Queued : ETaskState::Waiting)
-			, Target(Init.Target)
-			, Priority(Init.Priority)
-			, EstimatedPayloadBytes(Init.EstimatedPayloadBytes)
-			, RenderQueue(Init.RenderQueue)
-			, Attribution(Init.Attribution)
-			, EnqueueTimeNanoseconds(MonotonicNanoseconds())
+		TaskId = GNextTaskId.fetch_add(1, std::memory_order_acq_rel);
+		ParentTaskId = Init.ParentTaskId;
+		DebugName = Init.DebugName ? Init.DebugName : "Task";
+		Scheduler = Init.Scheduler;
+		LifetimeAccounting = Init.LifetimeAccounting;
+		const uint32 PipeLock = Init.Pipe ? 1u : 0u;
+		require(Init.Prerequisites.size() < ExecutionFlag - 1 - PipeLock);
+		NumLocks += static_cast<uint32>(Init.Prerequisites.size()) + PipeLock;
+		Target = Init.Target;
+		Priority = Init.Priority;
+		EstimatedPayloadBytes = Init.EstimatedPayloadBytes;
+		RenderQueue = Init.RenderQueue;
+		Attribution = Init.Attribution;
+		EnqueueTimeNanoseconds = MonotonicNanoseconds();
+		require(Init.Kind == ETaskNodeKind::Event || LifetimeAccounting);
+		Dependencies.Reserve(Init.Prerequisites.size());
+		for (const TRefCountPtr<FTaskBase>& Prerequisite : Init.Prerequisites)
 		{
-			require(LifetimeAccounting && (!Init.Result.bHasValue || Init.Result.Storage));
-			Dependencies.Reserve(Init.Prerequisites.size());
-			for (const std::shared_ptr<FTaskStateData>& Prerequisite : Init.Prerequisites)
-			{
-				Dependencies.Add(Prerequisite, Prerequisite->GetTaskId(), ETaskDependencyKind::Execution);
-			}
-			if (bConstructionPending) SchedulerStorageBytes = sizeof(FTaskStateData)
-				+ Dependencies.GetStorageBytes() + Init.AdditionalStorageBytes;
-			// All throwing construction precedes payload transfer. On failure Init
-			// still owns captures and is destroyed outside scheduler synchronization.
-			PendingFunction = std::move(Init.Function);
-			CompletionFunction = std::move(Init.Completion);
-			ResultStorage = std::move(Init.Result.Storage);
-			Pipe = Init.Pipe;
-			bPipeMayHaveDependents = !Init.Prerequisites.empty();
-			if (Pipe) { Pipe->AddTask(); bPipeCounted = true; }
-			ConcurrencyLimiter = std::move(Init.ConcurrencyLimiter);
-			if (ConcurrencyLimiter) ConcurrencyLimiter->AddTask();
+			Dependencies.Add(Prerequisite, Prerequisite->GetTaskId(), ETaskDependencyKind::Execution);
 		}
+		if (Init.Kind == ETaskNodeKind::Executable || bHasResultStorage)
+			SchedulerStorageBytes += Dependencies.GetStorageBytes();
+		else
+			SchedulerStorageBytes = 0; // Plain events have no scheduler storage charge.
 
-		~FTaskStateData()
-		{
-			if (bPipeCounted) Pipe->RemoveTask();
-			if (ConcurrencyLimiter) ConcurrencyLimiter->RemoveTask(ConcurrencySlot);
-			requiref(!Event || (Phase == EPhase::Closed),
-				"Task event nodes must be completed before their final reference is released.");
-			ResultStorage.reset();
-			if (Phase != EPhase::Closed)
-			{
-				return;
-			}
-			const uint64 PreviousTaskCount = LifetimeAccounting->RetainedTerminalTaskCount.fetch_sub(1, std::memory_order::acq_rel);
-			require(PreviousTaskCount > 0);
-			if (bHasResultStorage)
-			{
-				const uint64 PreviousResultCount = LifetimeAccounting->RetainedTerminalResultCount.fetch_sub(1, std::memory_order::acq_rel);
-				require(PreviousResultCount > 0);
-			}
-		}
+		if (Init.Kind == ETaskNodeKind::Event) Event = std::make_unique<FEventData>();
+		// All throwing construction precedes payload transfer. On failure Init
+		// still owns captures and is destroyed outside scheduler synchronization.
+		Pipe = Init.Pipe;
+		if (Pipe) { Pipe->AddTask(); bPipeCounted = true; }
+		ConcurrencyLimiter = std::move(Init.ConcurrencyLimiter);
+		if (ConcurrencyLimiter) ConcurrencyLimiter->AddTask();
+	}
 
-		auto Activate() -> void
+	FTaskBase::~FTaskBase()
+	{
+		if (bPipeCounted) Pipe->RemoveTask(this);
+		if (ConcurrencyLimiter) ConcurrencyLimiter->RemoveTask(ConcurrencySlot);
+		requiref(!Event || Subsequents.IsClosed(),
+			"Task event nodes must be completed before their final reference is released.");
+		if (!LifetimeAccounting || !Subsequents.IsClosed())
 		{
-			std::lock_guard Lock(Mutex);
-			require(bConstructionPending);
-			bConstructionPending = false;
+			return;
 		}
-		auto ReserveDependent() -> void
+		const uint64 PreviousTaskCount = LifetimeAccounting->RetainedTerminalTaskCount.fetch_sub(1, std::memory_order::acq_rel);
+		require(PreviousTaskCount > 0);
+		if (bHasResultStorage)
 		{
-			std::lock_guard Lock(Mutex);
-			ReserveSubsequentLocked();
-			++ReservedDependents;
+			const uint64 PreviousResultCount = LifetimeAccounting->RetainedTerminalResultCount.fetch_sub(1, std::memory_order::acq_rel);
+			require(PreviousResultCount > 0);
 		}
-		auto ReleaseDependentReservation() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			require(ReservedDependents > 0);
-			--ReservedDependents;
-		}
+	}
 
-		auto IsRunningBody() const -> bool
-		{
-			std::lock_guard Lock(Mutex);
-			return ExecutionState == ETaskState::Running && !IsTaskEvent() && Phase == EPhase::Open;
-		}
-		auto IsTaskEvent() const -> bool { return Event != nullptr; }
-		// Ordinary waits own one signal; concurrent limiter waits share one.
-		// Graph subscriptions are weak and expire when the interested waits return.
-		using FWaitSignal = FTaskWaitSignal;
-		auto RegisterWaiter(const std::shared_ptr<FWaitSignal>& Signal) const -> void
-		{
-			std::lock_guard Lock(Mutex);
-			std::erase_if(Waiters, [](const auto& Weak) { return Weak.expired(); });
-			for (const auto& Weak : Waiters) if (Weak.lock() == Signal) return;
-			Waiters.emplace_back(Signal);
-		}
-		auto NotifyStateChanged() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			std::erase_if(Waiters, [](const auto& Weak) {
-				if (auto Signal = Weak.lock()) { Signal->Notify(); return false; }
-				return true;
-			});
-		}
 
-		auto ReserveSubsequentLocked() -> void
+	auto FTaskBase::ReserveDependent() -> void
+	{
+		std::lock_guard Lock(Mutex);
+		Subsequents.ReserveSlot();
+	}
+
+	auto FTaskBase::ReleaseDependentReservation() -> void
+	{
+		std::lock_guard Lock(Mutex);
+		Subsequents.ReleaseSlot();
+	}
+
+	auto FTaskBase::IsRunningBody() const -> bool
+	{
+		std::lock_guard Lock(Mutex);
+		return bExecutingBody;
+	}
+
+	auto FTaskBase::IsTaskEvent() const -> bool
+	{ return Event != nullptr; }
+
+	auto FTaskBase::NotifyStateChanged() -> void
+	{
+		TaskProgress.fetch_add(1, std::memory_order_relaxed);
+		StateChangeEvent.Notify();
+	}
+
+	auto FTaskBase::FSubsequents::ReserveAdditional() -> void
+	{
+		if (bClosed) return;
+		const size_t Required = Entries.size() + ReservedSlots + 1;
+		if (Required > Entries.capacity())
+			Entries.reserve(std::max(Required, Entries.capacity() + Entries.capacity() / 2));
+	}
+
+	auto FTaskBase::FSubsequents::ReserveSlot() -> void
+	{
+		ReserveAdditional();
+		++ReservedSlots;
+	}
+
+	auto FTaskBase::FSubsequents::ReleaseSlot() -> void
+	{
+		check(ReservedSlots > 0);
+		--ReservedSlots;
+	}
+
+	auto FTaskBase::FSubsequents::PushIfNotClosed(FSubsequentRef Dependent) -> bool
+	{
+		if (bClosed) return false;
+		Entries.push_back(std::move(Dependent));
+		return true;
+	}
+
+	auto FTaskBase::FSubsequents::Close() -> std::vector<FSubsequentRef>
+	{
+		check(!bClosed);
+		bClosed = true;
+		return std::move(Entries);
+	}
+
+	auto FTaskBase::TryRegisterDependent(FSubsequentRef Dependent) -> bool
+	{
+		std::lock_guard Lock(Mutex);
+		Subsequents.ReserveAdditional();
+		return Subsequents.PushIfNotClosed(std::move(Dependent));
+	}
+
+	auto FTaskBase::TryRegisterReservedDependent(FSubsequentRef Dependent) -> bool
+	{
+		std::lock_guard Lock(Mutex);
+		Subsequents.ReleaseSlot();
+		return Subsequents.PushIfNotClosed(std::move(Dependent));
+	}
+
+	auto FTaskBase::ExecuteBody() -> void
+	{
+		requiref(false, "Only executable task nodes may run a task body.");
+	}
+
+	auto FTaskBase::EnterPipe() -> bool
+	{
+		TRefCountPtr<FTaskBase> Previous;
 		{
-			if (Subsequents.size() + ReservedDependents < Subsequents.capacity()) return;
-			const size_t Required = Subsequents.size() + ReservedDependents + 1;
-			if (Required > Subsequents.capacity())
-				Subsequents.reserve(std::max(Required, Subsequents.capacity() + Subsequents.capacity() / 2));
+			std::lock_guard PipeLock(Pipe->Mutex);
+			Previous = std::exchange(Pipe->LastTask, this);
 		}
-		auto RegisterDependentLocked(FSubsequentRef Dependent) -> bool
+		if (!Previous) return true;
+		std::scoped_lock Lock(Mutex, Previous->Mutex);
+		if (Previous->Subsequents.IsClosed()) return true;
+		Dependencies.ReserveAdditional();
+		Previous->Subsequents.ReserveAdditional();
+		Dependencies.Add(Previous, Previous->GetTaskId(), ETaskDependencyKind::Execution);
+		Previous->Subsequents.PushIfNotClosed(this);
+		return false;
+	}
+
+	auto FTaskBase::EnterConcurrencyLimiter() -> bool
+	{
+		if (!ConcurrencyLimiter) return true;
+		std::lock_guard Lock(ConcurrencyLimiter->Mutex);
+		if (!ConcurrencyLimiter->FreeSlots.empty())
 		{
-			if (Phase == EPhase::Closed) return false;
-			Subsequents.push_back(std::move(Dependent));
+			ConcurrencySlot = ConcurrencyLimiter->FreeSlots.back();
+			ConcurrencyLimiter->FreeSlots.pop_back();
 			return true;
 		}
-		auto TryRegisterDependent(FSubsequentRef Dependent) -> bool
-		{
-			std::lock_guard Lock(Mutex);
-			if (Phase != EPhase::Closed) ReserveSubsequentLocked();
-			return RegisterDependentLocked(std::move(Dependent));
-		}
-		auto TryRegisterReservedDependent(FSubsequentRef Dependent) -> bool
-		{
-			std::lock_guard Lock(Mutex);
-			require(ReservedDependents > 0);
-			--ReservedDependents;
-			return RegisterDependentLocked(std::move(Dependent));
-		}
+		ConcurrencyLimiter->Pending.push_back(this);
+		return false;
+	}
 
-		auto Unlock() -> void override;
-		// The running body or closing phase exclusively owns the callback. Never
-		// move or destroy user captures under the node mutex.
-		auto InvokeBody() -> void { PendingFunction(); }
-		auto ReleaseBody() -> void { PendingFunction = nullptr; }
+	auto FTaskBase::GetConcurrencySlot() const -> uint32
+	{ return ConcurrencySlot; }
 
-		auto PrepareForQueue() -> bool
-		{
-			std::lock_guard Lock(Mutex);
-			if (Phase != EPhase::Open || ExecutionState != ETaskState::Queued || bConstructionPending || bQueueClaimed || bPipeWaiting)
-			{
-				return false;
-			}
-			bQueueClaimed = true;
-			if (!Pipe && !ConcurrencyLimiter) DispatchTimeNanoseconds = MonotonicNanoseconds();
-			return true;
-		}
+	auto FTaskBase::GetConcurrencyLimiter() const -> Tasks::Private::FTaskConcurrencyLimiterState*
+	{ return ConcurrencyLimiter.get(); }
 
-		auto EnterPipe() -> bool
+	auto FTaskBase::CompleteConcurrencyWork() -> std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState>
+	{
+		auto Limiter = std::move(ConcurrencyLimiter);
+		if (Limiter) Limiter->RemoveTask(ConcurrencySlot);
+		return Limiter;
+	}
+
+	auto FTaskBase::GetPipe() const -> Tasks::FPipe*
+	{ return Pipe; }
+
+	auto FTaskBase::MarkDispatched() -> void
+	{ std::lock_guard Lock(Mutex); DispatchTimeNanoseconds = MonotonicNanoseconds(); }
+
+	auto FTaskBase::Discard() -> void
+	{ requiref(false, "Executor discarded accepted task {}.", GetDebugName()); std::terminate(); }
+
+	auto FTaskBase::GetName() const -> const char*
+	{ return GetDebugName(); }
+
+	auto FTaskBase::TryMarkRunning() -> bool
+	{
+		std::lock_guard Lock(Mutex);
+		if (NumLocks != 0)
 		{
-			if (!Pipe || bPiped) return true;
-			// Serialize tail and graph mutation with nested/dynamic edge insertion.
-			// The pipe's count mutex is separate and is never taken here.
-			std::lock_guard GraphLock(GTaskDependencyMutex);
-			auto Previous = Pipe->LastTask.lock();
-			bPiped = true;
-			if (!Previous) { Pipe->LastTask = shared_from_this(); return true; }
-			// A newly launched ready task has not escaped admission yet. Only a
-			// task delayed by prerequisites can already have incoming graph edges.
-			if (bPipeMayHaveDependents && !IsTerminalState(Previous->GetState()))
-				requiref(!Previous->DependsOn(this), "Pipe ordering would create a task dependency cycle.");
-			std::scoped_lock Lock(Mutex, Previous->Mutex);
-			if (Previous->Phase == EPhase::Closed) { Pipe->LastTask = shared_from_this(); return true; }
-			Dependencies.ReserveAdditional();
-			Previous->ReserveSubsequentLocked();
-			Dependencies.Add(Previous, Previous->GetTaskId(), ETaskDependencyKind::Execution);
-			Previous->RegisterDependentLocked(weak_from_this());
-			bPipeWaiting = true;
-			// Publish only after all throwing preparation.
-			Pipe->LastTask = shared_from_this();
 			return false;
 		}
-		auto EnterConcurrencyLimiter() -> bool
-		{
-			if (!ConcurrencyLimiter || ConcurrencySlot != std::numeric_limits<uint32>::max()) return true;
-			std::lock_guard Lock(ConcurrencyLimiter->Mutex);
-			if (!ConcurrencyLimiter->FreeSlots.empty())
-			{
-				ConcurrencySlot = ConcurrencyLimiter->FreeSlots.back();
-				ConcurrencyLimiter->FreeSlots.pop_back();
-				return true;
-			}
-			ConcurrencyLimiter->Pending.push_back(weak_from_this());
-			return false;
-		}
-		auto OnConcurrencyPermit(uint32 Slot) -> void;
-		auto GetConcurrencySlot() const -> uint32 { return ConcurrencySlot; }
-		auto GetConcurrencyLimiter() const -> Tasks::Private::FTaskConcurrencyLimiterState* { return ConcurrencyLimiter.get(); }
-		auto CompleteConcurrencyWork() -> std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState>
-		{
-			auto Limiter = std::move(ConcurrencyLimiter);
-			if (Limiter) Limiter->RemoveTask(ConcurrencySlot);
-			return Limiter;
-		}
-		auto GetPipe() const -> Tasks::FPipe* { return Pipe; }
-		auto MarkDispatched() -> void
-		{ std::lock_guard Lock(Mutex); DispatchTimeNanoseconds = MonotonicNanoseconds(); }
+		NumLocks = ExecutionFlag + 1;
+		bExecutingBody = true;
+		ExecutingThreadName = GetCurrentThreadName();
+		StartTimeNanoseconds = MonotonicNanoseconds();
+		ExecutingThreadId = FPlatformLTS::GetCurrentThreadId();
+		return true;
+	}
 
-		auto Execute() -> void override;
-		auto Discard() -> void override
-		{ requiref(false, "Executor discarded accepted task {}.", GetDebugName()); std::terminate(); }
-		auto GetName() const -> const char* override { return GetDebugName(); }
+	auto FTaskBase::PinRenderQueue() const -> std::shared_ptr<Private::FRenderThreadLocalQueue>
+	{ return RenderQueue.lock(); }
 
-		auto TryMarkRunning() -> bool
-		{
-			std::lock_guard Lock(Mutex);
-			if (Phase != EPhase::Open || ExecutionState != ETaskState::Queued)
-			{
-				return false;
-			}
-			// Execution and cancellation claim the callback under the same lock.
-			ExecutingThreadName = GetCurrentThreadName();
-			ExecutionState = ETaskState::Running;
-			StartTimeNanoseconds = MonotonicNanoseconds();
-			ExecutingThreadId = FPlatformLTS::GetCurrentThreadId();
-			return true;
-		}
+	auto FTaskBase::GetRetractionRestriction(uint32 ThreadId, const FTaskBase* Root) const -> const char*
+	{
+		std::lock_guard Lock(Mutex);
+		if (Subsequents.IsClosed()) return nullptr;
+		if (this == GCurrentTaskState || ClosingThreadId == ThreadId)
+			return this == Root ? "A task cannot wait for itself." : "Task wait would create a dependency cycle.";
+		if (NumLocks >= ExecutionFlag && !bExecutingBody) return nullptr;
+		if (bExecutingBody && ExecutingThreadId == ThreadId)
+			return "Task wait would create a dependency cycle.";
+		if (Target == Tasks::ETaskThread::GameThreadDeferred && GIsGameThreadIdInitialized && IsInGameThread())
+			return "Task wait is unsupported on this thread.";
+		return nullptr;
+	}
 
-		auto DependsOn(const FTaskStateData* PotentialPrerequisite) const -> bool
-		{
-			std::vector<std::shared_ptr<FTaskStateData>> PendingPrerequisites;
-			{
-				std::lock_guard Lock(Mutex);
-				Dependencies.AppendTo(PendingPrerequisites);
-			}
+	auto FTaskBase::TakeRetractionDependencies(bool AfterBody) -> std::vector<TRefCountPtr<FTaskBase>>
+	{
+		std::lock_guard Lock(Mutex);
+		if (Subsequents.IsClosed()) return {};
+		if (!AfterBody && !IsTaskEvent() && (NumLocks == 0 || NumLocks >= ExecutionFlag)) return {};
+		return Dependencies.Release(FTaskDependencyEdges::ERelease::RetractionAttempt);
+	}
 
-			std::unordered_set<const FTaskStateData*> VisitedPrerequisites;
-			while (!PendingPrerequisites.empty())
-			{
-				std::shared_ptr<FTaskStateData> Prerequisite = std::move(PendingPrerequisites.back());
-				PendingPrerequisites.pop_back();
-				if (Prerequisite.get() == PotentialPrerequisite)
-				{
-					return true;
-				}
-				if (!VisitedPrerequisites.emplace(Prerequisite.get()).second)
-				{
-					continue;
-				}
+	auto FTaskBase::ReleaseCompletedPrerequisite(size_t Index) -> void
+	{
+		TRefCountPtr<FTaskBase> Released;
+		{ std::lock_guard Lock(Mutex); Released = Dependencies.TakeExecutionPin(Index); }
+	}
 
-				std::lock_guard Lock(Prerequisite->Mutex);
-				Prerequisite->Dependencies.AppendTo(PendingPrerequisites);
-			}
-			return false;
-		}
+	auto FTaskBase::ReleaseExecutionDependencies() -> void
+	{
+		std::vector<TRefCountPtr<FTaskBase>> Released;
+		{ std::lock_guard Lock(Mutex); Released = Dependencies.Release(FTaskDependencyEdges::ERelease::ExecutionStarted); }
+	}
 
-		auto PinRenderQueue() const { return RenderQueue.lock(); }
+	auto FTaskBase::IsCompleted() const -> bool
+	{
+		std::lock_guard Lock(Mutex);
+		return Subsequents.IsClosed();
+	}
 
-		auto GetRetractionRestriction(uint32 ThreadId, const FTaskStateData* Root) const -> const char*
+	auto FTaskBase::GetDiagnosticStateLocked() const -> ETaskState
+	{
+		if (Subsequents.IsClosed()) return ETaskState::Completed;
+		if (IsTaskEvent() || NumLocks >= ExecutionFlag) return ETaskState::Running;
+		// Launch alone does not count as waiting. A pipe's final lock is queue residency
+		// for the state gauge, but executor residency starts only at dispatch.
+		if (Dependencies.HasExecutionEdges() && NumLocks > (Pipe ? 1u : 0u)) return ETaskState::Waiting;
+		return ETaskState::Queued;
+	}
+
+	auto FTaskBase::GetDiagnosticState() const -> ETaskState
+	{
+		std::lock_guard Lock(Mutex);
+		return GetDiagnosticStateLocked();
+	}
+
+	auto FTaskBase::GetDiagnostics() const -> FTaskDiagnostics
+	{
+		FTaskDiagnostics Snapshot;
 		{
 			std::lock_guard Lock(Mutex);
-			if (Phase == EPhase::Closed) return nullptr;
-			if (this == GCurrentTaskState || (Phase == EPhase::Closing && ClosingThreadId == ThreadId))
-				return this == Root ? "A task cannot wait for itself." : "Task wait would create a dependency cycle.";
-			if (Phase != EPhase::Open) return nullptr;
-			if (ExecutionState == ETaskState::Running && ExecutingThreadId == ThreadId)
-				return "Task wait would create a dependency cycle.";
-			if (Target == Tasks::ETaskThread::GameThreadDeferred && GIsGameThreadIdInitialized && IsInGameThread())
-				return "Task wait is unsupported on this thread.";
-			return nullptr;
+			Snapshot.TaskId = TaskId;
+			Snapshot.ParentTaskId = ParentTaskId;
+			Snapshot.PrerequisiteTaskIds = Dependencies.GetExecutionTaskIds();
+			const bool bClosed = Subsequents.IsClosed();
+			Snapshot.EnqueueTimeNanoseconds = EnqueueTimeNanoseconds;
+			Snapshot.DispatchTimeNanoseconds = DispatchTimeNanoseconds;
+			Snapshot.QueueResidencyNanoseconds = DispatchTimeNanoseconds == 0
+				? 0
+				: (StartTimeNanoseconds == 0 ? MonotonicNanoseconds() : StartTimeNanoseconds) - DispatchTimeNanoseconds;
+			Snapshot.StartTimeNanoseconds = StartTimeNanoseconds;
+			Snapshot.FinishTimeNanoseconds = bClosed ? FinishTimeNanoseconds : 0;
+			Snapshot.ExecutionNanoseconds = StartTimeNanoseconds == 0
+				? 0
+				: (!bClosed || FinishTimeNanoseconds == 0 ? MonotonicNanoseconds() : FinishTimeNanoseconds) - StartTimeNanoseconds;
+			Snapshot.ExecutingThreadId = ExecutingThreadId;
+			Snapshot.DebugName = DebugName;
+			Snapshot.ExecutingThreadName = ExecutingThreadName;
+			Snapshot.State = GetDiagnosticStateLocked();
+			Snapshot.Target = Target;
+			Snapshot.Priority = Priority;
+			Snapshot.EstimatedPayloadBytes = EstimatedPayloadBytes;
+			Snapshot.EstimatedStorageBytes = SchedulerStorageBytes;
+			Snapshot.AttributionOwnerId = Private::FTaskAttributionAccess::GetOwnerId(Attribution);
+			Snapshot.AttributionCategoryId = Private::FTaskAttributionAccess::GetCategoryId(Attribution);
+			Snapshot.bHasResultStorage = bHasResultStorage;
 		}
+		std::tie(Snapshot.AttributionOwner, Snapshot.AttributionCategory) = GTaskAttributionRegistry.Resolve(Attribution);
+		return Snapshot;
+	}
 
-		auto TakeRetractionDependencies(bool AfterBody) -> std::vector<std::shared_ptr<FTaskStateData>>
-		{
-			std::lock_guard Lock(Mutex);
-			if (Phase == EPhase::Closed) return {};
-			if (!AfterBody && !IsTaskEvent() && RemainingPrerequisites == 0 && !bPipeWaiting) return {};
-			return Dependencies.Release(FTaskDependencyEdges::ERelease::RetractionAttempt);
-		}
-		auto ReleaseCompletedPrerequisite(size_t Index) -> void
-		{
-			std::shared_ptr<FTaskStateData> Released;
-			{ std::lock_guard Lock(Mutex); Released = Dependencies.TakeExecutionPin(Index); }
-		}
-		auto ReleaseExecutionDependencies() -> void
-		{
-			std::vector<std::shared_ptr<FTaskStateData>> Released;
-			{ std::lock_guard Lock(Mutex); Released = Dependencies.Release(FTaskDependencyEdges::ERelease::ExecutionStarted); }
-		}
-		auto FinishBody() -> bool;
-
-		auto GetState() const -> ETaskState
-		{
-			std::lock_guard Lock(Mutex);
-			return Phase == EPhase::Closed ? ETaskState::Completed : ExecutionState;
-		}
-
-		auto GetDiagnostics() const -> FTaskDiagnostics
-		{
-			FTaskDiagnostics Snapshot;
-			{
-				std::lock_guard Lock(Mutex);
-				Snapshot.TaskId = TaskId;
-				Snapshot.ParentTaskId = ParentTaskId;
-				Snapshot.PrerequisiteTaskIds = Dependencies.GetExecutionTaskIds();
-				const bool bClosed = Phase == EPhase::Closed;
-				Snapshot.EnqueueTimeNanoseconds = EnqueueTimeNanoseconds;
-				Snapshot.DispatchTimeNanoseconds = DispatchTimeNanoseconds;
-				Snapshot.QueueResidencyNanoseconds = DispatchTimeNanoseconds == 0
-					? 0
-					: (StartTimeNanoseconds == 0 ? MonotonicNanoseconds() : StartTimeNanoseconds) - DispatchTimeNanoseconds;
-				Snapshot.StartTimeNanoseconds = StartTimeNanoseconds;
-				Snapshot.FinishTimeNanoseconds = bClosed ? FinishTimeNanoseconds : 0;
-				Snapshot.ExecutionNanoseconds = StartTimeNanoseconds == 0
-					? 0
-					: (!bClosed || FinishTimeNanoseconds == 0 ? MonotonicNanoseconds() : FinishTimeNanoseconds) - StartTimeNanoseconds;
-				Snapshot.ExecutingThreadId = ExecutingThreadId;
-				Snapshot.DebugName = DebugName;
-				Snapshot.ExecutingThreadName = ExecutingThreadName;
-				Snapshot.State = bClosed ? ETaskState::Completed : ExecutionState;
-				Snapshot.Target = Target;
-				Snapshot.Priority = Priority;
-				Snapshot.EstimatedPayloadBytes = EstimatedPayloadBytes;
-				Snapshot.EstimatedStorageBytes = SchedulerStorageBytes;
-				Snapshot.AttributionOwnerId = Private::FTaskAttributionAccess::GetOwnerId(Attribution);
-				Snapshot.AttributionCategoryId = Private::FTaskAttributionAccess::GetCategoryId(Attribution);
-				Snapshot.bHasResultStorage = bHasResultStorage;
-			}
-			std::tie(Snapshot.AttributionOwner, Snapshot.AttributionCategory) = GTaskAttributionRegistry.Resolve(Attribution);
-			return Snapshot;
-		}
-
-		auto GetAccountingSnapshot() const -> FTaskAccountingSnapshot
-		{
-			std::lock_guard Lock(Mutex);
-			return {
-				.Attribution = Attribution,
-				.State = Phase == EPhase::Closed ? ETaskState::Completed : ExecutionState,
-				.ExecutionState = ExecutionState,
-				.PayloadBytes = EstimatedPayloadBytes,
-				.QueueResidencyNanoseconds = DispatchTimeNanoseconds == 0 || StartTimeNanoseconds == 0 ? 0 : StartTimeNanoseconds - DispatchTimeNanoseconds,
-				.ExecutionNanoseconds = StartTimeNanoseconds == 0 || FinishTimeNanoseconds == 0 ? 0 : FinishTimeNanoseconds - StartTimeNanoseconds,
-			};
-		}
-
-		auto GetDebugName() const -> const char* { return DebugName.c_str(); }
-		auto GetTaskId() const -> uint64 { return TaskId; }
-		auto PinScheduler() const -> std::shared_ptr<FTaskScheduler> { return Scheduler.lock(); }
-		auto GetTarget() const -> Tasks::ETaskThread { return Target; }
-		auto GetPriority() const -> ETaskPriority { return Priority.load(); }
-		auto SetPriority(ETaskPriority Value) -> void;
-		std::mutex PriorityMutex;
-		auto GetAttribution() const -> FTaskAttribution { return Attribution; }
-		auto GetEstimatedPayloadBytes() const -> uint64 { return EstimatedPayloadBytes; }
-		auto GetSchedulerStorageBytes() const -> uint64 { return SchedulerStorageBytes; }
-
-	private:
-		friend class FTaskScheduler;
-		friend auto Tasks::Detail::WaitCollection(std::span<const Tasks::FTask>, double) -> bool;
-		static auto AddCompletionDependency(const std::shared_ptr<FTaskStateData>& Parent,
-			const std::shared_ptr<FTaskStateData>& Child) -> std::optional<Tasks::FTaskConstructionError>;
-		static auto AttachCompletionDependency(const std::shared_ptr<FTaskStateData>& Parent,
-			const std::shared_ptr<FTaskStateData>& Child) -> std::optional<Tasks::FTaskConstructionError>;
-		enum class EPhase : uint8 { Open, BodyFinished, Closing, Closed };
-		EPhase Phase = EPhase::Open;
-		uint32 ClosingThreadId = 0;
-		// Detailed composition failures are absent on the successful path.
-		auto TryClose() -> void;
-		auto Close() noexcept -> void;
-		friend struct Private::FTaskRuntimeAccess;
-
-		uint64 TaskId = 0;
-		uint64 ParentTaskId = 0;
-		std::string DebugName;
-		std::weak_ptr<FTaskScheduler> Scheduler;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
-		mutable std::mutex Mutex;
-		mutable std::vector<std::weak_ptr<FWaitSignal>> Waiters;
-		Private::FMoveOnlyTaskFunction PendingFunction;
-		Private::FTaskCompletionFunction CompletionFunction;
-		std::shared_ptr<void> ResultStorage;
-		bool bHasResultStorage = false;
-		bool bConstructionPending = true;
-		Tasks::FPipe* Pipe = nullptr;
-		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;
-		bool bPipeCounted = false;
-		uint32 ConcurrencySlot = std::numeric_limits<uint32>::max();
-		bool bPiped = false;
-		bool bPipeMayHaveDependents = false;
-		bool bPipeWaiting = false;
-		bool bQueueClaimed = false;
-		size_t ReservedDependents = 0;
-		struct FEventData
-		{
-			std::mutex SignalMutex;
-			std::atomic_bool Triggered = false;
-			// Triggered events retain pending completion independently of a scheduler.
-			std::shared_ptr<FTaskStateData> CompletionLifetime;
+	auto FTaskBase::GetAccountingSnapshot() const -> FTaskAccountingSnapshot
+	{
+		std::lock_guard Lock(Mutex);
+		return {
+			.Attribution = Attribution,
+			.State = GetDiagnosticStateLocked(),
+			.PayloadBytes = EstimatedPayloadBytes,
+			.QueueResidencyNanoseconds = DispatchTimeNanoseconds == 0 || StartTimeNanoseconds == 0 ? 0 : StartTimeNanoseconds - DispatchTimeNanoseconds,
+			.ExecutionNanoseconds = StartTimeNanoseconds == 0 || FinishTimeNanoseconds == 0 ? 0 : FinishTimeNanoseconds - StartTimeNanoseconds,
 		};
-		std::unique_ptr<FEventData> Event;
-		uint32 PendingNestedCount = 0;
-		FTaskDependencyEdges Dependencies;
-		std::vector<FSubsequentRef> Subsequents;
-		uint32 RemainingPrerequisites = 0;
-		// Execution progress remains nonterminal; only Closed exposes ETaskState::Completed.
-		ETaskState ExecutionState = ETaskState::Queued;
-		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		std::atomic<ETaskPriority> Priority = ETaskPriority::Normal;
-		uint64 EstimatedPayloadBytes = 0;
-		const std::weak_ptr<Private::FRenderThreadLocalQueue> RenderQueue;
-		uint64 SchedulerStorageBytes = 0;
-		FTaskAttribution Attribution;
-		uint64 EnqueueTimeNanoseconds = 0;
-		uint64 DispatchTimeNanoseconds = 0;
-		uint64 StartTimeNanoseconds = 0;
-		uint64 FinishTimeNanoseconds = 0;
-		uint32 ExecutingThreadId = 0;
-		std::string ExecutingThreadName;
-	};
+	}
 
-	static auto RetractNamedThreadTask(const std::shared_ptr<FTaskStateData>& State) -> bool;
-	auto DispatchGameThreadDeferredTask(const std::shared_ptr<FTaskStateData>& State) -> bool;
+	auto FTaskBase::GetDebugName() const -> const char*
+	{ return DebugName.c_str(); }
+
+	auto FTaskBase::GetTaskId() const -> uint64
+	{ return TaskId; }
+
+	auto FTaskBase::PinScheduler() const -> std::shared_ptr<FTaskScheduler>
+	{ return Scheduler.lock(); }
+
+	auto FTaskBase::GetTarget() const -> Tasks::ETaskThread
+	{ return Target; }
+
+	auto FTaskBase::GetPriority() const -> ETaskPriority
+	{ return Priority.load(); }
+
+	auto FTaskBase::GetAttribution() const -> FTaskAttribution
+	{ return Attribution; }
+
+	auto FTaskBase::GetEstimatedPayloadBytes() const -> uint64
+	{ return EstimatedPayloadBytes; }
+
+	auto FTaskBase::GetSchedulerStorageBytes() const -> uint64
+	{ return SchedulerStorageBytes; }
+
+	static auto RetractNamedThreadTask(const TRefCountPtr<FTaskBase>& State) -> bool;
+	auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> bool;
 	class FTaskScheduler final : public std::enable_shared_from_this<FTaskScheduler>
 	{
 	public:
@@ -1201,16 +1064,7 @@ namespace Durin
 		}
 
 		auto GetWorkerCount() const -> uint32 { return WorkerCount; }
-		auto Submit(
-			const char* Name,
-			Private::FMoveOnlyTaskFunction& FunctionOwner,
-			Private::FTaskCompletionFunction&& CompletionFunction,
-			const FTaskLaunchOptions& Options,
-			Tasks::ETaskThread Target = Tasks::ETaskThread::Worker,
-			ETaskPriority Priority = ETaskPriority::Normal,
-			uint64 EstimatedPayloadBytes = 0,
-			uint64 AdditionalStorageBytes = 0,
-			Private::FTaskResultStorage Result = {}) -> std::shared_ptr<FTaskStateData>
+		auto Submit(const TRefCountPtr<FTaskBase>& State, const char* Name, const FTaskLaunchOptions& Options) -> void
 		{
 			FTaskNodeInit Init;
 			Init.Pipe = Options.Pipe;
@@ -1219,50 +1073,44 @@ namespace Durin
 			Init.Scheduler = weak_from_this();
 			Init.LifetimeAccounting = LifetimeAccounting;
 			Init.ParentTaskId = GCurrentTaskState ? GCurrentTaskState->GetTaskId() : 0;
+			const auto Target = Options.Target;
 			Init.Target = Target;
-			Init.Priority = Priority;
-			Init.EstimatedPayloadBytes = EstimatedPayloadBytes;
-			Init.AdditionalStorageBytes = AdditionalStorageBytes;
+			Init.Priority = Options.Priority;
+			Init.EstimatedPayloadBytes = Options.EstimatedPayloadBytes;
 			if (Target == Tasks::ETaskThread::RenderThread_Local)
 			{
 				Init.RenderQueue = Private::GRenderLocalQueue.Load();
-				if (!Init.RenderQueue) Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::UnsupportedExecutor});
+				requiref(Init.RenderQueue, "Task {} requires an active render-local queue.", Init.DebugName ? Init.DebugName : "Task");
 			}
 			Init.Attribution = Options.Attribution;
-			Init.Function = std::move(FunctionOwner);
-			Init.Completion = std::move(CompletionFunction);
-			Init.Result = std::move(Result);
-			std::shared_ptr<FTaskStateData> State;
 			size_t ReservedDependencyCount = 0;
 			auto& PrerequisiteStates = Init.Prerequisites;
 			// Preparation owns no scheduler reservation. The submission guard keeps
 			// shutdown from retiring this scheduler until preparation/rollback ends.
 			struct FDependencyReservations
 			{
-				std::vector<std::shared_ptr<FTaskStateData>>& Prerequisites;
+				std::vector<TRefCountPtr<FTaskBase>>& Prerequisites;
 				size_t& Count;
 				~FDependencyReservations()
 				{
 					for (size_t Index = 0; Index < Count; ++Index) Prerequisites[Index]->ReleaseDependentReservation();
 				}
 			} Reservations{PrerequisiteStates, ReservedDependencyCount};
-			if ((Options.ConcurrencyLimiter && (Options.Pipe || Target != Tasks::ETaskThread::Worker))
-				|| (Options.Pipe && Target != Tasks::ETaskThread::Worker))
-				Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::InvalidExecutionContract});
+			checkf(!Options.Pipe || !Options.ConcurrencyLimiter, "A task cannot use both a pipe and a concurrency limiter.");
+			checkf((!Options.Pipe && !Options.ConcurrencyLimiter) || Target == Tasks::ETaskThread::Worker,
+				"Piped and concurrency-limited tasks require the worker executor.");
 			PrerequisiteStates.reserve(Options.Prerequisites.size());
-			std::unordered_set<FTaskStateData*> SeenPrerequisites;
+			std::unordered_set<FTaskBase*> SeenPrerequisites;
 			SeenPrerequisites.reserve(Options.Prerequisites.size());
 			auto AppendPrerequisite = [&](const Tasks::FTask& Prerequisite) {
 				if (!Prerequisite.State) return;
-				if (!SeenPrerequisites.insert(Prerequisite.State.get()).second) return;
-				if (!Prerequisite.State->IsTaskEvent() && Prerequisite.State->PinScheduler().get() != this)
-				{
-					Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::InvalidPrerequisite, Prerequisite.GetTaskId()});
-				}
+				if (!SeenPrerequisites.insert(Prerequisite.State.GetReference()).second) return;
+				requiref(Prerequisite.State->IsTaskEvent() || Prerequisite.State->PinScheduler().get() == this,
+					"Prerequisite task {} belongs to another scheduler.", Prerequisite.GetTaskId());
 				PrerequisiteStates.emplace_back(Prerequisite.State);
 			};
 			for (const Tasks::FTask& Prerequisite : Options.Prerequisites) AppendPrerequisite(Prerequisite);
-			State = std::make_shared<FTaskStateData>(Init);
+			State->Initialize(Init);
 			for (const auto& Prerequisite : PrerequisiteStates)
 			{
 				Prerequisite->ReserveDependent();
@@ -1271,12 +1119,9 @@ namespace Durin
 			bool bReportOverload = false;
 			{
 				std::lock_guard Lock(Mutex);
-				if (Target == Tasks::ETaskThread::RenderThread_Local && Init.RenderQueue != Private::GRenderLocalQueue.Load())
-					Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::LifetimeClosed});
-				if (!bAcceptingTasks)
-				{
-					Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::LifetimeClosed});
-				}
+				requiref(Target != Tasks::ETaskThread::RenderThread_Local || Init.RenderQueue == Private::GRenderLocalQueue.Load(),
+					"Render-local queue changed before admitting task {}.", State->GetTaskId());
+				requiref(bAcceptingTasks, "The scheduler has stopped accepting tasks (task {}).", State->GetTaskId());
 
 				++CurrentTrackedTaskCount;
 				PeakTrackedTaskCount = std::max(PeakTrackedTaskCount, CurrentTrackedTaskCount);
@@ -1318,10 +1163,10 @@ namespace Durin
 			try
 			{
 				if (bReportOverload) DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Target));
-				for (const std::shared_ptr<FTaskStateData>& Prerequisite : PrerequisiteStates)
+				for (const TRefCountPtr<FTaskBase>& Prerequisite : PrerequisiteStates)
 				{
 					++RegisteredDependencies;
-					if (!Prerequisite->TryRegisterReservedDependent(State->weak_from_this()))
+					if (!Prerequisite->TryRegisterReservedDependent(State.GetReference()))
 					{
 						State->ReleaseCompletedPrerequisite(RegisteredDependencies - 1);
 						State->Unlock();
@@ -1333,30 +1178,21 @@ namespace Durin
 				requiref(false, "Task registration allocation failed.");
 				std::terminate();
 			}
-			State->Activate();
-			QueueTask(State);
-
-			return State;
+			State->Unlock(); // Release the launch lock after every registration is committed.
 		}
 
-		auto SetPriority(const std::shared_ptr<FTaskStateData>& State, ETaskPriority Value) -> void
+		auto SetPriority(const TRefCountPtr<FTaskBase>& State, ETaskPriority Value) -> void
 		{
 			std::lock_guard PriorityLock(State->PriorityMutex);
 			State->Priority = Value;
 			auto& ExecutionPool = State->GetTarget() == Tasks::ETaskThread::BlockingIO ? BlockingIOPool : Pool;
 			ExecutionPool.SetPriorityNode(State, static_cast<EQueuedWorkPriority>(Value));
 		}
-		auto QueueTask(const std::shared_ptr<FTaskStateData>& State) -> void
+		auto DispatchTask(const TRefCountPtr<FTaskBase>& State) -> void
 		{
 			try
 			{
-				if (!State->PrepareForQueue())
-				{
-					return;
-				}
-				if (!State->EnterPipe()) { State->NotifyStateChanged(); return; }
-				if (!State->EnterConcurrencyLimiter()) { State->NotifyStateChanged(); return; }
-				if (State->GetPipe() || State->GetConcurrencyLimiter()) State->MarkDispatched();
+				State->MarkDispatched();
 				if (State->GetTarget() == Tasks::ETaskThread::RenderThread_Local)
 				{
 					auto Queue = State->PinRenderQueue();
@@ -1397,7 +1233,7 @@ namespace Durin
 		}
 
 		auto ExecuteTask(
-			const std::shared_ptr<FTaskStateData>& State,
+			const TRefCountPtr<FTaskBase>& State,
 			bool bWorkerExecution) -> void
 		{
 			if (!State->TryMarkRunning())
@@ -1417,21 +1253,15 @@ namespace Durin
 			if (bWorkerExecution) OnWorkerStarted();
 			DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
 
-			FTaskStateData* PreviousTaskState = GCurrentTaskState;
+			FTaskBase* PreviousTaskState = GCurrentTaskState;
 			FTaskScheduler* PreviousTaskScheduler = GCurrentTaskScheduler;
 			const bool PreviousBlockingIOPool = GExecutingBlockingIOPool;
 			GExecutingBlockingIOPool = PreviousBlockingIOPool || State->GetTarget() == Tasks::ETaskThread::BlockingIO;
-			GCurrentTaskState = State.get();
+			GCurrentTaskState = State.GetReference();
 			GCurrentTaskScheduler = this;
-			// Retain the limiter through capture destruction, while handing off the
-			// slot as soon as its callable returns.
-			std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> LimiterLifetime;
-
 			{
 				FPipeExecutionScope PipeScope(State->GetPipe());
-				InvokeTaskBody(State->GetDebugName(), [&] { State->InvokeBody(); });
-				LimiterLifetime = State->CompleteConcurrencyWork();
-				State->ReleaseBody();
+				InvokeTaskBody(State->GetDebugName(), [&] { State->ExecuteBody(); });
 				std::lock_guard Lock(Mutex);
 				--ExecutorStorage[static_cast<size_t>(State->GetTarget())].CurrentRunningBodies;
 			}
@@ -1459,7 +1289,7 @@ namespace Durin
 					return ActiveTasks.empty();
 				}))
 				{
-					std::vector<std::shared_ptr<FTaskStateData>> NonterminalTasks;
+					std::vector<TRefCountPtr<FTaskBase>> NonterminalTasks;
 					NonterminalTasks.reserve(ActiveTasks.size());
 					for (const auto& [TaskId, Task] : ActiveTasks)
 					{
@@ -1467,7 +1297,7 @@ namespace Durin
 					}
 					LongWaitCount.fetch_add(1, std::memory_order::acq_rel);
 					Lock.unlock();
-					for (const std::shared_ptr<FTaskStateData>& Task : NonterminalTasks)
+					for (const TRefCountPtr<FTaskBase>& Task : NonterminalTasks)
 					{
 						const FTaskDiagnostics Diagnostics = Task->GetDiagnostics();
 						DURIN_WARN(
@@ -1488,29 +1318,19 @@ namespace Durin
 			BlockingIOPool.Destroy(true);
 		}
 
-		auto OnTaskTerminal(const std::shared_ptr<FTaskStateData>& State) -> void
+		auto OnTaskTerminal(const TRefCountPtr<FTaskBase>& State) -> void
 		{
 			const FTaskAccountingSnapshot Task = State->GetAccountingSnapshot();
 			FTaskOwnerCategoryAggregate& Aggregate = GetAggregate(Task.Attribution);
 			Aggregate.Subtract(ETaskAggregateGauge::Nonterminal, 1);
-			if (Task.ExecutionState == ETaskState::Waiting) Aggregate.Subtract(ETaskAggregateGauge::Waiting, 1);
-			else if (Task.ExecutionState == ETaskState::Queued) Aggregate.Subtract(ETaskAggregateGauge::Queued, 1);
-			else if (Task.ExecutionState == ETaskState::Running) Aggregate.Subtract(ETaskAggregateGauge::Running, 1);
+			Aggregate.Subtract(ETaskAggregateGauge::Running, 1);
 			Aggregate.Subtract(ETaskAggregateGauge::PayloadBytes, Task.PayloadBytes);
 			Aggregate.Increment(ETaskAggregateCounter::Completed);
-			if (Task.ExecutionState == ETaskState::Running)
-			{
-				Aggregate.Record(ETaskAggregateHistogram::Execution, Task.ExecutionNanoseconds);
-			}
+			Aggregate.Record(ETaskAggregateHistogram::Execution, Task.ExecutionNanoseconds);
 
 			std::lock_guard Lock(Mutex);
 			if (State->GetTarget() == Tasks::ETaskThread::BlockingIO) { require(BlockingIOTrackedTasks > 0); --BlockingIOTrackedTasks; }
 			auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
-			if (Task.ExecutionState != ETaskState::Running)
-			{
-				--Storage.CurrentPendingNodes;
-				Storage.CurrentPendingBytes -= State->GetSchedulerStorageBytes();
-			}
 			--Storage.CurrentNodes;
 			Storage.CurrentBytes -= State->GetSchedulerStorageBytes();
 			const size_t RemovedTaskCount = ActiveTasks.erase(State->GetTaskId());
@@ -1521,7 +1341,7 @@ namespace Durin
 			QuiescenceCV.notify_all();
 		}
 
-		auto RetractTaskBody(const std::shared_ptr<FTaskStateData>& Task) -> bool
+		auto RetractTaskBody(const TRefCountPtr<FTaskBase>& Task) -> bool
 		{
 			if (Task->GetTarget() == Tasks::ETaskThread::Worker) return Pool.TryExecuteNode(Task);
 			if (Task->GetTarget() == Tasks::ETaskThread::BlockingIO && GExecutingBlockingIOPool) return BlockingIOPool.TryExecuteNode(Task);
@@ -1530,10 +1350,10 @@ namespace Durin
 			return false;
 		}
 
-		static auto RetractTask(const std::shared_ptr<FTaskStateData>& Task, const FTaskWaitDeadline& Deadline,
-			const FTaskStateData* Root, uint32 Depth = 0) -> void
+		static auto RetractTask(const TRefCountPtr<FTaskBase>& Task, const FTaskWaitDeadline& Deadline,
+			const FTaskBase* Root, uint32 Depth = 0) -> void
 		{
-			if (Deadline.IsExpired() || IsTerminalState(Task->GetState())) return;
+			if (Deadline.IsExpired() || Task->IsCompleted()) return;
 			const char* Restriction = Task->GetRetractionRestriction(FPlatformLTS::GetCurrentThreadId(), Root);
 			requiref(!Restriction, "{}", Restriction);
 			const auto Target = Task->GetTarget();
@@ -1547,7 +1367,7 @@ namespace Durin
 			for (auto& Dependency : Task->TakeRetractionDependencies(false))
 			{
 				RetractTask(Dependency, Deadline, Root, Depth + 1);
-				Dependency.reset();
+				Dependency = nullptr;
 			}
 			if (Task->IsTaskEvent() || Deadline.IsExpired()) return;
 			auto Scheduler = Task->PinScheduler();
@@ -1555,7 +1375,7 @@ namespace Durin
 			for (auto& Nested : Task->TakeRetractionDependencies(true))
 			{
 				RetractTask(Nested, Deadline, Root, Depth + 1);
-				Nested.reset();
+				Nested = nullptr;
 			}
 		}
 
@@ -1582,7 +1402,7 @@ namespace Durin
 			LongWaitCount.fetch_add(1, std::memory_order::acq_rel);
 		}
 
-		auto RecordLongWait(const char* WaiterName, const FTaskStateData& Target, ETaskState State, uint64 ElapsedNanoseconds) -> void
+		auto RecordLongWait(const char* WaiterName, const FTaskBase& Target, ETaskState State, uint64 ElapsedNanoseconds) -> void
 		{
 			std::lock_guard Lock(Mutex);
 			LastLongWaiterName = WaiterName ? WaiterName : "Unknown";
@@ -1647,7 +1467,7 @@ namespace Durin
 			}
 			Snapshot.bRunning = bInRunning;
 
-			std::vector<std::shared_ptr<FTaskStateData>> ActiveTaskSnapshot;
+			std::vector<TRefCountPtr<FTaskBase>> ActiveTaskSnapshot;
 			{
 				std::lock_guard Lock(Mutex);
 				Snapshot.LastLongWaiterName = LastLongWaiterName;
@@ -1671,10 +1491,10 @@ namespace Durin
 				if (Hook) Hook();
 			}
 			Snapshot.NonterminalTasks.reserve(ActiveTaskSnapshot.size());
-			for (const std::shared_ptr<FTaskStateData>& Task : ActiveTaskSnapshot)
+			for (const TRefCountPtr<FTaskBase>& Task : ActiveTaskSnapshot)
 			{
 				FTaskDiagnostics TaskSnapshot = Task->GetDiagnostics();
-				if (!IsTerminalState(TaskSnapshot.State))
+				if (TaskSnapshot.State != ETaskState::Completed)
 				{
 					Snapshot.NonterminalTasks.emplace_back(std::move(TaskSnapshot));
 				}
@@ -1694,7 +1514,7 @@ namespace Durin
 		mutable std::mutex Mutex;
 		std::condition_variable QuiescenceCV;
 		uint64 PendingSubmissions = 0;
-		std::unordered_map<uint64, std::shared_ptr<FTaskStateData>> ActiveTasks;
+		std::unordered_map<uint64, TRefCountPtr<FTaskBase>> ActiveTasks;
 		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting = std::make_shared<FTaskSchedulerLifetimeAccounting>();
 		std::array<FTaskOwnerCategoryAggregate, MaxTaskAttributionPairs> OwnerCategoryAggregates{};
 		std::atomic<uint32> ActiveWorkerCount = 0;
@@ -1713,9 +1533,9 @@ namespace Durin
 		bool bAcceptingTasks = false;
 	};
 
-	auto FTaskStateData::Execute() -> void
+	auto FTaskBase::Execute() -> void
 	{
-		if (auto Owner = PinScheduler()) Owner->ExecuteTask(shared_from_this(), GetTarget() == Tasks::ETaskThread::Worker);
+		if (auto Owner = PinScheduler()) Owner->ExecuteTask(this, GetTarget() == Tasks::ETaskThread::Worker);
 		else Discard();
 	}
 
@@ -1731,14 +1551,13 @@ namespace Durin
 			Diagnostics.bAccepting = true;
 		}
 
-		auto ValidateLifetime() -> std::optional<Tasks::FTaskConstructionError>
+		auto ValidateLifetime() -> void
 		{
 			std::lock_guard Lock(Mutex);
-			if (!bAccepting) return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::LifetimeClosed};
-			return {};
+			requiref(bAccepting, "The game-thread executor has stopped accepting tasks.");
 		}
 
-		auto Enqueue(const std::shared_ptr<FTaskStateData>& State) -> bool
+		auto Enqueue(const TRefCountPtr<FTaskBase>& State) -> bool
 		{
 			auto Entry = std::make_shared<FEntry>();
 			Entry->State = State;
@@ -1782,7 +1601,7 @@ namespace Durin
 
 		FNamedQueueNotifications WaitNotifications;
 
-		auto ProcessAffinityTask(const FTaskStateData* Target) -> bool
+		auto ProcessAffinityTask(const FTaskBase* Target) -> bool
 		{
 			CheckGameThread();
 			std::shared_ptr<FEntry> Entry;
@@ -1792,7 +1611,7 @@ namespace Durin
 				for (auto& Queue : AffinityQueues)
 				{
 					auto It = Queue.begin();
-					if (Target) It = std::ranges::find_if(Queue, [Target](const auto& Entry) { return Entry->State.get() == Target; });
+					if (Target) It = std::ranges::find_if(Queue, [Target](const auto& Entry) { return Entry->State.GetReference() == Target; });
 					if (It == Queue.end()) continue;
 					Entry = std::move(*It);
 					Queue.erase(It);
@@ -1909,7 +1728,7 @@ namespace Durin
 	private:
 		struct FEntry
 		{
-			std::shared_ptr<FTaskStateData> State;
+			TRefCountPtr<FTaskBase> State;
 			uint64 PayloadBytes = 0;
 			uint64 EnqueueTimeNanoseconds = 0;
 			uint64 Sequence = 0;
@@ -1950,8 +1769,7 @@ namespace Durin
 			--ActiveEntryCount;
 			QueuedPayloadBytes -= Entry.PayloadBytes;
 			RefreshDepthDiagnosticsLocked();
-			const auto EntryState = Entry.State->GetState();
-			return !IsTerminalState(EntryState);
+			return !Entry.State->IsCompleted();
 		}
 
 		auto RefreshDepthDiagnosticsLocked() -> void
@@ -1975,64 +1793,60 @@ namespace Durin
 		bool bAccepting = true;
 	};
 
-	static auto ValidateTaskExecution(Tasks::ETaskThread Target, ETaskPriority Priority)
-		-> std::optional<Tasks::FTaskConstructionError>
+	static auto ValidateTaskExecution(Tasks::ETaskThread Target, ETaskPriority Priority) -> void
 	{
-		using ECode = Tasks::ETaskConstructionErrorCode;
-		if ((Target != Tasks::ETaskThread::Worker && Target != Tasks::ETaskThread::GameThread && Target != Tasks::ETaskThread::GameThreadDeferred && Target != Tasks::ETaskThread::BlockingIO && Target != Tasks::ETaskThread::RenderThread_Local)
-			|| (Priority != ETaskPriority::High && Priority != ETaskPriority::Normal && Priority != ETaskPriority::Low))
-			return Tasks::FTaskConstructionError{ECode::UnsupportedExecutor};
-		if (Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO || Target == Tasks::ETaskThread::RenderThread_Local) return {};
+		requiref(Priority == ETaskPriority::High || Priority == ETaskPriority::Normal || Priority == ETaskPriority::Low,
+			"Unsupported task priority {}.", static_cast<uint32>(Priority));
+		if (Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO || Target == Tasks::ETaskThread::RenderThread_Local) return;
+		requiref(Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::GameThreadDeferred,
+			"Unsupported task executor {}.", static_cast<uint32>(Target));
 		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
 		{
 			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
 			Queue = GGameThreadDeferredQueue;
 		}
-		if (!Queue) return Tasks::FTaskConstructionError{ECode::UnsupportedExecutor};
-		return Queue->ValidateLifetime();
+		requiref(Queue, "Task requires an initialized game-thread executor.");
+		Queue->ValidateLifetime();
 	}
 
-	namespace
+	struct FNamedThreadQueue
 	{
-		struct FNamedThreadQueue
+		// Targeted claims may reenter the queue. Only the outer driver may take unrelated work.
+		static auto Current(Tasks::ETaskThread Target) -> FNamedThreadQueue
 		{
-			// Targeted claims may reenter the queue. Only the outer driver may take unrelated work.
-			static auto Current(Tasks::ETaskThread Target) -> FNamedThreadQueue
+			if (Target == Tasks::ETaskThread::RenderThread_Local && Private::GCurrentRenderQueue)
+				return {.Render = Private::GCurrentRenderQueue};
+			if (Target == Tasks::ETaskThread::GameThread && GIsGameThreadIdInitialized && IsInGameThread())
 			{
-				if (Target == Tasks::ETaskThread::RenderThread_Local && Private::GCurrentRenderQueue)
-					return {.Render = Private::GCurrentRenderQueue};
-				if (Target == Tasks::ETaskThread::GameThread && GIsGameThreadIdInitialized && IsInGameThread())
-				{
-					std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-					return {.Game = GGameThreadDeferredQueue};
-				}
-				return {};
+				std::lock_guard Lock(GGameThreadDeferredQueueMutex);
+				return {.Game = GGameThreadDeferredQueue};
 			}
+			return {};
+		}
 
-			auto ProcessOne(const FTaskStateData* Target = nullptr) const -> bool
-			{
-				if (Render) return Render->ProcessOne(Target);
-				return Game && Game->ProcessAffinityTask(Target);
-			}
+		auto ProcessOne(const FTaskBase* Target = nullptr) const -> bool
+		{
+			if (Render) return Render->ProcessOne(Target);
+			return Game && Game->ProcessAffinityTask(Target);
+		}
 
-			auto ExchangeWaiter(FTaskWaitSignal* Next) const -> FTaskWaitSignal*
-			{
-				if (Render) return Render->ExchangeWaiter(Next);
-				return Game ? Game->WaitNotifications.ExchangeWaiter(Next) : nullptr;
-			}
+		auto ExchangeWaiter(Private::FEventCount* Next) const -> Private::FEventCount*
+		{
+			if (Render) return Render->ExchangeWaiter(Next);
+			return Game ? Game->WaitNotifications.ExchangeWaiter(Next) : nullptr;
+		}
 
-			Private::FRenderThreadLocalQueue* Render = nullptr;
-			std::shared_ptr<FGameThreadDeferredWorkQueue> Game;
-		};
-	}
+		Private::FRenderThreadLocalQueue* Render = nullptr;
+		std::shared_ptr<FGameThreadDeferredWorkQueue> Game;
+	};
 
-	static auto RetractNamedThreadTask(const std::shared_ptr<FTaskStateData>& State) -> bool
+	static auto RetractNamedThreadTask(const TRefCountPtr<FTaskBase>& State) -> bool
 	{
-		return FNamedThreadQueue::Current(State->GetTarget()).ProcessOne(State.get());
+		return FNamedThreadQueue::Current(State->GetTarget()).ProcessOne(State.GetReference());
 	}
 
 	auto DispatchGameThreadDeferredTask(
-		const std::shared_ptr<FTaskStateData>& State) -> bool
+		const TRefCountPtr<FTaskBase>& State) -> bool
 	{
 		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
 		{
@@ -2050,41 +1864,31 @@ namespace Durin
 		struct FTaskCloseWork
 		{
 			uint32 Depth = 0;
-			std::vector<std::shared_ptr<FTaskStateData>> Pending;
+			std::vector<TRefCountPtr<FTaskBase>> Pending;
 		};
 		thread_local FTaskCloseWork GTaskCloseWork;
 	}
 
-	auto FTaskStateData::FinishBody() -> bool
+	auto FTaskBase::FinishBody() -> void
 	{
-		bool bHasNestedWork;
+		bool HasNestedTasks;
 		{
 			std::lock_guard Lock(Mutex);
-			if (Phase != EPhase::Open) return false;
-			check(ExecutionState == ETaskState::Running);
-			Phase = EPhase::BodyFinished;
-			bHasNestedWork = PendingNestedCount != 0;
-			if (Event && bHasNestedWork) Event->CompletionLifetime = shared_from_this();
+			check(bExecutingBody);
+			bExecutingBody = false;
+			HasNestedTasks = NumLocks > ExecutionFlag + 1;
 		}
-		if (bHasNestedWork) NotifyStateChanged();
-		TryClose();
-		return true;
+		if (HasNestedTasks) NotifyStateChanged();
+		Unlock();
 	}
 
-	auto FTaskStateData::TryClose() -> void
+	auto FTaskBase::CloseWithDepthLimit() -> void
 	try
 	{
-		{
-			std::lock_guard Lock(Mutex);
-			if (Phase != EPhase::BodyFinished || PendingNestedCount != 0) return;
-			Phase = EPhase::Closing;
-			ClosingThreadId = FPlatformLTS::GetCurrentThreadId();
-			FinishTimeNanoseconds = MonotonicNanoseconds();
-		}
 		auto& Work = GTaskCloseWork;
 		if (Work.Depth >= MaxTaskCloseDepth)
 		{
-			Work.Pending.push_back(shared_from_this());
+			Work.Pending.push_back(this);
 			return;
 		}
 		++Work.Depth;
@@ -2092,14 +1896,14 @@ namespace Durin
 		if (--Work.Depth != 0) return;
 		// Keep a depth sentinel while draining so nested closes do not start drains.
 		++Work.Depth;
-		std::vector<std::shared_ptr<FTaskStateData>> Batch;
+		std::vector<TRefCountPtr<FTaskBase>> Batch;
 		while (!Work.Pending.empty())
 		{
 			Batch.swap(Work.Pending);
 			for (const auto& Task : Batch) Task->Close();
 			Batch.clear();
 		}
-		std::vector<std::shared_ptr<FTaskStateData>>{}.swap(Work.Pending);
+		std::vector<TRefCountPtr<FTaskBase>>{}.swap(Work.Pending);
 		--Work.Depth;
 	}
 	catch (const std::bad_alloc&)
@@ -2108,36 +1912,26 @@ namespace Durin
 		std::terminate();
 	}
 
-	auto FTaskStateData::Close() noexcept -> void
+	auto FTaskBase::Close() noexcept -> void
 	{
-		Private::FTaskCompletionFunction Function;
-		{
-			std::lock_guard Lock(Mutex);
-			check(Phase == EPhase::Closing && PendingNestedCount == 0);
-			Function = std::move(CompletionFunction);
-		}
-		{
-			FPipeExecutionScope PipeScope(Pipe);
-			InvokeTaskTerminalPublicationTestHook(TaskId);
-			if (Function) Function();
-			Function = {};
-			ReleaseBody();
-		}
-
+		InvokeTaskTerminalPublicationTestHook(TaskId);
 		std::vector<FSubsequentRef> SubsequentNodes;
-		std::vector<std::shared_ptr<FTaskStateData>> ReleasedDependencies;
-		std::shared_ptr<FTaskStateData> EventLifetime;
+		std::vector<TRefCountPtr<FTaskBase>> ReleasedDependencies;
+		TRefCountPtr<FTaskBase> EventLifetime;
 		{
 			std::lock_guard Lock(Mutex);
-			LifetimeAccounting->RetainedTerminalTaskCount.fetch_add(1, std::memory_order_acq_rel);
-			if (bHasResultStorage)
+			check(NumLocks == ExecutionFlag);
+			if (LifetimeAccounting)
 			{
-				LifetimeAccounting->RetainedTerminalResultCount.fetch_add(1, std::memory_order_acq_rel);
+				LifetimeAccounting->RetainedTerminalTaskCount.fetch_add(1, std::memory_order_acq_rel);
+				if (bHasResultStorage)
+				{
+					LifetimeAccounting->RetainedTerminalResultCount.fetch_add(1, std::memory_order_acq_rel);
+				}
 			}
 			ReleasedDependencies = Dependencies.Release(FTaskDependencyEdges::ERelease::Closed);
-			Phase = EPhase::Closed;
-			if (bPipeCounted) { Pipe->RemoveTask(); bPipeCounted = false; }
-			SubsequentNodes = std::move(Subsequents);
+			SubsequentNodes = Subsequents.Close();
+			if (bPipeCounted) { Pipe->RemoveTask(this); bPipeCounted = false; }
 			if (Event) EventLifetime = std::move(Event->CompletionLifetime);
 		}
 		if (auto Limiter = std::move(ConcurrencyLimiter)) Limiter->RemoveTask(ConcurrencySlot);
@@ -2146,29 +1940,30 @@ namespace Durin
 		NotifyStateChanged();
 		for (auto& Entry : SubsequentNodes)
 		{
-			const auto* Task = std::get_if<std::weak_ptr<FTaskStateData>>(&Entry);
-			std::shared_ptr<FTaskSubsequent> Subsequent = Task ? Task->lock() : std::move(std::get<std::shared_ptr<FTaskSubsequent>>(Entry));
-			if (Subsequent) Subsequent->Unlock();
+			if (const auto* Task = std::get_if<FTaskBase*>(&Entry))
+			{
+				TRefCountPtr<FTaskBase> Pinned = *Task;
+				Pinned->Unlock();
+			}
+			else std::get<std::shared_ptr<FTaskSubsequent>>(Entry)->Unlock();
 		}
-		if (auto PinnedScheduler = Scheduler.lock()) PinnedScheduler->OnTaskTerminal(shared_from_this());
+		if (auto PinnedScheduler = Scheduler.lock()) PinnedScheduler->OnTaskTerminal(this);
 	}
 
-	auto FTaskStateData::SetPriority(ETaskPriority Value) -> void
-	{ if (auto Owner = Scheduler.lock()) Owner->SetPriority(shared_from_this(), Value); }
+	auto FTaskBase::SetPriority(ETaskPriority Value) -> void
+	{ if (auto Owner = Scheduler.lock()) Owner->SetPriority(this, Value); }
 
-	auto FTaskStateData::OnConcurrencyPermit(uint32 Slot) -> void
+	auto FTaskBase::OnConcurrencyPermit(uint32 Slot) -> void
 	{
-		{
-			std::lock_guard Lock(Mutex);
-			ConcurrencySlot = Slot;
-			bQueueClaimed = false;
-		}
-		if (auto Owner = Scheduler.lock()) Owner->QueueTask(shared_from_this());
+		ConcurrencySlot = Slot;
+		auto Owner = Scheduler.lock();
+		require(Owner);
+		Owner->DispatchTask(this);
 	}
 
 	auto Tasks::Private::FTaskConcurrencyLimiterState::RemoveTask(uint32 Slot) -> void
 	{
-		std::shared_ptr<FTaskStateData> Next;
+		FTaskBase* Next = nullptr;
 		FThreadEvent* Completed = nullptr;
 		{
 			std::lock_guard Lock(Mutex);
@@ -2176,49 +1971,41 @@ namespace Durin
 			if (--TaskCount == 0) Completed = CompletionEvent.get();
 			if (Slot != std::numeric_limits<uint32>::max())
 			{
-				Scheduled[Slot].reset();
-				while (!Pending.empty() && !Next)
+				Scheduled[Slot] = nullptr;
+				if (!Pending.empty())
 				{
-					Next = Pending.front().lock();
+					Next = Pending.front();
 					Pending.pop_front();
 				}
-				if (!Next) FreeSlots.push_back(Slot);
+				else FreeSlots.push_back(Slot);
 			}
 		}
 		if (Completed) Completed->Trigger();
 		if (Next) Next->OnConcurrencyPermit(Slot);
 	}
 
-	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority Priority)
-	try : State(std::make_shared<Private::FTaskConcurrencyLimiterState>())
+	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority InPriority)
+	try : Priority(InPriority), State(std::make_shared<Private::FTaskConcurrencyLimiterState>())
 	{
 		require(MaxConcurrency > 0);
 		require(Priority == ETaskPriority::High || Priority == ETaskPriority::Normal || Priority == ETaskPriority::Low);
 		State->Scheduled.resize(MaxConcurrency);
 		State->FreeSlots.reserve(MaxConcurrency);
 		for (uint32 Slot = MaxConcurrency; Slot != 0; --Slot) State->FreeSlots.push_back(Slot - 1);
-		State->Priority = Priority;
 	}
-	catch (const std::bad_alloc&) { Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::AllocationFailure}); }
+	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 	Tasks::FTaskConcurrencyLimiter::~FTaskConcurrencyLimiter() = default;
 
 	auto Tasks::FTaskConcurrencyLimiter::GetCurrentSlot() -> uint32
 	{ return GCurrentTaskState->GetConcurrencySlot(); }
 
-	auto Tasks::FTaskConcurrencyLimiter::PushImpl(const char* Name, Durin::Private::FMoveOnlyTaskFunction&& Function) -> void
-	{
-		FTaskLaunchOptions Options;
-		Options.ConcurrencyLimiter = State;
-		Options.Priority = State->Priority;
-		(void)Durin::Private::LaunchTaskWithCompletion(Name, std::move(Function), {}, Options);
-	}
-
 	auto Tasks::FPipe::AddTask() -> void
 	{ std::lock_guard Lock(Mutex); ++TaskCount; }
-	auto Tasks::FPipe::RemoveTask() -> void
+	auto Tasks::FPipe::RemoveTask(const FTaskBase* Task) -> void
 	{
 		std::lock_guard Lock(Mutex);
 		check(TaskCount > 0);
+		if (LastTask.GetReference() == Task) LastTask = nullptr;
 		if (--TaskCount == 0) Empty.notify_all();
 	}
 	Tasks::FPipe::~FPipe()
@@ -2238,47 +2025,55 @@ namespace Durin
 		return Empty.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds), [&] { return TaskCount == 0; });
 	}
 
-	auto FTaskStateData::Unlock() -> void
+	auto FTaskBase::Unlock() -> void
+	try
 	{
-		bool BecameQueued = false;
-		bool NestedCompleted = false;
+		bool EnteringPipe;
+		bool BecameQueued;
+		bool CloseNow;
 		{
 			std::lock_guard Lock(Mutex);
-			// Execution prerequisites precede pipe admission. Only a running body
-			// (or an event) can register nested completion dependencies.
-			if (RemainingPrerequisites != 0)
+			check(NumLocks != 0 && NumLocks != ExecutionFlag);
+			--NumLocks;
+			if (NumLocks == 0 && IsTaskEvent())
+				NumLocks = ExecutionFlag;
+			CloseNow = NumLocks == ExecutionFlag;
+			EnteringPipe = Pipe && NumLocks == 1;
+			if (!CloseNow && !EnteringPipe && NumLocks != 0) return;
+			BecameQueued = !CloseNow && (EnteringPipe || !Pipe) && Dependencies.HasExecutionEdges();
+			if (CloseNow)
 			{
-				check(Phase == EPhase::Open && ExecutionState == ETaskState::Waiting);
-				if (--RemainingPrerequisites != 0) return;
-				ExecutionState = ETaskState::Queued;
-				BecameQueued = true;
-			}
-			else if (bPipeWaiting)
-			{
-				check(bQueueClaimed && ExecutionState == ETaskState::Queued);
-				bPipeWaiting = false;
-				bQueueClaimed = false;
-			}
-			else
-			{
-				require(PendingNestedCount != 0);
-				if (--PendingNestedCount != 0) return;
-				NestedCompleted = true;
+				ClosingThreadId = FPlatformLTS::GetCurrentThreadId();
+				FinishTimeNanoseconds = MonotonicNanoseconds();
 			}
 		}
 
-		if (NestedCompleted) TryClose();
-		else if (auto Owner = Scheduler.lock())
+		if (CloseNow) { CloseWithDepthLimit(); return; }
+		auto Owner = Scheduler.lock();
+		require(Owner);
+		if (BecameQueued) Owner->OnTaskQueued(Attribution);
+		if (EnteringPipe)
 		{
-			if (BecameQueued) Owner->OnTaskQueued(Attribution);
-			Owner->QueueTask(shared_from_this());
+			// The predecessor owns the final unlock once registration succeeds.
+			if (EnterPipe()) Unlock();
+			else NotifyStateChanged();
+			return;
 		}
-		else Discard();
+		if (EnterConcurrencyLimiter()) Owner->DispatchTask(this);
+		else NotifyStateChanged();
 	}
+	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 
+	Tasks::FPipe::FPipe(const char* InDebugName) : DebugName(InDebugName ? InDebugName : "Pipe") {}
+
+	Tasks::Private::FTaskHandle::~FTaskHandle() = default;
+	Tasks::Private::FTaskHandle::FTaskHandle(const FTaskHandle&) noexcept = default;
+	Tasks::Private::FTaskHandle::FTaskHandle(FTaskHandle&&) noexcept = default;
+	auto Tasks::Private::FTaskHandle::operator=(const FTaskHandle&) noexcept -> FTaskHandle& = default;
+	auto Tasks::Private::FTaskHandle::operator=(FTaskHandle&&) noexcept -> FTaskHandle& = default;
 	Tasks::Private::FTaskHandle::FTaskHandle() = default;
 
-	Tasks::Private::FTaskHandle::FTaskHandle(std::shared_ptr<FTaskStateData> InState)
+	Tasks::Private::FTaskHandle::FTaskHandle(TRefCountPtr<FTaskBase> InState)
 		: State(std::move(InState))
 	{
 	}
@@ -2290,7 +2085,7 @@ namespace Durin
 
 	auto Tasks::Private::FTaskHandle::IsCompleted() const -> bool
 	{
-		return !State || IsTerminalState(State->GetState());
+		return !State || State->IsCompleted();
 	}
 
 	auto Tasks::Private::FTaskHandle::GetDebugName() const -> const char*
@@ -2612,44 +2407,30 @@ namespace Durin
 		if (Scheduler) Scheduler->PublishProfilerPlots();
 	}
 
-	auto FTaskStateData::AddCompletionDependency(const std::shared_ptr<FTaskStateData>& Parent, const std::shared_ptr<FTaskStateData>& Child)
-		-> std::optional<Tasks::FTaskConstructionError>
+	auto FTaskBase::AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
+		const TRefCountPtr<FTaskBase>& Child)
+		-> void
 	{
-		std::lock_guard GraphLock(GTaskDependencyMutex);
-		if (Parent && Parent->IsTaskEvent() && !Child) return {};
-		if (!Parent || !Child
-			|| (!Parent->IsTaskEvent() && !Child->IsTaskEvent() && Parent->PinScheduler() != Child->PinScheduler()))
-			return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::InvalidPrerequisite, (Child ? Child->GetTaskId() : 0)};
-		// A completed child imposes no dependency, including an already-canceled back-edge.
-		if (IsTerminalState(Child->GetState()))
-		{
-			std::lock_guard Lock(Parent->Mutex);
-			if (Parent->ExecutionState != ETaskState::Running || Parent->Phase != FTaskStateData::EPhase::Open)
-				return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::InvalidExecutionContract};
-			return {};
-		}
-		if (Parent == Child || Child->DependsOn(Parent.get()))
-			return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::DependencyCycle, Child->GetTaskId()};
-		return AttachCompletionDependency(Parent, Child);
-	}
-
-	auto FTaskStateData::AttachCompletionDependency(const std::shared_ptr<FTaskStateData>& Parent,
-		const std::shared_ptr<FTaskStateData>& Child) -> std::optional<Tasks::FTaskConstructionError>
-	{
+		require(Parent);
+		if (Parent->IsTaskEvent() && !Child) return;
+		requiref(Child, "Task {} cannot add an empty nested task.", Parent->GetTaskId());
+		requiref(Parent != Child, "Task {} cannot depend on itself.", Parent->GetTaskId());
+		requiref(Parent->IsTaskEvent() || Child->IsTaskEvent() || Parent->PinScheduler() == Child->PinScheduler(),
+			"Task {} cannot depend on task {} from another scheduler.", Parent->GetTaskId(), Child->GetTaskId());
 		{
 			std::scoped_lock Lock(Parent->Mutex, Child->Mutex);
-			if (Parent->ExecutionState != ETaskState::Running || Parent->Phase != FTaskStateData::EPhase::Open)
-				return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::InvalidExecutionContract};
-			if (Child->Phase == FTaskStateData::EPhase::Closed) return {};
-			// Preserve ordinary admission reservations while adding an unreserved nested edge.
+			checkf(Parent->IsTaskEvent() ? Parent->NumLocks < ExecutionFlag : Parent->bExecutingBody,
+				"Task {} must be open and running to add a completion dependency.", Parent->GetTaskId());
+			if (Child->Subsequents.IsClosed()) return;
+			const bool IsPrerequisite = Parent->IsTaskEvent();
+			require(Parent->NumLocks < (IsPrerequisite ? ExecutionFlag - 1 : std::numeric_limits<uint32>::max()));
 			Parent->Dependencies.ReserveAdditional();
-			Child->ReserveSubsequentLocked();
-			Parent->Dependencies.Add(Child, Child->GetTaskId(), ETaskDependencyKind::Nested);
-			Child->RegisterDependentLocked(Parent->weak_from_this());
-			++Parent->PendingNestedCount;
+			Child->Subsequents.ReserveAdditional();
+			Parent->Dependencies.Add(Child, Child->GetTaskId(), IsPrerequisite ? ETaskDependencyKind::Execution : ETaskDependencyKind::Nested);
+			Child->Subsequents.PushIfNotClosed(Parent.GetReference());
+			++Parent->NumLocks;
 		}
 		Parent->NotifyStateChanged();
-		return {};
 	}
 
 	namespace Private
@@ -2675,93 +2456,57 @@ namespace Durin
 			~FSubmissionGuard() { if (Scheduler) Scheduler->EndSubmission(); }
 		};
 
-		auto LaunchTaskWithCompletion(
-			const char* Name,
-			FMoveOnlyTaskFunction&& Function,
-			Private::FTaskCompletionFunction&& CompletionFunction,
-			const FTaskLaunchOptions& Options,
-			uint64 AdditionalStorageBytes, FTaskResultStorage Result) -> Tasks::FTask
-		try
+	}
+
+	auto FTaskBase::Launch(const char* Name, const FTaskLaunchOptions& Options) -> Tasks::FTask
+	{
+		ValidateTaskExecution(Options.Target, Options.Priority);
+		FTaskLaunchOptions ResolvedOptions = Options;
+		if (Private::FTaskAttributionAccess::IsDefault(ResolvedOptions.Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
+			ResolvedOptions.Attribution = GCurrentTaskState->GetAttribution();
+
+		Private::FSubmissionGuard Submission;
 		{
-			{
-				if (auto Error = ValidateTaskExecution(Options.Target, Options.Priority))
-					Tasks::Detail::FailConstruction(*Error);
-			}
-			FTaskLaunchOptions ResolvedOptions = Options;
-			if (FTaskAttributionAccess::IsDefault(ResolvedOptions.Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
-			{
-				ResolvedOptions.Attribution = GCurrentTaskState->GetAttribution();
-			}
-			if (!Function)
-			{
-				DURIN_WARN("Task launch failed because the task function is empty. (task: {})", Name ? Name : "");
-				Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::InvalidCallable});
-			}
-			FSubmissionGuard Submission;
-
-			{
 			std::lock_guard Lock(GTaskSchedulerMutex);
-			if (GTaskSchedulerLifetime != ETaskSchedulerLifetime::Running)
-			{
-				DURIN_WARN("Task launch failed because the task scheduler is not running. (task: {})", Name ? Name : "");
-				Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::LifetimeClosed});
-			}
-
+			requiref(GTaskSchedulerLifetime == ETaskSchedulerLifetime::Running,
+				"Cannot launch task '{}': the task scheduler is not running.", Name ? Name : "");
 			Submission.Scheduler = GTaskScheduler;
 			Submission.Scheduler->BeginSubmission();
-			}
-			std::shared_ptr<FTaskStateData> State = Submission.Scheduler->Submit(
-				Name,
-				Function,
-				std::move(CompletionFunction),
-				ResolvedOptions,
-				Options.Target,
-				Options.Priority,
-				Options.EstimatedPayloadBytes,
-				AdditionalStorageBytes, std::move(Result)
-			);
-			return Tasks::FTask(std::move(State));
 		}
-		catch (const std::bad_alloc&)
-		{
-			Tasks::Detail::FailConstruction({Tasks::ETaskConstructionErrorCode::AllocationFailure});
-		}
+		TRefCountPtr<FTaskBase> State(this);
+		Submission.Scheduler->Submit(State, Name, ResolvedOptions);
+		return Tasks::FTask(std::move(State));
+	}
 
+	auto FTaskBase::InitEvent(const char* Name) -> Tasks::FTask
+	{
+		FTaskNodeInit Init;
+		Init.DebugName = Name;
+		Init.Kind = ETaskNodeKind::Event;
+		Initialize(Init);
+		return Tasks::FTask(this);
+	}
+
+	namespace Private
+	{
 		auto FTaskRuntimeAccess::GetAttribution(const Tasks::FTask& Task) -> FTaskAttribution { return Task.State ? Task.State->GetAttribution() : FTaskAttribution{}; }
 
 		auto FTaskRuntimeAccess::GetCurrentTaskId() -> uint64 { return GCurrentTaskState && GCurrentTaskState->IsRunningBody() ? GCurrentTaskState->GetTaskId() : 0; }
 
 
-		auto FTaskRuntimeAccess::CreateCompletedTask(const char* DebugName, FTaskResultStorage Result) -> Tasks::FTask
-		{
-			FTaskNodeInit Init;
-			Init.DebugName = DebugName;
-			Init.LifetimeAccounting = std::make_shared<FTaskSchedulerLifetimeAccounting>();
-			Init.Kind = ETaskNodeKind::Event;
-			Init.Result = std::move(Result);
-			auto Task = Tasks::FTask(std::make_shared<FTaskStateData>(Init));
-			TriggerTaskEvent(Task);
-			return Task;
-		}
-
 		auto FTaskRuntimeAccess::CreateTaskEvent(const char* DebugName) -> Tasks::FTask
 		{
-			FTaskNodeInit Init;
-			Init.DebugName = DebugName;
-			Init.LifetimeAccounting = std::make_shared<FTaskSchedulerLifetimeAccounting>();
-			Init.Kind = ETaskNodeKind::Event;
-			return Tasks::FTask(std::make_shared<FTaskStateData>(Init));
+			return MakeRefCount<FTaskBase>()->InitEvent(DebugName);
 		}
 
 		auto FTaskRuntimeAccess::AddTaskEventPrerequisites(const Tasks::FTask& Task, std::span<const Tasks::FTask> Prerequisites)
-			-> std::optional<Tasks::FTaskConstructionError>
+			-> void
 		{
 			require(Task.State && Task.State->Event);
 			std::lock_guard Lock(Task.State->Event->SignalMutex);
 			requiref(!Task.State->Event->Triggered, "Task event prerequisites must be added before Trigger.");
 			for (const auto& Prerequisite : Prerequisites)
-				if (auto Error = FTaskStateData::AddCompletionDependency(Task.State, Prerequisite.State)) return Error;
-			return {};
+				FTaskBase::AddCompletionDependency(Task.State, Prerequisite.State);
 		}
 
 		auto FTaskRuntimeAccess::TriggerTaskEvent(const Tasks::FTask& Task) -> void
@@ -2773,16 +2518,16 @@ namespace Durin
 				std::lock_guard Lock(State->Event->SignalMutex);
 				if (State->Event->Triggered) return;
 				State->Event->Triggered = true;
+				State->Event->CompletionLifetime = State;
 			}
 			// Publication may call user hooks; never hold the event's signal lock here.
-			State->FinishBody();
+			State->Unlock();
 		}
 
-		auto FTaskRuntimeAccess::AddNested(const Tasks::FTask& Child) -> std::optional<Tasks::FTaskConstructionError>
+		auto FTaskRuntimeAccess::AddNested(const Tasks::FTask& Child) -> void
 		{
-			if (!GCurrentTaskState || !GCurrentTaskState->IsRunningBody())
-				return Tasks::FTaskConstructionError{Tasks::ETaskConstructionErrorCode::InvalidExecutionContract};
-			return FTaskStateData::AddCompletionDependency(GCurrentTaskState->shared_from_this(), Child.State);
+			requiref(GCurrentTaskState && GCurrentTaskState->IsRunningBody(), "AddNested requires a running task body.");
+			FTaskBase::AddCompletionDependency(GCurrentTaskState, Child.State);
 		}
 
 		auto FTaskRuntimeAccess::SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void
@@ -2792,7 +2537,7 @@ namespace Durin
 
 	namespace
 	{
-		auto GetWaitDiagnosticsScheduler(const std::shared_ptr<FTaskStateData>& TaskState) -> std::shared_ptr<FTaskScheduler>
+		auto GetWaitDiagnosticsScheduler(const TRefCountPtr<FTaskBase>& TaskState) -> std::shared_ptr<FTaskScheduler>
 		{
 			if (auto Scheduler = TaskState->PinScheduler()) return Scheduler;
 			if (!TaskState->IsTaskEvent()) return {};
@@ -2805,10 +2550,10 @@ namespace Durin
 		// waits subscribe to state changes on the target.
 		struct FNamedThreadWait
 		{
-			explicit FNamedThreadWait(FNamedThreadQueue InQueue)
-				: Queue(GProcessingNamedQueue ? FNamedThreadQueue{} : std::move(InQueue))
+			FNamedThreadWait(FNamedThreadQueue InQueue, Private::FEventCount& InSignal)
+				: Queue(GProcessingNamedQueue ? FNamedThreadQueue{} : std::move(InQueue)), Signal(InSignal)
 			{
-				PreviousWaiter = Queue.ExchangeWaiter(Signal.get());
+				PreviousWaiter = Queue.ExchangeWaiter(&Signal);
 			}
 
 			FNamedThreadWait(const FNamedThreadWait&) = delete;
@@ -2821,66 +2566,60 @@ namespace Durin
 			auto WaitForProgress(uint64 Observed, const FTaskWaitDeadline& Deadline) -> void
 			{
 				if (Deadline.IsExpired() || Queue.ProcessOne()) return;
-				Signal->WaitFor(Observed, Deadline.Remaining());
+				Signal.WaitFor(Observed, Deadline.Remaining());
 			}
 
 			FNamedThreadQueue Queue;
-			const std::shared_ptr<FTaskWaitSignal> Signal = std::make_shared<FTaskWaitSignal>();
-			FTaskWaitSignal* PreviousWaiter = nullptr;
+			Private::FEventCount& Signal;
+			Private::FEventCount* PreviousWaiter = nullptr;
 		};
 
-		auto WaitTaskState(const std::shared_ptr<FTaskStateData>& InputState, const FTaskWaitDeadline& Deadline,
-			FNamedThreadQueue Queue) -> bool
+	}
+
+	auto FTaskBase::Wait() -> bool
+	{
+		return WaitImpl(FTaskWaitDeadline(std::numeric_limits<double>::infinity()), FNamedThreadQueue::Current(GetTarget()));
+	}
+
+	auto FTaskBase::WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool
+	{
+		if (IsCompleted()) return true;
+		// Polling never executes user code or requires authority to block.
+		if (Deadline.IsExpired()) return false;
+
+		// Helping may replace the caller's handle before terminal publication.
+		const TRefCountPtr<FTaskBase> TaskState(this);
+		FNamedThreadWait Wait(std::move(Queue), StateChangeEvent);
+		const auto WaitStartTime = std::chrono::steady_clock::now();
+		std::optional<uint64> LastTaskProgress;
+		bool bCompleted;
+		for (;;)
 		{
-			if (!InputState)
+			// Prepare before inspecting/retracting so a concurrent enqueue, binding
+			// or publication between inspection and sleep cannot be lost.
+			const uint64 Observed = StateChangeEvent.PrepareWait();
+			const uint64 Progress = TaskProgress.load(std::memory_order_relaxed);
+			// Queue-only arrivals can be serviced until the target completes.
+			// Retry targeted execution when the target itself changes.
+			if (LastTaskProgress != Progress)
 			{
-				return true;
+				LastTaskProgress = Progress;
+				FTaskScheduler::RetractTask(TaskState, Deadline, this);
 			}
-
-			ETaskState State = InputState->GetState();
-			if (IsTerminalState(State))
-			{
-				return true;
-			}
-			// Polling never executes user code or requires authority to block.
-			if (Deadline.IsExpired()) return false;
-
-			// Helping may replace the caller's handle before terminal publication.
-			const auto TaskState = InputState;
-			FNamedThreadWait Wait(std::move(Queue));
-			const auto& Signal = Wait.Signal;
-			TaskState->RegisterWaiter(Signal);
-			const auto WaitStartTime = std::chrono::steady_clock::now();
-			std::optional<uint64> LastTaskProgress;
-			while (!IsTerminalState(State))
-			{
-				// Prepare before inspecting/retracting so a concurrent enqueue, binding
-				// or publication between inspection and sleep cannot be lost.
-				uint64 TaskProgress;
-				const uint64 Observed = Signal->PrepareWait(&TaskProgress);
-				// Queue-only arrivals can be serviced until the target completes.
-				// Retry targeted execution when the target itself changes.
-				if (LastTaskProgress != TaskProgress)
-				{
-					LastTaskProgress = TaskProgress;
-					FTaskScheduler::RetractTask(TaskState, Deadline, TaskState.get());
-				}
-				State = TaskState->GetState();
-				if (IsTerminalState(State)) break;
-				if (Deadline.IsExpired()) break;
-				Wait.WaitForProgress(Observed, Deadline);
-			}
-
-			const auto Elapsed = std::chrono::steady_clock::now() - WaitStartTime;
-			if (Elapsed >= std::chrono::duration<double>(LongWaitThresholdSeconds))
-			{
-				const char* WaiterName = GCurrentTaskState ? GCurrentTaskState->GetDebugName()
-					: (GetCurrentThread() ? GetCurrentThread()->GetThreadName() : "ExternalThread");
-				if (auto Scheduler = GetWaitDiagnosticsScheduler(TaskState))
-					Scheduler->RecordLongWait(WaiterName, *TaskState, State, std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count());
-			}
-			return IsTerminalState(State);
+			bCompleted = IsCompleted();
+			if (bCompleted || Deadline.IsExpired()) break;
+			Wait.WaitForProgress(Observed, Deadline);
 		}
+
+		const auto Elapsed = std::chrono::steady_clock::now() - WaitStartTime;
+		if (Elapsed >= std::chrono::duration<double>(LongWaitThresholdSeconds))
+		{
+			const char* WaiterName = GCurrentTaskState ? GCurrentTaskState->GetDebugName()
+				: (GetCurrentThread() ? GetCurrentThread()->GetThreadName() : "ExternalThread");
+			if (auto Scheduler = GetWaitDiagnosticsScheduler(TaskState))
+				Scheduler->RecordLongWait(WaiterName, *this, GetDiagnosticState(), std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count());
+		}
+		return bCompleted;
 	}
 
 	auto Tasks::FTaskConcurrencyLimiter::Wait(double TimeoutSeconds) -> bool
@@ -2898,10 +2637,10 @@ namespace Durin
 		{
 			for (size_t Slot = 0; Slot < Limiter->Scheduled.size(); ++Slot)
 			{
-				std::shared_ptr<FTaskStateData> Task;
+				TRefCountPtr<FTaskBase> Task;
 				{
 					std::lock_guard Lock(Limiter->Mutex);
-					Task = std::exchange(Limiter->Scheduled[Slot], {}).lock();
+					Task = std::move(Limiter->Scheduled[Slot]);
 				}
 				if (!Task) continue;
 				if (auto Scheduler = Task->PinScheduler()) Scheduler->RetractTaskBody(Task);
@@ -2920,26 +2659,25 @@ namespace Durin
 	auto Tasks::Private::FTaskHandle::TryRetractAndExecute() const -> bool
 	{
 		const auto Target = State;
-		if (!Target || IsTerminalState(Target->GetState())) return true;
-		FTaskScheduler::RetractTask(Target, FTaskWaitDeadline(std::numeric_limits<double>::infinity()), Target.get());
-		return IsTerminalState(Target->GetState());
+		if (!Target || Target->IsCompleted()) return true;
+		FTaskScheduler::RetractTask(Target, FTaskWaitDeadline(std::numeric_limits<double>::infinity()), Target.GetReference());
+		return Target->IsCompleted();
 	}
 
 	auto Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds,
 		Tasks::ETaskThread QueueThread) -> bool
 	{
-		return WaitTaskState(Task.State, FTaskWaitDeadline(TimeoutSeconds), FNamedThreadQueue::Current(QueueThread));
+		return !Task.State || Task.State->WaitImpl(FTaskWaitDeadline(TimeoutSeconds), FNamedThreadQueue::Current(QueueThread));
 	}
 
 	auto Tasks::Private::FTaskHandle::Wait() const -> bool
 	{
-		const auto Queue = State ? FNamedThreadQueue::Current(State->GetTarget()) : FNamedThreadQueue{};
-		return WaitTaskState(State, FTaskWaitDeadline(std::numeric_limits<double>::infinity()), Queue);
+		return !State || State->Wait();
 	}
 
 	auto Tasks::Private::FTaskHandle::Wait(double TimeoutSeconds) const -> bool
 	{
-		return WaitTaskState(State, FTaskWaitDeadline(TimeoutSeconds), {});
+		return !State || State->WaitImpl(FTaskWaitDeadline(TimeoutSeconds), {});
 	}
 
 	auto Tasks::Detail::WaitCollection(std::span<const Tasks::FTask> Tasks, double TimeoutSeconds) -> bool
@@ -2947,14 +2685,9 @@ namespace Durin
 		const FTaskWaitDeadline Deadline(TimeoutSeconds);
 		if (Deadline.IsExpired()) return false;
 		FTaskEvent Join("Wait for task collection");
-		// Inputs cannot depend on this private, newly created event. Regular event
-		// mutation checks for cycles because callers can already hold its handle.
-		for (const auto& Task : Tasks)
-			if (Task.State)
-				if (auto Error = FTaskStateData::AttachCompletionDependency(Join.State, Task.State))
-					FailConstruction(*Error);
+		Join.AddPrerequisites(Tasks);
 		Join.Trigger();
-		return WaitTaskState(Join.State, Deadline, {});
+		return Join.State->WaitImpl(Deadline, {});
 	}
 
 	auto Tasks::Detail::WaitAnyCollection(std::span<const Tasks::FTask> Tasks, double TimeoutSeconds) -> int32
@@ -3058,17 +2791,14 @@ namespace Durin
 
 		std::vector<Tasks::FTask> WorkerTasks;
 		WorkerTasks.reserve(EffectiveChunkCount - 1);
-		FTaskLaunchOptions LaunchOptions;
-		LaunchOptions.Attribution = SelectedAttribution;
 		for (uint32 ChunkIndex = 1; ChunkIndex < EffectiveChunkCount; ++ChunkIndex)
 		{
 			const auto [ChunkStart, ChunkEnd] = GetChunkRange(ChunkIndex);
-			auto Task = Private::LaunchTaskWithCompletion(
+			auto Task = Tasks::LaunchTask(
 				DebugName,
 				[ExecuteChunk, ChunkStart, ChunkEnd]() {
 					ExecuteChunk(ChunkStart, ChunkEnd);
-				}, {},
-				LaunchOptions
+				}, SelectedAttribution
 			);
 			WorkerTasks.emplace_back(std::move(Task));
 		}

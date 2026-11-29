@@ -35,18 +35,20 @@ namespace Durin
 
 		struct FAsyncCaptureProbe
 		{
-			FAsyncCaptureProbe(uint64 InInstanceSerial, std::function<void(Tests::FDynamicUnloadFixtureEvent)> InRecord)
-				: InstanceSerial(InInstanceSerial), Record(std::move(InRecord))
+			FAsyncCaptureProbe(uint64 InInstanceSerial, std::function<void(Tests::FDynamicUnloadFixtureEvent)> InRecord,
+				Tests::EDynamicUnloadFixtureEvent InEvent = Tests::EDynamicUnloadFixtureEvent::AsyncCaptureDestroyed)
+				: InstanceSerial(InInstanceSerial), Record(std::move(InRecord)), Event(InEvent)
 			{
 			}
 
 			~FAsyncCaptureProbe()
 			{
-				Record({Tests::EDynamicUnloadFixtureEvent::AsyncCaptureDestroyed, InstanceSerial});
+				Record({Event, InstanceSerial});
 			}
 
 			uint64 InstanceSerial = 0;
 			std::function<void(Tests::FDynamicUnloadFixtureEvent)> Record;
+			Tests::EDynamicUnloadFixtureEvent Event;
 		};
 	}
 
@@ -130,6 +132,28 @@ namespace Durin
 			RecordHostEvent(
 				Tests::EDynamicUnloadFixtureEvent::SynchronousExited,
 				InstanceSerial);
+		}
+
+		auto LaunchErasedResult(Tasks::FTask Nested) -> Tasks::FTask override
+		{
+			struct alignas(256) FResult
+			{
+				uint64 Serial;
+				std::function<void(Tests::FDynamicUnloadFixtureEvent)> Record;
+				~FResult() { Record({Tests::EDynamicUnloadFixtureEvent::InlineResultDestroyed, Serial}); }
+				FResult(uint64 InSerial, const std::function<void(Tests::FDynamicUnloadFixtureEvent)>& InRecord)
+					: Serial(InSerial), Record(InRecord)
+				{
+					require(reinterpret_cast<uintptr_t>(this) % alignof(FResult) == 0);
+				}
+				FResult(const FResult&) = delete;
+			};
+			auto Capture = std::make_unique<FAsyncCaptureProbe>(InstanceSerial, WorkerCallbacks.Record,
+				Tests::EDynamicUnloadFixtureEvent::InlineBodyDestroyed);
+			return Tasks::LaunchTask("DynamicUnloadFixture.Result", [Capture = std::move(Capture), Nested = std::move(Nested)] {
+				if (Nested.IsValid()) Tasks::AddNested(Nested);
+				return FResult(Capture->InstanceSerial, Capture->Record);
+			}, Tasks::ETaskThread::GameThread);
 		}
 
 		auto StartDrainedAsyncChain() -> bool override

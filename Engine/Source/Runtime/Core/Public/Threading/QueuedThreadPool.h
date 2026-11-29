@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Misc/CoreStd.h"
+#include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
 
 #include "Templates/MoveOnlyFunction.h"
@@ -17,14 +18,6 @@ namespace Durin
 	using FQueuedWorkDiscardFunction = TMoveOnlyFunction<void()>;
 
 	namespace Private { struct FQueuedWorkNode; }
-
-	// Weak observation of one stable queue node; never retains its callable.
-	class FQueuedWorkHandle
-	{
-	private:
-		friend class FQueuedThreadPool;
-		std::weak_ptr<Private::FQueuedWorkNode> Node;
-	};
 
 	// Owns a fixed worker set and drains named work items from a shared queue.
 	class FQueuedThreadPool
@@ -46,15 +39,12 @@ namespace Durin
 			const char* TaskName,
 			FQueuedWorkFunction&& Work,
 			FQueuedWorkDiscardFunction&& Discard = {},
-			EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal,
-			FQueuedWorkHandle* OutHandle = nullptr
+			EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal
 		) -> bool;
-		// Claims the node in constant time under the queue lock. Stale/wrong-pool handles fail.
-		CORE_API auto TryExecuteQueuedTask(const FQueuedWorkHandle& Handle) -> bool;
 		// Internal scheduler path: the task itself owns its queue links and execution.
-		CORE_API auto EnqueueNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool;
-		CORE_API auto SetPriorityNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
-		CORE_API auto TryExecuteNode(const std::shared_ptr<Private::FQueuedWorkNode>& Node) -> bool;
+		CORE_API auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool;
+		CORE_API auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
+		CORE_API auto TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool;
 
 		// Returns false instead of deadlocking when called by one of this pool's workers.
 		CORE_API auto WaitForIdle() -> bool;

@@ -4,17 +4,16 @@ namespace Durin::Tasks
 {
 	namespace Detail
 	{
-		[[noreturn]] auto FailConstruction(FTaskConstructionError Error) -> void
+		[[noreturn]] auto FailTaskAllocation() -> void
 		{
-			requiref(false, "Task construction failed (code {}, task {}).", static_cast<uint32>(Error.Code), Error.RelatedTaskId);
+			requiref(false, "Task allocation failed.");
 			std::terminate();
 		}
 	}
 
 	auto AddNested(const Tasks::FTask& Completion) -> void
 	{
-		if (auto Error = Durin::Private::FTaskRuntimeAccess::AddNested(Completion))
-			Detail::FailConstruction(*Error);
+		Durin::Private::FTaskRuntimeAccess::AddNested(Completion);
 	}
 
 	FTaskEvent::FTaskEvent(const char* DebugName)
@@ -24,8 +23,7 @@ namespace Durin::Tasks
 
 	auto FTaskEvent::AddPrerequisites(std::span<const Durin::Tasks::FTask> Prerequisites) -> void
 	{
-		if (auto Error = Durin::Private::FTaskRuntimeAccess::AddTaskEventPrerequisites(*this, Prerequisites))
-			Detail::FailConstruction(*Error);
+		Durin::Private::FTaskRuntimeAccess::AddTaskEventPrerequisites(*this, Prerequisites);
 	}
 
 	auto FTaskEvent::Trigger() -> void

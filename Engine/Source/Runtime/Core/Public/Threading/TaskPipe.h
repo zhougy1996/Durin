@@ -9,7 +9,7 @@ namespace Durin::Tasks
 	class CORE_API FPipe final
 	{
 	public:
-		explicit FPipe(const char* InDebugName = "Pipe") : DebugName(InDebugName ? InDebugName : "Pipe") {}
+		explicit FPipe(const char* InDebugName = "Pipe");
 		~FPipe();
 		FPipe(const FPipe&) = delete;
 		auto operator=(const FPipe&) -> FPipe& = delete;
@@ -41,14 +41,14 @@ namespace Durin::Tasks
 		}
 
 	private:
-		friend class Durin::FTaskStateData;
+		friend class Durin::FTaskBase;
 		auto AddTask() -> void;
-		auto RemoveTask() -> void;
+		auto RemoveTask(const FTaskBase* Task) -> void;
 		const char* DebugName;
 		mutable std::mutex Mutex;
 		std::condition_variable Empty;
 		uint64 TaskCount = 0;
-		// Protected by the runtime dependency-graph mutation lock.
-		std::weak_ptr<FTaskStateData> LastTask;
+		// Protected by Mutex. Close releases the tail before reporting an empty pipe.
+		TRefCountPtr<FTaskBase> LastTask;
 	};
 }

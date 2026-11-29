@@ -35,23 +35,44 @@ namespace Durin
 	static_assert(!CHasTaskResult<Tasks::TTask<void>>);
 	static_assert(!CHasSharedTaskResult<Tasks::TTask<int>>);
 	static_assert(CHasTaskResult<Tasks::TTask<std::monostate>>);
-	static_assert(std::same_as<Tasks::Detail::TResultState<void>, std::nullptr_t>);
+	static_assert(sizeof(Tasks::TTask<void>) == sizeof(Tasks::FTask));
+	static_assert(sizeof(Tasks::TTask<int>) == sizeof(Tasks::FTask));
 
 	TEST_F(FTaskCloseTests, VoidTasksPublishOnlyAfterCaptureAndNestedRetirement)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 		Tasks::FTaskEvent Gate("VoidNestedGate");
 		auto Capture = std::make_shared<int>(42);
 		std::weak_ptr<int> WeakCapture = Capture;
-		auto Parent = Tasks::LaunchTask("VoidParent", [Capture = std::move(Capture), Gate] { Tasks::AddNested(Gate); });
+		auto Parent = Tasks::LaunchTask("VoidParent", [Capture = std::move(Capture), Gate] { Tasks::AddNested(Gate); },
+			Tasks::ETaskThread::GameThread);
 		EXPECT_FALSE(Parent.TryRetractAndExecute());
-		// A queued barrier establishes that the parent body and captures have retired.
-		auto Barrier = Tasks::LaunchTask("VoidBarrier", [] {});
-		Barrier.Wait();
+		EXPECT_TRUE(WeakCapture.expired());
 		EXPECT_FALSE(Parent.IsCompleted());
 		Gate.Trigger();
 		EXPECT_TRUE(Parent.Wait());
-		EXPECT_TRUE(WeakCapture.expired());
+	}
+
+	TEST_F(FTaskCloseTests, RegisteredSubsequentsUnlockAfterCallersReleaseTheirHandles)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Gate("Last prerequisite");
+		FThreadEvent Ran;
+		std::atomic<int> Calls = 0;
+		{
+			Tasks::FTaskEvent Event("Triggered subsequent");
+			Event.AddPrerequisites(Gate);
+			auto Task = Tasks::LaunchTask("Detached subsequent", [&] { ++Calls; Ran.Trigger(); }, Event);
+			Event.Trigger();
+			// Consume the task's owning prerequisite link before dropping both handles.
+			EXPECT_FALSE(Task.TryRetractAndExecute());
+		}
+		EXPECT_EQ(Calls.load(), 0);
+		Gate.Trigger();
+		EXPECT_TRUE(Ran.WaitFor(2));
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Calls.load(), 1);
 	}
 
 	TEST_F(FTaskCloseTests, VoidTaskCompletesAfterItsPrerequisite)
@@ -151,11 +172,7 @@ namespace Durin
 				Start.Wait();
 				for (uint32 Index = 0; Index < 128; ++Index)
 				{
-					const auto Prerequisites = Tasks::Prerequisites(Gate);
-					FTaskLaunchOptions Options;
-					Options.Prerequisites = Prerequisites;
-					auto Admission = Private::LaunchTaskWithCompletion("PreparedClose",
-						[&]() { ++Runs; }, {}, Options);
+					auto Admission = Tasks::LaunchTask("PreparedClose", [&] { ++Runs; }, Gate);
 					EXPECT_TRUE(Admission.IsValid());
 					++Accepted;
 				}
@@ -322,6 +339,36 @@ namespace Durin
 		}
 	}
 
+
+	TEST_F(FTaskCloseTests, LateBindingAfterRetractionPreservesPrerequisiteIdsAndUnlocksDependents)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		Tasks::FTaskEvent Ready("Ready"), Gate("Gate"), Leaf("Leaf"), Independent("Independent");
+		std::weak_ptr<int> Result;
+		uint64 ProducerId;
+		Tasks::FTask Join;
+		{
+			auto Value = std::make_shared<int>(42);
+			Result = Value;
+			auto Producer = Tasks::LaunchTask("Producer", [Value] { return Value; }, Ready, Tasks::ETaskThread::GameThread);
+			ProducerId = Producer.GetTaskId();
+			Join = Tasks::LaunchTask("Join", [] {}, Tasks::Prerequisites(Producer, Gate));
+			Leaf.AddPrerequisites(Join);
+			Ready.Trigger();
+			EXPECT_FALSE(Join.TryRetractAndExecute());
+			EXPECT_TRUE(Producer.IsCompleted());
+		}
+		EXPECT_TRUE(Result.expired());
+		EXPECT_EQ(Join.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{ProducerId, Gate.GetTaskId()}));
+		EXPECT_FALSE(Leaf.TryRetractAndExecute());
+		Independent.AddPrerequisites(Leaf);
+		Independent.Trigger();
+		Leaf.Trigger();
+		EXPECT_FALSE(Independent.IsCompleted());
+		Gate.Trigger();
+		EXPECT_TRUE(Independent.Wait(2));
+	}
 
 	TEST_F(FTaskCloseTests, ConsumedDependenciesNeedExecutorProgress)
 	{

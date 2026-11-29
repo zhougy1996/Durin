@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <barrier>
 #include "HAL/PlatformLTS.h"
 #include "CoreGlobals.h"
 #include "Threading/Task.h"
@@ -71,7 +72,7 @@ namespace Durin
 	static_assert(std::is_copy_constructible_v<Tasks::FTask>);
 	static_assert(std::is_copy_assignable_v<Tasks::FTask>);
 	static_assert(std::is_nothrow_move_constructible_v<Tasks::FTask>);
-	static_assert(sizeof(Tasks::FTask) == sizeof(std::shared_ptr<FTaskStateData>));
+	static_assert(sizeof(Tasks::FTask) == sizeof(void*));
 	static_assert(!Tasks::Detail::CTaskDependency<TFuture<int>>);
 	static_assert(!Tasks::Detail::CTaskDependency<TSharedFuture<int>>);
 	static_assert(!Tasks::Detail::CTaskDependency<TPromise<int>>);
@@ -264,17 +265,18 @@ namespace Durin
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
-		auto Replacement = Tasks::MakeCompletedTask(2);
-		Tasks::TTask<int> Handle;
+		auto Replacement = Tasks::MakeCompletedTask(std::make_unique<int>(2));
+		Tasks::TTask<std::unique_ptr<int>> Handle;
 		Handle = Tasks::LaunchTask("Replace result handle", [&] {
 			Handle = Replacement;
-			return 1;
+			return std::make_unique<int>(1);
 		}, Tasks::ETaskThread::GameThread);
-		const auto Original = Handle;
-		int& Result = Handle.GetResult();
-		EXPECT_EQ(&Result, &Original.GetResult());
-		EXPECT_EQ(Result, 1);
-		EXPECT_EQ(Handle.GetResult(), 2);
+		Tasks::FTask Original = Handle;
+		auto& Result = Handle.GetResult();
+		EXPECT_TRUE(Original.IsCompleted());
+		EXPECT_NE(&Result, &Handle.GetResult());
+		EXPECT_EQ(*Result, 1);
+		EXPECT_EQ(*Handle.GetResult(), 2);
 	}
 
 	TEST(FTaskWaitTests, CollectionPollAcceptsEmptyAndDuplicateHandles)
@@ -755,7 +757,7 @@ namespace Durin
 		Unknown.Trigger();
 	}
 
-	TEST(FTaskCompositionTests, OveralignedMoveOnlyResultRetainsAddressAndDestroysOnce)
+	TEST(FTaskCompositionTests, OveralignedImmovableResultRetainsAddressAndDestroysOnce)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
@@ -766,7 +768,7 @@ namespace Durin
 			std::unique_ptr<int> Payload;
 			std::atomic<int>* Destroyed;
 			explicit FValue(std::atomic<int>& Count) : Payload(std::make_unique<int>(42)), Destroyed(&Count) {}
-			FValue(FValue&&) noexcept = default;
+			FValue(FValue&&) = delete;
 			auto operator=(FValue&&) -> FValue& = delete;
 			~FValue()
 			{
@@ -777,7 +779,9 @@ namespace Durin
 		auto* Address = &Task.GetResult();
 		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(Address) % alignof(FValue));
 		EXPECT_EQ(42, *Address->Payload);
-		Tasks::FTask Generic = Task;
+		auto Alias = Task;
+		EXPECT_EQ(Address, &Alias.GetResult());
+		Tasks::FTask Generic = std::move(Alias);
 		ShutdownTaskScheduler();
 		Task = {};
 		EXPECT_EQ(0, Destroyed.load());
@@ -1445,6 +1449,29 @@ namespace Durin
 		}
 	}
 
+	TEST(FTaskWaitTests, NamedAndOrdinaryWaitersShareTargetProgressAcrossTimeout)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		Tasks::FTaskEvent Target("Shared wait target");
+		FThreadEvent OrdinaryStarted, QueuePumped;
+		std::thread Ordinary([&] {
+			OrdinaryStarted.Trigger();
+			EXPECT_TRUE(Target.Wait(5));
+		});
+		EXPECT_TRUE(OrdinaryStarted.WaitFor(2));
+		auto Arrival = Tasks::LaunchTask("Queue-only arrival", [&] { QueuePumped.Trigger(); }, Tasks::ETaskThread::GameThread);
+		EXPECT_FALSE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Target, 0.02, Tasks::ETaskThread::GameThread));
+		EXPECT_TRUE(QueuePumped.IsTriggered());
+		EXPECT_FALSE(Target.IsCompleted());
+		auto Publish = Tasks::LaunchTask("Release both waiters", [&] { Target.Trigger(); }, Tasks::ETaskThread::GameThread);
+		EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Target, 2, Tasks::ETaskThread::GameThread));
+		Ordinary.join();
+		EXPECT_TRUE(Arrival.Wait());
+		EXPECT_TRUE(Publish.Wait());
+	}
+
 	TEST(FTaskWaitTests, RenderLocalWaitOnGameThreadLeavesGameQueueForItsOwner)
 	{
 		ShutdownTaskScheduler();
@@ -1657,8 +1684,16 @@ namespace Durin
 		EXPECT_TRUE(Probe.Wait());
 		EXPECT_FALSE(Parent.IsCompleted());
 		EXPECT_EQ(GetTaskSchedulerDiagnostics().ExecutorStorage[0].CurrentRunningBodies, 0u);
+		FThreadEvent ReaderStarted, ReaderFinished;
+		std::thread Reader([&] {
+			ReaderStarted.Trigger();
+			EXPECT_EQ(Parent.GetResult(), 42);
+			ReaderFinished.Trigger();
+		});
+		EXPECT_TRUE(ReaderStarted.WaitFor(2));
+		EXPECT_FALSE(ReaderFinished.WaitFor(0.02));
 		Gate.Trigger();
-		EXPECT_EQ(std::move(Parent.GetResult()), 42);
+		Reader.join();
 	}
 
 	TEST(FTaskCompositionTests, TaskEventJoinsCompletionWithoutPropagatingFailure)
@@ -1775,18 +1810,22 @@ namespace Durin
 		Blocker.Wait();
 	}
 
-	TEST(FTaskCompositionTests, CompletionDependencyCyclesAndInvalidNestedContextAreRejected)
+	TEST(FTaskCompositionTests, DirectSelfDependencyAndInvalidNestedContextAreRejected)
 	{
 		EnsureGameThreadForTaskTest(); ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent First("CycleFirst"), Second("CycleSecond");
 		First.AddPrerequisites(Second);
-		EXPECT_DEATH({ Second.AddPrerequisites(First); }, "");
-		EXPECT_DEATH({ Tasks::AddNested(First); }, "");
+		EXPECT_DEATH(Second.AddPrerequisites(Second), "Task .+ cannot depend on itself");
+		EXPECT_DEATH(Tasks::AddNested(First), "AddNested requires a running task body");
 		First.Trigger();
 		EXPECT_FALSE(First.IsCompleted());
+		EXPECT_FALSE(First.Wait(0));
+		EXPECT_EQ(First.GetDiagnostics().State, FTaskDiagnostics::EState::Running);
 		Second.Trigger();
 		EXPECT_TRUE(First.Wait());
+		EXPECT_TRUE(First.IsCompleted());
+		EXPECT_EQ(First.GetDiagnostics().State, FTaskDiagnostics::EState::Completed);
 		EXPECT_TRUE(Second.IsCompleted());
 	}
 
@@ -1797,10 +1836,13 @@ namespace Durin
 		for (int Index = 0; Index != 64; ++Index)
 		{
 			Tasks::FTaskEvent Signal("RacingSignal");
-			FThreadEvent Bound;
-			auto Parent = Tasks::LaunchTask("RacingNestedParent", [&] { Tasks::AddNested(Signal); Bound.Trigger(); return 42; });
-			const bool Registered = Bound.WaitFor(2.0);
-			EXPECT_TRUE(Registered);
+			std::barrier FinishTogether(2);
+			auto Parent = Tasks::LaunchTask("RacingNestedParent", [&] {
+				Tasks::AddNested(Signal);
+				FinishTogether.arrive_and_wait();
+				return 42;
+			});
+			FinishTogether.arrive_and_wait();
 			Signal.Trigger();
 			EXPECT_EQ(std::move(Parent.GetResult()), 42);
 		}
@@ -1952,7 +1994,7 @@ namespace Durin
 			auto Copy = Signal;
 			EXPECT_EQ(Copy.GetTaskId(), Signal.GetTaskId());
 		}
-		EXPECT_DEATH({ Tasks::AddNested(Signal); }, "Task construction failed");
+		EXPECT_DEATH({ Tasks::AddNested(Signal); }, "AddNested requires a running task body");
 		Signal.Trigger();
 		EXPECT_TRUE(Signal.IsCompleted());
 		EXPECT_DEATH({ Signal.AddPrerequisites(Signal); }, "before Trigger");
@@ -2359,6 +2401,18 @@ namespace Durin
 		EXPECT_TRUE(Large.Wait());
 	}
 
+	TEST(FTaskExecutorTests, CompletedTaskChargesInlineResultBytesOnce)
+	{
+		struct alignas(64) FSmall { std::byte Bytes[64]; };
+		struct alignas(64) FLarge { std::byte Bytes[1024]; };
+		auto Small = Tasks::MakeCompletedTask(FSmall{});
+		auto Large = Tasks::MakeCompletedTask(FLarge{});
+		const auto SmallBytes = Small.GetDiagnostics().EstimatedStorageBytes;
+		EXPECT_GE(SmallBytes, sizeof(FSmall));
+		EXPECT_EQ(SmallBytes + sizeof(FLarge) - sizeof(FSmall), Large.GetDiagnostics().EstimatedStorageBytes);
+		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(std::addressof(Large.GetResult())) % alignof(FLarge));
+	}
+
 	TEST(FTaskExecutorTests, DeferredDependenciesDoNotChargeSharedInputStorageAgain)
 	{
 		FEngineThreadPoolTestGuard Guard;
@@ -2564,17 +2618,18 @@ namespace Durin
 	TEST(FTaskTests, CompletedValueRetainsMoveOnlyResultThroughErasedHandle)
 	{
 		const bool SchedulerWasRunning = IsTaskSchedulerRunning();
-		auto Task = Tasks::MakeCompletedTask(std::make_unique<int>(42));
-		ASSERT_TRUE(Task.IsValid());
+		int Destroyed = 0;
+		auto Delete = [&Destroyed](int* Value) { delete Value; ++Destroyed; };
+		auto Task = Tasks::MakeCompletedTask(std::unique_ptr<int, decltype(Delete)>(new int(42), Delete));
 		ASSERT_TRUE(Task.IsCompleted());
-		EXPECT_TRUE(Task.IsCompleted());
-		EXPECT_EQ(*Task.GetResult(), 42);
 		auto* Value = Task.GetResult().get();
-		Tasks::FTask Erased = Task;
-		Task = {};
-		ASSERT_NE(Value, nullptr);
-		EXPECT_EQ(*Value, 42);
+		Tasks::FTask Erased = std::move(Task);
+		EXPECT_FALSE(Task.IsValid());
 		EXPECT_TRUE(Erased.IsCompleted());
+		ASSERT_EQ(Destroyed, 0);
+		EXPECT_EQ(*Value, 42);
+		Erased = {};
+		EXPECT_EQ(Destroyed, 1);
 		EXPECT_EQ(IsTaskSchedulerRunning(), SchedulerWasRunning);
 	}
 }

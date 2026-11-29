@@ -20,13 +20,14 @@ namespace Durin::Tasks
 		auto Push(const char* Name, F&& Function) -> void
 		try
 		{
-			PushImpl(Name, [Function = std::forward<F>(Function)]() mutable {
+			const FTaskLaunchOptions Options{.ConcurrencyLimiter = State, .Priority = Priority};
+			Detail::LaunchTaskImpl(Name, [Function = std::forward<F>(Function)]() mutable {
 				const uint32 Slot = GetCurrentSlot();
 				std::invoke(Function, Slot);
-			});
+			}, Options);
 		}
 
-		catch (const std::bad_alloc&) { Detail::FailConstruction({ETaskConstructionErrorCode::AllocationFailure}); }
+		catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
 
 		// Stop producers before waiting. The caller helps drain scheduled bodies,
 		// even for Wait(0). TimeoutSeconds applies only to the final event wait.
@@ -36,7 +37,7 @@ namespace Durin::Tasks
 
 	private:
 		static auto GetCurrentSlot() -> uint32;
-		auto PushImpl(const char* Name, Durin::Private::FMoveOnlyTaskFunction&& Function) -> void;
+		const ETaskPriority Priority;
 		std::shared_ptr<Private::FTaskConcurrencyLimiterState> State;
 	};
 }

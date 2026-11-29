@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Modules/ModuleManager.h"
+#include "Threading/TaskRuntime.h"
 
 namespace Durin::Tests
 {
@@ -12,6 +13,8 @@ namespace Durin::Tests
 		AsyncWorkerCompleted,
 		AsyncPublished,
 		AsyncCaptureDestroyed,
+		InlineResultDestroyed,
+		InlineBodyDestroyed,
 		BlockingWorkerEntered,
 		RetainedResultReady,
 		Shutdown,
@@ -50,6 +53,7 @@ namespace Durin::Tests
 
 		virtual auto GetInstanceSerial() const -> uint64 = 0;
 		virtual auto RunSynchronousCall() -> void = 0;
+		virtual auto LaunchErasedResult(Tasks::FTask Nested = {}) -> Tasks::FTask = 0;
 		virtual auto StartDrainedAsyncChain() -> bool = 0;
 		virtual auto StartRetainedResultForFailure() -> bool = 0;
 		virtual auto StartBlockingWorkerForFailure() -> bool = 0;

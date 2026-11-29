@@ -3,7 +3,9 @@
 #include "CoreGlobals.h"
 #include "Console/ConsoleCommand.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/TaskRuntime.h"
+#include "Threading/Task.h"
+#include "Threading/TaskConcurrencyLimiter.h"
+#include "Threading/ThreadEvent.h"
 
 #include <gtest/gtest.h>
 
@@ -218,6 +220,46 @@ namespace Durin::Tests
 		EXPECT_GT(SecondInfo->OwnerGeneration, FirstGeneration);
 		const uint64 SecondGeneration = SecondInfo->OwnerGeneration;
 		EXPECT_GT(*SecondSerial, *FirstSerial);
+		const auto BeforeResult = Host.EventCount(*SecondSerial);
+		Tasks::FTaskEvent Nested("Hold fixture completion");
+		auto ErasedResult = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
+			[&](auto& Fixture) { return Fixture.LaunchErasedResult(Nested); });
+		ASSERT_TRUE(ErasedResult);
+		PumpGameThreadDeferredWork();
+		EXPECT_FALSE(ErasedResult->IsCompleted());
+		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineBodyDestroyed, *SecondSerial),
+			std::numeric_limits<size_t>::max());
+		Nested.Trigger();
+		ASSERT_TRUE(ErasedResult->Wait());
+		EXPECT_EQ(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineResultDestroyed, *SecondSerial),
+			std::numeric_limits<size_t>::max());
+		const uint64 ProducerId = ErasedResult->GetTaskId();
+		Tasks::FTask HostDependent = Tasks::LaunchTask("Host observes fixture result", [] {},
+			*ErasedResult, Tasks::ETaskThread::GameThread);
+		ASSERT_TRUE(HostDependent.Wait());
+		FThreadEvent ReleaseSlot;
+		Tasks::FTaskConcurrencyLimiter Limiter(1);
+		Limiter.Push("Hold slot", [&](uint32) { ReleaseSlot.Wait(); });
+		Limiter.Push("Release fixture result", [Result = std::move(*ErasedResult)](uint32) mutable {
+			Result = {};
+		});
+		ErasedResult.reset();
+		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 1);
+		ReleaseSlot.Trigger();
+		ASSERT_TRUE(Limiter.Wait());
+		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineResultDestroyed, *SecondSerial),
+			std::numeric_limits<size_t>::max());
+		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 2);
+
+		// Drop the only external plugin task handle while its GameThread work is still queued.
+		auto Detached = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
+			[](auto& Fixture) { return Fixture.LaunchErasedResult(); });
+		ASSERT_TRUE(Detached && !Detached->IsCompleted());
+		Detached.reset();
+		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 2);
+		PumpGameThreadDeferredWork();
+		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 4);
+
 		const auto Started = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
 				[](IDynamicUnloadFixtureFeature& Fixture) {
 					return Fixture.StartDrainedAsyncChain();
@@ -241,6 +283,8 @@ namespace Durin::Tests
 				EDynamicUnloadFixtureEvent::ModuleDestroyed,
 				*SecondSerial));
 		ExpectFixtureReleased(SecondInfo);
+		EXPECT_EQ(HostDependent.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{ProducerId}));
+		HostDependent = {};
 
 		ASSERT_NE(Manager.LoadModule(FName(FixtureModuleName)), nullptr);
 		const auto ThirdInfo = Manager.FindModule(FName(FixtureModuleName));

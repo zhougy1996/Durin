@@ -21,6 +21,17 @@ namespace Durin
 		static_assert(!CCanLaunchInPipe<Tasks::FTask, FTaskAttribution>);
 	}
 
+#if DO_CHECK
+	TEST_F(FTaskCloseTests, InternalPipeLaunchChecksWorkerTarget)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FPipe Pipe;
+		FTaskLaunchOptions Options{.Pipe = &Pipe, .Target = Tasks::ETaskThread::BlockingIO};
+		EXPECT_DEATH(Tasks::Detail::LaunchTaskImpl("Invalid pipe executor", [] {}, Options),
+			"Piped and concurrency-limited tasks require the worker executor");
+	}
+#endif
+
 	TEST_F(FTaskCloseTests, AttributedLaunchPreservesPriorityTargetAndPrerequisites)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -169,6 +180,25 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
+	TEST_F(FTaskCloseTests, ClosingAnOlderNodePreservesTheNewTail)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent FirstGate("First gate"), SecondGate("Second gate");
+		auto First = Pipe.Launch("First", [&] { Tasks::AddNested(FirstGate); });
+		auto Second = Pipe.Launch("Second", [&] { Tasks::AddNested(SecondGate); });
+		FirstGate.Trigger();
+		EXPECT_TRUE(First.Wait(2));
+		auto Third = Pipe.Launch("Third", [] {});
+		EXPECT_EQ(Third.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{Second.GetTaskId()}));
+		EXPECT_FALSE(Third.IsCompleted());
+		SecondGate.Trigger();
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
+		auto NewHead = Pipe.Launch("New head", [] {});
+		EXPECT_TRUE(NewHead.GetDiagnostics().PrerequisiteTaskIds.empty());
+		EXPECT_TRUE(NewHead.Wait(2));
+	}
+
 	TEST_F(FTaskCloseTests, PipeTailWaitRetractsPredecessorsWithOneOccupiedWorker)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -221,7 +251,7 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, PipeSameContextWaitAndNestedCyclesAreRejected)
+	TEST_F(FTaskCloseTests, PipeSuccessorWaitsForCurrentTaskToLeavePipe)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FPipe Pipe;
@@ -230,9 +260,6 @@ namespace Durin
 			Child = Pipe.Launch("PipeChild", [] {});
 			std::thread Observer([&] { EXPECT_FALSE(Child.TryRetractAndExecute()); });
 			Observer.join();
-			const auto Error = Private::FTaskRuntimeAccess::AddNested(Child);
-			ASSERT_TRUE(Error.has_value());
-			EXPECT_EQ(Error->Code, Tasks::ETaskConstructionErrorCode::DependencyCycle);
 			EXPECT_FALSE(Pipe.WaitUntilEmpty(0));
 			EXPECT_TRUE(Pipe.IsInContext());
 		});
