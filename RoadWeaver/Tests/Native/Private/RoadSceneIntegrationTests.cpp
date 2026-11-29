@@ -1,4 +1,6 @@
 #include "Engine/World.h"
+#include "Engine/StreamableManager.h"
+#include "Asset/Cook.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -283,3 +285,130 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 }
 
 #endif
+
+TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime)
+{
+	Testing::InitializeAssetSystemForTests();
+	Testing::FScopedMountRegistryFixture MountRegistry;
+	const auto Root = Testing::CreateTestFixtureDirectory("RoadCellCook");
+	const auto CookRoot = std::filesystem::absolute(Root / "Cook");
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+
+	const auto Source = Definition();
+	const auto& Road = Source.Roads.front();
+	std::string Error;
+	std::shared_ptr<const FRoadAlignment> Alignment;
+	ASSERT_TRUE(FRoadAlignment::Build(Road, Source.Planet, Alignment, Error)) << Error;
+	FPackagePath SourcePath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/CompleteRoad", SourcePath));
+	DRoadNet* SourceAsset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, SourceAsset));
+	ASSERT_TRUE(SourceAsset->SetDefinition(Source, Error)) << Error;
+	ASSERT_TRUE(SavePackage(SourceAsset->GetPackage()));
+
+	const std::array Stations{0., 40., 80., 100.};
+	std::array<FNode, 4> Nodes;
+	std::array<FRoadSample, 4> Samples;
+	for (size_t i = 0; i < Nodes.size(); ++i)
+	{
+		ASSERT_TRUE(Alignment->Sample(Stations[i], Samples[i], Error)) << Error;
+		Nodes[i].Position = Samples[i].Position;
+		Nodes[i].Id = FGuid(0x43454c4c, 0, 0, static_cast<uint32>(i + 1));
+	}
+	Nodes.front().Id = Road.StartNodeId;
+	Nodes.back().Id = Road.EndNodeId;
+	std::array<FPackagePath, 3> Paths;
+	{
+		FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		for (size_t i = 0; i < Paths.size(); ++i)
+		{
+			const auto Name = std::format("/Game/RoadCell{}", i);
+			ASSERT_TRUE(FPackagePath::TryCreate(Name, Paths[i]));
+			FDefinition Cell;
+			Cell.Planet = Source.Planet;
+			Cell.Nodes = {Nodes[i], Nodes[i + 1]};
+			auto& Fragment = Cell.Roads.emplace_back(Road);
+			Fragment.StartNodeId = Cell.Nodes.front().Id;
+			Fragment.EndNodeId = Cell.Nodes.back().Id;
+			Fragment.ReferenceLine.SetPoints({FSplinePoint(Nodes[i].Position), FSplinePoint(Nodes[i + 1].Position)});
+			Fragment.LaneSections.front().EndDistanceMeters = Stations[i + 1] - Stations[i];
+			DRoadNet* Asset = nullptr;
+			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[i], Asset));
+			ASSERT_TRUE(Asset->SetDefinition(Cell, Error)) << Error;
+			ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+			ASSERT_TRUE(Cook.AddPackage(Name, Asset->GetPackage()));
+		}
+		ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
+	}
+
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(SourcePath));
+	for (const auto& Path : Paths) ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	Testing::RegisterMountPointForTests("/Game/", (CookRoot / "Game").generic_string() + "/");
+	ASSERT_TRUE(Runtime.RestartCooked(CookRoot));
+
+	std::array<std::shared_ptr<FStreamableHandle>, 3> Handles;
+	// Bit i identifies the package expected to be resident at this stop.
+	struct FStop { double X; unsigned ResidentMask; };
+	for (const auto [X, ResidentMask] : std::initializer_list<FStop>{
+		{10, 1}, {40, 3}, {65, 2}, {80, 6}, {95, 4}, {80, 6}, {65, 2}, {40, 3}, {10, 1}, {-20, 0}})
+	{
+		SCOPED_TRACE(X);
+		std::array<DRoadNet*, 3> Previous{};
+		for (size_t i = 0; i < Paths.size(); ++i)
+		{
+			const bool Wanted = Stations[i] <= X + 5 && X - 5 <= Stations[i + 1];
+			auto& Handle = Handles[i];
+			if (Handle) Previous[i] = Cast<DRoadNet>(Handle->GetLoadedAsset());
+			if (Wanted && !Handle)
+			{
+				ASSERT_FALSE(FindResidentPackage(Paths[i]));
+				Handle = GetStreamableManager().RequestAsyncLoad(
+					Testing::MakePackageLeafAssetObjectPathForTests(Paths[i]), {}, DRoadNet::StaticClass());
+				ASSERT_TRUE(Handle);
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				while (!Handle->IsComplete() && std::chrono::steady_clock::now() < Deadline)
+					ProcessAsyncLoading();
+				ASSERT_TRUE(Handle->HasLoadCompleted());
+			}
+			if (!Wanted && Handle)
+			{
+				Handle->ReleaseHandle();
+				Handle.reset();
+				ASSERT_TRUE(Testing::EnsurePackageNotResident(Paths[i]));
+			}
+		}
+		EXPECT_FALSE(FindResidentPackage(SourcePath));
+		for (size_t i = 0; i < Paths.size(); ++i)
+		{
+			const auto& Handle = Handles[i];
+			const bool ExpectedResident = (ResidentMask & (1u << i)) != 0;
+			EXPECT_EQ(FindResidentPackage(Paths[i]) != nullptr, ExpectedResident);
+			ASSERT_EQ(Handle != nullptr, ExpectedResident);
+			if (!Handle) continue;
+			auto* Asset = Cast<DRoadNet>(Handle->GetLoadedAsset());
+			ASSERT_NE(Asset, nullptr);
+			if (Previous[i]) EXPECT_EQ(Asset, Previous[i]);
+			ASSERT_EQ(Asset->GetRoads().size(), 1u);
+			const auto& Fragment = Asset->GetRoads().front();
+			EXPECT_EQ(Fragment.Id, Road.Id);
+			EXPECT_EQ(Fragment.StartNodeId, Nodes[i].Id);
+			EXPECT_EQ(Fragment.EndNodeId, Nodes[i + 1].Id);
+			std::shared_ptr<const FRoadAlignment> Local;
+			ASSERT_TRUE(FRoadAlignment::Build(Fragment, Asset->GetDefinition().Planet, Local, Error)) << Error;
+			for (size_t Edge : {i, i + 1})
+			{
+				FRoadSample Sample;
+				ASSERT_TRUE(Local->Sample(Stations[Edge] - Stations[i], Sample, Error)) << Error;
+				EXPECT_EQ(Sample.Position, Samples[Edge].Position);
+				ASSERT_EQ(Sample.Lanes.size(), Samples[Edge].Lanes.size());
+				for (size_t j = 0; j < Sample.Lanes.size(); ++j)
+				{
+					EXPECT_EQ(Sample.Lanes[j].LaneId, Samples[Edge].Lanes[j].LaneId);
+					EXPECT_EQ(Sample.Lanes[j].MinimumMeters, Samples[Edge].Lanes[j].MinimumMeters);
+					EXPECT_EQ(Sample.Lanes[j].MaximumMeters, Samples[Edge].Lanes[j].MaximumMeters);
+				}
+			}
+		}
+	}
+}

@@ -19,7 +19,7 @@ namespace Durin
 		auto SetEnabled(bool bValue) -> void { bEnabled = bValue; if (!bEnabled) LastHit.reset(); }
 		auto RecordHit(const FHitResult& Hit) -> void { if (bEnabled) LastHit = Hit; }
 		auto GetLastHit() const -> const std::optional<FHitResult>& { return LastHit; }
-		auto OnLevelDetached(DLevel&) noexcept -> void override { LastHit.reset(); }
+		auto OnLevelDetached(DLevel& Level) noexcept -> void override;
 		auto Deinitialize() noexcept -> void override { SetEnabled(false); }
 	private:
 		bool bEnabled = false;

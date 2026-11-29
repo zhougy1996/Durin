@@ -1,6 +1,7 @@
 #include "NativePropertyControlTestSupport.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
+#include "Components/ShapeComponent.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "Engine/MapChange.h"
@@ -83,6 +84,7 @@ namespace
 			++AddLightCount;
 			LightLocations[Light] = Light->GetWorldLocation();
 			Lights.emplace(Light, std::move(TokenStorage));
+			if (AfterAddLight) AfterAddLight();
 		}
 
 		auto RemoveLight(Durin::DLightComponent* Light) -> void override
@@ -142,6 +144,7 @@ namespace
 		{
 		}
 
+		std::function<void()> AfterAddLight;
 		uint32 RemovePrimitiveCount = 0;
 		uint32 AddLightCount = 0;
 		uint32 RemoveLightCount = 0;
@@ -1203,4 +1206,160 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
 	EXPECT_EQ(Request.GetDiagnostic(), "Required pipeline failed");
 	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGameplay)
+{
+	using namespace Durin;
+	using EState = DLevelStreaming::ECurrentState;
+	InitializeDObjectSystem();
+	const auto Root = Testing::GetTestWorkDirectory() / "StreamedInstances";
+	std::filesystem::create_directories(Root);
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/StreamedInstances/", .Owner = EMountOwner::Test, .Root = Root, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/StreamedInstances/Room", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Marker = Map->GetPersistentLevel()->SpawnActor<APointLightActor>("Marker");
+	ASSERT_NE(Marker, nullptr);
+	ASSERT_TRUE(Marker->SetActorLocation({2, 0, 0}));
+	auto* Box = Cast<DBoxComponent>(Marker->AddInstanceComponent(DBoxComponent::StaticClass(), "Collision"));
+	ASSERT_NE(Box, nullptr);
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ASSERT_TRUE(SavePackage(Map->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+
+	FWorldSceneLifecycleTestScene Scene;
+	TStrongObjectPtr<DWorld> Host(CreateWorld());
+	Host->SetRenderScene(&Scene);
+	auto AddEntry = [&](FName Name, double X) {
+		auto* Entry = NewObject<DLevelStreaming>(Host.Get(), Name);
+		Entry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+		Entry->InitialTarget = ELevelPlacementTarget::LoadedHidden;
+		Entry->LevelTransform.Translation = {X, 0, 0};
+		EXPECT_TRUE(Host->AddStreamingLevel(Entry));
+		return Entry;
+	};
+	auto* East = AddEntry("East", 10);
+	auto* West = AddEntry("West", 100);
+	auto Await = [&](DLevelStreaming& Entry, EState State) {
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (Entry.GetCurrentState() != State && std::chrono::steady_clock::now() < Deadline)
+		{
+			ProcessAsyncLoading(10, 100);
+			Host->Tick({.DeltaSeconds = 0.01f});
+			if (Entry.GetCurrentState() == EState::FailedToLoad) break;
+			std::this_thread::yield();
+		}
+		return Entry.GetCurrentState() == State;
+	};
+	int Shown = 0, Hidden = 0;
+	East->OnLevelShown.AddLambda([&] { ++Shown; });
+	East->OnLevelHidden.AddLambda([&] { ++Hidden; });
+	West->SetShouldBeVisible(true);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(East->GetCurrentState(), EState::Loading);
+	ASSERT_TRUE(Await(*West, EState::LoadedVisible)) << West->GetLastError();
+	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible)) << East->GetLastError();
+	EXPECT_EQ(Host->GetLevels().size(), 2u);
+	EXPECT_EQ(East->GetLoadedLevel()->GetWorld(), nullptr);
+	East->SetShouldBeVisible(true);
+	ASSERT_TRUE(Await(*East, EState::LoadedVisible));
+	ASSERT_EQ(Host->GetLevels().size(), 3u);
+	EXPECT_EQ(Host->GetLevels()[1].Get(), East->GetLoadedLevel());
+	auto* A = Cast<APointLightActor>(East->GetLoadedLevel()->FindActorByName("Marker"));
+	auto* B = Cast<APointLightActor>(West->GetLoadedLevel()->FindActorByName("Marker"));
+	ASSERT_TRUE(A && B && A != B);
+	ASSERT_NE(A->GetLevel()->GetOuter(), B->GetLevel()->GetOuter());
+	EXPECT_EQ(A->GetActorTransform().Translation.x, 12);
+	EXPECT_EQ(B->GetActorTransform().Translation.x, 102);
+	auto* Placed = Host->SpawnActor<ACameraActor>(FActorSpawnParameters{.OverrideLevel = B->GetLevel()});
+	ASSERT_NE(Placed, nullptr);
+	EXPECT_EQ(Placed->GetActorTransform().Translation.x, 100);
+	ASSERT_TRUE(Placed->SetActorLocation({120, 0, 0}));
+	EXPECT_EQ(Placed->GetRootComponent()->GetRelativeTransform().Translation.x, 20);
+	auto* Source = East->WorldAsset.Get();
+	ASSERT_NE(Source, nullptr);
+	EXPECT_EQ(Source->GetPersistentLevel()->FindActorByName("Marker")->GetActorTransform().Translation.x, 2);
+	EXPECT_EQ(Scene.Lights.size(), 2u);
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 2u);
+	Host->BeginPlay();
+	EXPECT_TRUE(A->HasBegunPlay() && B->HasBegunPlay());
+	int EastCalls = 0, WestCalls = 0;
+	auto EastTimer = Host->GetTimerManager().SetTimerForObject(A, 1, [&](DObject&) { ++EastCalls; });
+	auto WestTimer = Host->GetTimerManager().SetTimerForObject(B, 1, [&](DObject&) { ++WestCalls; });
+	East->SetShouldBeVisible(false);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(East->GetCurrentState(), EState::LoadedNotVisible);
+	EXPECT_EQ(East->GetLoadedLevel(), A->GetLevel());
+	EXPECT_FALSE(A->HasBegunPlay());
+	EXPECT_TRUE(B->HasBegunPlay());
+	EXPECT_FALSE(Host->GetTimerManager().IsTimerActive(EastTimer));
+	EXPECT_TRUE(Host->GetTimerManager().IsTimerActive(WestTimer));
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
+	EXPECT_EQ(Scene.Lights.size(), 1u);
+	EXPECT_TRUE(Scene.Lights.contains(B->GetLightComponent()));
+	East->SetShouldBeVisible(true);
+	Host->UpdateLevelStreaming();
+	EXPECT_TRUE(A->HasBegunPlay());
+	EXPECT_EQ(A->GetActorTransform().Translation.x, 12);
+	EXPECT_EQ(Shown, 2);
+	TWeakObjectPtr<AActor> OldA(A);
+	East->SetShouldBeLoaded(false);
+	Host->UpdateLevelStreaming();
+	EXPECT_FALSE(East->IsLevelLoaded());
+	EXPECT_EQ(Hidden, 2);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(OldA.IsValid());
+	EXPECT_EQ(B, West->GetLoadedLevel()->FindActorByName("Marker"));
+	Host->Tick({.DeltaSeconds = 1});
+	EXPECT_EQ(WestCalls, 1);
+	EXPECT_EQ(EastCalls, 0);
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
+
+	// Fail after the renderer has observed the light. The partially mounted copy must unwind.
+	Scene.AfterAddLight = [] { throw std::runtime_error("Registration injection"); };
+	East->SetShouldBeLoaded(true);
+	ASSERT_TRUE(Await(*East, EState::FailedToLoad));
+	EXPECT_NE(East->GetLastError().find("Registration injection"), std::string::npos);
+	EXPECT_FALSE(East->IsLevelLoaded());
+	EXPECT_EQ(Host->GetLevels().size(), 2u);
+	EXPECT_EQ(Scene.Lights.size(), 1u);
+	Scene.AfterAddLight = [&] { East->SetShouldBeLoaded(false); };
+	East->SetShouldBeLoaded(true);
+	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible));
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(East->GetCurrentState(), EState::Unloaded);
+	EXPECT_EQ(Shown, 2);
+	Scene.AfterAddLight = {};
+	East->SetShouldBeLoaded(true);
+	ASSERT_TRUE(Await(*East, EState::LoadedVisible)) << East->GetLastError();
+	EXPECT_EQ(Shown, 3);
+	EXPECT_TRUE(B->HasBegunPlay());
+	EXPECT_EQ(Scene.Lights.size(), 2u);
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 2u);
+
+	FPackagePath Missing;
+	ASSERT_TRUE(FPackagePath::TryCreate("/StreamedInstances/Missing", Missing));
+	auto* MissingEntry = AddEntry("Missing", 0);
+	MissingEntry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Missing);
+	ASSERT_TRUE(Await(*MissingEntry, EState::FailedToLoad));
+	EXPECT_FALSE(MissingEntry->GetLastError().empty());
+	MissingEntry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	MissingEntry->SetShouldBeLoaded(true);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(MissingEntry->GetCurrentState(), EState::Loading);
+	ASSERT_TRUE(Host->RequestLevelTransition(nullptr, false));
+	Host->Tick({.DeltaSeconds = 0});
+	ProcessAsyncLoading();
+	Host->UpdateLevelStreaming();
+	EXPECT_TRUE(Host->GetLevels().empty());
+	EXPECT_FALSE(MissingEntry->IsLevelLoaded());
+	EXPECT_EQ(Scene.Lights.size(), 0u);
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 0u);
+	Host->CleanupWorld();
+	Host.Reset();
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
 }

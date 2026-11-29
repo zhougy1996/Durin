@@ -104,7 +104,7 @@ namespace Durin
 			throw std::runtime_error("Component or Actor retired during creation.");
 		auto* Level = Cast<DLevel>(GetOuter());
 		auto* World = Level ? Level->GetWorld() : nullptr;
-		if (World && World->GetCurrentLevel() == Level && Level->ContainsActor(this)) Component->RegisterComponent();
+		if (World && World->ContainsActor(this)) Component->RegisterComponent();
 		if (!IsValid(Component) || Component->IsBeingDestroyed() || !OwnsComponent(Component) || IsBeingDestroyed())
 			throw std::runtime_error("Component or Actor retired during registration.");
 		if (PlayState == EActorPlayState::BeginningPlay || PlayState == EActorPlayState::Playing) Component->DispatchBeginPlay();

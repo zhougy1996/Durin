@@ -109,16 +109,16 @@ namespace Durin
 
 	auto DLevel::SpawnActor(DClass* ActorClass, FName InName, ESpawnActorNameMode NameMode) -> AActor*
 	{
-		return SpawnActorInternal(ActorClass, InName, true, NameMode);
+		if (OwningWorld)
+			return OwningWorld->SpawnActor(ActorClass, FActorSpawnParameters{.Name = InName, .OverrideLevel = this, .NameMode = NameMode});
+		if (bStreamingInstance) return nullptr;
+		return SpawnActorInternal(ActorClass, InName, true, NameMode, nullptr);
 	}
 
-	auto DLevel::SpawnActorDeferredPlay(DClass* ActorClass, FName InName) -> AActor*
+	auto DLevel::SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode, AActor* Owner) -> AActor*
 	{
-		return SpawnActorInternal(ActorClass, InName, false);
-	}
-
-	auto DLevel::SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode) -> AActor*
-	{
+		auto* SpawnWorld = OwningWorld;
+		const uint64 SpawnBinding = WorldBindingSerial;
 		if (OwningWorld && OwningWorld->IsEndingPlay()) return nullptr;
 		if (!CanConstructObjectOfClass(ActorClass, AActor::StaticClass())) return nullptr;
 		DObjectForceRegistration(ActorClass);
@@ -132,11 +132,17 @@ namespace Durin
 #endif
 		AActor* Actor = NewObject<AActor>(ActorClass, this, Name, Flags);
 		if (!Actor) return nullptr;
+		Actor->GameplayOwner = Owner;
+		RefreshInstanceTransform(*Actor);
 		Actor->SetInitialActorLabel(MakeUniqueActorLabel(RequestedName.ToString()));
 		Actors.emplace_back(Actor);
-		if (!Actor->RerunConstructionScripts())
+		if (!Actor->RerunConstructionScripts()
+			|| (SpawnWorld && (SpawnBinding != WorldBindingSerial || SpawnWorld->ResolveSpawnLevel({.OverrideLevel = this, .Owner = Owner}) != this)))
 		{
-			Actors.pop_back();
+			Actor->UnregisterTickFunction();
+			for (const auto& Component : Actor->GetComponentsSnapshot())
+				if (Component && Component->IsRegistered()) Component->UnregisterComponent();
+			std::erase_if(Actors, [Actor](const auto& Entry) { return Entry.Get() == Actor; });
 			MarkObjectHierarchyAsGarbage(Actor);
 			return nullptr;
 		}
@@ -370,6 +376,14 @@ namespace Durin
 #endif
 		ActivateActor(Actor);
 		MarkPackageDirty();
+	}
+
+	auto DLevel::RefreshInstanceTransform(AActor& Actor) -> void
+	{
+		if (!InstanceTransform) return;
+		for (const auto& Component : Actor.GetComponentsSnapshot())
+			if (auto* Scene = Cast<DSceneComponent>(Component.Get()); Scene && !Scene->GetAttachParent())
+				Scene->UpdateComponentToWorld();
 	}
 
 	auto DLevel::ActivateActor(AActor* Actor) -> void

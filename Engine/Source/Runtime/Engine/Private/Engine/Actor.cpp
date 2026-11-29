@@ -27,6 +27,11 @@ namespace Durin
 		InitializeDefaults();
 	}
 
+	auto AActor::GetLevel() const -> DLevel*
+	{
+		return Cast<DLevel>(GetOuter());
+	}
+
 	auto AActor::IsOverlappingActor(const AActor* OtherActor) const -> bool
 	{
 		if (!OtherActor) return false;
@@ -436,7 +441,13 @@ namespace Durin
 		}
 
 		PlayState = EActorPlayState::BeginningPlay;
-		BeginPlay();
+		try { BeginPlay(); }
+		catch (...)
+		{
+			// The callback stack has unwound. Rollback may now route EndPlay.
+			PlayState = EActorPlayState::Playing;
+			throw;
+		}
 		if (PlayState == EActorPlayState::BeginningPlay)
 		{
 			PlayState = EActorPlayState::Playing;
@@ -475,7 +486,8 @@ namespace Durin
 			for (const auto& Component : GetComponentsSnapshot())
 				if (Component) Timers.ClearAllTimersForObject(Component.Get());
 		}
-		EndPlay();
+		try { EndPlay(); }
+		catch (...) { PlayState = EActorPlayState::NotBegun; throw; }
 		if (PlayState == EActorPlayState::EndingPlay) PlayState = EActorPlayState::NotBegun;
 
 		if (DestructionState == EActorDestructionState::Requested)

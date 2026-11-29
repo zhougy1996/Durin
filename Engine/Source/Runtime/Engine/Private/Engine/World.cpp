@@ -146,13 +146,14 @@ namespace Durin
 			EndPlayInternal();
 			return PlayFailure("Subsystem BeginPlay interrupted play.");
 		}
-		const std::vector<TObjectPtr<AActor>> Actors = CapturedLevel->GetActors();
+		std::vector<TObjectPtr<AActor>> Actors;
+		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		for (const TObjectPtr<AActor>& Actor : Actors)
 		{
 			if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay || CurrentLevel.Get() != CapturedLevel) break;
 			if (Actor
 				&& !Actor->IsPendingKill()
-				&& Actor->GetOuter() == CapturedLevel
+				&& ContainsActor(Actor.Get())
 				&& !Actor->IsBeingDestroyed()
 				&& !Actor->HasBegunPlay())
 			{
@@ -199,6 +200,7 @@ namespace Durin
 			|| ScaledDelta > std::numeric_limits<float>::max()) return;
 		const float GameplayDelta = static_cast<float>(ScaledDelta);
 		ProcessPendingLevelTransition();
+		UpdateLevelStreaming();
 		if (!CanDispatchSubsystems()) return;
 		FOperationScope OperationScope(*this, EOperation::Ticking);
 		DLevel* CapturedLevel = CurrentLevel.Get();
@@ -225,15 +227,20 @@ namespace Durin
 		// Registry cleanup must precede the operation scope applying stop requests.
 		struct FTickFrameScope
 		{
-			FTickRegistry* Registry;
-			~FTickFrameScope() { if (Registry) Registry->EndFrame(); }
+			std::span<const TObjectPtr<DLevel>> Started;
+			~FTickFrameScope() { for (const auto& Level : Started) Level->TickRegistry.EndFrame(); }
 		};
-		if (bGameplay) CapturedLevel->TickRegistry.StartFrame(GameplayDelta);
-		const FTickFrameScope FrameScope{bGameplay ? &CapturedLevel->TickRegistry : nullptr};
+		FTickFrameScope FrameScope;
+		if (bGameplay)
+			for (const auto& Level : Levels)
+			{
+				Level->TickRegistry.StartFrame(GameplayDelta);
+				FrameScope.Started = std::span(Levels).first(FrameScope.Started.size() + 1);
+			}
 		for (const ETickingGroup Group : {ETickingGroup::PrePhysics, ETickingGroup::Physics, ETickingGroup::PostPhysics})
 		{
 			if (!CanContinueFrame()) break;
-			if (bGameplay && !CapturedLevel->TickRegistry.RunTickGroup(Group)) break;
+			if (!std::ranges::all_of(FrameScope.Started, [Group](const auto& Level) { return Level->TickRegistry.RunTickGroup(Group); })) break;
 			if (bGameplay && Group == ETickingGroup::Physics && CanContinueFrame()) DispatchOverlapNotifications();
 		}
 		if (bGameplay && CanContinueTicking(CapturedLevel)) Timers.Dispatch();
@@ -249,7 +256,7 @@ namespace Durin
 	auto DWorld::CanContinueTicking(const DLevel* Level) const -> bool
 	{
 		return CanDispatchSubsystems() && HasBegunPlay()
-			&& CurrentLevel.Get() == Level;
+			&& Level && Level->GetWorld() == this;
 	}
 
 	auto DWorld::EndPlay() -> void
@@ -266,7 +273,7 @@ namespace Durin
 		if (PlayState == EWorldPlayState::Stopped || PlayState == EWorldPlayState::EndingPlay) return;
 		DLevel* CapturedLevel = CurrentLevel.Get();
 		std::vector<TObjectPtr<AActor>> Actors;
-		if (CapturedLevel) Actors = CapturedLevel->GetActors();
+		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		PlayState = EWorldPlayState::EndingPlay;
 		PendingOverlapNotifications.clear();
 		Timers.Reset();
@@ -277,7 +284,7 @@ namespace Durin
 			if (PlayState != EWorldPlayState::EndingPlay || CurrentLevel.Get() != CapturedLevel) break;
 			if (*It
 				&& !(*It)->IsPendingKill()
-				&& (*It)->GetOuter() == CapturedLevel
+				&& ContainsActor(It->Get())
 				&& !(*It)->IsBeingDestroyed()
 				&& (*It)->HasBegunPlay())
 			{
@@ -321,7 +328,7 @@ namespace Durin
 		APlayerStart* PlayerStart = GameMode->ChoosePlayerStart(*this);
 		if (!PlayerStart || !CurrentLevel->ContainsActor(PlayerStart))
 			return RestartFailure(EPlayerRestartError::MissingPlayerStart, "The active level has no valid player start.");
-		auto* Pawn = Cast<APawn>(CurrentLevel->SpawnActorDeferredPlay(PawnClass, "DefaultPawn"));
+		auto* Pawn = Cast<APawn>(SpawnActorInternal(PawnClass, {.Name = "DefaultPawn"}, false));
 		if (!Pawn) return RestartFailure(EPlayerRestartError::PawnSpawnFailed, "Could not spawn the replacement pawn.");
 		GameplaySession->RuntimeActors.emplace_back(Pawn);
 		if (!Pawn->SetActorTransform(PlayerStart->GetActorTransform()))

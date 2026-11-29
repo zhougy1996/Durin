@@ -11,6 +11,24 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
 
+namespace Durin
+{
+	// Stage 1 tests membership independently of streaming IO and component activation.
+	struct FWorldLevelTestAccess
+	{
+		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); }
+		static void Detach(DWorld& World, DLevel* Level)
+		{
+			World.RemoveLevelMembership(Level);
+			Level->SetOwningWorld(nullptr);
+		}
+		static AActor* SpawnDeferred(DWorld& World, DClass* Type, const FActorSpawnParameters& Params)
+		{
+			return World.SpawnActorInternal(Type, Params, false);
+		}
+	};
+}
+
 namespace
 {
 	class FNativeConstructionTestActor final : public Durin::AActor
@@ -31,6 +49,7 @@ namespace
 		bool bReconstructOnBeginPlay = false, bOutputStableDuringBeginPlay = false;
 		bool bRequestAgain = false;
 		uint32 ConstructionCalls = 0;
+		static inline std::function<void()> NextConstruction;
 		Durin::AActor* OtherActorToEdit = nullptr;
 		std::optional<Durin::FVector3> ConstructionLocation;
 
@@ -49,6 +68,7 @@ namespace
 		auto OnConstruction(const Durin::FTransform&) -> void override
 		{
 			++ConstructionCalls;
+			if (auto Callback = std::exchange(NextConstruction, {})) Callback();
 			if (OtherActorToEdit) OtherActorToEdit->SetActorLabel("Edited during construction");
 			Acquired.clear();
 			OwnedDuringConstruction.clear();
@@ -93,6 +113,137 @@ namespace
 	{
 		return {"TestGenerated", Durin::FGuid(0x44555249, 0x4E47454E, 0, Value)};
 	}
+}
+
+TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
+{
+	using namespace Durin;
+	auto* Host = CreateEmptyWorld();
+	auto* Root = Host->InitializePersistentLevel();
+	ASSERT_TRUE(Host->SetCurrentLevel(Root));
+	auto* Child = NewObject<DLevel>(Host, "RoomInstance");
+	FWorldLevelTestAccess::Attach(*Host, Child);
+	ASSERT_EQ(Host->GetLevels().size(), 2u);
+	EXPECT_EQ(Host->GetLevels().front().Get(), Root);
+
+	auto* Owner = Child->SpawnActor<ACameraActor>("Camera");
+	ASSERT_NE(Owner, nullptr);
+	FActorSpawnParameters Params;
+	Params.Name = "Shared";
+	Params.NameMode = ESpawnActorNameMode::RequiredReturnNull;
+	auto* PersistentActor = Host->SpawnActor<AActor>(Params);
+	ASSERT_NE(PersistentActor, nullptr);
+	EXPECT_EQ(PersistentActor->GetLevel(), Root);
+	Params.Owner = Owner;
+	auto* ChildActor = Host->SpawnActor(AActor::StaticClass(), Params);
+	ASSERT_NE(ChildActor, nullptr);
+	EXPECT_EQ(ChildActor->GetOuter(), Child);
+	EXPECT_EQ(ChildActor->GetOwner(), Owner);
+	EXPECT_TRUE(Child->ContainsActor(ChildActor));
+	EXPECT_EQ(Host->SpawnActor<AActor>(Params), nullptr);
+	Params.Name = "Reward";
+	Params.OverrideLevel = Root;
+	auto* Reward = FWorldLevelTestAccess::SpawnDeferred(*Host, AActor::StaticClass(), Params);
+	ASSERT_NE(Reward, nullptr);
+	EXPECT_EQ(Reward->GetLevel(), Root);
+	EXPECT_EQ(Reward->GetOwner(), Owner);
+	Params.Name = "Available";
+	auto* Foreign = CreateWorld();
+	Params.Owner = Foreign->SpawnActor<AActor>();
+	ASSERT_NE(Params.Owner, nullptr);
+	EXPECT_EQ(Host->SpawnActor<AActor>(Params), nullptr);
+	Params.Owner = Owner;
+	Params.OverrideLevel = Foreign->GetCurrentLevel();
+	EXPECT_EQ(Host->SpawnActor<AActor>(Params), nullptr);
+	ASSERT_TRUE(Child->DestroyActor(Owner));
+	EXPECT_EQ(Reward->GetOwner(), nullptr);
+	Params.OverrideLevel = Root;
+	EXPECT_EQ(Host->SpawnActor<AActor>(Params), nullptr);
+	Params.Owner = ChildActor;
+	auto* Survivor = Host->SpawnActor<AActor>(Params);
+	ASSERT_NE(Survivor, nullptr);
+	EXPECT_EQ(Survivor->GetOwner(), ChildActor);
+	Params.Name = "Deferred";
+	auto TestClass = MakeNativeConstructionTestClass();
+	FNativeConstructionTestActor::NextConstruction = [Host, Child] {
+		FWorldLevelTestAccess::Detach(*Host, Child);
+		FWorldLevelTestAccess::Attach(*Host, Child);
+	};
+	Params.Owner = nullptr;
+	Params.OverrideLevel = Child;
+	EXPECT_EQ(FWorldLevelTestAccess::SpawnDeferred(*Host, TestClass.get(), Params), nullptr);
+	EXPECT_EQ(Child->FindActorByName(Params.Name), nullptr);
+	EXPECT_EQ(Survivor->GetOwner(), nullptr);
+	FWorldLevelTestAccess::Detach(*Host, Child);
+	Params.Owner = nullptr;
+	Params.OverrideLevel = Child;
+	EXPECT_EQ(FWorldLevelTestAccess::SpawnDeferred(*Host, AActor::StaticClass(), Params), nullptr);
+	EXPECT_EQ(Child->SpawnActor<AActor>("Retired"), nullptr);
+	EXPECT_EQ(Root->GetActors().size(), 3u);
+	EXPECT_EQ(Child->GetActors().size(), 1u);
+	EXPECT_TRUE(Host->SetCurrentLevel(nullptr, false));
+	EXPECT_TRUE(Host->GetLevels().empty());
+	MarkObjectHierarchyAsGarbage(Host);
+	MarkObjectHierarchyAsGarbage(Foreign);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Directory = Testing::GetTestWorkDirectory() / "StreamingMaps";
+	Testing::RegisterMountPointForTests("/StreamingMaps/", Directory.generic_string() + "/");
+	FPackagePath HostPath, ChildPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/StreamingMaps/Host", HostPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/StreamingMaps/Room", ChildPath));
+	DWorld* Host = nullptr;
+	DWorld* Room = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(HostPath, Host));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Room));
+	ASSERT_NE(Host->GetPersistentLevel()->SpawnActor<ACameraActor>("Marker"), nullptr);
+	ASSERT_NE(Room->GetPersistentLevel()->SpawnActor<APointLightActor>("Marker"), nullptr);
+	auto* East = NewObject<DLevelStreaming>(Host, "East");
+	East->WorldAsset = Room;
+	East->InitialTarget = ELevelPlacementTarget::Visible;
+	ASSERT_TRUE(Host->AddStreamingLevel(East));
+	auto* West = NewObject<DLevelStreaming>(Host, "West");
+	West->WorldAsset = Room;
+	West->LevelTransform.Translation = {100.0, 0.0, 0.0};
+	West->InitialTarget = ELevelPlacementTarget::LoadedHidden;
+	const auto WestId = West->InstanceId;
+	West->InstanceId = East->InstanceId;
+	EXPECT_FALSE(Host->AddStreamingLevel(West));
+	West->InstanceId = WestId;
+	ASSERT_TRUE(Host->AddStreamingLevel(West));
+	EXPECT_FALSE(Room->AddStreamingLevel(East));
+	ASSERT_TRUE(SavePackage(Room->GetPackage()));
+	ASSERT_TRUE(SavePackage(Host->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(HostPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(ChildPath));
+	Host = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(HostPath));
+	ASSERT_NE(Host, nullptr);
+	const auto& Entries = Host->GetStreamingLevels();
+	ASSERT_EQ(Entries.size(), 2u);
+	ASSERT_TRUE(Entries[0] && Entries[1]);
+	EXPECT_EQ(Entries[0]->GetOuter(), Host);
+	EXPECT_EQ(Entries[0]->InitialTarget, ELevelPlacementTarget::Visible);
+	EXPECT_EQ(Entries[1]->InitialTarget, ELevelPlacementTarget::LoadedHidden);
+	EXPECT_EQ(Entries[1]->InstanceId, WestId);
+	EXPECT_NE(Entries[0]->InstanceId, WestId);
+	EXPECT_EQ(Entries[1]->LevelTransform.Translation.x, 100.0);
+	EXPECT_EQ(Entries[0]->WorldAsset.ToSoftObjectPath(), Testing::MakePackageLeafAssetObjectPathForTests(ChildPath));
+	EXPECT_EQ(Entries[0]->WorldAsset, Entries[1]->WorldAsset);
+	EXPECT_EQ(Entries[1]->GetLoadedLevel(), nullptr);
+	EXPECT_TRUE(Host->GetLevels().empty());
+	EXPECT_EQ(FindResidentPackage(ChildPath), nullptr);
+	EXPECT_NE(Cast<ACameraActor>(Host->GetPersistentLevel()->FindActorByName("Marker")), nullptr);
+	Room = Entries[0]->WorldAsset.LoadSynchronous();
+	ASSERT_NE(Room, nullptr);
+	EXPECT_TRUE(Room->GetStreamingLevels().empty());
+	EXPECT_NE(Cast<APointLightActor>(Room->GetPersistentLevel()->FindActorByName("Marker")), nullptr);
+	EXPECT_TRUE(UnloadPackage(HostPath));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(ChildPath));
 }
 
 TEST(FWorldTests, ReflectedClassNamesSeparateIdentityDisplayAndObjectDefaults)

@@ -1,4 +1,5 @@
 #include "Engine/World.h"
+#include "Logging/LogMacros.h"
 #include "Engine/Engine.h"
 #include "WorldOperation.h"
 
@@ -11,6 +12,7 @@
 #include "ComponentReregisterContext.h"
 #include "ScopedSuspendRerunConstructionScripts.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/Actor.h"
@@ -39,10 +41,43 @@ namespace Durin
 		return PersistentLevel.Get();
 	}
 
+	DLevelStreaming::DLevelStreaming(const FObjectInitializer& Initializer)
+		: Super(Initializer), InstanceId(Initializer.Purpose == EObjectConstructionPurpose::RuntimeObject ? FGuid::NewGuid() : FGuid{})
+	{
+	}
+
+	namespace
+	{
+		auto IsValidPlacement(const DWorld& Host, const DLevelStreaming* Entry) -> bool
+		{
+			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->InstanceId.IsValid()) return false;
+			const auto& Path = Entry->WorldAsset.ToSoftObjectPath();
+			return Path.IsTopLevelAsset() && Path.ToString() != Host.GetObjectPath()
+				&& Entry->InitialTarget <= ELevelPlacementTarget::Visible;
+		}
+	}
+
+	auto DWorld::AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool
+	{
+		if (!IsValidPlacement(*this, StreamingLevel) || std::ranges::any_of(StreamingLevels,
+			[&](const auto& Existing) { return Existing && Existing->InstanceId == StreamingLevel->InstanceId; })) return false;
+		Modify();
+		StreamingLevels.emplace_back(StreamingLevel);
+		MarkPackageDirty();
+		return true;
+	}
+
 	auto DWorld::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
 		const auto* Package = Cast<DPackage>(GetOuter());
+		std::unordered_set<FGuid> InstanceIds;
+		for (const auto& Placement : StreamingLevels)
+		{
+			if (!IsValidPlacement(*this, Placement.Get()) || !InstanceIds.insert(Placement->InstanceId).second)
+				return RejectLoadedObjectGraph(Placement ? Placement->GetObjectPath() : GetObjectPath(),
+					"Streaming level requires a unique instance ID, host Outer, external map path and valid initial target.");
+		}
 		if (!PersistentLevel && (!Package || !Package->IsAssetPackage())) return {};
 		if (!PersistentLevel || PersistentLevel->GetOuter() != this || PersistentLevel->GetFName() != FName("PersistentLevel"))
 			return RejectLoadedObjectGraph(GetObjectPath(), "Map World requires an owned PersistentLevel.");
@@ -132,12 +167,49 @@ namespace Durin
 
 	auto DWorld::SpawnActor(DClass* ActorClass, FName InName, ESpawnActorNameMode NameMode) -> AActor*
 	{
-		return CurrentLevel ? CurrentLevel->SpawnActor(ActorClass, InName, NameMode) : nullptr;
+		return SpawnActor(ActorClass, FActorSpawnParameters{.Name = InName, .NameMode = NameMode});
+	}
+
+	auto DWorld::ResolveSpawnLevel(const FActorSpawnParameters& Parameters) const -> DLevel*
+	{
+		if (bShutdownRequested || IsEndingPlay()) return nullptr;
+		auto IsActive = [this](DLevel* Level) {
+			return Level && std::ranges::any_of(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; })
+				&& IsValid(Level) && Level->GetWorld() == this;
+		};
+		// The attached root is the map's persistent level, or its legacy travel/preview replacement.
+		DLevel* Destination = PersistentLevel && PersistentLevel->GetWorld() == this ? PersistentLevel.Get() : CurrentLevel.Get();
+		if (AActor* Owner = Parameters.Owner)
+		{
+			if (!IsValid(Owner) || Owner->IsBeingDestroyed()) return nullptr;
+			Destination = Owner->GetLevel();
+			if (!IsActive(Destination) || !Destination->ContainsActor(Owner)) return nullptr;
+		}
+		if (Parameters.OverrideLevel) Destination = Parameters.OverrideLevel;
+		return IsActive(Destination) ? Destination : nullptr;
+	}
+
+	auto DWorld::SpawnActor(DClass* ActorClass, const FActorSpawnParameters& Parameters) -> AActor*
+	{
+		return SpawnActorInternal(ActorClass, Parameters, true);
+	}
+
+	auto DWorld::SpawnActorInternal(DClass* ActorClass, const FActorSpawnParameters& Parameters, bool bDispatchBeginPlay) -> AActor*
+	{
+		auto* Level = ResolveSpawnLevel(Parameters);
+		if (!Level)
+		{
+			if (Parameters.OverrideLevel || Parameters.Owner)
+				DURIN_WARN("Cannot spawn Actor '{}': the requested level or owner is unavailable in this World.", Parameters.Name.ToString());
+			return nullptr;
+		}
+		return Level->SpawnActorInternal(ActorClass, Parameters.Name, bDispatchBeginPlay, Parameters.NameMode, Parameters.Owner);
 	}
 
 	auto DWorld::DestroyActor(AActor* Actor) -> bool
 	{
-		return CurrentLevel && CurrentLevel->DestroyActor(Actor);
+		auto* Level = Actor && GDObjectArray.Contains(Actor) ? Actor->GetLevel() : nullptr;
+		return Level && Level->GetWorld() == this && Level->DestroyActor(Actor);
 	}
 
 	auto DWorld::DestroyAllActors() -> void
@@ -147,7 +219,9 @@ namespace Durin
 
 	auto DWorld::ContainsActor(const AActor* Actor) const -> bool
 	{
-		return CurrentLevel && CurrentLevel->ContainsActor(Actor);
+		auto* Level = IsValid(Actor) ? Actor->GetLevel() : nullptr;
+		return Level && Level->GetWorld() == this && std::ranges::contains(Levels, Level, &TObjectPtr<DLevel>::Get)
+			&& Level->ContainsActor(Actor);
 	}
 
 	auto DWorld::FindActorByName(FName Name) const -> AActor*
@@ -168,6 +242,23 @@ namespace Durin
 		return SetCurrentLevelInternal(Level, bDestroyPreviousOwnedLevel);
 	}
 
+	auto DWorld::AddLevelMembership(DLevel* Level) -> void
+	{
+		require(Level && !Level->GetWorld());
+		Level->bStreamingInstance = Level != CurrentLevel.Get();
+		Level->SetOwningWorld(this);
+		Levels.emplace_back(Level);
+	}
+
+	auto DWorld::RemoveLevelMembership(DLevel* Level) -> void
+	{
+		for (const auto& Active : Levels)
+			for (const auto& Actor : Active->GetActors())
+				if (Actor && (Active.Get() == Level || (Actor->GetOwner() && Actor->GetOwner()->GetLevel() == Level)))
+					Actor->GameplayOwner.Reset();
+		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
+	}
+
 	auto DWorld::SetCurrentLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
@@ -184,6 +275,8 @@ namespace Durin
 		TStrongObjectPtr<DLevel> PreviousGuard(Previous);
 		if (Previous)
 		{
+			RetireStreamingLevels();
+			RemoveLevelMembership(Previous);
 			for (const TObjectPtr<AActor>& Actor : Previous->GetActors())
 			{
 				if (auto* Controller = Cast<AController>(Actor.Get())) Controller->UnPossess();
@@ -209,7 +302,7 @@ namespace Durin
 		LevelResidency.reset();
 		if (Level)
 		{
-			Level->SetOwningWorld(this);
+			AddLevelMembership(Level);
 			Subsystems.LevelChanged(*Level, true);
 			const std::vector<TObjectPtr<AActor>> Actors = Level->GetActors();
 			for (const TObjectPtr<AActor>& Actor : Actors)
@@ -262,9 +355,9 @@ namespace Durin
 		std::vector<std::unique_ptr<FScopedSuspendRerunConstructionScripts>> Suspensions;
 		FOperationScope OperationScope(*this, EOperation::ChangingScene);
 		std::vector<TObjectPtr<DActorComponent>> RegisteredComponents;
-		if (CurrentLevel)
+		for (const auto& Level : Levels)
 		{
-			for (const TObjectPtr<AActor>& Actor : CurrentLevel->GetActors())
+			for (const TObjectPtr<AActor>& Actor : Level->GetActors())
 			{
 				if (!Actor) continue;
 				Suspensions.push_back(std::make_unique<FScopedSuspendRerunConstructionScripts>(*Actor));

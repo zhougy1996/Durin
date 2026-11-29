@@ -28,7 +28,7 @@ namespace Durin
 					if (!World.ContainsActor(Actor) || !Actor->HasBegunPlay()
 						|| Actor->IsEndingPlay() || Actor->IsBeingDestroyed()) return false;
 				if (auto* Level = Cast<DLevel>(Current))
-					return World.GetCurrentLevel() == Level && Level->GetWorld() == &World;
+					return Level->GetWorld() == &World;
 			}
 			return false;
 		}

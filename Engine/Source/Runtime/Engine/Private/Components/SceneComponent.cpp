@@ -36,6 +36,13 @@ namespace Durin
 
 	namespace
 	{
+		auto LevelTransform(const DSceneComponent& Component) -> const FTransform*
+		{
+			const auto* Actor = Component.GetOwner();
+			const auto* Level = Actor ? Actor->GetLevel() : nullptr;
+			return Level ? Level->GetInstanceTransform() : nullptr;
+		}
+
 		auto AreTransformsEqual(const FTransform& Left, const FTransform& Right) -> bool
 		{
 			return Left.Translation == Right.Translation
@@ -156,7 +163,8 @@ namespace Durin
 		}
 		else
 		{
-			NewRelativeTransform = InTransform;
+			const auto* Placement = LevelTransform(*this);
+			NewRelativeTransform = Placement ? FTransform::MakeRelative(InTransform, *Placement) : InTransform;
 		}
 		NewRelativeTransform.Rotation = Math::Normalize(NewRelativeTransform.Rotation);
 		if (AreTransformsEqual(RelativeTransform, NewRelativeTransform)) return;
@@ -330,7 +338,8 @@ namespace Durin
 		AttachParent = nullptr;
 		if (Rule == EDetachmentTransformRule::KeepWorld)
 		{
-			RelativeTransform = PreviousWorld;
+			const auto* Placement = LevelTransform(*this);
+			RelativeTransform = Placement ? FTransform::MakeRelative(PreviousWorld, *Placement) : PreviousWorld;
 		}
 		UpdateComponentToWorld();
 #if DURIN_WITH_EDITOR
@@ -378,7 +387,8 @@ namespace Durin
 		}
 		else
 		{
-			ComponentToWorld = RelativeTransform;
+			const auto* Placement = LevelTransform(*this);
+			ComponentToWorld = Placement ? FTransform::Combine(*Placement, RelativeTransform) : RelativeTransform;
 		}
 
 		OnUpdateTransform();

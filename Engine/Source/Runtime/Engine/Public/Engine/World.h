@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Engine/LevelStreaming.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Level.h"
@@ -23,6 +24,14 @@ namespace Durin
 	class FGameInputState;
 	class DEngine;
 	class FStreamableHandle;
+
+	struct FActorSpawnParameters
+	{
+		FName Name;
+		DLevel* OverrideLevel = nullptr;
+		AActor* Owner = nullptr;
+		ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested;
+	};
 
 	// Distinguishes editor, play-session, and standalone game world behavior.
 	enum class EWorldType : uint8
@@ -94,6 +103,10 @@ namespace Durin
 		~DWorld() override = default;
 		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
 		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
+		ENGINE_API auto UpdateLevelStreaming() -> void;
+		auto GetStreamingLevels() const -> const std::vector<TObjectPtr<DLevelStreaming>>& { return StreamingLevels; }
+		ENGINE_API auto AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool;
+		auto GetLevels() const -> const std::vector<TObjectPtr<DLevel>>& { return Levels; }
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto InitializePersistentLevel() -> DLevel*;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
@@ -117,6 +130,13 @@ namespace Durin
 		auto SpawnActor(FName InName = FName(), ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested) -> T*
 		{
 			return static_cast<T*>(SpawnActor(T::StaticClass(), InName, NameMode));
+		}
+
+		ENGINE_API auto SpawnActor(DClass* ActorClass, const FActorSpawnParameters& Parameters) -> AActor*;
+		template<typename T>
+		auto SpawnActor(const FActorSpawnParameters& Parameters) -> T*
+		{
+			return static_cast<T*>(SpawnActor(T::StaticClass(), Parameters));
 		}
 
 		ENGINE_API auto DestroyActor(AActor* Actor) -> bool;
@@ -187,6 +207,22 @@ namespace Durin
 			const FCollisionResponseParams& ResponseParams = {}) const -> bool;
 
 	private:
+		auto AdvanceStreamingLevel(DLevelStreaming& Entry) -> void;
+		auto ShowStreamingLevel(DLevelStreaming& Entry) -> void;
+		auto HideStreamingLevel(DLevelStreaming& Entry) -> void;
+		auto UnloadStreamingLevel(DLevelStreaming& Entry) -> void;
+		auto RetireStreamingLevels() -> void;
+		uint64 StreamingActivationOrder = 0;
+		DPROPERTY()
+		std::vector<TObjectPtr<DLevelStreaming>> StreamingLevels;
+
+		DPROPERTY(Transient)
+		std::vector<TObjectPtr<DLevel>> Levels;
+		ENGINE_API auto AddLevelMembership(DLevel* Level) -> void;
+		ENGINE_API auto RemoveLevelMembership(DLevel* Level) -> void;
+		friend struct FWorldLevelTestAccess;
+		auto ResolveSpawnLevel(const FActorSpawnParameters& Parameters) const -> DLevel*;
+		ENGINE_API auto SpawnActorInternal(DClass* ActorClass, const FActorSpawnParameters& Parameters, bool bDispatchBeginPlay) -> AActor*;
 		TWeakObjectPtr<DEngine> HostEngine;
 		struct FNativeGameplaySession
 		{
@@ -247,7 +283,7 @@ namespace Durin
 		FWorldSubsystemCollection Subsystems;
 		FTimerManager Timers;
 		// Structural mutation commits only between complete World operations.
-		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, ChangingScene };
+		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, ChangingScene, Streaming };
 		class FOperationScope;
 		EOperation Operation = EOperation::Idle;
 		bool bShutdownRequested = false;

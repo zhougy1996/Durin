@@ -15,6 +15,41 @@ shared object graph; `InstanceComponents` records persistent instance membership
 `ResetOwnedComponents` derives live ownership from that graph and membership.
 The Outer hierarchy provides structural containment and object paths.
 
+A World owns its serialized `DLevelStreaming` objects. Each entry in
+`GetStreamingLevels()` stores a stable instance ID, a typed soft reference to a
+source World, a level transform and an initial load/visibility target. Multiple
+entries can reference the same map. `GetLevels()` reads live scene membership.
+Attaching the persistent level adds it once. Loading the map asset alone leaves
+membership empty. Maps with no authored entries have an empty streaming list.
+
+In Game and PIE worlds, `SetShouldBeLoaded` and `SetShouldBeVisible` set independent
+game-thread targets. World Tick advances them at its next structural boundary.
+`UpdateLevelStreaming()` can advance pending work explicitly while the host is idle.
+Each entry holds its own async request and a transient duplicate of the source World.
+A hidden instance has a `GetLoadedLevel()` but no active host. Showing it attaches
+its level, registers components and routes BeginPlay when the host is playing.
+The level transform is the parent frame of unattached scene components, including
+newly spawned actors. Source and instance-relative transforms stay local to the map.
+
+Hiding retains actor identity and ends that activation interval. It removes the
+instance's ticks, bound timers, physics bodies and render registrations. Showing
+it again reuses the same objects. Unloading releases that entry's request and
+duplicate. Another entry pointing at the same source keeps its own residency.
+`GetCurrentState()`, `IsLevelLoaded()`, `IsLevelVisible()` and the loaded, shown,
+hidden and unloaded delegates expose completion. A failed request reports the map
+path and cause through `GetLastError()`. Set the load target again to retry.
+Direct child maps are supported. A source map containing streaming entries is
+rejected before activation.
+
+Gameplay code can call `World->SpawnActor<T>(Params)` with
+`FActorSpawnParameters`. `OverrideLevel` selects the destination first, followed
+by `Owner->GetLevel()`, then the persistent level. Preview hosts and legacy
+root replacements use their attached root. An owner must be a live member of the
+same host even when an override is supplied. A rejected request returns null
+before adding an actor. `Name` and `NameMode` apply in the chosen level.
+`Actor->GetLevel()` returns its structural Outer. `Actor->GetOwner()` resolves a
+weak gameplay relationship. An authored level can still create actors offline.
+
 Actor object `Name` and serialized `ActorLabel` have different contracts. Object
 names identify paths and are unique across live objects directly under the Level,
 including unpublished preparations and objects retained for Undo. Runtime and

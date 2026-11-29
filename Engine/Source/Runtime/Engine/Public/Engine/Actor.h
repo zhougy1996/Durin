@@ -5,6 +5,7 @@
 #include "EngineAPI.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Delegates/Delegate.h"
 #include "Components/SceneComponent.h"
 #include "Engine/TickFunction.h"
@@ -42,6 +43,8 @@ namespace Durin
 		ENGINE_API explicit AActor(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 		ENGINE_API ~AActor() override;
+		ENGINE_API auto GetLevel() const -> DLevel*;
+		auto GetOwner() const -> AActor* { return GameplayOwner.Get(); }
 
 		// Human-readable editor label; legacy objects without a label use their object name.
 		DFUNCTION(ScriptCallable)
@@ -195,6 +198,7 @@ namespace Durin
 		}
 
 	private:
+		TWeakObjectPtr<AActor> GameplayOwner;
 		struct FGeneratedComponentRecord
 		{
 			FActorGeneratedComponentKey Key;
@@ -267,6 +271,7 @@ namespace Durin
 		std::unique_ptr<FScopedSuspendRerunConstructionScripts> EditConstructionSuspension;
 		std::string NativeConstructionError;
 
+		friend class DWorld;
 		friend class DLevel;
 		friend class FScopedSuspendRerunConstructionScripts;
 	};

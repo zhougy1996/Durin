@@ -9,6 +9,7 @@
 
 #include "DObject/AssetPath.h"
 #include "EngineAPI.h"
+#include "Math/Transform.h"
 #include "Engine/TickFunction.h"
 
 #include "Level.gen.h"
@@ -68,17 +69,18 @@ namespace Durin
 
 		ENGINE_API auto SetPrimaryCameraActor(ACameraActor* Actor) -> bool;
 		auto GetPrimaryCameraActor() const -> ACameraActor* { return PrimaryCameraActor.Get(); }
+		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
 
 	private:
-		auto SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested) -> AActor*;
-		auto SpawnActorDeferredPlay(DClass* ActorClass, FName InName) -> AActor*;
+		auto SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode, AActor* Owner) -> AActor*;
 		auto FinishActorPublication(AActor* Actor) -> void;
+		auto RefreshInstanceTransform(AActor& Actor) -> void;
 		auto ActivateActor(AActor* Actor) -> void;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
-		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; }
+		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }
 
 		DPROPERTY()
 		std::vector<TObjectPtr<AActor>> Actors;
@@ -87,11 +89,15 @@ namespace Durin
 		TObjectPtr<ACameraActor> PrimaryCameraActor;
 
 		DWorld* OwningWorld = nullptr;
+		uint64 WorldBindingSerial = 0;
+		std::optional<FTransform> InstanceTransform;
+		bool bStreamingInstance = false;
 		std::optional<std::vector<FObjectKey>> PreUndoActors;
 		FTickRegistry TickRegistry;
 
 		friend class AActor;
 		friend class DWorld;
+		friend struct FWorldLevelTestAccess;
 		friend class FTickFunction;
 		friend class FTickRegistry;
 	};

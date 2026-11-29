@@ -185,7 +185,13 @@ namespace Durin
 		}
 
 		PlayState = EComponentPlayState::BeginningPlay;
-		BeginPlay();
+		try { BeginPlay(); }
+		catch (...)
+		{
+			// The callback stack has unwound. Rollback may now route EndPlay.
+			PlayState = EComponentPlayState::Playing;
+			throw;
+		}
 		if (PlayState == EComponentPlayState::BeginningPlay)
 		{
 			PlayState = EComponentPlayState::Playing;
@@ -214,7 +220,8 @@ namespace Durin
 		PlayState = EComponentPlayState::EndingPlay;
 		if (auto* Level = GetOwner() ? Cast<DLevel>(GetOwner()->GetOuter()) : nullptr; Level && Level->GetWorld())
 			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
-		EndPlay();
+		try { EndPlay(); }
+		catch (...) { PlayState = EComponentPlayState::NotBegun; throw; }
 		if (PlayState == EComponentPlayState::EndingPlay) PlayState = EComponentPlayState::NotBegun;
 
 		if (DestructionState == EComponentDestructionState::Requested) DestroyComponent();

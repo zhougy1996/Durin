@@ -33,6 +33,7 @@
         "Public/Engine/Actor.h",
         "Public/Engine/Engine.h",
         "Public/Engine/GameEngine.h",
+        "Public/Engine/LevelStreaming.h",
         "Public/Engine/World.h",
         "Public/Engine/WorldSubsystem.h",
         "Public/Engine/Subsystem.h",
