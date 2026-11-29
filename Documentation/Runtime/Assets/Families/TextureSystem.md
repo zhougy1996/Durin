@@ -34,7 +34,9 @@ data, payload validation, resource publication, and compilation readiness querie
 - Texture2D request assembly captures a torn-off `FTextureSource` and
   `FTexture2DBuildSettings` without reading source bytes. Cache-miss execution
   acquires `FTextureSource::FMipData` and supplies shared `Image::FImage` values
-  to the recipe. These images retain immutable decoded allocations without
+  to the recipe. Grayscale sources retain their native samples in the package.
+  The build adapter expands them to RGBA8 at the recipe boundary, preserving
+  gamma and replicating gray into RGB with opaque alpha. These images retain immutable allocations without
   retaining a texture or package-read handle. Cube recipes likewise consume
   shared decoded images through `FTextureCubeFaceImages`; their storage and
   identity boundary is described in [Cube Textures](CubeTextures.md). Volume
@@ -502,7 +504,7 @@ save workflows; the summary itself performs no mutation or source probing.
 
 | Family/source | Accepted source formats | Mip policy | Recipe result |
 | --- | --- | --- | --- |
-| Texture2D | RGBA8 | One mip generates; a supplied chain is preserved | BC1/BC3/BC5/BC7 according to settings |
+| Texture2D | RGBA8, R8 (grayscale PNG or JPEG), G16 (16-bit grayscale PNG) | One mip generates; a supplied chain is preserved | BC1/BC3/BC5/BC7 according to settings |
 | TextureCube six-face | RGBA8, six equal square slices | Generates from faces | Six matching BC face chains |
 | TextureCube long/lat | RGBA8 sRGB or finite RGBA32F linear | Source panorama is retained; projection regenerates faces | Six matching BC face chains |
 | VolumeTexture | R8, RG8, RGBA8, R16F, RGBA16F | Generates a full 3D box-filtered chain | Matching uncompressed portable format |

@@ -65,6 +65,17 @@ namespace Durin
 		return {};
 	}
 
+	auto TexturePrivate::GetTexture2DBuildInputSize(const FTextureSource& Source) -> uint64
+	{
+		const uint64 Size = Source.GetDecodedPayloadSize();
+		switch (Source.GetFormat())
+		{
+		case ETextureSourceFormat::R8_UNORM: return Size * 4;
+		case ETextureSourceFormat::G16_UNORM: return Size * 2;
+		default: return Size;
+		}
+	}
+
 	auto ValidateTexture2DBuildSource(const FTextureSource& Source)
 		-> std::expected<void, FTexture2DInputError>
 	{
@@ -73,11 +84,12 @@ namespace Durin
 		if (Source.GetKind() != ETextureSourceKind::Texture2D
 			|| Source.GetBlocks().size() != 1 || Source.GetLayers().size() != 1)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::UnsupportedShape});
-		if (Source.GetFormat() != ETextureSourceFormat::RGBA8)
+		if (Source.GetFormat() != ETextureSourceFormat::RGBA8 && Source.GetFormat() != ETextureSourceFormat::R8_UNORM
+			&& Source.GetFormat() != ETextureSourceFormat::G16_UNORM)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::UnsupportedFormat});
 		if (Source.GetWidth() > 16384 || Source.GetHeight() > 16384)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::ExcessiveResolution});
-		if (Source.GetDecodedPayloadSize() > MaximumTextureSourceBytes)
+		if (TexturePrivate::GetTexture2DBuildInputSize(Source) > MaximumTextureSourceBytes)
 			return std::unexpected(FTexture2DInputError{.Code = ETexture2DInputError::SourceBudgetExceeded});
 		return {};
 	}

@@ -18,6 +18,8 @@ namespace Durin::DerivedData { class FRequestOwner; }
 
 namespace Durin::TexturePrivate
 {
+	auto GetTexture2DBuildInputSize(const FTextureSource& Source) -> uint64;
+
 	struct FPreparedTextureCubeBuild
 	{
 		FTextureCubeCanonicalBuildInput CanonicalInput;

@@ -113,6 +113,9 @@ namespace Durin::Image
 	CORE_API auto IsRadianceHDRExtension(std::string_view Extension) -> bool;
 	[[nodiscard]] CORE_API auto DecodeImageFromMemory(FByteView EncodedBytes,
 		const FImageDecodeLimits& Limits = {}) -> std::expected<FDecodedImage, FImageDecodeError>;
+	// Preserves the native precision of opaque, single-channel PNG and JPEG sources.
+	[[nodiscard]] CORE_API auto DecodeTextureSourceFromMemory(FByteView EncodedBytes,
+		const FImageDecodeLimits& Limits = {}) -> std::expected<FDecodedImage, FImageDecodeError>;
 	[[nodiscard]] CORE_API auto DecodeImageFromFile(std::string_view FilePath,
 		const FImageDecodeLimits& Limits = {}) -> std::expected<FDecodedImage, FImageDecodeError>;
 	CORE_API auto DecodeGrayscale16PngFromMemory(

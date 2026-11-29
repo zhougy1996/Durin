@@ -66,7 +66,7 @@ namespace Durin
 			FTexturePreviewOptions Options = {}
 		) -> void;
 
-		// Upload explicitly selected source RGBA8 data (single mip).
+		// Upload explicitly selected grayscale or RGBA8 source data (single mip).
 		auto UploadSource(
 			Image::FImageView Source,
 			FTexturePreviewOptions Options = {}

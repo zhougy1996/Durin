@@ -208,7 +208,7 @@ namespace Durin::Image
 		return {};
 	}
 
-	auto DecodeImageFromMemory(FByteView EncodedBytes, const FImageDecodeLimits& Limits) -> std::expected<FDecodedImage, FImageDecodeError>
+	static auto DecodeRaster(FByteView EncodedBytes, const FImageDecodeLimits& Limits, bool PreserveGrayscale) -> std::expected<FDecodedImage, FImageDecodeError>
 	{
 		FDecodedImage OutImage;
 		int Width = 0;
@@ -240,19 +240,24 @@ namespace Durin::Image
 			return Fail(EImageDecodeError::PixelLimit);
 		}
 
-		stbi_uc* Decoded = stbi_load_from_memory(StbiBytes, EncodedSize, &Width, &Height, &Channels, STBI_rgb_alpha);
-		if (!Decoded)
-		{
-			return Fail(EImageDecodeError::InvalidImage);
-		}
-
+		const bool Png = EncodedBytes.size() >= 8 && std::memcmp(StbiBytes, "\x89PNG\r\n\x1a\n", 8) == 0;
+		const bool Jpeg = EncodedBytes.size() >= 2 && StbiBytes[0] == 0xff && StbiBytes[1] == 0xd8;
+		const bool Gray = PreserveGrayscale && Channels == 1 && (Png || Jpeg);
+		const bool Gray16 = Gray && Png && stbi_is_16_bit_from_memory(StbiBytes, EncodedSize);
+		const int RequestedChannels = Gray ? STBI_grey : STBI_rgb_alpha;
+		void* Decoded = Gray16
+			? static_cast<void*>(stbi_load_16_from_memory(StbiBytes, EncodedSize, &Width, &Height, &Channels, RequestedChannels))
+			: static_cast<void*>(stbi_load_from_memory(StbiBytes, EncodedSize, &Width, &Height, &Channels, RequestedChannels));
+		std::unique_ptr<void, decltype(&stbi_image_free)> Owner(Decoded, &stbi_image_free);
+		if (!Decoded) return Fail(EImageDecodeError::InvalidImage);
 		OutImage.Width = static_cast<uint32>(Width);
 		OutImage.Height = static_cast<uint32>(Height);
 		OutImage.SourceChannelCount = static_cast<uint8>(Channels);
-		const size_t DecodedSize = static_cast<size_t>(PixelCount * OutputChannelCount);
-		const auto* DecodedBytes = reinterpret_cast<const std::byte*>(Decoded);
+		OutImage.Format = Gray16 ? ERawImageFormat::G16 : Gray ? ERawImageFormat::G8 : ERawImageFormat::RGBA8;
+		const size_t DecodedSize = static_cast<size_t>(PixelCount) * RequestedChannels * (Gray16 ? 2 : 1);
+		const auto* DecodedBytes = static_cast<const std::byte*>(Decoded);
 		OutImage.Pixels.assign(DecodedBytes, DecodedBytes + DecodedSize);
-		stbi_image_free(Decoded);
+		if (Gray) return OutImage;
 
 		for (size_t AlphaIndex = 3; AlphaIndex < OutImage.Pixels.size(); AlphaIndex += OutputChannelCount)
 		{
@@ -263,6 +268,16 @@ namespace Durin::Image
 			}
 		}
 		return OutImage;
+	}
+
+	auto DecodeImageFromMemory(FByteView EncodedBytes, const FImageDecodeLimits& Limits) -> std::expected<FDecodedImage, FImageDecodeError>
+	{
+		return DecodeRaster(EncodedBytes, Limits, false);
+	}
+
+	auto DecodeTextureSourceFromMemory(FByteView EncodedBytes, const FImageDecodeLimits& Limits) -> std::expected<FDecodedImage, FImageDecodeError>
+	{
+		return DecodeRaster(EncodedBytes, Limits, true);
 	}
 
 	auto DecodeImageFromFile(std::string_view FilePath, const FImageDecodeLimits& Limits) -> std::expected<FDecodedImage, FImageDecodeError>

@@ -387,10 +387,15 @@ namespace Durin
 		FTexturePreviewOptions Options
 	) -> void
 	{
-		if (!Source.IsValid() || Source.GetInfo().Format != Image::ERawImageFormat::RGBA8
-			|| Source.GetInfo().Depth != 1 || Source.GetInfo().SliceCount != 1) return;
+		if (!Source.IsValid() || Source.GetInfo().Depth != 1 || Source.GetInfo().SliceCount != 1) return;
+		if (Source.GetInfo().Format == Image::ERawImageFormat::G8 || Source.GetInfo().Format == Image::ERawImageFormat::G16)
+		{
+			auto Expanded = Image::ConvertImage(Source, Image::ERawImageFormat::RGBA8, Source.GetInfo().GammaSpace);
+			if (!Expanded) return;
+			Source = Expanded->GetView();
+		}
+		if (Source.GetInfo().Format != Image::ERawImageFormat::RGBA8) return;
 		DisplayOptions = Options;
-		// Source data is always RGBA8; preview it without color-space conversion.
 		UploadPixels(EPixelFormat::RGBA8_UNORM, Source.GetInfo().Width,
 			Source.GetInfo().Height, Source.GetInfo().Width * 4, Source.GetPixels());
 	}

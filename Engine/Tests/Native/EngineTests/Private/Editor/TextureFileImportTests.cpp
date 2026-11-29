@@ -14,6 +14,7 @@
 #include "AssetTools/IAssetTools.h"
 #include "EngineTestSupport.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Threading/RunnableThread.h"
@@ -70,6 +71,77 @@ TEST(FTextureFileImportTests, RecognizesNormalVectorsButRespectsExplicitColorAnd
 	ASSERT_TRUE(Source.Init2D(Image.GetView(), 3));
 	EXPECT_EQ(InferTexture2DImportSettings("purple.png", &Source).Usage, ETextureUsage::Color);
 	EXPECT_EQ(InferTexture2DImportSettings("flat_normal.png", &Source).Usage, ETextureUsage::Normal);
+}
+
+TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSaveAndLoad)
+{
+	InitializeDObjectSystem();
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Root = Testing::GetTestWorkDirectory() / "GrayscaleImport";
+	std::filesystem::create_directories(Root / "Content");
+	Testing::RegisterMountPointForTests("/GrayscaleImport/", (Root / "Content").generic_string() + "/");
+	FScopedDerivedDataCacheRoot Cache(Root / "Ddc");
+	const auto Images = std::filesystem::path(FPaths::EngineDir()) / "Tests/Native/EngineTests/Data/Texture2DGrayscale";
+	std::string Error;
+	TextureEditor::FTextureFileImport Importer({.ReportError = [&](std::string Text) { Error = std::move(Text); }});
+	for (std::string_view Name : {"Gray8.png", "Gray8.jpg", "Gray16.png", "ColorGray.png", "GrayTransparency.png"})
+	{
+		SCOPED_TRACE(Name);
+		const bool Gray16 = Name == "Gray16.png";
+		const bool Color = Name == "ColorGray.png";
+		const bool Transparent = Name == "GrayTransparency.png";
+		FByteBuffer Expected;
+		for (uint32 I = 0; I < 256; ++I)
+		{
+			if (Gray16)
+			{
+				const uint16 Value = I == 0 ? 0 : I == 1 ? 1 : I == 2 ? 65535 : static_cast<uint16>(I * 4093);
+				const auto Bytes = std::as_bytes(std::span{&Value, 1});
+				Expected.insert(Expected.end(), Bytes.begin(), Bytes.end());
+			}
+			else
+			{
+				// The grayscale JPEG has four constant 8x8 blocks. The PNG ramp visits all 256 levels.
+				constexpr std::array<uint8, 4> JpegBlocks{17, 89, 173, 242};
+				const auto Value = std::byte(Name == "Gray8.jpg" ? JpegBlocks[(I / 128) * 2 + (I % 16) / 8]
+					: static_cast<uint8>(I * 37 + 11));
+				Expected.insert(Expected.end(), Color || Transparent ? 3 : 1, Value);
+				if (Color || Transparent) Expected.push_back(Transparent && I == 0 ? std::byte{0} : std::byte{255});
+			}
+		}
+		const auto Check = [&](const DTexture2D& Texture) {
+			const auto& Source = Texture.GetSource();
+			EXPECT_EQ(Source.GetFormat(), Gray16 ? ETextureSourceFormat::G16_UNORM
+				: Color || Transparent ? ETextureSourceFormat::RGBA8 : ETextureSourceFormat::R8_UNORM);
+			EXPECT_EQ(Source.GetSourceChannelCount(), Color ? 3 : Transparent ? 2 : 1);
+			EXPECT_EQ(Source.HasTransparency(), Transparent);
+			EXPECT_EQ(Source.GetWidth(), 16u);
+			EXPECT_EQ(Source.GetHeight(), 16u);
+			const auto Mips = Source.GetMipData();
+			ASSERT_TRUE(Mips.IsValid());
+			EXPECT_TRUE(std::ranges::equal(Mips.GetData().GetBytes(), Expected));
+		};
+		auto* Texture = Cast<DTexture2D>(Importer.ImportFile((Images / Name).generic_string(), "/GrayscaleImport/"));
+		ASSERT_NE(Texture, nullptr) << Error;
+		ASSERT_TRUE(Texture->HasPlatformData());
+		Check(*Texture);
+		const auto Identity = Texture->GetSource().GetIdentity();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Texture->GetPackage()->GetPackagePath(), Path));
+		ASSERT_TRUE(SavePackage(Texture->GetPackage()));
+		ASSERT_TRUE(UnloadPackage(Path));
+		auto* Package = LoadPackage(Path);
+		ASSERT_TRUE(Package);
+		ASSERT_EQ(Package->GetTopLevelAssets().size(), 1u);
+		Texture = Cast<DTexture2D>(Package->GetTopLevelAssets().front());
+		ASSERT_NE(Texture, nullptr);
+		Check(*Texture);
+		EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);
+		ASSERT_TRUE(UnloadPackage(Path));
+	}
 }
 
 TEST(FTextureFileImportTests, ImportsNormalSavesAndChoosesAvailableNames)

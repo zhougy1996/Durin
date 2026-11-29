@@ -491,8 +491,9 @@ namespace Durin::TextureEditor
 		FTexturePreview& Preview = *PreviewState.Preview;
 
 		const FTexturePlatformData* Platform = Texture->GetPlatformData();
-		const bool bSourceAvailable = Texture->GetSource().IsValid()
-			&& Texture->GetSource().GetFormat() == ETextureSourceFormat::RGBA8;
+		const auto Format = Texture->GetSource().GetFormat();
+		const bool bSourceAvailable = Texture->GetSource().IsValid() && (Format == ETextureSourceFormat::RGBA8
+			|| Format == ETextureSourceFormat::R8_UNORM || Format == ETextureSourceFormat::G16_UNORM);
 		const bool bPlatformAvailable = Platform && Platform->IsValid();
 		if (PreviewState.bPreviewSource && !bSourceAvailable) PreviewState.bPreviewSource = false;
 
@@ -513,7 +514,7 @@ namespace Durin::TextureEditor
 				PreviewState.bPreviewSource = true;
 			if (!bSourceAvailable) ImGui::EndDisabled();
 			if (!bSourceAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGui::SetTooltip("RGBA8 source data is unavailable.");
+				ImGui::SetTooltip("Source preview is unavailable.");
 
 			ImGui::SameLine();
 			ImGui::TextDisabled("|");
@@ -710,7 +711,7 @@ namespace Durin::TextureEditor
 			DrawInfoRow("Dimensions", FormatDimensions(Source.GetWidth(), Source.GetHeight()));
 			DrawInfoRow("Source Channels", std::format("{}", Source.GetSourceChannelCount()));
 			DrawInfoRow("Transparency", Source.HasTransparency() ? "Present" : "Opaque");
-			DrawInfoRow("Decoded Format", Source.GetFormat() == ETextureSourceFormat::RGBA8 ? "RGBA8" : "Invalid");
+			DrawInfoRow("Decoded Format", GetEnumValueDisplayName("Durin::ETextureSourceFormat", static_cast<uint64>(Source.GetFormat())));
 		}
 		else
 		{

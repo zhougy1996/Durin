@@ -75,7 +75,14 @@ namespace Durin::TexturePrivate
 					const auto Info = Mips.GetMipImage(0, 0, Index).GetInfo();
 					Metadata.WriteU32(Info.Width); Metadata.WriteU32(Info.Height);
 					Metadata.WriteU32(Info.GammaSpace == Image::EImageGammaSpace::SRGB ? 2 : Info.GammaSpace == Image::EImageGammaSpace::Linear ? 1 : 0);
-					Result.Values.push_back({std::format("Mip/{}", Index), Mips.GetMipData(0, 0, Index)});
+					auto Pixels = Mips.GetMipData(0, 0, Index);
+					if (Info.Format != Image::ERawImageFormat::RGBA8)
+					{
+						auto Expanded = Image::ConvertImage(Mips.GetMipImage(0, 0, Index), Image::ERawImageFormat::RGBA8, Info.GammaSpace);
+						if (!Expanded) return OnResolved({{}, EStatus::Error});
+						Pixels = Expanded->GetView().GetBuffer();
+					}
+					Result.Values.push_back({std::format("Mip/{}", Index), std::move(Pixels)});
 				}
 				if (Metadata.HasError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				Result.Metadata = FSharedByteBuffer::Take(Metadata.TakeBytes());

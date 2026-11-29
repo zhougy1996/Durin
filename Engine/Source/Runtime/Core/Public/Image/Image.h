@@ -123,6 +123,7 @@ namespace Durin::Image
 		uint32 Height = 0;
 		uint8 SourceChannelCount = 0;
 		bool bHasTransparency = false;
+		ERawImageFormat Format = ERawImageFormat::RGBA8;
 
 		[[nodiscard]] CORE_API auto ToImage(EImageGammaSpace GammaSpace) const -> std::expected<FImage, FImageError>;
 	};

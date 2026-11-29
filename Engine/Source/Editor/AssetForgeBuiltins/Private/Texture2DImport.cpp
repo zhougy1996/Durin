@@ -360,18 +360,16 @@ namespace Durin::AssetForge::Builtins
 	auto TranslateTexture2DSource(FByteView EncodedBytes) -> FTexture2DTranslationResult
 	{
 		FTextureSource SourceData;
-		auto Decoded = Image::DecodeImageFromMemory(EncodedBytes, {.MaximumDecodedPixels = 16384ull * 16384ull});
+		auto Decoded = Image::DecodeTextureSourceFromMemory(EncodedBytes, {.MaximumDecodedPixels = 16384ull * 16384ull});
 		if (!Decoded) return std::unexpected(Image::ToString(Decoded.error()));
 		auto DecodedImage = std::move(*Decoded);
 		if (DecodedImage.Width > 16384 || DecodedImage.Height > 16384)
 			return std::unexpected(std::format("Texture dimensions {}x{} exceed the 16384 pixel limit.",
 				DecodedImage.Width, DecodedImage.Height));
-		Image::FImage Image;
-		auto ImageResult1 = Image::FImage::TryCreate({.Width = DecodedImage.Width,
-			.Height = DecodedImage.Height, .Format = Image::ERawImageFormat::RGBA8}, std::move(DecodedImage.Pixels));
-		if (!ImageResult1) return std::unexpected(std::string("Decoded texture source data is invalid."));
-		Image = std::move(*ImageResult1);
-		if (SourceData.Init2D(Image.GetView(), DecodedImage.SourceChannelCount,
+		auto Image = Image::FImage::TryCreate({.Width = DecodedImage.Width,
+			.Height = DecodedImage.Height, .Format = DecodedImage.Format}, std::move(DecodedImage.Pixels));
+		if (!Image) return std::unexpected(std::string("Decoded texture source data is invalid."));
+		if (SourceData.Init2D(Image->GetView(), DecodedImage.SourceChannelCount,
 			DecodedImage.bHasTransparency ? 1 : 0)) return SourceData;
 		return std::unexpected(std::string("Decoded texture source data is invalid."));
 	}

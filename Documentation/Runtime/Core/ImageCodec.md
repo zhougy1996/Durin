@@ -27,8 +27,10 @@ diagnostics, and build composition. Codec extension capability does not admit a
 source to an asset workflow. Texture2D, TextureCube, and Scene each own
 an independent family source-policy predicate.
 
-LDR output is top-left-origin RGBA8 with the source channel count and derived
-transparency fact. Radiance output is top-left-origin finite nonnegative linear
+The general LDR decoder returns top-left-origin RGBA8 with the source channel
+count and transparency flag. `DecodeTextureSourceFromMemory` preserves G8 or
+G16 for single-channel PNG and G8 for grayscale JPEG. Color, grayscale with
+alpha, and PNG color-key transparency use the RGBA8 path. Radiance output is top-left-origin finite nonnegative linear
 RGB float data and accepts only `-Y height +X width`. Grayscale16 PNG output is
 top-left-origin row-major unsigned samples and requires color type 0, 16-bit
 samples, standard compression/filtering, and non-interlaced rows. All three

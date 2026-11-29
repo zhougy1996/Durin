@@ -256,7 +256,7 @@ namespace Durin::Image
 	auto FDecodedImage::ToImage(EImageGammaSpace GammaSpace) const -> std::expected<FImage, FImageError>
 	{
 		return FImage::TryCreate({.Width = Width, .Height = Height,
-			.Format = ERawImageFormat::RGBA8, .GammaSpace = GammaSpace},
+			.Format = Format, .GammaSpace = GammaSpace},
 			FByteBuffer(Pixels));
 	}
 
