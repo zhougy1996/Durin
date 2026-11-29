@@ -20,7 +20,7 @@ namespace Durin::MaterialEditor::MaterialEditing
 	// Removes every node referencing this parameter; RemoveNodes deletes individual references.
 	MATERIALEDITOR_API auto DeleteParameter(DMaterial& Material, const FGuid& ParameterId,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
-	MATERIALEDITOR_API auto PromoteConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name,
+	MATERIALEDITOR_API auto ConvertConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	struct FMaterialGraphSurfaceNodeRequest
 	{
@@ -31,9 +31,6 @@ namespace Durin::MaterialEditor::MaterialEditing
 
 	MATERIALEDITOR_API auto CanPromoteSurfaceOutput(const DMaterial& Material, EMaterialProperty Property) -> bool;
 	MATERIALEDITOR_API auto SurfaceTextureOutput(const DMaterial& Material, EMaterialProperty Property) -> std::optional<EMaterialSampleOutput>;
-	MATERIALEDITOR_API auto PromoteSurfaceOutputToParameter(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request,
-		bool bShouldTransact = true)
-		-> TMaterialGraphResult<DMaterialExpression*>;
 	MATERIALEDITOR_API auto AddTextureToSurfaceOutput(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request,
 		bool bShouldTransact = true)
 		-> TMaterialGraphResult<DMaterialExpression*>;

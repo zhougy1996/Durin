@@ -60,7 +60,6 @@ namespace Durin
 		FMaterialNumericInput FalseValue;
 		DPROPERTY()
 		FMaterialNumericInput TrueValue;
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -96,7 +95,6 @@ namespace Durin
 			return Index == 0 && Super::IsInputConnectionRequired(Index);
 		}
 #endif
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -134,7 +132,6 @@ namespace Durin
 			return Index == 0 && Super::IsInputConnectionRequired(Index);
 		}
 #endif
-		auto GetAuthoredInputCount() const -> uint32 override { return 4; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 }

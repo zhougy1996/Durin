@@ -2213,8 +2213,8 @@ TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InternalPath, Internal));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExternalPath, External));
-	ASSERT_TRUE(Internal->SetParent(Base));
-	ASSERT_TRUE(External->SetParent(Base));
+	ASSERT_TRUE(Internal->SetParentEditorOnly(Base));
+	ASSERT_TRUE(External->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	ASSERT_TRUE(SavePackage(Internal->GetPackage()));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
@@ -2267,7 +2267,7 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 
 	DMaterialInstanceConstant* External = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExternalPath, External));
-	ASSERT_TRUE(External->SetParent(Base));
+	ASSERT_TRUE(External->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
 	const auto Commit = Job.Delete({
 		.Delete = [](auto&) { return FAssetWriteResult{}; },
@@ -2424,7 +2424,7 @@ TEST_F(FContentBrowserModelTests, DeletionPreparationDoesNotLoadPackageDependenc
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-	ASSERT_TRUE(Owner->SetParent(Base));
+	ASSERT_TRUE(Owner->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 	// Unloading runs GC and can also collect the other unreferenced saved packages.
 	if (FindResidentPackage(OwnerPath)) ASSERT_TRUE(UnloadPackage(OwnerPath));
@@ -3808,7 +3808,7 @@ TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentF
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
-	ASSERT_TRUE(Owner->SetParent(Base));
+	ASSERT_TRUE(Owner->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 	ASSERT_TRUE(SavePackage(Other->GetPackage()));
@@ -5362,7 +5362,7 @@ TEST_F(FContentBrowserModelTests, DeleteReferencerInformationReportsRealOwnersAn
 	DMaterial* Base = nullptr; DMaterialInstanceConstant* Owner = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(RefPath, Owner));
-	ASSERT_TRUE(Owner->SetParent(Base));
+	ASSERT_TRUE(Owner->SetParentEditorOnly(Base));
 	FReferencerInformationList References;
 	const std::array<DObject*, 1> Roots{Base};
 	EXPECT_FALSE(FindObjectReferencers(Base, Roots, References));
@@ -5460,7 +5460,7 @@ TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnsele
 	auto* Sibling = NewObject<DMaterial>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
 	ASSERT_NE(Sibling, nullptr);
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(RefPath, Referencer));
-	ASSERT_TRUE(Referencer->SetParent(Sibling));
+	ASSERT_TRUE(Referencer->SetParentEditorOnly(Sibling));
 	ASSERT_TRUE(SavePackage(Object->GetPackage())); ASSERT_TRUE(SavePackage(Referencer->GetPackage()));
 	const std::array<DObject*, 1> Selection{Object};
 	FAssetDeleteModel Model(Selection);
@@ -5478,7 +5478,7 @@ TEST_F(FContentBrowserModelTests, DeleteModelReportsSamePackageReferencersByObje
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/InternalDiskRef", Path));
 	DMaterial* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Sibling = NewObject<DMaterialInstanceConstant>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public);
-	ASSERT_NE(Sibling, nullptr); ASSERT_TRUE(Sibling->SetParent(Object)); ASSERT_TRUE(SavePackage(Object->GetPackage()));
+	ASSERT_NE(Sibling, nullptr); ASSERT_TRUE(Sibling->SetParentEditorOnly(Object)); ASSERT_TRUE(SavePackage(Object->GetPackage()));
 	const std::array<DObject*, 1> Selection{Object};
 	FAssetDeleteModel Model(Selection);
 	while (Model.GetState() != FAssetDeleteModel::EState::Finished) Model.Tick(0.f);

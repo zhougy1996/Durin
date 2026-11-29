@@ -187,7 +187,7 @@ auto QualifyEditScheduling() -> void
 		DMaterialInstance* Child;
 		~FObjects() { MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Objects{Root, Child};
-	ASSERT_TRUE(Child->SetParent(Root));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
 	ASSERT_TRUE(Root->CompileEdits());
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Child));
@@ -736,7 +736,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	auto& Input = InputCapture.Snapshot->Input;
 
 	const auto Before = Durin::GetMaterialCompilationStatistics();
-	std::array<Durin::DMaterialInstance*, 8> Instances{};
+	std::array<Durin::DMaterialInstanceConstant*, 8> Instances{};
 	std::vector<Durin::FMaterialProgramIdentity> Identities;
 	uint32 CompatibleOwners = 0;
 	for (size_t Index = 0; Index < Instances.size(); ++Index)
@@ -745,7 +745,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 			nullptr, Durin::FName(std::format("VariantFixture{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Instances[Index] = Instance;
-		ASSERT_TRUE(Instance->SetParent(Index == 7 ? Instances[6]
+		ASSERT_TRUE(Instance->SetParentEditorOnly(Index == 7 ? Instances[6]
 			: static_cast<Durin::DMaterialInterface*>(Root)));
 		auto Properties = Root->GetStaticProperties();
 		if (Index == 1) Properties.OpacityMaskThreshold = 0.25f;
@@ -769,9 +769,9 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 			Identities.push_back(Normalized.Identity);
 		// Count complete accepted owners only after aggregate finish below.
 	}
-	ASSERT_TRUE(Instances[7]->SetParent(Instances[2]));
+	ASSERT_TRUE(Instances[7]->SetParentEditorOnly(Instances[2]));
 	EXPECT_EQ(Instances[7]->GetStaticProperties().BlendMode, Durin::EMaterialBlendMode::Masked);
-	ASSERT_TRUE(Instances[7]->SetParent(Instances[6]));
+	ASSERT_TRUE(Instances[7]->SetParentEditorOnly(Instances[6]));
 	ASSERT_TRUE(Instances[0]->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.7f));
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto After = Durin::GetMaterialCompilationStatistics();
@@ -951,7 +951,7 @@ TEST_F(FMaterialAsyncCompileTests, FailedCompilationRetiresOutputAndCanRecover)
 
 	ASSERT_TRUE(ParameterValidation);
 	auto* PendingInstance = MakeObject<Durin::DMaterialInstanceConstant>("PendingParameterEdit");
-	ASSERT_TRUE(PendingInstance->SetParent(First));
+	ASSERT_TRUE(PendingInstance->SetParentEditorOnly(First));
 	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
 	ASSERT_TRUE(PendingInstance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.2, 0.4)));
@@ -990,7 +990,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	ASSERT_NE(Root, nullptr);
 	ASSERT_NE(Root->GetAcceptedCompiledProgram(), nullptr);
 	auto* Instance = MakeObject<Durin::DMaterialInstanceConstant>("RetainedDeclarationInstance");
-	ASSERT_TRUE(Instance->SetParent(Root));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Instance));
 	ASSERT_TRUE(Root->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.65f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.9f));
@@ -1080,8 +1080,8 @@ auto QualifyInstanceCompilationStates() -> void
 	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "InstanceCompileGrandchild");
 	Scope.Objects.push_back(Child);
 	Scope.Objects.push_back(Grandchild);
-	ASSERT_TRUE(Child->SetParent(Root));
-	ASSERT_TRUE(Grandchild->SetParent(Child));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
+	ASSERT_TRUE(Grandchild->SetParentEditorOnly(Child));
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Grandchild);
 	ASSERT_TRUE(Grandchild->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_EQ(Grandchild->GetMaterialCompileDebugInfo().CompiledIdentity,
@@ -1111,12 +1111,12 @@ auto QualifyInstanceCompilationStates() -> void
 	ASSERT_TRUE(Child->SetPropertyOverrides(Overrides));
 	EXPECT_EQ(Durin::GetMaterialCompilationStatistics().AcceptedRequests, BeforeDynamic);
 	const auto ChainRevision = Grandchild->GetMaterialCompileDebugInfo().AuthoredRevision;
-	ASSERT_TRUE(Grandchild->SetParent(Root));
+	ASSERT_TRUE(Grandchild->SetParentEditorOnly(Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Grandchild));
 	EXPECT_GT(Grandchild->GetMaterialCompileDebugInfo().AuthoredRevision, ChainRevision);
 	EXPECT_EQ(Grandchild->GetMaterialCompileDebugInfo().CompiledIdentity,
 		Root->GetMaterialCompileDebugInfo().CompiledIdentity);
-	ASSERT_TRUE(Grandchild->SetParent(nullptr));
+	ASSERT_TRUE(Grandchild->SetParentEditorOnly(nullptr));
 	EXPECT_EQ(Grandchild->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Failed);
 	EXPECT_FALSE(Grandchild->GetMaterialCompileDiagnostics().empty());
 	// More than 256 consumers are accepted once, including retained hits awaiting publication.
@@ -1128,7 +1128,7 @@ auto QualifyInstanceCompilationStates() -> void
 			Durin::FName(std::format("InstanceFanout{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Fanout.push_back(Instance);
-		ASSERT_TRUE(Instance->SetParent(Root));
+		ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
 	}
 	EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Running);
 	Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Fanout.back());
@@ -1285,9 +1285,9 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_FALSE(Current.bSizeOverflow);
 
 	auto* Same = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsSame");
-	ASSERT_TRUE(Same->SetParent(Root));
+	ASSERT_TRUE(Same->SetParentEditorOnly(Root));
 	auto* Variant = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsVariant");
-	ASSERT_TRUE(Variant->SetParent(Root));
+	ASSERT_TRUE(Variant->SetParentEditorOnly(Root));
 	FMaterialPropertyOverrides Overrides;
 	Overrides.bOverrideBlendMode = true;
 	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;

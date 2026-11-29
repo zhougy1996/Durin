@@ -55,6 +55,9 @@ namespace Durin
 				{
 					Shape.InputNames.emplace_back(GetCatalogInputName(Default.GetInputInfo(Index)));
 					Shape.AcceptedInputTypes.emplace_back(Signature->Inputs[Index].begin(), Signature->Inputs[Index].end());
+					if (Opcode == EMaterialProgramOpcode::Cross && Index == 1)
+						Shape.AcceptedInputTypes.back() = {EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float,
+							EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float4};
 					if (!MaterialInputAllowsValidCast(Opcode, Index)) continue;
 					auto& Accepted = Shape.AcceptedInputTypes.back();
 					if (!IsMaterialAdaptiveNumeric(Opcode))

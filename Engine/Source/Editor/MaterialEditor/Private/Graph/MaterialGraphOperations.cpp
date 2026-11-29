@@ -103,7 +103,7 @@ namespace Durin::MaterialEditor
 				return {.Message = "The parameter definition is invalid. " + std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString())};
 			if (Definition.Type == EMaterialParameterType::Vector2 || Definition.Type == EMaterialParameterType::Vector)
 			{
-				Definition.Value = MakeParameterValue(EMaterialProgramValueType::Float4, ReadParameterLiteral(GetProgramType(Definition.Type), Definition.Value));
+				Definition.Value = MakeParameterValue(EMaterialProgramValueType::Float4, ReadParameterLiteral(Definition.Value));
 				Definition.Type = EMaterialParameterType::Vector4;
 			}
 			if (const auto Validation = ValidateMaterialParameterDefinitions(std::span(&Definition, 1)); !Validation)
@@ -200,7 +200,7 @@ namespace Durin::MaterialEditor
 		});
 	}
 
-	auto MaterialEditing::PromoteConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name, bool bShouldTransact)
+	auto MaterialEditing::ConvertConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
 		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
@@ -219,7 +219,7 @@ namespace Durin::MaterialEditor
 			if (!Created) return RejectCommand(std::move(Created.Message));
 			auto Parameter = std::move(Created.Expression);
 			const auto Width = GetProgramType(Definition.Type);
-			const bool bMask = Width == EMaterialProgramValueType::Float2 || Width == EMaterialProgramValueType::Float3;
+			const bool bMask = Width == EMaterialProgramValueType::Float2;
 			if (!bMask) Parameter->Id = NodeId;
 			if (const auto Error = ResolveParameterExpression(Material, Candidate.Expressions, *Parameter); !Error) return Error;
 			Definition = Parameter->GetParameterDefinition();
@@ -230,10 +230,11 @@ namespace Durin::MaterialEditor
 			auto* Replacement = static_cast<DMaterialExpression*>(Parameter.Get());
 			if (bMask)
 			{
-				Mask = MakeParameterMask(*Parameter.Get(), Width, NodeId);
+				Mask = MakeParameterRGMask(*Parameter.Get(), NodeId);
 				Replacement = Mask.Get();
 			}
-			PrepareExpressionReplacement(Candidate, &Root, Links, *Previous, *Replacement);
+			PrepareExpressionReplacement(Candidate, &Root, Links, *Previous, *Replacement,
+				bMask ? 0 : GetPromotedParameterOutput(Width));
 			const auto Layout = Replacement->EditorLayout;
 			SetNodeLayout(*Replacement, Layout.X, Layout.Y, Definition.DisplayName);
 			if (bMask)
@@ -241,46 +242,7 @@ namespace Durin::MaterialEditor
 				SetNodeLayout(*Parameter, Layout.X - 260, Layout.Y);
 				Candidate.Expressions.emplace_back(Parameter.Get());
 			}
-			return CommitGraphEdit(Material, Recording, "Promote Constant Parameter", Candidate, &Root, std::move(Links));
-		});
-	}
-
-	auto MaterialEditing::PromoteSurfaceOutputToParameter(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request, bool bShouldTransact)
-		-> TMaterialGraphResult<DMaterialExpression*>
-	{
-		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> TMaterialGraphResult<DMaterialExpression*> {
-			auto Candidate = Material.GetExpressionCollection();
-			if (!CanPromoteSurfaceOutput(Material, Request.Output))
-				return std::unexpected(RejectCommand("This root input cannot be promoted to a numeric parameter."));
-			auto Root = Material.CaptureRootInputs();
-			auto* Link = Root.GetExpressionInputForProperty(Request.Output);
-			FMaterialParameterDefinition Definition;
-			Definition.Id = FGuid::NewGuid(); Definition.Name = "SurfaceParameter";
-			for (uint32 Suffix = 1; Material.FindParameterDefinition(Definition.Name); ++Suffix)
-				Definition.Name = FName(std::format("SurfaceParameter{}", Suffix));
-			Definition.DisplayName = Definition.Name.ToString();
-			const auto Type = GetMaterialSurfaceOutputType(Request.Output);
-			Definition.Type = *GetParameterType(Type);
-			const auto Components = ReadMaterialNumericDefault(*Material.GetNumericInputForProperty(Request.Output), Request.Output);
-			const FMaterialProgramLiteral Literal{Components[0], Components.size() > 1 ? Components[1] : 0.f,
-				Components.size() > 2 ? Components[2] : 0.f};
-			Definition.Value = MakeParameterValue(Type, Literal);
-			auto Created = MakeParameterExpression(Definition);
-			if (!Created) return std::unexpected(RejectCommand(std::move(Created.Message)));
-			auto Parameter = std::move(Created.Expression);
-			*Link = {Parameter.Get()};
-			SetNodeLayout(*Parameter, Request.X, Request.Y);
-			Candidate.Expressions.emplace_back(Parameter.Get());
-			if (Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3)
-			{
-				auto Mask = MakeParameterMask(*Parameter.Get(), Type);
-				*Link = {Mask.Get()};
-				SetNodeLayout(*Mask, Request.X + 260, Request.Y);
-				Candidate.Expressions.emplace_back(Mask.Get());
-			}
-			auto Result = CommitGraphEdit(Material, Recording, "Promote Surface Parameter", Candidate, &Root);
-			if (!Result) return std::unexpected(std::move(Result));
-			return Parameter.Get();
+			return CommitGraphEdit(Material, Recording, "Convert Constant to Parameter", Candidate, &Root, std::move(Links));
 		});
 	}
 

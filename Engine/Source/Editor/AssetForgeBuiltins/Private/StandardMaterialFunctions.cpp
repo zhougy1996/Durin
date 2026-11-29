@@ -49,6 +49,8 @@ namespace Durin::AssetForge::Builtins
 					{ N->Base = Inputs[0]; N->Detail = Inputs[1]; }
 				if constexpr (std::is_same_v<T, DMaterialExpressionLerp>) N->Alpha = Inputs[2];
 				if constexpr (requires { N->Input; }) N->Input = Inputs[0];
+				if constexpr (std::is_same_v<T, DMaterialExpressionSine> || std::is_same_v<T, DMaterialExpressionCosine>)
+					N->Period = 0.f; // The UVTransform rotation port accepts radians.
 				if constexpr (std::is_same_v<T, DMaterialExpressionMakeVector2>)
 					{ N->X = Inputs[0]; N->Y = Inputs[1]; }
 				if constexpr (std::is_same_v<T, DMaterialExpressionTextureSample2D>)
@@ -72,25 +74,12 @@ namespace Durin::AssetForge::Builtins
 				N->Port = *It;
 				N->Source = Source;
 			}
-			auto Swizzle(Link Source, Type ValueType, uint8 X, uint8 Y = 0, uint8 Z = 0) -> Link
+			auto UVComponent(Link Source, bool bSelectY) -> Link
 			{
-				auto* N = Add<DMaterialExpressionSwizzle>();
+				auto* N = Add<DMaterialExpressionComponentMask>();
 				N->Input = Source;
-				N->Components = {X};
-				if (ValueType != Type::Float) N->Components.push_back(Y);
-				if (ValueType == Type::Float3) N->Components.push_back(Z);
+				N->SetChannels({!bSelectY, bSelectY, false, false});
 				return {N};
-			}
-			auto TangentNormal(float X, float Y, float Z) -> Link
-			{
-				auto* Value = Add<DMaterialExpressionVector3Constant>();
-				Value->Value = {X, Y, Z};
-				auto* Annotation = Add<DMaterialExpressionSwizzle>();
-				Annotation->Input = {Value};
-				Annotation->Components = {0, 1, 2};
-				Annotation->OutputSpatialKind = EMaterialSpatialKind::Normal;
-				Annotation->OutputCoordinateSpace = EMaterialCoordinateSpace::Tangent;
-				return {Annotation};
 			}
 		};
 	}
@@ -108,7 +97,7 @@ namespace Durin::AssetForge::Builtins
 			const auto Scaled = B.Node<DMaterialExpressionMultiply>(Type::Float2, {UV, Scale});
 			const auto Sine = B.Node<DMaterialExpressionSine>(Type::Float, {Angle});
 			const auto Cosine = B.Node<DMaterialExpressionCosine>(Type::Float, {Angle});
-			const auto X = B.Swizzle(Scaled, Type::Float, 0), Y = B.Swizzle(Scaled, Type::Float, 1);
+			const auto X = B.UVComponent(Scaled, false), Y = B.UVComponent(Scaled, true);
 			const auto CX = B.Node<DMaterialExpressionMultiply>(Type::Float, {Cosine, X});
 			const auto SY = B.Node<DMaterialExpressionMultiply>(Type::Float, {Sine, Y});
 			const auto SX = B.Node<DMaterialExpressionMultiply>(Type::Float, {Sine, X});
@@ -132,7 +121,9 @@ namespace Durin::AssetForge::Builtins
 				// Strength acts on decoded normals; RNM safely normalizes the result.
 				auto* Detail = B.Add<DMaterialExpressionLerp>();
 				Detail->ResultType = Type::Float3;
-				Detail->A = B.TangentNormal(0, 0, 1);
+				auto* FlatNormal = B.Add<DMaterialExpressionVector3Constant>();
+				FlatNormal->Value = {0, 0, 1};
+				Detail->A = {FlatNormal};
 				Detail->B = Decoded;
 				Detail->Alpha = Strength;
 				B.Output(100, B.Node<DMaterialExpressionBlendNormalsRNM>(Type::Float3, {Normal, {Detail}}));

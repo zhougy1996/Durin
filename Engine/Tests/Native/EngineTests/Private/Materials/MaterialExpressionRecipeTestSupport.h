@@ -37,17 +37,25 @@ namespace Durin::Testing
 	{ return {0x4d350001u, 0x7a6b4c21u, 0x91d2e3f4u, Index + 1u}; }
 	inline auto MakeLink(DMaterialExpression& Expression) -> FMaterialExpressionInput
 	{ return {&Expression}; }
-	template<class Visitor> auto VisitTestExpressionInputs(DMaterialExpression& Expression, Visitor&& Visit) -> void
+	// Select and append XY and X to turn a spatial position into ordinary color data.
+	struct FTestXYXChannels
 	{
-		Expression.GetClass()->ForEachProperty([&](FProperty* Property) {
-			if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
-				&& static_cast<FStructProperty*>(Property)->GetStruct() == FMaterialNumericInput::StaticStruct())
-				Visit(static_cast<FMaterialNumericInput*>(Property->GetValuePtr(&Expression))->Connection);
-			if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
-				&& static_cast<FStructProperty*>(Property)->GetStruct() == FMaterialExpressionInput::StaticStruct())
-				Visit(*static_cast<FMaterialExpressionInput*>(Property->GetValuePtr(&Expression)));
-		});
-	}
+		TStrongObjectPtr<DMaterialExpressionComponentMask> XY{NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None)};
+		TStrongObjectPtr<DMaterialExpressionComponentMask> X{NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None)};
+		TStrongObjectPtr<DMaterialExpressionAppendVector> Result{NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None)};
+
+		explicit FTestXYXChannels(DMaterialExpression* Source)
+		{
+			XY->Id = FGuid::NewGuid();
+			X->Id = FGuid::NewGuid();
+			Result->Id = FGuid::NewGuid();
+			XY->Input = X->Input = {Source};
+			XY->SetChannels({true, true, false, false});
+			Result->A = {XY.Get()};
+			Result->B = {X.Get()};
+		}
+	};
+
 	struct FTestMaterialExpressionGraph
 	{
 		std::vector<TStrongObjectPtr<DMaterialExpression>> Expressions;
@@ -121,6 +129,7 @@ namespace Durin::Testing
 			case EMaterialProgramOpcode::Lerp: Expression = NewObject<DMaterialExpressionLerp>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Multiply: Expression = NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Maximum: Expression = NewObject<DMaterialExpressionMaximum>(nullptr, NAME_None); break;
+			case EMaterialProgramOpcode::Normalize: Expression = NewObject<DMaterialExpressionNormalize>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Saturate: Expression = NewObject<DMaterialExpressionSaturate>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Clamp: Expression = NewObject<DMaterialExpressionClamp>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Sine: Expression = NewObject<DMaterialExpressionSine>(nullptr, NAME_None); break;
@@ -130,6 +139,8 @@ namespace Durin::Testing
 			case EMaterialProgramOpcode::Length: Expression = NewObject<DMaterialExpressionLength>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Distance: Expression = NewObject<DMaterialExpressionDistance>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Pow: Expression = NewObject<DMaterialExpressionPow>(nullptr, NAME_None); break;
+			case EMaterialProgramOpcode::OneMinus: Expression = NewObject<DMaterialExpressionOneMinus>(nullptr, NAME_None); break;
+			case EMaterialProgramOpcode::Absolute: Expression = NewObject<DMaterialExpressionAbsolute>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Sqrt: Expression = NewObject<DMaterialExpressionSqrt>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Exp: Expression = NewObject<DMaterialExpressionExp>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Log: Expression = NewObject<DMaterialExpressionLog>(nullptr, NAME_None); break;
@@ -168,9 +179,8 @@ namespace Durin::Testing
 			case EMaterialProgramOpcode::MakeMaterialAttributes: Expression = NewObject<DMaterialExpressionMakeMaterialAttributes>(nullptr, NAME_None); break;
 			case EMaterialProgramOpcode::Swizzle:
 			{
-				auto* Mask = NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None);
-				Mask->Components.clear();
-				for (uint8 Channel = 0; Channel <= static_cast<uint8>(Type); ++Channel) Mask->Components.push_back(Channel);
+				auto* Mask = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+				Mask->SelectFirstComponents(Type);
 				Expression = Mask;
 				break;
 			}
@@ -187,7 +197,7 @@ namespace Durin::Testing
 			if (auto* Width = Expression->GetClass()->FindPropertyByName("ResultType"))
 				*static_cast<EMaterialProgramValueType*>(Width->GetValuePtr(Expression)) = Type;
 			uint32 Index = 0;
-			VisitTestExpressionInputs(*Expression, [&](FMaterialExpressionInput& Input) {
+			Expression->VisitStoredInputs([&](uint32, FMaterialExpressionInput& Input) {
 				if (Index < Inputs.size()) Input = Inputs[Index];
 				++Index;
 			});
@@ -195,18 +205,8 @@ namespace Durin::Testing
 			Expressions.emplace_back(Expression);
 			if (Opcode == EMaterialProgramOpcode::Parameter && (Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3))
 			{
-				auto* Mask = NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None);
-				Mask->Id = MakeCanonicalNodeId(NextId++); Mask->Input = {Expression}; Mask->Components.clear();
-				for (uint8 C = 0; C <= static_cast<uint8>(Type); ++C) Mask->Components.push_back(C);
-				using namespace Durin::AssetForge::Builtins;
-				using ParameterKind = MaterialParameters::EMaterialBuiltinParameterKind;
-				if (Type == EMaterialProgramValueType::Float3
-					&& ParameterId == GetMaterialSurfaceParameterId(
-						EMaterialProperty::MP_Normal, ParameterKind::Value))
-				{
-					Mask->OutputSpatialKind = EMaterialSpatialKind::Normal;
-					Mask->OutputCoordinateSpace = EMaterialCoordinateSpace::Tangent;
-				}
+				auto* Mask = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+				Mask->Id = MakeCanonicalNodeId(NextId++); Mask->Input = {Expression, 5}; Mask->SelectFirstComponents(Type);
 				Types[Expression->Id] = EMaterialProgramValueType::Float4; Types.emplace(Mask->Id, Type);
 				Expressions.emplace_back(Mask); return *Mask;
 			}

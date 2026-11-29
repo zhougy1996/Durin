@@ -185,12 +185,12 @@ namespace Durin
 		case EMaterialProgramOpcode::Distance:
 			if (ResultType != Type::Float) return std::nullopt;
 			Signature.InputCount = 2;
-			Signature.Inputs[0] = Signature.Inputs[1] = std::span(Types).subspan(1, 3);
+			Signature.Inputs[0] = Signature.Inputs[1] = std::span(Types).first(4);
 			break;
 		case EMaterialProgramOpcode::Length:
 			if (ResultType != Type::Float) return std::nullopt;
 			Signature.InputCount = 1;
-			Signature.Inputs[0] = std::span(Types).subspan(1, 3);
+			Signature.Inputs[0] = std::span(Types).first(4);
 			break;
 		case EMaterialProgramOpcode::Cross:
 			if (ResultType != Type::Float3) return std::nullopt;
@@ -210,8 +210,6 @@ namespace Durin
 			Same(2, ResultType);
 			break;
 		case EMaterialProgramOpcode::Normalize:
-			if (ResultType == Type::Float) return std::nullopt;
-			[[fallthrough]];
 		case EMaterialProgramOpcode::Negate:
 		case EMaterialProgramOpcode::OneMinus:
 		case EMaterialProgramOpcode::Absolute:
@@ -268,7 +266,8 @@ namespace Durin
 		case EMaterialProgramOpcode::AppendVector:
 			if (!bNumeric || ResultType == Type::Float) return std::nullopt;
 			Signature.InputCount = 2;
-			Signature.Inputs[0] = Signature.Inputs[1] = std::span(Types).first(3);
+			Signature.Inputs[0] = std::span(Types).first(4);
+			Signature.Inputs[1] = std::span(Types).first(3);
 			break;
 		case EMaterialProgramOpcode::Swizzle:
 			if (!bNumeric) return std::nullopt;

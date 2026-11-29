@@ -1906,6 +1906,11 @@ TEST(FMaterialProgramGeneratorTests, PureMathAndGeometryEmitDeterministicIntrins
 	Terms.push_back(Add(EMaterialProgramOpcode::Cross, Type::Float3, {A, B}));
 	Terms.push_back(Splat(Add(EMaterialProgramOpcode::Length, Type::Float, {A})));
 	Terms.push_back(Splat(Add(EMaterialProgramOpcode::Distance, Type::Float, {A, B})));
+	const auto Time = Add(EMaterialProgramOpcode::Time, Type::Float);
+	const auto Offset = Add(EMaterialProgramOpcode::Constant, Type::Float, {}, {-2});
+	Terms.push_back(Splat(Add(EMaterialProgramOpcode::Length, Type::Float, {Time})));
+	Terms.push_back(Splat(Add(EMaterialProgramOpcode::Dot, Type::Float, {Time, Offset})));
+	Terms.push_back(Splat(Add(EMaterialProgramOpcode::Distance, Type::Float, {Offset, Time})));
 	Terms.push_back(Add(EMaterialProgramOpcode::Pow, Type::Float3, {A, B}));
 	for (const auto Opcode : {EMaterialProgramOpcode::Sqrt, EMaterialProgramOpcode::Exp,
 		EMaterialProgramOpcode::Log, EMaterialProgramOpcode::Floor,
@@ -2264,16 +2269,7 @@ TEST(FMaterialProgramSchemaTests,
 	EXPECT_TRUE(Validation.Diagnostics.empty());
 	EXPECT_NE(FMaterialExpressionCollection::StaticStruct()->FindPropertyByName("Expressions"), nullptr);
 	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("BaseColor"), nullptr);
-	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("PropertyInputs_DEPRECATED"), nullptr);
-	EXPECT_EQ(DMaterialExpressionMakeMaterialAttributes::StaticClass()->FindPropertyByName("Values_DEPRECATED"), nullptr);
-	EXPECT_EQ(FMaterialExpressionAttributeBinding::StaticStruct()->FindPropertyByName("Source_DEPRECATED"), nullptr);
 	EXPECT_NE(DMaterialExpressionScalarConstant::StaticClass()->FindPropertyByName("Value"), nullptr);
-	DStruct* Presentation = FMaterialGraphPresentation::StaticStruct();
-	ASSERT_NE(Presentation, nullptr);
-	EXPECT_EQ(Presentation->FindPropertyByName("bHasMaterialOutputPosition"), nullptr);
-	EXPECT_EQ(Presentation->FindPropertyByName("MaterialOutputX"), nullptr);
-	EXPECT_EQ(Presentation->FindPropertyByName("MaterialOutputY"), nullptr);
-	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("Program"), nullptr);
 	EXPECT_NE(DMaterialEditorOnlyData::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
 	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("ExpressionCollection"), nullptr);
 }
@@ -2387,8 +2383,8 @@ TEST(FMaterialProgramSchemaTests,
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>(nullptr, "ExpressionOwningBase"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ExpressionSharingInstance"));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ExpressionSharingInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	std::ranges::reverse(Graph.Expressions);
 	ASSERT_TRUE(Graph.Apply(*Base));
@@ -2401,7 +2397,9 @@ TEST(FMaterialProgramSchemaTests,
 		EXPECT_NE(Owned[Index].Get(), Graph.Expressions[Index].Get());
 	}
 	EXPECT_EQ(Instance->GetParent(), Base.Get());
-	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Instance.Get(), EObjectQueryScope::LiveOnly).empty());
+	const auto Children = GDObjectArray.GetObjectsWithOuter(Instance.Get(), EObjectQueryScope::LiveOnly);
+	ASSERT_EQ(Children.size(), 1u);
+	EXPECT_EQ(Children.front(), Instance->GetEditorOnlyData());
 	const auto BeforeChildren = Owned;
 	const auto BeforeOutputs = Base->CaptureRootInputs();
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor).Constant[0] = std::numeric_limits<float>::quiet_NaN();
@@ -3250,12 +3248,12 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionWorldPosition> Position(NewObject<DMaterialExpressionWorldPosition>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionSwizzle> PositionColor(NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None));
-	Position->Id = FGuid::NewGuid(); Time->Id = FGuid::NewGuid(); PositionColor->Id = FGuid::NewGuid();
-	PositionColor->Input = {Position.Get()}; PositionColor->Components = {0, 1, 0};
-	const std::array<DMaterialExpression*, 3> Expressions{Position.Get(), Time.Get(), PositionColor.Get()};
+	Position->Id = FGuid::NewGuid();
+	Time->Id = FGuid::NewGuid();
+	Testing::FTestXYXChannels Color(Position.Get());
+	const std::array<DMaterialExpression*, 5> Expressions{Position.Get(), Time.Get(), Color.XY.Get(), Color.X.Get(), Color.Result.Get()};
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {PositionColor.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Result.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
 	Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Time.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());

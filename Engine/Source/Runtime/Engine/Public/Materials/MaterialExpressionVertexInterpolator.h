@@ -29,7 +29,6 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
 		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 }

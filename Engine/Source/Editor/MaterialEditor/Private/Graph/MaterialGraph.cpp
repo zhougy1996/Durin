@@ -122,21 +122,18 @@ namespace Durin::MaterialEditor
 				if (IsMaterialAdaptiveNumeric(Opcode) || Opcode == EMaterialProgramOpcode::AppendVector) ++InferredCount;
 				if (auto* Append = Cast<DMaterialExpressionAppendVector>(E))
 				{
-					const auto Width = [&](const FMaterialNumericInput& Numeric) -> size_t {
-						const auto& Operand = Effective(Numeric.Connection);
-						const auto& Default = EffectiveNumeric(Numeric);
-						if (!Operand.IsConnected()) return Default.UseConstant ? Default.Constant.size() : 1;
+					const auto Width = [&](const FMaterialExpressionInput& Input) -> size_t {
+						const auto& Operand = Effective(Input);
+						if (!Operand.IsConnected()) return 0;
 						const auto Value = Resolve(Operand);
 						return Value <= Type::Float4 ? static_cast<size_t>(Value) + 1 : 5;
 					};
 					const auto AWidth = Width(Append->A);
 					const auto BWidth = Width(Append->B);
-					if (!AWidth || !BWidth || AWidth + BWidth > 4) bValid = false;
+					if (AWidth + BWidth > 4) bValid = false;
 					else
 					{
-						const auto Inferred = static_cast<Type>(AWidth + BWidth - 1);
-						if (AuthoredType && *AuthoredType != Inferred) Write(*Append, *AuthoredType, Inferred);
-						Result = Inferred;
+						Result = static_cast<Type>(std::max<size_t>(2, AWidth + BWidth) - 1);
 					}
 				}
 				if (IsMaterialAdaptiveNumeric(Opcode))
@@ -149,9 +146,9 @@ namespace Durin::MaterialEditor
 						if (Value != Type::Float) Inferred = Value;
 					};
 					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if (Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) return;
+						if ((Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
 						if (Effective(Operand).IsConnected()) Merge(Resolve(Effective(Operand)));
-						else if (const auto* Numeric = FindMaterialNumericInput(*E, Operand); Numeric && EffectiveNumeric(*Numeric).UseConstant)
+						else if (const auto* Numeric = E->FindNumericInput(Operand); Numeric && EffectiveNumeric(*Numeric).UseConstant)
 						{
 							const auto& Values = EffectiveNumeric(*Numeric).Constant;
 							// Uniform defaults are width-independent; retain authored components otherwise.
@@ -163,8 +160,8 @@ namespace Durin::MaterialEditor
 					if (!GetMaterialProgramNodeSignature(Opcode, Result)) bValid = false;
 					if (AuthoredType && *AuthoredType != Result) Write(*E, *AuthoredType, Result);
 					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if (Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) return;
-						if (auto* Numeric = FindMaterialNumericInput(*E, Operand))
+						if ((Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
+						if (auto* Numeric = E->FindNumericInput(Operand))
 						{
 							const auto& Values = EffectiveNumeric(*Numeric).Constant;
 							if (Values.size() > 1 && Values.size() != static_cast<size_t>(Result) + 1
@@ -230,7 +227,7 @@ namespace Durin::MaterialEditor
 					VisitStoredMaterialInputs(*Expression, [&](const FMaterialExpressionInput& Input) {
 						bInputChanged |= Links.contains(&Input);
 						if (!Numerics.empty())
-							bInputChanged |= Numerics.contains(FindMaterialNumericInput(*Expression, Input));
+							bInputChanged |= Numerics.contains(Expression->FindNumericInput(Input));
 					});
 					if (bInputChanged) Seeds.push_back(Expression.Get());
 				}
@@ -285,7 +282,7 @@ namespace Durin::MaterialEditor
 					if (!bRetained || (Links.empty() && Numerics.empty())) continue;
 					VisitStoredMaterialInputs(*Expression, [&](const FMaterialExpressionInput& Input) {
 						if (Links.contains(&Input)
-							|| (!Numerics.empty() && Numerics.contains(FindMaterialNumericInput(*Expression, Input))))
+							|| (!Numerics.empty() && Numerics.contains(Expression->FindNumericInput(Input))))
 							Write.Objects.push_back(Expression.Get());
 					});
 				}
@@ -318,7 +315,7 @@ namespace Durin::MaterialEditor
 
 		auto CommitGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 			FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root, FProposedLinks Links,
-			FProposedCallOutputs CallOutputs, FProposedNumerics Numerics) -> FMaterialGraphCommandResult
+			FProposedCallOutputs CallOutputs, FProposedNumerics Numerics, const std::function<void()>& ApplyInputDefault) -> FMaterialGraphCommandResult
 		{
 			if (auto Valid = ValidateStructuralEdit(Owner, Collection, Root, Links); !Valid) return Valid;
 			auto Inferred = InferStructuralEdit(Owner, Collection, Links, Numerics, CallOutputs);
@@ -326,6 +323,7 @@ namespace Durin::MaterialEditor
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
 			return RecordGraphEdit(Owner, Recording, std::move(Description), Write.Objects, [&] {
 				WriteExpressionInputs(Links, Numerics);
+				if (ApplyInputDefault) ApplyInputDefault();
 				WriteCallOutputs(CallOutputs);
 				Inferred.Write();
 				Write.Apply(Owner, Collection, Root);

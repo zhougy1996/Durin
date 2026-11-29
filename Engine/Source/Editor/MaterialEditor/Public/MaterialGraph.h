@@ -76,8 +76,7 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto SetConstantValue(const FMaterialParameterValue& Value,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
-		MATERIALEDITOR_API auto SetSwizzleComponents(std::span<const uint8> Components,
-			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
+		MATERIALEDITOR_API auto SetComponentMask(std::array<bool, 4> Channels, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse;
 		MATERIALEDITOR_API auto SetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin& Output,
 			bool bShouldTransact = true, std::string* OutError = nullptr) -> bool;

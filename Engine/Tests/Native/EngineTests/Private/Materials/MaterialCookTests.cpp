@@ -60,7 +60,7 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Instance));
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetImportProvenance({.RecipeId = "ConstantFixture"}));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(AssetForge::Builtins::MaterialParameters::RoughnessName(), 0.375f));
@@ -316,9 +316,9 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	Cooked->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Cooked->IsComplete()) << Cooked->GetMaterialCookDiagnostic();
 	const auto DefaultProgram = Cooked->GetAcceptedCompiledProgram();
-	Durin::TStrongObjectPtr<Durin::DMaterialInstance> RuntimeInstance(
+	Durin::TStrongObjectPtr<Durin::DMaterialInstanceConstant> RuntimeInstance(
 		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "AdoptedCookedResource", Durin::EObjectFlags::Transient));
-	ASSERT_TRUE(RuntimeInstance->SetParent(Cooked));
+	ASSERT_TRUE(RuntimeInstance->SetParentEditorOnly(Cooked));
 	EXPECT_EQ(RuntimeInstance->GetAcceptedCompiledProgram(), DefaultProgram);
 	RuntimeInstance->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_TRUE(RuntimeInstance->IsComplete()) << RuntimeInstance->GetMaterialCookDiagnostic();
@@ -538,7 +538,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.7)));
 	auto* AuthoredInstance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		Source->GetPackage(), "CookedOverrides");
-	ASSERT_TRUE(AuthoredInstance->SetParent(Source));
+	ASSERT_TRUE(AuthoredInstance->SetParentEditorOnly(Source));
 	ASSERT_TRUE(AuthoredInstance->GetEditorOnlyData());
 	ASSERT_TRUE(AuthoredInstance->SetImportProvenance({.RecipeId = "CookFixture"}));
 	ASSERT_TRUE(AuthoredInstance->SetStaticBoolOverrideByInfo({.Name = "CookDetail"}, true));
@@ -835,7 +835,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	ASSERT_NE(Source->GetAcceptedCompiledProgram(), nullptr);
 	const auto ExpectedLayout = Source->GetAcceptedCompiledProgram()->GetShaderMap().Layout;
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Source->GetPackage(), "CustomCookedOverrides");
-	ASSERT_TRUE(Instance->SetParent(Source));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Source));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint.GetParameterInfo(), FMaterialParameterValue::MakeVector4(FVector4(0.8, 0.3, 0.1, 1.0))));
 	auto Sampling = Texture.Value;
 	Sampling.GetTexture().SamplerState.AddressV = EMaterialSamplerAddressMode::MirroredRepeat;
@@ -949,8 +949,13 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 		const auto Add=[&]<class T>() { auto* E=NewObject<T>(nullptr,NAME_None); E->Id=FGuid::NewGuid(); Nodes.emplace_back(E); return E; };
 		auto* Color=Add.template operator()<DMaterialExpressionVector4Parameter>();
 		Color->Metadata={.Id=FGuid::NewGuid(),.Name="Color"}; Color->DefaultValue={.5,1,2,1};
-		auto* RGB=Add.template operator()<DMaterialExpressionSwizzle>(); RGB->Input={Color}; RGB->Components={0,1,2};
-		FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_EmissiveColor)={RGB};
+		auto* RGB = Add.template operator()<DMaterialExpressionComponentMask>();
+		RGB->Input = {Color, 5};
+		RGB->SelectFirstComponents(EMaterialProgramValueType::Float3);
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Variant % 2
+			? FMaterialExpressionInput{Color, Color->GetOutput(0)->StoredIndex.value_or(0)}
+			: FMaterialExpressionInput{RGB};
 		if (Variant<2)
 		{
 			auto* Weight=Add.template operator()<DMaterialExpressionScalarParameter>();
@@ -962,12 +967,12 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 		if (Variant==3 || Variant==4)
 		{
 			auto* Scene=Add.template operator()<DMaterialExpressionSceneTexture>();
-			auto* SceneRGB=Add.template operator()<DMaterialExpressionSwizzle>(); SceneRGB->Input={Scene}; SceneRGB->Components={0,1,2};
+			auto* SceneRGB=Add.template operator()<DMaterialExpressionComponentMask>(); SceneRGB->Input={Scene}; SceneRGB->SetChannels({true, true, true, false});
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor)={SceneRGB};
 			if (Variant==4)
 			{
 				auto* Multiply=Add.template operator()<DMaterialExpressionMultiply>(); Multiply->ResultType=EMaterialProgramValueType::Float3;
-				Multiply->A.Connection={SceneRGB}; Multiply->B.Connection={RGB};
+				Multiply->A={SceneRGB}; Multiply->B={RGB};
 				auto* Make = Add.template operator()<DMaterialExpressionMakeMaterialAttributes>();
 				Make->EmissiveColor = {Multiply};
 				Outputs.Attributes = {Make};
@@ -984,11 +989,11 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 			Cube->Metadata={.Id=FGuid::NewGuid(),.Name="Cube"};
 			Cube->ReadMode=EMaterialTextureReadMode::Level;
 			Cube->MipValue.SetConstant({1.f});
-			auto* SampleRGB=Add.template operator()<DMaterialExpressionSwizzle>();
-			SampleRGB->Input={Cube}; SampleRGB->Components={0,1,2};
+			auto* SampleRGB=Add.template operator()<DMaterialExpressionComponentMask>();
+			SampleRGB->Input={Cube}; SampleRGB->SetChannels({true, true, true, false});
 			auto* Multiply=Add.template operator()<DMaterialExpressionMultiply>();
 			Multiply->ResultType=EMaterialProgramValueType::Float3;
-			Multiply->A.Connection={SampleRGB}; Multiply->B.Connection={RGB};
+			Multiply->A={SampleRGB}; Multiply->B={RGB};
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor)={Multiply};
 			if (Variant==7) Outputs.Get(EMaterialProperty::MP_WorldPositionOffset)={SampleRGB};
 		}

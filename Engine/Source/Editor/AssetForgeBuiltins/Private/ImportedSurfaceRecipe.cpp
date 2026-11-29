@@ -40,10 +40,10 @@ namespace Durin::AssetForge::Builtins
 		const auto Parameter = [&](uint32 Role, Kind ParameterKind) {
 			const auto SurfaceRole = MaterialParameters::PBRMaterialProperties.at(Role);
 			const auto& Definition = DefinitionFor(SurfaceRole, ParameterKind);
-			auto* Expression = Builder.Parameter(Definition, Role, PositionX(), static_cast<int32>(Role) * 300, ParameterKind == Kind::UVScale || ParameterKind == Kind::UVOffset
+			const auto Output = Builder.Parameter(Definition, Role, PositionX(), static_cast<int32>(Role) * 300, ParameterKind == Kind::UVScale || ParameterKind == Kind::UVOffset
 					? EMaterialProgramValueType::Float2 : ParameterKind == Kind::Value ? GetMaterialSurfaceOutputType(SurfaceRole) : EMaterialProgramValueType::Float4);
 			Result.Owners.push_back({SurfaceRole, ParameterKind, Definition.GetParameterInfo()});
-			return Link{Expression};
+			return Output;
 		};
 		for (uint32 I = 0; I < Roles.size(); ++I)
 		{

@@ -70,7 +70,8 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	}
 
 	auto PrepareExpressionReplacement(FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root,
-		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement) -> void
+		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement,
+		std::optional<int32> OutputIndex) -> void
 	{
 		auto& Nodes = Collection.Expressions;
 		const auto Slot = std::ranges::find(Nodes, &Previous, [](const auto& Node) { return Node.Get(); });
@@ -78,6 +79,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		*Slot = &Replacement;
 		Replacement.EditorLayout = Previous.EditorLayout;
 		const auto Rebind = [&](const FMaterialExpressionInput& Input) {
+			if (OutputIndex) return FMaterialExpressionInput(&Replacement, *OutputIndex);
 			const auto Port = Input.GetOutputId();
 			return FMaterialExpressionInput(&Replacement, Port.IsValid() ? 0 : Input.OutputIndex, Port);
 		};

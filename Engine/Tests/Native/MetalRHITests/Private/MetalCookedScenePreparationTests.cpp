@@ -39,7 +39,7 @@ namespace Durin
 		ASSERT_TRUE(Program);
 		auto* InstanceSource = NewObject<DMaterialInstanceConstant>(nullptr, "CookedSceneInstance");
 		AddToRoot(InstanceSource);
-		ASSERT_TRUE(InstanceSource->SetParent(Source));
+		ASSERT_TRUE(InstanceSource->SetParentEditorOnly(Source));
 		auto InstanceProgram = CookProgram(*InstanceSource, InstanceProperties);
 		ASSERT_TRUE(InstanceProgram);
 		auto Mask = Properties; Mask.BlendMode = EMaterialBlendMode::Masked; Mask.bTwoSided = true;

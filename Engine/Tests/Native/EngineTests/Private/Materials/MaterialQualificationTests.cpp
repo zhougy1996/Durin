@@ -146,8 +146,8 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Functions));
 	auto* First = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedFirst");
 	auto* Second = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedSecond");
-	ASSERT_TRUE(First->SetParent(Functions));
-	ASSERT_TRUE(Second->SetParent(Functions));
+	ASSERT_TRUE(First->SetParentEditorOnly(Functions));
+	ASSERT_TRUE(Second->SetParentEditorOnly(Functions));
 	const auto PreviousCache = FPaths::DerivedDataCacheDir();
 	struct FRestore
 	{
@@ -316,7 +316,7 @@ static void MeasurePublicationWorkloads(bool Async)
 				if (Workload == 2)
 				{
 					Owners.clear();
-					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, NAME_None); ASSERT_TRUE(Instance->SetParent(Material)); Owners.push_back(Instance); }
+					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, NAME_None); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
 				}
 				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); MaterialBuildPrivate::ReleaseTranslationSession(); }
 				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)

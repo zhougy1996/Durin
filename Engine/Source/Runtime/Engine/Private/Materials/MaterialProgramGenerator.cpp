@@ -523,11 +523,20 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				case EMaterialProgramOpcode::UVChannel: Expression = std::format("SelectAuthoredUV(input, {})", Input(0)); break;
 				case EMaterialProgramOpcode::Sine: Expression = std::format("sin({})", Input(0)); break;
 				case EMaterialProgramOpcode::Cosine: Expression = std::format("cos({})", Input(0)); break;
-				case EMaterialProgramOpcode::Dot: Expression = std::format("dot({}, {})", Input(0), Input(1)); break;
+				case EMaterialProgramOpcode::Dot:
+					Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
+						? std::format("({} * {})", Input(0), Input(1)) : std::format("dot({}, {})", Input(0), Input(1));
+					break;
 				case EMaterialProgramOpcode::Cross: Expression = std::format("cross({}, {})", Input(0), Input(1)); break;
-				case EMaterialProgramOpcode::Length: Expression = std::format("length({})", Input(0)); break;
-				case EMaterialProgramOpcode::Distance: Expression = std::format("distance({}, {})", Input(0), Input(1)); break;
-				case EMaterialProgramOpcode::Pow: Expression = std::format("pow({}, {})", Input(0), Input(1)); break;
+				case EMaterialProgramOpcode::Length:
+					Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
+						? std::format("abs({})", Input(0)) : std::format("length({})", Input(0));
+					break;
+				case EMaterialProgramOpcode::Distance:
+					Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
+						? std::format("abs({} - {})", Input(0), Input(1)) : std::format("distance({}, {})", Input(0), Input(1));
+					break;
+				case EMaterialProgramOpcode::Pow: Expression = std::format("select({0} <= 2.980233e-8f, 0.0f, pow({0}, {1}))", Input(0), Input(1)); break;
 				case EMaterialProgramOpcode::Sqrt: Expression = std::format("sqrt({})", Input(0)); break;
 				case EMaterialProgramOpcode::Exp: Expression = std::format("exp({})", Input(0)); break;
 				case EMaterialProgramOpcode::Log: Expression = std::format("log({})", Input(0)); break;
@@ -599,7 +608,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				case EMaterialProgramOpcode::OneMinus: Expression = std::format("(1.0 - {})", Input(0)); break;
 				case EMaterialProgramOpcode::Absolute: Expression = std::format("abs({})", Input(0)); break;
 				case EMaterialProgramOpcode::Saturate: Expression = std::format("saturate({})", Input(0)); break;
-				case EMaterialProgramOpcode::Normalize: Expression = Node.SpatialKind == EMaterialSpatialKind::Normal
+				case EMaterialProgramOpcode::Normalize: Expression = Node.ResultType == EMaterialProgramValueType::Float ? "1.0f" : Node.SpatialKind == EMaterialSpatialKind::Normal
 					? std::format("MaterialSafeNormalize({})", Input(0)) : std::format("normalize({})", Input(0)); break;
 				case EMaterialProgramOpcode::Clamp: Expression = std::format("clamp({}, {}, {})", Input(0), Input(1), Input(2)); break;
 				case EMaterialProgramOpcode::Lerp: Expression = std::format("lerp({}, {}, {})", Input(0), Input(1), Input(2)); break;

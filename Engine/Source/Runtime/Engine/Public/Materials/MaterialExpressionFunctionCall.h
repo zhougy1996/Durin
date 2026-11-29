@@ -67,10 +67,10 @@ namespace Durin
 		TObjectPtr<DMaterialFunctionInterface> Function;
 #endif
 
-		DPROPERTY(LegacyNames = "Inputs")
+		DPROPERTY()
 		std::vector<FMaterialExpressionFunctionInputBinding> FunctionInputs;
 
-		DPROPERTY(LegacyNames = "Outputs")
+		DPROPERTY()
 		std::vector<FMaterialFunctionOutputBinding> FunctionOutputs;
 
 #if DURIN_WITH_EDITORONLY_DATA

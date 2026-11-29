@@ -45,11 +45,12 @@ namespace Durin::MaterialEditor
 				View.SecondaryLabel = View.PrimaryLabel;
 				View.PrimaryLabel = Parameter->Metadata.DisplayName.empty() ? Parameter->Metadata.Name.ToString() : Parameter->Metadata.DisplayName;
 			}
-			if (const auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression))
+			if (const auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression))
 			{
 				View.PrimaryLabel += " ";
-				for (const uint8 Component : Swizzle->Components)
-					View.PrimaryLabel += Component < 4 ? std::string(1, "RGBA"[Component]) : "?";
+				const auto Channels = Mask->GetChannels();
+				for (size_t Lane = 0; Lane < Channels.size(); ++Lane)
+					if (Channels[Lane]) View.PrimaryLabel += "RGBA"[Lane];
 			}
 			if (!View.Node.GetParameterId().IsValid()) View.SecondaryLabel = View.Presentation.DisplayName;
 		}
@@ -132,7 +133,7 @@ namespace Durin::MaterialEditor
 			if (!Cast<DMaterialExpressionScalarConstant>(Expression) && !Cast<DMaterialExpressionVector2Constant>(Expression)
 				&& !Cast<DMaterialExpressionVector3Constant>(Expression) && !Cast<DMaterialExpressionVector4Constant>(Expression))
 				return RejectCommand("The selected expression is not a constant.");
-			const auto Literal = ReadParameterLiteral(GetProgramType(Value.GetType()), Value);
+			const auto Literal = ReadParameterLiteral(Value);
 			if (!std::isfinite(Literal.X) || !std::isfinite(Literal.Y) || !std::isfinite(Literal.Z) || !std::isfinite(Literal.W))
 				return RejectCommand("Constant values must be finite.", {{.NodeId = Expression->Id, .Message = "Expression constant must be finite."}});
 
@@ -160,24 +161,20 @@ namespace Durin::MaterialEditor
 		});
 	}
 
-	auto DMaterialGraphNode::SetSwizzleComponents(std::span<const uint8> Components, bool bShouldTransact)
-		-> FMaterialGraphCommandResult
+	auto DMaterialGraphNode::SetComponentMask(std::array<bool, 4> Channels, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
 		return WithGraphRecording(bShouldTransact, [&](const FEditorTransactionAdmission& Recording) -> FMaterialGraphCommandResult {
-			if (Components.empty() || Components.size() > 4 || std::ranges::any_of(Components, [](uint8 Channel) { return Channel > 3; }))
-				return RejectCommand("Swizzles require one to four valid components.");
 			auto* Graph = Cast<DMaterialGraph>(GetOuter());
 			auto* Owner = Graph ? Graph->GetMaterialOrFunction() : nullptr;
 			if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
-			auto* Expression = GetMaterialExpression();
-			if (!Expression) return RejectCommand("The expression no longer exists.");
-			auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression);
-			if (!Swizzle) return RejectCommand("The selected expression is not a swizzle.");
-			if (std::ranges::equal(Swizzle->Components, Components)) return {.Status = EMaterialGraphCommandStatus::NoChange};
-			return EditExpressionInputs(*Owner, Recording, "Edit Swizzle", {Swizzle},
-				[&] { Swizzle->Components.assign(Components.begin(), Components.end()); }, {}, {},
-				{{Swizzle, static_cast<EMaterialProgramValueType>(Components.size() - 1)}});
+			auto* Mask = Cast<DMaterialExpressionComponentMask>(GetMaterialExpression());
+			if (!Mask) return RejectCommand("Select a Component Mask node.");
+			if (Channels == Mask->GetChannels()) return {.Status = EMaterialGraphCommandStatus::NoChange};
+			const auto Count = std::ranges::count(Channels, true);
+			const auto Width = Count ? static_cast<EMaterialProgramValueType>(Count - 1) : EMaterialProgramValueType::Float;
+			return EditExpressionInputs(*Owner, Recording, "Edit Component Mask", {Mask},
+				[&] { Mask->SetChannels(Channels); }, {}, {}, {{Mask, Width}});
 		});
 	}
 
@@ -251,8 +248,6 @@ namespace Durin::MaterialEditor
 			Node.Data = FMaterialGraphSampleInfo{Parameter ? Parameter->Metadata.Id : FGuid{}};
 		}
 		else if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression)) Node.Data = FMaterialGraphParameterInfo{Parameter->Metadata.Id};
-		else if (const auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression))
-			Node.Data = Swizzle->Components;
 		if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
 		{
 			Node.Opcode = EMaterialProgramOpcode::FunctionCall;
@@ -420,7 +415,7 @@ namespace Durin::MaterialEditor
 				Pin.AcceptedTypes = {TypeHint};
 				for (const auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
 					EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
-					if (Type != TypeHint && !(Node.Opcode == EMaterialProgramOpcode::Normalize && Type == EMaterialProgramValueType::Float))
+					if (Type != TypeHint)
 						Pin.AcceptedTypes.push_back(Type);
 			}
 			if (const auto* Port = Info.FunctionPort)
@@ -433,10 +428,10 @@ namespace Durin::MaterialEditor
 				Pin.bAdvanced = Port->bAdvanced;
 				Pin.InlineDefault = DefaultView(Info.InlineDefault);
 			}
-			else if (const auto* Numeric = Input ? FindMaterialNumericInput(*Expression, *Input) : nullptr)
+			else if (const auto Numeric = Expression->GetNumericInputDefault(Index))
 			{
 				Pin.bUseConstant = Numeric->UseConstant;
-				Pin.bSupportsConstant = true;
+				Pin.bSupportsConstant = Input && Expression->FindNumericInput(*Input);
 				Pin.RetainedConstant = DefaultView(Numeric->Constant);
 				if (Numeric->UseConstant)
 					Pin.InlineDefault = Pin.RetainedConstant;

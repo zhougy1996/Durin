@@ -487,24 +487,19 @@ namespace Durin::MaterialEditor
 				Submit(EditorGraph->ReplaceExpression(*Copy));
 			}
 		}
-		if (const auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression.Get()); Swizzle && !Changed)
+		if (const auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression.Get()); Mask && !Changed)
 		{
 			DetailsStyle::EditRow("Channels", [&] {
 				constexpr std::array Labels{"R", "G", "B", "A"};
-				for (uint8 Channel = 0; Channel < 4; ++Channel)
+				auto Channels = Mask->GetChannels();
+				for (uint8 Channel = 0; Channel < Channels.size(); ++Channel)
 				{
 					if (Channel) ImGui::SameLine();
-					bool Enabled = std::ranges::contains(Swizzle->Components, Channel);
-					ImGui::BeginDisabled(Enabled && Swizzle->Components.size() == 1);
-					const bool Edited = ImGui::Checkbox(Labels[Channel], &Enabled);
-					ImGui::EndDisabled();
-					if (!Edited) continue;
-					std::vector<uint8> Mask;
-					for (uint8 Candidate = 0; Candidate < 4; ++Candidate)
-						if (Candidate == Channel ? Enabled : std::ranges::contains(Swizzle->Components, Candidate))
-							Mask.push_back(Candidate);
-					Submit(SelectedNode->SetSwizzleComponents(Mask));
-					return true;
+					if (ImGui::Checkbox(Labels[Channel], &Channels[Channel]))
+					{
+						Submit(SelectedNode->SetComponentMask(Channels));
+						return true;
+					}
 				}
 				return false;
 			});

@@ -5,6 +5,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "MaterialExpressionOwnership.h"
+#include "Asset/Load.h"
 
 #include "DObject/Property.h"
 #include "Materials/MaterialExpressionBuild.h"
@@ -62,8 +63,8 @@ namespace Durin
 	{
 		if (Context.bCooked) return {};
 #if DURIN_WITH_EDITORONLY_DATA
-		if (!IsValid(EditorOnlyData.Get()) || EditorOnlyData->GetOuter() != this)
-			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires its owned editor data.");
+		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
+			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires DMaterialFunctionInterface::EditorOnlyData to reference an editor-data object owned by the function.");
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetExpressionCollection());
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		std::vector<DMaterialExpression*> Expressions;
@@ -84,9 +85,11 @@ namespace Durin
 	auto DMaterialFunction::SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
+		auto* Data = GetEditorOnlyData();
+		if (!Data) return {.Diagnostics = {{.Message = "Material function editor data is unavailable."}}};
 		auto Result = MIR::FGraphBuilder::ValidateFunction(Expressions);
 		if (!Result) return Result;
-		Result = Private::ReplaceOwnedExpressions(*this, EditorOnlyData->ExpressionCollection, Expressions);
+		Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;
 		const bool SignatureChanged = InvalidateSignature();
 		Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1;
@@ -121,27 +124,37 @@ namespace Durin
 	DMaterialFunctionInterface::DMaterialFunctionInterface(const FObjectInitializer& Initializer)
 		: Super(Initializer) {}
 
-	DMaterialFunction::DMaterialFunction(const FObjectInitializer& Initializer)
-		: Super(Initializer)
+	auto DMaterialFunctionInterface::PostInitProperties() -> void
 	{
+		Super::PostInitProperties();
 #if DURIN_WITH_EDITORONLY_DATA
-		if (!IsTemplateConstructionPurpose(Initializer.Purpose)
-			&& Initializer.Purpose != EObjectConstructionPurpose::AssetLoad
-			&& Initializer.Purpose != EObjectConstructionPurpose::Duplication)
-		{
-			EditorOnlyData = NewObject<DMaterialFunctionEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional);
-			auto* Input = NewObject<DMaterialExpressionFunctionInput>(this, "FunctionInput");
-			auto* Output = NewObject<DMaterialExpressionFunctionOutput>(this, "FunctionOutput");
-			Input->Id = FGuid::NewGuid();
-			Input->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
-				.Name = "Surface", .Default = {.Kind = EMaterialFunctionDefaultKind::MaterialAttributes}};
-			Output->Id = FGuid::NewGuid();
-			Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes, .Name = "Surface"};
-			Output->Source = {Input};
-			Input->EditorLayout = {.bAuthored = true};
-			Output->EditorLayout = {.bAuthored = true, .X = 320};
-			EditorOnlyData->ExpressionCollection.Expressions = {Input, Output};
-		}
+		const auto Purpose = GetConstructionPurpose();
+		if (IsTemplateObject() || Purpose == EObjectConstructionPurpose::AssetLoad
+			|| Purpose == EObjectConstructionPurpose::Duplication || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		const auto Flags = EObjectFlags::Transactional | (GetObjectFlags() & EObjectFlags::Transient);
+		EditorOnlyData = NewObject<DMaterialFunctionInterfaceEditorOnlyData>(GetEditorOnlyDataClass(), this, "EditorOnlyData", Flags);
+#endif
+	}
+
+	DMaterialFunction::DMaterialFunction(const FObjectInitializer& Initializer)
+		: Super(Initializer) {}
+
+	auto DMaterialFunction::PostInitProperties() -> void
+	{
+		Super::PostInitProperties();
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!GetEditorOnlyData()) return;
+		auto* Input = NewObject<DMaterialExpressionFunctionInput>(this, "FunctionInput");
+		auto* Output = NewObject<DMaterialExpressionFunctionOutput>(this, "FunctionOutput");
+		Input->Id = FGuid::NewGuid();
+		Input->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
+			.Name = "Surface", .Default = {.Kind = EMaterialFunctionDefaultKind::MaterialAttributes}};
+		Output->Id = FGuid::NewGuid();
+		Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes, .Name = "Surface"};
+		Output->Source = {Input};
+		Input->EditorLayout = {.bAuthored = true};
+		Output->EditorLayout = {.bAuthored = true, .X = 320};
+		GetEditorOnlyData()->ExpressionCollection.Expressions = {Input, Output};
 #endif
 	}
 

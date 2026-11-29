@@ -70,8 +70,8 @@ TEST(FMaterialParameterPanelModelTests, BuildsControlsAndResolvedSourceFromRunti
 	auto* Base = MakeExpandedBase("PanelSchemaBase");
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelSchemaParent");
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelSchemaChild");
-	ASSERT_TRUE(Parent->SetParent(Base));
-	ASSERT_TRUE(Child->SetParent(Parent));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	ASSERT_TRUE(Parent->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.6f));
 
 	const Durin::MaterialEditor::FMaterialParameterPanelModel Model(Child);
@@ -111,7 +111,7 @@ TEST(FMaterialParameterPanelModelTests, IntegerPresentationCanonicalizesSubmitte
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelIntegerMaterial");
 	auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelIntegerInstance");
-	ASSERT_TRUE(Material->SetParent(Base));
+	ASSERT_TRUE(Material->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Material->SetScalarParameterValue(Durin::FName("BaseColorUVChannel"), 0));
 	FPropertyTransactionHarness Transactions;
 	Durin::FPropertyView PropertyView;
@@ -145,7 +145,7 @@ TEST(FMaterialParameterPanelModelTests, GuidRootEditsSurviveIndexChangesAndCoale
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelEditBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelEditInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.3, 0.4)));
 
@@ -211,7 +211,7 @@ TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelOrphanBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelOrphanInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const auto Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName();
 	ASSERT_TRUE(Base->SetScalarParameterValue(Name, 0.65f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.3f));
@@ -239,7 +239,7 @@ TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 	ExpectOpacity(0.65f, Base);
 
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Name, 0.3f));
-	ASSERT_TRUE(Instance->SetParent(nullptr));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
 	Durin::MaterialEditor::FMaterialParameterPanelModel OrphanModel(Instance);
 	ASSERT_EQ(OrphanModel.GetEntries().size(), 1u);
 	const auto& Orphan = OrphanModel.GetEntries().front();
@@ -286,7 +286,7 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 	auto* Base = MakeExpandedBase("PanelValueBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelValueInstance");
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(nullptr, "PanelValueTexture");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 
 	FPropertyTransactionHarness Transactions;
 	Durin::FPropertyView PropertyView;
@@ -371,8 +371,8 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	using namespace AssetForge::Builtins::MaterialParameters;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("ColorPopupBase"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ColorPopupInstance"));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ColorPopupInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(BaseColorName(), FVector3(0.25, 0.5, 0.75)));
 	const auto Id = GetBuiltinParameterIds(EMaterialBuiltinParameterRole::BaseColor).Value;
 	const auto Read = [&] {
@@ -448,8 +448,8 @@ TEST(FMaterialParameterPanelModelTests, ContinuousScalarAndVectorCommitOnEscapeA
 	for (const auto Role : {EMaterialBuiltinParameterRole::Opacity, EMaterialBuiltinParameterRole::BaseColor})
 	{
 		TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("ContinuousBase"));
-		TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ContinuousInstance"));
-		ASSERT_TRUE(Instance->SetParent(Base.Get()));
+		TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ContinuousInstance"));
+		ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 		FPropertyTransactionHarness Transactions;
 		FPropertyView View;
 		std::string Error;
@@ -515,8 +515,8 @@ TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSep
 	using namespace AssetForge::Builtins::MaterialParameters;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("SwitchOverridesBase"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "SwitchOverridesInstance"));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "SwitchOverridesInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	FPropertyTransactionHarness Transactions;
 	FPropertyView View;
 	std::string Error;
@@ -608,8 +608,8 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 	auto* OtherBase = MakeExpandedBase("PanelCacheOtherBase");
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelCacheParent");
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelCacheChild");
-	ASSERT_TRUE(Parent->SetParent(Base));
-	ASSERT_TRUE(Child->SetParent(Parent));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	const auto Id = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(
 		Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value;
 	Durin::MaterialEditor::FMaterialParameterPanelModel Model(Child);
@@ -631,11 +631,11 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
 	Model.Refresh();
 	EXPECT_FALSE(FindEntry(Model, Id)->bOrphan);
-	ASSERT_TRUE(Parent->SetParent(OtherBase));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(OtherBase));
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 0.2f);
-	ASSERT_TRUE(Parent->SetParent(nullptr));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
 	Model.Refresh();
 	ASSERT_EQ(Model.GetEntries().size(), 1u);
 	EXPECT_TRUE(Model.GetEntries().front().bOrphan);
@@ -652,7 +652,7 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelDefaultCacheBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PanelDefaultCacheInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const auto Id = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(
 		Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value;
 	Durin::MaterialEditor::FMaterialParameterPanelModel BaseModel(Base);
@@ -712,15 +712,15 @@ TEST(FMaterialParameterPanelModelTests, TypedResourceOutputsSkipUnusedUVDependen
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto UV = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
 	UV->Metadata.Id = FGuid::NewGuid(); UV->Metadata.Name = "OnlySampleUV";
 	auto Sample = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
 	Sample->Metadata.Id = FGuid::NewGuid(); Sample->Metadata.Name = "SharedTexture";
 	Sample->TextureUsage = ETextureUsage::Normal;
-	auto Mask = Testing::MakeGraphExpression<DMaterialExpressionSwizzle>();
-	Mask->Input = {UV.Get()}; Mask->Components = {0, 1};
+	auto Mask = Testing::MakeGraphExpression<DMaterialExpressionComponentMask>();
+	Mask->Input = {UV.Get()}; Mask->SetChannels({true, true, false, false});
 	Sample->UV = {Mask.Get()};
 	auto ResourceConsumer = Testing::MakeGraphExpression<DMaterialExpressionTextureSample2D>();
 	ResourceConsumer->Texture = {Sample.Get(), 7};
@@ -728,7 +728,7 @@ TEST(FMaterialParameterPanelModelTests, TypedResourceOutputsSkipUnusedUVDependen
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_OpacityMask) = {ResourceConsumer.Get(), 5};
 	ASSERT_TRUE(Base->SetMaterialExpressions(Expressions, Outputs));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	MaterialEditor::FMaterialParameterPanelModel Model(Instance.Get());
 	EXPECT_NE(FindEntry(Model, Sample->Metadata.Id), nullptr);
 	EXPECT_EQ(FindEntry(Model, UV->Metadata.Id), nullptr);
@@ -748,8 +748,8 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Sibling(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstanceConstant> Sibling(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>(nullptr, NAME_None));
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -788,8 +788,8 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get(), 0, X};
 	ASSERT_TRUE(Base->SetMaterialExpressions(Expressions, Outputs));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
-	ASSERT_TRUE(Sibling->SetParent(Base.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
+	ASSERT_TRUE(Sibling->SetParentEditorOnly(Base.Get()));
 	const auto Initial = Instance->GetParameterReachability();
 	ASSERT_TRUE(Initial->Validation);
 	EXPECT_EQ(Initial, Base->GetParameterReachability());
@@ -853,8 +853,8 @@ TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAc
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("PanelMetadataNotifications"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "PanelMetadataInstance"));
-	ASSERT_TRUE(Instance->SetParent(Base.Get()));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "PanelMetadataInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	const auto Id = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value;
 	FMaterialParameterPanelModel First(Base.Get()), Second(Instance.Get());
 	Tests::FTestEditorTransactorOwner Transactions;
@@ -902,8 +902,8 @@ TEST(FMaterialParameterPanelModelTests, ParentPackageReplacementInvalidatesRetai
 	Outputs.Get(EMaterialProperty::MP_Opacity) = {Opacity.Get()};
 	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Opacity.Get()}, Outputs));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadedParentInstance"));
-	ASSERT_TRUE(Instance->SetParent(Base));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadedParentInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	MaterialEditor::FMaterialParameterPanelModel Model(Instance.Get());
 	ASSERT_TRUE(Base->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .25f));
 	Model.Refresh();

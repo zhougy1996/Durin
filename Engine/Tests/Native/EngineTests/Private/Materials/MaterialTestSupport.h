@@ -571,7 +571,9 @@ namespace
 		auto Swizzle = [&](FMaterialExpressionInput Input,
 			EMaterialProgramValueType Type, std::initializer_list<uint8> Channels) {
 			const auto Result = Add(EMaterialProgramOpcode::Swizzle, Type, {Input});
-			Cast<DMaterialExpressionSwizzle>(Graph.Expressions.back().Get())->Components.assign(Channels.begin(), Channels.end());
+			std::array<bool, 4> Selected{};
+			for (uint8 Channel : Channels) Selected.at(Channel) = true;
+			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels(Selected);
 			return Result;
 		};
 		const auto Channel = Add(EMaterialProgramOpcode::Constant,

@@ -9,7 +9,6 @@
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialExpressionTextureSample.h"
-#include "DObject/DurinPropertyTypes.h"
 #include "MaterialExpressionGraphBuilder.h"
 
 #include "Threading/RunnableThread.h"
@@ -73,15 +72,12 @@ namespace Durin::MIR
 				return;
 			}
 			if (bCompileReachableOnly) continue;
-			const auto HashInput = [&](const FMaterialNumericInput& Input) {
-				AuthoringCodeHash.UpdateValue(Input.UseConstant);
-				AuthoringCodeHash.UpdateValue(static_cast<uint32>(Input.Constant.size()));
-				for (float Value : Input.Constant) AuthoringCodeHash.UpdateValue(Value);
-			};
-			Expression->GetClass()->ForEachProperty([&](FProperty* Property) {
-				if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
-					&& static_cast<FStructProperty*>(Property)->GetStruct() == FMaterialNumericInput::StaticStruct())
-					HashInput(*static_cast<const FMaterialNumericInput*>(Property->GetValuePtr(Expression)));
+			Expression->VisitStoredInputs([&](uint32 Index, FMaterialExpressionInput&) {
+				const auto Input = Expression->GetNumericInputDefault(static_cast<int32>(Index));
+				if (!Input) return;
+				AuthoringCodeHash.UpdateValue(Input->UseConstant);
+				AuthoringCodeHash.UpdateValue(static_cast<uint32>(Input->Constant.size()));
+				for (float Value : Input->Constant) AuthoringCodeHash.UpdateValue(Value);
 			});
 			if (const auto* StaticBool = Cast<DMaterialExpressionStaticBool>(Expression))
 			{
@@ -443,6 +439,11 @@ namespace Durin::MIR
 		Node.LegalStages = Semantics->Stages;
 		Node.SpatialKind = Semantics->Kind;
 		Node.CoordinateSpace = Semantics->Space;
+		if (Node.Opcode == EMaterialProgramOpcode::Normalize && Node.ResultType == EMaterialProgramValueType::Float)
+		{
+			constexpr float One = 1.f;
+			return Literal(std::span(&One, 1));
+		}
 		const auto IsFoldable = [](EMaterialProgramOpcode Opcode) {
 			return Opcode >= EMaterialProgramOpcode::Dot
 				&& Opcode <= EMaterialProgramOpcode::Reflect;
@@ -484,13 +485,13 @@ namespace Durin::MIR
 					const float A = Lane(0, Component), B = Lane(1, Component), C = Lane(2, Component);
 					switch (Node.Opcode)
 					{
-					case EMaterialProgramOpcode::Pow: *Output[Component] = std::pow(A, B); break;
+					case EMaterialProgramOpcode::Pow: *Output[Component] = A <= 2.980233e-8f ? 0.f : std::pow(A, B); break;
 					case EMaterialProgramOpcode::Sqrt: *Output[Component] = std::sqrt(A); break;
 					case EMaterialProgramOpcode::Exp: *Output[Component] = std::exp(A); break;
 					case EMaterialProgramOpcode::Log: *Output[Component] = std::log(A); break;
 					case EMaterialProgramOpcode::Floor: *Output[Component] = std::floor(A); break;
 					case EMaterialProgramOpcode::Ceil: *Output[Component] = std::ceil(A); break;
-					case EMaterialProgramOpcode::Round: *Output[Component] = std::round(A); break;
+					case EMaterialProgramOpcode::Round: *Output[Component] = std::floor(A + .5f); break;
 					case EMaterialProgramOpcode::Frac: *Output[Component] = A - std::floor(A); break;
 					case EMaterialProgramOpcode::Fmod: *Output[Component] = std::fmod(A, B); break;
 					case EMaterialProgramOpcode::Step: *Output[Component] = A <= B ? 1.f : 0.f; break;
@@ -511,7 +512,8 @@ namespace Durin::MIR
 					return Sum;
 				};
 				if (Node.Opcode == EMaterialProgramOpcode::Dot) Folded.X = Dot(0, 1);
-				if (Node.Opcode == EMaterialProgramOpcode::Length) Folded.X = std::sqrt(Dot(0, 0));
+				if (Node.Opcode == EMaterialProgramOpcode::Length)
+					Folded.X = InputWidth == 1 ? std::abs(Values[0].X) : std::sqrt(Dot(0, 0));
 				if (Node.Opcode == EMaterialProgramOpcode::Distance)
 				{
 					float Sum = 0.f;
@@ -520,7 +522,7 @@ namespace Durin::MIR
 						const float Delta = Lane(0, Component) - Lane(1, Component);
 						Sum += Delta * Delta;
 					}
-					Folded.X = std::sqrt(Sum);
+					Folded.X = InputWidth == 1 ? std::abs(Values[0].X - Values[1].X) : std::sqrt(Sum);
 				}
 				if (Node.Opcode == EMaterialProgramOpcode::Cross)
 					Folded = {Lane(0, 1) * Lane(1, 2) - Lane(0, 2) * Lane(1, 1),
@@ -625,33 +627,22 @@ namespace Durin::MIR
 	}
 
 	auto FGraphBuilderImpl::Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
-		std::span<const FMaterialNumericInput* const> Inputs,
-		std::span<const uint8> Swizzle, EMaterialSpatialKind OutputKind,
-		EMaterialCoordinateSpace OutputSpace) -> uint32
+		std::span<const FMaterialNumericInputView> Inputs) -> uint32
 	{
 		const auto Signature = GetMaterialProgramNodeSignature(Opcode, Type);
 		if (!Signature || Inputs.size() != Signature->InputCount)
 			return Fail("Numeric expression signature does not match its inputs.");
 		FNode Node{.Opcode = Opcode, .ResultType = Type};
-		if (Opcode == EMaterialProgramOpcode::Swizzle)
-		{
-			if (Swizzle.empty() || Swizzle.size() > 4) return Fail("Swizzle must select one to four components.");
-			FSwizzle Payload{.Length = static_cast<uint8>(Swizzle.size())};
-			std::ranges::copy(Swizzle, Payload.Components.begin());
-			Node.Payload = Payload;
-			Node.SpatialKind = OutputKind;
-			Node.CoordinateSpace = OutputSpace;
-		}
 		for (size_t Slot = 0; Slot < Inputs.size(); ++Slot)
 		{
 			const bool bScalarDefault = IsMaterialAdaptiveNumeric(Opcode)
 				&& Type > EMaterialProgramValueType::Float && Type <= EMaterialProgramValueType::Float4
 				&& !(Opcode == EMaterialProgramOpcode::Lerp && Slot == 2);
 			const bool bBroadcast = bScalarDefault
-				&& (!Inputs[Slot]->Connection.IsConnected()
+				&& (!Inputs[Slot].Connection.IsConnected()
 					|| (Inputs.size() > 1 && MaterialNumericInputAllowsScalarBroadcast(
 						Opcode, static_cast<uint32>(Slot))));
-			const auto& Stored = *Inputs[Slot];
+			const auto& Stored = Inputs[Slot];
 			const auto& Default = Stored.Constant;
 			if (Default.empty()) return Fail("Retained numeric default has an invalid width or non-finite component.");
 			{
@@ -674,6 +665,30 @@ namespace Durin::MIR
 					Node.ScalarBroadcastMask |= static_cast<uint8>(1u << Slot);
 			}
 			Node.Inputs.push_back(Index);
+		}
+		if ((Opcode == EMaterialProgramOpcode::Lerp || Opcode == EMaterialProgramOpcode::BlendNormalsRNM)
+			&& Type == EMaterialProgramValueType::Float3
+			&& Node.Inputs[0] != InvalidIndex && Node.Inputs[1] != InvalidIndex)
+		{
+			for (size_t Slot = 0; Slot < 2; ++Slot)
+			{
+				const auto& Value = GetNode(Node.Inputs[Slot]);
+				const auto& Peer = GetNode(Node.Inputs[1 - Slot]);
+				if (Value.ResultType != Type || Value.SpatialKind != EMaterialSpatialKind::None
+					|| Peer.SpatialKind != EMaterialSpatialKind::Normal) continue;
+				// Type this use without changing a shared literal or parameter output.
+				constexpr FSwizzle RGB{3, {0, 1, 2}};
+				auto Source = Node.Inputs[Slot];
+				if (Value.Opcode == EMaterialProgramOpcode::Swizzle && Value.GetSwizzle() == RGB
+					&& (GetNode(Value.Inputs.front()).Opcode == EMaterialProgramOpcode::Parameter
+						|| GetNode(Value.Inputs.front()).Opcode == EMaterialProgramOpcode::Constant))
+					Source = Value.Inputs.front();
+				else if (Value.Opcode != EMaterialProgramOpcode::Constant) continue;
+				Node.Inputs[Slot] = Emit({.Opcode = EMaterialProgramOpcode::Swizzle, .ResultType = Type,
+					.SpatialKind = Peer.SpatialKind, .CoordinateSpace = Peer.CoordinateSpace,
+					.Inputs = {Source}, .Payload = RGB});
+				break;
+			}
 		}
 		return Emit(std::move(Node));
 	}

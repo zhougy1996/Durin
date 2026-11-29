@@ -495,7 +495,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	const auto Generation = Source->GetMaterialCompileDebugInfo().RequestId;
 	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "ApplyChild");
 	TStrongObjectPtr<DMaterialInstance> ChildRoot(Child);
-	ASSERT_TRUE(Child->SetParent(Source));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Source));
 	const auto ChildRevision = Child->GetMaterialCompileDebugInfo().AuthoredRevision;
 	Edit(*Draft, 0.37f);
 	ASSERT_TRUE(Draft->CompileEdits());

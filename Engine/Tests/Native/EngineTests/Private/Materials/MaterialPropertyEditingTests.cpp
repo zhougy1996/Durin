@@ -58,8 +58,8 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRe
 	Durin::FMaterialRootInputs Outputs;
 	Outputs.Get(Durin::EMaterialProperty::MP_Roughness) = {Parameter.Get()};
 	ASSERT_TRUE(Root->SetMaterialExpressions(Original, Outputs));
-	ASSERT_TRUE(Parent->SetParent(Root));
-	ASSERT_TRUE(Child->SetParent(Parent));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Root));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	ASSERT_TRUE(Parent->SetParameterValueByInfo(Definition.GetParameterInfo(), Durin::FMaterialParameterValue::MakeScalar(0.75f)));
 	float Value = 0;
 	ASSERT_TRUE(Child->GetScalarParameterValue(Definition.Name, Value));
@@ -150,8 +150,8 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 {
 	InitializeDObjectSystem();
 	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "StaticPropertyBase");
-	Durin::DMaterialInstance* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyParent");
-	Durin::DMaterialInstance* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyChild");
+	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyParent");
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyChild");
 	const auto* DefaultMaterial = static_cast<const Durin::DMaterial*>(
 		Durin::DMaterial::StaticClass()->GetDefaultObject());
 	ASSERT_NE(DefaultMaterial, nullptr)
@@ -173,8 +173,8 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 	Properties.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
 	Properties.OpacityMaskThreshold = 0.4f;
 	ASSERT_TRUE(Base->SetStaticProperties(Properties));
-	ASSERT_TRUE(Parent->SetParent(Base));
-	ASSERT_TRUE(Child->SetParent(Parent));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	EXPECT_EQ(Parent->GetStaticProperties(), Properties);
 	EXPECT_EQ(Child->GetStaticProperties(), Properties);
 	const Durin::FMaterialRenderData BaseRenderData = Durin::Testing::CaptureMaterialRenderData(*Base);
@@ -608,8 +608,8 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 {
 	InitializeDObjectSystem();
 	Durin::DMaterial* Base = MakeExpandedMaterial("TransactionalOverrideBase");
-	Durin::DMaterialInstance* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TransactionalOverrideInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TransactionalOverrideInstance");
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	auto* Property = static_cast<Durin::FArrayProperty*>(Instance->GetClass()->FindPropertyByName("ScalarParameterValues"));
 	ASSERT_NE(Property, nullptr);
 	Durin::FPropertyValueSnapshot Original;
@@ -644,7 +644,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	auto* Base = MakeExpandedMaterial("ReflectedPropertyBase");
 	ASSERT_NE(Base, nullptr);
 	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "ReflectedPropertyInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	auto* Property = Instance->GetClass()->FindPropertyByName("PropertyOverrides");
 	ASSERT_NE(Property, nullptr);
 	FMaterialPropertyOverrides Overrides;
@@ -704,9 +704,9 @@ TEST(FMaterialPropertyEditingTests, UnknownAndMismatchedSettersDoNotInvalidateRe
 TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistory)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterialInstance* First = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleFirst");
+	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleFirst");
 	Durin::DMaterialInstance* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleSecond");
-	ASSERT_TRUE(First->SetParent(Second));
+	ASSERT_TRUE(First->SetParentEditorOnly(Second));
 	Durin::FProperty* ParentProperty = Second->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
 
@@ -728,7 +728,7 @@ TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistor
 	EXPECT_TRUE(Session.Finish(false));
 	EXPECT_FALSE(Transactions->CanUndo());
 
-	First->SetParent(nullptr);
+	First->SetParentEditorOnly(nullptr);
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -744,7 +744,7 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
 	SecondParent->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
-	ASSERT_TRUE(Instance->SetParent(FirstParent));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(FirstParent));
 
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* Component = Harness.CreateStaticMeshComponent("CanonicalParentComponent");

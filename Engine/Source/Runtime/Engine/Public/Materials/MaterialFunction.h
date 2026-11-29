@@ -16,12 +16,11 @@ namespace Durin
 		struct FFunctionBody;
 	}
 	DCLASS()
-	class DMaterialFunctionEditorOnlyData : public DObject
+	class DMaterialFunctionEditorOnlyData : public DMaterialFunctionInterfaceEditorOnlyData
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialFunctionEditorOnlyData(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		auto IsEditorOnly() const -> bool override { return true; }
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostEditUndo() -> void override;
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
@@ -45,10 +44,12 @@ namespace Durin
 			-> std::vector<TObjectPtr<DMaterialFunctionInterface>> override;
 		auto GetFunctionRevision() const -> uint64 override { return Revision; }
 #if DURIN_WITH_EDITORONLY_DATA
-		auto GetEditorOnlyData() const -> DMaterialFunctionEditorOnlyData* { return EditorOnlyData.Get(); }
+		auto GetEditorOnlyData() -> DMaterialFunctionEditorOnlyData* override { return Cast<DMaterialFunctionEditorOnlyData>(Super::GetEditorOnlyData()); }
+		auto GetEditorOnlyData() const -> const DMaterialFunctionEditorOnlyData* override { return Cast<DMaterialFunctionEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetExpressionCollection() const -> const FMaterialExpressionCollection& {
 			static const FMaterialExpressionCollection Empty;
-			return EditorOnlyData ? EditorOnlyData->ExpressionCollection : Empty;
+			const auto* Data = GetEditorOnlyData();
+			return Data ? Data->ExpressionCollection : Empty;
 		}
 		ENGINE_API auto GetExpressionBody() const -> MIR::FFunctionBody;
 		[[nodiscard]] ENGINE_API auto SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
@@ -58,6 +59,7 @@ namespace Durin
 #endif
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 #if DURIN_WITH_EDITORONLY_DATA
@@ -77,8 +79,7 @@ namespace Durin
 		mutable bool bSignatureCached = false;
 
 #if DURIN_WITH_EDITORONLY_DATA
-		DPROPERTY(EditorOnly, AlwaysSerialize)
-		TObjectPtr<DMaterialFunctionEditorOnlyData> EditorOnlyData;
+		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialFunctionEditorOnlyData::StaticClass(); }
 #endif
 
 		uint64 Revision = 1;

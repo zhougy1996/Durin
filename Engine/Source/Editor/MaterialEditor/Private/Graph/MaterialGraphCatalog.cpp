@@ -90,7 +90,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphNodeDescriptor::GetConstantLiteral() const -> FMaterialProgramLiteral
 	{
 		const auto* Value = std::get_if<FMaterialParameterValue>(&Data);
-		return Value ? ReadParameterLiteral(ResultType, *Value) : FMaterialProgramLiteral{};
+		return Value ? ReadParameterLiteral(*Value) : FMaterialProgramLiteral{};
 	}
 
 	auto DefaultNodePresentation(const FMaterialGraphNodeDescriptor& Node, size_t Ordinal) -> FMaterialGraphNodePresentation

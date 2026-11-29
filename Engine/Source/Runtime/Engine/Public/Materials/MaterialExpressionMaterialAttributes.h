@@ -66,6 +66,8 @@ namespace Durin
 			return {Definition.Name, GetMaterialSurfaceOutputType(Definition.Property)};
 		}
 #if DURIN_WITH_EDITORONLY_DATA
+		using Super::GetInput;
+		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return false; }
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
@@ -123,8 +125,6 @@ namespace Durin
 			return {};
 		}
 #endif
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
-
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};
@@ -170,6 +170,8 @@ namespace Durin
 		std::vector<FMaterialExpressionAttributeBinding> Attributes;
 
 #if DURIN_WITH_EDITORONLY_DATA
+		using Super::GetInput;
+		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return false; }
 #endif
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
@@ -231,7 +233,6 @@ namespace Durin
 			default: return {};
 			}
 		}
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 }

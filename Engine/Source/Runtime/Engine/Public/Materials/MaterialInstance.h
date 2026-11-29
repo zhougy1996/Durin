@@ -92,10 +92,6 @@ namespace Durin
 			DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstance*;
 		ENGINE_API auto PostInitProperties() -> void override;
 
-		ENGINE_API auto SetParent(DMaterialInterface* InParent) -> bool;
-		// Validates and applies a related parent/configuration edit with one request.
-		ENGINE_API auto SetParentAndPropertyOverrides(DMaterialInterface* InParent,
-			const FMaterialPropertyOverrides& Overrides) -> bool;
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
 		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;
 		using DMaterialInterface::GetAcceptedCompiledProgram;
@@ -121,15 +117,19 @@ namespace Durin
 				for (const auto& Record : Records) Visitor(Record.ParameterInfo, Record.ParameterId, Record.GetValue());
 			});
 		}
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool;
+#endif
 		auto GetPropertyOverrides() const -> const FMaterialPropertyOverrides& { return PropertyOverrides; }
 		auto GetStaticBoolOverrides() const -> std::span<const FMaterialStaticBoolOverride>
 		{
 			return StaticParametersRuntime.StaticSwitchParameters;
 		}
+#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride = true) -> bool;
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
+#endif
 		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
 		// Authored assets admit edits before compilation; cooked assets use the compiled contract.
 		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
@@ -147,6 +147,10 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		friend class DMaterialInstanceDynamic;
+#if DURIN_WITH_EDITOR
+		friend class DMaterialInstanceConstant;
+		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;
+#endif
 		auto RefreshParameterBindings(bool bParentChanged = false) -> void;
 
 		DPROPERTY(Edit)
@@ -200,6 +204,12 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialInstanceConstant(const FObjectInitializer& ObjectInitializer);
 		auto IsDynamicInstance() const -> bool override { return false; }
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto SetParentEditorOnly(DMaterialInterface* InParent) -> bool;
+		// Validates and applies a related parent/configuration edit with one request.
+		ENGINE_API auto SetParentAndPropertyOverrides(DMaterialInterface* InParent,
+			const FMaterialPropertyOverrides& Overrides) -> bool;
+#endif
 		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
 	};
 

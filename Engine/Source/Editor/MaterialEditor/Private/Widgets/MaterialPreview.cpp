@@ -354,17 +354,9 @@ namespace Durin::MaterialEditor
 					.Id = Id, .Name = Name, .Type = *GetParameterType(Type),
 					.Value = MakeParameterValue(Type, Literal)});
 				if (!Parameter) return;
-				auto* Output = static_cast<DMaterialExpression*>(Parameter.Expression.Get());
-				Added.emplace_back(Output);
-				Expressions.push_back(Output);
-				if (Type == EMaterialProgramValueType::Float3)
-				{
-					auto Mask = GraphEditInternals::MakeParameterMask(*Parameter.Expression, Type);
-					Output = Mask.Get();
-					Added.emplace_back(Output);
-					Expressions.push_back(Output);
-				}
-				Input.Connection = {Output};
+				Expressions.push_back(Parameter.Expression.Get());
+				Input.Connection = {Parameter.Expression.Get(), GraphEditInternals::GetPromotedParameterOutput(Type)};
+				Added.emplace_back(Parameter.Expression.Get());
 				RootInputPreviewParameters.emplace(Property, Name);
 			}
 			if (RootInputPreviewParameters.empty()) return;

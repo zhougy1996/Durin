@@ -24,12 +24,8 @@ namespace Durin::AssetForge::Builtins
 				const auto Id = GetMaterialSurfaceParameterId(Role, ParameterKind);
 				const auto Definition = std::ranges::find(Definitions, Id, &FMaterialParameterDefinition::Id);
 				require(Definition != Definitions.end());
-				const bool bTangentNormal = Role == EMaterialProperty::MP_Normal
-					&& ParameterKind == Kind::Value;
 				return B.Parameter(*Definition, I, X, Row + Y, ParameterKind == Kind::UVScale || ParameterKind == Kind::UVOffset
-					? EMaterialProgramValueType::Float2 : ParameterKind == Kind::Value ? GetMaterialSurfaceOutputType(Role) : EMaterialProgramValueType::Float4,
-					bTangentNormal ? EMaterialSpatialKind::Normal : EMaterialSpatialKind::None,
-					bTangentNormal ? EMaterialCoordinateSpace::Tangent : EMaterialCoordinateSpace::None);
+					? EMaterialProgramValueType::Float2 : ParameterKind == Kind::Value ? GetMaterialSurfaceOutputType(Role) : EMaterialProgramValueType::Float4);
 			};
 			const FMaterialExpressionInput Factor{Parameter(Kind::Value, 640, 0)};
 			const FMaterialExpressionInput Channel{Parameter(Kind::UVChannel, -2920, 0)};
@@ -37,7 +33,7 @@ namespace Durin::AssetForge::Builtins
 			const FMaterialExpressionInput Offset{Parameter(Kind::UVOffset, -2920, 260)};
 			const FMaterialExpressionInput Rotation{Parameter(Kind::UVRotation, -2920, 390)};
 			const auto UV = B.TransformUV(I, -2600, Row, Channel, Scale, Offset, Rotation);
-			auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Parameter(Kind::Texture, 0, 0));
+			auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Parameter(Kind::Texture, 0, 0).Expression.Get());
 			Texture->UV = UV;
 			const FMaterialExpressionInput Sample{Texture, Channels[I]};
 			auto& Output = Recipe.Outputs.Get(Role).Connection;

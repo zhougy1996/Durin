@@ -66,7 +66,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto* Parent = LoadDefaultCubeSky();
 	ASSERT_NE(Parent, nullptr);
-	ASSERT_TRUE(Material->SetParent(Parent));
+	ASSERT_TRUE(Material->SetParentEditorOnly(Parent));
 	ASSERT_TRUE(Material->SetTextureParameterValue("SkyTexture", CubeResult.Asset));
 	ASSERT_TRUE(Material->SetVectorParameterValue("SkyTint", {0.25, 0.5, 0.75}));
 	ASSERT_TRUE(Material->SetScalarParameterValue("SkyIntensity", 2.5f));
@@ -208,7 +208,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto* Parent = LoadDefaultCubeSky();
 	ASSERT_NE(Parent, nullptr);
-	ASSERT_TRUE(Material->SetParent(Parent));
+	ASSERT_TRUE(Material->SetParentEditorOnly(Parent));
 	auto* Component = Actor->GetStaticMeshComponent();
 	Component->SetStaticMesh(Sphere);
 	ASSERT_TRUE(Component->SetMaterial(Material));

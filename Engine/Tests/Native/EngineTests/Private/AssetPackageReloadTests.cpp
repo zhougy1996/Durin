@@ -291,12 +291,12 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	const FName MaterialName = Material->GetFName();
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Material->GetPackage(), "Instance");
 	ASSERT_NE(Instance, nullptr);
-	ASSERT_TRUE(Instance->SetParent(Material));
-	TStrongObjectPtr<DMaterialInstance> External(NewObject<DMaterialInstanceConstant>(nullptr, "ExternalMaterialChild"));
-	ASSERT_TRUE(External->SetParent(Material));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
+	TStrongObjectPtr<DMaterialInstanceConstant> External(NewObject<DMaterialInstanceConstant>(nullptr, "ExternalMaterialChild"));
+	ASSERT_TRUE(External->SetParentEditorOnly(Material));
 	ASSERT_TRUE(Material->SetStaticProperties({.bTwoSided = true}));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	ASSERT_TRUE(Instance->SetParent(nullptr));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
 	ASSERT_TRUE(Material->SetStaticProperties({.bTwoSided = false}));
 	ASSERT_FALSE(Material->GetStaticProperties().bTwoSided);
 	// An aborted replacement must leave the external child's live edge intact.
@@ -332,7 +332,7 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	EXPECT_TRUE(std::ranges::contains(Children, FObjectKey(ReloadedInstance)));
 	EXPECT_TRUE(Reloaded->GetStaticProperties().bTwoSided);
 	EXPECT_FALSE(Reloaded->GetPackage()->IsDirty());
-	ASSERT_TRUE(External->SetParent(nullptr));
+	ASSERT_TRUE(External->SetParentEditorOnly(nullptr));
 	MarkAsGarbage(External.Get());
 	External.Reset();
 	ASSERT_TRUE(UnloadPackage(Path));
@@ -353,9 +353,9 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(ConnectFunction(*Wrapper, *Function, InnerCall));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "ReloadFunctionCaller"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadFunctionInstance"));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadFunctionInstance"));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Instance->SetParent(Material.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	{
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
 		Call->Id = RootCall; Call->Function = Wrapper.Get(); Call->FunctionOutputs = {{Output.Id, Output.Type}};

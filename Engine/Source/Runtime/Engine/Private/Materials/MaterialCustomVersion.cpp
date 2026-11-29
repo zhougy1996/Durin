@@ -9,7 +9,7 @@ namespace Durin
 			FMaterialOutputVersion::Guid, FMaterialOutputVersion::CurrentVersion, "MaterialOutputNode", FMaterialOutputVersion::CurrentVersion,
 			{"Durin::DMaterial", "Durin::DMaterialExpressionMakeMaterialAttributes", "Durin::DMaterialExpressionSetMaterialAttributes"}};
 		const FCustomVersionRegistration GraphRegistration{
-			FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion, "MaterialGraph"};
+			FMaterialGraphVersion::Guid, FMaterialGraphVersion::CurrentVersion, "MaterialGraph", FMaterialGraphVersion::CurrentVersion};
 		const FCustomVersionRegistration FunctionRegistration{
 			FMaterialFunctionVersion::Guid, FMaterialFunctionVersion::CurrentVersion, "MaterialFunctionPorts", FMaterialFunctionVersion::CurrentVersion};
 		const FCustomVersionRegistration InstanceRegistration{

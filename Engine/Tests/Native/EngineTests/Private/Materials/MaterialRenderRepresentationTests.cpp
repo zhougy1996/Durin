@@ -98,7 +98,7 @@ TEST(FMaterialProgramIdentityTests,
 	auto* Base = MakeExpandedMaterial("M5FixedPathBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "M5FixedPathInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 
 	const Durin::FMaterialRenderData Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
 	EXPECT_EQ(
@@ -187,8 +187,8 @@ TEST(FMaterialProgramIdentityTests,
 	Program.SetParameterDefaults(Definitions);
 	ASSERT_TRUE(Program.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
-	ASSERT_TRUE(LightRust->SetParent(Root));
-	ASSERT_TRUE(HeavyRust->SetParent(Root));
+	ASSERT_TRUE(LightRust->SetParentEditorOnly(Root));
+	ASSERT_TRUE(HeavyRust->SetParentEditorOnly(Root));
 	ASSERT_TRUE(LightRust->SetScalarParameterValue(FName("RustAmount"), 0.1f));
 	ASSERT_TRUE(HeavyRust->SetScalarParameterValue(FName("RustAmount"), 0.9f));
 	auto HeavyMask = Definitions[4].Value;
@@ -450,9 +450,9 @@ TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelec
 	Durin::FMaterialStaticProperties OpacityProperties = Base->GetStaticProperties();
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 	ASSERT_TRUE(Base->SetStaticProperties(OpacityProperties));
-	Durin::DMaterialInstance* Instance =
+	auto* Instance =
 		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "RepresentationInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.15, 0.25, 0.35)));
 	ASSERT_TRUE(Base->SetScalarParameterValue(
@@ -595,7 +595,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float3, {Sample});
 	ASSERT_TRUE(Graph.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
-	ASSERT_TRUE(Child->SetParent(Root));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
 	const auto Accepted = Root->GetAcceptedCompiledProgram();
 	ASSERT_NE(Accepted, nullptr);
 	ASSERT_EQ(Accepted->GetShaderMap().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);

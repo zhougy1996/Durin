@@ -1975,7 +1975,7 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 		{ImGuiKey_L, EMaterialProgramOpcode::Lerp, EMaterialProgramValueType::Float},
 		{ImGuiKey_U, EMaterialProgramOpcode::TextureCoordinates, EMaterialProgramValueType::Float2},
 		{ImGuiKey_S, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float},
-		{ImGuiKey_V, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float4},
+		{ImGuiKey_V, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float3},
 		{ImGuiKey_T, EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4},
 	};
 	for (const auto& Case : Cases)
@@ -2632,8 +2632,8 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 			}
 			else EXPECT_FALSE(Link.IsConnected());
 		};
-		CheckPin(0, Sum->A.Connection, EMaterialProperty::MP_BaseColor, BaseColorEnabled);
-		CheckPin(1, Sum->B.Connection, EMaterialProperty::MP_Normal, true);
+		CheckPin(0, Sum->A, EMaterialProperty::MP_BaseColor, BaseColorEnabled);
+		CheckPin(1, Sum->B, EMaterialProperty::MP_Normal, true);
 	};
 	CheckConnections(true);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;

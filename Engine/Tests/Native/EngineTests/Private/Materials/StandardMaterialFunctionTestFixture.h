@@ -64,7 +64,7 @@ namespace Durin::Testing
 			const auto Cosine = Node(Op::Cosine, Type::Float, {Rotation});
 			const auto Swizzle = [&](uint8 Component) {
 				const auto Link = Node(Op::Swizzle, Type::Float, {Scaled});
-				Cast<DMaterialExpressionSwizzle>(Graph.Expressions.back().Get())->Components = {Component};
+				Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels({Component == 0, Component == 1, Component == 2, Component == 3});
 				return Link;
 			};
 			const auto U = Swizzle(0), V = Swizzle(1);

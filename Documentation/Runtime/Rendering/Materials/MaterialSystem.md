@@ -107,6 +107,7 @@ and materials loaded from a Game Cook return null.
 `DMaterialInstance` is the abstract base for both instance types. Asset creation and
 scene import create `DMaterialInstanceConstant`. Its parent, static property overrides
 and typed parameter values participate in asset saving and editor transactions.
+Constant instances allow editor code to change the parent through `SetParentEditorOnly`.
 Packages that export the abstract `DMaterialInstance` class fail to load. The instance parameter format remains v7.
 
 `DMaterialInstanceDynamic::Create(Parent, Outer, Name)` returns the concrete dynamic type.
@@ -124,8 +125,7 @@ The batch rejects selectors that address the same parameter twice and publishes
 only after all records pass validation. Clear removes an orphan by its original parameter info even when the parent has no accepted program. Clearing an absent global parameter is a no-op. A rejected batch changes
 nothing. A fully no-op batch succeeds without publication; a changed batch advances
 render state, publishes, and notifies exactly once regardless of record count.
-Static overrides,
-reparenting, import metadata edits and reflected editor edits are rejected.
+Dynamic instances reject static overrides, import metadata edits and reflected editor edits.
 
 Dynamic instances reuse the parent's complete accepted rendering generation and
 overlay compatible local numeric/texture values. Parent updates reach their stable
@@ -246,12 +246,13 @@ validation reject nonfinite values before they can reach render publication.
   Reflected storage owns texture references. Duplicate authored GUIDs across arrays
   fail property-edit admission and package serialization. The instance stores switch records in
   `StaticParametersRuntime.StaticSwitchParameters`. Each record retains parameter info,
-  expression GUID, value, and override flag.
+  expression GUID, value, and override flag. Game code can read the records through
+  `GetStaticBoolOverrides`. Setting or clearing them requires `DURIN_WITH_EDITORONLY_DATA`.
   A disabled switch retains its stored value and inherits the effective value from its parent.
   Explicit equal-to-parent values remain overrides. The separately reflected
   `FMaterialPropertyOverrides` has five flags that independently select blend,
-  shading, cutoff, two-sided and depth-write values. `SetPropertyOverrides`
-  validates the entire edit before applying it; clearing a flag retains its
+  shading, cutoff, two-sided and depth-write values. In editor builds, `SetPropertyOverrides`
+  validates the entire edit before applying it. Clearing a flag retains its
   inactive value. Dynamic resolution walks the current
   instance, its parent instances, and the root material, and reports the object
   that supplied the value. Parameter lookup uses the name, association and index.
@@ -270,7 +271,7 @@ validation reject nonfinite values before they can reach render publication.
 - `DMaterial` owns one reflected static-property set: blend mode, shading model,
   two-sided state, depth-write policy, and masked-opacity threshold. Instances
   inherit each field through the canonical parent chain unless its local flag
-  is enabled. `SetParentAndPropertyOverrides` applies a related parent/configuration
+  is enabled. The Constant editor API `SetParentAndPropertyOverrides` applies a related parent/configuration
   edit atomically with one request. Assets persist the current property schema.
   Reflected proposals validate before mutation, and
   Undo/Redo restores both values and independent intent.
@@ -331,7 +332,7 @@ disconnection restores them. TextureCoordinates retains a scalar channel default
 connection. Functions own their signatures and cannot own root material parameters.
 Call expressions own the callee and GUID-keyed port bindings; absent optional call
 defaults select signature defaults. Required inputs without a value reject.
-Signature InputId aliases remain supported. Retired opcode values 3 and 30 reject.
+Signature defaults may reference another input by ID.
 
 TextureParameter owns a reflected DTexture reference and exposes typed Texture2D
 or TextureCube output 0. Its explicit dimension survives null resources,
@@ -1381,33 +1382,13 @@ host does not establish packaged Game executable or native Metal acceptance.
 
 ## Compatibility Boundary
 
-Retained Engine material/function content is rebuilt directly through typed recipes.
-Material and function owners validate their current expression ownership and typed
-connections directly. Instances retain their typed-override storage marker; missing
-or unsupported instance markers reject before publication. Compiler capture emits
-detached typed IR through `Build()` and owns all worker data without live
-expression or callee pointers. Legacy universal graph records are unsupported.
+Materials and functions serialize typed expressions and connections. Material instances serialize
+typed parameter overrides. Package loading checks the required version domains before binding fields.
+The [material package version table](../../ObjectSystem/Versioning.md#material-package-versions)
+defines the supported graph, output, function and instance formats.
 
-Current compatibility versions are DMAT 30, MIR 16, layout 6, pass contract 30,
-and material Cook class-schema version 9. The independent compile adapter is version 26;
-normalization/generator revisions are private producer inputs. Time uses `MaterialView`;
-fragments using the old time interpolator and prior Cook hits require rebuilding.
-DMAT has no authored Program version word. Materials use ordinary DAST v11
-default-relative owned-object serialization. Materials and functions require graph version 10.
-Material outputs, material functions and material instances write version 7 in their respective domains.
-A function stores its collection in `DMaterialFunctionEditorOnlyData` and retains ownership of its expression nodes. A standalone Set requires the material-output version even when its prototype is open.
-
-Mesh components persist the positional `DMeshComponent::OverrideMaterials`
-collection. StaticMesh and SplineMesh components serialize only the base
-declaration; the former subclass declarations have no compatibility fields or
-PostLoad migration. Authored packages must already use the base declaration,
-and old Cook outputs must be rebuilt. Shared PostLoad validation preserves
-positional and dormant entries without marking the package dirty.
-
-StaticMesh slots persist no GUID or slot-schema version. The
-former GUID-keyed override records and slot fields have no loader alias,
-upgrade branch, or migration path. Authored packages using those schemas are
-incompatible.
+Mesh components store positional overrides in `DMeshComponent::OverrideMaterials`.
+PostLoad validation preserves valid positional and dormant entries without dirtying the package.
 
 Cooked material decoding uses saved target, schema, layout/stage contracts and
 code hashes. Compiler identity remains production provenance in the Cooked

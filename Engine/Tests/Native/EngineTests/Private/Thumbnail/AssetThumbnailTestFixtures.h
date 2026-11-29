@@ -465,7 +465,7 @@ namespace Durin::Tests
 
 		Created = CreatePackageLeafAssetForTesting(MaterialInstancePath, OutFixtures.MaterialInstance);
 		if (!Created) return Fail(Created.Message);
-		if (!OutFixtures.MaterialInstance->SetParent(OutFixtures.Material)
+		if (!OutFixtures.MaterialInstance->SetParentEditorOnly(OutFixtures.Material)
 			|| !OutFixtures.MaterialInstance->SetVectorParameterValue(
 				Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(0.8, 0.28, 0.12))
 			|| !OutFixtures.MaterialInstance->SetScalarParameterValue(

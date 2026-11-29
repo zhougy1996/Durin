@@ -6,6 +6,7 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionTransform.h"
+#include "Materials/MaterialExpressionVector.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -64,7 +65,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 
 	Durin::DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
@@ -192,7 +193,7 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	auto& Switch = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Switch);
@@ -203,7 +204,7 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 	ASSERT_NE(Property, nullptr);
 	auto& Overrides = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance.Get())->StaticSwitchParameters;
 	Overrides.push_back({Declaration->DeclarationId, true, {}, true});
-	ASSERT_TRUE(Instance->SetParent(Parent.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
 	ASSERT_EQ(Overrides.front().ParameterInfo.Name, Declaration->Name);
 	Declaration->Name = "DetailEnabled";
 	ASSERT_TRUE(Graph.Apply(*Parent));
@@ -221,7 +222,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto AddSwitch = [&](FName Name) {
 		auto& Node = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
@@ -235,7 +236,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	ASSERT_NE(Removed, nullptr);
 	const FGuid RemovedId = Removed->DeclarationId;
 	ASSERT_TRUE(Graph.Apply(*Parent));
-	ASSERT_TRUE(Instance->SetParent(Parent.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = Survivor->Name}, true));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = Removed->Name}, false));
 
@@ -413,7 +414,7 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 
 	Durin::DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.25f));
 	ASSERT_TRUE(Durin::SavePackage(Instance->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
@@ -472,7 +473,7 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	ASSERT_TRUE(SetBindingProgram(*Base));
 	NewObject<DMaterialFunction>(Base->GetPackage(), "Function");
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Base->GetPackage(), "Overrides");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .25f));
 	auto* Copy = Cast<DMaterialInstance>(DuplicateObject(Instance, nullptr, "CopiedOverrides").value());
 	ASSERT_NE(Copy, nullptr);
@@ -496,34 +497,30 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	EXPECT_FALSE(ContainsSerializedField(Saved, "Signature"));
 	EXPECT_FALSE(ContainsSerializedField(Saved, "PortId"));
 	ASSERT_TRUE(UnloadPackage(Path));
-	const std::array RejectedVersionBoundaries{
-		std::pair{FMaterialGraphVersion::Guid, std::array{-1, 5, 7}},
-		std::pair{FMaterialInstanceVersion::Guid, std::array{5, 6, FMaterialInstanceVersion::CurrentVersion + 1}},
-		std::pair{FMaterialFunctionVersion::Guid, std::array{-1, 2, 4}},
-		std::pair{FMaterialOutputVersion::Guid, std::array{-1, 6, FMaterialOutputVersion::CurrentVersion + 1}},
-	};
-	for (const auto& [Guid, Versions] : RejectedVersionBoundaries)
-		for (const int32 Version : Versions)
+	const std::array Domains{FMaterialGraphVersion::Guid, FMaterialInstanceVersion::Guid,
+		FMaterialFunctionVersion::Guid, FMaterialOutputVersion::Guid};
+	for (const auto& Guid : Domains)
+	{
+		const auto SavedVersion = std::ranges::find(Saved.CustomVersions, Guid, &FCustomVersion::Guid);
+		ASSERT_NE(SavedVersion, Saved.CustomVersions.end());
+		for (const int32 Version : {-1, SavedVersion->Version - 1, SavedVersion->Version + 1})
 		{
 			std::optional<Durin::UnifiedError::FError> ResultError;
 			auto Candidate = Saved;
 			const auto Record = std::ranges::find(Candidate.CustomVersions, Guid, &FCustomVersion::Guid);
-			ASSERT_NE(Record, Candidate.CustomVersions.end());
-			if (Version == Record->Version) continue;
 			if (Version < 0) Candidate.CustomVersions.erase(Record);
 			else Record->Version = Version;
 			FByteBuffer Bytes, Bulk;
 			ASSERT_TRUE(ObjectPackage::WritePackage(Candidate, Bytes, Bulk));
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "Base.dasset"));
-			DMaterial* Loaded = nullptr;
-			const auto Result = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError);
-			Loaded = Result;
+			EXPECT_FALSE(LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError));
 			ASSERT_TRUE(ResultError);
 			EXPECT_TRUE(ResultError->Is(PackageReadErrors::UnsupportedVersion)) << ResultError->ToString();
-			EXPECT_FALSE(Result);
-			EXPECT_EQ(Loaded, nullptr);
+			if (Version == SavedVersion->Version - 1)
+				EXPECT_TRUE(ResultError->ToString().contains(std::format("file {}, minimum {}", Version, SavedVersion->Version))) << ResultError->ToString();
 			EXPECT_EQ(FindResidentPackage(Path), nullptr);
 		}
+	}
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Original, Root / "Base.dasset"));
 	DMaterial* Loaded = nullptr;
 	{
@@ -674,7 +671,36 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	Graph.Add(EMaterialProgramOpcode::Pow, EMaterialProgramValueType::Float3, {}, {}, {});
+	using Op = EMaterialProgramOpcode;
+	using Type = EMaterialProgramValueType;
+	auto& Source = Graph.Add(Op::Constant, Type::Float3, {}, {}, {2, 3, 4});
+	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(Op::Pow, Type::Float3, {{&Source}}, {}, {}));
+	Power.ConstExponent = 3.f;
+	auto& Mod = Graph.Add(Op::Fmod, Type::Float3, {{&Power}, {&Source}}, {}, {});
+	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(Op::Step, Type::Float3, {{&Mod}}, {}, {}));
+	Step.ConstX = .75f;
+	std::vector<FGuid> UnaryIds;
+	for (const auto Opcode : {Op::OneMinus, Op::Absolute, Op::Sqrt, Op::Exp, Op::Log,
+		Op::Floor, Op::Ceil, Op::Round, Op::Frac, Op::Sign, Op::Saturate, Op::Normalize})
+		UnaryIds.push_back(Graph.Add(Opcode, Type::Float3, {{&Source}}, {}, {}).Id);
+	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(Op::Sine, Type::Float3, {{&Source}}, {}, {}));
+	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(Op::Cosine, Type::Float3, {{&Source}}, {}, {}));
+	Sine.Period = 4.f;
+	Cosine.Period = 0.f;
+	const std::array ProductIds{
+		Graph.Add(Op::Dot, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(Op::Cross, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(Op::Distance, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
+	const auto LengthId = Graph.Add(Op::Length, Type::Float, {{&Cosine}}, {}, {}).Id;
+	const auto SineId = Sine.Id;
+	const auto CosineId = Cosine.Id;
+	const auto StepId = Step.Id;
+	const auto SourceId = Source.Id;
+	auto* Mask = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	const auto MaskId = Mask->Id = FGuid::NewGuid();
+	Mask->Input = {&Source};
+	Mask->SetChannels({true, false, true, false});
+	Graph.Expressions.emplace_back(Mask);
 	ASSERT_TRUE(Graph.Apply(*Material));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
 	const auto ExpectedSignature = Function->GetFunctionSignature();
@@ -722,11 +748,53 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 			MarkObjectHierarchyAsGarbage(Copy);
 		}
 		if (auto* LoadedMaterial = Cast<DMaterial>(Loaded))
-			EXPECT_TRUE(std::ranges::any_of(
-				LoadedMaterial->GetExpressionCollection().Expressions,
-				[](const auto& Expression) {
-					return Cast<DMaterialExpressionPow>(Expression.Get()) != nullptr;
-				}));
+		{
+			const auto* Threshold = Cast<DMaterialExpressionStep>(FindMaterialExpression(LoadedMaterial->GetExpressionCollection().Expressions, StepId));
+			ASSERT_TRUE(Threshold);
+			EXPECT_EQ(Threshold->ConstX, .75f);
+			const auto* Remainder = Cast<DMaterialExpressionFmod>(Threshold->Y.Expression.Get());
+			ASSERT_TRUE(Remainder);
+			EXPECT_EQ(Remainder->B.GetExpressionId(), SourceId);
+			const auto* Pow = Cast<DMaterialExpressionPow>(Remainder->A.Expression.Get());
+			ASSERT_TRUE(Pow);
+			EXPECT_EQ(Pow->ConstExponent, 3.f);
+			EXPECT_EQ(Pow->Base.GetExpressionId(), SourceId);
+			const auto& Expressions = LoadedMaterial->GetExpressionCollection().Expressions;
+			const auto* ReopenedMask = Cast<DMaterialExpressionComponentMask>(FindMaterialExpression(Expressions, MaskId));
+			ASSERT_TRUE(ReopenedMask);
+			EXPECT_EQ(ReopenedMask->GetChannels(), (std::array{true, false, true, false}));
+			EXPECT_EQ(ReopenedMask->Input.GetExpressionId(), SourceId);
+			EXPECT_EQ(ReopenedMask->GetOutputValueType(0), Type::Float2);
+			const auto* ReopenedSine = Cast<DMaterialExpressionSine>(FindMaterialExpression(Expressions, SineId));
+			const auto* ReopenedCosine = Cast<DMaterialExpressionCosine>(FindMaterialExpression(Expressions, CosineId));
+			ASSERT_TRUE(ReopenedSine && ReopenedCosine);
+			EXPECT_EQ(ReopenedSine->Period, 4.f);
+			EXPECT_EQ(ReopenedCosine->Period, 0.f);
+			EXPECT_EQ(ReopenedSine->Input.GetExpressionId(), SourceId);
+			EXPECT_EQ(ReopenedCosine->Input.GetExpressionId(), SourceId);
+			for (const auto Id : ProductIds)
+			{
+				const auto* Product = FindMaterialExpression(Expressions, Id);
+				ASSERT_TRUE(Product);
+				ASSERT_EQ(Product->GetAuthoredInputCount(), 2u);
+				EXPECT_EQ(Product->GetInput(0)->GetExpressionId(), SineId);
+				EXPECT_EQ(Product->GetInput(1)->GetExpressionId(), CosineId);
+				EXPECT_FALSE(Product->GetNumericInputDefault(0));
+				EXPECT_FALSE(Product->GetNumericInputDefault(1));
+			}
+			const auto* Length = Cast<DMaterialExpressionLength>(FindMaterialExpression(Expressions, LengthId));
+			ASSERT_TRUE(Length);
+			EXPECT_EQ(Length->Input.GetExpressionId(), CosineId);
+			EXPECT_FALSE(Length->GetNumericInputDefault(0));
+			for (const auto Id : UnaryIds)
+			{
+				const auto* Unary = FindMaterialExpression(LoadedMaterial->GetExpressionCollection().Expressions, Id);
+				ASSERT_TRUE(Unary);
+				ASSERT_TRUE(Unary->GetInput(0));
+				EXPECT_EQ(Unary->GetInput(0)->GetExpressionId(), SourceId);
+				EXPECT_FALSE(Unary->GetNumericInputDefault(0));
+			}
+		}
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	}
 	ShutdownAssetRuntime();

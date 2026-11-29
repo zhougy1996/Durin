@@ -6,6 +6,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "DObject/Class.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/Material.h"
@@ -28,9 +29,16 @@ namespace Durin::MaterialEditor
 			std::string Message;
 			FMaterialNumericInput* Numeric = nullptr;
 			std::vector<float> Inherited;
+			float* Scalar = nullptr;
 
-			auto SupportsDefault() const -> bool { return Default && (!RootProperty || SupportsMaterialRootConstant(*RootProperty)); }
-			auto Read() const -> std::vector<float> { return RootProperty ? ReadMaterialNumericDefault(*Numeric, *RootProperty) : Numeric ? (Numeric->UseConstant ? Numeric->Constant : Inherited) : Default ? *Default : std::vector<float>{}; }
+			auto SupportsDefault() const -> bool { return Scalar || (Default && (!RootProperty || SupportsMaterialRootConstant(*RootProperty))); }
+			auto Read() const -> std::vector<float>
+			{
+				if (Scalar) return {*Scalar};
+				if (RootProperty) return ReadMaterialNumericDefault(*Numeric, *RootProperty);
+				if (Numeric) return Numeric->UseConstant ? Numeric->Constant : Inherited;
+				return Default ? *Default : std::vector<float>{};
+			}
 			auto Write(const std::vector<float>& Value) const -> bool
 			{
 				if (RootProperty && !Value.empty() && Value.size() != Numeric->Constant.size()) return false;
@@ -90,7 +98,9 @@ namespace Durin::MaterialEditor
 			FEditableInput Result;
 			if (std::in_range<int32>(Index)) Result.Source = Expression->GetInput(static_cast<int32>(Index));
 			if (!Result.Source) return {.Message = "The expression input is unavailable."};
-			Result.Numeric = FindMaterialNumericInput(*Expression, *Result.Source);
+			Result.Scalar = Expression->GetScalarInputDefault(static_cast<int32>(Index));
+			if (Result.Scalar) return Result;
+			Result.Numeric = Expression->FindNumericInput(*Result.Source);
 			Result.Default = Result.Numeric ? &Result.Numeric->Constant : nullptr;
 			if (Result.Numeric) Result.Inherited = GetExpressionInputFallback(*Expression, static_cast<int32>(Index));
 			return Result;
@@ -138,6 +148,13 @@ namespace Durin::MaterialEditor
 			if (Value.size() == 4) { auto* E = NewObject<DMaterialExpressionVector4Constant>(nullptr, NAME_None); E->Value = FVector4(Value[0], Value[1], Value[2], Value[3]); Result = E; }
 			if (Result) Result->Id = FGuid::NewGuid();
 			return Result;
+		}
+
+		auto CanBroadcastScalar(std::span<const float> Components) -> bool
+		{
+			return std::ranges::all_of(Components, [&](float Value) {
+				return std::bit_cast<uint32>(Value) == std::bit_cast<uint32>(Components.front());
+			});
 		}
 
 		auto ReadConstant(const DMaterialExpression* Source) -> std::vector<float>
@@ -208,6 +225,26 @@ namespace Durin::MaterialEditor
 					Components.assign(Values.begin(), Values.begin() + static_cast<uint32>(Value.Type) + 1);
 				}
 				else if (Value.Kind != EMaterialInputDefaultKind::None) return RejectCommand("The input default is not numeric.");
+				if (Input.Scalar && Components.size() > 1)
+				{
+					if (CanBroadcastScalar(Components)) Components.resize(1);
+					else
+					{
+						if (Input.Source->IsConnected()) return RejectCommand("Disconnect this input before assigning a vector constant.");
+						auto Constant = MakeConstant(Components, false);
+						SetNodeLayout(*Constant, Expression->EditorLayout.X - 320, Expression->EditorLayout.Y);
+						FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
+						Candidate.Expressions.emplace_back(Constant.Get());
+						return CommitGraphEdit(*Owner, Recording, "Set Vector Constant", Candidate, nullptr, {{Input.Source, {Constant.Get()}}});
+					}
+				}
+				if (Input.Scalar)
+				{
+					const auto* Defaults = Cast<DMaterialExpression>(Expression->GetClass()->GetDefaultObject());
+					const float Next = Components.empty() ? *Defaults->GetScalarInputDefault(std::get<uint32>(Key)) : Components.front();
+					if (std::bit_cast<uint32>(*Input.Scalar) == std::bit_cast<uint32>(Next)) return {.Status = EMaterialGraphCommandStatus::NoChange};
+					return EditExpressionInputs(*Owner, Recording, "Edit Input Default", {Expression}, [&] { *Input.Scalar = Next; });
+				}
 				if (Input.Numeric && Components.empty() && !Input.Numeric->UseConstant) return {.Status = EMaterialGraphCommandStatus::NoChange};
 				if (Input.Read() == Components && (!Input.Numeric || Input.Numeric->UseConstant == !Components.empty())) return {.Status = EMaterialGraphCommandStatus::NoChange};
 				if (Root || Call)
@@ -294,9 +331,10 @@ namespace Durin::MaterialEditor
 
 			FMaterialParameterDefinition Definition;
 			Definition.Id = FGuid::NewGuid();
-			Definition.Name = "Parameter";
+			const auto BaseName = Input.Name.empty() ? std::string("Parameter") : Input.Name;
+			Definition.Name = FName(BaseName);
 			for (uint32 Suffix = 1; Material->FindParameterDefinition(Definition.Name); ++Suffix)
-				Definition.Name = FName(std::format("Parameter{}", Suffix));
+				Definition.Name = FName(std::format("{}{}", BaseName, Suffix));
 			Definition.DisplayName = Definition.Name.ToString();
 			Definition.Value = MakeParameterValue(Type, Literal);
 			Definition.Type = Definition.Value.GetType();
@@ -312,17 +350,17 @@ namespace Durin::MaterialEditor
 			auto Destination = Root ? FindRootInput(*Root, *Input.MaterialProperty) : FindInput(Expression, GetExpressionInputKey(Input), Call ? &Bindings : nullptr);
 			if (!Destination.Source) return std::unexpected(RejectCommand(std::move(Destination.Message)));
 			if (Destination.Source->IsConnected()) return std::unexpected(RejectCommand("The input is already connected."));
-			const bool NeedsMask = Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3;
+			const bool NeedsMask = Type == EMaterialProgramValueType::Float2;
 			const auto X = View.Presentation.X - 320;
 			const auto Y = View.Presentation.Y;
 			std::vector<FGuid> Generated{Parameter.Id};
 			Candidate.Expressions.emplace_back(&Parameter);
 			SetNodeLayout(Parameter, NeedsMask ? X - 320 : X, Y);
-			FMaterialExpressionInput Next{&Parameter};
+			FMaterialExpressionInput Next{&Parameter, GetPromotedParameterOutput(Type)};
 			TStrongObjectPtr<DMaterialExpression> Mask;
 			if (NeedsMask)
 			{
-				Mask = MakeParameterMask(Parameter, Type);
+				Mask = MakeParameterRGMask(Parameter);
 				Next = {Mask.Get()};
 				Candidate.Expressions.emplace_back(Mask.Get());
 				SetNodeLayout(*Mask, X, Y);
@@ -386,8 +424,26 @@ namespace Durin::MaterialEditor
 			auto* Source = Input.Source->Expression.Get();
 			if (!Source || !std::ranges::contains(Candidate.Expressions, Source, [](const auto& Member) { return Member.Get(); }))
 				return RejectCommand("The source expression is unavailable.");
-			const auto Value = ReadConstant(Source);
+			auto Value = ReadConstant(Source);
 			if (Value.empty()) return RejectCommand("Only numeric constants can be inlined; parameter exposure remains an explicit node.");
+			if (Input.Scalar && Value.size() > 1)
+			{
+				if (!CanBroadcastScalar(Value)) return RejectCommand("This input needs a vector constant node for distinct components.");
+				bool HasOtherOperand = false;
+				bool PreservesWidth = false;
+				for (uint32 Slot = 0; Slot < Expression->GetAuthoredInputCount(); ++Slot)
+				{
+					if (Slot == InputView.InputIndex || !Expression->GetInputInfo(Slot).bActive
+						|| (Slot == 2 && Expression->GetCreationInfo().Opcode == EMaterialProgramOpcode::Lerp)) continue;
+					const auto* Other = Expression->GetInput(Slot);
+					if (!Other || !Other->IsConnected()) continue;
+					HasOtherOperand = true;
+					const auto Pin = FindExpressionOutputPin(*Other->Expression, Other->OutputIndex);
+					if (Pin && Pin->Output.Type == static_cast<EMaterialProgramValueType>(Value.size() - 1)) PreservesWidth = true;
+				}
+				if (HasOtherOperand && !PreservesWidth) return RejectCommand("Keep the vector constant connected to preserve the result width.");
+				Value.resize(1);
+			}
 			const auto* LiveLink = Root ? nullptr : FindInput(Expression, GetExpressionInputKey(InputView)).Source;
 			std::optional<FMaterialNumericInput> Numeric;
 			if (Root || Call)
@@ -395,7 +451,7 @@ namespace Durin::MaterialEditor
 				if (!Input.Write(Value)) return RejectCommand("The constant has an incompatible width.");
 				*Input.Source = {};
 			}
-			else
+			else if (Input.Numeric)
 			{
 				Numeric = *Input.Numeric;
 				Numeric->SetConstant(Value);
@@ -442,7 +498,7 @@ namespace Durin::MaterialEditor
 			FProposedNumerics Numerics;
 			if (Numeric) Numerics.emplace(Input.Numeric, std::move(*Numeric));
 			return CommitGraphEdit(Owner, Recording, "Inline Input Node", Candidate, Root ? &*Root : nullptr,
-				std::move(Links), {}, std::move(Numerics));
+				std::move(Links), {}, std::move(Numerics), [&] { if (Input.Scalar) *Input.Scalar = Value.front(); });
 		});
 	}
 

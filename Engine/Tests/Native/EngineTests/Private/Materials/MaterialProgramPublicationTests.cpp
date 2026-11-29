@@ -10,7 +10,7 @@ TEST(FMaterialProgramPublicationTests,
 	auto* Base = MakeExpandedMaterial("CompiledProgramBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "CompiledProgramInstance");
-	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const auto Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
 	ASSERT_TRUE(Initial.CompiledProgram);
 	ASSERT_TRUE(Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity.IsValid());

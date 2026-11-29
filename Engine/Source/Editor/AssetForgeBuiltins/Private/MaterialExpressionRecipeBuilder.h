@@ -28,10 +28,8 @@ namespace Durin::AssetForge::Builtins::Private
 			return N;
 		}
 		auto Parameter(const FMaterialParameterDefinition& Definition, uint32 Role, int32 X, int32 Y,
-			EMaterialProgramValueType OutputType,
-			EMaterialSpatialKind OutputKind = EMaterialSpatialKind::None,
-			EMaterialCoordinateSpace OutputSpace = EMaterialCoordinateSpace::None)
-			-> DMaterialExpression*
+			EMaterialProgramValueType OutputType)
+			-> FMaterialExpressionInput
 		{
 			DMaterialExpressionParameter* Parameter = nullptr;
 			switch (Definition.Value.GetType())
@@ -62,16 +60,16 @@ namespace Durin::AssetForge::Builtins::Private
 			require(Parameter);
 			Parameter->Metadata = {Definition.Id, Definition.Name, Definition.DisplayName,
 				Definition.GroupName, Definition.SortOrder, Definition.Presentation};
+			if (Definition.Type == EMaterialParameterType::Vector4 && OutputType == EMaterialProgramValueType::Float3)
+				return {Parameter};
 			if (Definition.Type == EMaterialParameterType::Vector4 && OutputType != EMaterialProgramValueType::Float4)
 			{
-				auto* Mask = Add<DMaterialExpressionSwizzle>(Role, X + 240, Y);
-				Mask->Input = {Parameter}; Mask->Components.clear();
-				for (uint8 C = 0; C <= static_cast<uint8>(OutputType); ++C) Mask->Components.push_back(C);
-				Mask->OutputSpatialKind = OutputKind;
-				Mask->OutputCoordinateSpace = OutputSpace;
-				return Mask;
+				auto* Mask = Add<DMaterialExpressionComponentMask>(Role, X + 240, Y);
+				Mask->Input = {Parameter, 5};
+				Mask->SelectFirstComponents(OutputType);
+				return {Mask};
 			}
-			return Parameter;
+			return {Parameter, Definition.Type == EMaterialParameterType::Vector4 ? 5 : 0};
 		}
 		// Preserve imported/template UV parameters as ordinary, shareable graph operations.
 		auto TransformUV(uint32 Role, int32 X, int32 Y, FMaterialExpressionInput Channel,
@@ -93,9 +91,11 @@ namespace Durin::AssetForge::Builtins::Private
 				auto* Cosine = Add<DMaterialExpressionCosine>(Role, X, Y + 360);
 				Sine->ResultType = Cosine->ResultType = Type::Float;
 				Sine->Input = Cosine->Input = Rotation;
-				auto* U = Add<DMaterialExpressionSwizzle>(Role, X += 280, Y);
-				auto* V = Add<DMaterialExpressionSwizzle>(Role, X, Y + 180);
-				U->Input = V->Input = UV; U->Components = {0}; V->Components = {1};
+				Sine->Period = Cosine->Period = 0.f; // Imported UV rotation is in radians.
+				auto* U = Add<DMaterialExpressionComponentMask>(Role, X += 280, Y);
+				auto* V = Add<DMaterialExpressionComponentMask>(Role, X, Y + 180);
+				U->Input = V->Input = UV;
+				V->SetChannels({false, true, false, false});
 				const auto Product = [&](DMaterialExpression* A, DMaterialExpression* B, int32 Row) {
 					auto* N = Add<DMaterialExpressionMultiply>(Role, X + 280, Y + Row);
 					N->ResultType = Type::Float; N->A = {A}; N->B = {B}; return FMaterialExpressionInput{N};

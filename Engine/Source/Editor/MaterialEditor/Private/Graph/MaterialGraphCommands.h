@@ -30,12 +30,13 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	auto GetExpressionInputFallback(const DMaterialExpression& Expression, int32 Index) -> std::vector<float>;
 	auto ResolveGraphOutput(DMaterialExpression* Source, int32 Index, FGuid Port, FProposedCallOutputs& CallOutputs) -> FMaterialExpressionInput;
 	auto PrepareExpressionReplacement(FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root,
-		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement) -> void;
+		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement,
+		std::optional<int32> OutputIndex = {}) -> void;
 	MATERIALEDITOR_API auto SetNodeLayout(DMaterialExpression& Expression, int32 X, int32 Y, std::string Label = {}) -> void;
 	// Structural edits prepare detached members and any retained links before recording.
 	MATERIALEDITOR_API auto CommitGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root = nullptr, FProposedLinks Links = {},
-		FProposedCallOutputs CallOutputs = {}, FProposedNumerics Numerics = {}) -> FMaterialGraphCommandResult;
+		FProposedCallOutputs CallOutputs = {}, FProposedNumerics Numerics = {}, const std::function<void()>& ApplyInputDefault = {}) -> FMaterialGraphCommandResult;
 
 	// These bindings are appended on demand by the command that connects an output.
 	auto CollectCallOutputEdits(FProposedCallOutputs& Outputs, std::vector<DObject*>& Objects) -> void;

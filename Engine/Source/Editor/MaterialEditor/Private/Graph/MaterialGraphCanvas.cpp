@@ -425,7 +425,7 @@ namespace Durin::MaterialEditor
 			std::erase_if(SelectedNodes, [&](const auto& Id) { return !CachedNodeIndices.contains(std::holds_alternative<FGuid>(Id) ? std::get<FGuid>(Id) : OutputNodeId); });
 			if (PendingFrameNode.IsValid() && !CachedNodeIndices.contains(PendingFrameNode)) PendingFrameNode = {};
 			if (const auto* Context = std::get_if<FContextMenuInteraction>(&Interaction);
-				Context && (!CachedNodeIndices.contains(Context->ContextNode) || (Context->RootInput && !Context->RootInput->Resolve(*EditorGraph)))) ResetInteraction();
+				Context && (!CachedNodeIndices.contains(Context->ContextNode) || (Context->InputPin && !Context->InputPin->Resolve(*EditorGraph)))) ResetInteraction();
 			if (const auto* Link = std::get_if<FLinkingInteraction>(&Interaction);
 				Link && !Link->Source.Resolve(*EditorGraph)) ResetInteraction();
 			if (const auto* Menu = std::get_if<FNodeCreationMenuInteraction>(&Interaction);
@@ -723,8 +723,8 @@ namespace Durin::MaterialEditor
 
 		const auto* Context = std::get_if<FContextMenuInteraction>(&Interaction);
 		const FGuid ContextNode = Context ? Context->ContextNode : FGuid{};
-		const auto* ContextPin = Context && Context->RootInput ? Context->RootInput->Resolve(*EditorGraph) : nullptr;
-		if (Context && Context->RootInput && !ContextPin)
+		const auto* ContextPin = Context && Context->InputPin ? Context->InputPin->Resolve(*EditorGraph) : nullptr;
+		if (Context && Context->InputPin && !ContextPin)
 		{
 			ImGui::CloseCurrentPopup();
 			ImGui::EndPopup();
@@ -737,6 +737,15 @@ namespace Durin::MaterialEditor
 			[](const FMaterialGraphNodeView& Node) { return Node.Node.Id; });
 		const FMaterialGraphNodeView* ContextNodeView =
 			ContextNodeIt == View.Nodes.end() ? nullptr : &*ContextNodeIt;
+		if (SurfaceMaterial && ContextPin && ContextPin->LinkedTo.empty()
+			&& ContextPin->GetOwningNode()->GetView().Inputs[ContextPin->DisplayIndex].SourceType <= EMaterialProgramValueType::Float4
+			&& (!ContextSurfaceOutput || MaterialEditing::CanPromoteSurfaceOutput(*SurfaceMaterial, *ContextSurfaceOutput))
+			&& ImGui::MenuItem("Promote to Parameter"))
+		{
+			CheckCommand(EditorGraph->PromoteInputToParameter(ContextPin));
+			ImGui::EndPopup();
+			return;
+		}
 		if (ContextNodeView && !ContextSurfaceOutput)
 		{
 			std::vector<FGuid> ContextSelection;
@@ -758,11 +767,11 @@ namespace Durin::MaterialEditor
 				}
 				ImGui::EndMenu();
 			}
-			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && Edited.Opcode == EMaterialProgramOpcode::Constant && ImGui::BeginMenu("Promote to Parameter"))
+			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && Edited.Opcode == EMaterialProgramOpcode::Constant && ImGui::BeginMenu("Convert to Parameter"))
 			{
 				ImGui::InputTextWithHint("##ParameterName", "Parameter name", PromotionNameDraft.data(), PromotionNameDraft.size());
 				if (ImGui::MenuItem("Create / Reuse"))
-					CheckCommand(MaterialEditing::PromoteConstantToParameter(*SurfaceMaterial, Edited.Id, FName(PromotionNameDraft.data())));
+					CheckCommand(MaterialEditing::ConvertConstantToParameter(*SurfaceMaterial, Edited.Id, FName(PromotionNameDraft.data())));
 				ImGui::EndMenu();
 			}
 			if (ImGui::MenuItem("Copy"))
@@ -802,10 +811,6 @@ namespace Durin::MaterialEditor
 				if (ImGui::MenuItem("Reset Default"))
 					if (auto* Root = EditorGraph->FindNode(ContextNodeView->Node.Id))
 						CheckCommand(Root->SetPinUseConstant(EditorGraph->FindRootPin(*ContextSurfaceOutput), false));
-				if (MaterialEditing::CanPromoteSurfaceOutput(*SurfaceMaterial, *ContextSurfaceOutput)
-					&& ImGui::MenuItem("Promote to Parameter"))
-					CheckCommand(
-						MaterialEditing::PromoteSurfaceOutputToParameter(*SurfaceMaterial, NodeRequest));
 				if (MaterialEditing::SurfaceTextureOutput(*SurfaceMaterial, *ContextSurfaceOutput) && ImGui::MenuItem("Add Texture"))
 					CheckCommand(MaterialEditing::AddTextureToSurfaceOutput(*SurfaceMaterial, NodeRequest));
 			}
@@ -1223,7 +1228,7 @@ namespace Durin::MaterialEditor
 				Interaction = FContextMenuInteraction{
 					.ContextNode = HoveredNode ? HoveredNode->View->Node.Id
 						: HoveredInputNode ? HoveredInputNode->View->Node.Id : FGuid{},
-					.RootInput = HoveredInputPin && HoveredInputNode->View->Inputs[HoveredInputIndex].MaterialProperty
+					.InputPin = HoveredInputPin
 						? std::optional{FPinHandle(*HoveredInputPin)} : std::nullopt};
 				ImGui::OpenPopup("MaterialGraphContext");
 			}

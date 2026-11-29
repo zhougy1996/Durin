@@ -1022,7 +1022,7 @@ TEST_F(FCookFunctionalTests, MaterialVariantsOverlapAndShuffledDeliveryKeepsMixe
 	EXPECT_EQ(Shuffled, Sequential);
 	// Qualify several material owners separately from the controlled callback stall,
 	// so a two-worker scheduler cannot be occupied by two deliberately stalled lows.
-	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance"); ASSERT_TRUE(Instance->SetParent(Material));
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance"); ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	NewObject<DMaterial>(Package, "Duplicate");
 	Options.MaximumConcurrentPreparation = 4;
 	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Shuffled, Options));
@@ -1834,7 +1834,7 @@ TEST_F(FCookFunctionalTests, MixedCreationOrderPreservesCanonicalPackageBytes)
 		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/CookTests/Order{}", Reverse), Path));
 		auto* Package = CreatePackage(Path);
 		DMaterial* Material = nullptr;
-		DMaterialInstance* Instance = nullptr;
+		DMaterialInstanceConstant* Instance = nullptr;
 		if (Reverse) {
 			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
 			Material = NewObject<DMaterial>(Package, "Material");
@@ -1844,7 +1844,7 @@ TEST_F(FCookFunctionalTests, MixedCreationOrderPreservesCanonicalPackageBytes)
 			Material = NewObject<DMaterial>(Package, "Material");
 			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
 		}
-		ASSERT_TRUE(Instance->SetParent(Material));
+		ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		Context.SetMaterialConfigurations(std::array{FMaterialCookConfiguration{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}});
 		ASSERT_TRUE(Context.AddPackage("/Game/Equivalent", Package));
@@ -1873,7 +1873,7 @@ TEST_F(FCookFunctionalTests, MixedPackageDeclaresEveryMaterialFamily)
 	// Nested exports must also contribute recipe identity, even when stripped later.
 	ASSERT_NE(NewObject<DMaterial>(Root, "NestedMaterial"), nullptr);
 	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
-	ASSERT_TRUE(Instance->SetParent(Material));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	ASSERT_TRUE(SavePackage(Package));
 	ASSERT_TRUE(UnloadPackage(Package));
 	FPackagePath NestedPath;

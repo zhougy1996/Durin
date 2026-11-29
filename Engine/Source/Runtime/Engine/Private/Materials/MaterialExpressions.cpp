@@ -46,40 +46,75 @@ namespace Durin
 		return Cast<DMaterialFunction>(MaterialOrFunction) != nullptr;
 	}
 
-	auto DMaterialExpression::VisitStoredInputs(const FStoredInputVisitor& Visit) -> void
+	auto DMaterialExpression::PostInitProperties() -> void
 	{
-		uint32 Index = 0;
+		Super::PostInitProperties();
 		GetClass()->ForEachProperty([&](FProperty* Property) {
-			if (Property->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return;
+			if (Property->HasAnyPropertyFlags(EPropertyFlags::Deprecated) || Property->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return;
 			const auto* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
 			if (Struct == FMaterialNumericInput::StaticStruct())
 			{
 				for (uint32 Element = 0; Element < Property->GetArrayDim(); ++Element)
-					Visit(Index++, static_cast<FMaterialNumericInput*>(Property->GetValuePtr(this, Element))->Connection);
+				{
+					auto* Numeric = static_cast<FMaterialNumericInput*>(Property->GetValuePtr(this, Element));
+					FixedInputs.push_back({&Numeric->Connection, Numeric});
+				}
 				return;
 			}
 			if (Struct != FMaterialExpressionInput::StaticStruct()) return;
 			for (uint32 Element = 0; Element < Property->GetArrayDim(); ++Element)
-				Visit(Index++, *static_cast<FMaterialExpressionInput*>(Property->GetValuePtr(this, Element)));
+				FixedInputs.push_back({static_cast<FMaterialExpressionInput*>(Property->GetValuePtr(this, Element)), nullptr});
 		});
+	}
+
+	auto DMaterialExpression::GetNumericInputDefault(int32 Index) const -> std::optional<FMaterialNumericInputView>
+	{
+		if (Index < 0 || static_cast<size_t>(Index) >= FixedInputs.size()) return {};
+		if (const auto* Scalar = GetScalarInputDefault(Index))
+			return FMaterialNumericInputView(*FixedInputs[Index].Connection, true, std::span(Scalar, 1));
+		const auto* Numeric = FixedInputs[Index].Numeric;
+		if (!Numeric) return {};
+		return FMaterialNumericInputView(*Numeric);
+	}
+
+	auto DMaterialExpression::FindNumericInput(const FMaterialExpressionInput& Input) const -> const FMaterialNumericInput*
+	{
+		const auto Slot = std::ranges::find(FixedInputs, &Input, &FFixedInput::Connection);
+		return Slot == FixedInputs.end() ? nullptr : Slot->Numeric;
+	}
+
+	auto DMaterialExpression::VisitStoredInputs(const FStoredInputVisitor& Visit) -> void
+	{
+		for (uint32 Index = 0; Index < FixedInputs.size(); ++Index)
+			Visit(Index, *FixedInputs[Index].Connection);
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpression::GetInput(int32 Index) -> FMaterialExpressionInput*
 	{
-		if (Index < 0) return nullptr;
-		FMaterialExpressionInput* Result = nullptr;
-		VisitStoredInputs([&](uint32 Slot, FMaterialExpressionInput& Input) {
-			if (Slot == static_cast<uint32>(Index)) Result = &Input;
-		});
-		return Result;
+		return Index >= 0 && static_cast<size_t>(Index) < FixedInputs.size() ? FixedInputs[Index].Connection : nullptr;
+	}
+
+	auto DMaterialExpressionMakeMaterialAttributes::GetInput(int32 Index) -> FMaterialExpressionInput*
+	{
+		return std::in_range<uint8>(Index) ? GetExpressionInputForProperty(static_cast<EMaterialProperty>(Index)) : nullptr;
+	}
+
+	auto DMaterialExpressionSetMaterialAttributes::GetInput(int32 Index) -> FMaterialExpressionInput*
+	{
+		if (Index == 0) return &Surface;
+		if (Index < 1 || !std::in_range<uint8>(Index - 1)) return nullptr;
+		const auto Property = static_cast<EMaterialProperty>(Index - 1);
+		for (auto& Attribute : Attributes)
+			if (Attribute.GetProperty() == Property) return &Attribute.Input;
+		return nullptr;
 	}
 
 	auto DMaterialExpression::IsInputConnectionRequired(int32 Index) const -> bool
 	{
 		const auto* Input = GetInput(Index);
 		// Numeric inputs can use a retained constant or the definition's default.
-		return Input && !FindMaterialNumericInput(*this, *Input);
+		return Input && !GetNumericInputDefault(Index);
 	}
 #endif
 	auto FMaterialPropertyInputs::Find(EMaterialProperty Property) const -> const FMaterialNumericInput*
@@ -255,7 +290,7 @@ namespace Durin
 		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>
 	{
 		if (Opcode == EMaterialProgramOpcode::TextureCoordinates) Opcode = EMaterialProgramOpcode::UVChannel;
-		if (Opcode == EMaterialProgramOpcode::AppendVector) return {0.f};
+
 		if (Opcode == EMaterialProgramOpcode::BlendMaterialAttributes && Slot == 2) return {.5f};
 		if (IsMaterialSamplingNode(Opcode))
 		{
@@ -277,11 +312,7 @@ namespace Durin
 		float Value = 0.f;
 		if (((Opcode == EMaterialProgramOpcode::Multiply || Opcode == EMaterialProgramOpcode::Divide) && Slot == 1)
 			|| (Opcode == EMaterialProgramOpcode::Clamp && Slot == 2)
-			|| (Opcode == EMaterialProgramOpcode::Pow && Slot == 1)
-			|| (Opcode == EMaterialProgramOpcode::Fmod && Slot == 1)
-			|| (Opcode == EMaterialProgramOpcode::SmoothStep && Slot == 1)
-			|| Opcode == EMaterialProgramOpcode::Normalize
-			|| Opcode == EMaterialProgramOpcode::Log) Value = 1.f;
+			|| (Opcode == EMaterialProgramOpcode::SmoothStep && Slot == 1)) Value = 1.f;
 		if (Opcode == EMaterialProgramOpcode::Lerp) Value = Slot == 1 ? 1.f : Slot == 2 ? .5f : 0.f;
 		return std::vector<float>(Width, Value);
 	}

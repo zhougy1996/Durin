@@ -10,6 +10,7 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
@@ -79,7 +80,7 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "PBRSurfaceMaterial_MR"));
 	ASSERT_NE(Material.Get(), nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	const auto Recipe = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
+	auto Recipe = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 48u);
 	EXPECT_EQ(Recipe.Presentation.Nodes.size(), Recipe.Expressions.size());
@@ -113,8 +114,8 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	const auto Normalized = MIR::Normalize(Input);
 	ASSERT_TRUE(Normalized);
 	EXPECT_EQ(Normalized.Layout.ResourceFieldCount, 6u);
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "MRInstance"));
-	ASSERT_TRUE(Instance->SetParent(Material.Get()));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "MRInstance"));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::MetallicName()}, FMaterialParameterValue::MakeScalar(.8f)));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::RoughnessName()}, FMaterialParameterValue::MakeScalar(.2f)));
 	FResolvedMaterialParameter Resolved;
@@ -122,6 +123,25 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .8f);
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::RoughnessName()}, Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .2f);
+
+	// Compare the RGB output with an explicit mask of the full parameter.
+	auto* Blend = Cast<DMaterialExpressionBlendNormalsRNM>(Recipe.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Expression.Get());
+	ASSERT_TRUE(Blend);
+	auto* NormalParameter = Cast<DMaterialExpressionVector4Parameter>(Blend->Base.Connection.Expression.Get());
+	ASSERT_TRUE(NormalParameter);
+	EXPECT_EQ(Blend->Base.Connection.OutputIndex, NormalParameter->GetOutput(0)->StoredIndex.value_or(0));
+	auto* Masked = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	Masked->Id = FGuid::NewGuid();
+	Masked->Input = {NormalParameter, NormalParameter->GetOutput(5)->StoredIndex.value_or(5)};
+	Masked->SetChannels({true, true, true, false});
+	Blend->Base = {Masked};
+	Recipe.Expressions.emplace_back(Masked);
+	ASSERT_TRUE(Recipe.Apply(*Material));
+	const auto MaskedCapture = SnapshotMaterialCompilerInput(*Material, {.CompilerIdentity = "ExplicitMRTemplate"});
+	ASSERT_TRUE(MaskedCapture);
+	const auto MaskedNormalized = MIR::Normalize(MaskedCapture.Snapshot->Input);
+	ASSERT_TRUE(MaskedNormalized);
+	EXPECT_EQ(Normalized.CanonicalBytes, MaskedNormalized.CanonicalBytes);
 }
 
 TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
@@ -150,7 +170,7 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[0].Value = {.2f, .3f, .4f};
 	Roles[0].Sample->UVOffset = {.25f, .5f};
 	const auto Transformed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Transformed.Graph.Expressions.size(), 8u);
+	EXPECT_EQ(Transformed.Graph.Expressions.size(), 7u);
 	EXPECT_EQ(Transformed.Owners.size(), 3u);
 	Roles[0].Value = {.6f, .7f, .8f};
 	Roles[0].Sample->UVOffset = {.75f, .25f};
@@ -165,7 +185,7 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[2].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 4};
 	Roles[3].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 3};
 	const auto Packed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Packed.Graph.Expressions.size(), 9u);
+	EXPECT_EQ(Packed.Graph.Expressions.size(), 8u);
 	EXPECT_EQ(Packed.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Packed.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
 	ASSERT_TRUE(Packed.Graph.Apply(*Material));
 	Roles[3].Sample->UVChannel = {1};
@@ -240,8 +260,8 @@ TEST(FMaterialFunctionTests, ExpandedAndFunctionRecipesPreserveCompilationAndInd
 	// A nonidentity override on one map must never become a shared UV default.
 	auto* Parent = NewObject<DMaterialInstanceConstant>(nullptr, "IndependentUVParent");
 	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "IndependentUVChild");
-	ASSERT_TRUE(Parent->SetParent(Frozen));
-	ASSERT_TRUE(Child->SetParent(Parent));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Frozen));
+	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	using Kind = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
 	for (uint32 Index = 0; Index < 8; ++Index)
 	{
@@ -263,7 +283,7 @@ TEST(FMaterialFunctionTests, ExpandedAndFunctionRecipesPreserveCompilationAndInd
 		}
 	}
 	// Switching to the new recipe must preserve inherited values by GUID.
-	ASSERT_TRUE(Parent->SetParent(Current));
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Current));
 	Parent->VisitLocalParameterOverrides([&](const auto& Info, const FGuid& Id, const FMaterialParameterValue& Value) {
 		FResolvedMaterialParameter Resolved;
 		ASSERT_TRUE(Child->ResolveParameterValueByInfo(Info, Resolved));
@@ -284,7 +304,7 @@ TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTyp
 	auto* Product = NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None);
 	auto* Value = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
 	Constant->Id = FGuid::NewGuid(); Constant->Value = .5f;
-	Product->Id = FGuid::NewGuid(); Product->A = {Constant}; Product->B.SetConstant({.25f});
+	Product->Id = FGuid::NewGuid(); Product->A = {Constant}; Product->ConstB = .25f;
 	Value->Id = FGuid::NewGuid(); Value->Value = .25f;
 	std::vector<DMaterialExpression*> Expressions{Constant, Product};
 	FMaterialRootInputs Outputs;
@@ -293,14 +313,12 @@ TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTyp
 	ASSERT_TRUE(Baseline);
 	EXPECT_TRUE(Baseline.ActiveParameters.empty());
 	Expressions.push_back(Value);
-	Product->B = {Value}; Product->B.UseConstant = false;
+	Product->B = {Value}; Product->ConstB = 1.f;
 	const auto Expanded = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Expanded);
 	EXPECT_EQ(Baseline.CanonicalBytes, Expanded.CanonicalBytes);
 	EXPECT_EQ(Baseline.Layout, Expanded.Layout);
-	Product->B.Connection = {}; Product->B.SetConstant({.25f, .5f});
-	EXPECT_FALSE(NormalizeTypedExpressions(Expressions, Outputs));
-	Product->B.SetConstant({std::numeric_limits<float>::infinity()});
+	Product->B = {}; Product->ConstB = std::numeric_limits<float>::infinity();
 	EXPECT_FALSE(NormalizeTypedExpressions(Expressions, Outputs));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1000,14 +1018,13 @@ TEST(FMaterialFunctionTests, NestedPureMathPreservesCallPathAndGeneratedOperatio
 		WrapperSignature, WrapperBody)));
 
 	auto* Position = NewObject<DMaterialExpressionWorldPosition>(nullptr, NAME_None);
-	auto* Value = NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None);
+	Testing::FTestXYXChannels Color(Position);
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None);
-	Position->Id = FGuid::NewGuid(); Value->Id = FGuid::NewGuid();
-	Value->Input = {Position}; Value->Components = {0, 1, 0};
+	Position->Id = FGuid::NewGuid();
 	Call->Id = FGuid::NewGuid(); Call->Function = Wrapper.Get();
-	Call->FunctionInputs = {{WrapperSignature.Inputs[0].Id, Type::Float3, {Value}}};
+	Call->FunctionInputs = {{WrapperSignature.Inputs[0].Id, Type::Float3, {Color.Result.Get()}}};
 	Call->FunctionOutputs = {{WrapperSignature.Outputs[0].Id, Type::Float}};
-	std::vector<DMaterialExpression*> Expressions{Position, Value, Call};
+	std::vector<DMaterialExpression*> Expressions{Position, Color.XY.Get(), Color.X.Get(), Color.Result.Get(), Call};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call, 0, WrapperSignature.Outputs[0].Id};
 	const auto Normalized = NormalizeTypedExpressions(Expressions, Outputs);
@@ -1016,7 +1033,7 @@ TEST(FMaterialFunctionTests, NestedPureMathPreservesCallPathAndGeneratedOperatio
 	const auto Generated = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
 	ASSERT_TRUE(Generated);
 	EXPECT_NE(Generated.Source.find("length("), std::string::npos);
-	EXPECT_NE(Generated.Source.find("pow("), std::string::npos);
+	EXPECT_NE(Generated.Source.find("<= 2.980233e-8f, 0.0f, pow("), std::string::npos);
 	EXPECT_TRUE(std::ranges::any_of(Normalized.Sources, [&](const auto& Source) {
 		return Source.NodeId == LengthId
 			&& Source.CallPath == std::vector<FGuid>{Call->Id, NestedCallId};
@@ -1082,8 +1099,8 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	UVInput->Port.Id = Graph.Signature.Inputs[1].Id;
 	auto Sample = Testing::MakeGraphExpression<DMaterialExpressionTextureSample2D>(SampleId);
 	Sample->Texture = {TextureInput.Get()}; Sample->UV = {UVInput.Get()};
-	auto Color = Testing::MakeGraphExpression<DMaterialExpressionSwizzle>(ColorId);
-	Color->Input = {Sample.Get()}; Color->Components = {0, 1, 2};
+	auto Color = Testing::MakeGraphExpression<DMaterialExpressionComponentMask>(ColorId);
+	Color->Input = {Sample.Get()}; Color->SetChannels({true, true, true, false});
 	auto Terminal = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>({31, 1, 1, 5});
 	Terminal->Port.Id = Graph.Signature.Outputs[0].Id; Terminal->Source = {Color.Get()};
 	for (DMaterialExpression* Expression : std::array<DMaterialExpression*, 5>{TextureInput.Get(), UVInput.Get(), Sample.Get(), Color.Get(), Terminal.Get()}) Graph.Expressions.emplace_back(Expression);
@@ -1171,7 +1188,7 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndSnapshotThroughInstance
 	auto* Material = NewObject<DMaterial>(nullptr, "RootFunctionMaterial");
 	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "RootFunctionInstance");
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Instance->SetParent(Material));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	const auto& Output = Function->GetFunctionSignature().Outputs[0];
 	const FGuid CallId{41, 1, 1, 1};
 	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>(CallId);
@@ -1238,7 +1255,7 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ParentPath, Parent));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Instance->SetParent(Parent));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
 	const auto Outputs = Parent->CaptureRootInputs();
 	const auto ExpressionCount = Parent->GetExpressionCollection().Expressions.size();
 	const auto Revision = Parent->GetMaterialCompileDebugInfo().AuthoredRevision;
@@ -1496,16 +1513,7 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 		{
 			auto* Vector = NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None);
 			Vector->Value = FVector3{.125f * Index, .25f, .5f}; Constant = Vector;
-			if (Attribute == EMaterialProperty::MP_Normal)
-			{
-				Vector->Id = FGuid::NewGuid(); Expressions.push_back(Vector);
-				auto* Annotation = NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None);
-				Annotation->Id = FGuid::NewGuid(); Annotation->Input = {Vector};
-				Annotation->Components = {0, 1, 2};
-				Annotation->OutputSpatialKind = EMaterialSpatialKind::Normal;
-				Annotation->OutputCoordinateSpace = EMaterialCoordinateSpace::Tangent;
-				Constant = Annotation;
-			}
+			Vector->bTangentSpaceNormal = Attribute == EMaterialProperty::MP_Normal;
 		}
 		else
 		{
@@ -1599,7 +1607,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "FunctionCallerChild");
 	First->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Child->SetParent(First));
+	ASSERT_TRUE(Child->SetParentEditorOnly(First));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	const FGuid FirstCall{55, 1, 1, 1}, SecondCall{55, 1, 1, 2};
 	for (const auto& Pair : {std::pair{First, FirstCall}, std::pair{Second, SecondCall}})

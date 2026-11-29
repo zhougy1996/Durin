@@ -101,6 +101,7 @@ namespace Durin
 			ENGINE_API auto IsCompilingMaterial() const -> bool;
 			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
 			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
+			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
 			ENGINE_API auto ResolveIndex(const FMaterialExpressionInput& Input) -> uint32;
 			// Casts an emitted value or reports an error. Numeric casts can truncate
 			// trailing lanes or replicate a scalar to the requested vector width.
@@ -120,10 +121,7 @@ namespace Durin
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32;
 			ENGINE_API auto Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
-				std::span<const FMaterialNumericInput* const> Inputs,
-				std::span<const uint8> Swizzle = {},
-				EMaterialSpatialKind OutputKind = EMaterialSpatialKind::None,
-				EMaterialCoordinateSpace OutputSpace = EMaterialCoordinateSpace::None) -> uint32;
+				std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32;
 			ENGINE_API auto Transform(EMaterialProgramOpcode Opcode,
 				const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
 				EMaterialCoordinateSpace Destination) -> uint32;

@@ -148,7 +148,6 @@ namespace Durin
 		EMaterialSceneTextureId SceneTextureId = EMaterialSceneTextureId::PostProcessInput0;
 		DPROPERTY(Edit)
 		bool bFiltered = true;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -175,7 +174,6 @@ namespace Durin
 		}
 		DPROPERTY()
 		FMaterialNumericInput Coordinates{2};
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 

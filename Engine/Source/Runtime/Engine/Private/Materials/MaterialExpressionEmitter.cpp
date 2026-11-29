@@ -51,6 +51,14 @@ namespace Durin::MIR
 		return Builder.Resolve(Input);
 	}
 
+	auto FEmitter::InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32
+	{
+		if (!std::isfinite(Default)) return Builder.Fail("Numeric input default must be finite.");
+		if (Input.IsConnected()) return ResolveIndex(Input);
+		if (Input.OutputIndex != 0) return Builder.Fail("Disconnected numeric input has an output selector.");
+		return Literal(std::span(&Default, 1));
+	}
+
 	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
 	{
 		return Builder.ResolveIndex(Input);
@@ -109,11 +117,9 @@ namespace Durin::MIR
 	}
 
 	auto FEmitter::Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
-		std::span<const FMaterialNumericInput* const> Inputs,
-		std::span<const uint8> Swizzle, EMaterialSpatialKind OutputKind,
-		EMaterialCoordinateSpace OutputSpace) -> uint32
+		std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32
 	{
-		return Builder.Numeric(Opcode, Type, Inputs, Swizzle, OutputKind, OutputSpace);
+		return Builder.Numeric(Opcode, Type, Inputs);
 	}
 
 	auto FEmitter::Transform(EMaterialProgramOpcode Opcode,

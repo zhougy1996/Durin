@@ -89,18 +89,17 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	inline auto ReadParameterLiteral(EMaterialProgramValueType Type,
-		const FMaterialParameterValue& Value) -> FMaterialProgramLiteral
+	inline auto ReadParameterLiteral(const FMaterialParameterValue& Value) -> FMaterialProgramLiteral
 	{
-		switch (Type)
+		switch (Value.GetType())
 		{
-		case EMaterialProgramValueType::Float: return {Value.GetScalar()};
-		case EMaterialProgramValueType::Float2:
+		case EMaterialParameterType::Scalar: return {Value.GetScalar()};
+		case EMaterialParameterType::Vector2:
 			return {static_cast<float>(Value.GetVector2().x), static_cast<float>(Value.GetVector2().y)};
-		case EMaterialProgramValueType::Float3:
+		case EMaterialParameterType::Vector:
 			return {static_cast<float>(Value.GetVector().x), static_cast<float>(Value.GetVector().y),
 				static_cast<float>(Value.GetVector().z)};
-		case EMaterialProgramValueType::Float4:
+		case EMaterialParameterType::Vector4:
 			return {static_cast<float>(Value.GetVector4().x), static_cast<float>(Value.GetVector4().y),
 				static_cast<float>(Value.GetVector4().z), static_cast<float>(Value.GetVector4().w)};
 		default: return {};

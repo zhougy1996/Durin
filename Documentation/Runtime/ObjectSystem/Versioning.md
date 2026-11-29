@@ -91,7 +91,7 @@ The package domains are registered when Engine loads. Their source authority is
 
 | Domain | Current version | Authored data |
 | --- | ---: | --- |
-| `FMaterialGraphVersion` | 10 | `DMaterial` and `DMaterialFunction` expression graphs |
+| `FMaterialGraphVersion` | 12 | `DMaterial` and `DMaterialFunction` expression graphs |
 | `FMaterialInstanceVersion` | 7 | Owned instance editor-data subobject. Persistent instances require a concrete export class. Authored and cooked packages require v7. After version validation, loading a `DMaterialInstance` export reports an abstract-class error. |
 | `FMaterialFunctionVersion` | 7 | Function editor data owns the expression collection. Authored function packages require v7. Expressions retain the function as their Outer and terminals own the port definitions. |
 | `FMaterialOutputVersion` | 7 | Material editor-data subobject and connection-only Make/Set inputs |
@@ -99,10 +99,8 @@ The package domains are registered when Engine loads. Their source authority is
 Serializers declare applicable domains during discovery and save. Materials
 require graph and output versions. Functions require graph and port versions.
 Embedded Make and Set exports also require the output version, including in standalone functions.
-The minimum supported material output version is 7. A missing or unsupported output record fails
-with `PackageReadErrors::UnsupportedVersion` before reflected fields are bound.
-The output version participates in the cook key. Shader and cooked program
-payloads retain their existing layouts.
+Each domain accepts its current version. Missing or unsupported records fail with
+`PackageReadErrors::UnsupportedVersion`. Material version domains participate in the Cook key.
 
 ObjectGraph, Duplicate, PropertySnapshot, and EditableCopy do not require package
 version records. Cooked dispatch performs the same checks through
@@ -110,11 +108,8 @@ version records. Cooked dispatch performs the same checks through
 stripped. Incompatible changes must advance the owning domain and define an
 explicit migration policy.
 
-Standard functions are shipped Engine assets. Loading validates interfaces without
-creating or saving assets. Removed authoring-provenance fields follow ordinary
-field discard and canonical resave; package versions govern compatibility
-independently of function revisions. Legacy DecodeNormalRG expressions and normal
-sample output index 8 have no runtime decoder, port alias, or migration branch.
+Standard functions ship as Engine assets. Loading validates their interfaces.
+Function revisions track edits independently of package versions.
 
 ## Static Mesh Source Versions
 

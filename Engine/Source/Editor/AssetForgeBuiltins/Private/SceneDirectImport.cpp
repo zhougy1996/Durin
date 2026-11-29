@@ -964,7 +964,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 					    Descriptor.StableIdentity);
 				}
 				auto *Material = Cast<DMaterialInterface>(Output.Candidate);
-				auto *Instance = Cast<DMaterialInstance>(Material);
+				auto *Instance = Cast<DMaterialInstanceConstant>(Material);
 				FMaterialPropertyOverrides Overrides;
 				Overrides.bOverrideBlendMode = true;
 				Overrides.bOverrideOpacityMaskThreshold = true;
@@ -977,7 +977,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 				Properties.bTwoSided = Imported->bDoubleSided;
 				Properties.OpacityMaskThreshold = Imported->AlphaCutoff;
 				if (!Material || !(Instance ? Instance->SetParentAndPropertyOverrides(Standard, Overrides)
-				                            : static_cast<bool>(Standard->SetStaticProperties(Properties))))
+				                            : Material == Standard && static_cast<bool>(Standard->SetStaticProperties(Properties))))
 				{
 					co_return AddError(
 					    Result, EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",

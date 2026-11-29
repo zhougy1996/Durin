@@ -10,7 +10,7 @@
 namespace Durin
 {
 	// Nodes sharing a parameter ID must retain identical parameter definitions.
-	DSTRUCT(LegacyNames = "Durin::FMaterialParameterMetadata")
+	DSTRUCT()
 	struct FMaterialExpressionParameterMetadata
 	{
 		GENERATED_BODY()

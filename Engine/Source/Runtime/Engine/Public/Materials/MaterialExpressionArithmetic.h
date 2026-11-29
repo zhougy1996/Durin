@@ -34,15 +34,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 0.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Subtract.
@@ -69,15 +80,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 1.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Multiply.
@@ -104,15 +126,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 0.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Divide.
@@ -139,15 +172,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 1.f;
+
+		DPROPERTY()
+		float ConstB = 2.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Minimum.
@@ -174,15 +218,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 0.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Maximum.
@@ -209,15 +264,26 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		DPROPERTY()
+		float ConstA = 0.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Negate.
@@ -241,8 +307,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -268,9 +332,11 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
+		FMaterialExpressionInput Input;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+#if DURIN_WITH_EDITORONLY_DATA
+		auto IsInputConnectionRequired(int32) const -> bool override { return false; }
+#endif
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -296,9 +362,7 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -324,12 +388,9 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Sine.
@@ -343,7 +404,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Sine, .Name = "Sine",
-				.Description = "Returns the component-wise sine in radians.",
+				.Description = "Returns the component-wise sine. Period sets the input units per cycle. A nonpositive period uses radians.",
 				.Category = "Math"};
 		}
 		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
@@ -352,12 +413,12 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
+		FMaterialExpressionInput Input;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		DPROPERTY()
+		float Period = 1.f;
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Cosine.
@@ -371,7 +432,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Cosine, .Name = "Cosine",
-				.Description = "Returns the component-wise cosine in radians.",
+				.Description = "Returns the component-wise cosine. Period sets the input units per cycle. A nonpositive period uses radians.",
 				.Category = "Math"};
 		}
 		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
@@ -380,12 +441,12 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
+		FMaterialExpressionInput Input;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		DPROPERTY()
+		float Period = 1.f;
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	DCLASS()
@@ -409,10 +470,20 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Base;
+		FMaterialExpressionInput Base;
 		DPROPERTY()
-		FMaterialNumericInput Exponent;
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput Exponent;
+
+		DPROPERTY()
+		float ConstExponent = 2.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 1) return &ConstExponent;
+			return nullptr;
+		}
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -433,8 +504,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -455,8 +525,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -477,8 +546,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -499,8 +567,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -521,8 +588,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -543,8 +609,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -565,8 +630,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -591,10 +655,9 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 		DPROPERTY()
-		FMaterialNumericInput B;
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput B;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -608,21 +671,35 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Step, .Name = "Step",
-				.Description = "Returns zero below Edge and one otherwise.",
+				.Description = "Returns zero when X is below Y and one otherwise.",
 				.Category = "Math"};
 		}
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"Edge", "Value"});
+			return GetNumericInputInfo(Index, {"Y", "X"});
 		}
 		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Edge;
+		FMaterialExpressionInput Y;
 		DPROPERTY()
-		FMaterialNumericInput Value;
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput X;
+
+		DPROPERTY()
+		float ConstY = 0.f;
+
+		DPROPERTY()
+		float ConstX = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstY;
+			if (Index == 1) return &ConstX;
+			return nullptr;
+		}
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -647,12 +724,32 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Minimum;
+		FMaterialExpressionInput Min;
+
 		DPROPERTY()
-		FMaterialNumericInput Maximum;
+		FMaterialExpressionInput Max;
+
 		DPROPERTY()
-		FMaterialNumericInput Value;
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
+		FMaterialExpressionInput Value;
+
+		DPROPERTY()
+		float ConstMin = 0.f;
+
+		DPROPERTY()
+		float ConstMax = 1.f;
+
+		DPROPERTY()
+		float ConstValue = 0.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstMin;
+			if (Index == 1) return &ConstMax;
+			if (Index == 2) return &ConstValue;
+			return nullptr;
+		}
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -673,8 +770,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
-		FMaterialNumericInput Input;
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -702,11 +798,14 @@ namespace Durin
 		FMaterialNumericInput Incident;
 		DPROPERTY()
 		FMaterialNumericInput Normal;
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
-	// Owns only the inputs and width required by Clamp.
+	DENUM()
+	enum class EMaterialClampMode : uint8
+	{
+		Clamp, ClampMin, ClampMax
+	};
 	DCLASS()
 	class DMaterialExpressionClamp : public DMaterialExpressionNumeric
 	{
@@ -722,7 +821,10 @@ namespace Durin
 		}
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"Value", "Min", "Max"});
+			auto Info = GetNumericInputInfo(Index, {"Input", "Min", "Max"});
+			Info.bActive = !(Index == 1 && ClampMode == EMaterialClampMode::ClampMax)
+				&& !(Index == 2 && ClampMode == EMaterialClampMode::ClampMin);
+			return Info;
 		}
 		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
 
@@ -730,18 +832,32 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
+		FMaterialExpressionInput Input;
 
 		DPROPERTY()
-		FMaterialNumericInput Minimum;
+		FMaterialExpressionInput Min;
 
 		DPROPERTY()
-		FMaterialNumericInput Maximum;
+		FMaterialExpressionInput Max;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
+		DPROPERTY()
+		EMaterialClampMode ClampMode = EMaterialClampMode::Clamp;
+
+		DPROPERTY()
+		float MinDefault = 0.f;
+
+		DPROPERTY()
+		float MaxDefault = 1.f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 1) return &MinDefault;
+			if (Index == 2) return &MaxDefault;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 
 	// Owns only the inputs and width required by Lerp.
@@ -768,17 +884,32 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 
 		DPROPERTY()
-		FMaterialNumericInput B;
+		FMaterialExpressionInput B;
 
 		DPROPERTY()
-		FMaterialNumericInput Alpha;
+		FMaterialExpressionInput Alpha;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
+		DPROPERTY()
+		float ConstA = 0.f;
+
+		DPROPERTY()
+		float ConstB = 1.f;
+
+		DPROPERTY()
+		float ConstAlpha = .5f;
+
+		using Super::GetScalarInputDefault;
+		auto GetScalarInputDefault(int32 Index) const -> const float* override
+		{
+			if (Index == 0) return &ConstA;
+			if (Index == 1) return &ConstB;
+			if (Index == 2) return &ConstAlpha;
+			return nullptr;
+		}
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	};
 }

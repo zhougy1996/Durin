@@ -22,6 +22,7 @@
 #include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
+#include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleTestSupport.h"
@@ -694,7 +695,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
 			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>(nullptr, "CubeSkyMaterial");
 			ASSERT_NE(CubeMaterial, nullptr);
-			ASSERT_TRUE(CubeMaterial->SetParent(CubeParent));
+			ASSERT_TRUE(CubeMaterial->SetParentEditorOnly(CubeParent));
 			ASSERT_TRUE(CubeMaterial->SetTextureParameterValue("SkyTexture", HdrCubeResult.Asset));
 			ASSERT_TRUE(CubeMaterial->SetVectorParameterValue("SkyTint", FVector3(HdrTint)));
 			ASSERT_TRUE(CubeMaterial->SetScalarParameterValue("SkyIntensity", HdrIntensity));
@@ -726,12 +727,13 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			UV->Id = FGuid::NewGuid();
 			UV->Channel.SetConstant({0.f});
 			RGB->Id = FGuid::NewGuid();
-			RGB->ResultType = EMaterialProgramValueType::Float3;
 			RGB->A = {UV};
-			RGB->B.SetConstant({0.f});
+			auto* Blue = NewObject<DMaterialExpressionScalarConstant>(UVMaterial, "Blue");
+			Blue->Id = FGuid::NewGuid();
+			RGB->B = {Blue};
 			FMaterialRootInputs UVOutputs;
 			UVOutputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB};
-			const std::array<DMaterialExpression*, 2> UVExpressions{UV, RGB};
+			const std::array<DMaterialExpression*, 3> UVExpressions{UV, Blue, RGB};
 			ASSERT_TRUE(UVMaterial->SetMaterialExpressions(UVExpressions, UVOutputs));
 			ASSERT_TRUE(UVMaterial->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true, .bIsSky = true}));
 			FAssetCompilingManager::Get().FinishCompilationForObject(*UVMaterial);

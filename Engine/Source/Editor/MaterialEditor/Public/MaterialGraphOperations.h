@@ -160,7 +160,7 @@ namespace Durin::MaterialEditor
 		std::optional<EMaterialProgramOpcode> Opcode;
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		std::variant<std::monostate, FMaterialParameterValue, FMaterialGraphParameterInfo,
-			FMaterialGraphSampleInfo, std::vector<uint8>> Data;
+			FMaterialGraphSampleInfo> Data;
 		auto GetParameterId() const -> FGuid
 		{
 			if (const auto* Parameter = std::get_if<FMaterialGraphParameterInfo>(&Data)) return Parameter->Id;

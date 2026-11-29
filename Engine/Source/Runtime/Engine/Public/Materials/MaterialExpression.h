@@ -97,6 +97,7 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpression(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 		// A creation name opts the concrete class into reflection-based discovery.
@@ -110,6 +111,18 @@ namespace Durin
 		}
 		virtual auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo { return {}; }
 		virtual auto GetInputName(int32 Index) const -> std::string_view { return GetInputInfo(Index).Name; }
+		// Borrows the retained value and connection at the expression's stored input index.
+		ENGINE_API auto GetNumericInputDefault(int32 Index) const -> std::optional<FMaterialNumericInputView>;
+		virtual auto GetScalarInputDefault(int32 Index) const -> const float* { return nullptr; }
+		auto GetScalarInputDefault(int32 Index) -> float*
+		{
+			return const_cast<float*>(std::as_const(*this).GetScalarInputDefault(Index));
+		}
+		ENGINE_API auto FindNumericInput(const FMaterialExpressionInput& Input) const -> const FMaterialNumericInput*;
+		auto FindNumericInput(const FMaterialExpressionInput& Input) -> FMaterialNumericInput*
+		{
+			return const_cast<FMaterialNumericInput*>(std::as_const(*this).FindNumericInput(Input));
+		}
 		using FStoredInputVisitor = std::function<void(uint32, FMaterialExpressionInput&)>;
 		// Enumerates authored storage slots, including disconnected fields and retained bindings.
 		// The callback must not change which slots exist during enumeration.
@@ -158,7 +171,7 @@ namespace Durin
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
 		auto PostEditUndo() -> void override {}
 #endif
-		virtual auto GetAuthoredInputCount() const -> uint32 { return 0; }
+		virtual auto GetAuthoredInputCount() const -> uint32 { return static_cast<uint32>(FixedInputs.size()); }
 
 		DPROPERTY()
 		FGuid Id;
@@ -166,6 +179,14 @@ namespace Durin
 		// Emits this node once per graph invocation and registers all of its outputs.
 		ENGINE_API virtual auto Build(MIR::FEmitter& Emitter) const -> void = 0;
 
+	private:
+		// Addresses of reflected fixed fields remain valid for the lifetime of this object.
+		struct FFixedInput
+		{
+			FMaterialExpressionInput* Connection;
+			FMaterialNumericInput* Numeric;
+		};
+		std::vector<FFixedInput> FixedInputs;
 	};
 
 	// Compare semantic fields across independently owned graphs using node identities.

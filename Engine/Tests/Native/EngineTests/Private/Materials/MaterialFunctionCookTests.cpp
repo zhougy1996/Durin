@@ -3,15 +3,63 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCustomVersion.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialFunctionTestSupport.h"
 #include "MaterialCookedProgramTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "AssetForge/Builtins/StandardMaterialFunctions.h"
 
 namespace
 {
+	struct FArithmeticOperands
+	{
+		Durin::FGuid Node, A, B;
+		int32 OutputA, OutputB;
+		float ConstA, ConstB;
+		bool operator==(const FArithmeticOperands&) const = default;
+	};
+
+	template<class T>
+	auto CaptureOperands(const Durin::FMaterialExpressionCollection& Collection) -> std::vector<FArithmeticOperands>
+	{
+		std::vector<FArithmeticOperands> Result;
+		for (const auto& Expression : Collection.Expressions)
+			if (const auto* Node = Durin::Cast<T>(Expression.Get()))
+				Result.push_back({Node->Id, Node->A.GetExpressionId(), Node->B.GetExpressionId(),
+					Node->A.OutputIndex, Node->B.OutputIndex, Node->ConstA, Node->ConstB});
+		return Result;
+	}
+
+	auto CheckCookedEngineMaterial(const std::filesystem::path& CookRoot, const Durin::FPackagePath& Path,
+		const Durin::FMaterialProgramIdentity& Expected) -> void
+	{
+		using namespace Durin;
+		ShutdownAssetRuntime();
+		CollectGarbage(EObjectFlags::Standalone);
+		auto Config = FAssetRuntimeConfiguration::Authored();
+		ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(CookRoot, Config));
+		ASSERT_TRUE(InitializeAssetRuntime(std::move(Config)));
+		{
+			const std::array CookRoots{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
+				.Root = CookRoot / "Engine", .bAutoScan = true}};
+			Testing::FScopedMountRegistryFixture CookMounts(CookRoots);
+			ASSERT_TRUE(CookMounts.IsValid());
+			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+			auto* Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+			ASSERT_TRUE(Material);
+			FShaderCompilingManager::Get().FinishAllCompilation();
+			ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
+			EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Expected);
+		}
+		ShutdownAssetRuntime();
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_TRUE(InitializeAssetRuntime());
+	}
+
 	class FMaterialFunctionCookTests : public testing::Test
 	{
 	protected:
@@ -225,7 +273,7 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CookStandardMaterialFixture");
 	std::filesystem::create_directories(Root / "Content/Materials/Functions");
-	// Build current-schema fixtures from recipes; shipped packages have a separate rebuild gate.
+	// Compare the recipe and shipped function using the same caller.
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
 		.Root = Root / "Content", .bAutoScan = true, .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
@@ -255,6 +303,25 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
 	const auto ExpectedIdentity = Durin::Testing::ExpectedGameMaterialIdentity(*Material);
+	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
+	const auto ReloadCaller = [&] {
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
+		ASSERT_TRUE(Material);
+		EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), ExpectedIdentity);
+	};
+	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
+		FunctionFile, std::filesystem::copy_options::overwrite_existing);
+	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
+	const auto SampleCalls = GetFunctionCalls(*Material);
+	ASSERT_EQ(SampleCalls.size(), 1u);
+	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
+	ASSERT_TRUE(Function);
+	ASSERT_TRUE(SavePackage(Function->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
+
 	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {MaterialPath}};
 	FCookRunResult Result;
@@ -305,6 +372,232 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_TRUE(InitializeAssetRuntime());
 }
 
+TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
+{
+	using namespace Durin;
+	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	FScopedOfflinePreparation Offline;
+	const auto Root = Testing::CreateTestFixtureDirectory("UVTransformCaller");
+	const auto Content = Root / "Content";
+	const auto File = Content / "Materials/Functions/UVTransform.dasset";
+	std::filesystem::create_directories(File.parent_path());
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
+		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid());
+	FPackagePath FunctionPath, MaterialPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Materials/Functions/UVTransform", FunctionPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Materials/UVCaller", MaterialPath));
+	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineContentDir()) / "Materials/Functions/UVTransform.dasset",
+		File, std::filesystem::copy_options::overwrite_existing);
+
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	auto* Function = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath));
+	ASSERT_TRUE(Function);
+	const auto Operands = CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection());
+	const auto Products = CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection());
+	ASSERT_FALSE(Products.empty());
+	for (const auto& Product : Products)
+	{
+		EXPECT_EQ(Product.ConstA, 0.f);
+		EXPECT_EQ(Product.ConstB, 1.f);
+	}
+	ASSERT_EQ(Operands.size(), 1u);
+	EXPECT_EQ(Operands.front().ConstA, 0.f);
+	EXPECT_EQ(Operands.front().ConstB, 0.f);
+	DMaterial* Material = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None);
+	Call->Id = {0x752c, 0, 0, 1};
+	ASSERT_TRUE(Call->SetMaterialFunction(Function));
+	ASSERT_EQ(Call->FunctionInputs.size(), 4u);
+	using Entry = AssetForge::Builtins::EStandardMaterialFunction;
+	const auto Offset = Call->FindInputBindingIndex(AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 3));
+	const auto Rotation = Call->FindInputBindingIndex(AssetForge::Builtins::StandardMaterialPortId(Entry::UVTransform, 4));
+	ASSERT_GE(Offset, 0);
+	ASSERT_GE(Rotation, 0);
+	Call->FunctionInputs[Offset].InputDefault = {.25f, -.5f};
+	Call->FunctionInputs[Rotation].InputDefault = {.75f};
+	auto* Green = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	Green->Id = {0x752c, 0, 0, 10};
+	Green->Input = {Call};
+	Green->SetChannels({false, true, false, false});
+	auto* RGB = NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None);
+	RGB->Id = {0x752c, 0, 0, 2};
+	RGB->A = {Call};
+	RGB->B = {Green};
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB};
+	auto* FreshAdd = NewObject<DMaterialExpressionAdd>(nullptr, NAME_None);
+	const FGuid FreshId{0x752c, 0, 0, 3};
+	FreshAdd->Id = FreshId;
+	auto* FreshSubtract = NewObject<DMaterialExpressionSubtract>(nullptr, NAME_None);
+	const FGuid SubtractId{0x752c, 0, 0, 4};
+	FreshSubtract->Id = SubtractId;
+	auto* Divide = NewObject<DMaterialExpressionDivide>(nullptr, NAME_None);
+	auto* Minimum = NewObject<DMaterialExpressionMinimum>(nullptr, NAME_None);
+	auto* Maximum = NewObject<DMaterialExpressionMaximum>(nullptr, NAME_None);
+	Divide->Id = {0x752c, 0, 0, 5};
+	Minimum->Id = {0x752c, 0, 0, 6};
+	Maximum->Id = {0x752c, 0, 0, 7};
+	auto* Smooth = NewObject<DMaterialExpressionSmoothStep>(nullptr, NAME_None);
+	Smooth->Id = {0x752c, 0, 0, 8};
+	Smooth->ConstMin = .125f;
+	Smooth->ConstMax = .75f;
+	Smooth->ConstValue = .25f;
+	auto* Clamp = NewObject<DMaterialExpressionClamp>(nullptr, NAME_None);
+	Clamp->Id = {0x752c, 0, 0, 9};
+	Clamp->Input = {Smooth};
+	Clamp->ClampMode = EMaterialClampMode::ClampMax;
+	Clamp->MaxDefault = .875f;
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 10>{
+		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
+	EXPECT_EQ(Expected.ToString(), "4931dcb1a0507d13f262b45f607e8515");
+	const auto ReloadCaller = [&]() { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
+	const auto UnloadGraph = [&] {
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
+	};
+	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	Material = ReloadCaller();
+	ASSERT_TRUE(Material);
+	const auto Calls = GetFunctionCalls(*Material);
+	ASSERT_EQ(Calls.size(), 1u);
+	Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	ASSERT_TRUE(Function);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection()), Operands);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection()), Products);
+	int Checked = 0;
+	for (const auto& Expression : Function->GetExpressionCollection().Expressions)
+	{
+		const auto* Add = Cast<DMaterialExpressionAdd>(Expression.Get());
+		if (!Add) continue;
+		ASSERT_TRUE(Add->A.IsConnected() && Add->B.IsConnected());
+		EXPECT_EQ(Add->ConstA, 0.f);
+		EXPECT_EQ(Add->ConstB, 0.f);
+		++Checked;
+	}
+	ASSERT_EQ(Checked, 2);
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
+	ASSERT_TRUE(SavePackage(Function->GetPackage()));
+	const auto Resaved = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Resaved);
+	ObjectPackage::FLinkerTables Updated;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(*Resaved, {}, FunctionPath, Updated));
+	int Connections = 0;
+	int ProductLinks = 0;
+	for (const auto& Export : Updated.Exports)
+		if (Export.ClassName == "Durin::DMaterialExpressionAdd" || Export.ClassName == "Durin::DMaterialExpressionSubtract"
+			|| Export.ClassName == "Durin::DMaterialExpressionMultiply")
+			for (const auto& Field : Export.Properties)
+			{
+				if (Field.FieldName != "A" && Field.FieldName != "B") continue;
+				EXPECT_EQ(Field.Type.QualifiedName, "Durin::FMaterialExpressionInput");
+				if (Export.ClassName == "Durin::DMaterialExpressionMultiply") ++ProductLinks;
+				else ++Connections;
+			}
+	EXPECT_EQ(ProductLinks, 2 * Products.size());
+	EXPECT_EQ(Connections, 6);
+	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
+	Material = ReloadCaller();
+	ASSERT_TRUE(Material);
+	const auto ReopenedCalls = GetFunctionCalls(*Material);
+	ASSERT_EQ(ReopenedCalls.size(), 1u);
+	Function = Cast<DMaterialFunction>(ReopenedCalls.front()->Function.Get());
+	ASSERT_TRUE(Function);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Function->GetExpressionCollection()), Operands);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Function->GetExpressionCollection()), Products);
+	const auto* ReopenedAdd = Cast<DMaterialExpressionAdd>(FindMaterialExpression(Material->GetExpressionCollection().Expressions, FreshId));
+	ASSERT_NE(ReopenedAdd, nullptr);
+	EXPECT_FALSE(ReopenedAdd->B.IsConnected());
+	EXPECT_EQ(ReopenedAdd->ConstB, 1.f);
+	const auto* ReopenedSubtract = Cast<DMaterialExpressionSubtract>(FindMaterialExpression(Material->GetExpressionCollection().Expressions, SubtractId));
+	ASSERT_NE(ReopenedSubtract, nullptr);
+	EXPECT_EQ(ReopenedSubtract->ConstA, 1.f);
+	EXPECT_EQ(ReopenedSubtract->ConstB, 1.f);
+	const auto CheckDefaults = [&]<class T>(float A, float B) {
+		const auto Values = CaptureOperands<T>(Material->GetExpressionCollection());
+		ASSERT_EQ(Values.size(), 1u);
+		EXPECT_EQ(Values.front().ConstA, A);
+		EXPECT_EQ(Values.front().ConstB, B);
+	};
+	CheckDefaults.operator()<DMaterialExpressionDivide>(1.f, 2.f);
+	CheckDefaults.operator()<DMaterialExpressionMinimum>(0.f, 1.f);
+	CheckDefaults.operator()<DMaterialExpressionMaximum>(0.f, 1.f);
+	const auto* ReopenedClamp = Cast<DMaterialExpressionClamp>(FindMaterialExpression(
+		Material->GetExpressionCollection().Expressions, FGuid{0x752c, 0, 0, 9}));
+	ASSERT_TRUE(ReopenedClamp);
+	EXPECT_EQ(ReopenedClamp->ClampMode, EMaterialClampMode::ClampMax);
+	EXPECT_EQ(ReopenedClamp->MaxDefault, .875f);
+	const auto* ReopenedSmooth = Cast<DMaterialExpressionSmoothStep>(ReopenedClamp->Input.Expression.Get());
+	ASSERT_TRUE(ReopenedSmooth);
+	EXPECT_EQ(ReopenedSmooth->ConstMin, .125f);
+	EXPECT_EQ(ReopenedSmooth->ConstMax, .75f);
+	EXPECT_EQ(ReopenedSmooth->ConstValue, .25f);
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
+	const auto CookRoot = Root / "Cooked";
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(MaterialPath.ToString(), Material->GetPackage()));
+	ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
+	ASSERT_NO_FATAL_FAILURE(CheckCookedEngineMaterial(CookRoot, MaterialPath, Expected));
+}
+
+TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensAndCooksWithTheSameShaderIdentity)
+{
+	using namespace Durin;
+	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	FScopedOfflinePreparation Offline;
+	ASSERT_NE(FModuleManager::Get().LoadModule("TextureCompressor"), nullptr);
+	const auto Root = Testing::CreateTestFixtureDirectory("CubeSkySubtract");
+	const auto Content = Root / "Content";
+	const std::filesystem::path EngineContent = FPaths::EngineContentDir();
+	const auto File = Content / "Materials/DefaultCubeSky.dasset";
+	std::filesystem::create_directories(File.parent_path());
+	std::filesystem::create_directories(Content / "Renderer");
+	std::filesystem::copy_file(EngineContent / "Materials/DefaultCubeSky.dasset", File);
+	for (const auto Name : {"DefaultSkyCube.dasset", "DefaultSkyCube.dbulk"})
+		std::filesystem::copy_file(EngineContent / "Renderer" / Name, Content / "Renderer" / Name);
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
+		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Materials/DefaultCubeSky", Path));
+	const auto Load = [&] { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path)); };
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	auto* Material = Load();
+	ASSERT_TRUE(Material);
+	const auto Operands = CaptureOperands<DMaterialExpressionSubtract>(Material->GetExpressionCollection());
+	const auto Products = CaptureOperands<DMaterialExpressionMultiply>(Material->GetExpressionCollection());
+	ASSERT_FALSE(Products.empty());
+	for (const auto& Product : Products)
+	{
+		EXPECT_EQ(Product.ConstA, 0.f);
+		EXPECT_EQ(Product.ConstB, 1.f);
+	}
+	ASSERT_EQ(Operands.size(), 1u);
+	EXPECT_EQ(Operands.front().ConstA, 0.f);
+	EXPECT_EQ(Operands.front().ConstB, 0.f);
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
+	EXPECT_EQ(Expected.ToString(), "8e65d6c1a35f64df9309b5b2f8adf0fe");
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Material = Load();
+	ASSERT_TRUE(Material);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Material->GetExpressionCollection()), Operands);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Material->GetExpressionCollection()), Products);
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
+	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
+	FCookRunResult Result;
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ASSERT_NO_FATAL_FAILURE(CheckCookedEngineMaterial(Request.OutputRoot, Path, Expected));
+}
+
 #if DURIN_MATERIAL_WATER_TESTS
 TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCaller)
 {
@@ -322,12 +615,34 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	FPackagePath FunctionPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/GerstnerWaves", FunctionPath));
-	std::filesystem::copy_file(WaterMaterials / "GerstnerWaves.dasset", Content / "Materials/GerstnerWaves.dasset");
+	const auto WaterFunctionFile = Content / "Materials/GerstnerWaves.dasset";
+	const auto CurrentBytes = FFileHelper::LoadFileToArray(WaterMaterials / "GerstnerWaves.dasset");
+	ASSERT_TRUE(CurrentBytes);
+	ObjectPackage::FLinkerTables WrongOwner;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(*CurrentBytes, {}, FunctionPath, WrongOwner));
+	auto OldSchema = std::ranges::find(WrongOwner.Schemas, "Durin::DMaterialFunction", &ObjectPackage::FSerializedSchema::QualifiedName);
+	if (OldSchema == WrongOwner.Schemas.end())
+	{
+		WrongOwner.Schemas.push_back({.QualifiedName = "Durin::DMaterialFunction"});
+		OldSchema = std::prev(WrongOwner.Schemas.end());
+	}
+	const auto CurrentSchema = std::ranges::find(WrongOwner.Schemas, "Durin::DMaterialFunctionInterface", &ObjectPackage::FSerializedSchema::QualifiedName);
+	ASSERT_NE(CurrentSchema, WrongOwner.Schemas.end());
+	const auto RefField = std::ranges::find(CurrentSchema->Fields, "EditorOnlyData", &ObjectPackage::FSerializedField::Name);
+	ASSERT_NE(RefField, CurrentSchema->Fields.end());
+	OldSchema->Fields.push_back(*RefField);
+	for (auto& Export : WrongOwner.Exports)
+		for (auto& Field : Export.Properties)
+			if (Field.FieldName == "EditorOnlyData" && Export.ClassName == "Durin::DMaterialFunction")
+				Field.DeclaringType = "Durin::DMaterialFunction";
+	FByteBuffer InvalidBytes, Bulk;
+	ASSERT_TRUE(ObjectPackage::WritePackage(WrongOwner, InvalidBytes, Bulk));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(InvalidBytes, WaterFunctionFile));
 	ASSERT_TRUE(FModuleManager::Get().LoadModule("Water"));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath MaterialPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/DefaultWater", MaterialPath));
-	const auto CheckStoredCollection = [&]() {
+	const auto CheckStoredCollection = [&](std::string_view ReferenceOwner) {
 		constexpr std::string_view Owner = "Durin::DMaterialFunctionEditorOnlyData";
 		const auto Bytes = FFileHelper::LoadFileToArray(Content / "Materials/GerstnerWaves.dasset");
 		ASSERT_TRUE(Bytes);
@@ -337,6 +652,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 		ASSERT_NE(Record, Tables.CustomVersions.end());
 		EXPECT_EQ(Record->Version, FMaterialFunctionVersion::CurrentVersion);
 		int Collections = 0;
+		int References = 0;
 		for (const auto& Export : Tables.Exports)
 			for (const auto& Field : Export.Properties)
 				if (Field.FieldName == "ExpressionCollection")
@@ -345,9 +661,26 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 					EXPECT_EQ(Field.DeclaringType, Owner);
 					++Collections;
 				}
+				else if (Field.FieldName == "EditorOnlyData")
+				{
+					EXPECT_EQ(Export.ClassName, "Durin::DMaterialFunction");
+					EXPECT_EQ(Field.DeclaringType, ReferenceOwner);
+					++References;
+				}
+		EXPECT_EQ(References, 1);
 		EXPECT_EQ(Collections, 1);
 	};
-	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection());
+	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunction"));
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath), nullptr, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->ToString().contains("requires DMaterialFunctionInterface::EditorOnlyData")) << Error->ToString();
+	EXPECT_EQ(FindResidentPackage(FunctionPath), nullptr);
+
+	std::filesystem::copy_file(WaterMaterials / "GerstnerWaves.dasset", Content / "Materials/GerstnerWaves.dasset",
+		std::filesystem::copy_options::overwrite_existing);
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
 	const auto LoadMaterial = [&] { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
 	auto* Material = LoadMaterial();
 	ASSERT_TRUE(Material);
@@ -390,9 +723,23 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 	};
 	const auto InputBindings = CaptureInputs(*Calls.front());
 	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	std::cout << "Water Game ShaderMapId " << Expected.ToString() << std::endl;
+	EXPECT_EQ(Expected.ToString(), "a117d1c5e9e8100e4a79f6e180f33acf");
+	const auto CheckRefraction = [](const DMaterial& Mat) {
+		const auto* Link = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Refraction);
+		ASSERT_TRUE(Link);
+		const auto* Blend = Cast<DMaterialExpressionLerp>(Link->Expression.Get());
+		ASSERT_TRUE(Blend);
+		EXPECT_EQ(Blend->ConstA, 1.15f);
+		EXPECT_EQ(Blend->ConstB, 1.02f);
+		EXPECT_EQ(Blend->ConstAlpha, .5f);
+		EXPECT_TRUE(Blend->Alpha.IsConnected());
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckRefraction(*Material));
+	const auto Divisions = CaptureOperands<DMaterialExpressionDivide>(Material->GetExpressionCollection());
+	ASSERT_FALSE(Divisions.empty());
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection());
+	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 	Material = LoadMaterial();
@@ -406,6 +753,8 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 	EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
 	EXPECT_EQ(CaptureNodes(*Material), CallerNodes);
+	EXPECT_EQ(CaptureOperands<DMaterialExpressionDivide>(Material->GetExpressionCollection()), Divisions);
+	ASSERT_NO_FATAL_FAILURE(CheckRefraction(*Material));
 	EXPECT_EQ(Calls.front()->FunctionOutputs, OutputBindings);
 	EXPECT_EQ(CaptureInputs(*Calls.front()), InputBindings);
 	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);

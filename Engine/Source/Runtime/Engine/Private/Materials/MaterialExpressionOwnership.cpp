@@ -128,7 +128,7 @@ namespace Durin
 		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->GetEditorOnlyData()->ExpressionCollection.Expressions;
 		auto* Function = Cast<DMaterialFunction>(&Owner);
 		check(Function);
-		return Function->EditorOnlyData->ExpressionCollection.Expressions;
+		return Function->GetEditorOnlyData()->ExpressionCollection.Expressions;
 	}
 
 	auto FMaterialExpressionEditing::GetParameterDeclarations(const DMaterial& Owner, const FMaterialParameterDefinition& Definition)

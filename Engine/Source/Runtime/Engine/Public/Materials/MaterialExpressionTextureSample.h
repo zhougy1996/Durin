@@ -39,8 +39,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 5; }
-
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {Opcode, "Texture Sample 2D", "Samples a connected texture resource. For a standalone replaceable texture, use Texture Sample Parameter 2D.", "Textures"};
@@ -88,8 +86,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 5; }
-
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {Opcode, "Texture Sample Cube", "Samples a connected Cube texture object with a Float3 direction.", "Textures"};
@@ -129,8 +125,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 4; }
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
@@ -175,8 +169,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 4; }
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{

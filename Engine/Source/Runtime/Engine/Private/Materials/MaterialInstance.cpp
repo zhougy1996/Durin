@@ -249,12 +249,24 @@ namespace Durin
 		}
 	}
 
-	auto DMaterialInstance::SetParent(DMaterialInterface* InParent) -> bool
+#if DURIN_WITH_EDITOR
+	auto DMaterialInstanceConstant::SetParentEditorOnly(DMaterialInterface* InParent) -> bool
 	{
-		return SetParentAndPropertyOverrides(InParent, PropertyOverrides);
+		return ApplyParentAndPropertyOverrides(InParent, GetPropertyOverrides());
 	}
 
-	auto DMaterialInstance::SetParentAndPropertyOverrides(DMaterialInterface* InParent,
+	auto DMaterialInstanceConstant::SetParentAndPropertyOverrides(DMaterialInterface* InParent,
+		const FMaterialPropertyOverrides& Overrides) -> bool
+	{
+		return ApplyParentAndPropertyOverrides(InParent, Overrides);
+	}
+
+	auto DMaterialInstance::SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool
+	{
+		return ApplyParentAndPropertyOverrides(Parent.Get(), Overrides);
+	}
+
+	auto DMaterialInstance::ApplyParentAndPropertyOverrides(DMaterialInterface* InParent,
 		const FMaterialPropertyOverrides& Overrides) -> bool
 	{
 		if (IsDynamicInstance() || (InParent && InParent->IsDynamicInstance())) return false;
@@ -273,6 +285,7 @@ namespace Durin
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::AllRenderState, bParentChanged, &Context);
 		return true;
 	}
+#endif
 
 	auto DMaterialInstance::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
@@ -365,11 +378,7 @@ namespace Durin
 		return IsValid(ParentMaterial) ? ParentMaterial->GetAcceptedCompiledProgram() : nullptr;
 	}
 
-	auto DMaterialInstance::SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool
-	{
-		return SetParentAndPropertyOverrides(Parent.Get(), Overrides);
-	}
-
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInstance::SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride) -> bool
 	{
 		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
@@ -418,6 +427,7 @@ namespace Durin
 		MarkPackageDirty();
 		return true;
 	}
+#endif
 
 	auto DMaterialInstance::GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>
 	{

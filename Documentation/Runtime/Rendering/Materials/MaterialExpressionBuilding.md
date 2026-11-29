@@ -164,11 +164,12 @@ An input can supply a `CatalogAlias` to preserve distinct creation wording.
 Graph pins display the instance's input name.
 
 `VisitStoredInputs` enumerates an expression's stored connection fields. The
-base implementation uses reflected declaration order for fixed inputs. Make
+base expression records its fixed input addresses in reflected declaration order during
+`PostInitProperties`. Indexed lookup, input count and traversal share that list. Make
 uses material property indices, Set appends its stored overrides at sparse
 property-based indices, and calls visit stored binding order. Signature ports
-without a binding have no stored connection slot. `MaterialExpressionInputs.h`
-also provides retained numeric-default lookup. MIR and editor readers borrow the material's named numeric
+without a binding have no stored connection slot. For a fixed numeric connection,
+`FindNumericInput` retrieves its retained constant from the same index. MIR and editor readers borrow the material's named numeric
 fields through `GetNumericInputForProperty`. Make exposes its connection-only
 fields through `GetExpressionInputForProperty`. The same accessor on the material
 accepts both numeric properties and `MP_MaterialAttributes`. Compiler capture
@@ -194,11 +195,13 @@ own output binding table. A consumer indexes that table, so renaming a port or
 changing its display order preserves the connection. The editor resolves named
 pin addresses against the source at the editing boundary. This follows the
 ordinary connection contract of [UE FExpressionInput](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/FExpressionInput?application_version=5.8).
-Durin models channel selection through expression outputs and Swizzle nodes.
+Component Mask stores its input connection and four RGBA flags. It emits the
+selected channels in RGBA order and reports an empty selection or a missing
+source component. To repeat or reorder channels, connect individual mask outputs to Append Vector in the desired order. The compiler represents channel selection with MIR Swizzle.
 UE also provides input names and per-input component masks.
 Node and function port GUIDs survive graph reconstruction and duplication. Reflected
 `FMaterialNumericInput` groups that `Connection` with `UseConstant` and a retained
-float-array `Constant`. Numeric expressions and sampling UVs use this storage. Material roots retain their enabled bit and fixed-width scalar, linear RGB or vector components. Resources and
+float-array `Constant`. Most numeric expressions and sampling UVs use this storage. Material roots retain their enabled bit and fixed-width scalar, linear RGB or vector components. Resources and
 aggregate Surface links remain identity-only; function port defaults and material
 parameter defaults retain their separate ownership.
 
@@ -217,12 +220,39 @@ and output index.
 
 Broken or incompatible connections report diagnostics. A disconnected input
 uses its constant when enabled and its definition fallback otherwise.
+Add, Subtract, Multiply, Divide, Minimum and Maximum store connections in `A` and `B`
+and scalar defaults in `ConstA` and `ConstB`. New Add, Multiply, Minimum and Maximum nodes
+default to zero and one. Subtract defaults to one on both inputs. Divide defaults to one and two.
+Lerp stores scalar defaults for A, B and Alpha (zero, one and one half). SmoothStep
+stores them for Min, Max and Value (zero, one and zero). Clamp requires a connected
+Input and stores MinDefault and MaxDefault (zero and one). ClampMode selects both
+bounds, the lower bound alone, or the upper bound alone.
+Abs, Sqrt, Exp, Log, Floor, Ceil, Round, Frac and Sign require a connected Input.
+OneMinus also stores only the connection and uses zero when it is open.
+Sine and Cosine require Input and use Period (default one). A positive period scales
+the angle by two pi divided by Period. Zero or a negative period uses radians.
+The UVTransform rotation port uses radians. Saturate requires Input. Normalize
+requires VectorInput and returns one for scalar input, including zero.
+Dot, Cross, Length and Distance require connected expressions. Dot converts B
+to A's width. Cross requires Float3 for A and converts B to Float3. Distance
+uses the wider operand width. Conversion replicates a scalar, drops trailing
+vector components or fills new vector components with zero. Length and Distance
+return absolute magnitudes for scalar inputs.
+Append Vector stores its A and B connections. Its output uses A's components
+followed by B's and must contain two to four components. A is required. With B
+disconnected, a vector on A supplies the entire output. The graph editor
+derives the displayed width from the connections.
+Power requires Base and defaults Exponent to two. Bases at or below the UE positive-power
+threshold (2.980233e-8) produce zero. Fmod requires both connections. Step evaluates
+`step(Y, X)` with default Y zero and X one.
+The graph editor stores uniform literals on these inputs as a scalar and connects a vector
+constant node for distinct components. Inlining a vector requires equal components
+and preserves the result width.
 `GetMaterialNumericInputFallback`
 owns numeric node fallbacks. Material and Make read standard property defaults
 from `FMaterialAttributeDefinitionMap`. An open individual Normal root always
-uses the tangent-space default (0, 0, 1), including when v6 stores an enabled
-Normal constant. Make emits a disconnected Normal literal
-with tangent-space normal semantics.
+uses the tangent-space default (0, 0, 1). Make emits its disconnected Normal
+literal with the same tangent-space semantics.
 Set starts from the incoming aggregate, or from the same defaults as Make when
 its prototype is disconnected. Only connected assignments replace attributes.
 Sampling UVs inherit mesh UV0. Inputs without a fallback remain required.
@@ -233,8 +263,8 @@ Canonical inactive storage is finite zero with an appropriate input width; it
 does not define the fallback. Authored fingerprints include the flag and retained
 components, while shader identity still uses the resolved compiler representation.
 
-Authored graphs use graph version 10. Functions write version 7 with their expression collection in an owned editor-data subobject. Material roots
-and Make/Set expressions write output version 7. Make and Set pins store expression connections. Set inherits the incoming attribute when its pin is open. [Material version domains](../../ObjectSystem/Versioning.md)
+Vector parameter outputs use index 0 for RGB, 1 through 4 for R through A, and 5 for RGBA.
+See [material package versions](../../ObjectSystem/Versioning.md#material-package-versions) for the serialized graph and editor-data contracts.
 
 ## Traversal and invocation state
 

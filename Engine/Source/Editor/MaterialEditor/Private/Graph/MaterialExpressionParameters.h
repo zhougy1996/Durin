@@ -21,16 +21,18 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	auto ResolveParameterExpression(DObject& Owner, std::span<const TObjectPtr<DMaterialExpression>> Expressions,
 		DMaterialExpressionParameter& Parameter,
 		const DMaterialExpressionParameter* Previous = nullptr, std::vector<DMaterialExpression*>* Peers = nullptr) -> FMaterialGraphCommandResult;
-}
-
-namespace Durin::MaterialEditor::GraphEditInternals
-{
-	inline auto MakeParameterMask(DMaterialExpressionParameter& Parameter, EMaterialProgramValueType Type,
-		FGuid Id = FGuid::NewGuid()) -> TStrongObjectPtr<DMaterialExpressionSwizzle>
+	inline auto GetPromotedParameterOutput(EMaterialProgramValueType Type) -> int32
 	{
-		TStrongObjectPtr<DMaterialExpressionSwizzle> Mask(NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None));
-		Mask->Id = Id; Mask->Input = {&Parameter}; Mask->Components.clear();
-		for (uint8 Channel = 0; Channel <= static_cast<uint8>(Type); ++Channel) Mask->Components.push_back(Channel);
+		return Type == EMaterialProgramValueType::Float4 ? 5 : 0;
+	}
+
+	inline auto MakeParameterRGMask(DMaterialExpressionParameter& Parameter,
+		FGuid Id = FGuid::NewGuid()) -> TStrongObjectPtr<DMaterialExpressionComponentMask>
+	{
+		TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+		Mask->Id = Id;
+		Mask->Input = {&Parameter, 5};
+		Mask->SetChannels({true, true, false, false});
 		return Mask;
 	}
 }

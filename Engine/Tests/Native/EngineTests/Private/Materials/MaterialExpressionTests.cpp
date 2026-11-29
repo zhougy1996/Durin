@@ -169,7 +169,12 @@ TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedS
 			EMaterialSpatialKind::None, EMaterialCoordinateSpace::None}));
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].GetSemantics(),
 		Built.IR.Nodes[Built.Roots[0]].GetSemantics());
-	EXPECT_NE(Built.IR.Nodes[Built.Roots[2]].ScalarBroadcastMask, 0);
+	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].ScalarBroadcastMask, 2);
+	Product->B = {};
+	Product->ConstB = Scale->Value;
+	const auto Inline = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Inline);
+	EXPECT_EQ(Inline.IR, Built.IR);
 }
 
 TEST(FMaterialExpressionSemanticTests, InvalidNormalCompositionReportsTheConsumingExpression)
@@ -237,7 +242,7 @@ TEST(FMaterialExpressionTests, SnapshotFailureHasNoPayloadAndCanBeRetried)
 	EXPECT_FALSE(FMaterialCompilerSnapshotResult{});
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "SnapshotInstance"));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "SnapshotInstance"));
 	auto Capture = SnapshotMaterialCompilerInput(*Instance, {});
 	ASSERT_FALSE(Capture);
 	EXPECT_FALSE(Capture.Snapshot.has_value());
@@ -245,7 +250,7 @@ TEST(FMaterialExpressionTests, SnapshotFailureHasNoPayloadAndCanBeRetried)
 	EXPECT_EQ(Capture.Diagnostics.front().Message, "Material has no typed expression owner.");
 	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>(nullptr, "SnapshotRoot"));
 	Root->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Instance->SetParent(Root.Get()));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Root.Get()));
 	Capture = SnapshotMaterialCompilerInput(*Instance, {});
 	ASSERT_TRUE(Capture);
 	EXPECT_TRUE(Capture.Diagnostics.empty());
@@ -264,9 +269,9 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	Color->Id = {1, 2, 3, 1}; Color->Metadata = {.Id = {4, 5, 6, 7}, .Name = "Color"}; Color->DefaultValue = {.2, .4, .6, 0};
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Roughness(NewObject<DMaterialExpressionScalarConstant>(nullptr, "Roughness"));
 	Roughness->Id = {1, 2, 3, 2}; Roughness->Value = .75f;
-	TStrongObjectPtr<DMaterialExpressionSwizzle> Mask(NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
 	Mask->Id = FGuid::NewGuid();
-	Mask->Input = {Color.Get()}; Mask->Components = {0, 1, 2};
+	Mask->Input = {Color.Get(), 5}; Mask->SetChannels({true, true, true, false});
 	const std::array<DMaterialExpression*, 3> Expressions{Color.Get(), Roughness.Get(), Mask.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Mask.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Roughness.Get()};
@@ -364,8 +369,8 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	Parameter->Id = {1, 2, 3, 4}; Parameter->Metadata.Id = {5, 6, 7, 8}; Parameter->Metadata.Name = "Color";
 	Parameter->DefaultValue = {.2, .3, .4, 0};
 	const auto ParameterId = Parameter->Metadata.Id;
-	TStrongObjectPtr<DMaterialExpressionSwizzle> Mask(NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None));
-	Mask->Id = FGuid::NewGuid(); Mask->Input = {Parameter.Get()}; Mask->Components = {0, 1, 2};
+	TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
+	Mask->Id = FGuid::NewGuid(); Mask->Input = {Parameter.Get(), 5}; Mask->SetChannels({true, true, true, false});
 	const std::array<DMaterialExpression*, 2> Expressions{Parameter.Get(), Mask.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Mask.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({.375f});
@@ -481,7 +486,14 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 		EXPECT_TRUE(PreviousExpression->IsGarbage());
 		EXPECT_NE(PreviousExpression->GetPackage(), Function->GetPackage());
 	}
-	ASSERT_EQ(GDObjectArray.GetObjectsWithOuter(Function, EObjectQueryScope::LiveOnly).size(), 2u);
+	const auto CheckChildren = [](const DMaterialFunction& Owner) {
+		const auto Children = GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly);
+		ASSERT_EQ(Children.size(), 3u);
+		EXPECT_TRUE(std::ranges::contains(Children, Owner.GetEditorOnlyData()));
+		for (const auto& Node : Owner.GetExpressionCollection().Expressions)
+			EXPECT_TRUE(std::ranges::contains(Children, Node.Get()));
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckChildren(*Function));
 	Constant->Value.x = .9;
 	const auto* Owned = Cast<DMaterialExpressionVector2Constant>(Function->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_NE(Owned, nullptr); EXPECT_EQ(Owned->Value.x, .2);
@@ -503,7 +515,7 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 	}
 	ASSERT_EQ(Function->GetExpressionCollection().Expressions.size(), 2u);
 	EXPECT_EQ(Function->GetFunctionPresentation().Nodes[0].DisplayName, "Retained value");
-	ASSERT_EQ(GDObjectArray.GetObjectsWithOuter(Function, EObjectQueryScope::LiveOnly).size(), 2u);
+	ASSERT_NO_FATAL_FAILURE(CheckChildren(*Function));
 	Owned = Cast<DMaterialExpressionVector2Constant>(Function->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_NE(Owned, nullptr); EXPECT_EQ(Owned->Value, PersistedValue);
 	TStrongObjectPtr<DMaterialFunction> Duplicate(Cast<DMaterialFunction>(DuplicateObject(Function, nullptr, "IndependentFunction").value()));
@@ -519,6 +531,14 @@ TEST(FMaterialExpressionTests, FunctionPersistsOnlyOwnedExpressionsAndAppliesInd
 		ASSERT_EQ(OriginalExpressions[Index]->GetClass(), DuplicateExpressions[Index]->GetClass());
 		EXPECT_TRUE(HaveSameMaterialExpressionFields(*OriginalExpressions[Index], *DuplicateExpressions[Index]));
 	}
+	const auto CheckOutput = [](const auto& Nodes) {
+		const auto* OutputNode = Cast<DMaterialExpressionFunctionOutput>(Nodes[1].Get());
+		ASSERT_TRUE(OutputNode);
+		EXPECT_EQ(OutputNode->GetInput(0), &OutputNode->Source);
+		EXPECT_EQ(OutputNode->Source.Expression.Get(), Nodes[0].Get());
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckOutput(OriginalExpressions));
+	ASSERT_NO_FATAL_FAILURE(CheckOutput(DuplicateExpressions));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, "OwnedCall"));
 	Call->Id = {8, 9, 10, 11}; Call->Function = Function; Call->FunctionOutputs = {{OutputPortId, EMaterialProgramValueType::Float2}};
 	const std::array<DMaterialExpression*, 1> Calls{Call.Get()};
@@ -578,7 +598,7 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	auto* OutputA = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), "OutputA");
 	auto* OutputB = NewObject<DMaterialExpressionFunctionOutput>(Function.Get(), "OutputB");
 	Input->Id = {1, 0, 0, 1}; Input->Port.Id = {2, 0, 0, 1};
-	Add->Id = {1, 0, 0, 2}; Add->A = {Input}; Add->B.SetConstant({.125f});
+	Add->Id = {1, 0, 0, 2}; Add->A = {Input}; Add->ConstB = .125f;
 	OutputA->Id = {1, 0, 0, 3}; OutputA->Port.Id = {2, 0, 0, 2}; OutputA->Source = {Input};
 	OutputB->Id = {1, 0, 0, 4}; OutputB->Port.Id = {2, 0, 0, 3}; OutputB->Source = {Add};
 	MIR::FFunctionBody Body;
@@ -869,6 +889,37 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	EXPECT_EQ(Cyclic.Diagnostics[0].CallPath, std::vector<FGuid>{Call->Id});
 }
 
+TEST(FMaterialExpressionTests, ConnectedAddDefaultsAffectEditFingerprintAndPreserveEmittedIR)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterialExpressionScalarConstant> Source(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionAdd> Add(NewObject<DMaterialExpressionAdd>(nullptr, NAME_None));
+	Source->Id = FGuid::NewGuid();
+	Add->Id = FGuid::NewGuid();
+	EXPECT_EQ(Add->ConstA, 0.f);
+	EXPECT_EQ(Add->ConstB, 1.f);
+	Add->A = {Source.Get()};
+	Add->B = {Source.Get()};
+	const std::array<DMaterialExpression*, 2> Expressions{Source.Get(), Add.Get()};
+	const std::array Roots{FMaterialExpressionInput{Add.Get()}};
+	FMaterialRootInputs Surface;
+	Surface.Get(EMaterialProperty::MP_Roughness) = Roots.front();
+	FXxHash128 Initial, ChangedA, ChangedB;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Surface, &Initial));
+	const auto Before = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Before);
+	Add->ConstA = 2.f;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Surface, &ChangedA));
+	EXPECT_NE(Initial, ChangedA);
+	Add->ConstB = 3.f;
+	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Surface, &ChangedB));
+	EXPECT_NE(ChangedA, ChangedB);
+	const auto After = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(After);
+	EXPECT_EQ(Before.IR, After.IR);
+}
+
 TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraphsAtomically)
 {
 	using namespace Durin;
@@ -876,7 +927,7 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Constant(NewObject<DMaterialExpressionScalarConstant>(nullptr, "BuildConstant"));
 	TStrongObjectPtr<DMaterialExpressionAdd> Add(NewObject<DMaterialExpressionAdd>(nullptr, "BuildAdd"));
 	Constant->Id = {1, 2, 3, 1}; Constant->Value = .25f;
-	Add->Id = {1, 2, 3, 2}; Add->A = {Constant.Get()}; Add->A.SetConstant({.75f}); Add->B.SetConstant({.5f});
+	Add->Id = {1, 2, 3, 2}; Add->A = {Constant.Get()}; Add->ConstA = .75f; Add->ConstB = .5f;
 	const std::array<DMaterialExpression*, 2> Expressions{Constant.Get(), Add.Get()};
 	const std::array Roots{FMaterialExpressionInput{Add.Get()}, FMaterialExpressionInput{Add.Get()}};
 	const auto Built = MIR::BuildGraph(Expressions, Roots);
@@ -889,7 +940,7 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	EXPECT_EQ(Built.Sources.back().NodeId, Add->Id);
 	Constant->Value = .125f;
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[0].GetLiteral().X, .25f);
-	Add->A.Connection = {};
+	Add->A = {};
 	const auto Disconnected = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Disconnected);
 	EXPECT_FLOAT_EQ(Disconnected.IR.Nodes[Disconnected.IR.Nodes[Disconnected.Roots[0]].Inputs[0]].GetLiteral().X, .75f);
@@ -904,8 +955,8 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	Add->A = {Add.Get()}; Reject();
 	Add->A = {NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None)}; Reject();
 	Add->A = {Constant.Get(), 1}; Reject();
-	Add->A = {Constant.Get()}; Add->A.SetConstant({1, 2}); Reject();
-	Add->A.SetConstant({std::numeric_limits<float>::infinity()}); Reject();
+	Add->A = {Constant.Get()};
+	Add->ConstA = std::numeric_limits<float>::infinity(); Reject();
 }
 
 TEST(FMaterialExpressionTests, ValidCastLowersEmissiveToTheSameIRAsAnExplicitRGBMask)
@@ -913,12 +964,12 @@ TEST(FMaterialExpressionTests, ValidCastLowersEmissiveToTheSameIRAsAnExplicitRGB
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialExpressionVector4Constant> Vector(NewObject<DMaterialExpressionVector4Constant>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionSwizzle> Mask(NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionComponentMask> Mask(NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None));
 	Vector->Id = FGuid::NewGuid();
 	Vector->Value = {5, 4, 3, 2};
 	Mask->Id = FGuid::NewGuid();
 	Mask->Input = {Vector.Get()};
-	Mask->Components = {0, 1, 2};
+	Mask->SetChannels({true, true, true, false});
 	const std::array<DMaterialExpression*, 2> Expressions{Vector.Get(), Mask.Get()};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Vector.Get()};
@@ -1113,13 +1164,17 @@ TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFie
 	auto* Add = NewObject<DMaterialExpressionAdd>(Working.Get(), "Add");
 	Add->Id = {1, 2, 3, 4};
 	Add->A = {Scalar};
-	Add->A.SetConstant({.125f});
-	Add->B.SetConstant({.75f});
+	Add->ConstA = .125f;
+	Add->ConstB = .75f;
 	const auto SavedInput = Add->A;
 	const auto ScalarId = Scalar->Id;
+	auto* Pair = NewObject<DMaterialExpressionVector2Constant>(Working.Get(), "Pair");
+	Pair->Id = {1, 2, 3, 7};
+	Pair->Value = {.5f, .75f};
+	const auto PairId = Pair->Id;
 	auto* Append = NewObject<DMaterialExpressionAppendVector>(Working.Get(), "Append");
-	Append->Id = {1, 2, 3, 6}; Append->A = {Scalar}; Append->B.SetConstant({.5f, .75f});
-	const std::array<DMaterialExpression*, 6> Expressions{Scalar, Vector, Texture, Copy, Add, Append};
+	Append->Id = {1, 2, 3, 6}; Append->A = {Scalar}; Append->B = {Pair};
+	const std::array<DMaterialExpression*, 7> Expressions{Scalar, Vector, Texture, Copy, Add, Pair, Append};
 	ASSERT_TRUE(Owner->SetMaterialExpressions(Expressions, {}));
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path));
@@ -1140,18 +1195,21 @@ TEST(FMaterialExpressionTests, TypedOwnersRoundTripAndDuplicateOnlyApplicableFie
 	{
 		if (auto* Value = Cast<DMaterialExpressionAppendVector>(Child))
 		{
-			EXPECT_EQ(Value->A.Connection.Expression.Get(), FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId));
-			EXPECT_FALSE(Value->A.UseConstant);
-			EXPECT_EQ(Value->B.Constant, (std::vector<float>{.5f, .75f}));
+			EXPECT_EQ(Value->A.Expression.Get(), FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId));
+			EXPECT_EQ(Value->B.Expression.Get(), FindMaterialExpression(Owner->GetExpressionCollection().Expressions, PairId));
+			EXPECT_EQ(Value->GetOutputValueType(0), EMaterialProgramValueType::Float3);
+			EXPECT_EQ(Value->GetClass()->FindPropertyByName("ResultType"), nullptr);
+			EXPECT_FALSE(Value->GetNumericInputDefault(0));
+			EXPECT_FALSE(Value->GetNumericInputDefault(1));
 			bFoundAppend = true;
 		}
 		if (auto* Value = Cast<DMaterialExpressionAdd>(Child))
 		{
 			auto ExpectedInput = SavedInput;
-			ExpectedInput.Connection.Expression = FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId);
+			ExpectedInput.Expression = FindMaterialExpression(Owner->GetExpressionCollection().Expressions, ScalarId);
 			EXPECT_EQ(Value->A, ExpectedInput);
-			EXPECT_EQ(Value->A.Constant, (std::vector<float>{.125f}));
-			EXPECT_EQ(Value->B.Constant, (std::vector<float>{.75f}));
+			EXPECT_EQ(Value->ConstA, .125f);
+			EXPECT_EQ(Value->ConstB, .75f);
 			bFoundAdd = true;
 		}
 		if (auto* Value = Cast<DMaterialExpressionVector4Parameter>(Child); Value && Value->Metadata.Name == "Vector")
@@ -1188,35 +1246,45 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	Lerp->Id = {1, 2, 3, 4};
 	Lerp->ResultType = EMaterialProgramValueType::Float3;
 	Lerp->A = {Source.Get()};
-	Lerp->A.SetConstant({.1f, .2f, .3f});
-	Lerp->B.SetConstant({.4f, .5f, .6f});
-	Lerp->Alpha.SetConstant({.25f});
+	Lerp->ConstA = .1f;
+	Lerp->ConstB = .4f;
+	Lerp->ConstAlpha = .25f;
 	const std::array<DMaterialExpression*, 2> Expressions{Source.Get(), Lerp.Get()};
 	const std::array Roots{FMaterialExpressionInput{Lerp.Get()}};
 	ASSERT_TRUE(MIR::BuildGraph(Expressions, Roots));
-	Lerp->A.Connection = {};
+	Lerp->A = {};
 	const auto Disconnected = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Disconnected);
 	const auto& LerpNode = Disconnected.IR.Nodes[Disconnected.Roots[0]];
-	EXPECT_EQ(Disconnected.IR.Nodes[LerpNode.Inputs[0]].GetLiteral(), (FMaterialProgramLiteral{.1f, .2f, .3f}));
+	const auto& Broadcast = Disconnected.IR.Nodes[LerpNode.Inputs[0]];
+	ASSERT_EQ(Broadcast.Opcode, EMaterialProgramOpcode::Splat3);
+	EXPECT_EQ(Disconnected.IR.Nodes[Broadcast.Inputs[0]].GetLiteral().X, .1f);
 	Lerp->A = {Source.Get()};
-	Lerp->Alpha.SetConstant({.2f, .3f});
+	Lerp->Alpha = {Source.Get()};
 	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
-	Lerp->Alpha.SetConstant({std::numeric_limits<float>::infinity()});
+	Lerp->Alpha = {};
+	Lerp->ConstAlpha = std::numeric_limits<float>::infinity();
 	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
-	TStrongObjectPtr<DMaterialExpressionSwizzle> Swizzle(NewObject<DMaterialExpressionSwizzle>(nullptr, "Swizzle"));
-	Swizzle->Id = {1, 2, 3, 5};
-	Swizzle->Input.SetConstant({1, 2, 3, 4});
-	Swizzle->Components = {2, 0};
-	const std::array<DMaterialExpression*, 1> Swizzles{Swizzle.Get()};
-	const std::array SwizzleRoots{FMaterialExpressionInput{Swizzle.Get()}};
-	const auto Built = MIR::BuildGraph(Swizzles, SwizzleRoots);
+	auto* Vector = NewObject<DMaterialExpressionVector4Constant>(nullptr, NAME_None);
+	Vector->Value = {1, 2, 3, 4};
+	auto* Blue = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	auto* Red = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	auto* BR = NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None);
+	const std::array<DMaterialExpression*, 4> Reordered{Vector, Blue, Red, BR};
+	for (auto* Node : Reordered) Node->Id = FGuid::NewGuid();
+	Blue->Input = Red->Input = {Vector};
+	Blue->SetChannels({false, false, true, false});
+	BR->A = {Blue};
+	BR->B = {Red};
+	const std::array ReorderedRoots{FMaterialExpressionInput{BR}};
+	const auto Built = MIR::BuildGraph(Reordered, ReorderedRoots);
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].ResultType, EMaterialProgramValueType::Float2);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetSwizzle().Components[0], 2);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetSwizzle().Components[1], 0);
-	Swizzle->Components.push_back(4);
-	EXPECT_FALSE(MIR::BuildGraph(Swizzles, SwizzleRoots));
+	const auto& Pair = Built.IR.Nodes[Built.Roots[0]];
+	ASSERT_EQ(Pair.Opcode, EMaterialProgramOpcode::MakeFloat2);
+	EXPECT_EQ(Built.IR.Nodes[Pair.Inputs[0]].GetSwizzle().Components[0], 2);
+	EXPECT_EQ(Built.IR.Nodes[Pair.Inputs[1]].GetSwizzle().Components[0], 0);
+	Blue->SetChannels({});
+	EXPECT_FALSE(MIR::BuildGraph(Reordered, ReorderedRoots));
 }
 
 TEST(FMaterialExpressionTests, NewMathConstantFoldingIsFiniteDeterministicAndSourceLocated)
@@ -1314,7 +1382,7 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 		FEntry{DMaterialExpressionMakeVector4::StaticClass(), EMaterialProgramOpcode::MakeFloat4, EMaterialProgramValueType::Float4},
 		FEntry{DMaterialExpressionSplat4::StaticClass(), EMaterialProgramOpcode::Splat4, EMaterialProgramValueType::Float4},
 		FEntry{DMaterialExpressionBlendNormalsRNM::StaticClass(), EMaterialProgramOpcode::BlendNormalsRNM, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionSwizzle::StaticClass(), EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionComponentMask::StaticClass(), EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float},
 		FEntry{DMaterialExpressionTextureSample2D::StaticClass(), EMaterialProgramOpcode::TextureSample2D, EMaterialProgramValueType::Float4},
 		FEntry{DMaterialExpressionTextureSampleParameter2D::StaticClass(), EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4},
 		FEntry{DMaterialExpressionWorldPosition::StaticClass(), EMaterialProgramOpcode::WorldPosition, EMaterialProgramValueType::Float3},
@@ -1373,6 +1441,7 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 		});
 		EXPECT_EQ(Visited, Expression->GetAuthoredInputCount());
 		Durin::VisitMaterialExpressionInputs(*Expression, [&](uint32 Pin, FMaterialExpressionInput& Input) {
+			EXPECT_EQ(Expression->GetInput(static_cast<int32>(Pin)), &Input);
 			EXPECT_EQ(Input.GetExpressionId(), (FGuid{11, 12, Index, Pin + 1}));
 		});
 		Covered.insert(Entry.Opcode);
@@ -1495,7 +1564,7 @@ TEST(FMaterialExpressionTests, AuthoringFingerprintTracksCallPortsAndExcludesPar
 	Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = "Color"};
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>(nullptr, NAME_None));
 	Call->Id = FGuid::NewGuid();
-	Call->FunctionInputs = {{FGuid::NewGuid(), EMaterialProgramValueType::Float4, {Parameter.Get()}}};
+	Call->FunctionInputs = {{FGuid::NewGuid(), EMaterialProgramValueType::Float4, {Parameter.Get(), 5}}};
 	Call->FunctionOutputs = {{FGuid::NewGuid(), EMaterialProgramValueType::Float3}, {FGuid::NewGuid(), EMaterialProgramValueType::Float3}};
 	const std::array<DMaterialExpression*, 2> Expressions{Parameter.Get(), Call.Get()};
 	FMaterialRootInputs Outputs;
@@ -1529,9 +1598,14 @@ TEST(FMaterialExpressionTests, AppendLowersInOrderAndInfersWidthWithoutCachedTyp
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialExpressionAppendVector> Append(NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None));
-	Append->Id = FGuid::NewGuid();
-	Append->A.SetConstant({1.f, 2.f}); Append->B.SetConstant({3.f, 4.f});
-	const std::array<DMaterialExpression*, 1> Expressions{Append.Get()};
+	auto* First = NewObject<DMaterialExpressionVector2Constant>(nullptr, NAME_None);
+	auto* Second = NewObject<DMaterialExpressionVector2Constant>(nullptr, NAME_None);
+	auto* Triple = NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None);
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	First->Value = {1.f, 2.f}; Second->Value = {3.f, 4.f};
+	const std::array<DMaterialExpression*, 5> Expressions{First, Second, Triple, Scalar, Append.Get()};
+	for (auto* Expression : Expressions) Expression->Id = FGuid::NewGuid();
+	Append->A = {First}; Append->B = {Second};
 	const std::array Roots{FMaterialExpressionInput{Append.Get()}};
 	MIR::FGraphBuilder Context(Expressions);
 	const auto Built = Context.Finish(Roots);
@@ -1548,14 +1622,31 @@ TEST(FMaterialExpressionTests, AppendLowersInOrderAndInfersWidthWithoutCachedTyp
 		const auto& Source = Built.IR.Nodes[Selection.Inputs.front()];
 		EXPECT_FLOAT_EQ(Source.GetLiteral().X, Channel < 2 ? 1.f : 3.f);
 	}
-	Append->B.SetConstant({3.f, 4.f, 5.f});
+	Append->B = {Triple};
 	MIR::FGraphBuilder Overflow(Expressions);
 	EXPECT_FALSE(Overflow.Finish(Roots));
-	Append->B.SetConstant({3.f});
+	Append->B = {Scalar};
 	MIR::FGraphBuilder Narrower(Expressions);
 	const auto Three = Narrower.Finish(Roots);
 	ASSERT_TRUE(Three);
 	EXPECT_EQ(Three.IR.Nodes[Three.Roots.front()].ResultType, EMaterialProgramValueType::Float3);
+	Append->B = {};
+	auto Two = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Two);
+	EXPECT_EQ(Two.IR.Nodes[Two.Roots.front()].ResultType, EMaterialProgramValueType::Float2);
+	Append->A = {Scalar};
+	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
+	Append->A = {};
+	Append->B = {First};
+	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
+	Append->A = {First};
+	Append->B = {Scalar};
+	auto* Nested = NewObject<DMaterialExpressionAppendVector>(nullptr, NAME_None);
+	Nested->A = {Append.Get()};
+	Nested->B = {Scalar};
+	EXPECT_EQ(Nested->GetOutputValueType(0), EMaterialProgramValueType::Float4);
+	Append->A = {Nested};
+	EXPECT_EQ(Nested->GetOutputValueType(0), EMaterialProgramValueType::Float2);
 }
 
 TEST(FMaterialExpressionTests, GraphLoadValidationOwnsCompleteFunctionDiagnostics)
@@ -1583,41 +1674,373 @@ TEST(FMaterialExpressionTests, GraphLoadValidationOwnsCompleteFunctionDiagnostic
 	EXPECT_EQ(Cause->Diagnostics, Diagnostics);
 }
 
+TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterialExpressionClamp> Clamp(NewObject<DMaterialExpressionClamp>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionScalarConstant> Value(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
+	Value->Id = FGuid::NewGuid();
+	Clamp->Id = FGuid::NewGuid();
+	const std::array<DMaterialExpression*, 2> Nodes{Value.Get(), Clamp.Get()};
+	const auto Build = [&] { return MIR::BuildGraph(Nodes, std::array{FMaterialExpressionInput{Clamp.Get()}}); };
+	EXPECT_FALSE(Build());
+	Clamp->Input = {Value.Get()};
+	Clamp->MinDefault = .2f;
+	Clamp->MaxDefault = .8f;
+	for (const auto [Mode, Opcode] : {std::pair{EMaterialClampMode::Clamp, EMaterialProgramOpcode::Clamp},
+		std::pair{EMaterialClampMode::ClampMin, EMaterialProgramOpcode::Maximum},
+		std::pair{EMaterialClampMode::ClampMax, EMaterialProgramOpcode::Minimum}})
+	{
+		Clamp->ClampMode = Mode;
+		EXPECT_EQ(Clamp->GetInputInfo(1).bActive, Mode != EMaterialClampMode::ClampMax);
+		EXPECT_EQ(Clamp->GetInputInfo(2).bActive, Mode != EMaterialClampMode::ClampMin);
+		const auto Result = Build();
+		ASSERT_TRUE(Result);
+		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
+		EXPECT_EQ(Op.Opcode, Opcode);
+		ASSERT_EQ(Op.Inputs.size(), Mode == EMaterialClampMode::Clamp ? 3u : 2u);
+		EXPECT_EQ(Result.IR.Nodes[Op.Inputs[1]].GetLiteral().X, Mode == EMaterialClampMode::ClampMax ? .8f : .2f);
+		if (Mode == EMaterialClampMode::Clamp) EXPECT_EQ(Result.IR.Nodes[Op.Inputs[2]].GetLiteral().X, .8f);
+	}
+}
+
+TEST(FMaterialExpressionTests, LerpInfersNormalSpaceOnlyForTheConnectedLiteralUse)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	auto* Literal = NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None);
+	auto* World = NewObject<DMaterialExpressionVertexNormal>(nullptr, NAME_None);
+	auto* Lerp = NewObject<DMaterialExpressionLerp>(nullptr, NAME_None);
+	const std::array<DMaterialExpression*, 3> Expressions{Literal, World, Lerp};
+	for (auto* Node : Expressions) Node->Id = FGuid::NewGuid();
+	Literal->Value = {0, 0, 1};
+	Lerp->ResultType = EMaterialProgramValueType::Float3;
+	Lerp->A = {World};
+	Lerp->B = {Literal};
+	const std::array Roots{FMaterialExpressionInput{Lerp}, FMaterialExpressionInput{Literal}};
+	const auto Result = MIR::BuildGraph(Expressions, Roots);
+	ASSERT_TRUE(Result);
+	EXPECT_EQ(Result.IR.Nodes[Result.Roots[0]].CoordinateSpace, EMaterialCoordinateSpace::World);
+	EXPECT_EQ(Result.IR.Nodes[Result.Roots[1]].SpatialKind, EMaterialSpatialKind::None);
+	Literal->bTangentSpaceNormal = true;
+	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
+}
+
+TEST(FMaterialExpressionTests, VectorParameterPinsSelectChannelsFromOneFullWidthParameter)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	InitializeDObjectSystem();
+	auto* Vector = NewObject<DMaterialExpressionVector4Parameter>(nullptr, NAME_None);
+	Vector->Id = FGuid::NewGuid();
+	Vector->Metadata = {.Id = FGuid::NewGuid(), .Name = "Tint"};
+	constexpr std::array Names{"RGB", "R", "G", "B", "A", "RGBA"};
+	std::vector<FMaterialExpressionInput> Roots;
+	for (int32 Pin = 0; Pin < 6; ++Pin)
+	{
+		const auto Output = Vector->GetOutput(Pin);
+		ASSERT_TRUE(Output);
+		EXPECT_EQ(Output->Name, Names[Pin]);
+		Roots.emplace_back(Vector, Output->StoredIndex.value_or(Pin));
+	}
+	EXPECT_EQ(Roots.back().OutputIndex, 5);
+	const auto Built = MIR::BuildGraph(std::array<DMaterialExpression*, 1>{Vector}, Roots);
+	ASSERT_TRUE(Built);
+	const auto Full = Built.Roots.back();
+	EXPECT_EQ(Built.IR.Nodes[Full].Opcode, EMaterialProgramOpcode::Parameter);
+	EXPECT_EQ(Built.IR.Nodes[Full].ResultType, Type::Float4);
+	for (uint8 Pin = 0; Pin < 5; ++Pin)
+	{
+		const auto& Node = Built.IR.Nodes[Built.Roots[Pin]];
+		EXPECT_EQ(Node.Inputs, std::vector<uint32>{Full});
+		EXPECT_EQ(Node.ResultType, Pin == 0 ? Type::Float3 : Type::Float);
+		const MIR::FSwizzle Expected = Pin == 0 ? MIR::FSwizzle{3, {0, 1, 2}}
+			: MIR::FSwizzle{1, {static_cast<uint8>(Pin - 1)}};
+		EXPECT_EQ(Node.GetSwizzle(), Expected);
+	}
+}
+
+TEST(FMaterialExpressionTests, ComponentMasksBuildTheSelectedChannelsInRGBAOrder)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	auto* Source = NewObject<DMaterialExpressionVector4Constant>(nullptr, NAME_None);
+	auto* Mask = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
+	Source->Id = FGuid::NewGuid();
+	Source->Value = {2, 3, 5, 7};
+	Mask->Id = FGuid::NewGuid();
+	const auto Build = [&](DMaterialExpression* Node) {
+		return MIR::BuildGraph(std::array<DMaterialExpression*, 2>{Source, Node}, std::array{FMaterialExpressionInput{Node}});
+	};
+	EXPECT_FALSE(Build(Mask));
+	Mask->Input = {Source};
+	for (uint8 Bits = 0; Bits < 16; ++Bits)
+	{
+		SCOPED_TRACE(Bits);
+		std::array<bool, 4> Channels{};
+		MIR::FSwizzle Expected{};
+		for (uint8 Lane = 0; Lane < Channels.size(); ++Lane)
+			if ((Channels[Lane] = (Bits & (1u << Lane)) != 0)) Expected.Components[Expected.Length++] = Lane;
+		Mask->SetChannels(Channels);
+		const auto Result = Build(Mask);
+		if (!Bits) { EXPECT_FALSE(Result); continue; }
+		ASSERT_TRUE(Result);
+		EXPECT_EQ(Result.IR.Nodes[Result.Roots[0]].GetSwizzle(), Expected);
+	}
+}
+
+TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnections)
+{
+	using namespace Durin;
+	using Op = EMaterialProgramOpcode;
+	using Type = EMaterialProgramValueType;
+	InitializeDObjectSystem();
+	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	auto* Pair = NewObject<DMaterialExpressionVector2Constant>(nullptr, NAME_None);
+	auto* Triple = NewObject<DMaterialExpressionVector3Constant>(nullptr, NAME_None);
+	auto* Dot = NewObject<DMaterialExpressionDot>(nullptr, NAME_None);
+	auto* Cross = NewObject<DMaterialExpressionCross>(nullptr, NAME_None);
+	auto* Length = NewObject<DMaterialExpressionLength>(nullptr, NAME_None);
+	auto* Distance = NewObject<DMaterialExpressionDistance>(nullptr, NAME_None);
+	Scalar->Value = -3.f;
+	Pair->Value = {2.f, 4.f};
+	Triple->Value = {1.f, 2.f, 3.f};
+	for (auto* Node : std::array<DMaterialExpression*, 7>{Scalar, Pair, Triple, Dot, Cross, Length, Distance})
+		Node->Id = FGuid::NewGuid();
+	const auto Build = [&](DMaterialExpression* Node) {
+		return MIR::BuildGraph(std::array<DMaterialExpression*, 4>{Scalar, Pair, Triple, Node},
+			std::array{FMaterialExpressionInput{Node}});
+	};
+	for (auto* Node : std::array<DMaterialExpression*, 4>{Dot, Cross, Length, Distance})
+		EXPECT_FALSE(Build(Node));
+	Length->Input = {Scalar};
+	Dot->A = Dot->B = Distance->A = Distance->B = {Scalar};
+	const auto CheckScalar = [&](DMaterialExpression* Node, float Expected) {
+		const auto Result = Build(Node);
+		ASSERT_TRUE(Result);
+		const auto& Root = Result.IR.Nodes[Result.Roots.front()];
+		ASSERT_EQ(Root.Opcode, Op::Constant);
+		EXPECT_FLOAT_EQ(Root.GetLiteral().X, Expected);
+	};
+	CheckScalar(Length, 3.f);
+	CheckScalar(Dot, 9.f);
+	CheckScalar(Distance, 0.f);
+	Scalar->Value = -1.e30f;
+	CheckScalar(Length, 1.e30f);
+
+	// B is zero-extended for both products, whereas Distance widens either operand.
+	const auto CheckPadding = [&](DMaterialExpression* Node, uint32 Slot) {
+		const auto Result = Build(Node);
+		ASSERT_TRUE(Result);
+		const auto& Root = Result.IR.Nodes[Result.Roots.front()];
+		const auto& Padded = Result.IR.Nodes[Root.Inputs.at(Slot)];
+		ASSERT_EQ(Padded.Opcode, Op::MakeFloat3);
+		ASSERT_EQ(Padded.Inputs.size(), 3u);
+		for (uint8 Lane = 0; Lane < 2; ++Lane)
+			EXPECT_EQ(Result.IR.Nodes[Padded.Inputs[Lane]].GetSwizzle().Components[0], Lane);
+		const auto& Zero = Result.IR.Nodes[Padded.Inputs[2]];
+		ASSERT_EQ(Zero.Opcode, Op::Constant);
+		EXPECT_FLOAT_EQ(Zero.GetLiteral().X, 0.f);
+	};
+	Dot->A = Cross->A = Distance->B = {Triple};
+	Dot->B = Cross->B = Distance->A = {Pair};
+	CheckPadding(Dot, 1);
+	CheckPadding(Cross, 1);
+	CheckPadding(Distance, 0);
+	Cross->A = {Pair};
+	EXPECT_FALSE(Build(Cross));
+	Dot->A = {Pair};
+	Dot->B = {Triple};
+	const auto Truncated = Build(Dot);
+	ASSERT_TRUE(Truncated);
+	const auto& Swizzle = Truncated.IR.Nodes[Truncated.IR.Nodes[Truncated.Roots.front()].Inputs.at(1)];
+	ASSERT_EQ(Swizzle.Opcode, Op::Swizzle);
+	EXPECT_EQ(Swizzle.ResultType, Type::Float2);
+}
+
+TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormalizeReturnsOne)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	auto* Source = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	Source->Id = FGuid::NewGuid();
+	Source->Value = -.25f;
+	const auto Build = [&](DMaterialExpression* Node) {
+		return MIR::BuildGraph(std::array<DMaterialExpression*, 2>{Source, Node}, std::array{FMaterialExpressionInput{Node}});
+	};
+	const auto Check = [&]<class T>(EMaterialProgramOpcode Opcode) {
+		auto* Trig = NewObject<T>(nullptr, NAME_None);
+		Trig->Id = FGuid::NewGuid();
+		EXPECT_EQ(Trig->Period, 1.f);
+		EXPECT_FALSE(Build(Trig));
+		Trig->Input = {Source};
+		for (float Period : {1.f, 4.f, 0.f, -1.f})
+		{
+			Trig->Period = Period;
+			const auto Result = Build(Trig);
+			ASSERT_TRUE(Result);
+			const auto& Op = Result.IR.Nodes[Result.Roots.front()];
+			ASSERT_EQ(Op.Opcode, Opcode);
+			const auto& Angle = Result.IR.Nodes[Op.Inputs.front()];
+			if (Period > 0.f)
+			{
+				ASSERT_EQ(Angle.Opcode, EMaterialProgramOpcode::Multiply);
+				EXPECT_FLOAT_EQ(Result.IR.Nodes[Angle.Inputs[0]].GetLiteral().X, Source->Value);
+				EXPECT_FLOAT_EQ(Result.IR.Nodes[Angle.Inputs[1]].GetLiteral().X, 6.28318530718f / Period);
+			}
+			else EXPECT_FLOAT_EQ(Angle.GetLiteral().X, Source->Value);
+		}
+	};
+	Check.operator()<DMaterialExpressionSine>(EMaterialProgramOpcode::Sine);
+	Check.operator()<DMaterialExpressionCosine>(EMaterialProgramOpcode::Cosine);
+	auto* Normalize = NewObject<DMaterialExpressionNormalize>(nullptr, NAME_None);
+	Normalize->Id = FGuid::NewGuid();
+	EXPECT_FALSE(Build(Normalize));
+	Normalize->VectorInput = {Source};
+	for (float Value : {-1.f, 0.f, 1.f})
+	{
+		Source->Value = Value;
+		const auto Result = Build(Normalize);
+		ASSERT_TRUE(Result);
+		const auto& Op = Result.IR.Nodes[Result.Roots.front()];
+		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Constant);
+		EXPECT_EQ(Op.GetLiteral().X, 1.f);
+	}
+}
+
+TEST(FMaterialExpressionTests, UnaryArithmeticStoresConnectionsAndOneMinusDefaultsToZero)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	auto* Source = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	Source->Id = FGuid::NewGuid();
+	Source->Value = 2.f;
+	for (auto* Class : {DMaterialExpressionAbsolute::StaticClass(), DMaterialExpressionSqrt::StaticClass(),
+		DMaterialExpressionExp::StaticClass(), DMaterialExpressionLog::StaticClass(), DMaterialExpressionFloor::StaticClass(),
+		DMaterialExpressionCeil::StaticClass(), DMaterialExpressionRound::StaticClass(), DMaterialExpressionFrac::StaticClass(),
+		DMaterialExpressionSign::StaticClass(), DMaterialExpressionOneMinus::StaticClass()})
+	{
+		SCOPED_TRACE(Class->GetQualifiedName().ToString());
+		auto* Node = NewObject<DMaterialExpression>(Class, nullptr, NAME_None);
+		Node->Id = FGuid::NewGuid();
+		const auto Build = [&] { return MIR::BuildGraph(std::array<DMaterialExpression*, 2>{Source, Node},
+			std::array{FMaterialExpressionInput{Node}}); };
+		ASSERT_EQ(Node->GetAuthoredInputCount(), 1u);
+		ASSERT_TRUE(Node->GetInput(0));
+		EXPECT_FALSE(Node->GetNumericInputDefault(0));
+		if (Class == DMaterialExpressionOneMinus::StaticClass())
+		{
+			EXPECT_FALSE(Node->IsInputConnectionRequired(0));
+			const auto Result = Build();
+			ASSERT_TRUE(Result);
+			const auto& Op = Result.IR.Nodes[Result.Roots.front()];
+			ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::OneMinus);
+			EXPECT_EQ(Result.IR.Nodes[Op.Inputs.front()].GetLiteral().X, 0.f);
+		}
+		else
+		{
+			EXPECT_TRUE(Node->IsInputConnectionRequired(0));
+			EXPECT_FALSE(Build());
+		}
+		*Node->GetInput(0) = {Source};
+		ASSERT_TRUE(Build());
+		if (Class == DMaterialExpressionRound::StaticClass())
+		{
+			Source->Value = -1.5f;
+			const auto Rounded = Build();
+			ASSERT_TRUE(Rounded);
+			EXPECT_EQ(Rounded.IR.Nodes[Rounded.Roots.front()].GetLiteral().X, -1.f);
+			Source->Value = 2.f;
+		}
+	}
+}
+
+TEST(FMaterialExpressionTests, PowerFmodAndStepUseTheirDeclaredPinsAndDefaults)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	auto* Base = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	auto* Divisor = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
+	auto* Power = NewObject<DMaterialExpressionPow>(nullptr, NAME_None);
+	auto* Remainder = NewObject<DMaterialExpressionFmod>(nullptr, NAME_None);
+	auto* Step = NewObject<DMaterialExpressionStep>(nullptr, NAME_None);
+	const auto Build = [&](DMaterialExpression* Node) {
+		return MIR::BuildGraph(std::array<DMaterialExpression*, 3>{Base, Divisor, Node},
+			std::array{FMaterialExpressionInput{Node}});
+	};
+	for (auto* Node : std::array<DMaterialExpression*, 5>{Base, Divisor, Power, Remainder, Step}) Node->Id = FGuid::NewGuid();
+	EXPECT_FALSE(Build(Power));
+	Power->Base = {Base};
+	const auto ExpectLiteral = [&](DMaterialExpression* Node, float Expected) {
+		const auto Graph = Build(Node);
+		ASSERT_TRUE(Graph);
+		const auto& Root = Graph.IR.Nodes[Graph.Roots.front()];
+		ASSERT_EQ(Root.Opcode, EMaterialProgramOpcode::Constant);
+		EXPECT_FLOAT_EQ(Root.GetLiteral().X, Expected);
+	};
+	Base->Value = 3.f;
+	ExpectLiteral(Power, 9.f);
+	Power->ConstExponent = -1.f;
+	for (const float Small : {-2.f, 0.f, 2.980233e-8f})
+	{
+		Base->Value = Small;
+		ExpectLiteral(Power, 0.f);
+	}
+	Remainder->A = {Base};
+	EXPECT_FALSE(Build(Remainder));
+	Base->Value = 8.f;
+	Divisor->Value = 3.f;
+	Remainder->B = {Divisor};
+	ExpectLiteral(Remainder, 2.f);
+	Remainder->A = {};
+	EXPECT_FALSE(Build(Remainder));
+	EXPECT_EQ(Step->GetInput(0), &Step->Y);
+	EXPECT_EQ(Step->GetInput(1), &Step->X);
+	ExpectLiteral(Step, 1.f);
+	Step->ConstY = 2.f;
+	ExpectLiteral(Step, 0.f);
+	Step->ConstX = 2.f;
+	ExpectLiteral(Step, 1.f);
+}
+
 TEST(FMaterialExpressionTests, GroupedConstantsPreserveConnectionPrecedenceAndRetainedState)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Source(NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialExpressionMultiply> Product(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialExpressionNegate> Negate(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
 	Source->Id = FGuid::NewGuid(); Source->Value = 7.f;
-	Product->Id = FGuid::NewGuid(); Product->A.SetConstant({2.f}); Product->B.SetConstant({0.f});
-	Product->B.Connection = {Source.Get()};
-	const std::array<DMaterialExpression*, 2> Nodes{Source.Get(), Product.Get()};
-	const auto Build = [&] { return MIR::BuildGraph(Nodes, std::array{FMaterialExpressionInput{Product.Get()}}); };
+	Negate->Id = FGuid::NewGuid(); Negate->Input.SetConstant({3.f});
+	Negate->Input.Connection = {Source.Get()};
+	const std::array<DMaterialExpression*, 2> Nodes{Source.Get(), Negate.Get()};
+	const auto Build = [&] { return MIR::BuildGraph(Nodes, std::array{FMaterialExpressionInput{Negate.Get()}}); };
 	for (bool Enabled : {false, true})
 	{
-		Product->B.UseConstant = Enabled;
+		Negate->Input.UseConstant = Enabled;
 		const auto Result = Build();
 		ASSERT_TRUE(Result);
-		const auto& Multiply = Result.IR.Nodes[Result.Roots[0]];
-		EXPECT_FLOAT_EQ(Result.IR.Nodes[Multiply.Inputs[1]].GetLiteral().X, 7.f);
+		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
+		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Negate);
+		EXPECT_FLOAT_EQ(Result.IR.Nodes[Op.Inputs[0]].GetLiteral().X, 7.f);
 	}
-	Product->B.Connection = {};
+	Negate->Input.Connection = {};
 	for (bool Enabled : {false, true})
 	{
-		Product->B.UseConstant = Enabled;
+		Negate->Input.UseConstant = Enabled;
 		const auto Result = Build();
 		ASSERT_TRUE(Result);
-		const auto& Multiply = Result.IR.Nodes[Result.Roots[0]];
-		EXPECT_FLOAT_EQ(Result.IR.Nodes[Multiply.Inputs[1]].GetLiteral().X, Enabled ? 0.f : 1.f);
-		EXPECT_EQ(Product->B.Constant, (std::vector<float>{0.f}));
+		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
+		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Negate);
+		EXPECT_FLOAT_EQ(Result.IR.Nodes[Op.Inputs[0]].GetLiteral().X, Enabled ? 3.f : 0.f);
+		EXPECT_EQ(Negate->Input.Constant, (std::vector<float>{3.f}));
 	}
-	Product->B.Connection = {NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None)};
+	Negate->Input.Connection = {NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None)};
 	EXPECT_FALSE(Build());
-	Product->B.Connection = {Source.Get()}; Product->B.UseConstant = false;
-	Product->B.Constant = {std::numeric_limits<float>::infinity()};
+	Negate->Input.Connection = {Source.Get()}; Negate->Input.UseConstant = false;
+	Negate->Input.Constant = {std::numeric_limits<float>::infinity()};
 	EXPECT_FALSE(Build());
-	Product->B.Constant.clear();
+	Negate->Input.Constant.clear();
 	EXPECT_FALSE(Build());
 }
 

@@ -133,8 +133,8 @@ namespace Durin::MaterialEditor
 			if (const auto* Definition = Material->FindParameterDefinition(Node.Node.GetParameterId());
 				Definition && Material->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Resolved))
 			{
-				Display.Value = ReadParameterLiteral(Node.Node.ResultType, Resolved.Value);
-				Display.Subtitle = FormatGraphNumericValue(Node.Node.ResultType, *Display.Value);
+				Display.Value = ReadParameterLiteral(Resolved.Value);
+				Display.Subtitle = FormatGraphNumericValue(GetProgramType(Resolved.Value.GetType()), *Display.Value);
 			}
 		}
 		return Display;

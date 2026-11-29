@@ -21,7 +21,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Normalize, .Name = "Normalize",
-				.Description = "Returns a unit-length vector.",
+				.Description = "Returns a unit-length vector or one for a scalar input.",
 				.Category = "Math", .PaletteDefault = EMaterialProgramValueType::Float2};
 		}
 		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
@@ -30,9 +30,7 @@ namespace Durin
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 
 		DPROPERTY()
-		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput VectorInput;
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -48,7 +46,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Dot, .Name = "Dot Product",
-				.Description = "Returns the scalar dot product of equal-width vectors.",
+				.Description = "Returns the dot product using the width of A.",
 				.Category = "Math"};
 		}
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
@@ -56,10 +54,9 @@ namespace Durin
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
 		DPROPERTY()
-		FMaterialNumericInput A{2};
+		FMaterialExpressionInput A;
 		DPROPERTY()
-		FMaterialNumericInput B{2};
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput B;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -73,7 +70,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Cross, .Name = "Cross Product",
-				.Description = "Returns the cross product of two Float3 values.",
+				.Description = "Returns the cross product using a Float3 input A.",
 				.Category = "Math"};
 		}
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
@@ -81,10 +78,9 @@ namespace Durin
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
 		DPROPERTY()
-		FMaterialNumericInput A{3};
+		FMaterialExpressionInput A;
 		DPROPERTY()
-		FMaterialNumericInput B{3};
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput B;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -98,12 +94,11 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Length, .Name = "Length",
-				.Description = "Returns the scalar length of a vector.",
+				.Description = "Returns the magnitude of a scalar or vector.",
 				.Category = "Math"};
 		}
 		DPROPERTY()
-		FMaterialNumericInput Input{2};
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
+		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -117,7 +112,7 @@ namespace Durin
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Distance, .Name = "Distance",
-				.Description = "Returns the scalar distance between equal-width values.",
+				.Description = "Returns the distance between numeric values.",
 				.Category = "Math"};
 		}
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
@@ -125,10 +120,9 @@ namespace Durin
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
 		DPROPERTY()
-		FMaterialNumericInput A{2};
+		FMaterialExpressionInput A;
 		DPROPERTY()
-		FMaterialNumericInput B{2};
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput B;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
@@ -156,8 +150,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Y;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -190,8 +182,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Z;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 3; }
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -228,8 +218,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput W;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 4; }
-
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};
@@ -251,8 +239,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -276,8 +262,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
-
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};
@@ -299,8 +283,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
-
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
 
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
@@ -331,8 +313,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Detail{3};
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
-
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};
@@ -356,52 +336,54 @@ namespace Durin
 		{
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
 		DPROPERTY()
-		FMaterialNumericInput A;
+		FMaterialExpressionInput A;
 		DPROPERTY()
-		FMaterialNumericInput B;
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float2;
-		auto GetAuthoredInputCount() const -> uint32 override { return 2; }
+		FMaterialExpressionInput B;
+#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
+		auto IsInputConnectionRequired(int32 Index) const -> bool override { return Index == 0; }
+#endif
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};
 
-	// Component selection supplies the swizzle's output width.
 	DCLASS()
-	class DMaterialExpressionSwizzle : public DMaterialExpressionNumeric
+	class DMaterialExpressionComponentMask : public DMaterialExpressionNumeric
 	{
 		GENERATED_BODY()
 	public:
-		explicit DMaterialExpressionSwizzle(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
+		explicit DMaterialExpressionComponentMask(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
 			return {.Opcode = EMaterialProgramOpcode::Swizzle, .Name = "Component Mask",
-				.Description = "Selects, repeats or reorders channels (Component Mask / Truncate).",
-				.Category = "Channels", .PaletteDefault = EMaterialProgramValueType::Float, .bHasInstanceShape = true};
+				.Description = "Selects channels in RGBA order.", .Category = "Channels",
+				.PaletteDefault = EMaterialProgramValueType::Float, .SearchKeywords = "truncate", .bHasInstanceShape = true};
 		}
-
 		DPROPERTY()
-		FMaterialNumericInput Input;
-
+		FMaterialExpressionInput Input;
 		DPROPERTY()
-		std::vector<uint8> Components{0};
-
-		// An identity-width swizzle may explicitly classify an authored numeric
-		// value. Non-identity swizzles cannot manufacture spatial meaning.
+		bool R = true;
 		DPROPERTY()
-		EMaterialSpatialKind OutputSpatialKind = EMaterialSpatialKind::None;
-
+		bool G = false;
 		DPROPERTY()
-		EMaterialCoordinateSpace OutputCoordinateSpace = EMaterialCoordinateSpace::None;
+		bool B = false;
+		DPROPERTY()
+		bool A = false;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
-
+		auto GetChannels() const -> std::array<bool, 4> { return {R, G, B, A}; }
+		auto SetChannels(std::array<bool, 4> Channels) -> void
+		{
+			R = Channels[0]; G = Channels[1]; B = Channels[2]; A = Channels[3];
+		}
+		auto SelectFirstComponents(EMaterialProgramValueType Width) -> void
+		{
+			using Type = EMaterialProgramValueType;
+			SetChannels({true, Width >= Type::Float2, Width >= Type::Float3, Width == Type::Float4});
+		}
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-
 	protected:
-		ENGINE_API auto GetNumericResultType(EMaterialProgramOpcode Opcode) const -> std::optional<EMaterialProgramValueType> override;
+		ENGINE_API auto GetNumericResultType(EMaterialProgramOpcode) const -> std::optional<EMaterialProgramValueType> override;
 	};
+
 }

@@ -2,6 +2,7 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionNumeric.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
@@ -317,12 +318,8 @@ namespace Durin::MaterialEditor
 			Declaration->Name = MakeUniqueStaticBoolName();
 		}
 		if (auto* Type = Expression->GetAuthoredResultType()) *Type = Entry.ResultType;
-		if (auto* Swizzle = Cast<DMaterialExpressionSwizzle>(Expression.Get()))
-		{
-			if (Entry.ResultType > EMaterialProgramValueType::Float4) return std::unexpected(RejectCommand("The swizzle width is invalid."));
-			Swizzle->Components.clear();
-			for (uint8 Index = 0; Index <= static_cast<uint8>(Entry.ResultType); ++Index) Swizzle->Components.push_back(Index);
-		}
+		if (auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression.Get()))
+			Mask->SelectFirstComponents(Entry.ResultType);
 		std::string DisplayName;
 		if (auto* Texture = Cast<DMaterialExpressionTextureParameter>(Expression.Get()); Texture && Entry.ResultType == EMaterialProgramValueType::TextureCube)
 			Texture->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;
@@ -343,10 +340,10 @@ namespace Durin::MaterialEditor
 		if (auto* Blend = Cast<DMaterialExpressionBlendMaterialAttributes>(Expression.Get())) Blend->B = FirstInput;
 		VisitMaterialExpressionInputs(*Expression, [&](uint32 Index, FMaterialExpressionInput& Input) {
 			if (Index == 0 && FirstInput.IsConnected()) Input = FirstInput;
-			if (!Input.IsConnected() && Expression->IsInputConnectionRequired(static_cast<int32>(Index)))
+			if (!Cast<DMaterialExpressionNumeric>(Expression.Get()) && !Input.IsConnected() && Expression->IsInputConnectionRequired(static_cast<int32>(Index)))
 				bMissingRequiredInput = true;
 		});
-		if (bMissingRequiredInput) return std::unexpected(RejectCommand("Create this node from a compatible texture or Surface output."));
+		if (bMissingRequiredInput) return std::unexpected(RejectCommand("Create this node from an output compatible with its required input."));
 		const auto Id = Expression->Id;
 		SetNodeLayout(*Expression, X, Y, std::move(DisplayName));
 		Candidate.Expressions.emplace_back(Expression.Get());

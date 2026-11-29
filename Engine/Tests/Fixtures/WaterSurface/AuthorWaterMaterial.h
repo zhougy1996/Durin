@@ -91,20 +91,20 @@ inline auto AuthorWaterMaterial(const std::filesystem::path& Destination) -> voi
 	ViewPosition->Destination = EMaterialCoordinateSpace::View;
 	ViewPosition->Input = Own(WorldPosition);
 	ViewPosition->EditorLayout = {true, -1280, -300};
-	auto* ViewDepth = NewObject<DMaterialExpressionSwizzle>(nullptr, NAME_None);
+	auto* ViewDepth = NewObject<DMaterialExpressionComponentMask>(nullptr, NAME_None);
 	ViewDepth->Input = Own(ViewPosition);
-	ViewDepth->Components = {0}; // X is forward in Durin view space.
+	ViewDepth->SetChannels({true, false, false, false}); // X is forward in Durin view space.
 	ViewDepth->EditorLayout = {true, -1040, -300};
 	auto* DepthFraction = NewObject<DMaterialExpressionDivide>(nullptr, NAME_None);
 	DepthFraction->A = Own(ViewDepth);
-	DepthFraction->B.SetConstant({50.f});
+	DepthFraction->ConstB = 50.f;
 	DepthFraction->EditorLayout = {true, -800, -300};
 	auto* ClampDepth = NewObject<DMaterialExpressionSaturate>(nullptr, NAME_None);
 	ClampDepth->Input = Own(DepthFraction);
 	ClampDepth->EditorLayout = {true, -560, -300};
 	auto* Refraction = NewObject<DMaterialExpressionLerp>(nullptr, NAME_None);
-	Refraction->A.SetConstant({1.15f});
-	Refraction->B.SetConstant({1.02f});
+	Refraction->ConstA = 1.15f;
+	Refraction->ConstB = 1.02f;
 	Refraction->Alpha = Own(ClampDepth);
 	Refraction->EditorLayout = {true, -320, -300};
 	Outputs.Get(EMaterialProperty::MP_Refraction) = Own(Refraction);

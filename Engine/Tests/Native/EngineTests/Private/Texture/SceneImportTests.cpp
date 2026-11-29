@@ -972,6 +972,19 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 	EXPECT_EQ(FVector2(Parameter.Value.GetVector4()), FVector2(.25, .5));
 	ASSERT_TRUE(Resolve("BaseColorUVRotation"));
 	EXPECT_FLOAT_EQ(Parameter.Value.GetScalar(), .4f);
+	const auto CheckRotation = [&]<class T>() {
+		for (const auto& Expression : Instance->GetExpressionCollection().Expressions)
+			if (const auto* Operation = Cast<T>(Expression.Get()))
+				if (const auto* Angle = Cast<DMaterialExpressionParameter>(Operation->Input.Expression.Get());
+					Angle && Angle->Metadata.Name == FName("BaseColorUVRotation"))
+				{
+					EXPECT_FLOAT_EQ(Operation->Period, 0.f);
+					return;
+				}
+		FAIL() << "Missing trigonometric node connected to the imported rotation";
+	};
+	CheckRotation.operator()<DMaterialExpressionSine>();
+	CheckRotation.operator()<DMaterialExpressionCosine>();
 	ASSERT_TRUE(Resolve("OpacityMask"));
 	EXPECT_FLOAT_EQ(Parameter.Value.GetScalar(), .4f);
 	ASSERT_TRUE(Resolve("Emissive"));
@@ -1144,9 +1157,9 @@ TEST(FSceneImportTests, RepeatedGltfImportRejectsOccupiedOutputsAndPreservesEdit
 	});
 	const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (CustomPath).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((CustomPath).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DMaterialInstanceConstant::StaticClass(), nullptr); }());
 	ASSERT_TRUE(Created) << CreatedError;
-	auto* Custom = Cast<DMaterialInstance>(Created);
+	auto* Custom = Cast<DMaterialInstanceConstant>(Created);
 	ASSERT_NE(Custom, nullptr);
-	ASSERT_TRUE(Custom->SetParent(Material));
+	ASSERT_TRUE(Custom->SetParentEditorOnly(Material));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(SavePackage(Custom->GetPackage()));
 	Mesh->SetMaterialSlotDefaultMaterial(0, Custom);
@@ -1490,7 +1503,7 @@ TEST(FSceneImportTests, StandardFunctionLibraryPreservesEditsAndRejectsIncompati
 	for (const auto& Expression : Edited)
 		if (auto* Lerp = Cast<DMaterialExpressionLerp>(Expression.Get())) { NormalBlend = Lerp; break; }
 	ASSERT_NE(NormalBlend, nullptr);
-	NormalBlend->A.SetConstant({0, .1f, 1});
+	NormalBlend->ConstA = .1f;
 	ASSERT_TRUE(Apply(Edited, Signature));
 	ASSERT_TRUE(SavePackage(Functions.SampleNormal->GetPackage()));
 	ASSERT_TRUE(LoadStandardMaterialFunctions(Functions, Error)) << Error;

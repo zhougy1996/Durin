@@ -164,7 +164,7 @@ namespace Durin::MaterialEditor
 		struct FContextMenuInteraction
 		{
 			FGuid ContextNode;
-			std::optional<FPinHandle> RootInput;
+			std::optional<FPinHandle> InputPin;
 		};
 		using FInteraction = std::variant<
 			FIdleInteraction,

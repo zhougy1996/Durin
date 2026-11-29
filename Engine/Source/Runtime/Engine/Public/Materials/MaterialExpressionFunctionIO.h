@@ -75,8 +75,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Source;
 
-		auto GetAuthoredInputCount() const -> uint32 override { return 1; }
-
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	};

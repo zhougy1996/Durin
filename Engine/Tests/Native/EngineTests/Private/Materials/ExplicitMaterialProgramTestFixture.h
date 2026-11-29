@@ -57,7 +57,9 @@ namespace Durin::Testing
 			std::initializer_list<uint8> Mask) -> DMaterialExpression& {
 			auto& Node = AddNode(
 				EMaterialProgramOpcode::Swizzle, Type, {MakeLink(Source)});
-			Cast<DMaterialExpressionSwizzle>(&Node)->Components.assign(Mask.begin(), Mask.end());
+			std::array<bool, 4> Selected{};
+			for (uint8 Channel : Mask) Selected.at(Channel) = true;
+			Cast<DMaterialExpressionComponentMask>(&Node)->SetChannels(Selected);
 			return Node;
 		};
 		auto Unary = [&](EMaterialProgramOpcode Opcode,
@@ -164,7 +166,7 @@ namespace Durin::Testing
 		auto AppendSwizzleScalar = [&](FMaterialExpressionInput Source, uint8 Component) {
 			const auto Link = AppendNode(EMaterialProgramOpcode::Swizzle,
 				EMaterialProgramValueType::Float, {Source});
-			Cast<DMaterialExpressionSwizzle>(Graph.Expressions.back().Get())->Components = {Component};
+			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels({Component == 0, Component == 1, Component == 2, Component == 3});
 			return Link;
 		};
 

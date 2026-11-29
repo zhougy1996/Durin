@@ -19,6 +19,38 @@ namespace
 {
 	using namespace Durin;
 
+	template<class T>
+	concept CanSetParent = requires(T& Instance, DMaterialInterface* Parent) { Instance.SetParentEditorOnly(Parent); };
+
+	template<class T>
+	concept CanSetParentAndOverrides = requires(T& Instance, DMaterialInterface* Parent, const FMaterialPropertyOverrides& Overrides)
+	{
+		Instance.SetParentAndPropertyOverrides(Parent, Overrides);
+	};
+
+	static_assert(!CanSetParent<DMaterialInstance> && !CanSetParentAndOverrides<DMaterialInstance>);
+	static_assert(!CanSetParent<DMaterialInstanceDynamic> && !CanSetParentAndOverrides<DMaterialInstanceDynamic>);
+	static_assert(CanSetParent<DMaterialInstanceConstant> == bool(DURIN_WITH_EDITOR));
+	static_assert(CanSetParentAndOverrides<DMaterialInstanceConstant> == bool(DURIN_WITH_EDITOR));
+
+	template<class T>
+	constexpr bool HasExpectedStaticSwitchAPI()
+	{
+		constexpr bool WithEditorData = bool(DURIN_WITH_EDITORONLY_DATA);
+		return requires(const T& Instance) { Instance.GetStaticBoolOverrides(); }
+			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.SetStaticBoolOverrideByInfo(Info, true); } == WithEditorData)
+			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.ClearStaticBoolOverrideByInfo(Info); } == WithEditorData)
+			&& (requires(T& Instance, FGuid Id) { Instance.ClearOrphanedStaticBoolOverride(Id); } == WithEditorData);
+	}
+
+	static_assert(HasExpectedStaticSwitchAPI<DMaterialInstance>());
+
+	template<class T>
+	concept CanSetPropertyOverrides = requires(T& Instance, const FMaterialPropertyOverrides& Overrides) { Instance.SetPropertyOverrides(Overrides); };
+
+	static_assert(CanSetPropertyOverrides<DMaterialInstance> == bool(DURIN_WITH_EDITOR));
+	static_assert(requires(const DMaterialInstance& Instance) { Instance.GetPropertyOverrides(); });
+
 	auto ExpectEditorFields(DStructBase* Type, std::initializer_list<const char*> Names) -> void
 	{
 		ASSERT_NE(Type, nullptr);
@@ -52,7 +84,8 @@ TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 	EXPECT_TRUE(DMaterialInterface::StaticClass()->HasAnyClassFlags(EClassFlags::Abstract));
 	EXPECT_EQ(DMaterialEditorOnlyData::StaticClass()->GetSuperClass(), DMaterialInterfaceEditorOnlyData::StaticClass());
 	EXPECT_EQ(DMaterialInstanceEditorOnlyData::StaticClass()->GetSuperClass(), DMaterialInterfaceEditorOnlyData::StaticClass());
-	ExpectEditorFields(DMaterialFunction::StaticClass(), {"EditorOnlyData"});
+	ExpectEditorFields(DMaterialFunctionInterface::StaticClass(), {"EditorOnlyData"});
+	EXPECT_EQ(DMaterialFunctionEditorOnlyData::StaticClass()->GetSuperClass(), DMaterialFunctionInterfaceEditorOnlyData::StaticClass());
 	ExpectEditorFields(DMaterialFunctionEditorOnlyData::StaticClass(), {"ExpressionCollection"});
 	ExpectEditorFields(DMaterialExpression::StaticClass(), {"EditorLayout"});
 	ExpectEditorFields(DMaterialExpressionFunctionCall::StaticClass(), {"Function"});

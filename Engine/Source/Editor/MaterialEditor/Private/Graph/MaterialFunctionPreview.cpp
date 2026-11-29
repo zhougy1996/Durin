@@ -146,15 +146,16 @@ namespace Durin::MaterialEditor
 			}
 			else if (Output->Type == Type::Float2)
 			{
-				auto* X = Add.operator()<DMaterialExpressionSwizzle>(); X->Input = Value; X->Components = {0};
-				auto* Y = Add.operator()<DMaterialExpressionSwizzle>(); Y->Input = Value; Y->Components = {1};
+				auto* X = Add.operator()<DMaterialExpressionComponentMask>(); X->Input = Value;
+				auto* Y = Add.operator()<DMaterialExpressionComponentMask>(); Y->Input = Value;
+				Y->SetChannels({false, true, false, false});
 				auto* Vector = Add.operator()<DMaterialExpressionMakeVector3>();
 				Vector->X = {X}; Vector->Y = {Y}; Vector->Z.SetConstant({0}); Value = {Vector};
 			}
 			else if (Output->Type != Type::Float3)
 			{
-				auto* Mask = Add.operator()<DMaterialExpressionSwizzle>();
-				Mask->Input = Value; Mask->Components = {0, 1, 2}; Value = {Mask};
+				auto* Mask = Add.operator()<DMaterialExpressionComponentMask>();
+				Mask->Input = Value; Mask->SelectFirstComponents(EMaterialProgramValueType::Float3); Value = {Mask};
 			}
 			Root.Get(EMaterialProperty::MP_EmissiveColor).Connection = Value;
 		}

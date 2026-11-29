@@ -596,18 +596,18 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	RendererLifecycle.Start(Renderer);
 	Engine.SetRenderer(&Renderer);
 	Durin::GEngine = &Engine;
-	Durin::DMaterialInstance* TextureOnly =
+	auto* TextureOnly =
 		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TextureOnlyControl");
-	Durin::DMaterialInstance* FactorOnly =
+	auto* FactorOnly =
 		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FactorOnlyControl");
 	Durin::FStrongObjectPtr TextureOnlyOwner(TextureOnly);
 	Durin::FStrongObjectPtr FactorOnlyOwner(FactorOnly);
-	ASSERT_TRUE(TextureOnly->SetParent(ReloadedMaterial));
+	ASSERT_TRUE(TextureOnly->SetParentEditorOnly(ReloadedMaterial));
 	ASSERT_TRUE(TextureOnly->SetTextureParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), ReloadedTexture));
 	ASSERT_TRUE(TextureOnly->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(1.0, 1.0, 1.0)));
-	ASSERT_TRUE(FactorOnly->SetParent(ReloadedMaterial));
+	ASSERT_TRUE(FactorOnly->SetParentEditorOnly(ReloadedMaterial));
 	ASSERT_TRUE(FactorOnly->SetTextureParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), nullptr));
 	ASSERT_TRUE(FactorOnly->SetVectorParameterValue(

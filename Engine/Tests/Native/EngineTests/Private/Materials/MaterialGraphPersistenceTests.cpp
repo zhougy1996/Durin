@@ -333,26 +333,26 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Asset));
 		const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f);
-		const auto Saturate = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Saturate);
+		const auto OneMinus = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::OneMinus);
 		ASSERT_TRUE(Scalar);
-		ASSERT_TRUE(Saturate);
+		ASSERT_TRUE(OneMinus);
 		const FMaterialProgramLink Link{Scalar.value()};
 		const auto Other = Testing::CreateGraphConstant(*AuthoringGraph, 0.75f);
 		ASSERT_TRUE(Other);
 		const auto Replacement = FMaterialProgramLink{Other.value()};
-		const auto Input = Testing::ExpressionInput(Saturate->front(), 0);
+		const auto Input = Testing::ExpressionInput(OneMinus->front(), 0);
 		const auto Output = Link;
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 		const auto CheckSource = [&](T& Owner, bool Connected) {
 			const auto& Nodes = Owner.GetExpressionCollection().Expressions;
-			auto* Sink = Cast<DMaterialExpressionSaturate>(FindMaterialExpression(Nodes, Input.first));
+			auto* Sink = Cast<DMaterialExpressionOneMinus>(FindMaterialExpression(Nodes, Input.first));
 			auto* Source = FindMaterialExpression(Nodes, Link.SourceNodeId);
 			ASSERT_TRUE(Sink);
 			ASSERT_TRUE(Source);
 			EXPECT_EQ(Source->GetOuter(), &Owner);
-			EXPECT_EQ(Sink->Input.Connection.Expression.Get(), Connected ? Source : nullptr);
-			EXPECT_EQ(Sink->Input.Connection.OutputIndex, Link.SourceOutputIndex);
-			EXPECT_EQ(Sink->Input.Connection.GetOutputId(), Link.SourceOutputId);
+			EXPECT_EQ(Sink->Input.Expression.Get(), Connected ? Source : nullptr);
+			EXPECT_EQ(Sink->Input.OutputIndex, Link.SourceOutputIndex);
+			EXPECT_EQ(Sink->Input.GetOutputId(), Link.SourceOutputId);
 		};
 		{
 			Tests::FTestEditorTransactorOwner History;
@@ -371,7 +371,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 			EXPECT_FALSE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Output), Testing::ResolvePin(*Graph, Input), false, true, &Error));
 			EXPECT_TRUE(Error.empty());
 			EXPECT_EQ(Asset->GetPackage()->IsDirty(), bWasDirty);
-			const auto Loop = FMaterialProgramLink{Saturate->front()};
+			const auto Loop = FMaterialProgramLink{OneMinus->front()};
 			EXPECT_FALSE(Schema.CanCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Loop)).Allows(true));
 			EXPECT_FALSE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Loop), true));
 			EXPECT_EQ(Asset->GetPackage()->IsDirty(), bWasDirty);
@@ -389,7 +389,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 				const auto* Sink = Testing::ResolvePin(*Graph, Input);
 				ASSERT_EQ(Sink->LinkedTo.size(), 1u);
 				EXPECT_EQ(Sink->LinkedTo.front(), Source);
-				EXPECT_EQ(Cast<DMaterialExpressionSaturate>(Sink->GetOwningNode()->GetMaterialExpression())->Input.Connection.Expression.Get(),
+				EXPECT_EQ(Cast<DMaterialExpressionOneMinus>(Sink->GetOwningNode()->GetMaterialExpression())->Input.Expression.Get(),
 					Source->GetOwningNode()->GetMaterialExpression());
 			};
 			CheckReplacement();
@@ -730,9 +730,12 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 			EXPECT_EQ(Expression->Type.Kind, ObjectPackage::EValueKind::HardReference);
 			const auto Name = std::is_same_v<T, DMaterial> ? "GraphPresentation" : "Presentation";
 			const auto Owner = std::is_same_v<T, DMaterial> ? "Durin::DMaterial" : "Durin::DMaterialFunction";
-			const auto Schema = std::ranges::find(Tables.Schemas, Owner, &ObjectPackage::FSerializedSchema::QualifiedName);
-			ASSERT_NE(Schema, Tables.Schemas.end());
-			EXPECT_FALSE(std::ranges::contains(Schema->Fields, Name, &ObjectPackage::FSerializedField::Name));
+			const auto AssetExport = std::ranges::find(Tables.Exports, Owner, &ObjectPackage::FPackageExport::ClassName);
+			ASSERT_NE(AssetExport, Tables.Exports.end());
+			EXPECT_FALSE(std::ranges::any_of(AssetExport->Properties, [&](const auto& Field) { return Field.FieldName == Name; }));
+			for (const auto& Schema : Tables.Schemas)
+				if (Schema.QualifiedName == Owner)
+					EXPECT_FALSE(std::ranges::contains(Schema.Fields, Name, &ObjectPackage::FSerializedField::Name));
 		};
 		CheckVersion(SourcePath);
 		if (std::string_view(Name) == "MetalCopy")
@@ -805,6 +808,19 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 		auto* Reopened = LoadObject<T>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 		ASSERT_TRUE(Reopened);
 		CheckVersion(Path);
+		if (std::string_view(Original) == "/Engine/Materials/Functions/UVTransform")
+		{
+			size_t Checked = 0;
+			for (const auto& Expression : Reopened->GetExpressionCollection().Expressions)
+			{
+				auto* Add = Cast<DMaterialExpressionAdd>(Expression.Get());
+				if (!Add) continue;
+				ASSERT_TRUE(Add->B.IsConnected());
+				EXPECT_EQ(Add->ConstB, 0.f);
+				++Checked;
+			}
+			EXPECT_EQ(Checked, 2u);
+		}
 		EXPECT_EQ(CaptureExpressions(*Reopened), Before);
 		EXPECT_EQ(ReadLayout(*Reopened), SavedLayout);
 		if (MovedNode)
@@ -878,7 +894,7 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 	const std::array<DMaterialExpression*, 2> Nodes{Call.Get(), Individual.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Nodes, Root));
 	Material->SetRootPosition(520, -80);
-	ASSERT_TRUE(Instance->SetParent(Material));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
@@ -1082,7 +1098,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	LoadedCall->Function = nullptr;
 	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Material, Environment));
 	{
-		TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideShadingModel = true;
 		Overrides.Values.ShadingModel = EMaterialShadingModel::Unlit;
@@ -1090,7 +1106,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 		const auto Unlit = SnapshotMaterialCompilerInput(*Instance, Environment);
 		ASSERT_TRUE(Unlit) << FormatMaterialProgramDiagnostics(Unlit.Diagnostics);
 		EXPECT_TRUE(Unlit.Snapshot->FunctionOwners.empty());
-		ASSERT_TRUE(Instance->SetParent(nullptr));
+		ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
 	}
 	LoadedCall->Function = SavedFunction.Get();
 	const auto Restored = SnapshotMaterialCompilerInput(*Material, Environment);
@@ -1192,7 +1208,7 @@ TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurv
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	auto Scene = Testing::MakeGraphExpression<DMaterialExpressionSceneTexture>();
 	Scene->bFiltered = false; Scene->Coordinates.SetConstant({.25f,.75f});
-	auto RGB = Testing::MakeGraphExpression<DMaterialExpressionSwizzle>(); RGB->Components = {0,1,2}; RGB->Input = {Scene.Get()};
+	auto RGB = Testing::MakeGraphExpression<DMaterialExpressionComponentMask>(); RGB->SetChannels({true, true, true, false}); RGB->Input = {Scene.Get()};
 	FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,2>{Scene.Get(),RGB.Get()}, Outputs));
 	const auto Expected = CaptureExpressions(*Material);
@@ -1243,15 +1259,14 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 	Weight->Metadata = {.Id=FGuid::NewGuid(), .Name="LayerWeight"}; Weight->DefaultValue=.25f;
 	auto Color = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
 	Color->Metadata = {.Id=FGuid::NewGuid(), .Name="Emission"}; Color->DefaultValue={.2,.4,.6,1};
-	auto RGB = Testing::MakeGraphExpression<DMaterialExpressionSwizzle>(); RGB->Input={Color.Get()}; RGB->Components={0,1,2};
 	const auto WeightId=Weight->Metadata.Id, ColorId=Color->Metadata.Id;
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Specular)={Weight.Get()};
 	Outputs.Get(EMaterialProperty::MP_ClearCoat)={Weight.Get()};
 	Outputs.Get(EMaterialProperty::MP_ClearCoatRoughness)={Weight.Get()};
-	Outputs.Get(EMaterialProperty::MP_EmissiveColor)={RGB.Get()};
-	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,3>{Weight.Get(),Color.Get(),RGB.Get()},Outputs));
-	Weight.Reset(); Color.Reset(); RGB.Reset();
+	Outputs.Get(EMaterialProperty::MP_EmissiveColor)={Color.Get(), Color->GetOutput(0)->StoredIndex.value_or(0)};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,2>{Weight.Get(),Color.Get()},Outputs));
+	Weight.Reset(); Color.Reset();
 	std::array<FMaterialConfiguration,4> Configurations;
 	Configurations[1].Properties.ShadingModel=EMaterialShadingModel::ClearCoat;
 	Configurations[2].Properties.ShadingModel=EMaterialShadingModel::Unlit;
@@ -1407,7 +1422,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4WorkingCopyAppliesDomainAndModelAcros
 			if (Configuration.Domain==EMaterialDomain::PostProcess)
 			{
 				auto Scene=Testing::MakeGraphExpression<DMaterialExpressionSceneTexture>();
-				auto RGB=Testing::MakeGraphExpression<DMaterialExpressionSwizzle>(); RGB->Input={Scene.Get()}; RGB->Components={0,1,2};
+				auto RGB=Testing::MakeGraphExpression<DMaterialExpressionComponentMask>(); RGB->Input={Scene.Get()}; RGB->SetChannels({true, true, true, false});
 				ExpectedOutputs.Get(EMaterialProperty::MP_EmissiveColor)={RGB.Get()};
 				ExpectedBindings = CaptureMaterialOutputBindings(ExpectedOutputs);
 				ASSERT_TRUE(Draft->SetMaterialExpressions(std::array<DMaterialExpression*,2>{Scene.Get(),RGB.Get()},ExpectedOutputs));
