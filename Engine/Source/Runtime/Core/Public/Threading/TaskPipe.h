@@ -20,8 +20,8 @@ namespace Durin::Tasks
 		auto HasWork() const -> bool;
 		auto IsInContext() const -> bool;
 		// Stop producers first and ensure prerequisites can progress independently.
-		// Blocks without retraction; own-pipe and render contexts
-		// cannot drain outstanding work. Use task Wait for dependency helping.
+		// Drains on any thread without helping or pumping. A task in this pipe
+		// cannot drain itself. Use task Wait for dependency helping.
 		auto WaitUntilEmpty(double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool;
 
 		template<typename F>
@@ -32,24 +32,12 @@ namespace Durin::Tasks
 				{.Pipe = this, .Attribution = Attribution, .Priority = Priority});
 		}
 
-		template<typename F>
-		auto Launch(const char* Name, F&& Function, FTaskAttribution Attribution)
-		{
-			return Launch(Name, std::forward<F>(Function), ETaskPriority::Normal, Attribution);
-		}
-
 		template<typename F, Detail::CTaskPrerequisites R>
 		auto Launch(const char* Name, F&& Function, const R& Inputs,
 			ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
 		{
 			return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
 				{.Pipe = this, .Attribution = Attribution, .Priority = Priority});
-		}
-
-		template<typename F, Detail::CTaskPrerequisites R>
-		auto Launch(const char* Name, F&& Function, const R& Inputs, FTaskAttribution Attribution)
-		{
-			return Launch(Name, std::forward<F>(Function), Inputs, ETaskPriority::Normal, Attribution);
 		}
 
 	private:

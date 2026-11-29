@@ -1843,7 +1843,7 @@ namespace
 			GRejectPackageAssetDeserialize = false;
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnScheduler) Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+			if (bOwnScheduler) Durin::ShutdownTaskSystem();
 		}
 		auto SaveAsset(std::string_view Name) -> Durin::FPackagePath
 		{
@@ -4185,17 +4185,17 @@ TEST(FEditorBulkDataTests, SharesImmutableBytesAndReplacesTransactionally)
 	Durin::FEditorBulkData First(PayloadId);
 	ASSERT_TRUE(First.UpdatePayload(Initial));
 	Durin::FEditorBulkData Shared = First;
-	const Durin::FSharedByteBuffer FirstPayload = First.GetPayload().Wait().value();
-	const Durin::FSharedByteBuffer SharedPayload = Shared.GetPayload().Wait().value();
+	const Durin::FSharedByteBuffer FirstPayload = First.GetPayload().GetResult().value();
+	const Durin::FSharedByteBuffer SharedPayload = Shared.GetPayload().GetResult().value();
 	ASSERT_TRUE(FirstPayload.SharesStorageWith(SharedPayload));
 	EXPECT_TRUE(First.Identical(Shared));
 
 	const std::array Replacement{std::byte{9}, std::byte{8}};
 	ASSERT_TRUE(Shared.UpdatePayload(Replacement));
-	EXPECT_TRUE(std::ranges::equal(First.GetPayload().Wait().value().GetBytes(), Initial));
-	EXPECT_TRUE(std::ranges::equal(Shared.GetPayload().Wait().value().GetBytes(), Replacement));
+	EXPECT_TRUE(std::ranges::equal(First.GetPayload().GetResult().value().GetBytes(), Initial));
+	EXPECT_TRUE(std::ranges::equal(Shared.GetPayload().GetResult().value().GetBytes(), Replacement));
 	EXPECT_FALSE(First.Identical(Shared));
-	EXPECT_TRUE(std::ranges::equal(Shared.GetPayload().Wait().value().GetBytes(), Replacement));
+	EXPECT_TRUE(std::ranges::equal(Shared.GetPayload().GetResult().value().GetBytes(), Replacement));
 }
 
 TEST(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesForExplicitAbort)
@@ -5451,7 +5451,7 @@ TEST(FPackageAssetTests, PreparedGraphsRetainSavedLazyBulkWithoutReplacingLiveRe
 	ASSERT_TRUE(SavedSegmentRead) << SavedSegmentRead.error().GetMessage();
 	SavedSegment = std::move(*SavedSegmentRead);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer(SavedSegment.size(), std::byte{0x72}), BulkFile));
-	const auto Payload = Candidate->Payload.GetPayload().Wait();
+	const auto Payload = Candidate->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(Payload);
 	EXPECT_TRUE(std::ranges::equal(*Payload, Saved));
 	EXPECT_EQ(GetPackageResourceManager().FindPackage(Source.PackagePath.ToString()), LiveResource);
@@ -6250,10 +6250,10 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	auto BulkFile = File;
 	BulkFile.replace_extension(".dbulk");
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Edited, BulkFile));
-	const auto Captured = Candidate->Payload.GetPayload().Wait();
+	const auto Captured = Candidate->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(Captured);
 	EXPECT_TRUE(std::ranges::equal(*Captured, Saved));
-	EXPECT_TRUE(std::ranges::equal(Live->Payload.GetPayload().Wait().value(), Edited));
+	EXPECT_TRUE(std::ranges::equal(Live->Payload.GetPayload().GetResult().value(), Edited));
 	EXPECT_EQ(GetPackageResourceManager().FindPackage(Path.ToString()), LiveResource);
 	EXPECT_FALSE(LiveResource->IsRetired());
 	EXPECT_EQ(FindPackage(Path.GetView()), Live->GetPackage());
@@ -6295,7 +6295,7 @@ TEST(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackag
 	EXPECT_EQ(GetPackageResourceManager().FindPackage(Path.ToString()), ResourceBefore);
 	EXPECT_TRUE(Live->IsDirty());
 	EXPECT_EQ(Live->IsDirty(), bWasDirty);
-	EXPECT_TRUE(std::ranges::equal(Asset->Payload.GetPayload().Wait().value(), Edited));
+	EXPECT_TRUE(std::ranges::equal(Asset->Payload.GetPayload().GetResult().value(), Edited));
 	ASSERT_NE(Prepared.GetBulkResource(), nullptr);
 	const auto Captured = Prepared.GetBulkResource()->ReadRange(0, Saved.size());
 	ASSERT_TRUE(Captured);
@@ -6354,7 +6354,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	struct FScope
 	{
 		bool bOwn;
-		~FScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(ETaskShutdownMode::Drain); }
+		~FScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
 	} Scope{bOwnScheduler};
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LazySaveRetry", Path));
@@ -6381,24 +6381,24 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	}
 	ASSERT_TRUE(Save.IsValid());
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	ASSERT_EQ(Save.GetState(), ETaskState::Succeeded);
+	ASSERT_TRUE(Save.IsCompleted());
 	EXPECT_FALSE(Save.GetResult());
 	EXPECT_EQ(Save.GetResult().Effect, EAssetWriteEffect::None);
 	EXPECT_TRUE(Asset->GetPackage()->IsDirty());
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
-	const auto Retained = Asset->Payload.GetPayload().Wait();
+	const auto Retained = Asset->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(Retained);
 	EXPECT_TRUE(std::ranges::equal(Retained->GetBytes(), Payload));
 	auto Retry = SavePackageAsync(Asset->GetPackage());
 	ASSERT_TRUE(Retry.IsValid());
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	ASSERT_EQ(Retry.GetState(), ETaskState::Succeeded);
+	ASSERT_TRUE(Retry.IsCompleted());
 	EXPECT_TRUE(Retry.GetResult()) << (Retry.GetResult().Error ? Retry.GetResult().Error->ToString() : std::string{});
 	EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 	ASSERT_TRUE(UnloadPackage(Path));
 	const auto Reloaded = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ReloadedError);
 	ASSERT_TRUE(Reloaded);
-	const auto SavedPayload = Reloaded->Payload.GetPayload().Wait();
+	const auto SavedPayload = Reloaded->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(SavedPayload);
 	EXPECT_TRUE(std::ranges::equal(SavedPayload->GetBytes(), Payload));
 }
@@ -6414,7 +6414,7 @@ TEST(FPackageAssetTests, AsyncSaveKeepsEditsMadeAfterSnapshotDirtyUntilResaved)
 	struct FSchedulerScope
 	{
 		bool bOwn;
-		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(ETaskShutdownMode::Drain); }
+		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
 	} Scheduler{bOwnScheduler};
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/EditedDuringSave", Path));
@@ -6446,7 +6446,7 @@ TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependenc
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(ETaskShutdownMode::Drain); } } Scheduler{bOwnScheduler};
+	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
 	FPackagePath SourcePath, HardPath, SoftPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncSource", SourcePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncHard", HardPath));
@@ -6469,8 +6469,7 @@ TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependenc
 	FAssetRegistryDelta Delta{.ExpectedRevision = CaptureAssetRegistryPublication().ExpectedRevision};
 	Delta.Removes.push_back(SoftPath);
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	const auto Wait = [](Tasks::TTask<FAssetWriteResult>&) { return DPackage::WaitForAsyncFileWrites().WaitStatus == ETaskWaitStatus::Completed; };
-	ASSERT_TRUE(Wait(Save));
+	DPackage::WaitForAsyncFileWrites();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_TRUE(Save.GetResult());
 	Save = {};
@@ -6482,7 +6481,7 @@ TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependenc
 	Delta = {.ExpectedRevision = CaptureAssetRegistryPublication().ExpectedRevision};
 	Delta.Replaces.push_back(std::move(Changed));
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	ASSERT_TRUE(Wait(Save));
+	DPackage::WaitForAsyncFileWrites();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_TRUE(Save.GetResult().Error && Save.GetResult().Error->Is(AssetWriteErrors::StaleData));
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
@@ -6496,7 +6495,7 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(ETaskShutdownMode::Drain); } } Scheduler{bOwnScheduler};
+	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
 	for (bool bStage : {false, true}) for (bool bBulk : {false, true})
 	{
 		SCOPED_TRACE(std::format("stage={}, bulk={}", bStage, bBulk));
@@ -6516,7 +6515,7 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 		Asset->GetPackage()->MarkDirty();
 			auto Save = SavePackageAsync((Asset->GetPackage()));
 		ASSERT_TRUE(Save.IsValid());
-		ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+		DPackage::WaitForAsyncFileWrites();
 		auto Changed = bBulk ? Bulk : Main;
 		if (bStage)
 		{
@@ -6868,7 +6867,7 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesLoadsAndRollsBackExternalClosure)
 	ASSERT_NE(ReloadedBulk, nullptr);
 	EXPECT_FALSE(ReloadedBulk->Payload.IsMemoryResident());
 	const Durin::FPackageResourceReadResult ReloadedPayload =
-		ReloadedBulk->Payload.GetPayload().Wait();
+		ReloadedBulk->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(ReloadedPayload) << Durin::FormatPackageResourceReadError(ReloadedPayload);
 	EXPECT_FALSE(ReloadedBulk->Payload.IsMemoryResident());
 	EXPECT_TRUE(std::ranges::equal(ReloadedPayload->GetBytes(), Payload));
@@ -6951,7 +6950,7 @@ TEST(FPackageAssetTests, InlineSaveKeepsObsoleteCompanionRemovalAfterProjectionF
 			Reloaded = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
-		const auto Read = Reloaded->Payload.GetPayload().Wait();
+		const auto Read = Reloaded->Payload.GetPayload().GetResult();
 		ASSERT_TRUE(Read);
 		EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Payload));
 	}
@@ -7005,7 +7004,7 @@ TEST(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 	EXPECT_EQ(MetadataReadStats.RequestCount, 0u);
 	EXPECT_EQ(MetadataReadStats.RequestedBytes, 0u);
 
-	const FPackageResourceReadResult LoadedPayload = Loaded->Payload.GetPayload().Wait();
+	const FPackageResourceReadResult LoadedPayload = Loaded->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(LoadedPayload) << Durin::FormatPackageResourceReadError(LoadedPayload);
 	EXPECT_EQ(LoadedPayload->GetSize(), PayloadBytes);
 	EXPECT_TRUE(std::ranges::equal(LoadedPayload->GetBytes(), Payload));
@@ -7892,7 +7891,7 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	auto* LoadedAsset = static_cast<DBulkPackageAssetForTest*>(Loaded->FindTopLevelAsset(Path.GetPackageName()));
 	ASSERT_NE(LoadedAsset, nullptr);
 	EXPECT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
-	const auto Read = LoadedAsset->Payload.GetPayload().Wait();
+	const auto Read = LoadedAsset->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(Read) << Durin::FormatPackageResourceReadError(Read);
 	EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Payload));
 	MarkObjectHierarchyAsGarbage(Loaded);
@@ -8458,7 +8457,7 @@ TEST(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	const Durin::FPackageResourceHandle Resource =
 		Durin::GetPackageResourceManager().FindPackage(Path.ToString());
 	ASSERT_NE(Resource, nullptr);
-	ASSERT_TRUE(Loaded->CookedBulk.ReloadAsync().Wait()) << Error;
+	ASSERT_TRUE(Loaded->CookedBulk.ReloadAsync().GetResult()) << Error;
 	Durin::FByteView LoadedBytes;
 
 	auto LoadedBytesLease = Loaded->CookedBulk.AcquireRead();
@@ -12559,7 +12558,7 @@ TEST(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 	MarkObjectHierarchyAsGarbage(Asset->GetPackage()); CollectGarbage(Durin::EObjectFlags::Standalone);
 	bool ReadCaptured = false;
     DBulkPackageAssetForTest::CookHook = [&](DBulkPackageAssetForTest& BulkAsset, FCookedPlatformData&) {
-        const auto Read = BulkAsset.Payload.GetPayload().Wait(); EXPECT_TRUE(Read);
+        const auto Read = BulkAsset.Payload.GetPayload().GetResult(); EXPECT_TRUE(Read);
         ReadCaptured = Read && std::ranges::equal(Read->GetBytes(), Payload);
     };
     struct FResetBulkHook { ~FResetBulkHook() { DBulkPackageAssetForTest::CookHook = {}; } } ResetBulkHook;
@@ -12743,7 +12742,7 @@ TEST(FPackageAssetTests, CancelledProtectedSaveDoesNotPublishAndAllowsRetry)
 	struct FSchedulerScope
 	{
 		bool bOwn;
-		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(ETaskShutdownMode::Drain); }
+		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
 	} Scheduler{bOwnScheduler};
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CancelledProtectedSave", Path));
@@ -12761,7 +12760,7 @@ TEST(FPackageAssetTests, CancelledProtectedSaveDoesNotPublishAndAllowsRetry)
 	Tasks::FCancellationToken Cancellation;
 		auto Save = SavePackageAsync(Package, {}, [&Cancellation] { return Cancellation.IsCanceled(); });
 	ASSERT_TRUE(Save.IsValid());
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	Cancellation.Cancel();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	const auto& Result = Save.GetResult();

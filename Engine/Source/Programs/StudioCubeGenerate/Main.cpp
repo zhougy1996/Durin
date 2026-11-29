@@ -59,7 +59,7 @@ namespace
 		{
 			ShutdownAssetCompilingManager();
 			ShutdownAssetRuntime();
-			ShutdownTaskSystem(ETaskShutdownMode::Drain);
+			ShutdownTaskSystem();
 		}
 	};
 }

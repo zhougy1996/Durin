@@ -27,7 +27,7 @@ namespace Durin::Testing
 	auto AttachBuildSourceReadProbe(TSource& Source, const FEditorBulkData& Bulk, const char* Field)
 		-> std::shared_ptr<FBuildSourceReadProbe>
 	{
-		auto Bytes = Bulk.GetPayload().Wait();
+		auto Bytes = Bulk.GetPayload().GetResult();
 		if (!Bytes) return {};
 		auto Probe = std::make_shared<FBuildSourceReadProbe>(*Bytes);
 		auto Attached = FEditorBulkData::TryCreatePackageBacked(Bulk.GetInstanceId(), Bulk.GetPayloadId(),

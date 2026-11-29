@@ -120,8 +120,9 @@ namespace Durin
 				for (;;)
 				{
 					const uint64 Observed = LocalQueue->PrepareWait();
-					if (PendingCommands.empty() && bStopRequested && LocalQueue->CloseIfEmpty())
+					if (PendingCommands.empty() && bStopRequested)
 					{
+						LocalQueue->DetachFromCurrentThread();
 						bRunning = false;
 						break;
 					}
@@ -181,7 +182,7 @@ namespace Durin
 		check(IsInGameThread());
 		// The render queue owns this scheduler-independent signal through execution.
 		// Signaling never needs GameThread work.
-		Tasks::FTaskEvent Event("RenderCommandFence", false);
+		Tasks::FTaskEvent Event("RenderCommandFence");
 		auto Fence = Mode == ERenderCommandFenceMode::RHIThread
 			? std::make_shared<FRHICommandListFence>() : nullptr;
 		CompletionTask = Event;
@@ -205,10 +206,9 @@ namespace Durin
 		if (!CompletionTask.IsValid()) return;
 		DURIN_PROFILE_CPU_ZONE_NAMED("RenderCommandFence.Wait");
 		const auto Started = std::chrono::steady_clock::now();
-		const FTaskWaitResult Result = CompletionTask.WaitDetailed();
+		CompletionTask.Wait();
 		const auto RenderCompleted = std::chrono::steady_clock::now();
-		requiref(Result.WaitStatus == ETaskWaitStatus::Completed && Result.TaskState == ETaskState::Succeeded,
-			"Render fence completion failed: {}", CompletionTask.GetDiagnostic());
+
 		if (RHIFence) RHIFence->Wait();
 		const double RenderMS = std::chrono::duration<double, std::milli>(RenderCompleted - Started).count();
 		const double RHIMS = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - RenderCompleted).count();
@@ -224,8 +224,6 @@ namespace Durin
 		check(IsInGameThread());
 		if (!CompletionTask.IsValid()) return true;
 		if (!CompletionTask.IsCompleted()) return false;
-		requiref(CompletionTask.GetState() == ETaskState::Succeeded,
-			"Render fence completion failed: {}", CompletionTask.GetDiagnostic());
 		return !RHIFence || RHIFence->IsComplete();
 	}
 
@@ -255,6 +253,7 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		require(GRenderingThread);
+		Private::FRenderThreadLocalQueue::CloseAdmissionAndDrain();
 		GRenderingThread->Kill(true);
 		delete GRenderingThread;
 		GRenderingThread = nullptr;

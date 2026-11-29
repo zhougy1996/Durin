@@ -6,7 +6,6 @@
 
 namespace Durin
 {
-	// Completed domain outcomes. Request readiness and backend execution stay private.
 	enum class EPackageResourceReadStatus : uint8
 	{
 		Success, InvalidRange, MissingSegment, TruncatedSegment,

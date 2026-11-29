@@ -778,7 +778,7 @@ namespace Durin
 
 		auto Prepared = FinishStaticMeshPreparation(std::move(Work));
 		if (Prepared) return std::move(*Prepared);
-		DURIN_ERROR("Mesh preparation failed at chunk {} (state {}).", Prepared.error().ChunkIndex, static_cast<uint32>(Prepared.error().State));
+		DURIN_ERROR("Mesh preparation failed at chunk {} (reason {}).", Prepared.error().ChunkIndex, static_cast<uint32>(Prepared.error().Code));
 		FPreparedStaticMeshView Failed;
 		Failed.bResourceFailure = true;
 		return Failed;
@@ -1337,7 +1337,7 @@ namespace Durin
 	FStaticMeshPreparationWork::~FStaticMeshPreparationWork()
 	{
 		if (Completion.IsValid()) require(Completion.Wait());
-		// Shutdown can cancel the continuation while workers still own the inputs.
+		// Partially constructed groups may own workers without a continuation.
 		for (const auto& Worker : Workers) require(Worker.Wait());
 	}
 
@@ -1375,15 +1375,15 @@ namespace Durin
 				}));
 		}
 		Work.Completion = Tasks::LaunchTask("Renderer.FinalizeMeshPreparation",
-			[Chunks, Workers = Work.Workers]() -> std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError> {
+			[Chunks]() -> std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError> {
 				for (size_t Index = 0; Index < Chunks->size(); ++Index)
 				{
 					if (!(*Chunks)[Index].Inputs)
-						return std::unexpected(FStaticMeshPreparationError{Index, Workers[Index % Workers.size()].GetState()});
+						return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::MissingChunk, .ChunkIndex = Index});
 				}
 				const size_t PreparedChunks = Chunks->size();
 				auto Merged = MergeStaticMeshPreparationChunks(std::move(*Chunks));
-				if (!Merged) return std::unexpected(FStaticMeshPreparationError{0, ETaskState::Failed, Merged.error()});
+				if (!Merged) return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::Merge, .MergeError = Merged.error()});
 				Merged->PreparationTaskCount = PreparedChunks;
 				return std::move(*Merged);
 			}, Work.Workers);
@@ -1396,15 +1396,13 @@ namespace Durin
 		const auto IsCanceled = [&] {
 			return Work.bCanceled || (Work.IsCancellationRequested && Work.IsCancellationRequested());
 		};
-		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{0, ETaskState::Canceled});
+		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::Canceled});
 		if (Work.InlineOutput) return std::move(*Work.InlineOutput);
 		const auto JoinStart = std::chrono::steady_clock::now();
-		const auto Wait = Work.Completion.WaitDetailed();
+		Work.Completion.Wait();
 		const auto JoinDuration = std::chrono::steady_clock::now() - JoinStart;
-		require(Wait.WaitStatus == ETaskWaitStatus::Completed);
-		if (Wait.TaskState != ETaskState::Succeeded)
-			return std::unexpected(FStaticMeshPreparationError{0, Wait.TaskState});
-		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{0, ETaskState::Canceled});
+
+		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::Canceled});
 		auto Prepared = std::move(Work.Completion.GetResult());
 		if (Prepared)
 			Prepared->PreparationJoinNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(JoinDuration).count());

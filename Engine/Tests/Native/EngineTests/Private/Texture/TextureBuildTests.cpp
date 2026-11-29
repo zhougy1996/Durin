@@ -156,9 +156,9 @@ TEST(FTextureSourceTests, ZstdRecompressionPreservesIdentityBuffersAndRollback)
 		Source.ReleaseSourceMemory();
 		const auto Reloaded = Source.GetMipData().GetData();
 		EXPECT_TRUE(std::ranges::equal(Reloaded.GetBytes(), Pixels));
-		const auto Stored = Source.GetBulkData().GetPayload().Wait().value();
+		const auto Stored = Source.GetBulkData().GetPayload().GetResult().value();
 		ASSERT_TRUE(Source.Recompress());
-		EXPECT_TRUE(Source.GetBulkData().GetPayload().Wait().value().SharesStorageWith(Stored));
+		EXPECT_TRUE(Source.GetBulkData().GetPayload().GetResult().value().SharesStorageWith(Stored));
 		EXPECT_FALSE(Source.Recompress(static_cast<ETextureSourceCompression>(255)));
 		EXPECT_TRUE(Source.GetMipData().GetData().SharesStorageWith(Reloaded));
 		EXPECT_EQ(Source.GetIdentity(), Identity);
@@ -185,7 +185,7 @@ TEST(FTextureSourceTests, ZstdFallsBackAndRejectsDamagedFrames)
 	Image = std::move(*ImageResult4);
 	ASSERT_TRUE(Source.Init2D(Image.GetView(), 4));
 	ASSERT_EQ(Source.GetCompression(), ETextureSourceCompression::Zstd);
-	const auto Read = Source.GetBulkData().GetPayload().Wait();
+	const auto Read = Source.GetBulkData().GetPayload().GetResult();
 	ASSERT_TRUE(Read);
 	const FByteBuffer Valid(Read->GetBytes().begin(), Read->GetBytes().end());
 	std::vector<FByteBuffer> Damaged;
@@ -1112,7 +1112,7 @@ TEST(FTexture2DTests, DispatchFailureDeliversTerminalResultOnceAndAllowsRetry)
 	EXPECT_EQ(Terminal->Status, Durin::ETextureCompilationStatus::Failed);
 
 	EXPECT_EQ(Terminal->Diagnostic, "Texture build failed.");
-	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Diagnostic, "Texture build task failed.");
+	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Diagnostic, "Dispatch failure before posting a texture result");
 	EXPECT_EQ(Texture->GetPlatformData(), nullptr);
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_EQ(CompletionCount, 1u);
@@ -2765,12 +2765,30 @@ TEST(FTexture2DTests, SharedSourceSlicesStayImmutableDuringWorkerBuild)
 			Supplied = std::move(*SuppliedResult);
 		}
 	});
-	ASSERT_EQ(Task.WaitDetailed().TaskState, ETaskState::Succeeded);
+	ASSERT_TRUE(Task.Wait());
 	ASSERT_TRUE(Succeeded);
 	EXPECT_EQ(Generated.Mips.size(), 4u);
 	EXPECT_EQ(Supplied.Mips.size(), 2u);
 	EXPECT_TRUE(std::ranges::equal(Storage.GetBytes(), Expected));
 	EXPECT_TRUE(std::ranges::equal(Generated.Mips.front().Pixels, Supplied.Mips.front().Pixels));
+}
+
+TEST(FTexture2DTests, CancellationObservedInsideCompressionDiscardsTheMip)
+{
+	using namespace Durin;
+	constexpr uint32 Size = 32;
+	FByteBuffer Pixels(Size * Size * 4);
+	auto Source = Image::FImage::TryCreate({.Width = Size, .Height = Size,
+		.Format = Image::ERawImageFormat::RGBA8}, Pixels);
+	ASSERT_TRUE(Source);
+	const TextureMipBuilder::FBuildTextureMipsRequest Request{
+		.SourceMips = std::span(&*Source, 1), .Settings = {.bSRGB = false}, .PixelFormat = EPixelFormat::BC1_UNORM};
+	std::atomic<int> Checks = 0;
+	// A single positive poll during the first mip must discard every partially encoded row.
+	const TextureMipBuilder::FBuildExecutionOptions Options{.ShouldCancel = [&] { return ++Checks == 8; }};
+	auto Result = TextureMipBuilder::BuildTextureMips(Request, &Options);
+	ASSERT_FALSE(Result);
+	EXPECT_EQ("Mip 0 compression failed: Texture build cancelled.", Result.error());
 }
 
 TEST(FTexture2DTests, ParallelCompressionMatchesSerialBytes)
@@ -3196,7 +3214,7 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ASSERT_EQ(Preview->Mips.front().Width, 2u);
 	Texture.GetSource().ReleaseSourceMemory();
 	auto& Bulk = const_cast<FEditorBulkData&>(Texture.GetSource().GetBulkData());
-	const auto SourceBytes = Bulk.GetPayload().Wait();
+	const auto SourceBytes = Bulk.GetPayload().GetResult();
 	ASSERT_TRUE(SourceBytes);
 	FByteBuffer Damaged(SourceBytes->GetBytes().begin(), SourceBytes->GetBytes().end());
 	ASSERT_FALSE(Damaged.empty());

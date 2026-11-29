@@ -146,10 +146,10 @@ namespace Durin::ContentBrowser::Private
 
 	TEST(FSourceImageThumbnailTests, DecodeTasksPublishOwnerDiagnostics)
 	{
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		struct FTaskSchedulerShutdownGuard
 		{
-			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(false); }
+			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(); }
 		} SchedulerGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};
@@ -184,17 +184,17 @@ namespace Durin::ContentBrowser::Private
 		});
 		ASSERT_NE(Iterator, Diagnostics.OwnerCategoryDiagnostics.end());
 		EXPECT_EQ(Iterator->AcceptedCount, 1u);
-		EXPECT_EQ(Iterator->SucceededCount, 1u);
+		EXPECT_EQ(Iterator->CompletedCount, 1u);
 		EXPECT_EQ(Iterator->CurrentNonterminalCount, 0u);
-		ShutdownTaskScheduler(true);
+		ShutdownTaskScheduler();
 	}
 
 	TEST(FSourceImageThumbnailTests, CompletedDecodeTasksReleaseTrackedHandles)
 	{
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		struct FTaskSchedulerShutdownGuard
 		{
-			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(false); }
+			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(); }
 		} SchedulerGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};
@@ -225,15 +225,15 @@ namespace Durin::ContentBrowser::Private
 			EAssetThumbnailState::Failed);
 		EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
 		Cache.Shutdown();
-		ShutdownTaskScheduler(true);
+		ShutdownTaskScheduler();
 	}
 
 	TEST(FSourceImageThumbnailTests, ShutdownCancelsQueuedDecodeAndRecreatedCacheStartsClean)
 	{
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		struct FTaskSchedulerShutdownGuard
 		{
-			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(false); }
+			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(); }
 		} SchedulerGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 
@@ -276,7 +276,6 @@ namespace Durin::ContentBrowser::Private
 				GetTaskSchedulerDiagnostics();
 			EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
 			EXPECT_EQ(ClosedDiagnostics.NonterminalTaskCount, 1u);
-			EXPECT_EQ(ClosedDiagnostics.CanceledTaskCount, ActiveDiagnostics.CanceledTaskCount);
 			EXPECT_EQ(ClosedDiagnostics.CompletedTaskCount, ActiveDiagnostics.CompletedTaskCount + 1);
 		}
 
@@ -285,7 +284,7 @@ namespace Durin::ContentBrowser::Private
 			BlockingState->bRelease = true;
 		}
 		BlockingState->Condition.notify_all();
-		EXPECT_EQ(Blocker.WaitDetailed().TaskState, ETaskState::Succeeded);
+		EXPECT_TRUE(Blocker.Wait());
 
 		{
 			FSourceImageThumbnailCache RecreatedCache;
@@ -296,7 +295,7 @@ namespace Durin::ContentBrowser::Private
 			const FTaskSchedulerDiagnostics RestartClosedDiagnostics =
 				GetTaskSchedulerDiagnostics();
 		}
-		ShutdownTaskScheduler(true);
+		ShutdownTaskScheduler();
 	}
 
 	TEST(FSourceImageThumbnailTests, DecodesTransparentPngAndPreservesAspectRatio)

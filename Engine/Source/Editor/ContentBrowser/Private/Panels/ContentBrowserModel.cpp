@@ -14,6 +14,15 @@ namespace Durin::ContentBrowser::Private
 {
 	namespace
 	{
+		template<typename F>
+		auto CaptureSnapshot(F Work)
+		{
+			return [Work = std::move(Work)]() mutable -> std::expected<std::invoke_result_t<F&>, std::string> {
+				try { return Work(); }
+				catch (const std::exception& Error) { return std::unexpected(std::string(Error.what())); }
+			};
+		}
+
 		using ContentStorage::Filesystem::NormalizePath;
 		auto DirectoryKey(std::string_view Path) -> std::string
 		{
@@ -114,14 +123,15 @@ namespace Durin::ContentBrowser::Private
 			if (Request && Request == ItemsRequest
 				&& Request->State == EItemsRequestState::Capturing)
 			{
-				if (Completed.GetState() == ETaskState::Succeeded)
+				auto Result = std::move(Completed.GetResult());
+				if (Result)
 				{
-					auto Snapshot = std::move(Completed.GetResult());
+					auto Snapshot = std::move(*Result);
 					PublishItems(std::move(*Snapshot), Request->Updates);
 					if (Lifetime.expired()) return bPublished;
 				}
 				else
-					ReportTaskFailure("Content scan did not complete: " + Completed.GetDiagnostic());
+					ReportTaskFailure("Content scan did not complete: " + Result.error());
 				Request->State = EItemsRequestState::Completed;
 				Request->Updates.clear();
 				bPublished = true;
@@ -137,7 +147,7 @@ namespace Durin::ContentBrowser::Private
 			if (Lifetime.expired()) return bPublished;
 			if (ItemsRequest != Request || ActiveItemsRequest != Request) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return false; }
-			ItemsTask = Tasks::LaunchTask("ContentBrowser.Items", std::move(Work),
+			ItemsTask = Tasks::LaunchTask("ContentBrowser.Items", CaptureSnapshot(std::move(Work)),
 				RegisterTaskAttribution("ContentBrowser", "Items"));
 
 		}
@@ -147,15 +157,16 @@ namespace Durin::ContentBrowser::Private
 			auto Directory = std::exchange(ActiveTreeDirectory, {});
 			if (std::exchange(bActiveTreePublishable, false))
 			{
-				if (Completed.GetState() == ETaskState::Succeeded)
+				auto Result = std::move(Completed.GetResult());
+				if (Result)
 				{
-					auto Snapshot = std::move(Completed.GetResult());
+					auto Snapshot = std::move(*Result);
 					PublishDirectory(Directory, std::move(*Snapshot));
 					if (Lifetime.expired()) return bPublished;
 				}
 				else
 				{
-					ReportTaskFailure("Directory scan did not complete: " + Completed.GetDiagnostic());
+					ReportTaskFailure("Directory scan did not complete: " + Result.error());
 					DirectoryChildrenCache.emplace(Directory,
 						std::make_shared<const FContentBrowserDirectorySnapshot>());
 				}
@@ -173,7 +184,7 @@ namespace Durin::ContentBrowser::Private
 			if (Lifetime.expired()) return bPublished;
 			if (TreeCancellation != Cancellation || Cancellation->IsCanceled()) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return bPublished; }
-			TreeTask = Tasks::LaunchTask("ContentBrowser.Directory", std::move(Work),
+			TreeTask = Tasks::LaunchTask("ContentBrowser.Directory", CaptureSnapshot(std::move(Work)),
 				RegisterTaskAttribution("ContentBrowser", "Directory"));
 
 		}

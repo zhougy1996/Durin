@@ -127,7 +127,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 		}
 	} RestoreTasks;
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+	Durin::ShutdownTaskSystem();
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2)); // Package-object loading uses the existing asset IO runtime.
 	ASSERT_FALSE(Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting);
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
@@ -171,7 +171,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_FALSE(Volume->HasAnyObjectFlags(Durin::EObjectFlags::Standalone));
 	EXPECT_FALSE(Volume->GetSource().IsValid());
 	EXPECT_EQ(Volume->GetAssetImportData(), nullptr);
-	Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+	Durin::ShutdownTaskSystem();
 	ASSERT_FALSE(Durin::IsTaskSchedulerRunning());
 	ASSERT_NO_FATAL_FAILURE(ExpectLazyCookedInstall(*Texture2D));
 	ASSERT_TRUE(Texture2D->GetPlatformData()->IsValid());

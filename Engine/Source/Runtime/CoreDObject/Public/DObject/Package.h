@@ -51,7 +51,8 @@ namespace Durin
 		// Persists package files only. Asset publication must use the Engine coordinator.
 		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FPackageWriteResult;
 		COREDOBJECT_API static auto HasAsyncFileWrites() -> bool;
-		COREDOBJECT_API static auto WaitForAsyncFileWrites() -> FTaskWaitResult;
+		// Waits for all disk tasks admitted at entry.
+		COREDOBJECT_API static auto WaitForAsyncFileWrites() -> void;
 		COREDOBJECT_API static auto DrainAsyncSaves(std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
 
 		// Temporary string spelling shared with compiled-in packages during migration.

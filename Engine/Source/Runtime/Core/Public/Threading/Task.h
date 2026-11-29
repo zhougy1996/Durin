@@ -20,7 +20,6 @@ namespace Durin::Tasks
 	namespace Detail
 	{
 		// Result access requires both a supported wait and successful execution in every build.
-		CORE_API auto WaitForSuccess(const FTask& Handle) -> void;
 	}
 	namespace Detail
 	{
@@ -29,38 +28,11 @@ namespace Durin::Tasks
 
 	enum class EParallelForFlags : uint8 { None, ForceSingleThread };
 
-	namespace Detail
-	{
-		// Prefer the ordinary index signature for callables supporting both forms.
-		template<typename F>
-		using TParallelForBody = std::conditional_t<std::is_constructible_v<FParallelForFunction, F>,
-			FParallelForFunction, FCancelableParallelForFunction>;
-
-		CORE_API auto RunParallelFor(const char* Name, uint64 Num, std::optional<uint64> MinBatchSize,
-			FParallelForFunction Body, EParallelForFlags Flags, const FCancellationToken* Cancellation,
-			FTaskAttribution Attribution) -> FParallelForResult;
-		CORE_API auto RunParallelFor(const char* Name, uint64 Num, std::optional<uint64> MinBatchSize,
-			FCancelableParallelForFunction Body, EParallelForFlags Flags, const FCancellationToken* Cancellation,
-			FTaskAttribution Attribution) -> FParallelForResult;
-	}
-
-	// Runs [0, Num) and joins all chunks. A body may also accept a cancellation token.
-	template<typename F = FParallelForFunction>
-	auto ParallelFor(const char* Name, uint64 Num, F&& Body, EParallelForFlags Flags = EParallelForFlags::None,
-		const FCancellationToken* Cancellation = nullptr, FTaskAttribution Attribution = {}) -> FParallelForResult
-	{
-		return Detail::RunParallelFor(Name, Num, std::nullopt, Detail::TParallelForBody<F>(std::forward<F>(Body)),
-			Flags, Cancellation, Attribution);
-	}
-
-	template<typename F = FParallelForFunction>
-	auto ParallelFor(const char* Name, uint64 Num, uint64 MinBatchSize, F&& Body,
-		EParallelForFlags Flags = EParallelForFlags::None, const FCancellationToken* Cancellation = nullptr,
-		FTaskAttribution Attribution = {}) -> FParallelForResult
-	{
-		return Detail::RunParallelFor(Name, Num, MinBatchSize, Detail::TParallelForBody<F>(std::forward<F>(Body)),
-			Flags, Cancellation, Attribution);
-	}
+	// Synchronously visits [0, Num). A positive minimum batch size overrides automatic batching.
+	CORE_API auto ParallelFor(const char* Name, uint64 Num, FParallelForFunction Body,
+		EParallelForFlags Flags = EParallelForFlags::None, FTaskAttribution Attribution = {}) -> void;
+	CORE_API auto ParallelFor(const char* Name, uint64 Num, uint64 MinBatchSize, FParallelForFunction Body,
+		EParallelForFlags Flags = EParallelForFlags::None, FTaskAttribution Attribution = {}) -> void;
 
 	// Completion dependency only: does not forward cancellation or failure to either task.
 	// Must be called from a running task body; its worker is free after the body returns.
@@ -97,10 +69,14 @@ namespace Durin::Tasks
 	template<Detail::CTaskDependencyCollection R>
 	auto Wait(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool
 	{
-		if constexpr (std::ranges::forward_range<const R>)
-			if (std::ranges::all_of(Inputs, [](const auto& Input) { return Detail::DependencyHandle(Input).IsCompleted(); })) return true;
-		// Helping can reenter the caller and mutate its collection. Pin a snapshot.
-		return Detail::WaitCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
+		if constexpr (!std::ranges::forward_range<const R>)
+			return Wait(Detail::CollectDependencies(Inputs), TimeoutSeconds);
+		else if (std::ranges::all_of(Inputs, [](const auto& Input) { return Detail::DependencyHandle(Input).IsCompleted(); })) return true;
+		// The join attaches all dependencies before helping can reenter the caller.
+		if constexpr (std::convertible_to<const R&, std::span<const FTask>>)
+			return Detail::WaitCollection(Inputs, TimeoutSeconds);
+		else
+			return Detail::WaitCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
 	}
 
 	// First already-completed input in collection order, or any subsequently observed completion.
@@ -108,7 +84,9 @@ namespace Durin::Tasks
 	template<Detail::CTaskDependencyCollection R>
 	auto WaitAny(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> int32
 	{
-		if constexpr (std::ranges::forward_range<const R>)
+		if constexpr (!std::ranges::forward_range<const R>)
+			return WaitAny(Detail::CollectDependencies(Inputs), TimeoutSeconds);
+		else
 		{
 			size_t Index = 0;
 			for (const auto& Input : Inputs)
@@ -119,13 +97,11 @@ namespace Durin::Tasks
 			}
 			if (Index == 0) return INDEX_NONE;
 		}
-		return Detail::WaitAnyCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
+		if constexpr (std::convertible_to<const R&, std::span<const FTask>>)
+			return Detail::WaitAnyCollection(Inputs, TimeoutSeconds);
+		else
+			return Detail::WaitAnyCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
 	}
-
-	// Extension: one outcome per input, including invalid handles and rejected waits.
-	template<Detail::CTaskDependencyCollection R>
-	auto WaitDetailed(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> std::vector<FTaskWaitResult>
-	{ return WaitAll(Detail::CollectDependencies(Inputs), TimeoutSeconds); }
 
 	// Explicit one-shot signal, optionally joined with other completion dependencies.
 	// Scheduler-independent: creation and signaling require no running scheduler.
@@ -133,8 +109,7 @@ namespace Durin::Tasks
 	class FTaskEvent : public Private::FTaskHandle
 	{
 	public:
-		// Set false only when signaling never needs GameThread or unknown external progress.
-		CORE_API explicit FTaskEvent(const char* DebugName, bool bUnknownExecutionRequirement = true);
+		CORE_API explicit FTaskEvent(const char* DebugName);
 		CORE_API auto AddPrerequisites(std::span<const FTask> Prerequisites) -> void;
 		auto AddPrerequisites(const FTask& Prerequisite) -> void { AddPrerequisites(std::span(&Prerequisite, 1)); }
 		template<Detail::CTaskDependencyCollection R>
@@ -170,22 +145,20 @@ namespace Durin::Tasks
 		operator FTask() && { return std::move(Handle); }
 		auto IsValid() const -> bool { return Handle.IsValid(); }
 		auto IsCompleted() const -> bool { return Handle.IsCompleted(); }
-		auto GetState() const -> ETaskState { return Handle.GetState(); }
 		auto GetDebugName() const -> const char* { return Handle.GetDebugName(); }
 		auto GetTaskId() const -> uint64 { return Handle.GetTaskId(); }
-		auto GetDiagnostic() const -> std::string { return Handle.GetDiagnostic(); }
 		auto GetDiagnostics() const -> FTaskDiagnostics { return Handle.GetDiagnostics(); }
 		auto Wait() const -> bool { return Handle.Wait(); }
 		auto Wait(double TimeoutSeconds) const -> bool { return Handle.Wait(TimeoutSeconds); }
-		auto WaitDetailed() const -> FTaskWaitResult { return Handle.WaitDetailed(); }
-		auto WaitDetailed(double TimeoutSeconds) const -> FTaskWaitResult { return Handle.WaitDetailed(TimeoutSeconds); }
 		auto TryRetractAndExecute() const -> bool { return Handle.TryRetractAndExecute(); }
 		// Moving from this reference is an explicit mutation visible to all aliases.
 		// Callers synchronize mutations of a shared result.
 		auto GetResult() const -> std::add_lvalue_reference_t<T> requires (!std::is_void_v<T>)
 		{
-			Detail::WaitForSuccess(Handle);
-			return *Storage->PeekPublished();
+			const TTask Original = *this;
+			require(Original.IsValid());
+			Original.Wait();
+			return *Original.Storage->PeekPublished();
 		}
 	private:
 		friend struct Detail::FTaskAccess;
@@ -217,7 +190,7 @@ namespace Durin::Tasks
 		auto MakeResultCompletion(const TResultState<T>& Result) -> Durin::Private::FTaskCompletionFunction
 		{
 			if constexpr (std::is_void_v<T>) return {};
-			else return [Result](ETaskState Terminal) { Result->Complete(Terminal); };
+			else return [Result] { Result->Complete(); };
 		}
 
 		// Void tasks have neither a result allocation nor a result publication callback.
@@ -245,7 +218,7 @@ namespace Durin::Tasks
 		{
 			auto State = Detail::MakeResultState<T>();
 			State->SetPending(std::move(Value));
-			State->Complete(ETaskState::Succeeded);
+			State->Complete();
 			auto Handle = Durin::Private::FTaskRuntimeAccess::CreateCompletedTask(Name, {State, true});
 			return Detail::FTaskAccess::Make<T>(std::move(Handle), std::move(State));
 		}
@@ -317,12 +290,6 @@ namespace Durin::Tasks
 			{.Attribution = Attribution, .Target = Thread, .Priority = Priority});
 	}
 
-	template<typename F>
-	auto LaunchTask(const char* Name, F&& Function, ETaskThread Thread, FTaskAttribution Attribution)
-	{
-		return LaunchTask(Name, std::forward<F>(Function), Thread, ETaskPriority::Normal, Attribution);
-	}
-
 	template<typename F, Detail::CTaskPrerequisites R>
 	auto LaunchTask(const char* Name, F&& Function, const R& Inputs,
 		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
@@ -332,23 +299,11 @@ namespace Durin::Tasks
 	}
 
 	template<typename F, Detail::CTaskPrerequisites R>
-	auto LaunchTask(const char* Name, F&& Function, const R& Inputs, FTaskAttribution Attribution)
-	{
-		return LaunchTask(Name, std::forward<F>(Function), Inputs, ETaskPriority::Normal, Attribution);
-	}
-
-	template<typename F, Detail::CTaskPrerequisites R>
 	auto LaunchTask(const char* Name, F&& Function, const R& Inputs, ETaskThread Thread,
 		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
 			{.Attribution = Attribution, .Target = Thread, .Priority = Priority});
-	}
-
-	template<typename F, Detail::CTaskPrerequisites R>
-	auto LaunchTask(const char* Name, F&& Function, const R& Inputs, ETaskThread Thread, FTaskAttribution Attribution)
-	{
-		return LaunchTask(Name, std::forward<F>(Function), Inputs, Thread, ETaskPriority::Normal, Attribution);
 	}
 
 }

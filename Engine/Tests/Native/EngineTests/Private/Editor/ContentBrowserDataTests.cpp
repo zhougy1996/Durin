@@ -237,7 +237,7 @@ namespace
 			Extras.clear();
 			Editor.Reset();
 			Mounts.reset();
-			if (OwnScheduler) ShutdownTaskScheduler(true);
+			if (OwnScheduler) ShutdownTaskScheduler();
 		}
 		auto Enumerate() -> std::vector<FContentBrowserItem>
 		{

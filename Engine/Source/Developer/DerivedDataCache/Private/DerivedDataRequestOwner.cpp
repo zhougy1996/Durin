@@ -164,7 +164,7 @@ namespace Durin::DerivedData
 			auto SetPriority(ERequestPriority) -> void override {}
 		};
 		if (!IsTaskSchedulerRunning()) { FRequestBarrier Barrier(*this, ERequestBarrierFlags::Priority); Work(); return; }
-		Tasks::FTaskEvent Published("LaunchTaskRequest", false);
+		Tasks::FTaskEvent Published("LaunchTaskRequest");
 		auto Request = MakeRefCount<FTaskRequest>();
 		const std::string DebugName(Name);
 		const auto Priority = GetPriority();

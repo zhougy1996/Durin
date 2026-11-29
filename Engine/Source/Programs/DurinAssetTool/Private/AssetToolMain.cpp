@@ -1138,7 +1138,7 @@ int main(int ArgC, char** ArgV)
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
             Durin::FModuleManager::Get().ShutdownModulesAtExit();
-			Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+			Durin::ShutdownTaskSystem();
 #if DURIN_WITH_EDITOR
 			Durin::DerivedData::LogCacheDiagnostics();
 #endif

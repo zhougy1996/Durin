@@ -370,7 +370,7 @@ namespace Durin
 		if (!Verified.IsValid() || Candidate.GetIdentity() != GetIdentity()
 			|| !std::ranges::equal(Original.GetData().GetBytes(), Verified.GetData().GetBytes()))
 			return false;
-		const auto Stored = Candidate.Payload.GetPayload().Wait();
+		const auto Stored = Candidate.Payload.GetPayload().GetResult();
 		if (!Stored) return false;
 		if (Compression == Candidate.Compression
 			&& Payload.GetPayloadId() == Candidate.Payload.GetPayloadId()) return true;
@@ -443,7 +443,7 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		if (State->LockedMipData.IsEmpty())
 		{
-			const FPackageResourceReadResult Read = Payload.GetPayload().Wait();
+			const FPackageResourceReadResult Read = Payload.GetPayload().GetResult();
 			if (!Read) return {};
 			FSharedByteBuffer Decoded = *Read;
 			if (Compression == ETextureSourceCompression::RunLength)

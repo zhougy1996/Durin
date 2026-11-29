@@ -241,7 +241,7 @@ namespace Durin
 				PrepareProceduralSkyMaterial_GameThread(Generation);
 			}, Tasks::ETaskThread::GameThread);
 		// Publication follows material and binding updates on the render command pipe.
-		if (Slot.Load.IsValid() && (!Slot.Load.IsCompleted() || Slot.Load.GetState() == ETaskState::Succeeded))
+		if (Slot.Load.IsValid())
 			FRenderPipelinePreparationBatch::MarkResourcePending();
 		return {};
 	}

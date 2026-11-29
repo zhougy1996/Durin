@@ -16,7 +16,6 @@ namespace Durin
 	{
 		struct FTaskAttributionAccess;
 		struct FTaskRuntimeAccess;
-		struct FParallelForAccess;
 	}
 
 	class FTaskAttribution
@@ -41,8 +40,6 @@ namespace Durin
 	CORE_API auto RegisterTaskAttribution(std::string_view Owner, std::string_view Category) -> FTaskAttribution;
 
 	using FParallelForFunction = TMoveOnlyFunction<void(uint64)>;
-	class FParallelForCancellationToken;
-	using FCancelableParallelForFunction = TMoveOnlyFunction<void(uint64, const FParallelForCancellationToken&)>;
 
 	namespace Tasks
 	{
@@ -50,9 +47,10 @@ namespace Durin
 		enum class ETaskThread : uint8
 		{
 			Worker = 0,
-			GameThread = 1, // Runs when the deferred GameThread queue is pumped.
+			GameThread = 1, // May execute in a targeted GameThread wait.
 			BlockingIO = 2,
 			RenderThread_Local = 3, // Serviced by the rendering thread, including during task waits.
+			GameThreadDeferred = 4, // Runs only when the host pumps deferred work.
 		};
 
 		// Cooperative cancellation; callers own the token lifetime and capture it explicitly.
@@ -78,36 +76,6 @@ namespace Durin
 	template<typename T>
 	class TTaskResultState;
 	struct FTaskLaunchOptions;
-	struct FTaskWaitResult;
-
-	// Describes a task handle query or one state in the accepted task lifecycle.
-	enum class ETaskState : uint8
-	{
-		Invalid,
-		Waiting,
-		Queued,
-		Running,
-		Succeeded,
-		Failed,
-		Canceled,
-	};
-
-	enum class ETaskWaitStatus : uint8
-	{
-		Completed,
-		InvalidTask,
-		SelfWait,
-		DependencyCycle,
-		UnsupportedThread,
-		TimedOut,
-	};
-
-	struct FTaskWaitResult
-	{
-		ETaskWaitStatus WaitStatus = ETaskWaitStatus::InvalidTask;
-		ETaskState TaskState = ETaskState::Invalid;
-	};
-
 	enum class ETaskPriority : uint8
 	{
 		High,
@@ -115,25 +83,11 @@ namespace Durin
 		Low,
 	};
 
-	enum class ETaskShutdownMode : uint8
-	{
-		Drain,
-	};
-
-	enum class ETaskTerminalReason : uint8
-	{
-		None,
-		CancellationRequested,
-		DispatchRejected,
-		CallbackFailure,
-		ShutdownCanceled,
-	};
-
 	namespace Private
 	{
 		using FMoveOnlyTaskFunction = TMoveOnlyFunction<void()>;
 
-		using FTaskCompletionFunction = TMoveOnlyFunction<void(ETaskState)>;
+		using FTaskCompletionFunction = TMoveOnlyFunction<void()>;
 
 		// Bound with the body and completion callback before node activation.
 		struct FTaskResultStorage
@@ -155,6 +109,15 @@ namespace Durin
 	// A copied, thread-safe view of one task's identity, relationships, timing, and outcome.
 	struct FTaskDiagnostics
 	{
+		enum class EState : uint8
+		{
+			Invalid,
+			Waiting,
+			Queued,
+			Running,
+			Completed,
+		};
+
 		uint64 TaskId = 0;
 		uint64 ParentTaskId = 0;
 		std::vector<uint64> PrerequisiteTaskIds;
@@ -166,11 +129,9 @@ namespace Durin
 		uint32 ExecutingThreadId = 0;
 		std::string DebugName;
 		std::string ExecutingThreadName;
-		std::string Diagnostic;
-		ETaskState State = ETaskState::Invalid;
+		EState State = EState::Invalid;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		ETaskPriority Priority = ETaskPriority::Normal;
-		ETaskTerminalReason TerminalReason = ETaskTerminalReason::None;
 		uint64 EstimatedPayloadBytes = 0;
 		uint64 EstimatedStorageBytes = 0;
 		bool bHasResultStorage = false;
@@ -181,8 +142,6 @@ namespace Durin
 		uint64 ExecutionNanoseconds = 0;
 	};
 
-
-
 	struct FTaskOwnerCategoryDiagnostics
 	{
 		uint16 OwnerId = 0;
@@ -190,14 +149,8 @@ namespace Durin
 		std::string Owner;
 		std::string Category;
 		uint64 AcceptedCount = 0;
-		uint64 SucceededCount = 0;
-		uint64 FailedCount = 0;
-		uint64 CanceledCount = 0;
-		uint64 RejectedCount = 0;
-		uint64 CancellationRequestedCount = 0;
-		uint64 DispatchRejectedCount = 0;
-		uint64 CallbackFailureCount = 0;
-		uint64 ShutdownCanceledCount = 0;
+		uint64 CompletedCount = 0;
+
 		uint64 CurrentWaitingCount = 0;
 		uint64 CurrentQueuedCount = 0;
 		uint64 CurrentRunningCount = 0;
@@ -230,7 +183,7 @@ namespace Durin
 	struct FTaskSchedulerDiagnostics
 	{
 		uint32 WorkerCount = 0;
-		std::array<FTaskExecutorStorageDiagnostics, 4> ExecutorStorage;
+		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::GameThreadDeferred) + 1> ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;
 		uint64 CurrentTrackedTaskCount = 0;
 		uint64 PeakTrackedTaskCount = 0;
@@ -241,9 +194,7 @@ namespace Durin
 		uint32 BlockingIOWarningThreshold = 0;
 		uint32 ActiveWorkerCount = 0;
 		uint64 CompletedTaskCount = 0;
-		uint64 FailedTaskCount = 0;
-		uint64 CanceledTaskCount = 0;
-		uint64 RejectedTaskCount = 0;
+
 		uint64 LongWaitCount = 0;
 		uint64 NonterminalTaskCount = 0;
 		uint64 RetainedTerminalHandleCount = 0;
@@ -252,7 +203,7 @@ namespace Durin
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		std::string LastLongWaiterName;
 		std::string LastLongWaitTargetName;
-		ETaskState LastLongWaitTargetState = ETaskState::Invalid;
+		FTaskDiagnostics::EState LastLongWaitTargetState = FTaskDiagnostics::EState::Invalid;
 		bool bRunning = false;
 		std::vector<FTaskDiagnostics> NonterminalTasks;
 		uint64 AttributionRegistrationOverflowCount = 0;
@@ -293,8 +244,6 @@ namespace Durin
 		uint64 AcceptedCount = 0;
 		uint64 RejectedCount = 0;
 		uint64 OverloadCrossings = 0;
-		uint64 CanceledCount = 0;
-		uint64 CallbackFailureCount = 0;
 		uint64 PumpCount = 0;
 		uint64 PumpedCallbackCount = 0;
 		uint64 PumpTimeNanoseconds = 0;
@@ -307,25 +256,6 @@ namespace Durin
 		bool bInstalled = false;
 		bool bAccepting = false;
 	};
-
-	// Observes both ParallelFor group cancellation and caller-provided cancellation.
-	class FParallelForCancellationToken
-	{
-	public:
-		CORE_API auto IsCancellationRequested() const -> bool;
-
-	private:
-		FParallelForCancellationToken(const Tasks::FCancellationToken* InGroupToken, const Tasks::FCancellationToken* InExternalToken);
-
-		friend struct Private::FParallelForAccess;
-
-		const Tasks::FCancellationToken* GroupToken;
-		const Tasks::FCancellationToken* ExternalToken;
-	};
-
-	// Returns one wait result for each input handle, including invalid handles and rejected waits.
-	CORE_API auto WaitAll(std::span<const Tasks::FTask> Tasks) -> std::vector<FTaskWaitResult>;
-	CORE_API auto WaitAll(std::span<const Tasks::FTask> Tasks, double TimeoutSeconds) -> std::vector<FTaskWaitResult>;
 
 	namespace Tasks::Detail
 	{
@@ -347,15 +277,12 @@ namespace Durin
 
 			CORE_API auto IsValid() const -> bool;
 			CORE_API auto IsCompleted() const -> bool;
-			CORE_API auto GetState() const -> ETaskState;
 			CORE_API auto GetDebugName() const -> const char*;
 			CORE_API auto GetTaskId() const -> uint64;
-			CORE_API auto GetDiagnostic() const -> std::string;
+
 			CORE_API auto GetDiagnostics() const -> FTaskDiagnostics;
-			auto Wait() const -> bool { return WaitDetailed().WaitStatus == ETaskWaitStatus::Completed; }
-			auto Wait(double TimeoutSeconds) const -> bool { return WaitDetailed(TimeoutSeconds).WaitStatus == ETaskWaitStatus::Completed; }
-			CORE_API auto WaitDetailed() const -> FTaskWaitResult;
-			CORE_API auto WaitDetailed(double TimeoutSeconds) const -> FTaskWaitResult;
+			CORE_API auto Wait() const -> bool;
+			CORE_API auto Wait(double TimeoutSeconds) const -> bool;
 			// Attempts this task and its dependencies without waiting for other threads.
 			// An executed callable can run arbitrarily long; executor restrictions apply.
 			CORE_API auto TryRetractAndExecute() const -> bool;
@@ -366,11 +293,9 @@ namespace Durin
 		private:
 			explicit FTaskHandle(std::shared_ptr<FTaskStateData> InState);
 			friend class Durin::FTaskScheduler;
-			friend struct Durin::Private::FParallelForAccess;
 			friend struct Durin::Private::FTaskRuntimeAccess;
 			friend struct Durin::Tasks::Detail::FTaskAccess;
 			friend CORE_API auto Durin::Private::LaunchTaskWithCompletion(const char* Name, Durin::Private::FMoveOnlyTaskFunction&& Function, Durin::Private::FTaskCompletionFunction&& CompletionFunction, const FTaskLaunchOptions& Options, uint64 AdditionalStorageBytes, Durin::Private::FTaskResultStorage Result) -> FTaskHandle;
-			friend CORE_API auto Durin::WaitAll(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> std::vector<FTaskWaitResult>;
 			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> bool;
 			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> int32;
 
@@ -385,12 +310,13 @@ namespace Durin
 		struct FTaskRuntimeAccess
 		{
 			CORE_API static auto CreateCompletedTask(const char* DebugName, FTaskResultStorage Result) -> Tasks::FTask;
-			CORE_API static auto CreateTaskEvent(const char* DebugName, bool bUnknownExecutionRequirement) -> Tasks::FTask;
+			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
 			CORE_API static auto AddTaskEventPrerequisites(const Tasks::FTask& Event, std::span<const Tasks::FTask> Prerequisites) -> std::optional<Tasks::FTaskConstructionError>;
 			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
 			CORE_API static auto SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void;
+			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
+			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
 			CORE_API static auto GetCurrentTaskId() -> uint64;
-			CORE_API static auto SetCurrentCanceledOutcome() -> void;
 			CORE_API static auto GetAttribution(const Tasks::FTask& Task) -> FTaskAttribution;
 			CORE_API static auto AddNested(const Tasks::FTask& Child) -> std::optional<Tasks::FTaskConstructionError>;
 		};
@@ -410,13 +336,6 @@ namespace Durin
 		uint64 EstimatedPayloadBytes = 0;
 	};
 
-	struct FParallelForResult
-	{
-		ETaskState State = ETaskState::Invalid;
-		std::string Diagnostic;
-		uint32 ChunkCount = 0;
-	};
-
 	struct FTaskSchedulerConfig
 	{
 		uint32 NumWorkerThreads = 0;
@@ -428,13 +347,14 @@ namespace Durin
 	// Starts the process-owned CPU scheduler. Engine lifecycle starts it once during PreInit.
 	CORE_API auto InitializeTaskScheduler(uint32 InNumThreads = 0) -> bool;
 	CORE_API auto InitializeTaskScheduler(const FTaskSchedulerConfig& Config) -> bool;
-	// Closes admission and either drains or discards all accepted work before returning.
-	CORE_API auto ShutdownTaskScheduler(bool bWaitForQueuedWork = true) -> void;
+	// Closes admission and drains accepted work before returning.
+	CORE_API auto ShutdownTaskScheduler() -> void;
 	CORE_API auto InitializeGameThreadDeferredExecutor(const FGameThreadDeferredWorkQueueConfig& Config = {}) -> bool;
+	CORE_API auto IsProcessingGameThreadTasks() -> bool;
 	CORE_API auto PumpGameThreadDeferredWork() -> FGameThreadDeferredPumpResult;
 	CORE_API auto PumpGameThreadDeferredWork(const FGameThreadDeferredPumpBudget& Budget) -> FGameThreadDeferredPumpResult;
 	CORE_API auto GetGameThreadDeferredWorkQueueDiagnostics() -> FGameThreadDeferredWorkQueueDiagnostics;
-	CORE_API auto ShutdownTaskSystem(ETaskShutdownMode Mode = ETaskShutdownMode::Drain) -> void;
+	CORE_API auto ShutdownTaskSystem() -> void;
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.
 	CORE_API auto GetTaskSchedulerWorkerCount() -> uint32;
@@ -442,7 +362,6 @@ namespace Durin
 	CORE_API auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics;
 	// Publishes fixed task aggregates at the engine profiling/frame boundary.
 	CORE_API auto PublishTaskSchedulerProfilerPlots() -> void;
-
 
 	template<typename T>
 	class TTaskResultState
@@ -463,35 +382,22 @@ namespace Durin
 			}
 			catch (const std::bad_alloc&) { requiref(false, "Task result allocation failed."); std::terminate(); }
 			std::lock_guard Lock(Mutex);
-			check(!bHasValue && !bCompleted);
+			check(!bHasValue && !bPublished);
 			bHasValue = true;
 		}
 
-		auto Complete(ETaskState State) -> void
+		auto Complete() -> void
 		{
-			T* DetachedValue = nullptr;
-			{
-				std::lock_guard Lock(Mutex);
-				bCompleted = true;
-				if (State == ETaskState::Succeeded && bHasValue)
-				{
-					bPublished = true;
-				}
-				else
-				{
-					if (bHasValue) DetachedValue = Value();
-					bHasValue = false;
-				}
-			}
-			if (DetachedValue) std::destroy_at(DetachedValue);
+			std::lock_guard Lock(Mutex);
+			require(bHasValue && !bPublished);
+			bPublished = true;
 		}
 
 		// Shared access never consumes or invalidates another task handle.
 		auto PeekPublished() const -> T*
 		{
 			std::lock_guard Lock(Mutex);
-			if (!bPublished) return nullptr;
-			return bHasValue ? Value() : nullptr;
+			return bPublished ? Value() : nullptr;
 		}
 
 		auto Discard() -> void
@@ -512,7 +418,6 @@ namespace Durin
 		auto Value() const -> T* { return std::launder(reinterpret_cast<T*>(ValueStorage)); }
 		alignas(T) mutable std::byte ValueStorage[sizeof(T)];
 		bool bHasValue = false;
-		bool bCompleted = false;
 		bool bPublished = false;
 	};
 

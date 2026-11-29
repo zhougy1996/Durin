@@ -402,9 +402,7 @@ namespace Durin
 				[Owner, Subscriber]() {
 					try { if (Subscriber->Canceled.load()) Subscriber->Finish(CanceledShader()); else Owner->Prepare(Subscriber); }
 					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
-				}, [Subscriber](ETaskState State) {
-					if (State != ETaskState::Succeeded) Subscriber->Finish(FShaderCompilerOutput::Failure("Shader preparation task failed."));
-				}, {.Priority = static_cast<ETaskPriority>(Priority)});
+				}, {}, {.Priority = static_cast<ETaskPriority>(Priority)});
 			{ std::lock_guard Lock(Mutex); Preparation = Dispatch; }
 		}
 		Publish();

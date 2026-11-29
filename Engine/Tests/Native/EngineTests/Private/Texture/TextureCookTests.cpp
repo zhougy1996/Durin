@@ -516,7 +516,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		Durin::FByteBuffer SamplePixels;
 	};
 	auto UploadResult = std::make_shared<FTextureCookUploadResult>();
-	const auto Preparation = Durin::FRenderResourcePreparation::Create();
+	auto Preparation = Durin::FRenderResourcePreparation::Create();
 	bool Pending = false;
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 	do
@@ -620,6 +620,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_EQ(CookedTexture->GetResource()->GetTextureRHI_GameThread(), PublishedBeforeFailure);
 	}
 
+	// The preparation handle retains pipeline requests belonging to this RHI device.
+	Preparation = {};
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
 	Durin::FlushRenderingCommands();
 	Durin::MarkAsGarbage(SampleComponent);
@@ -879,7 +881,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Draining->UpdateResource();
 	Draining->UpdateResource();
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+	Durin::ShutdownTaskSystem();
 	EXPECT_FALSE(Draining->HasPendingRenderResourceInitialization());
 	ASSERT_NE(Draining->GetResource(), nullptr);
 	ASSERT_TRUE(Draining->GetResource()->GetTextureRHI_GameThread());
@@ -902,7 +904,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::AddToRoot(Canceled);
 	InstallUpdateInput(*Canceled, std::byte{0x66});
 	Canceled->UpdateResource();
-	Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+	Durin::ShutdownTaskSystem();
 	Durin::FlushRenderingCommands();
 	ASSERT_NE(Canceled->GetResource(), nullptr);
 	ASSERT_TRUE(Canceled->GetResource()->GetTextureRHI_GameThread());

@@ -43,7 +43,7 @@ namespace
 		{
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnsScheduler) Durin::ShutdownTaskScheduler(true);
+			if (bOwnsScheduler) Durin::ShutdownTaskScheduler();
 		}
 
 	private:
@@ -107,7 +107,7 @@ TEST_F(FPackageBulkQualificationTests, FieldBulkClosureMeetsBoundedLooseFixtureB
 	EXPECT_EQ(MetadataReadStats.RequestedBytes, 0u);
 
 	const auto AccessStart = std::chrono::steady_clock::now();
-	const FPackageResourceReadResult LoadedPayload = Loaded->Payload.GetPayload().Wait();
+	const FPackageResourceReadResult LoadedPayload = Loaded->Payload.GetPayload().GetResult();
 	const double AccessMilliseconds = std::chrono::duration<double, std::milli>(
 		std::chrono::steady_clock::now() - AccessStart).count();
 	ASSERT_TRUE(LoadedPayload) << Durin::FormatPackageResourceReadError(LoadedPayload);

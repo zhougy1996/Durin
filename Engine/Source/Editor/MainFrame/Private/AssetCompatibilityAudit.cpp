@@ -287,21 +287,15 @@ namespace Durin
 					Model.State = EAssetCompatibilityAuditState::Cancelled;
 					Model.Failure.clear();
 				}
-				else if (Outcome.GetState() == ETaskState::Succeeded)
+				else
 				{
 					const auto& Summary = Outcome.GetResult();
 					if (Summary.Serial != Serial) return;
 					Model.State = Summary.State;
 					Model.Failure = Summary.Failure;
 				}
-				else
-				{
-					Model.State = EAssetCompatibilityAuditState::Failed;
-					Model.Failure = Outcome.GetDiagnostic();
-					if (Model.Failure.empty()) Model.Failure = "The asset compatibility audit worker failed.";
-				}
 				Model.InvalidatePresentation();
-			}, WorkerTask, Tasks::ETaskThread::GameThread,
+			}, WorkerTask, Tasks::ETaskThread::GameThreadDeferred, ETaskPriority::Normal,
 			Private::FTaskRuntimeAccess::GetAttribution(WorkerTask));
 
 		return true;
@@ -387,18 +381,7 @@ namespace Durin
 			}
 		}
 		if (bPresentationChanged) InvalidatePresentation();
-		const EAssetCompatibilityAuditState PriorState = State;
-		if (State == EAssetCompatibilityAuditState::Running && TerminalTask.IsValid() && TerminalTask.IsCompleted())
-		{
-			const FTaskDiagnostics Diagnostics = TerminalTask.GetDiagnostics();
-			if (Diagnostics.State == ETaskState::Failed)
-			{
-				State = EAssetCompatibilityAuditState::Failed;
-				Failure = Diagnostics.Diagnostic;
-			}
 
-		}
-		if (State != PriorState) InvalidatePresentation();
 	}
 
 	auto FAssetCompatibilityAuditModel::Reconcile(

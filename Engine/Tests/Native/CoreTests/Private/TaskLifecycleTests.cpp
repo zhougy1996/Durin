@@ -10,7 +10,7 @@ namespace Durin
 		constexpr uint32 Depth = 2048;
 		std::atomic<uint32> Retired = 0;
 		struct FOwner { std::atomic<uint32>& Count; ~FOwner() { ++Count; } };
-		Tasks::FTaskEvent Gate("NestedChainGate", false);
+		Tasks::FTaskEvent Gate("NestedChainGate");
 		Tasks::FTask Current = Gate;
 		for (uint32 Index = 0; Index < Depth; ++Index)
 		{
@@ -22,8 +22,8 @@ namespace Durin
 		EXPECT_FALSE(Current.IsCompleted());
 		// Bodies may release captures before their nested completion dependencies.
 		Gate.Trigger();
-		EXPECT_EQ(Current.WaitDetailed().TaskState, ETaskState::Succeeded);
-		ShutdownTaskScheduler(false);
+		EXPECT_TRUE(Current.Wait());
+		ShutdownTaskScheduler();
 		EXPECT_EQ(Retired.load(), Depth);
 	}
 
@@ -40,7 +40,7 @@ namespace Durin
 	TEST_F(FTaskCloseTests, VoidTasksPublishOnlyAfterCaptureAndNestedRetirement)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent Gate("VoidNestedGate", false);
+		Tasks::FTaskEvent Gate("VoidNestedGate");
 		auto Capture = std::make_shared<int>(42);
 		std::weak_ptr<int> WeakCapture = Capture;
 		auto Parent = Tasks::LaunchTask("VoidParent", [Capture = std::move(Capture), Gate] { Tasks::AddNested(Gate); });
@@ -50,24 +50,18 @@ namespace Durin
 		Barrier.Wait();
 		EXPECT_FALSE(Parent.IsCompleted());
 		Gate.Trigger();
-		EXPECT_EQ(Parent.WaitDetailed().TaskState, ETaskState::Succeeded);
+		EXPECT_TRUE(Parent.Wait());
 		EXPECT_TRUE(WeakCapture.expired());
 	}
 
-	TEST_F(FTaskCloseTests, VoidTasksPreserveProducerOutcomes)
+	TEST_F(FTaskCloseTests, VoidTaskCompletesAfterItsPrerequisite)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		for (auto Outcome : {ETaskState::Succeeded, ETaskState::Failed, ETaskState::Canceled})
-		{
-			Tasks::FTaskEvent Ready("VoidOutcome", false);
-			auto Task = Tasks::LaunchTask("VoidOutcomeTask", [Outcome] {
-				if (Outcome == ETaskState::Failed) throw std::runtime_error("void task failure");
-				if (Outcome == ETaskState::Canceled) Private::FTaskRuntimeAccess::SetCurrentCanceledOutcome();
-			}, Ready);
-			EXPECT_FALSE(Task.IsCompleted());
-			Ready.Trigger();
-			EXPECT_EQ(Task.WaitDetailed().TaskState, Outcome);
-		}
+		Tasks::FTaskEvent Ready("VoidOutcome");
+		auto Task = Tasks::LaunchTask("VoidOutcomeTask", [] {}, Ready);
+		EXPECT_FALSE(Task.IsCompleted());
+		Ready.Trigger();
+		EXPECT_TRUE(Task.Wait());
 	}
 
 	TEST_F(FTaskCloseTests, ClosedAdmissionDispatchesEventPublicationAndJoinsDroppedProducerCaptures)
@@ -92,7 +86,7 @@ namespace Durin
 				Release.Trigger();
 			}, Signal, Tasks::ETaskThread::GameThread);
 		Started.Wait(); Producer = {};
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 		EXPECT_TRUE(Retired.load());
 		EXPECT_TRUE(Publication.IsCompleted());
 		const auto Diagnostics = GetTaskSchedulerDiagnostics();
@@ -109,12 +103,12 @@ namespace Durin
 		struct FOwner { std::atomic<uint32>& Count; ~FOwner() { ++Count; } };
 		auto Seed = Tasks::LaunchTask("OwnedSeed", [&] { return std::make_shared<FOwner>(Retired); });
 		auto Published = Tasks::LaunchTask("RetainView", [Seed] { return Seed.GetResult(); }, Seed);
-		ASSERT_EQ(Published.WaitDetailed().TaskState, ETaskState::Succeeded);
+		ASSERT_TRUE(Published.Wait());
 		auto View = Published.GetResult();
 		ASSERT_TRUE(View);
 		Tasks::FTask Retained = Seed;
 		Seed = {}; Published = {};
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		EXPECT_EQ(Retired.load(), 0u);
 		Retained = {};
 		EXPECT_EQ(Retired.load(), 0u);
@@ -126,7 +120,7 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		constexpr uint32 Count = 4096;
-		Tasks::FTaskEvent Gate("WideGate", false);
+		Tasks::FTaskEvent Gate("WideGate");
 		FThreadEvent Registered;
 		std::atomic<uint32> Runs = 0;
 		std::vector<Tasks::FTask> Children;
@@ -140,14 +134,14 @@ namespace Durin
 		const bool bRegistered = Registered.WaitFor(5);
 		Gate.Trigger();
 		EXPECT_TRUE(bRegistered);
-		EXPECT_EQ(Parent.WaitDetailed().TaskState, ETaskState::Succeeded);
+		EXPECT_TRUE(Parent.Wait());
 		EXPECT_EQ(Runs.load(), Count);
 	}
 
 	TEST_F(FTaskCloseTests, PreparedDependenciesDrainAfterProducersStop)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 2, .TaskWarningThreshold = 32}));
-		Tasks::FTaskEvent Gate("PreparationCloseGate", false);
+		Tasks::FTaskEvent Gate("PreparationCloseGate");
 		FThreadEvent Start;
 		std::atomic<uint32> Ready = 0, Accepted = 0, Runs = 0;
 		std::array<std::thread, 4> Producers;
@@ -170,13 +164,13 @@ namespace Durin
 		Start.Trigger();
 		Gate.Trigger();
 		for (auto& Producer : Producers) Producer.join();
-		ShutdownTaskScheduler(true);
+		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), Accepted.load());
 		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 		// Reusing the event in another lifetime also exercises completed-node
 		// registration after all speculative reservations have been rolled back.
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		EXPECT_EQ(Tasks::LaunchTask("AfterPreparedClose", [] {}, Gate).WaitDetailed().TaskState, ETaskState::Succeeded);
+		EXPECT_TRUE(Tasks::LaunchTask("AfterPreparedClose", [] {}, Gate).Wait());
 	}
 
 	TEST_F(FTaskCloseTests, CombinedWaitInspectionPreservesCyclePrecedenceAndClosedRequirements)
@@ -184,30 +178,30 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent ClosedUnknown("ClosedUnknown");
 		ClosedUnknown.Trigger();
-		Tasks::FTaskEvent Gate("KnownProgress", false);
+		Tasks::FTaskEvent Gate("KnownProgress");
 		Tasks::FTask Tail = Gate;
 		for (uint32 Index = 0; Index < 128; ++Index)
 			Tail = Tasks::LaunchTask("SharedInspectionGraph", [] {}, Tasks::Prerequisites(Tail, ClosedUnknown));
 		auto Observer = Tasks::LaunchTask("CheckClosedRequirements", [&] {
-			EXPECT_EQ(Tail.WaitDetailed(0.001).WaitStatus, ETaskWaitStatus::TimedOut);
+			EXPECT_FALSE(Tail.Wait(0.001));
 			Gate.Trigger();
-			EXPECT_EQ(Tail.WaitDetailed().TaskState, ETaskState::Succeeded);
 		});
 		Observer.Wait();
+		EXPECT_TRUE(Tail.Wait(2));
 
-		Tasks::FTaskEvent Unknown("PendingUnknown");
-		Tasks::FTaskEvent Cycle("CycleAndUnknown", false);
-		FThreadEvent Bound;
-		auto Parent = Tasks::LaunchTask("CyclePrecedence", [&] {
-			Bound.Wait();
-			EXPECT_EQ(Cycle.WaitDetailed().WaitStatus, ETaskWaitStatus::DependencyCycle);
-		});
-		Cycle.AddPrerequisites(Tasks::Prerequisites(Parent, Unknown));
-		Cycle.Trigger();
-		Bound.Trigger();
-		Parent.Wait();
-		Unknown.Trigger();
-		EXPECT_TRUE(Cycle.IsCompleted());
+		EXPECT_DEATH({
+			Tasks::FTaskEvent Unknown("PendingUnknown");
+			Tasks::FTaskEvent Cycle("CycleAndUnknown");
+			FThreadEvent Bound;
+			auto Parent = Tasks::LaunchTask("CyclePrecedence", [&] {
+				Bound.Wait();
+				Cycle.Wait(2);
+			});
+			Cycle.AddPrerequisites(Tasks::Prerequisites(Parent, Unknown));
+			Cycle.Trigger();
+			Bound.Trigger();
+			Parent.Wait();
+		}, "Task wait would create a dependency cycle");
 	}
 
 	TEST_F(FTaskCloseTests, CancellationRequestsPreserveDependenciesBodiesAndResults)
@@ -217,7 +211,7 @@ namespace Durin
 		{
 			Tasks::FCancellationToken Cancellation;
 			if (Shared) Cancellation.Cancel();
-			Tasks::FTaskEvent Gate("CanceledPrerequisiteGate", false);
+			Tasks::FTaskEvent Gate("CanceledPrerequisiteGate");
 			uint32 Runs = 0;
 			auto Task = Tasks::LaunchTask("CooperativeRoot", [&]() {
 			const auto& Token = Cancellation;
@@ -227,7 +221,7 @@ namespace Durin
 			}, Gate);
 			if (!Shared) Cancellation.Cancel();
 			EXPECT_FALSE(Task.IsCompleted());
-			EXPECT_EQ(Task.WaitDetailed(0).WaitStatus, ETaskWaitStatus::TimedOut);
+			EXPECT_FALSE(Task.Wait(0));
 			EXPECT_EQ(Runs, 0u);
 			Tasks::FCancellationToken IndependentCancellation;
 			auto Next = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [Task, &IndependentCancellation]() {
@@ -239,7 +233,7 @@ namespace Durin
 			Gate.Trigger();
 			EXPECT_EQ(Next.GetResult(), 43);
 			EXPECT_EQ(Runs, 1u);
-			EXPECT_EQ(Task.GetState(), ETaskState::Succeeded);
+			EXPECT_TRUE(Task.IsCompleted());
 			EXPECT_EQ(*Task.GetResult(), 42);
 		}
 	}
@@ -247,7 +241,7 @@ namespace Durin
 	TEST_F(FTaskCloseTests, NestedParentRetainsItsValueUntilChildCompletes)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent Gate("CooperativeNestedGate", false);
+		Tasks::FTaskEvent Gate("CooperativeNestedGate");
 		FThreadEvent BodyFinished;
 		auto Parent = Tasks::LaunchTask("CooperativeNestedParent", [&] {
 			Tasks::AddNested(Gate);
@@ -259,7 +253,7 @@ namespace Durin
 		EXPECT_FALSE(Parent.IsCompleted());
 		Gate.Trigger();
 		EXPECT_EQ(*Parent.GetResult(), 17);
-		EXPECT_EQ(Parent.GetState(), ETaskState::Succeeded);
+		EXPECT_TRUE(Parent.IsCompleted());
 	}
 
 	TEST_F(FTaskCloseTests, ExplicitCancellationBeforeShutdownDrainsAcceptedWorkerAndDeferredBodies)
@@ -286,10 +280,10 @@ namespace Durin
 			EXPECT_TRUE(Token.IsCanceled()); ++Runs;
 		}, Tasks::Prerequisites(Deferred));
 		TestCancellation.Cancel();
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 		EXPECT_EQ(Runs, 2u);
 		for (Tasks::FTask Task : {Tasks::FTask(Running), Tasks::FTask(Deferred), Tasks::FTask(Dependent)})
-			EXPECT_EQ(Task.GetState(), ETaskState::Succeeded);
+			EXPECT_TRUE(Task.IsCompleted());
 		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 	}
 
@@ -298,9 +292,9 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (bool ChildFirst : {false, true})
 		{
-			Tasks::FTaskEvent Outer("MixedDependencyTarget", false);
-			Tasks::FTaskEvent Gate("MixedDependencyGate", false);
-			Tasks::FTaskEvent ChildGate("MixedChildGate", false);
+			Tasks::FTaskEvent Outer("MixedDependencyTarget");
+			Tasks::FTaskEvent Gate("MixedDependencyGate");
+			Tasks::FTaskEvent ChildGate("MixedChildGate");
 			std::weak_ptr<int> Weak;
 			{
 				auto Value = std::make_shared<int>(42);
@@ -310,7 +304,7 @@ namespace Durin
 				Outer.AddPrerequisites(Child);
 				if (ChildFirst) Outer.AddPrerequisites(Gate);
 				ChildGate.Trigger();
-				ASSERT_EQ(Child.WaitDetailed().TaskState, ETaskState::Succeeded);
+				ASSERT_TRUE(Child.Wait());
 			}
 			EXPECT_FALSE(Weak.expired());
 			auto Waiter = Tasks::LaunchTask("MixedDependencyWaiter", [&] {
@@ -329,13 +323,13 @@ namespace Durin
 	}
 
 
-	TEST_F(FTaskCloseTests, NodeNotificationsRevisitBlockedNestedGraphs)
+	TEST_F(FTaskCloseTests, ConsumedDependenciesNeedExecutorProgress)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (bool NestedParent : {false, true})
 		{
-			Tasks::FTaskEvent Gate("ReadinessGate", false);
-			Tasks::FTaskEvent Event("NestedWaitTarget", false);
+			Tasks::FTaskEvent Gate("ReadinessGate");
+			Tasks::FTaskEvent Event("NestedWaitTarget");
 			auto Child = Tasks::LaunchTask("LateReadyChild", [] {}, Tasks::Prerequisites(Gate));
 			Tasks::FTask Target;
 			if (NestedParent)
@@ -350,20 +344,20 @@ namespace Durin
 			Event.Trigger();
 			FThreadEvent Waiting;
 			auto Waiter = Tasks::LaunchTask("OnlyWorkerNodeWaiter", [&] {
-				// This first wait expires with dependencies still blocked. Its signal
-				// must not keep the next wait alive or hide the later ready transition.
-				EXPECT_EQ(Target.WaitDetailed(0.005).WaitStatus, ETaskWaitStatus::TimedOut);
+				// Neither wait can claim a consumed child when its gate opens.
+				EXPECT_FALSE(Target.Wait(0.005));
 				Waiting.Trigger();
-				EXPECT_EQ(Target.WaitDetailed(2).TaskState, ETaskState::Succeeded);
+				EXPECT_FALSE(Target.Wait(0.05));
 			});
 			EXPECT_TRUE(Waiting.WaitFor(1));
 			std::atomic<bool> UnrelatedRan = false;
 			auto Unrelated = Tasks::LaunchTask("UnrelatedReadyNode", [&] { UnrelatedRan = true; });
 			EXPECT_FALSE(UnrelatedRan.load());
 			Gate.Trigger();
-			EXPECT_EQ(Waiter.WaitDetailed(3).TaskState, ETaskState::Succeeded);
+			EXPECT_TRUE(Waiter.Wait(3));
+			EXPECT_TRUE(Target.Wait(2));
 			EXPECT_TRUE(Child.IsCompleted());
-			EXPECT_EQ(Unrelated.WaitDetailed(1).TaskState, ETaskState::Succeeded);
+			EXPECT_TRUE(Unrelated.Wait(1));
 		}
 	}
 
@@ -372,7 +366,7 @@ namespace Durin
 		constexpr uint32 Count = 8192;
 		std::vector<Tasks::FTaskEvent> Events;
 		Events.reserve(Count);
-		for (uint32 Index = 0; Index < Count; ++Index) Events.emplace_back("DeepClose", false);
+		for (uint32 Index = 0; Index < Count; ++Index) Events.emplace_back("DeepClose");
 		for (uint32 Index = 0; Index + 1 < Count; ++Index)
 		{
 			Events[Index].AddPrerequisites(Events[Index + 1]);

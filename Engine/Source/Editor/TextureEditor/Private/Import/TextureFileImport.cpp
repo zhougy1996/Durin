@@ -166,8 +166,7 @@ namespace Durin::TextureEditor
 				DiskSave = SavePackageAsync(Package);
 			}
 			if (!DiskSave.IsCompleted()) return;
-			const auto Saved = DiskSave.GetState() == ETaskState::Succeeded ? DiskSave.GetResult()
-				: FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::IoError, "Save task failed or was canceled."}};
+			const auto Saved = DiskSave.GetResult();
 			DiskSave = {};
 			const auto Filename = Files[Next];
 			double SaveMilliseconds = 0;

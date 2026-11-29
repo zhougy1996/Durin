@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-11-28
 
 ## Ownership and Entry Points
 
@@ -110,22 +110,14 @@ publication/finalization or rollback boundary. A late cancellation does not undo
 committed bytes. `SaveAsync` returns the actual typed GameThread publication task.
 Its body checks the caller token and its own cancellation request, performs the
 domain commit/cancel, releases operation captures and returns the save result.
-A successful task may therefore contain a domain `Cancelled` result. Publication
-exceptions remain task failures. Dropped handles leave admitted work tracked.
-Publication and abandonment are separate callbacks. The publication callback alone
-produces the typed result; handled I/O failure or cancellation still runs that body.
-If it throws, GameThread invokes abandonment once and preserves the original task
-failure even if abandonment also throws. If the body never runs, the owner invokes
-abandonment only after both I/O and publication are terminal. It never reruns the
-publication callback or manufactures a result for a failed task. Rejected admission
-invokes neither callback and releases setup captures on GameThread.
+A completed task may contain a domain error or cancellation. The publication callback
+uses the staging result and the cancellation request to decide whether to commit.
+An escaping exception is fatal. Rejected admission releases setup captures on GameThread.
+Dropped handles leave admitted work tracked.
 The real I/O task owns and releases its write closure on the I/O thread; owner
 records retain only task handles, accounting and the GameThread cleanup hook.
-Callers must keep object-affine ownership in publication/abandonment captures,
-separately from I/O-only payloads. On a running publication path, both sets of
-callback captures retire before terminal notification. Owner retirement consumes
-the remaining cleanup hook before removing accounting. No Core external-result
-adapter is used.
+The publication callback owns object-affine captures and releases them on GameThread
+inside the publication scope.
 Submission and drain from within publication/cleanup are rejected. A terminal
 observer runs after the publication body and its operation captures have retired;
 new submissions still obey owner capacity and the active drain guard.
@@ -143,27 +135,26 @@ rejected decision and cannot start a destructive write.
 
 `DPackage::HasAsyncFileWrites()` reports disk work only, including protected
 staging. `WaitForAsyncFileWrites()` snapshots admitted disk tasks and waits that
-cutoff, returning `FTaskWaitResult`; it does not publish, pump GameThread or wait
-for later submissions. Domain I/O errors remain in typed save results,
-independently of the worker task state. Ordinary Task waits never pump;
-a GameThread wait on an unfinished final save task is unsupported.
+cutoff. It returns after those tasks retire and returns immediately for an empty cutoff.
+A write callback that waits for itself triggers the Core task wait contract diagnostic. Publication and later submissions are outside this wait.
+Domain I/O errors remain in typed save results,
+independently of the worker task state. GameThread can wait directly on a final
+save task and execute its publication once the disk prerequisite retires.
 
 Headless hosts initialize the deferred executor and explicitly call GameThread
 `DPackage::DrainAsyncSaves(OutError)` to finish a submission cutoff through publication.
 It returns `bool` with an optional owning diagnostic; it has no write-effect
 state or recovery-file report.
-Drain waits its cutoff's I/O, then explicitly pumps deferred work until every
-publication task is terminal, and reaps owner records. It can execute unrelated
-deferred callbacks; recursive drain and new save admission are rejected for the
-duration. Calling drain from an already-running deferred callback returns Busy
-when publication would require recursive pumping. Ordinary Task waits still do
-not pump GameThread.
+Drain waits its cutoff's I/O, waits each publication directly, then reaps owner
+records. Unrelated queued callbacks remain pending. Save admission and recursive
+drain return Busy during drain. A GameThread queue callback also receives Busy
+if its cutoff still has a pending publication.
 This drain reports host-drain success, not aggregate save-domain success; inspect
 individual results. It rejects reentrant publication callbacks. Shutdown closes
 admission, drains saves and diagnostics, then tears down resources, objects,
 modules and the task system. Engine shutdown and the CoreDObject module teardown
 boundary perform this drain; standalone owners must drain before shutting down
-the scheduler. The owner reaps terminal publications and performs discarded-task cleanup on
+the scheduler. The owner reaps terminal publications and releases retained operation captures on
 host ticks or drain, so object-affine save captures remain owned until GameThread retirement.
 
 `FPackageSaveOperation` remains a lower-level staged coordinator for file-only

@@ -60,7 +60,7 @@ namespace Durin::StaticMeshPrivate
 					|| std::ranges::find(Inputs, ReconciliationReference(ReconciliationHash)) == Inputs.end())
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				auto Payload = Geometry.GetPayload().Wait();
+				auto Payload = Geometry.GetPayload().GetResult();
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (!Payload) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Payload->GetSize() != Geometry.GetPayloadSize() || Payload->GetSize() > MaximumStaticMeshSourceBytes

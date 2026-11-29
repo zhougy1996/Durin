@@ -314,7 +314,7 @@ and temporary probes when individual task correlation is needed.
 
 While connected, the engine frame boundary publishes at most ten samples per
 second of four fixed plots per registered pair:
-`QueueDepth`, `Running`, `Rejected`, and `PayloadBytes`, under
+`QueueDepth`, `Running`, `Completed`, and `PayloadBytes`, under
 `Tasks.<Owner>.<Category>.<Measurement>`. Plot names are built once from the
 bounded attribution registry. Dynamic task names, asset paths, ids, and request
 values never create plots or source locations. Scope ids likewise never create

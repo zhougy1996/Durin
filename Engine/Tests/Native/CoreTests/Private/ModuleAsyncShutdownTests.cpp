@@ -10,7 +10,7 @@ namespace Durin
 		class FTaskSystemGuard
 		{
 		public:
-			~FTaskSystemGuard() { ShutdownTaskScheduler(false); }
+			~FTaskSystemGuard() { ShutdownTaskScheduler(); }
 		};
 
 		class FModuleWithWorker final : public IModuleInterface
@@ -34,7 +34,7 @@ namespace Durin
 			auto CancelAndWait() -> void
 			{
 				Cancellation.Cancel();
-				if (Worker.IsValid()) require(Worker.WaitDetailed().WaitStatus == ETaskWaitStatus::Completed);
+				Worker.Wait();
 				Worker = {};
 			}
 		private:

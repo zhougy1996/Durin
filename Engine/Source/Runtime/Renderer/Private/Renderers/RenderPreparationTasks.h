@@ -19,6 +19,7 @@ namespace Durin::RendererPrivate
 		if (Count != 0 && bAllowTasks && IsTaskSchedulerRunning())
 		{
 			constexpr size_t MaxTasks = 8;
+			std::array<bool, MaxTasks> Retry{};
 			struct FPendingRanges
 			{
 				std::array<Tasks::FTask, MaxTasks> Handles;
@@ -38,15 +39,18 @@ namespace Durin::RendererPrivate
 			};
 			for (size_t Index = 0; Index < TaskCount; ++Index)
 			{
-				Pending.Handles[Index] = Tasks::LaunchTask(Name, [RunBatch, Index] { RunBatch(Index); });
+				Pending.Handles[Index] = Tasks::LaunchTask(Name, [RunBatch, Index, &Retry] {
+					try { RunBatch(Index); }
+					catch (...) { Retry[Index] = true; }
+				});
 			}
 			const auto Handles = std::span(Pending.Handles).first(TaskCount);
-			require(Tasks::Wait(Handles));
+			Tasks::Wait(Handles);
 			Pending.bJoined = true;
 			bool bRetried = false;
 			for (size_t Index = 0; Index < TaskCount; ++Index)
 			{
-				if (Handles[Index].GetState() == ETaskState::Succeeded) continue;
+				if (!Retry[Index]) continue;
 				RunBatch(Index);
 				bRetried = true;
 			}

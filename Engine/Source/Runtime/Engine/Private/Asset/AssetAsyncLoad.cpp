@@ -544,8 +544,6 @@ namespace Durin
 				FAsyncPackageInputs Inputs;
 				if (Finished->Cancellation.IsCanceled())
 					Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::Cancelled, "Async package read cancellation was requested."});
-				else if (Finished->Read.GetState() != ETaskState::Succeeded)
-					Result = std::unexpected(Durin::UnifiedError::FError{Finished->Read.GetState() == ETaskState::Canceled ? AssetLoadErrors::Cancelled : PackageReadErrors::IoError, "Async package read did not succeed."});
 				else Inputs = std::move(Finished->Read.GetResult());
 				if (Result && Finished->Revision != GetAssetCatalogRevision())
 					Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Asset catalog changed during async loading; retry the request."});

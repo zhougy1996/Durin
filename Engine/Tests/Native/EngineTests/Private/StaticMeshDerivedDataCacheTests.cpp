@@ -269,7 +269,7 @@ TEST(FStaticMeshLODTests, SourceRoundTripsEveryLODAndRejectsInvalidReplacementAt
 	EXPECT_FALSE(Source.InitializeLODs({}));
 	EXPECT_FALSE(Source.InitializeLODs(std::vector<FMeshDescription>(9, MakeResidencyGeometry())));
 	EXPECT_EQ(Source.GetIdentity(), Identity);
-	const auto Payload = Source.GetGeometryBulk().GetPayload().Wait();
+	const auto Payload = Source.GetGeometryBulk().GetPayload().GetResult();
 	ASSERT_TRUE(Payload);
 	FByteBuffer Corrupt(Payload->GetBytes().begin(), Payload->GetBytes().end());
 	WriteU32(Corrupt, 4, 9);
@@ -1058,7 +1058,7 @@ namespace
 		-> std::shared_ptr<FResidencyReadProbe>
 	{
 		const auto& Bulk = Source.GetGeometryBulk();
-		auto Resource = std::make_shared<FResidencyReadProbe>(Bulk.GetPayload().Wait().value(), bFail);
+		auto Resource = std::make_shared<FResidencyReadProbe>(Bulk.GetPayload().GetResult().value(), bFail);
 		Durin::FEditorBulkData Attached;
 		std::string Error;
 		{
@@ -1283,7 +1283,7 @@ TEST(FStaticMeshSourceResidencyTests, MalformedCanonicalBytesNeverPublishPartial
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	const auto Payload = Source.GetGeometryBulk().GetPayload().Wait();
+	const auto Payload = Source.GetGeometryBulk().GetPayload().GetResult();
 	const FByteBuffer Original(Payload->begin(), Payload->end());
 	ASSERT_EQ(Original.size(), 195u);
 	for (uint32 Case = 0; Case < 6; ++Case)
@@ -2471,7 +2471,7 @@ TEST(FStaticMeshSourceResidencyTests, TypedReadFailureOwnsCauseAndRejectedIndex)
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 1u);
 
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	const auto Payload = Source.GetGeometryBulk().GetPayload().Wait();
+	const auto Payload = Source.GetGeometryBulk().GetPayload().GetResult();
 	FByteBuffer Bytes(Payload->begin(), Payload->end());
 	WriteU32(Bytes, Bytes.size() - 4, 99);
 	ASSERT_TRUE(GetReflectedSourceBulk(Source).UpdatePayload(Bytes));
@@ -3833,7 +3833,7 @@ TEST(FAssetBuildSchedulerTests, NestedDependencyRetainsRetirementButReleasesExec
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FAssetBuildScheduler Scheduler(2, 100);
-	Tasks::FTaskEvent Dependency("AssetBudget.DdcRetirement", false);
+	Tasks::FTaskEvent Dependency("AssetBudget.DdcRetirement");
 	FThreadEvent BodyExited;
 	Tasks::FTask Task;
 	struct FRelease
@@ -3863,7 +3863,7 @@ TEST(FAssetBuildSchedulerTests, NestedDependencyRetainsRetirementButReleasesExec
 	Scheduler.Pump();
 	EXPECT_EQ(Resumed, 0u);
 	Release.Trigger();
-	ASSERT_EQ(Task.WaitDetailed().WaitStatus, ETaskWaitStatus::Completed);
+	ASSERT_TRUE(Task.Wait());
 	Scheduler.Pump();
 	EXPECT_EQ(Resumed, 0u); // Retirement is ready, but CPU consumption must reacquire memory.
 	BlockingCpu.reset();
@@ -3877,7 +3877,7 @@ TEST(FAssetBuildSchedulerTests, ExplicitCancellationKeepsMemoryUntilCooperativeE
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FAssetBuildScheduler Scheduler(2, 100);
-	Tasks::FTaskEvent Prerequisite("AssetBudget.BlockedEntry", false);
+	Tasks::FTaskEvent Prerequisite("AssetBudget.BlockedEntry");
 	struct FRelease { Tasks::FTaskEvent& Event; ~FRelease() { Event.Trigger(); } } Release{Prerequisite};
 	Tasks::FTask Task;
 	Tasks::FCancellationToken Cancellation;
@@ -3890,11 +3890,11 @@ TEST(FAssetBuildSchedulerTests, ExplicitCancellationKeepsMemoryUntilCooperativeE
 	});
 	EXPECT_EQ(Scheduler.GetScheduledMemory(), 100u);
 	Cancellation.Cancel();
-	EXPECT_EQ(Task.WaitDetailed(0).WaitStatus, ETaskWaitStatus::TimedOut);
+	EXPECT_FALSE(Task.Wait(0));
 	EXPECT_FALSE(Entered);
 	EXPECT_EQ(Scheduler.GetScheduledMemory(), 100u);
 	Prerequisite.Trigger();
-	EXPECT_EQ(Task.WaitDetailed().TaskState, ETaskState::Succeeded);
+	EXPECT_TRUE(Task.Wait());
 	EXPECT_TRUE(Entered);
 	EXPECT_EQ(Scheduler.GetScheduledMemory(), 0u);
 	uint32 Launched = 0;

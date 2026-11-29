@@ -73,8 +73,6 @@ namespace Durin
 			++SavePublicationDepth;
 		}
 		auto EndAsyncSavePublication() -> void { check(IsInGameThread() && SavePublicationDepth != 0); --SavePublicationDepth; }
-		auto ReportAsyncSaveAbandonmentException() -> void
-		{ DURIN_ERROR("Async save abandonment threw an exception."); }
 
 		auto SubmitAsyncSaveTask(uint64 Bytes, std::function<void()> Write,
 			FAsyncSavePublicationFactory MakePublication, std::function<void()> Cleanup) -> std::expected<void, UnifiedError::FError>
@@ -91,10 +89,7 @@ namespace Durin
 			try
 			{
 				Save->Disk = Tasks::LaunchTask("Package.SaveIO", [Save, WriteBody] {
-						if (!Save->bAdmitted) {
-							Private::FTaskRuntimeAccess::SetCurrentCanceledOutcome();
-							return;
-						}
+						if (!Save->bAdmitted) return;
 						auto Invoke = std::exchange(*WriteBody, {});
 						Invoke();
 					}, Gate, Tasks::ETaskThread::BlockingIO);
@@ -141,17 +136,10 @@ namespace Durin
 		for (const auto& Save : SnapshotSaves()) if (!Save->Disk.IsCompleted()) return true;
 		return false;
 	}
-	auto DPackage::WaitForAsyncFileWrites() -> FTaskWaitResult
+	auto DPackage::WaitForAsyncFileWrites() -> void
 	{
-		ETaskState State = ETaskState::Succeeded;
 		for (const auto& Save : SnapshotSaves())
-		{
-			auto Result = Save->Disk.WaitDetailed();
-			if (Result.WaitStatus != ETaskWaitStatus::Completed) return Result;
-			if (Result.TaskState == ETaskState::Failed) State = ETaskState::Failed;
-			else if (Result.TaskState == ETaskState::Canceled && State != ETaskState::Failed) State = ETaskState::Canceled;
-		}
-		return {ETaskWaitStatus::Completed, State};
+			Save->Disk.Wait();
 	}
 	auto DPackage::DrainAsyncSaves(std::optional<UnifiedError::FError>* OutError) -> bool
 	{
@@ -164,20 +152,14 @@ namespace Durin
 		struct FScope { ~FScope() { bDrainingSaves = false; } } Scope;
 		const auto Cutoff = SnapshotSaves();
 		for (const auto& Save : Cutoff)
-			if (!Save->Disk.Wait())
-				return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Save I/O wait is unsupported on this thread."});
+			Save->Disk.Wait();
 		for (const auto& Save : Cutoff)
 		{
-			while (!Save->Publication.IsCompleted())
-			{
-				const auto Before = GetGameThreadDeferredWorkQueueDiagnostics();
-				if (!Before.bInstalled) return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Save publication executor is unavailable."});
-				const auto Pumped = PumpGameThreadDeferredWork({.MaxCallbacks = 1});
-				if (!Pumped.ExecutedCallbacks && !Pumped.TerminalEntriesSkipped
-					&& GetGameThreadDeferredWorkQueueDiagnostics().ReentrantPumpCount != Before.ReentrantPumpCount)
-					return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Cannot drain saves from a deferred callback."});
-				if (!Pumped.ExecutedCallbacks && !Pumped.TerminalEntriesSkipped) std::this_thread::yield();
-			}
+			if (IsProcessingGameThreadTasks() && !Save->Publication.IsCompleted())
+				return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Cannot drain pending save publications from a GameThread callback."});
+			// The timed overload uses targeted retraction even with an infinite deadline.
+			// A save drain must keep unrelated named-thread work queued.
+			Save->Publication.Wait(std::numeric_limits<double>::infinity());
 		}
 		PackageSavePrivate::PollAsyncSaves();
 		return true;
@@ -316,11 +298,6 @@ namespace Durin
 		auto FinishFailure = [&](FPackageWriteResult Result) {
 			Data.Cleanup(); Data.Result = Result; return Result;
 		};
-		if (Data.Worker.IsValid())
-		{
-			if (Data.Worker.GetState() != ETaskState::Succeeded)
-				return FinishFailure(Fail(PackageSaveErrors::IoError, "Staging task did not succeed."));
-		}
 		if (Data.StagingError) return FinishFailure(FPackageWriteResult{.Error = Data.StagingError});
 		if (Data.Package->GetPackagePathIdentity() != Data.Identity)
 			return FinishFailure(Fail(PackageSaveErrors::StaleData, "Package changed while saving."));
@@ -395,13 +372,12 @@ namespace Durin
 		if (!Operation) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Error)});
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FPackageWriteResult>(Operation->GetDetachedBytes(),
 			[Operation] { Operation->StageDetached(); },
-			[Operation, IsCancellationRequested = Options.IsCancellationRequested](bool bSucceeded) mutable {
+			[Operation, IsCancellationRequested = Options.IsCancellationRequested]() mutable {
 				const bool bCancelled = IsCancellationRequested && IsCancellationRequested();
-				auto Result = !bSucceeded || bCancelled ? Operation->Cancel() : Operation->Complete();
-				if (!bSucceeded) Result = Fail(PackageSaveErrors::IoError, "Package I/O task did not succeed.");
+				auto Result = bCancelled ? Operation->Cancel() : Operation->Complete();
 				Operation.reset();
 				return Result;
-			}, [Operation] { (void)Operation->Cancel(); });
+			});
 		if (!Submitted) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Submitted.error())});
 		return std::move(*Submitted);
 	}

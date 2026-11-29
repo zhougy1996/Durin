@@ -586,7 +586,7 @@ namespace Durin
 			std::vector<FSharedByteBuffer> Buffers;
 			for (const auto& Read : Reads)
 			{
-				auto Result = Read.Wait();
+				auto Result = Read.GetResult();
 				if (!Result)
 				{
 					if (Result.error().Status == EPackageResourceReadStatus::Cancelled) Cancellation.Cancel();
@@ -607,9 +607,6 @@ namespace Durin
 		}
 		if (Phase == EPhase::Working && Task.IsCompleted())
 		{
-			if (Task.GetState() == ETaskState::Canceled) Cancellation.Cancel();
-			else if (Task.GetState() != ETaskState::Succeeded)
-				Error = {.Code = ECookedMeshLoadError::Task, .Diagnostic = Task.GetDiagnostic()};
 			Complete();
 		}
 	}

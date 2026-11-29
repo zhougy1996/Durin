@@ -149,8 +149,8 @@ namespace Durin::ContentBrowser::Private
 		// The model alone consumes these move-only results after worker completion.
 		std::shared_ptr<Tasks::FCancellationToken> ItemsCancellation = std::make_shared<Tasks::FCancellationToken>();
 		std::shared_ptr<Tasks::FCancellationToken> TreeCancellation = std::make_shared<Tasks::FCancellationToken>();
-		Tasks::TTask<std::unique_ptr<FContentBrowserItemsCapture>> ItemsTask;
-		Tasks::TTask<std::unique_ptr<FContentBrowserDirectorySnapshot>> TreeTask;
+		Tasks::TTask<std::expected<std::unique_ptr<FContentBrowserItemsCapture>, std::string>> ItemsTask;
+		Tasks::TTask<std::expected<std::unique_ptr<FContentBrowserDirectorySnapshot>, std::string>> TreeTask;
 		std::string ActiveTreeDirectory;
 
 		std::shared_ptr<const FContentBrowserItemRecords> PublishedSnapshot =

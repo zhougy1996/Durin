@@ -22,8 +22,12 @@ their task handles and completion events, stop their own producer admission,
 then cancel/wait the accepted work before releasing captures or resource state.
 There is no general task-group or group-join facade.
 Pass `ETaskThread::BlockingIO` to `LaunchTask` to run blocking work on the internal I/O pool.
-Pass `ETaskThread::GameThread` to `LaunchTask` after the callable or its prerequisites,
-before priority and attribution, to enqueue a callback for the next eligible GameThread pump.
+Pass `ETaskThread::GameThread` to `LaunchTask` for a body that requires GameThread affinity.
+GameThread waits may take a ready task from the queue while helping its dependency graph.
+Use `ETaskThread::GameThreadDeferred` for work that must run at a host pump boundary.
+The frame pump serves both targets by priority and original enqueue order within
+each priority, under one frame budget. Affinity waits select from the GameThread
+entries directly, leaving deferred callbacks for the host pump.
 Use `ETaskThread::RenderThread_Local` in the same position for work that must run
 on the rendering thread and can run while it waits for tasks.
 Nested submissions record the executing parent identity.
@@ -54,9 +58,9 @@ and producer throttling belong to resource owners; see
 
 Invalid dependencies/executors and submission after
 closure are programming/lifetime violations. Ordinary construction uses the
-always-enabled `requiref` failure path, including Shipping. Allocation failure
-in scheduler construction/registration/dispatch/result storage is fatal; it is
-not ordinary task failure. Exceptions from user work produce Failed tasks.
+always-enabled `requiref` failure path, including Shipping. Allocation failure and an
+exception escaping a task body are fatal. The executor logs the task name and the
+exception message when available. Operations return recoverable errors in their results.
 
 `Threading/TaskRuntime.h` defines the common task handle, shared result storage,
 wait operations, lifecycle and kernel primitives. The ordinary API
@@ -70,7 +74,7 @@ must settle a domain operation before the task publishes completion.
 
 Accepted waiting/ready nodes remain in scheduler lifetime tracking.
 Worker ready queues and the deferred queue own their callable storage until
-execution or an explicit producer outcome. Cancellation requests do not release
+execution. Cancellation requests do not release
 waiting or ready nodes. There is no untracked overflow queue.
 Pending storage can grow with accepted work; this is not an unlimited-memory
 guarantee. The scheduler does not inspect allocations behind containers or
@@ -110,7 +114,12 @@ histograms or lifetime byte callbacks are maintained. Shared prerequisite result
 are not charged again as continuation payloads. Existing attribution gauges
 distinguish waiting, queued, running and nonterminal nodes and report payload peaks.
 Deferred diagnostics include current/peak retained queue storage, queue depth
-and crossings of configured count/byte thresholds.
+and crossings of configured count/byte thresholds. GameThread enqueue and dequeue
+update these counters under the queue lock. The host pump checks the selected
+entry for terminal state and releases its byte reservation before running the
+callback. Requesting cancellation keeps a pending callback in its original
+position so it can observe the request. Reading diagnostics examines only the
+six priority lane heads to determine the oldest entry.
 Terminal publication removes scheduler tracking exactly once; retained
 terminal handles/results have separate lifetimes.
 
@@ -127,11 +136,11 @@ Construct it with `MaxConcurrency` and an optional priority, then call
 `Push(Name, Callable)` and `Wait(TimeoutSeconds)`. The callable receives a slot
 index in `[0, MaxConcurrency)`, unique among active tasks. Capture cancellation
 tokens explicitly, as for ordinary tasks. Cancellation remains cooperative and
-exceptions use normal task failure.
+an exception escaping a body terminates the process.
 
 Each push creates one scheduler-tracked void task. Ready tasks wait in the
 limiter's FIFO without occupying a worker or allocating another completion task.
-A slot transfers to the next ready task when the callable returns or throws,
+A slot transfers to the next ready task when the callable returns,
 before capture retirement and nested completion. This matches the body-return
 handoff in UE 5.8.0 (CL 53629095), `Tasks/TaskConcurrencyLimiter.h` and
 `Private/Tasks/TaskConcurrencyLimiter.cpp`. Normal task completion and scheduler
@@ -140,15 +149,19 @@ callable concurrency, not queue length or memory. Captures and nested work must
 not keep using a slot's scratch storage after the callable returns. A callable
 must not wait for work queued behind its own slot.
 
-Stop producers before `Wait`. A blocking wait attempts execution across all
-scheduled slots before sleeping on shared work progress; it does not join nested
-completion or capture retirement. UE 5.8's completion event is one-shot, but its
-`Wait` drains current work before checking that event, even after an earlier
-successful wait. Durin likewise checks current work rather than latching success.
-Prefer a fresh limiter for another batch, as UE's public contract recommends.
-Durin retains deadline checks and notification-based sleeping instead of UE 5.8's
-unbounded retraction scan before the timed event wait. Empty and zero-timeout
-waits allocate no waiting state. Own-limiter and rendering-thread waits return false while callable work remains.
+Stop producers before calling `Wait`. Any waiting thread scans the scheduled slots
+and helps execute bodies until the outstanding count reaches zero. This includes
+`Wait(0)`. The timeout applies only to the final wait on the completion event,
+so a running body can hold up even a zero-timeout wait. An empty limiter returns
+immediately. The first wait with outstanding work installs a shared manual-reset
+event. Completion signals it and it stays signaled for the limiter's lifetime.
+Use a fresh limiter for each independently waited batch.
+
+Waiting while the current stack holds a slot in the same limiter deadlocks.
+After a callable returns and releases its slot, its capture destructor may drain
+remaining bodies. On RenderThread the wait leaves
+the render-local queue to its owner loop. Arrange independent progress for any
+render work that a running body synchronously requires.
 Timeouts do not interrupt an executing callable. Destroying the
 limiter does not cancel accepted work: bodies retain its state through capture
 retirement, and
@@ -180,17 +193,19 @@ Ordinary dependencies accept task/event objects directly. Constructing or assign
 a generic `FTask` from an lvalue task/event copies observation; an rvalue transfers
 the execution handle and leaves the source invalid. Moving a complete typed task
 transfers its execution and typed result references together.
-Empty handles report completed and waits return `Completed` with task state
-`Invalid`. They represent no pending work, not a successful typed result.
+Empty handles report `IsCompleted() == true` and wait successfully. Use `IsValid()`
+to distinguish an empty handle. Typed result access requires a valid handle.
 
-`IsCompleted()` includes Succeeded, Failed and Canceled and does not imply a
-successful result. `GetDiagnostics().TerminalReason` and `GetDiagnostic()` expose
-the native outcome reason and text. `GetResult()` waits for success
-and returns a mutable reference to the node's result without invalidating a handle.
+A valid task enters its only terminal state, `Completed`, after its body and nested work retire.
+`GetResult()` waits for completion and returns a mutable reference to the published value.
+Both explicit retraction and result access observe the task held on entry, even
+if a callback reassigns the calling handle. To use the returned reference after
+such a reassignment, retain another handle to the original task for the duration
+of the borrow.
 Callers synchronize mutation. Explicit `std::move(Task.GetResult())` moves the
 stored value and leaves a moved-from value visible to every alias. There is no
 separate shared task type, sharing conversion, or framework consuming accessor.
-Rejected waits, failure and cancellation must be handled before result access.
+Handle a rejected wait before accessing the result. The value carries recoverable errors and cancellation.
 Callers that share a value beyond the task lifetime return an owning value such as
 `std::shared_ptr<const T>` and copy it from `GetResult()` after success.
 Void tasks compose without a value argument and allocate no result state or result
@@ -200,9 +215,8 @@ code nor a module result reservation. Nested completion does not alias child
 result storage; retain a child handle or copy an owning value when the value
 must outlive its producer.
 
-Publication/discard precedes externally visible terminal state and dependent
-release. Failed or canceled pending results are destroyed exactly once. Successful
-results remain until the node is released. Captures and results are destroyed outside task, scheduler and
+Result publication precedes externally visible completion and dependent release.
+Published results remain until the node is released. Captures and results are destroyed outside task, scheduler and
 executor queue locks. Before a task exposes terminal state or completes a wait,
 its scheduler-owned callable and completion callback have been released. This
 does not release results or shared captures still owned by callers.
@@ -215,9 +229,8 @@ through an owning operation, when multiple tasks should observe one request.
 A new request creates a new token after earlier users have drained.
 The scheduler does not know about these tokens. There is no task-handle cancellation,
 launch-time cancellation option, or injected token argument. Tasks still wait for
-prerequisites and execute; bodies choose whether to return early. Ignoring a request
-permits normal successful completion and result retention. `ETaskState::Canceled`
-remains an explicit producer outcome, independent of a token request.
+prerequisites and execute. A body can observe cancellation and return early.
+A normal return publishes its value, including a business cancellation result.
 Business operations embed the same token in their operation owner.
 Tasks retain that owner, or borrow its token only when the owner drains them before
 destruction. Business contexts
@@ -246,10 +259,7 @@ the original handles.
 Task and event handles expose `Wait()`. `Wait(Collection)` accepts the same collections
 and returns whether every input is completed. `WaitAny(Collection)` returns a
 completed input's index, or `INDEX_NONE` for an empty collection or unsuccessful wait.
-`Task.WaitDetailed()` and `WaitDetailed(Collection)` are the extensions for wait status and terminal state;
-collections return one `FTaskWaitResult` per input in input order, including invalid,
-failed or canceled entries. Waiting never consumes results. Empty collections produce
-no dependencies, Wait succeeds, and WaitDetailed returns an empty result vector.
+Waiting preserves results. An empty collection has no dependencies and waits successfully.
 
 For deferred submission, retain the handles in an owning collection and pass it at launch.
 
@@ -264,15 +274,14 @@ a scheduler restart; this read-only binding creates no task node.
 
 For known work, launch the next task with explicit prerequisites, capture any
 input handles it needs, and return its own result. The callable runs after all
-inputs complete, including failure and cancellation. Check an input's state
-before GetResult; required cleanup must handle every terminal state. To gather
+inputs complete. Inspect the input values to decide whether to continue. To gather
 results, launch an ordinary task behind the input collection and explicitly
 construct the domain result. No framework failure-priority or result-aggregation
 policy is implied. Empty collections follow ordinary task scheduling rules.
 
 For children selected inside a running body, call `AddNested(Child)` to extend
 parent completion without blocking its worker. Nested completion does not
-forward child results, failure or cancellation. Retain the child handle or an
+forward child results or failure. Retain the child handle or an
 owning domain result explicitly; share a cancellation token only when
 cancellation should be shared. There is no automatic task-flattening API.
 
@@ -287,15 +296,14 @@ task; the result remains a handle and is never automatically flattened.
 Ordinary submission ignores empty prerequisite handles and normalizes repeated
 nodes once, preserving first-occurrence diagnostic order. Application input
 collections and results retain their own order and duplicate positions.
-Pass an explicit trailing `FTaskAttribution` when
-a dependent must retain a producer's owner/category. Otherwise ordinary launch
+A plain Worker launch accepts `LaunchTask(Name, Callable, Attribution)` at normal
+priority. When specifying prerequisites or a thread target, pass the priority
+before any explicit attribution. A dependent can retain its producer's owner/category
+by passing that attribution. Otherwise ordinary launch
 inherits the current executing task's attribution, where available.
 
-Copying task handles preserves the native terminal reason and diagnostic text.
-They are read through ordinary diagnostics, without a separate failure wrapper,
-injected failure storage or dependency-propagation metadata. A dependent callable
-exception remains its own callback failure; it is not relabeled as a failed prerequisite.
-Canceling a dependent does not cancel its inputs or suppress its body; mandatory
+Copying a task handle retains the same result and lifetime diagnostics.
+Requesting cancellation through a dependent's token does not suppress its body or signal other tokens; mandatory
 cleanup remains an owner lifecycle responsibility. Completion-edge insertion is
 private to the runtime; callers compose through event prerequisites and `AddNested`.
 
@@ -384,8 +392,8 @@ task scheduling.
 ## Serial Pipes
 
 `Threading/TaskPipe.h` provides noncopyable, nonmovable `Tasks::FPipe`.
-`Launch(Name, Callable[, Prerequisites][, Priority][, Attribution])` returns the same
-typed task and preserves ordinary result, exception and cooperative cancellation
+`Launch(Name, Callable[, Prerequisites][, Priority[, Attribution]])` returns the same
+typed task and preserves ordinary result and cooperative cancellation
 semantics. Pipes currently dispatch Worker tasks with the existing priority set.
 Construction allocates no task or queue; the pipe keeps a weak tail and a count
 of all outstanding tasks, including tasks still waiting on prerequisites.
@@ -406,8 +414,10 @@ pipe entry is a programming-contract violation.
 wait retraction; `HasWork()` includes all accepted unfinished work.
 `WaitUntilEmpty(TimeoutSeconds)` is a blocking drain without dependency helping
 or executor pumping. Stop producers before draining and ensure prerequisites can
-progress independently. It returns false on timeout or when outstanding work
-cannot be joined from the current pipe or RenderingThread.
+progress independently. Any thread can drain the pipe. A timeout returns false. A zero-time poll reports whether the pipe is empty.
+A blocking drain raises a contract diagnostic if the current execution stack holds the
+pipe, including an outer callback suspended during targeted execution. If a prerequisite needs
+the waiting thread's queue, advance that dependency before starting the drain.
 The pipe must outlive every task it launches; destruction checks that it is empty.
 Completed task handles and result aliases may outlive the pipe.
 
@@ -418,10 +428,7 @@ task. It must be called from a running, non-independent task body, accepts typed
 tasks, events, or a generic `Tasks::FTask`, and rejects cycles and foreign
 schedulers. The parent publishes its result and terminal state only after its
 body and all registered children finish. Its worker is available after the body
-returns. Failure in the parent still waits for child retirement. Canceling a captured
-token does not complete the parent or its children. Child failure or
-cancellation does not change the parent's outcome, and this edge does not forward
-cancellation. Owners request cancellation explicitly.
+returns. Canceling a captured token leaves both tasks scheduled. The child retains its own result.
 
 `Tasks::FTaskEvent(DebugName)` is a shared, explicit one-shot signal with no worker
 body or result storage. Events can be supplied directly as execution prerequisites
@@ -435,11 +442,8 @@ event. Trigger state, synchronization and pending-completion ownership belong to
 the node; the event facade has only the common handle. The node must be completed
 before its final reference is released. Generic handles retain this lifetime check
 after the last event facade is released. Cancellation does not trigger an event. External producers must signal
-after their callbacks and captures have retired. Events default to unknown external
-execution requirements until triggered. After triggering, only their pending
-prerequisites contribute wait restrictions. Passing `false` as the constructor's second argument
-declares that signaling never requires GameThread or unknown external progress;
-transitive prerequisite wait restrictions still apply.
+after their callbacks and captures have retired. Any thread can wait on the
+event. Producers must be able to reach their signal while the caller waits.
 
 Events have no scheduler owner or admission reservation. They can be created before
 startup, triggered after shutdown, and used across scheduler restarts. Drain and
@@ -455,23 +459,19 @@ Nonempty scheduled task prerequisites must belong to the same scheduler lifetime
 scheduler-independent events can connect tasks and events without that restriction.
 Standalone futures are not task prerequisites or nested work. Ordinary launch
 prerequisites are completion dependencies: the body becomes runnable once every
-prerequisite finishes, including Failed and Canceled outcomes. They do not
-forward failure or cancellation. Consumers requiring successful admission or
-usable predecessor data must check that outcome explicitly in the task body.
-The kernel supports completion dependencies only; domain code owns success checks.
+prerequisite finishes. Consumers inspect the predecessor's business result when they need usable data.
 Registration racing node closure either joins the open dependent list or observes
 the closed outcome; it never waits for terminal callbacks and cannot lose or
 duplicate dependent release. A task id is process-unique and nonzero; parent
 and prerequisite identities are distinct.
 
 Nodes move through Open, BodyFinished, Closing and Closed phases independently
-of their execution outcome. BodyFinished records success, failure or acknowledged
-producer cancellation after callable retirement; nested work can still keep the
+of the returned value. BodyFinished records callable retirement; nested work can still keep the
 node open. Ordinary tasks, events and external producers all use
 the same Close path once the body has finished and no nested work remains.
 Close publishes result storage, then atomically closes dependent registration
 and exposes the terminal outcome.
-Public task state remains Waiting, Queued or Running until that point; bound
+Diagnostic snapshots expose Waiting, Queued or Running until that point; bound
 result-storage metadata is independent of completion. Closure releases waiters and graph dependents.
 Synchronous close propagation is limited to 128 levels. Deeper closures retain
 their nodes in a thread-local worklist, drained iteratively by the outermost close
@@ -482,8 +482,8 @@ Execution prerequisites and nested completion have separate phase counters.
 Execution and nested dependencies share one phase-aware edge collection.
 Each edge stores its stable task identity, weak backlink and optional owning pin;
 there are no parallel graph and lifetime arrays. Execution edges occupy a fixed
-prefix, while nested edges occupy the completion suffix. Graph walks,
-retraction and executor checks use the same backlink view. Closing trims completion
+prefix, while nested edges occupy the completion suffix. Construction-time
+cycle checks use the backlink view. Closing trims completion
 edges while preserving execution identities for diagnostics.
 One subsequent list carries both execution-ready and nested-complete notifications.
 Nested registration reserves both sides before publishing an edge and honors
@@ -498,74 +498,77 @@ A retraction attempt consumes the corresponding execution/nested pins as its
 local traversal takes ownership, even if the target cannot finish in that pass.
 Pins are detached under the node lock and destroyed outside it, so result
 destructors may reenter scheduler diagnostics without taking a held node lock.
-Retraction visits execution backlinks only while prerequisites remain and
-nested backlinks only while children remain. Persistent weak graph metadata
-continues to support cycle, authority and diagnostic checks. An unsuccessful
-attempt leaves unfinished links available to other waiters and later progress.
+Retraction consumes each batch of owning prerequisite links once. Weak backlinks
+remain available to construction-time cycle checks and diagnostics.
 
-Nodes notify their waiters after ready-node insertion, nested registration and
-full terminal publication. Each blocking wait owns a signal;
-the target and dependencies inspected during retraction register weak observers
-of that signal. This lets later nested readiness repeat retraction
-without broadcasting unrelated scheduler activity. Observers expire when the
-wait returns and retain neither task nodes nor schedulers. Notification does not
+Each blocking wait registers a weak observer on its target. Ready insertion,
+new dependency registration on that target and terminal publication wake the
+waiter. Progress deeper in an already-consumed branch relies on its executor.
+Notification does not
 imply completion or bypass callable retirement.
 
-`Task.Wait()` and `Tasks::Wait(Collection)` return bool: true means every
-input is completed, including empty handles and Failed/Canceled outcomes; it does
-not imply success. Incomplete work returns false on timeout or a rejected wait.
-A collection shares one steady-clock deadline and attempts execution across its
-eligible inputs before blocking on a shared signal. Later inputs can release
-earlier ones. Ordinary Wait allocates no vector of per-input outcomes. Pending
-collections retain a handle snapshot before helping, so executed bodies can
-reenter and change the caller's collection. Already-completed forward ranges
-need no collection or waiter allocation.
+`Task.Wait()` normally returns true after terminal publication and also returns true for an empty handle. Single-task and collection waits return false when the deadline expires before completion.
+A blocking wait diagnoses a detected self-wait, dependency cycle or host-thread restriction even with a finite deadline.
+A zero-time poll only observes completion.
+`Tasks::Wait(Collection)` attaches its inputs to a private join event before helping.
+It triggers the join and waits with a shared deadline. A later input can release an earlier input while helping.
+Completed forward ranges return before allocating a join or input snapshot.
 
-`Task.WaitDetailed()` and `Tasks::WaitDetailed(Collection)` retain the
-extension returning wait status separately from task state. Native `WaitAll` also returns per-input outcomes. Completed means an
-empty handle or a closed node with a terminal outcome. SelfWait, DependencyCycle,
-UnsupportedThread and TimedOut do not prove completion. Detailed collections keep
-one result per input, including completed or invalid entries after their shared
-deadline. Rejected waits remain individual outcomes and do not stop progress on
-other eligible inputs.
+Single-task and collection waits capture their dependencies before executing callbacks.
+A callback can rebind the original handle or replace the input container during the wait.
 
 `Tasks::WaitAny(Collection)` returns the first already-completed input in collection
-order without allocation; empty handles count as completed, and duplicate input
-positions are preserved. Otherwise it waits for any public completion and returns
+order. Forward ranges take this fast path without allocating. Empty handles count
+as completed, and duplicate input positions are preserved. Otherwise it waits for any public completion and returns
 an observed completed index. Concurrent completions have no temporal ordering
-guarantee. Failed/Canceled tasks also satisfy the wait. Empty collections, timeouts,
-or a context with no eligible pending input return `INDEX_NONE` (-1). These completion
+guarantee. Empty collections and timeouts return `INDEX_NONE` (-1). These completion
 and index semantics follow UE 5.8.2 (CL 56702186), `Tasks/Task.h`.
-`WaitAny` observes terminal publication without retracting candidates or creating
-continuation tasks. The rendering thread services its local queue while waiting.
-Other executors must retain capacity to make progress. GameThread callbacks and
-the main render command queue stay outside the wait. Unsafe candidates do not stop
-an eligible alternative from completing the wait. Timeout detaches observation;
-it does not cancel or retain the candidate graph.
+On the pending path each registered position gets its own inline publisher, including repeated handles.
+Registration and terminal publication share the node lock, so a completion racing
+registration is observed on either path. Each publisher stores its position and signals the event.
+The waiter reads the published index directly. A repeated handle can therefore return
+any of its registered positions when it completes after the initial scan.
+The wait is passive, including on named threads. The caller must allow at least
+one input to complete for an indefinite wait to return. If every input depends
+on the suspended caller or its queue, a timed wait expires. A zero-time poll
+only inspects completion. After timeout, registered publishers still share the
+event and result until the last publisher releases them.
+Publishers hold no input handles or task results.
 
 All wait APIs accept an optional timeout in seconds; omission waits indefinitely.
-Timeout does not request cancellation or consume results. Nonpositive timeouts
-only inspect completion, without executing user code or requiring blocking authority; positive
+Timeout does not request cancellation or consume results. Except for concurrency limiter waits, nonpositive timeouts
+only inspect completion, without executing user code or requiring blocking authority; for those same APIs, positive
 timeouts stop starting work after the deadline. Executed callables cannot be
 interrupted, so a helping wait may exceed its timeout. NaN is treated as zero.
 
-GameThread rejects unknown or transitive deferred requirements;
-executing tasks reject unknown external requirements. The rendering thread may
-join Worker and BlockingIO tasks. It rejects unfinished graphs with GameThread
-or unknown external requirements. Self-wait and dependency-cycle
-checks apply on every executor.
+During retraction each unfinished node checks the executing physical thread.
+Core diagnoses the current body or a suspended same-thread task when encountered during the attempt.
+Core also rejects a GameThread wait on an open host-phase callback because only
+a host pump may run it. Other executors and external events can make independent
+progress. Callers express cross-thread order with prerequisites and avoid mutual
+synchronous waits.
 
 Launch work that must execute on the rendering thread with
 `Tasks::LaunchTask(Name, Body, Tasks::ETaskThread::RenderThread_Local)`.
-RenderCore services this FIFO during its main loop and during blocking task
-waits. Only its owning render thread can execute local tasks. Main render
+RenderCore services this FIFO during its main loop. Its owning render thread can
+also claim a ready local task by identity during targeted retraction. Main render
 commands keep their batch order and run exclusively in the main loop.
-Task completion and local submissions wake the same waiter. The queue belongs
-to one render-thread lifetime. Shutdown drains ready local tasks; tasks whose
-prerequisites become ready after closure fail dispatch to that queue.
-Explicit producer outcomes and exceptions still publish the normal terminal state, and result
-access still requires success. Waits do not pump GameThread callbacks.
-Retraction in Wait/WaitDetailed helps only the waited task and its
+While a named wait services its queue, eligible arrivals wake its private wait
+signal. A queue arrival alone allows another dequeue. Changes to the observed task
+graph retry targeted execution, and terminal publication ends the wait. Returning
+or timing out detaches the queue subscription before the signal is released.
+The render main loop has its own wake signal for main commands and local arrivals.
+The queue belongs to one render-thread lifetime. Shutdown closes local admission,
+services GameThread prerequisites, and waits for accepted local tasks before joining
+the render thread. Owners must signal external prerequisites during the drain.
+Timed waits, including an explicit infinite timeout,
+and collection waits execute only eligible tasks in the target graph. An untimed
+single-task wait on a task targeting the caller's named thread first helps that
+graph. If the target remains incomplete, the outer wait may service other affinity
+tasks on the owning queue. Host-phase callbacks require an explicit pump.
+Render-side synchronous bridges can select this queue processing for Worker targets.
+Nested named callbacks may retract their dependencies but cannot enter another queue loop.
+Retraction in Wait helps only the waited task and its
 transitive execution and nested dependencies. The task state is the queue execution node; scheduler
 dispatch adds no callback wrapper or separate queue-node allocation. Ordinary
 pool callbacks use an adapter. Retraction pins the task node and detaches it in
@@ -574,25 +577,20 @@ there is no ID lookup or queue scan. The priority lanes use owning forward links
 and non-owning backward links, with iterative teardown. Normal dispatch and
 retraction share the same removal path; stale and wrong-pool handles fail. Generic handles
 do not retain callable captures, and callable/discard storage is released outside
-the queue lock. Retraction never runs unrelated queue entries. Graph traversal is iterative rather than recursive. Kernel Worker
+the queue lock. Retraction never runs unrelated queue entries. Recursive retraction stops at depth 200, matching UE 5.8. Kernel Worker
 helping runs CPU work; I/O helping stays within the blocking-I/O authority,
 including a single-thread I/O parent waiting for its child. Ordinary callers can
 execute eligible Worker bodies on their own thread; they do not gain BlockingIO
-authority or bypass RenderingThread and GameThread wait restrictions. Consumers
+authority. Consumers
 must release locks needed by the target graph before waiting and must not assume
 that Worker bodies always run on a pool thread.
-Wait rechecks authority after retraction, before sleeping, because executed bodies
-can introduce new deferred or external dependencies.
 
-A retraction pass visits prerequisites before attempting the node, then inspects
-nested backlinks again to include work added by its body. The local
-postorder stack, dependency scratch vector and open-addressed task-ID table are
-reused during one wait. Cycle and executor-authority checks share one inspection
-with separate reachability flags for closed ancestors. Both checks still run
-before retraction and before sleeping; no graph result is cached across passes.
-Pins are released between passes; there is no graph
-revision cache or recursion-depth limit. An expired deadline starts no work.
-A started body is not preempted.
+
+Each attempt consumes available prerequisites before claiming the target.
+If this caller executes its body, it then consumes newly registered nested work.
+A task claimed by another thread leaves its nested work to that executor.
+Deep chains and previously consumed branches may need independent executor
+capacity. A deadline stops new attempts, while a started body runs to completion.
 
 `Task.TryRetractAndExecute()` explicitly attempts the target and its execution
 and nested dependencies on the caller, without sleeping for work owned
@@ -606,9 +604,7 @@ are not executed. A false return does not cancel or fail the target.
 Waiting prepares its signal serial before inspection, rechecks
 terminal state and deadline after retraction, then sleeps only while that serial
 is unchanged. Ready insertion and newly registered dependencies wake the waiter
-as well as terminal publication. Dependency observers register before inspecting
-each node, preventing a readiness change between inspection and sleep from being
-lost. Events use the same node notifications and keep no waiting-scheduler list.
+as well as terminal publication. The target observer registers before inspection to avoid missing a target transition. Events use the same node notifications and keep no waiting-scheduler list.
 Waiting uses no worker polling slice; the long-wait diagnostic has one deadline
 of its own. Scheduler quiescence notification remains separate for shutdown.
 
@@ -634,26 +630,18 @@ This API retirement does not move existing Worker filesystem workloads to I/O.
 elements execute serially. At or above that threshold the minimum batch size is
 2,048. Pass a positive `MinBatchSize` before the body to select explicit batching.
 Pass `EParallelForFlags::ForceSingleThread` after the body to execute on the caller
-for either overload. A zero explicit batch size returns Invalid.
+for either overload. Optional attribution follows the flags. A zero explicit batch
+size, unknown flags or an empty callable triggers a Core contract diagnostic.
 
-Both overloads accept an optional external `Tasks::FCancellationToken` pointer
-and attribution after the flags. The token must outlive the synchronous call.
-Bodies can take an index alone or an index and `const FParallelForCancellationToken&`
-to observe both external and group cancellation. The result reports state, diagnostic
-and chunk count, including for serial execution. Parallel execution uses at
-most Worker count plus caller chunks, and serial nesting. Rendering-thread calls
-use the same batching rules and service render-local tasks while joining workers.
-If a worker attaches nested work that the caller cannot join, the loop waits for
-the worker body to exit and reports failure. The nested task retains its normal
-executor and may complete later. Chunks use ordinary
-submission with no capacity rejection or partial-admission fallback. All chunks
-are joined before captures are released. The single-chunk path runs before
-allocating parallel shared state or an internal cancellation source, as in UE 5.8.
-Ordinary and cancelable bodies share the implementation without an extra erased
-callback wrapper; parallel state owns the body directly. Serial execution retains
-cancellation checks, exception precedence, diagnostic ranges and capture retirement.
-Correctness
-validation of queueing is not performance-equivalence evidence.
+The body takes a single index. A successful return joins all chunks and visits each
+index once. Callers implementing cooperative cancellation check their own cancellation
+state in the body and decide whether to publish the result after the join. An unhandled
+callback exception is fatal under the ordinary task contract on both caller and worker.
+
+Parallel execution uses at most one chunk per Worker plus the caller chunk. Nested
+loops run serially. Rendering-thread joins service render-local work and diagnose
+dependencies that require the waiting caller to return. The loop owns the callable
+until all submitted chunks have joined.
 
 ## Owner And Module Lifetime
 
@@ -676,7 +664,7 @@ the model and completes normally; CancelAndDrain still owns worker retirement.
 Texture, material and mesh managers retain owner polling, reservations and
 GameThread result delivery. Source-image thumbnails retain visibility priority,
 four decodes, two uploads per frame, the cache budget and serial checks. The
-owner reaps every decode task once, including exceptions, cancellation and
+owner reaps every decode task once, including decode errors, cancellation and
 stale results, before moving successful pixels to the render upload boundary.
 Pending requests not yet launched remain in the owner queue.
 
@@ -689,19 +677,16 @@ but cannot become direct task prerequisites in the new lifetime. Events remain
 usable across lifetimes. Starting during shutdown
 is rejected and scheduler instances never overlap.
 
-`ShutdownTaskSystem(Drain)` closes submission, retains internal dispatch, pumps
+`ShutdownTaskSystem()` closes submission, retains internal dispatch, pumps
 deferred work without the frame budget and drains the entire graph before
 uninstalling the adapter and joining pools. Owners request cancellation through their
 own tokens before shutdown; shutdown cannot cancel captured user tokens. Pending external
 signals must still arrive, queued bodies still execute, and deferred work must
-still be pumped on GameThread. Executor rejection and callable exceptions are
-execution failures with explicit reasons, not cancellation requests. Business
-publication bodies that ignore obsolete requests complete normally. Owners still
-reap every accepted producer and publication, including failed or skipped work.
+still be pumped on GameThread. A closed executor rejects new work during construction. Accepted work runs before its executor closes. Owners reap producers and publications even when their results report a business error.
 The deferred adapter retains internal dispatch until the accepted graph is
 terminal, including completion publications from external producers and capture
 destructors during shutdown. Only then is its queue closed and uninstalled.
-Worker-only owners may use ShutdownTaskScheduler. Recursive deferred pump or
+Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Recursive deferred pump or
 shutdown from a deferred callback is rejected. Queue depth, running bodies and
 nonterminal tracking counts are zero at successful shutdown.
 

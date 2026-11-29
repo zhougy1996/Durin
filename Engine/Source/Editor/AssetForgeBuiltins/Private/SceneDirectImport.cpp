@@ -380,10 +380,9 @@ struct FSceneImportState
 	bool bPlanResolved = false;
 	std::vector<FPreparedSceneOutput> Prepared;
 	std::function<bool()> ReadyToResume;
-	Tasks::FTask Worker;
+	Tasks::TTask<std::exception_ptr> Worker;
 	std::optional<FSceneRoutine> Routine;
 	bool bCleaning = false;
-	bool bWorkerFailed = false;
 	std::atomic<size_t> BuiltCount = 0;
 
 	struct FStep
@@ -400,8 +399,8 @@ struct FSceneImportState
 		}
 		auto await_resume() const -> void
 		{
-			if (std::exchange(Owner.bWorkerFailed, false))
-				throw std::runtime_error("Scene preparation task failed or was canceled.");
+			if (auto Finished = std::exchange(Owner.Worker, {}); Finished.IsValid())
+				if (auto Error = Finished.GetResult()) std::rethrow_exception(Error);
 		}
 	};
 	auto Step(std::function<bool()> Ready = {}) -> FStep
@@ -410,16 +409,12 @@ struct FSceneImportState
 	}
 	auto Work(std::function<void()> Body) -> FStep
 	{
-		Worker = Tasks::LaunchTask("Scene.ImportPreparation", std::move(Body));
-		return Step(
-		    [this]
-		    {
-			    if (!Worker.IsCompleted())
-				    return false;
-			    bWorkerFailed = Worker.GetState() != ETaskState::Succeeded;
-			    Worker = {};
-			    return true;
-		    });
+		Worker = Tasks::LaunchTask("Scene.ImportPreparation", [Body = std::move(Body)]() -> std::exception_ptr {
+			try { Body(); }
+			catch (...) { return std::current_exception(); }
+			return {};
+		});
+		return Step([this] { return Worker.IsCompleted(); });
 	}
 	auto Compilation(const std::vector<DObject *> &Objects) -> FStep
 	{
@@ -1182,14 +1177,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 						Task = SavePackageAsync(Package, *SaveArgs, IsCancellationRequested);
 					}
 					co_await Step([&] { return Task.IsCompleted(); });
-					const auto State = Task.GetState();
-					if (State == ETaskState::Succeeded)
-						Batch.Result = Task.GetResult();
-					else if (State == ETaskState::Canceled)
-						Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::Cancelled, "Save task was cancelled."}};
-					else
-						Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::IoError,
-							std::format("Save task failed: {}", Task.GetDiagnostic())}, .Effect = EAssetWriteEffect::ContentUncertain};
+					Batch.Result = Task.GetResult();
 				}
 				if (!Batch.Result)
 				{

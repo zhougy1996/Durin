@@ -279,7 +279,7 @@ namespace
 			FModuleManager::Get().ShutdownModule("Renderer");
 			ShutdownRenderingThread();
 			ShutdownAssetCompilingManager();
-			ShutdownTaskSystem(ETaskShutdownMode::Drain);
+			ShutdownTaskSystem();
 		}
 		auto SetUp() -> void override { DCookReferenceFixture::Reset(); DCookSecondaryFixture::SecondarySchema = {}; DCookSecondaryFixture::SecondaryInstance = {}; }
 		auto TearDown() -> void override { DCookReferenceFixture::Reset(); DCookSecondaryFixture::SecondarySchema = {}; DCookSecondaryFixture::SecondaryInstance = {}; }

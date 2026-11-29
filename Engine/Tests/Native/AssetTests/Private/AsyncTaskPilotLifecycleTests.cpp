@@ -166,7 +166,7 @@ namespace
 		auto Marker = Tasks::LaunchTask("MeshOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 		ASSERT_TRUE(Marker.IsCompleted());
-		EXPECT_EQ(ETaskState::Succeeded, Marker.GetState());
+		EXPECT_TRUE(Marker.IsCompleted());
 		// The third dispatch may queue at Core's deliberately tiny storage limit,
 		// independently of the CPU slots released by the first two DDC requests.
 		ASSERT_TRUE(SubmitBridgeMesh(*Meshes[2], Source));
@@ -296,7 +296,7 @@ namespace
 		auto Marker = Tasks::LaunchTask("CubeOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 		ASSERT_TRUE(Marker.IsCompleted());
-		EXPECT_EQ(ETaskState::Succeeded, Marker.GetState());
+		EXPECT_TRUE(Marker.IsCompleted());
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Cubes[0]);
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		EXPECT_FALSE(Cubes[0]->IsAsyncCacheComplete());
@@ -358,7 +358,7 @@ namespace
 	// The aggregate has terminal shutdown, so this target owns one full lifecycle.
 	struct FPilotLifecycle
 	{
-		~FPilotLifecycle() { ShutdownAssetCompilingManager(); ShutdownTaskSystem(ETaskShutdownMode::Drain); }
+		~FPilotLifecycle() { ShutdownAssetCompilingManager(); ShutdownTaskSystem(); }
 	};
 
 	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndSaturatedShutdownPreserveCompletion)
@@ -372,7 +372,7 @@ namespace
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		auto Root = Durin::Tasks::FTask(Tasks::LaunchTask("TextureSaturationRoot", [] {}));
-		ASSERT_EQ(ETaskState::Succeeded, Root.WaitDetailed().TaskState);
+		ASSERT_TRUE(Root.Wait());
 		auto Deferred = Durin::Tasks::FTask(Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskThread::GameThread));
 		ASSERT_TRUE(Deferred.IsValid());
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "LargeContent").generic_string() + "/");
@@ -416,7 +416,7 @@ namespace
 			auto Marker = Tasks::LaunchTask("TextureOwnerReleasedWorkers", [] { return 42; });
 			ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 			ASSERT_TRUE(Marker.IsCompleted());
-			EXPECT_EQ(ETaskState::Succeeded, Marker.GetState());
+			EXPECT_TRUE(Marker.IsCompleted());
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owners[0]);
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
 			EXPECT_EQ(2u, FAssetCompilingManager::Get().GetNumRemainingAssets());
@@ -588,7 +588,7 @@ namespace
 		EXPECT_EQ(0u, SaturatedCompleted);
 		for (uint32 Index = 2; Index < Blockers.size(); ++Index)
 		{
-			EXPECT_EQ(ETaskState::Succeeded, Blockers[Index].WaitDetailed().TaskState);
+			EXPECT_TRUE(Blockers[Index].Wait());
 		}
 		for (uint32 Index = 0; Index < 4; ++Index)
 		{
@@ -623,7 +623,7 @@ namespace
 		ShutdownCache->Release.Trigger();
 		ShutdownMeshCache->Release.Trigger();
 		// Exercise native cancellation without relying on a producer body or deferred callback.
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 		ShutdownAssetCompilingManager();
 		EXPECT_EQ(1u, HeldCompleted);
 		EXPECT_FALSE(HeldTexture->HasPlatformData());

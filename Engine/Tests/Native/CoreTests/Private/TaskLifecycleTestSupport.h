@@ -18,8 +18,8 @@ namespace Durin
 				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 				GIsGameThreadIdInitialized = true;
 			}
-			ShutdownTaskScheduler(false);
+			ShutdownTaskScheduler();
 		}
-		auto TearDown() -> void override { ShutdownTaskScheduler(false); }
+		auto TearDown() -> void override { ShutdownTaskScheduler(); }
 	};
 }

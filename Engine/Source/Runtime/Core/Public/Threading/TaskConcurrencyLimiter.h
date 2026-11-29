@@ -28,11 +28,10 @@ namespace Durin::Tasks
 
 		catch (const std::bad_alloc&) { Detail::FailConstruction({ETaskConstructionErrorCode::AllocationFailure}); }
 
-		// Like UE 5.8's drain before its one-shot event wait, this waits for current
-		// callable bodies even after an earlier successful wait. It does not join
-		// capture destruction or nested tasks. Prefer a new limiter for another batch.
-		// Stop producers before waiting. The object may be destroyed without waiting;
-		// its accepted bodies retain the shared state through capture retirement.
+		// Stop producers before waiting. The caller helps drain scheduled bodies,
+		// even for Wait(0). TimeoutSeconds applies only to the final event wait.
+		// The completion event is one-shot. Use a fresh limiter for a new batch.
+		// A body must never wait on a limiter whose slot it holds on this stack.
 		auto Wait(double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool;
 
 	private:

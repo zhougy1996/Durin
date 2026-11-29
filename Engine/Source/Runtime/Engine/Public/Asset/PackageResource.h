@@ -29,10 +29,10 @@ namespace Durin
 
 		ENGINE_API auto IsReady() const -> bool;
 		ENGINE_API auto Cancel() -> void;
-		// A rejected thread/dependency wait returns a caller-local IoError; it
-		// does not terminalize the request or prevent a later authorized wait.
-		// A bounded wait may return a caller-local timeout without canceling work.
-		ENGINE_API auto Wait(std::optional<double> TimeoutSeconds = std::nullopt) const -> FPackageResourceReadResult;
+		// Zero polls. A timeout leaves the request available for a later wait.
+		ENGINE_API auto Wait(std::optional<double> TimeoutSeconds = std::nullopt) const -> bool;
+		// Wait for completion and retrieve the shared read result.
+		ENGINE_API auto GetResult() const -> FPackageResourceReadResult;
 
 		ENGINE_API static auto Completed(FPackageResourceReadResult Result)
 			-> FPackageResourceRequest;

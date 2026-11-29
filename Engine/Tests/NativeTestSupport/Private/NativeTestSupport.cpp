@@ -458,7 +458,7 @@ namespace Durin::Testing
 		// Tests may initialize the process-global scheduler through shared test
 		// support. Stop and join its workers while logging is still alive instead
 		// of relying on cross-translation-unit static destruction order.
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 
 		// GoogleTest does not dispatch test-program listener events for
 		// --gtest_list_tests, which is used during CTest discovery.

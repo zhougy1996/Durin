@@ -20,7 +20,7 @@ namespace
 	auto FinishSave(Tasks::TTask<FPackageWriteResult>& Task) -> FPackageWriteResult
 	{
 		EXPECT_TRUE(DPackage::DrainAsyncSaves());
-		if (Task.GetState() != ETaskState::Succeeded) return {.Error = Durin::UnifiedError::FError{PackageSaveErrors::IoError, "Task execution failed."}};
+		if (!Task.IsValid() || !Task.IsCompleted()) return {.Error = Durin::UnifiedError::FError{PackageSaveErrors::IoError, "Task execution failed."}};
 		return Task.GetResult();
 	}
 	class DPersistedObject : public DObject
@@ -111,7 +111,7 @@ namespace
 			(void)DPackage::DrainAsyncSaves();
 			PackageSavePrivate::SetAsyncSaveLimitsForTests(64, 256ull * 1024 * 1024);
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
-			ShutdownTaskSystem(ETaskShutdownMode::Drain);
+			ShutdownTaskSystem();
 			MarkObjectHierarchyAsGarbage(Package);
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
@@ -236,21 +236,18 @@ TEST_F(FPackagePersistenceTests, AsyncCompletionMatchesSynchronousBytes)
 	EXPECT_EQ(Before, After);
 	EXPECT_FALSE(Package->IsDirty());
 }
-TEST_F(FPackagePersistenceTests, ProtectedTaskCompletesOnHostPumpAndRejectsGameThreadWait)
+TEST_F(FPackagePersistenceTests, GameThreadWaitPublishesAfterDiskCompletion)
 {
 	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
 	EXPECT_EQ(Task.GetDiagnostics().Target, Tasks::ETaskThread::GameThread);
-	EXPECT_EQ(Task.WaitDetailed().WaitStatus, ETaskWaitStatus::UnsupportedThread);
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(Task.IsCompleted());
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(std::filesystem::exists(Options.Destination));
-	// File I/O retirement can precede worker terminal publication. The owner
-	// drain pumps until the protected save's publication is complete.
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	ASSERT_TRUE(Task.Wait(5.0));
 	ASSERT_TRUE(Task.IsCompleted());
-	ASSERT_EQ(Task.GetState(), ETaskState::Succeeded);
+	ASSERT_TRUE(Task.IsCompleted());
 	EXPECT_TRUE(Task.GetResult());
 	EXPECT_FALSE(Package->IsDirty());
 }
@@ -272,7 +269,7 @@ TEST_F(FPackagePersistenceTests, AsyncCapacityIncludesPublication)
 	PackageSavePrivate::SetAsyncSaveLimitsForTests(1, 256ull * 1024 * 1024);
 	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	{
 		auto Rejected = FSavePackageContext{Options}.SaveAsync(Package);
 		ASSERT_TRUE(Rejected.IsValid());
@@ -292,7 +289,7 @@ TEST_F(FPackagePersistenceTests, AsyncCapacityIncludesPublication)
 
 TEST_F(FPackagePersistenceTests, MissingDeferredExecutorRejectsBeforeWriting)
 {
-	ShutdownTaskSystem(ETaskShutdownMode::Drain);
+	ShutdownTaskSystem();
 	ASSERT_TRUE(InitializeTaskScheduler(2));
 	FPackageWriteResult Admission;
 	{
@@ -330,12 +327,15 @@ TEST_F(FPackagePersistenceTests, RejectedPublicationDoesNotWaitForOccupiedIoWork
 	bool ReturnedWithoutIoProgress = false;
 	std::jthread Unblock([&] { ReturnedWithoutIoProgress = Returned.WaitFor(5); Release.Trigger(); });
 	bool Wrote = false, Finished = false;
-	const auto Rejected = PackageSavePrivate::SubmitTypedAsyncSave<void>(1, [&] { Wrote = true; }, [&](bool) { Finished = true; },
-		[&] { ADD_FAILURE() << "Rejected work must not invoke abandonment."; });
+	const auto Rejected = PackageSavePrivate::SubmitTypedAsyncSave<void>(1, [&] { Wrote = true; }, [&] { Finished = true; });
 	Returned.Trigger();
 	Unblock.join();
 	EXPECT_TRUE(ReturnedWithoutIoProgress);
-	EXPECT_FALSE(Rejected);
+	// Rejection leaves the no-op producer outside AsyncSaves. Drain the scheduler
+	// so these checks also cover the period after the I/O workers are released.
+	ShutdownTaskSystem();
+	ASSERT_FALSE(Rejected);
+	EXPECT_TRUE(Rejected.error().Is(PackageSaveErrors::ShuttingDown));
 	EXPECT_FALSE(Wrote);
 	EXPECT_FALSE(Finished);
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
@@ -345,8 +345,7 @@ TEST_F(FPackagePersistenceTests, RejectedPublicationCannotStartDiskWorkAndReleas
 {
 	PackageSavePrivate::SetAsyncSavePublicationFaultForTests(PackageSavePrivate::EPublicationFault::RejectAdmission);
 	bool bWrote = false, bFinished = false;
-	const auto Rejected = PackageSavePrivate::SubmitTypedAsyncSave<void>(1, [&] { bWrote = true; }, [&](bool) { bFinished = true; },
-		[&] { ADD_FAILURE() << "Rejected work must not invoke abandonment."; });
+	const auto Rejected = PackageSavePrivate::SubmitTypedAsyncSave<void>(1, [&] { bWrote = true; }, [&] { bFinished = true; });
 	EXPECT_FALSE(Rejected);
 	EXPECT_FALSE(bWrote);
 	EXPECT_FALSE(bFinished);
@@ -359,11 +358,29 @@ TEST_F(FPackagePersistenceTests, RejectedPublicationCannotStartDiskWorkAndReleas
 		ASSERT_TRUE(Rejected.IsCompleted());
 		Admission = Rejected.GetResult();
 	}
+	EXPECT_EQ(Admission.State, EPackageWriteState::NotCommitted);
+	ASSERT_TRUE(Admission.Error);
+	EXPECT_TRUE(Admission.Error->Is(PackageSaveErrors::ShuttingDown));
+	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_TRUE(std::filesystem::is_empty(Root));
 	PackageSavePrivate::SetAsyncSavePublicationFaultForTests(PackageSavePrivate::EPublicationFault::None);
 	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
 	EXPECT_TRUE(FinishSave(Task));
+}
+
+TEST_F(FPackagePersistenceTests, PublicationFactoryRollbackCompletesDiskTaskWithoutWriting)
+{
+	Tasks::FTask Disk;
+	EXPECT_THROW(PackageSavePrivate::SubmitAsyncSaveTask(1, [] { ADD_FAILURE() << "Rolled-back write ran"; },
+		[&](const Tasks::FTask& Producer, const std::shared_ptr<PackageSavePrivate::FAsyncSaveState>&) -> Tasks::FTask {
+			Disk = Producer;
+			throw std::runtime_error("Could not create publication");
+		}, [] { ADD_FAILURE() << "Rolled-back save entered publication cleanup"; }), std::runtime_error);
+	ASSERT_TRUE(Disk.IsValid());
+	EXPECT_TRUE(Disk.Wait(5));
+	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
+	EXPECT_TRUE(DPackage::DrainAsyncSaves());
 }
 
 TEST_F(FPackagePersistenceTests, CanceledPublicationReturnsDomainCancellationBeforeTaskShutdown)
@@ -372,7 +389,7 @@ TEST_F(FPackagePersistenceTests, CanceledPublicationReturnsDomainCancellationBef
 	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
 	Cancellation.Cancel();
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(Task.IsCompleted());
 	PackageSavePrivate::SetAsyncSaveAdmission(false);
 	PackageSavePrivate::PollAsyncSaves();
@@ -383,7 +400,7 @@ TEST_F(FPackagePersistenceTests, CanceledPublicationReturnsDomainCancellationBef
 	}
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(std::filesystem::exists(Options.Destination));
-	ShutdownTaskSystem(ETaskShutdownMode::Drain);
+	ShutdownTaskSystem();
 }
 
 TEST_F(FPackagePersistenceTests, ExternalBulkRoundTripsAndObsoleteCompanionIsRemoved)
@@ -421,7 +438,7 @@ TEST_F(FPackagePersistenceTests, AsyncSavePublishesCapturedBytesAndPreservesLate
 	ASSERT_TRUE(Operation.IsValid());
 	Cancellation.Cancel();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_EQ(Operation.GetState(), ETaskState::Succeeded);
+	EXPECT_TRUE(Operation.IsCompleted());
 	{
 		const auto Failure = Operation.GetResult();
 		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageSaveErrors::Cancelled));
@@ -474,7 +491,7 @@ TEST_F(FPackagePersistenceTests, ResolverAndAdmissionFailureAreExplicit)
 	SetPackageDestinationResolver([&](const DPackage&) { return Options.Destination; });
 	ASSERT_TRUE(Package->Save());
 	(void)DPackage::DrainAsyncSaves();
-	ShutdownTaskSystem(ETaskShutdownMode::Drain);
+	ShutdownTaskSystem();
 	FPackageWriteResult Admission;
 	{
 		auto Rejected = FSavePackageContext{}.SaveAsync(Package);
@@ -650,7 +667,7 @@ TEST_F(FPackagePersistenceTests, IoFailureAndSchedulerDrainRemainObservable)
 	auto Operation = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Operation.IsValid());
 	(void)DPackage::DrainAsyncSaves();
-	ShutdownTaskSystem(ETaskShutdownMode::Drain);
+	ShutdownTaskSystem();
 	const auto Result = FinishSave(Operation);
 	// Shutdown may cancel admitted work; it must expose the outcome and drain safely.
 	EXPECT_TRUE(Operation.IsCompleted());
@@ -695,7 +712,7 @@ TEST_F(FPackagePersistenceTests, ShutdownDuringResolverIsAnAdmissionFailure)
 {
 	SetPackageDestinationResolver([&](const DPackage&) {
 		(void)DPackage::DrainAsyncSaves();
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 		return Options.Destination;
 	});
 	FPackageWriteResult Admission;
@@ -890,20 +907,11 @@ TEST_F(FPackagePersistenceTests, CapturePreservesOutputOnDefaultDeltaFailure)
 	EXPECT_EQ(Linker.Names, (std::vector<std::string>{"sentinel"}));
 }
 
-TEST_F(FPackagePersistenceTests, DrainPumpsTypedPublicationAndRejectsReentrantSaves)
+TEST_F(FPackagePersistenceTests, DrainTargetsTypedPublicationAndRejectsReentrantSaves)
 {
 	bool UnrelatedRan = false;
 	auto Unrelated = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
 		UnrelatedRan = true;
-		{
-			std::optional<UnifiedError::FError> Error;
-			EXPECT_FALSE(DPackage::DrainAsyncSaves(&Error));
-			EXPECT_TRUE(Error && Error->Is(PackageSaveErrors::Busy));
-		}
-		{
-			const auto Failure = PackageSavePrivate::CheckAsyncAdmission();
-			EXPECT_TRUE(!Failure && Failure.error().Is(PackageSaveErrors::Busy));
-		}
 	}, Tasks::ETaskThread::GameThread);
 	uint32 Destroyed = 0, Calls = 0;
 	std::weak_ptr<int> Weak, IoWeak;
@@ -923,8 +931,9 @@ TEST_F(FPackagePersistenceTests, DrainPumpsTypedPublicationAndRejectsReentrantSa
 		});
 		IoWeak = IoPayload;
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1, [Owner, IoPayload, &ReleaseIo] { ReleaseIo.Wait(); },
-			[&, Owner](bool Success) {
-				EXPECT_TRUE(Success); EXPECT_TRUE(IsInGameThread()); ++Calls;
+			[&, Owner] {
+				EXPECT_TRUE(IsInGameThread());
+				++Calls;
 				{
 					std::optional<UnifiedError::FError> Error;
 					EXPECT_FALSE(DPackage::DrainAsyncSaves(&Error));
@@ -935,73 +944,76 @@ TEST_F(FPackagePersistenceTests, DrainPumpsTypedPublicationAndRejectsReentrantSa
 					EXPECT_TRUE(!Failure && Failure.error().Is(PackageSaveErrors::Busy));
 				}
 				return 37;
-			}, [Owner] { ADD_FAILURE() << "Successful publication must not invoke abandonment."; });
+			});
 		ASSERT_TRUE(Submitted);
 		Task = std::move(*Submitted);
 	}
 	ReleaseIo.Trigger();
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	EXPECT_TRUE(IoDestroyed.load());
 	EXPECT_TRUE(IoWeak.expired());
 	EXPECT_FALSE(Weak.expired());
 	EXPECT_FALSE(Task.IsCompleted());
 	EXPECT_EQ(Task.GetDiagnostics().Target, Tasks::ETaskThread::GameThread);
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	EXPECT_FALSE(UnrelatedRan);
+	EXPECT_FALSE(Unrelated.IsCompleted());
+	ASSERT_TRUE(Unrelated.Wait(5.0));
 	EXPECT_TRUE(UnrelatedRan);
-	EXPECT_TRUE(Unrelated.IsCompleted());
 	EXPECT_EQ(Task.GetResult(), 37);
 	EXPECT_EQ(Calls, 1u);
 	EXPECT_EQ(Destroyed, 1u);
 	EXPECT_TRUE(PackageSavePrivate::CheckAsyncAdmission());
-}
-
-TEST_F(FPackagePersistenceTests, PublicationExceptionsRetireCapturesAndReleaseCapacity)
-{
-	PackageSavePrivate::SetAsyncSaveLimitsForTests(1, 1024);
-	uint32 Calls = 0, Abandoned = 0, Destroyed = 0;
-	Tasks::TTask<int> Task;
-	{
-		auto Owner = std::shared_ptr<int>(new int(1), [&](int* Value) {
-			EXPECT_TRUE(IsInGameThread());
-			EXPECT_TRUE(Task.IsValid());
-			EXPECT_FALSE(Task.IsCompleted());
-			++Destroyed; delete Value;
-		});
-		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1, [Owner] {},
-			[&, Owner](bool) -> int { ++Calls; throw std::runtime_error("publication failure"); },
-			[&, Owner] {
-				EXPECT_TRUE(IsInGameThread()); ++Abandoned;
-				throw std::runtime_error("abandonment failure");
-			});
-		ASSERT_TRUE(Submitted);
-		Task = std::move(*Submitted);
-	}
+	auto LaterSave = FSavePackageContext{Options}.SaveAsync(Package);
+	ASSERT_TRUE(LaterSave.IsValid());
+	DPackage::WaitForAsyncFileWrites();
+	EXPECT_FALSE(LaterSave.IsCompleted());
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_EQ(Task.GetState(), ETaskState::Failed);
-	EXPECT_EQ(Calls, 1u);
-	EXPECT_EQ(Abandoned, 1u);
-	EXPECT_EQ(Destroyed, 1u);
-	EXPECT_NE(Task.GetDiagnostic().find("publication failure"), std::string::npos);
-	PackageSavePrivate::PollAsyncSaves();
-	EXPECT_EQ(Abandoned, 1u);
-	EXPECT_TRUE(PackageSavePrivate::CheckAsyncAdmission(1));
+	EXPECT_TRUE(LaterSave.GetResult());
 }
 
-TEST_F(FPackagePersistenceTests, FailedIoStillRunsTypedPublication)
+static_assert(std::same_as<decltype(DPackage::WaitForAsyncFileWrites()), void>);
+
+TEST_F(FPackagePersistenceTests, EmptyDiskWaitLeavesGameThreadWorkQueued)
+{
+	bool Ran = false;
+	auto Unrelated = Tasks::LaunchTask("Unrelated to package writes", [&] { Ran = true; }, Tasks::ETaskThread::GameThread);
+	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
+	DPackage::WaitForAsyncFileWrites();
+	EXPECT_FALSE(Ran);
+	EXPECT_TRUE(Unrelated.Wait());
+	EXPECT_TRUE(Ran);
+}
+
+TEST_F(FPackagePersistenceTests, DiskCallbackCannotWaitForItsOwnWrite)
+{
+	EXPECT_DEATH({
+		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1,
+			[] { DPackage::WaitForAsyncFileWrites(); }, [] { return 0; });
+		ASSERT_TRUE(Submitted);
+		DPackage::WaitForAsyncFileWrites();
+	}, "A task cannot wait for itself");
+}
+
+TEST_F(FPackagePersistenceTests, DiskWaitLeavesWriteErrorForPublication)
 {
 	uint32 Calls = 0;
-	auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1, [] { throw std::runtime_error("I/O failure"); },
-		[&](bool Success) { EXPECT_FALSE(Success); ++Calls; return -1; },
-		[] { ADD_FAILURE() << "A handled I/O failure is still a completed publication."; });
+	std::optional<int> WriteError;
+	auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1, [&] {
+		WriteError = -1;
+	},
+		[&] { ++Calls; return WriteError.value_or(0); });
 	ASSERT_TRUE(Submitted);
 	auto Task = std::move(*Submitted);
+	DPackage::WaitForAsyncFileWrites();
+	EXPECT_FALSE(Task.IsCompleted());
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_EQ(Task.GetState(), ETaskState::Succeeded);
+	EXPECT_TRUE(Task.IsCompleted());
 	EXPECT_EQ(Task.GetResult(), -1);
 	EXPECT_EQ(Calls, 1u);
 }
 
-TEST_F(FPackagePersistenceTests, FailedPublicationRetiresOwnerOnGameThread)
+TEST_F(FPackagePersistenceTests, PublicationRetiresOwnerOnGameThread)
 {
 	Tasks::FTask Publication;
 	uint32 Invoked = 0, Cleaned = 0, Destroyed = 0;
@@ -1014,16 +1026,13 @@ TEST_F(FPackagePersistenceTests, FailedPublicationRetiresOwnerOnGameThread)
 				Publication = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
 					EXPECT_TRUE(IsInGameThread());
 					++Invoked;
-					throw std::runtime_error("save publication failure");
 				}, Disk, Tasks::ETaskThread::GameThread);
 				return Publication;
 			}, [&, Owner] { EXPECT_TRUE(IsInGameThread()); ++Cleaned; });
 		ASSERT_TRUE(Admission);
 	}
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_EQ(Publication.GetState(), ETaskState::Failed);
-	EXPECT_EQ(Publication.GetDiagnostics().TerminalReason, ETaskTerminalReason::CallbackFailure);
-	EXPECT_NE(Publication.GetDiagnostic().find("save publication failure"), std::string::npos);
+	EXPECT_TRUE(Publication.IsCompleted());
 	EXPECT_EQ(Invoked, 1u);
 	EXPECT_EQ(Cleaned, 1u);
 	EXPECT_EQ(Destroyed, 1u);
@@ -1099,20 +1108,19 @@ TEST_F(FPackagePersistenceTests, BusinessSkippedPublicationCleanupMayPumpOtherAc
 		});
 	ASSERT_TRUE(Admission);
 	++CurrentSerial;
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 	while (!Publication.IsCompleted() && std::chrono::steady_clock::now() < Deadline)
 		PumpGameThreadDeferredWork({.MaxCallbacks = 1});
 	ASSERT_TRUE(Publication.IsCompleted());
-	EXPECT_EQ(Publication.GetState(), ETaskState::Succeeded);
+	EXPECT_TRUE(Publication.IsCompleted());
 	EXPECT_EQ(Applied, 0u);
 	EXPECT_EQ(Skipped, 1u);
 	auto OtherSubmitted = PackageSavePrivate::SubmitTypedAsyncSave<int>(1, [] {},
-		[](bool Success) { EXPECT_TRUE(Success); return 41; },
-		[] { ADD_FAILURE(); });
+		[] { return 41; });
 	ASSERT_TRUE(OtherSubmitted);
 	Other = std::move(*OtherSubmitted);
-	ASSERT_EQ(DPackage::WaitForAsyncFileWrites().WaitStatus, ETaskWaitStatus::Completed);
+	DPackage::WaitForAsyncFileWrites();
 	PackageSavePrivate::PollAsyncSaves();
 	EXPECT_EQ(Cleaned, 1u);
 	EXPECT_EQ(Other.GetResult(), 41);

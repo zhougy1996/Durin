@@ -199,7 +199,6 @@ namespace Durin
 		~FProtectedAssetSave() { check(IsInGameThread()); }
 		auto Stage() -> void;
 		auto Complete() -> FAssetWriteResult;
-		auto Abandon() -> void { check(IsInGameThread()); Prepared.Write.reset(); }
 		auto GetDetachedBytes() const -> uint64;
 	private:
 		FProtectedAssetSave() = default;
@@ -268,7 +267,15 @@ namespace Durin
 			return *(Data.CachedResult = WriteFailure(AssetWriteErrors::StaleData,
 				"Asset or destination changed while saving; retry the current version."));
 		Data.bCommitting = true;
-		Data.CachedResult = CommitPreparedPackageSave(Data.Prepared, Data.CommitContext, CaptureAssetRegistryPublication());
+		try
+		{
+			Data.CachedResult = CommitPreparedPackageSave(Data.Prepared, Data.CommitContext, CaptureAssetRegistryPublication());
+		}
+		catch (const std::exception& Error)
+		{
+			Data.CachedResult = FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::IoError, Error.what()},
+				.Effect = EAssetWriteEffect::ContentUncertain};
+		}
 		Data.bCommitting = false;
 		return *Data.CachedResult;
 	}
@@ -283,14 +290,13 @@ namespace Durin
 		if (!Operation) return Tasks::MakeCompletedTask(FAssetWriteResult{.Error = std::move(Error)});
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FAssetWriteResult>(Operation->GetDetachedBytes(),
 			[Operation] { Operation->Stage(); },
-			[Operation, IsCancellationRequested = std::move(IsCancellationRequested)](bool bSucceeded) mutable {
+			[Operation, IsCancellationRequested = std::move(IsCancellationRequested)]() mutable {
 				const bool bCancelled = IsCancellationRequested && IsCancellationRequested();
 				auto Result = bCancelled ? WriteFailure(AssetWriteErrors::Cancelled, "Save was cancelled before publication.")
-					: !bSucceeded ? WriteFailure(AssetWriteErrors::IoError, "Save I/O task failed.")
 					: Operation->Complete();
 				Operation.reset();
 				return Result;
-			}, [Operation] { Operation->Abandon(); });
+			});
 		if (!Submitted) return Tasks::MakeCompletedTask(FAssetWriteResult{.Error = std::move(Submitted.error())});
 		return std::move(*Submitted);
 	}

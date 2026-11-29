@@ -183,7 +183,7 @@ namespace Durin
 		{
 			return std::unexpected(std::string("VolumeTexture source data is invalid."));
 		}
-		const FPackageResourceReadResult Read = Value.Voxels.GetPayload().Wait();
+		const FPackageResourceReadResult Read = Value.Voxels.GetPayload().GetResult();
 		if (!Read)
 		{
 			return std::unexpected(std::format("VolumeTexture source payload could not be read: {}", FormatPackageResourceReadError(Read)));

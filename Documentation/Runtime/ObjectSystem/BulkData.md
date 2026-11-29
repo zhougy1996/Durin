@@ -4,7 +4,7 @@ Summary: Define reflected BulkData values, canonical DAST v11 placement, package
 
 Modules: Engine, CoreDObject, AssetRegistry
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-11-28
 
 BulkData is a reflected field contract. The field owns bounded logical storage
 facts and optional memory; the package owns physical placement and integrity;
@@ -180,7 +180,7 @@ their classification during propagation. Empty logical package identity is an in
 invalid disk metadata remains a normal failure. Mechanisms do not log every propagated
 error; operation boundaries decide presentation and recovery.
 
-`FPackageResourceReadResult` is an expected byte buffer or completed read error;
+`FPackageResourceReadResult` carries a byte buffer or a read, task, or wait error;
 readiness and cancellation belong to its request. `FBulkData::AcquireRead` returns
 `expected<FBulkDataReadScope, FBulkReadError>`: only success carries a move-only read
 lease. Empty, Busy, Retired, Cancelled, and ReadFailed are failure codes, with owned
@@ -201,22 +201,23 @@ domain; mesh/source adapters retain only the failed read error, never its full r
 Loose-file range reads use `Tasks::LaunchTask` with `Tasks::ETaskThread::BlockingIO`. Owned and prepared snapshot
 reads return completed requests holding views of the resident bytes.
 Transforms launch ordinary Worker tasks with the input task as a completion
-prerequisite. Their bodies inspect the input state and convert predecessor
-failure/cancellation into a domain result. Cancellation requests do not suppress
+prerequisite. Their bodies receive the input's typed read result, including any read error or cancellation. Cancellation requests do not suppress
 that body. Copied requests observe the same immutable framework result; repeated
-`Wait()` calls do not consume it. Synchronously completed validation errors
+`GetResult()` calls return the same bytes or error. Synchronously completed validation errors
 remain immediate values. The request binding mutex/CV only coordinates resource
 retirement with initial task installation; Core owns terminal result publication.
 Request state retains task completion handles; accepted transforms participate
 independently in scheduler drain. Task handles share the result directly; scheduler saturation
 does not become an IoError in the request facade.
 
-`FPackageResourceRequest::Wait()` checks the task wait status before synthesizing
-any terminal fallback. An unsupported-thread or dependency-rejected wait returns
-a caller-local `IoError` without changing the request outcome. A later authorized
-wait can still retrieve the producer result. Retirement and resource teardown
-must use an authorized synchronization boundary; a rejected wait is not proof
-that the producer has finished.
+`FPackageResourceRequest::Wait()` shares one deadline across binding and task
+completion. On the rendering thread it explicitly services the render-local
+queue so an outstanding read or transform can receive its release signal.
+Main render commands keep their batch order. `Wait(0)` polls without executing work.
+A timeout returns false and permits a later retry. Invalid waits raise a contract diagnostic.
+`GetResult()` waits for the original request and returns its bytes or its read error.
+Forwarding transforms preserve backend and decoder diagnostics. Retirement and teardown
+require confirmed completion.
 
 `FPreparedPackageResource::Read` captures an unpublished main/bulk closure using
 the existing package codec for construct-free main validation. It checks file

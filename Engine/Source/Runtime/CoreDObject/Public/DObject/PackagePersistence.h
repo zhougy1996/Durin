@@ -29,50 +29,24 @@ namespace Durin
 			FAsyncSavePublicationFactory MakePublication, std::function<void()> Cleanup) -> std::expected<void, UnifiedError::FError>;
 		COREDOBJECT_API auto BeginAsyncSavePublication(const std::shared_ptr<FAsyncSaveState>& Save) -> void;
 		COREDOBJECT_API auto EndAsyncSavePublication() -> void;
-		// Keep module-local logging out of this shared-header template.
-		COREDOBJECT_API auto ReportAsyncSaveAbandonmentException() -> void;
-
-		// Domain task factory: the result is returned by an ordinary publication body.
-		// Abandon handles a body that throws or never runs; it never supplies a result.
-		// Both callbacks release their object captures on GameThread before notification
-		// when the body runs, or after producer retirement when the owner reaps it.
+		// The factory binds synchronously. The accepted publication owns the callback
+		// until it runs on GameThread, where its captures retire inside the publication scope.
 		template<typename TResult, typename F>
-		auto SubmitTypedAsyncSave(uint64 Bytes, std::function<void()> Write, F&& Publish,
-			std::function<void()> Abandon) -> std::expected<Tasks::TTask<TResult>, UnifiedError::FError>
+		auto SubmitTypedAsyncSave(uint64 Bytes, std::function<void()> Write, F&& Publish)
+			-> std::expected<Tasks::TTask<TResult>, UnifiedError::FError>
 		{
-			struct FCallbacks
-			{
-				std::optional<std::decay_t<F>> Publish;
-				std::function<void()> Abandon;
-			};
-			auto Callbacks = std::make_shared<FCallbacks>(FCallbacks{std::forward<F>(Publish), std::move(Abandon)});
 			Tasks::TTask<TResult> Task;
 			auto Admission = SubmitAsyncSaveTask(Bytes, std::move(Write),
-				[&Task, Callbacks](const Tasks::FTask& Disk, const std::shared_ptr<FAsyncSaveState>& Save) {
+				[&](const Tasks::FTask& Disk, const std::shared_ptr<FAsyncSaveState>& Save) {
 					Task = Tasks::LaunchTask("Package.SavePublication",
-						[Disk, Save, Callbacks]() mutable -> TResult {
+						[Save, Publish = std::forward<F>(Publish)]() mutable -> TResult {
 							BeginAsyncSavePublication(Save);
 							struct FScope { ~FScope() { EndAsyncSavePublication(); } } Scope;
-							auto OnAbandon = std::exchange(Callbacks->Abandon, {});
-							try {
-								auto Invoke = std::move(*Callbacks->Publish);
-								Callbacks->Publish.reset();
-								return std::invoke(Invoke, Disk.GetState() == ETaskState::Succeeded);
-							}
-							catch (...) {
-								Callbacks->Publish.reset();
-								try { if (OnAbandon) OnAbandon(); }
-								catch (...) { ReportAsyncSaveAbandonmentException(); }
-								throw;
-							}
+							auto Invoke = std::move(Publish);
+							return std::invoke(Invoke);
 						}, Disk, Tasks::ETaskThread::GameThread);
 					return Tasks::FTask(Task);
-				},
-				[Callbacks] {
-					Callbacks->Publish.reset();
-					auto OnAbandon = std::exchange(Callbacks->Abandon, {});
-					if (OnAbandon) OnAbandon();
-				});
+				}, {});
 			if (!Admission) return std::unexpected(std::move(Admission.error()));
 			return Task;
 		}

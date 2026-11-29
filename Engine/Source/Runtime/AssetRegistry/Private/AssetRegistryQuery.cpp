@@ -35,7 +35,7 @@ namespace Durin
 					auto Ticket = std::make_shared<int>(0);
 					PendingPublication = Ticket;
 					(void)Tasks::LaunchTask("AssetRegistry.QueryEvents",
-						[this, Ticket = std::move(Ticket)]() mutable { Ticket.reset(); Synchronize(); }, Tasks::ETaskThread::GameThread);
+						[this, Ticket = std::move(Ticket)]() mutable { Ticket.reset(); Synchronize(); }, Tasks::ETaskThread::GameThreadDeferred);
 				}
 			}
 			FDelegateHandle PackagesChanged, CatalogChanged, MountsChanged;

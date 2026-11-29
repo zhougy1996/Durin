@@ -210,8 +210,7 @@ namespace Durin
 		if (HasPlatformData()) return true;
 		if (const auto Request = CookedLoad)
 		{
-			(void)Request->Wait(TimeoutSeconds);
-			if (!Request->IsReady()) return false;
+			if (!Request->Wait(TimeoutSeconds)) return false;
 			// The family's setter retires the request and publication action.
 			const auto Publish = CookedPublication;
 			if (Publish) Publish();

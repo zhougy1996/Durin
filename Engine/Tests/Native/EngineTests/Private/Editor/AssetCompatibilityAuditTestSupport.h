@@ -92,14 +92,14 @@ namespace
 			PreviousConfig.TaskWarningThreshold = Diagnostics.TaskWarningThreshold;
 			bRestoreDeferredExecutor =
 				Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting;
-			Durin::ShutdownTaskScheduler(false);
+			Durin::ShutdownTaskScheduler();
 			ASSERT_TRUE(Durin::InitializeTaskScheduler(1));
 			ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
 		}
 
 		void TearDown() override
 		{
-			Durin::ShutdownTaskScheduler(true);
+			Durin::ShutdownTaskScheduler();
 			if (bRestoreScheduler && !Durin::InitializeTaskScheduler(PreviousConfig))
 			{
 				ADD_FAILURE() << "Failed to restore the native-test task scheduler.";

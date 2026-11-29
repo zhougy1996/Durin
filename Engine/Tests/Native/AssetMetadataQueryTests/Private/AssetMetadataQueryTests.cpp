@@ -402,7 +402,7 @@ namespace
 		Testing::InitializeDObjectSystemForTests();
 		const bool OwnScheduler = !IsTaskSchedulerRunning();
 		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(true); } } Stop{OwnScheduler};
+		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{OwnScheduler};
 		if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryEvents/", "QueryEvents/");

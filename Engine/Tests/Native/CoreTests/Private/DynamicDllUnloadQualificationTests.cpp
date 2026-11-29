@@ -99,7 +99,7 @@ namespace Durin::Tests
 		public:
 			FTaskSystemGuard()
 			{
-				ShutdownTaskScheduler(false);
+				ShutdownTaskScheduler();
 				if (!GIsGameThreadIdInitialized)
 				{
 					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -109,7 +109,7 @@ namespace Durin::Tests
 
 			~FTaskSystemGuard()
 			{
-				ShutdownTaskSystem(ETaskShutdownMode::Drain);
+				ShutdownTaskSystem();
 			}
 		};
 

@@ -455,7 +455,7 @@ namespace Durin
 			{
 				return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::InvalidHeader, .SlotCount = MaterialSlotCount, .MeshCount = MeshCount});
 			}
-			const FPackageResourceReadResult Payload = Geometry.GetPayload().Wait();
+			const FPackageResourceReadResult Payload = Geometry.GetPayload().GetResult();
 			Control.Check();
 			if (!Payload)
 			{

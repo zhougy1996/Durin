@@ -102,7 +102,7 @@ namespace Durin
 		{
 			if (!State->Request->IsReady() && !bSynchronous && IsTaskSchedulerRunning()) return std::optional<FPreparedMaterialProgram>{};
 			// Join the existing read/decode even in synchronous mode; never submit it twice.
-			const auto Read = State->Request->Wait();
+			const auto Read = State->Request->GetResult();
 			if (!Read) return Finish(FormatPackageResourceReadError(Read));
 		}
 		if (!State->Result->Program || !State->Result->Diagnostic.empty())

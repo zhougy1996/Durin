@@ -468,7 +468,7 @@ namespace Durin
 		};
 		struct FPendingRecordings
 		{
-			std::vector<Tasks::TTask<FRHICommandList>> Work;
+			std::vector<Tasks::TTask<std::optional<FRHICommandList>>> Work;
 			size_t Next = 0;
 			~FPendingRecordings()
 			{
@@ -500,13 +500,15 @@ namespace Durin
 				// Allocate handle storage before launching work that borrows this graph.
 				Pending.Work.reserve(End - First);
 				for (uint32 Index = First; Index < End; ++Index)
-					Pending.Work.push_back(Tasks::LaunchTask("RDG.RecordPass", [RecordOwned, Index] { return RecordOwned(Index); }));
+					Pending.Work.push_back(Tasks::LaunchTask("RDG.RecordPass", [RecordOwned, Index]() -> std::optional<FRHICommandList> {
+						try { return RecordOwned(Index); }
+						catch (...) { return std::nullopt; }
+					}));
 			}
 			// Consume in pass order; later recorders may still be using the graph.
-			const auto Wait = Pending.Work[Pending.Next].WaitDetailed();
-			require(Wait.WaitStatus == ETaskWaitStatus::Completed);
+			Pending.Work[Pending.Next].Wait();
+
 			auto Task = std::move(Pending.Work[Pending.Next++]);
-			if (Wait.TaskState != ETaskState::Succeeded) return std::nullopt;
 			return std::move(Task.GetResult());
 		};
 		FRHIGPUSyncPointRef InitialSignal;

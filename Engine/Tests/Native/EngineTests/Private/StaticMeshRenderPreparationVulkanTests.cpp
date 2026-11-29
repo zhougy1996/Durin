@@ -1766,8 +1766,8 @@ static void CheckMeshPreparationDuringSchedulerShutdown()
 	EXPECT_FALSE(Lifetime.expired());
 	ShutdownTaskScheduler();
 	EXPECT_TRUE(Blocker.GetResult());
-	for (const auto& Worker : Work.Workers) EXPECT_EQ(Worker.GetState(), ETaskState::Succeeded);
-	EXPECT_EQ(Work.Completion.GetState(), ETaskState::Succeeded);
+	for (const auto& Worker : Work.Workers) EXPECT_TRUE(Worker.IsCompleted());
+	EXPECT_TRUE(Work.Completion.IsCompleted());
 	auto Prepared = FinishStaticMeshPreparation(std::move(Work));
 	ASSERT_TRUE(Prepared);
 	EXPECT_EQ(Prepared->PreparationTaskCount, 2u);
@@ -2041,7 +2041,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		auto Work = StartStaticMeshPreparation(LargeInputs);
 		EXPECT_EQ(Work.Workers.size(), 8u);
 		ASSERT_TRUE(Work.Completion.Wait());
-		ASSERT_EQ(Work.Completion.GetState(), ETaskState::Succeeded);
+		ASSERT_TRUE(Work.Completion.IsCompleted());
 		ASSERT_TRUE(Work.Completion.GetResult());
 		EXPECT_EQ(Work.Completion.GetResult()->PreparationTaskCount, 12u);
 		auto Parallel = FinishStaticMeshPreparation(std::move(Work));
@@ -2066,7 +2066,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		{
 			auto Canceled = FinishStaticMeshPreparation(StartStaticMeshPreparation(LargeInputs, Policy, [&Cancellation] { return Cancellation.IsCanceled(); }));
 			ASSERT_FALSE(Canceled);
-			EXPECT_EQ(Canceled.error().State, ETaskState::Canceled);
+			EXPECT_EQ(Canceled.error().Code, EStaticMeshPreparationFailure::Canceled);
 		}
 		Tasks::FCancellationToken LateCancellation;
 		auto CanceledWork = StartStaticMeshPreparation(LargeInputs, EStaticMeshPreparationPolicy::Tasks,
@@ -2074,16 +2074,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		LateCancellation.Cancel();
 		auto Canceled = FinishStaticMeshPreparation(std::move(CanceledWork));
 		ASSERT_FALSE(Canceled);
-		EXPECT_EQ(Canceled.error().State, ETaskState::Canceled);
+		EXPECT_EQ(Canceled.error().Code, EStaticMeshPreparationFailure::Canceled);
 
 		FStaticMeshPreparationWork FailedWork;
 		FailedWork.Completion = Tasks::LaunchTask("MeshPreparationFailure",
 			[]() -> std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError> {
-				throw std::runtime_error("Injected preparation failure");
+				return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::MissingChunk});
 			});
 		auto Failed = FinishStaticMeshPreparation(std::move(FailedWork));
 		ASSERT_FALSE(Failed);
-		EXPECT_EQ(Failed.error().State, ETaskState::Failed);
+		EXPECT_EQ(Failed.error().Code, EStaticMeshPreparationFailure::MissingChunk);
 		EXPECT_EQ(Failed.error().ChunkIndex, 0u);
 		std::vector<Durin::Tasks::FTask> AbandonedWorkers;
 		Durin::Tasks::FTask AbandonedCompletion;

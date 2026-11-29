@@ -223,8 +223,8 @@ TEST(FBuildContinuationTests, ServiceDoesNotCloseInjectedCacheUsedByOtherOwners)
 
 TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOneCoreWorker)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Cache = std::make_shared<FContinuationCache>(); Cache->Hit = true;
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache, .CacheDispatchLimits = {.Concurrency = 1}});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -238,7 +238,7 @@ TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOne
 		Second->Build(Definition(), {}, {}, Owner, Complete);
 		Owner.Wait();
 	});
-	EXPECT_EQ(Parent.WaitDetailed().WaitStatus, ETaskWaitStatus::Completed);
+	EXPECT_TRUE(Parent.Wait());
 	EXPECT_EQ(Calls.load(), 2u); EXPECT_EQ(Cache->Gets, 2u);
 
 }
@@ -447,8 +447,8 @@ TEST(FBuildContinuationTests, OwnerWaitHelpsResumeWhenEarlierDispatchReturnsLate
 
 TEST(FBuildContinuationTests, SlowCoreIOLeavesSingleWorkerAvailableAndOwnerWaitsForCallback)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Cache = std::make_shared<FContinuationCache>(); std::promise<void> Entered, Release, WorkerProgress;
 	auto Released = Release.get_future().share(); auto Started = Entered.get_future(); auto Progress = WorkerProgress.get_future();
 	Cache->BeforeGet = [&] { Entered.set_value(); Released.wait(); };
@@ -748,8 +748,8 @@ TEST(FBuildSessionTests, CallbackExceptionsDoNotBreakOwnerCompletion)
 
 TEST(FBuildSessionTests, OwnerWaitIncludesCallbacksAndSessionRemainsReusable)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(2));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(2));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FFixture Fixture; auto Session = Fixture.Session(); FRequestOwner Owner;
 	FThreadEvent Entered, Release, Returned;
 	Session->Build(Definition(), {}, Options(), Owner, [&](auto Result) { EXPECT_EQ(Result.Status, EStatus::Ok); Entered.Trigger(); Release.Wait(); });
@@ -803,9 +803,9 @@ TEST(FBuildSessionTests, OwnerDestructionCancelsQueuedWork)
 
 TEST(FBuildSessionTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
 {
-	ShutdownTaskScheduler(false);
+	ShutdownTaskScheduler();
 	ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
@@ -817,14 +817,14 @@ TEST(FBuildSessionTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
 		Owner.Wait();
 		EXPECT_TRUE(Owner.Poll());
 	});
-	EXPECT_EQ(Parent.WaitDetailed().WaitStatus, ETaskWaitStatus::Completed);
+	EXPECT_TRUE(Parent.Wait());
 	EXPECT_EQ(Calls.load(), 1u);
 	EXPECT_EQ(Fixture.Function->Builds.load(), 1u);
 }
 
 TEST(FBuildSessionTests, BootstrapBuildCompletesWithoutCoreScheduler)
 {
-	ShutdownTaskScheduler(false);
+	ShutdownTaskScheduler();
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	FRequestOwner Owner;
@@ -918,7 +918,7 @@ TEST(FBuildSessionTests, UnsupportedPolicyCompletesOnceWithoutDispatch)
 
 TEST(FBuildSessionTests, CanceledOwnerDoesNotScheduleNewWork)
 {
-	ShutdownTaskScheduler(false);
+	ShutdownTaskScheduler();
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	FRequestOwner Owner; Owner.Cancel();
@@ -1001,8 +1001,8 @@ TEST(FBuildContinuationTests, CancelRetiresQueuedContinuationWithoutProducerProg
 
 TEST(FBuildSessionTests, SynchronousCancelWaitsForRunningCallbackAndCaptureRelease)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(2));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(2));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FFixture Fixture; auto Session = Fixture.Session(); FRequestOwner Owner;
 	FThreadEvent Entered, Release, CancelStarted, Returned;
 	auto Capture = std::make_shared<int>(1); std::weak_ptr<int> Weak = Capture;
@@ -1144,8 +1144,8 @@ TEST(FBuildContinuationTests, CancellationWhileStoreRunningWaitsForStoreRetireme
 
 TEST(FBuildContinuationTests, CompletionAndPersistenceDrainRemainLiveWithOneWorker)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Cache = std::make_shared<FContinuationCache>();
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -1163,7 +1163,7 @@ TEST(FBuildContinuationTests, CompletionAndPersistenceDrainRemainLiveWithOneWork
 		EXPECT_TRUE(RequestStatus.has_value());
 		EXPECT_TRUE(Owner.Poll());
 	});
-	EXPECT_EQ(Parent.WaitDetailed().WaitStatus, ETaskWaitStatus::Completed);
+	EXPECT_TRUE(Parent.Wait());
 	EXPECT_EQ(Calls.load(), 1u); EXPECT_EQ(Cache->Puts, 1u);
 }
 
@@ -1195,11 +1195,11 @@ TEST(FBuildSessionTests, EmptyCompletionIsSupported)
 
 TEST(FRequestOwnerTests, PublicLaunchRetiresNestedWorkWithOneWorker)
 {
-	ShutdownTaskScheduler(false);
+	ShutdownTaskScheduler();
 	ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown
 	{
-		~FShutdown() { ShutdownTaskScheduler(true); }
+		~FShutdown() { ShutdownTaskScheduler(); }
 	} Shutdown;
 	std::atomic_uint32_t Calls = 0;
 	auto Parent = Tasks::LaunchTask("OwnerPublicLaunchParent", [&] {
@@ -1208,13 +1208,13 @@ TEST(FRequestOwnerTests, PublicLaunchRetiresNestedWorkWithOneWorker)
 		Owner.Wait();
 		EXPECT_TRUE(Owner.Poll());
 	});
-	EXPECT_EQ(Parent.WaitDetailed().WaitStatus, ETaskWaitStatus::Completed);
+	EXPECT_TRUE(Parent.Wait());
 	EXPECT_EQ(Calls, 1u);
 }
 
 TEST(FRequestOwnerTests, PublicLaunchStillInvokesBodyForCanceledOwnerAndStoppedScheduler)
 {
-	ShutdownTaskScheduler(false);
+	ShutdownTaskScheduler();
 	FRequestOwner Owner;
 	uint32 Calls = 0;
 	Owner.LaunchTask("StoppedOwnerTask", [&] { ++Calls;  });
@@ -1366,8 +1366,8 @@ TEST(FBuildSessionTests, CanceledOwnerAlsoControlsValidationFailure)
 
 TEST(FRequestOwnerTests, SingleWorkerCancellationHelpsRetiringBuildDispatch)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FFixture Fixture; auto Session = Fixture.Session();
 	FThreadEvent Finished; std::atomic<uint32> Calls = 0;
 	auto Parent = Tasks::LaunchTask("CancelQueuedBuild", [&] {
@@ -1415,8 +1415,8 @@ TEST(FRequestOwnerTests, MoveTransfersControlAndSupportsRequestView)
 
 TEST(FRequestOwnerTests, KeepAliveAllowsQueuedTaskToOutliveFacade)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FThreadEvent Entered, Release, FacadeDestroyed, Finished;
 	auto Blocker = Tasks::LaunchTask("KeepAliveBlocker", [&] { Entered.Trigger(); Release.Wait(); });
 	Entered.Wait();
@@ -1484,8 +1484,8 @@ TEST(FBuildSessionTests, PublicOwnerProtocolSupportsIndependentImplementations)
 		auto GetPriority() const -> ERequestPriority override { return Control.GetPriority(); }
 		auto IsCanceled() const -> bool override { return Control.IsCanceled(); }
 	};
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(2));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(2));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	class FResolver final : public IBuildInputResolver
 	{
 	public:
@@ -1526,8 +1526,8 @@ TEST(FRequestOwnerTests, PriorityPropagationAllowsReentryAndRegistersContinuatio
 
 TEST(FRequestOwnerTests, CancelJoinsScheduledTaskExecutionAndItsCallback)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FThreadEvent Entered, ReleaseWorker, BodyEntered, ReleaseBody, Returned;
 	auto Blocker = Tasks::LaunchTask("BlockWorker", [&] { Entered.Trigger(); ReleaseWorker.Wait(); }); Entered.Wait();
 	FRequestOwner Owner; std::atomic_uint Calls = 0;
@@ -1569,8 +1569,8 @@ TEST(FBuildSessionTests, ResolverFailureAndCancellationUseTheCompletionProtocol)
 
 TEST(FRequestOwnerTests, CancellationDrainsAcceptedNativeTasks)
 {
-	ShutdownTaskScheduler(false); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(true); } } Shutdown;
+	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FRequestOwner Owner;
 	std::atomic_uint32_t Calls = 0;
 	std::atomic_bool Returned = false;

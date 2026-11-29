@@ -127,38 +127,35 @@ namespace Durin
 		{
 			auto Completed = std::exchange(State->Task, {});
 			State->Cancellation.reset();
-			if (Completed.GetState() == ETaskState::Succeeded)
-			{
-				auto Snapshot = std::move(Completed.GetResult());
-				FContentChangeBatch Batch;
-				bool PackagesChanged = false;
-				auto Append = [&](EContentChangeKind Kind, const std::string& Path, bool Directory) {
-					const auto Extension = std::filesystem::path(Path).extension().string();
-					if (Extension == ".dasset" || Extension == ".dbulk") { PackagesChanged = true; return; }
-					if (!Directory)
-					{
-						FAssetCompanionOwnership Ownership;
-						if (!QueryAssetCompanionOwnership(Path, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed) return;
-					}
-					Batch.Changes.push_back({Kind, Kind == EContentChangeKind::Removed ? Path : std::string{}, Kind == EContentChangeKind::Removed ? std::string{} : Path, {}, {}, Directory});
-				};
-				if (Snapshot.Complete && !State->Baseline)
+			auto Snapshot = std::move(Completed.GetResult());
+			FContentChangeBatch Batch;
+			bool PackagesChanged = false;
+			auto Append = [&](EContentChangeKind Kind, const std::string& Path, bool Directory) {
+				const auto Extension = std::filesystem::path(Path).extension().string();
+				if (Extension == ".dasset" || Extension == ".dbulk") { PackagesChanged = true; return; }
+				if (!Directory)
 				{
-					for (const auto& [Path, Stamp] : State->Previous.Files)
-						if (!Snapshot.Files.contains(Path)) Append(EContentChangeKind::Removed, Path, Stamp.Directory);
-					for (const auto& [Path, Stamp] : Snapshot.Files)
-					{
-						const auto Found = State->Previous.Files.find(Path);
-						if (Found == State->Previous.Files.end()) Append(EContentChangeKind::Added, Path, Stamp.Directory);
-						else if (Found->second != Stamp) Append(EContentChangeKind::Modified, Path, Stamp.Directory);
-					}
+					FAssetCompanionOwnership Ownership;
+					if (!QueryAssetCompanionOwnership(Path, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed) return;
 				}
-				else { Batch.bFullRefresh = true; PackagesChanged = true; }
-				if (Snapshot.Complete) { State->Previous = std::move(Snapshot); State->Baseline = false; }
-				if (PackagesChanged) { (void)RefreshAssetRegistry(EAssetRegistryScanMode::Incremental); }
-				if (Updates == State && IsActive())
-				{ QueueNativeCommittedUpdates(*this, Batch, true); ContentStorage::PublishContentDirectoryChanges(Batch, this, ContentStorage::EContentDirectoryChangeReason::Discovery); }
+				Batch.Changes.push_back({Kind, Kind == EContentChangeKind::Removed ? Path : std::string{}, Kind == EContentChangeKind::Removed ? std::string{} : Path, {}, {}, Directory});
+			};
+			if (Snapshot.Complete && !State->Baseline)
+			{
+				for (const auto& [Path, Stamp] : State->Previous.Files)
+					if (!Snapshot.Files.contains(Path)) Append(EContentChangeKind::Removed, Path, Stamp.Directory);
+				for (const auto& [Path, Stamp] : Snapshot.Files)
+				{
+					const auto Found = State->Previous.Files.find(Path);
+					if (Found == State->Previous.Files.end()) Append(EContentChangeKind::Added, Path, Stamp.Directory);
+					else if (Found->second != Stamp) Append(EContentChangeKind::Modified, Path, Stamp.Directory);
+				}
 			}
+			else { Batch.bFullRefresh = true; PackagesChanged = true; }
+			if (Snapshot.Complete) { State->Previous = std::move(Snapshot); State->Baseline = false; }
+			if (PackagesChanged) { (void)RefreshAssetRegistry(EAssetRegistryScanMode::Incremental); }
+			if (Updates == State && IsActive())
+			{ QueueNativeCommittedUpdates(*this, Batch, true); ContentStorage::PublishContentDirectoryChanges(Batch, this, ContentStorage::EContentDirectoryChangeReason::Discovery); }
 		}
 		if (Updates != State || !IsActive()) return;
 		State->Elapsed += std::max(DeltaSeconds, 0.0f);

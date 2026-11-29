@@ -159,16 +159,7 @@ namespace Durin::ContentBrowser::Private
 			for (auto Flight = Tasks.begin(); Flight != Tasks.end();)
 			{
 				if (!Flight->Task.IsCompleted()) { ++Flight; continue; }
-				FDecodeResult Result;
-				if (Flight->Task.GetState() == ETaskState::Succeeded)
-					Result = std::move(Flight->Task.GetResult());
-				else
-				{
-					Result.PhysicalPath = Flight->PhysicalPath;
-					Result.Serial = Flight->Serial;
-					Result.Error = AsyncState->Cancellation.IsCanceled()
-						? "Thumbnail decoding was canceled." : Flight->Task.GetDiagnostic();
-				}
+				auto Result = std::move(Flight->Task.GetResult());
 				Flight = Tasks.erase(Flight);
 				require(ActiveDecodeCount > 0);
 				--ActiveDecodeCount;

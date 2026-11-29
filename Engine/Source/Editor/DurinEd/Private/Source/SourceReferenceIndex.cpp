@@ -116,11 +116,8 @@ namespace Durin
 		auto PublishCompletedBuild(FSourceReferenceService& Service) -> void
 		{
 			if (!Service.BuildTask.IsValid() || !Service.BuildTask.IsCompleted()) return;
-			if (Service.BuildTask.GetState() == ETaskState::Succeeded)
-			{
-				const auto& Result = Service.BuildTask.GetResult();
-				if (Result->Generation == Service.Generation) Service.Published = Result;
-			}
+			const auto& Result = Service.BuildTask.GetResult();
+			if (Result->Generation == Service.Generation) Service.Published = Result;
 			Service.BuildTask = {};
 			Service.BuildingGeneration = 0;
 			Service.BuildingMaximumPackageInspections = 0;

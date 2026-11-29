@@ -65,7 +65,7 @@ namespace Durin
 			FTexture2DCompilationWork Request;
 			FTexture2DCompilationWorkCompletion Completion;
 			std::shared_ptr<FTexture2DCompilationProgress> Progress;
-			Tasks::TTask<void> Task;
+			Tasks::TTask<std::string> Task;
 			std::shared_ptr<DerivedData::FRequestOwner> BuildOperation;
 			std::optional<FTexture2DCompilationWorkResult> Mailbox;
 			bool bDelivered = false;
@@ -211,8 +211,11 @@ namespace Durin
 			const auto Priority = RequestState->Request.Priority == ETexture2DCompilationPriority::Interactive
 				? ETaskPriority::High : ETaskPriority::Low;
 			auto Admission = Tasks::LaunchTask("Texture.Build",
-				[Self, RequestState]() {
-					Self->RunWorker(RequestState);
+				[Self, RequestState]() -> std::string {
+					try { Self->RunWorker(RequestState); }
+					catch (const std::exception& Error) { return Error.what(); }
+					catch (...) { return "Texture build dispatch threw an unknown exception."; }
+					return {};
 				}, Priority, Attribution);
 			std::lock_guard Lock(Mutex);
 			RequestState->Task = std::move(Admission);
@@ -402,11 +405,12 @@ namespace Durin
 					if (!Ready) break;
 					if (!Ready->Mailbox)
 					{
-						// A skipped/failed dispatch body cannot post. Reap it into the same mailbox after retirement.
+						// Dispatch can fail after handing work to the build owner. Prefer a posted
+						// result and inspect the dispatch diagnostic only after both retire.
 						const bool bCanceled = Ready->bCancellationRequested.load();
 						Ready->Mailbox.emplace(MakeIssueResult(*Ready,
 							bCanceled ? DerivedData::EStatus::Canceled : DerivedData::EStatus::Error,
-							bCanceled ? std::string{} : "Texture build task failed."));
+							bCanceled ? std::string{} : Ready->Task.GetResult()));
 					}
 					// Detach before invoking callbacks, which may submit or shut down the manager.
 					ReleaseComputeBudgetLocked(*Ready);

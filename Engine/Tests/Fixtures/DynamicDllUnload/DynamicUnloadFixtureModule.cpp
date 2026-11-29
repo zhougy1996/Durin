@@ -146,12 +146,12 @@ namespace Durin
 
 			Publisher = Durin::Tasks::FTask(Tasks::LaunchTask("DynamicUnloadFixture.Publish",
 				[Capture, Callbacks = WorkerCallbacks, Serial = InstanceSerial, Outcome = Worker] {
-					if (Outcome.GetState() == ETaskState::Succeeded
+					if (Outcome.IsValid() && Outcome.IsCompleted()
 						&& Outcome.GetResult() == Serial)
 					{
 						Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncPublished, Serial});
 					}
-				}, Worker, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
+				}, Worker, ETaskPriority::Normal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
 			return Publisher.IsValid();
 		}
 

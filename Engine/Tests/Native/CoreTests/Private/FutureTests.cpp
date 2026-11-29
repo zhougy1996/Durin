@@ -51,7 +51,7 @@ namespace Durin
 
 	TEST(FFutureTests, NextConsumesMoveOnlyValuesAndChainsVoidWithoutScheduling)
 	{
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		TPromise<std::unique_ptr<int>> Promise;
 		auto Source = Promise.GetFuture();
 		uint32 Calls = 0;
@@ -465,7 +465,7 @@ namespace Durin
 
 	TEST(FFutureTests, FuturesRemainIndependentAcrossSchedulerLifetimes)
 	{
-		ShutdownTaskScheduler(false);
+		ShutdownTaskScheduler();
 		TPromise<int> Before;
 		auto Retained = Before.GetFuture().Share();
 		Before.SetValue(23);
@@ -481,7 +481,7 @@ namespace Durin
 				EXPECT_EQ(BeforeCounts.ExecutorStorage[Executor].CurrentPendingNodes,
 					AfterCounts.ExecutorStorage[Executor].CurrentPendingNodes);
 			// An unresolved future must not add a pending scheduler node or obstruct drain.
-			ShutdownTaskScheduler(false);
+			ShutdownTaskScheduler();
 			During.SetValue(); Future.Get();
 			EXPECT_EQ(23, Retained.Get());
 		}

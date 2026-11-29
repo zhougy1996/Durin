@@ -535,7 +535,7 @@ namespace Durin
 			RHIExit();
 		}
 		// Producers have retired through host, object and module shutdown.
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 		bGameThreadDeferredExecutorStarted = false;
 
 		ShutdownApplicationCore();

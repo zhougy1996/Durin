@@ -534,42 +534,37 @@ namespace Durin
 		if (State->OnCancel) State->OnCancel();
 	}
 
-	namespace
-	{
-		auto ReadCompletedPackageTask(const Tasks::TTask<FPackageResourceReadResult>& Task, ETaskState TaskState)
-			-> FPackageResourceReadResult
-		{
-			if (TaskState == ETaskState::Succeeded) return Task.GetResult();
-			if (TaskState == ETaskState::Canceled)
-				return Result(EPackageResourceReadStatus::Cancelled, {.Message = std::format("Package request task was cancelled. TaskState: {}.", static_cast<uint32>(TaskState))});
-			return Result(EPackageResourceReadStatus::IoError, {.Message = std::format("Package request task failed. TaskState: {}.", static_cast<uint32>(TaskState))});
-		}
-	}
 
-	auto FPackageResourceRequest::Wait(std::optional<double> TimeoutSeconds) const -> FPackageResourceReadResult
+	auto FPackageResourceRequest::Wait(std::optional<double> TimeoutSeconds) const -> bool
 	{
-		if (!State) return Result(EPackageResourceReadStatus::Retired, {.Message = "Package request is invalid."});
-		if (TimeoutSeconds && (!std::isfinite(*TimeoutSeconds) || *TimeoutSeconds < 0.0))
-			return Result(EPackageResourceReadStatus::IoError, {.Message = "Invalid package request wait timeout."});
+		requiref(!TimeoutSeconds || (std::isfinite(*TimeoutSeconds) && *TimeoutSeconds >= 0.0),
+			"Invalid package request wait timeout.");
+		if (!State || TimeoutSeconds == 0.0) return IsReady();
 		const auto Started = std::chrono::steady_clock::now();
-		AssetPrivate::FPackageResourceRequestState::FSharedResult Task;
+		Tasks::FTask Task;
 		{
 			std::unique_lock Lock(State->Mutex);
 			if (TimeoutSeconds)
 			{
 				if (!State->Bound.wait_for(Lock, std::chrono::duration<double>(*TimeoutSeconds), [&] { return !State->bBinding; }))
-					return Result(EPackageResourceReadStatus::IoError, {.Message = "Package request binding wait timed out; the request outcome is unchanged."});
+					return false;
 			}
 			else State->Bound.wait(Lock, [&] { return !State->bBinding; });
-			if (const auto* Immediate = std::get_if<FPackageResourceReadResult>(&State->Result)) return *Immediate;
-			Task = std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(State->Result);
+			Task = State->Completion();
 		}
-		const auto Wait = TimeoutSeconds ? Task.WaitDetailed(std::max(0.0, *TimeoutSeconds
-			- std::chrono::duration<double>(std::chrono::steady_clock::now() - Started).count())) : Task.WaitDetailed();
-		if (Wait.WaitStatus != ETaskWaitStatus::Completed)
-			return Result(EPackageResourceReadStatus::IoError,
-				{.Message = std::format("Package request wait was rejected; the request outcome is unchanged. WaitStatus: {}.", static_cast<uint32>(Wait.WaitStatus))});
-		return ReadCompletedPackageTask(Task, Wait.TaskState);
+		const double Remaining = TimeoutSeconds ? std::max(0.0, *TimeoutSeconds
+			- std::chrono::duration<double>(std::chrono::steady_clock::now() - Started).count()) : std::numeric_limits<double>::infinity();
+		return Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task, Remaining, Tasks::ETaskThread::RenderThread_Local);
+	}
+
+	auto FPackageResourceRequest::GetResult() const -> FPackageResourceReadResult
+	{
+		const auto Original = *this;
+		if (!Original.State) return Result(EPackageResourceReadStatus::Retired, {.Message = "Package request is invalid."});
+		Original.Wait();
+		// Binding is complete and Result is immutable from here on.
+		if (const auto* Immediate = std::get_if<FPackageResourceReadResult>(&Original.State->Result)) return *Immediate;
+		return std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Original.State->Result).GetResult();
 	}
 
 	auto FPackageResourceRequest::Completed(FPackageResourceReadResult InResult)
@@ -597,13 +592,13 @@ namespace Durin
 			const auto InputTask = std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Input.State->Result);
 			State->Bind(Tasks::LaunchTask("PackageResource.Transform",
 				[Function = std::move(Function), InputTask]() mutable {
-					return Function(ReadCompletedPackageTask(InputTask, InputTask.GetState()));
-				}, InputTask, PackageResourceAttribution()));
+					return Function(InputTask.GetResult());
+				}, InputTask, ETaskPriority::Normal, PackageResourceAttribution()));
 		}
 		else
 		{
 			State->Bind(Tasks::LaunchTask("PackageResource.Transform",
-				[Input = std::move(Input), Function = std::move(Function)]() mutable { return Function(Input.Wait()); }, PackageResourceAttribution()));
+				[Input = std::move(Input), Function = std::move(Function)]() mutable { return Function(Input.GetResult()); }, PackageResourceAttribution()));
 		}
 		return FPackageResourceRequest(std::move(State));
 	}
@@ -645,14 +640,14 @@ namespace Durin
 				if (State->bCancelled.load(std::memory_order_acquire))
 					return Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
 				return Self->ReadRangeImpl(Offset, Size, State->bCancelled);
-			}, Tasks::ETaskThread::BlockingIO, PackageResourceAttribution()));
+			}, Tasks::ETaskThread::BlockingIO, ETaskPriority::Normal, PackageResourceAttribution()));
 		return FPackageResourceRequest(std::move(State));
 	}
 
 	auto FPackageResource::ReadRange(uint64 Offset, uint64 Size)
 		-> FPackageResourceReadResult
 	{
-		return ReadRangeAsync(Offset, Size).Wait();
+		return ReadRangeAsync(Offset, Size).GetResult();
 	}
 
 	auto FPackageResource::Retire() -> void

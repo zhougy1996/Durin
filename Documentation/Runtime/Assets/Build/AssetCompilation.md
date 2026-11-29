@@ -218,20 +218,19 @@ texture DDC session seam returns `FBuildCompleteParams` directly, translating an
 admission failure into `EStatus::Error` rather than wrapping completion in another
 expected result.
 
-Texture2D and TextureCube dispatch run in a `Tasks::TTask<void>` on the CPU executor and submit
+Texture2D and TextureCube dispatch run on the CPU executor and submit
 to a persistent task-scheduled build session. Interactive/background priority is
 forwarded to both Core dispatch and the build request owner. LaunchTask accepts
 valid work directly; manager request and memory limits remain separate from
 scheduler queueing. Dispatch returns without waiting for cache I/O or a producer.
 The callback owns its pending CPU candidate; the build callback fills it and publishes
 a mailbox result. Application transfers that same candidate allocation to the texture. Work results explicitly carry status, a product and diagnostics.
-All work results travel through the mailbox; dispatch tasks return no product.
-The GameThread also reaps skipped or failed dispatch bodies into that mailbox
-after task completion. Posting a result alone does not permit delivery. The
-producer task must complete and its DDC owner's `Poll()` must confirm callback
-and native dispatch capture retirement; see [Derived Data Build](DerivedDataBuild.md#ownership).
-Dispatch
-failure or cancellation before its body starts also reaches terminal delivery.
+The GameThread waits for the dispatch task to complete and for the DDC owner's
+`Poll()` to confirm callback and capture retirement before delivery.
+If the build posted a result, that result supplies the product or business error.
+If dispatch threw without a posted result, the manager uses the dispatch diagnostic.
+Queued requests canceled before admission also receive a terminal business result.
+See [Derived Data Build](DerivedDataBuild.md#ownership).
 The GameThread pump applies results and invokes observers without another deferred
 task. Diagnostics retain no task handles, build owners or input/result payloads
 after delivery. Synchronous detached/import/Cook adapters use the same session and wait on their request owner.

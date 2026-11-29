@@ -90,7 +90,7 @@ namespace Durin::Tests
 		public:
 			FTaskSystemGuard()
 			{
-				ShutdownTaskScheduler(false);
+				ShutdownTaskScheduler();
 				if (!GIsGameThreadIdInitialized)
 				{
 					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -99,7 +99,7 @@ namespace Durin::Tests
 			}
 			~FTaskSystemGuard()
 			{
-				ShutdownTaskSystem(ETaskShutdownMode::Drain);
+				ShutdownTaskSystem();
 			}
 		};
 
@@ -269,6 +269,6 @@ namespace Durin::Tests
 			EDynamicUnloadFixtureEvent::ModuleDestroyed, *RecursiveSerial));
 		EXPECT_TRUE(Manager.UnloadModule(RecursiveName));
 		// Failed modules remain mapped, but their released workers must finish while Host is alive.
-		ShutdownTaskSystem(ETaskShutdownMode::Drain);
+		ShutdownTaskSystem();
 	}
 }

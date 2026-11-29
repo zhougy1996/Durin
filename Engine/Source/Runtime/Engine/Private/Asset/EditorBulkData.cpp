@@ -195,7 +195,7 @@ namespace Durin
 		if (Ar.IsSaving() && !Ar.IsDiscovering()
 			&& Ar.GetBulkDataPolicy() != EArchiveBulkDataPolicy::Skip)
 		{
-			Payload = RequestPayload(Snapshot).Wait();
+			Payload = RequestPayload(Snapshot).GetResult();
 			if (!Payload)
 			{
 				Ar.Fail(EArchiveFailureCode::InvalidData,

@@ -87,8 +87,8 @@ all these transitions.
 Visibility classification, retained mesh collection and mesh input facts submit
 up to eight independent CPU ranges per step over captured inputs and write
 indexed outputs in scene order. The
-render thread submits all ranges before waiting. If a task fails or is canceled,
-the owner drains the ranges and retries inline.
+render thread submits all ranges before waiting. A range that catches a preparation exception marks itself for retry.
+After all ranges finish, the caller retries only the marked ranges inline.
 
 `BeginStaticMeshView_RenderThread` collects and resolves the receiver or cascade
 inputs, then starts preparation. Each view consumes its result through

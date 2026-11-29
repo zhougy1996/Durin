@@ -74,9 +74,7 @@ namespace Durin
 			if (EncodeTask.IsValid())
 			{
 				if (!EncodeTask.IsCompleted()) return;
-				FCacheWrite Encoded;
-				if (EncodeTask.GetState() == ETaskState::Succeeded)
-					Encoded = std::move(EncodeTask.GetResult());
+				auto Encoded = std::move(EncodeTask.GetResult());
 				EncodeTask = {};
 				RetainedBytes -= EncodingBytes;
 				if (Encoded.Bytes.empty())
@@ -108,9 +106,7 @@ namespace Durin
 			if (CacheTask.IsValid())
 			{
 				if (!CacheTask.IsCompleted()) return;
-				FCacheResult Result;
-				if (CacheTask.GetState() == ETaskState::Succeeded)
-					Result = std::move(CacheTask.GetResult());
+				auto Result = std::move(CacheTask.GetResult());
 				CacheTask = {};
 				Stats.Evictions = std::max(Stats.Evictions, Result.Evictions);
 				if (ActiveRead)

@@ -9,12 +9,6 @@ namespace Durin::Tasks
 			requiref(false, "Task construction failed (code {}, task {}).", static_cast<uint32>(Error.Code), Error.RelatedTaskId);
 			std::terminate();
 		}
-
-		auto WaitForSuccess(const Tasks::FTask& Handle) -> void
-		{
-			const auto WaitResult = Handle.WaitDetailed();
-			require(WaitResult.WaitStatus == ETaskWaitStatus::Completed && WaitResult.TaskState == ETaskState::Succeeded);
-		}
 	}
 
 	auto AddNested(const Tasks::FTask& Completion) -> void
@@ -23,9 +17,9 @@ namespace Durin::Tasks
 			Detail::FailConstruction(*Error);
 	}
 
-	FTaskEvent::FTaskEvent(const char* DebugName, bool bUnknownExecutionRequirement)
+	FTaskEvent::FTaskEvent(const char* DebugName)
 	{
-		SetHandle(Durin::Private::FTaskRuntimeAccess::CreateTaskEvent(DebugName, bUnknownExecutionRequirement));
+		SetHandle(Durin::Private::FTaskRuntimeAccess::CreateTaskEvent(DebugName));
 	}
 
 	auto FTaskEvent::AddPrerequisites(std::span<const Durin::Tasks::FTask> Prerequisites) -> void

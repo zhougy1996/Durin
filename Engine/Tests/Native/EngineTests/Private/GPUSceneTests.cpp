@@ -863,11 +863,11 @@ namespace
             FParallelCommandListSet Set(FSceneView{}, Parent);
             auto* First = Set.NewParallelCommandList();
             auto* Second = Set.NewParallelCommandList();
-            Set.AddParallelCommandList(First, Tasks::LaunchTask("Test.DrawFailure", [] { throw std::runtime_error("Expected recording failure"); }));
+            Set.AddParallelCommandList(First, Tasks::LaunchTask("Test.IncompleteRecording", [] {}));
             auto Sibling = Tasks::LaunchTask("Test.DrawSuccess", [Second] { Second->FinishRecording(); });
             Set.AddParallelCommandList(Second, Sibling);
             EXPECT_FALSE(Set.Dispatch());
-            EXPECT_EQ(Sibling.GetState(), ETaskState::Succeeded);
+            EXPECT_TRUE(Sibling.IsCompleted());
             EXPECT_EQ(Parent.GetNumRecordedCommands(), Before);
             Parent.EndRenderPass(); Parent.FinishRecording();
         });
@@ -892,7 +892,7 @@ namespace
                 throw std::runtime_error("Interrupted before registering the second recorder");
             };
             EXPECT_THROW(Prepare(), std::runtime_error);
-            EXPECT_EQ(Recording.GetState(), ETaskState::Succeeded);
+            EXPECT_TRUE(Recording.IsCompleted());
             EXPECT_EQ(Parent.GetNumRecordedCommands(), Before);
             Parent.EndRenderPass();
             Parent.FinishRecording();

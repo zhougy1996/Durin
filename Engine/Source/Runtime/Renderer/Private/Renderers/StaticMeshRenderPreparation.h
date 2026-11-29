@@ -571,10 +571,11 @@ namespace Durin
 		-> std::expected<FPreparedStaticMeshView, EStaticMeshPreparationMergeError>;
 
 	enum class EStaticMeshPreparationPolicy : uint8 { Auto, Inline, Tasks };
+	enum class EStaticMeshPreparationFailure : uint8 { MissingChunk, Canceled, Merge };
 	struct FStaticMeshPreparationError
 	{
+		EStaticMeshPreparationFailure Code = EStaticMeshPreparationFailure::MissingChunk;
 		size_t ChunkIndex = 0;
-		ETaskState State = ETaskState::Failed;
 		std::optional<EStaticMeshPreparationMergeError> MergeError;
 	};
 	struct FStaticMeshPreparationWork

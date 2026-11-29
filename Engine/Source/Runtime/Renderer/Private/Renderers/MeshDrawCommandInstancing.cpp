@@ -5,6 +5,7 @@
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
 #include "Profiling/Profiling.h"
+#include "Threading/RunnableThread.h"
 
 namespace Durin::RendererPrivate
 {
@@ -49,20 +50,24 @@ namespace Durin::RendererPrivate
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Join");
 		require(!bDispatched);
 		bDispatched = true;
-		bool bSucceeded = true;
 		std::vector<FRHISubCommandList*> Commands;
 		Commands.reserve(Recordings.size());
+		bool AllRecorded = true;
 		for (auto& Recording : Recordings)
 		{
 			require(Recording.Completion.IsValid());
-			const auto Wait = Recording.Completion.WaitDetailed();
-			require(Wait.WaitStatus == ETaskWaitStatus::Completed);
+			if (IsInRenderingThread())
+			{
+				Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(
+					Recording.Completion, std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local);
+			}
+			else Recording.Completion.Wait();
 			Recording.Completion = {};
-			bSucceeded &= Wait.TaskState == ETaskState::Succeeded;
+			AllRecorded &= Recording.Commands->IsFinished();
 			Commands.push_back(Recording.Commands.get());
 		}
-		if (bSucceeded) Parent.InsertParallelRenderPass(Commands);
-		return bSucceeded;
+		if (AllRecorded) Parent.InsertParallelRenderPass(Commands);
+		return AllRecorded;
 	}
 
 	auto FParallelMeshDrawCommandPass::DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,

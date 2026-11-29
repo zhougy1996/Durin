@@ -35,8 +35,7 @@ under scheduler saturation. Family managers retain request-count, compute and
 payload budgets before submitting work. These owner limits remain legitimate
 domain rejection or pending states.
 
-Every owner must reap failed and canceled terminal tasks even if their body or
-optional publication observer never runs. Loading flags, request reservations
+Every owner must reap completed tasks, including tasks that return a business error or cancellation, even if the optional publication observer never runs. Loading flags, request reservations
 and serial records are settled once on the owner thread. Shutdown stops new
 requests, cancels or drains accepted tasks, then releases captures and module
 code. Thumbnail decoding retains the unique result until this owner-side reap;

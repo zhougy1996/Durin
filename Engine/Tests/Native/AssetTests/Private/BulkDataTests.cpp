@@ -79,7 +79,7 @@ namespace
 
 		auto TearDown() -> void override
 		{
-			if (bOwnsScheduler) ShutdownTaskScheduler(true);
+			if (bOwnsScheduler) ShutdownTaskScheduler();
 		}
 
 	private:
@@ -198,7 +198,7 @@ TEST(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 		Value = std::move(*ValueResult);
 	}
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Attached);
-	ASSERT_TRUE(Value.ReloadAsync().Wait()) << Error;
+	ASSERT_TRUE(Value.ReloadAsync().GetResult()) << Error;
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Resident);
 	Durin::FByteView Read;
 
@@ -248,7 +248,7 @@ TEST(FPackageResourceTests, OwnedCaptureDetachesLazyReadsFromCallerStorage)
 	Segment.shrink_to_fit();
 	for (uint32 Index = 0; Index < 2; ++Index)
 	{
-		ASSERT_TRUE(Value.ReloadAsync().Wait());
+		ASSERT_TRUE(Value.ReloadAsync().GetResult());
 		FByteView Read;
 
 		auto ReadLease = Value.AcquireRead();
@@ -463,7 +463,7 @@ TEST_F(FPreparedPackageResourceTests, SnapshotSurvivesDiskReplacementAndOwnerRel
 	ASSERT_TRUE(FFileHelper::SaveArrayToFileAtomically(Bulk, BulkPath));
 	EXPECT_EQ(Prepared.Revalidate().error().Code, EPreparedPackageResourceError::Stale);
 	Prepared = {};
-	ASSERT_TRUE(Payload.ReloadAsync().Wait());
+	ASSERT_TRUE(Payload.ReloadAsync().GetResult());
 	FByteView Read;
 
 	auto ReadLease = Payload.AcquireRead();
@@ -473,7 +473,7 @@ TEST_F(FPreparedPackageResourceTests, SnapshotSurvivesDiskReplacementAndOwnerRel
 	ReadLease->Reset();
 	ASSERT_EQ(Payload.TryUnload(), EBulkUnloadResult::Unloaded);
 	std::filesystem::remove(BulkPath);
-	ASSERT_TRUE(Payload.ReloadAsync().Wait());
+	ASSERT_TRUE(Payload.ReloadAsync().GetResult());
 	ReadLease = Payload.AcquireRead();
 	ASSERT_TRUE(ReadLease) << ReadLease.error().Message;
 	Read = ReadLease->GetBytes();
@@ -609,15 +609,15 @@ TEST(FPackageResourceTests, AsyncCancellationAndRetirementConserveTerminalResult
 	ASSERT_TRUE(Resource->Started.WaitFor(1.0));
 	Cancelled.Cancel();
 	Resource->Release.Trigger();
-	EXPECT_EQ(Cancelled.Wait().error().Status, EPackageResourceReadStatus::Cancelled);
+	EXPECT_EQ(Cancelled.GetResult().error().Status, EPackageResourceReadStatus::Cancelled);
 
 	FPackageResourceRequest Retiring = Resource->ReadRangeAsync(0, 4);
 	Resource->Retire();
-	const EPackageResourceReadStatus Status = GetPackageResourceReadStatus(Retiring.Wait());
+	const EPackageResourceReadStatus Status = GetPackageResourceReadStatus(Retiring.GetResult());
 	EXPECT_TRUE(Status == EPackageResourceReadStatus::Cancelled
 		|| Status == EPackageResourceReadStatus::Success);
 	EXPECT_TRUE(Resource->IsRetired());
-	EXPECT_EQ(Resource->ReadRangeAsync(0, 1).Wait().error().Status,
+	EXPECT_EQ(Resource->ReadRangeAsync(0, 1).GetResult().error().Status,
 		EPackageResourceReadStatus::Retired);
 }
 
@@ -641,12 +641,12 @@ TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerm
 	{
 		auto Range = (*Owned)->ReadRangeAsync(1, 4);
 		EXPECT_TRUE(Range.IsReady());
-		const auto View = Range.Wait(0.0);
+		EXPECT_TRUE(Range.Wait(0.0));
+		const auto View = Range.GetResult();
 		EXPECT_TRUE(View);
 		if (View) EXPECT_EQ(View->GetSize(), 4u);
 	}
-	const auto TimedOut = First.Wait(0.01);
-	EXPECT_FALSE(TimedOut);
+	EXPECT_FALSE(First.Wait(0.01));
 	EXPECT_FALSE(First.IsReady()); // Timeout is caller-local, not request failure/cancellation.
 	EXPECT_FALSE(First.Wait(0.0));
 	FThreadEvent CpuRan;
@@ -658,9 +658,14 @@ TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerm
 	SecondResource->Release.Trigger();
 	EXPECT_TRUE(First.Wait());
 	EXPECT_TRUE(Copy.Wait());
-	EXPECT_TRUE(Transform.Wait());
-	EXPECT_EQ(First.Wait()->GetBytes().data(), Copy.Wait()->GetBytes().data());
-	EXPECT_TRUE(Second.Wait());
+	EXPECT_TRUE(First.Wait(0));
+	const auto OriginalBytes = First.GetResult();
+	const auto CopiedBytes = Copy.GetResult();
+	ASSERT_TRUE(OriginalBytes);
+	ASSERT_TRUE(CopiedBytes);
+	EXPECT_EQ(OriginalBytes->GetBytes().data(), CopiedBytes->GetBytes().data());
+	EXPECT_TRUE(Transform.GetResult());
+	EXPECT_TRUE(Second.GetResult());
 	Cpu.Wait();
 
 	auto CancelResource = std::make_shared<FTestPackageResource>(true);
@@ -672,12 +677,82 @@ TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerm
 		EXPECT_EQ(EPackageResourceReadStatus::Cancelled, GetPackageResourceReadStatus(Value));
 		return FPackageResourceReadResult{FSharedByteBuffer{}};
 	});
-	EXPECT_TRUE(Recovery.Wait());
+	EXPECT_TRUE(Recovery.GetResult());
+}
+
+TEST(FPackageResourceTests, PollingACompletedErrorPreservesItsReadResult)
+{
+	const auto Request = FPackageResourceRequest::Completed(std::unexpected(FPackageResourceReadError{
+		.Status = EPackageResourceReadStatus::InvalidRange, .Message = "Requested bytes exceed the segment."}));
+	EXPECT_TRUE(Request.Wait(0));
+	for (const auto& Alias : {Request, Request})
+	{
+		const auto Read = Alias.GetResult();
+		ASSERT_FALSE(Read);
+		EXPECT_EQ(Read.error().Status, EPackageResourceReadStatus::InvalidRange);
+		EXPECT_EQ(Read.error().Message, "Requested bytes exceed the segment.");
+	}
+}
+
+TEST(FPackageResourceTests, IllegalWaitsRaiseContractDiagnostics)
+{
+	EXPECT_DEATH({
+		auto Ready = FPackageResourceRequest::Completed(FSharedByteBuffer{});
+		(void)Ready.Wait(-1.0);
+	}, "");
+	EXPECT_DEATH({
+		FThreadEvent Bound;
+		FPackageResourceRequest Request;
+		Request = FPackageResourceRequest::Transform(FPackageResourceRequest::Completed(FSharedByteBuffer{}),
+			[&](FPackageResourceReadResult Input) {
+				Bound.Wait();
+				(void)Request.Wait(1.0);
+				return Input;
+			});
+		Bound.Trigger();
+		Request.Wait();
+	}, "");
+}
+
+TEST(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics)
+{
+	class FUnavailableResource final : public FPackageResource
+	{
+	public:
+		FUnavailableResource() : FPackageResource(4) {}
+	private:
+		auto ReadRangeImpl(uint64, uint64, const std::atomic_bool&) -> FPackageResourceReadResult override
+		{
+			return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::IoError,
+				.Message = "Fixture range seek failed."});
+		}
+	};
+	auto Resource = std::make_shared<FUnavailableResource>();
+	auto Read = Resource->ReadRangeAsync(0, 4);
+	ASSERT_TRUE(Read.Wait());
+	EXPECT_TRUE(Read.Wait(0));
+	const auto Error = Read.GetResult();
+	ASSERT_FALSE(Error);
+	EXPECT_EQ(Error.error().Status, EPackageResourceReadStatus::IoError);
+	EXPECT_EQ(Error.error().Message, "Fixture range seek failed.");
+
+	auto Failed = FPackageResourceRequest::Transform(Read, [](FPackageResourceReadResult) -> FPackageResourceReadResult {
+		return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::TruncatedSegment, .Message = "Fixture decoder rejected truncated input."});
+	});
+	auto Forwarded = FPackageResourceRequest::Transform(Failed, [](FPackageResourceReadResult Input) { return Input; });
+	for (const auto& Request : {Failed, Forwarded})
+	{
+		ASSERT_TRUE(Request.Wait());
+		const auto Result = Request.GetResult();
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().Status, EPackageResourceReadStatus::TruncatedSegment);
+		EXPECT_EQ(Result.error().Message, "Fixture decoder rejected truncated input.");
+	}
 }
 
 TEST(FPackageResourceTests, SubmissionAfterSchedulerClosureIsALifecycleViolation)
 {
-	ShutdownTaskScheduler(true);
+	ShutdownTaskScheduler();
 	EXPECT_DEATH({
 		auto Resource = std::make_shared<FTestPackageResource>();
 		(void)Resource->ReadRangeAsync(0, 4);
@@ -715,16 +790,14 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 				LaterCommandFinished.Trigger();
 			});
 			EXPECT_TRUE(Resource->Started.WaitFor(1.0));
-			const auto TimedOut = Request.Wait(0.01);
-			EXPECT_FALSE(TimedOut);
-			if (!TimedOut)
-				EXPECT_TRUE(TimedOut.error().Message.contains(std::format("WaitStatus: {}.", static_cast<uint32>(ETaskWaitStatus::TimedOut))));
+			EXPECT_FALSE(Request.Wait(0.01));
 			EXPECT_FALSE(Request.IsReady());
 
 			// Only the waiting render thread can run this local task and unblock the I/O pool.
 			Tasks::LaunchTask("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
 				Tasks::ETaskThread::RenderThread_Local);
-			const auto Read = Request.Wait(5.0);
+			ASSERT_TRUE(Request.Wait(5.0));
+			const auto Read = Request.GetResult();
 			EXPECT_TRUE(Read);
 			if (Read) EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), MakeBytes({0x31, 0x31, 0x31, 0x31})));
 			bReadFinished = true;
@@ -751,7 +824,7 @@ TEST(FEditorBulkDataTests, SeparatesInstanceAndContentIdentityWithoutForcedLoad)
 	EXPECT_EQ(First.GetInstanceId(), InstanceId);
 	EXPECT_NE(First.GetPayloadId(), ContentId);
 	EXPECT_EQ(Snapshot.GetPayloadId(), ContentId);
-	EXPECT_TRUE(std::ranges::equal(Snapshot.GetPayload().Wait()->GetBytes(), Bytes));
+	EXPECT_TRUE(std::ranges::equal(Snapshot.GetPayload().GetResult()->GetBytes(), Bytes));
 
 	auto Resource = std::make_shared<FTestPackageResource>();
 	FEditorBulkData PackageBacked;
@@ -765,9 +838,9 @@ TEST(FEditorBulkDataTests, SeparatesInstanceAndContentIdentityWithoutForcedLoad)
 	EXPECT_FALSE(PackageBacked.IsMemoryResident());
 	EXPECT_EQ(PackageBacked.GetPayloadSize(), 4u);
 	EXPECT_FALSE(PackageBacked.GetPayloadId().IsZero());
-	EXPECT_TRUE(PackageBacked.GetPayload().Wait());
+	EXPECT_TRUE(PackageBacked.GetPayload().GetResult());
 	Resource->Retire();
-	EXPECT_EQ(PackageBacked.GetPayload().Wait().error().Status, EPackageResourceReadStatus::Retired);
+	EXPECT_EQ(PackageBacked.GetPayload().GetResult().error().Status, EPackageResourceReadStatus::Retired);
 }
 
 TEST(FEditorBulkDataTests, ConcurrentCopiesObserveOneCoherentSnapshot)
@@ -791,7 +864,7 @@ TEST(FEditorBulkDataTests, ConcurrentCopiesObserveOneCoherentSnapshot)
 	while (!Done.load(std::memory_order_acquire))
 	{
 		const FEditorBulkData Snapshot = Value;
-		const FPackageResourceReadResult Payload = Snapshot.GetPayload().Wait();
+		const FPackageResourceReadResult Payload = Snapshot.GetPayload().GetResult();
 		if (!Payload || Payload->GetSize() != Snapshot.GetPayloadSize()
 			|| FXxHash128::HashBuffer(Payload->GetBytes()) != Snapshot.GetPayloadId()
 			|| Snapshot.GetInstanceId() != FGuid{11, 12, 13, 14})
@@ -839,7 +912,7 @@ TEST(FEditorBulkDataTests, RejectedPackageSourceRetainsIdentityCauseAndOriginalP
 	EXPECT_EQ(Value.GetPayloadId(), OriginalContent);
 	EXPECT_EQ(Value.GetPayloadSize(), 2u);
 	EXPECT_TRUE(Value.IsMemoryResident());
-	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().Wait()->GetBytes(), Bytes));
+	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().GetResult()->GetBytes(), Bytes));
 }
 
 TEST(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
@@ -859,7 +932,7 @@ TEST(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
 	ASSERT_TRUE(Value.UpdatePayload(Replacement));
 	EXPECT_FALSE(Captured.IsReady());
 	Resource->Release.Trigger();
-	const FPackageResourceReadResult Original = Captured.Wait();
+	const FPackageResourceReadResult Original = Captured.GetResult();
 	ASSERT_TRUE(Original);
 	EXPECT_EQ(Original->GetSize(), 4u);
 	EXPECT_TRUE(std::ranges::all_of(
@@ -869,7 +942,7 @@ TEST(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
 	const FXxHash128 ContentId = Value.GetPayloadId();
 	EXPECT_EQ(Value.GetInstanceId(), InstanceId);
 	EXPECT_EQ(Value.GetPayloadId(), ContentId);
-	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().Wait()->GetBytes(), Replacement));
+	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().GetResult()->GetBytes(), Replacement));
 }
 
 TEST(FPackageResourceRangeTests, SharesBoundedStorageFactsAcrossEditorAndRuntimeBulk)
@@ -1203,7 +1276,7 @@ TEST(FPackageResourceTests, RejectedReadOwnsRequestedBoundsWithoutAdmittingIo)
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 0u);
 	Resource.reset();
 	EXPECT_TRUE(Read.error().Message.contains("Extent: 4"));
-	const auto Invalid = FPackageResourceRequest{}.Wait();
+	const auto Invalid = FPackageResourceRequest{}.GetResult();
 	EXPECT_EQ(Invalid.error().Status, EPackageResourceReadStatus::Retired);
 	EXPECT_TRUE(Invalid.error().Message.contains("request is invalid"));
 }

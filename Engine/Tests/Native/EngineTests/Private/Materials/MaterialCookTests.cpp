@@ -407,7 +407,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		const_cast<Durin::FBulkData&>(Pending->GetCookedProgramData()) = SavedCookedData;
 		Pending->CacheResourceShadersForRendering();
 		ASSERT_TRUE(Pending->IsCompiling());
-		Durin::ShutdownTaskSystem(Durin::ETaskShutdownMode::Drain);
+		Durin::ShutdownTaskSystem();
 		const std::array<Durin::DObject*, 1> PendingOwners{Pending.Get()};
 		Durin::FShaderCompilingManager::Get().FinishCompilationForObjects(PendingOwners);
 		EXPECT_EQ(Pending->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Ready);

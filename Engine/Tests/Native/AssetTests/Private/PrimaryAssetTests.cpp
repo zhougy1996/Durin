@@ -57,7 +57,7 @@ namespace
 		{
 			Manager->Shutdown(); Manager.Reset();
 			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnScheduler) ShutdownTaskSystem(ETaskShutdownMode::Drain);
+			if (bOwnScheduler) ShutdownTaskSystem();
 		}
 		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {}, uint32 Version = ObjectPackage::DastV12FormatVersion,
 			std::vector<FPackagePath> Dependencies = {}) -> void
