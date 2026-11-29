@@ -109,7 +109,8 @@ scene import create `DMaterialInstanceConstant`. Its parent, static property ove
 and typed parameter values participate in asset saving and editor transactions.
 Packages that export the abstract `DMaterialInstance` class fail to load. The instance parameter format remains v7.
 
-`DMaterialInstance::CreateDynamic(Parent, Outer, Name)` creates a transient `DMaterialInstanceDynamic`
+`DMaterialInstanceDynamic::Create(Parent, Outer, Name)` returns the concrete dynamic type.
+The existing `DMaterialInstance::CreateDynamic` factory delegates to it. Both create a transient `DMaterialInstanceDynamic`
 with a fixed, valid non-dynamic material parent. Dynamic instances skip editor-data subobject creation. It returns null for invalid or
 over-depth chains. A parent without an accepted program is allowed; parameter
 Set updates require both a matching current declaration and the parent's accepted

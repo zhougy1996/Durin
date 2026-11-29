@@ -125,6 +125,12 @@ namespace Durin
 	auto DMaterialInstance::CreateDynamic(DMaterialInterface* InParent, DObject* Outer, FName Name)
 		-> DMaterialInstance*
 	{
+		return DMaterialInstanceDynamic::Create(InParent, Outer, Name);
+	}
+
+	auto DMaterialInstanceDynamic::Create(DMaterialInterface* InParent, DObject* Outer, FName Name)
+		-> DMaterialInstanceDynamic*
+	{
 		if (!IsValid(InParent) || InParent->IsDynamicInstance()) return nullptr;
 		FResolvedMaterialProperties Resolved;
 		if (!ResolveMaterialProperties(*InParent, Resolved)) return nullptr;
@@ -491,15 +497,17 @@ namespace Durin
 		return Found;
 	}
 
+	auto DMaterialInstanceDynamic::ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool
+	{
+		if (!Info.IsGlobal()) return false;
+		const bool bHadValue = HasLocalParameterValueByInfo(Info);
+		const std::array Updates{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
+		return ApplyDynamicParameterUpdates(Updates) && bHadValue;
+	}
+
 	auto DMaterialInstance::ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool
 	{
 		if (!Info.IsGlobal()) return false;
-		if (IsDynamicInstance())
-		{
-			const bool bHadValue = HasLocalParameterValueByInfo(Info);
-			const std::array Updates{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
-			return ApplyDynamicParameterUpdates(Updates) && bHadValue;
-		}
 		bool bRemoved = false;
 		VisitParameterValueArrays([&](auto& Records) {
 			bRemoved |= std::erase_if(Records, [&](const auto& Record) { return Record.ParameterInfo == Info; }) != 0;
@@ -535,13 +543,14 @@ namespace Durin
 		return false;
 	}
 
+	auto DMaterialInstanceDynamic::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
+	{
+		const std::array Updates{FMaterialDynamicParameterUpdate::SetByInfo(Info, Value)};
+		return ApplyDynamicParameterUpdates(Updates);
+	}
+
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
-		if (IsDynamicInstance())
-		{
-			const std::array Updates{FMaterialDynamicParameterUpdate::SetByInfo(Info, Value)};
-			return ApplyDynamicParameterUpdates(Updates);
-		}
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition) return std::unexpected("Material parameter does not exist: " + Info.Name.ToString());
 		const auto Id = Definition->Id;
@@ -594,7 +603,7 @@ namespace Durin
 		return {};
 	}
 
-	auto DMaterialInstance::ApplyDynamicParameterUpdates(
+	auto DMaterialInstanceDynamic::ApplyDynamicParameterUpdates(
 		std::span<const FMaterialDynamicParameterUpdate> Updates)
 		-> std::expected<void, std::string>
 	{
@@ -606,8 +615,6 @@ namespace Durin
 			GMaterialDynamicParameterCounters.RejectedCommitCount.fetch_add(1);
 			return std::unexpected(std::format("{} [parameter {}] [index {}]", Message, Name.ToString(), Index));
 		};
-		if (!IsDynamicInstance())
-			return Reject("The parameter expression disagrees with its declaration.", 0, {});
 		if (Updates.empty())
 		{
 			GMaterialDynamicParameterCounters.NoOpCommitCount.fetch_add(1);

@@ -10,7 +10,7 @@ namespace Durin
 {
 	class DMaterialInterface;
 
-	class DMaterialInstance;
+	class DMaterialInstanceDynamic;
 	struct FViewEnvironmentOverride;
 
 	struct FCubeSkyViewEnvironment
@@ -33,7 +33,7 @@ namespace Durin
 
 	private:
 		FCubeSkyCaptureMaterial() = default;
-		TStrongObjectPtr<DMaterialInstance> Instance;
+		TStrongObjectPtr<DMaterialInstanceDynamic> Instance;
 		std::shared_ptr<const FCubeSkyViewEnvironment> Environment;
 	};
 

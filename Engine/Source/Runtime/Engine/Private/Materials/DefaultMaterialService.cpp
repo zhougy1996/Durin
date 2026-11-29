@@ -107,7 +107,7 @@ namespace Durin
 		if (!Parent->GetAcceptedCompiledProgram())
 			return std::unexpected("DefaultCubeSky program is unavailable: " + Parent->GetMaterialCookDiagnostic());
 		auto Capture = std::unique_ptr<FCubeSkyCaptureMaterial>(new FCubeSkyCaptureMaterial);
-		Capture->Instance = DMaterialInstance::CreateDynamic(Parent);
+		Capture->Instance = DMaterialInstanceDynamic::Create(Parent);
 		if (!Capture->Instance) return std::unexpected("Cannot create a DefaultCubeSky material instance.");
 		const std::array Updates{
 			FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo({.Name = FName("SkyTexture")}, Input.TextureReference),

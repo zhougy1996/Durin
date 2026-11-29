@@ -747,11 +747,11 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 
 	for (const uint32 InstanceCount : {1000u, 10000u})
 	{
-		std::vector<DMaterialInstance*> Instances;
+		std::vector<DMaterialInstanceDynamic*> Instances;
 		Instances.reserve(InstanceCount);
 		for (uint32 Index = 0; Index < InstanceCount; ++Index)
 		{
-			auto* Instance = DMaterialInstance::CreateDynamic(Base, nullptr,
+			auto* Instance = DMaterialInstanceDynamic::Create(Base, nullptr,
 				FName(std::format("MeasuredDynamic{}", Index).c_str()));
 			ASSERT_TRUE(Instance);
 			Instances.push_back(Instance);

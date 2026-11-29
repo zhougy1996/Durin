@@ -1197,7 +1197,7 @@ TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextur
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "SwitchTextureBinding");
 	ASSERT_NE(Root, nullptr);
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Root);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
 	ASSERT_NE(Dynamic, nullptr);
 	auto* Asset = NewObject<DTexture2D>(nullptr, "BoundTextureAsset");
 	auto* External = NewObject<DTexture2D>(nullptr, "ExternalTextureSource");
@@ -1239,7 +1239,7 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 	auto* Root = MakeExpandedMaterial(nullptr, "UnifiedTextureValues");
 	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "UnifiedTextureInstance");
 	ASSERT_TRUE(Instance->SetParent(Root));
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Root);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
 	ASSERT_TRUE(Dynamic);
 	auto* Texture = NewObject<DTexture2D>(nullptr, "UnifiedTextureResource");
 	{

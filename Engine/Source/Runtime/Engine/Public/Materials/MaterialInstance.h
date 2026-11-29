@@ -108,7 +108,7 @@ namespace Durin
 			FMaterialParameterValue Value;
 			return GetLocalParameterValueByInfo(Info, Value);
 		}
-		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool;
+		ENGINE_API virtual auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto IsParameterValueOrphanByInfo(const FMaterialParameterInfo& Info) const -> bool;
 		auto GetLocalParameterValueCount() const -> size_t
 		{
@@ -132,13 +132,7 @@ namespace Durin
 		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
 		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
 		// Authored assets admit edits before compilation; cooked assets use the compiled contract.
-		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
-		// Dynamic instances only. Validates the complete borrowed batch against one
-		// accepted parent contract for Set. A pending cooked parent uses serialized
-		// declarations and retains overrides until publication. Clear accepts orphaned names. Commits and publishes at most once.
-		ENGINE_API auto ApplyDynamicParameterUpdates(
-			std::span<const FMaterialDynamicParameterUpdate> Updates)
-			-> std::expected<void, std::string>;
+		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVector2ParameterValue(FName Name, const FVector2& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
@@ -152,6 +146,7 @@ namespace Durin
 
 	private:
 		friend class DMaterialInterface;
+		friend class DMaterialInstanceDynamic;
 		auto RefreshParameterBindings(bool bParentChanged = false) -> void;
 
 		DPROPERTY(Edit)
@@ -216,6 +211,15 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialInstanceDynamic(const FObjectInitializer& ObjectInitializer);
 		auto IsDynamicInstance() const -> bool override { return true; }
+		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
+		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool override;
+		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;
+		// Dynamic instances only. Validates the complete borrowed batch against one
+		// accepted parent contract for Set. A pending cooked parent uses serialized
+		// declarations and retains overrides until publication. Clear accepts orphaned names. Commits and publishes at most once.
+		ENGINE_API auto ApplyDynamicParameterUpdates(
+			std::span<const FMaterialDynamicParameterUpdate> Updates)
+			-> std::expected<void, std::string>;
 		using DMaterialInstance::GetAcceptedCompiledProgram;
 		ENGINE_API auto GetAcceptedCompiledProgram() const -> std::shared_ptr<const FMaterialProgram> override;
 	};
