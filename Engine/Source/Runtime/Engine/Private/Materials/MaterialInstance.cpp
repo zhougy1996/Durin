@@ -237,7 +237,7 @@ namespace Durin
 				VisitParameterValueArrays([](auto& Records) {
 					std::erase_if(Records, [](const auto& Record) { return Record.ParameterInfo == FMaterialParameterInfo{}; });
 				});
-			Private::RefreshMaterialDependency(*this);
+			if (!Ar.IsTransacting()) Private::RefreshMaterialDependency(*this);
 		}
 		const auto Validation = ValidateParameterStorage();
 		if (!Validation)
@@ -326,27 +326,36 @@ namespace Durin
 		return {};
 	}
 
+	auto DMaterialInstance::PreEditUndo() -> void
+	{
+		Super::PreEditUndo();
+		if (!IsDynamicInstance()) PreUndoConfiguration.emplace(Parent.GetKey(), PropertyOverrides);
+	}
+
 	auto DMaterialInstance::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
-		if (IsDynamicInstance()) return;
-		RefreshParameterBindings(Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent"));
+		if (IsDynamicInstance() || Event.Origin != EPropertyChangeOrigin::Edit) return;
+		bool bParentChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent");
+		bool bOverridesChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides");
+		if (!Event.MemberProperty && PreUndoConfiguration)
+		{
+			bParentChanged = Parent.GetKey() != PreUndoConfiguration->first;
+			bOverridesChanged = PropertyOverrides != PreUndoConfiguration->second;
+			PreUndoConfiguration.reset();
+		}
+		RefreshParameterBindings(bParentChanged);
 		Private::RefreshMaterialDependency(*this);
 		FObjectCacheContext Context;
 		Super::PostEditChangePropertyWithContext(Event, Context);
 		auto DirtyFlags = EMaterialRenderDirtyFlags::DynamicParameters;
-		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides"))
+		if (bParentChanged || bOverridesChanged)
 		{
-			InvalidateMaterialCompilation(true, true, &Context);
+			InvalidateMaterialCompilation(true, !bParentChanged, &Context);
 			DirtyFlags = DirtyFlags | EMaterialRenderDirtyFlags::AllRenderState;
-		}
-		else if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent"))
-		{
-			InvalidateMaterialCompilation(true, false, &Context);
-			DirtyFlags = DirtyFlags | EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::AllRenderState;
+			if (bParentChanged) DirtyFlags = DirtyFlags | EMaterialRenderDirtyFlags::ParentChain;
 		}
 		// Publish once, after compilation invalidation has observed the completed edit.
-		MarkRenderDataDirty(DirtyFlags,
-			!Event.MemberProperty || Event.MemberProperty->NamePrivate != FName("PropertyOverrides"), &Context);
+		MarkRenderDataDirty(DirtyFlags, !Event.MemberProperty || !bOverridesChanged, &Context);
 	}
 
 	auto DMaterialInstance::GetParent() const -> DMaterialInterface*

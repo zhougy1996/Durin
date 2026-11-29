@@ -24,7 +24,7 @@ Each custom record retains one explicit target by exact identity. On replay,
 command changes receive that target in `Revert` or `Apply`. Swap changes
 receive it in `Execute` and replace the stored change with the returned inverse.
 The inverse supplies its own references, expiry, description and allocation size.
-An expired change makes the entire entry ineligible. An execution failure
+Replay skips an expired change and continues with the remaining records. An execution failure
 follows the buffer's [terminal fault contract](Transactors.md#replay-outcomes).
 
 Commands report hard dependencies, owned native allocations and the module
@@ -36,15 +36,15 @@ and [package dirty state](Transactors.md#package-dirty-state).
 
 `FPersistentObjectRef::EReferenceType` follows UE's RootObject/SubObject split.
 Ordinary root references and `FromKey` preserve exact slot/generation identity.
-They resolve only while that generation remains registered and is not garbage
-or begin-destroyed. Published CDO/default-subobject chains instead retain an exact
+Historical access through `Get()` includes retained garbage roots until
+destruction begins. Published CDO/default-subobject chains instead retain an exact
 root and checked Outer/name steps, as defined by the
 [runtime reference contract](../../../Runtime/ObjectSystem/Transactions.md#coredobject-boundary).
 
 An ordinary root reference never falls back to object path, name, Outer path, class lookup,
 or a newly allocated object in a reused slot. Rename and reparent therefore
-preserve identity, while physical removal invalidates it. An object already
-marked as garbage resolves as absent even before physical removal.
+preserve identity, while physical removal invalidates it. Live access through
+`Resolve()` rejects objects marked as garbage.
 
 Merely storing a persistent reference has no retention effect.
 `AddReferencedObjects(FReferenceCollector&)` reports retained root/cached identities only when
@@ -62,7 +62,7 @@ outside transaction history. Domain commands use the root-free property payload
 with collector traversal. Whole-object records use serialized object payloads.
 
 Payload restore validates the requested reflected property shape and resolves
-every hard handle. A garbage target is available to transaction replay only when the same entry recorded its liveness transition. A stale generation or a physically removed target fails validation. Weak references decode
+every hard handle. External hard references must resolve to live objects when loaded. A stale generation or a physically removed target fails validation. Weak references decode
 their original handle and naturally remain invalid when the target is gone.
 Weak-reference byte offsets accompany the payload for explicit replacement; they
 never become hard edges. `CreateReplacement` prepares independent hard tables and
@@ -207,7 +207,7 @@ and script template mutation remain unsupported.
 
 Transaction references follow the ordinary CoreDObject reachability rules. A
 directly referenced child keeps its complete Outer chain alive. Referencing an
-Outer does not retain children or siblings. Record ownership changes on the owner and call `Modify()` on the child before marking it as garbage. Replay restores the recorded liveness before loading fields and references. [Component structure history](../LevelEditing/LevelEditorDetails.md#component-structure-history)
+Outer does not retain children or siblings. Record ownership changes on the owner and call `Modify()` on the child before marking it as garbage. Replay applies recorded lifecycle transitions before loading fields and references. When reviving a target, it gives a live sibling occupying its name a unique name before restoring package registration. [Component structure history](../LevelEditing/LevelEditorDetails.md#component-structure-history)
 uses owner and participant snapshots. History enumerates recorded targets, serialized references and annotation dependencies. Unreferenced children with only an Outer relationship can be collected while history survives. Completion reconciles attachment and registration with restored ownership.
 
 Record callbacks request GC; the owner collects after application and native completion. A custom replay exception terminates execution with the transaction, direction and record diagnostic.

@@ -25,6 +25,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Class.h"
 #include "DObject/Archive.h"
+#include "DObject/ObjectGraphReplacement.h"
 #include "Transactions/Transactor.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "Asset/PackageRemoval.h"
@@ -707,11 +708,46 @@ TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatch
 			EXPECT_TRUE(Textures[Index]->GetPackage()->IsDirty());
 		}
 	}
-	int Resets = 0;
-	Request.OnPublished = [&] { EXPECT_EQ(Resets, 1); };
+	class FCommitProbe final : public IObjectReplacementParticipant
+	{
+	public:
+		std::function<void()> OnCommit;
+		auto Prepare(const FObjectReplacementMap&) -> std::expected<void, FObjectReplacementError> override { return {}; }
+		auto Validate() const -> bool override { return true; }
+		auto CoversNativeReferences(const DObject&) const -> bool override { return false; }
+		auto GetStrongReferenceCount(const DObject&) const -> uint32 override { return 0; }
+		auto Commit() noexcept -> void override { OnCommit(); }
+		auto Abort() noexcept -> void override {}
+		auto CanRetire() const -> bool override { return true; }
+	};
+	int Probes = 0, Resets = 0;
+	auto Probe = std::make_shared<FCommitProbe>();
+	Probe->OnCommit = [&] {
+		++Probes;
+		EXPECT_EQ(Resets, 0);
+		EXPECT_FALSE(Transactions->CanTransact());
+		EXPECT_LT(Transactions->Begin("test", "During reload publication"), 0);
+		EXPECT_FALSE(Transactions->Undo());
+		Transactions->Reset("During reload publication");
+		EXPECT_EQ(Transactions->GetQueueLength(), 2u);
+		EXPECT_EQ(Transactions->GetUndoCount(), 1u);
+		EXPECT_EQ(Transactions->FindTransactionIndex(UndoId), 0);
+		EXPECT_EQ(Transactions->GetUndoContext().TransactionId, UndoId);
+		EXPECT_EQ(Transactions->GetRedoContext().TransactionId, RedoId);
+	};
+	// The history participant commits first. All commits precede the first PostCommit.
+	Request.Participants.push_back(Probe);
+	Request.OnPublished = [&] {
+		EXPECT_EQ(Probes, 1);
+		EXPECT_EQ(Resets, 1);
+		EXPECT_TRUE(Transactions->CanTransact());
+	};
 	const auto Handle = Transactions->OnUndoBufferChanged().AddLambda([&] {
 		++Resets;
+		EXPECT_EQ(Probes, 1);
+		EXPECT_FALSE(Transactions->CanTransact());
 		EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+		EXPECT_EQ(Transactions->FindTransactionIndex(UndoId), INDEX_NONE);
 		for (size_t Index = 0; Index < Paths.size(); ++Index)
 		{
 			EXPECT_TRUE(IsValid(Textures[Index]));

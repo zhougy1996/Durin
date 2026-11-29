@@ -4000,7 +4000,7 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	EXPECT_EQ(Notifications, 1u);
 	ASSERT_NE(GUndo, nullptr);
 	const auto Id = GUndo->GetContext().TransactionId;
-	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FALSE(Transactions->CanUndo());
 	EXPECT_EQ(Transactions->End(), 1);
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);

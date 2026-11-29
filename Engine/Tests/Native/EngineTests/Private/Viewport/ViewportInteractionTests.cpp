@@ -282,7 +282,12 @@ TEST(FTransformProxyTests, ChangeSourceBracketsEditsWithoutOwningTransaction)
 	EXPECT_EQ(Component->GetWorldTransform().Translation, Frame.Translation);
 	EXPECT_EQ(Source.EndChange(), nullptr);
 	Source.BeginChange();
-	EXPECT_NE(Source.EndChange(), nullptr);
+	auto Change = Source.EndChange();
+	ASSERT_TRUE(Change);
+	EXPECT_FALSE(Change->HasExpired(Proxy.Get()));
+	auto* RetainedProxy = Proxy.Get();
+	RetainedProxy->MarkAsGarbage();
+	EXPECT_TRUE(Change->HasExpired(RetainedProxy));
 	EXPECT_EQ(Begins, 2);
 	EXPECT_EQ(Ends, 2);
 }
@@ -377,13 +382,14 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 	ASSERT_TRUE(Transactions->CanUndo());
 	EXPECT_EQ(Transactions->GetUndoContext(false).Description, "Translate 'Probe'");
-	const auto BeforeRejectedUndo = Target->GetTransform();
+	const auto DraggedTransform = Target->GetTransform();
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Target->GetTransform().Translation, InitialLocation);
 	ASSERT_TRUE(Transactions->Redo());
 	Target->bValid = false;
-	EXPECT_FALSE(Transactions->Undo());
-	ExpectVectorNear(Target->GetTransform().Translation, BeforeRejectedUndo.Translation);
+	ASSERT_TRUE(Transactions->Undo());
+	ExpectVectorNear(Target->GetTransform().Translation, InitialLocation);
+	ExpectVectorNear(Gizmo.GetActiveTarget()->GetTransform().Translation, DraggedTransform.Translation);
 	EXPECT_EQ(Transactions->GetUndoCount(), 1u);
 	Target->bValid = true;
 	Target->Capabilities = Durin::LevelEditor::ETransformGizmoCapability::Translate;
@@ -746,8 +752,9 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	auto* Replacement = Durin::Cast<Durin::DSceneComponent>(Actor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "ReplacementRoot"));
 	ASSERT_NE(Replacement, nullptr);
 	ASSERT_TRUE(Actor->SetRootComponent(Replacement));
-	EXPECT_FALSE(TransformTransactions->Undo());
-	ExpectVectorNear(Peer->GetActorTransform().Translation, Dragged);
+	ASSERT_TRUE(TransformTransactions->Undo());
+	ExpectVectorNear(Peer->GetActorTransform().Translation, InitialLocation);
+	EXPECT_EQ(Actor->GetRootComponent(), Replacement);
 }
 
 TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
@@ -1014,7 +1021,8 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 	Probe.Move(Buffer.Get());
 	ASSERT_TRUE(Buffer->IsActive());
 	EXPECT_FALSE(GUndo->ContainsObject(Probe.Gizmo.GetActiveTarget()));
-	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_EQ(Buffer->GetTransaction(0), GUndo);
 	const auto After = Probe.Objects.front()->GetTransform();
 	ASSERT_NE(After.Translation, Before.Translation);
 	Probe.Release(Buffer.Get());
@@ -1032,8 +1040,8 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 	ASSERT_TRUE(Buffer->Redo());
 	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, After.Translation);
 	Probe.Objects[0]->bValid = false;
-	EXPECT_FALSE(Buffer->Undo());
-	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, After.Translation);
+	ASSERT_TRUE(Buffer->Undo());
+	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Before.Translation);
 }
 
 TEST(FTransformGizmoTests, CancelPivotDragRestoresProxyWithoutMovingItsComponent)
@@ -1081,6 +1089,8 @@ TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
 	Probe.Move(Buffer.Get());
 	Probe.Release(Buffer.Get());
 	ASSERT_EQ(Buffer->GetQueueLength(), 2u);
+	const auto SecondId = Buffer->GetUndoContext().TransactionId;
+	const auto SecondPosition = Probe.Objects[0]->GetTransform().Translation;
 	ASSERT_TRUE(Buffer->Undo());
 	ExpectVectorNear(Proxy->GetTransform().Translation, FirstFrame.Translation);
 	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, FirstPosition);
@@ -1092,11 +1102,15 @@ TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
 	ASSERT_TRUE(Probe.AimAtHandle());
 	Probe.Begin(Buffer.Get());
 	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	EXPECT_EQ(Buffer->FindTransactionIndex(SecondId), INDEX_NONE);
 	ExpectVectorNear(Proxy->GetTransform().Translation, FirstFrame.Translation);
 	Probe.Move(Buffer.Get());
 	Probe.Gizmo.CancelUpdate();
 	ExpectVectorNear(Proxy->GetTransform().Translation, FirstFrame.Translation);
 	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, FirstPosition);
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, SecondId);
+	ASSERT_TRUE(Buffer->Redo());
+	ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, SecondPosition);
 }
 
 TEST(FTransformGizmoTests, RebasedDragAfterClampingUndoesThroughEachOriginalProxy)
@@ -1229,6 +1243,7 @@ TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameA
 	ASSERT_GE(Buffer->Begin("TransformGizmo", "Move two elements"), 0);
 	FTransformProxyChangeSource Source(Proxy.Get(), Buffer->GetHistoryId(), "Translate");
 	Source.BeginChange();
+	const auto OriginalLocation = Probe.Objects.front()->GetTransform().Translation;
 	auto Frame = Proxy->GetTransform();
 	Frame.Translation += FVectorConstants::Right;
 	Proxy->SetTransform(Frame);
@@ -1245,8 +1260,10 @@ TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameA
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 2u); // One shared owner snapshot and one proxy change.
 
 	RevisionReads = 0;
-	EXPECT_FALSE(Buffer->Undo());
+	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(RevisionReads, 1u);
+	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, OriginalLocation);
+	ExpectVectorNear(Proxy->GetTransform().Translation, Frame.Translation);
 }
 
 TEST(FTransformGizmoTests, MixedSelectionReplaysComponentsWithAndWithoutSnapshots)

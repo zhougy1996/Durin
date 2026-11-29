@@ -105,8 +105,8 @@ namespace Durin
 		const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty
-			|| Event.MemberProperty->NamePrivate != FName("Declarations")) return;
+		if (Event.Origin != EPropertyChangeOrigin::Edit
+			|| (Event.MemberProperty && Event.MemberProperty->NamePrivate != FName("Declarations"))) return;
 		if (auto Result = Validate(); !Result)
 		{
 			Declarations = LastValidDeclarations;

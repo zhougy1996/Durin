@@ -20,12 +20,12 @@ namespace Durin
 
 		static auto InitializeMemoryBudget(DTransBuffer& Buffer, size_t Bytes) -> void
 		{
-			check(Bytes != 0 && Buffer.NextTransactionId == 1 && !Buffer.Pending && Buffer.History.empty());
+			check(Bytes != 0 && Buffer.NextTransactionId == 1 && Buffer.History.empty());
 			Buffer.MemoryBudget = Bytes;
 		}
 		static auto SetHistoryBusy(DTransBuffer& Buffer, bool bBusy) -> void
 		{
-			Buffer.Guard = bBusy ? DTransBuffer::EHistoryGuard::Mutating : DTransBuffer::EHistoryGuard::None;
+			Buffer.bHistoryReadOnly = bBusy;
 		}
 	};
 }

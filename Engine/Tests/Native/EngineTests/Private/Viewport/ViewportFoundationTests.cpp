@@ -533,6 +533,12 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoPreserveStableHistoryIds)
 	EXPECT_EQ(Manager->GetUndoContext().TransactionId, SecondId);
 }
 
+TEST(FEditorTransactionManagerTests, EmptyTransactionHasNotExpired)
+{
+	const Durin::FTransaction Empty({}, {});
+	EXPECT_FALSE(Empty.HasExpired());
+}
+
 TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectingThePhysicalHead)
 {
 	using namespace Durin;
@@ -542,11 +548,15 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
 	const FTransactionId First = Manager->GetUndoContext().TransactionId;
 	Manager->SetUndoBarrier();
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
+	{
+		Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Expiring commands"});
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FExpiringCountingTransaction>(Value, 4, Expired)));
+	}
 	const FTransactionId Middle = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
 	const FTransactionId Last = Manager->GetUndoContext().TransactionId;
-	ASSERT_EQ(Value, 12);
+	ASSERT_EQ(Value, 16);
 	Expired = true;
 
 	ASSERT_TRUE(Manager->Undo());
@@ -556,7 +566,7 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Middle);
 	Manager->RemoveUndoBarrier();
 	ASSERT_TRUE(Manager->Undo());
-	EXPECT_EQ(Value, 10);
+	EXPECT_EQ(Value, 14);
 
 	// Crossing an expired entry leaves its own Apply direction untouched.
 	Expired = false;
@@ -583,6 +593,12 @@ TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPositio
 		auto Revert(Durin::DObject*) -> void override {}
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override
 		{
+			EXPECT_TRUE(GIsTransacting.load());
+			EXPECT_EQ(Buffer.CanUndo(), Buffer.GetUndoCount() < Buffer.GetQueueLength());
+			EXPECT_EQ(Buffer.CanRedo(), Buffer.GetUndoCount() > 0);
+			EXPECT_FALSE(Buffer.Undo());
+			EXPECT_FALSE(Buffer.Redo());
+			EXPECT_FALSE(Buffer.DiscardCustomChangesByModule("unused"));
 			Counts.push_back(Buffer.GetUndoCount());
 			return true;
 		}
@@ -606,39 +622,55 @@ TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPositio
 	EXPECT_EQ(Manager->GetQueueLength(), 0u);
 }
 
-TEST(FEditorTransactionManagerTests, ExpiredCommandSkipsWholeGroupAndPreservesPackageDirtyFlags)
+TEST(FEditorTransactionManagerTests, MixedExpiryReplaysLiveRecordsAndFlipsAllPackageCheckpoints)
 {
 	using namespace Durin;
 	auto* LivePackage = MakeRevisionTestPackage("Live");
 	auto* ExpiredPackage = MakeRevisionTestPackage("Expired");
-	auto* SharedPackage = MakeRevisionTestPackage("Shared");
+	auto* Camera = NewObject<DCameraComponent>(LivePackage, "Camera", EObjectFlags::Transactional);
+	ASSERT_NE(Camera, nullptr);
+	const float OriginalFov = Camera->GetFieldOfViewDegrees();
+	const float EditedFov = OriginalFov + 5.0f;
 	Tests::FTestTransactorOwner Manager;
-	for (auto* Package : {LivePackage, ExpiredPackage, SharedPackage}) Package->ClearDirty();
+	LivePackage->ClearDirty();
+	ExpiredPackage->ClearDirty();
 	int Value = 0;
 	bool Expired = false;
 	ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 100)));
+	const auto Earlier = Manager->GetUndoContext().TransactionId;
 	{
 		Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Mixed expiry"});
-		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *LivePackage, std::make_unique<FCountingTransaction>(Value)));
-		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *SharedPackage, std::make_unique<FCountingTransaction>(Value, 0)));
 		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *ExpiredPackage, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
+		ASSERT_TRUE(Camera->Modify());
+		Camera->SetFieldOfViewDegrees(EditedFov);
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *LivePackage, std::make_unique<FCountingTransaction>(Value)));
 	}
-	const auto Group = Manager->GetUndoContext().TransactionId;
+	const auto Mixed = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 1000)));
+	const auto Later = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Manager->Undo());
 	ASSERT_EQ(Value, 111);
-	ExpiredPackage->ClearDirty();
+	ASSERT_TRUE(LivePackage->IsDirty());
+	ASSERT_TRUE(ExpiredPackage->IsDirty());
 	Expired = true;
-	EXPECT_EQ(Manager->GetUndoContext().TransactionId, Group);
+
 	ASSERT_TRUE(Manager->Undo());
-	EXPECT_EQ(Value, 11);
+	EXPECT_EQ(Manager->GetUndoContext().TransactionId, Earlier);
+	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Mixed);
+	EXPECT_EQ(Value, 110);
+	EXPECT_EQ(Camera->GetFieldOfViewDegrees(), OriginalFov);
+	EXPECT_FALSE(LivePackage->IsDirty());
+	EXPECT_FALSE(ExpiredPackage->IsDirty());
+
 	ASSERT_TRUE(Manager->Redo());
-	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Group);
+	EXPECT_EQ(Manager->GetUndoContext().TransactionId, Mixed);
+	EXPECT_EQ(Manager->GetRedoContext().TransactionId, Later);
+	EXPECT_EQ(Value, 111);
+	EXPECT_EQ(Camera->GetFieldOfViewDegrees(), EditedFov);
+	EXPECT_TRUE(LivePackage->IsDirty());
+	EXPECT_TRUE(ExpiredPackage->IsDirty());
 	ASSERT_TRUE(Manager->Redo());
 	EXPECT_EQ(Value, 1111);
-	EXPECT_TRUE(LivePackage->IsDirty());
-	EXPECT_FALSE(ExpiredPackage->IsDirty());
-	EXPECT_TRUE(SharedPackage->IsDirty());
 }
 
 TEST(FEditorTransactionManagerTests, TerminalReplayDiagnosticIdentifiesUndoAndRedo)

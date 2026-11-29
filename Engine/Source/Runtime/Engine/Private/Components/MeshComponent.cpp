@@ -184,12 +184,10 @@ namespace Durin
 	auto DMeshComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty) return;
-		const FName Name = Event.MemberProperty->NamePrivate;
-		if (Name != FName("OverrideMaterials")) return;
+		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
+		if (Event.MemberProperty && Event.MemberProperty->NamePrivate != FName("OverrideMaterials")) return;
 		ComponentMaterialOverride::TrimTrailingNulls(OverrideMaterials);
-
-		MarkRenderStateDirty();
+		if (Event.MemberProperty) MarkRenderStateDirty();
 	}
 
 	auto DMeshComponent::ValidateOverrideMaterials(

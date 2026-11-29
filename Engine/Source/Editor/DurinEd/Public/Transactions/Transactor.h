@@ -60,15 +60,13 @@ namespace Durin
 			DURINED_API static auto CaptureWhole(DObject& Object)
 				-> std::expected<FWholeObjectData, std::string>;
 			DURINED_API auto HasChanges() const -> bool;
-			DURINED_API auto HasExpired() const noexcept -> bool;
 			DURINED_API auto CaptureAfter() -> void;
-			DURINED_API auto Apply(EPropertyChangeOrigin Origin) -> void;
+			DURINED_API auto Apply() -> void;
 			DURINED_API auto CaptureInverse() -> void;
 			// Notify after native completion; replay's opposite side owns the live inverse.
-			DURINED_API auto NotifyObject(const FTransactionContext& Context,
+			DURINED_API auto NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 				ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& Annotation) const
 				-> FTransactionCaptureResult;
-			auto GetReplayAnnotation() const -> std::shared_ptr<ITransactionObjectAnnotation> { return SerializedObjectFlip->Annotation; }
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
@@ -78,7 +76,7 @@ namespace Durin
 
 		private:
 			friend class FTransaction;
-			auto Snapshot(const FTransactionContext& Context, std::span<const FName> Properties) -> FTransactionCaptureResult;
+			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, std::span<const FName> Properties) -> FTransactionCaptureResult;
 			// UE's editor FSerializedObject is distinct from the runtime byte payload.
 			struct FSerializedObject
 			{
@@ -116,9 +114,7 @@ namespace Durin
 
 			DURINED_API auto HasExpired() const noexcept -> bool;
 			auto HasChanges() const -> bool;
-			DURINED_API auto Apply(
-				bool bBefore,
-				EPropertyChangeOrigin Origin) -> void;
+			DURINED_API auto Apply(bool bBefore) -> void;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
@@ -129,7 +125,6 @@ namespace Durin
 		private:
 			friend class FTransaction;
 			friend class DTransBuffer;
-			auto GetReplayAnnotation() const -> std::shared_ptr<ITransactionObjectAnnotation>;
 			struct FCommandRecord
 			{
 				FPersistentObjectRef Target;
@@ -291,7 +286,12 @@ namespace Durin
 		DURINED_API auto Undo(bool bCanRedo = true) -> bool override;
 		DURINED_API auto Redo() -> bool override;
 		DURINED_API auto Reset(std::string_view Reason = {}) -> void override;
-		auto CanTransact() const -> bool override { return !GIsTransacting && Guard == EHistoryGuard::None && (!GUndo || OwnsRecording()) && (!Pending || !Pending->IsBusy()); }
+		auto CanTransact() const -> bool override
+		{
+			const auto* Recording = GetRecordingTransaction();
+			return !GIsTransacting && !AreHistoryWritesBlocked()
+				&& (!GUndo || (IsActive() && Recording && !Recording->IsBusy()));
+		}
 		DURINED_API auto SetPrimaryUndoObject(DObject* Object) -> void override;
 		DURINED_API auto DiscardCustomChangesByModule(std::string_view ModuleName) -> bool override;
 		DURINED_API auto CanUndo(std::string* Reason = nullptr) const -> bool override;
@@ -306,7 +306,7 @@ namespace Durin
 		DURINED_API auto SetMemoryBudget(size_t Bytes) -> bool;
 		auto GetQueueLength() const -> size_t override { return History.size(); }
 		DURINED_API auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 override;
-		auto GetTransaction(size_t Index) const -> const FTransaction* override { return Guard != EHistoryGuard::Finalizing && Index < History.size() ? History[Index].get() : nullptr; }
+		auto GetTransaction(size_t Index) const -> const FTransaction* override { return Index < History.size() ? History[Index].get() : nullptr; }
 		DURINED_API auto ForgetPackage(DPackage& Package) -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		DURINED_API auto BeginDestroy() -> void override;
@@ -321,18 +321,32 @@ namespace Durin
 		friend class FTransaction;
 		friend class FTransactionReloadGuard;
 
-		// Mutating blocks reentry. Inspection also blocks recursive head queries,
-		// and finalization hides entries while the buffer publishes or retires them.
-		enum class EHistoryGuard : uint8 { None, Mutating, Notifying, Inspecting, Finalizing };
-		auto OwnsRecording() const -> bool { return ActiveCount > 0 && Pending && GUndo == Pending.get(); }
-		auto IsHistoryIdle() const -> bool { return Guard == EHistoryGuard::None && !Pending && !IsActive(); }
-		auto CanAccessReplayHistory() const -> bool { return IsHistoryIdle() && !GUndo && !GIsTransacting; }
+		auto AreHistoryWritesBlocked() const -> bool
+		{
+			return bHistoryReadOnly || bTraversingHistory || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);
+		}
+		auto NotifyUndoBufferChanged() -> void;
+		auto GetRecordingTransaction() const -> FTransaction*
+		{
+			return GUndo && !History.empty() && GUndo == History.back().get() ? History.back().get() : nullptr;
+		}
+		auto IsRecordingTransaction(FTransactionId Id) const -> bool
+		{
+			const auto* Recording = GetRecordingTransaction();
+			return Recording && Recording->GetId() == Id;
+		}
+		auto IsHistoryIdle() const -> bool { return !GIsTransacting && !AreHistoryWritesBlocked() && !GetRecordingTransaction() && !IsActive(); }
+		auto CanAccessReplayHistory() const -> bool { return IsHistoryIdle() && !GUndo; }
 		auto CanInspectReplayHistory() const -> bool
-		{ return CanAccessReplayHistory() || (Guard == EHistoryGuard::Notifying && !Pending && ActiveCount == 0); }
+		{ return !CurrentTransaction && !GUndo && !IsActive() && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed); }
 		auto ReleaseRecording() -> void;
 		auto CheckThread() const -> void;
-		auto FinalizePending() -> void;
+		auto RestorePreviousHistory() -> void;
 		auto ClearHistory(std::string Reason) -> void;
+		auto ReleaseAllHistory() -> void;
+		auto RetireHistoryEntry(size_t Index, std::vector<std::unique_ptr<FTransaction>>& Retired) -> void;
+		auto ReleaseTransactions(std::vector<std::unique_ptr<FTransaction>> Retired,
+			std::vector<std::unique_ptr<FTransaction>> Displaced = {}) -> void;
 		auto OnObjectsReinstanced(const FObjectReplacementMap& Map) -> void;
 		FDelegateHandle ReinstancingHandle;
 		auto RemapUndoBarriers(size_t First, size_t Count) -> void;
@@ -340,12 +354,15 @@ namespace Durin
 		auto Replay(bool bUndo, bool bCanRedo = true) -> bool;
 
 		size_t MemoryBudget = 64u * 1024u * 1024u;
-		mutable EHistoryGuard Guard = EHistoryGuard::None;
+		bool bHistoryReadOnly = false;
+		mutable bool bTraversingHistory = false;
 		FTransactionId NextTransactionId = 1;
 		int32 ActiveCount = 0;
 		std::string ResetReason;
-		std::unique_ptr<FTransaction> Pending;
-		size_t BudgetPrefixCount = 0;
+		FTransaction* CurrentTransaction = nullptr; // Active Undo/Redo operation.
+		std::vector<std::unique_ptr<FTransaction>> RemovedTransactions;
+		size_t PreviousUndoCount = 0;
+		std::vector<size_t> PreviousUndoBarriers;
 		std::vector<std::unique_ptr<FTransaction>> History;
 		size_t Cursor = 0;
 		std::vector<size_t> UndoBarriers;

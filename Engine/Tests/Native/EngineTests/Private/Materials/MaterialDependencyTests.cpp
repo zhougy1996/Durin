@@ -96,6 +96,18 @@ TEST(FMaterialDependencyTests, IndexedQueriesVisitOnlyTheAffectedFamilyAndTrackP
 	Child->PostEditChangeProperty({.MemberProperty = Property});
 	EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
 	EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
+	for (auto* RestoredParent : {Other, Base})
+	{
+		const auto Before = Leaf->GetRenderChangeCount();
+		Child->PreEditUndo();
+		Property->SetObjectPropertyValue(Child, RestoredParent);
+		Child->PostEditChangeProperty({.MemberProperty = Property, .Origin = EPropertyChangeOrigin::Undo});
+		EXPECT_EQ(Leaf->GetRenderChangeCount(), Before);
+		Child->PostEditUndo();
+		EXPECT_GT(Leaf->GetRenderChangeCount(), Before);
+		EXPECT_EQ(GetLoadedMaterialDependents(Base), LegacyDependents(Base));
+		EXPECT_EQ(GetLoadedMaterialDependents(Other), LegacyDependents(Other));
+	}
 	const FObjectKey RetiredChild(Child);
 	MarkAsGarbage(Leaf);
 	MarkAsGarbage(Child);

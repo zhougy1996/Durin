@@ -56,13 +56,12 @@ namespace Durin
 			if (AfterModify) AfterModify();
 			return bRecorded;
 		}
-		auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override
+		auto PostEditUndo() -> void override
 		{
-			Super::PostEditChangeProperty(Event);
-			if (ObserveParentLoad && Event.Origin != EPropertyChangeOrigin::Edit && Event.MemberProperty
-				&& Event.MemberProperty->NamePrivate == FName("AttachParent")) ObserveParentLoad();
+			if (BeforeAttachmentRestore) BeforeAttachmentRestore();
+			Super::PostEditUndo();
 		}
-		std::function<void()> ObserveParentLoad;
+		std::function<void()> BeforeAttachmentRestore;
 		std::function<void()> AfterModify;
 		inline static uint32 ConstructionCount = 0;
 		inline static uint32 PostLoadCount = 0;
@@ -1064,9 +1063,9 @@ TEST(FComponentMutationTests, ReparentRestoresBothSidesDescendantsAndRenderTrans
 	Child->SetRelativeLocation({2.0, 0.0, 0.0});
 	const auto Instances = F.Actor->GetInstanceComponents();
 	ASSERT_TRUE(F.Editor.GetActorEditor()->ReparentComponent(*F.Actor, Light, Parent, {false}));
-	int ParentLoads = 0;
-	Light->ObserveParentLoad = [&] {
-		++ParentLoads;
+	int AttachmentRestores = 0;
+	Light->BeforeAttachmentRestore = [&] {
+		++AttachmentRestores;
 		auto* RestoredParent = Light->GetAttachParent();
 		ASSERT_NE(RestoredParent, nullptr);
 		EXPECT_FALSE(std::ranges::contains(RestoredParent->GetAttachChildren(), TObjectPtr<DSceneComponent>(Light)));
@@ -1096,8 +1095,8 @@ TEST(FComponentMutationTests, ReparentRestoresBothSidesDescendantsAndRenderTrans
 		Root->SetWorldLocation({10.0, 0.0, 0.0});
 	}
 	EXPECT_EQ(F.Actor->GetInstanceComponents(), Instances);
-	EXPECT_EQ(ParentLoads, 4);
-	Light->ObserveParentLoad = {};
+	EXPECT_EQ(AttachmentRestores, 4);
+	Light->BeforeAttachmentRestore = {};
 	EXPECT_EQ(Light->Created, 1u);
 	EXPECT_EQ(Light->Registered, 1u);
 }

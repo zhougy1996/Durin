@@ -798,7 +798,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 					Context.ToggleSubElement(Spline, {Kind, static_cast<int32>(First + Index), CurrentTopology});
 				const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
 				ASSERT_EQ(Targets.Targets.size(), EditedPoints);
-				const auto HistoryLength = Transactions->GetQueueLength();
+				const auto ActiveIndex = Transactions->GetQueueLength() - Transactions->GetUndoCount();
 				ObservedPoints.clear();
 				Input = {};
 				Input.ViewportSize = {800.0f, 600.0f};
@@ -831,7 +831,8 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 					for (size_t Index = 0; Index < PreviousPoints.size(); ++Index)
 						EXPECT_NE(ObservedPoints.back()[Index], PreviousPoints[Index]);
 					EXPECT_TRUE(bRecordingAtLastMutation);
-					EXPECT_EQ(Transactions->GetQueueLength(), HistoryLength);
+					EXPECT_EQ(Transactions->GetQueueLength(), ActiveIndex + 1);
+					EXPECT_EQ(Transactions->GetTransaction(ActiveIndex), GUndo);
 					ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
 					EXPECT_EQ(ObservedPoints.size(), PreviousCount + 1);
 				}
@@ -853,7 +854,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				}
 				else EXPECT_NE(Released[Index].Position, Before[Index].Position);
 			}
-			EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+			EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 			Input.bLeftMouseDown = false;
 			ASSERT_TRUE(Gizmo.Update(Manager.GetActiveMode()->GetGizmoTargets(Context), View, Input, Transactions.Get()));
 			ASSERT_FALSE(Gizmo.IsDragging());

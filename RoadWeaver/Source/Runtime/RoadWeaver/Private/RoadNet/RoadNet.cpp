@@ -404,7 +404,7 @@ namespace Durin::RoadNet
 	auto DRoadNet::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Definition"))
+		if (Event.Origin == EPropertyChangeOrigin::Edit && (!Event.MemberProperty || Event.MemberProperty->NamePrivate == FName("Definition")))
 			NotifyMutation();
 	}
 

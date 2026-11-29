@@ -264,7 +264,7 @@ namespace Durin
 			auto Index = ReadIndex(State.Data->ReferencedObjects.size());
 			if (IsError()) return;
 			Value = Index < 0 ? nullptr : State.Data->ReferencedObjects[Index].Get();
-			if (Index >= 0 && !Value) SetError("A transaction hard reference no longer resolves.");
+			if (Index >= 0 && Value != &Object && !IsValid(Value)) SetError("A transaction hard reference no longer resolves.");
 		}
 		auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 		{
@@ -378,12 +378,13 @@ namespace Durin
 		for (auto* Parent = Capture.Info.Outer.Get(); Parent; Parent = Parent->GetOuter())
 			if (Parent == &Object) return std::unexpected("Transaction object Outer would create a cycle.");
 		for (const auto& Reference : Capture.Data->ReferencedObjects)
-			if (!Reference.IsNull() && !Reference.Get()) return std::unexpected("A transaction object hard reference expired.");
+			if (!Reference.IsNull() && Reference != Capture.Info.Target && !Reference.Resolve()) return std::unexpected("A transaction object hard reference expired.");
 		return {};
 	}
 
 	auto ValidateSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
 	{
+		if (!IsValid(&Object)) return std::unexpected("Transaction validation requires a live target.");
 		if (auto Result = ValidateSerializedObjectIdentity(Object, Capture); !Result) return Result;
 		auto Current = CaptureSerializedObject(Object, &Capture);
 		if (!Current) return std::unexpected(Current.error());

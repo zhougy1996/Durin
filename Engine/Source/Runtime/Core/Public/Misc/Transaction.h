@@ -38,7 +38,7 @@ namespace Durin
 		virtual auto Execute(DObject* Target) -> std::unique_ptr<FChange> = 0;
 		virtual auto Apply(DObject* Target) -> void = 0;
 		virtual auto Revert(DObject* Target) -> void = 0;
-		// A missing target is passed as nullptr so tools can expire the entire entry.
+		// A missing target is passed as nullptr so the command can report expiry.
 		virtual auto HasExpired(const DObject* Target) const noexcept -> bool { return false; }
 		virtual auto ToString() const -> std::string = 0;
 		virtual auto AddReferencedObjects(FReferenceCollector&) -> void {}
@@ -64,26 +64,6 @@ namespace Durin
 		{
 			throw std::logic_error("Command changes replay through Apply or Revert.");
 		}
-	};
-
-	// Identifies the undo buffer whose records are being applied on this thread.
-	class CORE_API FScopedTransactionHistoryReplay
-	{
-	public:
-		explicit FScopedTransactionHistoryReplay(uint64 HistoryId);
-		~FScopedTransactionHistoryReplay();
-		FScopedTransactionHistoryReplay(const FScopedTransactionHistoryReplay&) = delete;
-		auto operator=(const FScopedTransactionHistoryReplay&) -> FScopedTransactionHistoryReplay& = delete;
-		static auto GetHistoryId() -> uint64;
-
-	private:
-		friend class FTransaction;
-		friend class FPersistentObjectRef;
-		friend class DObject;
-		FScopedTransactionHistoryReplay(uint64 HistoryId, std::span<DObject* const> PendingKill);
-		static auto IncludesPendingKill(const DObject* Object) -> bool;
-		std::span<DObject* const> PreviousPendingKill;
-		uint64 PreviousHistoryId;
 	};
 
 	// Allocates a process-wide operation identity; zero reports exhausted identity space.

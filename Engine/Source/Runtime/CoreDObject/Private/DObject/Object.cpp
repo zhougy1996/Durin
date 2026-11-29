@@ -495,11 +495,11 @@ namespace Durin
 
 	auto DObject::PostEditUndo() -> void
 	{
-		PostEditChange();
+		if (IsValid(this)) PostEditChange();
 	}
 	auto DObject::PostEditUndo(std::shared_ptr<ITransactionObjectAnnotation>) -> void
 	{
-		PostEditUndo();
+		DObject::PostEditUndo();
 	}
 	auto DObject::FindOrCreateTransactionAnnotation() const -> std::shared_ptr<ITransactionObjectAnnotation>
 	{

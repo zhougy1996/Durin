@@ -98,29 +98,33 @@ world-transform caches.
 
 ## Structural History And Barriers
 
-`DTransactor::GetQueueLength()` reports the committed queue length. `FindTransactionIndex(Id)` returns the zero-based index across both the Undo and Redo portions of that queue, or `INDEX_NONE` for an unpublished or removed ID. `GetTransaction(Index)` reads an entry in that history.
+`DTransactor::GetQueueLength()` reports the visible queue length, including the active recording. `FindTransactionIndex(Id)` returns the zero-based index across both the Undo and Redo portions of that queue, or `INDEX_NONE` for an absent or temporarily displaced ID. `GetTransaction(Index)` reads an entry in that history.
 `DTransBuffer::GetUndoCount()` counts retained transactions after the cursor,
 including expired entries crossed by Undo. `GetQueueLength() - GetUndoCount()`
 counts entries before the cursor. Redo moves entries across the cursor.
-Throughout recording, the cursor and Redo suffix retain their committed positions.
-An effective outermost End replaces the Redo suffix with the new entry. IDs remain monotonic across
+Outermost Begin sets aside the Redo suffix and places the active entry before the cursor.
+Cancel and transient End restore the displaced entries and cursor. IDs remain monotonic across
 Reset. `Undo(bool bCanRedo = true)` and `Redo()` start at the current history
 head in their respective direction. `Undo(false)` discards the redo suffix.
 `CanUndo`/`CanRedo` can explain unavailability;
 Reset retains a caller-supplied reason. GetUndoContext/GetRedoContext return
 owned context values for the adjacent queue entry, including an expired entry. GetUndoContext() is empty
-when Undo is unavailable. GetUndoContext(false) returns the committed entry before the cursor, including during
+when Undo is unavailable. GetUndoContext(false) returns the entry before the cursor, which is the active transaction during
 recording. The current recording exposes its context through `GUndo`. GetRedoContext() is empty when Redo is unavailable. Workspace label
 adapters derive owned strings from these contexts, so labels survive history
 replacement/reset. The transactor has no separate description-query interface.
 
-`FChange::HasExpired()` and captured object annotations can
-expire an entire entry when any one record reports expiry. The buffer advances past expired
+Only custom changes can report expiry. A nonempty entry expires when all its records
+report expiry. In a partially expired entry, snapshots and live commands replay, and
+all recorded package dirty checkpoints participate, including those belonging only
+to skipped commands. The buffer advances past expired
 entries without publishing Undo or Redo events and applies the next eligible
 entry within the undo barrier. Each candidate crosses the cursor before its
 expiry check. During Apply, GetUndoCount and GetUndoContext(false) see that
 position; checked contexts and nested replay are unavailable. Undo(false)
-drops the Redo suffix after each candidate, including each expired entry.
+drops the Redo suffix after each candidate, including each expired entry. The
+cursor and undo barriers reflect the shortened queue before command destructors
+or buffer-change listeners run.
 Crossing an expired entry leaves its objects, package checkpoints and next
 application direction untouched. Each successful application flips the entry's
 direction. Custom commands check expiry again when invoked.
@@ -130,8 +134,8 @@ direction. Custom commands check expiry again when invoked.
 and joins them in record order, one per line. It returns the transaction title
 when no custom change supplies text.
 
-IsActive() reports whether this buffer's recording depth is positive. ActiveCount
-and the pending transaction's ownership of GUndo identify the recording.
+IsActive() reports whether this buffer's recording depth is positive. The buffer identifies its recording by matching GUndo to its history tail, including
+during finalization after the nesting depth reaches zero.
 CanTransact() lets callers resume editor work outside capture and guarded history
 operations. Callers own the lifetime of outstanding scopes across suspension.
 The pre-finalization listener can still open and close nested edits.
@@ -139,19 +143,35 @@ The pre-finalization listener can still open and close nested edits.
 Undo and Redo share the same replay admission check: the buffer must be idle,
 GUndo must be clear, and the host must permit replay. The requested direction
 selects the history head and completion delegate. Object events use UndoRedo in either direction. Both directions
-guard the buffer against reentrant edits and replay. Cleanup and destruction
-also block mutation, inspection prevents recursive head queries, and finalization
-hides entries while the buffer publishes or retires them.
+guard the buffer against reentrant edits and replay. Cleanup publishes the surviving queue, cursor and remapped barriers before
+destroying removed transactions. Destructors can inspect entries by index or ID
+and read the adjacent Undo/Redo contexts. Attempts to change history or replay
+from a destructor are rejected.
 
-During `UndoRedoStarted`, the buffer's notification state and `GIsTransacting`
-prevent listeners from starting an edit or another replay. The transaction's
+Budget measurement and PIE reference inspection can call custom change code.
+A traversal scope prevents recursive scans and history writes until the walk
+finishes. Cancel, failure and queue-change delegates use a read-only scope
+where a nested write could cancel twice, consume a neighboring entry or change
+the queue seen by subsequent listeners. Recording-start and pre-finalization
+callbacks keep their existing cancellation and nesting behavior.
+
+During package reload, the history participant acquires a read-only scope in
+`Commit()`. Other participants can inspect the pre-reload Undo/Redo queue
+while `Begin`, replay and `Reset` are blocked. In
+`PostCommit()` the participant clears history, notifies queue observers, then
+releases its scope. A batch that stops before publication preserves history.
+
+Throughout replay, `GIsTransacting` prevents new edits, history mutations and
+nested replay, including during expiry checks and Redo suffix removal. Between
+applied entries, queries can inspect availability at the physical cursor.
+While an entry is being applied or its delegates are running, `CurrentTransaction`
+disables both directions. The transaction's
 own busy flag protects record capture, command insertion, finalization, replay
 preparation and application, and inspection callbacks that can access the
 transaction directly through `ITransaction`.
 
 Reset cancels the complete active recording and purges history, barriers and per-entry package records without reverting applied edits or clearing package
-dirty flags. It snapshots the reason before invoking record destructors and
-blocks reentrant recording, reset and inspection throughout cleanup.
+dirty flags. Its destructors see an empty queue, cleared barriers and the new reset reason.
 A reset requested during replay is refused.
 
 ### Undo Barriers And PIE References
@@ -169,7 +189,7 @@ CanTransact, CanUndo and CanRedo all reject another buffer's live GUndo;
 unavailable history queries return a nonempty explanation.
 
 PIE membership comes from the package's session flag. `ContainsPieObjects()`
-examines the independent pending transaction and committed entries on both sides of the cursor.
+examines the visible queue, including its active tail.
 It follows declared strong references from targets, primary context, commands,
 annotations, array values and package transitions. Weak and soft references
 retain their usual semantics. The buffer query conservatively returns true on a
@@ -213,7 +233,10 @@ existing membership and may mark a package dirty; it is not an edit veto.
 
 For a [mixed snapshot and command](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership),
 Undo reverts the command before loading the snapshot. Redo loads the snapshot
-before applying the command. If the command also writes a snapshotted field, it
+before applying the command. During its first pass, replay keeps the last record
+visited for each object and its incoming annotation for `PostEditUndo`. In this
+mixed case Undo selects the snapshot annotation and Redo calls the overload
+without an annotation. If the command also writes a snapshotted field, it
 must restore explicit endpoints.
 
 Finalize uses the first recorded entry for each object's event data. Undo and Redo
@@ -240,8 +263,11 @@ and [component structure history](../LevelEditing/LevelEditorDetails.md#componen
 Property replay restores owned historical payloads directly after structural,
 type, and exact-identity checks. It bypasses new-edit proposal validation and
 normalization. Distinct target objects receive balanced PreEditUndo/PostEditUndo
-around the complete replay. Per-property notifications precede completion;
-domains retain their derived-state synchronization. See
+around the complete replay. Whole-object loads restore values silently. At completion,
+spline, mesh, rendering, collision, material and road consumers synchronize
+derived state from the restored objects at completion. Listeners invoked by a
+completion hook can read the restored fields of other participants. Their own
+completion hooks may still be pending. See
 [reflected property editing](../PropertyEditing/ReflectedPropertyEditing.md#object-notification-contract).
 
 The buffer and the Gizmo cancellation provider both call `FTransaction::Apply()`.
@@ -263,9 +289,16 @@ publishes the live inverse for the opposite direction. Undo(false) discards the 
 Subscribe before editing. Recording observers use `OnTransactionStateChanged`.
 Replay observers bind to `OnUndo` or `OnRedo` and receive the transaction
 context and success flag synchronously. On success, the cursor has moved and
-the operation ID is live. `UndoRedoStarted` precedes application and
+the operation ID is live. The buffer sets `CurrentTransaction` before beginning
+the replay operation and clears it after ending the operation. Throughout this
+interval, including the completion delegates, `CanUndo()` and `CanRedo()` return
+false. Observers can look up the replayed entry with `FindTransactionIndex` and
+`GetTransaction` using the ID in their event context. `UndoRedoStarted` precedes application and
 `UndoRedoFinalized` follows the directional delegate. An unavailable head or exhaustion of expired entries reports false with an empty context. A
 reentrant request during notification returns false without a nested broadcast.
+When all candidates expire, the failure notification runs after replay ends.
+Its local guard prevents a listener from consuming an adjacent entry or recursively
+broadcasting failure.
 Undo and Redo notifications use the transaction title and replay result.
 Queue observers use `OnUndoBufferChanged`.
 
@@ -306,23 +339,23 @@ queue on demand. An empty queue reports zero. Arithmetic overflow or a busy
 nonempty queue reports `SIZE_MAX`.
 
 Outermost Begin preflights the soft budget when the cursor is at the end of history.
-It counts the oldest entries to evict so the retained suffix of undoable history fits strictly below the budget. A zero budget schedules all old entries
-for eviction. A Redo suffix takes precedence over budget eviction. Only the
+It counts the oldest entries to evict so the retained suffix of undoable history fits strictly below the budget. A zero budget sets aside all old entries. A Redo suffix takes precedence over budget eviction. Only the
 positive-budget preflight measures bytes. Overflow or a throwing size callback
 rejects Begin before recording starts. End and replay do not measure history.
 
 | Transition | Queue visible to synchronous listeners |
 | --- | --- |
-| Outermost Begin | The buffer owns the pending recording separately. `TransactionStarted` receives its context. Committed entries, cursor, barriers and byte count stay visible. Replay is disabled. |
-| Effective outermost End | `PreTransactionFinalized` admits nested edits at depth one. `TransactionFinalized` sees the pending context before publication. Publication replaces the Redo suffix or evicts the preflighted prefix, remaps barriers, appends the entry and advances the cursor. One `OnUndoBufferChanged` follows publication, then `PostTransactionFinalized` carries the committed ID. |
-| Transient End | Empty, unchanged and PIE recordings are discarded. The committed queue stays intact. `PostTransactionFinalized` carries the discarded ID. |
-| Cancel | `TransactionCanceled` receives the pending context. The buffer closes the recording and releases its records. |
+| Outermost Begin | The buffer sets aside the Redo suffix or over-budget prefix, remaps barriers, appends the recording and moves the cursor to the end. Listeners receive `TransactionStarted` followed by `OnUndoBufferChanged`. Replay remains disabled. |
+| Nested Begin / End | Scopes share the active tail. Queue membership and the cursor stay fixed. |
+| Effective outermost End | After `PreTransactionFinalized` and `TransactionFinalized`, the buffer releases displaced entries and keeps the recorded tail. `PostTransactionFinalized` carries the committed ID. There is no second queue-change event. |
+| Transient End | After finalization, the buffer removes the ineffective tail, restores the previous queue, cursor and barriers, and broadcasts `OnUndoBufferChanged` before `PostTransactionFinalized`. |
+| Cancel | `TransactionCanceled` sees the active context. The buffer removes the active tail, restores the previous queue, cursor and barriers, and broadcasts `OnUndoBufferChanged`. |
 
 Reset retains the caller's unavailability reason.
 
 ## Collector And Shutdown Contract
 
-The reachable buffer enumerates committed transactions and the pending recording, including their
+The reachable buffer enumerates the visible queue and temporarily displaced entries, including their
 primary objects, targets, capture participants, package transitions, tracked
 package states, and domain-declared hard dependencies. Persistent references use
 exact object generations. Undo and Redo records retain explicitly reported

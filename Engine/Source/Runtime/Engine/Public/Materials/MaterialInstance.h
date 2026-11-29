@@ -142,6 +142,7 @@ namespace Durin
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
+		ENGINE_API auto PreEditUndo() -> void override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	private:
@@ -181,6 +182,7 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		FMaterialPropertyOverrides PropertyOverrides;
+		std::optional<std::pair<FObjectKey, FMaterialPropertyOverrides>> PreUndoConfiguration;
 
 		DPROPERTY(Edit)
 		FStaticParameterSetRuntimeData StaticParametersRuntime;

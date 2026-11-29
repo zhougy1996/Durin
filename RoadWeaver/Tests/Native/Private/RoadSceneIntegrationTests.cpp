@@ -208,8 +208,12 @@ TEST(RoadSceneIntegration, ReflectedDraftRejectsBeforeApplyAndReplayNotifies)
 	*Candidate = Asset->GetDefinition();
 	ASSERT_TRUE(Asset->PreEditChangeProperty(Proposal));
 	Asset->PostEditChangeProperty({.MemberProperty = Property, .Origin = EPropertyChangeOrigin::Undo});
+	EXPECT_EQ(Notifications, 0);
+	Asset->PostEditUndo();
 	EXPECT_EQ(Notifications, 1);
 	Asset->PostEditChangeProperty({.MemberProperty = Property, .Origin = EPropertyChangeOrigin::Redo});
+	EXPECT_EQ(Notifications, 1);
+	Asset->PostEditUndo();
 	EXPECT_EQ(Notifications, 2);
 	Asset->RemoveMutationListener(Listener);
 }

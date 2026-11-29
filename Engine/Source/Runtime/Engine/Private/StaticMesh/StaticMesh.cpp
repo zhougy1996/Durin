@@ -607,16 +607,30 @@ namespace Durin
 	}
 #endif
 
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DStaticMesh::PreEditUndo() -> void
+	{
+		Super::PreEditUndo();
+		PreUndoCollisionSource.emplace(ComplexCollisionMesh.GetKey(), LODForCollision);
+	}
+#endif
+
 	auto DStaticMesh::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
 #if DURIN_WITH_EDITORONLY_DATA
-		if (Event.MemberProperty && (Event.MemberProperty->NamePrivate == FName("ComplexCollisionMesh")
-			|| Event.MemberProperty->NamePrivate == FName("LODForCollision")))
+		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
+		bool bCollisionChanged = Event.MemberProperty && (Event.MemberProperty->NamePrivate == FName("ComplexCollisionMesh")
+			|| Event.MemberProperty->NamePrivate == FName("LODForCollision"));
+		if (!Event.MemberProperty && PreUndoCollisionSource)
+		{
+			bCollisionChanged = *PreUndoCollisionSource != std::pair{ComplexCollisionMesh.GetKey(), LODForCollision};
+			PreUndoCollisionSource.reset();
+		}
+		if (bCollisionChanged)
 		{
 			if (ComplexCollisionMesh == this) ComplexCollisionMesh = nullptr;
 			NotifyCollisionSourceChanged(true);
-			return;
 		}
 		if (Event.MemberProperty || (Event.ChangeType & EPropertyChangeType::Interactive) || IsTemplateObject()
 			|| GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;

@@ -103,7 +103,7 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->Value, Original);
 		EXPECT_FALSE(Package->IsDirty());
 		EXPECT_TRUE(Transactions->IsActive());
-		EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+		EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 		EXPECT_FALSE(Transactions->CanUndo());
 		Frame({Start.x + 60, Start.y}, false);
 		const auto Preview = Material->FindParameterDefinition(Definition.Id)->Value;
@@ -201,7 +201,7 @@ TEST(FMaterialGraphInteractionTests, ColorPopupGroupsDragsAndRestoresOriginalOnC
 	Edit(10); Edit(20);
 	EXPECT_TRUE(Transactions->IsActive());
 	EXPECT_EQ(Read(), Original);
-	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	auto* Popup = ImGui::FindWindowByName(std::format("##Popup_{:08x}", PickerId).c_str());
 	ASSERT_NE(Popup, nullptr);
 	ImGui::ActivateItemByID(Popup->GetID("Cancel")); Frame();
@@ -1793,7 +1793,7 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 	TypeValue("7");
 	EXPECT_EQ(GetValue(), FVector3(7, Original.y, Original.z));
 	EXPECT_TRUE(Transactions->IsActive());
-	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FALSE(Transactions->CanUndo());
 	Frame(true);
 	EXPECT_EQ(GetValue(), FVector3(7, Original.y, Original.z));

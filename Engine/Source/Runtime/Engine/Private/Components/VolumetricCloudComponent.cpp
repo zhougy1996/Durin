@@ -169,8 +169,7 @@ namespace Durin
 	) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty) return;
-		MarkRenderStateDirty();
+		if (Event.Origin == EPropertyChangeOrigin::Edit) MarkRenderStateDirty();
 	}
 
 	auto DVolumetricCloudComponent::SetEnabled(bool bInEnabled) -> void

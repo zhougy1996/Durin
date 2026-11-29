@@ -42,17 +42,12 @@ leaf container is null and the full draft root remains available.
 `DObject::PostEditChangeProperty(const FPropertyChangedEvent&)` is the common
 notification hook. Its default implementation is a no-op.
 
-After transaction validation and before any Undo/Redo record is applied, the
-transactor calls `DObject::PreEditUndo()` once per distinct property-record target.
-Its default implementation is a no-op. After all records have been applied, it
-calls `DObject::PostEditUndo()` once on each of those targets. On replay failure,
-started targets receive completion against the state reached at failure, including
-targets whose records were not reached. Admission refusals emit neither callback. Custom
-changes continue to own their domain synchronization. The default implementation
-calls `PostEditChange()`, producing a full-object property notification with no
-member or leaf. Per-property replay notifications retain their Undo/Redo origin
-and precede this completion hook. Overrides may use `PostEditUndo()` to rebuild
-state that depends on multiple restored fields or objects.
+Undo/Redo calls `PreEditUndo()` once per distinct resolved participant before
+loading records. Once all records have been applied, components receive completion
+before other objects. Each participant receives `PostEditUndo()`, whose default
+calls `PostEditChange()` with no member or leaf when the object is valid. Eligible object records then
+deliver their transaction change summary through `PostTransacted(UndoRedo)`.
+Overrides can rebuild state using the restored fields of all participants.
 
 Scene components remember their pre-replay attachment parent without retaining
 it. During replay they defer reflected transform updates; completion removes the
@@ -201,8 +196,7 @@ record. The gesture finishes its own transaction after the final notification.
 `FTransaction::FObjectRecord` reconstructs the target from its exact object identity,
 whole-object serialized payloads and annotations. Undo/Redo check structural/type/identity validity and restore historical
 payloads directly, bypassing new-edit proposal validators and normalization.
-New edits continue to use detached validation; replay emits the normal
-property notifications followed by balanced object completion hooks. Record identity and payload
+New edits use detached validation. Replay publishes object-level completion and transaction events. Record identity and payload
 rules belong to [Transaction records](../Transactions/TransactionRecords.md);
 ordering and history failure handling belong to [Transactors](../Transactions/Transactors.md#structural-history-and-barriers).
 

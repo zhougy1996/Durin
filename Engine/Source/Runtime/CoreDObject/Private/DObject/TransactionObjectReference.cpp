@@ -1,7 +1,6 @@
 #include "DObject/TransactionObjectReference.h"
 
 #include "DObject/Object.h"
-#include "Misc/Transaction.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -87,10 +86,9 @@ namespace Durin
 
 	auto FPersistentObjectRef::Get() const -> DObject*
 	{
-		if (auto* Live = Resolve()) return Live;
-		if (!Hierarchy.empty()) return nullptr;
+		if (!Hierarchy.empty()) return Resolve();
 		auto* Retained = GDObjectArray.Resolve(Root);
-		return FScopedTransactionHistoryReplay::IncludesPendingKill(Retained) && !Retained->HasAnyInternalFlags(
+		return Retained && !Retained->HasAnyInternalFlags(
 			EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed) ? Retained : nullptr;
 	}
 

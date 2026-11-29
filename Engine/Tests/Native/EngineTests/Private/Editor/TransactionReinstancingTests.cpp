@@ -374,6 +374,15 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementRetiresFailedEntriesOnc
 	FReinstancedValueCommand::DestructionObserver = [&](DObject* Object) {
 		EXPECT_EQ(Object, Old);
 		EXPECT_TRUE(IsValid(Object));
+		EXPECT_FALSE(Buffer->CanTransact());
+		EXPECT_FALSE(Buffer->Redo());
+		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+		EXPECT_EQ(Buffer->GetUndoCount(), 1u);
+		EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 0);
+		EXPECT_EQ(Buffer->FindTransactionIndex(Valid), 0);
+		ASSERT_NE(Buffer->GetTransaction(0), nullptr);
+		EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), Valid);
+		EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Valid);
 		++Destructions;
 	};
 	struct FResetObserver { ~FResetObserver() { FReinstancedValueCommand::DestructionObserver = {}; } } ResetObserver;

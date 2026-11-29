@@ -216,18 +216,17 @@ TEST(FReflectedPropertyEditSessionTests, ContinuousCommitCreatesOneUndoRedoTrans
 	EXPECT_EQ(Object->Value, 7);
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
 	EXPECT_TRUE(Transactions.Get()->CanRedo());
-	ASSERT_EQ(Object->Changes.size(), 4u);
+	ASSERT_EQ(Object->Changes.size(), 3u);
 	EXPECT_EQ(Object->Changes[2].ChangeType, Durin::EPropertyChangeType::ValueSet);
 	EXPECT_EQ(Object->Changes[2].Origin, Durin::EPropertyChangeOrigin::Edit);
-	EXPECT_EQ(Object->Changes[3].ChangeType, Durin::EPropertyChangeType::ValueSet);
-	EXPECT_EQ(Object->Changes[3].Origin, Durin::EPropertyChangeOrigin::Undo);
+	EXPECT_EQ(Object->PostUndoCount, 1u);
 
 	ASSERT_TRUE(Transactions.Get()->Redo());
 	EXPECT_EQ(Object->Value, 19);
 	EXPECT_TRUE(Transactions.Get()->CanUndo());
 	EXPECT_FALSE(Transactions.Get()->CanRedo());
-	ASSERT_EQ(Object->Changes.size(), 5u);
-	EXPECT_EQ(Object->Changes[4].Origin, Durin::EPropertyChangeOrigin::Redo);
+	EXPECT_EQ(Object->Changes.size(), 3u);
+	EXPECT_EQ(Object->PostUndoCount, 2u);
 }
 
 TEST(FReflectedPropertyEditSessionTests, SynchronizesPackageDirtyStateAtSavedRevision)

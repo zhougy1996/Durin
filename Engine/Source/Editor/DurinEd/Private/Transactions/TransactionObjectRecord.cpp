@@ -5,7 +5,6 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
-#include "DObject/Property.h"
 #include "DObject/TransactionObjectAnnotation.h"
 #include "DObject/ObjectGraphReplacement.h"
 
@@ -129,14 +128,6 @@ namespace Durin
 			|| (SerializedObjectFlip && SerializedObjectFlip->GetAnnotation());
 	}
 
-	auto FTransaction::FWholeObjectData::HasExpired() const noexcept -> bool
-	{
-		const auto Expired = [](const auto& State) {
-			return State && State->GetAnnotation() && State->GetAnnotation()->HasExpired();
-		};
-		return Expired(SerializedObject) || Expired(SerializedObjectFlip);
-	}
-
 	auto FTransaction::FWholeObjectData::CaptureAfter() -> void
 	{
 		if (bFinalized) return;
@@ -174,7 +165,7 @@ namespace Durin
 		SerializedObjectFlip = std::move(*State);
 	}
 
-	auto FTransaction::FWholeObjectData::Apply(EPropertyChangeOrigin Origin) -> void
+	auto FTransaction::FWholeObjectData::Apply() -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		auto* Object = Target.Get();
@@ -182,21 +173,10 @@ namespace Durin
 		if (SerializedObject->Annotation)
 			if (auto Valid = SerializedObject->Annotation->Validate(); !Valid) throw std::runtime_error(Valid.error());
 		LoadSerializedObject(*Object, SerializedObject->GetSerializedCapture());
-		// Per-member notifications describe the fields this load actually replaced.
-		auto Changes = DiffUtil::GenerateObjectDiff(SerializedObjectFlip->Observation, SerializedObject->Observation);
-		if (!Changes) throw std::runtime_error(Changes.error());
-		for (const auto Name : Changes->ChangedProperties)
-			if (auto* Member = Object->GetClass()->FindPropertyByName(Name))
-			{
-				const FPropertyPathSegment Path{Member};
-				Object->PostEditChangeProperty({.MemberProperty = Member, .LeafProperty = Member,
-					.Path = {&Path, 1}, .ChangeType = EPropertyChangeType::ValueSet, .Origin = Origin});
-			}
-		Object->MarkPackageDirty();
 		SerializedObject.swap(SerializedObjectFlip);
 	}
 
-	auto FTransaction::FWholeObjectData::NotifyObject(const FTransactionContext& Context,
+	auto FTransaction::FWholeObjectData::NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 		ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& CurrentAnnotation) const
 		-> FTransactionCaptureResult
 	{
@@ -220,11 +200,11 @@ namespace Durin
 		}
 		Object = Target.Get();
 		if (!Object) return std::unexpected("Transaction event target became unavailable.");
-		Object->PostTransacted({Context.TransactionId, Context.OperationId, Type, std::move(Change), CurrentAnnotation});
+		Object->PostTransacted({TransactionId, OperationId, Type, std::move(Change), CurrentAnnotation});
 		return {};
 	}
 
-	auto FTransaction::FWholeObjectData::Snapshot(const FTransactionContext& Context,
+	auto FTransaction::FWholeObjectData::Snapshot(FTransactionId TransactionId, uint64 OperationId,
 		std::span<const FName> Properties) -> FTransactionCaptureResult
 	{
 		auto* Object = Target.Get();
@@ -244,7 +224,7 @@ namespace Durin
 		Object = Target.Get();
 		if (!Object) return std::unexpected("Transaction snapshot target became unavailable.");
 		if (Change.HasChanges() || Annotation)
-			Object->PostTransacted({Context.TransactionId, Context.OperationId, ETransactionObjectEventType::Snapshot,
+			Object->PostTransacted({TransactionId, OperationId, ETransactionObjectEventType::Snapshot,
 				std::move(Change), std::move(Annotation)});
 		return {};
 	}

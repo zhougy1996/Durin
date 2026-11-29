@@ -479,7 +479,8 @@ TEST_F(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 		EXPECT_EQ(Result.Error, EEditorFunctionError::None);
 		ASSERT_NE(GUndo, nullptr);
 		EXPECT_EQ(GUndo->GetContext().Description, "Grouped action");
-		EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+		EXPECT_EQ(Buffer->GetTransaction(0), GUndo);
 		EXPECT_FALSE(Buffer->CanUndo());
 	}
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);

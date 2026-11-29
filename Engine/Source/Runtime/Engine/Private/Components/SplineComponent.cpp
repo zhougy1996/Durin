@@ -424,7 +424,7 @@ namespace Durin
 	auto DSplineComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("SplineCurve"))
+		if (Event.Origin == EPropertyChangeOrigin::Edit && (!Event.MemberProperty || Event.MemberProperty->NamePrivate == FName("SplineCurve")))
 		{
 			ESplineChangeFlags Flags = ESplineChangeFlags::Geometry | ESplineChangeFlags::Build;
 			const FProperty* Points = FSplineCurve::StaticStruct()->FindPropertyByName("Points");

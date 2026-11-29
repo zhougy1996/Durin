@@ -120,7 +120,7 @@ namespace Durin
 		auto Result = *this;
 		for (size_t Index = 0; Index < References.size(); ++Index)
 		{
-			auto* Object = References[Index].Get();
+			auto* Object = References[Index].Resolve();
 			if (!Object) return std::unexpected("Snapshot transaction reference is unavailable.");
 			Result.ReferencedObjectKeys[Index] = FObjectKey(Object);
 		}
@@ -1750,7 +1750,7 @@ namespace Durin
 				if (Id != 0)
 				{
 					const FObjectKey Key = References[static_cast<size_t>(Id - 1)];
-					Object = IsTransacting() ? FPersistentObjectRef::FromKey(Key).Get() : ResolveObjectKey(Key);
+					Object = ResolveObjectKey(Key);
 				}
 				if (Id != 0 && !Object)
 				{

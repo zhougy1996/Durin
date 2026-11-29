@@ -89,12 +89,14 @@ TEST(FRuntimeTransactionContractTests, ExactReferencePreservesIdentityAndRejects
 	EXPECT_TRUE(Durin::FPersistentObjectRef(Object).IsStale());
 	EXPECT_EQ(Reference.Resolve(), nullptr);
 	EXPECT_TRUE(Reference.IsStale());
+	EXPECT_EQ(Reference.Get(), Object);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Reference.Resolve(), nullptr);
 	EXPECT_TRUE(Durin::FPersistentObjectRef(Object).IsNull());
 
 	auto* Reused = Durin::NewObject<Durin::DObject>(nullptr, Durin::FName("PersistentReusedSlot"));
 	EXPECT_NE(Durin::FObjectKey(Reused), Reference.GetKey());
+	EXPECT_EQ(Reference.Get(), nullptr);
 	EXPECT_EQ(Reference.Resolve(), nullptr);
 	Durin::MarkAsGarbage(Reused);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

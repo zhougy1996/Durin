@@ -346,6 +346,11 @@ namespace Durin
 
 	auto DPrimitiveComponent::UpdatePhysicsState() -> void
 	{
+		if (BodyInstance.CollisionEnabled == ECollisionEnabled::NoCollision)
+		{
+			if (BodyInstance.ActorHandle.IsValid()) DestroyPhysicsState();
+			return;
+		}
 		if (!BodyInstance.ActorHandle.IsValid())
 		{
 			ApplyPhysicsStateCreationPolicy();
@@ -436,7 +441,12 @@ namespace Durin
 	auto DPrimitiveComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty) return;
+		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
+		if (!Event.MemberProperty)
+		{
+			MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::Proxy | EPrimitiveRenderStateDirtyFlags::Visibility);
+			return;
+		}
 		if (Event.MemberProperty->NamePrivate == FName("bCastShadow")
 			|| Event.MemberProperty->NamePrivate == FName("bRenderInMainPass"))
 		{
@@ -456,8 +466,7 @@ namespace Durin
 		if (Event.MemberProperty->NamePrivate != FName("BodyInstance")) return;
 		const bool bProfileNameChanged = Event.LeafProperty
 										 && Event.LeafProperty->NamePrivate == FName("CollisionProfileName");
-		const bool bRestoredSettings = Event.Origin != EPropertyChangeOrigin::Edit
-			|| !Event.LeafProperty || Event.LeafProperty == Event.MemberProperty;
+		const bool bRestoredSettings = !Event.LeafProperty || Event.LeafProperty == Event.MemberProperty;
 		if (bProfileNameChanged || bRestoredSettings)
 		{
 			if (!BodyInstance.LoadProfileData())

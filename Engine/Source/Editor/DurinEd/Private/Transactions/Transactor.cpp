@@ -7,7 +7,6 @@
 #include "Components/ActorComponent.h"
 
 #include "PropertyEditor/PropertyEditing.h"
-#include "DObject/DObjectArray.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
@@ -160,7 +159,6 @@ namespace Durin
 
 	auto FTransaction::FObjectRecord::HasExpired() const noexcept -> bool
 	{
-		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data)) return Whole->HasExpired();
 		const auto* Custom = std::get_if<FCommandRecord>(&Data);
 		return Custom && Custom->Change && Custom->Change->HasExpired(Custom->Target.Get());
 	}
@@ -171,14 +169,8 @@ namespace Durin
 			return Record->HasChanges();
 		return true;
 	}
-	auto FTransaction::FObjectRecord::GetReplayAnnotation() const -> std::shared_ptr<ITransactionObjectAnnotation>
-	{
-		if (const auto* Object = std::get_if<FTransaction::FWholeObjectData>(&Data))
-			return Object->GetReplayAnnotation();
-		return {};
-	}
 
-	auto FTransaction::FObjectRecord::Apply(bool bBefore, EPropertyChangeOrigin Origin) -> void
+	auto FTransaction::FObjectRecord::Apply(bool bBefore) -> void
 	{
 		std::visit([&](auto& Record) {
 			using T = std::decay_t<decltype(Record)>;
@@ -198,7 +190,7 @@ namespace Durin
 				else if (bBefore) Record.Change->Revert(Target);
 				else Record.Change->Apply(Target);
 			}
-			else Record.Apply(Origin);
+			else Record.Apply();
 		}, Data);
 	}
 
@@ -400,7 +392,7 @@ namespace Durin
 
 		const TGuardValue BusyScope(bBusy, true);
 		auto& Whole = std::get<FWholeObjectData>(Records[*Capture.WholeRecord].Data);
-		if (auto Result = Whole.Snapshot(GetContext(), *Capture.SnapshotProperties); !Result)
+		if (auto Result = Whole.Snapshot(Id, OperationId, *Capture.SnapshotProperties); !Result)
 			TransactionRecordFault(Id, "Snapshot", *Capture.WholeRecord, Result.error());
 	}
 	catch (const std::exception& Error) { TransactionFault(Id, "Snapshot", Error.what()); }
@@ -413,15 +405,6 @@ namespace Durin
 		bFinalized = true;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const TGuardValue BusyScope(bBusy, true);
-		std::vector<DObject*> Deleted;
-		for (const auto& Record : Records)
-		{
-			const auto* Whole = std::get_if<FTransaction::FWholeObjectData>(&Record.Data);
-			if (!Whole || Whole->GetTarget().GetReferenceType() != FPersistentObjectRef::EReferenceType::RootObject) continue;
-			auto* Object = GDObjectArray.Resolve(Whole->GetTarget().GetKey());
-			if (Object && Object->IsGarbage() && !Object->IsTemplateObject()) Deleted.push_back(Object);
-		}
-		const FScopedTransactionHistoryReplay Access(FScopedTransactionHistoryReplay::GetHistoryId(), Deleted);
 		std::vector<FChangedObject> ChangedObjects;
 		std::unordered_set<DObject*> Seen;
 		for (size_t Index = 0; Index < Records.size(); ++Index)
@@ -465,7 +448,7 @@ namespace Durin
 				else Object->PostEditUndo();
 			}
 			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record->Data))
-				if (auto Sent = Whole->NotifyObject(GetContext(), Type, Annotation); !Sent)
+				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation); !Sent)
 					throw std::runtime_error(Sent.error());
 		}
 	}
@@ -480,7 +463,7 @@ namespace Durin
 
 	auto FTransaction::HasExpired() const noexcept -> bool
 	{
-		return FailureReason.has_value() || std::ranges::any_of(Records, &FObjectRecord::HasExpired);
+		return !Records.empty() && std::ranges::all_of(Records, &FObjectRecord::HasExpired);
 	}
 
 	auto FTransaction::Apply() -> void try
@@ -493,7 +476,6 @@ namespace Durin
 		if (FailureReason) TransactionFault(Id, Phase, *FailureReason);
 		const TGuardValue BusyScope(bBusy, true);
 		const bool bWasTransacting = GIsTransacting.exchange(true);
-		const auto Origin = bUndo ? EPropertyChangeOrigin::Undo : EPropertyChangeOrigin::Redo;
 		for (auto& Record : PackageRecords)
 		{
 			if (auto* Package = Cast<DPackage>(Record.Package.Resolve()))
@@ -507,19 +489,6 @@ namespace Durin
 			}
 		}
 
-		// Exact targets that change liveness must remain resolvable on both sides of the flip.
-		std::vector<DObject*> LifecycleTargets;
-		for (const auto& Record : Records)
-		{
-			const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data);
-			if (!Whole || Whole->GetTarget().GetReferenceType() != FPersistentObjectRef::EReferenceType::RootObject) continue;
-			auto* Object = GDObjectArray.Resolve(Whole->GetTarget().GetKey());
-			if (!Object || Object->IsTemplateObject() || !Whole->SerializedObject) continue;
-			const bool bBefore = Whole->SerializedObject->Observation.ObjectInfo.bIsPendingKill;
-			const bool bAfter = Whole->SerializedObjectFlip ? Whole->SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill : Object->IsGarbage();
-			if (bBefore != bAfter) LifecycleTargets.push_back(Object);
-		}
-		const FScopedTransactionHistoryReplay ReplayHistory(Context.HistoryId, LifecycleTargets);
 		const auto ReplayOrder = std::views::iota(size_t{0}, Records.size())
 			| std::views::transform([&](size_t Step) { return bUndo ? Records.size() - 1 - Step : Step; });
 		auto ExecuteRecord = [&](size_t Index, auto&& Execute) {
@@ -532,25 +501,31 @@ namespace Durin
 		for (size_t Index : ReplayOrder)
 		{
 			auto& Record = Records[Index];
-			if (auto* Whole = std::get_if<FWholeObjectData>(&Record.Data); Whole && !Whole->bFinalized)
+			auto* Whole = std::get_if<FWholeObjectData>(&Record.Data);
+			if (Whole && !Whole->bFinalized)
 				ExecuteRecord(Index, [&] { Whole->CaptureAfter(); });
 			if (auto* Object = Record.GetTarget().Get())
 			{
 				const auto [It, bFirst] = Positions.try_emplace(Object, ChangedObjects.size());
 				if (bFirst)
 				{
-					ChangedObjects.push_back({FPersistentObjectRef(Object), &Record, {}});
+					ChangedObjects.push_back({FPersistentObjectRef(Object), nullptr, {}});
 					Object->PreEditUndo();
 				}
-				else
-					ChangedObjects[It->second].Record = &Record;
-				if (const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data); Whole && Whole->SerializedObject && Whole->SerializedObjectFlip)
+				auto& Entry = ChangedObjects[It->second];
+				Entry.Record = &Record;
+				Entry.Annotation = Whole ? Whole->SerializedObject->Annotation : nullptr;
+				if (Whole && Whole->SerializedObject && Whole->SerializedObjectFlip)
 				{
 					const bool bDesired = Whole->SerializedObject->Observation.ObjectInfo.bIsPendingKill;
 					if (bDesired != Whole->SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill)
 					{
 						if (bDesired) Object->MarkAsGarbage();
-						else Object->ClearGarbage();
+						else if (Object->IsGarbage())
+						{
+							Object->DisplaceTransactionNameCollision(Object->GetFName(), Object->GetOuter());
+							Object->ClearGarbage();
+						}
 						if (Object->IsGarbage() != bDesired) TransactionRecordFault(Id, Phase, Index, "Unable to restore object lifecycle.");
 					}
 				}
@@ -560,9 +535,7 @@ namespace Durin
 			if (auto* Whole = std::get_if<FWholeObjectData>(&Records[Index].Data))
 				ExecuteRecord(Index, [&] { Whole->CaptureInverse(); });
 		for (size_t Index : ReplayOrder)
-			ExecuteRecord(Index, [&] { Records[Index].Apply(bUndo, Origin); });
-		for (auto& Entry : ChangedObjects)
-			Entry.Annotation = Entry.Record->GetReplayAnnotation();
+			ExecuteRecord(Index, [&] { Records[Index].Apply(bUndo); });
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::UndoRedo);
 		bUndoNext = !bUndo;
 		GIsTransacting = bWasTransacting;
@@ -786,7 +759,7 @@ namespace Durin
 		if (Cursor == History.size() && MemoryBudget == 0) Count = Cursor;
 		else if (Cursor == History.size())
 		{
-			const TGuardValue Inspect(Guard, EHistoryGuard::Inspecting);
+			const TGuardValue Inspect(bTraversingHistory, true);
 			try
 			{
 				// Keep the newest suffix whose total is strictly below the budget.
@@ -813,63 +786,95 @@ namespace Durin
 				return -1;
 			}
 		}
-		BudgetPrefixCount = Count;
-		Pending = std::move(Candidate);
+		PreviousUndoCount = History.size() - Cursor;
+		const size_t First = PreviousUndoCount ? Cursor : 0;
+		if (PreviousUndoCount) Count = PreviousUndoCount;
+		// Reserve before changing the queue. Restoration can reuse its original capacity.
+		if (Count)
+		{
+			RemovedTransactions.reserve(Count);
+			PreviousUndoBarriers = UndoBarriers;
+			auto BeginRemoved = History.begin() + First;
+			std::move(BeginRemoved, BeginRemoved + Count, std::back_inserter(RemovedTransactions));
+			History.erase(BeginRemoved, BeginRemoved + Count);
+			RemapUndoBarriers(First, Count);
+		}
+		History.push_back(std::move(Candidate));
+		auto* Recording = History.back().get();
+		Cursor = History.size();
 		ActiveCount = 1;
-		GUndo = Pending.get();
-		const auto Id = Pending->GetId();
+		GUndo = Recording;
+		const auto Id = Recording->GetId();
 		try
 		{
-			OnTransactionStateChanged().Broadcast(Pending->GetContext(), ETransactionStateEventType::TransactionStarted);
+			OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionStarted);
+			if (IsRecordingTransaction(Id))
+				NotifyUndoBufferChanged();
 		}
 		catch (const std::exception& Error) { TransactionFault(Id, "Begin", Error.what()); }
 		catch (...) { TransactionFault(Id, "Begin", "unknown exception"); }
-		return Pending && Pending->GetId() == Id ? 0 : -1;
+		return IsRecordingTransaction(Id) ? 0 : -1;
 	}
 	auto DTransBuffer::ReleaseRecording() -> void
 	{
-		if (Pending && Pending->OperationId != 0) (void)Pending->EndOperation();
-		if (Pending) Pending->CaptureIndex.reset();
-		if (Pending && GUndo == Pending.get()) GUndo = nullptr;
+		if (auto* Recording = GetRecordingTransaction())
+		{
+			if (Recording->OperationId != 0) (void)Recording->EndOperation();
+			Recording->CaptureIndex.reset();
+			GUndo = nullptr;
+		}
 		ActiveCount = 0;
 	}
 	auto DTransBuffer::SetPrimaryUndoObject(DObject* Object) -> void
-	{ if (CanTransact() && Pending) Pending->SetPrimaryObject(Object); }
+	{
+		if (auto* Recording = GetRecordingTransaction(); Recording && CanTransact())
+			Recording->SetPrimaryObject(Object);
+	}
 	auto DTransBuffer::End() -> int32
 	{
 		CheckThread();
 		const int32 Result = ActiveCount;
-		if (!OwnsRecording() || !CanTransact()) return 0;
+		auto* Recording = GetRecordingTransaction();
+		if (!Recording || !CanTransact()) return 0;
 		if (ActiveCount > 1)
 		{
 			--ActiveCount;
 			return Result;
 		}
-		if (Pending->bNotifyingPreFinalize) return 0;
-		const auto Id = Pending->GetId();
-		if (Pending->FailureReason) TransactionFault(Id, "End", *Pending->FailureReason);
+		if (Recording->bNotifyingPreFinalize) return 0;
+		const auto Id = Recording->GetId();
+		if (Recording->FailureReason) TransactionFault(Id, "End", *Recording->FailureReason);
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		try
 		{
 			if (OnPreTransactionFinalized().IsBound() || OnTransactionStateChanged().IsBound())
 			{
-				Pending->bNotifyingPreFinalize = true;
-				OnTransactionStateChanged().Broadcast(Pending->GetContext(), ETransactionStateEventType::PreTransactionFinalized);
-				if (!Pending) return Result;
-				OnPreTransactionFinalized().Broadcast(Pending->GetContext());
-				if (!Pending) return Result;
-				Pending->bNotifyingPreFinalize = false;
+				Recording->bNotifyingPreFinalize = true;
+				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::PreTransactionFinalized);
+				if (!IsRecordingTransaction(Id)) return Result;
+				OnPreTransactionFinalized().Broadcast(Recording->GetContext());
+				if (!IsRecordingTransaction(Id)) return Result;
+				Recording->bNotifyingPreFinalize = false;
 			}
 			if (--ActiveCount > 0) return Result;
-			Pending->Finalize();
-			Guard = EHistoryGuard::Notifying;
-			OnTransactionStateChanged().Broadcast(Pending->GetContext(), ETransactionStateEventType::TransactionFinalized);
-			Guard = EHistoryGuard::Finalizing;
-			if (auto Closed = Pending->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
-			Pending->CaptureIndex.reset();
+			Recording->Finalize();
+			OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionFinalized);
+			if (auto Closed = Recording->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
+			Recording->CaptureIndex.reset();
 			FTransactionContext Context;
 			Context.TransactionId = Id;
-			FinalizePending();
+			if (Recording->IsTransient())
+				RestorePreviousHistory();
+			else
+			{
+				Recording->PreparePackageRecords();
+				for (const auto& Record : Recording->PackageRecords)
+					if (auto* Package = Cast<DPackage>(Record.Package.Resolve())) Package->MarkDirty();
+				Recording->RecordingOwner = nullptr;
+				ReleaseRecording();
+				PreviousUndoBarriers.clear();
+				ReleaseTransactions(std::exchange(RemovedTransactions, {}));
+			}
 			OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::PostTransactionFinalized);
 		}
 		catch (const std::exception& Error) { TransactionFault(Id, "End", Error.what()); }
@@ -880,55 +885,43 @@ namespace Durin
 	{
 		(void)StartIndex; // UE 5.8 cancels the entire recording, including inner Cancel.
 		CheckThread();
-		if (!OwnsRecording() || !CanTransact()) return;
-		const auto Id = Pending->GetId();
-		if (Pending->FailureReason) TransactionFault(Id, "Cancel", *Pending->FailureReason);
+		auto* Recording = GetRecordingTransaction();
+		if (!Recording || !CanTransact()) return;
+		const auto Id = Recording->GetId();
+		if (Recording->FailureReason) TransactionFault(Id, "Cancel", *Recording->FailureReason);
 		try
 		{
-			Guard = EHistoryGuard::Notifying;
-			OnTransactionStateChanged().Broadcast(Pending->GetContext(), ETransactionStateEventType::TransactionCanceled);
-			Guard = EHistoryGuard::Mutating;
-			if (auto Closed = Pending->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
-			ReleaseRecording();
-			Pending->bBusy = true;
-			Pending.reset();
-			Guard = EHistoryGuard::None;
+			{
+				const TGuardValue Canceling(bHistoryReadOnly, true);
+				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionCanceled);
+			}
+			if (auto Closed = Recording->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
+			RestorePreviousHistory();
 		}
 		catch (const std::exception& Error) { TransactionFault(Id, "Cancel", Error.what()); }
 		catch (...) { TransactionFault(Id, "Cancel", "unknown exception"); }
 	}
 
-	auto DTransBuffer::FinalizePending() -> void
+	auto DTransBuffer::RestorePreviousHistory() -> void
 	{
-		if (Pending->IsTransient())
-		{
-			ReleaseRecording();
-			Pending->bBusy = true;
-			Pending.reset();
-			Guard = EHistoryGuard::None;
-			return;
-		}
-		Pending->PreparePackageRecords();
-		const bool bReplaceRedo = Cursor < History.size();
-		const size_t First = bReplaceRedo ? Cursor : 0;
-		const size_t Count = bReplaceRedo ? History.size() - Cursor : BudgetPrefixCount;
-		// Publish a consistent queue before releasing commands that can run destructor callbacks.
-		std::vector<std::unique_ptr<FTransaction>> Retired;
-		Retired.reserve(Count);
-		for (size_t Index = First; Index < First + Count; ++Index)
-			Retired.push_back(std::move(History[Index]));
-		History.erase(History.begin() + First, History.begin() + First + Count);
-		RemapUndoBarriers(First, Count);
+		History.back()->bBusy = true;
 		ReleaseRecording();
-		Pending->RecordingOwner = nullptr;
-		History.push_back(std::move(Pending));
-		Cursor = History.size();
-		Retired.clear();
-		for (const auto& Record : History.back()->PackageRecords)
-			if (auto* Package = Cast<DPackage>(Record.Package.Resolve())) Package->MarkDirty();
-		Guard = EHistoryGuard::Notifying;
-		OnUndoBufferChanged().Broadcast();
-		Guard = EHistoryGuard::None;
+		auto Discarded = std::move(History.back());
+		History.pop_back();
+		if (!RemovedTransactions.empty())
+		{
+			History.insert(PreviousUndoCount ? History.end() : History.begin(),
+				std::make_move_iterator(RemovedTransactions.begin()), std::make_move_iterator(RemovedTransactions.end()));
+			RemovedTransactions.clear();
+			UndoBarriers.swap(PreviousUndoBarriers);
+			PreviousUndoBarriers.clear();
+		}
+		Cursor = History.size() - PreviousUndoCount;
+		{
+			const TGuardValue Releasing(bHistoryReadOnly, true);
+			Discarded.reset();
+		}
+		NotifyUndoBufferChanged();
 	}
 	auto DTransBuffer::Undo(bool bCanRedo) -> bool
 	{
@@ -949,10 +942,10 @@ namespace Durin
 	{
 		CheckThread();
 		auto& Completed = bUndo ? OnUndo() : OnRedo();
-		auto Reject = [&](EHistoryGuard Mode = EHistoryGuard::Inspecting) {
-			if (Guard == EHistoryGuard::None)
+		auto Reject = [&]() {
+			if (!GIsTransacting && !AreHistoryWritesBlocked())
 			{
-				const TGuardValue Notify(Guard, Mode);
+				const TGuardValue Notify(bHistoryReadOnly, true);
 				Completed.Broadcast({}, false);
 			}
 			return false;
@@ -963,11 +956,7 @@ namespace Durin
 		FTransactionId ReplayId = 0;
 
 		GIsTransacting = true;
-		Guard = EHistoryGuard::Mutating;
-		auto FinishReplay = [&] {
-			Guard = EHistoryGuard::None;
-			GIsTransacting = false;
-		};
+		bool bApplied = false;
 
 		try
 		{
@@ -975,40 +964,32 @@ namespace Durin
 			{
 				auto& Transaction = *History[bUndo ? --Cursor : Cursor++];
 				ReplayId = Transaction.GetId();
-				Guard = EHistoryGuard::Notifying;
-				const bool bExpired = Transaction.HasExpired();
-				Guard = EHistoryGuard::Mutating;
-				if (!bExpired)
+				bApplied = !Transaction.HasExpired();
+				if (bApplied)
 				{
-					const bool bOwnOperation = Transaction.OperationId == 0;
-					if (bOwnOperation)
-						if (const auto Begin = Transaction.BeginOperation(); !Begin) TransactionFault(ReplayId, "BeginOperation", Begin.error());
+					const TGuardValue ReplayScope(CurrentTransaction, &Transaction);
+					if (const auto Begin = Transaction.BeginOperation(); !Begin) TransactionFault(ReplayId, "BeginOperation", Begin.error());
 					auto Context = Transaction.GetContext();
-					Guard = EHistoryGuard::Notifying;
 					OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::UndoRedoStarted);
-					Guard = EHistoryGuard::Mutating;
 					Transaction.Apply();
-					Guard = EHistoryGuard::Notifying;
 					Completed.Broadcast(Context, true);
 					OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::UndoRedoFinalized);
-					if (bOwnOperation) (void)Transaction.EndOperation();
+					if (const auto End = Transaction.EndOperation(); !End) TransactionFault(ReplayId, "EndOperation", End.error());
 				}
 				if (!bCanRedo)
 				{
-					Guard = EHistoryGuard::Finalizing;
-					History.erase(History.begin() + Cursor, History.end());
+					// Destructors can inspect history. Publish the shortened queue before releasing commands.
+					auto First = History.begin() + Cursor;
+					std::vector<std::unique_ptr<FTransaction>> Retired(
+						std::make_move_iterator(First), std::make_move_iterator(History.end()));
+					History.erase(First, History.end());
 					for (auto& Barrier : UndoBarriers) Barrier = std::min(Barrier, Cursor);
-					Guard = EHistoryGuard::Notifying;
+					ReleaseTransactions(std::move(Retired));
 					OnUndoBufferChanged().Broadcast();
 				}
-				if (!bExpired)
-				{
-					FinishReplay();
-					return true;
-				}
-			} while (bUndo ? Cursor > UndoLimit : Cursor < History.size());
-			FinishReplay();
-			return Reject();
+			} while (!bApplied && (bUndo ? Cursor > UndoLimit : Cursor < History.size()));
+			GIsTransacting = false;
+			return bApplied || Reject();
 		}
 		catch (const std::exception& Error)
 		{
@@ -1028,7 +1009,7 @@ namespace Durin
 			DURIN_ERROR("Cannot reset transaction history: a history transition is in progress.");
 			return;
 		}
-		if (Pending && Pending->FailureReason) TransactionFault(Pending->GetId(), "Reset", *Pending->FailureReason);
+		if (auto* Recording = GetRecordingTransaction(); Recording && Recording->FailureReason) TransactionFault(Recording->GetId(), "Reset", *Recording->FailureReason);
 		// Own the reason before releasing entries that may contain it.
 		ClearHistory(std::string(Reason));
 	}
@@ -1036,40 +1017,64 @@ namespace Durin
 	auto DTransBuffer::ClearHistory(std::string Reason) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		Guard = EHistoryGuard::Mutating;
-
-		ReleaseRecording();
-		if (Pending) Pending->bBusy = true;
-		auto RetiredHistory = std::exchange(History, {});
-		for (auto& Transaction : RetiredHistory) Transaction->bBusy = true;
-		Cursor = 0; UndoBarriers.clear();
-		Pending.reset();
-		RetiredHistory.clear();
 		ResetReason = std::move(Reason);
-		Guard = EHistoryGuard::Notifying;
+		ReleaseAllHistory();
+		NotifyUndoBufferChanged();
+	}
+
+	auto DTransBuffer::NotifyUndoBufferChanged() -> void
+	{
+		const TGuardValue Notify(bHistoryReadOnly, true);
 		OnUndoBufferChanged().Broadcast();
-		Guard = EHistoryGuard::None;
+	}
+
+	auto DTransBuffer::ReleaseAllHistory() -> void
+	{
+		ReleaseRecording();
+		auto Retired = std::exchange(History, {});
+		Cursor = 0;
+		UndoBarriers.clear();
+		PreviousUndoBarriers.clear();
+		ReleaseTransactions(std::move(Retired), std::exchange(RemovedTransactions, {}));
+	}
+
+	auto DTransBuffer::RetireHistoryEntry(size_t Index, std::vector<std::unique_ptr<FTransaction>>& Retired) -> void
+	{
+		Retired.push_back(std::move(History[Index]));
+		History.erase(History.begin() + Index);
+		RemapUndoBarriers(Index, 1);
+		if (Index < Cursor) --Cursor;
+	}
+
+	auto DTransBuffer::ReleaseTransactions(std::vector<std::unique_ptr<FTransaction>> Retired,
+		std::vector<std::unique_ptr<FTransaction>> Displaced) -> void
+	{
+		const TGuardValue Releasing(bHistoryReadOnly, true);
+		for (auto& Entry : Retired) Entry->bBusy = true;
+		for (auto& Entry : Displaced) Entry->bBusy = true;
+		Displaced.clear();
+		Retired.clear();
 	}
 
 	auto DTransBuffer::DiscardCustomChangesByModule(std::string_view ModuleName) -> bool
 	{
 		CheckThread();
 		if (ModuleName.empty() || !IsHistoryIdle()) return false;
-		const TGuardValue Inspect(Guard, EHistoryGuard::Inspecting);
-		const size_t PreviousSize = History.size();
-		for (size_t Index = History.size(); Index-- > 0;)
+		std::vector<std::unique_ptr<FTransaction>> Retired;
 		{
-			if (!History[Index]->IsOwnedByModule(ModuleName)) continue;
-			for (auto* Package : History[Index]->GetAffectedPackages())
-				if (IsValid(Package) && Package->IsAssetPackage()) Package->MarkDirty();
-			RemapUndoBarriers(Index, 1);
-			History.erase(History.begin() + Index);
-			if (Index < Cursor) --Cursor;
+			const TGuardValue Inspect(bTraversingHistory, true);
+			for (size_t Index = History.size(); Index-- > 0;)
+			{
+				if (!History[Index]->IsOwnedByModule(ModuleName)) continue;
+				for (auto* Package : History[Index]->GetAffectedPackages())
+					if (IsValid(Package) && Package->IsAssetPackage()) Package->MarkDirty();
+				RetireHistoryEntry(Index, Retired);
+			}
 		}
-		if (History.size() != PreviousSize)
+		if (!Retired.empty())
 		{
-			Guard = EHistoryGuard::Notifying;
-			OnUndoBufferChanged().Broadcast();
+			ReleaseTransactions(std::move(Retired));
+			NotifyUndoBufferChanged();
 		}
 		return true;
 	}
@@ -1118,12 +1123,11 @@ namespace Durin
 	auto DTransBuffer::ContainsPieObjects() const -> bool
 	{
 		CheckThread();
-		if (Guard != EHistoryGuard::None
-			|| (Pending && Pending->IsBusy()))
+		const auto* Recording = GetRecordingTransaction();
+		if (GIsTransacting || AreHistoryWritesBlocked() || (Recording && Recording->IsBusy()))
 			return true;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const TGuardValue Inspect(Guard, EHistoryGuard::Inspecting);
-		if (Pending && Pending->ContainsPieObjects().value_or(true)) return true;
+		const TGuardValue Inspect(bTraversingHistory, true);
 		for (const auto& Transaction : History)
 			if (Transaction->ContainsPieObjects().value_or(true)) return true;
 		return false;
@@ -1146,26 +1150,23 @@ namespace Durin
 	{
 		DTransactor::AddReferencedObjects(Collector);
 		Collector.AllowEliminatingReferences(false);
-		if (Pending) Pending->AddReferencedObjects(Collector);
+		for (const auto& Transaction : RemovedTransactions) Transaction->AddReferencedObjects(Collector);
 		for (const auto& Transaction : History) Transaction->AddReferencedObjects(Collector);
 		Collector.AllowEliminatingReferences(true);
 	}
 
 	auto DTransBuffer::BeginDestroy() -> void
 	{
-		Durin::OnObjectsReinstanced().Remove(ReinstancingHandle);
 		CheckThread();
-		Guard = EHistoryGuard::Mutating;
-		ReleaseRecording();
-		Pending.reset();
-		History.clear();
-		Cursor = 0;
+		// Editor shutdown can invoke BeginDestroy directly, before the GC sweep.
+		SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
+		Durin::OnObjectsReinstanced().Remove(ReinstancingHandle);
+		ReleaseAllHistory();
 		DTransactor::BeginDestroy();
 	}
 
 	auto DTransBuffer::FindTransactionIndex(FTransactionId TransactionId) const -> int32
 	{
-		if (Guard == EHistoryGuard::Finalizing) return INDEX_NONE;
 		for (size_t Index = 0; Index < History.size(); ++Index)
 			if (History[Index] && History[Index]->GetId() == TransactionId)
 				return static_cast<int32>(Index);
@@ -1176,11 +1177,12 @@ namespace Durin
 	{
 		CheckThread();
 		if (History.empty()) return 0;
-		if ((Guard != EHistoryGuard::None && Guard != EHistoryGuard::Notifying) || (Pending && Pending->IsBusy()))
+		auto* Recording = GetRecordingTransaction();
+		if (bTraversingHistory || (CurrentTransaction && CurrentTransaction->IsBusy()) || (Recording && Recording->IsBusy()))
 			return std::numeric_limits<size_t>::max();
-		const TGuardValue Inspect(Guard, EHistoryGuard::Inspecting);
+		const TGuardValue Inspect(bTraversingHistory, true);
 		std::optional<TGuardValue<bool>> Busy;
-		if (Pending) Busy.emplace(Pending->bBusy, true);
+		if (Recording) Busy.emplace(Recording->bBusy, true);
 		size_t Total = 0;
 		for (const auto& Transaction : History)
 		{
@@ -1193,7 +1195,6 @@ namespace Durin
 
 	auto DTransBuffer::GetUndoContext(bool bCheckWhetherUndoPossible) const -> FTransactionContext
 	{
-		if (Guard == EHistoryGuard::Finalizing) return {};
 		if (bCheckWhetherUndoPossible && !CanUndo()) return {};
 		return Cursor ? History[Cursor - 1]->GetContext() : FTransactionContext{};
 	}
@@ -1223,21 +1224,21 @@ namespace Durin
 	auto DTransBuffer::ForgetPackage(DPackage& Package) -> void
 	{
 		if (!IsHistoryIdle()) return;
-		const TGuardValue Inspect(Guard, EHistoryGuard::Inspecting);
-		const size_t PreviousSize = History.size();
-		for (size_t Index = History.size(); Index-- > 0;)
+		std::vector<std::unique_ptr<FTransaction>> Retired;
 		{
-			if (!History[Index]->ReferencesPackage(Package)) continue;
-			for (auto* Affected : History[Index]->GetAffectedPackages())
-				if (IsValid(Affected) && Affected != &Package && Affected->IsAssetPackage()) Affected->MarkDirty();
-			RemapUndoBarriers(Index, 1);
-			History.erase(History.begin() + Index);
-			if (Index < Cursor) --Cursor;
+			const TGuardValue Inspect(bTraversingHistory, true);
+			for (size_t Index = History.size(); Index-- > 0;)
+			{
+				if (!History[Index]->ReferencesPackage(Package)) continue;
+				for (auto* Affected : History[Index]->GetAffectedPackages())
+					if (IsValid(Affected) && Affected != &Package && Affected->IsAssetPackage()) Affected->MarkDirty();
+				RetireHistoryEntry(Index, Retired);
+			}
 		}
-		if (History.size() != PreviousSize)
+		if (!Retired.empty())
 		{
-			Guard = EHistoryGuard::Notifying;
-			OnUndoBufferChanged().Broadcast();
+			ReleaseTransactions(std::move(Retired));
+			NotifyUndoBufferChanged();
 		}
 	}
 
@@ -1282,12 +1283,17 @@ namespace Durin
 		auto Validate() const -> bool override { return Buffer->IsHistoryIdle() && Buffer->CanTransact(); }
 		auto CoversNativeReferences(const DObject& Owner) const -> bool override { return &Owner == Buffer.Get(); }
 		auto GetStrongReferenceCount(const DObject&) const -> uint32 override { return 0; }
-		auto Commit() noexcept -> void override { Buffer->Guard = DTransBuffer::EHistoryGuard::Mutating; }
+		auto Commit() noexcept -> void override { ReadOnlyScope.emplace(Buffer->bHistoryReadOnly, true); }
 		auto Abort() noexcept -> void override {}
 		auto CanRetire() const -> bool override { return true; }
-		auto PostCommit() noexcept -> void override { Buffer->ClearHistory("Reloaded Package"); }
+		auto PostCommit() noexcept -> void override
+		{
+			Buffer->ClearHistory("Reloaded Package");
+			ReadOnlyScope.reset();
+		}
 	private:
 		TStrongObjectPtr<DTransBuffer> Buffer;
+		std::optional<TGuardValue<bool>> ReadOnlyScope;
 	};
 
 	auto DEditorEngine::PreparePackageReload(FPackageReloadRequest& Request) -> bool
@@ -1309,29 +1315,27 @@ namespace Durin
 		CheckGameThread();
 		if (Mapping.GetEntries().empty() || History.empty()) return;
 		check(IsHistoryIdle());
-		Guard = EHistoryGuard::Mutating;
 		std::vector<std::unique_ptr<FTransaction>> Retired;
-		for (size_t Index = 0; Index < History.size();)
 		{
-			auto& Entry = History[Index];
-			auto Result = Entry->Reinstance(Mapping);
-			if (Result)
+			const TGuardValue Inspect(bTraversingHistory, true);
+			for (size_t Index = 0; Index < History.size();)
 			{
-				++Index;
-				continue;
-			}
+				auto& Entry = History[Index];
+				auto Result = Entry->Reinstance(Mapping);
+				if (Result)
+				{
+					++Index;
+					continue;
+				}
 
-			DURIN_ERROR("Discarding transaction {} during reinstancing: {}", Entry->GetId(), Result.error());
-			Retired.push_back(std::move(Entry));
-			History.erase(History.begin() + Index);
-			RemapUndoBarriers(Index, 1);
-			if (Index < Cursor) --Cursor;
+				DURIN_ERROR("Discarding transaction {} during reinstancing: {}", Entry->GetId(), Result.error());
+				RetireHistoryEntry(Index, Retired);
+			}
 		}
 		if (!Retired.empty())
 		{
-			Guard = EHistoryGuard::Notifying;
-			OnUndoBufferChanged().Broadcast();
+			ReleaseTransactions(std::move(Retired));
+			NotifyUndoBufferChanged();
 		}
-		Guard = EHistoryGuard::None;
 	}
 }

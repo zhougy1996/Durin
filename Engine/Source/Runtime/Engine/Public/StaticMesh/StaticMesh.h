@@ -115,6 +115,9 @@ namespace Durin
 			std::vector<FMeshMaterialSlotDefinition> Slots, DAssetImportData& ImportData)
 			-> std::expected<void, std::string>;
 #endif
+#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto PreEditUndo() -> void override;
+#endif
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 		// Render compilation readiness; collision and GPU readiness remain independent.
 		ENGINE_API auto IsCompiling() const -> bool;
@@ -282,6 +285,7 @@ namespace Durin
 
 		DPROPERTY(EditorOnly, Category = "Collision", Edit)
 		TObjectPtr<DStaticMesh> ComplexCollisionMesh;
+		std::optional<std::pair<FObjectKey, int32>> PreUndoCollisionSource;
 #endif
 		// Resolved proxy input survives editor-data stripping and needs no proxy asset or GPU.
 		DPROPERTY()

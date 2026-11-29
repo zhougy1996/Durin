@@ -119,7 +119,7 @@ namespace Durin
 		auto HasExpired(const DObject* Owner) const noexcept -> bool override try
 		{
 			const auto* Proxy = Cast<DTransformProxy>(Owner);
-			return !Proxy
+			return !IsValid(Proxy)
 				|| !std::ranges::all_of(TopologyChecks, [this](const auto& Pair) {
 					auto* Component = Pair.first.ResolveObjectPtr();
 					return Component && Pair.second.ReadRevision(*Component, HistoryId) == Pair.second.Revision;

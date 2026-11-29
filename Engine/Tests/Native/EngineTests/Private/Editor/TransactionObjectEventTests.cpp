@@ -7,6 +7,8 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "MixedDomainFields"));
+	Target->bAnnotationEnabled = true;
+	Target->SupplementalValue = 17;
 	EXPECT_FALSE(Target->Modify(false));
 	int DomainValue = 1;
 	std::vector<ETransactionObjectEventType> Events;
@@ -17,13 +19,19 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 	const auto Saves = Target->SerializationSaves;
 	ASSERT_TRUE(Target->Modify(false)); EXPECT_EQ(Target->SerializationSaves, Saves);
 	Target->Value = 9;
+	Target->SupplementalValue = 41;
 	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 2u);
 	EXPECT_EQ(Buffer->End(), 1);
 	EXPECT_EQ(Events, (std::vector{ETransactionObjectEventType::Finalized}));
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(DomainValue, 0);
 	EXPECT_EQ(Events, (std::vector{ETransactionObjectEventType::Finalized, ETransactionObjectEventType::UndoRedo}));
+	EXPECT_EQ(Target->SupplementalValue, 17);
+	EXPECT_EQ(Target->AnnotationCompletions, 1);
+	EXPECT_EQ(Target->UndoCompletions, 1);
 	Events.clear();
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 9); EXPECT_EQ(DomainValue, 1);
+	EXPECT_EQ(Target->SupplementalValue, 17);
+	EXPECT_EQ(Target->AnnotationCompletions, 1);
 	EXPECT_TRUE(Events.empty()); EXPECT_EQ(Target->UndoCompletions, 2);
 }
 
@@ -86,7 +94,7 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 			const auto Saves = Target->SerializationSaves; (void)Target->Modify(); EXPECT_EQ(Target->SerializationSaves, Saves);
 			EXPECT_FALSE(Recording->EndOperation());
 			EXPECT_THROW(Recording->StoreUndo(Target.Get(), std::make_unique<FTestCustomChange>(Target->Value, 0, 99)), std::runtime_error);
-			EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+			EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 		}
 	};
 	ASSERT_EQ(Buffer->Begin("test", "Events"), 0); Recording = GUndo;
@@ -120,7 +128,7 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 		if (Event.Type == ETransactionObjectEventType::Snapshot)
 		{
 			EXPECT_EQ(Event.OperationId, GUndo->GetContext().OperationId);
-			EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+			EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 			GUndo->SnapshotObject(Target.Get());
 		}
 	};

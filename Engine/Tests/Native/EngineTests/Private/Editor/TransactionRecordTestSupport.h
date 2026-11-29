@@ -293,9 +293,11 @@ namespace Durin::Tests::ObjectState
 		bool bFailLoadOnce = false;
 		bool bThrowLoadOnce = false;
 		bool bRejectNewEdits = false;
+		int32 PropertyNotifications = 0;
 		bool bThrowPropertyNotification = false;
 		auto PostEditChangeProperty(const Durin::FPropertyChangedEvent& Event) -> void override
 		{
+			++PropertyNotifications;
 			if (bThrowPropertyNotification) throw std::runtime_error("Injected property observer failure.");
 			DObject::PostEditChangeProperty(Event);
 		}

@@ -486,7 +486,13 @@ namespace Durin
 	auto DSplineMeshComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty) return;
+		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
+		if (!Event.MemberProperty)
+		{
+			bSourceDirty = true;
+			UpdateMesh();
+			return;
+		}
 		const FName Name = Event.MemberProperty->NamePrivate;
 		if (Name == FName("CollisionMode"))
 		{

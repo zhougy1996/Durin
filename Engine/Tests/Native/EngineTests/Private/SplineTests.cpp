@@ -501,6 +501,44 @@ TEST(FSplineEditingTests, ComponentHistoryRestoresPointsAcrossRecordedReorder)
 	EXPECT_EQ(Spline->GetSplinePoints(), ReorderedInHistory);
 }
 
+TEST(FSplineEditingTests, ReplayPublishesEachSplineOnceAfterBothCurvesAreRestored)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DSplineComponent> First(NewObject<DSplineComponent>(nullptr, "FirstCurve", EObjectFlags::Transactional));
+	TStrongObjectPtr<DSplineComponent> Second(NewObject<DSplineComponent>(nullptr, "SecondCurve", EObjectFlags::Transactional));
+	auto Start = First->GetSplinePoints().front();
+	auto End = Start;
+	End.Position.y += 10;
+	{
+		FScopedTransaction Scope("Move both splines");
+		ASSERT_TRUE(First->Modify(false));
+		ASSERT_TRUE(Second->Modify(false));
+		ASSERT_TRUE(First->SetSplinePoint(0, End));
+		ASSERT_TRUE(Second->SetSplinePoint(0, End));
+	}
+
+	auto Expected = Start.Position;
+	auto Observe = [&](DSplineComponent& Published) {
+		ExpectVectorNear(First->GetSplinePoints().front().Position, Expected);
+		ExpectVectorNear(Second->GetSplinePoints().front().Position, Expected);
+		ExpectVectorNear(Published.GetLocationAtDistanceAlongSpline(0), Expected);
+	};
+	int FirstCount = 0, SecondCount = 0;
+	const auto FirstListener = First->AddSplineMutationListener([&](auto, auto, auto) { ++FirstCount; Observe(*First); });
+	const auto SecondListener = Second->AddSplineMutationListener([&](auto, auto, auto) { ++SecondCount; Observe(*Second); });
+	EXPECT_TRUE(History->Undo());
+	EXPECT_EQ(FirstCount, 1);
+	EXPECT_EQ(SecondCount, 1);
+	Expected = End.Position;
+	EXPECT_TRUE(History->Redo());
+	EXPECT_EQ(FirstCount, 2);
+	EXPECT_EQ(SecondCount, 2);
+	First->RemoveSplineMutationListener(FirstListener);
+	Second->RemoveSplineMutationListener(SecondListener);
+}
+
 TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 {
 	using namespace Durin;

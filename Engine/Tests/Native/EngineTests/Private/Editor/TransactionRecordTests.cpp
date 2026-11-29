@@ -60,7 +60,7 @@ TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 	EXPECT_EQ(Owner->Records.front().GetTarget().Resolve(), nullptr);
 }
 
-TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndRestoresTheRecordedValue)
+TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndCountsAsAChange)
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
@@ -72,10 +72,6 @@ TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndRestoresTh
 	EXPECT_EQ(Target->AnnotationCaptures, 1u);
 	Target->SupplementalValue = 29; Record->CaptureAfter();
 	EXPECT_TRUE(Record->HasChanges());
-	Record->CaptureInverse();
-	Record->Apply(EPropertyChangeOrigin::Undo);
-	auto Annotation = std::dynamic_pointer_cast<FRecordTestAnnotation>(Record->GetReplayAnnotation());
-	ASSERT_TRUE(Annotation); EXPECT_EQ(Annotation->Value, 17);
 	Target->CaptureTrace = nullptr;
 }
 
@@ -87,6 +83,19 @@ TEST(FTransactionObjectRecordTests, AnnotationAllocationOverflowRejectsAccountin
 	Target->bAnnotationEnabled = true; Target->AnnotationBytes = std::numeric_limits<size_t>::max();
 	auto Record = FRecordAccess::Capture(*Target); ASSERT_TRUE(Record);
 	size_t Bytes = 0; EXPECT_FALSE(Record->TryGetAllocatedSize(Bytes));
+}
+
+TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCompletion)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "DefaultAnnotation"));
+	Target->bAnnotationEnabled = true;
+	auto Annotation = Target->FindOrCreateTransactionAnnotation();
+	ASSERT_TRUE(Annotation);
+	Target->DObject::PostEditUndo(Annotation);
+	EXPECT_EQ(Target->PropertyNotifications, 1);
+	EXPECT_EQ(Target->UndoCompletions, 0);
 }
 
 TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcrossGC)
@@ -105,6 +114,8 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 	Child->TransactionObserver = [&](const FTransactionObjectEvent& Event) {
 		if (Event.Type != ETransactionObjectEventType::UndoRedo || !Event.Change.bHasPendingKillChange) return;
 		++Events;
+		EXPECT_EQ(Child->UndoCompletions, Events);
+		EXPECT_EQ(Child->PropertyNotifications, (Events + 1) / 2);
 		if (!Child->IsGarbage())
 		{
 			EXPECT_EQ(Event.Change.OriginalObject, Key);
@@ -118,6 +129,11 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 		Owner->Hard = nullptr;
 		Child->MarkAsGarbage();
 	}
+	const FName OriginalName = Child->GetFName();
+	TStrongObjectPtr<DTransactionRecordParticipant> Replacement(NewObject<DTransactionRecordParticipant>(Owner.Get(), OriginalName));
+	ASSERT_EQ(Replacement->GetFName(), OriginalName);
+	ASSERT_NE(FObjectKey(Replacement.Get()), Key);
+	Replacement->Value = 41;
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		CollectGarbage(EObjectFlags::Standalone);
@@ -127,7 +143,12 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 		EXPECT_EQ(ResolveObjectKey(Key), Child);
 		EXPECT_EQ(Owner->Hard.Get(), Child);
 		EXPECT_EQ(Child->Value, 17);
+		EXPECT_EQ(Child->GetFName(), OriginalName);
+		EXPECT_NE(Replacement->GetFName(), OriginalName);
+		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_TRUE(Buffer->Redo());
+		EXPECT_TRUE(IsValid(Replacement.Get()));
+		EXPECT_EQ(Replacement->Value, 41);
 		EXPECT_TRUE(Child->IsGarbage());
 		EXPECT_EQ(Owner->Hard.Get(), nullptr);
 	}

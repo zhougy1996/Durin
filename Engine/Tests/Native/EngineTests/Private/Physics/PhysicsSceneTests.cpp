@@ -173,6 +173,30 @@ TEST(FPrimitiveComponentCollisionEditingTests, RestoringSettingsDoesNotConvertPr
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FPrimitiveComponentCollisionEditingTests, ObjectCompletionReconcilesRestoredCollisionWithoutAFieldNotification)
+{
+	using namespace Durin;
+	auto* World = CreatePhysicsWorld();
+	auto* Box = AddWorldBox(*World, FVector3(0.0), FVector3(1.0));
+	ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::BlockAll));
+	ASSERT_EQ(World->GetPhysicsScene().GetBodyCount(), 1u);
+	auto* Body = Box->GetClass()->FindPropertyByName("BodyInstance")->ContainerPtrToValuePtr<FBodyInstance>(Box);
+	for (auto Profile : {CollisionProfile::NoCollision, CollisionProfile::BlockAll})
+	{
+		Box->PreEditUndo();
+		Body->CollisionProfileName = Profile;
+		ASSERT_TRUE(Body->LoadProfileData());
+		Box->PostEditUndo();
+		const bool bEnabled = Profile == CollisionProfile::BlockAll;
+		EXPECT_EQ(World->GetPhysicsScene().GetBodyCount(), bEnabled ? 1u : 0u);
+		FHitResult Hit;
+		EXPECT_EQ(World->LineTraceSingleByChannel(Hit, FVector3(-2.0, 0.0, 0.0),
+			FVector3(2.0, 0.0, 0.0), ECollisionChannel::Visibility), bEnabled);
+	}
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FPrimitiveComponentCollisionEditingTests, CollisionArchivesPreserveCustomResponsesAndQueryBehavior)
 {
 	using namespace Durin;

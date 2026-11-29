@@ -27,10 +27,12 @@ a diagnostic description with `ToString()`. This query leaves the change,
 edited objects, and history untouched.
 Object listeners receive `ETransactionObjectEventType::UndoRedo` for both directions.
 A custom change implements HasExpired when its target or dependencies can
-become unavailable. A command reporting expiry makes the entire history entry ineligible for that replay.
+become unavailable. Replay skips that command. A nonempty entry is skipped only when every record reports expiry.
 `StoreUndo` requires a live `DObject* Target` and rejects null
 before appending a command. `Apply` and `Revert` receive a validated pointer.
-`HasExpired` can receive null when the recorded generation is unavailable.
+`HasExpired` receives the retained target, including one marked as garbage,
+or null when the recorded generation is unavailable. Commands that require a
+live target check its validity here, as the transform Gizmo does.
 See [participant ownership](#participant-ownership) for capture order and
 collector dependencies.
 
@@ -70,7 +72,8 @@ See [array edits](../../Editor/Architecture/Transactions/TransactionRecords.md#a
 
 `DObject/TransactionObjectReference.h` owns `FPersistentObjectRef` and its
 deduplicating reference set. Ordinary references preserve exact slot/generation
-identity. Resolve rejects garbage, destroyed or replaced ordinary generations;
+identity. `Get()` resolves a retained garbage root until destruction begins.
+`Resolve()` requires a live object of the recorded generation;
 `FromKey` always selects this exact category. Like UE, a published CDO or a
 default-subobject ancestor instead selects a stable root and an Outer/name chain.
 Each step checks exact Class and CDO/default-subobject category; CDOs must be the
@@ -126,9 +129,10 @@ collector traversal, reference rebinding and owned allocation accounting. `DObje
 identity/change summaries, Finalized and UndoRedo event kinds and shared annotation
 ownership. These contracts contain no editor history or presentation service.
 
-DObject supplies safe defaults: no annotation, an empty PostTransacted observer,
-and annotation-aware PostEditUndo that forwards to the existing virtual completion
-hook. The editor record captures annotations before virtual Serialize at initial,
+DObject supplies no annotation by default and broadcasts transaction events from
+`PostTransacted`. Both default `PostEditUndo` overloads call `PostEditChange`
+for valid objects. The annotation overload calls the base parameterless
+implementation directly. The editor record captures annotations before virtual Serialize at initial,
 final and inverse capture; schema-only validation skips that hook. Records own
 immutable supplemental snapshots, enumerate their hard references and check
 allocation addition for overflow. Editor no-op pruning retains annotated records
