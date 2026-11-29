@@ -42,7 +42,7 @@ class ExecutableDescription:
 class RuntimeProcessPolicy:
     interruption_message: str
     timeout_seconds: int | None = None
-    wait_for_descendants: bool = False
+    finish_output_on_exit: bool = False
     show_heartbeat: bool = False
     colorize_log_levels: bool = False
     capture_output: bool = False
@@ -132,7 +132,7 @@ def invoke_runtime_program(
             recovery_required_on_interrupt=False,
             interruption_message=policy.interruption_message,
             timeout_seconds=policy.timeout_seconds,
-            wait_for_descendants=policy.wait_for_descendants,
+            finish_output_on_exit=policy.finish_output_on_exit,
             show_heartbeat=policy.show_heartbeat,
             cwd=selection.repository.root,
             state_directory=selection.paths.state_directory,

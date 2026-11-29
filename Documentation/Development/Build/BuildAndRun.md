@@ -318,10 +318,10 @@ required; no separate test preset is needed.
 ```
 
 `run` launches the existing runtime executable selected by the preset, such as
-`DurinEditor.exe` or `DurinGame.exe`; it does not build implicitly. On Windows,
-DurinDevTool keeps relaunched runtime descendants in the same tracked process job,
-so opening another editor project does not return from `run` or release the
-checkout lock until the final editor instance exits.
+`DurinEditor.exe` or `DurinGame.exe`; it does not build implicitly. When switching projects under DurinDevTool,
+the editor hands its next launch arguments back to the tool. The tool starts
+the next instance after the current one exits. When the last instance exits, `run` releases the
+checkout lock and leaves external applications such as script editors running.
 
 When the selected runtime is `DurinGame` and no project selector is supplied,
 DurinDevTool launches `Sandbox\Sandbox.dproject`. DurinGame does not use recent
@@ -378,7 +378,7 @@ smoke options. Use the native test registry for qualification targets.
 remains available for GPU tests without a presentation target.
 
 An interactive `DurinDevTool run` can be stopped with Ctrl+C; DurinDevTool
-terminates the tracked application job and any relaunched descendants.
+stops the current runtime instance and its process tree.
 
 ## Preset Selection
 

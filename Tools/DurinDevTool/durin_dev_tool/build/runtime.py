@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
-import secrets
 import re
+import secrets
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -371,26 +373,40 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
     repository = context.repository or RepositoryContext.load().at_root(paths.root)
     selection = RuntimeSelection(repository, context.profile, context.preset)
     description = ExecutableDescription("Runtime", "all")
+    runtime_variant = preset_cache_string(context.preset, "DURIN_RUNTIME_VARIANT")
     arguments: list[str] = []
     if context.request.project_path is not None:
         arguments.append(f"--project={context.request.project_path}")
-    if preset_cache_string(context.preset, "DURIN_RUNTIME_VARIANT") == "DurinGame":
+    if runtime_variant == "DurinGame":
         project = context.request.project_path or repository.root / "Sandbox/Sandbox.dproject"
         arguments = [f"--project={(repository.root / project).resolve()}", "--source-game", f"--engine-root={repository.root / 'Engine'}"]
     arguments.extend(context.request.run_arguments)
     with output.stage("Run"):
         try:
-            invoke_runtime_program(
-                selection,
-                description,
-                arguments,
-                output=output,
-                policy=RuntimeProcessPolicy(
-                    interruption_message="Application run was interrupted.",
-                    wait_for_descendants=True,
-                    colorize_log_levels=True,
-                ),
+            policy = RuntimeProcessPolicy(
+                interruption_message="Application run was interrupted.",
+                finish_output_on_exit=True,
+                colorize_log_levels=True,
             )
+            if runtime_variant != "DurinEditor":
+                invoke_runtime_program(selection, description, arguments, output=output, policy=policy)
+                return
+            with tempfile.TemporaryDirectory(prefix="durin-relaunch-") as directory:
+                request_file = Path(directory) / "arguments.json"
+                while True:
+                    invoke_runtime_program(
+                        selection, description, [*arguments, f"--relaunch-request={request_file}"],
+                        output=output, policy=policy,
+                    )
+                    try:
+                        arguments = json.loads(request_file.read_text(encoding="utf-8"))
+                    except FileNotFoundError:
+                        break
+                    except (OSError, ValueError) as exc:
+                        raise BuildToolError(f"Could not read editor relaunch request: {exc}") from exc
+                    if not isinstance(arguments, list) or not all(isinstance(arg, str) for arg in arguments):
+                        raise BuildToolError("Editor relaunch request must contain an array of arguments.")
+                    request_file.unlink()
         except BuildToolError as error:
             executable = runtime_executable_path(
                 context.profile,
@@ -398,7 +414,6 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
                 root=paths.root,
                 repository=repository,
             )
-            runtime_variant = preset_cache_string(context.preset, "DURIN_RUNTIME_VARIANT")
             artifact = discover_current_crash(
                 executable,
                 runtime_variant,

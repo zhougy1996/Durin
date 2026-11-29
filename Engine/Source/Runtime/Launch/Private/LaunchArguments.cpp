@@ -85,6 +85,11 @@ namespace Durin
 						return *Result.Error;
 					Parsed.Request.ProcessCoordination.WaitForProcessId = ProcessId;
 				}
+				else if (Option == "--relaunch-request" && Equals != std::string_view::npos)
+				{
+					if (Value.empty()) return FLaunchArgumentError{2, "--relaunch-request", "requires a file path"};
+					Parsed.Request.ProcessCoordination.RelaunchRequestFile = std::string(Value);
+				}
 				else if (Option == "--exit-after-ticks" && Equals != std::string_view::npos)
 				{
 					uint64 TickCount = 0;

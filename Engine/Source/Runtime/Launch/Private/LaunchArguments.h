@@ -22,6 +22,7 @@ namespace Durin
 	struct FLaunchProcessCoordinationRequest
 	{
 		std::optional<uint32> WaitForProcessId;
+		std::optional<std::string> RelaunchRequestFile;
 	};
 
 	// Owns optional startup-command publication and its ordered arguments.

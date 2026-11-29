@@ -195,8 +195,11 @@ namespace Durin
 
 		if (bAutomated && !RunningTickBaseline && ProcessResult == 0) ProcessResult = 1;
 		EngineLoop.Exit();
-		if (const auto Relaunch = LaunchPendingEditorRelaunch(); !Relaunch)
+		if (const auto Relaunch = LaunchPendingEditorRelaunch(Request.ProcessCoordination.RelaunchRequestFile); !Relaunch)
+		{
 			DURIN_ERROR("Failed to relaunch editor: {}", Relaunch.error().ToString());
+			ProcessResult = 1;
+		}
 		if (EngineLoop.HasLoggerStarted()) LoggerShutdown();
 		return ProcessResult;
 	}

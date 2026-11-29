@@ -1,11 +1,9 @@
 from . import build_request_fixtures as request_fixtures
 import pytest
 import io
-import os
 from pathlib import Path
 from unittest import mock
-from durin_dev_tool.build import build_context, errors, models
-from durin_dev_tool.build import process as build_process
+from durin_dev_tool.build import build_context, models
 from durin_dev_tool.build import runtime as build_runtime
 from durin_dev_tool import runtime_program
 from durin_dev_tool.build.output import BuildOutput
@@ -31,7 +29,7 @@ class TestCore:
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         with mock.patch.object(runtime_program, 'runtime_executable_path', return_value=Path('missing/DurinEditor.exe')), pytest.raises(DevToolError, match='was not found'):
             build_runtime.run_application(context, output)
-    def test_run_application_waits_for_relaunched_descendants(self, tmp_path_factory: pytest.TempPathFactory) -> None:
+    def test_run_application_supplies_editor_relaunch_request(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         directory = tmp_path_factory.mktemp('case')
@@ -44,32 +42,8 @@ class TestCore:
         executable.touch()
         with mock.patch.object(runtime_program, 'runtime_executable_path', return_value=executable), mock.patch.object(runtime_program, 'run_command') as run:
             build_runtime.run_application(context, output)
-        assert run.call_args.args[0] == [str(executable), f'--project={project.resolve()}', '--exit-after-ticks=3', 'argument with spaces']
-        assert run.call_args.kwargs['wait_for_descendants']
+        assert run.call_args.args[0][:-1] == [str(executable), f'--project={project.resolve()}', '--exit-after-ticks=3', 'argument with spaces']
+        assert run.call_args.args[0][-1].startswith('--relaunch-request=')
+        assert run.call_args.kwargs['finish_output_on_exit']
         assert not run.call_args.kwargs['show_heartbeat']
         assert run.call_args.kwargs['colorize_log_levels']
-    def test_run_command_waits_for_windows_process_job(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        process = mock.Mock(pid=42, returncode=0)
-        process.stdout = io.StringIO()
-        process.wait.return_value = 0
-        process_job = mock.Mock()
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=directory / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process), mock.patch.object(build_process.subprocess, 'CREATE_NEW_PROCESS_GROUP', 512, create=True), mock.patch.object(build_process, 'WindowsProcessJob', return_value=process_job), mock.patch.object(build_process.os, 'name', 'nt'):
-            build_process.run_command(['DurinEditor.exe'], environment={}, output=output, wait_for_descendants=True, cwd=directory, state_directory=directory)
-        process_job.assign.assert_called_once_with(process)
-        process_job.wait.assert_called_once_with()
-        process_job.close.assert_called_once_with()
-    def test_interrupt_terminates_relaunched_windows_process_job(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        process = mock.Mock(pid=42, returncode=0)
-        process.stdout = io.StringIO()
-        process.wait.return_value = 0
-        process.poll.return_value = 0
-        process_job = mock.Mock()
-        process_job.wait.side_effect = KeyboardInterrupt
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_process, 'command_log_path', return_value=directory / 'command.log'), mock.patch.object(build_process.subprocess, 'Popen', return_value=process), mock.patch.object(build_process.subprocess, 'CREATE_NEW_PROCESS_GROUP', 512, create=True), mock.patch.object(build_process, 'WindowsProcessJob', return_value=process_job), mock.patch.object(build_process.os, 'name', 'nt'), pytest.raises(errors.BuildToolError, match='Application run was interrupted'):
-            build_process.run_command(['DurinEditor.exe'], environment={}, output=output, recovery_required_on_interrupt=False, wait_for_descendants=True, cwd=directory, state_directory=directory)
-        process_job.terminate.assert_called_once_with()
-        process_job.close.assert_called_once_with()

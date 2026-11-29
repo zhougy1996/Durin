@@ -448,8 +448,10 @@ internal structured errors remain implementation choices. See
 
 Relaunch requests retain detached argument values in Projects and are consumed
 once by Launch after the ordinary exit protocol. MainFrame/LevelEditor retain
-their existing unsaved-work vetoes. The actual child-process launch and wait-for-
-previous-process argument are Launch responsibilities.
+their existing unsaved-work vetoes. For a standalone editor, Launch starts the child with
+`--wait-for-process`. Under `DevTool run`, Launch writes the requested arguments
+to the private `--relaunch-request` file. DevTool reads it after a successful
+exit and starts the next instance.
 
 Launch loads modules by logical name using
 `<RuntimeVariant>-<ModuleName>.dll`. Cross-module changes must preserve both

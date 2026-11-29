@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import locale
 import os
 import re
@@ -9,9 +10,10 @@ import signal
 import subprocess
 import threading
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
-from time import perf_counter, sleep
+from time import perf_counter
 from typing import Any, Mapping, Sequence
 
 from .errors import BuildToolError, BuildToolInterruptedError
@@ -121,137 +123,54 @@ def terminate_process_tree(
     process.wait()
 
 
-class WindowsProcessJob:
-    """Keeps relaunched application processes in one waitable lifetime."""
+class _RuntimeOutputPipe(io.RawIOBase):
+    """Read through runtime exit even if another process retains a pipe writer."""
 
-    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-    _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
-    _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    def __init__(self, descriptor: int, finished: threading.Event) -> None:
+        self.descriptor = descriptor
+        self.finished = finished
+        self.remaining: int | None = None
 
-    def __init__(self) -> None:
-        import ctypes
-        from ctypes import wintypes
+    def readable(self) -> bool:
+        return True
 
-        class BasicLimitInformation(ctypes.Structure):
-            _fields_ = [
-                ("PerProcessUserTimeLimit", ctypes.c_int64),
-                ("PerJobUserTimeLimit", ctypes.c_int64),
-                ("LimitFlags", wintypes.DWORD),
-                ("MinimumWorkingSetSize", ctypes.c_size_t),
-                ("MaximumWorkingSetSize", ctypes.c_size_t),
-                ("ActiveProcessLimit", wintypes.DWORD),
-                ("Affinity", ctypes.c_size_t),
-                ("PriorityClass", wintypes.DWORD),
-                ("SchedulingClass", wintypes.DWORD),
-            ]
+    def _available(self) -> int:
+        if os.name == "nt":
+            import _winapi
+            import msvcrt
 
-        class IoCounters(ctypes.Structure):
-            _fields_ = [
-                ("ReadOperationCount", ctypes.c_uint64),
-                ("WriteOperationCount", ctypes.c_uint64),
-                ("OtherOperationCount", ctypes.c_uint64),
-                ("ReadTransferCount", ctypes.c_uint64),
-                ("WriteTransferCount", ctypes.c_uint64),
-                ("OtherTransferCount", ctypes.c_uint64),
-            ]
+            try:
+                available, _ = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(self.descriptor), 0)
+            except BrokenPipeError:
+                return 0
+            return available
 
-        class ExtendedLimitInformation(ctypes.Structure):
-            _fields_ = [
-                ("BasicLimitInformation", BasicLimitInformation),
-                ("IoInfo", IoCounters),
-                ("ProcessMemoryLimit", ctypes.c_size_t),
-                ("JobMemoryLimit", ctypes.c_size_t),
-                ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                ("PeakJobMemoryUsed", ctypes.c_size_t),
-            ]
+        import array
+        import fcntl
+        import termios
 
-        class BasicAccountingInformation(ctypes.Structure):
-            _fields_ = [
-                ("TotalUserTime", ctypes.c_int64),
-                ("TotalKernelTime", ctypes.c_int64),
-                ("ThisPeriodTotalUserTime", ctypes.c_int64),
-                ("ThisPeriodTotalKernelTime", ctypes.c_int64),
-                ("TotalPageFaultCount", wintypes.DWORD),
-                ("TotalProcesses", wintypes.DWORD),
-                ("ActiveProcesses", wintypes.DWORD),
-                ("TotalTerminatedProcesses", wintypes.DWORD),
-            ]
+        available = array.array("i", [0])
+        fcntl.ioctl(self.descriptor, termios.FIONREAD, available, True)
+        return available[0]
 
-        self._ctypes = ctypes
-        self._basic_accounting_type = BasicAccountingInformation
-        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        self._kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        self._kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-        self._kernel32.SetInformationJobObject.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-        ]
-        self._kernel32.SetInformationJobObject.restype = wintypes.BOOL
-        self._kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        self._kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-        self._kernel32.QueryInformationJobObject.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-        ]
-        self._kernel32.QueryInformationJobObject.restype = wintypes.BOOL
-        self._kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        self._kernel32.TerminateJobObject.restype = wintypes.BOOL
-        self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        self._kernel32.CloseHandle.restype = wintypes.BOOL
-
-        self.handle = self._kernel32.CreateJobObjectW(None, None)
-        if not self.handle:
-            raise BuildToolError(
-                f"Could not create the application process job (Win32 error {ctypes.get_last_error()})."
-            )
-        limits = ExtendedLimitInformation()
-        limits.BasicLimitInformation.LimitFlags = self._JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not self._kernel32.SetInformationJobObject(
-            self.handle,
-            self._JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-            ctypes.byref(limits),
-            ctypes.sizeof(limits),
-        ):
-            error = ctypes.get_last_error()
-            self.close()
-            raise BuildToolError(f"Could not configure the application process job (Win32 error {error}).")
-
-    def assign(self, process: subprocess.Popen[Any]) -> None:
-        if not self._kernel32.AssignProcessToJobObject(self.handle, int(process._handle)):
-            raise BuildToolError(
-                f"Could not track the application process tree (Win32 error {self._ctypes.get_last_error()})."
-            )
-
-    def wait(self) -> None:
-        while True:
-            accounting = self._basic_accounting_type()
-            if not self._kernel32.QueryInformationJobObject(
-                self.handle,
-                self._JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
-                self._ctypes.byref(accounting),
-                self._ctypes.sizeof(accounting),
-                None,
-            ):
-                raise BuildToolError(
-                    f"Could not query the application process job (Win32 error {self._ctypes.get_last_error()})."
-                )
-            if accounting.ActiveProcesses == 0:
-                return
-            sleep(0.05)
-
-    def terminate(self) -> None:
-        if self.handle:
-            self._kernel32.TerminateJobObject(self.handle, 1)
-
-    def close(self) -> None:
-        if self.handle:
-            self._kernel32.CloseHandle(self.handle)
-            self.handle = None
+    def readinto(self, buffer: bytearray) -> int:
+        while self.remaining is None:
+            finished = self.finished.is_set()
+            available = self._available()
+            if finished:
+                # Drain the final snapshot, even if another writer keeps logging.
+                self.remaining = available
+            if available or finished:
+                break
+            self.finished.wait(0.05)
+        count = self.remaining if self.remaining is not None else available
+        if not count:
+            return 0
+        data = os.read(self.descriptor, min(count, len(buffer)))
+        buffer[:len(data)] = data
+        if self.remaining is not None:
+            self.remaining -= len(data)
+        return len(data)
 
 
 def run_command(
@@ -264,7 +183,7 @@ def run_command(
     recovery_required_on_interrupt: bool = True,
     interruption_message: str | None = None,
     timeout_seconds: int | None = None,
-    wait_for_descendants: bool = False,
+    finish_output_on_exit: bool = False,
     show_heartbeat: bool = False,
     cwd: Path | None = None,
     state_directory: Path | None = None,
@@ -285,13 +204,10 @@ def run_command(
         popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         popen_options["start_new_session"] = True
-    process_job = WindowsProcessJob() if wait_for_descendants and os.name == "nt" else None
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log = log_path.open("w", encoding="utf-8", newline="", buffering=1)
     except OSError as exc:
-        if process_job:
-            process_job.close()
         raise BuildToolError(
             f'Could not capture command output in "{log_path}": {exc}',
             command=command_list,
@@ -318,16 +234,22 @@ def run_command(
             log.close()
         except OSError:
             pass
-        if process_job:
-            process_job.close()
         raise BuildToolError(f'Could not start command "{command_list[0]}": {exc}', command=command_list) from exc
+
+    runtime_finished = threading.Event()
 
     def drain_output() -> None:
         try:
             if process.stdout is None:
                 return
-            with process.stdout:
-                for line in process.stdout:
+            with ExitStack() as streams:
+                stream = streams.enter_context(process.stdout)
+                if finish_output_on_exit:
+                    pipe = _RuntimeOutputPipe(stream.fileno(), runtime_finished)
+                    stream = streams.enter_context(io.TextIOWrapper(
+                        io.BufferedReader(pipe), encoding=stream.encoding, errors="replace",
+                    ))
+                for line in stream:
                     if capture_output:
                         captured.append(line)
                     if not reader_error:
@@ -342,6 +264,8 @@ def run_command(
                             colorize_log_levels=colorize_log_levels,
                             colorize_test_output=colorize_test_output,
                         )
+        except OSError as exc:
+            reader_error.append(exc)
         finally:
             try:
                 log.close()
@@ -349,17 +273,6 @@ def run_command(
                 if not reader_error:
                     reader_error.append(exc)
 
-    if process_job:
-        try:
-            process_job.assign(process)
-        except BuildToolError:
-            terminate_process_tree(process, cwd=cwd)
-            try:
-                log.close()
-            except OSError:
-                pass
-            process_job.close()
-            raise
     reader = threading.Thread(target=drain_output, name="DurinDevToolOutputReader", daemon=True)
     reader.start()
     try:
@@ -370,8 +283,6 @@ def run_command(
             if deadline is not None:
                 remaining = deadline - perf_counter()
                 if remaining <= 0:
-                    if process_job:
-                        process_job.terminate()
                     terminate_process_tree(process, cwd=cwd)
                     raise BuildToolError(
                         f'Command timed out after {timeout_seconds}s: "{command_list[0]}"',
@@ -389,20 +300,16 @@ def run_command(
                     output.raw_line(
                         f"Command is still running ({perf_counter() - started_at:.0f}s elapsed).{detail}"
                     )
-        if process_job:
-            # Relaunched editors inherit job membership, so active membership
-            # reaches zero only after the final instance exits.
-            process_job.wait()
     except BuildToolError as exc:
+        runtime_finished.set()
         reader.join()
         if output.compact:
             exc.output_excerpt = transcript.excerpt()
         exc.log_path = log_path
         raise
     except KeyboardInterrupt as exc:
-        if process_job:
-            process_job.terminate()
         terminate_process_tree(process, cwd=cwd)
+        runtime_finished.set()
         reader.join()
         excerpt = transcript.excerpt() if output.compact else ""
         if not recovery_required_on_interrupt:
@@ -423,10 +330,9 @@ def run_command(
             log_path=log_path,
         ) from exc
     finally:
+        runtime_finished.set()
         reader.join()
         output.finish_child_output()
-        if process_job:
-            process_job.close()
         prune_command_logs(log_path.parent)
     if reader_error:
         raise BuildToolError(
