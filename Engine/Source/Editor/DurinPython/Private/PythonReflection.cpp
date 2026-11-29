@@ -12,25 +12,6 @@ namespace Durin::PythonReflection::Private
     std::unique_ptr<FRegistry> Registry;
     auto Error(PyObject* Kind, const std::string& Message) -> PyObject*
     { if (!PyErr_Occurred()) PyErr_SetString(Kind, Message.c_str()); return nullptr; }
-    auto IsUpper(char C) -> bool { return C >= 'A' && C <= 'Z'; }
-    auto IsLower(char C) -> bool { return C >= 'a' && C <= 'z'; }
-    auto Name(std::string Value, bool Type) -> std::string
-    {
-        if (Type)
-        {
-            if (Value.size() > 1 && std::string_view("DAFE").contains(Value[0]) && IsUpper(Value[1])) Value.erase(0, 1);
-            return Value;
-        }
-        std::string Result;
-        for (size_t Index = 0; Index < Value.size(); ++Index)
-        {
-            const auto C = Value[Index];
-            if (IsUpper(C) && Index && Value[Index - 1] != '_' &&
-                (IsLower(Value[Index - 1]) || (Index + 1 < Value.size() && IsLower(Value[Index + 1])))) Result += '_';
-            Result += IsUpper(C) ? static_cast<char>(C + ('a' - 'A')) : C;
-        }
-        return Result;
-    }
     auto ValidName(const std::string& Value) -> bool
     {
         static const std::unordered_set<std::string> Keywords{"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"};
@@ -109,9 +90,7 @@ namespace Durin::PythonReflection::Private
     }
     auto PropertyName(const FProperty& P) -> std::string
     {
-        auto Native = P.NamePrivate.ToString(); auto Script = P.GetMetaData("ScriptName");
-        if (Script.empty() && P.GetKind() == DurinCodeGen::EPropertyGenFlags::Bool && Native.size() > 1 && Native[0] == 'b' && IsUpper(Native[1])) Native.erase(0, 1);
-        return Name(Script.empty() ? Native : Script);
+        return P.NamePrivate.ToString();
     }
     static auto ValidateMembers(DType* Type) -> bool
     {
@@ -252,7 +231,7 @@ namespace Durin::PythonReflection::Private
         }
         else if (Existing->second)
         {
-            DURIN_WARN("Ambiguous Python type name {}.{}: {} and {}; set a distinct ScriptName or use durin.get_type.",
+            DURIN_WARN("Ambiguous Python type name {}.{}: {} and {}; use durin.get_type.",
                 Path, Alias, Qualified(Existing->second), Qualified(Type));
             if (PyDict_GetItemString(PyModule_GetDict(Scope.Module.Value), Alias.c_str()) &&
                 PyObject_SetAttrString(Scope.Module.Value, Alias.c_str(), nullptr) < 0) return false;
@@ -268,8 +247,7 @@ namespace Durin::PythonReflection::Private
         if (!ModuleAvailable(Type)) return Error(Registry->AccessError, "Cannot export type with unresolved, stopped or unloadable native module: " + Qualified(Type));
         if (!ValidateMembers(Type)) return nullptr;
         const auto QualifiedName = Qualified(Type);
-        auto ShortName = QualifiedName.substr(QualifiedName.rfind("::") == std::string::npos ? 0 : QualifiedName.rfind("::") + 2);
-        const auto Alias = Type->GetScriptExposure().Name.empty() ? Name(ShortName, true) : Type->GetScriptExposure().Name;
+        const auto Alias = QualifiedName.substr(QualifiedName.rfind("::") == std::string::npos ? 0 : QualifiedName.rfind("::") + 2);
         if (!ValidName(Alias)) return Error(PyExc_ValueError, "Invalid script type name: " + QualifiedName);
         std::string Path = "durin.types";
         FTypeNamespace* Scope = nullptr;

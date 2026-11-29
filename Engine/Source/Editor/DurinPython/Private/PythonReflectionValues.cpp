@@ -123,8 +123,8 @@ namespace Durin::PythonReflection::Private
         auto* Type = NativeType(reinterpret_cast<PyObject*>(Python));
         if (reinterpret_cast<PyObject*>(Python) == Registry->NameType || reinterpret_cast<PyObject*>(Python) == Registry->GuidType)
         {
-            if (PyTuple_Size(Args) != 1 || (Kwargs && PyDict_Size(Kwargs))) return Error(PyExc_TypeError, "Name/Guid requires one string.");
-            std::string Text; if (!String(PyTuple_GetItem(Args, 0), Text, "Name/Guid") || !CheckText(Text, reinterpret_cast<PyObject*>(Python) == Registry->GuidType, "Name/Guid")) return nullptr;
+            if (PyTuple_Size(Args) != 1 || (Kwargs && PyDict_Size(Kwargs))) return Error(PyExc_TypeError, "FName/FGuid requires one string.");
+            std::string Text; if (!String(PyTuple_GetItem(Args, 0), Text, "FName/FGuid") || !CheckText(Text, reinterpret_cast<PyObject*>(Python) == Registry->GuidType, "FName/FGuid")) return nullptr;
             return ScalarValue(reinterpret_cast<PyObject*>(Python), nullptr, 0, Text);
         }
         auto* Struct = Cast<DStruct>(Type);
@@ -171,7 +171,7 @@ namespace Durin::PythonReflection::Private
             {Py_tp_traverse, reinterpret_cast<void*>(TraverseValue)},
             {Py_tp_str, reinterpret_cast<void*>(ValueString)}, {Py_tp_hash, reinterpret_cast<void*>(ValueHash)},
             {Py_tp_richcompare, reinterpret_cast<void*>(ValueCompare)}, {0, nullptr}};
-        for (const auto& [Name, Target] : {std::pair{"durin.Name", &Registry->NameType}, std::pair{"durin.Guid", &Registry->GuidType}})
+        for (const auto& [Name, Target] : {std::pair{"durin.FName", &Registry->NameType}, std::pair{"durin.FGuid", &Registry->GuidType}})
         {
             PyType_Spec ValueSpec{Name, sizeof(FValue), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_HAVE_GC, ValueSlots};
             *Target = PyType_FromSpecWithBases(&ValueSpec, nullptr);

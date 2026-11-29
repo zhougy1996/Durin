@@ -219,9 +219,7 @@ namespace Durin::PythonReflection::Private
             for (const auto& E : Enum->GetValues())
             {
                 if (E.ScriptExposure.Has(EScriptExposure::NoExport)) continue;
-                auto N = Name(E.ScriptExposure.Name.empty() ? E.Name.ToString() : E.ScriptExposure.Name);
-                for (char& C : N) if (IsLower(C)) C -= 'a' - 'A';
-                if (!Add(N, ScalarValue(Python, Enum, E.Value))) return false;
+                if (!Add(E.Name.ToString(), ScalarValue(Python, Enum, E.Value))) return false;
             }
         }
         if (auto* Struct = Cast<DStructBase>(Type))

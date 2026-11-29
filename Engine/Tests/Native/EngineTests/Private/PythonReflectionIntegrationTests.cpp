@@ -76,7 +76,7 @@ namespace
         auto Pass(std::string Source) -> void
         { const auto Result = Run(std::move(Source)); EXPECT_EQ(Result.State, EPythonJobState::Succeeded) << Result.Error; }
         auto Save() -> void
-        { Pass("builtins.proxy = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)\nbuiltins.cached = builtins.proxy.get_name\nbuiltins.identity = hash(builtins.proxy)"); }
+        { Pass("builtins.proxy = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)\nbuiltins.cached = builtins.proxy.get_name\nbuiltins.identity = hash(builtins.proxy)"); }
         auto PrepareScene(EPythonEditPolicy Policy = EPythonEditPolicy::NonDocumentReadWrite, bool WithActor = true) -> void
         {
             static const bool Registered = [] {
@@ -109,7 +109,7 @@ namespace
             ScenePackage->ClearDirty();
         }
         auto ActorPass(std::string Source) -> void
-        { Pass("actors = durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)\nlevel = actors.GetEditorLevel()\n" + Source); }
+        { Pass("actors = durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)\nlevel = actors.GetEditorLevel()\n" + Source); }
     };
     TEST_F(PythonReflectionTests, InheritedScriptTypesPublishWithoutInstancesAndExclusionsWin)
     {
@@ -117,18 +117,18 @@ namespace
         Host->GetEditorSubsystem<DReflectionService>()->EditTarget = NewObject<DExcludedScriptGrandchild>(Host.Get(), "Excluded");
         Pass(R"PY(
 import re
-assert issubclass(durin.types.Durin.PythonFixtures.InheritedScriptType, durin.types.Durin.PythonFixtures.ScriptTypeBase)
-assert issubclass(durin.types.Durin.PythonFixtures.InheritedScriptGrandchild, durin.types.Durin.PythonFixtures.InheritedScriptType)
-assert durin.get_type('Durin::PythonFixtures::DInheritedScriptGrandchild') is durin.types.Durin.PythonFixtures.InheritedScriptGrandchild
-for name in ('ExcludedScriptType', 'ExcludedScriptGrandchild'):
+assert issubclass(durin.types.Durin.PythonFixtures.DInheritedScriptType, durin.types.Durin.PythonFixtures.DScriptTypeBase)
+assert issubclass(durin.types.Durin.PythonFixtures.DInheritedScriptGrandchild, durin.types.Durin.PythonFixtures.DInheritedScriptType)
+assert durin.get_type('Durin::PythonFixtures::DInheritedScriptGrandchild') is durin.types.Durin.PythonFixtures.DInheritedScriptGrandchild
+for name in ('DExcludedScriptType', 'DExcludedScriptGrandchild'):
     assert not hasattr(durin.types.Durin.PythonFixtures, name)
     try:
-        durin.get_type('Durin::PythonFixtures::D' + name)
+        durin.get_type('Durin::PythonFixtures::' + name)
     except AttributeError:
         pass
     else:
         raise AssertionError('Excluded class hierarchy was exposed')
-service = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+service = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 assert not hasattr(service, 'InheritedHiddenDependency')
 try:
     service.GetEditTarget()
@@ -137,10 +137,10 @@ except TypeError:
 else:
     raise AssertionError('Excluded dynamic type was wrapped through Object')
 stubs = durin.generate_stubs()
-parent = re.search(r'InheritedScriptType: _TypeAlias = (_Native\d+)', stubs)[1]
-child = re.search(r'InheritedScriptGrandchild: _TypeAlias = (_Native\d+)', stubs)[1]
+parent = re.search(r'DInheritedScriptType: _TypeAlias = (_Native\d+)', stubs)[1]
+child = re.search(r'DInheritedScriptGrandchild: _TypeAlias = (_Native\d+)', stubs)[1]
 assert f'class {child}({parent}):' in stubs
-assert 'ExcludedScriptType' not in stubs and 'ExcludedScriptGrandchild' not in stubs
+assert 'DExcludedScriptType' not in stubs and 'DExcludedScriptGrandchild' not in stubs
 )PY");
     }
 
@@ -151,23 +151,23 @@ assert 'ExcludedScriptType' not in stubs and 'ExcludedScriptGrandchild' not in s
         EXPECT_FALSE(ACameraActor::StaticClass()->GetScriptExposure().Has(EScriptExposure::Type));
         ActorPass(R"PY(
 assert actors.GetAllLevelActors(level) == []
-assert durin.get_type('Durin::ACameraActor') is durin.types.Durin.CameraActor
-assert durin.get_type('Durin::AActor') is durin.types.Durin.Actor
-assert issubclass(durin.types.Durin.CameraActor, durin.types.Durin.Actor)
-assert issubclass(durin.types.Durin.CameraComponent, durin.types.Durin.ActorComponent)
+assert durin.get_type('Durin::ACameraActor') is durin.types.Durin.ACameraActor
+assert durin.get_type('Durin::AActor') is durin.types.Durin.AActor
+assert issubclass(durin.types.Durin.ACameraActor, durin.types.Durin.AActor)
+assert issubclass(durin.types.Durin.DCameraComponent, durin.types.Durin.DActorComponent)
 with durin.ScopedEditorTransaction('Create camera and empty Actor'):
-    empty = actors.SpawnActor(level, durin.types.Durin.Actor, durin.types.Durin.Transform(), name='PythonEmpty')
-    camera = actors.SpawnActor(level, durin.types.Durin.CameraActor, durin.types.Durin.Transform(), name='PythonCamera')
-    assert type(empty) is durin.types.Durin.Actor and type(camera) is durin.types.Durin.CameraActor
-    assert actors.GetActorInfo(level, empty).root_component is None
-    root = actors.GetActorInfo(level, camera).root_component
-    assert isinstance(root, durin.types.Durin.CameraComponent)
-    transform = root.get_editor_property('relative_transform')
-    position = transform.translation
+    empty = actors.SpawnActor(level, durin.types.Durin.AActor, durin.types.Durin.FTransform(), Name='PythonEmpty')
+    camera = actors.SpawnActor(level, durin.types.Durin.ACameraActor, durin.types.Durin.FTransform(), Name='PythonCamera')
+    assert type(empty) is durin.types.Durin.AActor and type(camera) is durin.types.Durin.ACameraActor
+    assert actors.GetActorInfo(level, empty).RootComponent is None
+    root = actors.GetActorInfo(level, camera).RootComponent
+    assert isinstance(root, durin.types.Durin.DCameraComponent)
+    transform = root.get_editor_property('RelativeTransform')
+    position = transform.Translation
     position.x = 125.0
-    transform.translation = position
-    root.set_editor_property('relative_transform', transform)
-assert 'CameraActor: _TypeAlias = ' in durin.generate_stubs()
+    transform.Translation = position
+    root.set_editor_property('RelativeTransform', transform)
+assert 'ACameraActor: _TypeAlias = ' in durin.generate_stubs()
 )PY");
         auto* Empty = EditLevel->FindActorByName("PythonEmpty"); ASSERT_NE(Empty, nullptr);
         auto* Camera = EditLevel->FindActorByName("PythonCamera"); ASSERT_NE(Camera, nullptr);
@@ -186,16 +186,16 @@ assert 'CameraActor: _TypeAlias = ' in durin.generate_stubs()
         PrepareScene(EPythonEditPolicy::NonDocumentReadWrite, false);
         ActorPass(R"PY(
 with durin.ScopedEditorTransaction('Label and tags'):
-    item = actors.SpawnActor(level, durin.types.Durin.Actor, durin.types.Durin.Transform(), name='Internal', label='Display')
+    item = actors.SpawnActor(level, durin.types.Durin.AActor, durin.types.Durin.FTransform(), Name='Internal', Label='Display')
     builtins.label_actor = item
     assert item.get_name() == 'Internal' and item.GetActorLabel() == 'Display'
-    assert actors.GetActorInfo(level, item).label == 'Display'
+    assert actors.GetActorInfo(level, item).Label == 'Display'
     assert actors.SetActorLabel(level, item, 'Renamed display')
-    item.set_editor_property('tags', [durin.Name('Example.Marker')])
+    item.set_editor_property('Tags', [durin.FName('Example.Marker')])
 assert item.get_name() == 'Internal'
-assert actors.SpawnActor(level, durin.types.Durin.Actor, durin.types.Durin.Transform(), name='Internal', name_mode=durin.types.Durin.SpawnActorNameMode.REQUIRED_RETURN_NULL) is None
-assert actors.RenameActor(level, item, 'Internal', name_mode=durin.types.Durin.SpawnActorNameMode.REQUIRED_RETURN_NULL)
-assert actors.SetActorLabel(level, item, 'Renamed display', make_unique=False)
+assert actors.SpawnActor(level, durin.types.Durin.AActor, durin.types.Durin.FTransform(), Name='Internal', NameMode=durin.types.Durin.ESpawnActorNameMode.RequiredReturnNull) is None
+assert actors.RenameActor(level, item, 'Internal', NameMode=durin.types.Durin.ESpawnActorNameMode.RequiredReturnNull)
+assert actors.SetActorLabel(level, item, 'Renamed display', MakeUnique=False)
 )PY");
         ASSERT_TRUE(Host->GetTransactor()->Undo());
         EXPECT_TRUE(EditLevel->GetActors().empty());
@@ -203,8 +203,8 @@ assert actors.SetActorLabel(level, item, 'Renamed display', make_unique=False)
         ActorPass(R"PY(
 item = builtins.label_actor
 assert item.GetActorLabel() == 'Renamed display'
-assert item.get_editor_property('tags') == [durin.Name('Example.Marker')]
-assert actors.GetActorInfo(level, item).name == 'Internal'
+assert item.get_editor_property('Tags') == [durin.FName('Example.Marker')]
+assert actors.GetActorInfo(level, item).Name == 'Internal'
 assert actors.SetActorLabel(level, item, 'Renamed display')
 )PY");
     }
@@ -222,11 +222,11 @@ assert not hasattr(durin.types.Durin, 'ActorEditError')
 items = actors.GetAllLevelActors(level)
 assert [a.get_name() for a in items] == ['Editable', 'Seed']
 rootless = actors.GetActorInfo(level, items[0])
-assert rootless.root_component is None and rootless.parent is None
-assert rootless.world_transform.translation.x == 0
+assert rootless.RootComponent is None and rootless.Parent is None
+assert rootless.WorldTransform.Translation.x == 0
 info = actors.GetActorInfo(level, items[1])
-assert info.actor is items[1] and info.actor_class is type(items[1])
-assert info.root_component is not None and info.children == []
+assert info.Actor is items[1] and info.ActorClass is type(items[1])
+assert info.RootComponent is not None and info.Children == []
 items.clear()
 assert len(actors.GetAllLevelActors(level)) == 2
 for operation in [lambda: actors.GetAllLevelActors(None), lambda: actors.GetActorInfo(level, None)]:
@@ -237,7 +237,7 @@ for operation in [lambda: actors.GetAllLevelActors(None), lambda: actors.GetActo
     else:
         raise AssertionError('query rejection became an empty snapshot')
 try:
-    info.name = 'Bypass'
+    info.Name = 'Bypass'
 except AttributeError:
     pass
 else:
@@ -262,17 +262,17 @@ assert actors.DetachActors(level, [seed]) is False
         ActorPass(R"(
 seed = actors.GetActorInfo(level, actors.GetAllLevelActors(level)[-1])
 with durin.ScopedEditorTransaction('Create and move preview Actor'):
-    created = actors.SpawnActor(level, seed.actor_class, seed.world_transform, name='PreviewActor')
-    assert isinstance(created, durin.types.Durin.Actor)
+    created = actors.SpawnActor(level, seed.ActorClass, seed.WorldTransform, Name='PreviewActor')
+    assert isinstance(created, durin.types.Durin.AActor)
     builtins.preview = created
     renamed = actors.RenameActor(level, builtins.preview, 'PreviewActorRenamed')
     assert renamed is True
-    root = actors.GetActorInfo(level, builtins.preview).root_component
-    relative = root.get_editor_property('relative_transform')
-    translation = relative.translation
+    root = actors.GetActorInfo(level, builtins.preview).RootComponent
+    relative = root.get_editor_property('RelativeTransform')
+    translation = relative.Translation
     translation.x += 100
-    relative.translation = translation
-    root.set_editor_property('relative_transform', relative)
+    relative.Translation = translation
+    root.set_editor_property('RelativeTransform', relative)
     unchanged = actors.RenameActor(level, builtins.preview, 'PreviewActorRenamed')
     assert unchanged is True
 )");
@@ -290,7 +290,7 @@ assert failed is False
 )");
         ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(EditLevel->FindActorByName("PreviewActorRenamed"), Preview);
         EXPECT_DOUBLE_EQ(Preview->GetActorTransform().Translation.x, 100);
-        ActorPass("assert actors.GetActorInfo(level, builtins.preview).actor is builtins.preview");
+        ActorPass("assert actors.GetActorInfo(level, builtins.preview).Actor is builtins.preview");
     }
     TEST_F(PythonReflectionTests, ActorDuplicateAttachDetachAndDeletePreserveNativeBatchSemantics)
     {
@@ -302,11 +302,11 @@ with durin.ScopedEditorTransaction('Duplicate and attach preview'):
     assert isinstance(copied, list) and len(copied) == 1
     builtins.duplicate = copied[0]
     assert actors.AttachActors(level, [builtins.duplicate], seed) is True
-    assert actors.GetActorInfo(level, seed).children == [builtins.duplicate]
+    assert actors.GetActorInfo(level, seed).Children == [builtins.duplicate]
     assert actors.AttachActors(level, [builtins.duplicate], seed) is False
     assert actors.AttachActors(level, [seed], builtins.duplicate) is False
     assert actors.DetachActors(level, [builtins.duplicate]) is True
-    assert actors.DetachActors(level, [builtins.duplicate], durin.types.Durin.DetachmentTransformRule.KEEP_RELATIVE) is False
+    assert actors.DetachActors(level, [builtins.duplicate], durin.types.Durin.EDetachmentTransformRule.KeepRelative) is False
     failed = actors.DestroyActors(level, [seed, seed])
     assert failed is False
     assert seed in actors.GetAllLevelActors(level)
@@ -324,7 +324,7 @@ assert len(actors.GetAllLevelActors(level)) == 1
 assert builtins.duplicate.get_name() == 'Seed_2'
 )");
         ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_TRUE(EditLevel->ContainsActor(Copy));
-        ActorPass("assert actors.GetActorInfo(level, builtins.duplicate).actor is builtins.duplicate");
+        ActorPass("assert actors.GetActorInfo(level, builtins.duplicate).Actor is builtins.duplicate");
         ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_FALSE(EditLevel->ContainsActor(Copy));
     }
     TEST_F(PythonReflectionTests, ActorBatchesPreserveInputOrderAndLevelOrderedChildren)
@@ -338,10 +338,10 @@ with durin.ScopedEditorTransaction('Actor batch'):
     assert copied
     builtins.batch = copied
     assert [a.get_name() for a in builtins.batch] == ['Second_2', 'Seed_2']
-    attached = actors.AttachActors(level, list(reversed(builtins.batch)), seed, durin.types.Durin.AttachmentTransformRule.SNAP_TO_TARGET)
+    attached = actors.AttachActors(level, list(reversed(builtins.batch)), seed, durin.types.Durin.EAttachmentTransformRule.SnapToTarget)
     assert attached is True
-    assert actors.GetActorInfo(level, seed).children == builtins.batch
-    assert all((actors.GetActorInfo(level, a).parent is seed for a in builtins.batch))
+    assert actors.GetActorInfo(level, seed).Children == builtins.batch
+    assert all((actors.GetActorInfo(level, a).Parent is seed for a in builtins.batch))
     assert actors.DetachActors(level, builtins.batch) is True
     failed = actors.DestroyActors(level, [seed, None])
     assert failed is False
@@ -387,10 +387,10 @@ assert len(actors.GetAllLevelActors(level)) == 2
         ActorPass(R"(
 seed = actors.GetAllLevelActors(level)[-1]
 info = actors.GetActorInfo(level, seed)
-foreign = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
-assert actors.SpawnActor(foreign, info.actor_class, durin.types.Durin.Transform()) is None
-assert actors.SpawnActor(None, info.actor_class, durin.types.Durin.Transform()) is None
-assert actors.SpawnActor(level, durin.types.Durin.EditorActorSubsystem, durin.types.Durin.Transform()) is None
+foreign = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
+assert actors.SpawnActor(foreign, info.ActorClass, durin.types.Durin.FTransform()) is None
+assert actors.SpawnActor(None, info.ActorClass, durin.types.Durin.FTransform()) is None
+assert actors.SpawnActor(level, durin.types.Durin.DEditorActorSubsystem, durin.types.Durin.FTransform()) is None
 assert actors.DestroyActors(level, []) is False
 assert not actors.DuplicateActors(level, [seed, seed])
 assert actors.AttachActors(level, [seed, seed], seed) is False
@@ -402,7 +402,7 @@ for operation in [lambda: actors.GetAllLevelActors(foreign), lambda: actors.GetA
         pass
     else:
         raise AssertionError('foreign query admitted')
-for operation in [lambda: actors.SpawnActor(level, info.actor_class), lambda: actors.DetachActors(level, [seed], 0)]:
+for operation in [lambda: actors.SpawnActor(level, info.ActorClass), lambda: actors.DetachActors(level, [seed], 0)]:
     try:
         operation()
     except TypeError:
@@ -419,10 +419,10 @@ assert actors.GetAllLevelActors(level)[-1] is seed
         PrepareActorScene();
         FEditorEngineTestAccess::SetState(*Host, EPlayState::Playing);
         const auto Result = Run(R"(
-actors = durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)
+actors = durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)
 level = actors.GetEditorLevel()
 seed = actors.GetAllLevelActors(level)[-1]
-assert actors.GetActorInfo(level, seed).name == 'Seed'
+assert actors.GetActorInfo(level, seed).Name == 'Seed'
 assert actors.RenameActor(level, seed, 'DuringPIE') is False
 )");
         FEditorEngineTestAccess::SetState(*Host, EPlayState::Stopped);
@@ -437,14 +437,14 @@ assert actors.RenameActor(level, seed, 'DuringPIE') is False
         });
         AReflectionLifecycleActor::ConstructCallback = [&](AReflectionLifecycleActor&) { Writable = false; };
         ActorPass(R"(
-result = actors.SpawnActor(level, durin.types.Durin.PythonFixtures.ReflectionLifecycleActor, durin.types.Durin.Transform(), 'DeniedConstruction')
+result = actors.SpawnActor(level, durin.types.Durin.PythonFixtures.AReflectionLifecycleActor, durin.types.Durin.FTransform(), 'DeniedConstruction')
 assert result is None
 assert len(actors.GetAllLevelActors(level)) == 2
 )");
         Writable = true;
         AReflectionLifecycleActor::ConstructCallback = [](AReflectionLifecycleActor& Actor) { MarkObjectHierarchyAsGarbage(&Actor); };
         ActorPass(R"(
-result = actors.SpawnActor(level, durin.types.Durin.PythonFixtures.ReflectionLifecycleActor, durin.types.Durin.Transform(), 'RetiredConstruction')
+result = actors.SpawnActor(level, durin.types.Durin.PythonFixtures.AReflectionLifecycleActor, durin.types.Durin.FTransform(), 'RetiredConstruction')
 assert result is None
 assert len(actors.GetAllLevelActors(level)) == 2
 )");
@@ -455,8 +455,8 @@ assert len(actors.GetAllLevelActors(level)) == 2
         PrepareActorScene();
         AReflectionLifecycleActor::ConstructCallback = [&](AReflectionLifecycleActor&) { Host->RequestShutdown(); };
         const auto Result = Run(R"(
-actors = durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)
-actors.SpawnActor(actors.GetEditorLevel(), durin.types.Durin.PythonFixtures.ReflectionLifecycleActor, durin.types.Durin.Transform(), 'ClosedHost')
+actors = durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)
+actors.SpawnActor(actors.GetEditorLevel(), durin.types.Durin.PythonFixtures.AReflectionLifecycleActor, durin.types.Durin.FTransform(), 'ClosedHost')
 )");
         EXPECT_NE(Result.State, EPythonJobState::Succeeded);
         EXPECT_EQ(EditLevel->FindActorByName("ClosedHost"), nullptr);
@@ -500,10 +500,10 @@ else:
     {
         PrepareScene();
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
-assert a.value == 1
-assert a.set_editor_property('value', 200) is None
-assert a.value == 100 and a.get_editor_property('value') == 100
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
+assert a.Value == 1
+assert a.set_editor_property('Value', 200) is None
+assert a.Value == 100 and a.get_editor_property('Value') == 100
 )");
         EXPECT_EQ(EditActor->Value, 100);
         EXPECT_EQ(EditActor->Validations, 1);
@@ -520,14 +520,14 @@ assert a.value == 100 and a.get_editor_property('value') == 100
         PrepareScene();
         EditActor->BeforePublication = [&] { Host->GetTransactor()->Cancel(); };
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
-    a.value = 19
+    a.Value = 19
 except durin.ScriptAccessError as error:
     assert str(error).endswith("The property transaction is no longer active."), str(error)
 else:
     raise AssertionError('stale commit succeeded')
-assert a.value == 19
+assert a.Value == 19
 )");
         EXPECT_FALSE(Host->GetTransactor()->IsActive());
     }
@@ -535,27 +535,27 @@ assert a.value == 19
     {
         PrepareScene();
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 with durin.ScopedEditorTransaction('Python compound properties'):
-    a.value = 9
-    value = a.get_editor_property('data')
-    value.text = 'edited'
-    value.fixed = [7, 8, 9]
-    pose = value.pose
-    translation = pose.translation
+    a.Value = 9
+    value = a.get_editor_property('Data')
+    value.Text = 'edited'
+    value.Fixed = [7, 8, 9]
+    pose = value.Pose
+    translation = pose.Translation
     translation.x = 23
-    pose.translation = translation
-    value.pose = pose
-    a.set_editor_property('data', value)
-    a.set_editor_property('numbers', [1, 2, 3])
-    a.set_editor_property('mapping', {'key': 4})
-numbers = a.get_editor_property('numbers')
+    pose.Translation = translation
+    value.Pose = pose
+    a.set_editor_property('Data', value)
+    a.set_editor_property('Numbers', [1, 2, 3])
+    a.set_editor_property('Mapping', {'key': 4})
+numbers = a.get_editor_property('Numbers')
 numbers.append(99)
-assert a.get_editor_property('numbers') == [1, 2, 3]
-mapping = a.get_editor_property('mapping')
-mapping[durin.Name('key')] = 99
-assert a.get_editor_property('mapping')[durin.Name('key')] == 4
-assert a.get_editor_property('data').pose.translation.x == 23
+assert a.get_editor_property('Numbers') == [1, 2, 3]
+mapping = a.get_editor_property('Mapping')
+mapping[durin.FName('key')] = 99
+assert a.get_editor_property('Mapping')[durin.FName('key')] == 4
+assert a.get_editor_property('Data').Pose.Translation.x == 23
 )");
         EXPECT_EQ(Host->GetTransactor()->GetQueueLength(), 1);
         ASSERT_TRUE(Host->GetTransactor()->Undo());
@@ -569,10 +569,10 @@ assert a.get_editor_property('data').pose.translation.x == 23
     {
         PrepareScene();
         const auto Result = Run(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 with durin.ScopedEditorTransaction('Keep completed edits'):
-    a.value = 10
-    a.value = -1
+    a.Value = 10
+    a.Value = -1
 )");
         EXPECT_EQ(Result.State, EPythonJobState::Failed); EXPECT_NE(Result.Error.find("ValueError"), std::string::npos);
         EXPECT_EQ(EditActor->Value, 10); EXPECT_EQ(Host->GetTransactor()->GetQueueLength(), 1);
@@ -583,40 +583,50 @@ with durin.ScopedEditorTransaction('Keep completed edits'):
     {
         PrepareScene();
         Pass(R"(
-s = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+s = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 a = s.GetEditTarget()
-for operation in (lambda: setattr(a, 'helper_only', 8),
-                  lambda: a.set_editor_property('locked', 8),
-                  lambda: a.set_editor_property('unrecorded', 8),
-                  lambda: a.get_editor_property('secret'),
-                  lambda: a.set_editor_property('secret', 8),
-                  lambda: a.set_editor_property('fixed', [4, 5, 6])):
+for operation in (lambda: setattr(a, 'HelperOnly', 8),
+                  lambda: a.set_editor_property('Locked', 8),
+                  lambda: a.set_editor_property('Unrecorded', 8),
+                  lambda: a.get_editor_property('Secret'),
+                  lambda: a.set_editor_property('Secret', 8),
+                  lambda: a.set_editor_property('Fixed', [4, 5, 6])):
     try:
         operation()
     except AttributeError:
         pass
     else:
         raise AssertionError('restricted property accessed')
-for operation in (lambda: setattr(s, 'service_value', 9), lambda: s.set_editor_property('service_value', 9)):
+for operation in (lambda: setattr(s, 'ServiceValue', 9), lambda: s.set_editor_property('ServiceValue', 9)):
     try:
         operation()
     except durin.ScriptAccessError:
         pass
     else:
         raise AssertionError('unowned subsystem write admitted')
-assert a.get_editor_property('fixed') == [1, 2, 3]
-a.set_editor_property('helper_only', 8)
-assert a.helper_only == 8
-a.enabled = True
-assert a.get_editor_property('enabled') is True
-before = a.get_editor_property('numbers')
+assert a.get_editor_property('Fixed') == [1, 2, 3]
+a.set_editor_property('HelperOnly', 8)
+assert a.HelperOnly == 8
+a.bEnabled = True
+assert a.get_editor_property('bEnabled') is True
+assert {'HelperOnly', 'bEnabled'} <= a.list_editor_properties().keys()
+assert {'helper_only', 'enabled'}.isdisjoint(a.list_editor_properties())
+assert not hasattr(a, 'enabled')
+for access in (lambda: a.get_editor_property('helper_only'), lambda: a.set_editor_property('enabled', False)):
+    try:
+        access()
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError('accepted a non-native property name')
+before = a.get_editor_property('Numbers')
 try:
-    a.set_editor_property('numbers', [1, 'bad'])
+    a.set_editor_property('Numbers', [1, 'bad'])
 except TypeError:
     pass
 else:
     raise AssertionError('partial container input admitted')
-assert a.get_editor_property('numbers') == before
+assert a.get_editor_property('Numbers') == before
 )");
         EXPECT_EQ(EditActor->Locked, 3); EXPECT_EQ(EditActor->Unrecorded, 4); EXPECT_EQ(EditActor->Secret, 5);
         EXPECT_EQ(Host->GetEditorSubsystem<DReflectionService>()->ServiceValue, 7);
@@ -629,14 +639,14 @@ assert a.get_editor_property('numbers') == before
         });
         EditActor->BeforePublication = [&] { Writable = false; };
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
-    a.value = 19
+    a.Value = 19
 except durin.ScriptAccessError:
     pass
 else:
     raise AssertionError('changed document policy bypassed')
-assert a.value == 1
+assert a.Value == 1
 )");
         EXPECT_EQ(EditActor->Validations, 1); EXPECT_EQ(EditActor->Value, 1);
         EXPECT_FALSE(Host->GetTransactor()->CanUndo());
@@ -645,22 +655,22 @@ assert a.value == 1
     {
         PrepareScene(EPythonEditPolicy::DocumentManaged);
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
-    a.set_editor_property('value', 5)
+    a.set_editor_property('Value', 5)
 except durin.ScriptAccessError:
     pass
 else:
     raise AssertionError('missing document authority admitted')
-assert a.value == 1
+assert a.Value == 1
 )");
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [] { return EEditorScriptTargetAccess::ReadOnly; });
         const auto RW = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::NonDocumentReadWrite});
         ASSERT_TRUE(RW);
         const auto Result = Run(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
-    a.value = 5
+    a.Value = 5
 except durin.ScriptAccessError:
     pass
 else:
@@ -676,9 +686,9 @@ else:
         auto* ForeignActor = Foreign->SpawnActor<AReflectionActor>("ForeignActor"); ASSERT_NE(ForeignActor, nullptr);
         Host->GetEditorSubsystem<DReflectionService>()->EditTarget = ForeignActor;
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
-    a.value = 9
+    a.Value = 9
 except durin.ScriptAccessError:
     pass
 else:
@@ -689,7 +699,7 @@ builtins.stale_setter = a.set_editor_property
         MarkAsGarbage(ForeignActor);
         Pass(R"(
 try:
-    builtins.stale_setter('value', 9)
+    builtins.stale_setter('Value', 9)
 except ReferenceError:
     pass
 else:
@@ -703,12 +713,12 @@ else:
         ASSERT_NE(Component, nullptr); ASSERT_TRUE(EditActor->SetRootComponent(Component));
         Host->GetEditorSubsystem<DReflectionService>()->EditTarget = Component;
         Pass(R"(
-component = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget()
-pose = component.get_editor_property('relative_transform')
-translation = pose.translation
+component = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
+pose = component.get_editor_property('RelativeTransform')
+translation = pose.Translation
 translation.x = 42
-pose.translation = translation
-component.set_editor_property('relative_transform', pose)
+pose.Translation = translation
+component.set_editor_property('RelativeTransform', pose)
 )");
         EXPECT_DOUBLE_EQ(Component->GetRelativeTransform().Translation.x, 42);
         EXPECT_DOUBLE_EQ(Component->GetWorldTransform().Translation.x, 42);
@@ -730,13 +740,13 @@ component.set_editor_property('relative_transform', pose)
         ActorPass(R"PY(
 types = durin.types.Durin
 actor = actors.GetAllLevelActors(level)[0]
-root = actors.GetActorInfo(level, actor).root_component
-camera, = actors.GetComponents(level, actor, component_class=types.CameraComponent)
-assert type(camera) is types.CameraComponent and camera is not root
+root = actors.GetActorInfo(level, actor).RootComponent
+camera, = actors.GetComponents(level, actor, ComponentClass=types.DCameraComponent)
+assert type(camera) is types.DCameraComponent and camera is not root
 assert actors.GetComponents(level, actor) == [root, camera]
-assert actors.GetComponents(level, actor, types.SceneComponent) == [root, camera]
-assert actors.GetComponents(level, actor, types.ActorComponent) == [root, camera]
-for bad_level, bad_type in ((None, types.CameraComponent), (level, types.Actor)):
+assert actors.GetComponents(level, actor, types.DSceneComponent) == [root, camera]
+assert actors.GetComponents(level, actor, types.DActorComponent) == [root, camera]
+for bad_level, bad_type in ((None, types.DCameraComponent), (level, types.AActor)):
     try:
         actors.GetComponents(bad_level, actor, bad_type)
     except durin.ScriptAccessError:
@@ -744,15 +754,15 @@ for bad_level, bad_type in ((None, types.CameraComponent), (level, types.Actor))
     else:
         raise AssertionError('invalid component query succeeded')
 properties = camera.list_editor_properties()
-assert properties['relative_transform'] == {'type': 'Durin::FTransform', 'writable': True}
-assert 'world_transform' not in properties
-pose = camera.get_editor_property('relative_transform')
-translation = pose.translation
+assert properties['RelativeTransform'] == {'type': 'Durin::FTransform', 'writable': True}
+assert 'WorldTransform' not in properties
+pose = camera.get_editor_property('RelativeTransform')
+translation = pose.Translation
 translation.x = 42
-pose.translation = translation
+pose.Translation = translation
 with durin.ScopedEditorTransaction('Move camera component'):
-    camera.set_editor_property('relative_transform', pose)
-assert camera.get_editor_property('relative_transform').translation.x == 42
+    camera.set_editor_property('RelativeTransform', pose)
+assert camera.get_editor_property('RelativeTransform').Translation.x == 42
 )PY");
         EXPECT_DOUBLE_EQ(Camera->GetRelativeTransform().Translation.x, 42);
         ASSERT_EQ(Host->GetTransactor()->GetQueueLength(), 1u);
@@ -763,15 +773,15 @@ assert camera.get_editor_property('relative_transform').translation.x == 42
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [] { return EEditorScriptTargetAccess::ReadOnly; });
         ActorPass(R"PY(
 actor = actors.GetAllLevelActors(level)[0]
-camera, = actors.GetComponents(level, actor, durin.types.Durin.CameraComponent)
-assert camera.list_editor_properties()['relative_transform']['writable'] is False
-camera.get_editor_property('relative_transform')
+camera, = actors.GetComponents(level, actor, durin.types.Durin.DCameraComponent)
+assert camera.list_editor_properties()['RelativeTransform']['writable'] is False
+camera.get_editor_property('RelativeTransform')
 )PY");
     }
     TEST_F(PythonReflectionTests, ClosedHostRejectsCachedPropertySetter)
     {
         PrepareScene();
-        Pass("builtins.closed_setter = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService).GetEditTarget().set_editor_property");
+        Pass("builtins.closed_setter = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget().set_editor_property");
         Host->PreExit();
         TStrongObjectPtr<DEditorEngine> Other(NewObject<DEditorEngine>(nullptr, {}));
         ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Other));
@@ -779,7 +789,7 @@ camera.get_editor_property('relative_transform')
         const auto Created = Runtime.CreateSession(OtherTools->GetService()); ASSERT_TRUE(Created);
         const auto Result = Run(R"(
 try:
-    builtins.closed_setter('value', 9)
+    builtins.closed_setter('Value', 9)
 except ReferenceError:
     pass
 else:
@@ -796,19 +806,19 @@ else:
 import ast
 import pydoc
 assert 'Durin' in dir(durin.types)
-assert 'EditorActorSubsystem' in dir(durin.types.Durin)
-assert 'EditorActorSubsystem' not in dir(durin)
-assert 'SpawnActor' in dir(durin.types.Durin.EditorActorSubsystem)
-assert 'spawn_actor' not in dir(durin.types.Durin.EditorActorSubsystem)
-assert 'ScriptSpawnActor' not in dir(durin.types.Durin.EditorActorSubsystem)
-assert 'EditorActorSubsystem' in durin.types.Durin.EditorActorSubsystem.__doc__
-assert 'SpawnActor(self' in durin.types.Durin.EditorActorSubsystem.SpawnActor.__doc__
-assert 'SpawnActor(self' in pydoc.render_doc(durin.types.Durin.EditorActorSubsystem.SpawnActor, renderer=pydoc.plaintext)
-service = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-assert 'Add(self, /, value: int, amount: int = ...)' in service.Add.__doc__
+assert 'DEditorActorSubsystem' in dir(durin.types.Durin)
+assert 'DEditorActorSubsystem' not in dir(durin)
+assert 'SpawnActor' in dir(durin.types.Durin.DEditorActorSubsystem)
+assert 'spawn_actor' not in dir(durin.types.Durin.DEditorActorSubsystem)
+assert 'ScriptSpawnActor' not in dir(durin.types.Durin.DEditorActorSubsystem)
+assert 'DEditorActorSubsystem' in durin.types.Durin.DEditorActorSubsystem.__doc__
+assert 'SpawnActor(self' in durin.types.Durin.DEditorActorSubsystem.SpawnActor.__doc__
+assert 'SpawnActor(self' in pydoc.render_doc(durin.types.Durin.DEditorActorSubsystem.SpawnActor, renderer=pydoc.plaintext)
+service = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+assert 'Add(self, /, Value: int, Amount: int = ...)' in service.Add.__doc__
 assert not hasattr(service, 'add')
 assert '-> int | None' in service.TryValue.__doc__
-secondary = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.SecondaryService)
+secondary = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DSecondaryService)
 assert 'JoinValues(self' in secondary.JoinValues.__doc__
 assert {'join_values', 'Join'}.isdisjoint(dir(secondary))
 source = durin.generate_stubs()
@@ -820,26 +830,35 @@ native = next(node for node in classes['types'].body if isinstance(node, ast.Cla
 fixtures = next(node for node in native.body if isinstance(node, ast.ClassDef) and node.name == 'PythonFixtures')
 def aliases(scope):
     return {node.target.id: node.value.id for node in scope.body if isinstance(node, ast.AnnAssign)}
+assert {'DFirstAlias', 'DSecondAlias'} <= aliases(fixtures).keys()
 assert 'SharedAlias' not in aliases(fixtures)
-service = classes[aliases(fixtures)['ReflectionService']]
+assert {'Actor', 'EditorActorSubsystem', 'Transform', 'SpawnActorNameMode'}.isdisjoint(dir(durin.types.Durin))
+assert {'Actor', 'EditorActorSubsystem', 'Transform', 'SpawnActorNameMode'}.isdisjoint(aliases(native))
+mode = durin.types.Durin.ESpawnActorNameMode
+assert hasattr(mode, 'RequiredReturnNull') and not hasattr(mode, 'REQUIRED_RETURN_NULL')
+mode_stub = classes[aliases(native)['ESpawnActorNameMode']]
+assert {entry.target.id for entry in mode_stub.body if isinstance(entry, ast.AnnAssign)} == {
+    'Requested', 'RequiredErrorAndReturnNull', 'RequiredReturnNull'}
+service = classes[aliases(fixtures)['DReflectionService']]
 methods = {node.name: node for node in service.body if isinstance(node, ast.FunctionDef)}
 assert ast.unparse(methods['Multi'].returns) == 'tuple[int, str, int]'
 assert ast.unparse(methods['TryValue'].returns) == 'int | None'
 assert not methods['NativeOnly'].args.defaults
 assert len(methods['Add'].args.defaults) == 1
 assert 'Unsupported' not in methods
-secondary = classes[aliases(fixtures)['SecondaryService']]
+secondary = classes[aliases(fixtures)['DSecondaryService']]
 methods = {node.name for node in secondary.body if isinstance(node, ast.FunctionDef)}
 assert 'JoinValues' in methods and {'join_values', 'Join'}.isdisjoint(methods)
-actor = classes[aliases(native)['EditorActorSubsystem']]
+actor = classes[aliases(native)['DEditorActorSubsystem']]
 methods = {node.name: node for node in actor.body if isinstance(node, ast.FunctionDef)}
-actor_class = aliases(native)['Actor']
+assert [arg.arg for arg in methods['SpawnActor'].args.args] == ['Level', 'ActorClass', 'Transform', 'Name', 'Label', 'NameMode']
+actor_class = aliases(native)['AActor']
 assert ast.unparse(methods['SpawnActor'].returns) == f'{actor_class} | None'
 assert ast.unparse(methods['DuplicateActors'].returns) == f'list[{actor_class} | None]'
 assert ast.unparse(methods['DestroyActors'].returns) == 'bool'
 first = next(node for node in fixtures.body if isinstance(node, ast.ClassDef) and node.name == 'First')
 second = next(node for node in fixtures.body if isinstance(node, ast.ClassDef) and node.name == 'Second')
-assert classes[aliases(first)['SharedType']] is not classes[aliases(second)['SharedType']]
+assert classes[aliases(first)['DSharedType']] is not classes[aliases(second)['DSharedType']]
 assert 'FActorEditResult' not in source and 'ActorScriptEditResult' not in source
 builtins.reflection_stub_source = source
 )PY");
@@ -851,17 +870,17 @@ builtins.reflection_stub_source = source
     TEST_F(PythonReflectionTests, RuntimeTypesPreserveInheritanceAndFactoryIdentity)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-b = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.SecondaryService)
-assert a is durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-assert type(a) is durin.types.Durin.PythonFixtures.ReflectionService and a.get_class() is type(a)
-assert isinstance(a, durin.types.Durin.PythonFixtures.ReflectionBase) and isinstance(a, durin.types.Durin.EditorSubsystem)
-assert issubclass(durin.types.Durin.EditorSubsystem, durin.types.Durin.DynamicSubsystem)
-assert issubclass(durin.types.Durin.DynamicSubsystem, durin.types.Durin.Subsystem)
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+b = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DSecondaryService)
+assert a is durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+assert type(a) is durin.types.Durin.PythonFixtures.DReflectionService and a.get_class() is type(a)
+assert isinstance(a, durin.types.Durin.PythonFixtures.DReflectionBase) and isinstance(a, durin.types.Durin.DEditorSubsystem)
+assert issubclass(durin.types.Durin.DEditorSubsystem, durin.types.Durin.DDynamicSubsystem)
+assert issubclass(durin.types.Durin.DDynamicSubsystem, durin.types.Durin.DSubsystem)
 assert a != b and a == a and isinstance(a.get_name(), str)
 assert durin.get_type('Durin::PythonFixtures::DReflectionService') is type(a)
 assert isinstance(durin.get_type('Durin::PythonFixtures::FSignatureDependency'), type)
-assert isinstance(durin.types.Durin.PythonFixtures.ReflectionMode, type)
+assert isinstance(durin.types.Durin.PythonFixtures.EReflectionMode, type)
 assert not hasattr(durin.types.Durin.PythonFixtures, 'SharedAlias')
 assert durin.get_type('Durin::PythonFixtures::DFirstAlias') is not durin.get_type('Durin::PythonFixtures::DSecondAlias')
 )");
@@ -871,9 +890,9 @@ assert durin.get_type('Durin::PythonFixtures::DFirstAlias') is not durin.get_typ
         Pass(R"PY(
 fixtures = durin.types.Durin.PythonFixtures
 assert {'First', 'Second'} <= set(dir(fixtures))
-assert 'SharedType' in dir(fixtures.First) and 'SharedType' in dir(fixtures.Second)
-first = fixtures.First.SharedType
-second = fixtures.Second.SharedType
+assert 'DSharedType' in dir(fixtures.First) and 'DSharedType' in dir(fixtures.Second)
+first = fixtures.First.DSharedType
+second = fixtures.Second.DSharedType
 assert first is not second
 assert first is durin.get_type('Durin::PythonFixtures::First::DSharedType')
 assert second is durin.get_type('Durin::PythonFixtures::Second::DSharedType')
@@ -884,10 +903,10 @@ assert second.__module__ == 'durin.types.Durin.PythonFixtures.Second'
     TEST_F(PythonReflectionTests, NativeConstructionSubclassingAndHiddenTypesAreRejected)
     {
         Pass(R"(
-for operation in (lambda: durin.types.Durin.PythonFixtures.ReflectionService(), lambda: type('Derived', (durin.types.Durin.PythonFixtures.ReflectionService,), {}),
-                  lambda: type('DerivedValue', (durin.types.Durin.PythonFixtures.SignatureDependency,), {}),
-                  lambda: type('DerivedEnum', (durin.types.Durin.PythonFixtures.ReflectionMode,), {}),
-                  lambda: durin.get_editor_subsystem(int), lambda: setattr(durin.types.Durin.PythonFixtures.ReflectionService, 'extra', 1)):
+for operation in (lambda: durin.types.Durin.PythonFixtures.DReflectionService(), lambda: type('Derived', (durin.types.Durin.PythonFixtures.DReflectionService,), {}),
+                  lambda: type('DerivedValue', (durin.types.Durin.PythonFixtures.FSignatureDependency,), {}),
+                  lambda: type('DerivedEnum', (durin.types.Durin.PythonFixtures.EReflectionMode,), {}),
+                  lambda: durin.get_editor_subsystem(int), lambda: setattr(durin.types.Durin.PythonFixtures.DReflectionService, 'extra', 1)):
     try:
         operation()
     except TypeError:
@@ -905,35 +924,35 @@ else:
     TEST_F(PythonReflectionTests, GenericMethodsBindKeywordsDefaultsAndIndependentServices)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-b = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.SecondaryService)
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+b = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DSecondaryService)
 assert a.Add(2) == 7
-assert a.Add(amount=8, value=3) == 11
+assert a.Add(Amount=8, Value=3) == 11
 assert a.NativeOnly(19) == 19
 assert b.JoinValues(['a', 'b']) == 'ab!'
-assert b.JoinValues(('a', 'b'), suffix='?') == 'ab?'
-assert a.Describe().value == 7
+assert b.JoinValues(('a', 'b'), Suffix='?') == 'ab?'
+assert a.Describe().Value == 7
 assert a.EchoObject(a) is a
 assert a.EchoObject(None) is None
-assert a.EchoClass(durin.types.Durin.PythonFixtures.ReflectionService) is durin.types.Durin.PythonFixtures.ReflectionService
+assert a.EchoClass(durin.types.Durin.PythonFixtures.DReflectionService) is durin.types.Durin.PythonFixtures.DReflectionService
 assert a.EchoClass(None) is None
-assert a.EchoMode(durin.types.Durin.PythonFixtures.ReflectionMode.READY) == durin.types.Durin.PythonFixtures.ReflectionMode.READY
+assert a.EchoMode(durin.types.Durin.PythonFixtures.EReflectionMode.Ready) == durin.types.Durin.PythonFixtures.EReflectionMode.Ready
 assert not hasattr(a, 'HiddenDependency') and not hasattr(a, 'Unsupported')
 assert a.Nothing() is None
-assert a.calls == 9
+assert a.Calls == 9
 )");
     }
     TEST_F(PythonReflectionTests, InheritanceUsesEffectiveOverrideAndMasksUnexposedMethods)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 assert a.VirtualValue(3) == 13
-base = durin.types.Durin.PythonFixtures.ReflectionBase.VirtualValue.__get__(a, type(a))
+base = durin.types.Durin.PythonFixtures.DReflectionBase.VirtualValue.__get__(a, type(a))
 assert base(4) == 14
-assert durin.types.Durin.PythonFixtures.ReflectionBase.VirtualValue(a, 5) == 15
+assert durin.types.Durin.PythonFixtures.DReflectionBase.VirtualValue(a, 5) == 15
 assert not hasattr(a, 'MaskedValue')
 try:
-    durin.types.Durin.PythonFixtures.ReflectionBase.MaskedValue.__get__(a, type(a))()
+    durin.types.Durin.PythonFixtures.DReflectionBase.MaskedValue.__get__(a, type(a))()
 except AttributeError:
     pass
 else:
@@ -943,10 +962,11 @@ else:
     TEST_F(PythonReflectionTests, InvalidArgumentsNeverEnterNativeMethod)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 invalid = [
     (TypeError, lambda: a.Add()),
-    (TypeError, lambda: a.Add(1, value=2)),
+    (TypeError, lambda: a.Add(1, Value=2)),
+    (TypeError, lambda: a.Add(value=1)),
     (TypeError, lambda: a.Add(1, unknown=2)),
     (TypeError, lambda: a.Add(1, 2, 3)),
     (TypeError, lambda: a.NativeOnly()),
@@ -962,8 +982,8 @@ invalid = [
     (ValueError, lambda: a.EchoFloat(float('inf'))),
     (TypeError, lambda: a.EchoFloat(True)),
     (TypeError, lambda: a.EchoMode(1)),
-    (TypeError, lambda: a.EchoMode(durin.types.Durin.PythonFixtures.OtherMode.READY)),
-    (TypeError, lambda: a.EchoObject(durin.types.Durin.PythonFixtures.ReflectionService)),
+    (TypeError, lambda: a.EchoMode(durin.types.Durin.PythonFixtures.EOtherMode.Ready)),
+    (TypeError, lambda: a.EchoObject(durin.types.Durin.PythonFixtures.DReflectionService)),
     (TypeError, lambda: a.EchoClass(a)),
     (TypeError, lambda: a.EchoValue({})),
     (TypeError, lambda: a.EchoValue(a.Describe())),
@@ -971,14 +991,14 @@ invalid = [
     (ValueError, lambda: a.EchoName('bad\x00name')),
 ]
 for expected, operation in invalid:
-    before = a.calls
+    before = a.Calls
     try:
         operation()
     except expected:
         pass
     else:
         raise AssertionError('invalid input accepted')
-    assert a.calls == before
+    assert a.Calls == before
 assert a.EchoSigned(-128) == -128
 assert a.EchoUnsigned(2**64 - 1) == 2**64 - 1
 )");
@@ -986,29 +1006,29 @@ assert a.EchoUnsigned(2**64 - 1) == 2**64 - 1
     TEST_F(PythonReflectionTests, StructsAndMathAreTypedDetachedCopies)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-v = durin.types.Durin.PythonFixtures.ReflectionValue(text='hello', numbers=[1, 2], target=a)
-p = v.pose
-t = p.translation
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+v = durin.types.Durin.PythonFixtures.FReflectionValue(Text='hello', Numbers=[1, 2], Target=a)
+p = v.Pose
+t = p.Translation
 t.x = 17.5
-assert v.pose.translation.x == 0
-p.translation = t
-v.pose = p
+assert v.Pose.Translation.x == 0
+p.Translation = t
+v.Pose = p
 copy = a.EchoValue(v)
-assert type(copy) is durin.types.Durin.PythonFixtures.ReflectionValue
-assert copy.target is a and copy.text == 'hello'
-assert copy.pose.translation.x == 17.5
-numbers = copy.numbers
+assert type(copy) is durin.types.Durin.PythonFixtures.FReflectionValue
+assert copy.Target is a and copy.Text == 'hello'
+assert copy.Pose.Translation.x == 17.5
+numbers = copy.Numbers
 numbers.append(3)
-assert copy.numbers == [1, 2]
-copy.numbers = numbers
-assert copy.numbers == [1, 2, 3] and v.numbers == [1, 2]
-assert v.fixed == [1, 2, 3]
-v.fixed = (4, 5, 6)
-assert a.EchoValue(v).fixed == [4, 5, 6]
-for operation in (lambda: setattr(a, 'calls', 4), lambda: setattr(a.Describe(), 'value', 2),
-                  lambda: durin.types.Durin.PythonFixtures.SignatureDependency(), lambda: durin.types.Durin.PythonFixtures.ReflectionValue(1),
-                  lambda: durin.types.Durin.PythonFixtures.ReflectionValue(unknown=1)):
+assert copy.Numbers == [1, 2]
+copy.Numbers = numbers
+assert copy.Numbers == [1, 2, 3] and v.Numbers == [1, 2]
+assert v.Fixed == [1, 2, 3]
+v.Fixed = (4, 5, 6)
+assert a.EchoValue(v).Fixed == [4, 5, 6]
+for operation in (lambda: setattr(a, 'Calls', 4), lambda: setattr(a.Describe(), 'value', 2),
+                  lambda: durin.types.Durin.PythonFixtures.FSignatureDependency(), lambda: durin.types.Durin.PythonFixtures.FReflectionValue(1),
+                  lambda: durin.types.Durin.PythonFixtures.FReflectionValue(unknown=1)):
     try:
         operation()
     except (AttributeError, TypeError):
@@ -1016,27 +1036,27 @@ for operation in (lambda: setattr(a, 'calls', 4), lambda: setattr(a.Describe(), 
     else:
         raise AssertionError('restricted write/construction admitted')
 try:
-    v.numbers = [1, 'invalid']
+    v.Numbers = [1, 'invalid']
 except TypeError:
     pass
 else:
     raise AssertionError('invalid detached edit accepted')
-assert v.numbers == [1, 2]
+assert v.Numbers == [1, 2]
 for invalid in ([1, 2], [7, 'invalid', 9]):
     try:
-        v.fixed = invalid
+        v.Fixed = invalid
     except TypeError:
         pass
     else:
         raise AssertionError('invalid fixed array accepted')
-assert v.fixed == [4, 5, 6]
+assert v.Fixed == [4, 5, 6]
 )");
     }
     TEST_F(PythonReflectionTests, ContainerBudgetsCyclesAndKeyCollisionsRejectBeforeDispatch)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-key = durin.Name('item')
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+key = durin.FName('item')
 assert a.EchoMap({'item': [1, 2]}) == {key: [1, 2]}
 assert a.EchoMap({key: (3, 4)}) == {key: [3, 4]}
 cycle = []
@@ -1044,27 +1064,27 @@ cycle.append(cycle)
 for operation in (lambda: a.EchoMap({'x': cycle}),
                   lambda: a.EchoMap({'item': [], key: []}),
                   lambda: a.EchoMap({'x': [0] * 65537}),
-                  lambda: a.EchoValue(durin.types.Durin.PythonFixtures.ReflectionValue(text='x' * (16 * 1024 * 1024)))):
-    before = a.calls
+                  lambda: a.EchoValue(durin.types.Durin.PythonFixtures.FReflectionValue(Text='x' * (16 * 1024 * 1024)))):
+    before = a.Calls
     try:
         operation()
     except (TypeError, ValueError):
         pass
     else:
         raise AssertionError('invalid container/budget accepted')
-    assert a.calls == before
+    assert a.Calls == before
 )");
     }
     TEST_F(PythonReflectionTests, ReturnAndOutPackingAndNativeErrors)
     {
         const auto LiveBefore = FReflectionValue::Live;
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 assert a.Multi('text', 2) == (42, 'text!', 3)
 assert a.TryValue(True, 0) == 9
 assert a.TryValue(False, 0) is None
 for operation, expected in ((a.Reject, durin.ScriptAccessError),
-                            (lambda: a.Throw(durin.types.Durin.PythonFixtures.ReflectionValue(text='temporary')), RuntimeError)):
+                            (lambda: a.Throw(durin.types.Durin.PythonFixtures.FReflectionValue(Text='temporary')), RuntimeError)):
     try:
         operation()
     except expected:
@@ -1072,44 +1092,44 @@ for operation, expected in ((a.Reject, durin.ScriptAccessError),
     else:
         raise AssertionError('native error lost')
 assert a.Add(1) == 6
-before = a.calls
+before = a.Calls
 try:
     a.OversizedOutput()
 except ValueError:
     pass
 else:
     raise AssertionError('output budget bypassed')
-assert a.calls == before + 1
+assert a.Calls == before + 1
 )");
         EXPECT_EQ(FReflectionValue::Live, LiveBefore);
     }
     TEST_F(PythonReflectionTests, NamesAndGuidsHaveTypedValueIdentity)
     {
         Pass(R"(
-a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
-name = durin.Name('fixture')
+a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
+name = durin.FName('fixture')
 assert str(name) == 'fixture' and a.EchoName(name) == name
 assert a.EchoName('fixture') == name
-assert name == durin.Name('FIXTURE') and hash(name) == hash(durin.Name('FIXTURE'))
-guid = durin.Guid('00112233-4455-6677-8899-aabbccddeeff')
+assert name == durin.FName('FIXTURE') and hash(name) == hash(durin.FName('FIXTURE'))
+guid = durin.FGuid('00112233-4455-6677-8899-aabbccddeeff')
 assert a.EchoGuid(str(guid)) == guid
 assert a.EchoGuid(guid) == guid
 assert len({guid, a.EchoGuid(guid)}) == 1
-assert durin.types.Durin.PythonFixtures.ReflectionMode.IDLE != durin.types.Durin.PythonFixtures.OtherMode.IDLE
+assert durin.types.Durin.PythonFixtures.EReflectionMode.Idle != durin.types.Durin.PythonFixtures.EOtherMode.Idle
 )");
     }
     TEST_F(PythonReflectionTests, ReflectedCachedMethodsAndStructRootsRetireWithHost)
     {
         Pass(R"(
-builtins.proxy = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+builtins.proxy = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 builtins.reflected = builtins.proxy.Add
-builtins.value = durin.types.Durin.PythonFixtures.ReflectionValue(target=builtins.proxy)
+builtins.value = durin.types.Durin.PythonFixtures.FReflectionValue(Target=builtins.proxy)
 )");
         CollectGarbage(Durin::EObjectFlags::Standalone);
-        Pass("assert builtins.reflected(1) == 6\nassert builtins.value.target is builtins.proxy");
+        Pass("assert builtins.reflected(1) == 6\nassert builtins.value.Target is builtins.proxy");
         ASSERT_NO_THROW(Host->RemoveEditorSubsystem(DReflectionService::StaticClass())); First.reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
         Pass(R"(
-for operation in (lambda: builtins.reflected(1), lambda: builtins.value.target):
+for operation in (lambda: builtins.reflected(1), lambda: builtins.value.Target):
     try:
         operation()
     except ReferenceError:
@@ -1122,7 +1142,7 @@ for operation in (lambda: builtins.reflected(1), lambda: builtins.value.target):
     {
         Save(); CollectGarbage(Durin::EObjectFlags::Standalone);
         const auto Other = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Other);
-        auto Result = Run("assert builtins.proxy is durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)\nassert builtins.cached() == builtins.proxy.get_name()", *Other);
+        auto Result = Run("assert builtins.proxy is durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)\nassert builtins.cached() == builtins.proxy.get_name()", *Other);
         EXPECT_EQ(Result.State, EPythonJobState::Succeeded) << Result.Error;
         Runtime.CloseSession(Session);
         Result = Run("assert builtins.cached() == builtins.proxy.get_name()", *Other);
@@ -1135,7 +1155,7 @@ for operation in (lambda: builtins.reflected(1), lambda: builtins.value.target):
         auto* OtherTools = Other->GetEditorSubsystem<DEditorToolSubsystem>(); ASSERT_NE(OtherTools, nullptr);
         auto Created = Runtime.CreateSession(OtherTools->GetService()); ASSERT_TRUE(Created);
         const auto Result = Run(R"(
-assert builtins.proxy != durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+assert builtins.proxy != durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 try:
     builtins.cached()
 except ReferenceError:
@@ -1154,7 +1174,7 @@ else:
         First = Register(DReflectionService::StaticClass()); ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
         Pass(R"(
 assert hash(builtins.proxy) == builtins.identity
-assert builtins.proxy != durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)
+assert builtins.proxy != durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 try:
     builtins.cached()
 except ReferenceError:
@@ -1167,13 +1187,13 @@ else:
 
     TEST_F(PythonReflectionTests, DetachedValuesRejectAndReleaseRetiredServiceReferences)
     {
-        Pass("builtins.value = durin.types.Durin.PythonFixtures.ReflectionValue(target=durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService))");
+        Pass("builtins.value = durin.types.Durin.PythonFixtures.FReflectionValue(Target=durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService))");
         TWeakObjectPtr<DReflectionService> Old(Host->GetEditorSubsystem<DReflectionService>());
         Host->RemoveEditorSubsystem(DReflectionService::StaticClass()); First.reset();
         CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Old.IsValid());
         Pass(R"(
 try:
-    builtins.value.text
+    builtins.value.Text
 except ReferenceError:
     pass
 else:
@@ -1217,7 +1237,7 @@ else:
     {
         Save(); Runtime.Stop(); ASSERT_TRUE(Runtime.Start());
         const auto Created = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Created); Session = *Created;
-        Pass("assert not hasattr(builtins, 'proxy')\na = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.ReflectionService)\nassert a.get_class() is durin.types.Durin.PythonFixtures.ReflectionService");
+        Pass("assert not hasattr(builtins, 'proxy')\na = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)\nassert a.get_class() is durin.types.Durin.PythonFixtures.DReflectionService");
     }
     TEST_F(PythonReflectionTests, CancelledJobDoesNotInvalidateSameHostObjects)
     {

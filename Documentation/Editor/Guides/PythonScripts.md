@@ -57,9 +57,9 @@ object names may differ because history retains the original objects.
 With the Water plugin enabled, run `Scripts/Examples/CreateSingleLayerWaterDemo.py`
 in an empty writable Level to build the water, depth beds, piers, observation
 deck, camera and lighting. The script loads existing assets through
-`AssetEditorSubsystem.LoadAsset(object_path)`. Pass a top-level object path such
+`DAssetEditorSubsystem.LoadAsset(ObjectPath)`. Pass a top-level object path such
 as `/Engine/Models/Box.Box`; an invalid or unresolved path returns None.
-On a loaded StaticMesh, `GetNormalizedSize()` returns the mesh normalization
+On a loaded `DStaticMesh`, `GetNormalizedSize()` returns the mesh normalization
 size used by the example to scale each box to its intended dimensions.
 
 For an explicit startup script, set `DURIN_PYTHON_SCRIPT` to its absolute path in
@@ -133,25 +133,25 @@ explicitly grant NonDocumentReadWrite when creating the session.
 ```python
 import durin
 
-actors = durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)
+actors = durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)
 level = actors.GetEditorLevel()
 if level is None:
     raise RuntimeError('No editor Level')
 
 with durin.ScopedEditorTransaction('Create empty Actor and camera'):
-    empty = actors.SpawnActor(level, durin.types.Durin.Actor, durin.types.Durin.Transform(),
-                               label='PythonEmptyActor')
-    camera = actors.SpawnActor(level, durin.types.Durin.CameraActor, durin.types.Durin.Transform(),
-                                label='PythonCamera')
+    empty = actors.SpawnActor(level, durin.types.Durin.AActor, durin.types.Durin.FTransform(),
+                               Label='PythonEmptyActor')
+    camera = actors.SpawnActor(level, durin.types.Durin.ACameraActor, durin.types.Durin.FTransform(),
+                                Label='PythonCamera')
     if empty is None or camera is None:
         raise RuntimeError('Actor creation failed')
 
-    root = actors.GetActorInfo(level, camera).root_component
-    pose = root.get_editor_property('relative_transform')
-    position = pose.translation
+    root = actors.GetActorInfo(level, camera).RootComponent
+    pose = root.get_editor_property('RelativeTransform')
+    position = pose.Translation
     position.x += 100.0
-    pose.translation = position
-    root.set_editor_property('relative_transform', pose)
+    pose.Translation = position
+    root.set_editor_property('RelativeTransform', pose)
 ```
 
 This works in an empty writable Level: the Actor and ActorComponent bases expose
@@ -163,17 +163,17 @@ ends, Ctrl+Z removes both actors and Ctrl+Y restores them with the edited camera
 transform as one history entry.
 
 `actor.get_name()` returns its internal object Name; `actor.GetActorLabel()` and
-`actors.GetActorInfo(level, actor).label` return the display label. Use
+`actors.GetActorInfo(level, actor).Label` return the display label. Use
 `actors.SetActorLabel(level, actor, 'Camera')` for ordinary editor renaming.
 `RenameActor` is an internal-name operation and leaves the label unchanged.
 Labels are not identity keys. For application membership, use a persistent marker
-such as `actor.set_editor_property('tags', [durin.Name('MyTool.Scene')])`.
+such as `actor.set_editor_property('Tags', [durin.FName('MyTool.Scene')])`.
 
-The `name` argument requests an internal name and may receive a numeric suffix.
+The `Name` argument requests an internal name and may receive a numeric suffix.
 For an exact internal name, pass
-`name_mode=durin.types.Durin.SpawnActorNameMode.REQUIRED_RETURN_NULL`; a conflict returns None
-without construction or history. `REQUIRED_ERROR_AND_RETURN_NULL` also logs an
-error. `REQUESTED` is the default. These policies also apply to `RenameActor`.
+`NameMode=durin.types.Durin.ESpawnActorNameMode.RequiredReturnNull`; a conflict returns None
+without construction or history. `RequiredErrorAndReturnNull` also logs an
+error. `Requested` is the default. These policies also apply to `RenameActor`.
 
 The same service provides DuplicateActors, DestroyActors, SetActorLabel, RenameActor,
 AttachActors and DetachActors. Supply explicit Level and Actor arguments;
@@ -187,7 +187,7 @@ stopped play.
 
 ## Edit Reflected Properties
 
-Use `actors.GetComponents(level, actor, durin.types.Durin.CameraComponent)` to
+Use `actors.GetComponents(level, actor, durin.types.Durin.DCameraComponent)` to
 find an Actor's camera components, including non-root components. Omit the
 type argument to list all its live owned components. A type filter also matches
 derived types.
@@ -199,12 +199,12 @@ under the current editor policy. Use the helpers to read and replace a value.
 
 ```python
 def move_component(component):
-    pose = component.get_editor_property('relative_transform')
-    translation = pose.translation
+    pose = component.get_editor_property('RelativeTransform')
+    translation = pose.Translation
     translation.x += 10
-    pose.translation = translation
+    pose.Translation = translation
     with durin.ScopedEditorTransaction('Move component'):
-        component.set_editor_property('relative_transform', pose)
+        component.set_editor_property('RelativeTransform', pose)
 ```
 
 Values are copies, so assign modified nested values back before replacing the
@@ -225,8 +225,8 @@ synchronous helper.
 
 Use `dir(durin.types)` to discover namespaces and `dir(durin.types.Durin)` to
 find the native types published in `Durin` by loaded modules. Use
-`dir(durin.types.Durin.EditorActorSubsystem)` to find its methods. Inspect a method's
-`__doc__` or call `help(durin.types.Durin.EditorActorSubsystem.SpawnActor)` for its Python
+`dir(durin.types.Durin.DEditorActorSubsystem)` to find its methods. Inspect a method's
+`__doc__` or call `help(durin.types.Durin.DEditorActorSubsystem.SpawnActor)` for its Python
 signature. Type docstrings retain the native qualified name for `get_type`.
 
 Run this in an editor Python job to write completion declarations, using your
@@ -263,7 +263,9 @@ get_editor_subsystem(type) returns an existing exposed service on the selected
 Host. These object wrappers support identity, inheritance, get_name/get_class
 introspection and direct calls to methods explicitly marked ScriptCallable.
 Reflected methods keep their C++ names or the exact `ScriptName` alias. Python
-helpers, property keys and keyword arguments use snake_case. Calls accept
+helpers use snake_case. Reflected method keywords use the exact C++ parameter
+names, including case. Property keys, attributes and
+struct constructor keywords use the exact native field names, including boolean prefixes. Calls accept
 positional and keyword arguments and reflected defaults. Native-only
 defaults require explicit arguments; unsupported signatures are not published.
 Services must opt their methods into script exposure. The Actor subsystem above

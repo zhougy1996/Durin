@@ -278,28 +278,29 @@ See [structural history](../LevelEditing/ViewportEditing.md#actor-structure-comm
 
 The Actor subsystem publishes ScriptCallable native adapters with explicit
 ScriptName aliases. Scripts resolve the existing service through
-`durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)`; methods use the generic
+`durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)`; methods use the generic
 reflection bridge without an Actor Toolset dependency.
 
 | Script method | Inputs / result |
 | --- | --- |
 | `GetEditorLevel()` | Current editor Level, or None when absent |
-| `GetAllLevelActors(level)` | Live published Actors in Level order |
-| `GetActorInfo(level, actor)` | ActorScriptInfo snapshot |
-| `GetComponents(level, actor, component_class=None)` | Live owned Component proxies in Actor component order |
-| `SpawnActor(level, actor_class, transform, name="", label="", name_mode=SpawnActorNameMode.REQUESTED)` | Actor or None |
-| `DestroyActors(level, actors)` | bool |
-| `DuplicateActors(level, actors)` | Array[Actor], empty on failure |
-| `RenameActor(level, actor, name, name_mode=SpawnActorNameMode.REQUESTED)` | bool |
-| `SetActorLabel(level, actor, label, make_unique=True)` | bool |
-| `AttachActors(level, actors, parent, rule=AttachmentTransformRule.KEEP_WORLD)` | bool |
-| `DetachActors(level, actors, rule=DetachmentTransformRule.KEEP_WORLD)` | bool |
+| `GetAllLevelActors(Level)` | Live published Actors in Level order |
+| `GetActorInfo(Level, Actor)` | FActorScriptInfo snapshot |
+| `GetComponents(Level, Actor, ComponentClass=None)` | Live owned Component proxies in Actor component order |
+| `SpawnActor(Level, ActorClass, Transform, Name="", Label="", NameMode=ESpawnActorNameMode.Requested)` | Actor or None |
+| `DestroyActors(Level, Actors)` | bool |
+| `DuplicateActors(Level, Actors)` | Array[Actor], empty on failure |
+| `RenameActor(Level, Actor, Name, NameMode=ESpawnActorNameMode.Requested)` | bool |
+| `SetActorLabel(Level, Actor, Label, MakeUnique=True)` | bool |
+| `AttachActors(Level, Actors, Parent, Rule=EAttachmentTransformRule.KeepWorld)` | bool |
+| `DetachActors(Level, Actors, Rule=EDetachmentTransformRule.KeepWorld)` | bool |
 
 Queries require the active job's Host and current editor Level. They may inspect
 that editor Level during PIE, but never substitute the play World. An invalid
 query raises a script access error rather than returning an empty snapshot.
-ActorScriptInfo contains actor, internal name, display label, actor_class, parent, direct children in Level
-order, root_component and world_transform, all read-only detached fields.
+`FActorScriptInfo` exposes read-only detached fields named `Actor`, `Name`, `Label`,
+`ActorClass`, `Parent`, `Children`, `RootComponent` and `WorldTransform`.
+`Children` contains the direct children in Level order.
 Component queries include root and non-root components. The optional filter is
 an ActorComponent type and matches derived classes. The returned list is a
 detached snapshot whose entries retain their actual native component types.

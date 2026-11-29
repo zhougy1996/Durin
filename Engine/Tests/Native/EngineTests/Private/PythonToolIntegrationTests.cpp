@@ -118,7 +118,7 @@ namespace
         {
             const auto Before = Wait(Submit(R"(
 import durin
-assert not hasattr(getattr(durin.types, 'Durin', None), 'EditorActorSubsystem')
+assert not hasattr(getattr(durin.types, 'Durin', None), 'DEditorActorSubsystem')
 try:
     durin.get_type('Durin::DEditorActorSubsystem')
 except durin.ScriptAccessError:
@@ -131,8 +131,8 @@ else:
         ASSERT_TRUE(FModuleManager::Get().LoadModule("Engine"));
         const auto After = Wait(Submit(R"(
 import durin
-assert durin.get_type('Durin::DEditorActorSubsystem') is durin.types.Durin.EditorActorSubsystem
-assert durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem).GetEditorLevel() is None
+assert durin.get_type('Durin::DEditorActorSubsystem') is durin.types.Durin.DEditorActorSubsystem
+assert durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem).GetEditorLevel() is None
 )"));
         EXPECT_EQ(After.State, EPythonJobState::Succeeded) << After.Error;
     }

@@ -87,9 +87,6 @@ namespace Durin::PythonReflection::Private
     // Registry and exposure policy. Python types are interpreter-local.
     extern std::unique_ptr<FRegistry> Registry;
     auto Error(PyObject* Kind, const std::string& Message) -> PyObject*;
-    auto IsUpper(char C) -> bool;
-    auto IsLower(char C) -> bool;
-    auto Name(std::string Value, bool Type = false) -> std::string;
     auto FunctionName(const DFunction& Function) -> std::string;
     auto ValidName(const std::string& Value) -> bool;
     auto Qualified(DType* Type) -> std::string;

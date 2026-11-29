@@ -79,16 +79,15 @@ retain explicit type exposure. Class visibility does not expose unmarked members
 or grant native construction/edit authority.
 
 The Actor and ActorComponent bases declare `ScriptType`, so active providers'
-derived types, including CameraActor and CameraComponent, are discoverable before
-any instances are queried or created. Scripts can pass `durin.types.Durin.Actor` or
-`durin.types.Durin.CameraActor` directly to `SpawnActor` in an empty writable Level. A plain
-Actor has no default root component; CameraActor supplies its camera root.
+derived types, including `ACameraActor` and `DCameraComponent`, are discoverable before
+any instances are queried or created. Scripts can pass `durin.types.Durin.AActor` or
+`durin.types.Durin.ACameraActor` directly to `SpawnActor` in an empty writable Level. A plain
+`AActor` has no default root component. `ACameraActor` supplies its camera root.
 Reflected types are published under `durin.types` using the native namespace
 path and the script type name. For example, `Durin::DCameraComponent` is
-`durin.types.Durin.CameraComponent`. Namespace segments preserve their spelling
+`durin.types.Durin.DCameraComponent`. Namespace segments preserve their spelling
 and must be public Python identifiers. A type in the global C++ namespace
-appears directly under `durin.types`. The final segment uses `ScriptName` when
-provided and otherwise strips the usual native type prefix.
+appears directly under `durin.types`. The final segment is the exact C++ type name, including its prefix.
 
 Same-name types in different namespaces coexist. If two types map to the same
 name in one namespace, that name is omitted and a diagnostic identifies both
@@ -105,8 +104,9 @@ Python. `ScriptCallable` methods keep their C++ names by default and use the
 exact `ScriptName` spelling when supplied. For example, `GetActorLabel` keeps
 its native name and `ScriptGetComponents` is published as `GetComponents` using
 `ScriptName`. Methods use ordinary bound or unbound Python calls, including
-positional and keyword arguments and reflected defaults. Keyword arguments,
-property keys and Python binding helpers use snake_case. The bridge preflights
+positional and keyword arguments and reflected defaults. Method keyword arguments use
+case-sensitive C++ parameter names. Python binding helpers use snake_case. Reflected fields and struct constructor
+keywords use the exact native property names. The bridge preflights
 the resolved descriptor before reading its signature, then preflights the
 populated `FFunctionParameterBuffer` before passing its address to the target's
 virtual `DObject::ProcessEvent`. The bridge reports preflight rejection as a
@@ -116,9 +116,9 @@ blocks inherited descriptors and previously bound methods.
 Unsupported signatures are omitted with a qualified member/parameter diagnostic.
 
 The generic bridge converts checked bool/integer/finite-float values, strings,
-Name/Guid values, exact reflected enums and structs, compatible object proxies,
-native classes, list/tuple arrays and dict maps. `durin.Name(str)` and
-`durin.Guid(str)` provide immutable, hashable values; names preserve native
+`FName` and `FGuid` values, exact reflected enums and structs, compatible object proxies,
+native classes, list/tuple arrays and dict maps. `durin.FName(str)` and
+`durin.FGuid(str)` provide immutable, hashable values; names preserve native
 case-insensitive identity. Intrinsic math structs expose their reflected fields
 and native default/named-field construction. Mutable ScriptType structs likewise
 allow writable named fields; read-only result structs and signature-only
@@ -174,8 +174,7 @@ select NonDocumentReadOnly or NonDocumentReadWrite. Python/remote arguments cann
 change this policy.
 
 Object wrappers expose `get_editor_property(name)` for supported `Edit` fields
-unless `ScriptNoExport` excludes them. Names use the normal reflected snake-case
-mapping. `list_editor_properties()` lists these readable fields by script name in
+unless `ScriptNoExport` excludes them. Names are case-sensitive and preserve native spelling, including boolean prefixes. `list_editor_properties()` lists these readable fields by script name in
 sorted order, including inherited fields. Each entry contains a display type
 string and a `writable` boolean. The boolean reflects the field's transactional
 write support and the target's current editor edit policy. Applying a new value
@@ -204,7 +203,7 @@ Native validation failures raise `ValueError`, admission failures raise
 The native editing contract belongs to
 [reflected property editing](../PropertyEditing/ReflectedPropertyEditing.md).
 
-`durin.get_editor_subsystem(durin.types.Durin.EditorActorSubsystem)` exposes reflected
+`durin.get_editor_subsystem(durin.types.Durin.DEditorActorSubsystem)` exposes reflected
 queries and six structural Actor edits through the same generic descriptors,
 class/transform codecs and native ProcessEvent dispatch. DurinEd owns the
 language-neutral adapters; DurinPython contains no Actor-specific codec or edit
@@ -231,7 +230,7 @@ descriptor at invocation, even if ordinary Python inheritance lists its name.
 
 `durin.generate_stubs()` returns declaration text for the current interpreter's
 published native registry. It reads the runtime namespace tree and actual type
-dictionaries, including enum constants. Types and members are sorted by canonical
+dictionaries, including enum constants published with their exact C++ enumerator names. Types and members are sorted by canonical
 names and script names, so repeated generation with the same published schema
 produces identical bytes across jobs and sessions. Loading more
 modules can change the snapshot. Generation does not invoke native business

@@ -38,8 +38,8 @@ namespace Durin::PythonReflection::Private
         case K::Bool: return "bool";
         case K::Float: case K::Double: return Input ? "float | int" : "float";
         case K::String: return "str";
-        case K::Name: return Input ? "Name | str" : "Name";
-        case K::Guid: return Input ? "Guid | str" : "Guid";
+        case K::Name: return Input ? "FName | str" : "FName";
+        case K::Guid: return Input ? "FGuid | str" : "FGuid";
         case K::Enum: return TypeName(static_cast<const FEnumProperty&>(P).GetEnum(), Names);
         case K::Struct: return TypeName(static_cast<const FStructProperty&>(P).GetStruct(), Names);
         case K::Object:
@@ -143,8 +143,8 @@ namespace Durin::PythonReflection
             "    def cancel(self) -> None: ...\n"
             "def get_editor_subsystem(subsystem_type: type[_T]) -> _T: ...\n"
             "def generate_stubs() -> str: ...\n\n"
-            "class Name:\n    def __init__(self, value: str, /) -> None: ...\n    def __str__(self) -> str: ...\n"
-            "class Guid:\n    def __init__(self, value: str, /) -> None: ...\n    def __str__(self) -> str: ...\n\n";
+            "class FName:\n    def __init__(self, value: str, /) -> None: ...\n    def __str__(self) -> str: ...\n"
+            "class FGuid:\n    def __init__(self, value: str, /) -> None: ...\n    def __str__(self) -> str: ...\n\n";
         // Both access paths reference the same declarations, even for same-name types.
         for (const auto& [QualifiedName, Type] : Sorted)
             Text += "@overload\ndef get_type(qualified_name: Literal['" + QualifiedName + "']) -> type[" + Names.at(Type) + "]: ...\n";
