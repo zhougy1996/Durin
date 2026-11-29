@@ -370,8 +370,7 @@ namespace Durin::Testing
 			if (auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression))
 				Declaration->DeclarationId = FGuid::NewGuid();
 			Expression->Id = MakeCanonicalNodeId(NextId++);
-			if (auto* Width = Expression->GetClass()->FindPropertyByName("ResultType"))
-				*static_cast<EMaterialProgramValueType*>(Width->GetValuePtr(Expression)) = Type;
+			if (auto* Read = Cast<DMaterialExpressionCustomData>(Expression)) Read->ComponentCount = uint32(Type) + 1;
 			uint32 Index = 0;
 			Expression->VisitStoredInputs([&](uint32, FMaterialExpressionInput& Input) {
 				if (Index < Inputs.size()) Input = Inputs[Index];

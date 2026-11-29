@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionTextureParameter.gen.h"
@@ -18,12 +17,9 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTextureParameter(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, .Name = "Texture Object Parameter",
-				.Description = "A texture resource for function inputs or multiple samples. For ordinary texture mapping, use Texture Sample Parameter 2D.",
-				.Category = "Parameters"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialTextureValue DefaultValue;

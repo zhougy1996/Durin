@@ -1,4 +1,5 @@
 #include "Graph/MaterialGraphCatalog.h"
+#include "DObject/Class.h"
 
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Asset/AssetPicker.h"
@@ -9,10 +10,10 @@ namespace Durin::MaterialEditor
 {
 	auto MakeCreationAction(const FMaterialGraphCatalogEntry& Entry) -> FMaterialGraphCreationAction
 	{
-		return {.Id = std::format("expression:{}:{}", Entry.ExpressionClass ? Entry.ExpressionClass->GetName() : std::string{},
-			Entry.IsAdaptiveNumeric() ? 0u : static_cast<uint32>(Entry.ResultType)),
+		auto Id = std::format("expression:{}", Entry.ExpressionClass ? Entry.ExpressionClass->GetName() : std::string{});
+		return {.Id = std::move(Id),
 			.Name = Entry.OperationName, .Category = Entry.Category,
-			.Keywords = std::string(GetProgramTypeName(Entry.ResultType)) + " " + Entry.Description,
+			.Keywords = Entry.NormalizedSearchFields.back() + " " + Entry.Description,
 			.Description = Entry.Description, .Payload = Entry};
 	}
 	auto MakeFunctionCreationAction(std::string Path) -> FMaterialGraphCreationAction
@@ -48,18 +49,13 @@ namespace Durin::MaterialEditor
 	}
 	namespace
 	{
-		auto MakeCatalogEntry(const FMaterialExpressionDescription& Description,
-			const FMaterialExpressionAuthoringShape& Shape) -> FMaterialGraphCatalogEntry
+		auto MakeCatalogEntry(const FMaterialExpressionDescription& Description) -> FMaterialGraphCatalogEntry
 		{
 			FMaterialGraphCatalogEntry Entry;
 			Entry.ExpressionClass = Description.ExpressionClass;
 			Entry.OperationName = Description.Name;
 			Entry.Category = Description.Category;
 			Entry.Description = Description.Description;
-			Entry.Instruction = Description.Instruction;
-			Entry.ResultType = Shape.ResultType;
-			Entry.InputNames = Shape.InputNames;
-			Entry.AcceptedInputTypes = Shape.AcceptedInputTypes;
 			return Entry;
 		}
 
@@ -75,13 +71,25 @@ namespace Durin::MaterialEditor
 			return NormalizeSearchText(Keywords.empty() ? Entry.Description : Entry.Description + " " + std::string(Keywords));
 		}
 
+		auto GetOutputSearchField(const FMaterialGraphCatalogEntry& Entry) -> std::string
+		{
+			const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
+			std::string Types;
+			for (int32 Index = 0; const auto Output = Default->GetOutput(Index); ++Index)
+			{
+				if (!Types.empty()) Types += ' ';
+				Types += GetProgramTypeName(Output->Type);
+			}
+			return NormalizeSearchText(Types);
+		}
+
 		auto PrepareSearchFields(FMaterialGraphCatalogEntry& Entry) -> void
 		{
 			Entry.NormalizedSearchFields = {
 				NormalizeSearchText(Entry.OperationName),
 				NormalizeSearchText(Entry.Category),
 				GetDescriptionSearchField(Entry),
-				NormalizeSearchText(GetProgramTypeName(Entry.ResultType)),
+				GetOutputSearchField(Entry),
 			};
 		}
 
@@ -106,8 +114,7 @@ namespace Durin::MaterialEditor
 		for (const auto& Description : GetMaterialExpressionDescriptions())
 		{
 			if (!CanCreateMaterialExpressionDirectly(Description)) continue;
-			for (const auto& Shape : Description.Shapes)
-				Result.push_back(MakeCatalogEntry(Description, Shape));
+			Result.push_back(MakeCatalogEntry(Description));
 		}
 		std::ranges::stable_sort(Result, {}, &FMaterialGraphCatalogEntry::OperationName);
 		for (FMaterialGraphCatalogEntry& Entry : Result) PrepareSearchFields(Entry);
@@ -155,11 +162,11 @@ namespace Durin::MaterialEditor
 			const FMaterialGraphCatalogEntry& Entry = Catalog[Ordinal];
 			const auto* Description = FindMaterialExpressionDescription(Entry.ExpressionClass);
 			if (!Description || !CanCreateMaterialExpressionDirectly(*Description) || !Description->bShowInPalette) continue;
-			if (Description->OutputBehavior == EMaterialExpressionOutputBehavior::AdaptiveNumeric)
+			if (SourceType)
 			{
-				if (Entry.ResultType != SourceType.value_or(Description->PaletteDefault.value_or(EMaterialProgramValueType::Float))) continue;
+				const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
+				if (!AcceptsCreationSource(*Default, *SourceType)) continue;
 			}
-			else if (Description->PaletteDefault && Entry.ResultType != *Description->PaletteDefault) continue;
 			uint8 Match = Needle.empty() ? 3 : 4;
 			std::array<std::string, 4> FallbackSearchFields;
 			const std::array<std::string, 4>* SearchFields =
@@ -171,7 +178,7 @@ namespace Durin::MaterialEditor
 					NormalizeSearchText(Entry.OperationName),
 					NormalizeSearchText(Entry.Category),
 					GetDescriptionSearchField(Entry),
-					NormalizeSearchText(GetProgramTypeName(Entry.ResultType)),
+					GetOutputSearchField(Entry),
 				};
 				SearchFields = &FallbackSearchFields;
 			}
@@ -193,8 +200,6 @@ namespace Durin::MaterialEditor
 				return EntryA.Category < EntryB.Category;
 			if (EntryA.OperationName != EntryB.OperationName)
 				return EntryA.OperationName < EntryB.OperationName;
-			if (EntryA.ResultType != EntryB.ResultType)
-				return EntryA.ResultType < EntryB.ResultType;
 			return A.Ordinal < B.Ordinal;
 		});
 		std::vector<size_t> Result;

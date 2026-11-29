@@ -6,7 +6,6 @@
 #include "DObject/ObjectMacros.h"
 #include "DObject/ObjectPtr.h"
 #include "EngineAPI.h"
-#include "Materials/MaterialIR.h"
 #include "Misc/Guid.h"
 
 #include "MaterialExpressionIO.gen.h"
@@ -128,8 +127,6 @@ namespace Durin
 		float Constant[3]{};
 	};
 
-	ENGINE_API auto GetMaterialNumericInputFallback(MIR::FInstruction Opcode,
-		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>;
 
 	struct FMaterialInputDescription
 	{

@@ -1,7 +1,7 @@
 #include "MaterialGraphCommands.h"
 
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpressionInputs.h"
 
 namespace Durin::MaterialEditor::GraphEditInternals
@@ -28,14 +28,6 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return {};
 	}
 
-	auto GetExpressionInputFallback(const DMaterialExpression& Expression, int32 Index) -> std::vector<float>
-	{
-		const auto Opcode = Expression.GetCreationInfo().Instruction;
-		if (!Opcode || Index < 0) return {};
-		const auto Type = IsMaterialSamplingNode(*Opcode)
-			? Expression.GetInputValueType(Index) : Expression.GetOutputValueType(0);
-		return GetMaterialNumericInputFallback(*Opcode, Type.value_or(EMaterialProgramValueType::Float), static_cast<uint32>(Index));
-	}
 
 	auto ResolveGraphOutput(DMaterialExpression* Source, int32 Index, FGuid Port, FProposedCallOutputs& CallOutputs) -> FMaterialExpressionInput
 	{

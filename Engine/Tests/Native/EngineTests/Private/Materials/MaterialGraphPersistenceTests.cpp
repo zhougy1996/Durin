@@ -10,13 +10,16 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionCustomData.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
@@ -64,6 +67,128 @@ TEST(FMaterialGraphPersistenceTests, HiddenRootDefaultResetRetainsLiteralAndHist
 	ASSERT_TRUE(Restored);
 	EXPECT_FALSE(Restored->bUseConstant);
 	EXPECT_EQ(Restored->RetainedConstant, Value);
+}
+
+TEST(FMaterialGraphPersistenceTests, CustomDataReadsPreserveComponentCountsAcrossReload)
+{
+	using Type = EMaterialProgramValueType;
+	InitializeDObjectSystem();
+	FScopedOfflinePreparation Offline;
+	Testing::FScopedMountRegistryFixture Registry;
+	Testing::RegisterMountPointForTests("/CustomDataWidth/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CustomDataWidth/Material", Path));
+	DMaterial* Material = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto Primitive = Testing::MakeGraphExpression<DMaterialExpressionPrimitiveCustomData>();
+	auto Instance = Testing::MakeGraphExpression<DMaterialExpressionInstanceCustomData>();
+	Primitive->ComponentCount = 3;
+	Instance->ComponentCount = 2;
+	const auto PrimitiveId = Primitive->Id;
+	const auto InstanceId = Instance->Id;
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Primitive.Get(), Instance.Get()}, {}));
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+	Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Material);
+	const auto& Expressions = Material->GetExpressionCollection().Expressions;
+	const auto* LoadedPrimitive = Cast<DMaterialExpressionPrimitiveCustomData>(FindMaterialExpression(Expressions, PrimitiveId));
+	const auto* LoadedInstance = Cast<DMaterialExpressionInstanceCustomData>(FindMaterialExpression(Expressions, InstanceId));
+	ASSERT_TRUE(LoadedPrimitive && LoadedInstance);
+	EXPECT_EQ(LoadedPrimitive->ComponentCount, 3u);
+	EXPECT_EQ(LoadedInstance->ComponentCount, 2u);
+	EXPECT_EQ(LoadedPrimitive->GetOutputValueType(0), Type::Float3);
+	EXPECT_EQ(LoadedInstance->GetOutputValueType(0), Type::Float2);
+	ASSERT_TRUE(UnloadPackage(Path));
+}
+
+TEST(FMaterialGraphPersistenceTests, UnaryInputsPreserveVectorDefaultsAcrossReload)
+{
+	InitializeDObjectSystem();
+	using Type = EMaterialProgramValueType;
+	FScopedOfflinePreparation Offline;
+	Testing::FScopedMountRegistryFixture Registry;
+	Testing::RegisterMountPointForTests("/UnaryDefaults/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/UnaryDefaults/Material", Path));
+	DMaterial* Material = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto Negate = Testing::MakeGraphExpression<DMaterialExpressionNegate>();
+	auto Interpolator = Testing::MakeGraphExpression<DMaterialExpressionVertexInterpolator>();
+	Negate->Input.SetConstant({1, 2});
+	Interpolator->Input.SetConstant({3, 4, 5});
+	const auto NegateId = Negate->Id;
+	const auto InterpolatorId = Interpolator->Id;
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Negate.Get(), Interpolator.Get()}, {}));
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+	Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Material);
+	const auto& Expressions = Material->GetExpressionCollection().Expressions;
+	auto* LoadedNegate = Cast<DMaterialExpressionNegate>(FindMaterialExpression(Expressions, NegateId));
+	auto* LoadedInterpolator = Cast<DMaterialExpressionVertexInterpolator>(FindMaterialExpression(Expressions, InterpolatorId));
+	ASSERT_TRUE(LoadedNegate && LoadedInterpolator);
+	EXPECT_EQ(LoadedNegate->Input.Constant, (std::vector<float>{1, 2}));
+	EXPECT_EQ(LoadedInterpolator->Input.Constant, (std::vector<float>{3, 4, 5}));
+	EXPECT_EQ(LoadedNegate->GetOutputValueType(0), Type::Float2);
+	EXPECT_EQ(LoadedInterpolator->GetOutputValueType(0), Type::Float3);
+	const auto Built = MIR::BuildGraph(std::array<DMaterialExpression*, 2>{LoadedNegate, LoadedInterpolator},
+		std::array{FMaterialExpressionInput{LoadedNegate}, FMaterialExpressionInput{LoadedInterpolator}});
+	ASSERT_TRUE(Built);
+	EXPECT_EQ(Built.IR.Nodes.at(Built.Roots.at(0)).ResultType, Type::Float2);
+	EXPECT_EQ(Built.IR.Nodes.at(Built.Roots.at(1)).ResultType, Type::Float3);
+	ASSERT_TRUE(UnloadPackage(Path));
+}
+
+TEST(FMaterialGraphPersistenceTests, ReopenedArithmeticDerivesWidthFromOperands)
+{
+	InitializeDObjectSystem();
+	FScopedOfflinePreparation Offline;
+	Testing::FScopedMountRegistryFixture Registry;
+	Testing::RegisterMountPointForTests("/ArithmeticWidth/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	const auto RoundTrip = []<class T>(const char* PackageName, MIR::EOperator Op) {
+		SCOPED_TRACE(PackageName);
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(PackageName, Path));
+		DMaterial* Material = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
+		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		auto Expression = Testing::MakeGraphExpression<T>();
+
+		const auto Id = Expression->Id;
+		FMaterialRootInputs Inputs;
+		Inputs.Get(EMaterialProperty::MP_EmissiveColor).Connection = {Expression.Get()};
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Expression.Get()}, Inputs));
+		ASSERT_TRUE(SavePackage(Material->GetPackage()));
+		ASSERT_TRUE(UnloadPackage(Path));
+		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+		ASSERT_TRUE(Material);
+		const auto* Loaded = Cast<T>(FindMaterialExpression(Material->GetExpressionCollection().Expressions, Id));
+		ASSERT_TRUE(Loaded);
+		EXPECT_EQ(Loaded->GetClass()->FindPropertyByName("ResultType"), nullptr);
+		EXPECT_EQ(Loaded->GetOutputValueType(0), EMaterialProgramValueType::Float);
+		const auto Capture = SnapshotMaterialCompilerInput(*Material, {.CompilerIdentity = "ArithmeticWidth"});
+		ASSERT_TRUE(Capture);
+		const auto& IR = Capture.Snapshot->Input.IR;
+		const auto& Root = IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
+		ASSERT_TRUE(Root.bExpression);
+		const auto& Broadcast = IR.Nodes.at(Root.ExpressionIndex);
+		ASSERT_TRUE(MIR::Matches(Broadcast.GetInstruction(), MIR::EComposite::Splat3));
+		const auto& Operator = IR.Nodes.at(Broadcast.Inputs.front());
+		EXPECT_TRUE(MIR::Matches(Operator.GetInstruction(), Op));
+		EXPECT_EQ(Operator.ResultType, EMaterialProgramValueType::Float);
+		ASSERT_TRUE(UnloadPackage(Path));
+	};
+	RoundTrip.operator()<DMaterialExpressionLerp>("/ArithmeticWidth/Lerp", MIR::EOperator::Lerp);
+	RoundTrip.operator()<DMaterialExpressionAdd>("/ArithmeticWidth/Add", MIR::EOperator::Add);
+	RoundTrip.operator()<DMaterialExpressionSubtract>("/ArithmeticWidth/Subtract", MIR::EOperator::Subtract);
+	RoundTrip.operator()<DMaterialExpressionMultiply>("/ArithmeticWidth/Multiply", MIR::EOperator::Multiply);
+	RoundTrip.operator()<DMaterialExpressionDivide>("/ArithmeticWidth/Divide", MIR::EOperator::Divide);
+	RoundTrip.operator()<DMaterialExpressionMinimum>("/ArithmeticWidth/Minimum", MIR::EOperator::Minimum);
+	RoundTrip.operator()<DMaterialExpressionMaximum>("/ArithmeticWidth/Maximum", MIR::EOperator::Maximum);
+	RoundTrip.operator()<DMaterialExpressionOneMinus>("/ArithmeticWidth/OneMinus", MIR::EOperator::OneMinus);
 }
 
 TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAcrossReload)
@@ -333,7 +458,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Asset));
 		const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f);
-		const auto OneMinus = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}});
+		const auto OneMinus = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionOneMinus::StaticClass());
 		ASSERT_TRUE(Scalar);
 		ASSERT_TRUE(OneMinus);
 		const FMaterialProgramLink Link{Scalar.value()};

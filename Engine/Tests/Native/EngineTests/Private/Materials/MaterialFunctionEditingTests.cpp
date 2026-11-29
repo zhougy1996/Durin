@@ -1,3 +1,4 @@
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -335,7 +336,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 	ASSERT_NE(Terminal, Function->GetExpressionCollection().Expressions.end());
 	ASSERT_NE(Cast<DMaterialExpressionFunctionInput>(Terminal->Get()), nullptr);
 	EXPECT_EQ(Cast<DMaterialExpressionFunctionInput>(Terminal->Get())->Port.Id, Input.Id);
-	const auto AddedNode = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, EMaterialProgramValueType::Float, {AddedInput.value()}, 100, 0, true);
+	const auto AddedNode = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionSaturate::StaticClass(), {AddedInput.value()}, 100, 0, true);
 	ASSERT_TRUE(AddedNode);
 	const auto Output = FunctionPort(91, EMaterialProgramValueType::Float, "Clamped Amount");
 	const auto AddedOutput = AuthoringGraph->AddPort(true, Output, {AddedNode.value()[0]}, 400, 0).transform(Testing::GraphNodeId);

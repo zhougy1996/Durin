@@ -2351,10 +2351,10 @@ TEST(FMaterialProgramSchemaTests,
 	}
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		TStrongObjectPtr<DMaterialExpressionAdd> Invalid(NewObject<DMaterialExpressionAdd>(nullptr, NAME_None));
-		Invalid->Id = FGuid::NewGuid(); Invalid->ResultType = static_cast<EMaterialProgramValueType>(255);
+		TStrongObjectPtr<DMaterialExpressionNegate> Invalid(NewObject<DMaterialExpressionNegate>(nullptr, NAME_None));
+		Invalid->Id = FGuid::NewGuid(); Invalid->Input.SetConstant({0, 1, 2, 3, 4});
 		Graph.Expressions.emplace_back(Invalid.Get());
-		ExpectFailure(Graph, "Numeric expression signature does not match its inputs.");
+		ExpectFailure(Graph, "Retained numeric default has an invalid width or non-finite component.");
 	}
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
@@ -3774,7 +3774,7 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
 		NewObject<DMaterialExpressionSingleLayerWaterOutput>(nullptr, NAME_None));
-	EXPECT_FALSE(Water->GetCreationInfo().Instruction);
+	EXPECT_FALSE(Water->GetOutput(0));
 	const auto Slots = Water->GetOutputDefinition().Outputs;
 	ASSERT_EQ(Water->GetNumOutputs(), static_cast<int32>(Slots.size()));
 	for (int32 Index = 0; Index < Water->GetNumOutputs(); ++Index)

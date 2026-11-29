@@ -1,5 +1,4 @@
 #include "MaterialGraph.h"
-#include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -50,200 +49,8 @@ namespace Durin::MaterialEditor
 
 	namespace GraphEditInternals
 	{
-		// Update inferred widths on live objects, recording each participant before
-		// writing. Unresolvable types remain compiler diagnostics during editing.
-		template<class TWrite>
-		auto InferNumericTypes(std::span<const TObjectPtr<DMaterialExpression>> Nodes, uint32& InferredCount,
-			std::span<DMaterialExpression* const> ChangedNodes, std::span<DMaterialExpression* const> ChangedOutputNodes, TWrite Write,
-			const std::unordered_map<const FMaterialExpressionInput*, FMaterialExpressionInput>& Links = {},
-			const std::unordered_map<const FMaterialNumericInput*, FMaterialNumericInput>& Numerics = {},
-			std::map<DMaterialExpression*, EMaterialProgramValueType> Resolved = {}, const FProposedCallOutputs& Outputs = {}) -> bool
-		{
-			using Type = EMaterialProgramValueType;
-			const auto Effective = [&](const FMaterialExpressionInput& Input) -> const FMaterialExpressionInput& {
-				const auto It = Links.find(&Input);
-				return It == Links.end() ? Input : It->second;
-			};
-			const auto EffectiveNumeric = [&](const FMaterialNumericInput& Input) -> const FMaterialNumericInput& {
-				const auto It = Numerics.find(&Input);
-				return It == Numerics.end() ? Input : It->second;
-			};
-			std::unordered_set<DMaterialExpression*> Expressions;
-			std::unordered_set<DMaterialExpression*> Active;
-			for (const auto& E : Nodes) Expressions.insert(E.Get());
-			// Build reverse edges once for this edit. Only the downstream closure is
-			// eligible for inference; unrelated objects retain their authored state.
-			std::unordered_map<DMaterialExpression*, std::vector<DMaterialExpression*>> Consumers;
-			for (const auto& E : Nodes)
-				VisitStoredMaterialInputs(*E, [&](const FMaterialExpressionInput& Input) {
-					if (Effective(Input).IsConnected()) Consumers[Effective(Input).Expression.Get()].push_back(E.Get());
-				});
-			std::unordered_set<DMaterialExpression*> Seeds(ChangedNodes.begin(), ChangedNodes.end()), Affected = Seeds, ChangedTypes;
-			for (const auto& [Expression, Width] : Resolved) ChangedTypes.insert(Expression);
-			const std::unordered_set<DMaterialExpression*> ForcedOutputs(ChangedOutputNodes.begin(), ChangedOutputNodes.end());
-			std::vector<DMaterialExpression*> Pending(ChangedNodes.begin(), ChangedNodes.end());
-			for (size_t I = 0; I < Pending.size(); ++I)
-				for (const auto& Consumer : Consumers[Pending[I]])
-					if (Affected.insert(Consumer).second) Pending.push_back(Consumer);
-			bool bValid = true;
-			std::function<Type(const FMaterialExpressionInput&)> Resolve;
-			Resolve = [&](const FMaterialExpressionInput& Input) -> Type {
-				auto* E = Input.Expression.Get();
-				if (!Expressions.contains(E)) { bValid = false; return Type::Float; }
-				if (Seeds.contains(E) && !Resolved.contains(E)) ChangedTypes.insert(E);
-				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(E))
-				{
-					const auto Proposed = Outputs.find(const_cast<DMaterialExpressionFunctionCall*>(Call));
-					if (Proposed != Outputs.end() && Input.OutputIndex >= 0
-						&& static_cast<size_t>(Input.OutputIndex) < Proposed->second.size())
-						return Proposed->second[Input.OutputIndex].ExpectedType;
-				}
-				const auto Pin = FindExpressionOutputPin(*E, Input.OutputIndex);
-				if (!Pin) { bValid = false; return Type::Float; }
-				const auto Operation = E->GetCreationInfo().Instruction;
-				// Inferred widths describe the primary numeric result only.
-				if (!Operation || Pin->SourceIndex != 0 || Pin->Output.PortId.IsValid()) return Pin->Output.Type;
-				const auto Opcode = *Operation;
-				if (Resolved.contains(E)) return Resolved.at(E);
-				if (!Active.insert(E).second) { bValid = false; return Type::Float; }
-				auto* AuthoredType = E->GetAuthoredResultType();
-				auto Result = Pin->Output.Type;
-				const auto PreviousType = Result;
-				if (!Affected.contains(E)) { Active.erase(E); return Result; }
-				bool bInputChanged = false;
-				VisitMaterialExpressionInputs(*E, [&](uint32, const FMaterialExpressionInput& Operand) {
-					if (!Effective(Operand).IsConnected()) return;
-					Resolve(Effective(Operand));
-					bInputChanged |= ChangedTypes.contains(Effective(Operand).Expression.Get());
-				});
-				if (!Seeds.contains(E) && !bInputChanged)
-				{
-					Active.erase(E); Resolved.emplace(E, Result); return Result;
-				}
-				if (IsMaterialAdaptiveNumeric(Opcode) || MIR::Matches(Opcode, MIR::EAuthoring::AppendVector)) ++InferredCount;
-				if (auto* Append = Cast<DMaterialExpressionAppendVector>(E))
-				{
-					const auto Width = [&](const FMaterialExpressionInput& Input) -> size_t {
-						const auto& Operand = Effective(Input);
-						if (!Operand.IsConnected()) return 0;
-						const auto Value = Resolve(Operand);
-						return Value <= Type::Float4 ? static_cast<size_t>(Value) + 1 : 5;
-					};
-					const auto AWidth = Width(Append->A);
-					const auto BWidth = Width(Append->B);
-					if (AWidth + BWidth > 4) bValid = false;
-					else
-					{
-						Result = static_cast<Type>(std::max<size_t>(2, AWidth + BWidth) - 1);
-					}
-				}
-				if (IsMaterialAdaptiveNumeric(Opcode))
-				{
-					Type Inferred = Type::Float;
-					bool bOperand = false;
-					const auto Merge = [&](Type Value) {
-						bOperand = true;
-						if (Value > Type::Float4 || (Value != Type::Float && Inferred != Type::Float && Value != Inferred)) bValid = false;
-						if (Value != Type::Float) Inferred = Value;
-					};
-					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
-						if (Effective(Operand).IsConnected()) Merge(Resolve(Effective(Operand)));
-						else if (const auto* Numeric = E->FindNumericInput(Operand); Numeric && EffectiveNumeric(*Numeric).UseConstant)
-						{
-							const auto& Values = EffectiveNumeric(*Numeric).Constant;
-							// Uniform defaults are width-independent; retain authored components otherwise.
-							if (Values.size() > 1 && !std::ranges::all_of(Values, [&](float V) { return V == Values.front(); }))
-								Merge(static_cast<Type>(Values.size() - 1));
-						}
-					});
-					if (bOperand) Result = Inferred;
-					if (!FindMaterialExpressionAuthoringShape(E->GetClass(), Result)) bValid = false;
-					if (AuthoredType && *AuthoredType != Result) Write(*E, *AuthoredType, Result);
-					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
-						if (auto* Numeric = E->FindNumericInput(Operand))
-						{
-							const auto& Values = EffectiveNumeric(*Numeric).Constant;
-							if (Values.size() > 1 && Values.size() != static_cast<size_t>(Result) + 1
-								&& std::ranges::all_of(Values, [&](float V) { return V == Values.front(); })) { Write(*E, Numeric->Constant, std::vector<float>{Values.front()}); }
-						}
-					});
-				}
-				if (Result != PreviousType) ChangedTypes.insert(E);
-				else if (!ForcedOutputs.contains(E) && (IsMaterialAdaptiveNumeric(Opcode) || MIR::Matches(Opcode, MIR::EAuthoring::AppendVector)))
-					ChangedTypes.erase(E);
-				Active.erase(E);
-				Resolved.emplace(E, Result);
-				return Result;
-			};
-			for (const auto& E : Nodes)
-			{
-				if (!Affected.contains(E.Get())) continue;
-				const auto Opcode = E->GetCreationInfo().Instruction;
-				if (Opcode && (IsMaterialAdaptiveNumeric(*Opcode) || MIR::Matches(*Opcode, MIR::EAuthoring::AppendVector))) Resolve({E.Get()});
-			}
-			return bValid;
-		}
-
 		namespace
 		{
-			struct FInferredNumericEdits
-			{
-				std::vector<DMaterialExpression*> Objects;
-				std::vector<std::pair<EMaterialProgramValueType*, EMaterialProgramValueType>> Widths;
-				std::vector<std::pair<std::vector<float>*, std::vector<float>>> Defaults;
-
-				template<class T>
-				auto Add(DMaterialExpression& Expression, T& Field, T Value) -> void
-				{
-					Objects.push_back(&Expression);
-					if constexpr (std::is_same_v<T, EMaterialProgramValueType>) Widths.emplace_back(&Field, Value);
-					else Defaults.emplace_back(&Field, std::move(Value));
-				}
-
-				auto Write() -> void
-				{
-					for (const auto& [Field, Width] : Widths) *Field = Width;
-					for (auto& [Field, Default] : Defaults) *Field = std::move(Default);
-				}
-			};
-
-			auto InferStructuralEdit(DObject& Owner, const FMaterialExpressionCollection& Collection,
-				const FProposedLinks& Links, const FProposedNumerics& Numerics, const FProposedCallOutputs& Outputs) -> FInferredNumericEdits
-			{
-				const auto& Current = FMaterialExpressionEditing::GetExpressions(Owner);
-				std::unordered_set<DMaterialExpression*> Live;
-				for (const auto& Expression : Current) Live.insert(Expression.Get());
-				std::vector<DMaterialExpression*> Seeds, ChangedOutputs;
-				for (const auto& Expression : Collection.Expressions)
-				{
-					if (!Live.contains(Expression.Get()))
-					{
-						Seeds.push_back(Expression.Get());
-						ChangedOutputs.push_back(Expression.Get());
-						continue;
-					}
-					bool bInputChanged = false;
-					VisitStoredMaterialInputs(*Expression, [&](const FMaterialExpressionInput& Input) {
-						bInputChanged |= Links.contains(&Input);
-						if (!Numerics.empty())
-							bInputChanged |= Numerics.contains(Expression->FindNumericInput(Input));
-					});
-					if (bInputChanged) Seeds.push_back(Expression.Get());
-				}
-
-				FInferredNumericEdits Inferred;
-				uint32 Count = 0;
-				if (!Seeds.empty())
-					InferNumericTypes(Collection.Expressions, Count, Seeds, ChangedOutputs,
-						[&](DMaterialExpression& Expression, auto& Field, auto Value) {
-							if (Live.contains(&Expression)) Inferred.Add(Expression, Field, std::move(Value));
-							else Field = std::move(Value);
-						}, Links, Numerics, {}, Outputs);
-				return Inferred;
-			}
-
 			struct FGraphStructureWrite
 			{
 				std::vector<DObject*> Objects;
@@ -262,8 +69,7 @@ namespace Durin::MaterialEditor
 			};
 
 			auto PrepareStructureWrite(DObject& Owner, const FMaterialExpressionCollection& Collection, const FMaterialRootInputs* Root,
-				FProposedLinks& Links, FProposedCallOutputs& CallOutputs, FProposedNumerics& Numerics,
-				const FInferredNumericEdits& Inferred) -> FGraphStructureWrite
+				FProposedLinks& Links, FProposedCallOutputs& CallOutputs, FProposedNumerics& Numerics) -> FGraphStructureWrite
 			{
 				FGraphStructureWrite Write;
 				const auto& Current = FMaterialExpressionEditing::GetExpressions(Owner);
@@ -271,7 +77,6 @@ namespace Durin::MaterialEditor
 				Write.bRootChanged = Root && *Root != Cast<DMaterial>(&Owner)->CaptureRootInputs();
 				if (Write.bMembershipChanged || Write.bRootChanged) Write.Objects.push_back(&FMaterialExpressionEditing::GetCollectionOwner(Owner));
 				if (Root && Root->bUseMaterialAttributes != Cast<DMaterial>(&Owner)->UsesMaterialAttributes()) Write.Objects.push_back(&Owner);
-				Write.Objects.insert(Write.Objects.end(), Inferred.Objects.begin(), Inferred.Objects.end());
 				std::unordered_set<DMaterialExpression*> Live;
 				for (const auto& Expression : Current) Live.insert(Expression.Get());
 				std::erase_if(Links, [](const auto& Entry) { return *Entry.first == Entry.second; });
@@ -319,38 +124,27 @@ namespace Durin::MaterialEditor
 			FProposedCallOutputs CallOutputs, FProposedNumerics Numerics, const std::function<void()>& ApplyInputDefault) -> FMaterialGraphCommandResult
 		{
 			if (auto Valid = ValidateStructuralEdit(Owner, Collection, Root, Links); !Valid) return Valid;
-			auto Inferred = InferStructuralEdit(Owner, Collection, Links, Numerics, CallOutputs);
-			auto Write = PrepareStructureWrite(Owner, Collection, Root, Links, CallOutputs, Numerics, Inferred);
+			auto Write = PrepareStructureWrite(Owner, Collection, Root, Links, CallOutputs, Numerics);
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
 			return RecordGraphEdit(Owner, Recording, std::move(Description), Write.Objects, [&] {
 				WriteExpressionInputs(Links, Numerics);
 				if (ApplyInputDefault) ApplyInputDefault();
 				WriteCallOutputs(CallOutputs);
-				Inferred.Write();
 				Write.Apply(Owner, Collection, Root);
 			});
 		}
 
 		auto EditExpressionInputs(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 			std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
-			const FProposedLinks& Links, const FProposedNumerics& Numerics,
-			std::map<DMaterialExpression*, EMaterialProgramValueType> KnownOutputs, uint32* InferredCount,
+			const FProposedLinks& Links,
 			FProposedCallOutputs CallOutputs) -> FMaterialGraphCommandResult
 		{
 			if (auto Valid = ValidateGraphEdit(Owner, Links); !Valid) return Valid;
-			FInferredNumericEdits Inferred;
-			uint32 Count = 0;
-			InferNumericTypes(FMaterialExpressionEditing::GetExpressions(Owner), Count, Objects, {},
-				[&](DMaterialExpression& Object, auto& Field, auto Value) { Inferred.Add(Object, Field, std::move(Value)); },
-				Links, Numerics, std::move(KnownOutputs), CallOutputs);
-			if (InferredCount) *InferredCount = Count;
 			std::vector<DObject*> Participants(Objects.begin(), Objects.end());
-			Participants.insert(Participants.end(), Inferred.Objects.begin(), Inferred.Objects.end());
 			CollectCallOutputEdits(CallOutputs, Participants);
 			return RecordGraphEdit(Owner, Recording, std::move(Description), Participants, [&] {
 				WriteCallOutputs(CallOutputs);
 				Apply();
-				Inferred.Write();
 			});
 		}
 
@@ -375,7 +169,6 @@ namespace Durin::MaterialEditor
 			if (auto Valid = ValidateStructuralEdit(Owner, Candidate, Root ? &*Root : nullptr, Links, Shared ? &*Shared : nullptr); !Valid)
 				return Valid;
 
-			auto Inferred = InferStructuralEdit(Owner, Candidate, Links, {}, {});
 			std::vector<std::pair<FProperty*, uint32>> Fields;
 			if (Existing->GetClass() == Replacement.GetClass())
 			{
@@ -414,7 +207,7 @@ namespace Durin::MaterialEditor
 
 			FProposedCallOutputs Outputs;
 			FProposedNumerics Numerics;
-			auto Write = PrepareStructureWrite(Owner, Candidate, Root ? &*Root : nullptr, Links, Outputs, Numerics, Inferred);
+			auto Write = PrepareStructureWrite(Owner, Candidate, Root ? &*Root : nullptr, Links, Outputs, Numerics);
 			if (!Fields.empty()) Write.Objects.push_back(Existing);
 			Write.Objects.insert(Write.Objects.end(), Peers.begin(), Peers.end());
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
@@ -423,7 +216,6 @@ namespace Durin::MaterialEditor
 					require(Field->CopyAssignValue(Field->GetValuePtr(Existing, Index), Field->GetValuePtr(&Replacement, Index)));
 				WriteExpressionInputs(Links, Numerics);
 				for (auto* Peer : Peers) require(Cast<DMaterialExpressionParameter>(Peer)->SetParameterDefinition(*Shared));
-				Inferred.Write();
 				Write.Apply(Owner, Candidate, Root ? &*Root : nullptr);
 			});
 		}
@@ -565,7 +357,7 @@ namespace Durin::MaterialEditor
 		if (const auto* Input = FindInputPin(static_cast<uint32>(Property) + 1)) return Graph->GetSchema().CanCreateConnection(Output, Input);
 		const auto SourceType = Output->GetOwningNode()->GetView().Outputs[Output->DisplayIndex].Type;
 		const auto Type = GetMaterialSurfaceOutputType(Property);
-		const bool Compatible = SourceType == Type || (MaterialInputAllowsValidCast(MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Property))
+		const bool Compatible = SourceType == Type || (MaterialAttributeAllowsImplicitCast(Property)
 			&& FMaterialGraphSchema::AcceptsPort(Type, SourceType));
 		return CheckConnection(*Output, *this, Compatible, nullptr);
 	}
@@ -820,7 +612,7 @@ namespace Durin::MaterialEditor
 				if (Previous == Connection) return false;
 				if (Target)
 					return ConnectionCommitChanged(EditExpressionInputs(*Owner, Recording, "Connect Graph Input", {&Node},
-						[&] { *Target = Connection; }, {{Target, Connection}}, {}, {}, nullptr, std::move(Outputs)), OutError);
+						[&] { *Target = Connection; }, {{Target, Connection}}, std::move(Outputs)), OutError);
 
 				const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
 				if (Upstream && !std::ranges::contains(Members, Upstream, [](const auto& Member) { return Member.Get(); }))

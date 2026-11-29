@@ -4,6 +4,11 @@
 
 namespace Durin
 {
+	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationName() const -> std::string_view { return GetDisplayName(); }
+	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationDescription() const -> std::string_view { return "Sets the pixel inputs for the Single Layer Water shading model."; }
+	auto DMaterialExpressionSingleLayerWaterOutput::GetMenuCategory() const -> std::string_view { return "Surface"; }
+	auto DMaterialExpressionSingleLayerWaterOutput::GetKeywords() const -> std::string_view { return "water refraction volume"; }
+
 	auto DMaterialExpressionSingleLayerWaterOutput::GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&
 	{
 		using T = EMaterialProgramValueType;

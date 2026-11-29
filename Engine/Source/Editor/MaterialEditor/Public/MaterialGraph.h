@@ -13,7 +13,6 @@
 namespace Durin
 {
 	class FEditorTransactionAdmission;
-	struct FMaterialExpressionAuthoringShape;
 }
 
 namespace Durin::MaterialEditor
@@ -76,6 +75,7 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto SetConstantValue(const FMaterialParameterValue& Value,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
+		MATERIALEDITOR_API auto SetTextureDimension(EMaterialTextureDimension Dimension, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto SetComponentMask(std::array<bool, 4> Channels, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse;
 		MATERIALEDITOR_API auto SetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin& Output,
@@ -95,7 +95,7 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API virtual auto ReconstructNode() -> void;
 	protected:
 		friend class DMaterialGraph;
-		MATERIALEDITOR_API virtual auto CreateInputPins(const FMaterialExpressionAuthoringShape* Shape) -> void;
+		MATERIALEDITOR_API virtual auto CreateInputPins() -> void;
 		MATERIALEDITOR_API virtual auto CreateOutputPins() -> void;
 		FMaterialGraphNodeView View;
 	private:
@@ -108,7 +108,7 @@ namespace Durin::MaterialEditor
 		auto ResolveInputGraph(const FMaterialGraphPin* Pin) const -> DMaterialGraph*;
 		friend class DMaterialGraphNode_Root;
 		auto Refresh(DMaterialExpression* Expression, size_t Ordinal) -> void;
-		auto CreatePins(const FMaterialExpressionAuthoringShape* Shape) -> void;
+		auto CreatePins() -> void;
 	};
 
 	DCLASS(NoClassDefaultObject)
@@ -118,7 +118,7 @@ namespace Durin::MaterialEditor
 	public:
 		explicit DMaterialGraphNode_Root(const FObjectInitializer& Initializer) : DMaterialGraphNode(Initializer) {}
 	protected:
-		MATERIALEDITOR_API auto CreateInputPins(const FMaterialExpressionAuthoringShape* Shape) -> void override;
+		MATERIALEDITOR_API auto CreateInputPins() -> void override;
 		auto CreateOutputPins() -> void override {}
 	private:
 		friend class DMaterialGraph;
@@ -195,7 +195,7 @@ namespace Durin::MaterialEditor
 		friend struct FMaterialGraphCreationAction;
 		auto GetCreatedNode(const FGuid& Id) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		auto GetCreatedNodes(std::span<const FGuid> Ids) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
-		auto CreateCatalogNode(const FMaterialGraphCatalogEntry& Entry, int32 X, int32 Y,
+		auto CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
 			const FMaterialGraphPin* Source, const FEditorTransactionAdmission& Recording, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		auto CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
 			std::vector<FMaterialGraphNodePresentation>& Positions, std::string* OutError) const -> bool;

@@ -26,6 +26,35 @@
 
 namespace Durin
 {
+	auto FMaterialExpressionInputInfo::GetCatalogName() const -> std::string_view
+	{
+		if (!CatalogAlias.empty()) return CatalogAlias;
+		return Name.empty() ? "Value" : Name;
+	}
+
+	auto FMaterialExpressionInputInfo::AcceptsType(EMaterialProgramValueType Source) const -> bool
+	{
+		const auto Declared = MaterialPins::FTypes(AcceptedTypes | (Type ? MaterialPins::Type(*Type) : 0));
+		if (Declared & MaterialPins::Type(Source)) return true;
+		if (!bAllowImplicitCast || !std::has_single_bit(Declared)) return false;
+		return CanValidCast(Source, EMaterialProgramValueType(std::countr_zero(Declared)));
+	}
+
+	auto FMaterialExpressionInputInfo::GetAcceptedValueTypes() const -> std::vector<EMaterialProgramValueType>
+	{
+		std::vector<EMaterialProgramValueType> Types;
+		auto Preferred = Type;
+		if (!Preferred && std::has_single_bit(AcceptedTypes))
+			Preferred = EMaterialProgramValueType(std::countr_zero(AcceptedTypes));
+		if (Preferred) Types.push_back(*Preferred);
+		for (uint8 Value = 0; Value <= uint8(EMaterialProgramValueType::StaticBool); ++Value)
+		{
+			const auto Source = EMaterialProgramValueType(Value);
+			if (Source != Preferred && AcceptsType(Source)) Types.push_back(Source);
+		}
+		return Types;
+	}
+
 	auto DMaterialExpression::IsAllowedIn(const DObject* MaterialOrFunction) const -> bool
 	{
 		return Cast<DMaterial>(MaterialOrFunction) || Cast<DMaterialFunction>(MaterialOrFunction);

@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionConstant.gen.h"
 
@@ -17,12 +16,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionScalarConstant(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
-				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
-				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		DPROPERTY(Edit)
 		float Value = 0.0f;
@@ -39,12 +41,16 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionVector2Constant(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
-				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
-				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float2};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY(Edit)
 		FVector2 Value{0.0};
@@ -61,12 +67,16 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionVector3Constant(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
-				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
-				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float3};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY(Edit)
 		FVector3 Value{0.0};
@@ -86,12 +96,16 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionVector4Constant(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
-				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
-				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float4};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float4);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY(Edit)
 		FVector4 Value{0.0};

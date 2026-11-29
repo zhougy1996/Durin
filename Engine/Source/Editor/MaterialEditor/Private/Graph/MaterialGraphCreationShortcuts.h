@@ -17,28 +17,27 @@ namespace Durin::MaterialEditor
 	{
 		ImGuiKey Key;
 		DClass* (*GetExpressionClass)();
-		EMaterialProgramValueType Type;
 		const char* Hint;
 	};
 
 	inline constexpr FMaterialGraphCreationShortcut MaterialGraphCreationShortcuts[] = {
-		{ImGuiKey_1, &DMaterialExpressionScalarConstant::StaticClass, EMaterialProgramValueType::Float, "1 + LMB"},
-		{ImGuiKey_2, &DMaterialExpressionVector2Constant::StaticClass, EMaterialProgramValueType::Float2, "2 + LMB"},
-		{ImGuiKey_3, &DMaterialExpressionVector3Constant::StaticClass, EMaterialProgramValueType::Float3, "3 + LMB"},
-		{ImGuiKey_4, &DMaterialExpressionVector4Constant::StaticClass, EMaterialProgramValueType::Float4, "4 + LMB"},
-		{ImGuiKey_A, &DMaterialExpressionAdd::StaticClass, EMaterialProgramValueType::Float, "A + LMB"},
-		{ImGuiKey_M, &DMaterialExpressionMultiply::StaticClass, EMaterialProgramValueType::Float, "M + LMB"},
-		{ImGuiKey_L, &DMaterialExpressionLerp::StaticClass, EMaterialProgramValueType::Float, "L + LMB"},
-		{ImGuiKey_U, &DMaterialExpressionTextureCoordinates::StaticClass, EMaterialProgramValueType::Float2, "U + LMB"},
-		{ImGuiKey_S, &DMaterialExpressionScalarParameter::StaticClass, EMaterialProgramValueType::Float, "S + LMB"},
-		{ImGuiKey_V, &DMaterialExpressionVector4Parameter::StaticClass, EMaterialProgramValueType::Float4, "V + LMB"},
-		{ImGuiKey_T, &DMaterialExpressionTextureSampleParameter2D::StaticClass, EMaterialProgramValueType::Float4, "T + LMB"},
+		{ImGuiKey_1, &DMaterialExpressionScalarConstant::StaticClass, "1 + LMB"},
+		{ImGuiKey_2, &DMaterialExpressionVector2Constant::StaticClass, "2 + LMB"},
+		{ImGuiKey_3, &DMaterialExpressionVector3Constant::StaticClass, "3 + LMB"},
+		{ImGuiKey_4, &DMaterialExpressionVector4Constant::StaticClass, "4 + LMB"},
+		{ImGuiKey_A, &DMaterialExpressionAdd::StaticClass, "A + LMB"},
+		{ImGuiKey_M, &DMaterialExpressionMultiply::StaticClass, "M + LMB"},
+		{ImGuiKey_L, &DMaterialExpressionLerp::StaticClass, "L + LMB"},
+		{ImGuiKey_U, &DMaterialExpressionTextureCoordinates::StaticClass, "U + LMB"},
+		{ImGuiKey_S, &DMaterialExpressionScalarParameter::StaticClass, "S + LMB"},
+		{ImGuiKey_V, &DMaterialExpressionVector4Parameter::StaticClass, "V + LMB"},
+		{ImGuiKey_T, &DMaterialExpressionTextureSampleParameter2D::StaticClass, "T + LMB"},
 	};
 
 	inline auto GetCreationShortcutHint(const FMaterialGraphCatalogEntry& Entry) -> const char*
 	{
 		for (const auto& Shortcut : MaterialGraphCreationShortcuts)
-			if (Entry.ExpressionClass == Shortcut.GetExpressionClass() && (Entry.IsAdaptiveNumeric() || Entry.ResultType == Shortcut.Type))
+			if (Entry.ExpressionClass == Shortcut.GetExpressionClass())
 				return Shortcut.Key >= ImGuiKey_1 && Shortcut.Key <= ImGuiKey_4 ? "1/2/3/4 + LMB" : Shortcut.Hint;
 		return "";
 	}

@@ -4,30 +4,24 @@
 
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionVector.gen.h"
 
 namespace Durin
 {
-	// Owns only the inputs and width required by Normalize.
 	DCLASS()
-	class DMaterialExpressionNormalize : public DMaterialExpressionNumeric
+	class DMaterialExpressionNormalize : public DMaterialExpressionOperandArithmetic
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionNormalize(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, .Name = "Normalize",
-				.Description = "Returns a unit-length vector or one for a scalar input.",
-				.Category = "Math", .PaletteDefault = EMaterialProgramValueType::Float2};
+			return GetNumericInputInfo(Index, {}, MaterialPins::Numeric, false);
 		}
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
-
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialExpressionInput VectorInput;
@@ -43,15 +37,17 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionDot(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, .Name = "Dot Product",
-				.Description = "Returns the dot product using the width of A.",
-				.Category = "Math"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"A", "B"});
+			return GetNumericInputInfo(Index, {"A", "B"}, MaterialPins::Numeric, false);
 		}
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -67,15 +63,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionCross(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, .Name = "Cross Product",
-				.Description = "Returns the cross product using a Float3 input A.",
-				.Category = "Math"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"A", "B"});
+			auto Input = GetNumericInputInfo(Index, {"A", "B"}, MaterialPins::Float3, false);
+			if (Index == 1) Input.AcceptedTypes = MaterialPins::Numeric;
+			return Input;
 		}
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -91,12 +91,18 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionLength(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, .Name = "Length",
-				.Description = "Returns the magnitude of a scalar or vector.",
-				.Category = "Math"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
+#endif
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {}, MaterialPins::Numeric, false);
+		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
@@ -109,15 +115,17 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionDistance(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, .Name = "Distance",
-				.Description = "Returns the distance between numeric values.",
-				.Category = "Math"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"A", "B"});
+			return GetNumericInputInfo(Index, {"A", "B"}, MaterialPins::Numeric, false);
 		}
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -134,15 +142,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionMakeVector2(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat2}, .Name = "Make Vector",
-				.Description = "Combines scalar inputs into a vector.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"X", "Y"});
+			return GetNumericInputInfo(Index, {"X", "Y"}, MaterialPins::Float, true);
 		}
 
 		DPROPERTY()
@@ -163,15 +175,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionMakeVector3(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat3}, .Name = "Make Vector",
-				.Description = "Combines scalar inputs into a vector.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"X", "Y", "Z"});
+			return GetNumericInputInfo(Index, {"X", "Y", "Z"}, MaterialPins::Float, true);
 		}
 
 		DPROPERTY()
@@ -195,15 +211,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionMakeVector4(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat4}, .Name = "Make Vector",
-				.Description = "Combines scalar inputs into a vector.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float4);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"X", "Y", "Z", "W"});
+			return GetNumericInputInfo(Index, {"X", "Y", "Z", "W"}, MaterialPins::Float, true);
 		}
 
 		DPROPERTY()
@@ -230,12 +250,20 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSplat2(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat2}, .Name = "Splat",
-				.Description = "Replicates a scalar across vector components.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
+#endif
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {}, MaterialPins::Float, true);
+		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
@@ -252,12 +280,20 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSplat3(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat3}, .Name = "Splat",
-				.Description = "Replicates a scalar across vector components.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {}, MaterialPins::Float, true);
+		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
@@ -274,12 +310,20 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSplat4(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat4}, .Name = "Splat",
-				.Description = "Replicates a scalar across vector components.",
-				.Category = "Channels", .bShowInPalette = false};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float4);
 		}
+#endif
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {}, MaterialPins::Float, true);
+		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto IsShownInPalette() const -> bool override { return false; }
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
@@ -296,15 +340,18 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionBlendNormalsRNM(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}}, .Name = "Blend Normals RNM",
-				.Description = "Blends two tangent-space normals with RNM.",
-				.Category = "Textures"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"Base", "Detail"});
+			return GetNumericInputInfo(Index, {"Base", "Detail"}, MaterialPins::Float3, false);
 		}
 
 		DPROPERTY()
@@ -325,16 +372,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionAppendVector(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::AppendVector}, .Name = "Append Vector",
-				.Description = "Concatenates A and B; output width follows the inputs (up to four components).",
-				.Category = "Channels", .PaletteDefault = EMaterialProgramValueType::Float2,
-				.bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"A", "B"});
+			return GetNumericInputInfo(Index, {"A", "B"}, Index == 0 ? MaterialPins::Numeric : MaterialPins::FloatThroughFloat3, true);
 		}
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -354,12 +397,10 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionComponentMask(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::FSwizzle{}}, .Name = "Component Mask",
-				.Description = "Selects channels in RGBA order.", .Category = "Channels",
-				.PaletteDefault = EMaterialProgramValueType::Float, .SearchKeywords = "truncate", .bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		ENGINE_API auto GetKeywords() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 		DPROPERTY()
@@ -382,8 +423,9 @@ namespace Durin
 			SetChannels({true, Width >= Type::Float2, Width >= Type::Float3, Width == Type::Float4});
 		}
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-	protected:
-		ENGINE_API auto GetNumericResultType(const MIR::FInstruction&) const -> std::optional<EMaterialProgramValueType> override;
+	#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
+#endif
 	};
 
 }

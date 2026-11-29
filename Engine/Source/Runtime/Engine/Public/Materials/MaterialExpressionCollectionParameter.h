@@ -4,7 +4,6 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionCollectionParameter.gen.h"
 
@@ -19,12 +18,10 @@ namespace Durin
 		explicit DMaterialExpressionCollectionParameter(
 			const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::FCollectionParameter{}}, .Name = "Collection Parameter",
-				.Description = "Reads a numeric value from a material parameter collection in the current world.",
-				.Category = "Parameters", .bRequiresAsset = true, .bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto RequiresAssetForCreation() const -> bool override { return true; }
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif

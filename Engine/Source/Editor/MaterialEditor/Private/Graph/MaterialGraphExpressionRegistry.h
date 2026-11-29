@@ -10,7 +10,12 @@ namespace Durin::MaterialEditor
 {
 	inline auto CanCreateMaterialExpressionDirectly(const FMaterialExpressionDescription& Description) -> bool
 	{
-		return Description.bRegisterForEditorCreation && !Description.bRequiresAsset && !Description.Shapes.empty();
+		return Description.bRegisterForEditorCreation && !Description.bRequiresAsset;
+	}
+
+	inline auto AcceptsCreationSource(const DMaterialExpression& Default, EMaterialProgramValueType Source) -> bool
+	{
+		return Default.GetAuthoredInputCount() && Default.GetInputInfo(0).AcceptsType(Source);
 	}
 
 	MATERIALEDITOR_API auto NewRegisteredMaterialExpression(DClass* Class) -> DMaterialExpression*;

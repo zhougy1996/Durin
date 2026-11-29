@@ -6,7 +6,6 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialFunctionTypes.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionFunctionCall.gen.h"
 
@@ -40,12 +39,10 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionFunctionCall(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionCall}, .Name = "Function Call",
-				.Description = "Evaluates a material function with its bound inputs.", .Category = "Functions",
-				.bRequiresAsset = true, .bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto RequiresAssetForCreation() const -> bool override { return true; }
 
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA

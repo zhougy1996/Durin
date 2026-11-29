@@ -1,3 +1,5 @@
+#include "Materials/MaterialExpressionMaterialAttributes.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "MaterialExpressionParameters.h"
@@ -17,6 +19,7 @@
 namespace Durin::MaterialEditor
 {
 	using namespace GraphEditInternals;
+
 
 	namespace
 	{
@@ -102,7 +105,7 @@ namespace Durin::MaterialEditor
 			if (Result.Scalar) return Result;
 			Result.Numeric = Expression->FindNumericInput(*Result.Source);
 			Result.Default = Result.Numeric ? &Result.Numeric->Constant : nullptr;
-			if (Result.Numeric) Result.Inherited = GetExpressionInputFallback(*Expression, static_cast<int32>(Index));
+			if (Result.Numeric) Result.Inherited = GetMaterialExpressionInputFallback(*Expression, static_cast<int32>(Index));
 			return Result;
 		}
 
@@ -201,7 +204,7 @@ namespace Durin::MaterialEditor
 				auto Next = *Input.Numeric;
 				Next.UseConstant = Enabled;
 				return EditExpressionInputs(*Owner, Recording, Enabled ? "Enable Input Constant" : "Use Definition Default", {Expression},
-					[&] { *Input.Numeric = std::move(Next); }, {}, {{Input.Numeric, Next}});
+					[&] { *Input.Numeric = std::move(Next); });
 			});
 		}
 
@@ -225,9 +228,9 @@ namespace Durin::MaterialEditor
 					Components.assign(Values.begin(), Values.begin() + static_cast<uint32>(Value.Type) + 1);
 				}
 				else if (Value.Kind != EMaterialInputDefaultKind::None) return RejectCommand("The input default is not numeric.");
-				if (Input.Scalar && Components.size() > 1)
+				if (Components.size() > 1 && (Input.Scalar || UsesVectorConstantNodes(Expression)))
 				{
-					if (CanBroadcastScalar(Components)) Components.resize(1);
+					if (Input.Scalar && CanBroadcastScalar(Components)) Components.resize(1);
 					else
 					{
 						if (Input.Source->IsConnected()) return RejectCommand("Disconnect this input before assigning a vector constant.");
@@ -268,7 +271,7 @@ namespace Durin::MaterialEditor
 				if (Components.empty()) Next.UseConstant = false;
 				else Next.SetConstant(Components);
 				return EditExpressionInputs(*Owner, Recording, "Edit Input Default", {Expression},
-					[&] { *Input.Numeric = std::move(Next); }, {}, {{Input.Numeric, Next}});
+					[&] { *Input.Numeric = std::move(Next); });
 			});
 		}
 
@@ -322,9 +325,9 @@ namespace Durin::MaterialEditor
 				else if (Input.Default.Kind != EMaterialFunctionDefaultKind::None)
 					return std::unexpected(RejectCommand("Override the inherited function default with a constant first."));
 			}
-			if (MIR::Matches(View.Node.Instruction, MIR::FMakeMaterialAttributes{}))
+			if (View.Node.ExpressionClass == DMaterialExpressionMakeMaterialAttributes::StaticClass())
 				Literal = FMaterialAttributeDefinitionMap::GetDefinitions()[Input.InputIndex].DefaultValue;
-			if (MIR::Matches(View.Node.Instruction, MIR::EAuthoring::SetMaterialAttributes) && Input.InputIndex != 0)
+			if (View.Node.ExpressionClass == DMaterialExpressionSetMaterialAttributes::StaticClass() && Input.InputIndex != 0)
 				return std::unexpected(RejectCommand("An unconnected attribute inherits its value from the incoming surface."));
 			if (Input.bSupportsConstant && !Input.bUseConstant && View.Node.IsSampleUVInput(Input.InputIndex))
 				return std::unexpected(RejectCommand("Enable a constant before promoting an inherited input."));
@@ -426,22 +429,25 @@ namespace Durin::MaterialEditor
 				return RejectCommand("The source expression is unavailable.");
 			auto Value = ReadConstant(Source);
 			if (Value.empty()) return RejectCommand("Only numeric constants can be inlined; parameter exposure remains an explicit node.");
+			if (Value.size() > 1 && UsesVectorConstantNodes(Expression))
+				return RejectCommand("Keep the vector constant connected to this input.");
 			if (Input.Scalar && Value.size() > 1)
 			{
 				if (!CanBroadcastScalar(Value)) return RejectCommand("This input needs a vector constant node for distinct components.");
+				const bool UsesOperandWidth = Cast<DMaterialExpressionOperandArithmetic>(Expression) != nullptr;
 				bool HasOtherOperand = false;
 				bool PreservesWidth = false;
 				for (uint32 Slot = 0; Slot < Expression->GetAuthoredInputCount(); ++Slot)
 				{
-					if (Slot == InputView.InputIndex || !Expression->GetInputInfo(Slot).bActive
-						|| (Slot == 2 && MIR::Matches(Expression->GetCreationInfo().Instruction, MIR::EOperator::Lerp))) continue;
+					if (Slot == InputView.InputIndex || !Expression->GetInputInfo(Slot).bActive) continue;
 					const auto* Other = Expression->GetInput(Slot);
 					if (!Other || !Other->IsConnected()) continue;
 					HasOtherOperand = true;
 					const auto Pin = FindExpressionOutputPin(*Other->Expression, Other->OutputIndex);
-					if (Pin && Pin->Output.Type == static_cast<EMaterialProgramValueType>(Value.size() - 1)) PreservesWidth = true;
+					if (Pin && (Pin->Output.Type == static_cast<EMaterialProgramValueType>(Value.size() - 1)
+						|| (UsesOperandWidth && Pin->Output.Type <= EMaterialProgramValueType::Float4 && size_t(Pin->Output.Type) + 1 >= Value.size()))) PreservesWidth = true;
 				}
-				if (HasOtherOperand && !PreservesWidth) return RejectCommand("Keep the vector constant connected to preserve the result width.");
+				if ((UsesOperandWidth || HasOtherOperand) && !PreservesWidth) return RejectCommand("Keep the vector constant connected to preserve the result width.");
 				Value.resize(1);
 			}
 			const auto* LiveLink = Root ? nullptr : FindInput(Expression, GetExpressionInputKey(InputView)).Source;

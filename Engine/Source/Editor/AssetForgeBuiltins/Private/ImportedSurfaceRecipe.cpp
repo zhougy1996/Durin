@@ -100,7 +100,7 @@ namespace Durin::AssetForge::Builtins
 			{
 				const auto Factor = Parameter(I, Kind::Value);
 				auto* Product = Builder.Add<DMaterialExpressionMultiply>(I, PositionX(), static_cast<int32>(I) * 300);
-				Product->ResultType = ValueType; Product->A = Output; Product->B = Factor;
+				Product->A = Output; Product->B = Factor;
 				Output = {Product};
 			}
 			Result.CanonicalKey += "s" + std::to_string(Group) + "," + std::to_string(Sample.OutputIndex) +

@@ -15,7 +15,7 @@
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Misc/UnifiedError.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "MaterialGraph.h"
 #include "MaterialGraphEditInternals.h"
@@ -71,11 +71,7 @@ namespace Durin::MaterialEditor
 			const auto* Default = Cast<DMaterialExpression>(Class->GetDefaultObject());
 			if (!Default || !Default->IsAllowedIn(&Owner)) return false;
 			if (!Source) return true;
-			if (Entry->AcceptedInputTypes.empty()) return false;
-			if (Accepts(Entry->AcceptedInputTypes.front(), *Source)) return true;
-			if (!Entry->IsAdaptiveNumeric()) return false;
-			const auto* Inferred = FindMaterialExpressionAuthoringShape(Class, *Source);
-			return Inferred && Inferred->bAcceptsResultTypeOnFirstInput;
+			return AcceptsCreationSource(*Default, *Source);
 		}
 		if (const auto* Port = std::get_if<FMaterialGraphPortCreation>(&Action.Payload))
 			return HasFunctionPorts() && Port->Type <= EMaterialProgramValueType::MaterialAttributes
@@ -117,7 +113,7 @@ namespace Durin::MaterialEditor
 			if (!Graph.GetSchema().AllowsCreation(*Owner, *this, SourceType))
 				return std::unexpected(RejectCommand("This action is not compatible with the graph or source output."));
 			if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Payload))
-				return Graph.CreateCatalogNode(*Entry, X, Y, Pin, Recording, AuxiliaryNodes);
+				return Graph.CreateCatalogNode(Entry->ExpressionClass, X, Y, Pin, Recording, AuxiliaryNodes);
 			if (const auto* Spec = std::get_if<FMaterialGraphPortCreation>(&Payload))
 			{
 				const auto* Function = Cast<DMaterialFunction>(Graph.GetMaterialOrFunction());
@@ -257,16 +253,12 @@ namespace Durin::MaterialEditor
 		});
 	}
 
-	auto DMaterialGraph::CreateCatalogNode(const FMaterialGraphCatalogEntry& Entry, int32 X, int32 Y,
+	auto DMaterialGraph::CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
 		const FMaterialGraphPin* Source, const FEditorTransactionAdmission& Recording, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>
 	{
-		const auto* Description = FindMaterialExpressionDescription(Entry.ExpressionClass);
+		const auto* Description = FindMaterialExpressionDescription(ExpressionClass);
 		if (!Description || !CanCreateMaterialExpressionDirectly(*Description))
 			return std::unexpected(RejectCommand("The catalog expression class is unavailable for direct creation."));
-		const auto Shape = std::ranges::find(Description->Shapes, Entry.ResultType, &FMaterialExpressionAuthoringShape::ResultType);
-		if (Shape == Description->Shapes.end() || Entry.AcceptedInputTypes != Shape->AcceptedInputTypes
-			|| Description->Instruction != Entry.Instruction)
-			return std::unexpected(RejectCommand("The catalog expression shape is stale."));
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		FProposedCallOutputs Outputs;
 		FMaterialExpressionInput FirstInput;
@@ -282,8 +274,6 @@ namespace Durin::MaterialEditor
 				if (FirstInput.OutputIndex < 0) return std::unexpected(RejectCommand("The source output no longer exists."));
 			}
 		}
-		if (FirstInput.IsConnected() && Entry.AcceptedInputTypes.empty())
-			return std::unexpected(RejectCommand("This catalog expression has no input pin."));
 		auto MakeUniqueStaticBoolName = [&]() {
 			const std::string BaseName = "StaticBool";
 			FName Name(BaseName);
@@ -295,7 +285,7 @@ namespace Durin::MaterialEditor
 			return Name;
 		};
 		FGuid GeneratedStaticBoolId;
-		if (MIR::Matches(Entry.Instruction, MIR::EAuthoring::StaticSwitch)
+		if (ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()
 			&& !FirstInput.IsConnected())
 		{
 			TStrongObjectPtr<DMaterialExpressionStaticBool> Condition(
@@ -308,35 +298,30 @@ namespace Durin::MaterialEditor
 			SetNodeLayout(*Condition, X - 220, Y, "StaticBool");
 			Candidate.Expressions.emplace_back(Condition.Get());
 		}
-		TStrongObjectPtr<DMaterialExpression> Expression(NewRegisteredMaterialExpression(Entry.ExpressionClass));
+		TStrongObjectPtr<DMaterialExpression> Expression(NewRegisteredMaterialExpression(ExpressionClass));
 		if (!Expression) return std::unexpected(RejectCommand("The catalog expression class is unavailable."));
 		if (!Expression->IsAllowedIn(Owner.Get()))
 			return std::unexpected(RejectCommand("This expression is not supported by the graph."));
+		if (FirstInput.IsConnected() && !Expression->GetInput(0))
+			return std::unexpected(RejectCommand("This catalog expression has no input pin."));
 		Expression->Id = FGuid::NewGuid();
 		if (auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()))
 		{
 			Declaration->DeclarationId = FGuid::NewGuid();
 			Declaration->Name = MakeUniqueStaticBoolName();
 		}
-		if (auto* Type = Expression->GetAuthoredResultType()) *Type = Entry.ResultType;
-		if (auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression.Get()))
-			Mask->SelectFirstComponents(Entry.ResultType);
 		std::string DisplayName;
-		if (auto* Texture = Cast<DMaterialExpressionTextureParameter>(Expression.Get()); Texture && Entry.ResultType == EMaterialProgramValueType::TextureCube)
-			Texture->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
 		{
 			Parameter->Metadata.Id = FGuid::NewGuid();
-			const bool bTexture = Cast<DMaterialExpressionTextureParameter>(Expression.Get()) != nullptr;
-			const auto BaseName = bTexture ? std::string("TextureParameter") : std::string(GetProgramTypeName(Entry.ResultType)) + "Parameter";
+			const std::string BaseName = Cast<DMaterialExpressionTextureParameter>(Parameter) ? "TextureParameter"
+				: Parameter->GetParameterDefinition().Type == EMaterialParameterType::Vector4 ? "Float4Parameter" : "FloatParameter";
 			Parameter->Metadata.Name = FName(BaseName);
 			const auto* Material = Cast<DMaterial>(Owner.Get());
 			for (uint32 Suffix = 1; Material->FindParameterDefinition(Parameter->Metadata.Name); ++Suffix)
 				Parameter->Metadata.Name = FName(std::format("{}{}", BaseName, Suffix));
 			DisplayName = Parameter->Metadata.DisplayName = Parameter->Metadata.Name.ToString();
 		}
-		if (Entry.AcceptedInputTypes.size() != Expression->GetAuthoredInputCount())
-			return std::unexpected(RejectCommand("The catalog input shape is stale."));
 		bool bMissingRequiredInput = false;
 		if (auto* Blend = Cast<DMaterialExpressionBlendMaterialAttributes>(Expression.Get())) Blend->B = FirstInput;
 		VisitMaterialExpressionInputs(*Expression, [&](uint32 Index, FMaterialExpressionInput& Input) {

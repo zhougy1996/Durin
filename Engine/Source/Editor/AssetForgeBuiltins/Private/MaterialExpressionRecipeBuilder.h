@@ -76,20 +76,19 @@ namespace Durin::AssetForge::Builtins::Private
 			FMaterialExpressionInput Scale, FMaterialExpressionInput Offset, FMaterialExpressionInput Rotation)
 			-> FMaterialExpressionInput
 		{
-			using Type = EMaterialProgramValueType;
 			auto* Coordinates = Add<DMaterialExpressionTextureCoordinates>(Role, X, Y);
 			Coordinates->Channel = Channel;
 			FMaterialExpressionInput UV{Coordinates};
 			if (Scale.IsConnected())
 			{
 				auto* N = Add<DMaterialExpressionMultiply>(Role, X += 280, Y);
-				N->ResultType = Type::Float2; N->A = UV; N->B = Scale; UV = {N};
+				N->A = UV; N->B = Scale; UV = {N};
 			}
 			if (Rotation.IsConnected())
 			{
 				auto* Sine = Add<DMaterialExpressionSine>(Role, X, Y + 180);
 				auto* Cosine = Add<DMaterialExpressionCosine>(Role, X, Y + 360);
-				Sine->ResultType = Cosine->ResultType = Type::Float;
+
 				Sine->Input = Cosine->Input = Rotation;
 				Sine->Period = Cosine->Period = 0.f; // Imported UV rotation is in radians.
 				auto* U = Add<DMaterialExpressionComponentMask>(Role, X += 280, Y);
@@ -98,13 +97,13 @@ namespace Durin::AssetForge::Builtins::Private
 				V->SetChannels({false, true, false, false});
 				const auto Product = [&](DMaterialExpression* A, DMaterialExpression* B, int32 Row) {
 					auto* N = Add<DMaterialExpressionMultiply>(Role, X + 280, Y + Row);
-					N->ResultType = Type::Float; N->A = {A}; N->B = {B}; return FMaterialExpressionInput{N};
+					N->A = {A}; N->B = {B}; return FMaterialExpressionInput{N};
 				};
 				const auto CU = Product(Cosine, U, 0), SV = Product(Sine, V, 180);
 				const auto SU = Product(Sine, U, 360), CV = Product(Cosine, V, 540);
 				auto* RX = Add<DMaterialExpressionSubtract>(Role, X += 560, Y);
 				auto* RY = Add<DMaterialExpressionAdd>(Role, X, Y + 180);
-				RX->ResultType = RY->ResultType = Type::Float;
+
 				RX->A = CU; RX->B = SV; RY->A = SU; RY->B = CV;
 				auto* Rotated = Add<DMaterialExpressionAppendVector>(Role, X += 280, Y);
 				Rotated->A = {RX}; Rotated->B = {RY}; UV = {Rotated};
@@ -112,7 +111,7 @@ namespace Durin::AssetForge::Builtins::Private
 			if (Offset.IsConnected())
 			{
 				auto* N = Add<DMaterialExpressionAdd>(Role, X + 280, Y);
-				N->ResultType = Type::Float2; N->A = UV; N->B = Offset; UV = {N};
+				N->A = UV; N->B = Offset; UV = {N};
 			}
 			return UV;
 		}

@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialIR.h"
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -21,12 +20,10 @@ namespace Durin
 		explicit DMaterialExpressionFunctionInput(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		ENGINE_API auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool override;
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionInput}, .Name = "Function Input",
-				.Description = "Reads an input from the function signature.", .Category = "Functions",
-				.bRequiresAsset = true, .bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto RequiresAssetForCreation() const -> bool override { return true; }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
@@ -54,12 +51,10 @@ namespace Durin
 		explicit DMaterialExpressionFunctionOutput(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		ENGINE_API auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool override;
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionOutput}, .Name = "Function Output",
-				.Description = "Publishes a value through the function signature.", .Category = "Functions",
-				.bRequiresAsset = true, .bHasInstanceShape = true};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto RequiresAssetForCreation() const -> bool override { return true; }
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			if (Index == 0) return {.Name = Port.Name, .Type = Port.Type, .bAllowImplicitCast = true};

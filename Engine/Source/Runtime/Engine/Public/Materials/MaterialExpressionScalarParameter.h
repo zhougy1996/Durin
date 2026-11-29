@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionScalarParameter.gen.h"
@@ -18,12 +17,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionScalarParameter(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, .Name = "Scalar Parameter",
-				.Description = "Create a new numeric parameter exposed to material instances.",
-				.Category = "Parameters", .FixedOutputType = EMaterialProgramValueType::Float};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		DPROPERTY()
 		float DefaultValue = 0.0f;

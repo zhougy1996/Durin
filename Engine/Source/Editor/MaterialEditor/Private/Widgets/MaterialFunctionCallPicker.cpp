@@ -1,5 +1,6 @@
 #include "Widgets/MaterialFunctionCallPicker.h"
 #include "Graph/MaterialGraphValueTypes.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
 #include "MonaImGui.h"
 
 namespace Durin::MaterialEditor
@@ -8,7 +9,7 @@ namespace Durin::MaterialEditor
 		std::string& Error) -> void
 	{
 		const auto* Node = Graph.FindNode(CallId);
-		if (!Node || !MIR::Matches(Node->GetView().Node.Instruction, MIR::EAuthoring::FunctionCall)) return;
+		if (!Node || !Cast<DMaterialExpressionFunctionCall>(Node->GetMaterialExpression())) return;
 		ImGui::PushID(CallId.ToString().c_str());
 		const FMaterialGraphPin* Disconnect = nullptr;
 		for (const auto& Pin : Node->GetView().Inputs)

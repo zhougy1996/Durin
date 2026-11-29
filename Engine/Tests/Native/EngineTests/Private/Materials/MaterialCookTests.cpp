@@ -818,7 +818,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	const auto UV = Add(MIR::FInstruction{MIR::FVertexInterpolator{}}, EMaterialProgramValueType::Float2, {}, {MeshUV});
 	auto* PrimitiveData = NewObject<DMaterialExpressionPrimitiveCustomData>(nullptr, NAME_None);
 	PrimitiveData->Id = FGuid::NewGuid();
-	PrimitiveData->ResultType = EMaterialProgramValueType::Float3;
+	PrimitiveData->ComponentCount = 3;
 	PrimitiveData->DataIndex = 29;
 	Graph.Expressions.emplace_back(PrimitiveData);
 	Graph.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = Testing::MakeLink(*PrimitiveData);
@@ -826,7 +826,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float3, {}, {Sample});
 	auto* InstanceData = NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None);
 	InstanceData->Id = FGuid::NewGuid();
-	InstanceData->ResultType = EMaterialProgramValueType::Float3;
+	InstanceData->ComponentCount = 3;
 	InstanceData->DataIndex = 3;
 	Graph.Expressions.emplace_back(InstanceData);
 	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float3,
@@ -971,7 +971,7 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor)={SceneRGB};
 			if (Variant==4)
 			{
-				auto* Multiply=Add.template operator()<DMaterialExpressionMultiply>(); Multiply->ResultType=EMaterialProgramValueType::Float3;
+				auto* Multiply=Add.template operator()<DMaterialExpressionMultiply>();
 				Multiply->A={SceneRGB}; Multiply->B={RGB};
 				auto* Make = Add.template operator()<DMaterialExpressionMakeMaterialAttributes>();
 				Make->EmissiveColor = {Multiply};
@@ -992,7 +992,7 @@ TEST(FMaterialIntegratedCookTests, FinalCorpusPreservesAllocationsAndUpdatesWith
 			auto* SampleRGB=Add.template operator()<DMaterialExpressionComponentMask>();
 			SampleRGB->Input={Cube}; SampleRGB->SetChannels({true, true, true, false});
 			auto* Multiply=Add.template operator()<DMaterialExpressionMultiply>();
-			Multiply->ResultType=EMaterialProgramValueType::Float3;
+
 			Multiply->A={SampleRGB}; Multiply->B={RGB};
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor)={Multiply};
 			if (Variant==7) Outputs.Get(EMaterialProperty::MP_WorldPositionOffset)={SampleRGB};

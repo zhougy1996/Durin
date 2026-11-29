@@ -6,7 +6,7 @@
 #include "DObject/ObjectPtr.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialIR.h"
+#include "Materials/MaterialExpressionPins.h"
 
 #include "MaterialExpression.gen.h"
 
@@ -63,6 +63,12 @@ namespace Durin
 		const FMaterialFunctionPort* FunctionPort = nullptr;
 	};
 
+	inline auto SingleMaterialOutput(int32 Index, EMaterialProgramValueType Type) -> std::optional<FMaterialExpressionOutput>
+	{
+		if (Index != 0) return {};
+		return FMaterialExpressionOutput{.Name = {}, .Type = Type};
+	}
+
 	struct FMaterialExpressionInputInfo
 	{
 		std::string_view Name;
@@ -74,21 +80,11 @@ namespace Durin
 		std::span<const float> InlineDefault{};
 		// Overrides the creation catalog label while retaining the instance name.
 		std::string_view CatalogAlias{};
-	};
+		MaterialPins::FTypes AcceptedTypes = 0;
 
-	struct FMaterialExpressionCreationInfo
-	{
-		std::optional<MIR::FInstruction> Instruction;
-		std::string_view Name;
-		std::string_view Description;
-		std::string_view Category;
-		bool bRequiresAsset = false;
-		std::optional<EMaterialProgramValueType> PaletteDefault{};
-		bool bShowInPalette = true;
-		std::optional<EMaterialProgramValueType> FixedOutputType{};
-		std::string_view SearchKeywords{};
-		bool bRegisterForEditorCreation = true;
-		bool bHasInstanceShape = false;
+		ENGINE_API auto GetCatalogName() const -> std::string_view;
+		ENGINE_API auto AcceptsType(EMaterialProgramValueType Source) const -> bool;
+		ENGINE_API auto GetAcceptedValueTypes() const -> std::vector<EMaterialProgramValueType>;
 	};
 
 	// Package-internal expression identity. Family-specific state lives in derived types.
@@ -101,15 +97,16 @@ namespace Durin
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
+		virtual auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> { return {}; }
 		// A creation name opts the concrete class into reflection-based discovery.
-		virtual auto GetCreationInfo() const -> FMaterialExpressionCreationInfo { return {}; }
+		virtual auto GetCreationName() const -> std::string_view { return {}; }
+		virtual auto GetCreationDescription() const -> std::string_view { return {}; }
+		virtual auto GetMenuCategory() const -> std::string_view { return {}; }
+		virtual auto GetKeywords() const -> std::string_view { return {}; }
+		virtual auto RequiresAssetForCreation() const -> bool { return false; }
+		virtual auto IsShownInPalette() const -> bool { return true; }
+		virtual auto IsRegisteredForEditorCreation() const -> bool { return true; }
 		ENGINE_API virtual auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool;
-		// A borrowed field for transactional width edits. Each class keeps its serialized storage.
-		virtual auto GetAuthoredResultType() const -> const EMaterialProgramValueType* { return nullptr; }
-		auto GetAuthoredResultType() -> EMaterialProgramValueType*
-		{
-			return const_cast<EMaterialProgramValueType*>(std::as_const(*this).GetAuthoredResultType());
-		}
 		virtual auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo { return {}; }
 		virtual auto GetInputName(int32 Index) const -> std::string_view { return GetInputInfo(Index).Name; }
 		// Borrows the retained value and connection at the expression's stored input index.
@@ -146,17 +143,8 @@ namespace Durin
 		virtual auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 		{
 			const auto Outputs = GetOutputs();
-			if (!Outputs.empty())
-			{
-				if (Index < 0 || static_cast<size_t>(Index) >= Outputs.size()) return {};
-				return Outputs[Index];
-			}
-			if (Index != 0) return {};
-			if (const auto* Type = GetAuthoredResultType())
-				return FMaterialExpressionOutput{.Name = {}, .Type = *Type};
-			if (const auto Type = GetCreationInfo().FixedOutputType)
-				return FMaterialExpressionOutput{.Name = {}, .Type = *Type};
-			return {};
+			if (Index < 0 || static_cast<size_t>(Index) >= Outputs.size()) return {};
+			return Outputs[Index];
 		}
 		auto GetOutputValueType(int32 Index) const -> std::optional<EMaterialProgramValueType>
 		{

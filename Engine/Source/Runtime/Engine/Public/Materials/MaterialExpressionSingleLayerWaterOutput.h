@@ -34,12 +34,10 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput ColorScaleBehindWater;
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Name = GetDisplayName(),
-				.Description = "Sets the pixel inputs for the Single Layer Water shading model.",
-				.Category = "Surface", .SearchKeywords = "water refraction volume"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		ENGINE_API auto GetKeywords() const -> std::string_view override;
 		ENGINE_API static auto GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&;
 		auto GetOutputDefinition() const -> const FMaterialCustomOutputDefinition& override
 		{

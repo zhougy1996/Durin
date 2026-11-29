@@ -213,4 +213,7 @@ namespace Durin
 		-> std::span<const FMaterialSampleOutputDefinition>;
 	ENGINE_API auto FindMaterialSampleOutput(const MIR::FInstruction& Opcode, int32 OutputIndex)
 		-> const FMaterialSampleOutputDefinition*;
+	ENGINE_API auto GetMaterialNumericInputFallback(MIR::FInstruction Opcode,
+		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>;
+
 }

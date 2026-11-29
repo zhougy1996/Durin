@@ -4,7 +4,6 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionTextureCoordinates.gen.h"
 
@@ -18,17 +17,20 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTextureCoordinates(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, .Name = "Texture Coordinates",
-				.Description = "Reads a mesh UV channel as Float2. Apply transforms with upstream math nodes.",
-				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float2,
-				.SearchKeywords = "UV Channel UVChannel"};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		ENGINE_API auto GetKeywords() const -> std::string_view override;
 
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			if (Index == 0) return {.Name = "Channel", .Type = EMaterialProgramValueType::Float};
+			if (Index == 0) return {.Name = "Channel", .Type = EMaterialProgramValueType::Float, .bAllowImplicitCast = true};
 			return {};
 		}
 

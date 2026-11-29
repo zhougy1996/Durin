@@ -221,10 +221,7 @@ as the selected result.
 
 Each expression owns its integral graph-space coordinates and display label in
 the reflected `EditorLayout` field. The material retains its root coordinates.
-Material and function package loading migrates the former GUID-keyed layouts
-into the matching expressions. Sanitization keeps the first valid record and
-drops duplicate, dangling, invalid and out-of-range entries. Saving writes
-expression layouts through ordinary reflection. Read-only inspection computes
+Read-only inspection computes
 fallback positions for expressions without authored layout. The editor-only
 fields are excluded from program validation, normalized IR, compile snapshots,
 shader-map identity, derived data and the cooked DMAT payload.
@@ -303,26 +300,19 @@ and attribute defaults; parameter entries receive unique metadata.
 legacy `StandardSurface` and role-bound `TextureCoordinate` are not authorable
 catalog entries.
 
-Engine class-associated descriptions own names, categories, search aliases, input labels and
-authored shapes. See [expression descriptions](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md#class-associated-authoring-descriptions).
-The catalog enumerates the Engine description cache directly and includes complete
-direct-creation shapes. Palette search applies the description's visibility and
-default width, while structured callers can still use palette-hidden direct
-shapes. Existing nodes look up their bound expression class in the same cache.
-Collection output types come from live declarations.
-Function calls use port GUIDs and Surface root pins use material properties.
+The catalog reads names, categories, search aliases and input constraints from
+reflected expression class defaults. Ordinary expressions have one creation action
+per class. Dragging from an output offers classes whose first input accepts that
+type. After connection the graph queries the new instance for its actual output
+type. Collection reads use the live declaration and function calls use port GUIDs.
+See [expression descriptions](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md#class-associated-authoring-descriptions).
 
-Class plus result type identifies a creation shape. When provided, the opcode
-supplies operation semantics for numeric rules and stale-payload validation.
-Creation action IDs use
-class names and shape widths (adaptive palette shapes share a class action).
-Ordinary and context-aware creation use the registered class factory inside graph
-commands; typed function/port/collection payloads still supply required context,
-and validation precedes transaction publication. Constants have separate concrete
-class registrations; narrow parameter shapes still create their typed swizzle
-projection. Internal MIR operations have no registration. Adding an ordinary
-expression requires creation metadata, a default authoring shape, and a Build
-method. The editor derives its catalog entry from the reflected class description.
+Component Mask starts with its red channel selected. Texture Object Parameter
+starts as 2D. Details edits the mask channels or resource dimension after creation.
+Changing dimension clears the incompatible assigned texture and preserves sampler settings.
+Ordinary and context-aware creation use the registered class
+factory inside graph commands. Function, port and collection actions carry their
+required context, and validation precedes transaction publication.
 The menu asks the class default object whether it is allowed in the destination
 asset. Creation, replacement, and paste check the expression's `IsAllowedIn`
 against the same owner. Catalog creation validates empty inputs through
@@ -342,28 +332,15 @@ operations are not expression catalog entries. Parameters, Functions, and Vertex
 have dedicated creation-menu categories. Palette search applies class registration policies
 rather than maintaining a separate opcode list.
 
-The catalog retains concrete numeric shapes for inspection and structured callers;
-palette search selects one shape per math operation. Before publication, editing
-commands infer math result widths only in the downstream closure of changed nodes,
-resolving affected dependencies in upstream order. Same-class constant value edits
-skip inference. Propagation stops when an adaptive node's output width is unchanged. Newly added
-or class-replaced nodes and explicitly authored result widths force propagation
-to their consumers. Each inference pass indexes upstream expression objects and their consumers,
-including pending rewires, and resolves output types by output index. Graph
-synchronization follows the output pins’ `LinkedTo` lists to refresh consumer
-pin types. Storage checks and publication can still scan the
-graph. Undo/Redo replays recorded types without rerunning inference. Linked operands and nonuniform disconnected literals constrain
-the width; uniform defaults can collapse to an equivalent scalar when the width
-changes. A graph without constraining operands retains its current width. Different
-vector widths produce compiler diagnostics, while scalars broadcast. Lerp Alpha
-stays scalar; Normalize and Reflect require at least two components. Dot,
-Distance, Length, and Cross retain their exact geometric width and semantic
-constraints rather than using component-wise adaptive coercion. The catalog and
-creation API expose the complete pure-math/geometric family as concrete reflected
-classes; inspection, clipboard, transactions, automation, and diagnostic
-navigation consequently use the same generic paths as existing expressions.
-These compilation rules
-do not block editing. Undo/Redo restores recorded fields, including inferred types.
+Editing commands record changes to links, defaults and expression properties.
+After publication or history replay, graph synchronization queries the expression's
+current output type and follows its output links to refresh affected consumers.
+A width-preserving change stops propagation at that consumer. The same expression
+query supplies the initial pin view when the graph opens. Compilation resolves
+operand types in the active material environment. See the
+[expression building contract](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md)
+for scalar broadcasting, vector widths and switch selection.
+
 Append Vector participates in upstream width inference, summing both input widths;
 totals above four produce compiler diagnostics. Compilation expands it into existing scalar
 selection and vector-construction IR, preserving A-then-B component order.
@@ -436,7 +413,6 @@ editor and submit ordinary properties directly through transactions; there is no
 separate function-node draft or Apply Node step. Function graph
 publication validates dependency closure, including recursive replacement targets.
 `CreateExpression()` publishes a concrete candidate with a stable GUID and position.
-The former CreateNode, ReplaceNode and ReplaceProgram editor APIs are removed.
 Creating a Static Bool assigns its declaration GUID at command time, derives a
 unique root-local name, and commits node storage, presentation, dirty state, and
 history atomically. Static Switch, Quality Switch, and Feature Level Switch use
@@ -889,7 +865,7 @@ Surface movement persist presentation through ordinary transactions.
 `MaterialGraphEditingTests` owns graph commands, inference, and Undo/Redo;
 `MaterialEditorInteractionTests` owns canvas, property-panel, and preview tests;
 `MaterialEditingPersistenceTests` owns editing sessions, package roundtrips, and
-workspace save/reload. The former `MaterialEditingTests` target is retired.
+workspace save/reload.
 Run `DevTool test "@domain=material-editing"` for all three, or select one target.
 Their finer domains are `material-graph-editing`, `material-editor-interaction`,
 and `material-editing-persistence`. Test source changes resolve to their registered

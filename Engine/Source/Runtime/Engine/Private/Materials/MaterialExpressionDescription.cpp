@@ -1,6 +1,9 @@
 #include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
+#include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionMaterialAttributes.h"
+#include "Materials/MaterialExpressionVector.h"
 #include "DObject/Class.h"
 #include "Misc/AssertionMacros.h"
 
@@ -8,78 +11,14 @@ namespace Durin
 {
 	namespace
 	{
-		auto GetCatalogInputName(const FMaterialExpressionInputInfo& Input) -> std::string_view
-		{
-			if (!Input.CatalogAlias.empty()) return Input.CatalogAlias;
-			return Input.Name.empty() ? "Value" : Input.Name;
-		}
-
-		auto DescribeClass(DClass* Class, const DMaterialExpression& Default, const FMaterialExpressionCreationInfo& Info)
+		auto DescribeClass(DClass* Class, const DMaterialExpression& Default)
 			-> FMaterialExpressionDescription
 		{
-			using Behavior = EMaterialExpressionOutputBehavior;
-			const auto OutputBehavior = Info.bHasInstanceShape ? Behavior::Instance
-				: Info.Instruction && IsMaterialAdaptiveNumeric(*Info.Instruction) ? Behavior::AdaptiveNumeric : Behavior::Fixed;
-			FMaterialExpressionDescription Result{Class, Info.Instruction, Info.Category, Info.Name, Info.Description, Info.SearchKeywords,
-				OutputBehavior, {}, Info.bRequiresAsset, Info.PaletteDefault, Info.bShowInPalette, Info.bRegisterForEditorCreation};
-			if (!Info.Instruction)
-			{
-				auto Type = Info.FixedOutputType;
-#if DURIN_WITH_EDITORONLY_DATA
-				if (!Type) Type = Default.GetOutputValueType(0);
-#endif
-				// The catalog stores a shape key even for terminals with no graph output pin.
-				if (!Type && Cast<DMaterialExpressionCustomOutput>(&Default)) Type = EMaterialProgramValueType::Float;
-				if (!Type) return Result;
-				FMaterialExpressionAuthoringShape Shape{*Type, {}, {}};
-				for (uint32 Index = 0; Index < Default.GetAuthoredInputCount(); ++Index)
-				{
-					const auto Input = Default.GetInputInfo(static_cast<int32>(Index));
-					if (!Input.Type) return Result;
-					Shape.InputNames.emplace_back(GetCatalogInputName(Input));
-					Shape.AcceptedInputTypes.push_back({*Input.Type});
-					if (Input.bAllowImplicitCast) AppendMaterialValidCastSources(Shape.AcceptedInputTypes.back());
-				}
-				Result.Shapes.push_back(std::move(Shape));
-				return Result;
-			}
-			const auto Opcode = *Info.Instruction;
-			for (uint8 TypeValue = 0; TypeValue <= static_cast<uint8>(EMaterialProgramValueType::StaticBool); ++TypeValue)
-			{
-				const auto Type = static_cast<EMaterialProgramValueType>(TypeValue);
-				if (Info.FixedOutputType && Type != *Info.FixedOutputType) continue;
-				const auto Signature = GetMaterialProgramNodeSignature(Opcode, Type);
-				if (!Signature) continue;
-				FMaterialExpressionAuthoringShape Shape{Type, {}, {}};
-				Shape.bAcceptsResultTypeOnFirstInput = Signature->InputCount && std::ranges::contains(Signature->Inputs[0], Type);
-				for (uint8 Index = 0; Index < Signature->InputCount; ++Index)
-				{
-					Shape.InputNames.emplace_back(GetCatalogInputName(Default.GetInputInfo(Index)));
-					Shape.AcceptedInputTypes.emplace_back(Signature->Inputs[Index].begin(), Signature->Inputs[Index].end());
-					if (MIR::Matches(Opcode, MIR::EOperator::Cross) && Index == 1)
-						Shape.AcceptedInputTypes.back() = {EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float,
-							EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float4};
-					if (!MaterialInputAllowsValidCast(Opcode, Index)) continue;
-					Shape.ScalarBroadcastInputs |= 1u << Index;
-					auto& Accepted = Shape.AcceptedInputTypes.back();
-					if (!IsMaterialAdaptiveNumeric(Opcode))
-						AppendMaterialValidCastSources(Accepted);
-					else if (Accepted.size() == 1 && Accepted.front() != EMaterialProgramValueType::Float
-						&& CanValidCast(EMaterialProgramValueType::Float, Accepted.front()))
-						Accepted.push_back(EMaterialProgramValueType::Float);
-				}
-				// An authored node can retain operands omitted from its default MIR signature.
-				for (uint32 Index = Signature->InputCount; Index < Default.GetAuthoredInputCount(); ++Index)
-				{
-					const auto Input = Default.GetInputInfo(static_cast<int32>(Index));
-					if (!Input.Type) break;
-					Shape.InputNames.emplace_back(GetCatalogInputName(Input));
-					Shape.AcceptedInputTypes.push_back({*Input.Type});
-					if (MaterialNumericInputAllowsScalarBroadcast(Opcode, Index)) Shape.ScalarBroadcastInputs |= 1u << Index;
-				}
-				Result.Shapes.push_back(std::move(Shape));
-			}
-			return Result;
+			return {
+				.ExpressionClass = Class, .Category = Default.GetMenuCategory(), .Name = Default.GetCreationName(),
+				.Description = Default.GetCreationDescription(), .SearchKeywords = Default.GetKeywords(),
+				.TextureSample = Default.GetTextureSampleInfo(), .bRequiresAsset = Default.RequiresAssetForCreation(),
+				.bShowInPalette = Default.IsShownInPalette(), .bRegisterForEditorCreation = Default.IsRegisteredForEditorCreation()};
 		}
 
 		struct FExpressionDescriptions
@@ -98,11 +37,10 @@ namespace Durin
 					if (Class->HasAnyClassFlags(EClassFlags::Abstract)) continue;
 					const auto* Default = Cast<DMaterialExpression>(Class->GetDefaultObject());
 					if (!Default) continue;
-					const auto Info = Default->GetCreationInfo();
-					if (Info.Name.empty()) continue;
+					if (Default->GetCreationName().empty()) continue;
 					const bool bInserted = Result.ByClass.emplace(Class, Result.Descriptions.size()).second;
 					requiref(bInserted, "Material expression descriptions require unique reflected classes.");
-					Result.Descriptions.push_back(DescribeClass(Class, *Default, Info));
+					Result.Descriptions.push_back(DescribeClass(Class, *Default));
 				}
 				return Result;
 			}();
@@ -122,12 +60,39 @@ namespace Durin
 		return It == Cache.ByClass.end() ? nullptr : &Cache.Descriptions[It->second];
 	}
 
-	auto FindMaterialExpressionAuthoringShape(const DClass* Class, EMaterialProgramValueType ResultType)
-		-> const FMaterialExpressionAuthoringShape*
+	auto GetMaterialExpressionInputFallback(const DMaterialExpression& Expression, int32 Index) -> std::vector<float>
 	{
-		const auto* Description = FindMaterialExpressionDescription(Class);
-		if (!Description) return nullptr;
-		const auto Shape = std::ranges::find(Description->Shapes, ResultType, &FMaterialExpressionAuthoringShape::ResultType);
-		return Shape == Description->Shapes.end() ? nullptr : &*Shape;
+		if (Index < 0) return {};
+		const auto Slot = uint32(Index);
+		if (const auto& Sample = Expression.GetTextureSampleInfo())
+		{
+			const bool bCube = Sample->Dimension == EMaterialTextureDimension::TextureCube;
+			const auto Coordinates = Sample->CoordinatesInput();
+			if (Slot == Coordinates && bCube) return {1.f, 0.f, 0.f};
+			if (Slot > Coordinates && Slot <= Coordinates + 3)
+				return std::vector<float>(Slot == Coordinates + 1 ? 1 : bCube ? 3 : 2, 0.f);
+			// The 2D coordinates use the vertex factory's default UV when unlinked.
+			return {};
+		}
+		if (Cast<DMaterialExpressionBlendMaterialAttributes>(&Expression) && Slot == 2) return {.5f};
+		if (Cast<DMaterialExpressionMakeMaterialAttributes>(&Expression)) return {};
+#if DURIN_WITH_EDITORONLY_DATA
+		using Type = EMaterialProgramValueType;
+		if (Cast<DMaterialExpressionCustomOutput>(&Expression)) return {};
+		const auto Input = Expression.GetInputInfo(Index);
+		const auto Types = (Input.AcceptedTypes | (Input.Type ? MaterialPins::Type(*Input.Type) : 0)) & MaterialPins::Numeric;
+		if (!Types) return {};
+		const auto Width = Cast<DMaterialExpressionComponentMask>(&Expression)
+			? uint32(Expression.GetOutputValueType(0).value_or(Type::Float)) + 1 : uint32(std::countr_zero(uint32(Types))) + 1;
+		float Value = 0.f;
+		if ((Slot == 1 && (Cast<DMaterialExpressionMultiply>(&Expression) || Cast<DMaterialExpressionDivide>(&Expression)
+			|| Cast<DMaterialExpressionSmoothStep>(&Expression)))
+			|| (Slot == 2 && Cast<DMaterialExpressionClamp>(&Expression))) Value = 1.f;
+		if (Cast<DMaterialExpressionLerp>(&Expression)) Value = Slot == 1 ? 1.f : Slot == 2 ? .5f : 0.f;
+		return std::vector<float>(Width, Value);
+#else
+		return {};
+#endif
 	}
+
 }

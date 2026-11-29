@@ -1,7 +1,10 @@
+#include "Materials/MaterialExpressionSwitch.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionNumeric.h"
+#include "Materials/MaterialExpressionVector.h"
 
 namespace Durin::MaterialEditor
 {
@@ -84,22 +87,49 @@ namespace Durin::MaterialEditor
 				: Cast<DMaterialFunction>(Asset)->GetExpressionCollection().Expressions;
 			const bool HadCall = std::ranges::any_of(Nodes, [&](const auto& Node) {
 				const auto& Info = Node->GetView().Node;
-				return ChangedOutputs.contains(Info.Id) && MIR::Matches(Info.Instruction, MIR::EAuthoring::FunctionCall);
+				return ChangedOutputs.contains(Info.Id) && Info.ExpressionClass == DMaterialExpressionFunctionCall::StaticClass();
 			});
 			if (HadCall || std::ranges::any_of(Expressions, [&](const auto& Expression) {
 				return ChangedOutputs.contains(Expression->Id) && Cast<DMaterialExpressionFunctionCall>(Expression.Get());
 			})) ObserveDependencies(*Asset);
 		}
-		// Consumers also cache the resolved type of their source pin.
-		if (!ChangedOutputs.empty())
+		// Compare the old pin view with the live expression before rebuilding any pins.
+		// Operand-derived widths can change several links away from the recorded edit.
+		const auto WidthChanged = [](const DMaterialGraphNode& Node) {
+			const auto* Expression = Node.GetMaterialExpression();
+			if (!Cast<DMaterialExpressionOperandArithmetic>(Expression) && !Cast<DMaterialExpressionAppendVector>(Expression))
+				return false;
+			return Expression->GetOutputValueType(0) != Node.GetView().Node.ResultType;
+		};
+		for (const auto& Change : Changes.Nodes)
+			if ((Change.Flags & N::Content) != N::None)
+				if (const auto* Node = FindNode(Change.NodeId); Node && Cast<DMaterialExpressionStaticBool>(Node->GetMaterialExpression()))
+					ChangedOutputs.insert(Change.NodeId);
+		for (const auto& Change : Changes.Nodes)
+			if ((Change.Flags & N::Inputs) != N::None)
+				if (const auto* Node = FindNode(Change.NodeId); Node && WidthChanged(*Node))
+					ChangedOutputs.insert(Change.NodeId);
+
+		std::vector<const DMaterialGraphNode*> Pending;
+		for (const auto Id : ChangedOutputs)
+			if (const auto* Node = FindNode(Id)) Pending.push_back(Node);
+		for (size_t Index = 0; Index < Pending.size(); ++Index)
 		{
-			for (const auto& Source : Nodes)
+			for (const auto& Pin : Pending[Index]->GetPins())
 			{
-				if (!ChangedOutputs.contains(Source->GetView().Node.Id)) continue;
-				for (const auto& Pin : Source->GetPins())
-					if (Pin.Direction == EMaterialGraphPinDirection::Output)
-						for (const auto* Consumer : Pin.LinkedTo)
-							Changes.MarkNode(Consumer->GetOwningNode()->GetView().Node.Id, N::Content);
+				if (Pin.Direction != EMaterialGraphPinDirection::Output) continue;
+				for (const auto* Linked : Pin.LinkedTo)
+				{
+					const auto* Consumer = Linked->GetOwningNode();
+					const auto Id = Consumer->GetView().Node.Id;
+					Changes.MarkNode(Id, N::Content);
+					if (!ChangedOutputs.contains(Id) && WidthChanged(*Consumer))
+					{
+						ChangedOutputs.insert(Id);
+						Changes.MarkNode(Id, N::Interface);
+						Pending.push_back(Consumer);
+					}
+				}
 			}
 		}
 

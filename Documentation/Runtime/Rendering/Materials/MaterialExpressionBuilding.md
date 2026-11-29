@@ -84,8 +84,8 @@ shader context lowering and authored transform nodes are introduced with the
 context-source stage.
 
 The pure numeric language includes `Pow`, `Sqrt`, `Exp`, `Log`, `Floor`, `Ceil`,
-`Round`, `Frac`, `Fmod`, `Step`, `SmoothStep`, and `Sign`. Scalar operands may
-broadcast to the selected vector width; different vector widths do not coerce.
+`Round`, `Frac`, `Fmod`, `Step`, `SmoothStep`, and `Sign`. Their width and
+broadcast rules are described under [numeric input ownership](#numeric-input-ownership).
 `Dot`, `Cross`, `Length`, `Distance`, and `Reflect` apply the semantic signature
 table: geometric vector operands have exact widths and compatible kinds/spaces,
 while ordinary non-spatial vectors retain non-spatial results. `Dot`, `Length`,
@@ -133,7 +133,9 @@ effective values by declaration GUID. `StaticSwitch` requests only its selected
 branch; a disconnected False or True branch resolves through its retained
 numeric value. `QualitySwitch` selects Low or High and `FeatureLevelSwitch` selects
 ES3_1, SM5, or SM6, with each node's Default input used when its exact input is
-absent. Static bool values never become MIR nodes, uniform fields, or dynamic
+absent. Each switch forwards the selected value with its original numeric width.
+The canvas shows the base declaration defaults at High quality and SM5. Other
+compile environments can select branches of different widths. Static bool values never become MIR nodes, uniform fields, or dynamic
 instance values.
 
 Local authoring validation checks selector payloads and the structure of every
@@ -150,21 +152,23 @@ compiled result.
 `MaterialExpressionDescription.h` exposes immutable Engine class adapters through
 `GetMaterialExpressionDescriptions()` and `FindMaterialExpressionDescription()`.
 Concrete reflected classes opt into discovery with a creation name on the class
-default object. The description holds the name, aliases, optional semantic
-operation, creation flags, and authored shapes. One cache supplies both
-enumeration and class lookup. It is initialized once after reflection
+default object. The description caches menu text, visibility and texture sampling
+metadata for enumeration and class lookup. It is initialized once after reflection
 initialization and borrows class pointers for process lifetime. Descriptions
 are nonserialized metadata and stay outside compiler worker inputs.
 
-Authored shapes reuse shared value/type rules during initialization, then apply
-numeric broadcast and exact-normal authoring constraints. Classes without a
-semantic operation can describe their default creation shape through their
-declared result type or first editor output, plus their typed default inputs.
-Their Build methods can compose existing operations. Authored shapes are separate from
-normalized MIR signatures: samples expose multiple indexed outputs, collections
-resolve declaration types, functions use live GUID ports, and attribute GUID selections and
-bindings control instance pins. Instance-dependent output behavior must be read
-from authored state rather than inferred from palette availability.
+The catalog reads the creation name, description, category, and search keywords
+from the expression class default. Expressions whose output width follows their
+operands have one creation action per class. Dragging from a pin filters actions
+by querying the first input on the class default. Menu tooltips query each
+input for its catalog name and accepted types. After connection the graph queries the
+instance's output. A component mask stores its selected channels and a texture
+object parameter stores its resource dimension on the expression. The compiler walks expression objects and invokes their
+`Build` methods to produce MIR.
+
+The editor reads instance-dependent pins from authored state. Samples expose
+multiple indexed outputs, collections resolve declaration types, functions use
+live GUID ports, and attribute selections and bindings control instance pins.
 
 The catalog reads input names from the class default object's `GetInputInfo`.
 An input can supply a `CatalogAlias` to preserve distinct creation wording.
@@ -221,8 +225,19 @@ and truncates trailing vector components. For example, a Float4 wired to
 Emissive Color becomes an RGB swizzle in MIR. Expanding a Float2 or Float3
 requires an explicit expression. Spatial values require an explicit component
 mask for truncation, and input-specific stage and coordinate-space contracts
-still apply. Width-inferred arithmetic retains its equal-vector-width rule
-and scalar broadcasting. Authored connections retain their original source
+still apply. Add, Subtract, Multiply, Divide, Minimum, Maximum, Power, Fmod and Step derive
+their output from the wider operand. Each expression supplies its own disconnected
+input defaults or requires a connection. MIR broadcasts a scalar or zero-pads
+a shorter non-spatial vector before applying the operator. The editor derives the output pin
+from the same connections. OneMinus, Absolute, Saturate, Sine, Cosine, Sqrt, Exp, Log, Floor, Ceil, Round,
+Frac, Sign and Normalize use the width of their single operand. Lerp, Clamp and SmoothStep also
+derive the common width from their active operands. Lerp accepts a per-component
+Alpha and expands a scalar weight to the common width in MIR.
+A disabled Clamp bound retains its connection and contributes no width.
+Reflect requires two vectors of equal width and expands an unconnected scalar
+default to the peer width. With two scalar defaults it uses Float2. Primitive and
+instance custom-data reads declare one to four consecutive channels using
+`ComponentCount`. Authored connections retain their original source
 and output index.
 
 Broken or incompatible connections report diagnostics. A disconnected input

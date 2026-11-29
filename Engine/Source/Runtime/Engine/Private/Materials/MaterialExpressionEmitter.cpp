@@ -69,6 +69,64 @@ namespace Durin::MIR
 		return Builder.ValidCast(Code, DestType);
 	}
 
+	// UE's numeric constructor pads wider vectors with zero and replicates scalars.
+	auto FEmitter::CastNumericOperand(uint32 Value, EMaterialProgramValueType Width) -> uint32
+	{
+		using Type = EMaterialProgramValueType;
+
+		const auto& Source = GetNode(Value);
+		const auto SourceType = Source.ResultType;
+		if (SourceType >= Width || SourceType == Type::Float || Width > Type::Float4)
+			return ValidCast(Value, Width);
+		if (Source.SpatialKind != EMaterialSpatialKind::None)
+		{
+			Fail("Use an explicit component mask to resize a spatial value.");
+			return MIR::InvalidIndex;
+		}
+		const float Zero = 0.f;
+		std::vector<uint32> Components(static_cast<size_t>(Width) + 1, Literal(std::span(&Zero, 1)));
+		for (uint8 Lane = 0; Lane <= static_cast<uint8>(SourceType); ++Lane)
+			Components[Lane] = Emit({.Instruction = MIR::FSwizzle{1, {Lane, 0, 0, 0}}, .ResultType = Type::Float, .Inputs = {Value}});
+		const auto Make = Width == Type::Float3 ? MIR::FInstruction{MIR::EComposite::MakeFloat3} : MIR::FInstruction{MIR::EComposite::MakeFloat4};
+		return Emit({.Instruction = Make, .ResultType = Width, .Inputs = std::move(Components)});
+	}
+
+	auto FEmitter::UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32
+	{
+		if (Input == InvalidIndex) return InvalidIndex;
+		const auto Type = GetNode(Input).ResultType;
+		if (Type > EMaterialProgramValueType::Float4) return Builder.Fail("Unary arithmetic requires a numeric operand.");
+		return Emit({.Instruction = FOperator{Operation}, .ResultType = Type, .Inputs = {Input}});
+	}
+
+	auto FEmitter::BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32
+	{
+		if (Left == InvalidIndex || Right == InvalidIndex) return InvalidIndex;
+		const auto LeftType = GetNode(Left).ResultType;
+		const auto RightType = GetNode(Right).ResultType;
+		const auto Width = std::max(LeftType, RightType);
+		using Type = EMaterialProgramValueType;
+		if (Width > Type::Float4) return Builder.Fail("Binary arithmetic requires two numeric operands.");
+		uint8 BroadcastMask = 0;
+		if ((Operation == EOperator::Multiply || Operation == EOperator::Divide) && Width != Type::Float)
+		{
+			if (LeftType == Type::Float) BroadcastMask |= 1;
+			if (RightType == Type::Float) BroadcastMask |= 2;
+		}
+		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width, .ScalarBroadcastMask = BroadcastMask,
+			.Inputs = {CastNumericOperand(Left, Width), CastNumericOperand(Right, Width)}});
+	}
+
+	auto FEmitter::TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32
+	{
+		if (A == InvalidIndex || B == InvalidIndex || C == InvalidIndex) return InvalidIndex;
+		const auto ThirdType = GetNode(C).ResultType;
+		const auto Width = std::max({GetNode(A).ResultType, GetNode(B).ResultType, ThirdType});
+		if (Width > EMaterialProgramValueType::Float4) return Builder.Fail("Ternary arithmetic requires three numeric operands.");
+		return Builder.EmitNumeric({.Instruction = FOperator{Operation}, .ResultType = Width,
+			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
+	}
+
 	auto FEmitter::FunctionInput(FGuid PortId) -> FValue
 	{
 		return Builder.FunctionInput(PortId);
@@ -134,25 +192,28 @@ namespace Durin::MIR
 		return Builder.StaticBool(DeclarationId, DefaultValue);
 	}
 
+	auto FEmitter::ResolveNumericInput(const FMaterialNumericInput& Input) -> uint32
+	{
+		return Builder.ResolveNumericInput(Input);
+	}
+
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,
-		EMaterialProgramValueType Type, const FMaterialNumericInput& FalseValue,
+		const FMaterialNumericInput& FalseValue,
 		const FMaterialNumericInput& TrueValue) -> FValue
 	{
-		return Builder.StaticSwitch(Condition, Type, FalseValue, TrueValue);
+		return Builder.StaticSwitch(Condition, FalseValue, TrueValue);
 	}
 
-	auto FEmitter::QualitySwitch(EMaterialProgramValueType Type,
-		const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
+	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> FValue
 	{
-		return Builder.QualitySwitch(Type, DefaultValue, Low, High);
+		return Builder.QualitySwitch(DefaultValue, Low, High);
 	}
 
-	auto FEmitter::FeatureLevelSwitch(EMaterialProgramValueType Type,
-		const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
+	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue
 	{
-		return Builder.FeatureLevelSwitch(Type, DefaultValue, ES3_1, SM5, SM6);
+		return Builder.FeatureLevelSwitch(DefaultValue, ES3_1, SM5, SM6);
 	}
 
 	auto FEmitter::Coordinates() -> uint32

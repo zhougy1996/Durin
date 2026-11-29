@@ -2,6 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionVertexInterpolator.h"
+#include "Materials/MaterialExpressionSwitch.h"
 
 #include "MaterialGraphOperations.h"
 #include "Materials/MaterialFunction.h"
@@ -11,6 +14,13 @@
 // Private helpers shared by material graph commands, layout, and edit sessions.
 namespace Durin::MaterialEditor::GraphEditInternals
 {
+	inline auto UsesVectorConstantNodes(const DMaterialExpression* Expression) -> bool
+	{
+		return Cast<DMaterialExpressionNegate>(Expression) || Cast<DMaterialExpressionVertexInterpolator>(Expression)
+			|| Cast<DMaterialExpressionReflect>(Expression) || Cast<DMaterialExpressionStaticSwitch>(Expression)
+			|| Cast<DMaterialExpressionQualitySwitch>(Expression) || Cast<DMaterialExpressionFeatureLevelSwitch>(Expression);
+	}
+
 	auto RemoveGraphNodes(DObject* Owner, std::span<const FGuid> NodeIds, bool bShouldTransact) -> FMaterialGraphCommandResult;
 
 	// MaterialEditor is the presentation boundary for command failures. Recovery

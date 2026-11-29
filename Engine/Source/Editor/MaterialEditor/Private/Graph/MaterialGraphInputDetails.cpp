@@ -13,6 +13,7 @@
 #include "Widgets/MaterialDetailsStyle.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "MaterialGraphEditInternals.h"
+#include "MaterialGraphNodeDisplay.h"
 #include "MaterialGraphCommands.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "MaterialGraphValueTypes.h"
@@ -427,13 +428,19 @@ namespace Durin::MaterialEditor
 			if (!Changed && Parameter.Type == EMaterialParameterType::Texture)
 			{
 				const bool Cube = Parameter.Value.GetTexture().Dimension == EMaterialTextureDimension::TextureCube;
+				if (!ParameterExpression->GetTextureSampleInfo())
+				{
+					int Dimension = Cube ? 1 : 0;
+					if (DetailsStyle::EditRow("Texture dimension", [&] { return ImGui::Combo("##Value", &Dimension, "2D\0Cube\0"); }))
+						Submit(SelectedNode->SetTextureDimension(Dimension ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D));
+				}
 				int Usage = Cube ? (Parameter.TextureUsage == ETextureUsage::DataMask ? 1 : 0) : static_cast<int>(Parameter.TextureUsage);
-				if (DetailsStyle::EditRow("Texture usage", [&] { return ImGui::Combo("##Value", &Usage, Cube ? "Color\0Data / Mask\0" : "Color\0Normal\0Data / Mask\0"); }))
+				if (!Changed && DetailsStyle::EditRow("Texture usage", [&] { return ImGui::Combo("##Value", &Usage, Cube ? "Color\0Data / Mask\0" : "Color\0Normal\0Data / Mask\0"); }))
 				{
 					Parameter.TextureUsage = Cube ? (Usage == 1 ? ETextureUsage::DataMask : ETextureUsage::Color) : static_cast<ETextureUsage>(Usage);
 					Submit(ReplaceParameterDefinition(*ParameterExpression, Parameter));
 				}
-				Changed = DrawParameterTexture(Parameter);
+				if (!Changed) Changed = DrawParameterTexture(Parameter);
 				if (MonaImGui::PropertyEdit::BeginGroup("Sampler", "Sampler settings", ImGuiTreeNodeFlags_None))
 				{
 					const auto Combo = [&](const char* Label, auto& Value, const char* Names) {
@@ -575,9 +582,10 @@ namespace Durin::MaterialEditor
 			const auto* InputPin = SelectedNode->GetInputPin(static_cast<int32>(Index));
 			const auto* Upstream = InputPin->LinkedTo.empty() ? nullptr : InputPin->LinkedTo.front();
 			const bool bConnected = Upstream != nullptr;
+			const bool bVectorNodes = GraphEditInternals::UsesVectorConstantNodes(SelectedNode->GetMaterialExpression());
 			const bool bInheritedContext = Pin.bSupportsConstant && !Pin.bUseConstant
 				&& (Selected.Node.IsSampleUVInput(Pin.InputIndex)
-					|| (MIR::Matches(Selected.Node.Instruction, MIR::EAuthoring::SetMaterialAttributes) && Pin.InputIndex != 0));
+					|| (Selected.Node.ExpressionClass == DMaterialExpressionSetMaterialAttributes::StaticClass() && Pin.InputIndex != 0));
 			const bool bRootNormal = bRoot && Pin.MaterialProperty == EMaterialProperty::MP_Normal;
 			const auto EditValue = [&](float Width) {
 				if (bRootNormal)
@@ -603,6 +611,12 @@ namespace Durin::MaterialEditor
 				if (bRoot && Pin.bSupportsConstant && Material)
 				{
 					DrawRootInputValue(Pin, Material->GetMaterialContentRevision(), Value, Width);
+					return;
+				}
+				if (bVectorNodes && Value.Type != EMaterialProgramValueType::Float)
+				{
+					ImGui::TextUnformatted(FormatGraphNumericValue(Value.Type, Value.Literal).c_str());
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Extract the constant to edit its components.");
 					return;
 				}
 				ImGui::SetNextItemWidth(Width);
@@ -665,7 +679,8 @@ namespace Durin::MaterialEditor
 			{
 				if (!Changed && bConnected)
 				{
-					if (ImGui::MenuItem("Inline constant", nullptr, false, !bRootNormal && !bRootAttributes)) Submit(SelectedNode->InlineInputNode(InputPin));
+					const bool bCanInline = !bVectorNodes || Upstream->GetOwningNode()->GetView().Outputs[Upstream->DisplayIndex].Type == EMaterialProgramValueType::Float;
+					if (ImGui::MenuItem("Inline constant", nullptr, false, bCanInline && !bRootNormal && !bRootAttributes)) Submit(SelectedNode->InlineInputNode(InputPin));
 					if (!Changed && ImGui::MenuItem("Disconnect")) Changed = BreakPinLinks(InputPin);
 				}
 				else if (!Changed)

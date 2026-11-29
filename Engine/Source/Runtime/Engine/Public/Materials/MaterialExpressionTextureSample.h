@@ -5,7 +5,6 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
-#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionTextureSample.gen.h"
@@ -39,10 +38,10 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {Opcode, "Texture Sample 2D", "Samples a connected texture resource. For a standalone replaceable texture, use Texture Sample Parameter 2D.", "Textures"};
-		}
+		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
@@ -56,7 +55,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}};
+		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, false};
 	};
 
 	// Samples a connected resource using a Float3 direction source.
@@ -86,10 +85,10 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {Opcode, "Texture Sample Cube", "Samples a connected Cube texture object with a Float3 direction.", "Textures"};
-		}
+		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
@@ -99,7 +98,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSampleCube, false}};
+		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, false};
 	};
 
 	// A combined resource owner adds only UV sampling state.
@@ -126,10 +125,10 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {Opcode, "Texture Sample Parameter 2D", "Samples a named texture parameter with mesh UV0 or a connected Float2 UV expression. Outputs share one fetch.", "Parameters"};
-		}
+		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
@@ -143,7 +142,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D};
+		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, true};
 	};
 
 	// A combined resource owner owns Cube direction sampling state.
@@ -170,10 +169,10 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {Opcode, "Texture Sample Parameter Cube", "Samples a named Cube texture with a Float3 direction.", "Parameters"};
-		}
+		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
@@ -183,6 +182,6 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = MIR::FInstruction{MIR::EAuthoring::TextureSampleParameterCube};
+		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, true};
 	};
 }

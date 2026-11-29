@@ -3,6 +3,7 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "NativeRHIBackendTestSupport.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -456,14 +457,14 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto Read = std::ranges::find(View.Nodes, Created.value(), [](const auto& Node) { return Node.Node.Id; });
 	ASSERT_NE(Read, View.Nodes.end());
-	EXPECT_EQ(Read->Node.Instruction, MIR::FInstruction{MIR::FCollectionParameter{}});
+	EXPECT_EQ(Read->Node.ExpressionClass, DMaterialExpressionCollectionParameter::StaticClass());
 	EXPECT_EQ(Read->Node.ResultType, EMaterialProgramValueType::Float3);
 	EXPECT_EQ(Read->PrimaryLabel, "Collection Parameter");
 	ASSERT_EQ(Read->Outputs.size(), 1);
 	EXPECT_EQ(Read->Outputs.front().Type, EMaterialProgramValueType::Float3);
 
 	const auto Rows = SearchCatalog("add", EMaterialProgramValueType::Float3);
-	const auto Add = std::ranges::find(Rows, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, &FMaterialGraphCatalogEntry::Instruction);
+	const auto Add = std::ranges::find(Rows, DMaterialExpressionAdd::StaticClass(), &FMaterialGraphCatalogEntry::ExpressionClass);
 	ASSERT_NE(Add, Rows.end());
 	const auto* Reader = AuthoringGraph->FindNode(*Created);
 	ASSERT_NE(Reader, nullptr);

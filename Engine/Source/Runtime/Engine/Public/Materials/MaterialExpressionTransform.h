@@ -4,7 +4,6 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionTransform.gen.h"
 
@@ -17,12 +16,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTransformPosition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}}, .Name = "Transform Position",
-				.Description = "Transforms a spatial position between explicit coordinate spaces; World is relative to the current view origin.",
-				.Category = "Transforms", .FixedOutputType = EMaterialProgramValueType::Float3};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
@@ -45,12 +47,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTransformDirection(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformDirection, {}}}, .Name = "Transform Direction",
-				.Description = "Transforms a spatial direction between explicit coordinate spaces.",
-				.Category = "Transforms", .FixedOutputType = EMaterialProgramValueType::Float3};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
@@ -73,12 +78,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTransformNormal(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformNormal, {}}}, .Name = "Transform Normal",
-				.Description = "Transforms and normalizes a spatial normal with inverse-transpose semantics.",
-				.Category = "Transforms", .FixedOutputType = EMaterialProgramValueType::Float3};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{

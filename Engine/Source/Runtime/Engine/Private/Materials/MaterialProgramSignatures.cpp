@@ -1,9 +1,10 @@
 #include "Materials/MaterialIR.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialExpressionPins.h"
 
 namespace Durin
 {
-	auto GetMaterialSampleOutputs(const MIR::FInstruction& Instruction) -> std::span<const FMaterialSampleOutputDefinition>
+	auto GetMaterialSampleOutputs(FMaterialExpressionTextureSample Sample) -> std::span<const FMaterialSampleOutputDefinition>
 	{
 		using Output = EMaterialSampleOutput;
 		using Type = EMaterialProgramValueType;
@@ -21,26 +22,17 @@ namespace Durin
 			Values.back().Type = Type::TextureCube;
 			return Values;
 		}();
-		if (MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube))
-		{
-			return std::span{CubeDefinitions}.first(CubeDefinitions.size() - 1);
-		}
-		else if (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameterCube))
-		{
-			return CubeDefinitions;
-		}
-		else if (MIR::Matches(Instruction, MIR::ETexture::TextureSample2D))
-		{
-			return std::span{Definitions}.first(Definitions.size() - 1);
-		}
-		else if (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D))
-		{
-			return Definitions;
-		}
-		else
-		{
-			return {};
-		}
+		const auto& Outputs = Sample.Dimension == EMaterialTextureDimension::TextureCube ? CubeDefinitions : Definitions;
+		return std::span{Outputs}.first(Outputs.size() - (Sample.bParameter ? 0 : 1));
+	}
+
+	auto GetMaterialSampleOutputs(const MIR::FInstruction& Instruction) -> std::span<const FMaterialSampleOutputDefinition>
+	{
+		if (!IsMaterialSamplingNode(Instruction)) return {};
+		const bool bCube = MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::EAuthoring::TextureSampleParameterCube);
+		return GetMaterialSampleOutputs(FMaterialExpressionTextureSample{
+			bCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D,
+			std::holds_alternative<MIR::EAuthoring>(Instruction)});
 	}
 
 	auto FindMaterialSampleOutput(const MIR::FInstruction& Instruction, int32 OutputIndex) -> const FMaterialSampleOutputDefinition*
@@ -254,7 +246,13 @@ namespace Durin
 		{
 			if (!bNumeric) return std::nullopt;
 			Same(3, ResultType);
-			if (MIR::Matches(Instruction, MIR::EOperator::Lerp)) Signature.Inputs[2] = One(Type::Float);
+			if (MIR::Matches(Instruction, MIR::EOperator::Lerp) && ResultType != Type::Float)
+			{
+				// Previously encoded vector blends can carry a scalar weight.
+				static constexpr std::array AlphaTypes{
+					std::array{Type::Float, Type::Float2}, std::array{Type::Float, Type::Float3}, std::array{Type::Float, Type::Float4}};
+				Signature.Inputs[2] = AlphaTypes[static_cast<size_t>(ResultType) - 1];
+			}
 		}
 		else if (MIR::MatchesAny(Instruction, MIR::EComposite::MakeFloat2, MIR::EComposite::MakeFloat3, MIR::EComposite::MakeFloat4))
 		{

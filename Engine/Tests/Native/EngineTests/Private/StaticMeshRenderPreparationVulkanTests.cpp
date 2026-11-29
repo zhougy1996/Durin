@@ -2462,7 +2462,7 @@ TEST(FMaterialAnimationVulkanTests, CachedCommandsInvalidateResourceChangesAndRe
 		Brightness->DefaultValue = 1.0f;
 		TStrongObjectPtr<DMaterialExpressionMultiply> Product(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
 		Product->Id = FGuid::NewGuid();
-		Product->ResultType = EMaterialProgramValueType::Float3;
+
 		Product->A = {Sample.Get(), 1};
 		Product->B = {Brightness.Get()};
 		FMaterialRootInputs Outputs;
@@ -2767,11 +2767,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			Mask(NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None)), Offset(NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None));
 		TStrongObjectPtr<DMaterialExpressionPrimitiveCustomData> PrimitiveOffset(NewObject<DMaterialExpressionPrimitiveCustomData>(nullptr, NAME_None));
 		TStrongObjectPtr<DMaterialExpressionAdd> Sum(NewObject<DMaterialExpressionAdd>(nullptr, NAME_None));
-		Color->Id = FGuid::NewGuid(); Color->ResultType = EMaterialProgramValueType::Float3; Color->DataIndex = 3;
+		Color->Id = FGuid::NewGuid(); Color->ComponentCount = 3; Color->DataIndex = 3;
 		Mask->Id = FGuid::NewGuid(); Mask->DataIndex = 31;
-		Offset->Id = FGuid::NewGuid(); Offset->ResultType = EMaterialProgramValueType::Float3; Offset->DataIndex = 6;
-		PrimitiveOffset->Id = FGuid::NewGuid(); PrimitiveOffset->ResultType = EMaterialProgramValueType::Float3; PrimitiveOffset->DataIndex = 29;
-		Sum->Id = FGuid::NewGuid(); Sum->ResultType = EMaterialProgramValueType::Float3;
+		Offset->Id = FGuid::NewGuid(); Offset->ComponentCount = 3; Offset->DataIndex = 6;
+		PrimitiveOffset->Id = FGuid::NewGuid(); PrimitiveOffset->ComponentCount = 3; PrimitiveOffset->DataIndex = 29;
+		Sum->Id = FGuid::NewGuid();
 		Sum->A = {Offset.Get()}; Sum->B = {PrimitiveOffset.Get()};
 		FMaterialRootInputs Outputs;
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()}; Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Mask.Get()}; Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = {Sum.Get()};
@@ -2783,7 +2783,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		TStrongObjectPtr<DMaterialExpressionMultiply> PixelColor(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
 		ObjectPosition->Id = FGuid::NewGuid(); CameraPosition->Id = FGuid::NewGuid();
 		ObjectDistance->Id = FGuid::NewGuid(); ObjectDistance->A = {ObjectPosition.Get()}; ObjectDistance->B = {CameraPosition.Get()};
-		PixelColor->Id = FGuid::NewGuid(); PixelColor->ResultType = EMaterialProgramValueType::Float3;
+		PixelColor->Id = FGuid::NewGuid();
 		PixelColor->A = {Color.Get()}; PixelColor->B = {ObjectDistance.Get()};
 		Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {PixelColor.Get()};
 		const std::array<DMaterialExpression*, 9> Expressions{Color.Get(), Mask.Get(), Offset.Get(), PrimitiveOffset.Get(), Sum.Get(), ObjectPosition.Get(), CameraPosition.Get(), ObjectDistance.Get(), PixelColor.Get()};
@@ -2804,7 +2804,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		ReferenceOutputs.Get(EMaterialProperty::MP_BaseColor) = {ColorChannels.Get()}; ReferenceOutputs.Get(EMaterialProperty::MP_OpacityMask).SetConstant({1.f});
 		ReferenceOutputs.Get(EMaterialProperty::MP_WorldPositionOffset) = {OffsetChannels.Get()};
 		TStrongObjectPtr<DMaterialExpressionMultiply> ReferencePixelColor(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
-		ReferencePixelColor->Id = FGuid::NewGuid(); ReferencePixelColor->ResultType = EMaterialProgramValueType::Float3;
+		ReferencePixelColor->Id = FGuid::NewGuid();
 		ReferencePixelColor->A = {ColorChannels.Get()}; ReferencePixelColor->B = {ObjectDistance.Get()};
 		ReferenceOutputs.Get(EMaterialProperty::MP_EmissiveColor) = {ReferencePixelColor.Get()};
 		const std::array<DMaterialExpression*, 8> ReferenceExpressions{Tint.Get(), ColorChannels.Get(), DynamicOffset.Get(), OffsetChannels.Get(), ObjectPosition.Get(), CameraPosition.Get(), ObjectDistance.Get(), ReferencePixelColor.Get()};
@@ -5834,10 +5834,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 			TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>(nullptr, NAME_None));
 			Time->Id = FGuid::NewGuid();
 			TStrongObjectPtr<DMaterialExpressionMultiply> Animated(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
-			Animated->Id = FGuid::NewGuid(); Animated->ResultType = EMaterialProgramValueType::Float3;
+			Animated->Id = FGuid::NewGuid();
 			Animated->A = {Sample,1}; Animated->B = {Time.Get()};
 			TStrongObjectPtr<DMaterialExpressionMultiply> Offset(NewObject<DMaterialExpressionMultiply>(nullptr, NAME_None));
-			Offset->Id = FGuid::NewGuid(); Offset->ResultType = EMaterialProgramValueType::Float3;
+			Offset->Id = FGuid::NewGuid();
 			Offset->A = {Animated.Get()}; Offset->ConstB = .25f;
 			FMaterialRootInputs Outputs;
 			Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = {Offset.Get()};

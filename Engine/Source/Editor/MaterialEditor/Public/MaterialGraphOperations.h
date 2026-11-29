@@ -8,7 +8,7 @@
 
 #include "MaterialEditorAPI.h"
 #include "Transactions/Transaction.h"
-#include "Materials/MaterialIR.h"
+#include "Materials/MaterialExpressionDescription.h"
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin
@@ -101,23 +101,17 @@ namespace Durin::MaterialEditor
 		FMaterialFunctionValueConstraint Constraint;
 	};
 
-	// Class plus result type identifies an authored shape. The instruction
-	// describes its semantics for the editor.
+	// One direct creation action per reflected expression class.
 	struct FMaterialGraphCatalogEntry
 	{
 		std::string OperationName;
 		std::string Category;
 		std::string Description;
 		DClass* ExpressionClass = nullptr;
-		std::optional<MIR::FInstruction> Instruction;
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
-		std::vector<std::string> InputNames;
-		std::vector<std::vector<EMaterialProgramValueType>> AcceptedInputTypes;
 		// Prepared once with the catalog so repeated palette searches do not
 		// allocate and normalize every searchable field.
 		std::array<std::string, 4> NormalizedSearchFields;
 
-		auto IsAdaptiveNumeric() const -> bool { return Instruction && IsMaterialAdaptiveNumeric(*Instruction); }
 	};
 
 	struct FMaterialGraphPortCreation
@@ -150,7 +144,11 @@ namespace Durin::MaterialEditor
 	MATERIALEDITOR_API auto MakePortCreationAction(bool bOutput, EMaterialProgramValueType Type) -> FMaterialGraphCreationAction;
 
 	struct FMaterialGraphParameterInfo { FGuid Id; };
-	struct FMaterialGraphSampleInfo { FGuid ParameterId; };
+	struct FMaterialGraphSampleInfo
+	{
+		FGuid ParameterId;
+		FMaterialExpressionTextureSample Sample;
+	};
 
 	// Detached display metadata; its payload contains only the selected node family.
 	struct FMaterialGraphNodeDescriptor
@@ -158,7 +156,6 @@ namespace Durin::MaterialEditor
 		FGuid Id;
 		bool bMaterialOutput = false;
 		const DClass* ExpressionClass = nullptr;
-		std::optional<MIR::FInstruction> Instruction;
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		std::variant<std::monostate, FMaterialParameterValue, FMaterialGraphParameterInfo,
 			FMaterialGraphSampleInfo> Data;
@@ -170,8 +167,15 @@ namespace Durin::MaterialEditor
 		}
 		auto IsSampleUVInput(uint32 Index) const -> bool
 		{
-			return (MIR::Matches(Instruction, MIR::ETexture::TextureSample2D) && Index == 1)
-				|| (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D) && Index == 0);
+			const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Data);
+			return Sample && Sample->Sample.Dimension == EMaterialTextureDimension::Texture2D
+				&& Index == Sample->Sample.CoordinatesInput();
+		}
+		auto IsConstant() const -> bool { return std::holds_alternative<FMaterialParameterValue>(Data); }
+		auto IsTextureSample() const -> bool { return std::holds_alternative<FMaterialGraphSampleInfo>(Data); }
+		auto IsNumericParameter() const -> bool
+		{
+			return std::holds_alternative<FMaterialGraphParameterInfo>(Data) && ResultType <= EMaterialProgramValueType::Float4;
 		}
 		MATERIALEDITOR_API auto GetConstantLiteral() const -> FMaterialProgramLiteral;
 	};

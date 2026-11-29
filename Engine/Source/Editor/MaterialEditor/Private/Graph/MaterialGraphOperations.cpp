@@ -75,6 +75,8 @@ namespace Durin::MaterialEditor
 						const auto Existing = Peer->GetParameterDefinition();
 						if (Existing.Type != Definition.Type)
 							return RejectCommand("Shared parameter types must match; use a new parameter name to change type.");
+						if (const auto Sample = Peer->GetTextureSampleInfo(); Sample && Sample->Dimension != Definition.Value.GetTexture().Dimension)
+							return RejectCommand("A sample sharing this parameter requires its current texture dimension.");
 						if (Existing != Definition) Peers->push_back(Peer);
 					}
 				return {};

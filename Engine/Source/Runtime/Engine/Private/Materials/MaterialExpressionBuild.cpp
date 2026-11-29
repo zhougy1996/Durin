@@ -655,7 +655,13 @@ namespace Durin::MIR
 			}
 			Node.Inputs.push_back(Index);
 		}
-		if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) || MIR::Matches(Opcode, MIR::EOperator::BlendNormalsRNM))
+		return EmitNumeric(std::move(Node));
+	}
+
+	auto FGraphBuilderImpl::EmitNumeric(FNode Node) -> uint32
+	{
+		const auto Type = Node.ResultType;
+		if (MIR::MatchesAny(Node.GetInstruction(), MIR::EOperator::Lerp, MIR::EOperator::BlendNormalsRNM)
 			&& Type == EMaterialProgramValueType::Float3
 			&& Node.Inputs[0] != InvalidIndex && Node.Inputs[1] != InvalidIndex)
 		{
@@ -703,40 +709,37 @@ namespace Durin::MIR
 			.Inputs = {Index}});
 	}
 
-	auto FGraphBuilderImpl::ResolveNumericChoice(const FMaterialNumericInput& Stored,
-		EMaterialProgramValueType Type) -> FValue
+	auto FGraphBuilderImpl::ResolveNumericInput(const FMaterialNumericInput& Stored) -> uint32
 	{
-		if (Type > EMaterialProgramValueType::Float4 || Stored.Constant.empty()
+		if (Stored.Constant.empty()
 			|| Stored.Constant.size() > 4
 			|| !std::ranges::all_of(Stored.Constant,
 				[](float Value) { return std::isfinite(Value); }))
 			return Fail("Retained numeric default has an invalid width or non-finite component.");
-		const auto StoredType = static_cast<EMaterialProgramValueType>(Stored.Constant.size() - 1);
-		if (StoredType != Type && StoredType != EMaterialProgramValueType::Float)
-			return Fail("Expression input has an incompatible type.");
 		if (!Stored.Connection.IsConnected()
 			&& Stored.Connection.OutputIndex != 0)
 			return Fail("Disconnected numeric input has an output selector.");
-		FValue Value = Stored.Connection.IsConnected()
-			? Resolve(Stored.Connection)
-			: FValue(Literal(Stored.UseConstant ? Stored.Constant
-				: std::vector<float>(static_cast<uint32>(Type) + 1, 0.f)));
-		Value = TryValidCast(Value, Type);
-		if (!MatchesType(Value, Type)) return Fail("Expression input has an incompatible type.");
-		return Value;
+		if (Stored.Connection.IsConnected()) return ResolveNumericLink(Stored.Connection);
+		const std::array Zero{0.f};
+		return Literal(Stored.UseConstant ? std::span<const float>(Stored.Constant) : std::span<const float>(Zero));
 	}
 
 	auto FGraphBuilderImpl::ResolveOptionalChoice(const FMaterialExpressionInput& Input,
-		const FMaterialNumericInput& DefaultValue, EMaterialProgramValueType Type) -> FValue
+		const FMaterialNumericInput& DefaultValue) -> FValue
 	{
 		if (!Input.IsConnected())
 		{
 			if (Input.OutputIndex != 0)
 				return Fail("Disconnected numeric input has an output selector.");
-			return ResolveNumericChoice(DefaultValue, Type);
+			return ResolveNumericInput(DefaultValue);
 		}
-		const auto Value = TryValidCast(Resolve(Input), Type);
-		if (!MatchesType(Value, Type)) return Fail("Expression input has an incompatible type.");
+		return ResolveNumericLink(Input);
+	}
+
+	auto FGraphBuilderImpl::ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32
+	{
+		const auto Value = ResolveIndex(Input);
+		if (Value == InvalidIndex || GetNode(Value).ResultType > EMaterialProgramValueType::Float4) return Fail("Expression input has an incompatible type.");
 		return Value;
 	}
 
@@ -747,7 +750,7 @@ namespace Durin::MIR
 	}
 
 	auto FGraphBuilderImpl::StaticSwitch(const FMaterialExpressionInput& Condition,
-		EMaterialProgramValueType Type, const FMaterialNumericInput& FalseValue,
+		const FMaterialNumericInput& FalseValue,
 		const FMaterialNumericInput& TrueValue) -> FValue
 	{
 		const auto Selector = Resolve(Condition);
@@ -759,43 +762,41 @@ namespace Durin::MIR
 			Found != Environment.StaticBools.end()) bSelected = Found->Value;
 		if (bValidateAuthoring)
 		{
-			const auto False = ResolveNumericChoice(FalseValue, Type);
-			const auto True = ResolveNumericChoice(TrueValue, Type);
+			const auto False = ResolveNumericInput(FalseValue);
+			const auto True = ResolveNumericInput(TrueValue);
 			return bSelected ? True : False;
 		}
-		return ResolveNumericChoice(bSelected ? TrueValue : FalseValue, Type);
+		return ResolveNumericInput(bSelected ? TrueValue : FalseValue);
 	}
 
-	auto FGraphBuilderImpl::QualitySwitch(EMaterialProgramValueType Type,
-		const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
+	auto FGraphBuilderImpl::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> FValue
 	{
 		if (bValidateAuthoring)
 		{
-			(void)ResolveNumericChoice(DefaultValue, Type);
-			(void)ResolveOptionalChoice(Low, DefaultValue, Type);
-			(void)ResolveOptionalChoice(High, DefaultValue, Type);
+			(void)ResolveNumericInput(DefaultValue);
+			(void)ResolveOptionalChoice(Low, DefaultValue);
+			(void)ResolveOptionalChoice(High, DefaultValue);
 			if (!Result.Diagnostics.empty()) return InvalidIndex;
 		}
 		return ResolveOptionalChoice(Environment.Quality == EMaterialQualityLevel::Low ? Low : High,
-			DefaultValue, Type);
+			DefaultValue);
 	}
 
-	auto FGraphBuilderImpl::FeatureLevelSwitch(EMaterialProgramValueType Type,
-		const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
+	auto FGraphBuilderImpl::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue
 	{
 		if (bValidateAuthoring)
 		{
-			(void)ResolveNumericChoice(DefaultValue, Type);
-			(void)ResolveOptionalChoice(ES3_1, DefaultValue, Type);
-			(void)ResolveOptionalChoice(SM5, DefaultValue, Type);
-			(void)ResolveOptionalChoice(SM6, DefaultValue, Type);
+			(void)ResolveNumericInput(DefaultValue);
+			(void)ResolveOptionalChoice(ES3_1, DefaultValue);
+			(void)ResolveOptionalChoice(SM5, DefaultValue);
+			(void)ResolveOptionalChoice(SM6, DefaultValue);
 			if (!Result.Diagnostics.empty()) return InvalidIndex;
 		}
 		const auto& Selected = Environment.FeatureLevel == ERHIFeatureLevel::ES3_1 ? ES3_1
 			: Environment.FeatureLevel == ERHIFeatureLevel::SM5 ? SM5 : SM6;
-		return ResolveOptionalChoice(Selected, DefaultValue, Type);
+		return ResolveOptionalChoice(Selected, DefaultValue);
 	}
 
 	auto FGraphBuilderImpl::Coordinates() -> uint32

@@ -4,6 +4,8 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVector4Parameter.h"
 #include "MaterialGraph.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/Material.h"
@@ -12,6 +14,25 @@
 
 namespace Durin::Testing
 {
+	inline auto GetConstantExpressionClass(EMaterialProgramValueType Type) -> DClass*
+	{
+		switch (Type)
+		{
+		case EMaterialProgramValueType::Float: return DMaterialExpressionScalarConstant::StaticClass();
+		case EMaterialProgramValueType::Float2: return DMaterialExpressionVector2Constant::StaticClass();
+		case EMaterialProgramValueType::Float3: return DMaterialExpressionVector3Constant::StaticClass();
+		case EMaterialProgramValueType::Float4: return DMaterialExpressionVector4Constant::StaticClass();
+		default: return nullptr;
+		}
+	}
+
+	inline auto GetNumericParameterExpressionClass(EMaterialProgramValueType Type) -> DClass*
+	{
+		if (Type == EMaterialProgramValueType::Float) return DMaterialExpressionScalarParameter::StaticClass();
+		if (Type == EMaterialProgramValueType::Float4) return DMaterialExpressionVector4Parameter::StaticClass();
+		return nullptr;
+	}
+
 	inline auto CaptureGraphView(MaterialEditor::DMaterialGraph& Graph) -> MaterialEditor::FMaterialGraphView
 	{
 		MaterialEditor::FMaterialGraphView View{.Outputs = Graph.GetOutputs(), .bFunction = Graph.GetSchema().HasFunctionPorts()};
@@ -67,14 +88,14 @@ namespace Durin::Testing
 		return Ids;
 	}
 	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
-		MIR::FInstruction Opcode, EMaterialProgramValueType Type = EMaterialProgramValueType::Float,
+		const DClass* ExpressionClass,
 		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
 		-> MaterialEditor::TMaterialGraphResult<std::vector<FGuid>>
 	{
 		const auto Catalog = MaterialEditor::EnumerateCatalog();
-		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Value) { return Value.Instruction == Opcode && Value.ResultType == Type; });
+		const auto Entry = std::ranges::find(Catalog, ExpressionClass, &MaterialEditor::FMaterialGraphCatalogEntry::ExpressionClass);
 		if (Entry == Catalog.end()) return std::unexpected(MaterialEditor::FMaterialGraphCommandResult{.Status = MaterialEditor::EMaterialGraphCommandStatus::Rejected,
-			.Message = "The catalog expression shape is stale."});
+			.Message = "The expression class is missing from the catalog."});
 		return CreateGraphCatalogNode(Graph, *Entry, X, Y, Input, Mode);
 	}
 }

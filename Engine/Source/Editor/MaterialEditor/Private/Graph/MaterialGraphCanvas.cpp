@@ -76,7 +76,7 @@ namespace Durin::MaterialEditor
 				{
 					const auto& Link = Pin.Link;
 					if (Link.SourceNodeId.IsValid() && !Link.SourceOutputId.IsValid()
-						&& FindMaterialSampleOutput(MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, Link.SourceOutputIndex))
+						&& Link.SourceOutputIndex >= 0 && Link.SourceOutputIndex < 16)
 						UsedSampleOutputs[Link.SourceNodeId] |= static_cast<uint16>(1u << Link.SourceOutputIndex);
 				}
 			for (auto& Node : View.Nodes)
@@ -85,7 +85,7 @@ namespace Durin::MaterialEditor
 					if (bCollapsible) CollapsibleNodes.insert(Node.Node.Id);
 					return bCollapsible && !ExpandedNodes.contains(Node.Node.Id);
 				};
-				if (Node.Node.Instruction && IsMaterialSamplingNode(*Node.Node.Instruction))
+				if (Node.Node.IsTextureSample())
 					std::erase_if(Node.Outputs, [&](const auto& Pin) {
 						return Hide(Pin.Type == EMaterialProgramValueType::Texture2D
 							&& !(UsedSampleOutputs[Node.Node.Id] & (1u << Pin.OutputIndex)));
@@ -782,7 +782,7 @@ namespace Durin::MaterialEditor
 				ContextSelection = GetSelectedProgramNodes();
 			else ContextSelection = {ContextNodeView->Node.Id};
 			const auto& Edited = ContextNodeView->Node;
-			if (!Edited.bMaterialOutput && MIR::Matches(Edited.Instruction, MIR::FConstant{}) && ImGui::BeginMenu("Type"))
+			if (!Edited.bMaterialOutput && Edited.IsConstant() && ImGui::BeginMenu("Type"))
 			{
 				for (EMaterialProgramValueType Type : {EMaterialProgramValueType::Float,
 					EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float3,
@@ -796,7 +796,7 @@ namespace Durin::MaterialEditor
 				}
 				ImGui::EndMenu();
 			}
-			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && MIR::Matches(Edited.Instruction, MIR::FConstant{}) && ImGui::BeginMenu("Convert to Parameter"))
+			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && Edited.IsConstant() && ImGui::BeginMenu("Convert to Parameter"))
 			{
 				ImGui::InputTextWithHint("##ParameterName", "Parameter name", PromotionNameDraft.data(), PromotionNameDraft.size());
 				if (ImGui::MenuItem("Create / Reuse"))
@@ -910,7 +910,7 @@ namespace Durin::MaterialEditor
 		{
 			if (!ImGui::IsKeyDown(Shortcut.Key)) continue;
 			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Candidate) {
-				return Candidate.ExpressionClass == Shortcut.GetExpressionClass() && Candidate.ResultType == Shortcut.Type;
+				return Candidate.ExpressionClass == Shortcut.GetExpressionClass();
 			});
 			if (Entry == Catalog.end()) continue;
 			std::vector<DMaterialGraphNode*> AuxiliaryNodes;
@@ -1509,7 +1509,7 @@ namespace Durin::MaterialEditor
 				ImGui::BeginTooltip();
 				const auto& Node = *HoveredNode->View;
 				const auto Display = MakeGraphNodeDisplay(Node, Material);
-				const bool bConstant = !Node.Node.bMaterialOutput && MIR::Matches(Node.Node.Instruction, MIR::FConstant{});
+				const bool bConstant = !Node.Node.bMaterialOutput && Node.Node.IsConstant();
 				if (!bConstant) ImGui::TextUnformatted(Display.Title.c_str());
 				if (Display.Value)
 					ImGui::TextUnformatted(FormatGraphNumericValue(Node.Node.ResultType, *Display.Value, 9).c_str());

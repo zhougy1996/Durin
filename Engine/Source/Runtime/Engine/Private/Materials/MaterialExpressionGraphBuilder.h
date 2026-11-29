@@ -44,13 +44,11 @@ namespace Durin::MIR
 			EMaterialCoordinateSpace Source, EMaterialCoordinateSpace Destination) -> uint32;
 		auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
 		auto StaticSwitch(const FMaterialExpressionInput& Condition,
-			EMaterialProgramValueType Type, const FMaterialNumericInput& FalseValue,
+			const FMaterialNumericInput& FalseValue,
 			const FMaterialNumericInput& TrueValue) -> FValue;
-		auto QualitySwitch(EMaterialProgramValueType Type,
-			const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
+		auto QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 			const FMaterialExpressionInput& High) -> FValue;
-		auto FeatureLevelSwitch(EMaterialProgramValueType Type,
-			const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
+		auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 			const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue;
 		auto Coordinates() -> uint32;
 		auto Fail(std::string Message, FGuid PortId = {}) -> uint32;
@@ -63,6 +61,7 @@ namespace Durin::MIR
 	private:
 		auto BuildCustomOutputs(std::optional<EMaterialShadingModel> Model) -> void;
 		friend class FEmitter;
+		auto EmitNumeric(FNode Node) -> uint32;
 		auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
 		struct FSharedState
 		{
@@ -87,10 +86,10 @@ namespace Durin::MIR
 		uint64 AuthoredLinks = 0;
 		auto MatchesType(const FValue& Value, EMaterialProgramValueType Type) const -> bool;
 		auto TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue;
-		auto ResolveNumericChoice(const FMaterialNumericInput& Input,
-			EMaterialProgramValueType Type) -> FValue;
+		auto ResolveNumericInput(const FMaterialNumericInput& Input) -> uint32;
+		auto ResolveNumericLink(const FMaterialExpressionInput& Input) -> uint32;
 		auto ResolveOptionalChoice(const FMaterialExpressionInput& Input,
-			const FMaterialNumericInput& DefaultValue, EMaterialProgramValueType Type) -> FValue;
+			const FMaterialNumericInput& DefaultValue) -> FValue;
 		std::shared_ptr<FSharedState> Shared;
 		FBuildResult& Result;
 		std::vector<uint32>& Depths;

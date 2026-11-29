@@ -45,12 +45,12 @@ namespace Durin::AssetForge::Builtins
 			else if (I == 5)
 			{
 				auto* N = B.Add<DMaterialExpressionAdd>(I, 960, Row);
-				N->ResultType = GetMaterialSurfaceOutputType(Role); N->A = Factor; N->B = Sample; Output = {N};
+				N->A = Factor; N->B = Sample; Output = {N};
 			}
 			else
 			{
 				auto* N = B.Add<DMaterialExpressionMultiply>(I, 960, Row);
-				N->ResultType = GetMaterialSurfaceOutputType(Role); N->A = Factor; N->B = Sample; Output = {N};
+				N->A = Factor; N->B = Sample; Output = {N};
 			}
 		}
 		return Recipe;

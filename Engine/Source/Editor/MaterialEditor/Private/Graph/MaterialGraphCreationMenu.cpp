@@ -20,23 +20,23 @@ namespace Durin::MaterialEditor
 		auto FormatInputSignature(const FMaterialGraphCatalogEntry& Entry) -> std::string
 		{
 			std::string Result;
-			const auto* Shape = FindMaterialExpressionAuthoringShape(Entry.ExpressionClass, Entry.ResultType);
-			for (size_t Index = 0; Index < Entry.AcceptedInputTypes.size(); ++Index)
+			const auto* Default = Cast<DMaterialExpression>(Entry.ExpressionClass->GetDefaultObject());
+			for (uint32 Index = 0; Index < Default->GetAuthoredInputCount(); ++Index)
 			{
 				if (!Result.empty()) Result += ", ";
-				Result += Index < Entry.InputNames.size()
-					? Entry.InputNames[Index] : std::format("Input {}", Index + 1);
+				const auto Input = Default->GetInputInfo(Index);
+				Result += Input.GetCatalogName();
 				Result += ": ";
-				if (Shape && Index < MaterialProgramMaxNodeInputCount && (Shape->ScalarBroadcastInputs & (1u << Index)))
+				if (Input.bAllowImplicitCast)
 				{
 					Result += Entry.ExpressionClass == DMaterialExpressionNormalize::StaticClass() ? "Vector (automatic)" : "Numeric (automatic)";
 					continue;
 				}
-				for (size_t TypeIndex = 0;
-					TypeIndex < Entry.AcceptedInputTypes[Index].size(); ++TypeIndex)
+				const auto Types = Input.GetAcceptedValueTypes();
+				for (size_t TypeIndex = 0; TypeIndex < Types.size(); ++TypeIndex)
 				{
 					if (TypeIndex != 0) Result += '/';
-					Result += GetProgramTypeName(Entry.AcceptedInputTypes[Index][TypeIndex]);
+					Result += GetProgramTypeName(Types[TypeIndex]);
 				}
 			}
 			return Result.empty() ? "No inputs" : Result;
@@ -231,10 +231,11 @@ namespace Durin::MaterialEditor
 					PreviousGroup = Group;
 				}
 				ImGui::PushID(static_cast<int>(EntryIndex));
-				const std::string Label = !Entry ? Action.Name
-					: Entry->IsAdaptiveNumeric() || Entry->ExpressionClass == DMaterialExpressionAppendVector::StaticClass() || Entry->ExpressionClass == DMaterialExpressionComponentMask::StaticClass()
-					? std::format("{}  {}", Action.Name, GetCreationShortcutHint(*Entry))
-					: std::format("{}  ({})  {}", Action.Name, GetProgramTypeName(Entry->ResultType), GetCreationShortcutHint(*Entry));
+				auto Label = Action.Name;
+				if (Entry)
+				{
+					if (const std::string_view Hint = GetCreationShortcutHint(*Entry); !Hint.empty()) Label += std::format("  {}", Hint);
+				}
 				if (ImGui::Selectable(Label.c_str(),
 					CreationMenu->Selection == static_cast<int32>(EntryIndex),
 					ImGuiSelectableFlags_NoAutoClosePopups))

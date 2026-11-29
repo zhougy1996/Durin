@@ -39,11 +39,10 @@ namespace Durin::AssetForge::Builtins
 				return Expression;
 			}
 			template<typename T>
-			auto Node(Type ResultType, std::vector<Link> Inputs) -> Link
+			auto Node(std::vector<Link> Inputs) -> Link
 			{
 				auto* N = Add<T>();
 				check(Inputs.size() == N->GetAuthoredInputCount());
-				if constexpr (requires { N->ResultType; }) N->ResultType = ResultType;
 				if constexpr (requires { N->A; N->B; }) { N->A = Inputs[0]; N->B = Inputs[1]; }
 				if constexpr (std::is_same_v<T, DMaterialExpressionBlendNormalsRNM>)
 					{ N->Base = Inputs[0]; N->Detail = Inputs[1]; }
@@ -94,25 +93,25 @@ namespace Durin::AssetForge::Builtins
 			const auto Scale = B.Input(2);
 			const auto Offset = B.Input(3);
 			const auto Angle = B.Input(4);
-			const auto Scaled = B.Node<DMaterialExpressionMultiply>(Type::Float2, {UV, Scale});
-			const auto Sine = B.Node<DMaterialExpressionSine>(Type::Float, {Angle});
-			const auto Cosine = B.Node<DMaterialExpressionCosine>(Type::Float, {Angle});
+			const auto Scaled = B.Node<DMaterialExpressionMultiply>({UV, Scale});
+			const auto Sine = B.Node<DMaterialExpressionSine>({Angle});
+			const auto Cosine = B.Node<DMaterialExpressionCosine>({Angle});
 			const auto X = B.UVComponent(Scaled, false), Y = B.UVComponent(Scaled, true);
-			const auto CX = B.Node<DMaterialExpressionMultiply>(Type::Float, {Cosine, X});
-			const auto SY = B.Node<DMaterialExpressionMultiply>(Type::Float, {Sine, Y});
-			const auto SX = B.Node<DMaterialExpressionMultiply>(Type::Float, {Sine, X});
-			const auto CY = B.Node<DMaterialExpressionMultiply>(Type::Float, {Cosine, Y});
-			const auto RX = B.Node<DMaterialExpressionSubtract>(Type::Float, {CX, SY});
-			const auto RY = B.Node<DMaterialExpressionAdd>(Type::Float, {SX, CY});
-			const auto Rotated = B.Node<DMaterialExpressionMakeVector2>(Type::Float2, {RX, RY});
-			B.Output(100, B.Node<DMaterialExpressionAdd>(Type::Float2, {Rotated, Offset}));
+			const auto CX = B.Node<DMaterialExpressionMultiply>({Cosine, X});
+			const auto SY = B.Node<DMaterialExpressionMultiply>({Sine, Y});
+			const auto SX = B.Node<DMaterialExpressionMultiply>({Sine, X});
+			const auto CY = B.Node<DMaterialExpressionMultiply>({Cosine, Y});
+			const auto RX = B.Node<DMaterialExpressionSubtract>({CX, SY});
+			const auto RY = B.Node<DMaterialExpressionAdd>({SX, CY});
+			const auto Rotated = B.Node<DMaterialExpressionMakeVector2>({RX, RY});
+			B.Output(100, B.Node<DMaterialExpressionAdd>({Rotated, Offset}));
 		}
 		else if (Function == Entry::SampleNormal || Function == Entry::SampleORM)
 		{
 			const bool bNormal = Function == Entry::SampleNormal;
 			const auto Tex = B.Input(1);
 			const auto UV = B.Input(2);
-			const auto Sample = B.Node<DMaterialExpressionTextureSample2D>(Type::Float4, {Tex, UV, {}, {}, {}});
+			const auto Sample = B.Node<DMaterialExpressionTextureSample2D>({Tex, UV, {}, {}, {}});
 			if (bNormal)
 			{
 				const auto Strength = B.Input(3);
@@ -120,13 +119,13 @@ namespace Durin::AssetForge::Builtins
 				const Link Decoded{Sample.Expression, 1};
 				// Strength acts on decoded normals; RNM safely normalizes the result.
 				auto* Detail = B.Add<DMaterialExpressionLerp>();
-				Detail->ResultType = Type::Float3;
+
 				auto* FlatNormal = B.Add<DMaterialExpressionVector3Constant>();
 				FlatNormal->Value = {0, 0, 1};
 				Detail->A = {FlatNormal};
 				Detail->B = Decoded;
 				Detail->Alpha = Strength;
-				B.Output(100, B.Node<DMaterialExpressionBlendNormalsRNM>(Type::Float3, {Normal, {Detail}}));
+				B.Output(100, B.Node<DMaterialExpressionBlendNormalsRNM>({Normal, {Detail}}));
 			}
 			else
 			{

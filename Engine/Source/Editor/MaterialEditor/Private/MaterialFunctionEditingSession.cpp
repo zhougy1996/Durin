@@ -7,7 +7,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Misc/MountPaths.h"
 #include "Transactions/Transactor.h"
 

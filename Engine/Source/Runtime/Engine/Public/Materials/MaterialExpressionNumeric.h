@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialIR.h"
 
 #include "Materials/MaterialExpression.h"
 
@@ -18,14 +17,26 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionNumeric(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
+
+
+	protected:
+		ENGINE_API auto GetNumericInputInfo(int32 Index, std::initializer_list<std::string_view> Names,
+			MaterialPins::FTypes Types = MaterialPins::Numeric, bool bAllowImplicitCast = true) const
+			-> FMaterialExpressionInputInfo;
+	};
+
+	// Numeric operators whose result takes its width from their operands.
+	DCLASS(Abstract, NoClassDefaultObject)
+	class DMaterialExpressionOperandArithmetic : public DMaterialExpressionNumeric
+	{
+		GENERATED_BODY()
+	public:
+		explicit DMaterialExpressionOperandArithmetic(const FObjectInitializer& Initializer) : Super(Initializer) {}
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif
-
-	protected:
-		ENGINE_API auto GetNumericInputInfo(int32 Index, std::initializer_list<std::string_view> Names) const
-			-> FMaterialExpressionInputInfo;
-		ENGINE_API virtual auto GetNumericResultType(const MIR::FInstruction& Opcode) const -> std::optional<EMaterialProgramValueType>;
 	};
+
 }

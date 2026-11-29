@@ -5,7 +5,6 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionSwitch.gen.h"
 
@@ -19,12 +18,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionStaticBool(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::StaticBool}, .Name = "Static Bool",
-				.Description = "Declares a root-owned compile-time boolean keyed by stable GUID.",
-				.Category = "Static Selection", .FixedOutputType = EMaterialProgramValueType::StaticBool};
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::StaticBool);
 		}
+#endif
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		DPROPERTY(Edit)
 		FGuid DeclarationId;
 		DPROPERTY(Edit)
@@ -35,25 +37,19 @@ namespace Durin
 	};
 
 	DCLASS()
-	class DMaterialExpressionStaticSwitch : public DMaterialExpressionNumeric
+	class DMaterialExpressionStaticSwitch : public DMaterialExpressionOperandArithmetic
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionStaticSwitch(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, .Name = "Static Switch",
-				.Description = "Selects exactly one branch from a static bool before normalized MIR.",
-				.Category = "Static Selection"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
-			return GetNumericInputInfo(Index, {"Condition", "False", "True"});
+			return GetNumericInputInfo(Index, {"Condition", "False", "True"}, Index == 0 ? MaterialPins::StaticBool : MaterialPins::Numeric, true);
 		}
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
 		FMaterialExpressionInput Condition;
 		DPROPERTY()
@@ -64,25 +60,19 @@ namespace Durin
 	};
 
 	DCLASS()
-	class DMaterialExpressionQualitySwitch : public DMaterialExpressionNumeric
+	class DMaterialExpressionQualitySwitch : public DMaterialExpressionOperandArithmetic
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionQualitySwitch(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, .Name = "Quality Switch",
-				.Description = "Selects Low or High, using Default when that branch is unconnected.",
-				.Category = "Static Selection"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			return GetNumericInputInfo(Index, {"Default", "Low", "High"});
 		}
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
 		FMaterialNumericInput DefaultValue;
 		DPROPERTY()
@@ -99,25 +89,19 @@ namespace Durin
 	};
 
 	DCLASS()
-	class DMaterialExpressionFeatureLevelSwitch : public DMaterialExpressionNumeric
+	class DMaterialExpressionFeatureLevelSwitch : public DMaterialExpressionOperandArithmetic
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionFeatureLevelSwitch(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch}, .Name = "Feature Level Switch",
-				.Description = "Selects the accepted RHI feature tier, using Default when unconnected.",
-				.Category = "Static Selection"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			return GetNumericInputInfo(Index, {"Default", "ES3_1", "SM5", "SM6"});
 		}
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
 		FMaterialNumericInput DefaultValue;
 		DPROPERTY()

@@ -4,29 +4,22 @@
 
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionVertexInterpolator.gen.h"
 
 namespace Durin
 {
 	DCLASS()
-	class DMaterialExpressionVertexInterpolator : public DMaterialExpressionNumeric
+	class DMaterialExpressionVertexInterpolator : public DMaterialExpressionOperandArithmetic
 	{
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionVertexInterpolator(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Instruction = MIR::FInstruction{MIR::FVertexInterpolator{}}, .Name = "Vertex Interpolator",
-				.Description = "Evaluates the input per vertex and interpolates its value to pixel calculations.",
-				.Category = "Vertex"};
-		}
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 
-		auto GetAuthoredResultType() const -> const EMaterialProgramValueType* override { return &ResultType; }
-		DPROPERTY()
-		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		DPROPERTY()
 		FMaterialNumericInput Input;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;

@@ -13,11 +13,9 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionGerstnerWaves(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
-		{
-			return {.Name = "Evaluate Gerstner Waves", .Description = "Evaluates water displacement and tangent-space normals.",
-				.Category = "Water"};
-		}
+		WATER_API auto GetCreationName() const -> std::string_view override;
+		WATER_API auto GetCreationDescription() const -> std::string_view override;
+		WATER_API auto GetMenuCategory() const -> std::string_view override;
 #if DURIN_WITH_EDITORONLY_DATA
 		WATER_API auto GetOutputs() const -> std::span<const FMaterialExpressionOutput> override;
 #endif

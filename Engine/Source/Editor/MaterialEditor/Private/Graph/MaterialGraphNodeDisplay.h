@@ -1,6 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/Class.h"
+#include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialExpressionVector.h"
 #include "Graph/MaterialGraphInteraction.h"
 
 #include "MaterialGraphOperations.h"
@@ -13,25 +17,33 @@ namespace Durin::MaterialEditor
 	inline auto IsHeaderOnlyGraphNode(const FMaterialGraphNodeView& Node) -> bool
 	{
 		return !Node.Node.bMaterialOutput && Node.Inputs.empty() && Node.Outputs.size() <= 1
-			&& (MIR::Matches(Node.Node.Instruction, MIR::FConstant{})
-			|| MIR::Matches(Node.Node.Instruction, MIR::EExternal::Time)
-			|| MIR::Matches(Node.Node.Instruction, MIR::EExternal::WorldPosition)
-			|| MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::StaticBool)
-			|| (MIR::InRange(Node.Node.Instruction, MIR::EExternal::CameraPosition, MIR::EExternal::ViewSize)));
+			&& (Node.Node.IsConstant()
+			|| Node.Node.ExpressionClass == DMaterialExpressionTime::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionWorldPosition::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionStaticBool::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionCameraPosition::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionCameraVector::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionObjectPosition::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionVertexNormal::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionScreenPosition::StaticClass()
+			|| Node.Node.ExpressionClass == DMaterialExpressionViewSize::StaticClass());
 	}
 
 	inline auto IsCompactGraphOperation(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return Node.Node.Instruction && (IsMaterialAdaptiveNumeric(*Node.Node.Instruction)
-			|| MIR::Matches(Node.Node.Instruction, MIR::FSwizzle{}));
+		return (Node.Node.ExpressionClass && Node.Node.ExpressionClass->IsChildOf(DMaterialExpressionOperandArithmetic::StaticClass())
+			&& Node.Node.ExpressionClass != DMaterialExpressionQualitySwitch::StaticClass()
+			&& Node.Node.ExpressionClass != DMaterialExpressionFeatureLevelSwitch::StaticClass()
+			&& Node.Node.ExpressionClass != DMaterialExpressionStaticSwitch::StaticClass())
+			|| Node.Node.ExpressionClass == DMaterialExpressionComponentMask::StaticClass();
 	}
 
 	inline auto GraphNodeWidth(const FMaterialGraphNodeView& Node) -> float
 	{
-		if (!Node.Node.bMaterialOutput && MIR::Matches(Node.Node.Instruction, MIR::FConstant{}))
+		if (!Node.Node.bMaterialOutput && Node.Node.IsConstant())
 			return 112.0f + 32.0f * static_cast<float>(Node.Node.ResultType);
 		if (IsHeaderOnlyGraphNode(Node)) return 160.0f;
-		if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter)) return 192.0f;
+		if (Node.Node.IsNumericParameter()) return 192.0f;
 		return IsCompactGraphOperation(Node) ? 160.0f : FMaterialGraphGeometry::GetMetrics().NodeWidth;
 	}
 
@@ -39,13 +51,17 @@ namespace Durin::MaterialEditor
 
 	inline auto HasGraphTexturePreview(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return MIR::Matches(Node.Node.Instruction, MIR::EParameter::TextureParameter)
-			|| MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::TextureSampleParameter2D);
+		const auto& Descriptor = Node.Node;
+		if (const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Descriptor.Data))
+			return Sample->Sample.bParameter && Sample->Sample.Dimension == EMaterialTextureDimension::Texture2D;
+		return std::holds_alternative<FMaterialGraphParameterInfo>(Descriptor.Data)
+			&& (Descriptor.ResultType == EMaterialProgramValueType::Texture2D || Descriptor.ResultType == EMaterialProgramValueType::TextureCube);
 	}
 
 	inline auto HasCompactTextureHeader(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return HasGraphTexturePreview(Node) || MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::TextureSampleParameterCube);
+		if (const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Node.Node.Data)) return Sample->Sample.bParameter;
+		return HasGraphTexturePreview(Node);
 	}
 
 	inline auto GraphNodeHeaderHeight(const FMaterialGraphNodeView& Node) -> float
@@ -61,7 +77,7 @@ namespace Durin::MaterialEditor
 	inline auto GraphNodePinOffset(const FMaterialGraphNodeView& Node) -> float
 	{
 		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
-		if (IsHeaderOnlyGraphNode(Node) || MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter))
+		if (IsHeaderOnlyGraphNode(Node) || Node.Node.IsNumericParameter())
 			return Metrics.HeaderHeight * 0.5f;
 		return GraphNodeHeaderHeight(Node) + Metrics.BodyPadding
 			+ (IsCompactGraphOperation(Node) || HasCompactTextureHeader(Node) ? 0.0f : Metrics.SecondaryHeight);
@@ -77,7 +93,7 @@ namespace Durin::MaterialEditor
 	{
 		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
 		if (IsHeaderOnlyGraphNode(Node)) return Metrics.HeaderHeight;
-		if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter))
+		if (Node.Node.IsNumericParameter())
 			return Metrics.HeaderHeight + Metrics.SecondaryHeight;
 		const auto Rows = std::max({Node.Inputs.size(), Node.Outputs.size(), size_t(1)});
 		const float PinHeight = GraphNodePinOffset(Node) + GraphNodePinRowHeight(Node) * Rows;
@@ -120,13 +136,13 @@ namespace Durin::MaterialEditor
 	{
 		FMaterialGraphNodeDisplay Display{Node.PrimaryLabel, Node.SecondaryLabel};
 		if (Node.Node.bMaterialOutput) return Display;
-		if (MIR::Matches(Node.Node.Instruction, MIR::FConstant{}))
+		if (Node.Node.IsConstant())
 		{
 			Display.Value = Node.Node.GetConstantLiteral();
 			Display.Title = FormatGraphNumericValue(Node.Node.ResultType, *Display.Value);
 			Display.Subtitle = std::format("Constant ({})", GetProgramTypeName(Node.Node.ResultType));
 		}
-		else if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter) && Material)
+		else if (Node.Node.IsNumericParameter() && Material)
 		{
 			FResolvedMaterialParameter Resolved;
 			if (const auto* Definition = Material->FindParameterDefinition(Node.Node.GetParameterId());

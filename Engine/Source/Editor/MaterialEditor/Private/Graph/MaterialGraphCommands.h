@@ -27,7 +27,6 @@ namespace Durin::MaterialEditor::GraphEditInternals
 
 	auto GetExpressionOutputPin(const DMaterialExpression& Expression, int32 Ordinal) -> std::optional<FExpressionOutputPin>;
 	auto FindExpressionOutputPin(const DMaterialExpression& Expression, int32 SourceIndex, FGuid PortId = {}) -> std::optional<FExpressionOutputPin>;
-	auto GetExpressionInputFallback(const DMaterialExpression& Expression, int32 Index) -> std::vector<float>;
 	auto ResolveGraphOutput(DMaterialExpression* Source, int32 Index, FGuid Port, FProposedCallOutputs& CallOutputs) -> FMaterialExpressionInput;
 	auto PrepareExpressionReplacement(FMaterialExpressionCollection& Collection, FMaterialRootInputs* Root,
 		FProposedLinks& Links, DMaterialExpression& Previous, DMaterialExpression& Replacement,
@@ -67,8 +66,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		std::span<DMaterialExpression* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult;
 	MATERIALEDITOR_API auto EditExpressionInputs(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
 		std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
-		const FProposedLinks& Links = {}, const FProposedNumerics& Numerics = {},
-		std::map<DMaterialExpression*, EMaterialProgramValueType> KnownOutputs = {}, uint32* InferredCount = nullptr,
+		const FProposedLinks& Links = {},
 		FProposedCallOutputs CallOutputs = {}) -> FMaterialGraphCommandResult;
 	auto ValidateProposedGraph(DObject& Owner, const FMaterialExpressionCollection& Collection,
 		const FProposedLinks& Links, const FMaterialRootInputs* Root, const FMaterialParameterDefinition* SharedParameter) -> FMaterialGraphCommandResult;

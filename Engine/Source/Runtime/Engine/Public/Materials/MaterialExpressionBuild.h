@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialFunctionValidation.h"
 
 #include "Materials/MaterialProgramCompiler.h"
 
@@ -59,17 +60,6 @@ namespace Durin
 		};
 	}
 
-	enum class EMaterialFunctionValidationMode : uint8 { Compilation, Editing };
-
-	// Editing permits unfinished wiring; both modes enforce dependency bounds and cycles.
-	// Publishes stamps only on success.
-	ENGINE_API auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
-		std::vector<FMaterialFunctionOwnerStamp>& OutOwners,
-		EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Compilation) -> FMaterialProgramValidationResult;
-	ENGINE_API auto ValidateMaterialFunctionCallSignature(const DMaterialExpressionFunctionCall& Call,
-		const FMaterialFunctionSignature& Signature,
-		EMaterialFunctionValidationMode Mode = EMaterialFunctionValidationMode::Compilation) -> FMaterialProgramValidationResult;
-
 	namespace MIR
 	{
 		// Detached result. No expression, texture, or callee object is retained.
@@ -102,10 +92,15 @@ namespace Durin
 			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
 			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
 			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
+			ENGINE_API auto ResolveNumericInput(const FMaterialNumericInput& Input) -> uint32;
 			ENGINE_API auto ResolveIndex(const FMaterialExpressionInput& Input) -> uint32;
 			// Casts an emitted value or reports an error. Numeric casts can truncate
 			// trailing lanes or replicate a scalar to the requested vector width.
 			ENGINE_API auto ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32;
+			ENGINE_API auto CastNumericOperand(uint32 Value, EMaterialProgramValueType Width) -> uint32;
+			ENGINE_API auto UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32;
+			ENGINE_API auto BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32;
+			ENGINE_API auto TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32;
 			ENGINE_API auto FunctionInput(FGuid PortId) -> FValue;
 			ENGINE_API auto FunctionOutput(FGuid PortId, const FMaterialExpressionInput& Source) -> FValue;
 			ENGINE_API auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
@@ -127,13 +122,11 @@ namespace Durin
 				EMaterialCoordinateSpace Destination) -> uint32;
 			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
 			ENGINE_API auto StaticSwitch(const FMaterialExpressionInput& Condition,
-				EMaterialProgramValueType Type, const FMaterialNumericInput& FalseValue,
+				const FMaterialNumericInput& FalseValue,
 				const FMaterialNumericInput& TrueValue) -> FValue;
-			ENGINE_API auto QualitySwitch(EMaterialProgramValueType Type,
-				const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
+			ENGINE_API auto QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 				const FMaterialExpressionInput& High) -> FValue;
-			ENGINE_API auto FeatureLevelSwitch(EMaterialProgramValueType Type,
-				const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
+			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValue;
 			ENGINE_API auto Coordinates() -> uint32;
 			ENGINE_API auto IsNormalTexture(FValue Value) const -> bool;
