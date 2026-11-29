@@ -229,13 +229,13 @@ namespace Durin::Tests
 		EXPECT_FALSE(ErasedResult->IsCompleted());
 		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineBodyDestroyed, *SecondSerial),
 			std::numeric_limits<size_t>::max());
+		Tasks::FTask HostDependent = Tasks::LaunchTask("Host observes fixture result", [] {},
+			*ErasedResult, Tasks::ETaskThread::GameThread);
+		EXPECT_FALSE(HostDependent.IsCompleted());
 		Nested.Trigger();
 		ASSERT_TRUE(ErasedResult->Wait());
 		EXPECT_EQ(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineResultDestroyed, *SecondSerial),
 			std::numeric_limits<size_t>::max());
-		const uint64 ProducerId = ErasedResult->GetTaskId();
-		Tasks::FTask HostDependent = Tasks::LaunchTask("Host observes fixture result", [] {},
-			*ErasedResult, Tasks::ETaskThread::GameThread);
 		ASSERT_TRUE(HostDependent.Wait());
 		FThreadEvent ReleaseSlot;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
@@ -283,7 +283,6 @@ namespace Durin::Tests
 				EDynamicUnloadFixtureEvent::ModuleDestroyed,
 				*SecondSerial));
 		ExpectFixtureReleased(SecondInfo);
-		EXPECT_EQ(HostDependent.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{ProducerId}));
 		HostDependent = {};
 
 		ASSERT_NE(Manager.LoadModule(FName(FixtureModuleName)), nullptr);

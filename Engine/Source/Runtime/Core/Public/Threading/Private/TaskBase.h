@@ -2,6 +2,9 @@
 
 #include "Threading/TaskRuntime.h"
 #include "Threading/Private/EventCount.h"
+#include "Threading/Private/TaskPrerequisites.h"
+#include "Threading/Mutex.h"
+#include "Containers/InlineAllocator.h"
 #include "Threading/Private/QueuedWorkNode.h"
 
 namespace Durin
@@ -12,33 +15,6 @@ namespace Durin
 	class FTaskWaitDeadline;
 	struct FNamedThreadQueue;
 	namespace Private { class FRenderThreadLocalQueue; }
-
-	enum class ETaskDependencyKind : uint8 { Execution, Nested };
-
-	// Execution edges occupy a fixed prefix. Nested completion edges occupy
-	// the suffix. Execution IDs survive consumption of their owning references.
-	// The owning node's mutex protects every operation on this collection.
-	class FTaskDependencyEdges
-	{
-	public:
-		enum class ERelease : uint8 { ExecutionStarted, RetractionAttempt, Closed };
-		auto Reserve(size_t Count) -> void;
-		auto ReserveAdditional() -> void;
-		auto Add(const TRefCountPtr<FTaskBase>& Node, uint64 TaskId, ETaskDependencyKind Kind) -> void;
-		auto TakeExecutionPin(size_t Index) -> TRefCountPtr<FTaskBase>;
-		auto Release(ERelease Phase) -> std::vector<TRefCountPtr<FTaskBase>>;
-		auto HasExecutionEdges() const -> bool { return ExecutionCount != 0; }
-		auto GetExecutionTaskIds() const -> std::vector<uint64>;
-		auto GetStorageBytes() const -> uint64;
-	private:
-		struct FEdge
-		{
-			TRefCountPtr<FTaskBase> Lifetime;
-			uint64 TaskId = 0;
-		};
-		std::vector<FEdge> Edges;
-		size_t ExecutionCount = 0;
-	};
 
 	// The recipient owns the state needed to consume a prerequisite's completion.
 	struct FTaskSubsequent
@@ -56,24 +32,29 @@ namespace Durin
 	// Owns one scheduler task node independently of public handles and pool work items.
 	class FTaskBase : public Private::FQueuedWorkNode, public FTaskSubsequent
 	{
-		using ETaskState = FTaskDiagnostics::EState;
+		using ETaskState = ETaskDiagnosticState;
 	public:
-		CORE_API auto Launch(const char* Name, const FTaskLaunchOptions& Options) -> Tasks::FTask;
+		template<typename R> requires std::ranges::sized_range<const R>
+		auto Launch(const char* Name, const FTaskLaunchOptions& Options, const R& Inputs) -> Tasks::FTask
+		{
+			const size_t Count = std::ranges::size(Inputs);
+			return LaunchImpl(Name, Options, Count, [&] {
+				AddPrerequisites(Inputs, Count);
+			});
+		}
+
+		auto Launch(const char* Name, const FTaskLaunchOptions& Options) -> Tasks::FTask
+		{ return Launch(Name, Options, Options.Prerequisites); }
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
 		CORE_API explicit FTaskBase(size_t NodeBytes = 0, bool bHasResult = false);
 		auto Wait() -> bool;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool;
 		CORE_API ~FTaskBase() override;
 
-		auto ReserveDependent() -> void;
-		auto ReleaseDependentReservation() -> void;
-
-		auto IsRunningBody() const -> bool;
 		auto IsTaskEvent() const -> bool;
 		auto NotifyStateChanged() -> void;
 
-		auto TryRegisterDependent(FSubsequentRef Dependent) -> bool;
-		auto TryRegisterReservedDependent(FSubsequentRef Dependent) -> bool;
+		auto AddSubsequent(FSubsequentRef Dependent) -> bool;
 
 		CORE_API auto Unlock() -> void override;
 		// The executing thread invokes and retires the callable outside the node mutex.
@@ -98,17 +79,11 @@ namespace Durin
 
 		auto GetRetractionRestriction(uint32 ThreadId, const FTaskBase* Root) const -> const char*;
 
-		auto TakeRetractionDependencies(bool AfterBody) -> std::vector<TRefCountPtr<FTaskBase>>;
-		auto ReleaseCompletedPrerequisite(size_t Index) -> void;
-		auto ReleaseExecutionDependencies() -> void;
 		auto FinishBody() -> void;
 
 		auto IsCompleted() const -> bool;
 		auto GetDiagnosticState() const -> ETaskState;
 
-		auto GetDiagnostics() const -> FTaskDiagnostics;
-
-		auto GetAccountingSnapshot() const -> FTaskAccountingSnapshot;
 
 		auto GetDebugName() const -> const char*;
 		auto GetTaskId() const -> uint64;
@@ -116,32 +91,61 @@ namespace Durin
 		auto GetTarget() const -> Tasks::ETaskThread;
 		auto GetPriority() const -> ETaskPriority;
 		auto SetPriority(ETaskPriority Value) -> void;
-		std::mutex PriorityMutex;
 		auto GetAttribution() const -> FTaskAttribution;
-		auto GetEstimatedPayloadBytes() const -> uint64;
 		auto GetSchedulerStorageBytes() const -> uint64;
 
 	private:
 		friend class FTaskScheduler;
+		// Sampled at admission, after the execution claim, and by the final closer.
+		auto GetAccountingSnapshot() const -> FTaskAccountingSnapshot;
+		friend class Tasks::FTaskEvent;
+		using FPrerequisites = Private::TTaskPrerequisites<FTaskBase>;
+		template<typename R>
+		auto AddPrerequisites(const R& Inputs, size_t Count) -> void
+		{
+			if (Count == 0) return;
+			requiref(!Event || !Event->Triggered.load(std::memory_order_relaxed), "Task event prerequisites must be added before Trigger.");
+			require(Count < ExecutionFlag);
+			const uint32 Previous = NumLocks.fetch_add(static_cast<uint32>(Count), std::memory_order_relaxed);
+			require(Previous < ExecutionFlag - Count);
+
+			const auto Owner = Scheduler.lock();
+			uint32 Satisfied = 0;
+			try
+			{
+				FPrerequisites::FWriteBatch Batch(Prerequisites);
+				for (const auto& Input : Inputs)
+					if (!RegisterPrerequisite(Input, Owner.get(), Batch)) ++Satisfied;
+			}
+			catch (...)
+			{
+				requiref(false, "Enumerating prerequisites for task {} threw an exception.", DebugName);
+				std::terminate();
+			}
+			AccountSatisfiedPrerequisites(Satisfied);
+		}
+		CORE_API auto AccountSatisfiedPrerequisites(uint32 Satisfied) -> void;
+		CORE_API auto RegisterPrerequisite(const Tasks::FTask& Input, const FTaskScheduler* Owner,
+			FPrerequisites::FWriteBatch& Batch) -> bool;
+		CORE_API auto LaunchImpl(const char* Name, const FTaskLaunchOptions& Options, size_t InputCount,
+			const std::function<void()>& Register) -> Tasks::FTask;
+		// The launch, body or event trigger lock keeps this node open during registration.
+		auto TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite, FPrerequisites::FWriteBatch& Batch) -> bool;
 		static auto AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
 			const TRefCountPtr<FTaskBase>& Child) -> void;
-		// Under Mutex, the low bits count launch/prerequisites before execution,
+		// The low bits count launch/prerequisites before execution,
 		// then the body and its nested tasks after ExecutionFlag is set.
 		static constexpr uint32 ExecutionFlag = 1u << 31;
-		uint32 NumLocks = 1;
-		bool bExecutingBody = false;
-		uint32 ClosingThreadId = 0;
-		// Detailed composition failures are absent on the successful path.
-		auto CloseWithDepthLimit() -> void;
+		std::atomic<uint32> NumLocks = 1;
+		// Holds the thread running the body or publishing completion; zero while waiting on children.
+		std::atomic<uint32> ActiveThreadId = 0;
 		auto Close() noexcept -> void;
 		friend struct Private::FTaskRuntimeAccess;
 
 		uint64 TaskId = 0;
-		uint64 ParentTaskId = 0;
 		std::string DebugName;
 		std::weak_ptr<FTaskScheduler> Scheduler;
 		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
-		mutable std::mutex Mutex;
 		Private::FEventCount StateChangeEvent;
 		// A named queue can also wake this event. Only task progress warrants retraction.
 		std::atomic<uint64> TaskProgress = 0;
@@ -153,42 +157,33 @@ namespace Durin
 		uint32 ConcurrencySlot = std::numeric_limits<uint32>::max();
 		struct FEventData
 		{
-			std::mutex SignalMutex;
-			bool Triggered = false;
+			std::atomic<bool> Triggered = false;
 			// Triggered events retain pending completion independently of a scheduler.
 			TRefCountPtr<FTaskBase> CompletionLifetime;
 		};
 		std::unique_ptr<FEventData> Event;
-		FTaskDependencyEdges Dependencies;
-		// All operations use the owning node's Mutex, including completion queries.
+		FPrerequisites Prerequisites;
 		class FSubsequents
 		{
 		public:
-			auto IsClosed() const -> bool { return bClosed; }
-			auto ReserveAdditional() -> void;
-			auto ReserveSlot() -> void;
-			auto ReleaseSlot() -> void;
+			auto IsClosed() const -> bool { return bClosed.load(std::memory_order_acquire); }
 			auto PushIfNotClosed(FSubsequentRef Dependent) -> bool;
-			auto Close() -> std::vector<FSubsequentRef>;
+			using FEntries = TInlineArray<FSubsequentRef, 1>;
+			auto Close() -> FEntries;
 		private:
-			std::vector<FSubsequentRef> Entries;
-			size_t ReservedSlots = 0;
-			bool bClosed = false;
+			FEntries Entries;
+			FMutex Mutex;
+			std::atomic<bool> bClosed = false;
 		};
 		FSubsequents Subsequents;
-		auto GetDiagnosticStateLocked() const -> ETaskState;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		std::atomic<ETaskPriority> Priority = ETaskPriority::Normal;
 		uint64 EstimatedPayloadBytes = 0;
 		std::weak_ptr<Private::FRenderThreadLocalQueue> RenderQueue;
 		uint64 SchedulerStorageBytes = 0;
 		FTaskAttribution Attribution;
-		uint64 EnqueueTimeNanoseconds = 0;
 		uint64 DispatchTimeNanoseconds = 0;
 		uint64 StartTimeNanoseconds = 0;
 		uint64 FinishTimeNanoseconds = 0;
-		uint32 ExecutingThreadId = 0;
-		std::string ExecutingThreadName;
 	};
 
 }

@@ -1,12 +1,17 @@
 #include "CoreMinimal.h"
 #include <gtest/gtest.h>
 #include "CoreGlobals.h"
+#include "Templates/FunctionWithContext.h"
 #include "HAL/PlatformLTS.h"
 #include "Threading/QueuedThreadPool.h"
+#include "Threading/Mutex.h"
+#include "Threading/ParkingLot.h"
 #include "Threading/Private/QueuedWorkNode.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
+
+#include <barrier>
 
 namespace Durin
 {
@@ -65,6 +70,324 @@ namespace Durin
 			}
 		}
 	} // namespace
+
+	TEST(FFunctionWithContextTests, CopiesAndRawFunctionContextBorrowTheSameMutableTarget)
+	{
+		auto Counter = [Value = std::make_unique<int>(0)](int Step) mutable { return *Value += Step; };
+		using FCallback = TFunctionWithContext<int(int)>;
+		static_assert(std::is_trivially_copyable_v<FCallback>);
+		FCallback Original = Counter;
+		FCallback Copy = Original;
+		Original = nullptr;
+		EXPECT_FALSE(Original);
+		EXPECT_EQ(Copy(2), 2);
+		FCallback Rebound(Copy.GetFunction(), Copy.GetContext());
+		EXPECT_EQ(Rebound(3), 5);
+		EXPECT_EQ(Counter(1), 6);
+	}
+
+	TEST(FFunctionWithContextTests, RetainsFreeFunctionAddressWhenPointerVariableChanges)
+	{
+		auto Pointer = +[](int Value) { return Value + 1; };
+		TFunctionWithContext<int(int)> Function = Pointer;
+		Pointer = nullptr;
+		EXPECT_EQ(Function(4), 5);
+	}
+
+	TEST(FParkingLotTests, BorrowsCallbackStateThroughRegistrationAndWake)
+	{
+		struct FRegister
+		{
+			FThreadEvent Registering;
+			int Calls = 0;
+
+			auto operator()() -> bool
+			{
+				++Calls;
+				Registering.Trigger();
+				return true;
+			}
+		} Register;
+
+		int Key = 0;
+		std::atomic<int> WakeCalls = 0;
+		std::thread Waiter([&] {
+			const auto State = ParkingLot::WaitUntil(&Key, Register,
+				std::chrono::steady_clock::now() + std::chrono::seconds(5));
+			EXPECT_TRUE(State.bDidWake);
+			EXPECT_EQ(WakeCalls.load(), 1);
+		});
+		Register.Registering.Wait();
+		// A temporary move-only visitor is valid for the whole synchronous wake.
+		ParkingLot::WakeOne(&Key, [Count = std::make_unique<int>(1), &WakeCalls](ParkingLot::FWakeState Wake) {
+			EXPECT_TRUE(Wake.bDidWake);
+			WakeCalls.fetch_add(*Count);
+		});
+		Waiter.join();
+		EXPECT_EQ(Register.Calls, 1);
+	}
+
+	TEST(FParkingLotTests, AcceptsFunctionCallbacksAndAnEmptyWakeVisitor)
+	{
+		int Key = 0;
+		const auto Skip = +[] { return false; };
+		EXPECT_FALSE(ParkingLot::Wait(&Key, *Skip).bDidWait);
+		EXPECT_FALSE(ParkingLot::Wait(&Key, Skip).bDidWait);
+		const std::function<void(ParkingLot::FWakeState)> Empty;
+		ParkingLot::WakeOne(&Key, Empty);
+		void (*NullVisitor)(ParkingLot::FWakeState) = nullptr;
+		ParkingLot::WakeOne(&Key, NullVisitor);
+	}
+
+	TEST(FParkingLotTests, EmptyCallbackViewStillWakesARegisteredThread)
+	{
+		int Key = 0;
+		FThreadEvent Registered;
+		std::thread Waiter([&] {
+			const auto Result = ParkingLot::WaitUntil(&Key, [&] { Registered.Trigger(); return true; },
+				std::chrono::steady_clock::now() + std::chrono::seconds(5));
+			EXPECT_TRUE(Result.bDidWake);
+		});
+		Registered.Wait();
+		const TFunctionWithContext<void(ParkingLot::FWakeState)> Empty;
+		ParkingLot::WakeOne(&Key, Empty);
+		Waiter.join();
+	}
+
+	TEST(FParkingLotTests, WakeOneAndWakeAllTakeOnlyRegisteredWaitersAtTheAddress)
+	{
+		int Keys[2]{};
+		const auto Skipped = ParkingLot::Wait(&Keys[0], [] { return false; });
+		EXPECT_FALSE(Skipped.bDidWait);
+		EXPECT_FALSE(Skipped.bDidWake);
+		std::atomic<int> Registered = 0;
+		std::array<ParkingLot::FWaitState, 4> Results{};
+		std::array<std::thread, 4> Waiters;
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		for (size_t Index = 0; Index < Waiters.size(); ++Index)
+			Waiters[Index] = std::thread([&, Index] {
+				Results[Index] = ParkingLot::WaitUntil(&Keys[Index == 3], [&] { ++Registered; return true; }, Deadline);
+			});
+		while (Registered.load() != 4 && std::chrono::steady_clock::now() < Deadline)
+			std::this_thread::yield();
+		EXPECT_TRUE(ParkingLot::WakeOne(&Keys[0]).bDidWake);
+		EXPECT_EQ(ParkingLot::WakeAll(&Keys[0]), 2u);
+		bool CallbackSawEmpty = false;
+		ParkingLot::WakeOne(&Keys[0], [&](ParkingLot::FWakeState Wake) { CallbackSawEmpty = !Wake.bDidWake; });
+		EXPECT_TRUE(CallbackSawEmpty);
+		EXPECT_EQ(ParkingLot::WakeAll(&Keys[1]), 1u);
+		for (auto& Waiter : Waiters) Waiter.join();
+		for (auto Result : Results) EXPECT_TRUE(Result.bDidWait && Result.bDidWake);
+	}
+
+	TEST(FParkingLotTests, WakeStateReportsRemainingWaitersAfterDequeue)
+	{
+		int Key = 0;
+		std::array<FThreadEvent, 2> Registering;
+		std::array<std::thread, 2> Threads;
+		for (size_t Index = 0; Index < Threads.size(); ++Index)
+		{
+			Threads[Index] = std::thread([&, Index] {
+				const auto Result = ParkingLot::WaitUntil(&Key, [&] { Registering[Index].Trigger(); return true; },
+					std::chrono::steady_clock::now() + std::chrono::seconds(5));
+				EXPECT_TRUE(Result.bDidWake);
+			});
+			Registering[Index].Wait();
+		}
+		static_assert(std::is_same_v<decltype(ParkingLot::WakeOne(&Key)), ParkingLot::FWakeState>);
+		static_assert(std::is_void_v<decltype(ParkingLot::WakeOne(&Key, nullptr))>);
+		auto Wake = ParkingLot::WakeOne(&Key);
+		EXPECT_TRUE(Wake.bDidWake);
+		EXPECT_TRUE(Wake.bHasWaitingThreads);
+		Wake = ParkingLot::WakeOne(&Key);
+		EXPECT_TRUE(Wake.bDidWake);
+		EXPECT_FALSE(Wake.bHasWaitingThreads);
+		Wake = ParkingLot::WakeOne(&Key);
+		EXPECT_FALSE(Wake.bDidWake);
+		EXPECT_FALSE(Wake.bHasWaitingThreads);
+		for (auto& Thread : Threads) Thread.join();
+	}
+
+	TEST(FParkingLotTests, TimeoutAndWakeAgreeOnWhoRemovedTheWaiter)
+	{
+		using FClock = std::chrono::steady_clock;
+		int Key = 0;
+		for (int Round = 0; Round < 36; ++Round)
+		{
+			FThreadEvent Registering;
+			ParkingLot::FWaitState Result;
+			const auto Deadline = FClock::now() + std::chrono::milliseconds(3);
+			std::thread Waiter([&] {
+				Result = ParkingLot::WaitUntil(&Key, [&] { Registering.Trigger(); return true; }, Deadline);
+			});
+			Registering.Wait();
+			if (Round % 3 == 1) std::this_thread::sleep_until(Deadline);
+			if (Round % 3 == 2) Waiter.join(); // Timeout wins before this address is reused.
+			const bool Woken = Round % 2 ? ParkingLot::WakeOne(&Key).bDidWake : ParkingLot::WakeAll(&Key) == 1;
+			if (Waiter.joinable()) Waiter.join();
+			EXPECT_TRUE(Result.bDidWait);
+			EXPECT_EQ(Result.bDidWake, Woken);
+			EXPECT_FALSE(ParkingLot::WakeOne(&Key).bDidWake);
+		}
+	}
+
+	TEST(FParkingLotTests, DequeuedWaiterPastItsDeadlineCanImmediatelyReuseItsNode)
+	{
+		using FClock = std::chrono::steady_clock;
+		int Key = 0;
+		FThreadEvent Registered;
+		ParkingLot::FWaitState First, Next;
+		auto Deadline = FClock::time_point{};
+		std::thread Waiter([&] {
+			Deadline = FClock::now() + std::chrono::milliseconds(100);
+			First = ParkingLot::WaitUntil(&Key, [&] { Registered.Trigger(); return true; }, Deadline);
+			Next = ParkingLot::WaitUntil(&Key, [] { return true; }, FClock::now());
+		});
+		Registered.Wait();
+		ParkingLot::WakeOne(&Key, [&](ParkingLot::FWakeState Wake) {
+			EXPECT_TRUE(Wake.bDidWake);
+			std::this_thread::sleep_until(Deadline + std::chrono::milliseconds(5));
+		});
+		Waiter.join();
+		EXPECT_TRUE(First.bDidWait && First.bDidWake);
+		EXPECT_TRUE(Next.bDidWait);
+		EXPECT_FALSE(Next.bDidWake);
+		EXPECT_EQ(ParkingLot::WakeAll(&Key), 0u);
+	}
+
+	TEST(FParkingLotTests, ThrowingWakeCallbackStillSignalsTheDetachedThread)
+	{
+		int Key = 0;
+		FThreadEvent Registered;
+		ParkingLot::FWaitState Result;
+		std::thread Waiter([&] {
+			Result = ParkingLot::Wait(&Key, [&] { Registered.Trigger(); return true; });
+		});
+		Registered.Wait();
+		EXPECT_THROW(ParkingLot::WakeOne(&Key, [](ParkingLot::FWakeState) { throw std::runtime_error("wake callback"); }),
+			std::runtime_error);
+		Waiter.join();
+		EXPECT_TRUE(Result.bDidWake);
+	}
+
+	TEST(FParkingLotTests, ThreadExitCanParkAfterTheCachedWaiterIsDestroyed)
+	{
+		int Key = 0;
+		FThreadEvent Exiting;
+		ParkingLot::FWaitState Result;
+		struct FParkOnExit
+		{
+			int& Key;
+			FThreadEvent& Exiting;
+			ParkingLot::FWaitState& Result;
+			~FParkOnExit()
+			{
+				Result = ParkingLot::Wait(&Key, [&] { Exiting.Trigger(); return true; });
+			}
+		};
+		std::thread Waiter([&] {
+			// Construct first so this destructor runs after the ParkingLot TLS destructor.
+			thread_local FParkOnExit OnExit{Key, Exiting, Result};
+			auto TimedOut = ParkingLot::WaitUntil(&Key, [] { return true; }, std::chrono::steady_clock::now());
+			EXPECT_TRUE(TimedOut.bDidWait && !TimedOut.bDidWake);
+		});
+		Exiting.Wait();
+		EXPECT_EQ(ParkingLot::WakeAll(&Key), 1u);
+		Waiter.join();
+		EXPECT_TRUE(Result.bDidWake);
+	}
+
+	TEST(FMutexTests, SupportsInitialOwnershipTryLockAndStandardGuards)
+	{
+		static_assert(sizeof(FMutex) == 1);
+		FMutex Mutex(AcquireLock);
+		EXPECT_TRUE(Mutex.IsLocked());
+		EXPECT_FALSE(Mutex.TryLock());
+		Mutex.Unlock();
+		EXPECT_FALSE(Mutex.IsLocked());
+		{
+			std::unique_lock Guard(Mutex, std::try_to_lock);
+			EXPECT_TRUE(Guard.owns_lock());
+		}
+		EXPECT_TRUE(Mutex.TryLock());
+		Mutex.Unlock();
+	}
+
+	TEST(FMutexTests, ContendingWaitersDrainAfterOneReleaseAcrossRepeatedWaves)
+	{
+		constexpr int WorkerCount = 8;
+		constexpr int Waves = 64;
+		FMutex Mutex;
+		std::barrier Start(WorkerCount + 1), Attempted(WorkerCount + 1), Finished(WorkerCount + 1);
+		int ProtectedCount = 0;
+		std::array<std::thread, WorkerCount> Threads;
+		for (auto& Thread : Threads)
+		{
+			Thread = std::thread([&] {
+				for (int Wave = 0; Wave < Waves; ++Wave)
+				{
+					Start.arrive_and_wait();
+					EXPECT_FALSE(Mutex.TryLock());
+					Attempted.arrive_and_wait();
+					{
+						std::lock_guard Guard(Mutex);
+						const int Before = ProtectedCount;
+						std::this_thread::yield();
+						ProtectedCount = Before + 1;
+					}
+					Finished.arrive_and_wait();
+				}
+			});
+		}
+		for (int Wave = 0; Wave < Waves; ++Wave)
+		{
+			Mutex.Lock();
+			Start.arrive_and_wait();
+			Attempted.arrive_and_wait();
+			// Alternate release racing the park decision with time for waiters to queue.
+			if (Wave % 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Mutex.Unlock();
+			Finished.arrive_and_wait();
+			EXPECT_EQ(ProtectedCount, (Wave + 1) * WorkerCount);
+		}
+		for (auto& Thread : Threads) Thread.join();
+		EXPECT_FALSE(Mutex.IsLocked());
+	}
+
+	TEST(FMutexTests, NewContenderRacesTheLastWaiterAcrossRepeatedReleases)
+	{
+		FMutex Mutex;
+		std::barrier Start(3), Finish(3);
+		int Acquisitions = 0;
+		auto Compete = [&](bool ArriveLate) {
+			for (int Round = 0; Round < 64; ++Round)
+			{
+				Start.arrive_and_wait();
+				if (ArriveLate)
+				{
+					// Start contending as the owner unlocks or the first waiter takes over.
+					while (Mutex.IsLocked()) std::this_thread::yield();
+				}
+				{
+					std::lock_guard Guard(Mutex);
+					++Acquisitions;
+				}
+				Finish.arrive_and_wait();
+			}
+		};
+		std::thread First(Compete, false), Late(Compete, true);
+		for (int Round = 0; Round < 64; ++Round)
+		{
+			Mutex.Lock();
+			Start.arrive_and_wait();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Mutex.Unlock();
+			Finish.arrive_and_wait();
+		}
+		First.join();
+		Late.join();
+		EXPECT_EQ(Acquisitions, 128);
+	}
 
 	TEST(FQueuedThreadPoolTests, ExecutionNodeHasOneShotMembershipAcrossPools)
 	{

@@ -42,8 +42,7 @@ namespace Durin
 			EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal
 		) -> bool;
 		// Internal scheduler path: the task itself owns its queue links and execution.
-		CORE_API auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool;
-		CORE_API auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
+		CORE_API auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, std::optional<EQueuedWorkPriority> Priority = {}) -> bool;
 		CORE_API auto TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool;
 
 		// Returns false instead of deadlocking when called by one of this pool's workers.
@@ -54,6 +53,9 @@ namespace Durin
 		CORE_API auto IsRunning() const -> bool;
 
 	private:
+		friend class FTaskScheduler;
+		// Used on the pool assigned to the task, including before it is enqueued.
+		auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
 		class FImpl;
 
 		std::unique_ptr<FImpl> Impl;

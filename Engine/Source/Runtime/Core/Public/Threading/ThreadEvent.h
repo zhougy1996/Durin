@@ -41,6 +41,12 @@ namespace Durin
 			});
 		}
 
+		auto WaitUntil(std::chrono::steady_clock::time_point Deadline) -> bool
+		{
+			std::unique_lock Lock(Mutex);
+			return CV.wait_until(Lock, Deadline, [this] { return bIsTriggered; });
+		}
+
 		auto IsTriggered() const -> bool
 		{
 			std::lock_guard Lock(Mutex);

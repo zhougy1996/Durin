@@ -1,4 +1,5 @@
 #include "AssetCompatibilityAuditTestSupport.h"
+#include "Threading/RunnableThread.h"
 
 using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 
@@ -238,6 +239,7 @@ TEST_F(FAssetCompatibilityAuditTests, StreamsProgressBeforeTypedTerminalPublicat
 	std::atomic_uint32_t ProbeIndex = 0;
 	Durin::FAssetCompatibilityAuditModel Model(
 		[&](const auto& Input, const auto&, const auto&) {
+			EXPECT_FALSE(Durin::IsInGameThread());
 			if (ProbeIndex.fetch_add(1) == 1)
 			{
 				SecondPackageStarted.Trigger();
@@ -261,8 +263,6 @@ TEST_F(FAssetCompatibilityAuditTests, StreamsProgressBeforeTypedTerminalPublicat
 		return Model.GetState() == Durin::EAssetCompatibilityAuditState::Completed;
 	}));
 	EXPECT_EQ(2u, Model.GetProgress().Completed);
-	EXPECT_EQ(Durin::Tasks::ETaskThread::Worker, Model.GetWorkerTaskDiagnostics().Target);
-	EXPECT_EQ(Durin::Tasks::ETaskThread::GameThreadDeferred, Model.GetTerminalTaskDiagnostics().Target);
 }
 
 TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublication)
@@ -287,7 +287,6 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublicat
 	EXPECT_GT(Model.GetRequestSerial(), Serial);
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Idle, Model.GetState());
 	EXPECT_TRUE(Model.GetPresentationRecords().empty());
-	EXPECT_EQ(Durin::FTaskDiagnostics::EState::Completed, Model.GetTerminalTaskDiagnostics().State);
 }
 
 TEST_F(FAssetCompatibilityAuditTests, ShutdownIgnoresQueuedTerminalPublication)
@@ -307,7 +306,6 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownIgnoresQueuedTerminalPublication)
 	Durin::PumpGameThreadDeferredWork({.bUnlimited = true});
 	EXPECT_EQ(Serial, Model.GetRequestSerial());
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
-	EXPECT_EQ(Durin::FTaskDiagnostics::EState::Completed, Model.GetTerminalTaskDiagnostics().State);
 }
 
 TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonoredAtPublication)
@@ -324,7 +322,6 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonored
 	ASSERT_TRUE(Model.Cancel());
 	Durin::PumpGameThreadDeferredWork({.bUnlimited = true});
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Cancelled);
-	EXPECT_EQ(Model.GetTerminalTaskDiagnostics().State, Durin::FTaskDiagnostics::EState::Completed);
 }
 
 TEST_F(FAssetCompatibilityAuditTests, CrossExecutorShutdownPublishesCurrentTerminalSummary)
@@ -339,5 +336,4 @@ TEST_F(FAssetCompatibilityAuditTests, CrossExecutorShutdownPublishesCurrentTermi
 
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Completed, Model.GetState());
 	EXPECT_EQ(1u, Model.GetProgress().Completed);
-	EXPECT_EQ(Durin::FTaskDiagnostics::EState::Completed, Model.GetTerminalTaskDiagnostics().State);
 }

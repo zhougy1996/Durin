@@ -78,6 +78,7 @@ durin_add_native_test(CoreUtilityTests
 		Private/DisabledProfilingTests.cpp
 		Private/ConsoleCommandTests.cpp
 		Private/GuidTests.cpp
+		Private/InlineAllocatorTests.cpp
 		Private/JsonTests.cpp
 		Private/LoggerTests.cpp
 		Private/MathFacadeTests.cpp

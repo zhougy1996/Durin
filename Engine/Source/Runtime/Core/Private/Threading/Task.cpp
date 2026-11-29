@@ -21,11 +21,6 @@ namespace Durin::Tasks
 		SetHandle(Durin::Private::FTaskRuntimeAccess::CreateTaskEvent(DebugName));
 	}
 
-	auto FTaskEvent::AddPrerequisites(std::span<const Durin::Tasks::FTask> Prerequisites) -> void
-	{
-		Durin::Private::FTaskRuntimeAccess::AddTaskEventPrerequisites(*this, Prerequisites);
-	}
-
 	auto FTaskEvent::Trigger() -> void
 	{
 		Durin::Private::FTaskRuntimeAccess::TriggerTaskEvent(*this);

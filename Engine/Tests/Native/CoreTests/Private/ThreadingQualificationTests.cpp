@@ -170,14 +170,14 @@ namespace Durin
 			Canceled.reserve(CanceledPerRound);
 			for (uint32 Index = 1; Index < SucceededPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakSucceeded", []() {}, Blocker, Attribution)));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakSucceeded", []() {}, Blocker, ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Succeeded.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < FailedPerRound; ++Index)
 			{
 				Failed.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakFailed", []() {
 					return false;
-				}, Blocker, Attribution)));
+				}, Blocker, ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Failed.back().IsValid());
 			}
 			Tasks::FCancellationToken Cancellation;
@@ -185,7 +185,7 @@ namespace Durin
 			{
 				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakCanceled", [&Cancellation]() {
 					EXPECT_TRUE(Cancellation.IsCanceled());
-				}, Blocker, Attribution)));
+				}, Blocker, ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Canceled.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < OverloadedPerRound; ++Index)
@@ -381,6 +381,7 @@ namespace Durin
 		std::atomic<uint32> ExecutedCount = 0;
 		std::vector<Tasks::FTask> Handles;
 		Handles.reserve(CallbackCount);
+		const auto Attribution = RegisterTaskAttribution("CoreQualification", "DeferredMeasurementCallbacks");
 		const auto AdmissionStart = std::chrono::steady_clock::now();
 		for (uint32 Index = 0; Index < CallbackCount; ++Index)
 		{
@@ -388,7 +389,7 @@ namespace Durin
 			Options.Target = Tasks::ETaskThread::GameThread;
 			Options.EstimatedPayloadBytes = DeclaredCaptureBytes;
 			Options.Prerequisites = std::span(&Root, 1);
-			Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
+			Options.Attribution = Attribution;
 			Handles.emplace_back(SubmitKernelTask("DeferredMeasurementCallback", [&]() {
 				ExecutedCount.fetch_add(1, std::memory_order::acq_rel);
 			}, Options));
@@ -403,24 +404,29 @@ namespace Durin
 		ASSERT_EQ(CallbackCount, Pump.ExecutedCallbacks);
 		EXPECT_EQ(CallbackCount, ExecutedCount.load(std::memory_order::acquire));
 
-		uint64 TotalResidencyNanoseconds = 0;
-		uint64 MaxResidencyNanoseconds = 0;
-		uint32 SucceededCount = 0;
-		for (const Tasks::FTask& Handle : Handles)
-		{
-			const FTaskDiagnostics Diagnostics = Handle.GetDiagnostics();
-			TotalResidencyNanoseconds += Diagnostics.QueueResidencyNanoseconds;
-			MaxResidencyNanoseconds = std::max(MaxResidencyNanoseconds, Diagnostics.QueueResidencyNanoseconds);
-			SucceededCount += Diagnostics.State == FTaskDiagnostics::EState::Completed;
-		}
-		EXPECT_EQ(CallbackCount, SucceededCount);
+		for (const auto& Handle : Handles) EXPECT_TRUE(Handle.IsCompleted());
+		const auto Scheduler = GetTaskSchedulerDiagnostics();
+		const auto Category = std::ranges::find(Scheduler.OwnerCategoryDiagnostics,
+			"DeferredMeasurementCallbacks", &FTaskOwnerCategoryDiagnostics::Category);
+		ASSERT_NE(Category, Scheduler.OwnerCategoryDiagnostics.end());
+		EXPECT_EQ(CallbackCount, Category->CompletedCount);
+		uint64 ResidencySamples = 0, ExecutionSamples = 0;
+		for (uint64 Count : Category->QueueResidencyHistogram) ResidencySamples += Count;
+		for (uint64 Count : Category->ExecutionHistogram) ExecutionSamples += Count;
+		EXPECT_EQ(CallbackCount, ResidencySamples);
+		EXPECT_EQ(CallbackCount, ExecutionSamples);
 		EXPECT_LT(Pump.ElapsedNanoseconds, 1'000'000'000u);
 		std::cout << "[ QUALIFICATION ] game_thread_deferred callbacks=" << CallbackCount
 			<< " declared_capture_bytes=" << CallbackCount * DeclaredCaptureBytes
 			<< " admission_ns=" << AdmissionNanoseconds
 			<< " pump_ns=" << Pump.ElapsedNanoseconds
-			<< " average_residency_ns=" << TotalResidencyNanoseconds / CallbackCount
-			<< " max_residency_ns=" << MaxResidencyNanoseconds
-			<< '\n';
+			<< " residency_histogram_ns=";
+		// Print each populated bucket's inclusive lower bound and sample count.
+		for (size_t Bucket = 0; Bucket < Category->QueueResidencyHistogram.size(); ++Bucket)
+		{
+			const uint64 Samples = Category->QueueResidencyHistogram[Bucket];
+			if (Samples != 0) std::cout << ' ' << (Bucket == 0 ? 0 : uint64{1} << (Bucket - 1)) << ':' << Samples;
+		}
+		std::cout << '\n';
 	}
 }

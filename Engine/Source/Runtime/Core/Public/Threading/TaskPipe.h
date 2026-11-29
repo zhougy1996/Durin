@@ -43,7 +43,7 @@ namespace Durin::Tasks
 	private:
 		friend class Durin::FTaskBase;
 		auto AddTask() -> void;
-		auto RemoveTask(const FTaskBase* Task) -> void;
+		auto RemoveTaskLocked(const FTaskBase* Task) -> void;
 		const char* DebugName;
 		mutable std::mutex Mutex;
 		std::condition_variable Empty;

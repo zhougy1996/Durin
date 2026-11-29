@@ -73,7 +73,7 @@ namespace Durin
 			auto Num() const -> size_t { return Lanes[0].Count + Lanes[1].Count + Lanes[2].Count; }
 			auto Enqueue(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> void
 			{
-				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority)];
+				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority.load(std::memory_order_relaxed))];
 				Node->Previous = Lane.Tail;
 				if (Lane.Tail) Lane.Tail->Next = Node;
 				else Lane.Head = Node;
@@ -85,7 +85,7 @@ namespace Durin
 			auto Remove(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 			{
 				if (!Node->bQueued) return false;
-				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority)];
+				auto& Lane = Lanes[static_cast<size_t>(Node->QueuePriority.load(std::memory_order_relaxed))];
 				auto Next = std::move(Node->Next);
 				if (Node->Previous) Node->Previous->Next = Next;
 				else Lane.Head = Next;
@@ -281,15 +281,15 @@ namespace Durin
 			return EnqueueNode(Node, Priority);
 		}
 
-		auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
+		auto EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, std::optional<EQueuedWorkPriority> Priority) -> bool
 		{
-			if (!Node || static_cast<uint8>(Priority) > static_cast<uint8>(EQueuedWorkPriority::Low)) return false;
+			if (!Node || (Priority && *Priority > EQueuedWorkPriority::Low)) return false;
 			{
 				std::lock_guard Lock(Mutex);
 				if (!bRunning || !bAcceptingWork || bStopRequested) return false;
 				const void* Expected = nullptr;
 				if (!Node->Pool.compare_exchange_strong(Expected, this)) return false;
-				Node->QueuePriority = Priority;
+				if (Priority) Node->QueuePriority.store(*Priority, std::memory_order_relaxed);
 				Queue.Enqueue(Node);
 			}
 			WorkAvailableCV.notify_one();
@@ -300,10 +300,18 @@ namespace Durin
 		auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
 		{
 			std::lock_guard Lock(Mutex);
-			if (!Node || Node->Pool.load() != this || !Node->bQueued || Node->QueuePriority == Priority) return;
+			if (Node->QueuePriority.load(std::memory_order_relaxed) == Priority) return;
+			// A non-draining shutdown transfers the lanes to its discard loop.
+			if (bStopRequested && !bDrainQueuedWorkOnStop) return;
+			const bool Queued = Node->bQueued;
 			const auto Sequence = Node->Sequence;
-			Queue.Remove(Node); Node->QueuePriority = Priority; Queue.Enqueue(Node);
-			Node->Sequence = Sequence;
+			if (Queued) Queue.Remove(Node);
+			Node->QueuePriority.store(Priority, std::memory_order_relaxed);
+			if (Queued)
+			{
+				Queue.Enqueue(Node);
+				Node->Sequence = Sequence;
+			}
 		}
 		auto TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 		{
@@ -500,7 +508,7 @@ namespace Durin
 	}
 
 
-	auto FQueuedThreadPool::EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> bool
+	auto FQueuedThreadPool::EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, std::optional<EQueuedWorkPriority> Priority) -> bool
 	{ return Impl->EnqueueNode(Node, Priority); }
 
 	auto FQueuedThreadPool::SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void

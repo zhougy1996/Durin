@@ -30,7 +30,6 @@ each priority, under one frame budget. Affinity waits select from the GameThread
 entries directly, leaving deferred callbacks for the host pump.
 Use `ETaskThread::RenderThread_Local` in the same position for work that must run
 on the rendering thread and can run while it waits for tasks.
-Nested submissions record the executing parent identity.
 Domain queues own their admission policy. Accepted producer and publication tasks
 retain their scheduler participation through ordinary terminal publication.
 Asset compilation uses explicit operation completion dependencies as
@@ -66,8 +65,7 @@ exception message when available. Operations return recoverable errors in their 
 
 `Threading/TaskRuntime.h` defines the common task handle, wait operations and
 scheduler diagnostics. A node completes when its close phase reaches Closed.
-Diagnostic snapshots also report execution progress and support scheduler
-accounting and long-wait inspection.
+The scheduler derives execution progress for aggregate accounting and long-wait reports.
 
 ## Storage And Execution Limits
 
@@ -104,11 +102,10 @@ current/peak running bodies, and node-threshold crossings. Pending includes
 admitted tasks awaiting prerequisites or dispatch; events alone do not register
 scheduler work. Running bodies include suspended parents while helping a child. Threshold transitions emit
 power-of-two rate-limited warnings outside internal locks. This accounting
-includes node and callable-wrapper storage, prerequisite references, and the
+includes node and callable-wrapper storage, one reference per launch input position, and the
 concrete callable size and aligned result bytes known during
 type erasure. It excludes allocator overhead and dynamic allocations behind
-captures and results, and is not process RSS. `FTaskDiagnostics::EstimatedStorageBytes`
-reports the same per-task estimate. No separate callable or result byte gauges,
+captures and results, and is not process RSS. No separate callable or result byte gauges,
 histograms or lifetime byte callbacks are maintained. Shared prerequisite results
 are not charged again as continuation payloads. Existing attribution gauges
 distinguish waiting, queued, running and nonterminal nodes and report payload peaks.
@@ -299,9 +296,14 @@ the handle, which can be inspected or waited on separately. Explicitly call
 `AddNested(Inner)` in the outer body when its completion must include the inner
 task; the result remains a handle and is never automatically flattened.
 
-Ordinary submission ignores empty prerequisite handles and normalizes repeated
-nodes once, preserving first-occurrence diagnostic order. Application input
-collections and results retain their own order and duplicate positions.
+Launch and pipe launch construct the task body before reading prerequisites.
+They accept a single handle or a range with a known size. Registration visits
+each position once, including for noncontiguous and single-pass ranges of typed
+handles. Keep the input valid through synchronous registration. An exception
+from traversal or conversion after admission is a fatal task contract violation. Ordinary submission counts every input position up front. Empty handles satisfy
+their positions during registration. Repeated handles register one unlock per occurrence. An input already
+closed at registration satisfies that position immediately. The dependent becomes
+ready once all positions are satisfied and the launch lock is released.
 A plain Worker launch accepts `LaunchTask(Name, Callable, Attribution)` at normal
 priority. When specifying prerequisites or a thread target, pass the priority
 before any explicit attribution. A dependent can retain its producer's owner/category
@@ -440,9 +442,12 @@ returns. Canceling a captured token leaves both tasks scheduled. The child retai
 body or result storage. Events can be supplied directly as execution prerequisites
 or nested completion dependencies. A generic `Tasks::FTask` can retain
 observation separately. `AddPrerequisites` accepts task/event facades
-or vectors, arrays, and spans of task/event or generic handles
-before `Trigger()`; the event completes only after it is triggered and every
-prerequisite finishes, regardless of prerequisite outcomes. Copies share one
+or sized collections of those handles. A nonempty batch reserves its positions
+before traversal and visits each input once. Callers must finish registration
+before triggering the same event. Prerequisites may complete during registration.
+Prerequisite traversal must return normally and must not reenter prerequisite-list operations
+on the same node, including retraction. An exception during registration is a fatal contract violation.
+After `Trigger()`, the event completes when all registered prerequisites have closed. Copies share one
 signal and repeated `Trigger()` calls are harmless, including on a moved-from empty
 event. Trigger state, synchronization and pending-completion ownership belong to
 the node; the event facade has only the common handle. The node must be completed
@@ -475,27 +480,44 @@ Nodes move through Open, BodyFinished, Closing and Closed phases independently
 of the returned value. BodyFinished records callable retirement; nested work can still keep the
 node open. Ordinary tasks, events and external producers all use
 the same Close path once the body has finished and no nested work remains.
-Close atomically closes dependent registration and exposes the completed task and its result.
-Diagnostic snapshots expose Waiting, Queued or Running until that point; bound
-result-storage metadata is independent of completion. Closure releases waiters and graph dependents.
+Close publishes the task body and nested work with a release store to the subsequent list’s
+closed flag. A successful `IsCompleted()` poll acquires that publication without taking a lock.
+Closure releases waiters and graph dependents.
 Synchronous close propagation is limited to 128 levels. Deeper closures retain
 their nodes in a thread-local worklist, drained iteratively by the outermost close
 on that same thread. This covers nested parent notifications and dependency
 cascades without requiring scheduler work or unbounded native recursion.
 
-Execution prerequisites and nested completion have separate phase counters.
-Execution and nested dependencies share one phase-aware edge collection.
-Each edge stores its stable task ID and an optional owning pin. Execution edges
-occupy a fixed prefix, while nested edges occupy the completion suffix. Late
-registration updates the two endpoints under their node locks. Registrations survive
-retraction until the prerequisite closes. Closing drops nested edges and keeps
-the execution prerequisite IDs for diagnostics.
-One subsequent list carries both execution-ready and nested-complete notifications.
+An atomic lock count gates execution before the body and completion afterwards. The last
+prerequisite unlock makes a task eligible for dispatch. An executor or retractor claims the
+body with a compare-exchange from zero to the execution flag plus one body lock. The body
+and its nested tasks release their locks with acquire-release decrements; the final release
+publishes completion.
+Open prerequisites and nested children share one collection of owning references. The first
+reference fits inline. Adding a second moves both references into a growable array.
+Taking the collection transfers its inline reference or heap buffer and leaves it empty.
+The prerequisite and subsequent lists each own a one-byte Core `FMutex`. Uncontended unlock
+only clears the lock bit. When waiters may be present, unlock uses Core’s address-keyed
+`ParkingLot::WakeOne`. Event counts broadcast with `WakeAll` and recheck the generation
+after a wake, using the original deadline. ParkingLot reuses one waiter and event per thread.
+Wake operations detach waiters under the bucket lock and signal them after releasing it.
+A timed-out thread whose waiter is already detached waits for that signal before reusing the node. Retraction takes the whole collection and visits it after unlocking.
+The pre-execution pass checks the atomic lock count under the collection lock so it can leave
+nested work to the retractor that executes the body.
+Starting execution releases remaining prerequisites before the body can add nested
+children. Closing releases remaining children. Consuming a reference leaves the
+registered subsequent in place to deliver its unlock.
+One subsequent list carries both execution-ready and nested-complete notifications. It shares
+Core’s `TInlineArray<T, 1>` storage with the prerequisite list. Close takes its entries in registration
+order under the subsequent list lock, then unlocks each entry outside the lock.
 Ordinary entries borrow their task node. The scheduler owns accepted tasks through
 Close. An event must have an owner until Trigger, then holds itself while waiting
 for outstanding unlocks. Close pins each recipient for the duration of Unlock.
-Nested registration reserves both sides before publishing an edge and honors
-slots already reserved by ordinary task admission.
+Registration appends to the open subsequent list under the prerequisite's subsequent list lock.
+After successful registration the dependent retains the prerequisite under its
+prerequisite collection lock. The launch lock, executing body or untriggered event keeps the dependent
+open across those steps. Pipe registration holds the collection lock while linking its predecessor so execution
+can release that reference before the body begins.
 Unfinished prerequisites hold their nodes and results alive after outside handles
 are released. Already-completed inputs do not acquire persistent dependency pins.
 Execution pins are released before the dependent body starts. Nested pins are
@@ -504,7 +526,7 @@ Closing makes completion visible before retiring those pins, allowing child-resu
 destructors to observe their parent's completed state.
 A retraction attempt consumes the corresponding execution/nested pins as its
 local traversal takes ownership, even if the target cannot finish in that pass.
-Pins are detached under the node lock and destroyed outside it, so result
+Pins are detached under the collection lock and destroyed outside it, so result
 destructors may reenter scheduler diagnostics without taking a held node lock.
 Retraction consumes each batch of owning prerequisite links once.
 
@@ -519,19 +541,21 @@ A blocking wait diagnoses a detected self-wait, dependency cycle or host-thread 
 A zero-time poll only observes completion.
 `Tasks::Wait(Collection)` attaches its inputs to a private join event before helping.
 It triggers the join and waits with a shared deadline. A later input can release an earlier input while helping.
-Completed forward ranges return before allocating a join or input snapshot.
+Collection wait accepts a sized iterable, including sized single-pass ranges.
+A completed range returns before allocating a join.
 
 Single-task and collection waits capture their dependencies before executing callbacks.
 A callback can rebind the original handle or replace the input container during the wait.
 
 `Tasks::WaitAny(Collection)` returns the first already-completed input in collection
-order. Forward ranges take this fast path without allocating. Empty handles count
+order. It requires a sized collection with indexed access for the initial scan
+and subsequent publisher registration. Empty handles count
 as completed, and duplicate input positions are preserved. Otherwise it waits for any public completion and returns
 an observed completed index. Concurrent completions have no temporal ordering
 guarantee. Empty collections and timeouts return `INDEX_NONE` (-1). These completion
 and index semantics follow UE 5.8.2 (CL 56702186), `Tasks/Task.h`.
 On the pending path each registered position gets its own inline publisher, including repeated handles.
-Registration and terminal publication share the node lock, so a completion racing
+Registration and terminal publication share the subsequent list lock, so a completion racing
 registration is observed on either path. Each publisher stores its position and signals the event.
 The waiter reads the published index directly. A repeated handle can therefore return
 any of its registered positions when it completes after the initial scan.
@@ -615,12 +639,15 @@ as well as terminal publication. The target observer registers before inspection
 Waiting uses no worker polling slice; the long-wait diagnostic has one deadline
 of its own. Scheduler quiescence notification remains separate for shutdown.
 
-Node construction and prerequisite-slot reservation run outside the scheduler
-lock, under the in-flight submission lifetime guard. Construction checks closure,
-then commits registry entries and accounting under the lock.
-Allocation failures are fatal. Preparation rollback releases prerequisite slots
-and payloads outside the lock; registry rollback restores tracking. Dependency
-registration follows the commit, then one activation enables dispatch. Standalone completions
+Node construction runs outside the scheduler lock under the in-flight submission
+lifetime guard. Admission checks closure and commits registry entries and accounting
+under the scheduler lock. Allocation failures are fatal. After admission, each
+nonempty scheduled input is checked against the current scheduler lifetime before
+its subsequent is registered, including inputs that already closed. Launch and event registration
+lock the prerequisite list on the first accepted input and append directly until traversal ends.
+Concurrent retraction takes the list before or after those appends. After traversal, registration
+subtracts the empty and already-closed positions. Releasing the launch lock then
+enables dispatch. Standalone completions
 and events are constructed active without scheduler admission. The body is retired
 before terminal publication. Task handles retain the
 node's result storage beyond execution without retaining retired callback
@@ -630,7 +657,10 @@ one-shot; an executed or discarded node cannot be admitted again.
 The process scheduler owns a distinct blocking-I/O pool, defaulting to two
 threads. It wraps blocking calls and makes no kernel-async I/O claim. Worker
 roots/continuations use three FIFO priority lanes; every eighth dispatch selects
-the oldest lane head across priorities. Deferred priority policy is separate.
+the oldest lane head across priorities. Worker and blocking-I/O priority changes use the
+pool lock shared by insertion and claim. Enqueue uses the current node priority, a queued
+change moves the item to its new lane, and a change after claim only updates the reported
+priority. Deferred priority policy is separate.
 This API retirement does not move existing Worker filesystem workloads to I/O.
 
 `Tasks::ParallelFor(Name, Num, Body)` uses Auto batching. Ranges below 16,384
@@ -701,13 +731,13 @@ Attribution uses process-lifetime low-cardinality owner/category labels with
 256-owner/1,024-pair bounds and overflow counters. Explicit attribution wins;
 otherwise edges inherit the primary input and child roots inherit the executing
 task. Additional dependencies do not merge identity. Snapshot collection pins
-the live cohort under short locks and resolves details outside the global
+the live cohort under short locks and counts unfinished tasks outside the global
 scheduler-lifetime mutex. Bounded aggregate counters/histograms retain no
 completed-task history. Result-owner counters can outlive scheduler shutdown
 without contaminating a restarted lifetime.
 
 Routine task acceptance and queued-work start/finish do not emit text logs.
-Use task snapshots, aggregate counters and Tracy execution zones to inspect
+Use scheduler counters and Tracy execution zones to inspect
 normal activity. Text logs retain executor lifecycle summaries, rejected/invalid
 operations, exceptions and overload transitions. Ordinary task waits lasting at
 least 100 ms update the long-wait diagnostics when the wait returns, including

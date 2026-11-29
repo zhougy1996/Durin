@@ -2,6 +2,8 @@
 #include "Threading/ThreadEvent.h"
 #include "Threading/TaskPipe.h"
 
+#include <barrier>
+
 namespace Durin
 {
 
@@ -13,6 +15,9 @@ namespace Durin
 		template<typename... Args>
 		concept CCanLaunchInPipe = requires(Tasks::FPipe& Pipe, Args... Options) { Pipe.Launch("Task", [] {}, Options...); };
 
+		using FUnsizedInputs = std::ranges::subrange<const Tasks::FTask*, std::unreachable_sentinel_t>;
+		static_assert(!CCanLaunchTask<FUnsizedInputs>);
+		static_assert(!CCanLaunchInPipe<FUnsizedInputs>);
 		static_assert(CCanLaunchTask<FTaskAttribution>);
 		static_assert(!CCanLaunchTask<Tasks::ETaskThread, FTaskAttribution>);
 		static_assert(!CCanLaunchTask<Tasks::FTask, FTaskAttribution>);
@@ -41,8 +46,8 @@ namespace Durin
 		auto Dependent = Tasks::LaunchTask("Dependent", [Root] { return Root.GetResult() + 1; },
 			Tasks::Prerequisites(Gate, Root), Tasks::ETaskThread::BlockingIO, ETaskPriority::Normal, Attribution);
 		EXPECT_FALSE(Dependent.IsCompleted());
-		EXPECT_EQ(Dependent.GetDiagnostics().Target, Tasks::ETaskThread::BlockingIO);
-		EXPECT_EQ(Root.GetDiagnostics().Priority, ETaskPriority::Normal);
+		EXPECT_EQ(Dependent.GetTarget(), Tasks::ETaskThread::BlockingIO);
+		EXPECT_EQ(Root.GetPriority(), ETaskPriority::Normal);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Root), Attribution);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Dependent), Attribution);
 		Gate.Trigger();
@@ -80,6 +85,32 @@ namespace Durin
 		EXPECT_FALSE(Pipe.IsInContext());
 	}
 
+	TEST_F(FTaskCloseTests, PipeDrainAndCompletionPollAgreeOnTheLastTask)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		for (int Iteration = 0; Iteration < 32; ++Iteration)
+		{
+			Tasks::FPipe Pipe;
+			Tasks::FTaskEvent Gate("Hold last piped task");
+			auto Last = Pipe.Launch("Last piped task", [&] { Tasks::AddNested(Gate); });
+			std::thread Publisher([&] { Gate.Trigger(); });
+			if (Iteration % 2)
+			{
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+				while (!Last.IsCompleted() && std::chrono::steady_clock::now() < Deadline)
+					std::this_thread::yield();
+				EXPECT_TRUE(Last.IsCompleted());
+				EXPECT_FALSE(Pipe.HasWork());
+			}
+			else
+			{
+				EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
+				EXPECT_TRUE(Last.IsCompleted());
+			}
+			Publisher.join();
+		}
+	}
+
 	TEST_F(FTaskCloseTests, PipePrerequisitesDoNotBlockReadyWork)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -90,7 +121,7 @@ namespace Durin
 		std::atomic<uint32> Sequence = 0;
 		auto Delayed = Pipe.Launch("Delayed", [&] { EXPECT_EQ(Sequence.fetch_add(1), 1u); return 42; },
 			Tasks::Prerequisites(Gate, Second), ETaskPriority::High, Attribution);
-		EXPECT_EQ(Delayed.GetDiagnostics().Priority, ETaskPriority::High);
+		EXPECT_EQ(Delayed.GetPriority(), ETaskPriority::High);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Delayed), Attribution);
 		auto Ready = Pipe.Launch("Ready", [&] { EXPECT_EQ(Sequence.fetch_add(1), 0u); },
 			ETaskPriority::Normal, Attribution);
@@ -180,6 +211,76 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
+	TEST_F(FTaskCloseTests, PipeLaunchRegistersNoncontiguousTypedHandles)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Gate("Pipe input");
+		auto Input = Tasks::LaunchTask("Typed input", [] { return 42; }, Gate);
+		const std::array Handles{Input, Tasks::TTask<int>{}, Input};
+		const auto Reversed = Handles | std::views::reverse;
+		static_assert(!std::ranges::contiguous_range<decltype(Reversed)>);
+		Tasks::FPipe Pipe;
+		auto Tail = Pipe.Launch("Read input", [Input] { return Input.GetResult(); }, Reversed);
+		EXPECT_FALSE(Tail.TryRetractAndExecute());
+		Gate.Trigger();
+		ASSERT_TRUE(Tail.Wait(2));
+		EXPECT_EQ(Tail.GetResult(), 42);
+	}
+
+	TEST_F(FTaskCloseTests, EmptyAndClosedInputsLeaveTheFinalPipeLockOutstanding)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent ReleaseHead("Hold pipe head"), Closed("Closed input");
+		Closed.Trigger();
+		auto Head = Pipe.Launch("Head", [ReleaseHead] { Tasks::AddNested(ReleaseHead); });
+		const auto Inputs = Tasks::Prerequisites(Tasks::FTask{}, Closed, Tasks::FTask{}, Closed);
+		std::atomic<int> Runs = 0;
+		auto Tail = Pipe.Launch("Tail", [&] { ++Runs; }, Inputs);
+		EXPECT_FALSE(Tail.TryRetractAndExecute());
+		EXPECT_EQ(Runs.load(), 0);
+		ReleaseHead.Trigger();
+		EXPECT_TRUE(Tail.Wait(2));
+		EXPECT_TRUE(Head.IsCompleted());
+		EXPECT_EQ(Runs.load(), 1);
+	}
+
+	TEST_F(FTaskCloseTests, PipeRegistrationRacingPredecessorCloseReleasesItsResult)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		Tasks::FPipe Pipe;
+		std::vector<Tasks::FTask> Tails;
+		std::vector<std::weak_ptr<int>> Results;
+		std::atomic<int> Runs = 0;
+		for (int Iteration = 0; Iteration < 64; ++Iteration)
+		{
+			Tasks::FTaskEvent FinishHead("Finish head"), AdmitTail("Admit tail");
+			auto Value = std::make_shared<int>(Iteration);
+			Results.emplace_back(Value);
+			auto Head = Pipe.Launch("Head", [FinishHead, Value = std::move(Value)] {
+				Tasks::AddNested(FinishHead);
+				return Value;
+			});
+			Tails.push_back(Pipe.Launch("Tail", [FinishHead, &Runs] {
+				EXPECT_TRUE(FinishHead.IsCompleted());
+				++Runs;
+			}, AdmitTail));
+			std::barrier Start(2);
+			std::thread Closer([&] {
+				Start.arrive_and_wait();
+				FinishHead.Trigger();
+			});
+			Start.arrive_and_wait();
+			AdmitTail.Trigger();
+			Tails.back().TryRetractAndExecute();
+			Closer.join();
+			ASSERT_TRUE(Tails.back().Wait(2));
+		}
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Runs.load(), 64);
+		for (const auto& Result : Results) EXPECT_TRUE(Result.expired());
+	}
+
 	TEST_F(FTaskCloseTests, ClosingAnOlderNodePreservesTheNewTail)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -189,13 +290,11 @@ namespace Durin
 		auto Second = Pipe.Launch("Second", [&] { Tasks::AddNested(SecondGate); });
 		FirstGate.Trigger();
 		EXPECT_TRUE(First.Wait(2));
-		auto Third = Pipe.Launch("Third", [] {});
-		EXPECT_EQ(Third.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{Second.GetTaskId()}));
-		EXPECT_FALSE(Third.IsCompleted());
+		auto Third = Pipe.Launch("Third", [Second] { EXPECT_TRUE(Second.IsCompleted()); });
+		EXPECT_FALSE(Third.Wait(0.01));
 		SecondGate.Trigger();
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 		auto NewHead = Pipe.Launch("New head", [] {});
-		EXPECT_TRUE(NewHead.GetDiagnostics().PrerequisiteTaskIds.empty());
 		EXPECT_TRUE(NewHead.Wait(2));
 	}
 

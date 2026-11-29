@@ -1,5 +1,9 @@
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ThreadEvent.h"
+#include "Threading/Private/TaskPrerequisites.h"
+#include "Containers/InlineAllocator.h"
+
+#include <barrier>
 
 namespace Durin
 {
@@ -159,6 +163,484 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), Count);
 	}
 
+	TEST_F(FTaskCloseTests, PrerequisiteClosesDuringRegistrationThenTriggerWaitsForLastInput)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Join("Join"), First("First"), Last("Last");
+		std::atomic<int> Runs = 0;
+		auto Tail = Tasks::LaunchTask("After join", [&] { ++Runs; }, Join);
+		FThreadEvent InBatch, FirstClosed;
+		std::thread Signaler([&] {
+			InBatch.Wait();
+			First.Trigger();
+			EXPECT_FALSE(Join.IsCompleted());
+			FirstClosed.Trigger();
+		});
+		const std::array<Tasks::FTask, 5> Handles{First, First, {}, Last, Last};
+		int Visits = 0;
+		const auto Inputs = std::views::iota(0, 5) | std::views::transform([&](int Index) {
+			++Visits;
+			if (Index == 1)
+			{
+				InBatch.Trigger();
+				EXPECT_TRUE(FirstClosed.WaitFor(2));
+			}
+			return Handles[Index];
+		});
+		Join.AddPrerequisites(Inputs);
+		Signaler.join();
+		EXPECT_EQ(Visits, 5);
+		EXPECT_FALSE(Join.IsCompleted());
+		Join.Trigger();
+		EXPECT_FALSE(Join.IsCompleted());
+		EXPECT_EQ(Runs.load(), 0);
+		Last.Trigger();
+		EXPECT_TRUE(Tail.Wait(2));
+		EXPECT_EQ(Runs.load(), 1);
+	}
+
+	TEST_F(FTaskCloseTests, TriggerInsideEventRegistrationViolatesCallerOrdering)
+	{
+		Tasks::FTaskEvent Join("Join");
+		const auto Inputs = std::views::iota(0, 1) | std::views::transform([&](int) {
+			Join.Trigger();
+			return Tasks::FTask{};
+		});
+		EXPECT_DEATH(Join.AddPrerequisites(Inputs), "registration must finish before Trigger");
+		Join.Trigger();
+	}
+
+	TEST_F(FTaskCloseTests, ThrowDuringEventPrerequisiteTraversalIsDiagnosed)
+	{
+		Tasks::FTaskEvent Join("Join"), Gate("First registered input");
+		const auto Inputs = std::views::iota(0, 3) | std::views::transform([&](int Index) -> Tasks::FTask {
+			if (Index == 1) throw std::runtime_error("input failed");
+			return Gate;
+		});
+		EXPECT_DEATH(Join.AddPrerequisites(Inputs), "Enumerating prerequisites");
+		Join.Trigger();
+		Gate.Trigger();
+	}
+
+	TEST_F(FTaskCloseTests, PoppedPrerequisitesOwnInlineAndExpandedResultReferences)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		using FList = Private::TTaskPrerequisites<FTaskBase>;
+		FList List;
+		for (size_t Count : {1u, 4u, 1u})
+		{
+			std::vector<std::weak_ptr<int>> Results;
+			for (size_t Index = 0; Index < Count; ++Index)
+			{
+				auto Task = Tasks::LaunchTask("Stored prerequisite", [Index] {
+					return std::make_shared<int>(static_cast<int>(Index));
+				}, Tasks::ETaskThread::GameThread);
+				ASSERT_TRUE(Task.TryRetractAndExecute());
+				Results.emplace_back(Task.GetResult());
+				FList::FWriteBatch Batch(List);
+				Batch.Push(&Private::FTaskRuntimeAccess::GetNode(Task));
+			}
+
+			auto Taken = List.PopAll();
+			auto Empty = List.PopAll();
+			EXPECT_TRUE(Empty.View().empty());
+			auto Refs = Taken.View();
+			ASSERT_EQ(Refs.size(), Count);
+			const auto Address = reinterpret_cast<uintptr_t>(Refs.data());
+			const auto Start = reinterpret_cast<uintptr_t>(&Taken);
+			EXPECT_EQ(Address >= Start && Address < Start + sizeof(Taken), Count == 1);
+
+			auto Moved = std::move(Taken);
+			if (Count > 1) EXPECT_EQ(Moved.View().data(), Refs.data());
+			for (size_t Index = 0; Index < Count; ++Index)
+			{
+				EXPECT_FALSE(Results[Index].expired());
+				Moved.View()[Index] = nullptr;
+				EXPECT_TRUE(Results[Index].expired());
+			}
+		}
+	}
+
+	TEST_F(FTaskCloseTests, SingleInlineSubsequentSurvivesExpansionAndBatchTransfer)
+	{
+		struct FPublisher : FTaskSubsequent { auto Unlock() -> void override {} };
+		TInlineArray<FSubsequentRef, 1> Entries;
+		auto Publisher = std::make_shared<FPublisher>();
+		std::weak_ptr<FPublisher> Lifetime = Publisher;
+		Entries.Push(std::move(Publisher));
+		ASSERT_EQ(Entries.View().size(), 1u);
+		const auto Address = reinterpret_cast<uintptr_t>(Entries.View().data());
+		const auto Start = reinterpret_cast<uintptr_t>(&Entries);
+		EXPECT_GE(Address, Start);
+		EXPECT_LT(Address, Start + sizeof(Entries));
+
+		Tasks::FTaskEvent Other("Ordinary subsequent");
+		auto* Node = &Private::FTaskRuntimeAccess::GetNode(Other);
+		Other.Trigger();
+		Entries.Push(Node);
+		Entries.Push(Node);
+		auto* Expanded = Entries.View().data();
+		auto Taken = std::exchange(Entries, {});
+		EXPECT_TRUE(Entries.View().empty());
+		ASSERT_EQ(Taken.View().size(), 3u);
+		EXPECT_EQ(Taken.View().data(), Expanded);
+		EXPECT_EQ(std::get<std::shared_ptr<FTaskSubsequent>>(Taken.View()[0]), Lifetime.lock());
+		EXPECT_EQ(std::get<FTaskBase*>(Taken.View()[1]), Node);
+		EXPECT_EQ(std::get<FTaskBase*>(Taken.View()[2]), Node);
+		EXPECT_FALSE(Lifetime.expired());
+		Taken = {};
+		EXPECT_TRUE(Lifetime.expired());
+	}
+
+	TEST_F(FTaskCloseTests, RacingCloseDeliversExactlyOneUnlockPerRegisteredSubsequent)
+	{
+		for (int Iteration = 0; Iteration < 32; ++Iteration)
+		{
+			Tasks::FTaskEvent Source("Racing close"), Last("Final prerequisite");
+			std::vector<Tasks::FTaskEvent> Dependents;
+			for (int Index = 0; Index < 12; ++Index)
+			{
+				auto& Event = Dependents.emplace_back("Dependent");
+				Event.AddPrerequisites(Last);
+			}
+			// Exercise close racing both the first spill and an already expanded list.
+			const size_t Initial = Iteration % 2 == 0 ? 1 : 4;
+			for (size_t Index = 0; Index < Initial; ++Index) Dependents[Index].AddPrerequisites(Source);
+			std::barrier Start(2);
+			std::thread Closer([&] {
+				Start.arrive_and_wait();
+				Source.Trigger();
+			});
+			Start.arrive_and_wait();
+			for (size_t Index = Initial; Index + 1 < Dependents.size(); ++Index)
+				Dependents[Index].AddPrerequisites(Source);
+			Closer.join();
+			Dependents.back().AddPrerequisites(Source);
+			for (auto& Event : Dependents)
+			{
+				Event.Trigger();
+				EXPECT_FALSE(Event.IsCompleted()); // A duplicate unlock would consume the final prerequisite.
+			}
+			Last.Trigger();
+			for (const auto& Event : Dependents) EXPECT_TRUE(Event.IsCompleted());
+		}
+	}
+
+	TEST_F(FTaskCloseTests, WorkerAndBlockingIOQueuesUsePriorityChangesAcrossAdmission)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		for (auto Target : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
+		{
+			for (int Iteration = 0; Iteration < 12; ++Iteration)
+			{
+				FThreadEvent Busy, Release, Drained;
+				auto Blocker = Tasks::LaunchTask("Occupy pool", [&] { Busy.Trigger(); Release.WaitFor(5); }, Target);
+				EXPECT_TRUE(Busy.WaitFor(2));
+				Tasks::FTaskEvent Gate("Admission gate");
+				std::atomic<int> Next = 0;
+				int PromotedOrder = -1;
+				auto Promoted = Tasks::LaunchTask("Promoted", [&] {
+					PromotedOrder = Next.fetch_add(1);
+					if (PromotedOrder == 1) Drained.Trigger();
+				}, Gate, Target, ETaskPriority::Low);
+				auto Promote = [&] { Private::FTaskRuntimeAccess::SetPriority(Promoted, ETaskPriority::High); };
+				switch (Iteration % 3)
+				{
+				case 0: Promote(); Gate.Trigger(); break;
+				case 1: Gate.Trigger(); Promote(); break;
+				default:
+				{
+					std::barrier Start(2);
+					std::thread Setter([&] { Start.arrive_and_wait(); Promote(); });
+					Start.arrive_and_wait();
+					Gate.Trigger();
+					Setter.join();
+					break;
+				}
+				}
+				auto Normal = Tasks::LaunchTask("Normal", [&] { if (++Next == 2) Drained.Trigger(); }, Target);
+				EXPECT_EQ(Promoted.GetPriority(), ETaskPriority::High);
+				Release.Trigger();
+				EXPECT_TRUE(Drained.WaitFor(2)); // Let the pool select both lanes before helping either task.
+				Blocker.Wait();
+				Normal.Wait();
+				Promoted.Wait();
+				EXPECT_EQ(PromotedOrder, 0);
+			}
+		}
+	}
+
+	TEST_F(FTaskCloseTests, PriorityChangeRacingTargetedClaimDoesNotRequeueClaimedWork)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		FThreadEvent Busy, Release;
+		auto Blocker = Tasks::LaunchTask("Occupy worker", [&] { Busy.Trigger(); Release.WaitFor(5); });
+		EXPECT_TRUE(Busy.WaitFor(2));
+		for (int Iteration = 0; Iteration < 32; ++Iteration)
+		{
+			FThreadEvent Claimed, Finish;
+			std::atomic<int> Runs = 0;
+			auto Task = Tasks::LaunchTask("Contended task", [&] { ++Runs; Claimed.Trigger(); Finish.WaitFor(2); });
+			std::barrier Start(2);
+			std::thread Claimer([&] { Start.arrive_and_wait(); EXPECT_TRUE(Task.TryRetractAndExecute()); });
+			Start.arrive_and_wait();
+			Private::FTaskRuntimeAccess::SetPriority(Task, ETaskPriority::High);
+			EXPECT_TRUE(Claimed.WaitFor(2));
+			Private::FTaskRuntimeAccess::SetPriority(Task, ETaskPriority::Low);
+			EXPECT_EQ(Task.GetPriority(), ETaskPriority::Low);
+			EXPECT_FALSE(Task.TryRetractAndExecute());
+			Finish.Trigger();
+			Claimer.join();
+			EXPECT_TRUE(Task.IsCompleted());
+			EXPECT_EQ(Runs.load(), 1);
+		}
+		Release.Trigger();
+		Blocker.Wait();
+	}
+
+	TEST_F(FTaskCloseTests, LastPrerequisiteAndRetractionClaimTheBodyOnceAcrossNestedCompletion)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		for (int Iteration = 0; Iteration < 64; ++Iteration)
+		{
+			Tasks::FTaskEvent Left("Left"), Right("Right"), Nested("Nested");
+			FThreadEvent BodyReady, ChildReady;
+			int LeftValue = 0, RightValue = 0, NestedValue = 0;
+			std::atomic<int> Runs = 0;
+			auto Parent = Tasks::LaunchTask("Contended claim", [&] {
+				++Runs;
+				Tasks::AddNested(Nested);
+				BodyReady.Trigger();
+				EXPECT_TRUE(ChildReady.WaitFor(2));
+				return LeftValue + RightValue;
+			}, Tasks::Prerequisites(Left, Right));
+			std::barrier Start(3);
+			std::thread First([&] {
+				Start.arrive_and_wait();
+				LeftValue = 17;
+				Left.Trigger();
+			});
+			std::thread Last([&] {
+				Start.arrive_and_wait();
+				RightValue = 25;
+				Right.Trigger();
+				EXPECT_TRUE(BodyReady.WaitFor(2));
+				ChildReady.Trigger();
+				NestedValue = 31;
+				Nested.Trigger();
+			});
+			Start.arrive_and_wait();
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			while (!Parent.TryRetractAndExecute() && std::chrono::steady_clock::now() < Deadline)
+				std::this_thread::yield();
+			if (Parent.IsCompleted())
+			{
+				EXPECT_EQ(Parent.GetResult(), 42);
+				EXPECT_EQ(NestedValue, 31);
+				EXPECT_EQ(Runs.load(), 1);
+			}
+			else ADD_FAILURE() << "Parent did not complete";
+			First.join();
+			Last.join();
+		}
+	}
+
+	TEST_F(FTaskCloseTests, CompletionPollPublishesBodyAndNestedWritesAcrossRacingRegistration)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		for (int Iteration = 0; Iteration < 32; ++Iteration)
+		{
+			int BodyValue = 0, NestedValue = 0;
+			Tasks::FTaskEvent Last("Last nested dependency"), Join("Racing subsequent");
+			auto Parent = Tasks::LaunchTask("Published result", [&] {
+				BodyValue = 17;
+				Tasks::AddNested(Last);
+				return BodyValue + 1;
+			});
+			std::barrier Start(2);
+			std::thread Publisher([&] {
+				Start.arrive_and_wait();
+				NestedValue = 23;
+				Last.Trigger();
+			});
+			Start.arrive_and_wait();
+			Join.AddPrerequisites(Parent);
+			Join.Trigger();
+
+			// Read before joining the publisher or calling Wait/GetResult. Completion
+			// alone must publish writes on either side of the registration race.
+			const Tasks::FTask Observed = Iteration % 2 ? Tasks::FTask(Join) : Tasks::FTask(Parent);
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			while (!Observed.IsCompleted() && std::chrono::steady_clock::now() < Deadline)
+				std::this_thread::yield();
+			if (Observed.IsCompleted())
+			{
+				EXPECT_EQ(BodyValue, 17);
+				EXPECT_EQ(NestedValue, 23);
+			}
+			else ADD_FAILURE() << "Completion was not published";
+			Publisher.join();
+			EXPECT_EQ(Parent.GetResult(), 18);
+			EXPECT_TRUE(Join.Wait(2));
+		}
+	}
+
+	TEST_F(FTaskCloseTests, ConcurrentRetractionTakesTheEntireEventPrerequisiteBatch)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		const auto Target = Tasks::ETaskThread::GameThread;
+		int Runs = 0;
+		auto Earlier = Tasks::LaunchTask("Earlier batch", [&] { ++Runs; }, Target);
+		auto First = Tasks::LaunchTask("First in batch", [&] { ++Runs; }, Target);
+		auto Last = Tasks::LaunchTask("Last in batch", [&] { ++Runs; }, Target);
+		Tasks::FTaskEvent Join("Join");
+		Join.AddPrerequisites(Earlier);
+		std::barrier FirstRegistered(2);
+		const auto Inputs = std::views::iota(0, 3) | std::views::transform([&](int Index) -> Tasks::FTask {
+			if (Index == 1) FirstRegistered.arrive_and_wait();
+			return Index == 2 ? Last : First;
+		});
+		std::thread Binder([&] { Join.AddPrerequisites(Inputs); });
+		FirstRegistered.arrive_and_wait();
+		EXPECT_FALSE(Join.TryRetractAndExecute());
+		Binder.join();
+		EXPECT_EQ(Runs, 3);
+		Join.Trigger();
+		EXPECT_TRUE(Join.IsCompleted());
+	}
+
+	TEST_F(FTaskCloseTests, LateEventRegistrationRacingCloseUnlocksItsDependentExactlyOnce)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		for (int Iteration = 0; Iteration < 64; ++Iteration)
+		{
+			Tasks::FTaskEvent Racing("Racing input"), Gate("Last input"), Join("Late-bound event");
+			Join.AddPrerequisites(Gate);
+			std::atomic<int> Runs = 0;
+			auto Dependent = Tasks::LaunchTask("After join", [&] { ++Runs; }, Join);
+			std::barrier Start(2);
+			std::thread Closer([&] {
+				Start.arrive_and_wait();
+				Racing.Trigger();
+			});
+			Start.arrive_and_wait();
+			Join.AddPrerequisites(Racing);
+			Join.Trigger();
+			Closer.join();
+			EXPECT_FALSE(Join.IsCompleted());
+			EXPECT_EQ(Runs.load(), 0);
+			Gate.Trigger();
+			ASSERT_TRUE(Dependent.Wait(2));
+			EXPECT_EQ(Runs.load(), 1);
+		}
+	}
+
+	TEST_F(FTaskCloseTests, EventRegistrationRacesRetractionAndPublishesTheDependentOnce)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		for (int Iteration = 0; Iteration < 64; ++Iteration)
+		{
+			Tasks::FTaskEvent Join("Late-bound join");
+			int Runs = 0;
+			auto Child = Tasks::LaunchTask("Game-thread input", [&] { ++Runs; }, Tasks::ETaskThread::GameThread);
+			auto Tail = Tasks::LaunchTask("After join", [&] { EXPECT_EQ(++Runs, 2); },
+				Join, Tasks::ETaskThread::GameThread);
+			std::barrier Start(2);
+			std::thread Binder([&] {
+				Start.arrive_and_wait();
+				Join.AddPrerequisites(Child);
+				Join.Trigger();
+			});
+			Start.arrive_and_wait();
+			Join.TryRetractAndExecute();
+			if (Iteration % 2 == 0) Child.TryRetractAndExecute();
+			Binder.join();
+			EXPECT_TRUE(Join.TryRetractAndExecute());
+			EXPECT_TRUE(Tail.TryRetractAndExecute());
+			EXPECT_EQ(Runs, 2);
+		}
+	}
+
+	TEST_F(FTaskCloseTests, LaunchReadsPrerequisitesAfterMovingTheBody)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		Tasks::FTaskEvent Original("Original"), Replacement("Replacement");
+		std::vector<Tasks::FTask> Inputs{Original};
+		Tasks::FTask Single = Original;
+		struct FBody
+		{
+			std::vector<Tasks::FTask>& Inputs;
+			Tasks::FTask& Single;
+			Tasks::FTask Replacement;
+			FBody(std::vector<Tasks::FTask>& InInputs, Tasks::FTask& InSingle, Tasks::FTask Value)
+				: Inputs(InInputs), Single(InSingle), Replacement(std::move(Value)) {}
+			FBody(FBody&& Other) : Inputs(Other.Inputs), Single(Other.Single), Replacement(Other.Replacement)
+			{
+				std::vector<Tasks::FTask>{Replacement, Replacement}.swap(Inputs);
+				Single = Replacement;
+			}
+			auto operator()() const -> int { return 42; }
+		};
+		const auto Target = Tasks::ETaskThread::GameThread;
+		auto FromRange = Tasks::LaunchTask("Reallocated inputs", FBody(Inputs, Single, Replacement), Inputs, Target);
+		Single = Original;
+		auto FromHandle = Tasks::LaunchTask("Rebound input", FBody(Inputs, Single, Replacement), Single, Target);
+		Original.Trigger();
+		EXPECT_FALSE(FromRange.TryRetractAndExecute());
+		EXPECT_FALSE(FromHandle.TryRetractAndExecute());
+		Replacement.Trigger();
+		EXPECT_TRUE(FromRange.TryRetractAndExecute());
+		EXPECT_TRUE(FromHandle.TryRetractAndExecute());
+	}
+
+	TEST_F(FTaskCloseTests, BatchLaunchPublishesOpenInputsWhileSharedPrerequisitesAreRetracted)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		FThreadEvent Started, Release;
+		auto Blocker = Tasks::LaunchTask("Hold worker", [&] { Started.Trigger(); Release.Wait(); });
+		EXPECT_TRUE(Started.WaitFor(2));
+
+		for (int Iteration = 0; Iteration < 32; ++Iteration)
+		{
+			constexpr int Count = 64;
+			std::atomic<int> Runs = 0;
+			std::vector<Tasks::FTask> Shared, Inputs;
+			Tasks::FTaskEvent Gate("Last gate");
+			auto Last = Tasks::LaunchTask("Game-thread input", [&] { ++Runs; }, Gate, Tasks::ETaskThread::GameThread);
+			for (int Index = 0; Index < Count; ++Index)
+			{
+				Tasks::FTaskEvent Closed("Closed before launch");
+				Closed.Trigger();
+				Inputs.push_back(Closed);
+				Shared.push_back(Tasks::LaunchTask("Shared input", [&] { ++Runs; }));
+				Inputs.push_back(Shared.back());
+			}
+			Inputs.push_back(Last);
+			auto Sibling = Tasks::LaunchTask("Retract shared inputs", [] {}, Shared);
+			std::barrier Start(2);
+			std::thread Helper([&] {
+				Start.arrive_and_wait();
+				EXPECT_TRUE(Sibling.TryRetractAndExecute());
+			});
+			Start.arrive_and_wait();
+			auto Joined = Tasks::LaunchTask("Batch join", [&] { EXPECT_EQ(++Runs, Count + 2); }, Inputs);
+			Helper.join();
+
+			EXPECT_FALSE(Joined.IsCompleted());
+			EXPECT_EQ(Runs.load(), Count);
+			Gate.Trigger();
+			EXPECT_TRUE(Joined.TryRetractAndExecute());
+			EXPECT_EQ(Runs.load(), Count + 2);
+		}
+		Release.Trigger();
+		EXPECT_TRUE(Blocker.Wait());
+	}
+
 	TEST_F(FTaskCloseTests, PreparedDependenciesDrainAfterProducersStop)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 2, .TaskWarningThreshold = 32}));
@@ -184,8 +666,7 @@ namespace Durin
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), Accepted.load());
 		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
-		// Reusing the event in another lifetime also exercises completed-node
-		// registration after all speculative reservations have been rolled back.
+		// A closed event also satisfies a new scheduler lifetime immediately.
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		EXPECT_TRUE(Tasks::LaunchTask("AfterPreparedClose", [] {}, Gate).Wait());
 	}
@@ -340,19 +821,87 @@ namespace Durin
 	}
 
 
-	TEST_F(FTaskCloseTests, LateBindingAfterRetractionPreservesPrerequisiteIdsAndUnlocksDependents)
+	TEST_F(FTaskCloseTests, ConcurrentRetractionLeavesNestedWorkForTheThreadExecutingTheParent)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		FThreadEvent WorkerBusy, ReleaseWorker, ChildRegistered, OtherAttemptFinished;
+		auto Blocker = Tasks::LaunchTask("Occupy worker", [&] { WorkerBusy.Trigger(); ReleaseWorker.Wait(); });
+		EXPECT_TRUE(WorkerBusy.WaitFor(2));
+		int ChildRuns = 0;
+		auto Parent = Tasks::LaunchTask("Retracted parent", [&] {
+			auto Child = Tasks::LaunchTask("Named child", [&] { ++ChildRuns; }, Tasks::ETaskThread::GameThread);
+			Tasks::AddNested(Child);
+			ChildRegistered.Trigger();
+			EXPECT_TRUE(OtherAttemptFinished.WaitFor(2));
+		});
+		std::thread Other([&] {
+			if (ChildRegistered.WaitFor(2)) EXPECT_FALSE(Parent.TryRetractAndExecute());
+			else ADD_FAILURE() << "Parent did not register its child";
+			OtherAttemptFinished.Trigger();
+		});
+		const bool Completed = Parent.TryRetractAndExecute();
+		Other.join();
+		EXPECT_TRUE(Completed);
+		EXPECT_EQ(ChildRuns, 1);
+		ReleaseWorker.Trigger();
+		EXPECT_TRUE(Blocker.Wait());
+	}
+
+	TEST_F(FTaskCloseTests, RetractionConsumesPrerequisitesThenChildrenAddedByTheBody)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		const auto Target = Tasks::ETaskThread::GameThread;
+		Tasks::FTaskEvent Gate("Nested completion");
+		std::vector<int> Order;
+		auto Producer = Tasks::LaunchTask("Producer", [&] { Order.push_back(1); }, Target);
+		auto Parent = Tasks::LaunchTask("Parent", [&] {
+			Order.push_back(2);
+			auto Child = Tasks::LaunchTask("Nested child", [&] { Order.push_back(3); }, Target);
+			Tasks::AddNested(Child);
+			Tasks::AddNested(Gate);
+		}, Producer, Target);
+		Producer = {};
+		EXPECT_FALSE(Parent.TryRetractAndExecute());
+		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3}));
+		EXPECT_FALSE(Parent.TryRetractAndExecute());
+		Gate.Trigger();
+		EXPECT_TRUE(Parent.IsCompleted());
+		EXPECT_EQ(Order.size(), 3u);
+	}
+
+	TEST_F(FTaskCloseTests, CompletedPrerequisiteIsReleasedWhileAnotherInputStillBlocks)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		Tasks::FTaskEvent Gate("Pending input");
+		std::weak_ptr<int> Result;
+		Tasks::FTask Dependent;
+		{
+			auto Producer = Tasks::LaunchTask("Completed input", [] { return std::make_shared<int>(42); },
+				Tasks::ETaskThread::GameThread);
+			ASSERT_TRUE(Producer.TryRetractAndExecute());
+			Result = Producer.GetResult();
+			Dependent = Tasks::LaunchTask("Blocked dependent", [] {}, Tasks::Prerequisites(Producer, Gate));
+		}
+		EXPECT_TRUE(Result.expired());
+		EXPECT_FALSE(Dependent.TryRetractAndExecute());
+		Gate.Trigger();
+		EXPECT_TRUE(Dependent.Wait(2));
+	}
+
+	TEST_F(FTaskCloseTests, LateBindingAfterRetractionUnlocksDependentsAfterProducerDestruction)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 		Tasks::FTaskEvent Ready("Ready"), Gate("Gate"), Leaf("Leaf"), Independent("Independent");
 		std::weak_ptr<int> Result;
-		uint64 ProducerId;
 		Tasks::FTask Join;
 		{
 			auto Value = std::make_shared<int>(42);
 			Result = Value;
 			auto Producer = Tasks::LaunchTask("Producer", [Value] { return Value; }, Ready, Tasks::ETaskThread::GameThread);
-			ProducerId = Producer.GetTaskId();
 			Join = Tasks::LaunchTask("Join", [] {}, Tasks::Prerequisites(Producer, Gate));
 			Leaf.AddPrerequisites(Join);
 			Ready.Trigger();
@@ -360,7 +909,6 @@ namespace Durin
 			EXPECT_TRUE(Producer.IsCompleted());
 		}
 		EXPECT_TRUE(Result.expired());
-		EXPECT_EQ(Join.GetDiagnostics().PrerequisiteTaskIds, (std::vector<uint64>{ProducerId, Gate.GetTaskId()}));
 		EXPECT_FALSE(Leaf.TryRetractAndExecute());
 		Independent.AddPrerequisites(Leaf);
 		Independent.Trigger();
@@ -406,6 +954,113 @@ namespace Durin
 			EXPECT_TRUE(Child.IsCompleted());
 			EXPECT_TRUE(Unrelated.Wait(1));
 		}
+	}
+
+	TEST_F(FTaskCloseTests, ReleasingNestedResultDuringCloseInheritsOuterTaskContext)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		const auto OuterAttribution = RegisterTaskAttribution("CoreTests", "OuterCloseContext");
+		const auto InnerAttribution = RegisterTaskAttribution("CoreTests", "InnerCloseContext");
+		Tasks::FTask Spawned;
+		struct FLaunchOnDestruction
+		{
+			FLaunchOnDestruction(Tasks::FTask& Out, uint64 InOuterId) : OuterId(InOuterId), Spawned(Out) {}
+			~FLaunchOnDestruction()
+			{
+				EXPECT_EQ(Private::FTaskRuntimeAccess::GetCurrentTaskId(), OuterId);
+				Spawned = Tasks::LaunchTask("From result destructor", [] {});
+			}
+			uint64 OuterId;
+			Tasks::FTask& Spawned;
+		};
+		auto Outer = Tasks::LaunchTask("Outer context", [&] {
+			const uint64 OuterId = Private::FTaskRuntimeAccess::GetCurrentTaskId();
+			auto Inner = Tasks::LaunchTask("Inner context", [&] {
+				auto Child = Tasks::LaunchTask("Nested result", [&] {
+					return std::make_unique<FLaunchOnDestruction>(Spawned, OuterId);
+				}, Tasks::ETaskThread::GameThread);
+				Tasks::AddNested(Child);
+				EXPECT_TRUE(Child.TryRetractAndExecute());
+			}, Tasks::ETaskThread::GameThread, ETaskPriority::Normal, InnerAttribution);
+			EXPECT_TRUE(Inner.TryRetractAndExecute());
+			EXPECT_TRUE(Spawned.IsValid());
+		}, Tasks::ETaskThread::GameThread, ETaskPriority::Normal, OuterAttribution);
+		ASSERT_TRUE(Outer.TryRetractAndExecute());
+		ASSERT_TRUE(Spawned.IsValid());
+		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Spawned), OuterAttribution);
+		EXPECT_TRUE(Spawned.Wait());
+	}
+
+	TEST_F(FTaskCloseTests, BodyThreadCanWaitWhileNestedCompletionPublishesOnAnotherThread)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		const uint32 BodyThread = FPlatformLTS::GetCurrentThreadId();
+		Tasks::FTaskEvent Child("Close on another thread");
+		auto Parent = Tasks::LaunchTask("Deferred parent", [&] { Tasks::AddNested(Child); },
+			Tasks::ETaskThread::GameThreadDeferred);
+		EXPECT_EQ(PumpGameThreadDeferredWork().ExecutedCallbacks, 1u);
+		EXPECT_FALSE(Parent.Wait(0.001));
+		FThreadEvent Publishing, Release;
+		Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
+			if (Id != Parent.GetTaskId()) return;
+			EXPECT_NE(BodyThread, FPlatformLTS::GetCurrentThreadId());
+			EXPECT_EQ(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
+			Publishing.Trigger();
+			Release.Wait();
+		});
+		std::thread Publisher([&] { Child.Trigger(); });
+		EXPECT_TRUE(Publishing.WaitFor(2));
+		EXPECT_FALSE(Parent.IsCompleted());
+		EXPECT_FALSE(Parent.Wait(0.001));
+		Release.Trigger();
+		Publisher.join();
+		Private::SetTaskTerminalPublicationTestHook({});
+		EXPECT_TRUE(Parent.Wait(0));
+	}
+
+	TEST_F(FTaskCloseTests, ReentrantPublicationDiagnosesWaitOnOuterClosingEvent)
+	{
+		EXPECT_DEATH({
+			Tasks::FTaskEvent Outer("Outer close");
+			Tasks::FTaskEvent Inner("Inner close");
+			Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
+				if (Id == Outer.GetTaskId()) Inner.Trigger();
+				if (Id == Inner.GetTaskId()) Outer.Wait(0.5);
+			});
+			Outer.Trigger();
+			Private::SetTaskTerminalPublicationTestHook({});
+		}, "A task cannot wait for itself");
+	}
+
+	TEST_F(FTaskCloseTests, DepthLimitPublishesNodeBeforeDeferringItsSubsequent)
+	{
+		constexpr size_t DepthLimit = 128;
+		std::vector<Tasks::FTaskEvent> Chain;
+		Chain.reserve(DepthLimit + 2);
+		for (size_t Index = 0; Index < DepthLimit + 2; ++Index)
+			Chain.emplace_back("Depth boundary");
+		for (size_t Index = 1; Index < Chain.size(); ++Index)
+		{
+			Chain[Index].AddPrerequisites(Chain[Index - 1]);
+			Chain[Index].Trigger();
+		}
+		// The root visits this sibling after unwinding the chain and before draining deferred unlocks.
+		Tasks::FTaskEvent Sibling("Observe depth boundary");
+		Sibling.AddPrerequisites(Chain.front());
+		Sibling.Trigger();
+		bool Observed = false;
+		Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
+			if (Id != Sibling.GetTaskId()) return;
+			Observed = true;
+			EXPECT_TRUE(Chain[DepthLimit].IsCompleted());
+			EXPECT_FALSE(Chain.back().IsCompleted());
+		});
+		Chain.front().Trigger();
+		Private::SetTaskTerminalPublicationTestHook({});
+		EXPECT_TRUE(Observed);
+		EXPECT_TRUE(Chain.back().IsCompleted());
 	}
 
 	TEST_F(FTaskCloseTests, DeepNestedClosePropagationUsesBoundedStack)

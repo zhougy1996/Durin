@@ -801,7 +801,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveUsesExplicitCancellationForTypedPublic
 		Tasks::FCancellationToken Cancellation;
 	auto Save = SavePackageAsync(Texture->GetPackage(), {}, [&Cancellation] { return Cancellation.IsCanceled(); });
 	ASSERT_TRUE(Save.IsValid());
-	EXPECT_EQ(Save.GetDiagnostics().Target, Tasks::ETaskThread::GameThread);
+	EXPECT_EQ(Save.GetTarget(), Tasks::ETaskThread::GameThread);
 	EXPECT_FALSE(Save.Wait(0.0));
 	Cancellation.Cancel();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());

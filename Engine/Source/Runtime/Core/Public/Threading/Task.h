@@ -36,60 +36,9 @@ namespace Durin::Tasks
 		template<typename R> concept CTaskDependencyCollection = std::ranges::input_range<const R>
 			&& CTaskDependency<std::ranges::range_reference_t<const R>>;
 
-		template<typename T> concept CTaskPrerequisites = CTaskDependency<T> || CTaskDependencyCollection<T>;
+		template<typename T> concept CTaskPrerequisites = CTaskDependency<T>
+			|| (CTaskDependencyCollection<T> && std::ranges::sized_range<const T>);
 
-		// Dependency collection shares nodes without mutating their results.
-		template<CTaskDependencyCollection R>
-		auto CollectDependencies(const R& Inputs)
-			-> std::vector<FTask>
-		{
-			try
-			{
-				std::vector<FTask> Handles;
-				if constexpr (std::ranges::sized_range<const R>) Handles.reserve(std::ranges::size(Inputs));
-				for (const auto& Input : Inputs) Handles.push_back(DependencyHandle(Input));
-				return Handles;
-			}
-			catch (const std::bad_alloc&) { FailTaskAllocation(); }
-		}
-	}
-
-	// Waits for all inputs with one deadline, without allocating per-input outcomes.
-	template<Detail::CTaskDependencyCollection R>
-	auto Wait(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool
-	{
-		if constexpr (!std::ranges::forward_range<const R>)
-			return Wait(Detail::CollectDependencies(Inputs), TimeoutSeconds);
-		else if (std::ranges::all_of(Inputs, [](const auto& Input) { return Detail::DependencyHandle(Input).IsCompleted(); })) return true;
-		// The join attaches all dependencies before helping can reenter the caller.
-		if constexpr (std::convertible_to<const R&, std::span<const FTask>>)
-			return Detail::WaitCollection(Inputs, TimeoutSeconds);
-		else
-			return Detail::WaitCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
-	}
-
-	// First already-completed input in collection order, or any subsequently observed completion.
-	// Empty collections and unsuccessful waits return INDEX_NONE. Does not help execute inputs.
-	template<Detail::CTaskDependencyCollection R>
-	auto WaitAny(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> int32
-	{
-		if constexpr (!std::ranges::forward_range<const R>)
-			return WaitAny(Detail::CollectDependencies(Inputs), TimeoutSeconds);
-		else
-		{
-			size_t Index = 0;
-			for (const auto& Input : Inputs)
-			{
-				require(Index < static_cast<size_t>(std::numeric_limits<int32>::max()));
-				if (Detail::DependencyHandle(Input).IsCompleted()) return static_cast<int32>(Index);
-				++Index;
-			}
-			if (Index == 0) return INDEX_NONE;
-		}
-		if constexpr (std::convertible_to<const R&, std::span<const FTask>>)
-			return Detail::WaitAnyCollection(Inputs, TimeoutSeconds);
-		else
-			return Detail::WaitAnyCollection(Detail::CollectDependencies(Inputs), TimeoutSeconds);
 	}
 
 	// Explicit one-shot signal, optionally joined with other completion dependencies.
@@ -99,16 +48,51 @@ namespace Durin::Tasks
 	{
 	public:
 		CORE_API explicit FTaskEvent(const char* DebugName);
-		CORE_API auto AddPrerequisites(std::span<const FTask> Prerequisites) -> void;
-		auto AddPrerequisites(const FTask& Prerequisite) -> void { AddPrerequisites(std::span(&Prerequisite, 1)); }
-		template<Detail::CTaskDependencyCollection R>
+		// The caller must finish registering prerequisites before triggering this event.
+		auto AddPrerequisites(const FTask& Input) -> void { AddPrerequisites(std::span(&Input, 1)); }
+		template<Detail::CTaskDependencyCollection R> requires std::ranges::sized_range<const R>
 		auto AddPrerequisites(const R& Inputs) -> void
 		{
-			const auto Handles = Detail::CollectDependencies(Inputs);
-			AddPrerequisites(std::span<const FTask>(Handles));
+			const size_t Count = std::ranges::size(Inputs);
+			if (Count == 0) return;
+			const auto Node = State;
+			require(Node && Node->Event);
+			Node->AddPrerequisites(Inputs, Count);
 		}
 		CORE_API auto Trigger() -> void;
 	};
+
+	// Register all pending inputs before waiting can execute a caller's callback.
+	template<Detail::CTaskDependencyCollection R> requires std::ranges::sized_range<const R>
+	auto Wait(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool
+	{
+		auto It = std::ranges::begin(Inputs);
+		const auto End = std::ranges::end(Inputs);
+		for (; It != End; ++It)
+		{
+			const FTask First = Detail::DependencyHandle(*It);
+			if (First.IsCompleted()) continue;
+			if (!(TimeoutSeconds > 0)) return false;
+			return Detail::WaitCollection([&](FTaskEvent& Join) {
+				if constexpr (std::convertible_to<const R&, std::span<const FTask>>)
+					Join.AddPrerequisites(std::span<const FTask>(Inputs));
+				else
+				{
+					Join.AddPrerequisites(First);
+					while (++It != End) Join.AddPrerequisites(Detail::DependencyHandle(*It));
+				}
+			}, TimeoutSeconds);
+		}
+		return true;
+	}
+
+	template<typename R> requires std::ranges::sized_range<const R> &&
+		requires(const R& Inputs, size_t Index) { { Inputs[Index] } -> Detail::CTaskDependency; }
+	auto WaitAny(const R& Inputs, double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> int32
+	{
+		return Detail::WaitAnyCollection(std::ranges::size(Inputs),
+			[&](size_t Index) -> FTask { return Detail::DependencyHandle(Inputs[Index]); }, TimeoutSeconds);
+	}
 
 	// Owns dependency handles, retaining their nodes and results. The returned
 	// collection can be retained independently of the task/event facades.
@@ -186,7 +170,8 @@ namespace Durin::Tasks
 		auto IsCompleted() const -> bool { return Handle.IsCompleted(); }
 		auto GetDebugName() const -> const char* { return Handle.GetDebugName(); }
 		auto GetTaskId() const -> uint64 { return Handle.GetTaskId(); }
-		auto GetDiagnostics() const -> FTaskDiagnostics { return Handle.GetDiagnostics(); }
+		auto GetPriority() const -> ETaskPriority { return Handle.GetPriority(); }
+		auto GetTarget() const -> ETaskThread { return Handle.GetTarget(); }
 		auto Wait() const -> bool { return Handle.Wait(); }
 		auto Wait(double TimeoutSeconds) const -> bool { return Handle.Wait(TimeoutSeconds); }
 		auto TryRetractAndExecute() const -> bool { return Handle.TryRetractAndExecute(); }
@@ -234,36 +219,30 @@ namespace Durin::Tasks
 
 	namespace Detail
 	{
-		template<typename F, typename T = std::invoke_result_t<std::decay_t<F>&>>
+		template<typename F, CTaskPrerequisites R, typename T = std::invoke_result_t<std::decay_t<F>&>>
 		requires (!std::is_reference_v<T>)
-		auto LaunchTaskImpl(const char* Name, F&& Function, FTaskLaunchOptions Launch)
+		auto LaunchAfter(const char* Name, F&& Function, const R& Inputs, FTaskLaunchOptions Launch)
 			-> TTask<T>
 		{
 			try
 			{
 				Launch.EstimatedPayloadBytes = sizeof(std::decay_t<F>);
 				auto Node = MakeRefCount<TExecutableTaskBase<std::decay_t<F>, T>>(std::forward<F>(Function));
-				return FTaskAccess::Make<T>(Node->Launch(Name, Launch));
+				if constexpr (CTaskDependency<R>)
+				{
+					const FTask& Handle = Inputs;
+					return FTaskAccess::Make<T>(Node->Launch(Name, Launch, std::span(&Handle, 1)));
+				}
+				else
+					return FTaskAccess::Make<T>(Node->Launch(Name, Launch, Inputs));
 			}
-			catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
+			catch (const std::bad_alloc&) { FailTaskAllocation(); }
 		}
 
-		// Snapshot inputs before moving the user callable, which may reenter the caller.
-		template<typename F, CTaskPrerequisites R>
-		auto LaunchAfter(const char* Name, F&& Function, const R& Inputs, FTaskLaunchOptions Launch)
+		template<typename F>
+		auto LaunchTaskImpl(const char* Name, F&& Function, FTaskLaunchOptions Launch)
 		{
-			if constexpr (CTaskDependency<R>)
-			{
-				const FTask Handle = Inputs;
-				Launch.Prerequisites = std::span(&Handle, 1);
-				return LaunchTaskImpl(Name, std::forward<F>(Function), Launch);
-			}
-			else
-			{
-				const auto Handles = CollectDependencies(Inputs);
-				Launch.Prerequisites = Handles;
-				return LaunchTaskImpl(Name, std::forward<F>(Function), Launch);
-			}
+			return LaunchAfter(Name, std::forward<F>(Function), Launch.Prerequisites, Launch);
 		}
 	}
 

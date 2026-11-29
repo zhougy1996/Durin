@@ -100,8 +100,6 @@ namespace Durin
 		auto GetRequestSerial() const -> uint64 { return RequestSerial; }
 		auto GetPresentationRevision() const -> uint64 { return PresentationRevision; }
 		auto GetFailure() const -> const std::string& { return Failure; }
-		auto GetWorkerTaskDiagnostics() const -> FTaskDiagnostics { return Task.GetDiagnostics(); }
-		auto GetTerminalTaskDiagnostics() const -> FTaskDiagnostics { return TerminalTask.GetDiagnostics(); }
 
 	private:
 		struct FMailbox;

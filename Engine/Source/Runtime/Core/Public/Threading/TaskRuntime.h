@@ -67,6 +67,7 @@ namespace Durin
 		};
 
 		class FPipe;
+		class FTaskEvent;
 		namespace Private { class FTaskHandle; struct FTaskConcurrencyLimiterState; }
 		// Public generic completion handle for any task or event.
 		using FTask = Private::FTaskHandle;
@@ -91,41 +92,7 @@ namespace Durin
 		CORE_API auto ResetTaskAttributionRegistryForTests() -> void;
 	}
 
-	// A copied, thread-safe view of one task's identity, relationships, timing, and outcome.
-	struct FTaskDiagnostics
-	{
-		enum class EState : uint8
-		{
-			Invalid,
-			Waiting,
-			Queued,
-			Running,
-			Completed,
-		};
-
-		uint64 TaskId = 0;
-		uint64 ParentTaskId = 0;
-		std::vector<uint64> PrerequisiteTaskIds;
-		uint64 EnqueueTimeNanoseconds = 0;
-		uint64 DispatchTimeNanoseconds = 0;
-		uint64 QueueResidencyNanoseconds = 0;
-		uint64 StartTimeNanoseconds = 0;
-		uint64 FinishTimeNanoseconds = 0;
-		uint32 ExecutingThreadId = 0;
-		std::string DebugName;
-		std::string ExecutingThreadName;
-		EState State = EState::Invalid;
-		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		ETaskPriority Priority = ETaskPriority::Normal;
-		uint64 EstimatedPayloadBytes = 0;
-		uint64 EstimatedStorageBytes = 0;
-		bool bHasResultStorage = false;
-		uint16 AttributionOwnerId = 0;
-		uint16 AttributionCategoryId = 0;
-		std::string AttributionOwner;
-		std::string AttributionCategory;
-		uint64 ExecutionNanoseconds = 0;
-	};
+	enum class ETaskDiagnosticState : uint8 { Invalid, Waiting, Queued, Running, Completed };
 
 	struct FTaskOwnerCategoryDiagnostics
 	{
@@ -188,9 +155,8 @@ namespace Durin
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		std::string LastLongWaiterName;
 		std::string LastLongWaitTargetName;
-		FTaskDiagnostics::EState LastLongWaitTargetState = FTaskDiagnostics::EState::Invalid;
+		ETaskDiagnosticState LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
 		bool bRunning = false;
-		std::vector<FTaskDiagnostics> NonterminalTasks;
 		uint64 AttributionRegistrationOverflowCount = 0;
 		std::vector<FTaskOwnerCategoryDiagnostics> OwnerCategoryDiagnostics;
 	};
@@ -245,8 +211,8 @@ namespace Durin
 	namespace Tasks::Detail
 	{
 		struct FTaskAccess;
-		CORE_API auto WaitCollection(std::span<const FTask> Tasks, double TimeoutSeconds) -> bool;
-		CORE_API auto WaitAnyCollection(std::span<const FTask> Tasks, double TimeoutSeconds) -> int32;
+		CORE_API auto WaitCollection(const std::function<void(FTaskEvent&)>& Register, double TimeoutSeconds) -> bool;
+		CORE_API auto WaitAnyCollection(size_t Count, const std::function<FTask(size_t)>& At, double TimeoutSeconds) -> int32;
 	}
 	namespace Tasks::Private
 	{
@@ -266,7 +232,8 @@ namespace Durin
 			CORE_API auto GetDebugName() const -> const char*;
 			CORE_API auto GetTaskId() const -> uint64;
 
-			CORE_API auto GetDiagnostics() const -> FTaskDiagnostics;
+			CORE_API auto GetPriority() const -> ETaskPriority;
+			CORE_API auto GetTarget() const -> Tasks::ETaskThread;
 			CORE_API auto Wait() const -> bool;
 			CORE_API auto Wait(double TimeoutSeconds) const -> bool;
 			// Attempts this task and its dependencies without waiting for other threads.
@@ -280,10 +247,11 @@ namespace Durin
 			explicit FTaskHandle(TRefCountPtr<FTaskBase> InState);
 			friend class Durin::FTaskScheduler;
 			friend class Durin::FTaskBase;
+			friend class Durin::Tasks::FTaskEvent;
 			friend struct Durin::Private::FTaskRuntimeAccess;
 			friend struct Durin::Tasks::Detail::FTaskAccess;
-			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> bool;
-			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(std::span<const FTaskHandle> Tasks, double TimeoutSeconds) -> int32;
+			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(const std::function<void(FTaskEvent&)>& Register, double TimeoutSeconds) -> bool;
+			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(size_t Count, const std::function<FTaskHandle(size_t)>& At, double TimeoutSeconds) -> int32;
 
 			TRefCountPtr<FTaskBase> State;
 		};
@@ -294,7 +262,6 @@ namespace Durin
 		struct FTaskRuntimeAccess
 		{
 			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
-			CORE_API static auto AddTaskEventPrerequisites(const Tasks::FTask& Event, std::span<const Tasks::FTask> Prerequisites) -> void;
 			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
 			CORE_API static auto SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void;
 			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.

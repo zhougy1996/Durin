@@ -333,20 +333,98 @@ namespace Durin
 		Unknown.Trigger();
 	}
 
-	TEST(FTaskWaitTests, SinglePassCollectionsPreserveCompletionAndPolling)
+	TEST(FTaskCompositionTests, LaunchVisitsSizedSinglePassPrerequisitesOnce)
 	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent First("Closes during registration"), Last("Last input");
+		const std::array<Tasks::FTask, 4> Handles{First, First, Tasks::FTask{}, Last};
+		std::istringstream Stream("0 1 2 3");
+		int Visits = 0;
+		const auto Inputs = std::ranges::subrange(std::istream_iterator<int>{Stream},
+			std::istream_iterator<int>{}, Handles.size()) | std::views::transform([&](int Index) {
+				EXPECT_EQ(Index, Visits++);
+				if (Index == 1) First.Trigger();
+				return Handles[Index];
+			});
+		static_assert(std::ranges::sized_range<const decltype(Inputs)>);
+		static_assert(!std::ranges::forward_range<const decltype(Inputs)>);
+		std::atomic<int> Runs = 0;
+		auto Task = Tasks::LaunchTask("Single-pass launch", [&] { ++Runs; }, Inputs);
+		EXPECT_EQ(Visits, 4);
+		EXPECT_FALSE(Task.TryRetractAndExecute());
+		Last.Trigger();
+		ASSERT_TRUE(Task.Wait(2));
+		EXPECT_EQ(Runs.load(), 1);
+	}
+
+	TEST(FTaskCompositionTests, ThrowDuringAcceptedPrerequisiteTraversalIsDiagnosed)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent First("Registered input");
+		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
+			if (Index == 1) throw std::runtime_error("input conversion failed");
+			return First;
+		});
+		EXPECT_DEATH(Tasks::LaunchTask("Throwing range", [] {}, Inputs), "Enumerating prerequisites");
+		First.Trigger();
+	}
+
+	template<typename R> concept CCanAddEventInputs = requires(Tasks::FTaskEvent& Event, const R& Range) {
+		Event.AddPrerequisites(Range);
+	};
+	template<typename R> concept CCanWaitAll = requires(const R& Range) { Tasks::Wait(Range); };
+	template<typename R> concept CCanWaitAny = requires(const R& Range) { Tasks::WaitAny(Range); };
+
+	TEST(FTaskWaitTests, SizedSinglePassWaitRegistersEachInputOnce)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Pending("Pending");
-		const std::array<Tasks::FTask, 2> Handles{Pending, Tasks::FTask{}};
-		auto Inputs = [&](std::istream& Stream) {
-			return std::ranges::subrange(std::istream_iterator<int>{Stream}, std::istream_iterator<int>{})
-				| std::views::transform([&](int Index) { return Handles[Index]; });
+		const std::array<Tasks::FTask, 3> Handles{Tasks::FTask{}, Pending, Pending};
+		std::istringstream Stream("0 1 2");
+		int Visits = 0;
+		const auto Project = [&](int Index) {
+			EXPECT_EQ(Visits++, Index);
+			if (Index == 2) Pending.Trigger();
+			return Handles[Index];
 		};
-		std::istringstream Any("0 1"), All("1 1"), Mixed("1 0");
-		static_assert(!std::ranges::forward_range<decltype(Inputs(Any))>);
-		EXPECT_EQ(Tasks::WaitAny(Inputs(Any), 0), 1);
-		EXPECT_TRUE(Tasks::Wait(Inputs(All), 0));
-		EXPECT_FALSE(Tasks::Wait(Inputs(Mixed), 0));
+		using FIterator = std::istream_iterator<int>;
+		const auto Inputs = std::ranges::subrange(FIterator{Stream}, FIterator{}, Handles.size())
+			| std::views::transform(Project);
+		using FUnsized = decltype(std::ranges::subrange(FIterator{}, FIterator{}) | std::views::transform(Project));
+		static_assert(!CCanWaitAll<FUnsized> && !CCanWaitAny<FUnsized> && !CCanAddEventInputs<FUnsized>);
+		static_assert(CCanAddEventInputs<decltype(Inputs)>);
+		static_assert(CCanWaitAll<decltype(Inputs)> && !CCanWaitAny<decltype(Inputs)>);
+		EXPECT_TRUE(Tasks::Wait(Inputs, 2));
+		EXPECT_EQ(Visits, 3);
+	}
+
+	TEST(FTaskWaitTests, WaitingOnRvalueReferencesPreservesInputHandles)
+	{
+		Tasks::FTaskEvent Pending("Borrowed input");
+		std::array<Tasks::FTask, 1> Handles{Pending};
+		const auto Inputs = Handles | std::views::transform([](Tasks::FTask& Handle) -> Tasks::FTask&& {
+			return std::move(Handle);
+		});
+		EXPECT_FALSE(Tasks::Wait(Inputs, 0));
+		EXPECT_TRUE(Handles.front().IsValid());
+		EXPECT_EQ(Tasks::WaitAny(Inputs, 0.001), INDEX_NONE);
+		EXPECT_TRUE(Handles.front().IsValid());
 		Pending.Trigger();
+	}
+
+	TEST(FTaskWaitTests, ThrowDuringWaitTraversalReleasesTheJoinWhenRegisteredInputsClose)
+	{
+		Tasks::FTaskEvent Pending("Registered before exception");
+		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
+			if (Index == 1) throw std::runtime_error("failed to read input");
+			return Pending;
+		});
+		EXPECT_THROW(Tasks::Wait(Inputs, 2), std::runtime_error);
+		Pending.Trigger();
+		EXPECT_TRUE(Pending.IsCompleted());
 	}
 
 	TEST(FTaskWaitTests, WaitAnyReturnsIndicesForEmptyInvalidAndAlreadyCompletedInputs)
@@ -876,7 +954,6 @@ namespace Durin
 			auto& Value = Root.GetResult(); ++Runs; return Value + 1; }, Tasks::Prerequisites(Root, Empty, EmptyTyped));
 		EXPECT_FALSE(Root.Wait(0));
 		EXPECT_EQ(Runs.load(), 0u);
-		EXPECT_EQ(Root.GetDiagnostics().PrerequisiteTaskIds, std::vector<uint64>{Join.GetTaskId()});
 		Gate.Trigger();
 		EXPECT_EQ(Next.GetResult(), 43);
 		EXPECT_EQ(Runs.load(), 2u);
@@ -983,7 +1060,7 @@ namespace Durin
 		if (WorkerWasFreed)
 		{
 			EXPECT_FALSE(Parent.IsCompleted());
-			EXPECT_EQ(ChildObservation.GetDiagnostics().ParentTaskId, Parent.GetTaskId());
+			EXPECT_FALSE(ChildObservation.IsCompleted());
 		}
 		ReleaseChild.Trigger();
 		ASSERT_TRUE(Parent.Wait());
@@ -1145,7 +1222,7 @@ namespace Durin
 		EXPECT_FALSE(Pending.Wait(0));
 		EXPECT_FALSE(Pending.Wait(0.002));
 		EXPECT_FALSE(Pending.IsCompleted());
-		EXPECT_EQ(Pending.GetDiagnostics().State, FTaskDiagnostics::EState::Waiting);
+		EXPECT_FALSE(Pending.IsCompleted());
 		Gate.Trigger();
 		ASSERT_TRUE(Pending.Wait(1));
 		EXPECT_EQ(std::move(Pending.GetResult()), 42);
@@ -1821,11 +1898,11 @@ namespace Durin
 		First.Trigger();
 		EXPECT_FALSE(First.IsCompleted());
 		EXPECT_FALSE(First.Wait(0));
-		EXPECT_EQ(First.GetDiagnostics().State, FTaskDiagnostics::EState::Running);
+		EXPECT_FALSE(First.IsCompleted());
 		Second.Trigger();
 		EXPECT_TRUE(First.Wait());
 		EXPECT_TRUE(First.IsCompleted());
-		EXPECT_EQ(First.GetDiagnostics().State, FTaskDiagnostics::EState::Completed);
+		EXPECT_TRUE(First.IsCompleted());
 		EXPECT_TRUE(Second.IsCompleted());
 	}
 
@@ -2133,7 +2210,7 @@ namespace Durin
 		EXPECT_EQ(Result.GetResult(), 42);
 	}
 
-	TEST(FTaskCompositionTests, OrdinarySubmissionDeduplicatesDependencies)
+	TEST(FTaskCompositionTests, RepeatedPrerequisitesWaitForBothInputsAndExecuteOnce)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
@@ -2142,15 +2219,14 @@ namespace Durin
 		const std::array<Tasks::FTask, 5> Dependencies{Primary, {}, Extra, Primary, Extra};
 		std::atomic<uint32> Calls = 0;
 		auto Task = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] { ++Calls; }, Dependencies);
-		const auto Diagnostic = Task.GetDiagnostics();
-		ASSERT_EQ(Diagnostic.PrerequisiteTaskIds.size(), 2u);
-		EXPECT_EQ(Diagnostic.PrerequisiteTaskIds[0], Primary.GetTaskId());
-		EXPECT_EQ(Diagnostic.PrerequisiteTaskIds[1], Extra.GetTaskId());
 		Primary.Trigger();
 		EXPECT_FALSE(Task.Wait(0.0));
 		Extra.Trigger();
 		EXPECT_TRUE(Task.Wait());
 		EXPECT_EQ(Calls.load(), 1u);
+		auto AfterClose = Tasks::LaunchTask("Repeated closed inputs", [&] { ++Calls; }, Dependencies);
+		EXPECT_TRUE(AfterClose.Wait(2));
+		EXPECT_EQ(Calls.load(), 2u);
 	}
 
 	TEST(FTaskCompositionTests, SharedHandlesRetainBusinessErrorAfterOriginalRelease)
@@ -2381,18 +2457,27 @@ namespace Durin
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		using FLargeValue = std::array<std::byte, 8192>;
+		struct alignas(64) FSmall { std::byte Bytes[64]; };
+		struct alignas(64) FLarge { std::byte Bytes[1024]; };
+		auto PendingBytes = [] {
+			return GetTaskSchedulerDiagnostics().ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::Worker)].CurrentPendingBytes;
+		};
 		Tasks::FTaskEvent Ready("ResultStorageReady");
-		auto Small = Tasks::LaunchTask("SmallResult", [] { return 1; }, Ready);
-		auto Large = Tasks::LaunchTask("LargeResult", [] { return FLargeValue{}; }, Ready);
-		EXPECT_GT(Large.GetDiagnostics().EstimatedStorageBytes, Small.GetDiagnostics().EstimatedStorageBytes);
+		const uint64 Baseline = PendingBytes();
+		auto Small = Tasks::LaunchTask("SmallResult", [] { return FSmall{}; }, Ready);
+		const uint64 WithSmall = PendingBytes();
+		auto Large = Tasks::LaunchTask("LargeResult", [] { return FLarge{}; }, Ready);
+		const uint64 WithBoth = PendingBytes();
+		EXPECT_EQ((WithSmall - Baseline) + sizeof(FLarge) - sizeof(FSmall), WithBoth - WithSmall);
 
 		Tasks::FTaskEvent Gate("StorageGate");
 		const auto Prerequisites = Tasks::Prerequisites(Gate);
 		auto SmallCapture = Tasks::LaunchTask(DURIN_SOURCE_LOCATION,
 			[Value = std::array<std::byte, 16>{}] { EXPECT_EQ(std::byte{}, Value.front()); }, Prerequisites);
+		const uint64 WithSmallCapture = PendingBytes();
 		auto LargeCapture = Tasks::LaunchTask(DURIN_SOURCE_LOCATION,
 			[Value = FLargeValue{}] { EXPECT_EQ(std::byte{}, Value.front()); }, Prerequisites);
-		EXPECT_GT(LargeCapture.GetDiagnostics().EstimatedStorageBytes, SmallCapture.GetDiagnostics().EstimatedStorageBytes);
+		EXPECT_GT(PendingBytes() - WithSmallCapture, WithSmallCapture - WithBoth);
 		Gate.Trigger();
 		EXPECT_TRUE(LargeCapture.Wait());
 		EXPECT_TRUE(SmallCapture.Wait());
@@ -2401,15 +2486,15 @@ namespace Durin
 		EXPECT_TRUE(Large.Wait());
 	}
 
-	TEST(FTaskExecutorTests, CompletedTaskChargesInlineResultBytesOnce)
+	TEST(FTaskExecutorTests, CompletedValuePreservesAlignmentWithoutSchedulerCharge)
 	{
-		struct alignas(64) FSmall { std::byte Bytes[64]; };
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
 		struct alignas(64) FLarge { std::byte Bytes[1024]; };
-		auto Small = Tasks::MakeCompletedTask(FSmall{});
 		auto Large = Tasks::MakeCompletedTask(FLarge{});
-		const auto SmallBytes = Small.GetDiagnostics().EstimatedStorageBytes;
-		EXPECT_GE(SmallBytes, sizeof(FSmall));
-		EXPECT_EQ(SmallBytes + sizeof(FLarge) - sizeof(FSmall), Large.GetDiagnostics().EstimatedStorageBytes);
+		const auto Snapshot = GetTaskSchedulerDiagnostics();
+		EXPECT_EQ(0u, Snapshot.RetainedTerminalResultCount);
+		for (const auto& Storage : Snapshot.ExecutorStorage) EXPECT_EQ(0u, Storage.CurrentBytes);
 		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(std::addressof(Large.GetResult())) % alignof(FLarge));
 	}
 
@@ -2422,10 +2507,15 @@ namespace Durin
 		Tasks::FTaskEvent Ready("SharedLargeResult");
 		auto Input = Tasks::LaunchTask("LargeResult", [] { return FLargeValue{}; }, Ready);
 		auto Inspect = [Input] { return &Input.GetResult(); };
+		const auto Attribution = RegisterTaskAttribution("CoreTests", "SharedInputObserver");
 		auto Observer = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, Inspect,
-			Tasks::Prerequisites(Input, Input), Tasks::ETaskThread::GameThread);
-		EXPECT_EQ(sizeof(Inspect), Observer.GetDiagnostics().EstimatedPayloadBytes);
-		EXPECT_LT(Observer.GetDiagnostics().EstimatedPayloadBytes, sizeof(FLargeValue));
+			Tasks::Prerequisites(Input, Input), Tasks::ETaskThread::GameThread, ETaskPriority::Normal, Attribution);
+		const auto Snapshot = GetTaskSchedulerDiagnostics();
+		const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics,
+			"SharedInputObserver", &FTaskOwnerCategoryDiagnostics::Category);
+		EXPECT_NE(Category, Snapshot.OwnerCategoryDiagnostics.end());
+		if (Category != Snapshot.OwnerCategoryDiagnostics.end())
+			EXPECT_EQ(sizeof(Inspect), Category->CurrentPayloadBytes);
 		Ready.Trigger();
 		ASSERT_TRUE(Input.Wait());
 		// Public completion can precede dependent dispatch by the producer's worker.
@@ -2584,7 +2674,7 @@ namespace Durin
 			std::atomic<uint32> Calls = 0;
 			auto Task = Tasks::LaunchTask("CompletionPrerequisites", [&] { ++Calls; return 42; }, Dependencies);
 			if (!AlreadyComplete) Complete();
-			EXPECT_EQ(Task.GetDiagnostics().State, FTaskDiagnostics::EState::Waiting);
+			EXPECT_FALSE(Task.IsCompleted());
 			EXPECT_EQ(Calls, 0u);
 			Gate.Trigger();
 			ASSERT_TRUE(Task.Wait());

@@ -240,7 +240,7 @@ TEST_F(FPackagePersistenceTests, GameThreadWaitPublishesAfterDiskCompletion)
 {
 	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
-	EXPECT_EQ(Task.GetDiagnostics().Target, Tasks::ETaskThread::GameThread);
+	EXPECT_EQ(Task.GetTarget(), Tasks::ETaskThread::GameThread);
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(Task.IsCompleted());
 	EXPECT_TRUE(Package->IsDirty());
@@ -954,7 +954,7 @@ TEST_F(FPackagePersistenceTests, DrainTargetsTypedPublicationAndRejectsReentrant
 	EXPECT_TRUE(IoWeak.expired());
 	EXPECT_FALSE(Weak.expired());
 	EXPECT_FALSE(Task.IsCompleted());
-	EXPECT_EQ(Task.GetDiagnostics().Target, Tasks::ETaskThread::GameThread);
+	EXPECT_EQ(Task.GetTarget(), Tasks::ETaskThread::GameThread);
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_FALSE(UnrelatedRan);
 	EXPECT_FALSE(Unrelated.IsCompleted());

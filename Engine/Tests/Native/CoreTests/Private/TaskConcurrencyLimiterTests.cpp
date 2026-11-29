@@ -41,10 +41,9 @@ namespace Durin
 		EXPECT_TRUE(Started.WaitFor(2));
 		Limiter.Push("Permit waiter", [](uint32) {});
 		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
-		const auto CategoryId = Tail.GetDiagnostics().AttributionCategoryId;
 		auto CheckCounts = [&](uint64 Waiting, uint64 Queued, uint64 Running, uint64 Completed) {
 			const auto Snapshot = GetTaskSchedulerDiagnostics();
-			const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics, CategoryId, &FTaskOwnerCategoryDiagnostics::CategoryId);
+			const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics, "Unattributed", &FTaskOwnerCategoryDiagnostics::Category);
 			ASSERT_NE(Category, Snapshot.OwnerCategoryDiagnostics.end());
 			EXPECT_EQ(Waiting, Category->CurrentWaitingCount);
 			EXPECT_EQ(Queued, Category->CurrentQueuedCount);
@@ -52,28 +51,27 @@ namespace Durin
 			EXPECT_EQ(Waiting + Queued + Running, Category->CurrentNonterminalCount);
 			EXPECT_EQ(Completed, Category->CompletedCount);
 			EXPECT_EQ(4u, Category->AcceptedCount);
+			uint64 QueueSamples = 0, ExecutionSamples = 0;
+			for (uint64 Count : Category->QueueResidencyHistogram) QueueSamples += Count;
+			for (uint64 Count : Category->ExecutionHistogram) ExecutionSamples += Count;
+			EXPECT_EQ(Running + Completed, QueueSamples);
+			EXPECT_EQ(Completed, ExecutionSamples);
 		};
 
-		EXPECT_EQ(FTaskDiagnostics::EState::Running, Head.GetDiagnostics().State);
-		EXPECT_EQ(FTaskDiagnostics::EState::Waiting, Tail.GetDiagnostics().State);
+		EXPECT_FALSE(Head.IsCompleted());
+		EXPECT_FALSE(Tail.IsCompleted());
 		CheckCounts(1, 1, 2, 0);
 		const auto Snapshot = GetTaskSchedulerDiagnostics();
-		const auto Pending = std::ranges::find(Snapshot.NonterminalTasks, "Permit waiter", &FTaskDiagnostics::DebugName);
-		if (Pending != Snapshot.NonterminalTasks.end())
-		{
-			EXPECT_EQ(FTaskDiagnostics::EState::Queued, Pending->State);
-			EXPECT_EQ(0u, Pending->DispatchTimeNanoseconds);
-		}
-		EXPECT_NE(Pending, Snapshot.NonterminalTasks.end());
+		EXPECT_EQ(0u, Snapshot.QueueDepth);
 
 		Ready.Trigger();
-		EXPECT_EQ(FTaskDiagnostics::EState::Queued, Tail.GetDiagnostics().State);
-		EXPECT_EQ(0u, Tail.GetDiagnostics().DispatchTimeNanoseconds);
+		EXPECT_FALSE(Tail.IsCompleted());
+		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().QueueDepth);
 		CheckCounts(0, 2, 2, 0);
 		Nested.Trigger();
 		EXPECT_TRUE(Head.IsCompleted());
-		EXPECT_EQ(FTaskDiagnostics::EState::Queued, Tail.GetDiagnostics().State);
-		EXPECT_GT(Tail.GetDiagnostics().DispatchTimeNanoseconds, 0u);
+		EXPECT_FALSE(Tail.IsCompleted());
+		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().QueueDepth);
 		CheckCounts(0, 2, 1, 1);
 		Release.Trigger();
 		EXPECT_TRUE(Tail.Wait());

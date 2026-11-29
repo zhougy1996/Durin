@@ -22,7 +22,8 @@ namespace Durin::Private
 		std::atomic<const void*> Pool = nullptr;
 		FQueuedWorkNode* Previous = nullptr;
 		TRefCountPtr<FQueuedWorkNode> Next;
-		EQueuedWorkPriority QueuePriority = EQueuedWorkPriority::Normal;
+		// Initialized before publication; pooled tasks change lanes under the pool mutex.
+		std::atomic<EQueuedWorkPriority> QueuePriority = EQueuedWorkPriority::Normal;
 		uint64 Sequence = 0;
 		bool bQueued = false;
 	private:
