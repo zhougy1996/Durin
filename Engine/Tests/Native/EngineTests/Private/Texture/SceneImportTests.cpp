@@ -1142,7 +1142,7 @@ TEST(FSceneImportTests, RepeatedGltfImportRejectsOccupiedOutputsAndPreservesEdit
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 	});
-	const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (CustomPath).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((CustomPath).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DMaterialInstance::StaticClass(), nullptr); }());
+	const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (CustomPath).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((CustomPath).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DMaterialInstanceConstant::StaticClass(), nullptr); }());
 	ASSERT_TRUE(Created) << CreatedError;
 	auto* Custom = Cast<DMaterialInstance>(Created);
 	ASSERT_NE(Custom, nullptr);
@@ -1387,7 +1387,7 @@ TEST(FSceneImportTests, RuntimeOutputsDoNotReflectSceneOwnershipState)
 {
 	InitializeDObjectSystem();
 	for (Durin::DClass* Class : {Durin::DStaticMesh::StaticClass(),
-		Durin::DMaterialInstance::StaticClass(), Durin::DTexture2D::StaticClass()})
+		Durin::DMaterialInstanceConstant::StaticClass(), Durin::DTexture2D::StaticClass()})
 		EXPECT_EQ(Class->FindPropertyByName("ImportOwnership"), nullptr);
 }
 

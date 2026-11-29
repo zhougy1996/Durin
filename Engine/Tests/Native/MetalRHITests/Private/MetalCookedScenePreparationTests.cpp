@@ -37,7 +37,7 @@ namespace Durin
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
 		auto Program = CookProgram(*Source, Properties);
 		ASSERT_TRUE(Program);
-		auto* InstanceSource = NewObject<DMaterialInstance>(nullptr, "CookedSceneInstance");
+		auto* InstanceSource = NewObject<DMaterialInstanceConstant>(nullptr, "CookedSceneInstance");
 		AddToRoot(InstanceSource);
 		ASSERT_TRUE(InstanceSource->SetParent(Source));
 		auto InstanceProgram = CookProgram(*InstanceSource, InstanceProperties);

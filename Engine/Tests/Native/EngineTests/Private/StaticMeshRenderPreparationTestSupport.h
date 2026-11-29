@@ -29,7 +29,7 @@ namespace Durin::Tests::Preparation
 		// Earlier cases may have enabled asynchronous compilation. Capture only
 		// accepted material programs, regardless of the case execution order.
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
-		auto* Material = Durin::NewObject<Durin::DMaterialInstance>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, Name);
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;

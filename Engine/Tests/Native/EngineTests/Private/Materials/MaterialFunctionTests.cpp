@@ -113,7 +113,7 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	const auto Normalized = MIR::Normalize(Input);
 	ASSERT_TRUE(Normalized);
 	EXPECT_EQ(Normalized.Layout.ResourceFieldCount, 6u);
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, "MRInstance"));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "MRInstance"));
 	ASSERT_TRUE(Instance->SetParent(Material.Get()));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::MetallicName()}, FMaterialParameterValue::MakeScalar(.8f)));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::RoughnessName()}, FMaterialParameterValue::MakeScalar(.2f)));
@@ -238,8 +238,8 @@ TEST(FMaterialFunctionTests, ExpandedAndFunctionRecipesPreserveCompilationAndInd
 	RecordProperty("BaselineParameterCount", static_cast<int>(Baseline.Layout.Fields.size()));
 
 	// A nonidentity override on one map must never become a shared UV default.
-	auto* Parent = NewObject<DMaterialInstance>(nullptr, "IndependentUVParent");
-	auto* Child = NewObject<DMaterialInstance>(nullptr, "IndependentUVChild");
+	auto* Parent = NewObject<DMaterialInstanceConstant>(nullptr, "IndependentUVParent");
+	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "IndependentUVChild");
 	ASSERT_TRUE(Parent->SetParent(Frozen));
 	ASSERT_TRUE(Child->SetParent(Parent));
 	using Kind = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind;
@@ -1169,7 +1169,7 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndSnapshotThroughInstance
 	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>(nullptr, "RootSurfaceFunction");
 	auto* Material = NewObject<DMaterial>(nullptr, "RootFunctionMaterial");
-	auto* Instance = NewObject<DMaterialInstance>(nullptr, "RootFunctionInstance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "RootFunctionInstance");
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Instance->SetParent(Material));
 	const auto& Output = Function->GetFunctionSignature().Outputs[0];
@@ -1234,7 +1234,7 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	ASSERT_TRUE(FPackagePath::TryCreate("/ImportProvenance/Parent", ParentPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ImportProvenance/Instance", InstancePath));
 	DMaterial* Parent = nullptr;
-	DMaterialInstance* Instance = nullptr;
+	DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ParentPath, Parent));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -1264,7 +1264,7 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMaterialInstanceConstant>(Testing::MakePackageLeafAssetObjectPathForTests(InstancePath), nullptr, &LoadedValueError);
 		Instance = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -1596,7 +1596,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
 	auto* First = NewObject<DMaterial>(nullptr, "FirstFunctionCaller");
 	auto* Second = NewObject<DMaterial>(nullptr, "SecondFunctionCaller");
-	auto* Child = NewObject<DMaterialInstance>(nullptr, "FunctionCallerChild");
+	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "FunctionCallerChild");
 	First->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Child->SetParent(First));

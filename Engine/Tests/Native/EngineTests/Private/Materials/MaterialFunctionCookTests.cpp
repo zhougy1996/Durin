@@ -2,6 +2,9 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCustomVersion.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialFunctionTestSupport.h"
 #include "MaterialCookedProgramTestSupport.h"
@@ -301,3 +304,134 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(InitializeAssetRuntime());
 }
+
+#if DURIN_MATERIAL_WATER_TESTS
+TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCaller)
+{
+	using namespace Durin;
+	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	FScopedOfflinePreparation Offline;
+	const auto Root = Testing::CreateTestFixtureDirectory("WaterFunctionCook");
+	const auto Content = Root / "Content";
+	std::filesystem::create_directories(Content / "Materials");
+	const auto WaterMaterials = std::filesystem::path(FPaths::EngineDir()) / "Plugins/Water/Content/Materials";
+	std::filesystem::copy_file(WaterMaterials / "DefaultWater.dasset", Content / "Materials/DefaultWater.dasset");
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
+		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	FPackagePath FunctionPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/GerstnerWaves", FunctionPath));
+	std::filesystem::copy_file(WaterMaterials / "GerstnerWaves.dasset", Content / "Materials/GerstnerWaves.dasset");
+	ASSERT_TRUE(FModuleManager::Get().LoadModule("Water"));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	FPackagePath MaterialPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/DefaultWater", MaterialPath));
+	const auto CheckStoredCollection = [&]() {
+		constexpr std::string_view Owner = "Durin::DMaterialFunctionEditorOnlyData";
+		const auto Bytes = FFileHelper::LoadFileToArray(Content / "Materials/GerstnerWaves.dasset");
+		ASSERT_TRUE(Bytes);
+		ObjectPackage::FLinkerTables Tables;
+		ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, FunctionPath, Tables));
+		const auto Record = std::ranges::find(Tables.CustomVersions, FMaterialFunctionVersion::Guid, &FCustomVersion::Guid);
+		ASSERT_NE(Record, Tables.CustomVersions.end());
+		EXPECT_EQ(Record->Version, FMaterialFunctionVersion::CurrentVersion);
+		int Collections = 0;
+		for (const auto& Export : Tables.Exports)
+			for (const auto& Field : Export.Properties)
+				if (Field.FieldName == "ExpressionCollection")
+				{
+					EXPECT_EQ(Export.ClassName, Owner);
+					EXPECT_EQ(Field.DeclaringType, Owner);
+					++Collections;
+				}
+		EXPECT_EQ(Collections, 1);
+	};
+	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection());
+	const auto LoadMaterial = [&] { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
+	auto* Material = LoadMaterial();
+	ASSERT_TRUE(Material);
+	auto Calls = GetFunctionCalls(*Material);
+	ASSERT_EQ(Calls.size(), 1u);
+	auto* Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	ASSERT_TRUE(Function);
+	const auto CaptureNodes = [](const auto& Owner) {
+		struct FNode {
+			FGuid Id;
+			FName Class;
+			std::vector<std::pair<FGuid, int32>> Inputs;
+			bool operator==(const FNode&) const = default;
+		};
+		std::vector<FNode> Nodes;
+		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
+		{
+			EXPECT_EQ(Expression->GetOuter(), &Owner);
+			FNode Node{Expression->Id, Expression->GetClass()->GetQualifiedName(), {}};
+			for (uint32 Index = 0; Index < Expression->GetAuthoredInputCount(); ++Index)
+			{
+				const auto* Input = Expression->GetInput(Index);
+				Node.Inputs.emplace_back(Input ? Input->GetExpressionId() : FGuid{}, Input ? Input->OutputIndex : 0);
+			}
+			Nodes.push_back(std::move(Node));
+		}
+		return Nodes;
+	};
+	const auto Nodes = CaptureNodes(*Function);
+	const auto CallerNodes = CaptureNodes(*Material);
+	const auto Signature = Function->GetFunctionSignature();
+	const auto Presentation = Function->GetFunctionPresentation();
+	const auto OutputBindings = Calls.front()->FunctionOutputs;
+	const auto CaptureInputs = [](const DMaterialExpressionFunctionCall& Call) {
+		std::vector<std::tuple<FGuid, EMaterialProgramValueType, FGuid, int32, std::vector<float>>> Inputs;
+		for (const auto& Binding : Call.FunctionInputs)
+			Inputs.emplace_back(Binding.InputId, Binding.ExpectedType, Binding.Input.GetExpressionId(),
+				Binding.Input.OutputIndex, Binding.InputDefault);
+		return Inputs;
+	};
+	const auto InputBindings = CaptureInputs(*Calls.front());
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
+	std::cout << "Water Game ShaderMapId " << Expected.ToString() << std::endl;
+	ASSERT_TRUE(SavePackage(Function->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
+	Material = LoadMaterial();
+	ASSERT_TRUE(Material);
+	Calls = GetFunctionCalls(*Material);
+	ASSERT_EQ(Calls.size(), 1u);
+	Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	ASSERT_TRUE(Function);
+	EXPECT_EQ(Function, LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath)));
+	EXPECT_EQ(CaptureNodes(*Function), Nodes);
+	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
+	EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
+	EXPECT_EQ(CaptureNodes(*Material), CallerNodes);
+	EXPECT_EQ(Calls.front()->FunctionOutputs, OutputBindings);
+	EXPECT_EQ(CaptureInputs(*Calls.front()), InputBindings);
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
+	const auto CookRoot = Root / "Cooked";
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage(MaterialPath.ToString(), Material->GetPackage()));
+	ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::Standalone);
+	auto Config = FAssetRuntimeConfiguration::Authored();
+	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(CookRoot, Config));
+	ASSERT_TRUE(InitializeAssetRuntime(std::move(Config)));
+	{
+		const std::array CookRoots{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
+			.Root = CookRoot / "Plugins/Water", .bAutoScan = true}};
+		Testing::FScopedMountRegistryFixture CookMounts(CookRoots);
+		ASSERT_TRUE(CookMounts.IsValid());
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		Material = LoadMaterial();
+		ASSERT_TRUE(Material);
+		FShaderCompilingManager::Get().FinishAllCompilation();
+		ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
+		EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Expected);
+	}
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(InitializeAssetRuntime());
+}
+#endif

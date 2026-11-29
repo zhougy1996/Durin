@@ -1022,7 +1022,7 @@ TEST_F(FCookFunctionalTests, MaterialVariantsOverlapAndShuffledDeliveryKeepsMixe
 	EXPECT_EQ(Shuffled, Sequential);
 	// Qualify several material owners separately from the controlled callback stall,
 	// so a two-worker scheduler cannot be occupied by two deliberately stalled lows.
-	auto* Instance = NewObject<DMaterialInstance>(Package, "Instance"); ASSERT_TRUE(Instance->SetParent(Material));
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance"); ASSERT_TRUE(Instance->SetParent(Material));
 	NewObject<DMaterial>(Package, "Duplicate");
 	Options.MaximumConcurrentPreparation = 4;
 	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Shuffled, Options));
@@ -1836,13 +1836,13 @@ TEST_F(FCookFunctionalTests, MixedCreationOrderPreservesCanonicalPackageBytes)
 		DMaterial* Material = nullptr;
 		DMaterialInstance* Instance = nullptr;
 		if (Reverse) {
-			Instance = NewObject<DMaterialInstance>(Package, "Instance");
+			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
 			Material = NewObject<DMaterial>(Package, "Material");
 			ASSERT_NE(NewObject<DCookReferenceFixture>(Package, "Generic"), nullptr);
 		} else {
 			ASSERT_NE(NewObject<DCookReferenceFixture>(Package, "Generic"), nullptr);
 			Material = NewObject<DMaterial>(Package, "Material");
-			Instance = NewObject<DMaterialInstance>(Package, "Instance");
+			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
 		}
 		ASSERT_TRUE(Instance->SetParent(Material));
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -1872,7 +1872,7 @@ TEST_F(FCookFunctionalTests, MixedPackageDeclaresEveryMaterialFamily)
 	ASSERT_NE(Material, nullptr);
 	// Nested exports must also contribute recipe identity, even when stripped later.
 	ASSERT_NE(NewObject<DMaterial>(Root, "NestedMaterial"), nullptr);
-	auto* Instance = NewObject<DMaterialInstance>(Package, "Instance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
 	ASSERT_TRUE(Instance->SetParent(Material));
 	ASSERT_TRUE(SavePackage(Package));
 	ASSERT_TRUE(UnloadPackage(Package));
@@ -2175,7 +2175,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	DMaterialInterface* Parent = Material;
 	for (int Index = 0; Index < 3; ++Index)
 	{
-		auto* Instance = Make.operator()<DMaterialInstance>(std::format("Variant{}", Index));
+		auto* Instance = Make.operator()<DMaterialInstanceConstant>(std::format("Variant{}", Index));
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;

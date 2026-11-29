@@ -107,8 +107,8 @@ namespace Durin::Tests
 			"/ThumbnailFixtures/Meshes/SM_Deterministic";
 
 		DMaterial* Material = nullptr;
-		DMaterialInstance* MaterialInstance = nullptr;
-		DMaterialInstance* InvalidMaterialInstance = nullptr;
+		DMaterialInstanceConstant* MaterialInstance = nullptr;
+		DMaterialInstanceConstant* InvalidMaterialInstance = nullptr;
 		DTexture2D* ParentTexture = nullptr;
 		DTexture2D* OverrideTexture = nullptr;
 		DTextureCube* DirectionalCube = nullptr;

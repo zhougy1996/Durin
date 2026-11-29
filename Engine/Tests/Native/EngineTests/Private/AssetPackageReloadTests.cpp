@@ -289,10 +289,10 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	const FName MaterialName = Material->GetFName();
-	auto* Instance = NewObject<DMaterialInstance>(Material->GetPackage(), "Instance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Material->GetPackage(), "Instance");
 	ASSERT_NE(Instance, nullptr);
 	ASSERT_TRUE(Instance->SetParent(Material));
-	TStrongObjectPtr<DMaterialInstance> External(NewObject<DMaterialInstance>(nullptr, "ExternalMaterialChild"));
+	TStrongObjectPtr<DMaterialInstance> External(NewObject<DMaterialInstanceConstant>(nullptr, "ExternalMaterialChild"));
 	ASSERT_TRUE(External->SetParent(Material));
 	ASSERT_TRUE(Material->SetStaticProperties({.bTwoSided = true}));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -353,7 +353,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(ConnectFunction(*Wrapper, *Function, InnerCall));
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, "ReloadFunctionCaller"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, "ReloadFunctionInstance"));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ReloadFunctionInstance"));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Instance->SetParent(Material.Get()));
 	{

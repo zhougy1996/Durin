@@ -141,7 +141,7 @@ namespace
 			}
 			RootHandle = Durin::FObjectKey(Root);
 		}
-		auto* Material = Durin::NewObject<Durin::DMaterialInstance>(nullptr, Name);
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, Name);
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideShadingModel = true;

@@ -264,7 +264,7 @@ TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(nullptr, "ChangingContract");
 	ASSERT_NE(Base, nullptr);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "DormantOverride");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "DormantOverride");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.3, 0.8)));
@@ -379,7 +379,7 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(
 		nullptr, "CanonicalProxyBase");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "CanonicalProxyInstance");
 	auto* BaseTexture = Durin::NewObject<Durin::DTexture2D>(
 		nullptr, "CanonicalProxyBaseTexture");
@@ -662,7 +662,7 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(nullptr, "NonFiniteTemplate");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "NonFiniteOverride");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "NonFiniteOverride");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	auto Proxy = Instance->GetRenderProxy();
 	const auto Initial = CaptureMaterialProxy(Proxy);
@@ -761,7 +761,7 @@ TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMulti
 	Durin::DMaterialInterface* Parent = FirstBase;
 	for (uint32 Index = 0; Index < ChainLength; ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 			nullptr,
 			Durin::FName(std::format("ProxyChainInstance{}", Index)));
 		ASSERT_TRUE(Instance->SetParent(Parent));
@@ -832,7 +832,7 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 	FRenderSceneHarness Harness;
 	auto* Base = MakeExpandedMaterial(
 		nullptr, "ProxyLifetimeBase");
-	auto* Source = Durin::NewObject<Durin::DMaterialInstance>(
+	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "ProxyLifetimeSource");
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
@@ -910,7 +910,7 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 	Durin::DMaterialInterface* Parent = Base;
 	for (uint32 Index = 0; Index < ChainLength; ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 			nullptr,
 			Durin::FName(std::format("ProxyInterleavedChain{}", Index)));
 		ASSERT_TRUE(Instance->SetParent(Parent));
@@ -1114,7 +1114,7 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "FailedCompileProxyRoot");
 	ASSERT_NE(Root, nullptr);
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "FailedCompileProxyInstance");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FailedCompileProxyInstance");
 	ASSERT_TRUE(Instance->SetParent(Root));
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (Durin::DMaterialInterface* Owner : {static_cast<Durin::DMaterialInterface*>(Instance), static_cast<Durin::DMaterialInterface*>(Root)})
@@ -1237,7 +1237,7 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 	using namespace Durin;
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "UnifiedTextureValues");
-	auto* Instance = NewObject<DMaterialInstance>(nullptr, "UnifiedTextureInstance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "UnifiedTextureInstance");
 	ASSERT_TRUE(Instance->SetParent(Root));
 	auto* Dynamic = DMaterialInstance::CreateDynamic(Root);
 	ASSERT_TRUE(Dynamic);

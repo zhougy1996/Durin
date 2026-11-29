@@ -96,7 +96,7 @@ TEST(FMaterialProgramIdentityTests,
 {
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("M5FixedPathBase");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "M5FixedPathInstance");
 	ASSERT_TRUE(Instance->SetParent(Base));
 
@@ -182,8 +182,8 @@ TEST(FMaterialProgramIdentityTests,
 	const auto RustMaskInfo = Definitions[4].GetParameterInfo();
 
 	auto* Root = NewObject<DMaterial>(nullptr, "DualLayerRust");
-	auto* LightRust = NewObject<DMaterialInstance>(nullptr, "LightRust");
-	auto* HeavyRust = NewObject<DMaterialInstance>(nullptr, "HeavyRust");
+	auto* LightRust = NewObject<DMaterialInstanceConstant>(nullptr, "LightRust");
+	auto* HeavyRust = NewObject<DMaterialInstanceConstant>(nullptr, "HeavyRust");
 	Program.SetParameterDefaults(Definitions);
 	ASSERT_TRUE(Program.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
@@ -451,7 +451,7 @@ TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelec
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 	ASSERT_TRUE(Base->SetStaticProperties(OpacityProperties));
 	Durin::DMaterialInstance* Instance =
-		Durin::NewObject<Durin::DMaterialInstance>(nullptr, "RepresentationInstance");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "RepresentationInstance");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	ASSERT_TRUE(Base->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.15, 0.25, 0.35)));
@@ -576,7 +576,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	using namespace Durin;
 	InitializeDObjectSystem();
 	auto* Root = NewObject<DMaterial>(nullptr, "CompiledSamplingRoot");
-	auto* Child = NewObject<DMaterialInstance>(nullptr, "CompiledSamplingChild");
+	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "CompiledSamplingChild");
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid(); Definition.Name = FName("IndependentTexture");
 	Definition.DisplayName = "Independent Texture"; Definition.Type = EMaterialParameterType::Texture;

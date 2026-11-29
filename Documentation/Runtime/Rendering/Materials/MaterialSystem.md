@@ -98,12 +98,19 @@ configurations with pending and failed owner counts.
 
 ### Persistent and dynamic instance lifetimes
 
-Ordinary `DMaterialInstance` construction creates an authored instance: parent,
-static property overrides and typed parameter values participate in asset saving
-and editor transactions. Existing instance packages retain their schema.
+`DMaterialInterface` creates the derived editor-data type in `PostInitProperties` for new authored objects.
+Loading and duplication restore the owned reference from the archive. The interface exposes it through
+`GetEditorOnlyData()`. Authored v7 packages require the interface-owned reference. Materials
+and constant instances return their concrete editor-data objects. Dynamic instances
+and materials loaded from a Game Cook return null.
 
-`DMaterialInstance::CreateDynamic(Parent, Outer, Name)` creates a transient instance
-with a fixed, valid non-dynamic material parent. It returns null for invalid or
+`DMaterialInstance` is the abstract base for both instance types. Asset creation and
+scene import create `DMaterialInstanceConstant`. Its parent, static property overrides
+and typed parameter values participate in asset saving and editor transactions.
+Packages that export the abstract `DMaterialInstance` class fail to load. The instance parameter format remains v7.
+
+`DMaterialInstance::CreateDynamic(Parent, Outer, Name)` creates a transient `DMaterialInstanceDynamic`
+with a fixed, valid non-dynamic material parent. Dynamic instances skip editor-data subobject creation. It returns null for invalid or
 over-depth chains. A parent without an accepted program is allowed; parameter
 Set updates require both a matching current declaration and the parent's accepted
 active parameter contract. `IsDynamicInstance()` exposes this immutable lifecycle.
@@ -236,8 +243,9 @@ validation reject nonfinite values before they can reach render publication.
   `VisitLocalParameterOverrides` enumerates parameter info, rename metadata, and values without an alternate cached
   record array, and `GetLocalParameterValueCount` reports their combined size.
   Reflected storage owns texture references. Duplicate authored GUIDs across arrays
-  fail property-edit admission and package serialization. Instance package version 5 stores
-  parameter info alongside the expression GUID and persists the static switch override flag.
+  fail property-edit admission and package serialization. The instance stores switch records in
+  `StaticParametersRuntime.StaticSwitchParameters`. Each record retains parameter info,
+  expression GUID, value, and override flag.
   A disabled switch retains its stored value and inherits the effective value from its parent.
   Explicit equal-to-parent values remain overrides. The separately reflected
   `FMaterialPropertyOverrides` has five flags that independently select blend,
@@ -373,8 +381,7 @@ reference to an expression in its owning graph and a signed 32-bit output index.
 version 7 stores the base material's expression collection and typed root inputs on
 its owned `DMaterialEditorOnlyData` subobject. Expressions retain the material as
 their Outer. The root coordinates and attributes-mode switch remain on the material.
-Authored v6 packages transfer the former inline fields to the subobject in memory
-on load. Saving writes the current layout. Functions containing Make or Set share
+Loading a base material requires output version 7. Functions containing Make or Set share
 the output version and retain their existing field layout.
 Function ports use version 6. `asset material-foundation` recreates DefaultMaterial and the three
 standard functions at their existing Engine paths; use `--dry-run` to inspect
@@ -388,7 +395,9 @@ runtime compatibility path. No saved instance overrides exist for this sample;
 its old parameter identities are replaced by the named builtin texture identities.
 Import/template roles use an explicit property map; global attribute enumeration
 uses the definition map rather than assuming dense property ordinals.
-Instances require material-instance package version 5.
+Authored and cooked instances require material-instance package version 7. Each authored instance owns a
+`DMaterialInstanceEditorOnlyData` subobject for its import provenance.
+Game Cook strips the editor data and retains the instance's runtime static parameter set.
 `MIR::FGraphBuilder::ValidateSurface` and `ValidateFunction` check
 concrete expressions directly before publication: identifiers, typed links,
 cycles, bounds, defaults, parameter metadata and function terminals. Local validation
@@ -1384,8 +1393,8 @@ normalization/generator revisions are private producer inputs. Time uses `Materi
 fragments using the old time interpolator and prior Cook hits require rebuilding.
 DMAT has no authored Program version word. Materials use ordinary DAST v11
 default-relative owned-object serialization. Materials and functions require graph version 10.
-Material output writers use version 7, function ports require version 6, and
-material instances require version 5. A standalone Set requires the material-output version even when its prototype is open.
+Material outputs, material functions and material instances write version 7 in their respective domains.
+A function stores its collection in `DMaterialFunctionEditorOnlyData` and retains ownership of its expression nodes. A standalone Set requires the material-output version even when its prototype is open.
 
 Mesh components persist the positional `DMeshComponent::OverrideMaterials`
 collection. StaticMesh and SplineMesh components serialize only the base

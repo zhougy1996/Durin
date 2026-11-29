@@ -12,7 +12,7 @@ namespace Durin::AssetPrivate
 	namespace
 	{
 		constexpr uint32 AssetRegistryMagic = 0x47455241; // AREG
-		constexpr uint32 AssetRegistrySchemaVersion = 7;
+		constexpr uint32 AssetRegistrySchemaVersion = 9;
 		constexpr uint64 MaximumRegistryEntries = 1000000;
 		constexpr uint32 MaximumRegistryDependencies = 100000;
 

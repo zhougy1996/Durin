@@ -597,9 +597,9 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Engine.SetRenderer(&Renderer);
 	Durin::GEngine = &Engine;
 	Durin::DMaterialInstance* TextureOnly =
-		Durin::NewObject<Durin::DMaterialInstance>(nullptr, "TextureOnlyControl");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TextureOnlyControl");
 	Durin::DMaterialInstance* FactorOnly =
-		Durin::NewObject<Durin::DMaterialInstance>(nullptr, "FactorOnlyControl");
+		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "FactorOnlyControl");
 	Durin::FStrongObjectPtr TextureOnlyOwner(TextureOnly);
 	Durin::FStrongObjectPtr FactorOnlyOwner(FactorOnly);
 	ASSERT_TRUE(TextureOnly->SetParent(ReloadedMaterial));

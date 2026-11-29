@@ -75,6 +75,14 @@ namespace Durin
 		auto operator==(const FMaterialStaticBoolOverride&) const -> bool = default;
 	};
 
+	DSTRUCT()
+	struct FStaticParameterSetRuntimeData
+	{
+		GENERATED_BODY()
+		DPROPERTY(Edit)
+		std::vector<FMaterialStaticBoolOverride> StaticSwitchParameters;
+	};
+
 	// Logical parameter type used in declarations and serialized records.
 	DENUM()
 	enum class EMaterialParameterType : uint8

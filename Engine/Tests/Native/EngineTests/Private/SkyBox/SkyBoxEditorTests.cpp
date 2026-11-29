@@ -62,7 +62,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_NE(Sphere, nullptr);
 	Durin::FPackagePath MaterialPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/AuthoredSkyMaterial", MaterialPath));
-	Durin::DMaterialInstance* Material = nullptr;
+	Durin::DMaterialInstanceConstant* Material = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto* Parent = LoadDefaultCubeSky();
 	ASSERT_NE(Parent, nullptr);
@@ -204,7 +204,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_NE(Sphere, nullptr);
 	Durin::FPackagePath MaterialPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/PanoramaSkyMaterial", MaterialPath));
-	Durin::DMaterialInstance* Material = nullptr;
+	Durin::DMaterialInstanceConstant* Material = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto* Parent = LoadDefaultCubeSky();
 	ASSERT_NE(Parent, nullptr);

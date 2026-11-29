@@ -237,7 +237,7 @@ TEST(FMaterialExpressionTests, SnapshotFailureHasNoPayloadAndCanBeRetried)
 	EXPECT_FALSE(FMaterialCompilerSnapshotResult{});
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, "SnapshotInstance"));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "SnapshotInstance"));
 	auto Capture = SnapshotMaterialCompilerInput(*Instance, {});
 	ASSERT_FALSE(Capture);
 	EXPECT_FALSE(Capture.Snapshot.has_value());

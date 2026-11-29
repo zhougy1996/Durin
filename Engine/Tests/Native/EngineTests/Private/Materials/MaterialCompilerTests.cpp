@@ -2387,7 +2387,7 @@ TEST(FMaterialProgramSchemaTests,
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>(nullptr, "ExpressionOwningBase"));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, "ExpressionSharingInstance"));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, "ExpressionSharingInstance"));
 	ASSERT_TRUE(Instance->SetParent(Base.Get()));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	std::ranges::reverse(Graph.Expressions);

@@ -110,7 +110,7 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	DTexture2D* Texture = NewObject<DTexture2D>(nullptr, "DerivedRoutedTexture");
 	DTextureCube* TextureCube = NewObject<DTextureCube>(nullptr, "FallbackRoutedTexture");
 	DMaterialInstance* Unregistered =
-		NewObject<DMaterialInstance>(nullptr, "UnregisteredMaterialInstance");
+		NewObject<DMaterialInstanceConstant>(nullptr, "UnregisteredMaterialInstance");
 
 	auto BaseState = std::make_shared<FSyntheticState>();
 	BaseState->Calls = &Calls;

@@ -91,10 +91,35 @@ namespace Durin
 		GMaterialDynamicParameterCounters.OwnerPublicationCount.store(0);
 	}
 
+	DMaterialInstanceEditorOnlyData::DMaterialInstanceEditorOnlyData(const FObjectInitializer& Initializer)
+		: Super(Initializer) {}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterialInstance::GetImportProvenance() const -> const FMaterialImportProvenance&
+	{
+		static const FMaterialImportProvenance Empty;
+		return GetEditorOnlyData() ? GetEditorOnlyData()->ImportProvenance : Empty;
+	}
+#endif
+
 	DMaterialInstance::DMaterialInstance(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+	{}
+
+	DMaterialInstanceConstant::DMaterialInstanceConstant(const FObjectInitializer& ObjectInitializer)
+		: Super(ObjectInitializer) {}
+
+	DMaterialInstanceDynamic::DMaterialInstanceDynamic(const FObjectInitializer& ObjectInitializer)
+		: Super(ObjectInitializer)
 	{
-		if (!IsTemplateConstructionPurpose(ObjectInitializer.Purpose)) PublishMaterialRenderProxyState();
+		SetFlags(EObjectFlags::Transient);
+	}
+
+	auto DMaterialInstance::PostInitProperties() -> void
+	{
+		Super::PostInitProperties();
+		if (IsTemplateObject() || IsDynamicInstance()) return;
+		PublishMaterialRenderProxyState();
 	}
 
 	auto DMaterialInstance::CreateDynamic(DMaterialInterface* InParent, DObject* Outer, FName Name)
@@ -106,8 +131,7 @@ namespace Durin
 		uint32 Depth = 1;
 		for (auto* Node = InParent; Node; Node = Node->GetParent())
 			if (++Depth > MaterialMaximumParentDepth) return nullptr;
-		auto* Instance = NewObject<DMaterialInstance>(Outer, Name, EObjectFlags::Transient);
-		Instance->bDynamicInstance = true;
+		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer, Name);
 		Instance->Parent = InParent;
 		Private::RefreshMaterialDependency(*Instance);
 		Instance->MarkRenderDataDirty(EMaterialRenderDirtyFlags::AllRenderState);
@@ -152,24 +176,25 @@ namespace Durin
 				}
 			}
 		});
-		const std::vector<FMaterialStaticBoolOverride>* StaticRecords = &StaticBoolOverrides;
+		const auto* StaticData = &StaticParametersRuntime;
 		if (Proposal && Proposal->MemberProperty
-			&& Proposal->MemberProperty->NamePrivate == FName("StaticBoolOverrides"))
+			&& Proposal->MemberProperty->NamePrivate == FName("StaticParametersRuntime"))
 		{
 			if (Proposal->DraftRootProperty != Proposal->MemberProperty
 				|| !Proposal->DraftRootContainer)
 				return std::unexpected("Material parameter edits require complete detached storage.");
-			StaticRecords = Proposal->DraftRootProperty->ContainerPtrToValuePtr<
-				std::vector<FMaterialStaticBoolOverride>>(
+			StaticData = Proposal->DraftRootProperty->ContainerPtrToValuePtr<
+				FStaticParameterSetRuntimeData>(
 					Proposal->DraftRootContainer, Proposal->DraftRootArrayIndex);
 		}
+		const auto& StaticRecords = StaticData->StaticSwitchParameters;
 		std::unordered_set<FGuid> StaticIds;
 		std::unordered_set<FName> StaticNames;
-		if (StaticRecords->size() > MaterialMaxStaticBoolDeclarations)
+		if (StaticRecords.size() > MaterialMaxStaticBoolDeclarations)
 			Result = std::unexpected("Material parameter value identity is duplicated.");
-		for (uint32 Index = 0; Result && Index < StaticRecords->size(); ++Index)
+		for (uint32 Index = 0; Result && Index < StaticRecords.size(); ++Index)
 		{
-			const auto& Override = (*StaticRecords)[Index];
+			const auto& Override = StaticRecords[Index];
 			if (!Override.DeclarationId.IsValid() && !Override.ParameterInfo.IsGlobal()) Result = std::unexpected("Material parameter value has an invalid identity.");
 			else if ((Override.DeclarationId.IsValid() && !StaticIds.insert(Override.DeclarationId).second)
 				|| (Override.ParameterInfo != FMaterialParameterInfo{} && (!Override.ParameterInfo.IsGlobal() || !StaticNames.insert(Override.ParameterInfo.Name).second)))
@@ -184,7 +209,7 @@ namespace Durin
 
 	auto DMaterialInstance::Serialize(FArchive& Ar) -> void
 	{
-		if (bDynamicInstance)
+		if (IsDynamicInstance())
 		{
 			// Package planning needs the normal field manifest before excluding
 			// transient objects from the persisted graph. Other copies are forbidden.
@@ -226,7 +251,7 @@ namespace Durin
 	auto DMaterialInstance::SetParentAndPropertyOverrides(DMaterialInterface* InParent,
 		const FMaterialPropertyOverrides& Overrides) -> bool
 	{
-		if (bDynamicInstance || (InParent && InParent->IsDynamicInstance())) return false;
+		if (IsDynamicInstance() || (InParent && InParent->IsDynamicInstance())) return false;
 		if (WouldCreateParentCycle(this, InParent)
 			|| !ValidateMaterialStaticProperties(Overrides.Values)) return false;
 		const bool bParentChanged = Parent != InParent;
@@ -245,7 +270,7 @@ namespace Durin
 
 	auto DMaterialInstance::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
-		if (bDynamicInstance) return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::ModuleRejected);
+		if (IsDynamicInstance()) return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::ModuleRejected);
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
 		if (const auto Validation = ValidateParameterStorage(&Proposal); !Validation)
 		{
@@ -284,7 +309,7 @@ namespace Durin
 
 	auto DMaterialInstance::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
-		if (bDynamicInstance) return;
+		if (IsDynamicInstance()) return;
 		RefreshParameterBindings(Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent"));
 		Private::RefreshMaterialDependency(*this);
 		FObjectCacheContext Context;
@@ -322,11 +347,16 @@ namespace Durin
 	auto DMaterialInstance::GetAcceptedCompiledProgram() const
 		-> std::shared_ptr<const FMaterialProgram>
 	{
-		if (bDynamicInstance) return IsValid(Parent.Get()) ? Parent->GetAcceptedCompiledProgram() : nullptr;
 		FResolvedMaterialProperties Resolved;
 		const auto Error = ResolveMaterialProperties(*this, Resolved);
 		if (!Error) return nullptr;
 		return Super::GetAcceptedCompiledProgram();
+	}
+
+	auto DMaterialInstanceDynamic::GetAcceptedCompiledProgram() const -> std::shared_ptr<const FMaterialProgram>
+	{
+		const auto* ParentMaterial = GetParent();
+		return IsValid(ParentMaterial) ? ParentMaterial->GetAcceptedCompiledProgram() : nullptr;
 	}
 
 	auto DMaterialInstance::SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool
@@ -336,10 +366,11 @@ namespace Durin
 
 	auto DMaterialInstance::SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride) -> bool
 	{
-		if (bDynamicInstance || !Info.IsGlobal()) return false;
+		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
 		const auto* Declaration = FindStaticBool(*this, Info, {});
 		if (!Declaration) return false;
 		const FMaterialStaticBoolOverride Record{Declaration->DeclarationId, Value, Info, bOverride};
+		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		auto Found = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (Found == StaticBoolOverrides.end())
 		{
@@ -358,7 +389,8 @@ namespace Durin
 
 	auto DMaterialInstance::ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool
 	{
-		if (bDynamicInstance || !Info.IsGlobal()) return false;
+		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
+		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		const auto It = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (It == StaticBoolOverrides.end()) return false;
 		StaticBoolOverrides.erase(It);
@@ -369,7 +401,8 @@ namespace Durin
 
 	auto DMaterialInstance::ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool
 	{
-		if (bDynamicInstance || !DeclarationId.IsValid()) return false;
+		if (IsDynamicInstance() || !DeclarationId.IsValid()) return false;
+		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		const auto Before = StaticBoolOverrides.size();
 		std::erase_if(StaticBoolOverrides, [&](const auto& Entry) {
 			return Entry.ParameterInfo == FMaterialParameterInfo{} && Entry.DeclarationId == DeclarationId;
@@ -391,6 +424,7 @@ namespace Durin
 
 	auto DMaterialInstance::RefreshParameterBindings(bool bParentChanged) -> void
 	{
+		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		std::unordered_set<FGuid> PreviousStaticIds;
 		for (const auto& Override : StaticBoolOverrides)
 			if (Override.DeclarationId.IsValid()) PreviousStaticIds.insert(Override.DeclarationId);
@@ -409,7 +443,7 @@ namespace Durin
 				Override.ParameterInfo = {.Name = Declaration->Name};
 			}
 		}
-		if (bDynamicInstance || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !GetLocalParameterValueCount()) return;
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !GetLocalParameterValueCount()) return;
 		std::unordered_set<FGuid> PreviousIds;
 		VisitParameterValueArrays([&](const auto& Records) {
 			for (const auto& Record : Records)
@@ -460,7 +494,7 @@ namespace Durin
 	auto DMaterialInstance::ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool
 	{
 		if (!Info.IsGlobal()) return false;
-		if (bDynamicInstance)
+		if (IsDynamicInstance())
 		{
 			const bool bHadValue = HasLocalParameterValueByInfo(Info);
 			const std::array Updates{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
@@ -503,7 +537,7 @@ namespace Durin
 
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
-		if (bDynamicInstance)
+		if (IsDynamicInstance())
 		{
 			const std::array Updates{FMaterialDynamicParameterUpdate::SetByInfo(Info, Value)};
 			return ApplyDynamicParameterUpdates(Updates);
@@ -555,7 +589,7 @@ namespace Durin
 			if (!Result) Records.pop_back();
 		});
 		if (!Result) return Result;
-		if (!bDynamicInstance) MarkPackageDirty();
+		if (!IsDynamicInstance()) MarkPackageDirty();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::DynamicParameters, true, nullptr, std::span(&Info, 1));
 		return {};
 	}
@@ -572,7 +606,7 @@ namespace Durin
 			GMaterialDynamicParameterCounters.RejectedCommitCount.fetch_add(1);
 			return std::unexpected(std::format("{} [parameter {}] [index {}]", Message, Name.ToString(), Index));
 		};
-		if (!bDynamicInstance)
+		if (!IsDynamicInstance())
 			return Reject("The parameter expression disagrees with its declaration.", 0, {});
 		if (Updates.empty())
 		{
@@ -725,7 +759,7 @@ namespace Durin
 		if (!GetLocalParameterValueByInfo(Info, Local)) return false;
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
-		if (!bDynamicInstance) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
+		if (!IsDynamicInstance()) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
 		bool bHasAcceptedProgram = false;
 		for (const auto Level : {ERHIFeatureLevel::ES3_1, ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
 		{
@@ -777,9 +811,14 @@ namespace Durin
 
 	auto DMaterialInstance::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
-		if (bDynamicInstance || (Parent && Parent->IsDynamicInstance()))
+		if (IsDynamicInstance() || (Parent && Parent->IsDynamicInstance()))
 			return RejectLoadedObjectGraph(GetObjectPath(), "Dynamic material instances cannot participate in persistent object graphs.");
 		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!Context.bCooked && !IsTemplateObject()
+			&& (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this))
+			return RejectLoadedObjectGraph(GetObjectPath(), "Material instance requires its own editor-only data.");
+#endif
 		if (WouldCreateParentCycle(this, Parent.Get()))
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material instance parent chain contains a cycle.");
 		if (auto Validation = ValidateMaterialStaticProperties(PropertyOverrides.Values); !Validation)

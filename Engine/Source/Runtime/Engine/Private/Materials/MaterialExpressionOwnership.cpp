@@ -80,7 +80,10 @@ namespace Durin
 		if (auto* Material = Cast<DMaterial>(GetOuter())) FMaterialExpressionEditing::Publish(*Material, Event.OperationId);
 	}
 
-	auto DMaterialFunction::PostEditUndo() -> void { RestoreExpressionOwnership(*this); }
+	auto DMaterialFunctionEditorOnlyData::PostEditUndo() -> void
+	{
+		if (auto* Function = Cast<DMaterialFunction>(GetOuter())) RestoreExpressionOwnership(*Function);
+	}
 
 	auto DMaterial::PostTransacted(const FTransactionObjectEvent& Event) -> void
 	{
@@ -93,11 +96,12 @@ namespace Durin
 			GraphChanges.PublishPresentation(*this);
 	}
 
-	auto DMaterialFunction::PostTransacted(const FTransactionObjectEvent& Event) -> void
+	auto DMaterialFunctionEditorOnlyData::PostTransacted(const FTransactionObjectEvent& Event) -> void
 	{
 		if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-		if (std::ranges::contains(Event.Change.ChangedProperties, FName("ExpressionCollection")))
-			FMaterialExpressionEditing::Publish(*this, Event.OperationId);
+		if (auto* Function = Cast<DMaterialFunction>(GetOuter());
+			Function && std::ranges::contains(Event.Change.ChangedProperties, FName("ExpressionCollection")))
+			FMaterialExpressionEditing::Publish(*Function, Event.OperationId);
 	}
 
 	auto DMaterialExpression::PostTransacted(const FTransactionObjectEvent& Event) -> void
@@ -115,16 +119,16 @@ namespace Durin
 	auto FMaterialExpressionEditing::GetCollectionOwner(DObject& Asset) -> DObject&
 	{
 		if (auto* Material = Cast<DMaterial>(&Asset)) return *Material->GetEditorOnlyData();
-		return Asset;
+		return *Cast<DMaterialFunction>(&Asset)->GetEditorOnlyData();
 	}
 
 	auto FMaterialExpressionEditing::GetExpressions(DObject& Owner) -> std::vector<TObjectPtr<DMaterialExpression>>&
 	{
 		check(IsInGameThread());
-		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->EditorOnlyData->ExpressionCollection.Expressions;
+		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->GetEditorOnlyData()->ExpressionCollection.Expressions;
 		auto* Function = Cast<DMaterialFunction>(&Owner);
 		check(Function);
-		return Function->ExpressionCollection.Expressions;
+		return Function->EditorOnlyData->ExpressionCollection.Expressions;
 	}
 
 	auto FMaterialExpressionEditing::GetParameterDeclarations(const DMaterial& Owner, const FMaterialParameterDefinition& Definition)
@@ -145,14 +149,14 @@ namespace Durin
 
 	auto FMaterialExpressionEditing::SetRootInputs(DMaterial& Owner, FMaterialRootInputs Inputs) -> bool
 	{
-		if (!Owner.EditorOnlyData || Inputs.FindInvalidConstantWidth()) return false;
+		if (!Owner.GetEditorOnlyData() || Inputs.FindInvalidConstantWidth()) return false;
 		Owner.ApplyRootInputs(std::move(Inputs));
 		return true;
 	}
 
 	void FMaterialExpressionEditing::VisitRootConnections(DMaterial& Owner, const std::function<void(FMaterialExpressionInput&)>& Visit)
 	{
-		Visit(Owner.EditorOnlyData->MaterialAttributes);
+		Visit(Owner.GetEditorOnlyData()->MaterialAttributes);
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			Visit(const_cast<FMaterialExpressionInput&>(*Owner.GetExpressionInputForProperty(Field.Property)));
 	}

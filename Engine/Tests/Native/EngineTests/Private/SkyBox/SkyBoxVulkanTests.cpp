@@ -692,7 +692,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto* CubeParent = LoadObject<DMaterial>(MaterialPath);
 			ASSERT_NE(CubeParent, nullptr);
 			ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
-			auto* CubeMaterial = NewObject<DMaterialInstance>(nullptr, "CubeSkyMaterial");
+			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>(nullptr, "CubeSkyMaterial");
 			ASSERT_NE(CubeMaterial, nullptr);
 			ASSERT_TRUE(CubeMaterial->SetParent(CubeParent));
 			ASSERT_TRUE(CubeMaterial->SetTextureParameterValue("SkyTexture", HdrCubeResult.Asset));

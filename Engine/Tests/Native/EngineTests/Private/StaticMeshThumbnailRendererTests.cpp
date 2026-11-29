@@ -509,7 +509,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 	const std::string MaterialClass =
 		Durin::DMaterial::StaticClass()->GetQualifiedName().ToString();
 	const std::string MaterialInstanceClass =
-		Durin::DMaterialInstance::StaticClass()->GetQualifiedName().ToString();
+		Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString();
 	const std::string Texture2DClass =
 		Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString();
 	const std::string TextureCubeClass =

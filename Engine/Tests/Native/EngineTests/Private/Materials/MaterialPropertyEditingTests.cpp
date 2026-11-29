@@ -45,8 +45,8 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRe
 {
 	InitializeDObjectSystem();
 	auto* Root = Durin::NewObject<Durin::DMaterial>(nullptr, "CustomOverrideRoot");
-	auto* Parent = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CustomOverrideParent");
-	auto* Child = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CustomOverrideChild");
+	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CustomOverrideParent");
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CustomOverrideChild");
 	Durin::FMaterialParameterDefinition Definition;
 	Definition.Id = Durin::FGuid::NewGuid();
 	Definition.Name = "RustAmount";
@@ -150,8 +150,8 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 {
 	InitializeDObjectSystem();
 	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>(nullptr, "StaticPropertyBase");
-	Durin::DMaterialInstance* Parent = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "StaticPropertyParent");
-	Durin::DMaterialInstance* Child = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "StaticPropertyChild");
+	Durin::DMaterialInstance* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyParent");
+	Durin::DMaterialInstance* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "StaticPropertyChild");
 	const auto* DefaultMaterial = static_cast<const Durin::DMaterial*>(
 		Durin::DMaterial::StaticClass()->GetDefaultObject());
 	ASSERT_NE(DefaultMaterial, nullptr)
@@ -568,7 +568,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSeparatelyFromEditTarget)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterialInstance* Owner = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "PropertyViewOwner");
+	Durin::DMaterialInstance* Owner = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "PropertyViewOwner");
 	Durin::DMaterial* Material = MakeExpandedMaterial("PropertyViewTarget");
 	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value, Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
@@ -608,7 +608,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 {
 	InitializeDObjectSystem();
 	Durin::DMaterial* Base = MakeExpandedMaterial("TransactionalOverrideBase");
-	Durin::DMaterialInstance* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "TransactionalOverrideInstance");
+	Durin::DMaterialInstance* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "TransactionalOverrideInstance");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	auto* Property = static_cast<Durin::FArrayProperty*>(Instance->GetClass()->FindPropertyByName("ScalarParameterValues"));
 	ASSERT_NE(Property, nullptr);
@@ -643,7 +643,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("ReflectedPropertyBase");
 	ASSERT_NE(Base, nullptr);
-	auto* Instance = NewObject<DMaterialInstance>(nullptr, "ReflectedPropertyInstance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "ReflectedPropertyInstance");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	auto* Property = Instance->GetClass()->FindPropertyByName("PropertyOverrides");
 	ASSERT_NE(Property, nullptr);
@@ -704,8 +704,8 @@ TEST(FMaterialPropertyEditingTests, UnknownAndMismatchedSettersDoNotInvalidateRe
 TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistory)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterialInstance* First = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CycleFirst");
-	Durin::DMaterialInstance* Second = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CycleSecond");
+	Durin::DMaterialInstance* First = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleFirst");
+	Durin::DMaterialInstance* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CycleSecond");
 	ASSERT_TRUE(First->SetParent(Second));
 	Durin::FProperty* ParentProperty = Second->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
@@ -739,7 +739,7 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	FRenderSceneHarness Harness;
 	auto* FirstParent = MakeExpandedMaterial("CanonicalFirstParent");
 	auto* SecondParent = MakeExpandedMaterial("CanonicalSecondParent");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CanonicalParentInstance");
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CanonicalParentInstance");
 	FirstParent->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
 	SecondParent->SetVectorParameterValue(
@@ -888,7 +888,18 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 				// Dynamic authored collections are explicitly serialized and have no fixed CDO children.
 				if ((Class == Durin::DMaterialFunction::StaticClass() || Class == Durin::DMaterial::StaticClass())
 					&& Property->NamePrivate == Durin::FName("ExpressionCollection")) return;
-				if (Class == Durin::DMaterial::StaticClass() && Property->NamePrivate == Durin::FName("EditorOnlyData")) return;
+				if ((Class == Durin::DMaterial::StaticClass() || Class == Durin::DMaterialInstanceConstant::StaticClass())
+					&& Property->NamePrivate == Durin::FName("EditorOnlyData"))
+				{
+					// Package-owned editor data is created per asset and restored from its export.
+					EXPECT_TRUE(Property->HasAnyPropertyFlags(Durin::EPropertyFlags::AlwaysSerialize));
+					const auto* Reference = static_cast<const Durin::FObjectProperty*>(Property);
+					EXPECT_EQ(Reference->GetObjectPropertyValue(Template), nullptr);
+					const auto* Data = Reference->GetObjectPropertyValue(Live);
+					ASSERT_NE(Data, nullptr);
+					EXPECT_EQ(Data->GetOuter(), Live);
+					return;
+				}
 				if (Property->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient)
 					|| Property->NamePrivate == Durin::FName("CollectionId")
 					|| Property->NamePrivate == Durin::FName("VolumetricCloudSceneId")

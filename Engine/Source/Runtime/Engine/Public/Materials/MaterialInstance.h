@@ -59,18 +59,38 @@ namespace Durin
 	// GameThread-only reset; callers must first drain any relevant render work.
 	ENGINE_API auto ResetMaterialDynamicParameterCounters() -> void;
 
-	// Resolves named overrides through the parent chain and retains declaration IDs for rename tracking.
 	DCLASS()
+	class DMaterialInstanceEditorOnlyData : public DMaterialInterfaceEditorOnlyData
+	{
+		GENERATED_BODY()
+	public:
+		ENGINE_API explicit DMaterialInstanceEditorOnlyData(const FObjectInitializer& Initializer);
+#if DURIN_WITH_EDITORONLY_DATA
+	private:
+		friend class DMaterialInstance;
+		DPROPERTY(EditorOnly)
+		FMaterialImportProvenance ImportProvenance;
+#endif
+	};
+
+	// Resolves named overrides through the parent chain and retains declaration IDs for rename tracking.
+	DCLASS(Abstract)
 	class DMaterialInstance : public DMaterialInterface
 	{
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DMaterialInstance(const FObjectInitializer& ObjectInitializer);
+		auto IsDynamicInstance() const -> bool override = 0;
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetEditorOnlyData() -> DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
+		auto GetEditorOnlyData() const -> const DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
+		ENGINE_API auto GetImportProvenance() const -> const FMaterialImportProvenance& override;
+#endif
 		// GameThread only. Parent must be a valid non-dynamic material. Outer does
 		// not retain this object: callers must keep an ordinary strong reference.
 		ENGINE_API static auto CreateDynamic(DMaterialInterface* InParent,
 			DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstance*;
-		auto IsDynamicInstance() const -> bool override { return bDynamicInstance; }
+		ENGINE_API auto PostInitProperties() -> void override;
 
 		ENGINE_API auto SetParent(DMaterialInterface* InParent) -> bool;
 		// Validates and applies a related parent/configuration edit with one request.
@@ -105,7 +125,7 @@ namespace Durin
 		auto GetPropertyOverrides() const -> const FMaterialPropertyOverrides& { return PropertyOverrides; }
 		auto GetStaticBoolOverrides() const -> std::span<const FMaterialStaticBoolOverride>
 		{
-			return StaticBoolOverrides;
+			return StaticParametersRuntime.StaticSwitchParameters;
 		}
 		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride = true) -> bool;
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
@@ -131,8 +151,6 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	private:
-		// Factory-only lifecycle, never serialized or switched on a live asset.
-		bool bDynamicInstance = false;
 		friend class DMaterialInterface;
 		auto RefreshParameterBindings(bool bParentChanged = false) -> void;
 
@@ -166,8 +184,39 @@ namespace Durin
 		FMaterialPropertyOverrides PropertyOverrides;
 
 		DPROPERTY(Edit)
-		std::vector<FMaterialStaticBoolOverride> StaticBoolOverrides;
+		FStaticParameterSetRuntimeData StaticParametersRuntime;
+
+#if DURIN_WITH_EDITORONLY_DATA
+		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialInstanceEditorOnlyData::StaticClass(); }
+		auto GetWritableImportProvenance() -> FMaterialImportProvenance* override
+		{
+			return GetEditorOnlyData() ? &GetEditorOnlyData()->ImportProvenance : nullptr;
+		}
+#endif
 
 		mutable FMaterialStaticProperties ResolvedStaticProperties;
+	};
+
+	// Persistent asset class for authored overrides and cooked shader variants.
+	DCLASS()
+	class DMaterialInstanceConstant : public DMaterialInstance
+	{
+		GENERATED_BODY()
+	public:
+		ENGINE_API explicit DMaterialInstanceConstant(const FObjectInitializer& ObjectInitializer);
+		auto IsDynamicInstance() const -> bool override { return false; }
+		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
+	};
+
+	// Transient parameter overrides rendered with the parent's accepted program.
+	DCLASS()
+	class DMaterialInstanceDynamic : public DMaterialInstance
+	{
+		GENERATED_BODY()
+	public:
+		ENGINE_API explicit DMaterialInstanceDynamic(const FObjectInitializer& ObjectInitializer);
+		auto IsDynamicInstance() const -> bool override { return true; }
+		using DMaterialInstance::GetAcceptedCompiledProgram;
+		ENGINE_API auto GetAcceptedCompiledProgram() const -> std::shared_ptr<const FMaterialProgram> override;
 	};
 }

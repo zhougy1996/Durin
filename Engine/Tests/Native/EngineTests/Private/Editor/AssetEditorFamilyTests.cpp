@@ -124,7 +124,7 @@ namespace
 	TEST_F(FAssetEditorFamilyTests, ReflectedDefinitionsDiscoverAllFamiliesWithoutToolkitBatches)
 	{
 		for (auto* Class : {DTexture2D::StaticClass(), DVolumeTexture::StaticClass(), DStaticMesh::StaticClass(),
-			DMaterial::StaticClass(), DMaterialInstance::StaticClass(), DMaterialFunction::StaticClass(), DMaterialParameterCollection::StaticClass()})
+			DMaterial::StaticClass(), DMaterialInstanceConstant::StaticClass(), DMaterialFunction::StaticClass(), DMaterialParameterCollection::StaticClass()})
 		{
 			const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(Class);
 			ASSERT_NE(nullptr, Definition) << Class->GetName();

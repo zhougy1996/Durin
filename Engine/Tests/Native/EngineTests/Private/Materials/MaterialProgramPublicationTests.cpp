@@ -8,7 +8,7 @@ TEST(FMaterialProgramPublicationTests,
 {
 	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("CompiledProgramBase");
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		nullptr, "CompiledProgramInstance");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	const auto Initial = Durin::Testing::CaptureMaterialRenderData(*Base);

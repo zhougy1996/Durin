@@ -8,6 +8,7 @@
 #include "DObject/Property.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MeshMaterialSlot.h"
 #include "Physics/BodySetup.h"
 #include "StaticMesh/StaticMesh.h"
@@ -43,10 +44,16 @@ TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 		"Output", "OriginalSourceWidth", "OriginalSourceHeight"});
 	ExpectEditorFields(DVolumeTexture::StaticClass(), {"BuildSettings"});
 	ExpectEditorFields(DStaticMesh::StaticClass(), {"Source", "AssetImportData"});
-	ExpectEditorFields(DMaterialInterface::StaticClass(), {"ImportProvenance"});
-	ExpectEditorFields(DMaterial::StaticClass(), {"EditorOnlyData", "EditorX", "bUseMaterialAttributes"});
+	ExpectEditorFields(DMaterialInterface::StaticClass(), {"ImportProvenance", "EditorOnlyData"});
+	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
+	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
+	ExpectEditorFields(DMaterial::StaticClass(), {"EditorX", "bUseMaterialAttributes"});
 	ExpectEditorFields(DMaterialEditorOnlyData::StaticClass(), {"ExpressionCollection", "BaseColor", "MaterialAttributes"});
-	ExpectEditorFields(DMaterialFunction::StaticClass(), {"ExpressionCollection"});
+	EXPECT_TRUE(DMaterialInterface::StaticClass()->HasAnyClassFlags(EClassFlags::Abstract));
+	EXPECT_EQ(DMaterialEditorOnlyData::StaticClass()->GetSuperClass(), DMaterialInterfaceEditorOnlyData::StaticClass());
+	EXPECT_EQ(DMaterialInstanceEditorOnlyData::StaticClass()->GetSuperClass(), DMaterialInterfaceEditorOnlyData::StaticClass());
+	ExpectEditorFields(DMaterialFunction::StaticClass(), {"EditorOnlyData"});
+	ExpectEditorFields(DMaterialFunctionEditorOnlyData::StaticClass(), {"ExpressionCollection"});
 	ExpectEditorFields(DMaterialExpression::StaticClass(), {"EditorLayout"});
 	ExpectEditorFields(DMaterialExpressionFunctionCall::StaticClass(), {"Function"});
 	ExpectEditorFields(FMeshMaterialSlotDefinition::StaticStruct(), {"SourceName", "SourceMaterialIndex"});

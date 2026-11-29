@@ -2208,8 +2208,8 @@ TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Internal", InternalPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/External", ExternalPath));
 	DMaterial* Base = nullptr;
-	DMaterialInstance* Internal = nullptr;
-	DMaterialInstance* External = nullptr;
+	DMaterialInstanceConstant* Internal = nullptr;
+	DMaterialInstanceConstant* External = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InternalPath, Internal));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExternalPath, External));
@@ -2265,7 +2265,7 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {BasePath}}, Job));
 	ASSERT_TRUE(Job.GetBlockers().empty());
 
-	DMaterialInstance* External = nullptr;
+	DMaterialInstanceConstant* External = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExternalPath, External));
 	ASSERT_TRUE(External->SetParent(Base));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
@@ -2420,7 +2420,7 @@ TEST_F(FContentBrowserModelTests, DeletionPreparationDoesNotLoadPackageDependenc
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CompanionBase", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CompanionOwner", OwnerPath));
 	DMaterial* Base = nullptr;
-	DMaterialInstance* Owner = nullptr;
+	DMaterialInstanceConstant* Owner = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
@@ -3804,7 +3804,7 @@ TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentF
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Owner", OwnerPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Other", OtherPath));
 	DMaterial *Base = nullptr, *Other = nullptr;
-	DMaterialInstance* Owner = nullptr;
+	DMaterialInstanceConstant* Owner = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
@@ -5359,7 +5359,7 @@ TEST_F(FContentBrowserModelTests, DeleteReferencerInformationReportsRealOwnersAn
 	FPackagePath BasePath, RefPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ReferenceTarget", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ReferenceOwner", RefPath));
-	DMaterial* Base = nullptr; DMaterialInstance* Owner = nullptr;
+	DMaterial* Base = nullptr; DMaterialInstanceConstant* Owner = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(RefPath, Owner));
 	ASSERT_TRUE(Owner->SetParent(Base));
@@ -5455,7 +5455,7 @@ TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnsele
 	FPackagePath Path, RefPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/PartialReferences", Path));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/SiblingReferencer", RefPath));
-	DMaterial* Object = nullptr; DMaterialInstance* Referencer = nullptr;
+	DMaterial* Object = nullptr; DMaterialInstanceConstant* Referencer = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Sibling = NewObject<DMaterial>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
 	ASSERT_NE(Sibling, nullptr);
@@ -5477,7 +5477,7 @@ TEST_F(FContentBrowserModelTests, DeleteModelReportsSamePackageReferencersByObje
 	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/InternalDiskRef", Path));
 	DMaterial* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
-	auto* Sibling = NewObject<DMaterialInstance>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public);
+	auto* Sibling = NewObject<DMaterialInstanceConstant>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public);
 	ASSERT_NE(Sibling, nullptr); ASSERT_TRUE(Sibling->SetParent(Object)); ASSERT_TRUE(SavePackage(Object->GetPackage()));
 	const std::array<DObject*, 1> Selection{Object};
 	FAssetDeleteModel Model(Selection);

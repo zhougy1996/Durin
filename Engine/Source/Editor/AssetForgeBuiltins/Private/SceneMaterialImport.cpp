@@ -102,7 +102,7 @@ namespace Durin::AssetForge::Builtins
 			const bool bInstance = Row.Selection.Mode == ESceneMaterialImportMode::CreateInstances;
 			Output.Kind = bInstance ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
 			Summary->Role = bInstance ? "MaterialInstance" : "Material";
-			Summary->AssetClassName = bInstance ? "Durin::DMaterialInstance" : "Durin::DMaterial";
+			Summary->AssetClassName = bInstance ? "Durin::DMaterialInstanceConstant" : "Durin::DMaterial";
 			if (!FPackagePath::TryCreate(Destination.ToString() + "/Materials/" + (bInstance ? "MI_" : "M_")
 				+ std::string(Summary->AssetPath.GetPackageName()), Summary->AssetPath))
 				Row.Message = "The generated material path is invalid.";

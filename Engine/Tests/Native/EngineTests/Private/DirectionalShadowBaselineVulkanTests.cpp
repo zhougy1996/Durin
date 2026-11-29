@@ -447,7 +447,7 @@ namespace
 			}
 			RootHandle = Durin::FObjectKey(Root);
 		}
-		auto* Material = Durin::NewObject<Durin::DMaterialInstance>(nullptr, std::format("DirectionalShadowMaterial{}", MaterialIndex));
+		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, std::format("DirectionalShadowMaterial{}", MaterialIndex));
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideShadingModel = true;

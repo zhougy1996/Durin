@@ -144,8 +144,8 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 	auto* Functions = NewObject<DMaterial>(nullptr, "BaselineFunctions");
 	Functions->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Functions));
-	auto* First = NewObject<DMaterialInstance>(nullptr, "BaselineSharedFirst");
-	auto* Second = NewObject<DMaterialInstance>(nullptr, "BaselineSharedSecond");
+	auto* First = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedFirst");
+	auto* Second = NewObject<DMaterialInstanceConstant>(nullptr, "BaselineSharedSecond");
 	ASSERT_TRUE(First->SetParent(Functions));
 	ASSERT_TRUE(Second->SetParent(Functions));
 	const auto PreviousCache = FPaths::DerivedDataCacheDir();
@@ -316,7 +316,7 @@ static void MeasurePublicationWorkloads(bool Async)
 				if (Workload == 2)
 				{
 					Owners.clear();
-					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstance>(nullptr, NAME_None); ASSERT_TRUE(Instance->SetParent(Material)); Owners.push_back(Instance); }
+					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, NAME_None); ASSERT_TRUE(Instance->SetParent(Material)); Owners.push_back(Instance); }
 				}
 				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); MaterialBuildPrivate::ReleaseTranslationSession(); }
 				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
@@ -857,7 +857,7 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	std::vector<DMaterialInterface*> Materials{Base};
 	for (uint32 I = 1; I < 32; ++I)
 	{
-		auto* Child = NewObject<DMaterialInstance>(nullptr, FName(std::format("MeasuredQuery{}", I).c_str()));
+		auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, FName(std::format("MeasuredQuery{}", I).c_str()));
 		auto* Parent = static_cast<FObjectProperty*>(Child->GetClass()->FindPropertyByName("Parent"));
 		Parent->SetObjectPropertyValue(Child, Materials.back());
 		Child->RefreshReloadedAssetBindings();

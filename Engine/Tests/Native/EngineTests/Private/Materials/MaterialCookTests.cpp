@@ -6,11 +6,11 @@
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
 #include "NativeRHIBackendTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -23,6 +23,143 @@
 #include "Threading/TaskRuntime.h"
 #include "Asset/OfflinePreparation.h"
 #include "NativePackageUnloadTestSupport.h"
+
+TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOverride)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	const auto Root = Testing::CreateTestFixtureDirectory("ConstantInstance");
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
+		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	FPackagePath BasePath, Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Base", BasePath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Instance", Path));
+	DMaterial* Base = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
+	Testing::FTestMaterialExpressionGraph Graph;
+	auto& Detail = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
+	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Detail);
+	ASSERT_TRUE(Declaration);
+	Declaration->Name = "UsePackageDetail";
+	auto& Branch = Graph.Add(EMaterialProgramOpcode::StaticSwitch, EMaterialProgramValueType::Float,
+		{Testing::MakeLink(Detail)}, {}, {});
+	auto* SwitchNode = Cast<DMaterialExpressionStaticSwitch>(&Branch);
+	ASSERT_TRUE(SwitchNode);
+	SwitchNode->FalseValue.SetConstant({0.25f});
+	SwitchNode->TrueValue.SetConstant({0.75f});
+	Graph.Outputs.Get(EMaterialProperty::MP_Specular) = Testing::MakeLink(Branch);
+	auto* Roughness = NewObject<DMaterialExpressionScalarParameter>(nullptr, NAME_None);
+	Roughness->Id = FGuid::NewGuid();
+	Roughness->Metadata = {.Id = FGuid::NewGuid(), .Name = AssetForge::Builtins::MaterialParameters::RoughnessName()};
+	Graph.Expressions.emplace_back(Roughness);
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = Testing::MakeLink(*Roughness);
+	ASSERT_TRUE(Graph.Apply(*Base));
+	ASSERT_TRUE(SavePackage(Base->GetPackage()));
+	DMaterialInstanceConstant* Instance = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Instance));
+	ASSERT_TRUE(Instance->SetParent(Base));
+	ASSERT_TRUE(Instance->SetImportProvenance({.RecipeId = "ConstantFixture"}));
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true));
+	ASSERT_TRUE(Instance->SetScalarParameterValue(AssetForge::Builtins::MaterialParameters::RoughnessName(), 0.375f));
+	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(BasePath));
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	const auto SourceFile = (Root / "Instance.dasset").generic_string();
+	const auto CheckExport = [&]() {
+		const auto Bytes = FFileHelper::LoadFileToArray(SourceFile);
+		ASSERT_TRUE(Bytes);
+		ObjectPackage::FLinkerTables Tables;
+		ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, Path, Tables));
+		ASSERT_EQ(Tables.Summary.TopLevelAssets.size(), 1u);
+		EXPECT_EQ(Tables.Summary.TopLevelAssets.front().ClassName, "Durin::DMaterialInstanceConstant");
+		EXPECT_TRUE(std::ranges::any_of(Tables.Exports, [&](const auto& Export) {
+			return Export.ObjectName == "Instance" && std::ranges::any_of(Export.Properties, [&](const auto& Field) {
+				return Field.FieldName == "EditorOnlyData" && Field.DeclaringType == "Durin::DMaterialInterface";
+			});
+		}));
+	};
+	Base = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(BasePath));
+	ASSERT_TRUE(Base);
+	ASSERT_NO_FATAL_FAILURE(CheckExport());
+	Instance = LoadObject<DMaterialInstanceConstant>(ObjectPath);
+	ASSERT_TRUE(Instance);
+	ASSERT_EQ(Instance->GetParent(), Base);
+	ASSERT_TRUE(Base->GetEditorOnlyData());
+	ASSERT_TRUE(Instance->GetEditorOnlyData());
+	EXPECT_EQ(Base->GetEditorOnlyData()->GetOuter(), Base);
+	EXPECT_EQ(Instance->GetEditorOnlyData()->GetOuter(), Instance);
+	EXPECT_EQ(Instance->GetImportProvenance().RecipeId, "ConstantFixture");
+	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
+	const auto Switch = Instance->GetStaticBoolOverrides().front();
+	EXPECT_EQ(Switch.ParameterInfo.Name, FName("UsePackageDetail"));
+	EXPECT_TRUE(Switch.Value && Switch.bOverride && Switch.DeclarationId.IsValid());
+	const auto CheckParameters = [&](DMaterialInstanceConstant* Material) {
+		ASSERT_EQ(Material->GetStaticBoolOverrides().size(), 1u);
+		EXPECT_EQ(Material->GetStaticBoolOverrides().front(), Switch);
+		float Roughness = 0;
+		ASSERT_TRUE(Material->GetScalarParameterValue(AssetForge::Builtins::MaterialParameters::RoughnessName(), Roughness));
+		EXPECT_FLOAT_EQ(Roughness, 0.375f);
+	};
+	CheckParameters(Instance);
+	const auto Provenance = Instance->GetImportProvenance();
+	const auto GameVariant = Testing::ExpectedGameMaterialIdentity(*Instance);
+	(void)FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
+	const auto EditorVariant = Instance->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId;
+
+	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(CheckExport());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Instance = LoadObject<DMaterialInstanceConstant>(ObjectPath);
+	ASSERT_TRUE(Instance);
+	ASSERT_TRUE(Instance->GetParent());
+	CheckParameters(Instance);
+	EXPECT_EQ(Instance->GetImportProvenance(), Provenance);
+	(void)FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Instance->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, EditorVariant);
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Instance), GameVariant);
+
+	const auto Output = Testing::CreateTestFixtureDirectory("ConstantInstanceCook");
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Cook.AddPackage("/MaterialTests/Base", Instance->GetParent()->GetPackage()));
+	ASSERT_TRUE(Cook.AddPackage("/MaterialTests/Instance", Instance->GetPackage()));
+	ASSERT_TRUE(PublishCookContext(Cook, Output));
+	FAssetPackageInspection Inspection;
+	const auto Inspected = InspectAssetPackage((Output / "MaterialTests/Instance.dasset").generic_string(), Path, Inspection);
+	ASSERT_TRUE(Inspected) << Inspected.error().ToString();
+	EXPECT_TRUE(std::ranges::any_of(Inspection.Objects, [](const auto& Object) {
+		return Object.ClassName == "Durin::DMaterialInstanceConstant" && Object.FindField("ProgramData")
+			&& Object.FindField("StaticParametersRuntime") && !Object.FindField("EditorOnlyData");
+	}));
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::Standalone);
+	auto Config = FAssetRuntimeConfiguration::Authored();
+	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Output, Config));
+	ASSERT_TRUE(InitializeAssetRuntime(std::move(Config)));
+	{
+		const std::array CookRoots{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
+			.Root = Output / "MaterialTests", .bAutoScan = true}};
+		Testing::FScopedMountRegistryFixture CookMounts(CookRoots);
+		ASSERT_TRUE(CookMounts.IsValid());
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		auto* Cooked = LoadObject<DMaterialInstanceConstant>(ObjectPath);
+		ASSERT_TRUE(Cooked);
+		CheckParameters(Cooked);
+		EXPECT_EQ(Cooked->GetEditorOnlyData(), nullptr);
+		const std::array<DObject*, 1> Owners{Cooked};
+		FShaderCompilingManager::Get().FinishCompilationForObjects(Owners);
+		ASSERT_TRUE(Cooked->GetAcceptedCompiledProgram());
+		EXPECT_EQ(Cooked->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, GameVariant);
+	}
+	ShutdownAssetRuntime();
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(InitializeAssetRuntime());
+}
 
 static auto QualifyDefaultMaterialCook(bool Metal) -> void
 {
@@ -180,7 +317,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	ASSERT_TRUE(Cooked->IsComplete()) << Cooked->GetMaterialCookDiagnostic();
 	const auto DefaultProgram = Cooked->GetAcceptedCompiledProgram();
 	Durin::TStrongObjectPtr<Durin::DMaterialInstance> RuntimeInstance(
-		Durin::NewObject<Durin::DMaterialInstance>(nullptr, "AdoptedCookedResource", Durin::EObjectFlags::Transient));
+		Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "AdoptedCookedResource", Durin::EObjectFlags::Transient));
 	ASSERT_TRUE(RuntimeInstance->SetParent(Cooked));
 	EXPECT_EQ(RuntimeInstance->GetAcceptedCompiledProgram(), DefaultProgram);
 	RuntimeInstance->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
@@ -208,6 +345,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		for (uint32 Index = 0; Index < 2; ++Index)
 		{
 			auto* Owner = NewObject<DMaterial>(nullptr, FName(std::format("BudgetedCookedResource{}", Index)));
+			EXPECT_EQ(Owner->GetEditorOnlyData(), nullptr);
 			Budgeted.emplace_back(Owner);
 			const_cast<FBulkData&>(Owner->GetCookedProgramData()) = SavedCookedData;
 			Owner->CacheResourceShadersForRendering();
@@ -376,13 +514,34 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	Source = SourceLoad;
 	ASSERT_TRUE(SourceLoad) << (*SourceLoadError);
 	ASSERT_NE(Source, nullptr);
-	auto Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Source);
-	ASSERT_TRUE(Validation);
+	Durin::FGuid SwitchId;
+	{
+		auto Graph = Durin::Testing::MakePBRMaterialExpressionsForTest();
+		auto& Node = Graph.Add(Durin::EMaterialProgramOpcode::StaticBool,
+			Durin::EMaterialProgramValueType::StaticBool, {}, {}, {});
+		auto* Switch = Durin::Cast<Durin::DMaterialExpressionStaticBool>(&Node);
+		ASSERT_TRUE(Switch);
+		Switch->Name = "CookDetail";
+		SwitchId = Switch->DeclarationId;
+		auto& BranchNode = Graph.Add(Durin::EMaterialProgramOpcode::StaticSwitch,
+			Durin::EMaterialProgramValueType::Float, {}, {}, {});
+		auto* Branch = Durin::Cast<Durin::DMaterialExpressionStaticSwitch>(&BranchNode);
+		ASSERT_TRUE(Branch);
+		Branch->Condition = Durin::Testing::MakeLink(Node);
+		Branch->FalseValue.SetConstant({0.25f});
+		Branch->TrueValue.SetConstant({0.75f});
+		Graph.Outputs.Get(Durin::EMaterialProperty::MP_Specular) = Durin::Testing::MakeLink(BranchNode);
+		auto Validation = Graph.Apply(*Source);
+		ASSERT_TRUE(Validation);
+	}
 	ASSERT_TRUE(Source->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.7)));
-	auto* AuthoredInstance = Durin::NewObject<Durin::DMaterialInstance>(
+	auto* AuthoredInstance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 		Source->GetPackage(), "CookedOverrides");
 	ASSERT_TRUE(AuthoredInstance->SetParent(Source));
+	ASSERT_TRUE(AuthoredInstance->GetEditorOnlyData());
+	ASSERT_TRUE(AuthoredInstance->SetImportProvenance({.RecipeId = "CookFixture"}));
+	ASSERT_TRUE(AuthoredInstance->SetStaticBoolOverrideByInfo({.Name = "CookDetail"}, true));
 	ASSERT_TRUE(AuthoredInstance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.3, 0.1)));
 	Durin::FSoftObjectPath InstancePath;
@@ -393,7 +552,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	std::array<Durin::FMaterialProgramIdentity, 3> VariantIdentities;
 	for (size_t Index = 0; Index < VariantPaths.size(); ++Index)
 	{
-		auto* Variant = Durin::NewObject<Durin::DMaterialInstance>(Source->GetPackage(),
+		auto* Variant = Durin::NewObject<Durin::DMaterialInstanceConstant>(Source->GetPackage(),
 			Durin::FName(std::format("CookedVariant{}", Index)));
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
@@ -401,7 +560,12 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Overrides.Values.BlendMode = Index < 2 ? Durin::EMaterialBlendMode::Masked : Durin::EMaterialBlendMode::Translucent;
 		Overrides.Values.OpacityMaskThreshold = Index == 0 ? 0.25f : 0.75f;
 		ASSERT_TRUE(Variant->SetParentAndPropertyOverrides(AuthoredInstance, Overrides));
+		ASSERT_TRUE(Variant->SetStaticBoolOverrideByInfo({.Name = "CookDetail"}, false, Index == 1));
+		(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 		ASSERT_TRUE(Variant->GetAcceptedCompiledProgram());
+		ASSERT_EQ(Variant->GetAcceptedCompiledProgram()->StaticBools.size(), 1u);
+		EXPECT_EQ(Variant->GetAcceptedCompiledProgram()->StaticBools.front(),
+			(Durin::FMaterialCompilerEnvironment::FStaticBoolValue{SwitchId, Index != 1}));
 		VariantIdentities[Index] = Durin::Testing::ExpectedGameMaterialIdentity(*Variant);
 		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(Variant->GetObjectPath(), VariantPaths[Index]));
 	}
@@ -446,6 +610,10 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	ASSERT_TRUE(Durin::InspectAssetPackage(
 		(CookRoot / "Engine/Materials/DefaultMaterial.dasset").generic_string(),
 		Inspection));
+	EXPECT_TRUE(std::ranges::none_of(Inspection.Objects, [](const auto& Object) {
+		return Object.ClassName == "Durin::DMaterialInstanceEditorOnlyData"
+			|| Object.FindField("EditorOnlyData") || Object.FindField("ImportProvenance");
+	}));
 	EXPECT_TRUE(std::ranges::any_of(Inspection.Objects, [](const auto& Object) {
 		return Object.FindField("ProgramData") != nullptr;
 	}));
@@ -497,6 +665,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	}
 	ASSERT_NE(Instance, nullptr);
 	EXPECT_EQ(Instance->GetParent(), Cooked);
+	EXPECT_EQ(Instance->GetEditorOnlyData(), nullptr);
 	Instance->PostLoad(); // Exercise initialization before the owner queue advances.
 	ASSERT_TRUE(Instance->IsCompiling());
 	auto* PendingChild = Durin::DMaterialInstance::CreateDynamic(Instance, nullptr, "PendingCookedChild");
@@ -525,6 +694,9 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Durin::FShaderCompilingManager::Get().FinishCompilationForObjects(VariantOwners);
 		ASSERT_TRUE(Variant->GetAcceptedCompiledProgram());
 		EXPECT_EQ(Variant->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, VariantIdentities[Index]);
+		ASSERT_EQ(Variant->GetAcceptedCompiledProgram()->StaticBools.size(), 1u);
+		EXPECT_EQ(Variant->GetAcceptedCompiledProgram()->StaticBools.front(),
+			(Durin::FMaterialCompilerEnvironment::FStaticBoolValue{SwitchId, Index != 1}));
 		EXPECT_NE(Variant->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedIdentity);
 		EXPECT_TRUE(Variant->GetAcceptedCompiledProgram()->GetDebugData().IR.Nodes.empty());
 		EXPECT_TRUE(Variant->GetAcceptedCompiledProgram()->GetDebugData().GeneratedSource.empty());
@@ -560,6 +732,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	ASSERT_TRUE(Child->SetScalarParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(), 0.23f));
 	EXPECT_FALSE(Instance->GetPackage()->IsDirty());
+	EXPECT_EQ(Child->GetAcceptedCompiledProgram(), Instance->GetAcceptedCompiledProgram());
 	EXPECT_EQ(Child->GetCookedProgramData().GetMetadata().LogicalSize, 0u);
 	EXPECT_FALSE(Instance->IsParameterValueOrphanByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName()}));
 	const bool bOwnsRenderingThread = !Durin::IsRenderingThreadRunning();
@@ -661,7 +834,7 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	ASSERT_TRUE(Graph.Apply(*Source));
 	ASSERT_NE(Source->GetAcceptedCompiledProgram(), nullptr);
 	const auto ExpectedLayout = Source->GetAcceptedCompiledProgram()->GetShaderMap().Layout;
-	auto* Instance = NewObject<DMaterialInstance>(Source->GetPackage(), "CustomCookedOverrides");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Source->GetPackage(), "CustomCookedOverrides");
 	ASSERT_TRUE(Instance->SetParent(Source));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint.GetParameterInfo(), FMaterialParameterValue::MakeVector4(FVector4(0.8, 0.3, 0.1, 1.0))));
 	auto Sampling = Texture.Value;

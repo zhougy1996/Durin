@@ -741,6 +741,8 @@ durin_add_native_test(MaterialCookTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
+		$<TARGET_NAME_IF_EXISTS:Water>
+	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."

@@ -120,7 +120,7 @@ namespace Durin
 		MaterialThumbnailRegistration =
 			std::make_unique<FThumbnailRendererRegistrationHandle>(
 				std::move(MaterialHandle));
-		auto InstanceHandle = ThumbnailManager.RegisterCustomRenderer(DMaterialInstance::StaticClass(), DMaterialThumbnailRenderer::StaticClass());
+		auto InstanceHandle = ThumbnailManager.RegisterCustomRenderer(DMaterialInstanceConstant::StaticClass(), DMaterialThumbnailRenderer::StaticClass());
 		if (!InstanceHandle)
 		{
 			MaterialThumbnailRegistration.reset();
@@ -137,9 +137,9 @@ namespace Durin
 				.Label = std::move(Label),
 				.DefaultName = std::move(BaseName),
 				.Order = bInstance ? 210 : 200,
-				.Create = bInstance ? CreateMaterialAsset<DMaterialInstance>
+				.Create = bInstance ? CreateMaterialAsset<DMaterialInstanceConstant>
 					: CreateMaterialAsset<DMaterial>,
-				.AssetClassNameToOpen = (bInstance ? DMaterialInstance::StaticClass()
+				.AssetClassNameToOpen = (bInstance ? DMaterialInstanceConstant::StaticClass()
 					: DMaterial::StaticClass())->GetQualifiedName().ToString(),
 				}, Error);
 			if (!Handle.IsValid())

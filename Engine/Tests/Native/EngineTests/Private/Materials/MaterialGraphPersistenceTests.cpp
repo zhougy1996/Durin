@@ -844,7 +844,7 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 	ASSERT_TRUE(FPackagePath::TryCreate("/RootBaseline/Instance", InstancePath));
 	DMaterialFunction* Function = nullptr;
 	DMaterial* Material = nullptr;
-	DMaterialInstance* Instance = nullptr;
+	DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InstancePath, Instance));
@@ -887,7 +887,7 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 
-	Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(InstancePath));
+	Instance = LoadObject<DMaterialInstanceConstant>(Testing::MakePackageLeafAssetObjectPathForTests(InstancePath));
 	ASSERT_TRUE(Instance);
 	Material = Cast<DMaterial>(Instance->GetParent());
 	ASSERT_TRUE(Material);
@@ -1082,7 +1082,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	LoadedCall->Function = nullptr;
 	EXPECT_FALSE(SnapshotMaterialCompilerInput(*Material, Environment));
 	{
-		TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, NAME_None));
+		TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideShadingModel = true;
 		Overrides.Values.ShadingModel = EMaterialShadingModel::Unlit;

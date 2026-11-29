@@ -1,4 +1,5 @@
 #include "MaterialResourceTestSupport.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -61,7 +62,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	ASSERT_TRUE(Base->SetStaticProperties(StaticProperties));
 	ASSERT_TRUE(Durin::SavePackage(Base->GetPackage()));
 
-	Durin::DMaterialInstance* Instance = nullptr;
+	Durin::DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	ASSERT_TRUE(Instance->SetParent(Base));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
@@ -90,9 +91,9 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	Instance->SetVector2ParameterValue(Durin::FName("BaseColorUVOffset"), Durin::FVector2(0.25, 0.5));
 	Instance->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), TextureImport.Asset);
 	// Reproduce a source record written before overrides stored parameter info.
-	auto* Property = Instance->GetClass()->FindPropertyByName("StaticBoolOverrides");
+	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
 	ASSERT_NE(Property, nullptr);
-	auto& Legacy = *Property->ContainerPtrToValuePtr<std::vector<Durin::FMaterialStaticBoolOverride>>(Instance);
+	auto& Legacy = Property->ContainerPtrToValuePtr<Durin::FStaticParameterSetRuntimeData>(Instance)->StaticSwitchParameters;
 	EXPECT_FALSE(Instance->ClearOrphanedStaticBoolOverride(StaticBoolId));
 	Legacy.front().ParameterInfo = {};
 	Legacy.front().bOverride = true;
@@ -191,21 +192,25 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	auto& Switch = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Switch);
 	ASSERT_NE(Declaration, nullptr);
 	Declaration->Name = "Detail";
 	ASSERT_TRUE(Graph.Apply(*Parent));
-	auto* Property = Instance->GetClass()->FindPropertyByName("StaticBoolOverrides");
+	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
 	ASSERT_NE(Property, nullptr);
-	auto& Overrides = *Property->ContainerPtrToValuePtr<std::vector<FMaterialStaticBoolOverride>>(Instance.Get());
+	auto& Overrides = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance.Get())->StaticSwitchParameters;
 	Overrides.push_back({Declaration->DeclarationId, true, {}, true});
 	ASSERT_TRUE(Instance->SetParent(Parent.Get()));
 	ASSERT_EQ(Overrides.front().ParameterInfo.Name, Declaration->Name);
 	Declaration->Name = "DetailEnabled";
 	ASSERT_TRUE(Graph.Apply(*Parent));
+	ASSERT_EQ(Overrides.size(), 1u);
+	EXPECT_EQ(Overrides.front().DeclarationId, Declaration->DeclarationId);
+	EXPECT_TRUE(Overrides.front().bOverride);
+	EXPECT_TRUE(Overrides.front().Value);
 	EXPECT_EQ(Overrides.front().ParameterInfo.Name, Declaration->Name);
 	EXPECT_FALSE(Instance->ClearStaticBoolOverrideByInfo({.Name = "Detail"}));
 	EXPECT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = "DetailEnabled"}));
@@ -216,7 +221,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
-	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstance>(nullptr, NAME_None));
+	TStrongObjectPtr<DMaterialInstance> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto AddSwitch = [&](FName Name) {
 		auto& Node = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
@@ -317,7 +322,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 			if (Tag.FieldName == "ExpressionCollection")
 				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterialEditorOnlyData");
 			if (Tag.FieldName == "EditorOnlyData")
-				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterial");
+				EXPECT_EQ(Tag.DeclaringType, "Durin::DMaterialInterface");
 		}
 	EXPECT_TRUE(ContainsSerializedField(Linker, "EditorOnlyData"));
 	EXPECT_TRUE(ContainsSerializedField(Linker, "Expressions"));
@@ -326,6 +331,9 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	EXPECT_FALSE(ContainsSerializedField(Linker, "FunctionCalls"));
 	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, nullptr, "DuplicatedExpressions").value());
 	ASSERT_NO_FATAL_FAILURE(CheckGraph(Duplicate));
+	ASSERT_TRUE(Duplicate->GetEditorOnlyData());
+	EXPECT_NE(Duplicate->GetEditorOnlyData(), Material->GetEditorOnlyData());
+	EXPECT_EQ(Duplicate->GetEditorOnlyData()->GetOuter(), Duplicate);
 	EXPECT_NE(Duplicate->GetExpressionCollection().Expressions.front().Get(), Material->GetExpressionCollection().Expressions.front().Get());
 	MarkObjectHierarchyAsGarbage(Duplicate);
 	ASSERT_TRUE(UnloadPackage(Path));
@@ -403,7 +411,7 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
 	ASSERT_TRUE(Durin::SavePackage(Base->GetPackage()));
 
-	Durin::DMaterialInstance* Instance = nullptr;
+	Durin::DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	ASSERT_TRUE(Instance->SetParent(Base));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.25f));
@@ -463,11 +471,14 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Base));
 	ASSERT_TRUE(SetBindingProgram(*Base));
 	NewObject<DMaterialFunction>(Base->GetPackage(), "Function");
-	auto* Instance = NewObject<DMaterialInstance>(Base->GetPackage(), "Overrides");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(Base->GetPackage(), "Overrides");
 	ASSERT_TRUE(Instance->SetParent(Base));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), .25f));
 	auto* Copy = Cast<DMaterialInstance>(DuplicateObject(Instance, nullptr, "CopiedOverrides").value());
 	ASSERT_NE(Copy, nullptr);
+	ASSERT_TRUE(Copy->GetEditorOnlyData());
+	EXPECT_NE(Copy->GetEditorOnlyData(), Instance->GetEditorOnlyData());
+	EXPECT_EQ(Copy->GetEditorOnlyData()->GetOuter(), Copy);
 	EXPECT_TRUE(std::ranges::contains(GetLoadedDirectMaterialChildren(Base), FObjectKey(Copy)));
 	float Opacity = 0;
 	ASSERT_TRUE(Copy->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
@@ -487,9 +498,9 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 	ASSERT_TRUE(UnloadPackage(Path));
 	const std::array RejectedVersionBoundaries{
 		std::pair{FMaterialGraphVersion::Guid, std::array{-1, 5, 7}},
-		std::pair{FMaterialInstanceVersion::Guid, std::array{3, 4, FMaterialInstanceVersion::CurrentVersion + 1}},
+		std::pair{FMaterialInstanceVersion::Guid, std::array{5, 6, FMaterialInstanceVersion::CurrentVersion + 1}},
 		std::pair{FMaterialFunctionVersion::Guid, std::array{-1, 2, 4}},
-		std::pair{FMaterialOutputVersion::Guid, std::array{-1, 5, 7}},
+		std::pair{FMaterialOutputVersion::Guid, std::array{-1, 6, FMaterialOutputVersion::CurrentVersion + 1}},
 	};
 	for (const auto& [Guid, Versions] : RejectedVersionBoundaries)
 		for (const int32 Version : Versions)

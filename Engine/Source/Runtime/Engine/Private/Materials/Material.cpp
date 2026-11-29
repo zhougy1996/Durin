@@ -38,24 +38,20 @@ namespace Durin
 
 	DMaterial::DMaterial(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+	{}
+
+	auto DMaterial::PostInitProperties() -> void
 	{
+		Super::PostInitProperties();
+		if (IsTemplateObject()) return;
 #if DURIN_WITH_EDITORONLY_DATA
-		// Package and duplication archives restore the owned reference. The CDO
-		// has no child so inline v6 exports can initialize against its defaults.
-		if (IsTemplateConstructionPurpose(ObjectInitializer.Purpose)
-			|| ObjectInitializer.Purpose == EObjectConstructionPurpose::AssetLoad
-			|| ObjectInitializer.Purpose == EObjectConstructionPurpose::Duplication) return;
-		EditorOnlyData = NewObject<DMaterialEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional);
+		const auto Purpose = GetConstructionPurpose();
+		if (Purpose == EObjectConstructionPurpose::AssetLoad || Purpose == EObjectConstructionPurpose::Duplication) return;
+		if (GetEditorOnlyData()) ValidateExpressionGraph(&ObservedExpressionCode);
 #endif
-		if (!IsTemplateConstructionPurpose(ObjectInitializer.Purpose))
-		{
-#if DURIN_WITH_EDITORONLY_DATA
-			ValidateExpressionGraph(&ObservedExpressionCode);
-#endif
-			if (!IsMaterialCompilationAcceptingRequests())
-				RequestProgramCompile();
-			PublishMaterialRenderProxyState();
-		}
+		if (!IsMaterialCompilationAcceptingRequests())
+			RequestProgramCompile();
+		PublishMaterialRenderProxyState();
 	}
 
 	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
@@ -323,29 +319,6 @@ namespace Durin
 	{
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialOutputVersion::Serialize(Ar)) return;
 		Super::Serialize(Ar);
-#if DURIN_WITH_EDITORONLY_DATA
-		if (!Ar.IsError() && Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
-			&& Ar.GetVersionContext().FindCustom(FMaterialOutputVersion::Guid)->Version == FMaterialOutputVersion::InlineRootInputs)
-		{
-			EditorOnlyData = NewObject<DMaterialEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional,
-				EObjectConstructionPurpose::AssetLoad);
-			EditorOnlyData->ExpressionCollection = std::exchange(ExpressionCollection_DEPRECATED, {});
-			EditorOnlyData->BaseColor = std::exchange(BaseColor_DEPRECATED, {});
-			EditorOnlyData->Normal = std::exchange(Normal_DEPRECATED, {});
-			EditorOnlyData->Metallic = std::exchange(Metallic_DEPRECATED, {});
-			EditorOnlyData->Roughness = std::exchange(Roughness_DEPRECATED, {});
-			EditorOnlyData->AmbientOcclusion = std::exchange(AmbientOcclusion_DEPRECATED, {});
-			EditorOnlyData->EmissiveColor = std::exchange(EmissiveColor_DEPRECATED, {});
-			EditorOnlyData->Opacity = std::exchange(Opacity_DEPRECATED, {});
-			EditorOnlyData->OpacityMask = std::exchange(OpacityMask_DEPRECATED, {});
-			EditorOnlyData->WorldPositionOffset = std::exchange(WorldPositionOffset_DEPRECATED, {});
-			EditorOnlyData->Specular = std::exchange(Specular_DEPRECATED, {});
-			EditorOnlyData->ClearCoat = std::exchange(ClearCoat_DEPRECATED, {});
-			EditorOnlyData->ClearCoatRoughness = std::exchange(ClearCoatRoughness_DEPRECATED, {});
-			EditorOnlyData->Refraction = std::exchange(Refraction_DEPRECATED, {});
-			EditorOnlyData->MaterialAttributes = std::exchange(MaterialAttributes_DEPRECATED, {});
-		}
-#endif
 		if (!Ar.IsError() && !IsTemplateObject() && Ar.IsSaving() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 		{
 			const auto Validation = ValidateLoadedObjectGraph({});
@@ -367,7 +340,7 @@ namespace Durin
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
-			&& (!EditorOnlyData || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
+			&& (!GetEditorOnlyData() || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
 		{
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
 			return;
@@ -506,9 +479,9 @@ namespace Durin
 			return;
 		}
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : EditorOnlyData->ExpressionCollection.Expressions)
+		for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
 			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
-		const auto SchemaValidation = DeriveExpressionParameterSchema(EditorOnlyData->ExpressionCollection, ParameterSchema);
+		const auto SchemaValidation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, ParameterSchema);
 		if (!SchemaValidation)
 		{
 			DURIN_ERROR("PostLoad '{}': unsupported material graph; rebuild this material.", GetObjectPath());
@@ -557,7 +530,7 @@ namespace Durin
 		if (bGraphChanged)
 		{
 			std::vector<FMaterialParameterDefinition> Schema;
-			if (DeriveExpressionParameterSchema(EditorOnlyData->ExpressionCollection, Schema))
+			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
 			{
 				FXxHash128 Code;
 				// Invalidate failed drafts too, so a previous preview cannot hide the error.

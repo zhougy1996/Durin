@@ -235,7 +235,7 @@ auto CreateCandidate(FPreparedSceneOutput &Output, std::string &OutError) -> boo
 	}
 	else if (Kind == ESceneOutputKind::MaterialInstance)
 	{
-		DMaterialInstance *Value = nullptr;
+		DMaterialInstanceConstant *Value = nullptr;
 		bCreated = ConstructSceneCandidate(AssetPath, Value, OutError);
 		Output.Candidate = Value;
 	}

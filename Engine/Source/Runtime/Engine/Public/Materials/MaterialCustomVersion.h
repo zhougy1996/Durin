@@ -21,7 +21,6 @@ namespace Durin
 	struct FMaterialOutputVersion
 	{
 		static constexpr FGuid Guid{0x92e65c3f, 0xbd864756, 0xb3e9d2ac, 0x843a7b10};
-		static constexpr int32 InlineRootInputs = 6;
 		static constexpr int32 CurrentVersion = 7; // Material roots stored in the editor-only subobject.
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};
@@ -30,7 +29,7 @@ namespace Durin
 	struct FMaterialFunctionVersion
 	{
 		static constexpr FGuid Guid{0xf86a38c2, 0x794c4d1b, 0xa53eb867, 0x472e80d5};
-		static constexpr int32 CurrentVersion = 6;
+		static constexpr int32 CurrentVersion = 7;
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};
 
@@ -38,7 +37,7 @@ namespace Durin
 	struct FMaterialInstanceVersion
 	{
 		static constexpr FGuid Guid{0x9e8247bc, 0x4f0f48d6, 0xb3167d09, 0x56ade221};
-		static constexpr int32 CurrentVersion = 5;
+		static constexpr int32 CurrentVersion = 7;
 		// Uses the same package-only policy as the material graph domain.
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};

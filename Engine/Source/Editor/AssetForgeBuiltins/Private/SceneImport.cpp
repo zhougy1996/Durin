@@ -605,7 +605,7 @@ namespace Durin::AssetForge::Builtins
 				.StableIdentity = MaterialIdentity,
 				.Role = "MaterialInstance",
 				.AssetPath = MaterialPath,
-				.AssetClassName = "Durin::DMaterialInstance"});
+				.AssetClassName = "Durin::DMaterialInstanceConstant"});
 			OutPlan.Outputs.push_back(std::move(MaterialOutput));
 		}
 

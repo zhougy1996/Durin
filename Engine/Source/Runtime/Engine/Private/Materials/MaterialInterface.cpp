@@ -21,6 +21,7 @@
 #include "Modules/ModuleManager.h"
 #include "CoreGlobals.h"
 #include "DObject/DObjectArray.h"
+#include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
 #include "Materials/MaterialInstance.h"
@@ -40,8 +41,10 @@ namespace Durin
 		if (IsDynamicInstance()) return false;
 		if (InProvenance.RecipeId.size() > 128 || InProvenance.StructuralKey.size() > 16384 ||
 			InProvenance.SourceIdentity.size() > 4096 || InProvenance.OutputIdentity.size() > 4096) return false;
-		if (ImportProvenance == InProvenance) return true;
-		ImportProvenance = std::move(InProvenance);
+		auto* Storage = GetWritableImportProvenance();
+		if (!Storage) return false;
+		if (*Storage == InProvenance) return true;
+		*Storage = std::move(InProvenance);
 		MarkPackageDirty();
 		return true;
 	}
@@ -354,6 +357,18 @@ namespace Durin
 			: MakeRefCount<FMaterialRenderProxy>())
 	{
 		CompilationState.SelectedResource = GetRenderingCompilationResource();
+	}
+
+	auto DMaterialInterface::PostInitProperties() -> void
+	{
+		Super::PostInitProperties();
+#if DURIN_WITH_EDITORONLY_DATA
+		const auto Purpose = GetConstructionPurpose();
+		if (IsTemplateObject() || IsDynamicInstance() || Purpose == EObjectConstructionPurpose::AssetLoad
+			|| Purpose == EObjectConstructionPurpose::Duplication || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		const auto Flags = EObjectFlags::Transactional | (GetObjectFlags() & EObjectFlags::Transient);
+		EditorOnlyData = NewObject<DMaterialInterfaceEditorOnlyData>(GetEditorOnlyDataClass(), this, "EditorOnlyData", Flags);
+#endif
 	}
 
 	auto DMaterialInterface::RequestProgramCompile(

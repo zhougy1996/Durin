@@ -85,5 +85,7 @@ namespace Durin
 	{ Context.VersionCoveredClasses.insert("Durin::DMaterial"); }
 	auto DMaterialInstance::AppendToClassSchema(FObjectCookContext& Context) -> void
 	{ Context.VersionCoveredClasses.insert("Durin::DMaterialInstance"); }
+	auto DMaterialInstanceConstant::AppendToClassSchema(FObjectCookContext& Context) -> void
+	{ Context.VersionCoveredClasses.insert("Durin::DMaterialInstanceConstant"); }
 
 }

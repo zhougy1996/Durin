@@ -487,7 +487,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(CookedMaterial->GetAcceptedCompiledProgram());
 	EXPECT_EQ(CookedMaterial->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedMaterialIdentity);
 	ASSERT_TRUE(CookedMaterial->GetMaterialCompileStatus().IsCurrent());
-	auto* SampleMaterial = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "CookedTextureSampleInstance");
+	auto* SampleMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "CookedTextureSampleInstance");
 	ASSERT_TRUE(SampleMaterial->SetParent(CookedMaterial));
 	EXPECT_EQ(SampleMaterial->GetAcceptedCompiledProgram(), CookedMaterial->GetAcceptedCompiledProgram());
 	const auto MaterialGeneration = SampleMaterial->GetMaterialCompileDebugInfo().RequestId;

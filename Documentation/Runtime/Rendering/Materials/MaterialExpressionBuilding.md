@@ -233,7 +233,7 @@ Canonical inactive storage is finite zero with an appropriate input width; it
 does not define the fallback. Authored fingerprints include the flag and retained
 components, while shader identity still uses the resolved compiler representation.
 
-Authored graphs use graph version 10 and function-port version 6. Material roots
+Authored graphs use graph version 10. Functions write version 7 with their expression collection in an owned editor-data subobject. Material roots
 and Make/Set expressions write output version 7. Make and Set pins store expression connections. Set inherits the incoming attribute when its pin is open. [Material version domains](../../ObjectSystem/Versioning.md)
 
 ## Traversal and invocation state

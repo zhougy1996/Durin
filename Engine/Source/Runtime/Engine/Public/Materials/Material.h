@@ -31,7 +31,7 @@ namespace Durin
 	};
 
 	DCLASS()
-	class DMaterialEditorOnlyData : public DObject
+	class DMaterialEditorOnlyData : public DMaterialInterfaceEditorOnlyData
 	{
 		GENERATED_BODY()
 	public:
@@ -82,17 +82,19 @@ namespace Durin
 	{
 		GENERATED_BODY()
 	public:
+		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API explicit DMaterial(const FObjectInitializer& ObjectInitializer);
 
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
-		auto GetEditorOnlyData() const -> DMaterialEditorOnlyData* { return EditorOnlyData.Get(); }
+		auto GetEditorOnlyData() -> DMaterialEditorOnlyData* override { return Cast<DMaterialEditorOnlyData>(Super::GetEditorOnlyData()); }
+		auto GetEditorOnlyData() const -> const DMaterialEditorOnlyData* override { return Cast<DMaterialEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetExpressionCollection() const -> const FMaterialExpressionCollection&
 		{
 			static const FMaterialExpressionCollection Empty;
-			return EditorOnlyData ? EditorOnlyData->ExpressionCollection : Empty;
+			return GetEditorOnlyData() ? GetEditorOnlyData()->ExpressionCollection : Empty;
 		}
 		// Capture independent input values for whole-graph replacement and ownership rebinding.
 		ENGINE_API auto CaptureRootInputs() const -> FMaterialRootInputs;
@@ -162,6 +164,7 @@ namespace Durin
 		friend struct FMaterialExpressionEditing;
 		friend class FMaterialReferenceReplacementParticipant;
 #if DURIN_WITH_EDITORONLY_DATA
+		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;
 		// The last published configuration survives reflected transaction loads.
@@ -183,41 +186,7 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		static void VisitNumericField(auto& Owner, EMaterialProperty Property, auto&& Visit);
 		auto ApplyRootInputs(FMaterialRootInputs Inputs) -> void;
-		DPROPERTY(EditorOnly, AlwaysSerialize)
-		TObjectPtr<DMaterialEditorOnlyData> EditorOnlyData;
 
-		// Load-only bridge for the v6 packages that stored inputs on the material.
-		DPROPERTY(EditorOnly, Deprecated)
-		FMaterialExpressionCollection ExpressionCollection_DEPRECATED;
-
-		DPROPERTY(EditorOnly, Deprecated)
-		FColorMaterialInput BaseColor_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FVectorMaterialInput Normal_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput Metallic_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput Roughness_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput AmbientOcclusion_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FColorMaterialInput EmissiveColor_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput Opacity_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput OpacityMask_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FVectorMaterialInput WorldPositionOffset_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput Specular_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput ClearCoat_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput ClearCoatRoughness_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FScalarMaterialInput Refraction_DEPRECATED;
-		DPROPERTY(EditorOnly, Deprecated)
-		FMaterialExpressionInput MaterialAttributes_DEPRECATED;
 		DPROPERTY(EditorOnly)
 		bool bUseMaterialAttributes = false;
 		DPROPERTY(EditorOnly)

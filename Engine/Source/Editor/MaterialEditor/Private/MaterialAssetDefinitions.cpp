@@ -26,7 +26,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialAssetDefinition::GetAssetClassPath() const -> std::string { return DMaterial::StaticClass()->GetQualifiedName().ToString(); }
 	auto DMaterialAssetDefinition::GetAssetEditorClass() const -> DClass* { return DMaterialAssetEditor::StaticClass(); }
 	DMaterialInstanceAssetDefinition::DMaterialInstanceAssetDefinition(const FObjectInitializer& Initializer) : Super(Initializer) {}
-	auto DMaterialInstanceAssetDefinition::GetAssetClassPath() const -> std::string { return DMaterialInstance::StaticClass()->GetQualifiedName().ToString(); }
+	auto DMaterialInstanceAssetDefinition::GetAssetClassPath() const -> std::string { return DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString(); }
 	auto DMaterialInstanceAssetDefinition::GetAssetEditorClass() const -> DClass* { return DMaterialInstanceAssetEditor::StaticClass(); }
 	DMaterialFunctionAssetDefinition::DMaterialFunctionAssetDefinition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	auto DMaterialFunctionAssetDefinition::GetAssetClassPath() const -> std::string { return DMaterialFunction::StaticClass()->GetQualifiedName().ToString(); }

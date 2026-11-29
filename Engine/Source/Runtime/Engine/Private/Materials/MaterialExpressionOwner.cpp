@@ -70,16 +70,16 @@ namespace Durin
 	void DMaterial::ApplyRootInputs(FMaterialRootInputs Inputs)
 	{
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
-			VisitNumericField(*EditorOnlyData, Definition.Property, [&](auto& Field) { Assign(Field, Inputs.Get(Definition.Property)); });
-		EditorOnlyData->MaterialAttributes = Inputs.Attributes;
+			VisitNumericField(*GetEditorOnlyData(), Definition.Property, [&](auto& Field) { Assign(Field, Inputs.Get(Definition.Property)); });
+		GetEditorOnlyData()->MaterialAttributes = Inputs.Attributes;
 		bUseMaterialAttributes = Inputs.bUseMaterialAttributes;
 	}
 
 	auto DMaterial::CaptureRootInputs() const -> FMaterialRootInputs
 	{
 		FMaterialRootInputs Result;
-		if (!EditorOnlyData) return Result;
-		Result.Attributes = EditorOnlyData->MaterialAttributes;
+		if (!GetEditorOnlyData()) return Result;
+		Result.Attributes = GetEditorOnlyData()->MaterialAttributes;
 		Result.bUseMaterialAttributes = bUseMaterialAttributes;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 			Result.Get(Field.Property) = GetNumericInputForProperty(Field.Property)->Capture();
@@ -94,15 +94,15 @@ namespace Durin
 
 	auto DMaterial::GetExpressionInputDescription(EMaterialProperty Property) const -> std::optional<FMaterialInputDescription>
 	{
-		if (!EditorOnlyData)
+		if (!GetEditorOnlyData())
 		{
 			static const FMaterialRootInputs Defaults;
 			return Defaults.GetExpressionInputDescription(Property);
 		}
 		if (Property == EMaterialProperty::MP_MaterialAttributes)
-			return FMaterialInputDescription{EditorOnlyData->MaterialAttributes};
+			return FMaterialInputDescription{GetEditorOnlyData()->MaterialAttributes};
 		std::optional<FMaterialInputDescription> Result;
-		VisitNumericField(*EditorOnlyData, Property, [&](const auto& Input) {
+		VisitNumericField(*GetEditorOnlyData(), Property, [&](const auto& Input) {
 			Result.emplace(Property, View(Input));
 		});
 		return Result;
@@ -168,14 +168,14 @@ namespace Durin
 			return CookedProgramData.GetMetadata().LogicalSize != 0 ? std::expected<void, FObjectValidationError>{}
 				: RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 #if DURIN_WITH_EDITORONLY_DATA
-		if (!IsValid(EditorOnlyData.Get()) || EditorOnlyData->GetOuter() != this)
+		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material editor data is missing or wrongly owned.");
 		std::vector<FMaterialParameterDefinition> Schema;
-		if (const auto Validation = DeriveExpressionParameterSchema(EditorOnlyData->ExpressionCollection, Schema); !Validation)
+		if (const auto Validation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema); !Validation)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material graph has an invalid parameter schema.");
 		if (GetMaterialDomainInputProperties(Domain).empty())
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Unsupported material domain."}});
-		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, EditorOnlyData->ExpressionCollection);
+		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetEditorOnlyData()->ExpressionCollection);
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		auto Validation = ValidateExpressionGraph();
 		if (!Validation)
@@ -198,7 +198,7 @@ namespace Durin
 	auto DMaterial::SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs Outputs) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
-		if (!EditorOnlyData) return {.Diagnostics = {{.Message = "Material editor data is unavailable."}}};
+		if (!GetEditorOnlyData()) return {.Diagnostics = {{.Message = "Material editor data is unavailable."}}};
 		FMaterialProgramValidationResult Result;
 		FMaterialExpressionCollection Candidate;
 		for (auto* Expression : Expressions) Candidate.Expressions.emplace_back(Expression);
@@ -209,7 +209,7 @@ namespace Durin
 		if (GetMaterialDomainInputProperties(Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
 		Result = ValidateExpressionGraph(Candidate, Outputs, &Code);
 		if (!Result) return Result;
-		Result = Private::ReplaceOwnedExpressions(*this, EditorOnlyData->ExpressionCollection, Expressions, &Outputs);
+		Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
 		if (!Result) return Result;
 		ApplyRootInputs(std::move(Outputs));
 		FObjectCacheContext Context;

@@ -101,11 +101,11 @@ TEST(FMaterialThumbnailRendererTests, ModuleStartupPublishesIndependentRenderers
 	Durin::FModuleTestHarness Harness("MaterialEditor");
 	Harness.Start(Module);
 	EXPECT_TRUE(ThumbnailManager.Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_TRUE(ThumbnailManager.Find(Durin::DMaterialInstance::StaticClass()->GetQualifiedName().ToString()));
+	EXPECT_TRUE(ThumbnailManager.Find(Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
 	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
 	Harness.Shutdown();
 	EXPECT_FALSE(ThumbnailManager.Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
-	EXPECT_FALSE(ThumbnailManager.Find(Durin::DMaterialInstance::StaticClass()->GetQualifiedName().ToString()));
+	EXPECT_FALSE(ThumbnailManager.Find(Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
 }
 
 TEST(FMaterialThumbnailRendererTests, RendererConflictDoesNotAffectIndependentModuleContributions)
@@ -115,17 +115,17 @@ TEST(FMaterialThumbnailRendererTests, RendererConflictDoesNotAffectIndependentMo
 		Durin::InitializeAssetCompilingManager();
 	Durin::DThumbnailManager ThumbnailManager;
 	std::string Error;
-	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstance::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
+	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Existing);
 	Durin::FMaterialEditorModule Module;
 	Durin::FModuleTestHarness ModuleHarness("MaterialEditor");
 	ModuleHarness.Start(Module);
-	EXPECT_FALSE(ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstance::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass()));
+	EXPECT_FALSE(ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass()));
 	EXPECT_TRUE(Durin::GetDefaultThumbnailManager().Find(Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
 	EXPECT_FALSE(ThumbnailManager.Find(
 		Durin::DMaterial::StaticClass()->GetQualifiedName().ToString()));
 	EXPECT_TRUE(ThumbnailManager.Find(
-		Durin::DMaterialInstance::StaticClass()->GetQualifiedName().ToString()));
+		Durin::DMaterialInstanceConstant::StaticClass()->GetQualifiedName().ToString()));
 	EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits().empty());
 	ModuleHarness.Shutdown();
 }
@@ -269,7 +269,7 @@ TEST(FMaterialThumbnailRendererTests, InvalidInstancePublishesOneStableDiagnosti
 	ASSERT_NE(Data, nullptr);
 
 	Durin::DThumbnailManager ThumbnailManager;
-	auto Handle = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstance::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
+	auto Handle = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Handle);
 	Durin::FAssetThumbnailPool Cache(ThumbnailManager);
 	Durin::ProcessAsyncLoading();

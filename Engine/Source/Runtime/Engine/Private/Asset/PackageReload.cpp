@@ -99,7 +99,7 @@ namespace Durin
 			return Class == DTexture2D::StaticClass()
 				|| Class == DVolumeTexture::StaticClass()
 				|| Class == DMaterial::StaticClass()
-				|| Class == DMaterialInstance::StaticClass()
+				|| Class == DMaterialInstanceConstant::StaticClass()
 				|| Class == DMaterialParameterCollection::StaticClass()
 				|| Object.IsA(DMaterialFunctionInterface::StaticClass());
 		}
@@ -108,7 +108,7 @@ namespace Durin
 		{
 			std::vector<const DClass*> Result{
 				DTexture2D::StaticClass(), DVolumeTexture::StaticClass(),
-				DMaterial::StaticClass(), DMaterialInstance::StaticClass()};
+				DMaterial::StaticClass(), DMaterialInstanceConstant::StaticClass()};
 			// Inner asset objects (for example import provenance) are admitted by
 			// exact registered class after the top-level family has been checked.
 			for (DClass* Class : GetDerivedClasses(DObject::StaticClass(), true))

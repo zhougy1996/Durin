@@ -394,6 +394,10 @@ namespace Durin::AssetPrivate
 				{
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format("Serialized class '{}' is unavailable. Enable its required plugin and restart, or restore its native provider, before editing or saving this package.", Object.Export->ClassName)}, Object.Path);
 				}
+				if (Class->HasAnyClassFlags(EClassFlags::Abstract))
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::InvalidPackageType,
+						std::format("Cannot load export of abstract class '{}'. The package must store a concrete export class.",
+							Object.Export->ClassName)}, Object.Path);
 				for (const auto& [RequiredClass, Version] : MissingVersions)
 					if (Class->IsChildOf(RequiredClass))
 						return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::UnsupportedVersion,

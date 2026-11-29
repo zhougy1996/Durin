@@ -160,8 +160,17 @@ namespace Durin
 		std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
 	};
 
-	// Defines the shared parameter-resolution and render-update contract for materials.
 	DCLASS()
+	class DMaterialInterfaceEditorOnlyData : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		explicit DMaterialInterfaceEditorOnlyData(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		auto IsEditorOnly() const -> bool override { return true; }
+	};
+
+	// Defines the shared parameter-resolution and render-update contract for materials.
+	DCLASS(Abstract)
 	class DMaterialInterface : public DObject
 	{
 		GENERATED_BODY()
@@ -170,9 +179,12 @@ namespace Durin
 			DMaterialParameterCollection& Collection) -> void;
 	public:
 		ENGINE_API explicit DMaterialInterface(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API auto PostInitProperties() -> void override;
 		virtual auto IsDynamicInstance() const -> bool { return false; }
 #if DURIN_WITH_EDITORONLY_DATA
-		auto GetImportProvenance() const -> const FMaterialImportProvenance& { return ImportProvenance; }
+		virtual auto GetEditorOnlyData() -> DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
+		virtual auto GetEditorOnlyData() const -> const DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
+		virtual auto GetImportProvenance() const -> const FMaterialImportProvenance& { return ImportProvenance; }
 		// Changes only persisted editor metadata, without invalidating compiled material state.
 		ENGINE_API auto SetImportProvenance(FMaterialImportProvenance InProvenance) -> bool;
 #endif
@@ -290,6 +302,9 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	protected:
+#if DURIN_WITH_EDITORONLY_DATA
+		virtual auto GetEditorOnlyDataClass() const -> DClass* = 0;
+#endif
 		ENGINE_API auto PostEditChangePropertyWithContext(const FPropertyChangedEvent& Event, FObjectCacheContext& Context) -> void;
 		ENGINE_API auto AdmitCookedProgram(const FMaterialStaticProperties& Properties,
 			std::shared_ptr<const FMaterialProgram> Program,
@@ -339,6 +354,9 @@ namespace Durin
 	private:
 		friend struct Private::FMaterialCompilationLifecycle;
 #if DURIN_WITH_EDITORONLY_DATA
+		DPROPERTY(EditorOnly, AlwaysSerialize)
+		TObjectPtr<DMaterialInterfaceEditorOnlyData> EditorOnlyData;
+		virtual auto GetWritableImportProvenance() -> FMaterialImportProvenance* { return &ImportProvenance; }
 		DPROPERTY(EditorOnly)
 		FMaterialImportProvenance ImportProvenance;
 #endif

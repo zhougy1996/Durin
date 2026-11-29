@@ -15,6 +15,24 @@ namespace Durin
 	{
 		struct FFunctionBody;
 	}
+	DCLASS()
+	class DMaterialFunctionEditorOnlyData : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		explicit DMaterialFunctionEditorOnlyData(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		auto IsEditorOnly() const -> bool override { return true; }
+#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto PostEditUndo() -> void override;
+		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
+	private:
+		friend class DMaterialFunction;
+		friend struct FMaterialExpressionEditing;
+		DPROPERTY(EditorOnly, AlwaysSerialize, MetaData="ValidateTransactionSource=true")
+		FMaterialExpressionCollection ExpressionCollection;
+#endif
+	};
+
 	// Owns the editable function graph and presentation; rendering consumes detached expansion.
 	DCLASS()
 	class DMaterialFunction : public DMaterialFunctionInterface
@@ -27,9 +45,11 @@ namespace Durin
 			-> std::vector<TObjectPtr<DMaterialFunctionInterface>> override;
 		auto GetFunctionRevision() const -> uint64 override { return Revision; }
 #if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto PostEditUndo() -> void override;
-		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
-		auto GetExpressionCollection() const -> const FMaterialExpressionCollection& { return ExpressionCollection; }
+		auto GetEditorOnlyData() const -> DMaterialFunctionEditorOnlyData* { return EditorOnlyData.Get(); }
+		auto GetExpressionCollection() const -> const FMaterialExpressionCollection& {
+			static const FMaterialExpressionCollection Empty;
+			return EditorOnlyData ? EditorOnlyData->ExpressionCollection : Empty;
+		}
 		ENGINE_API auto GetExpressionBody() const -> MIR::FFunctionBody;
 		[[nodiscard]] ENGINE_API auto SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 		ENGINE_API auto GetFunctionPresentation() const -> FMaterialFunctionPresentation;
@@ -57,8 +77,8 @@ namespace Durin
 		mutable bool bSignatureCached = false;
 
 #if DURIN_WITH_EDITORONLY_DATA
-		DPROPERTY(EditorOnly, AlwaysSerialize, MetaData="ValidateTransactionSource=true")
-		FMaterialExpressionCollection ExpressionCollection;
+		DPROPERTY(EditorOnly, AlwaysSerialize)
+		TObjectPtr<DMaterialFunctionEditorOnlyData> EditorOnlyData;
 #endif
 
 		uint64 Revision = 1;

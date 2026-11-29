@@ -493,7 +493,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	const auto Original = Source->CaptureRootInputs();
 	const auto Generation = Source->GetMaterialCompileDebugInfo().RequestId;
-	auto* Child = NewObject<DMaterialInstance>(nullptr, "ApplyChild");
+	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "ApplyChild");
 	TStrongObjectPtr<DMaterialInstance> ChildRoot(Child);
 	ASSERT_TRUE(Child->SetParent(Source));
 	const auto ChildRevision = Child->GetMaterialCompileDebugInfo().AuthoredRevision;

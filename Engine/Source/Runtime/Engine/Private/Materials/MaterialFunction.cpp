@@ -30,7 +30,7 @@ namespace Durin
 		if (!bSignatureCached)
 		{
 			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : ExpressionCollection.Expressions) Expressions.push_back(Expression.Get());
+			for (const auto& Expression : GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
 			CachedSignature = DeriveMaterialFunctionSignature(Expressions);
 			bSignatureCached = true;
 		}
@@ -43,7 +43,7 @@ namespace Durin
 		Super::PostLoad();
 		bSignatureCached = false;
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : ExpressionCollection.Expressions)
+		for (const auto& Expression : GetExpressionCollection().Expressions)
 			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
 		GraphChanges.Publish(*this);
 #endif
@@ -53,7 +53,7 @@ namespace Durin
 	auto DMaterialFunction::GetExpressionBody() const -> MIR::FFunctionBody
 	{
 		MIR::FFunctionBody Body{.Signature = GetFunctionSignature(), .AssetPath = GetObjectPath(), .Revision = Revision};
-		for (const auto& Expression : ExpressionCollection.Expressions) Body.Expressions.push_back(Expression.Get());
+		for (const auto& Expression : GetExpressionCollection().Expressions) Body.Expressions.push_back(Expression.Get());
 		return Body;
 	}
 #endif
@@ -62,10 +62,12 @@ namespace Durin
 	{
 		if (Context.bCooked) return {};
 #if DURIN_WITH_EDITORONLY_DATA
-		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, ExpressionCollection);
+		if (!IsValid(EditorOnlyData.Get()) || EditorOnlyData->GetOuter() != this)
+			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires its owned editor data.");
+		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetExpressionCollection());
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		std::vector<DMaterialExpression*> Expressions;
-		for (const auto& Expression : ExpressionCollection.Expressions) Expressions.push_back(Expression.Get());
+		for (const auto& Expression : GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
 		auto Validation = MIR::FGraphBuilder::ValidateFunction(Expressions);
 		if (!Validation)
 		{
@@ -84,7 +86,7 @@ namespace Durin
 		check(IsInGameThread());
 		auto Result = MIR::FGraphBuilder::ValidateFunction(Expressions);
 		if (!Result) return Result;
-		Result = Private::ReplaceOwnedExpressions(*this, ExpressionCollection, Expressions);
+		Result = Private::ReplaceOwnedExpressions(*this, EditorOnlyData->ExpressionCollection, Expressions);
 		if (!Result) return Result;
 		const bool SignatureChanged = InvalidateSignature();
 		Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1;
@@ -127,6 +129,7 @@ namespace Durin
 			&& Initializer.Purpose != EObjectConstructionPurpose::AssetLoad
 			&& Initializer.Purpose != EObjectConstructionPurpose::Duplication)
 		{
+			EditorOnlyData = NewObject<DMaterialFunctionEditorOnlyData>(this, "EditorOnlyData", EObjectFlags::Transactional);
 			auto* Input = NewObject<DMaterialExpressionFunctionInput>(this, "FunctionInput");
 			auto* Output = NewObject<DMaterialExpressionFunctionOutput>(this, "FunctionOutput");
 			Input->Id = FGuid::NewGuid();
@@ -137,7 +140,7 @@ namespace Durin
 			Output->Source = {Input};
 			Input->EditorLayout = {.bAuthored = true};
 			Output->EditorLayout = {.bAuthored = true, .X = 320};
-			ExpressionCollection.Expressions = {Input, Output};
+			EditorOnlyData->ExpressionCollection.Expressions = {Input, Output};
 		}
 #endif
 	}
@@ -148,7 +151,7 @@ namespace Durin
 		check(IsInGameThread());
 		std::vector<TObjectPtr<DMaterialFunctionInterface>> Dependencies;
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : ExpressionCollection.Expressions)
+		for (const auto& Expression : GetExpressionCollection().Expressions)
 			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function
 				&& !std::ranges::contains(Dependencies, Call->Function)) Dependencies.push_back(Call->Function);
 #endif
@@ -159,14 +162,14 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialFunction::GetFunctionPresentation() const -> FMaterialFunctionPresentation
 	{
-		return {.Nodes = Private::CollectExpressionLayout(ExpressionCollection).Nodes};
+		return {.Nodes = Private::CollectExpressionLayout(GetExpressionCollection()).Nodes};
 	}
 
 	auto DMaterialFunction::SetFunctionPresentation(FMaterialFunctionPresentation Candidate) -> bool
 	{
 		check(IsInGameThread());
 		if (Candidate.SchemaVersion != CurrentMaterialFunctionPresentationSchemaVersion) return false;
-		if (!Private::ApplyExpressionLayout(ExpressionCollection, {.Nodes = std::move(Candidate.Nodes)})) return true;
+		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), {.Nodes = std::move(Candidate.Nodes)})) return true;
 		MarkPackageDirty();
 		GraphChanges.PublishPresentation(*this);
 		return true;

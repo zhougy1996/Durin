@@ -3382,7 +3382,7 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	ASSERT_TRUE(Built.Diagnostics.empty());
 	ASSERT_EQ(Built.Parameters.size(), 1u);
 	EXPECT_EQ(Built.Parameters.front().Id, Material->FindParameterDefinition(Id)->Name.ToString());
-	auto* Instance = NewObject<DMaterialInstance>(nullptr, "SharedParameterInstance");
+	auto* Instance = NewObject<DMaterialInstanceConstant>(nullptr, "SharedParameterInstance");
 	ASSERT_TRUE(Instance->SetParent(Material));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = CreatedParameter->Metadata.Name}, FMaterialParameterValue::MakeScalar(.8f)));
 	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, Id, .6f));

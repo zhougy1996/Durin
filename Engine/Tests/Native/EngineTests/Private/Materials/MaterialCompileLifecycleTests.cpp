@@ -180,7 +180,7 @@ auto QualifyEditScheduling() -> void
 {
 	using namespace Durin;
 	auto* Root = NewObject<DMaterial>(nullptr, "ScheduledRoot");
-	auto* Child = NewObject<DMaterialInstance>(nullptr, "ScheduledChild");
+	auto* Child = NewObject<DMaterialInstanceConstant>(nullptr, "ScheduledChild");
 	struct FObjects
 	{
 		DMaterial* Root;
@@ -741,7 +741,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	uint32 CompatibleOwners = 0;
 	for (size_t Index = 0; Index < Instances.size(); ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(
+		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(
 			nullptr, Durin::FName(std::format("VariantFixture{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Instances[Index] = Instance;
@@ -950,7 +950,7 @@ TEST_F(FMaterialAsyncCompileTests, FailedCompilationRetiresOutputAndCanRecover)
 	auto ParameterValidation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*First);
 
 	ASSERT_TRUE(ParameterValidation);
-	auto* PendingInstance = MakeObject<Durin::DMaterialInstance>("PendingParameterEdit");
+	auto* PendingInstance = MakeObject<Durin::DMaterialInstanceConstant>("PendingParameterEdit");
 	ASSERT_TRUE(PendingInstance->SetParent(First));
 	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
 	ASSERT_TRUE(PendingInstance->SetVectorParameterValue(
@@ -989,7 +989,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_NE(Root, nullptr);
 	ASSERT_NE(Root->GetAcceptedCompiledProgram(), nullptr);
-	auto* Instance = MakeObject<Durin::DMaterialInstance>("RetainedDeclarationInstance");
+	auto* Instance = MakeObject<Durin::DMaterialInstanceConstant>("RetainedDeclarationInstance");
 	ASSERT_TRUE(Instance->SetParent(Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Instance));
 	ASSERT_TRUE(Root->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.65f));
@@ -1076,8 +1076,8 @@ auto QualifyInstanceCompilationStates() -> void
 	Scope.Objects.push_back(Root);
 	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
-	auto* Child = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "InstanceCompileChild");
-	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstance>(nullptr, "InstanceCompileGrandchild");
+	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "InstanceCompileChild");
+	auto* Grandchild = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr, "InstanceCompileGrandchild");
 	Scope.Objects.push_back(Child);
 	Scope.Objects.push_back(Grandchild);
 	ASSERT_TRUE(Child->SetParent(Root));
@@ -1124,7 +1124,7 @@ auto QualifyInstanceCompilationStates() -> void
 	std::vector<Durin::DMaterialInstance*> Fanout;
 	for (uint32 Index = 0; Index < 264; ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstance>(nullptr,
+		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(nullptr,
 			Durin::FName(std::format("InstanceFanout{}", Index)));
 		Scope.Objects.push_back(Instance);
 		Fanout.push_back(Instance);
@@ -1260,7 +1260,7 @@ TEST(FMaterialCompileLifecycleTests,
 	using namespace Durin;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	auto* AbsentOwner = NewObject<DMaterialInstance>(nullptr, "StatisticsAbsent");
+	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsAbsent");
 	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
 		EMaterialProgramStatisticsState::Absent);
 	auto* Root = NewObject<DMaterial>(nullptr, "StatisticsRoot");
@@ -1284,9 +1284,9 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(Current.CompiledCodeBytes, ExpectedCodeBytes);
 	EXPECT_FALSE(Current.bSizeOverflow);
 
-	auto* Same = NewObject<DMaterialInstance>(nullptr, "StatisticsSame");
+	auto* Same = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsSame");
 	ASSERT_TRUE(Same->SetParent(Root));
-	auto* Variant = NewObject<DMaterialInstance>(nullptr, "StatisticsVariant");
+	auto* Variant = NewObject<DMaterialInstanceConstant>(nullptr, "StatisticsVariant");
 	ASSERT_TRUE(Variant->SetParent(Root));
 	FMaterialPropertyOverrides Overrides;
 	Overrides.bOverrideBlendMode = true;
