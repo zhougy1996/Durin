@@ -184,9 +184,9 @@ namespace Durin
 			return View;
 		}
 
-		auto MakeSceneCloudView(uint32 Width, uint32 Height) -> FSceneView
+		auto MakeSceneCloudView(uint32 Width, uint32 Height) -> FSceneViewInitOptions
 		{
-			FSceneView View;
+			FSceneViewInitOptions View;
 			View.ViewLocation = {0.0, 0.0, 2500.0};
 			const FVector3 Forward =
 				Math::Normalize(FVector3(1.0, 0.0, 0.1));
@@ -195,9 +195,8 @@ namespace Durin
 				60.0, static_cast<double>(Width) / Height, 0.1, 500000.0,
 				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
 			));
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewRect.Width = Width;
-			View.ViewRect.Height = Height;
+			View.UnconstrainedViewRect.Width = Width;
+			View.UnconstrainedViewRect.Height = Height;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
 			return View;
@@ -355,12 +354,11 @@ namespace Durin
 					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					++GRenderFrameCounterRenderThread;
 					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-					FSceneView View = MakeSceneCloudView(Width, Height);
-					View.ViewStateId = HistoryId;
+					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
+					View.ViewState = HistoryId;
 					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 					View.ViewLocation += WorldShift;
 					View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(FVector3{1, 0, 0.1}));
-					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 					if (bDisableFrustumCulling) View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 					View.Settings.Mode.RenderMode = RenderMode;
 					View.Settings.Mode.RasterMode = RasterMode;
@@ -504,7 +502,7 @@ namespace Durin
 		{
 			Viewport = GDynamicRHI->RHICreateViewport({.PresentationTarget = {.PlatformTarget = Window->GetPresentationTarget()}, .SizeX = 96, .SizeY = 64, .PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM, .PresentationPolicy = EViewportPresentationPolicy::FramePaced});
 			ASSERT_NE(Viewport, nullptr);
-			auto RenderPresent = [&Renderer, &Viewport, Scene](uint32 Width, uint32 Height, bool bForceFragment) {
+			auto RenderPresent = [&Renderer, &Viewport, Scene](bool bForceFragment) {
 				auto Result = std::make_shared<ERenderViewResult>(
 					ERenderViewResult::RendererResourcesUnavailable
 				);
@@ -513,7 +511,7 @@ namespace Durin
 				do
 				{
 				EnqueueRenderCommand("SceneCloudRender",
-					[&Renderer, Scene, Viewport, Width, Height, Result, bForceFragment, Preparation](
+					[&Renderer, Scene, Viewport, Result, bForceFragment, Preparation](
 						FRHICommandListImmediate& CommandList
 					) {
 						++GRenderFrameCounterRenderThread;
@@ -523,7 +521,7 @@ namespace Durin
 							GDynamicRHI->RHIGetViewportBackBuffer(Viewport);
 						if (BackBuffer)
 						{
-							FSceneView View = MakeSceneCloudView(Width, Height);
+							FSceneViewInitOptions View = MakeSceneCloudView(BackBuffer->GetSizeX(), BackBuffer->GetSizeY());
 							FScopedRendererQualificationPolicy Qualification({
 								.bForceFragmentVolumetricCloud = bForceFragment});
 							Renderer.BeginFrame_RenderThread(CommandList);
@@ -551,11 +549,12 @@ namespace Durin
 				return *Result;
 			};
 
-			EXPECT_EQ(RenderPresent(96, 64, false), ERenderViewResult::Success);
+			EXPECT_EQ(RenderPresent(false), ERenderViewResult::Success);
 			EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudComputeViews, 1u);
+			Window->ReshapeWindow(0, 0, 128, 72);
 			GDynamicRHI->RHIResizeViewport(Viewport, 128, 72, false);
 			FlushRenderingCommands();
-			EXPECT_EQ(RenderPresent(128, 72, true), ERenderViewResult::Success);
+			EXPECT_EQ(RenderPresent(true), ERenderViewResult::Success);
 			EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudFragmentViews, 1u);
 		}
 		else

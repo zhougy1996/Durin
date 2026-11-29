@@ -17,7 +17,7 @@ namespace Durin::LevelEditor
 	class FCameraPreviewViewportClient final : public FViewportClient
 	{
 	public:
-		auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool override;
+		auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override;
 		auto SetCamera(DCameraComponent* InCamera) -> void { Camera = InCamera; }
 		auto GetCamera() const -> DCameraComponent* { return Camera.Get(); }
 

@@ -73,9 +73,8 @@ namespace Durin
 		auto GetViewStateCount_RenderThread() const -> size_t;
 		auto RenderHitProxies_RenderThread(FRHICommandListImmediate&, FScene*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap>;
 		auto InvalidatePreparationOwners_RenderThread(FScene* Scene = nullptr) -> void;
-		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
-			const FSceneView& View, FRHITexture* OutputTarget, bool bPresentOutput,
-			const FSceneViewRenderOptions& Options, const FRenderResourcePreparation& Preparation) -> void;
+		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, const FSceneViewFamily& Family,
+			FRHITexture* OutputTarget, const FRenderResourcePreparation& Preparation) -> void;
 		auto GetResourceCoordinator() -> FRendererResourceCoordinator&
 		{
 			return Coordinator;
@@ -89,6 +88,8 @@ namespace Durin
 	private:
 		friend class FPrimitiveSceneInfo;
 		friend class FSceneRenderer;
+		auto CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
+			ERenderViewResult Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void;
 		friend class FRendererModule;
 		auto ReleaseDeviceResources_RenderThread() -> void;
 		auto EnqueueResourceInvalidation(

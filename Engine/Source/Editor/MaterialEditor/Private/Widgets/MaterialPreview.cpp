@@ -77,7 +77,7 @@ namespace Durin::MaterialEditor
 			auto Fit() -> void { ZoomScale = 1.0; }
 			auto SetRadius(double InRadius) -> void { Radius = std::max(InRadius, 0.01); }
 
-			auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool override
+			auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override
 			{
 				if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
 
@@ -90,9 +90,6 @@ namespace Durin::MaterialEditor
 				const FVector3 Right = Math::Normalize(Math::Cross(FVectorConstants::Up, Forward));
 				const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
 
-				OutView = {};
-				OutView.ViewRect.Width = Width;
-				OutView.ViewRect.Height = Height;
 				OutView.ViewLocation = Eye;
 				OutView.ViewMatrix[0][0] = Forward.x;
 				OutView.ViewMatrix[1][0] = Forward.y;
@@ -113,7 +110,6 @@ namespace Durin::MaterialEditor
 				OutView.NearClipDistance = NearClip;
 				OutView.FarClipDistance = FarClip;
 				OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
-				OutView.ViewProjectionMatrix = OutView.ProjectionMatrix * OutView.ViewMatrix;
 				return true;
 			}
 

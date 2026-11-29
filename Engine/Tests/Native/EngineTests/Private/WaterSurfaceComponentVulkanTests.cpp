@@ -117,8 +117,8 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(840), Light), nullptr);
 		static FRDGCapture* GraphSink = nullptr;
 		auto Capture = [&](double Time, FByteBuffer& Pixels, FRDGCapture* Graph = nullptr) {
-			FSceneView View;
-			View.ViewRect.Width = 192; View.ViewRect.Height = 108; View.MaterialTimeSeconds = Time;
+			FSceneViewInitOptions View;
+			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108; View.MaterialTimeSeconds = Time;
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			const auto Target = FRHITextureCreateDesc::Create2D("WaterComponent", 192, 108, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);

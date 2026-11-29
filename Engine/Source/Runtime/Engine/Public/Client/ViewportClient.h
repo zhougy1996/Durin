@@ -17,10 +17,11 @@ namespace Durin
 	{
 	public:
 		ENGINE_API virtual ~FViewportClient();
-		ENGINE_API virtual auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
+		ENGINE_API auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
+		ENGINE_API virtual auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool;
 
 		// A split-screen client adds its cameras to Family with FSceneViewInitOptions.
-		// Return false to use CalcSceneView and the engine camera fallback.
+		// Return false to use CalcSceneViewInitOptions and the engine camera fallback.
 		virtual auto CalcSceneViewFamily(uint32 Width, uint32 Height, FSceneViewFamily& Family) const -> bool { return false; }
 
 		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy = {}) -> void;

@@ -34,9 +34,9 @@ namespace Durin
 		auto BuildView(
 			const FAssetThumbnailOutputSettings& Output,
 			const FThumbnailPreviewView& Preview
-		) -> FSceneView
+		) -> FSceneViewInitOptions
 		{
-			FSceneView View;
+			FSceneViewInitOptions View;
 			View.MaterialTimeSeconds = 0.0;
 			const FVector3 Eye(
 				Preview.CameraPosition[0],
@@ -84,9 +84,7 @@ namespace Durin
 			View.NearClipDistance = NearClip;
 			View.FarClipDistance = FarClip;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewRect.Width = Output.Width;
-			View.ViewRect.Height = Output.Height;
+			View.UnconstrainedViewRect = {0, 0, Output.Width, Output.Height};
 			View.Settings.Mode.LODMode = Preview.bForceLOD0 ? EViewLODMode::ForceLOD0 : EViewLODMode::Automatic;
 			View.ClearColor = {
 				Preview.ClearRed,
@@ -323,7 +321,7 @@ namespace Durin
 		IRendererModule* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 		FSceneInterface* Scene = Impl->Scene ? Impl->Scene->GetRenderScene() : nullptr;
 		FTextureRHIRef RenderTarget = Impl->RenderTarget;
-		const FSceneView View = BuildView(Impl->Output, Impl->View);
+		const auto View = BuildView(Impl->Output, Impl->View);
 		const auto ImageRenderer = Impl->ImageRenderer;
 		const auto Output = Impl->Output;
 		auto Shaders = ImageRenderer

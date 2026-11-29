@@ -7,7 +7,7 @@
 
 namespace Durin
 {
-	struct FSceneView;
+	struct FSceneViewParameters;
 
 	// Copies bounded world-space simple primitives into one view submission.
 	class FPrimitiveDrawInterface
@@ -43,7 +43,7 @@ namespace Durin
 	class FViewPrimitiveDrawInterface final : public FPrimitiveDrawInterface
 	{
 	public:
-		ENGINE_API explicit FViewPrimitiveDrawInterface(FSceneView& InView);
+		ENGINE_API explicit FViewPrimitiveDrawInterface(FSceneViewParameters& InView);
 		ENGINE_API ~FViewPrimitiveDrawInterface() override;
 
 		FViewPrimitiveDrawInterface(const FViewPrimitiveDrawInterface&) = delete;

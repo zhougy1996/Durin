@@ -67,7 +67,7 @@ namespace Durin::Tests::Water
 	};
 
 	inline auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
-		const Durin::FSceneView& View, const Durin::FRHITextureCreateDesc& TargetDesc,
+		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
 		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {},
 		const Durin::FSceneViewRenderOptions& Options = {}, const Durin::FRendererQualificationPolicy& Policy = {}) -> Durin::ERenderViewResult

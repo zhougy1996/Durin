@@ -9,7 +9,8 @@ namespace Durin
 {
 	auto AddSceneView(FSceneViewInitOptions InitOptions) -> void
 	{
-		InitOptions.ViewFamily.Views.emplace_back(std::move(InitOptions));
+		checkf(InitOptions.ViewFamily, "AddSceneView requires a destination view family");
+		InitOptions.ViewFamily->Views.emplace_back(std::move(InitOptions));
 	}
 
 	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family) -> void
@@ -22,15 +23,27 @@ namespace Durin
 			});
 	}
 
+	FSceneViewFamily::FSceneViewFamily(const FSceneViewRenderRequest& Request)
+		: Scene(Request.Scene), Options(Request.Options), bPresentOutput(Request.bPresentOutput),
+		  GetViewPreparation(Request.GetViewPreparation)
+	{
+		auto InitOptions = Request.ViewInitOptions;
+		InitOptions.ViewFamily = this;
+		AddSceneView(std::move(InitOptions));
+	}
+
+	auto IRendererModule::PrepareViewResources(FRHICommandListImmediate& Commands, const FSceneViewRenderRequest& Request,
+		const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
+	{
+		if (!Preparation.NeedsPreparation()) return Preparation.GetProgress();
+		return PrepareViewFamilyResources(Commands, FSceneViewFamily(Request), Request.OutputTarget, Preparation);
+	}
+
 	auto IRendererModule::RenderView(FRHICommandListImmediate& Commands, const FSceneViewRenderRequest& Request) -> ERenderViewResult
 	{
-		FSceneViewFamily Family;
-		Family.Scene = Request.Scene;
-		Family.Options = Request.Options;
-		Family.bPresentOutput = Request.bPresentOutput;
+		FSceneViewFamily Family(Request);
 		Family.bCollectStatistics = Request.Statistics != nullptr;
 		Family.bCaptureGraph = Request.Capture != nullptr;
-		AddSceneView(FSceneViewInitOptions(Family, Request.View));
 		Family.AcquireOutput = [&](FRHICommandListImmediate&) { return FTextureRHIRef(Request.OutputTarget); };
 		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
 		Family.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {

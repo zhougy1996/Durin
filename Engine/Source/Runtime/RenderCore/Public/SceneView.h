@@ -346,10 +346,10 @@ namespace Durin
 
 	struct FSceneViewInitOptions : FSceneViewParameters
 	{
-		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(Family) {}
-		RENDERCORE_API FSceneViewInitOptions(FSceneViewFamily& Family, FSceneView Snapshot);
+		FSceneViewInitOptions() = default;
+		explicit FSceneViewInitOptions(FSceneViewFamily& Family) : ViewFamily(&Family) {}
 
-		FSceneViewFamily& ViewFamily;
+		FSceneViewFamily* ViewFamily = nullptr;
 		FSceneViewStateId ViewState{};
 		FSceneViewRect UnconstrainedViewRect{};
 		// Some capture cameras supply an independent world-to-clip transform.

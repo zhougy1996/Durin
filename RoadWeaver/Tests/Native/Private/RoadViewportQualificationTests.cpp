@@ -190,7 +190,7 @@ namespace
 			FlushRenderingCommands();
 		}
 
-		auto Render(const FSceneView& View) -> FByteBuffer
+		auto Render(const FSceneViewInitOptions& View) -> FByteBuffer
 		{
 			FByteBuffer Pixels;
 			const auto Preparation = FRenderResourcePreparation::Create();
@@ -263,8 +263,8 @@ namespace
 		Camera.Pitch = -60;
 		Client.InitializeForLevel(Level, &Camera);
 		Client.SetGridVisible(false);
-		FSceneView View;
-		ASSERT_TRUE(Client.BuildViewMatrices(256, 192, View));
+		FSceneViewInitOptions View;
+		ASSERT_TRUE(Client.FillCameraOptions(256, 192, View));
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		View.Settings.AmbientOcclusion.bEnabled = false;
 		const auto RedPixels = Render(View);
@@ -276,6 +276,8 @@ namespace
 		FLevelEditorContext Context;
 		Context.Synchronize(World);
 		Durin::FModuleManager::LoadModuleChecked<Durin::FLevelEditorModule>("LevelEditor");
+		FSceneView PickingView(View);
+		PickingView.SetViewRectangle({0, 0, 256, 192});
 		FEditorModeTools Modes;
 		const auto ClickAndWait = [&](FVector2f Pixel, bool Ctrl, bool Selected) {
 			// The real editor encloses input-triggered hit-proxy work in its RHI frame.
@@ -287,7 +289,7 @@ namespace
 			Click.bRequestSelection = true;
 			Click.bCtrl = Ctrl;
 			Click.MousePosition = Pixel;
-			Modes.Tick(Context, Client, View, Click, nullptr);
+			Modes.Tick(Context, Client, PickingView, Click, nullptr);
 			ENQUEUE_RENDER_COMMAND(EndRoadPickFrame)([](FRHICommandListImmediate& Commands) {
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 			});
@@ -297,7 +299,7 @@ namespace
 				ENQUEUE_RENDER_COMMAND(PollRoadPick)([](FRHICommandListImmediate& Commands) { Commands.PollTextureReadbacks(); });
 				FlushRenderingCommands();
 				FLevelEditorViewportInput Poll;
-				Modes.Tick(Context, Client, View, Poll, nullptr);
+				Modes.Tick(Context, Client, PickingView, Poll, nullptr);
 				if (Context.IsActorSelected(Actor) == Selected) break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			} while (std::chrono::steady_clock::now() < Deadline);

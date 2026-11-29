@@ -71,8 +71,7 @@ namespace Durin
 
 		// Explicit loading barrier; later streamed combinations use demand preparation.
 		auto RequestResourcePreparation() -> void { bResourcePreparationRequested = true; }
-		ENGINE_API auto PrepareView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-			const FSceneViewRenderRequest& Request, size_t ViewIndex, size_t ViewCount) -> void;
+		ENGINE_API auto GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation;
 		ENGINE_API auto RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 			FSceneViewRenderRequest Request) -> ERenderViewResult;
 		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparations.front(); }

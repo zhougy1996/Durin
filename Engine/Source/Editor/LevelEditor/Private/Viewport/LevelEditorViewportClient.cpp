@@ -13,7 +13,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Math/Operations.h"
-#include "SceneViewProjection.h"
+#include "IRendererModule.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
 #include "StaticMesh/StaticMesh.h"
@@ -152,33 +152,37 @@ namespace Durin::LevelEditor
 	}
 	auto FLevelEditorViewportClient::SetEditorOwner(DEditorEngine* Editor) -> void { EditorOwner = Editor; }
 
-	auto FLevelEditorViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
+	auto FLevelEditorViewportClient::CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
 		if (EditorOwner.Get() && EditorOwner.Get()->IsPlaying()) return false;
 		if (PreparedSceneView.bReadyForRender && PreparedSceneView.FrameNumber == GFrameCounter
 			&& PreparedSceneView.Level.Get() == CurrentLevel && PreparedSceneView.Width == Width && PreparedSceneView.Height == Height)
 		{
-			OutView = PreparedSceneView.View;
+			static_cast<FSceneViewParameters&>(OutView) = PreparedSceneView.Parameters;
 			return true;
 		}
-		if (!BuildCompleteSceneView(CurrentLevel, Width, Height, PreparedSceneView)) return false;
 		PreparedSceneView.bReadyForRender = false;
-		OutView = PreparedSceneView.View;
-		return true;
+		return BuildCompleteSceneView(CurrentLevel, Width, Height, OutView, PreparedSceneView);
 	}
 
 	auto FLevelEditorViewportClient::BuildViewMatrices(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
 	{
+		FSceneViewFamily Family;
+		FSceneViewInitOptions Options(Family);
+		if (!FillCameraOptions(Width, Height, Options)) return false;
+		OutView = FSceneView(std::move(Options));
+		OutView.SetViewRectangle({0, 0, Width, Height});
+		return true;
+	}
+
+	auto FLevelEditorViewportClient::FillCameraOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
+	{
 		if ((EditorOwner.Get() && EditorOwner.Get()->IsPlaying()) || Width == 0 || Height == 0) return false;
-		OutView = {};
 		const float AspectRatio = Height > 0 ? static_cast<float>(Width) / static_cast<float>(Height) : 1.0f;
-		OutView.ViewRect.Width = Width;
-		OutView.ViewRect.Height = Height;
 		OutView.ViewMatrix = CameraTransform.GetViewMatrix();
 		if (!SceneViewProjection::BuildPerspectiveProjection(FieldOfViewDegrees,
 			AspectRatio, NearClip, FarClip, ESceneDepthConvention::ReversedZ,
 			OutView.ProjectionMatrix)) return false;
-		OutView.ViewProjectionMatrix = OutView.ProjectionMatrix * OutView.ViewMatrix;
 		OutView.ViewLocation = CameraTransform.GetLocation();
 		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 		OutView.NearClipDistance = NearClip;
@@ -208,10 +212,12 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelEditorViewportClient::BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height, FPreparedSceneView& OutFrame) const -> bool
+	auto FLevelEditorViewportClient::BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height,
+		FSceneViewInitOptions& Options, FPreparedSceneView& OutFrame) const -> bool
 	{
-		FSceneView View;
-		if (!BuildViewMatrices(Width, Height, View)) return false;
+		if (!FillCameraOptions(Width, Height, Options)) return false;
+		FSceneView View(Options);
+		View.SetViewRectangle({0, 0, Width, Height});
 		FEditorVisualizationCollector Visualizations;
 		PopulateEditorOverlays(Level, View, Visualizations);
 		AppendCollisionDebug(View, Level);
@@ -219,7 +225,8 @@ namespace Durin::LevelEditor
 		Visualizations.AppendToView(View, HoveredVisualization.Actor ? &HoveredVisualization : nullptr);
 		TransformGizmo->AppendOverlayPrimitives(View);
 		FViewPrimitiveDrawInterface(View).Seal();
-		OutFrame.View = std::move(View);
+		Options.SimpleElements = std::move(View.SimpleElements);
+		Options.OverlayPrimitives = std::move(View.OverlayPrimitives);
 		OutFrame.Visualizations = std::move(Visualizations);
 		OutFrame.Level = Level;
 		OutFrame.FrameNumber = GFrameCounter;
@@ -231,10 +238,15 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::PrepareSceneView(DLevel* Level, uint32 Width, uint32 Height) -> void
 	{
 		if (Level != CurrentLevel) InitializeForLevel(Level);
-		if (!BuildCompleteSceneView(Level, Width, Height, PreparedSceneView))
+		FSceneViewFamily Family;
+		FSceneViewInitOptions Options(Family);
+		if (!BuildCompleteSceneView(Level, Width, Height, Options, PreparedSceneView))
+		{
 			InvalidatePreparedSceneView();
-		else
-			PreparedSceneView.bReadyForRender = true;
+			return;
+		}
+		PreparedSceneView.Parameters = std::move(Options);
+		PreparedSceneView.bReadyForRender = true;
 	}
 
 	auto FLevelEditorViewportClient::PopulateEditorOverlays(DLevel* Level, const FSceneView& View, FEditorVisualizationCollector& Collector) const -> void

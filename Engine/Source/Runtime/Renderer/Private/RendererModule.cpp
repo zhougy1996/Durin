@@ -273,16 +273,15 @@ namespace Durin
 		return RenderingService->RenderHitProxies_RenderThread(Commands, static_cast<FScene*>(Scene), Request);
 	}
 
-	auto FRendererModule::PrepareViewResources(FRHICommandListImmediate& CommandList,
-		const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
+	auto FRendererModule::PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
+		const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
 	{
 		if (!RenderingService)
 		{
 			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
 			return Preparation.GetProgress();
 		}
-		RenderingService->PrepareViewResources_RenderThread(CommandList, dynamic_cast<FScene*>(Request.Scene),
-			Request.View, Request.OutputTarget, Request.bPresentOutput, Request.Options, Preparation);
+		RenderingService->PrepareViewResources_RenderThread(CommandList, Family, Output, Preparation);
 		return Preparation.GetProgress();
 	}
 

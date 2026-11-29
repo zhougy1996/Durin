@@ -36,8 +36,9 @@ namespace Durin::LevelEditor
 		FLevelEditorViewportClient();
 		~FLevelEditorViewportClient() override;
 		auto SetEditorOwner(DEditorEngine* Editor) -> void;
-		auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool override;
+		auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override;
 		// Builds projection state without traversing the level or appending editor overlays.
+		auto FillCameraOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& Options) const -> bool;
 		auto BuildViewMatrices(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
 		// Captures the final editor view for reuse by rendering in the current logic frame.
 		auto PrepareSceneView(DLevel* Level, uint32 Width, uint32 Height) -> void;
@@ -78,10 +79,10 @@ namespace Durin::LevelEditor
 		auto ResetViewDistances() -> void;
 
 	private:
-		// Retains the last rendered editor view and its richer hit-test data across logic frames.
+		// Caches camera and overlay inputs for rendering and visualization data for hit testing.
 		struct FPreparedSceneView
 		{
-			FSceneView View;
+			FSceneViewParameters Parameters;
 			FEditorVisualizationCollector Visualizations;
 			TWeakObjectPtr<DLevel> Level;
 			uint64 FrameNumber = 0;
@@ -90,7 +91,8 @@ namespace Durin::LevelEditor
 			bool bReadyForRender = false;
 		};
 
-		auto BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height, FPreparedSceneView& OutFrame) const -> bool;
+		auto BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height,
+			FSceneViewInitOptions& Options, FPreparedSceneView& OutFrame) const -> bool;
 		auto PopulateEditorOverlays(DLevel* Level, const FSceneView& View, FEditorVisualizationCollector& Collector) const -> void;
 		auto AppendSelectionBounds(FSceneView& View) const -> void;
 		auto ResetFlyMotion() -> void;

@@ -6,19 +6,16 @@
 
 namespace Durin::LevelEditor
 {
-	auto FCameraPreviewViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
+	auto FCameraPreviewViewportClient::CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
 		const DCameraComponent* CameraComponent = Camera.Get();
 		if (CameraComponent == nullptr || Width == 0 || Height == 0) return false;
 
 		const float AspectRatio = CameraComponent->ResolveAspectRatio(static_cast<float>(Width) / static_cast<float>(Height));
-		OutView = {};
-		OutView.ViewRect.Width = Width;
-		OutView.ViewRect.Height = Height;
+
 		if (CameraComponent->GetAspectRatioMode() != ECameraAspectRatioMode::Viewport) OutView.AspectRatioConstraint = AspectRatio;
 		OutView.ViewMatrix = CameraComponent->GetViewMatrix();
 		OutView.ProjectionMatrix = CameraComponent->GetProjectionMatrix(AspectRatio);
-		OutView.ViewProjectionMatrix = OutView.ProjectionMatrix * OutView.ViewMatrix;
 		OutView.ViewLocation = CameraComponent->GetWorldLocation();
 		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
 		const FCameraProjectionSettings& Projection =

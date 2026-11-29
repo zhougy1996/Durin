@@ -635,19 +635,26 @@ namespace
 		}
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
-		auto PrepareViewResources(Durin::FRHICommandListImmediate&, const Durin::FSceneViewRenderRequest& Request,
-			const Durin::FRenderResourcePreparation& Preparation) -> Durin::FRenderResourcePreparationProgress override
-		{
-			++PrepareCount;
-			Preparation.Complete_RenderThread(Request.View.ViewRect.Width == 64 ? Durin::ERenderResourcePreparationState::Ready
-				: Durin::ERenderResourcePreparationState::Pending);
-			return Preparation.GetProgress();
-		}
+		Durin::FMatrix PreparedClip{1.0};
+		Durin::FMatrix RenderedClip{1.0};
 		uint32 PrepareCount = 0;
 		uint32 RenderCount = 0;
-		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily&, Durin::FRHITexture&) -> Durin::FSceneViewFamilyResult override
+		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture&) -> Durin::FSceneViewFamilyResult override
 		{
+			const auto& View = Family.GetViews().front();
+			if (Family.GetViewPreparation)
+			{
+				const auto Preparation = Family.GetViewPreparation(0, View);
+				if (Preparation.NeedsPreparation())
+				{
+					++PrepareCount;
+					PreparedClip = View.ViewProjectionMatrix;
+					Preparation.Complete_RenderThread(View.UnconstrainedViewRect.Width == 64 ? Durin::ERenderResourcePreparationState::Ready
+						: Durin::ERenderResourcePreparationState::Pending);
+				}
+			}
 			++RenderCount;
+			RenderedClip = Family.GetViews().front().ViewProjectionMatrix;
 			return {.Result = Durin::ERenderViewResult::Success};
 		}
 
@@ -3265,16 +3272,11 @@ namespace Durin
 
 	TEST(FRendererSceneContractTests, InitOptionsAssignCameraToFamilyAndLeaveViewRectForInitViews)
 	{
-		FSceneView Camera;
-		Camera.ViewStateId = FSceneViewStateIdAccess::Make(1);
-		Camera.AspectRatioConstraint = 0.5f;
-		Camera.SetViewRectangle({0, 0, 64, 32});
-
 		FSceneViewFamily Left, Right;
 		FSceneViewInitOptions Options(Right);
 		Options.ViewState = FSceneViewStateIdAccess::Make(2);
 		Options.UnconstrainedViewRect = {17, 0, 17, 17};
-		Options.AspectRatioConstraint = Camera.AspectRatioConstraint;
+		Options.AspectRatioConstraint = 0.5f;
 		Options.ViewLocation = {4.0, 7.0, 2.0};
 		Options.ViewMatrix = Math::TranslationMatrix(-Options.ViewLocation);
 		Options.ProjectionMatrix[0][0] = 2.0;
@@ -3291,13 +3293,12 @@ namespace Durin
 		EXPECT_EQ(Submitted.ViewProjectionMatrix, Options.ProjectionMatrix * Options.ViewMatrix);
 		EXPECT_EQ(Submitted.UnconstrainedViewRect, Options.UnconstrainedViewRect);
 		EXPECT_EQ(Submitted.ViewRect, FSceneViewRect{});
-		EXPECT_EQ(Submitted.AspectRatioConstraint, Camera.AspectRatioConstraint);
+		EXPECT_EQ(Submitted.AspectRatioConstraint, Options.AspectRatioConstraint);
 		EXPECT_FALSE(Left.GetViews().front().ViewStateId.IsValid());
 		EXPECT_EQ(Left.GetViews().front().UnconstrainedViewRect, FSceneViewRect{});
-		EXPECT_EQ(Camera.ViewRect, (FSceneViewRect{24, 0, 16, 32}));
-		Camera.ViewProjectionMatrix = Options.ViewMatrix;
-		const FSceneView Capture{FSceneViewInitOptions(Left, Camera)};
-		EXPECT_EQ(Capture.ViewProjectionMatrix, Camera.ViewProjectionMatrix);
+		Options.ViewProjectionMatrixOverride = Options.ViewMatrix;
+		const FSceneView Capture(Options);
+		EXPECT_EQ(Capture.ViewProjectionMatrix, Options.ViewMatrix);
 		EXPECT_EQ(Capture.ViewRect, FSceneViewRect{});
 	}
 
@@ -3548,18 +3549,22 @@ TEST(FRendererSceneContractTests, ViewportPreparationNeverBlocksInteractiveRende
         FSceneViewRenderRequest Request;
         auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Viewport", 128, 64, EPixelFormat::RGBA16_FLOAT));
         Request.OutputTarget = Output.GetReference();
-        Request.View.ViewRect.Width = 64;
+        Request.ViewInitOptions.UnconstrainedViewRect = {0, 0, 64, 64};
+        const FMatrix CaptureClip = Math::TranslationMatrix(FVector3(4.0, 2.0, 1.0));
+        Request.ViewInitOptions.ViewProjectionMatrixOverride = CaptureClip;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
-        Request.View.ViewRect.Width = 128;
+        Request.ViewInitOptions.UnconstrainedViewRect.Width = 128;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
         EXPECT_EQ(Renderer.PrepareCount, 1u);
         EXPECT_EQ(Renderer.RenderCount, 2u);
-        Request.View.ViewRect.Width = 64;
+        EXPECT_EQ(Renderer.PreparedClip, CaptureClip);
+        EXPECT_EQ(Renderer.RenderedClip, CaptureClip);
+        Request.ViewInitOptions.UnconstrainedViewRect.Width = 64;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Renderer.RenderCount, 3u);
         Viewport->RequestResourcePreparation();
-        Request.View.ViewRect.Width = 128;
+        Request.ViewInitOptions.UnconstrainedViewRect.Width = 128;
         EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
         EXPECT_EQ(Renderer.PrepareCount, 2u);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Pending);

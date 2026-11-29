@@ -1072,7 +1072,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				Durin::FTextureRHIRef Target =
 					Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				ASSERT_NE(Target, nullptr);
-				Durin::FSceneView View;
+				Durin::FSceneViewInitOptions View;
 				View.ViewLocation = {Fixture.CameraTranslationX, 0.0, 0.0};
 				View.ViewMatrix = Durin::Math::TranslationMatrix(
 					Durin::FVector3(-Fixture.CameraTranslationX, 0.0, 0.0));
@@ -1096,9 +1096,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					View.ProjectionMatrix[2][2] = -1.0;
 					View.ProjectionMatrix[3][2] = 1.0;
 				}
-				View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-				View.ViewRect.Width = CaptureWidth;
-				View.ViewRect.Height = CaptureHeight;
+				View.UnconstrainedViewRect.Width = CaptureWidth;
+				View.UnconstrainedViewRect.Height = CaptureHeight;
 				View.Settings.Mode.RenderMode = Fixture.RenderMode;
 				View.Settings.PostProcess.bEnableFXAA = Fixture.bEnableFXAA;
 				View.Settings.Mode.VisibilityMode = Fixture.bCullCamera
@@ -1582,12 +1581,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		Light.Direction = {0.35, 0.2, -1.0}; Light.Intensity = 3; Light.bCastShadows = true;
 		PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(100), Light);
 		FlushRenderingCommands();
-		FSceneView View;
-		View.ViewStateId = State.GetId();
+		FSceneViewInitOptions View;
+		View.ViewState = State.GetId();
 		View.ProjectionMatrix[2][2] = -1.0;
 		View.ProjectionMatrix[3][2] = 1.0;
-		View.ViewProjectionMatrix = View.ProjectionMatrix;
-		View.ViewRect.Width = View.ViewRect.Height = 128;
+		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = 128;
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		View.Settings.DirectionalShadow.Resolution = 256;
 		bool ReceiverPresent = false, CasterPresent = false;
@@ -1602,7 +1600,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FByteBuffer Pixels;
 			CaptureReadyShadowFrame(Renderer, [&](FRHICommandListImmediate& Commands, const auto& RenderReady) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
-					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.ViewRect.Width, View.ViewRect.Height, EPixelFormat::SRGBA8_UNORM)
+					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				FRendererQualificationPolicy Policy;
 				Policy.GPUCullingFailure = CullingFailure;
@@ -1701,8 +1699,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		}
 
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
-			CheckDelayedOcclusionFeedback(Commands, *Scene, View);
-			CheckOcclusionHistoryBudget(Commands, *Scene, View);
+			FSceneView InitializedView(View);
+			InitializedView.SetViewRectangle(View.UnconstrainedViewRect);
+			CheckDelayedOcclusionFeedback(Commands, *Scene, InitializedView);
+			CheckOcclusionHistoryBudget(Commands, *Scene, InitializedView);
 		});
 		FlushRenderingCommands();
 
@@ -1794,8 +1794,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		});
 		Place(1, {0, 0.45, 0.7}, {0.9, 0.40, 1});
 		FlushRenderingCommands();
-		CheckChange("independent view", [&] { View.ViewStateId = OtherState.GetId(); });
-		View.ViewStateId = State.GetId();
+		CheckChange("independent view", [&] { View.ViewState = OtherState.GetId(); });
+		View.ViewState = State.GetId();
 		CheckChange("camera cut", [&] { View.bDiscardHistory = true; });
 		View.bDiscardHistory = false;
 		CheckChange("cut on a rejected submission", [&] {
@@ -1817,7 +1817,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		EXPECT_FALSE(ReceiverPresent);
 		View.ViewLocation.x += 0.05;
 		View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
-		View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 		EXPECT_FALSE(Frame().empty());
 		EXPECT_FALSE(ReceiverPresent);
 		const auto BeforeMotion = View;
@@ -1838,7 +1837,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		};
 		CheckChange("fast camera turn disoccludes the receiver", [&] {
 			View.ViewMatrix = MakeTransform({.RotationYDegrees = 75.0}) * BeforeMotion.ViewMatrix;
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 		});
 		CheckVisiblePlateau();
 		View = BeforeMotion;
@@ -1846,7 +1844,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		CheckChange("rebase camera and both primitives", [&] {
 			View.ViewLocation += Rebase;
 			View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 			Place(1, Rebase + FVector3(0, 0.45, 0.7), {0.9, 0.4, 1});
 			Place(2, Rebase + FVector3(0, 0.45, 0.35), {0.15, 0.07, 1});
 			FlushRenderingCommands();
@@ -1892,7 +1889,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		EXPECT_NE(CheckVisiblePlateau(), StraightSpline);
 		Place(2, {0, 0.45, 0.35}, {0.15, 0.07, 1});
 		FlushRenderingCommands();
-		CheckChange("output resize", [&] { View.ViewRect.Width = 160; });
+		CheckChange("output resize", [&] { View.UnconstrainedViewRect.Width = 160; });
 		CheckChange("fitted viewport", [&] { View.AspectRatioConstraint = 1.0f; });
 		CheckChange("depth convention", [&] { View.DepthConvention = ESceneDepthConvention::ReversedZ; });
 		View.DepthConvention = ESceneDepthConvention::ForwardZ;
@@ -2064,7 +2061,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 				for (size_t Frame = 0;
 					 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 				{
-					Durin::FSceneView View;
+					Durin::FSceneViewInitOptions View;
 					constexpr double NearClip = 1.0;
 					constexpr double FarClip = 300.0;
 					const double YScale = 1.0 / std::tan(
@@ -2077,9 +2074,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					View.ProjectionMatrix[3][2] =
 						-NearClip * FarClip / (FarClip - NearClip);
 					View.ProjectionMatrix[0][3] = 1.0;
-					View.ViewProjectionMatrix = View.ProjectionMatrix;
-					View.ViewRect.Width = 1920;
-					View.ViewRect.Height = 1080;
+					View.UnconstrainedViewRect.Width = 1920;
+					View.UnconstrainedViewRect.Height = 1080;
 					View.Settings.Mode.VisibilityMode =
 						Durin::EViewVisibilityMode::FrustumCullingDisabled;
 					View.Settings.DirectionalShadow.Candidate = Candidate;
@@ -2260,13 +2256,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 			auto State = Renderer.CreateViewState();
 			FlushRenderingCommands();
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
-				FSceneView View;
-				View.ViewStateId = State.GetId();
+				FSceneViewInitOptions View;
+				View.ViewState = State.GetId();
 				View.ProjectionMatrix[2][2] = -1;
 				View.ProjectionMatrix[3][2] = 1;
-				View.ViewProjectionMatrix = View.ProjectionMatrix;
-				View.ViewRect.Width = 1920;
-				View.ViewRect.Height = 1080;
+				View.UnconstrainedViewRect.Width = 1920;
+				View.UnconstrainedViewRect.Height = 1080;
 				View.MaterialTimeSeconds = 0;
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
 					"OcclusionTiming", 1920, 1080, EPixelFormat::SRGBA8_UNORM).SetFlags(
@@ -2288,7 +2283,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 					{
 						View.bDiscardHistory = Frame == 0 || Frame == 5;
 						View.ViewMatrix = Frame == 5 || Frame == 6 ? MakeTransform({.RotationYDegrees = 65}) : FMatrix(1);
-						View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 						BeginFrame();
 						ASSERT_EQ(Renderer.RenderView(Commands, {&Scene, View, Target, false, Options}), ERenderViewResult::Success);
 						FByteBuffer Pixels;
@@ -2506,7 +2500,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 				Durin::FTextureRHIRef Target =
 					Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				ASSERT_NE(Target, nullptr);
-				Durin::FSceneView View;
+				Durin::FSceneViewInitOptions View;
 				if (bPerspective)
 				{
 					// Look down world -Z while preserving world X/Y as screen X/Y.
@@ -2545,10 +2539,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 				}
 				View.ViewLocation.x = CameraTranslationX;
 				View.ViewMatrix[3][bPerspective ? 1 : 0] = -CameraTranslationX;
-				View.ViewProjectionMatrix =
-					View.ProjectionMatrix * View.ViewMatrix;
-				View.ViewRect.Width = CaptureWidth;
-				View.ViewRect.Height = CaptureHeight;
+				View.UnconstrainedViewRect.Width = CaptureWidth;
+				View.UnconstrainedViewRect.Height = CaptureHeight;
 				View.AspectRatioConstraint = AspectRatioConstraint;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;

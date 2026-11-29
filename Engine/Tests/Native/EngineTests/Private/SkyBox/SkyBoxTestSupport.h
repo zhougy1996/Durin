@@ -114,13 +114,13 @@ namespace
 		const Durin::FVector3& Location,
 		uint32 Width,
 		uint32 Height
-	) -> Durin::FSceneView
+	) -> Durin::FSceneViewInitOptions
 	{
-		Durin::FSceneView View;
+		Durin::FSceneViewInitOptions View;
 		View.ViewLocation = Location;
-		View.ViewProjectionMatrix = MakePrincipalAxisViewMatrix(Direction, Location);
-		View.ViewRect.Width = Width;
-		View.ViewRect.Height = Height;
+		View.ViewProjectionMatrixOverride = MakePrincipalAxisViewMatrix(Direction, Location);
+		View.UnconstrainedViewRect.Width = Width;
+		View.UnconstrainedViewRect.Height = Height;
 		return View;
 	}
 

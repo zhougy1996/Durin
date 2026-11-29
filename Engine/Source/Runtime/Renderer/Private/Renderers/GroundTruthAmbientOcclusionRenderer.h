@@ -172,8 +172,9 @@ namespace Durin
 			const FSceneView& View) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
+		// With a warmup observer, also request unused variants and report their aggregate readiness separately.
 		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}) -> bool;
+			FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}, bool* OutAllVariantsReady = nullptr) -> bool;
 	private:
 		auto EnsureGeometry_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 

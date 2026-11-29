@@ -70,9 +70,9 @@ public:
 			return View;
 		}
 
-		auto MakeSceneCloudView(uint32 Width, uint32 Height) -> FSceneView
+		auto MakeSceneCloudView(uint32 Width, uint32 Height) -> FSceneViewInitOptions
 		{
-			FSceneView View;
+			FSceneViewInitOptions View;
 			View.ViewLocation = {0.0, 0.0, 2500.0};
 			const FVector3 Forward =
 				Math::Normalize(FVector3(1.0, 0.0, 0.1));
@@ -81,9 +81,8 @@ public:
 				60.0, static_cast<double>(Width) / Height, 0.1, 500000.0,
 				ESceneDepthConvention::ReversedZ, View.ProjectionMatrix
 			));
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewRect.Width = Width;
-			View.ViewRect.Height = Height;
+			View.UnconstrainedViewRect.Width = Width;
+			View.UnconstrainedViewRect.Height = Height;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.05f, 0.08f, 0.12f, 1.0f};
 			return View;

@@ -38,7 +38,11 @@ by value, so a queued copy or move preserves membership. A single view with a ze
 fills the acquired target. Explicit rectangles must fit the target and be
 disjoint. Persistent view identities must be distinct.
 A viewport client can implement `CalcSceneViewFamily` to supply split views.
-The default viewport builder uses the existing client or active camera.
+For a single view, the engine binds initialization options to the destination family and viewport state. The client fills the camera through `CalcSceneViewInitOptions`, or the engine fills it from the active camera.
+
+Synchronous `RenderView` and `PrepareViewResources` take the same camera initialization options.
+Each call binds them to a single-view family. A capture can set `ViewProjectionMatrixOverride`
+when it supplies its own world-to-clip transform. During viewport rendering, `InitViews` asks the viewport for each view’s preparation handle after validating the full layout. It warms pending resources on that view’s `FViewInfo`, using the shared output and its assigned rectangle.
 
 The render thread acquires the output once and executes one RDG for the family.
 The family allocates one HDR scene-color texture and one depth texture at the
@@ -388,7 +392,7 @@ thread fence before publishing the texture; an unchanged extent does not wait.
 This preserves same-frame sizing without a GPU-idle flush or concurrent access
 to an open buffer lock on the immediate command list.
 
-The Level Editor finalizes one scene-view snapshot after all of its panels have submitted UI for the logic frame. Matrix construction is independent from editor-overlay generation: navigation, gizmo interaction, projection, and picking use the lightweight view, while component visualizers traverse the level once to populate the final render snapshot. `FLevelEditorViewportClient::CalcSceneView()` reuses that snapshot when the renderer requests the same frame and quantized extent. Hover and visualization picking use the previous rendered collector with current matrices, matching the image on which the input occurred; weak object handles make cached hits harmless after object retirement. Hover color is stored on visualization primitives and resolved during composition, so changing hover does not rerun component visualizers.
+The Level Editor prepares camera parameters and overlay submissions after all of its panels have submitted UI for the logic frame. Matrix construction is independent from editor-overlay generation: navigation, gizmo interaction, projection, and picking use the lightweight view, while component visualizers traverse the level once to populate the overlay submission. `FLevelEditorViewportClient::CalcSceneViewInitOptions()` reuses those prepared inputs when the renderer requests the same frame and quantized extent. Hover and visualization picking use the previous rendered collector with current matrices, matching the image on which the input occurred; weak object handles make cached hits harmless after object retirement. Hover color is stored on visualization primitives and resolved during composition, so changing hover does not rerun component visualizers.
 
 ### Viewport Rendering Statistics
 

@@ -28,6 +28,7 @@
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/FileHelper.h"
+#include "Rendering/PrimitiveSceneProxy.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneViewState.h"
@@ -45,6 +46,14 @@ namespace
 	{
 		GHybridSkyTelemetry = Telemetry;
 	}
+
+	// A visible dynamic proxy sees each main-view collection, including preparation retries.
+	struct FCollectionProbe final : Durin::FPrimitiveSceneProxy
+	{
+		mutable size_t Collections = 0;
+		auto GetLocalBounds() const -> Durin::FBox override { return Durin::FBox(Durin::FVector3(-10), Durin::FVector3(10)); }
+		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; }
+	};
 
 	class FSkyValidationFrame final
 	{
@@ -66,7 +75,7 @@ namespace
 
 	// The host pumps loading frames; render commands never wait for shader compilation.
 	auto RenderPreparedSkyView(Durin::FRendererModule& Renderer, Durin::FScene& Scene,
-		const Durin::FSceneView& View, const Durin::FTextureRHIRef& Color,
+		const Durin::FSceneViewInitOptions& View, const Durin::FTextureRHIRef& Color,
 		const Durin::FSceneViewRenderOptions& Options, Durin::FSceneViewStatistics* Statistics,
 		const std::function<void(Durin::FRHICommandListImmediate&)>& AfterDraw,
 		bool bCaptureTelemetry = false) -> Durin::ERenderViewResult
@@ -441,10 +450,17 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 	Durin::FlushRenderingCommands();
 	auto ValidateViews = [&]() {
 		if (!Result->bSucceeded) return;
-		auto RenderWithOptions = [&](const Durin::FSceneView& View, Durin::FByteBuffer& OutPixels,
+		auto MakePerspectiveCamera = [](const Durin::FVector3& Direction, const Durin::FVector3& Location) {
+			Durin::FSceneViewInitOptions Camera;
+			Camera.ViewLocation = Location;
+			Camera.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, Location);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+			return Camera;
+		};
+		auto RenderWithOptions = [&](const Durin::FSceneViewInitOptions& View, Durin::FByteBuffer& OutPixels,
 			const Durin::FSceneViewRenderOptions& Options,
 			Durin::ERenderMode RenderMode = Durin::ERenderMode::Unlit, bool bCaptureTelemetry = false, Durin::FSceneViewStatistics* OutStatistics = nullptr) {
-			Durin::FSceneView RenderView = View;
+			Durin::FSceneViewInitOptions RenderView = View;
 			// Standalone reference images use the entire validation texture.
 			RenderView.UnconstrainedViewRect = {};
 			RenderView.Settings.Mode.RenderMode = RenderMode;
@@ -479,7 +495,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			}
 			return true;
 		};
-		auto Render = [&](const Durin::FSceneView& View,
+		auto Render = [&](const Durin::FSceneViewInitOptions& View,
 						  Durin::FByteBuffer& OutPixels) {
 			return RenderWithOptions(View, OutPixels, {});
 		};
@@ -531,11 +547,12 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				return Color;
 			};
-			Single.PrepareView = [&](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest& Request) {
+			Single.GetViewPreparation = [&](size_t Index, const FSceneView& View) {
 				++Prepares;
 				EXPECT_EQ(Index, 0u);
-				EXPECT_EQ(Request.View.ViewStateId, ViewStateId);
-				EXPECT_EQ(Request.View.UnconstrainedViewRect, (FSceneViewRect{0, 0, 17, 17}));
+				EXPECT_EQ(View.ViewStateId, ViewStateId);
+				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{0, 0, 17, 17}));
+				return FRenderResourcePreparation{};
 			};
 			Single.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Finishes;
@@ -559,7 +576,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			Invalid.GetViews()[0].UnconstrainedViewRect = {0, 0, 8, 17};
 			Invalid.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
 			uint32 InvalidPrepares = 0, InvalidFinishes = 0;
-			Invalid.PrepareView = [&](FRHICommandListImmediate&, size_t, const FSceneViewRenderRequest&) { ++InvalidPrepares; };
+			Invalid.GetViewPreparation = [&](size_t, const FSceneView&) { ++InvalidPrepares; return FRenderResourcePreparation{}; };
 			Invalid.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
 				++InvalidFinishes;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
@@ -573,12 +590,14 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			EXPECT_EQ(InvalidPrepares, 0u);
 			EXPECT_EQ(InvalidFinishes, 3u);
 
-			Family.PrepareView = [&, RightState = OtherState.GetId()](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest& Request) {
-				EXPECT_EQ(Request.View.ViewStateId, Index == 0 ? ViewStateId : RightState);
+			std::array<FRenderResourcePreparation, 2> Preparations;
+			Family.GetViewPreparation = [&, RightState = OtherState.GetId()](size_t Index, const FSceneView& View) {
+				EXPECT_EQ(View.ViewStateId, Index == 0 ? ViewStateId : RightState);
 				const uint32 X = 17u * uint32(Index);
-				EXPECT_EQ(Request.View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
-				const bool bConstrained = Request.View.AspectRatioConstraint == 0.5f;
-				EXPECT_EQ(Request.View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
+				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
+				const bool bConstrained = View.AspectRatioConstraint == 0.5f;
+				EXPECT_EQ(View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
+				return Preparations[Index];
 			};
 			size_t Completions = 0;
 			FByteBuffer SplitPixels;
@@ -666,20 +685,17 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 						std::span(Result->PrincipalAxes[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
 
 			// A depth-tested overlay in the right rectangle must match its standalone render.
-			auto& GridView = Family.GetViews()[1];
-			GridView = MakePrincipalAxisView({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0}, 17, 17);
+			auto GridView = MakePerspectiveCamera({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0});
 			GridView.UnconstrainedViewRect = {17, 0, 17, 17};
-			GridView.ViewStateId = OtherState.GetId();
+			GridView.ViewState = OtherState.GetId();
 			GridView.Settings.Mode.RenderMode = ERenderMode::Unlit;
 
-			GridView.ViewMatrix = GridView.ViewProjectionMatrix;
-			GridView.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
-			GridView.ViewProjectionMatrix = GridView.ProjectionMatrix * GridView.ViewMatrix;
 			FByteBuffer Plain, WithGrid;
 			ASSERT_TRUE(Render(GridView, Plain));
 			GridView.EditorGrid.bVisible = true;
 			ASSERT_TRUE(Render(GridView, WithGrid));
 			EXPECT_NE(WithGrid, Plain);
+			Family.GetViews()[1] = FSceneView(GridView);
 			Renderer.BeginRenderingViewFamily(Family);
 			FlushRenderingCommands();
 			EXPECT_EQ(Completions, 2u);
@@ -700,9 +716,10 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			GridView.DepthConvention = ESceneDepthConvention::ReversedZ;
 			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 0.5, GridView.NearClipDistance,
 				GridView.FarClipDistance, GridView.DepthConvention, GridView.ProjectionMatrix));
-			GridView.ViewProjectionMatrix = GridView.ProjectionMatrix * GridView.ViewMatrix;
+
 			FByteBuffer Hybrid;
 			ASSERT_TRUE(RenderWithOptions(GridView, Hybrid, Family.Options, ERenderMode::Lit));
+			Family.GetViews()[1] = FSceneView(GridView);
 			Renderer.BeginRenderingViewFamily(Family);
 			FlushRenderingCommands();
 			ASSERT_EQ(Completions, 3u);
@@ -727,40 +744,89 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto* SplitLight = PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(4), Sun);
 			ASSERT_NE(SplitLight, nullptr);
 			std::array<FByteBuffer, 2> References;
+			std::array<FSceneViewInitOptions, 2> Cameras;
 			for (size_t Eye = 0; Eye < 2; ++Eye)
 			{
-				auto& Camera = Family.GetViews()[Eye];
-				const auto State = Camera.ViewStateId;
-				Camera = MakePrincipalAxisView(Directions[4], FVector3(Eye * 0.25, 0, 0), 17, 17);
+				const auto State = Family.GetViews()[Eye].ViewStateId;
+				auto& Camera = Cameras[Eye];
+				Camera = MakePerspectiveCamera(Directions[4], FVector3(Eye * 0.25, 0, 0));
 				Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
-				Camera.ViewMatrix = Camera.ViewProjectionMatrix;
-				Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
-				Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
-				Camera.ViewStateId = State;
+
+				Camera.ViewState = State;
 				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
+				Family.GetViews()[Eye] = FSceneView(Camera);
 				FSceneViewStatistics Stats;
 				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, false, &Stats));
 				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
 			}
 			EXPECT_NE(References[0], References[1]);
-			Renderer.BeginRenderingViewFamily(Family);
-			FlushRenderingCommands();
-			ASSERT_EQ(Completions, 4u);
+			auto Probe = std::make_unique<FCollectionProbe>();
+			const auto* CollectionProbe = Probe.get();
+			const FPrimitiveComponentId ProbeId(5);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, ProbeId, std::move(Probe), FMatrix(1));
+			for (auto& Preparation : Preparations) Preparation = FRenderResourcePreparation::Create();
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			size_t ExpectedCompletions = Completions;
+			size_t ExpectedCollections = 0;
+			const auto GetPreparation = Family.GetViewPreparation;
+			bool bWithholdLeftTriangle = true;
+			std::optional<FScopedRendererQualificationPolicy> PendingLeft;
+			Family.GetViewPreparation = [&](size_t Index, const FSceneView& View) {
+				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections + Index);
+				if (Index == 0 && bWithholdLeftTriangle)
+					PendingLeft.emplace(FRendererQualificationPolicy{.PendingPrimitive = SplitTriangle.Value});
+				else PendingLeft.reset();
+				return GetPreparation(Index, View);
+			};
+			do
+			{
+				Renderer.BeginRenderingViewFamily(Family);
+				FlushRenderingCommands();
+				ASSERT_EQ(Completions, ++ExpectedCompletions);
+				ExpectedCollections += Family.GetViews().size();
+				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
+				if (bWithholdLeftTriangle)
+				{
+					EXPECT_TRUE(Preparations[0].NeedsPreparation());
+					EXPECT_FALSE(Preparations[1].NeedsPreparation());
+					ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+					bool bLeftChanged = false;
+					for (size_t Row = 0; Row < 17; ++Row)
+					{
+						bLeftChanged |= !std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
+							std::span(References[0]).subspan(Row * 17 * 4, 17 * 4));
+						EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+							std::span(References[1]).subspan(Row * 17 * 4, 17 * 4)));
+					}
+					EXPECT_TRUE(bLeftChanged);
+					bWithholdLeftTriangle = false;
+				}
+			} while (std::ranges::any_of(Preparations, [](const auto& Handle) {
+				return Handle.GetProgress().State == ERenderResourcePreparationState::Pending;
+			}) && std::chrono::steady_clock::now() < Deadline);
+			for (const auto& Handle : Preparations)
+			{
+				const auto Progress = Handle.GetProgress();
+				ASSERT_EQ(Progress.State, ERenderResourcePreparationState::Ready);
+				EXPECT_GT(Progress.PipelineRequests, 0u);
+			}
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
 			for (size_t Row = 0; Row < 17; ++Row)
 				for (size_t Eye = 0; Eye < 2; ++Eye)
 					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
 						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
 			FByteBuffer WithoutLight;
-			ASSERT_TRUE(RenderWithOptions(Family.GetViews()[1], WithoutLight, Family.Options, ERenderMode::Lit));
+			ASSERT_TRUE(RenderWithOptions(Cameras[1], WithoutLight, Family.Options, ERenderMode::Lit));
 			EXPECT_NE(WithoutLight, References[1]);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
 			Family.GetViews()[0] = OriginalLeft;
 
 			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
-			Family.PrepareView = [&](FRHICommandListImmediate&, size_t Index, const FSceneViewRenderRequest&) {
+			Family.GetViewPreparation = [&](size_t Index, const FSceneView&) {
 				if (Index == 1) InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::Forward});
+				return FRenderResourcePreparation{};
 			};
 			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
 			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);
@@ -777,15 +843,15 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			};
 			Renderer.BeginRenderingViewFamily(std::move(Family));
 			FlushRenderingCommands();
-			EXPECT_EQ(Completions, 5u);
+			EXPECT_EQ(Completions, ExpectedCompletions + 1);
 		}
-		Durin::FSceneView StatefulView =
+		Durin::FSceneViewInitOptions StatefulView =
 			MakePrincipalAxisView(Directions[0], {}, 17, 17);
-		StatefulView.ViewStateId = ViewStateId;
+		StatefulView.ViewState = ViewStateId;
 		if (!Render(StatefulView, Result->StatefulNoConsumer)) return;
-		Durin::FSceneView StaleStateView =
+		Durin::FSceneViewInitOptions StaleStateView =
 			MakePrincipalAxisView(Directions[0], {}, 17, 17);
-		StaleStateView.ViewStateId = StaleViewStateId;
+		StaleStateView.ViewState = StaleViewStateId;
 		if (!Render(StaleStateView, Result->StaleStateNoConsumer)) return;
 		constexpr double EdgeOffset = 0.02;
 		if (!Render(MakePrincipalAxisView({-1.0, EdgeOffset, 0.0}, {}, 17, 17), Result->LongitudeSeam[0])) return;
@@ -793,10 +859,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		if (!Render(MakePrincipalAxisView({1.0, 1.0 - EdgeOffset, 0.0}, {}, 17, 17), Result->FaceBoundary[0])) return;
 		if (!Render(MakePrincipalAxisView({1.0 - EdgeOffset, 1.0, 0.0}, {}, 17, 17), Result->FaceBoundary[1])) return;
 		if (!Render(MakePrincipalAxisView(Directions[0], {1.e9 + 19.0, -1.e9 - 7.0, 4.0}, 17, 17), Result->Translated)) return;
-		auto Perspective = MakePrincipalAxisView(Directions[0], {}, 17, 17);
-		Perspective.ViewMatrix = Perspective.ViewProjectionMatrix;
-		Perspective.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
-		Perspective.ViewProjectionMatrix = Perspective.ProjectionMatrix * Perspective.ViewMatrix;
+		auto Perspective = MakePerspectiveCamera(Directions[0], {});
 		if (!Render(Perspective, Result->Perspective)) return;
 
 		Durin::FViewEnvironmentOverride RotatedSky;
@@ -901,21 +964,21 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Samples)), CaptureDirectory / "draw.csv"));
 		}
 		Environment = RotatedSky;
-		Durin::FSceneView LetterboxView = MakePrincipalAxisView(Directions[0], {}, 17, 17);
+		Durin::FSceneViewInitOptions LetterboxView = MakePrincipalAxisView(Directions[0], {}, 17, 17);
 		LetterboxView.AspectRatioConstraint = 0.5f;
 		if (!Render(LetterboxView, Result->Letterboxed)) return;
-		LetterboxView.ViewStateId = ViewStateId;
+		LetterboxView.ViewState = ViewStateId;
 		if (!Render(
 				LetterboxView,
 				Result->StatefulLetterboxedNoConsumer)) return;
 
 		RotatedSky.Rotation = glm::identity<Durin::FQuat>();
 		Environment = RotatedSky;
-		const Durin::FSceneView HybridSkyView =
+		const Durin::FSceneViewInitOptions HybridSkyView =
 			MakePrincipalAxisView(Directions[4], {}, 17, 17);
 		if (!RenderWithOptions(HybridSkyView, Result->ForwardLitSky, {}, Durin::ERenderMode::Lit)) return;
-		Durin::FSceneView StatefulHybridSkyView = HybridSkyView;
-		StatefulHybridSkyView.ViewStateId = ViewStateId;
+		Durin::FSceneViewInitOptions StatefulHybridSkyView = HybridSkyView;
+		StatefulHybridSkyView.ViewState = ViewStateId;
 		if (!RenderWithOptions(
 				StatefulHybridSkyView, Result->StatefulLitNoConsumer,
 				{}, Durin::ERenderMode::Lit)) return;
@@ -998,7 +1061,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			EditorView.DepthConvention = ESceneDepthConvention::ReversedZ;
 			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 1.0,
 				EditorView.NearClipDistance, EditorView.FarClipDistance, EditorView.DepthConvention, EditorView.ProjectionMatrix));
-			EditorView.ViewProjectionMatrix = EditorView.ProjectionMatrix * EditorView.ViewMatrix;
 			FByteBuffer MaterialPixels, EditorPixels;
 			const bool MaterialDrawn = Render(Perspective, MaterialPixels)
 				&& RenderWithOptions(EditorView, EditorPixels, {}, ERenderMode::Lit);
@@ -1032,10 +1094,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			FByteBuffer East, West;
 			auto EastView = Perspective;
 			auto WestView = Perspective;
-			EastView.ViewMatrix = MakePrincipalAxisView(Directions[2], {}, 17, 17).ViewProjectionMatrix;
-			WestView.ViewMatrix = MakePrincipalAxisView(Directions[3], {}, 17, 17).ViewProjectionMatrix;
-			EastView.ViewProjectionMatrix = EastView.ProjectionMatrix * EastView.ViewMatrix;
-			WestView.ViewProjectionMatrix = WestView.ProjectionMatrix * WestView.ViewMatrix;
+			EastView.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[2], {});
+			WestView.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[3], {});
 			const bool DrewUV = Render(EastView, East) && Render(WestView, West);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 			FlushRenderingCommands();

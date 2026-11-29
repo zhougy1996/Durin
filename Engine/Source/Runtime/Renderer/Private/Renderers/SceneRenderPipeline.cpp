@@ -56,9 +56,9 @@ namespace Durin
 	};
 
 	auto FSceneRenderer::PrepareSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FSceneViewStatistics* OutStatistics) -> ERenderViewResult
+		FSceneViewStatistics* OutStatistics, std::vector<std::shared_ptr<FPipelineState>>* Requests,
+		ERenderViewResult& WarmupResult) -> ERenderViewResult
 	{
-		const auto& Options = ViewInfo.Logical.Options;
 		const bool bPrepareOnly = PreparationRequests != nullptr;
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "RenderView",
 			GRenderFrameCounterRenderThread <= 5 ? 0.0 : 20.0);
@@ -82,10 +82,14 @@ namespace Durin
 		{
 			// Material resolution belongs to logical collection, before the resource
 			// stages. Preserve its pending result with the same preparation batch.
-			FRenderPipelinePreparationBatch Batch(bPrepareOnly);
+			FRenderPipelinePreparationBatch Batch(Requests != nullptr);
 			Preparation = PrepareView_RenderThread(CommandList, ViewInfo, bPrepareOnly);
-			if (bPrepareOnly && PreparationRequests) Batch.CollectRequests(*PreparationRequests);
-			if (bPrepareOnly && Batch.HasResourcePending()) return ERenderViewResult::RendererResourcesPending;
+			if (Requests) Batch.CollectRequests(*Requests);
+			if (Requests && Batch.HasResourcePending())
+			{
+				WarmupResult = ERenderViewResult::RendererResourcesPending;
+				if (bPrepareOnly) return WarmupResult;
+			}
 		}
 		if (!Preparation) return Preparation.error();
 		ViewInfo.Logical.PreparedView = std::move(*Preparation);
@@ -95,13 +99,33 @@ namespace Durin
 		if ((ViewInfo.Features.RequiresProductionDeferred() ? !Settings.bHybrid : !Settings.bForward)
 			|| ((ViewInfo.Features.RequiresDeferredInputs() || ViewInfo.Features.GBuffer.IsEnabled()) && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
+		// A stage can admit a partial draw while its preparation handle still needs a retry.
+		const auto ResolveStage = [&](auto Stage) {
+			FRenderPipelinePreparationBatch Batch(Requests != nullptr);
+			bool bComplete = true;
+			auto Result = (this->*Stage)(CommandList, ViewInfo, bComplete);
+			const bool bPending = Batch.HasPending();
+			if (Result != ERenderViewResult::Success && bPending)
+				Result = ERenderViewResult::RendererResourcesPending;
+			if (Requests)
+			{
+				Batch.CollectRequests(*Requests);
+				if (WarmupResult == ERenderViewResult::Success)
+				{
+					if (Batch.HasResourcePending() || (!bComplete && bPending))
+						WarmupResult = ERenderViewResult::RendererResourcesPending;
+					else if (!bComplete) WarmupResult = ERenderViewResult::RendererResourcesUnavailable;
+					else WarmupResult = Result;
+				}
+				if (bPrepareOnly) return WarmupResult;
+			}
+			return Result;
+		};
 		Timings.Next("PrepareViewResources");
-		const auto ResourceResult = ResolvePipelineStage_RenderThread(CommandList, ViewInfo,
-			&FSceneRenderer::PrepareViewResources_RenderThread, bPrepareOnly);
+		const auto ResourceResult = ResolveStage(&FSceneRenderer::PrepareViewResources_RenderThread);
 		if (ResourceResult != ERenderViewResult::Success) return ResourceResult;
 		Timings.Next("ResolveSceneResources");
-		const auto ResolutionResult = ResolvePipelineStage_RenderThread(CommandList, ViewInfo,
-			&FSceneRenderer::ResolveSceneRenderResources_RenderThread, bPrepareOnly);
+		const auto ResolutionResult = ResolveStage(&FSceneRenderer::ResolveSceneRenderResources_RenderThread);
 		if (ResolutionResult != ERenderViewResult::Success) return ResolutionResult;
 		Timings.Next("ViewState");
 		SelectViewState_RenderThread(ViewInfo);
@@ -117,7 +141,8 @@ namespace Durin
 					Primitive && Primitive->PrimitiveId.Value == *Qualification.PendingPrimitive)
 					ViewInfo.Resolved.Scene.Receiver.StaticMeshes.Draws[Draw.ResolvedIndex].bReady = false;
 			}
-			if (bPrepareOnly) return ERenderViewResult::RendererResourcesPending;
+			if (WarmupResult == ERenderViewResult::Success) WarmupResult = ERenderViewResult::RendererResourcesPending;
+			if (bPrepareOnly) return WarmupResult;
 		}
 		if (Qualification.PendingShadowPrimitive && ViewInfo.Resolved.Scene.DirectionalShadow)
 		{
@@ -133,14 +158,19 @@ namespace Durin
 						Resolved.Draws[Draw.ResolvedIndex].bReady = false;
 				}
 			}
-			if (bPrepareOnly) return ERenderViewResult::RendererResourcesPending;
+			if (WarmupResult == ERenderViewResult::Success) WarmupResult = ERenderViewResult::RendererResourcesPending;
+			if (bPrepareOnly) return WarmupResult;
 		}
 		Timings.Next("PrepareFeatureResources");
-		const auto FeatureResult = ResolvePipelineStage_RenderThread(CommandList, ViewInfo,
-			&FSceneRenderer::PrepareFeatureResources_RenderThread, bPrepareOnly);
-		if (FeatureResult != ERenderViewResult::Success) return FeatureResult;
-		if (bPrepareOnly) return ERenderViewResult::Success;
-		Timings.Next("SetupMeshDrawCommands");
+		return ResolveStage(&FSceneRenderer::PrepareFeatureResources_RenderThread);
+	}
+
+	auto FSceneRenderer::SetupMeshDrawCommands(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
+		const auto& Qualification = ViewInfo.Logical.Qualification;
+		const auto& Options = ViewInfo.Logical.Options;
+		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& ViewPlan = *ViewInfo.Logical.PreparedView;
 		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
 			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
@@ -193,7 +223,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderer::InitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FRDGCapture* Capture, FHistoryCandidates& Histories) -> ERenderViewResult
+		FHistoryCandidates& Histories) -> ERenderViewResult
 	{
 		const FSceneViewRect FullRect{0, 0, Output.GetSizeX(), Output.GetSizeY()};
 		// Validate the complete layout before callbacks or temporal history are touched.
@@ -221,16 +251,24 @@ namespace Durin
 		{
 			auto& View = Views[Index];
 			auto* Statistics = Family.bCollectStatistics ? &Result.Statistics[Index] : nullptr;
-			if (Family.PrepareView) Family.PrepareView(Commands, Index, {.Scene = View.Logical.Scene, .View = View, .OutputTarget = &Output,
-				.bPresentOutput = Family.bPresentOutput, .Options = Family.Options, .Statistics = Statistics, .Capture = Capture});
+			const auto Handle = !PreparationRequests && Family.GetViewPreparation
+				? Family.GetViewPreparation(Index, View) : FRenderResourcePreparation{};
+			std::vector<std::shared_ptr<FPipelineState>> ViewRequests;
+			auto* Requests = Handle.NeedsPreparation() ? &ViewRequests : PreparationRequests;
+			auto WarmupResult = ERenderViewResult::Success;
 
 			// A cut belongs to the view stream even when this draw exits before collection.
 			if (!PreparationRequests && View.bDiscardHistory)
 				if (auto* State = Service.ViewStates.Find(View.ViewStateId))
 					State->HZBOcclusionTester.Invalidate();
-			const auto Outcome = PrepareSubmission(Commands, View, Statistics);
+			const auto Outcome = PrepareSubmission(Commands, View, Statistics, Requests, WarmupResult);
+			if (Requests == &ViewRequests)
+				Service.CompleteViewPreparation(View.Logical.Scene, Handle,
+					WarmupResult == ERenderViewResult::Success ? Outcome : WarmupResult, std::move(ViewRequests));
 			if (Outcome != ERenderViewResult::Success) return Outcome;
 			if (PreparationRequests) continue;
+			const auto DrawSetup = SetupMeshDrawCommands(Commands, View);
+			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
 			Histories.InitializedViews = std::span(Views).first(Index + 1);
 			BeginTemporalState_RenderThread(View);
 		}
@@ -243,14 +281,14 @@ namespace Durin
 		FPreparedShaderMapScope ShaderScope(true);
 		FSceneViewFamilyResult Result;
 		if (Family.bCollectStatistics) Result.Statistics.resize(Views.size());
-		auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
 		FHistoryCandidates Histories;
-		const auto Initialized = InitViews(Commands, Result, Capture.get(), Histories);
+		const auto Initialized = InitViews(Commands, Result, Histories);
 		if (Initialized != ERenderViewResult::Success || PreparationRequests) return {.Result = Initialized};
 		FRDGBuilder Graph;
 		if (!Render(Graph, Commands))
 			return {.Result = ERenderViewResult::RendererResourcesUnavailable};
+		auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 		const bool Executed = ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
 		for (const auto& View : Views)
 			if (View.Resolved.GPUSceneDynamicContext) View.Resolved.GPUSceneDynamicContext->RegisterGraphUse(Graph);
@@ -284,20 +322,7 @@ namespace Durin
 		Result.Result = ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::ResolvePipelineStage_RenderThread(
-		FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FResourcePreparationStage Stage, bool bPrepareOnly) -> ERenderViewResult
-	{
-		FRenderPipelinePreparationBatch Batch(bPrepareOnly);
-		const auto Result = (this->*Stage)(CommandList, ViewInfo, bPrepareOnly);
-		if (bPrepareOnly && PreparationRequests) Batch.CollectRequests(*PreparationRequests);
-		if ((bPrepareOnly && Batch.HasResourcePending())
-			|| (Result != ERenderViewResult::Success && FRenderPipelinePreparationBatch::HasPending()))
-			return ERenderViewResult::RendererResourcesPending;
-		return Result;
-	}
-
-	auto FSceneRenderer::PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool bPrepareOnly) -> ERenderViewResult
+	auto FSceneRenderer::PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool&) -> ERenderViewResult
 	{
 		auto* Scene = ViewInfo.Logical.Scene;
 		const auto& Options = ViewInfo.Logical.Options;
@@ -384,8 +409,10 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool bPrepareOnly) -> ERenderViewResult
+	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult
 	{
+		const bool bPrepareOnly = PreparationRequests != nullptr;
+		const bool bPrecache = FRenderPipelinePreparationBatch::ShouldPrecachePipelines();
 		auto* OutputTarget = ViewInfo.Logical.OutputTarget;
 		const auto Width = ViewInfo.Logical.Width;
 		const auto Height = ViewInfo.Logical.Height;
@@ -439,8 +466,8 @@ namespace Durin
 				&& !StaticMeshRenderer.PrepareHybridRetainedResources_RenderThread(
 						PreparedView.Receiver.StaticMeshes,
 						ResolvedSceneResources.Receiver.StaticMeshes
-					) && bPrepareOnly)
-				return ERenderViewResult::RendererResourcesUnavailable;
+					))
+				bComplete = false;
 			if (bWantsProductionDeferred)
 			{
 				const auto& Meshes = PreparedView.Receiver.StaticMeshes;
@@ -542,13 +569,13 @@ namespace Durin
 			{
 				FeaturePlan.GBuffer.InstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
 					? EInstanceCullingMode::Unsupported
-					: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrepareOnly)
+					: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrecache)
 						? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
 			}
 			if (FeaturePlan.GBuffer.IsEnabled())
-				FixedPipelinesReady = StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
+				bComplete &= StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
 					Service.GBufferRenderer, PreparedView.Receiver.StaticMeshes,
-					ResolvedSceneResources.Receiver.StaticMeshes) || !bPrepareOnly;
+					ResolvedSceneResources.Receiver.StaticMeshes);
 			std::vector<RendererPrivate::FStaticMeshCommandBuildRequest> CacheRequests;
 			RendererPrivate::FMeshDrawCommandBindingCache BindingCache;
 			if (FixedPipelinesReady)
@@ -559,45 +586,52 @@ namespace Durin
 			if (FixedPipelinesReady && !CacheRequests.empty())
 				FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*ViewInfo.Logical.Scene, CacheRequests, BindingCache);
 			if (FixedPipelinesReady)
-				FixedPipelinesReady = StaticMeshRenderer.PrepareBindings_RenderThread(
+				bComplete &= StaticMeshRenderer.PrepareBindings_RenderThread(
 					CommandList, BindingCache, PreparedView.Receiver.StaticMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes, ResolvedSceneResources.Lighting.UniformBuffer, false,
-				ResolvedSceneResources.Lighting.GetLocalRange()) || !bPrepareOnly;
+					ResolvedSceneResources.Lighting.GetLocalRange());
+			if (bPrecache && !std::ranges::all_of(ResolvedSceneResources.Receiver.StaticMeshes.Draws, &FResolvedMeshDrawRecord::bReady))
+				bComplete = false;
 			if (FeaturePlan.Deferred.IsEnabled())
-				FixedPipelinesReady = Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
-					bPrepareOnly || bWantsProductionDeferred, bPrepareOnly || FeaturePlan.RequiresIsolatedDeferred()) && FixedPipelinesReady;
-			if (FeaturePlan.AmbientOcclusion.IsEnabled()
-				&& (IsPreparationPending(EScenePreparationPending::AmbientOcclusion)
-					|| !Service.GroundTruthAmbientOcclusionRenderer.EnsureResources_RenderThread(CommandList,
-					bPrepareOnly ? std::nullopt : std::optional{FeaturePlan.AmbientOcclusion.Quality})))
 			{
-				if (bPrepareOnly) FixedPipelinesReady = false;
-				else FeaturePlan.AmbientOcclusion.Purposes = ESceneFeaturePurpose::None;
+				bool bAllVariantsReady = true;
+				FixedPipelinesReady &= Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
+					bWantsProductionDeferred, FeaturePlan.RequiresIsolatedDeferred(), bPrecache ? &bAllVariantsReady : nullptr);
+				bComplete &= bAllVariantsReady;
+			}
+			if (FeaturePlan.AmbientOcclusion.IsEnabled())
+			{
+				bool bAllVariantsReady = true;
+				if (IsPreparationPending(EScenePreparationPending::AmbientOcclusion)
+					|| !Service.GroundTruthAmbientOcclusionRenderer.EnsureResources_RenderThread(CommandList,
+						FeaturePlan.AmbientOcclusion.Quality, bPrecache ? &bAllVariantsReady : nullptr))
+				{
+					bComplete = false;
+					FeaturePlan.AmbientOcclusion.Purposes = ESceneFeaturePurpose::None;
+				}
+				bComplete &= bAllVariantsReady;
 			}
 			if (FeaturePlan.GBufferDebug.IsEnabled()
-				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrepareOnly))
+				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrecache))
 			{
-				if (bPrepareOnly) FixedPipelinesReady = false;
-				else FeaturePlan.GBufferDebug.Purposes = ESceneFeaturePurpose::None;
+				bComplete = false;
+				FeaturePlan.GBufferDebug.Purposes = ESceneFeaturePurpose::None;
 			}
 			if (FeaturePlan.CloudSpatial.IsEnabled() && PreparedView.VolumetricCloud)
 			{
 				if (IsPreparationPending(EScenePreparationPending::CloudComposite)
 					|| !VolumetricCloudRenderer.EnsureCompositeResources_RenderThread(CommandList))
 				{
-					if (bPrepareOnly) FixedPipelinesReady = false;
-					else
-					{
-						FeaturePlan.CloudSpatial.Purposes = ESceneFeaturePurpose::None;
-						FeaturePlan.CloudSpatial.Decision.Route = FVolumetricCloudRenderer::ERoute::Disabled;
-					}
+					bComplete = false;
+					FeaturePlan.CloudSpatial.Purposes = ESceneFeaturePurpose::None;
+					FeaturePlan.CloudSpatial.Decision.Route = FVolumetricCloudRenderer::ERoute::Disabled;
 				}
 				if (!FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(ViewInfo.Settings.VolumetricCloud.Quality).IsFullResolution())
 				{
 					const bool bTemporalReady = !IsPreparationPending(EScenePreparationPending::CloudTemporal)
 						&& VolumetricCloudRenderer.EnsureTemporalResources_RenderThread(CommandList);
 					FeaturePlan.CloudSpatial.bTemporalReady = bTemporalReady;
-					if (bPrepareOnly) FixedPipelinesReady = bTemporalReady && FixedPipelinesReady;
+					bComplete &= bTemporalReady;
 				}
 			}
 			if (!FixedPipelinesReady)

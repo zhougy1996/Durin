@@ -202,9 +202,9 @@ namespace Durin
 			return View;
 		}
 
-		auto MakeGridView(const FVector3& Forward) -> FSceneView
+		auto MakeGridView(const FVector3& Forward) -> FSceneViewInitOptions
 		{
-			FSceneView View;
+			FSceneViewInitOptions View;
 			View.ViewLocation = {-5.0, -5.0, 3.0};
 			View.ViewMatrix = BuildViewMatrix(View.ViewLocation, Math::Normalize(Forward));
 			EXPECT_TRUE(SceneViewProjection::BuildPerspectiveProjection(
@@ -212,9 +212,8 @@ namespace Durin
 				ESceneDepthConvention::ReversedZ,
 				View.ProjectionMatrix
 			));
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewRect.Width = 129;
-			View.ViewRect.Height = 129;
+			View.UnconstrainedViewRect.Width = 129;
+			View.UnconstrainedViewRect.Height = 129;
 			View.DepthConvention = ESceneDepthConvention::ReversedZ;
 			View.ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -283,7 +282,7 @@ namespace Durin
 		{
 			auto Pixels = std::make_shared<Durin::FByteBuffer>();
 			FTextureRHIRef Target;
-			FSceneView View;
+			FSceneViewInitOptions View;
 			EnqueueRenderCommand("RenderEditorGridCapture",
 				[Forward, &Target, &View, bLit, bSimpleElements](
 					FRHICommandListImmediate& CommandList
@@ -546,7 +545,7 @@ namespace Durin
 			});
 			FlushRenderingCommands();
 			ASSERT_NE(Output, nullptr);
-			FSceneView View;
+			FSceneViewInitOptions View;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.bEnableFXAA = false;
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
@@ -628,9 +627,9 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 			});
 			FlushRenderingCommands();
-			FSceneView View;
-			View.ViewRect.Width = Route.Width;
-			View.ViewRect.Height = Route.Height;
+			FSceneViewInitOptions View;
+			View.UnconstrainedViewRect.Width = Route.Width;
+			View.UnconstrainedViewRect.Height = Route.Height;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = Route.ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
@@ -1465,10 +1464,10 @@ namespace Durin
 							 ) {
 			const auto Preparation = FRenderResourcePreparation::Create();
 			FTextureRHIRef PreparationTarget;
-			FSceneView View = bEditorAssistance ? MakeGridView({1.0, 1.0, -0.5}) : FSceneView{};
-			View.ViewStateId = ViewStateId;
-			View.ViewRect.Width = Width;
-			View.ViewRect.Height = Height;
+			FSceneViewInitOptions View = bEditorAssistance ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
+			View.ViewState = ViewStateId;
+			View.UnconstrainedViewRect.Width = Width;
+			View.UnconstrainedViewRect.Height = Height;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
@@ -1503,15 +1502,17 @@ namespace Durin
 			return Result;
 		};
 
+		const auto ResizeViewport = [&](uint32 Width, uint32 Height) {
+			Window->ReshapeWindow(0, 0, Width, Height);
+			GDynamicRHI->RHIResizeViewport(Viewport, Width, Height, false);
+			FlushRenderingCommands();
+		};
 		EXPECT_EQ(RenderPresent(96, 64, 0.0f, false, false, false), ERenderViewResult::Success);
-		GDynamicRHI->RHIResizeViewport(Viewport, 128, 72, false);
-		FlushRenderingCommands();
+		ResizeViewport(128, 72);
 		EXPECT_EQ(RenderPresent(128, 72, -2.0f, true, true, false), ERenderViewResult::Success);
-		GDynamicRHI->RHIResizeViewport(Viewport, 96, 64, false);
-		FlushRenderingCommands();
+		ResizeViewport(96, 64);
 		EXPECT_EQ(RenderPresent(96, 64, 1.0f, false, false, false), ERenderViewResult::Success);
-		GDynamicRHI->RHIResizeViewport(Viewport, 129, 129, false);
-		FlushRenderingCommands();
+		ResizeViewport(129, 129);
 		SetViewRenderTelemetrySink(CaptureViewTelemetry);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false), ERenderViewResult::Success);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredEnabledViews, 1u);

@@ -11,6 +11,7 @@ namespace Durin
 {
 	class FSceneRenderingService;
 	class FPipelineState;
+
 	// One submission owns all prepared views and their shared graph textures.
 	class FSceneRenderer final
 	{
@@ -55,26 +56,23 @@ namespace Durin
 
 		struct FHistoryCandidates;
 		auto InitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-			FRDGCapture* Capture, FHistoryCandidates& Histories) -> ERenderViewResult;
+			FHistoryCandidates& Histories) -> ERenderViewResult;
 		auto PrepareSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
-			FSceneViewStatistics* Statistics) -> ERenderViewResult;
+			FSceneViewStatistics* Statistics, std::vector<std::shared_ptr<FPipelineState>>* Requests, ERenderViewResult& WarmupResult) -> ERenderViewResult;
+		auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void;
 		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> ERenderViewResult;
-		using FResourcePreparationStage = auto (FSceneRenderer::*)(
-			FRHICommandListImmediate&, FViewInfo&, bool) -> ERenderViewResult;
-		auto ResolvePipelineStage_RenderThread(FRHICommandListImmediate& CommandList,
-			FViewInfo& ViewInfo, FResourcePreparationStage Stage, bool bPrepareOnly) -> ERenderViewResult;
-		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool bPrepareOnly) -> ERenderViewResult;
+		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult;
 		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
-		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool bPrepareOnly) -> ERenderViewResult;
+		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult;
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo, bool bPrepareOnly
 		) -> std::expected<FSceneRenderPlan, ERenderViewResult>;
 		auto ResolveSceneRenderResources_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FViewInfo& ViewInfo, bool bPrepareOnly
+			FViewInfo& ViewInfo, bool& bComplete
 		) -> ERenderViewResult;
 		auto BuildSceneFrameFeaturePlan(const FViewInfo& View) const -> FSceneFrameFeaturePlan;
 		auto ExecuteGraph_RenderThread(

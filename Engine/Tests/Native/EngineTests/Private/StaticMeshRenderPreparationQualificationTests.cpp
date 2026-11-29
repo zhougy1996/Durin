@@ -243,7 +243,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 	const char* MeasureMemory = std::getenv("DURIN_TEST_DISJOINT_VIEW_MEMORY");
 	const bool bMeasureMemory = MeasureMemory && std::string_view(MeasureMemory) == "1";
 	auto RunFixture = [&] {
-		std::array<FSceneView, 2> Views;
+		std::array<FSceneViewInitOptions, 2> Views;
 		FTextureRHIRef Target;
 		FSceneViewRenderOptions Options;
 		Options.bEnableDynamicInstancing = false;
@@ -254,15 +254,16 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 			for (size_t Index = 0; Index < Views.size(); ++Index)
 			{
 				auto& View = Views[Index];
-				View.ViewRect.Width = View.ViewRect.Height = Extent;
+				View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = Extent;
 				View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 				View.ViewLocation = FVector3(ViewCenters[Index], 0.0, 0.0);
 				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
 				View.ProjectionMatrix[0][0] = View.ProjectionMatrix[1][1] = 1.0 / 50.0;
-				View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 
 				FViewRenderTelemetry VisibilityTelemetry;
-				const auto Visible = PrepareSceneVisibility(*Scene, View, VisibilityTelemetry);
+				FSceneView InitializedView(View);
+				InitializedView.SetViewRectangle(View.UnconstrainedViewRect);
+				const auto Visible = PrepareSceneVisibility(*Scene, InitializedView, VisibilityTelemetry);
 				ASSERT_EQ(Visible.SceneInfos.size(), KeysPerView);
 				ASSERT_EQ(VisibilityTelemetry.Visibility.FrustumCulledPrimitives, KeysPerView);
 				for (const auto* Info : Visible.SceneInfos)

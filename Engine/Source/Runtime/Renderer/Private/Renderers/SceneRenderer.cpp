@@ -116,7 +116,7 @@ namespace Durin
 			auto& View = Views[Index];
 			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddLightingPasses(Graph, View);
-			if (!Logical.bFamilyOutput) continue;
+			if (Views.size() == 1) continue;
 			if (!Ready) Ready = View.SceneColorOutput.Completion;
 			else
 			{
@@ -322,7 +322,7 @@ namespace Durin
 			.Width = Logical.Width, .Height = Logical.Height,
 			.GBufferDebugFeature = View.Features.GBufferDebug,
 			.EditorAssistanceFeature = View.Features.EditorAssistance,
-			.FamilyReady = FamilyReady,
+			.bFamilyOutput = Logical.bFamilyOutput, .FamilyReady = FamilyReady,
 			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess), .Material = View.Resolved.Scene.PostProcessMaterial});
 		View.Completion = PostProcessOutput.Completion;
 		AddEditorAssistancePasses(Graph, { .View = View,

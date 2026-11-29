@@ -63,8 +63,8 @@ namespace Durin
 		if (Input.MouseWheel != 0.0f) Zoom(Input.MouseWheel);
 	}
 
-	auto FOrbitAssetPreviewViewportClient::CalcSceneView(
-		uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
+	auto FOrbitAssetPreviewViewportClient::CalcSceneViewInitOptions(
+		uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
 		if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
 		const double Yaw = Math::DegreesToRadians(Controller.GetYawDegrees());
@@ -77,9 +77,6 @@ namespace Durin
 		const FVector3 Right = Math::Normalize(Math::Cross(FVectorConstants::Up, Forward));
 		const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
 
-		OutView = {};
-		OutView.ViewRect.Width = Width;
-		OutView.ViewRect.Height = Height;
 		OutView.ViewLocation = Eye;
 		OutView.ViewMatrix[0][0] = Forward.x;
 		OutView.ViewMatrix[1][0] = Forward.y;
@@ -102,7 +99,6 @@ namespace Durin
 		OutView.NearClipDistance = NearClip;
 		OutView.FarClipDistance = FarClip;
 		OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
-		OutView.ViewProjectionMatrix = OutView.ProjectionMatrix * OutView.ViewMatrix;
 		return true;
 	}
 

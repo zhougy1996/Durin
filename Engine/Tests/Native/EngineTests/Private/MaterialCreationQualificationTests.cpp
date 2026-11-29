@@ -196,12 +196,11 @@ namespace Durin
 				const auto ProducerStart = VulkanCreationTimestamp();
 				EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
 					RenderTimes[0] = VulkanCreationTimestamp();
-					FSceneView View;
+					FSceneViewInitOptions View;
 					View.ViewMatrix = FMatrix(1);
 					View.ProjectionMatrix = FMatrix(1);
 					View.ProjectionMatrix[2][2] = -1;
-					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-					View.ViewRect.Width = CaptureSize; View.ViewRect.Height = CaptureSize;
+					View.UnconstrainedViewRect.Width = CaptureSize; View.UnconstrainedViewRect.Height = CaptureSize;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, {Life.Scene->Get(), View, Life.Target, false, {}}));

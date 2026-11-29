@@ -85,8 +85,8 @@ namespace Durin
 						FRHITextureCreateDesc::Create2D("PostProcessDemand", 32, 32, Format)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Output);
-					FSceneView View;
-					View.ViewRect.Width = 32; View.ViewRect.Height = 32;
+					FSceneViewInitOptions View;
+					View.UnconstrainedViewRect.Width = 32; View.UnconstrainedViewRect.Height = 32;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.PostProcess.bEnableFXAA = FXAA;
 					View.Settings.PostProcess.bEnableBloom = Bloom;
@@ -108,9 +108,9 @@ namespace Durin
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 					Renderer.BeginFrame_RenderThread(Commands);
-					FSceneView View;
-					View.ViewRect.Width = 32;
-					View.ViewRect.Height = 32;
+					FSceneViewInitOptions View;
+					View.UnconstrainedViewRect.Width = 32;
+					View.UnconstrainedViewRect.Height = 32;
 					View.ClearColor = {Brightness, Brightness, Brightness, 1.0f};
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.PostProcess.bEnableFXAA = FXAA;

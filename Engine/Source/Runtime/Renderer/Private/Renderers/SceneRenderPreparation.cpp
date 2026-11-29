@@ -372,9 +372,10 @@ namespace Durin
 
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo, bool bPrepareOnly
+		FViewInfo& ViewInfo, bool& bComplete
 	) -> ERenderViewResult
 	{
+		const bool bPrepareOnly = PreparationRequests != nullptr;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveSceneResources");
 		Timings.Next("CollectGPUScene");
@@ -409,6 +410,7 @@ namespace Durin
 		Timings.Next("StaticMeshResources");
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const FSceneView& View = ViewInfo;
+		bComplete = !PreparedView.Receiver.StaticMeshes.bResourceFailure;
 		if (PreparedView.Receiver.StaticMeshes.bResourceFailure
 			&& (bPrepareOnly || PreparedView.Receiver.StaticMeshes.ResourceFailurePrimitives.empty()))
 			return ERenderViewResult::RendererResourcesUnavailable;
@@ -421,14 +423,13 @@ namespace Durin
 				ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
 		Timings.Next("DirectionalShadowResources");
 		// Preparation callers wait for complete geometry; interactive views admit ready components.
-		if (bPrepareOnly && !GeometryResolution) return ERenderViewResult::RendererResourcesUnavailable;
+		bComplete &= bool(GeometryResolution);
 		if (PreparedView.DirectionalShadow)
 		{
 			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, ViewInfo.Logical.Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
 				Telemetry.View, &SectionResources, !bPrepareOnly);
-			if (bPrepareOnly && PreparedView.DirectionalShadow->View.bEnabled && !bShadowReady)
-				return ERenderViewResult::RendererResourcesUnavailable;
+			if (PreparedView.DirectionalShadow->View.bEnabled) bComplete &= bShadowReady;
 		}
 
 		Timings.Next("LocalLightResources");

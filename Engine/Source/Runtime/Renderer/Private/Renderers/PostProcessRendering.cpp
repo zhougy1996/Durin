@@ -295,7 +295,7 @@ namespace Durin
 			{GetTextureAspects(OutputTarget->GetFormat()), 0,
 				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
 		if (Inputs.FamilyReady) Parameters->FamilyReady = {*Inputs.FamilyReady};
-		if (Inputs.FamilyReady)
+		if (Inputs.bFamilyOutput)
 			Parameters->Resources.OutputLoad = Output;
 		else if (bHasEditorAssistance)
 			Parameters->Resources.OutputForEditor = Output;

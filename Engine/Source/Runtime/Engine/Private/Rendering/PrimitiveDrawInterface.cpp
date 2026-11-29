@@ -26,7 +26,7 @@ namespace Durin
 
 	FPrimitiveDrawInterface::~FPrimitiveDrawInterface() = default;
 
-	FViewPrimitiveDrawInterface::FViewPrimitiveDrawInterface(FSceneView& InView)
+	FViewPrimitiveDrawInterface::FViewPrimitiveDrawInterface(FSceneViewParameters& InView)
 		: Submission(&InView.SimpleElements)
 		, ProducerThreadId(FPlatformLTS::GetCurrentThreadId())
 	{

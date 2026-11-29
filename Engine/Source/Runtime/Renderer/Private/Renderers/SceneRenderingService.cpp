@@ -281,8 +281,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderingService::PrepareViewResources_RenderThread(
-		FRHICommandListImmediate& CommandList, FScene* Scene, const FSceneView& View,
-		FRHITexture* OutputTarget, bool bPresentOutput, const FSceneViewRenderOptions& Options,
+		FRHICommandListImmediate& CommandList, const FSceneViewFamily& Family, FRHITexture* OutputTarget,
 		const FRenderResourcePreparation& Preparation) -> void
 	{
 		CheckRenderingThread();
@@ -290,20 +289,27 @@ namespace Durin
 		// An accepted native compile is observed through its shared handle; do not
 		// rewalk the scene merely because that task has not completed yet.
 		if (!Preparation.NeedsPreparation()) return;
-		if (!Scene || !OutputTarget || !GDynamicRHI)
+		auto* Scene = dynamic_cast<FScene*>(Family.Scene);
+		if (!Scene || Family.GetViews().empty() || !OutputTarget || !GDynamicRHI)
+		{
+			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
+			return;
+		}
+		std::vector<std::shared_ptr<FPipelineState>> Requests;
+		const auto Result = FSceneRenderer(*this, Family, *OutputTarget, &Requests).ExecuteFamily(CommandList).Result;
+		CompleteViewPreparation(Scene, Preparation, Result, std::move(Requests));
+	}
+
+	auto FSceneRenderingService::CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
+		ERenderViewResult Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void
+	{
+		if (!Scene)
 		{
 			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
 			return;
 		}
 		auto& Owner = PreparationOwners[Scene];
 		if (!Owner) Owner = std::make_shared<const uint8>(0);
-		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		FSceneViewFamily Family;
-		Family.Scene = Scene;
-		Family.Options = Options;
-		Family.bPresentOutput = bPresentOutput;
-		AddSceneView(FSceneViewInitOptions(Family, View));
-		const auto Result = FSceneRenderer(*this, Family, *OutputTarget, &Requests).ExecuteFamily(CommandList).Result;
 		Preparation.Complete_RenderThread(Result == ERenderViewResult::Success ? ERenderResourcePreparationState::Ready
 			: Result == ERenderViewResult::RendererResourcesPending ? ERenderResourcePreparationState::Pending
 			: ERenderResourcePreparationState::Failed, std::move(Requests), Owner);

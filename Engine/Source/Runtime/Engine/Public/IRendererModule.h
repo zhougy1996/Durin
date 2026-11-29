@@ -30,15 +30,18 @@ namespace Durin
 		RendererResourcesPending
 	};
 
+	using FViewPreparationProvider = std::function<FRenderResourcePreparation(size_t, const FSceneView&)>;
+
 	struct FSceneViewRenderRequest
 	{
 		FSceneInterface* Scene = nullptr;
-		FSceneView View;
+		FSceneViewInitOptions ViewInitOptions;
 		FRHITexture* OutputTarget = nullptr;
 		bool bPresentOutput = false;
 		FSceneViewRenderOptions Options;
 		FSceneViewStatistics* Statistics = nullptr;
 		FRDGCapture* Capture = nullptr;
+		FViewPreparationProvider GetViewPreparation;
 	};
 
 	struct FSceneViewFamilyResult
@@ -53,6 +56,8 @@ namespace Durin
 	// Moved into the render queue. Scene destruction is ordered behind submitted families.
 	struct FSceneViewFamily
 	{
+		FSceneViewFamily() = default;
+		ENGINE_API explicit FSceneViewFamily(const FSceneViewRenderRequest& Request);
 		FSceneInterface* Scene = nullptr;
 		// Each view submits its UnconstrainedViewRect in output pixels. A zero rectangle
 		// on a singleton selects the entire acquired output. InitViews computes ViewRect.
@@ -65,7 +70,7 @@ namespace Durin
 		// Output owner acquires and releases the target exactly once on the render thread.
 		std::function<FTextureRHIRef(FRHICommandListImmediate&)> AcquireOutput;
 		std::function<void(FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult)> FinishOutput;
-		std::function<void(FRHICommandListImmediate&, size_t, const FSceneViewRenderRequest&)> PrepareView;
+		FViewPreparationProvider GetViewPreparation;
 
 	private:
 		friend ENGINE_API auto AddSceneView(FSceneViewInitOptions) -> void;
@@ -99,8 +104,10 @@ namespace Durin
 		virtual auto InvalidateAllViewStates() -> void = 0;
 		// Pump on the render thread with the actual upcoming scene/view/output.
 		// Pending never joins PSOs or draws; callers retain the handle through activation.
-		virtual auto PrepareViewResources(FRHICommandListImmediate& CommandList,
-			const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
+		ENGINE_API auto PrepareViewResources(FRHICommandListImmediate& CommandList,
+			const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress;
+		virtual auto PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
+			const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
 		{ Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed); return Preparation.GetProgress(); }
 		// Draw ready components and selected feature fallbacks. Capture owners first
 		// wait through PrepareViewResources; Capture requests a graph snapshot only.

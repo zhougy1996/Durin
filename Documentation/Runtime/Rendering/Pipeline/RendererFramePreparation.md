@@ -23,11 +23,15 @@ and owns its resources, temporal transaction, observations and graph outputs.
 Synchronous rendering, resource preparation and split-screen clients add their
 views with `FSceneViewInitOptions`. The options carry camera transforms and drawing settings along with the
 destination family, view-state identity and assigned rectangle in shared-target
-pixels. Existing capture snapshots retain their explicit world-to-clip transform
-when it differs from the product of their projection and view matrices.
+pixels. Capture cameras that supply an independent world-to-clip transform set
+`ViewProjectionMatrixOverride` explicitly.
 `InitViews` resolves an all-zero singleton rectangle against the acquired target,
 validates the entire layout and derives the centered, aspect-fitted `ViewRect`.
-Preparation callbacks receive both resolved rectangles on the view. BasePass, lighting, overlays and scene-texture inputs use
+The family’s preparation provider receives the resolved view and returns its resource handle.
+Each view collects the scene and resolves its resources once per submission. When its handle
+needs preparation, these stages also record that view’s PSO requests. The renderer publishes
+readiness before draw admission, so interactive draws can use the ready subset while the
+handle awaits missing resources or native PSO completion. BasePass, lighting, overlays and scene-texture inputs use
 `ViewRect`. Family clear and final display mapping cover `UnconstrainedViewRect`
 so each view retains its own clear color in the bars. Final color sampling
 is clamped to the same assigned region.

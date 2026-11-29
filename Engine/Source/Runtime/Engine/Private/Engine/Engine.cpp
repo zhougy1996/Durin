@@ -42,7 +42,7 @@ namespace Durin
 	namespace
 	{
 #if DURIN_WITH_EDITOR
-		void DrawPlayCellBounds(const DWorld& World, FSceneView& View)
+		void DrawPlayCellBounds(const DWorld& World, FSceneViewInitOptions& View)
 		{
 			const auto* Partition = World.GetWorldPartition();
 			if (World.GetWorldType() != EWorldType::PIE || !Partition || !Partition->bShowPlayCellBounds)
@@ -83,15 +83,21 @@ namespace Durin
 			}
 		}
 #endif
-		auto ApplyCameraAspectRatio(const DCameraComponent& Camera, uint32 TargetWidth, uint32 TargetHeight, FSceneView& View) -> float
-		{
-			const float TargetAspectRatio = TargetHeight > 0 ? static_cast<float>(TargetWidth) / TargetHeight : 1.0f;
-			const float CameraAspectRatio = Camera.ResolveAspectRatio(TargetAspectRatio);
-			if (Camera.GetAspectRatioMode() == ECameraAspectRatioMode::Viewport) return CameraAspectRatio;
-			View.AspectRatioConstraint = CameraAspectRatio;
 
-			View.SetViewRectangle({0, 0, TargetWidth, TargetHeight});
-			return CameraAspectRatio;
+		auto SetCameraViewOptions(const DCameraComponent& Camera, uint32 Width, uint32 Height, FSceneViewInitOptions& Options) -> void
+		{
+			const float AspectRatio = Camera.ResolveAspectRatio(Height ? static_cast<float>(Width) / Height : 1.0f);
+			if (Camera.GetAspectRatioMode() != ECameraAspectRatioMode::Viewport)
+				Options.AspectRatioConstraint = AspectRatio;
+			Options.ViewLocation = Camera.GetWorldLocation();
+			Options.ViewMatrix = Camera.GetViewMatrix();
+			Options.ProjectionMatrix = Camera.GetProjectionMatrix(AspectRatio);
+			Options.DepthConvention = ESceneDepthConvention::ReversedZ;
+			Options.NearClipDistance = Camera.GetNearClip();
+			Options.FarClipDistance = Camera.GetFarClip();
+			const auto& Distance = Camera.GetViewDistance();
+			SceneViewProjection::ClampViewDistances(Options.FarClipDistance, Distance.FadeStart, Distance.RenderDistance,
+				Options.ViewFadeStart, Options.ViewRenderDistance);
 		}
 	} // namespace
 
@@ -434,25 +440,18 @@ namespace Durin
 			FSceneViewFamily Family;
 			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : MainScene.get();
 			const auto* Client = Viewport->GetViewportClient();
-			if (Client && Client->CalcSceneViewFamily(Width, Height, Family))
+			if (!Client || !Client->CalcSceneViewFamily(Width, Height, Family))
 			{
-				if (Family.GetViews().empty()) return;
-				const bool Reset = Viewport->ConsumeHistoryReset();
-				for (auto& View : Family.GetViews())
-				{
-					View.bDiscardHistory |= Reset;
-					FViewPrimitiveDrawInterface(View).Seal();
-				}
-			}
-			else
-			{
-				FSceneView View;
-				if (!BuildSceneView(Viewport.get(), Width, Height, bMain, View)) return;
-				// A full viewport follows the acquired texture across resizes.
-				FSceneViewInitOptions InitOptions(Family, std::move(View));
-				if (InitOptions.UnconstrainedViewRect == FSceneViewRect{0, 0, Width, Height})
-					InitOptions.UnconstrainedViewRect = {};
+				FSceneViewInitOptions InitOptions(Family);
+				if (!BuildSceneViewInitOptions(Viewport.get(), Width, Height, bMain, InitOptions)) return;
 				AddSceneView(std::move(InitOptions));
+			}
+			if (Family.GetViews().empty()) return;
+			const bool Reset = Viewport->ConsumeHistoryReset();
+			for (auto& View : Family.GetViews())
+			{
+				View.bDiscardHistory |= Reset;
+				FViewPrimitiveDrawInterface(View).Seal();
 			}
 			Family.bPresentOutput = Window;
 			Family.bCollectStatistics = true;
@@ -462,8 +461,8 @@ namespace Durin
 				Commands.BeginDrawingViewport(WindowTarget, nullptr);
 				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
 			};
-			Family.PrepareView = [Viewport, Renderer = RendererModule, Count = Family.GetViews().size()](FRHICommandListImmediate& Commands, size_t Index, const FSceneViewRenderRequest& Request) {
-				Viewport->PrepareView_RenderThread(*Renderer, Commands, Request, Index, Count);
+			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
+				return Viewport->GetViewPreparation_RenderThread(Index, Count);
 			};
 			Family.FinishOutput = [Viewport, WindowTarget, Window, Capture = Family.bCaptureGraph,
 				Generation = Viewport->GetSceneGeneration(), Receipt = Viewport->GetOutputReceipt()](
@@ -680,24 +679,17 @@ namespace Durin
 
 	auto DEngine::BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView
 	{
-		FSceneView View;
-		View.SetViewRectangle({0, 0, Width, Height});
+		FSceneViewFamily Family;
+		FSceneViewInitOptions Options(Family);
 		if (const auto* Camera = GetWorldCamera(&World))
 		{
-			const float AspectRatio = ApplyCameraAspectRatio(*Camera, Width, Height, View);
-			View.ViewMatrix = Camera->GetViewMatrix();
-			View.ProjectionMatrix = Camera->GetProjectionMatrix(AspectRatio);
-			View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
-			View.ViewLocation = Camera->GetWorldLocation();
-			View.DepthConvention = ESceneDepthConvention::ReversedZ;
-			View.NearClipDistance = Camera->GetNearClip();
-			View.FarClipDistance = Camera->GetFarClip();
-			const auto& Distance = Camera->GetViewDistance();
-			SceneViewProjection::ClampViewDistances(View.FarClipDistance, Distance.FadeStart, Distance.RenderDistance, View.ViewFadeStart, View.ViewRenderDistance);
+			SetCameraViewOptions(*Camera, Width, Height, Options);
 #if DURIN_WITH_EDITOR
-			DrawPlayCellBounds(World, View);
+			DrawPlayCellBounds(World, Options);
 #endif
 		}
+		FSceneView View(std::move(Options));
+		View.SetViewRectangle({0, 0, Width, Height});
 		FViewPrimitiveDrawInterface(View).Seal();
 		return View;
 	}
@@ -710,31 +702,28 @@ namespace Durin
 
 	auto DEngine::BuildSceneView(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height, bool bAllowCameraFallback, FSceneView& OutView) const -> bool
 	{
-		OutView = {};
-		if (SceneViewport != nullptr)
-			OutView.ViewStateId = SceneViewport->GetViewStateId();
-		OutView.SetViewRectangle({0, 0, Width, Height});
-		auto FinalizePersistentState = [&] {
-			FViewPrimitiveDrawInterface(OutView).Seal();
-			if (SceneViewport != nullptr)
-			{
-				OutView.ViewStateId = SceneViewport->GetViewStateId();
-				OutView.bDiscardHistory =
-					SceneViewport->ConsumeHistoryReset();
-			}
-		};
+		FSceneViewFamily Family;
+		FSceneViewInitOptions Options(Family);
+		if (!BuildSceneViewInitOptions(SceneViewport, Width, Height, bAllowCameraFallback, Options)) return false;
+		OutView = FSceneView(std::move(Options));
+		FViewPrimitiveDrawInterface(OutView).Seal();
+		if (SceneViewport) OutView.bDiscardHistory |= SceneViewport->ConsumeHistoryReset();
+		OutView.SetViewRectangle(OutView.UnconstrainedViewRect == FSceneViewRect{}
+			? FSceneViewRect{0, 0, Width, Height} : OutView.UnconstrainedViewRect);
+		return true;
+	}
+
+	auto DEngine::BuildSceneViewInitOptions(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height,
+		bool bAllowCameraFallback, FSceneViewInitOptions& OutView) const -> bool
+	{
 		if (SceneViewport != nullptr)
 		{
+			OutView.ViewState = SceneViewport->GetViewStateId();
 			if (const FViewportClient* ViewportClient = SceneViewport->GetViewportClient())
 			{
-				const FSceneViewSettings ViewSettings = ViewportClient->GetViewSettings();
-				if (ViewportClient->CalcSceneView(Width, Height, OutView))
-				{
-					OutView.Settings = ViewSettings;
-					FinalizePersistentState();
-					return true;
-				}
-				OutView.Settings = ViewSettings;
+				const bool bHasClientView = ViewportClient->CalcSceneViewInitOptions(Width, Height, OutView);
+				OutView.Settings = ViewportClient->GetViewSettings();
+				if (bHasClientView) return true;
 			}
 		}
 
@@ -750,21 +739,10 @@ namespace Durin
 					LastCameraViewSource = CameraComponent;
 					bHasCameraViewSource = true;
 				}
-				const float AspectRatio = ApplyCameraAspectRatio(*CameraComponent, Width, Height, OutView);
-				OutView.ViewMatrix = CameraComponent->GetViewMatrix();
-				OutView.ProjectionMatrix = CameraComponent->GetProjectionMatrix(AspectRatio);
-				OutView.ViewProjectionMatrix = OutView.ProjectionMatrix * OutView.ViewMatrix;
-				OutView.ViewLocation = CameraComponent->GetWorldLocation();
-				OutView.DepthConvention = ESceneDepthConvention::ReversedZ;
-				OutView.NearClipDistance = CameraComponent->GetNearClip();
-				OutView.FarClipDistance = CameraComponent->GetFarClip();
-				const FViewDistanceSettings& ViewDistance =
-					CameraComponent->GetViewDistance();
-				SceneViewProjection::ClampViewDistances(OutView.FarClipDistance, ViewDistance.FadeStart, ViewDistance.RenderDistance, OutView.ViewFadeStart, OutView.ViewRenderDistance);
+				SetCameraViewOptions(*CameraComponent, Width, Height, OutView);
 #if DURIN_WITH_EDITOR
 				if (const auto* World = GetWorld()) DrawPlayCellBounds(*World, OutView);
 #endif
-				FinalizePersistentState();
 				return true;
 			}
 		}
@@ -777,8 +755,6 @@ namespace Durin
 				SceneViewport->RequestHistoryReset();
 			LastCameraViewSource = nullptr;
 		}
-		if (bAllowCameraFallback)
-			FinalizePersistentState();
 		return bAllowCameraFallback;
 	}
 

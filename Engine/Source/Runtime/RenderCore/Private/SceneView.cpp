@@ -2,14 +2,6 @@
 
 namespace Durin
 {
-	FSceneViewInitOptions::FSceneViewInitOptions(FSceneViewFamily& Family, FSceneView Snapshot)
-		: FSceneViewParameters(std::move(Snapshot)), ViewFamily(Family),
-		  ViewState(Snapshot.ViewStateId), UnconstrainedViewRect(Snapshot.UnconstrainedViewRect)
-	{
-		if (Snapshot.ViewProjectionMatrix != ProjectionMatrix * ViewMatrix)
-			ViewProjectionMatrixOverride = Snapshot.ViewProjectionMatrix;
-	}
-
 	FSceneView::FSceneView(FSceneViewInitOptions InitOptions)
 		: FSceneViewParameters(std::move(InitOptions)), ViewStateId(InitOptions.ViewState),
 		  ViewProjectionMatrix(InitOptions.ViewProjectionMatrixOverride

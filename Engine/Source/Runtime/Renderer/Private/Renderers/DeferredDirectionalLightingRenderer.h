@@ -86,8 +86,9 @@ namespace Durin
 		auto operator=(const FDeferredDirectionalLightingRenderer&)
 			-> FDeferredDirectionalLightingRenderer& = delete;
 
+		// With a warmup observer, also request unused variants and report their aggregate readiness separately.
 		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList, bool bProduction = true, bool bIsolated = true
+			FRHICommandListImmediate& CommandList, bool bProduction = true, bool bIsolated = true, bool* OutAllVariantsReady = nullptr
 		) -> bool;
 		static auto DescribeTarget(uint32 Width, uint32 Height)
 			-> FRHITextureCreateDesc;

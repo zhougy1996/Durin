@@ -2,6 +2,7 @@
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/StaticMeshSectionResources.h"
 
+#include "RenderPipelineCreation.h"
 #include "RenderResourceCreation.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRenderPlan.h"
@@ -175,6 +176,8 @@ namespace Durin
 				const bool bBindingsReady = StaticMeshes.PrepareBindings_RenderThread(CommandList, BindingCache,
 					Prepared, Resolved, {}, true);
 				bComplete = bBindingsReady && bComplete;
+				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
+					bComplete &= std::ranges::all_of(Resolved.Draws, &FResolvedMeshDrawRecord::bReady);
 				bReady = bBindingsReady || bAllowPartial;
 			}
 		}
@@ -184,7 +187,7 @@ namespace Durin
 			++Telemetry.DirectionalShadow.ShadowPreparationFailures;
 		}
 		ResolvedShadow.bEnabled = bReady;
-		return bReady;
+		return bReady && bComplete;
 	}
 
 	auto FDirectionalShadowRenderer::CaptureCascade_RenderThread(FRHITexture* Target, uint32 Cascade) const

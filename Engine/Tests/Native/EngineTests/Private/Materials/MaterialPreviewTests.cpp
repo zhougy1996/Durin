@@ -250,9 +250,9 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	auto* PreviewMesh = PreviewActor->FindComponentByClass<DStaticMeshComponent>();
 	ASSERT_TRUE(PreviewMesh && PreviewMesh->IsRegistered());
 	ASSERT_EQ(PreviewMesh->GetMaterial(0), Material.Get());
-	FSceneView View;
-	ASSERT_TRUE(Harness.Engine.BuildSceneView(Viewport, 128, 128, false, View));
-	View.ViewStateId = {};
+	FSceneViewInitOptions View;
+	ASSERT_TRUE(Harness.Engine.BuildSceneViewInitOptions(Viewport, 128, 128, false, View));
+	View.ViewState = {};
 	Viewport->RequestResourcePreparation();
 	const auto TargetDesc = FRHITextureCreateDesc::Create2D("WaterPreviewComparison", 128, 128, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);

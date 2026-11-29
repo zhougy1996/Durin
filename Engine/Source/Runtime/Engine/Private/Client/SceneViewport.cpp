@@ -28,12 +28,13 @@ namespace Durin
 	auto FSceneViewport::RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 		FSceneViewRenderRequest Request) -> ERenderViewResult
 	{
-		PrepareView_RenderThread(Renderer, Commands, Request, 0, 1);
+		Request.GetViewPreparation = [this](size_t Index, const FSceneView&) {
+			return GetViewPreparation_RenderThread(Index, 1);
+		};
 		return Renderer.RenderView(Commands, Request);
 	}
 
-	auto FSceneViewport::PrepareView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-		const FSceneViewRenderRequest& Request, size_t ViewIndex, size_t ViewCount) -> void
+	auto FSceneViewport::GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation
 	{
 		CheckRenderingThread();
 		if (ViewIndex == 0)
@@ -50,8 +51,7 @@ namespace Durin
 		auto& ResourcePreparation = ResourcePreparations.at(ViewIndex);
 		if (ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Stale)
 			ResourcePreparation = FRenderResourcePreparation::Create();
-		if (ResourcePreparation.IsValid() && ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Pending)
-			Renderer.PrepareViewResources(Commands, Request, ResourcePreparation);
+		return ResourcePreparation;
 	}
 
 	auto FSceneViewport::CreateWindowBacked(

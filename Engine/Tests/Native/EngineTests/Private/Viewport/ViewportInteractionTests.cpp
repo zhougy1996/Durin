@@ -9,6 +9,7 @@
 #include "Actors/PlayerStart.h"
 #include "EditorModeManager.h"
 #include "Math/Operations.h"
+#include "IRendererModule.h"
 
 namespace
 {
@@ -1006,8 +1007,19 @@ TEST(FCameraPreviewViewportClientTests, BuildsViewFromAssignedCameraAndRejectsMi
 	EXPECT_EQ(View.ViewRect.Height, 180u);
 	ExpectVectorNear(View.ViewLocation, {3.0, 4.0, 5.0});
 	CameraActor->GetCameraComponent()->SetAspectRatio(Durin::ECameraAspectRatioMode::Ratio4By3, 4.0f / 3.0f);
-	ASSERT_TRUE(Client.CalcSceneView(320, 180, View));
-	EXPECT_NEAR(std::abs(View.ProjectionMatrix[2][1] / View.ProjectionMatrix[1][0]), 4.0f / 3.0f, 1.e-5f);
+	Durin::FSceneViewFamily Family;
+	Durin::FSceneViewInitOptions Options(Family);
+	const Durin::FSceneViewRect AssignedRect{320, 0, 320, 180};
+	Options.UnconstrainedViewRect = AssignedRect;
+	ASSERT_TRUE(Client.CalcSceneViewInitOptions(320, 180, Options));
+	AddSceneView(std::move(Options));
+	ASSERT_EQ(Family.GetViews().size(), 1u);
+	const auto& Submitted = Family.GetViews().front();
+	EXPECT_EQ(Submitted.UnconstrainedViewRect, AssignedRect);
+	EXPECT_EQ(Submitted.ViewRect, Durin::FSceneViewRect{});
+	ExpectVectorNear(Submitted.ViewLocation, {3.0, 4.0, 5.0});
+	EXPECT_EQ(Submitted.ViewProjectionMatrix, Submitted.ProjectionMatrix * Submitted.ViewMatrix);
+	EXPECT_NEAR(std::abs(Submitted.ProjectionMatrix[2][1] / Submitted.ProjectionMatrix[1][0]), 4.0f / 3.0f, 1.e-5f);
 }
 
 namespace

@@ -72,6 +72,7 @@ namespace Durin
 		uint32 Height;
 		const FSceneFeatureDecision& GBufferDebugFeature;
 		const FSceneFeatureDecision& EditorAssistanceFeature;
+		bool bFamilyOutput = false;
 		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;

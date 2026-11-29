@@ -174,8 +174,9 @@ namespace Durin
 	}
 
 	auto FGroundTruthAmbientOcclusionRenderer::EnsureResources_RenderThread(
-		FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality) -> bool
+		FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality, bool* OutAllVariantsReady) -> bool
 	{
+		if (OutAllVariantsReady) *OutAllVariantsReady = false;
 		if (!EnsureGeometry_RenderThread(CommandList)) return false;
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
@@ -191,14 +192,18 @@ namespace Durin
 			const auto Status = Request->GetState();
 			return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
 		};
-		if (Quality != EGroundTruthAmbientOcclusionQuality::HalfResolution
-			&& (!Check(Map.GetShader<FGTAORawFragmentShader>(), "GroundTruthAmbientOcclusionRawPipeline")
-				|| !Check(Map.GetShader<FGTAOFilterFragmentShader>(), "GroundTruthAmbientOcclusionFilterPipeline"))) return false;
-		return Quality == EGroundTruthAmbientOcclusionQuality::FullResolution
+		const bool bFull = Quality != EGroundTruthAmbientOcclusionQuality::HalfResolution;
+		const bool bHalf = Quality != EGroundTruthAmbientOcclusionQuality::FullResolution;
+		const bool bFullReady = (!bFull && !OutAllVariantsReady)
+			|| (Check(Map.GetShader<FGTAORawFragmentShader>(), "GroundTruthAmbientOcclusionRawPipeline")
+				&& Check(Map.GetShader<FGTAOFilterFragmentShader>(), "GroundTruthAmbientOcclusionFilterPipeline"));
+		const bool bHalfReady = (!bHalf && !OutAllVariantsReady)
 			|| (Check(Map.GetShader<FGTAOSelectorFragmentShader>(), "GroundTruthAmbientOcclusionSelectorPipeline")
 				&& Check(Map.GetShader<FGTAOHalfRawFragmentShader>(), "GroundTruthAmbientOcclusionHalfRawPipeline")
 				&& Check(Map.GetShader<FGTAOHalfFilterFragmentShader>(), "GroundTruthAmbientOcclusionHalfFilterPipeline")
 				&& Check(Map.GetShader<FGTAOResolveFragmentShader>(), "GroundTruthAmbientOcclusionResolvePipeline"));
+		if (OutAllVariantsReady) *OutAllVariantsReady = bFullReady && bHalfReady;
+		return (!bFull || bFullReady) && (!bHalf || bHalfReady);
 	}
 
 	auto FGroundTruthAmbientOcclusionRenderer::DescribeTargets(

@@ -36,7 +36,7 @@ namespace Durin
 	class FOrbitAssetPreviewViewportClient final : public FAssetPreviewViewportClient
 	{
 	public:
-		DURINED_API auto CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool override;
+		DURINED_API auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override;
 		auto GetController() -> FOrbitAssetPreviewController& { return Controller; }
 		auto GetController() const -> const FOrbitAssetPreviewController& { return Controller; }
 

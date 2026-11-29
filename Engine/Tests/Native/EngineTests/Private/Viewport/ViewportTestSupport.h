@@ -158,10 +158,8 @@ namespace
 	class FTestViewportClient final : public Durin::FViewportClient
 	{
 	public:
-		auto CalcSceneView(uint32 Width, uint32 Height, Durin::FSceneView& OutView) const -> bool override
+		auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, Durin::FSceneViewInitOptions& OutView) const -> bool override
 		{
-			OutView.ViewRect.Width = Width;
-			OutView.ViewRect.Height = Height;
 			OutView.ViewLocation = {11.0, 12.0, 13.0};
 			return true;
 		}

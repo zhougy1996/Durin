@@ -559,12 +559,11 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 						| Durin::ETextureCreateFlags::CPUReadback);
 			Durin::FTextureRHIRef Color =
 				Durin::GDynamicRHI->RHICreateTexture(CommandList, ColorDesc);
-			Durin::FSceneView View;
+			Durin::FSceneViewInitOptions View;
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
-			View.ViewProjectionMatrix = Durin::FMatrix(1.0);
 			View.ViewLocation = {0.0, 0.0, -1.0};
-			View.ViewRect.Width = 17;
-			View.ViewRect.Height = 17;
+			View.UnconstrainedViewRect.Width = 17;
+			View.UnconstrainedViewRect.Height = 17;
 			Renderer.BeginFrame_RenderThread(CommandList);
 			Renderer.PrepareViewResources(CommandList, {&Scene, View, Color, false, {}}, Preparation);
 			Pending = Preparation.GetProgress().State == Durin::ERenderResourcePreparationState::Pending;
