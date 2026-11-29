@@ -82,7 +82,9 @@ namespace Durin
 	template<typename T> concept CHasDetailedWait = requires(const T& Task) { Task.WaitDetailed(); };
 	static_assert(!CHasDetailedWait<Tasks::FTask>);
 	static_assert(!CHasDetailedWait<Tasks::TTask<int>>);
+	static_assert(std::same_as<decltype(std::declval<FTaskBase&>().Wait()), void>);
 	static_assert(std::same_as<decltype(std::declval<Tasks::FTask>().Wait()), bool>);
+	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait()), bool>);
 	static_assert(std::same_as<decltype(std::declval<Tasks::TTask<int>>().Wait(0)), bool>);
 	static_assert(std::same_as<decltype(Tasks::Wait(std::declval<const std::array<Tasks::FTask, 2>&>())), bool>);
 	static_assert(std::same_as<decltype(Tasks::WaitAny(std::declval<const std::array<Tasks::FTask, 2>&>())), int32>);
@@ -279,6 +281,25 @@ namespace Durin
 		EXPECT_EQ(*Handle.GetResult(), 2);
 	}
 
+	TEST(FTaskWaitTests, UntimedHandleWaitCompletesAfterTimedWaitExpires)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		EXPECT_TRUE(Tasks::FTask{}.Wait());
+
+		Tasks::FTaskEvent Gate("Hold game-thread task");
+		auto Task = Tasks::LaunchTask("Untimed wait target", [] { return 42; }, Gate, Tasks::ETaskThread::GameThread);
+		Tasks::FTask Handle = Task;
+		EXPECT_FALSE(Handle.Wait(0.001));
+		Gate.Trigger();
+		EXPECT_FALSE(Task.IsCompleted());
+		EXPECT_TRUE(Handle.Wait());
+		EXPECT_TRUE(Task.IsCompleted());
+		EXPECT_TRUE(Task.Wait(0));
+		EXPECT_EQ(Task.GetResult(), 42);
+	}
+
 	TEST(FTaskWaitTests, CollectionPollAcceptsEmptyAndDuplicateHandles)
 	{
 		Tasks::FTaskEvent Pending("Pending input");
@@ -333,6 +354,43 @@ namespace Durin
 		Unknown.Trigger();
 	}
 
+	TEST(FTaskCompositionTests, LaunchReadsInputCountOnceForRegistrationAndStorage)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Gate("Counted launch input");
+		struct FCountedInputs
+		{
+			std::span<const Tasks::FTask> Handles;
+			mutable int SizeReads = 0;
+			auto size() const -> size_t { ++SizeReads; return Handles.size(); }
+			auto begin() const { return Handles.begin(); }
+			auto end() const { return Handles.end(); }
+		};
+		const std::array<Tasks::FTask, 3> Handles{Gate, {}, Gate};
+		const FCountedInputs One{std::span(Handles).first(1)}, Three{Handles};
+		auto PendingBytes = [] {
+			return GetTaskSchedulerDiagnostics().ExecutorStorage[
+				static_cast<size_t>(Tasks::ETaskThread::Worker)].CurrentPendingBytes;
+		};
+		std::atomic<int> Runs = 0;
+		auto Body = [&] { ++Runs; };
+		const auto Before = PendingBytes();
+		auto First = Tasks::LaunchTask("One input", Body, One);
+		const auto AfterOne = PendingBytes();
+		auto Second = Tasks::LaunchTask("Three inputs", Body, Three);
+		const auto AfterThree = PendingBytes();
+		EXPECT_EQ(One.SizeReads, 1);
+		EXPECT_EQ(Three.SizeReads, 1);
+		// One prerequisite fits inline. The larger estimate counts all input slots.
+		EXPECT_EQ(AfterThree - AfterOne, AfterOne - Before + Handles.size() * sizeof(TRefCountPtr<FTaskBase>));
+		EXPECT_EQ(Runs.load(), 0);
+		Gate.Trigger();
+		EXPECT_TRUE(First.Wait(2));
+		EXPECT_TRUE(Second.Wait(2));
+		EXPECT_EQ(Runs.load(), 2);
+	}
+
 	TEST(FTaskCompositionTests, LaunchVisitsSizedSinglePassPrerequisitesOnce)
 	{
 		FEngineThreadPoolTestGuard Guard;
@@ -367,8 +425,31 @@ namespace Durin
 			if (Index == 1) throw std::runtime_error("input conversion failed");
 			return First;
 		});
-		EXPECT_DEATH(Tasks::LaunchTask("Throwing range", [] {}, Inputs), "Enumerating prerequisites");
+		EXPECT_DEATH(Tasks::LaunchTask("Throwing range", [] {}, Inputs),
+			"Enumerating prerequisites for task Throwing range threw an exception");
 		First.Trigger();
+	}
+
+	TEST(FTaskCompositionTests, ThrowingInputAtStorageThresholdUsesRegistrationDiagnostic)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 1}));
+		Tasks::FTaskEvent Gate("Hold first accepted task");
+		std::atomic<int> Runs = 0;
+		auto First = Tasks::LaunchTask("First accepted task", [&] { ++Runs; }, Gate);
+		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
+			if (Index == 1) throw std::bad_alloc();
+			return Gate;
+		});
+		EXPECT_DEATH(Tasks::LaunchTask("Throwing input at threshold", [] {}, Inputs),
+			"Enumerating prerequisites for task Throwing input at threshold threw an exception");
+
+		auto Second = Tasks::LaunchTask("Valid input at threshold", [&] { ++Runs; }, First);
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::Worker)].OverloadCrossings, 1u);
+		EXPECT_FALSE(Second.IsCompleted());
+		Gate.Trigger();
+		EXPECT_TRUE(Second.Wait(2));
+		EXPECT_EQ(Runs.load(), 2);
 	}
 
 	template<typename R> concept CCanAddEventInputs = requires(Tasks::FTaskEvent& Event, const R& Range) {
@@ -376,6 +457,26 @@ namespace Durin
 	};
 	template<typename R> concept CCanWaitAll = requires(const R& Range) { Tasks::Wait(Range); };
 	template<typename R> concept CCanWaitAny = requires(const R& Range) { Tasks::WaitAny(Range); };
+
+	TEST(FTaskWaitTests, CollectionHelpersBorrowMoveOnlyCallbacks)
+	{
+		Tasks::FTaskEvent Gate("Borrowed registration");
+		auto Register = [Dependency = std::make_unique<Tasks::FTask>(Gate)](Tasks::FTaskEvent& Join) {
+			Join.AddPrerequisites(*Dependency);
+		};
+		EXPECT_FALSE(Tasks::Detail::WaitCollection(Register, 0.01));
+		Gate.Trigger();
+		EXPECT_TRUE(Tasks::Detail::WaitCollection(Register, 2.0));
+
+		Tasks::FTaskEvent Pending("Borrowed lookup");
+		const auto Index = Tasks::Detail::WaitAnyCollection(2,
+			[Ready = std::make_unique<Tasks::FTask>(Gate), &Pending](size_t Position) -> Tasks::FTask {
+				if (Position == 0) return Pending;
+				return *Ready;
+			}, 0.0);
+		EXPECT_EQ(Index, 1);
+		Pending.Trigger();
+	}
 
 	TEST(FTaskWaitTests, SizedSinglePassWaitRegistersEachInputOnce)
 	{
@@ -1992,7 +2093,6 @@ namespace Durin
 		EXPECT_FALSE(Join.IsCompleted());
 		Gate.Trigger();
 		EXPECT_TRUE(Join.Wait());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount, 0u);
 	}
 
 	TEST(FTaskCompositionTests, EventWaitRetractsPrerequisitesOnTheOnlyWorker)
@@ -2133,7 +2233,6 @@ namespace Durin
 		EXPECT_TRUE(Handoff.IsCompleted());
 		EXPECT_EQ(GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth, 0u);
 		EXPECT_FALSE(GetGameThreadDeferredWorkQueueDiagnostics().bInstalled);
-		EXPECT_EQ(GetGameThreadDeferredWorkQueueDiagnostics().RejectedCount, 0u);
 		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 	}
 
@@ -2493,7 +2592,6 @@ namespace Durin
 		struct alignas(64) FLarge { std::byte Bytes[1024]; };
 		auto Large = Tasks::MakeCompletedTask(FLarge{});
 		const auto Snapshot = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Snapshot.RetainedTerminalResultCount);
 		for (const auto& Storage : Snapshot.ExecutorStorage) EXPECT_EQ(0u, Storage.CurrentBytes);
 		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(std::addressof(Large.GetResult())) % alignof(FLarge));
 	}
@@ -2571,9 +2669,10 @@ namespace Durin
 		EXPECT_EQ(1100u, DeferredCalls.load());
 		for (auto& Task : Workers) EXPECT_TRUE(Task.IsCompleted());
 		for (auto& Task : Deferred) EXPECT_TRUE(Task.IsCompleted());
-		const auto Final = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Final.CurrentTrackedTaskCount);
-		for (const auto& Storage : Final.ExecutorStorage) { EXPECT_EQ(0u, Storage.CurrentNodes); EXPECT_EQ(0u, Storage.CurrentBytes); EXPECT_EQ(0u, Storage.CurrentPendingNodes); EXPECT_EQ(0u, Storage.CurrentPendingBytes); EXPECT_EQ(0u, Storage.CurrentRunningBodies); }
+		const auto Stopped = GetTaskSchedulerDiagnostics();
+		EXPECT_FALSE(Stopped.bRunning);
+		EXPECT_EQ(0u, Stopped.PeakTrackedTaskCount);
+		EXPECT_EQ(0u, Stopped.CompletedTaskCount);
 	}
 
 	TEST(FTaskAcceptanceTests, SmallThresholdIncludesDependentTasksAndIoChildren)

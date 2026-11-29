@@ -270,9 +270,9 @@ namespace
 			Package.RetainedResultBytes = RangeBytes * BatchSize;
 			Resource->Retire();
 			const auto Deadline = FClock::now() + std::chrono::seconds(5);
-			while (GetTaskSchedulerDiagnostics().NonterminalTaskCount && FClock::now() < Deadline)
+			while (GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount && FClock::now() < Deadline)
 				std::this_thread::yield();
-			ASSERT_EQ(GetTaskSchedulerDiagnostics().NonterminalTaskCount, 0u);
+			ASSERT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 		}
 		Package.Print("package_64k_read_xor");
 

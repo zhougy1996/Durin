@@ -267,7 +267,7 @@ namespace Durin::ContentBrowser::Private
 			const FTaskSchedulerDiagnostics ActiveDiagnostics =
 				GetTaskSchedulerDiagnostics();
 			EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 1u);
-			EXPECT_EQ(ActiveDiagnostics.NonterminalTaskCount, 2u);
+			EXPECT_EQ(ActiveDiagnostics.CurrentTrackedTaskCount, 2u);
 
 			Cache.Shutdown();
 			EXPECT_EQ(Cache.Find("/Game/Textures/CanceledThumbnail").State,
@@ -275,7 +275,7 @@ namespace Durin::ContentBrowser::Private
 			const FTaskSchedulerDiagnostics ClosedDiagnostics =
 				GetTaskSchedulerDiagnostics();
 			EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
-			EXPECT_EQ(ClosedDiagnostics.NonterminalTaskCount, 1u);
+			EXPECT_EQ(ClosedDiagnostics.CurrentTrackedTaskCount, 1u);
 			EXPECT_EQ(ClosedDiagnostics.CompletedTaskCount, ActiveDiagnostics.CompletedTaskCount + 1);
 		}
 

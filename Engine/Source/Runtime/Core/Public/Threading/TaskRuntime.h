@@ -4,6 +4,7 @@
 #include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
 
+#include "Templates/FunctionWithContext.h"
 #include "Templates/MoveOnlyFunction.h"
 
 #include "CoreAPI.h"
@@ -86,8 +87,9 @@ namespace Durin
 	{
 		// Native-test seam for pausing after Close is claimed, before result publication.
 		CORE_API auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void;
-		// Native-test seam for pausing after the active cohort is pinned and scheduler locks are released.
-		CORE_API auto SetTaskSchedulerSnapshotTestHook(std::function<void()>&& Hook) -> void;
+		// Death tests force a queue lifetime violation after accepting a gated task.
+		enum class EGameThreadQueueTestState : uint8 { Closed, Uninstalled };
+		CORE_API auto CloseGameThreadQueueForTests(EGameThreadQueueTestState State) -> void;
 		// Native-test seam for restoring the process-scoped attribution registry after capacity qualification.
 		CORE_API auto ResetTaskAttributionRegistryForTests() -> void;
 	}
@@ -131,12 +133,13 @@ namespace Durin
 		uint64 PeakRunningBodies = 0;
 	};
 
-	// Aggregate counters and currently nonterminal nodes for one scheduler lifetime.
+	// Aggregate counters for one scheduler lifetime.
 	struct FTaskSchedulerDiagnostics
 	{
 		uint32 WorkerCount = 0;
 		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::GameThreadDeferred) + 1> ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;
+		// Registered tasks, including completed nodes still releasing their successors.
 		uint64 CurrentTrackedTaskCount = 0;
 		uint64 PeakTrackedTaskCount = 0;
 		uint32 QueueDepth = 0;
@@ -148,9 +151,6 @@ namespace Durin
 		uint64 CompletedTaskCount = 0;
 
 		uint64 LongWaitCount = 0;
-		uint64 NonterminalTaskCount = 0;
-		uint64 RetainedTerminalHandleCount = 0;
-		uint64 RetainedTerminalResultCount = 0;
 		uint64 LastLongWaitTargetTaskId = 0;
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		std::string LastLongWaiterName;
@@ -202,7 +202,6 @@ namespace Durin
 		uint64 LastLongCallbackTaskId = 0;
 		uint64 LastLongCallbackNanoseconds = 0;
 		uint64 OldestEntryAgeNanoseconds = 0;
-		uint64 AdapterGeneration = 0;
 		uint64 ReentrantPumpCount = 0;
 		bool bInstalled = false;
 		bool bAccepting = false;
@@ -211,8 +210,8 @@ namespace Durin
 	namespace Tasks::Detail
 	{
 		struct FTaskAccess;
-		CORE_API auto WaitCollection(const std::function<void(FTaskEvent&)>& Register, double TimeoutSeconds) -> bool;
-		CORE_API auto WaitAnyCollection(size_t Count, const std::function<FTask(size_t)>& At, double TimeoutSeconds) -> int32;
+		CORE_API auto WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
+		CORE_API auto WaitAnyCollection(size_t Count, TFunctionWithContext<FTask(size_t)> At, double TimeoutSeconds) -> int32;
 	}
 	namespace Tasks::Private
 	{
@@ -250,8 +249,8 @@ namespace Durin
 			friend class Durin::Tasks::FTaskEvent;
 			friend struct Durin::Private::FTaskRuntimeAccess;
 			friend struct Durin::Tasks::Detail::FTaskAccess;
-			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(const std::function<void(FTaskEvent&)>& Register, double TimeoutSeconds) -> bool;
-			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(size_t Count, const std::function<FTaskHandle(size_t)>& At, double TimeoutSeconds) -> int32;
+			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
+			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(size_t Count, TFunctionWithContext<FTaskHandle(size_t)> At, double TimeoutSeconds) -> int32;
 
 			TRefCountPtr<FTaskBase> State;
 		};
@@ -279,8 +278,6 @@ namespace Durin
 		// Internal ready-time serialization; owned by the caller until completion.
 		Tasks::FPipe* Pipe = nullptr;
 		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;
-		// Order execution after every nonempty prerequisite completes, regardless of outcome.
-		std::span<const Tasks::FTask> Prerequisites;
 		FTaskAttribution Attribution;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		ETaskPriority Priority = ETaskPriority::Normal;

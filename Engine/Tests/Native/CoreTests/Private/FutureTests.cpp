@@ -476,7 +476,7 @@ namespace Durin
 			TPromise<void> During;
 			auto Future = During.GetFuture();
 			const auto AfterCounts = GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(BeforeCounts.NonterminalTaskCount, AfterCounts.NonterminalTaskCount);
+			EXPECT_EQ(BeforeCounts.CurrentTrackedTaskCount, AfterCounts.CurrentTrackedTaskCount);
 			for (size_t Executor = 0; Executor < BeforeCounts.ExecutorStorage.size(); ++Executor)
 				EXPECT_EQ(BeforeCounts.ExecutorStorage[Executor].CurrentPendingNodes,
 					AfterCounts.ExecutorStorage[Executor].CurrentPendingNodes);

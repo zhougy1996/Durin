@@ -115,7 +115,7 @@ namespace Durin
 		EXPECT_TRUE(Retired.load());
 		EXPECT_TRUE(Publication.IsCompleted());
 		const auto Diagnostics = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Diagnostics.NonterminalTaskCount);
+		EXPECT_EQ(0u, Diagnostics.CurrentTrackedTaskCount);
 		EXPECT_EQ(0u, Diagnostics.ActiveWorkerCount);
 		EXPECT_EQ(0u, Diagnostics.QueueDepth);
 		EXPECT_EQ(0u, GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth);

@@ -641,7 +641,7 @@ namespace
 		EXPECT_EQ(1u, SaturatedCompleted);
 		Release.Trigger();
 		for (const auto& Blocker : Blockers) if (Blocker.IsValid()) Blocker.Wait();
-		ASSERT_TRUE(WaitUntil([&] { return GetTaskSchedulerDiagnostics().NonterminalTaskCount == 0; }, std::chrono::seconds(1)));
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().NonterminalTaskCount);
+		ASSERT_TRUE(WaitUntil([&] { return GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount == 0; }, std::chrono::seconds(1)));
+		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
 	}
 }

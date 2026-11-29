@@ -350,12 +350,6 @@ namespace Durin
 		uint64 ExecutionNanoseconds = 0;
 	};
 
-	struct FTaskSchedulerLifetimeAccounting
-	{
-		std::atomic<uint64> RetainedTerminalTaskCount = 0;
-		std::atomic<uint64> RetainedTerminalResultCount = 0;
-	};
-
 	namespace
 	{
 
@@ -372,18 +366,11 @@ namespace Durin
 		std::shared_ptr<FTaskScheduler> GTaskScheduler;
 		ETaskSchedulerLifetime GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		uint64 GCompletedTaskSchedulerShutdowns = 0;
-		std::shared_ptr<const FTaskSchedulerDiagnostics> GLastTaskSchedulerDiagnostics;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> GLastTaskSchedulerLifetimeAccounting;
 		std::mutex GTaskTerminalPublicationTestHookMutex;
 		std::function<void(uint64)> GTaskTerminalPublicationTestHook;
 		std::atomic<bool> GTaskTerminalPublicationTestHookEnabled = false;
-		std::mutex GTaskSchedulerSnapshotTestHookMutex;
-		std::function<void()> GTaskSchedulerSnapshotTestHook;
-		std::atomic<bool> GTaskSchedulerSnapshotTestHookEnabled = false;
 		std::mutex GGameThreadDeferredQueueMutex;
 		std::shared_ptr<FGameThreadDeferredWorkQueue> GGameThreadDeferredQueue;
-		FGameThreadDeferredWorkQueueDiagnostics GLastGameThreadDeferredQueueDiagnostics;
-		std::atomic<uint64> GNextGameThreadDeferredAdapterGeneration = 1;
 
 		thread_local FTaskBase* GCurrentTaskState = nullptr;
 		class FPipeExecutionScope
@@ -575,7 +562,6 @@ namespace Durin
 		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;
 		const char* DebugName = "Task";
 		std::weak_ptr<FTaskScheduler> Scheduler;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
 		size_t PrerequisiteCount = 0;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		ETaskPriority Priority = ETaskPriority::Normal;
@@ -585,8 +571,8 @@ namespace Durin
 		ETaskNodeKind Kind = ETaskNodeKind::Executable;
 	};
 
-	FTaskBase::FTaskBase(size_t NodeBytes, bool bHasResult)
-		: bHasResultStorage(bHasResult), SchedulerStorageBytes(NodeBytes)
+	FTaskBase::FTaskBase(size_t NodeBytes)
+		: SchedulerStorageBytes(NodeBytes)
 	{}
 
 	auto FTaskBase::Initialize(FTaskNodeInit& Init) -> void
@@ -594,7 +580,6 @@ namespace Durin
 		TaskId = GNextTaskId.fetch_add(1, std::memory_order_acq_rel);
 		DebugName = Init.DebugName ? Init.DebugName : "Task";
 		Scheduler = Init.Scheduler;
-		LifetimeAccounting = Init.LifetimeAccounting;
 		const uint32 PipeLock = Init.Pipe ? 1u : 0u;
 		NumLocks.store(1 + PipeLock, std::memory_order_relaxed);
 		Target = Init.Target;
@@ -602,7 +587,6 @@ namespace Durin
 		EstimatedPayloadBytes = Init.EstimatedPayloadBytes;
 		RenderQueue = Init.RenderQueue;
 		Attribution = Init.Attribution;
-		require(Init.Kind == ETaskNodeKind::Event || LifetimeAccounting);
 		if (Init.PrerequisiteCount > 1)
 			SchedulerStorageBytes += Init.PrerequisiteCount * sizeof(TRefCountPtr<FTaskBase>);
 
@@ -625,17 +609,6 @@ namespace Durin
 		if (ConcurrencyLimiter) ConcurrencyLimiter->RemoveTask(ConcurrencySlot);
 		requiref(!Event || Subsequents.IsClosed(),
 			"Task event nodes must be completed before their final reference is released.");
-		if (!LifetimeAccounting || !Subsequents.IsClosed())
-		{
-			return;
-		}
-		const uint64 PreviousTaskCount = LifetimeAccounting->RetainedTerminalTaskCount.fetch_sub(1, std::memory_order::acq_rel);
-		require(PreviousTaskCount > 0);
-		if (bHasResultStorage)
-		{
-			const uint64 PreviousResultCount = LifetimeAccounting->RetainedTerminalResultCount.fetch_sub(1, std::memory_order::acq_rel);
-			require(PreviousResultCount > 0);
-		}
 	}
 
 
@@ -774,20 +747,19 @@ namespace Durin
 	auto FTaskBase::PinRenderQueue() const -> std::shared_ptr<Private::FRenderThreadLocalQueue>
 	{ return RenderQueue.lock(); }
 
-	auto FTaskBase::GetRetractionRestriction(uint32 ThreadId, const FTaskBase* Root) const -> const char*
+	auto FTaskBase::CheckRetractionAllowed(const FTaskBase* Root) const -> void
 	{
-		if (Subsequents.IsClosed()) return nullptr;
+		if (Subsequents.IsClosed()) return;
 		const uint32 Locks = NumLocks.load(std::memory_order_relaxed);
-		if (ActiveThreadId.load(std::memory_order_relaxed) == ThreadId)
+		if (ActiveThreadId.load(std::memory_order_relaxed) == FPlatformLTS::GetCurrentThreadId())
 		{
 			const bool DirectWait = this == Root && (this == GCurrentTaskState || Locks == ExecutionFlag);
-			return DirectWait ? "A task cannot wait for itself." : "Task wait would create a dependency cycle.";
+			requiref(!DirectWait, "A task cannot wait for itself.");
+			requiref(false, "Task wait would create a dependency cycle.");
 		}
 		// Only an unstarted deferred callback still requires a future game-thread pump.
-		if (Locks >= ExecutionFlag) return nullptr;
-		if (Target == Tasks::ETaskThread::GameThreadDeferred && GIsGameThreadIdInitialized && IsInGameThread())
-			return "Task wait is unsupported on this thread.";
-		return nullptr;
+		if (Locks < ExecutionFlag && Target == Tasks::ETaskThread::GameThreadDeferred)
+			requiref(!GIsGameThreadIdInitialized || !IsInGameThread(), "Task wait is unsupported on this thread.");
 	}
 
 	auto FTaskBase::IsCompleted() const -> bool
@@ -838,7 +810,7 @@ namespace Durin
 	{ return SchedulerStorageBytes; }
 
 	static auto RetractNamedThreadTask(const TRefCountPtr<FTaskBase>& State) -> bool;
-	auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> bool;
+	static auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> void;
 	class FTaskScheduler final : public std::enable_shared_from_this<FTaskScheduler>
 	{
 	public:
@@ -915,14 +887,13 @@ namespace Durin
 
 		auto GetWorkerCount() const -> uint32 { return WorkerCount; }
 		auto Submit(const TRefCountPtr<FTaskBase>& State, const char* Name, const FTaskLaunchOptions& Options,
-			size_t InputCount, const std::function<void()>& Register) -> void
+			size_t InputCount, TFunctionWithContext<void()> Register) -> void
 		{
 			FTaskNodeInit Init;
 			Init.Pipe = Options.Pipe;
 			Init.ConcurrencyLimiter = Options.ConcurrencyLimiter;
 			Init.DebugName = Name;
 			Init.Scheduler = weak_from_this();
-			Init.LifetimeAccounting = LifetimeAccounting;
 			const auto Target = Options.Target;
 			Init.Target = Target;
 			Init.Priority = Options.Priority;
@@ -945,21 +916,9 @@ namespace Durin
 					"Render-local queue changed before admitting task {}.", State->GetTaskId());
 				requiref(bAcceptingTasks, "The scheduler has stopped accepting tasks (task {}).", State->GetTaskId());
 
-				++CurrentTrackedTaskCount;
-				PeakTrackedTaskCount = std::max(PeakTrackedTaskCount, CurrentTrackedTaskCount);
-
-				try
-				{
-					ActiveTasks.emplace(State->GetTaskId(), State);
-					if (Target == Tasks::ETaskThread::BlockingIO) ++BlockingIOTrackedTasks;
-				}
-				catch (...)
-				{
-					require(CurrentTrackedTaskCount > 0);
-					--CurrentTrackedTaskCount;
-					ActiveTasks.erase(State->GetTaskId());
-					throw;
-				}
+				const bool Inserted = ActiveTasks.try_emplace(State->GetTaskId(), State).second;
+				requiref(Inserted, "Task {} is already registered.", State->GetTaskId());
+				PeakTrackedTaskCount = std::max<uint64>(PeakTrackedTaskCount, ActiveTasks.size());
 				auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
 				++Storage.CurrentNodes;
 				++Storage.CurrentPendingNodes;
@@ -978,22 +937,13 @@ namespace Durin
 				RecordAcceptedTask(State->GetAccountingSnapshot());
 			}
 
-			// Registry publication commits lifetime tracking before activation.
-			try
-			{
-				if (bReportOverload) DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Target));
+			// Once published, activation must not unwind back to the submitter.
+			// AddPrerequisites diagnoses traversal failures at the point of registration.
+			[&]() noexcept {
 				if (InputCount != 0) Register();
-			}
-			catch (const std::bad_alloc&)
-			{
-				requiref(false, "Task registration allocation failed.");
-				std::terminate();
-			}
-			catch (...)
-			{
-				requiref(false, "Enumerating prerequisites for accepted task {} threw an exception.", Name);
-			}
-			State->Unlock(); // Release the launch lock after every registration is committed.
+				State->Unlock();
+				if (bReportOverload) DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Target));
+			}();
 		}
 
 		auto SetPriority(const TRefCountPtr<FTaskBase>& State, ETaskPriority Value) -> void
@@ -1023,7 +973,7 @@ namespace Durin
 				}
 				if (State->GetTarget() == Tasks::ETaskThread::GameThread || State->GetTarget() == Tasks::ETaskThread::GameThreadDeferred)
 				{
-					require(DispatchGameThreadDeferredTask(State));
+					DispatchGameThreadDeferredTask(State);
 					State->NotifyStateChanged();
 					return;
 				}
@@ -1143,14 +1093,12 @@ namespace Durin
 			Aggregate.Record(ETaskAggregateHistogram::Execution, Task.ExecutionNanoseconds);
 
 			std::lock_guard Lock(Mutex);
-			if (State->GetTarget() == Tasks::ETaskThread::BlockingIO) { require(BlockingIOTrackedTasks > 0); --BlockingIOTrackedTasks; }
 			auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
+			require(Storage.CurrentNodes > 0);
 			--Storage.CurrentNodes;
 			Storage.CurrentBytes -= State->GetSchedulerStorageBytes();
 			const size_t RemovedTaskCount = ActiveTasks.erase(State->GetTaskId());
 			check(RemovedTaskCount == 1);
-			require(CurrentTrackedTaskCount > 0);
-			--CurrentTrackedTaskCount;
 			CompletedTaskCount.fetch_add(1, std::memory_order::acq_rel);
 			QuiescenceCV.notify_all();
 		}
@@ -1168,8 +1116,7 @@ namespace Durin
 			const FTaskBase* Root, uint32 Depth = 0) -> void
 		{
 			if (Deadline.IsExpired() || Task->IsCompleted()) return;
-			const char* Restriction = Task->GetRetractionRestriction(FPlatformLTS::GetCurrentThreadId(), Root);
-			requiref(!Restriction, "{}", Restriction);
+			Task->CheckRetractionAllowed(Root);
 			const auto Target = Task->GetTarget();
 			if (Target == Tasks::ETaskThread::GameThreadDeferred ||
 				(Target == Tasks::ETaskThread::GameThread && (!GIsGameThreadIdInitialized || !IsInGameThread())) ||
@@ -1204,6 +1151,11 @@ namespace Durin
 		{
 			std::lock_guard Lock(Mutex);
 			return ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::RenderThread_Local)].CurrentNodes != 0;
+		}
+
+		auto GetCompletedTaskCount() const -> uint64
+		{
+			return CompletedTaskCount.load(std::memory_order_acquire);
 		}
 
 		auto GetActiveTaskCount() const -> uint64
@@ -1268,12 +1220,17 @@ namespace Durin
 			{
 				std::lock_guard Lock(Mutex);
 				Snapshot.ExecutorStorage = ExecutorStorage;
-				Snapshot.CurrentTrackedTaskCount = CurrentTrackedTaskCount;
+				Snapshot.CurrentTrackedTaskCount = ActiveTasks.size();
 				Snapshot.PeakTrackedTaskCount = PeakTrackedTaskCount;
-				Snapshot.BlockingIOTrackedTasks = BlockingIOTrackedTasks;
+				Snapshot.LastLongWaiterName = LastLongWaiterName;
+				Snapshot.LastLongWaitTargetName = LastLongWaitTargetName;
+				Snapshot.LastLongWaitTargetTaskId = LastLongWaitTargetTaskId;
+				Snapshot.LastLongWaitTargetState = LastLongWaitTargetState;
+				Snapshot.LastLongWaitElapsedNanoseconds = LastLongWaitElapsedNanoseconds;
 			}
 			Snapshot.TaskWarningThreshold = TaskWarningThreshold;
 			Snapshot.QueueDepth = Pool.GetNumQueuedTasks();
+			Snapshot.BlockingIOTrackedTasks = static_cast<uint32>(Snapshot.ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::BlockingIO)].CurrentNodes);
 			Snapshot.BlockingIOWorkerCount = BlockingIOPool.GetNumThreads();
 			Snapshot.BlockingIOQueueDepth = BlockingIOPool.GetNumQueuedTasks();
 			Snapshot.BlockingIOWarningThreshold = BlockingIOWarningThreshold;
@@ -1288,52 +1245,20 @@ namespace Durin
 			}
 			Snapshot.bRunning = bInRunning;
 
-			std::vector<TRefCountPtr<FTaskBase>> ActiveTaskSnapshot;
-			{
-				std::lock_guard Lock(Mutex);
-				Snapshot.LastLongWaiterName = LastLongWaiterName;
-				Snapshot.LastLongWaitTargetName = LastLongWaitTargetName;
-				Snapshot.LastLongWaitTargetTaskId = LastLongWaitTargetTaskId;
-				Snapshot.LastLongWaitTargetState = LastLongWaitTargetState;
-				Snapshot.LastLongWaitElapsedNanoseconds = LastLongWaitElapsedNanoseconds;
-				ActiveTaskSnapshot.reserve(ActiveTasks.size());
-				for (const auto& [TaskId, Task] : ActiveTasks)
-				{
-					ActiveTaskSnapshot.emplace_back(Task);
-				}
-			}
-			if (GTaskSchedulerSnapshotTestHookEnabled.load(std::memory_order::acquire))
-			{
-				std::function<void()> Hook;
-				{
-					std::lock_guard Lock(GTaskSchedulerSnapshotTestHookMutex);
-					Hook = GTaskSchedulerSnapshotTestHook;
-				}
-				if (Hook) Hook();
-			}
-			Snapshot.NonterminalTaskCount = std::ranges::count_if(ActiveTaskSnapshot, [](const auto& Task) {
-				return !Task->IsCompleted();
-			});
-			Snapshot.RetainedTerminalHandleCount = LifetimeAccounting->RetainedTerminalTaskCount.load(std::memory_order::acquire);
-			Snapshot.RetainedTerminalResultCount = LifetimeAccounting->RetainedTerminalResultCount.load(std::memory_order::acquire);
 			return Snapshot;
 		}
 
-		auto GetLifetimeAccounting() const -> const std::shared_ptr<FTaskSchedulerLifetimeAccounting>& { return LifetimeAccounting; }
 	private:
 		FQueuedThreadPool Pool;
 		FQueuedThreadPool BlockingIOPool;
 		uint32 BlockingIOWarningThreshold = 0;
-		uint32 BlockingIOTrackedTasks = 0;
 		mutable std::mutex Mutex;
 		std::condition_variable QuiescenceCV;
 		uint64 PendingSubmissions = 0;
 		std::unordered_map<uint64, TRefCountPtr<FTaskBase>> ActiveTasks;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting = std::make_shared<FTaskSchedulerLifetimeAccounting>();
 		std::array<FTaskOwnerCategoryAggregate, MaxTaskAttributionPairs> OwnerCategoryAggregates{};
 		std::atomic<uint32> ActiveWorkerCount = 0;
 		std::atomic<uint64> CompletedTaskCount = 0;
-		uint64 CurrentTrackedTaskCount = 0;
 		uint64 PeakTrackedTaskCount = 0;
 		std::atomic<uint64> LongWaitCount = 0;
 		std::string LastLongWaiterName;
@@ -1356,11 +1281,9 @@ namespace Durin
 	class FGameThreadDeferredWorkQueue final : public std::enable_shared_from_this<FGameThreadDeferredWorkQueue>
 	{
 	public:
-		FGameThreadDeferredWorkQueue(FGameThreadDeferredWorkQueueConfig InConfig, uint64 InAdapterGeneration)
+		explicit FGameThreadDeferredWorkQueue(FGameThreadDeferredWorkQueueConfig InConfig)
 			: Config(std::move(InConfig))
-			, AdapterGeneration(InAdapterGeneration)
 		{
-			Diagnostics.AdapterGeneration = InAdapterGeneration;
 			Diagnostics.bInstalled = true;
 			Diagnostics.bAccepting = true;
 		}
@@ -1516,6 +1439,7 @@ namespace Durin
 		auto GetDiagnostics() -> FGameThreadDeferredWorkQueueDiagnostics
 		{
 			std::lock_guard Lock(Mutex);
+			if (!Diagnostics.bInstalled) return {};
 			uint64 OldestEnqueue = 0;
 			for (const auto* Queues : {&AffinityQueues, &DeferredQueues})
 			{
@@ -1529,14 +1453,13 @@ namespace Durin
 			return Diagnostics;
 		}
 
-		auto MarkUninstalled() -> FGameThreadDeferredWorkQueueDiagnostics
+		auto MarkUninstalled() -> void
 		{
 			std::lock_guard Lock(Mutex);
 			check(ActiveEntryCount == 0);
 			bAccepting = false;
 			Diagnostics.bAccepting = false;
 			Diagnostics.bInstalled = false;
-			return Diagnostics;
 		}
 
 	private:
@@ -1595,7 +1518,6 @@ namespace Durin
 		}
 
 		FGameThreadDeferredWorkQueueConfig Config;
-		uint64 AdapterGeneration = 0;
 		std::mutex Mutex;
 		using FPriorityQueues = std::array<std::deque<std::shared_ptr<FEntry>>, 3>;
 		FPriorityQueues AffinityQueues;
@@ -1659,15 +1581,16 @@ namespace Durin
 		return FNamedThreadQueue::Current(State->GetTarget()).ProcessOne(State.GetReference());
 	}
 
-	auto DispatchGameThreadDeferredTask(
-		const TRefCountPtr<FTaskBase>& State) -> bool
+	static auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> void
 	{
 		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
 		{
 			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
 			Queue = GGameThreadDeferredQueue;
 		}
-		return Queue && Queue->Enqueue(State);
+		requiref(Queue, "Cannot dispatch task '{}': no game-thread queue is installed.", State->GetDebugName());
+		requiref(Queue->Enqueue(State), "Game-thread queue rejected task '{}' after admission closed (rejections: {}).",
+			State->GetDebugName(), Queue->GetDiagnostics().RejectedCount);
 	}
 
 	namespace
@@ -1711,12 +1634,6 @@ namespace Durin
 		auto& Work = GTaskCloseWork;
 		++Work.Depth;
 		InvokeTaskTerminalPublicationTestHook(TaskId);
-		if (LifetimeAccounting)
-		{
-			LifetimeAccounting->RetainedTerminalTaskCount.fetch_add(1, std::memory_order_acq_rel);
-			if (bHasResultStorage)
-				LifetimeAccounting->RetainedTerminalResultCount.fetch_add(1, std::memory_order_acq_rel);
-		}
 		TRefCountPtr<FTaskBase> EventLifetime;
 		if (Event) EventLifetime = std::move(Event->CompletionLifetime);
 		ActiveThreadId.store(0, std::memory_order_relaxed);
@@ -1930,8 +1847,6 @@ namespace Durin
 			return false;
 		}
 
-		GLastTaskSchedulerDiagnostics = {};
-		GLastTaskSchedulerLifetimeAccounting.reset();
 		GTaskSchedulerLifetime = ETaskSchedulerLifetime::Running;
 		DURIN_DEBUG(
 			"Task scheduler initialized: workers={} | warning threshold={}",
@@ -1955,9 +1870,7 @@ namespace Durin
 		}
 		std::lock_guard Lock(GGameThreadDeferredQueueMutex);
 		if (GGameThreadDeferredQueue) return true;
-		const uint64 AdapterGeneration = GNextGameThreadDeferredAdapterGeneration.fetch_add(1, std::memory_order::acq_rel);
-		GGameThreadDeferredQueue = std::make_shared<FGameThreadDeferredWorkQueue>(Config, AdapterGeneration);
-		GLastGameThreadDeferredQueueDiagnostics = {};
+		GGameThreadDeferredQueue = std::make_shared<FGameThreadDeferredWorkQueue>(Config);
 		return true;
 	}
 
@@ -1989,7 +1902,7 @@ namespace Durin
 		{
 			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
 			Queue = GGameThreadDeferredQueue;
-			if (!Queue) return GLastGameThreadDeferredQueueDiagnostics;
+			if (!Queue) return {};
 		}
 		return Queue->GetDiagnostics();
 	}
@@ -2061,21 +1974,17 @@ namespace Durin
 
 		if (Queue)
 		{
-			Queue->CloseAdmission();
 			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
 			if (GGameThreadDeferredQueue == Queue)
 			{
-				GLastGameThreadDeferredQueueDiagnostics = Queue->MarkUninstalled();
+				Queue->MarkUninstalled();
 				GGameThreadDeferredQueue.reset();
 			}
 		}
 
-		FTaskSchedulerDiagnostics ShutdownDiagnostics = SchedulerToDestroy->GetDiagnostics(false);
 		{
 			std::lock_guard Lock(GTaskSchedulerMutex);
 			check(GTaskScheduler == SchedulerToDestroy);
-			GLastTaskSchedulerDiagnostics = std::make_shared<FTaskSchedulerDiagnostics>(ShutdownDiagnostics);
-			GLastTaskSchedulerLifetimeAccounting = SchedulerToDestroy->GetLifetimeAccounting();
 			GTaskScheduler.reset();
 			GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 			++GCompletedTaskSchedulerShutdowns;
@@ -2119,22 +2028,15 @@ namespace Durin
 		SchedulerToDestroy->WaitForSubmissions();
 
 		SchedulerToDestroy->Shutdown();
-		FTaskSchedulerDiagnostics ShutdownDiagnostics = SchedulerToDestroy->GetDiagnostics(false);
 		{
 			std::lock_guard Lock(GTaskSchedulerMutex);
 			check(GTaskScheduler == SchedulerToDestroy);
-			GLastTaskSchedulerDiagnostics = std::make_shared<FTaskSchedulerDiagnostics>(ShutdownDiagnostics);
-			GLastTaskSchedulerLifetimeAccounting = SchedulerToDestroy->GetLifetimeAccounting();
 			GTaskScheduler.reset();
 			GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 			++GCompletedTaskSchedulerShutdowns;
 		}
 		GTaskSchedulerCV.notify_all();
-		DURIN_DEBUG(
-			"Task scheduler shut down. (completed: {}, retained terminal handles: {})",
-			ShutdownDiagnostics.CompletedTaskCount,
-			ShutdownDiagnostics.RetainedTerminalHandleCount
-		);
+		DURIN_DEBUG("Task scheduler shut down. (completed: {})", SchedulerToDestroy->GetCompletedTaskCount());
 	}
 
 	auto IsTaskSchedulerRunning() -> bool
@@ -2153,37 +2055,19 @@ namespace Durin
 	auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics
 	{
 		std::shared_ptr<FTaskScheduler> Scheduler;
-		std::shared_ptr<const FTaskSchedulerDiagnostics> LastDiagnostics;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
 		bool bRunning = false;
 		{
 			std::lock_guard Lock(GTaskSchedulerMutex);
 			Scheduler = GTaskScheduler;
 			bRunning = GTaskSchedulerLifetime == ETaskSchedulerLifetime::Running;
-			LastDiagnostics = GLastTaskSchedulerDiagnostics;
-			LifetimeAccounting = GLastTaskSchedulerLifetimeAccounting;
 		}
 		if (Scheduler)
 		{
 			return Scheduler->GetDiagnostics(bRunning);
 		}
-		FTaskSchedulerDiagnostics Snapshot = LastDiagnostics ? *LastDiagnostics : FTaskSchedulerDiagnostics{};
-		if (LifetimeAccounting)
-		{
-			Snapshot.RetainedTerminalHandleCount = LifetimeAccounting->RetainedTerminalTaskCount.load(std::memory_order::acquire);
-			Snapshot.RetainedTerminalResultCount = LifetimeAccounting->RetainedTerminalResultCount.load(std::memory_order::acquire);
-		}
+		FTaskSchedulerDiagnostics Snapshot;
 		Snapshot.AttributionRegistrationOverflowCount = GTaskAttributionRegistry.GetOverflowCount();
-		std::vector<FTaskOwnerCategoryDiagnostics> RegisteredPairs = GTaskAttributionRegistry.Snapshot();
-		for (const FTaskOwnerCategoryDiagnostics& Existing : Snapshot.OwnerCategoryDiagnostics)
-		{
-			if (Existing.CategoryId < RegisteredPairs.size()
-				&& RegisteredPairs[Existing.CategoryId].OwnerId == Existing.OwnerId)
-			{
-				RegisteredPairs[Existing.CategoryId] = Existing;
-			}
-		}
-		Snapshot.OwnerCategoryDiagnostics = std::move(RegisteredPairs);
+		Snapshot.OwnerCategoryDiagnostics = GTaskAttributionRegistry.Snapshot();
 		return Snapshot;
 	}
 
@@ -2234,11 +2118,13 @@ namespace Durin
 			GTaskTerminalPublicationTestHookEnabled.store(static_cast<bool>(GTaskTerminalPublicationTestHook), std::memory_order::release);
 		}
 
-		auto SetTaskSchedulerSnapshotTestHook(std::function<void()>&& Hook) -> void
+		auto CloseGameThreadQueueForTests(EGameThreadQueueTestState State) -> void
 		{
-			std::lock_guard Lock(GTaskSchedulerSnapshotTestHookMutex);
-			GTaskSchedulerSnapshotTestHook = std::move(Hook);
-			GTaskSchedulerSnapshotTestHookEnabled.store(static_cast<bool>(GTaskSchedulerSnapshotTestHook), std::memory_order::release);
+			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
+			require(GGameThreadDeferredQueue);
+			GGameThreadDeferredQueue->CloseAdmission();
+			if (State == EGameThreadQueueTestState::Uninstalled)
+				GGameThreadDeferredQueue.reset();
 		}
 
 		// Covers preparation, publication, and rejected callable destruction during shutdown.
@@ -2251,7 +2137,7 @@ namespace Durin
 	}
 
 	auto FTaskBase::LaunchImpl(const char* Name, const FTaskLaunchOptions& Options, size_t InputCount,
-		const std::function<void()>& Register) -> Tasks::FTask
+		TFunctionWithContext<void()> Register) -> Tasks::FTask
 	{
 		ValidateTaskExecution(Options.Target, Options.Priority);
 		FTaskLaunchOptions ResolvedOptions = Options;
@@ -2355,9 +2241,9 @@ namespace Durin
 
 	}
 
-	auto FTaskBase::Wait() -> bool
+	auto FTaskBase::Wait() -> void
 	{
-		return WaitImpl(FTaskWaitDeadline(std::numeric_limits<double>::infinity()), FNamedThreadQueue::Current(GetTarget()));
+		WaitImpl(FTaskWaitDeadline(std::numeric_limits<double>::infinity()), FNamedThreadQueue::Current(GetTarget()));
 	}
 
 	auto FTaskBase::WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool
@@ -2451,7 +2337,8 @@ namespace Durin
 
 	auto Tasks::Private::FTaskHandle::Wait() const -> bool
 	{
-		return !State || State->Wait();
+		if (State) State->Wait();
+		return true;
 	}
 
 	auto Tasks::Private::FTaskHandle::Wait(double TimeoutSeconds) const -> bool
@@ -2459,7 +2346,7 @@ namespace Durin
 		return !State || State->WaitImpl(FTaskWaitDeadline(TimeoutSeconds), {});
 	}
 
-	auto Tasks::Detail::WaitCollection(const std::function<void(FTaskEvent&)>& Register, double TimeoutSeconds) -> bool
+	auto Tasks::Detail::WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool
 	{
 		const FTaskWaitDeadline Deadline(TimeoutSeconds);
 		if (Deadline.IsExpired()) return false;
@@ -2475,7 +2362,7 @@ namespace Durin
 		return Join.State->WaitImpl(Deadline, {});
 	}
 
-	auto Tasks::Detail::WaitAnyCollection(size_t Count, const std::function<FTask(size_t)>& At, double TimeoutSeconds) -> int32
+	auto Tasks::Detail::WaitAnyCollection(size_t Count, TFunctionWithContext<FTask(size_t)> At, double TimeoutSeconds) -> int32
 	{
 		require(Count <= static_cast<size_t>(std::numeric_limits<int32>::max()));
 		for (size_t Index = 0; Index < Count; ++Index)

@@ -10,7 +10,6 @@
 namespace Durin
 {
 	struct FTaskNodeInit;
-	struct FTaskSchedulerLifetimeAccounting;
 	struct FTaskAccountingSnapshot;
 	class FTaskWaitDeadline;
 	struct FNamedThreadQueue;
@@ -43,11 +42,9 @@ namespace Durin
 			});
 		}
 
-		auto Launch(const char* Name, const FTaskLaunchOptions& Options) -> Tasks::FTask
-		{ return Launch(Name, Options, Options.Prerequisites); }
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
-		CORE_API explicit FTaskBase(size_t NodeBytes = 0, bool bHasResult = false);
-		auto Wait() -> bool;
+		CORE_API explicit FTaskBase(size_t NodeBytes = 0);
+		auto Wait() -> void;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool;
 		CORE_API ~FTaskBase() override;
 
@@ -77,8 +74,6 @@ namespace Durin
 
 		auto PinRenderQueue() const -> std::shared_ptr<Private::FRenderThreadLocalQueue>;
 
-		auto GetRetractionRestriction(uint32 ThreadId, const FTaskBase* Root) const -> const char*;
-
 		auto FinishBody() -> void;
 
 		auto IsCompleted() const -> bool;
@@ -96,6 +91,7 @@ namespace Durin
 
 	private:
 		friend class FTaskScheduler;
+		auto CheckRetractionAllowed(const FTaskBase* Root) const -> void;
 		// Sampled at admission, after the execution claim, and by the final closer.
 		auto GetAccountingSnapshot() const -> FTaskAccountingSnapshot;
 		friend class Tasks::FTaskEvent;
@@ -128,7 +124,7 @@ namespace Durin
 		CORE_API auto RegisterPrerequisite(const Tasks::FTask& Input, const FTaskScheduler* Owner,
 			FPrerequisites::FWriteBatch& Batch) -> bool;
 		CORE_API auto LaunchImpl(const char* Name, const FTaskLaunchOptions& Options, size_t InputCount,
-			const std::function<void()>& Register) -> Tasks::FTask;
+			TFunctionWithContext<void()> Register) -> Tasks::FTask;
 		// The launch, body or event trigger lock keeps this node open during registration.
 		auto TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite, FPrerequisites::FWriteBatch& Batch) -> bool;
 		static auto AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
@@ -145,11 +141,9 @@ namespace Durin
 		uint64 TaskId = 0;
 		std::string DebugName;
 		std::weak_ptr<FTaskScheduler> Scheduler;
-		std::shared_ptr<FTaskSchedulerLifetimeAccounting> LifetimeAccounting;
 		Private::FEventCount StateChangeEvent;
 		// A named queue can also wake this event. Only task progress warrants retraction.
 		std::atomic<uint64> TaskProgress = 0;
-		const bool bHasResultStorage;
 		auto Initialize(FTaskNodeInit& Init) -> void;
 		Tasks::FPipe* Pipe = nullptr;
 		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;

@@ -108,7 +108,7 @@ namespace Durin::Tasks
 		class TTaskWithResult : public FTaskBase
 		{
 		public:
-			explicit TTaskWithResult(size_t NodeBytes = sizeof(TTaskWithResult)) : FTaskBase(NodeBytes, true) {}
+			explicit TTaskWithResult(size_t NodeBytes = sizeof(TTaskWithResult)) : FTaskBase(NodeBytes) {}
 			~TTaskWithResult() override { if (bConstructed) std::destroy_at(std::addressof(Result)); }
 
 			template<typename F>
@@ -242,7 +242,7 @@ namespace Durin::Tasks
 		template<typename F>
 		auto LaunchTaskImpl(const char* Name, F&& Function, FTaskLaunchOptions Launch)
 		{
-			return LaunchAfter(Name, std::forward<F>(Function), Launch.Prerequisites, Launch);
+			return LaunchAfter(Name, std::forward<F>(Function), std::span<const FTask>{}, std::move(Launch));
 		}
 	}
 

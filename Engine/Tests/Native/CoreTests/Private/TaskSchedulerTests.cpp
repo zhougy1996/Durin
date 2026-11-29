@@ -3,6 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <barrier>
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -67,20 +70,6 @@ namespace Durin
 			~FTaskTerminalPublicationTestHookGuard()
 			{
 				Private::SetTaskTerminalPublicationTestHook({});
-			}
-		};
-
-		class FTaskSchedulerSnapshotTestHookGuard
-		{
-		public:
-			explicit FTaskSchedulerSnapshotTestHookGuard(std::function<void()>&& Hook)
-			{
-				Private::SetTaskSchedulerSnapshotTestHook(std::move(Hook));
-			}
-
-			~FTaskSchedulerSnapshotTestHookGuard()
-			{
-				Private::SetTaskSchedulerSnapshotTestHook({});
 			}
 		};
 
@@ -423,40 +412,34 @@ namespace Durin
 		});
 
 		std::array<Tasks::FTask, 1> RootPrerequisite{Root};
-		FTaskLaunchOptions RootOptions;
-		RootOptions.Prerequisites = RootPrerequisite;
 		Tasks::FTask Left = SubmitKernelTask("DependencyLeft", [&]() {
 			if ((ExecutionMask.load(std::memory_order::acquire) & 1u) == 0)
 			{
 				bOrderValid.store(false, std::memory_order::release);
 			}
-			ExecutionMask.fetch_or(2u, std::memory_order::acq_rel); }, RootOptions);
+			ExecutionMask.fetch_or(2u, std::memory_order::acq_rel); }, {}, RootPrerequisite);
 		Tasks::FTask Right = SubmitKernelTask("DependencyRight", [&]() {
 			if ((ExecutionMask.load(std::memory_order::acquire) & 1u) == 0)
 			{
 				bOrderValid.store(false, std::memory_order::release);
 			}
-			ExecutionMask.fetch_or(4u, std::memory_order::acq_rel); }, RootOptions);
+			ExecutionMask.fetch_or(4u, std::memory_order::acq_rel); }, {}, RootPrerequisite);
 
 		std::array<Tasks::FTask, 2> JoinPrerequisites{Left, Right};
-		FTaskLaunchOptions JoinOptions;
-		JoinOptions.Prerequisites = JoinPrerequisites;
 		Tasks::FTask Join = SubmitKernelTask("DependencyJoin", [&]() {
 			if ((ExecutionMask.load(std::memory_order::acquire) & 7u) != 7u)
 			{
 				bOrderValid.store(false, std::memory_order::release);
 			}
-			ExecutionMask.fetch_or(8u, std::memory_order::acq_rel); }, JoinOptions);
+			ExecutionMask.fetch_or(8u, std::memory_order::acq_rel); }, {}, JoinPrerequisites);
 
 		std::array<Tasks::FTask, 1> JoinPrerequisite{Join};
-		FTaskLaunchOptions TailOptions;
-		TailOptions.Prerequisites = JoinPrerequisite;
 		Tasks::FTask Tail = SubmitKernelTask("DependencyTail", [&]() {
 			if ((ExecutionMask.load(std::memory_order::acquire) & 15u) != 15u)
 			{
 				bOrderValid.store(false, std::memory_order::release);
 			}
-			ExecutionMask.fetch_or(16u, std::memory_order::acq_rel); }, TailOptions);
+			ExecutionMask.fetch_or(16u, std::memory_order::acq_rel); }, {}, JoinPrerequisite);
 
 		EXPECT_FALSE(Left.IsCompleted());
 		EXPECT_FALSE(Right.IsCompleted());
@@ -500,12 +483,10 @@ namespace Durin
 				Prerequisites.push_back(LastGate);
 				Prerequisites.emplace_back();
 				RaceBarrier.arrive_and_wait();
-				FTaskLaunchOptions Options;
-				Options.Prerequisites = Prerequisites;
 				Dependent = SubmitKernelTask("RegistrationRaceDependent", [&]() {
 					EXPECT_EQ(Prerequisite.GetResult(), 42);
 					DependentExecutionCount.fetch_add(1, std::memory_order::acq_rel);
-				}, Options);
+				}, {}, Prerequisites);
 			});
 			RaceBarrier.arrive_and_wait();
 			Submitter.join();
@@ -534,10 +515,8 @@ namespace Durin
 			CompletionBarrier.arrive_and_wait();
 		});
 		std::array<Tasks::FTask, 2> Prerequisites{First, Second};
-		FTaskLaunchOptions Options;
-		Options.Prerequisites = Prerequisites;
 		std::atomic<uint32> ExecutionCount = 0;
-		Tasks::FTask Dependent = SubmitKernelTask("SimultaneousFanIn", [&]() { ExecutionCount.fetch_add(1, std::memory_order::acq_rel); }, Options);
+		Tasks::FTask Dependent = SubmitKernelTask("SimultaneousFanIn", [&]() { ExecutionCount.fetch_add(1, std::memory_order::acq_rel); }, {}, Prerequisites);
 		ASSERT_TRUE(Dependent.IsValid());
 		EXPECT_FALSE(Dependent.IsCompleted());
 
@@ -554,9 +533,7 @@ namespace Durin
 
 		Tasks::FTask InvalidPrerequisite;
 		std::array<Tasks::FTask, 1> InvalidPrerequisites{InvalidPrerequisite};
-		FTaskLaunchOptions InvalidOptions;
-		InvalidOptions.Prerequisites = InvalidPrerequisites;
-		auto EmptyDependency = SubmitKernelTask("EmptyPrerequisiteTask", []() {}, InvalidOptions);
+		auto EmptyDependency = SubmitKernelTask("EmptyPrerequisiteTask", []() {}, {}, InvalidPrerequisites);
 		ASSERT_TRUE(EmptyDependency.Wait());
 
 		Tasks::FTaskEvent AcrossRestart("Across scheduler lifetimes");
@@ -689,6 +666,37 @@ namespace Durin
 		{
 			EXPECT_TRUE(Outcome);
 		}
+	}
+
+	TEST(FTaskTests, DispatchDiagnosesMissingQueueAndCountsRejectedEnqueue)
+	{
+		EnsureGameThreadForTaskTest();
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		auto DispatchAfterClose = [](Private::EGameThreadQueueTestState QueueState) {
+			Tasks::FTaskEvent Gate("Hold accepted task");
+			Tasks::LaunchTask("Gated dispatch", [] {}, Gate, Tasks::ETaskThread::GameThreadDeferred);
+			Private::CloseGameThreadQueueForTests(QueueState);
+			Gate.Trigger();
+		};
+		EXPECT_DEATH(DispatchAfterClose(Private::EGameThreadQueueTestState::Uninstalled),
+			"Cannot dispatch task 'Gated dispatch': no game-thread queue is installed");
+		EXPECT_DEATH(DispatchAfterClose(Private::EGameThreadQueueTestState::Closed),
+			"Game-thread queue rejected task 'Gated dispatch' after admission closed .*rejections: 1");
+	}
+
+	TEST(FTaskTests, ExplicitRetractionDiagnosesSelfWait)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		EXPECT_DEATH({
+			Tasks::FTaskEvent Gate("Publish retraction target");
+			Tasks::FTask Self;
+			Self = Tasks::LaunchTask("Retract current task", [&] { Self.TryRetractAndExecute(); }, Gate);
+			Gate.Trigger();
+			Self.Wait();
+		}, "A task cannot wait for itself");
 	}
 
 	TEST(FTaskTests, TimedWaitDiagnosesSelfWait)
@@ -946,6 +954,10 @@ namespace Durin
 		EXPECT_TRUE(RetainedTask.IsCompleted());
 
 		ASSERT_TRUE(InitializeTaskScheduler(1));
+		const auto Restarted = GetTaskSchedulerDiagnostics();
+		EXPECT_TRUE(Restarted.bRunning);
+		EXPECT_EQ(0u, Restarted.CompletedTaskCount);
+		EXPECT_EQ(0u, Restarted.PeakTrackedTaskCount);
 		Tasks::FTask NewTask = SubmitKernelTask("SequentialFixtureRestart", []() {});
 		ASSERT_TRUE(NewTask.IsValid());
 		EXPECT_TRUE(NewTask.Wait());
@@ -1088,7 +1100,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskDiagnosticsTests, ReportsRelationshipsTimingCountersLongWaitsAndRetainedHandles)
+	TEST(FTaskDiagnosticsTests, ReportsLiveCountersAndClearsLifetimeDiagnosticsOnShutdown)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
@@ -1101,14 +1113,14 @@ namespace Durin
 			ReleaseBlocker.Wait();
 		});
 		ASSERT_TRUE(BlockerStarted.WaitFor(1.0));
-		Tasks::FTask Queued = SubmitKernelTask("DiagnosticQueued", []() {});
+		const auto Attribution = RegisterTaskAttribution("CoreTests", "DiagnosticQueued");
+		Tasks::FTask Queued = Tasks::LaunchTask("DiagnosticQueued", [] {}, Attribution);
 
 		FTaskSchedulerDiagnostics ActiveDiagnostics = GetTaskSchedulerDiagnostics();
 		EXPECT_TRUE(ActiveDiagnostics.bRunning);
 		EXPECT_EQ(1u, ActiveDiagnostics.WorkerCount);
 		EXPECT_EQ(1u, ActiveDiagnostics.ActiveWorkerCount);
 		EXPECT_GE(ActiveDiagnostics.QueueDepth, 1u);
-		EXPECT_EQ(2u, ActiveDiagnostics.NonterminalTaskCount);
 		EXPECT_EQ(2u, ActiveDiagnostics.CurrentTrackedTaskCount);
 
 		std::thread Waiter([&]() {
@@ -1141,85 +1153,48 @@ namespace Durin
 		Tasks::FTask Prerequisite = SubmitKernelTask("DiagnosticPrerequisite", []() {});
 		ASSERT_TRUE(Prerequisite.Wait());
 		std::array<Tasks::FTask, 1> Prerequisites{Prerequisite};
-		FTaskLaunchOptions DependentOptions;
-		DependentOptions.Prerequisites = Prerequisites;
-		Tasks::FTask Dependent = SubmitKernelTask("DiagnosticDependent", []() {}, DependentOptions);
+		Tasks::FTask Dependent = SubmitKernelTask("DiagnosticDependent", []() {}, {}, Prerequisites);
 		ASSERT_TRUE(Dependent.Wait());
-
-		const FTaskSchedulerDiagnostics TerminalDiagnostics = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, TerminalDiagnostics.NonterminalTaskCount);
 
 		ShutdownTaskScheduler();
 		const FTaskSchedulerDiagnostics ShutdownDiagnostics = GetTaskSchedulerDiagnostics();
 		EXPECT_FALSE(ShutdownDiagnostics.bRunning);
-		EXPECT_EQ(0u, ShutdownDiagnostics.NonterminalTaskCount);
+		EXPECT_EQ(0u, ShutdownDiagnostics.CurrentTrackedTaskCount);
 		EXPECT_EQ(0u, ShutdownDiagnostics.ActiveWorkerCount);
-		// Wait observes task publication; shutdown also drains scheduler accounting.
-		EXPECT_GE(ShutdownDiagnostics.CompletedTaskCount, 6u);
-		EXPECT_GE(ShutdownDiagnostics.RetainedTerminalHandleCount, 6u);
+		EXPECT_EQ(0u, ShutdownDiagnostics.PeakTrackedTaskCount);
+		EXPECT_EQ(0u, ShutdownDiagnostics.CompletedTaskCount);
+		EXPECT_EQ(0u, ShutdownDiagnostics.LongWaitCount);
+		EXPECT_TRUE(ShutdownDiagnostics.LastLongWaitTargetName.empty());
+		const auto& Categories = ShutdownDiagnostics.OwnerCategoryDiagnostics;
+		const auto Category = std::ranges::find(Categories, "DiagnosticQueued", &FTaskOwnerCategoryDiagnostics::Category);
+		ASSERT_NE(Categories.end(), Category);
+		EXPECT_EQ(0u, Category->AcceptedCount);
 	}
 
 
-	TEST(FTaskDiagnosticsTests, DeepSnapshotDoesNotBlockAdmissionTerminalPublicationOrShutdown)
+	TEST(FTaskDiagnosticsTests, PublishedTaskRemainsTrackedWhileClosingItsSubsequent)
 	{
-		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-
-		FThreadEvent TaskStarted;
-		FThreadEvent AllowTaskReturn;
-		FThreadEvent SnapshotPinned;
-		FThreadEvent ReleaseSnapshot;
-		FThreadEvent CloseStarted;
-		FThreadEvent ReleasePublication;
-		FThreadEvent ShutdownFinished;
-		FTaskSchedulerDiagnostics Snapshot;
-
-		Tasks::FTask Running = SubmitKernelTask("SnapshotContentionRunning", [&]() {
-			TaskStarted.Trigger();
-			AllowTaskReturn.Wait();
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Start("Start tracked task"), Subsequent("Observe published prerequisite");
+		auto Task = Tasks::LaunchTask("Tracked through close", [] {}, Start);
+		Subsequent.AddPrerequisites(Task);
+		Subsequent.Trigger();
+		bool Observed = false;
+		FTaskTerminalPublicationTestHookGuard Hook([&](uint64 TaskId) {
+			if (TaskId == Subsequent.GetTaskId())
+			{
+				EXPECT_TRUE(Task.IsCompleted());
+				EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 1u);
+				Observed = true;
+			}
 		});
-		ASSERT_TRUE(TaskStarted.WaitFor(1.0));
-		Tasks::FTask Waiting = SubmitKernelTask("SnapshotContentionWaiting", []() {}, {.Prerequisites = std::span(&Running, 1), .Attribution = Private::FTaskRuntimeAccess::GetAttribution(Running)});
-		ASSERT_TRUE(Waiting.IsValid());
-
-		FTaskSchedulerSnapshotTestHookGuard SnapshotHook([&]() {
-			Private::SetTaskSchedulerSnapshotTestHook({});
-			SnapshotPinned.Trigger();
-			ReleaseSnapshot.Wait();
-		});
-		FTaskTerminalPublicationTestHookGuard TerminalHook([&](uint64 TaskId) {
-			if (TaskId != Running.GetTaskId()) return;
-			Private::SetTaskTerminalPublicationTestHook({});
-			CloseStarted.Trigger();
-			ReleasePublication.Wait();
-		});
-
-		std::thread SnapshotThread([&]() { Snapshot = GetTaskSchedulerDiagnostics(); });
-		EXPECT_TRUE(SnapshotPinned.WaitFor(1.0));
-		Tasks::FTask Root = SubmitKernelTask("SnapshotContentionRoot", []() {});
-		Tasks::FTask LateContinuation = SubmitKernelTask("SnapshotContentionLateContinuation", []() {}, {.Prerequisites = std::span(&Running, 1), .Attribution = Private::FTaskRuntimeAccess::GetAttribution(Running)});
-		EXPECT_TRUE(Root.IsValid());
-		EXPECT_TRUE(LateContinuation.IsValid());
-
-		AllowTaskReturn.Trigger();
-		EXPECT_TRUE(CloseStarted.WaitFor(1.0));
-		std::thread ShutdownThread([&]() {
-			ShutdownTaskScheduler();
-			ShutdownFinished.Trigger();
-		});
-		ReleasePublication.Trigger();
-		const bool bShutdownFinishedWithoutSnapshot = ShutdownFinished.WaitFor(2.0);
-		ReleaseSnapshot.Trigger();
-		ShutdownThread.join();
-		SnapshotThread.join();
-
-		EXPECT_TRUE(bShutdownFinishedWithoutSnapshot);
-		EXPECT_TRUE(Snapshot.bRunning);
-		EXPECT_EQ(0u, Snapshot.NonterminalTaskCount);
-		EXPECT_FALSE(IsTaskSchedulerRunning());
+		Start.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_TRUE(Observed);
+		EXPECT_TRUE(Subsequent.IsCompleted());
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 	}
-
 
 	TEST(FTaskCapacityTests, ConfigurationValidatesThresholdsWithoutChangingRunningScheduler)
 	{
@@ -1235,6 +1210,92 @@ namespace Durin
 		EXPECT_EQ(16'384u, Unchanged.TaskWarningThreshold);
 	}
 
+
+#if defined(_MSC_VER) && defined(_DEBUG)
+	TEST(FTaskCapacityTests, FailedActiveTaskInsertionDoesNotRaiseAdmissionCounters)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Gate("Keep an existing registration alive");
+		auto Existing = Tasks::LaunchTask("Already registered", [] {}, Gate);
+		const auto Before = GetTaskSchedulerDiagnostics();
+
+		// Preconstruct the node and use an inline-sized name so the first allocation
+		// on the submitting thread is the registry insertion.
+		std::atomic<bool> Ran = false;
+		auto Body = [&] { Ran = true; };
+		using FNode = Tasks::Detail::TExecutableTaskBase<decltype(Body), void>;
+		auto Node = MakeRefCount<FNode>(Body);
+		const FTaskLaunchOptions Options{.Target = Tasks::ETaskThread::BlockingIO};
+		const std::span<const Tasks::FTask> Inputs;
+		static thread_local bool FailAllocation;
+		static const auto PreviousHook = _CrtGetAllocHook();
+		bool AllocationFailed = false;
+		{
+			struct FRestoreHook
+			{
+				_CRT_ALLOC_HOOK Previous;
+				~FRestoreHook() { _CrtSetAllocHook(Previous); }
+			} Restore{_CrtSetAllocHook([](int Type, void* Data, size_t Size, int Block, long Request,
+				const unsigned char* File, int Line) -> int {
+				if (Type == _HOOK_ALLOC && std::exchange(FailAllocation, false)) return 0;
+				return PreviousHook ? PreviousHook(Type, Data, Size, Block, Request, File, Line) : 1;
+			})};
+			FailAllocation = true;
+			try { Node->Launch("IO", Options, Inputs); }
+			catch (const std::bad_alloc&) { AllocationFailed = true; }
+			FailAllocation = false;
+		}
+
+		const auto After = GetTaskSchedulerDiagnostics();
+		EXPECT_TRUE(AllocationFailed);
+		EXPECT_EQ(After.CurrentTrackedTaskCount, Before.CurrentTrackedTaskCount);
+		EXPECT_EQ(After.PeakTrackedTaskCount, Before.PeakTrackedTaskCount);
+		EXPECT_EQ(After.BlockingIOTrackedTasks, Before.BlockingIOTrackedTasks);
+		auto Next = Tasks::LaunchTask("Next admitted task", [] {}, Gate, Tasks::ETaskThread::BlockingIO);
+		const auto Admitted = GetTaskSchedulerDiagnostics();
+		EXPECT_EQ(Admitted.CurrentTrackedTaskCount, 2u);
+		EXPECT_EQ(Admitted.PeakTrackedTaskCount, 2u);
+		EXPECT_EQ(Admitted.BlockingIOTrackedTasks, 1u);
+		Gate.Trigger();
+		EXPECT_TRUE(Existing.Wait(2));
+		EXPECT_TRUE(Next.Wait(2));
+		EXPECT_FALSE(Ran.load());
+	}
+#endif
+
+	TEST(FTaskCapacityTests, BlockingIOTrackedNodesIncludeParentsWaitingForNestedCompletion)
+	{
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		constexpr auto IO = Tasks::ETaskThread::BlockingIO;
+		auto ExpectTracked = [](uint32 Expected) {
+			const auto Snapshot = GetTaskSchedulerDiagnostics();
+			EXPECT_EQ(Snapshot.BlockingIOTrackedTasks, Expected);
+			EXPECT_EQ(Snapshot.ExecutorStorage[static_cast<size_t>(IO)].CurrentNodes, Expected);
+		};
+		Tasks::FTaskEvent Start("Start I/O"), BodyEnding("I/O body ending"), Nested("Hold I/O parent open");
+		auto Worker = Tasks::LaunchTask("Non-I/O task", [] {}, Nested);
+		auto Parent = Tasks::LaunchTask("I/O parent", [&] {
+			Tasks::AddNested(Nested);
+			BodyEnding.Trigger();
+		}, Start, IO);
+		ExpectTracked(1);
+
+		// The only I/O thread can run this probe once the parent body has returned.
+		auto Probe = Tasks::LaunchTask("Inspect nested I/O parent", [&] {
+			EXPECT_FALSE(Parent.IsCompleted());
+			ExpectTracked(2);
+			Nested.Trigger();
+			EXPECT_TRUE(Parent.IsCompleted());
+			ExpectTracked(1);
+		}, BodyEnding, IO);
+		Start.Trigger();
+		EXPECT_TRUE(Probe.Wait(2));
+		ShutdownTaskScheduler();
+		ExpectTracked(0);
+		EXPECT_TRUE(Worker.IsCompleted());
+	}
 
 	TEST(FTaskCapacityTests, ConcurrentProducersQueueBeyondWarningThreshold)
 	{
@@ -1294,18 +1355,17 @@ namespace Durin
 			ReleaseDrain.Wait();
 		});
 		ASSERT_TRUE(DrainStarted.WaitFor(1.0));
-		FTaskLaunchOptions DrainWaitingOptions;
-		DrainWaitingOptions.Prerequisites = std::span<const Tasks::FTask>(&DrainRoot, 1);
 		std::vector<Tasks::FTask> DrainTasks;
 		for (uint32 Index = 0; Index < 7; ++Index)
 		{
-			DrainTasks.emplace_back(SubmitKernelTask("CapacityDrainWaiting", []() {}, DrainWaitingOptions));
+			DrainTasks.emplace_back(SubmitKernelTask("CapacityDrainWaiting", []() {}, {}, std::span<const Tasks::FTask>(&DrainRoot, 1)));
 		}
 		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
+		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().PeakTrackedTaskCount);
 		ReleaseDrain.Trigger();
 		ShutdownTaskScheduler();
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
-		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().PeakTrackedTaskCount);
+		EXPECT_TRUE(DrainRoot.IsCompleted());
+		for (const auto& Task : DrainTasks) EXPECT_TRUE(Task.IsCompleted());
 
 		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 8}));
 		FThreadEvent Started;
@@ -1315,15 +1375,12 @@ namespace Durin
 			while (!Token.IsCanceled()) std::this_thread::yield();
 		});
 		ASSERT_TRUE(Started.WaitFor(1.0));
-		FTaskLaunchOptions WaitingOptions;
-		WaitingOptions.Prerequisites = std::span<const Tasks::FTask>(&Running, 1);
 		std::vector<Tasks::FTask> Waiting;
-		for (uint32 Index = 0; Index < 7; ++Index) Waiting.emplace_back(SubmitKernelTask("CapacityCancelWaiting", []() {}, WaitingOptions));
+		for (uint32 Index = 0; Index < 7; ++Index) Waiting.emplace_back(SubmitKernelTask("CapacityCancelWaiting", []() {}, {}, std::span<const Tasks::FTask>(&Running, 1)));
 		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
+		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().PeakTrackedTaskCount);
 		TestCancellation.Cancel();
 		ShutdownTaskScheduler();
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
-		EXPECT_EQ(8u, GetTaskSchedulerDiagnostics().PeakTrackedTaskCount);
 		EXPECT_TRUE(Running.IsCompleted());
 		for (const Tasks::FTask& Task : Waiting)
 			EXPECT_TRUE(Task.IsCompleted());
@@ -1486,9 +1543,8 @@ namespace Durin
 			Options.Target = Target;
 			Options.Priority = Priority;
 			Options.EstimatedPayloadBytes = 1;
-			Options.Prerequisites = std::span(&Root, 1);
 			Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
-			return SubmitKernelTask("DeferredPriorityEntry", [&, Value]() { Order.push_back(Value); }, Options);
+			return SubmitKernelTask("DeferredPriorityEntry", [&, Value]() { Order.push_back(Value); }, Options, std::span(&Root, 1));
 		};
 		Tasks::FTask Low = Enqueue(1, ETaskPriority::Low, Tasks::ETaskThread::GameThread);
 		Tasks::FTask HighFirst = Enqueue(2, ETaskPriority::High, Tasks::ETaskThread::GameThreadDeferred);
@@ -1547,6 +1603,7 @@ namespace Durin
 			EXPECT_EQ(Pump.ExecutedCallbacks, Budget);
 			EXPECT_EQ(Pump.TerminalEntriesSkipped, 0u);
 			const auto After = GetGameThreadDeferredWorkQueueDiagnostics();
+			EXPECT_EQ(After.PumpedCallbackCount, Budget);
 			EXPECT_EQ(After.QueueDepth, Count - Budget);
 			EXPECT_EQ(After.QueuedPayloadBytes, Before.QueuedPayloadBytes / Count * (Count - Budget));
 			EXPECT_EQ(After.PriorityDepths[0], Before.PriorityDepths[0] - Budget);
@@ -1555,10 +1612,6 @@ namespace Durin
 
 			ShutdownTaskSystem();
 			EXPECT_EQ(Order, Expected);
-			const auto Final = GetGameThreadDeferredWorkQueueDiagnostics();
-			EXPECT_EQ(Final.QueueDepth, 0u);
-			EXPECT_EQ(Final.QueuedPayloadBytes, 0u);
-			EXPECT_EQ(Final.PumpedCallbackCount, Count);
 			EXPECT_EQ(SkippedWork, RequestCancellation ? Count / 2 : 0u);
 			for (const auto& Handle : Handles) EXPECT_TRUE(Handle.IsCompleted());
 		}
@@ -1582,9 +1635,8 @@ namespace Durin
 			FTaskLaunchOptions Options;
 			Options.Target = Tasks::ETaskThread::GameThread;
 			Options.EstimatedPayloadBytes = Bytes;
-			Options.Prerequisites = std::span(&Root, 1);
 			Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
-			return SubmitKernelTask("DeferredLimitEntry", []() {}, Options);
+			return SubmitKernelTask("DeferredLimitEntry", []() {}, Options, std::span(&Root, 1));
 		};
 		Tasks::FTask First = Enqueue(5);
 		Tasks::FTask Second = Enqueue(5);
@@ -1620,14 +1672,12 @@ namespace Durin
 		FTaskLaunchOptions Options;
 		Options.Target = Tasks::ETaskThread::GameThread;
 		Options.EstimatedPayloadBytes = 1;
-		Options.Prerequisites = std::span(&Root, 1);
 		Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
 		Tasks::FTask Slow = SubmitKernelTask("DeferredSlowCallback", []() {
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-		}, Options);
-		Options.Prerequisites = std::span(&Root, 1);
+		}, Options, std::span(&Root, 1));
 		Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
-		Tasks::FTask Later = SubmitKernelTask("DeferredLaterCallback", []() {}, Options);
+		Tasks::FTask Later = SubmitKernelTask("DeferredLaterCallback", []() {}, Options, std::span(&Root, 1));
 		FGameThreadDeferredPumpBudget Budget;
 		Budget.MaxCallbacks = 64;
 		Budget.MaxSeconds = 0.0001;
@@ -1651,7 +1701,6 @@ namespace Durin
 		FTaskLaunchOptions Options;
 		Options.Target = Tasks::ETaskThread::GameThread;
 		Options.EstimatedPayloadBytes = 1;
-		Options.Prerequisites = std::span(&Root, 1);
 		Options.Attribution = RegisterTaskAttribution("CoreTests", "DeferredCallbackFailure");
 		Tasks::FTaskEvent Child("DeferredFailureNestedGate");
 		Tasks::FTask Failed = SubmitKernelTask("DeferredFailure", [&Child]() {
@@ -1659,7 +1708,7 @@ namespace Durin
 			EXPECT_EQ(0u, PumpGameThreadDeferredWork().ExecutedCallbacks);
 			ShutdownTaskSystem();
 			EXPECT_TRUE(IsTaskSchedulerRunning());
-		}, Options);
+		}, Options, std::span(&Root, 1));
 		EXPECT_EQ(1u, PumpGameThreadDeferredWork().ExecutedCallbacks);
 		EXPECT_FALSE(Failed.IsCompleted());
 		Child.Trigger();
@@ -1678,7 +1727,6 @@ namespace Durin
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
-		const uint64 DrainAdapterGeneration = GetGameThreadDeferredWorkQueueDiagnostics().AdapterGeneration;
 
 		FThreadEvent DrainRootStarted;
 		FThreadEvent ReleaseDrainRoot;
@@ -1690,12 +1738,11 @@ namespace Durin
 		Options.Target = Tasks::ETaskThread::GameThread;
 		Options.EstimatedPayloadBytes = 1;
 		std::atomic<bool> bDrainRan = false;
-		Options.Prerequisites = std::span(&DrainRoot, 1);
 		Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(DrainRoot);
 		Tasks::FTask DrainTail = SubmitKernelTask("CrossDrainTail", [&]() {
 			bDrainRan = true;
 			EXPECT_DEATH({ (void)SubmitKernelTask("RejectedShutdownRoot", []() {}); }, "");
-		}, Options);
+		}, Options, std::span(&DrainRoot, 1));
 		ASSERT_TRUE(DrainRootStarted.WaitFor(1.0));
 		std::thread Releaser([&]() { ReleaseDrainRoot.Trigger(); });
 		ShutdownTaskSystem();
@@ -1703,20 +1750,32 @@ namespace Durin
 		EXPECT_TRUE(DrainRoot.IsCompleted());
 		EXPECT_TRUE(DrainTail.IsCompleted());
 		EXPECT_TRUE(bDrainRan.load());
-		EXPECT_FALSE(GetGameThreadDeferredWorkQueueDiagnostics().bInstalled);
+		const auto Uninstalled = GetGameThreadDeferredWorkQueueDiagnostics();
+		EXPECT_FALSE(Uninstalled.bInstalled);
+		EXPECT_FALSE(Uninstalled.bAccepting);
+		EXPECT_EQ(0u, Uninstalled.AcceptedCount);
+		EXPECT_EQ(0u, Uninstalled.PumpedCallbackCount);
 
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
-		EXPECT_GT(GetGameThreadDeferredWorkQueueDiagnostics().AdapterGeneration, DrainAdapterGeneration);
-		Tasks::FTask CancelRoot = SubmitKernelTask("CrossCancelRoot", []() {});
-		ASSERT_TRUE(CancelRoot.Wait());
-		Options.Prerequisites = std::span(&CancelRoot, 1);
-		Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(CancelRoot);
-		Tasks::FTask CancelTail = SubmitKernelTask("CrossCancelTail", []() {}, Options);
-		ASSERT_FALSE(CancelTail.IsCompleted());
+		const auto Reinstalled = GetGameThreadDeferredWorkQueueDiagnostics();
+		EXPECT_TRUE(Reinstalled.bInstalled);
+		EXPECT_TRUE(Reinstalled.bAccepting);
+		EXPECT_EQ(0u, Reinstalled.PeakQueueDepth);
+		EXPECT_EQ(0u, Reinstalled.AcceptedCount);
+		EXPECT_EQ(0u, Reinstalled.PumpCount);
+		Tasks::FTask RestartedRoot = SubmitKernelTask("RestartedRoot", []() {});
+		ASSERT_TRUE(RestartedRoot.Wait());
+		Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(RestartedRoot);
+		Options.Target = Tasks::ETaskThread::GameThreadDeferred;
+		bool bReinstalledCallbackRan = false;
+		Tasks::FTask Tail = SubmitKernelTask("ReinstalledQueueTail", [&] { bReinstalledCallbackRan = true; }, Options, std::span(&RestartedRoot, 1));
+		ASSERT_FALSE(Tail.IsCompleted());
+		EXPECT_EQ(1u, GetGameThreadDeferredWorkQueueDiagnostics().AcceptedCount);
 
 		ShutdownTaskSystem();
-		EXPECT_TRUE(CancelTail.IsCompleted());
+		EXPECT_TRUE(Tail.IsCompleted());
+		EXPECT_TRUE(bReinstalledCallbackRan);
 	}
 
 	TEST(FGameThreadDeferredTaskTests, DeferredCallbacksPreserveAccounting)
@@ -1742,11 +1801,10 @@ namespace Durin
 			FTaskLaunchOptions Options;
 			Options.Target = Tasks::ETaskThread::GameThread;
 			Options.EstimatedPayloadBytes = DeclaredCaptureBytes;
-			Options.Prerequisites = std::span(&Root, 1);
 			Options.Attribution = Private::FTaskRuntimeAccess::GetAttribution(Root);
 			Handles.emplace_back(SubmitKernelTask("DeferredAccountingCallback", [&]() {
 				ExecutedCount.fetch_add(1, std::memory_order::acq_rel);
-			}, Options));
+			}, Options, std::span(&Root, 1)));
 		}
 
 		const FGameThreadDeferredWorkQueueDiagnostics BeforePump = GetGameThreadDeferredWorkQueueDiagnostics();
@@ -1823,9 +1881,7 @@ namespace Durin
 		EXPECT_FALSE(bDependentRan.load(std::memory_order::acquire));
 
 		const FTaskSchedulerDiagnostics SchedulerDuringPublication = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(2u, SchedulerDuringPublication.NonterminalTaskCount);
-		EXPECT_EQ(0u, SchedulerDuringPublication.RetainedTerminalHandleCount);
-		EXPECT_EQ(0u, SchedulerDuringPublication.RetainedTerminalResultCount);
+		EXPECT_EQ(2u, SchedulerDuringPublication.CurrentTrackedTaskCount);
 
 		ReleasePublication.Trigger();
 		ASSERT_TRUE(Dependent.Wait());
@@ -1837,28 +1893,7 @@ namespace Durin
 		{
 			std::this_thread::yield();
 		}
-		FTaskSchedulerDiagnostics Retained = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Retained.NonterminalTaskCount);
-		EXPECT_EQ(2u, Retained.RetainedTerminalHandleCount);
-		EXPECT_EQ(1u, Retained.RetainedTerminalResultCount);
-
-		Producer = {};
-		Dependent = {};
-		const auto RetentionDeadline =
-			std::chrono::steady_clock::now() + std::chrono::seconds(1);
-		do
-		{
-			Retained = GetTaskSchedulerDiagnostics();
-			if (Retained.RetainedTerminalHandleCount == 0
-				&& Retained.RetainedTerminalResultCount == 0)
-			{
-				break;
-			}
-			std::this_thread::yield();
-		}
-		while (std::chrono::steady_clock::now() < RetentionDeadline);
-		EXPECT_EQ(0u, Retained.RetainedTerminalHandleCount);
-		EXPECT_EQ(0u, Retained.RetainedTerminalResultCount);
+		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
 	}
 
 	TEST(FTaskDiagnosticsTests, NodeOwnsResultStorageBeforeExecutionAndAfterCompletion)
@@ -1871,48 +1906,37 @@ namespace Durin
 		struct alignas(256) FValue { int Value; };
 		auto Typed = Tasks::LaunchTask("OwnedResult", [] { return FValue{42}; }, Gate);
 		Tasks::FTask Task = Typed;
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
 		Gate.Trigger();
 		auto* Value = std::addressof(Typed.GetResult());
 		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(Value) % alignof(FValue));
 		Typed = {};
 		EXPECT_EQ(42, Value->Value);
-		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
 		ShutdownTaskScheduler();
 		Task = {};
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
 	}
 
-	TEST(FTaskDiagnosticsTests, LifetimeCountersRemainIsolatedAcrossStoppedAndRestartedSchedulers)
+	TEST(FTaskDiagnosticsTests, ErasedHandlesReleaseResultsAcrossSchedulerLifetimes)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-
-		Tasks::FTaskEvent Independent("Independent event");
-		Independent.Trigger();
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
-		auto PreviousLifetime = Tasks::LaunchTask("PreviousLifetime", []() { return 7; });
-		auto ReleasedWhileStopped = Tasks::LaunchTask("ReleasedWhileStopped", []() { return 8; });
-		ASSERT_TRUE(PreviousLifetime.Wait());
-		ASSERT_TRUE(ReleasedWhileStopped.Wait());
-		while (GetTaskSchedulerDiagnostics().CompletedTaskCount < 2)
-		{
-			std::this_thread::yield();
-		}
+		auto MakeResult = [](std::weak_ptr<int>& Observer) -> Tasks::FTask {
+			auto Task = Tasks::LaunchTask("Owned result", [] { return std::make_shared<int>(42); });
+			Observer = Task.GetResult();
+			return Tasks::FTask(Task);
+		};
+		std::weak_ptr<int> StoppedResult, RestartedResult;
+		auto ReleasedWhileStopped = MakeResult(StoppedResult);
+		auto ReleasedAfterRestart = MakeResult(RestartedResult);
 		ShutdownTaskScheduler();
-		EXPECT_EQ(2u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
-		EXPECT_EQ(2u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
+		EXPECT_FALSE(StoppedResult.expired());
 		ReleasedWhileStopped = {};
-		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
-		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
+		EXPECT_TRUE(StoppedResult.expired());
 
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
-		PreviousLifetime = {};
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalHandleCount);
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().RetainedTerminalResultCount);
+		EXPECT_FALSE(RestartedResult.expired());
+		ReleasedAfterRestart = {};
+		EXPECT_TRUE(RestartedResult.expired());
 	}
 
 }

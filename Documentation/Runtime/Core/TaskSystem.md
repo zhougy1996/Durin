@@ -722,19 +722,21 @@ signals must still arrive, queued bodies still execute, and deferred work must
 still be pumped on GameThread. A closed executor rejects new work during construction. Accepted work runs before its executor closes. Owners reap producers and publications even when their results report a business error.
 The deferred adapter retains internal dispatch until the accepted graph is
 terminal, including completion publications from external producers and capture
-destructors during shutdown. Only then is its queue closed and uninstalled.
+destructors during shutdown. Only then is its queue closed and uninstalled. Deferred queue diagnostics return
+default values while uninstalled. Reinstalling starts fresh counters and reopens the queue for submissions.
 Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Recursive deferred pump or
 shutdown from a deferred callback is rejected. Queue depth, running bodies and
-nonterminal tracking counts are zero at successful shutdown.
+tracked task counts are zero at successful shutdown.
 
 Attribution uses process-lifetime low-cardinality owner/category labels with
 256-owner/1,024-pair bounds and overflow counters. Explicit attribution wins;
 otherwise edges inherit the primary input and child roots inherit the executing
-task. Additional dependencies do not merge identity. Snapshot collection pins
-the live cohort under short locks and counts unfinished tasks outside the global
-scheduler-lifetime mutex. Bounded aggregate counters/histograms retain no
-completed-task history. Result-owner counters can outlive scheduler shutdown
-without contaminating a restarted lifetime.
+task. Additional dependencies do not merge identity. Snapshots read `CurrentTrackedTaskCount` from the active registry under the scheduler lock.
+After shutdown, scheduler counters return to their defaults. The process-wide attribution
+labels and registration overflow count remain available across restarts.
+A task remains tracked between completion publication and removal from that registry. Bounded aggregate counters/histograms retain no
+completed-task history. Completed handles keep their nodes and results alive across scheduler shutdown
+until the final reference is released.
 
 Routine task acceptance and queued-work start/finish do not emit text logs.
 Use scheduler counters and Tracy execution zones to inspect
