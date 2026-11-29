@@ -17,9 +17,9 @@ namespace Durin
 		if (Ar.IsLoading())
 		{
 			const auto* Version = Ar.GetVersionContext().FindCustom(Guid);
-			if (!Version || Version->Version != CurrentVersion)
+			if (!Version || Version->Version < 1 || Version->Version > CurrentVersion)
 				Ar.Fail(EArchiveFailureCode::UnsupportedVersion, std::format(
-					"StaticMeshSource requires custom version {} at {}; file version is {}.",
+					"StaticMeshSource requires custom version {} in [1, {}]; file version is {}.",
 					Guid.ToString(), CurrentVersion, Version ? std::to_string(Version->Version) : "missing"));
 		}
 		return !Ar.IsError();

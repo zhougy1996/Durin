@@ -90,7 +90,7 @@ namespace Durin
 				|| Request.Settings.NormalizedSize <= 0)
 				return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh render source or normalization is invalid."));
 			FAssetBuildMemoryEstimate SourceMemory{MaximumWorkingSetBytes};
-			if (!SourceMemory.Add(Request.Source.GetGeometryBulk().GetPayloadSize(), 8)
+			if (!SourceMemory.Add(Request.Source.GetDecodedGeometrySize(), 8)
 				|| !SourceMemory.Add(Request.Source.GetMeshCount(), sizeof(FMeshDescriptionSection))
 				|| !SourceMemory.Add(uint64(Request.Source.GetMaterialSlotCount()) * Request.Source.GetNumLODs(), 32768)
 				|| !SourceMemory.Add(Request.Settings.MaterialSlots.size(), 32768))

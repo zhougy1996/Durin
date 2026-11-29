@@ -149,7 +149,7 @@ namespace Durin
 				if (const auto Validation = Mesh.GetAssetImportData()->Validate(); !Validation)
 					return Reject(FormatAssetImportDataError(Validation.error()));
 			}
-			const uint64 WireBytes = Request.Source.GetGeometryBulk().GetPayloadSize();
+			const uint64 WireBytes = Request.Source.GetDecodedGeometrySize();
 			FAssetBuildMemoryEstimate Memory{MaximumAssetBuildRequestBytes, 1024 * 1024};
 			if (!Memory.Add(WireBytes, 64) || !Memory.Add(Request.Source.GetMeshCount(), 1024)
 				|| !Memory.Add(std::max<size_t>(Request.Source.GetMaterialSlotCount(), InputSlots.size()) * Request.Source.GetNumLODs(), 32768))

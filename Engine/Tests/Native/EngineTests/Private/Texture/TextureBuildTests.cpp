@@ -11,6 +11,8 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "TextureTestSupport.h"
+#include "Asset/OfflinePreparation.h"
+#include "StaticMesh/StaticMesh.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Misc/FileHelper.h"
@@ -3453,4 +3455,106 @@ TEST(FTexture2DTests, PropertySettersRetainInvalidSettingsAndCompilationCauses)
 	const auto MissingPackage = SetTexture2DSRGB(*Texture, !Texture->IsSRGB());
 	EXPECT_FALSE(MissingPackage);
 	EXPECT_EQ(MissingPackage.error().Code, ETextureBuildOperationFailure::InvalidInput);
+}
+
+TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPackages)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
+	FScopedOfflinePreparation Offline;
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Scratch = Testing::GetTestWorkDirectory() / "SourceEncoding";
+	const auto EngineDir = std::filesystem::path(FPaths::EngineDir());
+	for (const auto& [Name, Content] : {std::pair{"Engine", EngineDir / "Content"},
+		std::pair{"Game", EngineDir / "../Sandbox/Content"}})
+	{
+		const auto Target = Scratch / Name;
+		for (const auto& Entry : std::filesystem::recursive_directory_iterator(Content))
+		{
+			const auto& File = Entry.path();
+			if (File.extension() != ".dasset" && File.extension() != ".dbulk") continue;
+			const auto Copy = Target / File.lexically_relative(Content);
+			std::filesystem::create_directories(Copy.parent_path());
+			std::filesystem::copy_file(File, Copy, std::filesystem::copy_options::overwrite_existing);
+		}
+		Testing::RegisterMountPointForTests(std::format("/{}/", Name), Target.generic_string() + "/");
+	}
+	ASSERT_TRUE(RefreshAssetRegistry());
+	for (const char* Name : {"Engine/Models/Box", "Engine/Models/Sphere", "Engine/Models/SplineBox",
+		"Game/Models/GrayboxPawn", "Engine/Renderer/DefaultSkyCube", "Engine/Renderer/DefaultStudioCube",
+		"Engine/Renderer/ThumbnailStudioCube", "Game/Textures/TEX_StoneHead",
+		"Game/Volumes/VolumetricCloud/VT_Cloud_Base_Voronoi_128", "Game/Volumes/VolumetricCloud/VT_Cloud_Detail_Voronoi_64",
+		"Game/Materials/Metal/Metal053C_1K-JPG_Color", "Game/Materials/Metal/Metal053C_1K-JPG_Metalness",
+		"Game/Materials/Metal/Metal053C_1K-JPG_NormalDX", "Game/Materials/Metal/Metal053C_1K-JPG_Roughness"})
+	{
+		SCOPED_TRACE(Name);
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/") + Name, Path));
+		const auto PackageBytes = [&] {
+			auto File = Scratch / Name;
+			const auto Main = std::filesystem::file_size(File.replace_extension(".dasset"));
+			File.replace_extension(".dbulk");
+			return Main + (std::filesystem::exists(File) ? std::filesystem::file_size(File) : 0);
+		};
+		const auto Before = PackageBytes();
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+		std::optional<UnifiedError::FError> Error;
+		auto* Package = LoadPackage(Path, nullptr, &Error);
+		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
+		ASSERT_EQ(Package->GetTopLevelAssets().size(), 1u);
+		auto* Asset = Package->GetTopLevelAssets().front();
+		FSharedByteBuffer Canonical;
+		FXxHash128 Identity;
+		if (auto* Texture = Cast<DTexture>(Asset))
+		{
+			auto Source = Texture->GetSource().CopyTornOff();
+			Canonical = Source.GetMipData().GetData();
+			Identity = Source.GetIdentity();
+			ASSERT_TRUE(Source.Recompress());
+			ASSERT_TRUE(Texture->ReplaceSourceStorage(std::move(Source)));
+		}
+		else
+		{
+			auto* Mesh = Cast<DStaticMesh>(Asset);
+			ASSERT_NE(Mesh, nullptr);
+			auto& Source = const_cast<FStaticMeshSource&>(Mesh->GetSource());
+			const auto Original = Source.ReadCanonicalGeometry();
+			ASSERT_TRUE(Original);
+			Canonical = *Original;
+			Identity = Source.GetIdentity();
+			const auto LODs = Source.AcquireLODs();
+			ASSERT_TRUE(LODs);
+			std::vector<FMeshDescription> Values;
+			for (const auto& LOD : *LODs) Values.push_back(*LOD);
+			ASSERT_TRUE(Source.InitializeLODs(std::move(Values)));
+		}
+		ASSERT_FALSE(Canonical.IsEmpty());
+		ASSERT_TRUE(SavePackage(Package));
+		ASSERT_TRUE(UnloadPackage(Path));
+		Package = LoadPackage(Path, nullptr, &Error);
+		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
+		Asset = Package->GetTopLevelAssets().front();
+		FSharedByteBuffer Reloaded;
+		if (auto* Texture = Cast<DTexture>(Asset))
+		{
+			EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+			Reloaded = Texture->GetSource().GetMipData().GetData();
+		}
+		else
+		{
+			const auto& Source = Cast<DStaticMesh>(Asset)->GetSource();
+			EXPECT_EQ(Source.GetIdentity(), Identity);
+			const auto Bytes = Source.ReadCanonicalGeometry();
+			ASSERT_TRUE(Bytes);
+			Reloaded = *Bytes;
+		}
+		ASSERT_TRUE(std::ranges::equal(Canonical.GetBytes(), Reloaded.GetBytes()));
+		EXPECT_LE(PackageBytes(), Before);
+		std::cout << "source_roundtrip " << Name << " canonical=" << Canonical.GetSize()
+			<< " before=" << Before << " after=" << PackageBytes() << std::endl;
+		ASSERT_TRUE(UnloadPackage(Path));
+	}
 }

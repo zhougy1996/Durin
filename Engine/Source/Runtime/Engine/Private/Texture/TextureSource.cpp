@@ -4,8 +4,7 @@
 
 #include "Hash/XxHash.h"
 
-#define ZSTD_STATIC_LINKING_ONLY
-#include <zstd.h>
+#include "SourceBulkCompression.h"
 
 namespace Durin
 {
@@ -116,26 +115,27 @@ namespace Durin
 			return true;
 		}
 
-		auto DecodeZstd(FByteView Bytes, uint64 DecodedSize, FByteBuffer& OutBytes) -> bool
+		auto HasOnlyRGBA8Layers(std::span<const FTextureSourceLayer> Layers) -> bool
 		{
-			if (DecodedSize == 0 || DecodedSize > MaximumTextureSourceBytes) return false;
-			ZSTD_frameHeader Header{};
-			if (ZSTD_getFrameHeader(&Header, Bytes.data(), Bytes.size()) != 0
-				|| Header.frameType != ZSTD_frame || Header.dictID != 0
-				|| Header.frameContentSize != DecodedSize
-				|| Header.windowSize > MaximumTextureSourceBytes) return false;
-			const size_t FrameSize = ZSTD_findFrameCompressedSize(Bytes.data(), Bytes.size());
-			if (ZSTD_isError(FrameSize) || FrameSize != Bytes.size()) return false;
-			std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> Context(
-				ZSTD_createDCtx(), &ZSTD_freeDCtx);
-			if (!Context || ZSTD_isError(ZSTD_DCtx_setParameter(
-				Context.get(), ZSTD_d_windowLogMax, 29))) return false;
-			FByteBuffer Result(static_cast<size_t>(DecodedSize));
-			const size_t Size = ZSTD_decompressDCtx(Context.get(), Result.data(),
-				Result.size(), Bytes.data(), Bytes.size());
-			if (ZSTD_isError(Size) || Size != DecodedSize) return false;
-			OutBytes = std::move(Result);
-			return true;
+			return std::ranges::all_of(Layers, [](const auto& Layer) { return Layer.Format == ETextureSourceFormat::RGBA8; });
+		}
+
+		auto TryOpaqueEncoding(FByteView Pixels, FByteBuffer& Stored, ETextureSourceCompression& Codec) -> void
+		{
+			bool Gray = true;
+			for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+			{
+				if (Pixels[Offset + 3] != std::byte{255}) return;
+				if (Pixels[Offset] != Pixels[Offset + 1] || Pixels[Offset] != Pixels[Offset + 2]) Gray = false;
+			}
+			const size_t Channels = Gray ? 1 : 3;
+			FByteBuffer Packed(Pixels.size() / 4 * Channels);
+			for (size_t Pixel = 0; Pixel < Pixels.size() / 4; ++Pixel)
+				std::copy_n(Pixels.data() + Pixel * 4, Channels, Packed.data() + Pixel * Channels);
+			auto Candidate = SourceBulkCompression::Encode(Packed);
+			if (Candidate.empty() || Candidate.size() >= Stored.size()) return;
+			Stored = std::move(Candidate);
+			Codec = Gray ? ETextureSourceCompression::OpaqueGrayZstd : ETextureSourceCompression::OpaqueRGBZstd;
 		}
 
 		auto IsKindValid(ETextureSourceKind Kind) -> bool
@@ -209,6 +209,9 @@ namespace Durin
 			&& CanonicalPayloadHashHigh == 0)) return false;
 		if (Compression == ETextureSourceCompression::Raw)
 			return Payload.GetPayloadSize() == Total;
+		if (Compression == ETextureSourceCompression::OpaqueGrayZstd || Compression == ETextureSourceCompression::OpaqueRGBZstd)
+			return HasOnlyRGBA8Layers(Layers)
+				&& Payload.GetPayloadSize() > 0 && Payload.GetPayloadSize() < Total;
 		return (Compression == ETextureSourceCompression::RunLength
 			|| Compression == ETextureSourceCompression::Zstd)
 			&& Payload.GetPayloadSize() > 0 && Payload.GetPayloadSize() < Total;
@@ -227,7 +230,7 @@ namespace Durin
 			PreferredCompression);
 	}
 
-		auto FTextureSource::InitLayeredImpl(ETextureSourceKind InKind,
+	auto FTextureSource::InitLayeredImpl(ETextureSourceKind InKind,
 		std::span<const FTextureSourceBlock> InBlocks,
 		std::span<const FTextureSourceLayer> InLayers,
 		ETextureSourceGammaSpace InGammaSpace,
@@ -235,6 +238,9 @@ namespace Durin
 		uint8 InSourceChannelCount, uint8 InTransparencyMask,
 		ETextureSourceCompression PreferredCompression) -> bool
 	{
+		if (PreferredCompression == ETextureSourceCompression::OpaqueGrayZstd
+			|| PreferredCompression == ETextureSourceCompression::OpaqueRGBZstd)
+			PreferredCompression = ETextureSourceCompression::Zstd;
 		if (PreferredCompression != ETextureSourceCompression::Raw
 			&& PreferredCompression != ETextureSourceCompression::RunLength
 			&& PreferredCompression != ETextureSourceCompression::Zstd)
@@ -261,11 +267,10 @@ namespace Durin
 			Stored = EncodeRunLength(DecodedPayload);
 		if (PreferredCompression == ETextureSourceCompression::Zstd)
 		{
-			Stored.resize(ZSTD_compressBound(DecodedPayload.size()));
-			const size_t Size = ZSTD_compress(Stored.data(), Stored.size(),
-				DecodedPayload.data(), DecodedPayload.size(), 3);
-			if (ZSTD_isError(Size)) return false;
-			Stored.resize(Size);
+			Stored = SourceBulkCompression::Encode(DecodedPayload);
+			if (Stored.empty()) return false;
+			if (HasOnlyRGBA8Layers(InLayers))
+				TryOpaqueEncoding(DecodedPayload, Stored, PreferredCompression);
 		}
 		if (!Stored.empty() && Stored.size() < DecodedPayload.size())
 		{
@@ -453,10 +458,24 @@ namespace Durin
 					return {};
 				Decoded = FSharedByteBuffer::Take(std::move(Bytes));
 			}
-			if (Compression == ETextureSourceCompression::Zstd)
+			if (Compression != ETextureSourceCompression::Raw && Compression != ETextureSourceCompression::RunLength)
 			{
 				FByteBuffer Bytes;
-				if (!DecodeZstd(Read->GetBytes(), DecodedPayloadSize, Bytes)) return {};
+				const size_t Channels = Compression == ETextureSourceCompression::OpaqueGrayZstd ? 1
+					: Compression == ETextureSourceCompression::OpaqueRGBZstd ? 3 : 4;
+				const uint64 PackedSize = Channels == 4 ? DecodedPayloadSize : DecodedPayloadSize / 4 * Channels;
+				if (!SourceBulkCompression::Decode(Read->GetBytes(), PackedSize, MaximumTextureSourceBytes, Bytes)) return {};
+				if (Channels != 4)
+				{
+					Bytes.resize(static_cast<size_t>(DecodedPayloadSize));
+					// Expand backwards so unread packed pixels survive the in-place conversion.
+					for (size_t I = Bytes.size() / 4; I-- > 0;)
+					{
+						const auto* Pixel = Bytes.data() + I * Channels;
+						const auto R = Pixel[0], G = Pixel[Channels == 1 ? 0 : 1], B = Pixel[Channels - 1];
+						Bytes[4 * I] = R; Bytes[4 * I + 1] = G; Bytes[4 * I + 2] = B; Bytes[4 * I + 3] = std::byte{255};
+					}
+				}
 				Decoded = FSharedByteBuffer::Take(std::move(Bytes));
 			}
 			if (FXxHash128::HashBuffer(Decoded.GetBytes()) != FXxHash128{

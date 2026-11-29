@@ -13,7 +13,7 @@ namespace Durin
 	struct FStaticMeshSourceVersion
 	{
 		static constexpr FGuid Guid{0xc4d875e2, 0x610947ac, 0x9b250ead, 0xf15638b4};
-		static constexpr int32 CurrentVersion = 1;
+		static constexpr int32 CurrentVersion = 2;
 		ENGINE_API static auto Serialize(FArchive& Ar) -> bool;
 	};
 }

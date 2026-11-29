@@ -155,11 +155,11 @@ namespace Durin
 		if (Source.IsValid())
 		{
 			FAssetBuildMemoryEstimate Memory{MaximumAssetBuildRequestBytes, 1024 * 1024};
-			if (!Memory.Add(Source.GetGeometryBulk().GetPayloadSize(), 64) || !Memory.Add(Source.GetMeshCount(), 1024))
+			if (!Memory.Add(Source.GetDecodedGeometrySize(), 64) || !Memory.Add(Source.GetMeshCount(), 1024))
 				return std::unexpected(MakeAssetBuildDiagnostic("Collision source exceeds its working-set budget.", "Input"));
 			const auto& Primary = NormalizationOwner.GetSource();
 			if (Primary.IsValid() && Primary.GetIdentity() != Source.GetIdentity()
-				&& !Memory.Add(Primary.GetGeometryBulk().GetPayloadSize(), 64))
+				&& !Memory.Add(Primary.GetDecodedGeometrySize(), 64))
 				return std::unexpected("Collision normalization source exceeds its working-set budget.");
 			const auto SelectedLOD = static_cast<uint32>(std::clamp(LODIndex, 0, static_cast<int32>(Source.GetNumLODs()) - 1));
 			return std::make_unique<FStaticMeshPhysicsInputTask>(Source, Primary, NormalizationOwner.NormalizedSize, Memory.Bytes, SelectedLOD);

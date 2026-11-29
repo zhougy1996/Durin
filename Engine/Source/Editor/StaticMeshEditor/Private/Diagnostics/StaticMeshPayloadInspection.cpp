@@ -60,7 +60,7 @@ namespace Durin
 		Result.Fields.push_back({.Field = "Source.Geometry",
 			.State = Source.IsValid() ? "Metadata present" : "Absent or invalid",
 			.Placement = Bulk.IsMemoryResident() ? "Canonical memory" : "Package resource or absent",
-			.LogicalBytes = Bulk.GetPayloadSize(), .StoredBytes = Bulk.GetPayloadSize(),
+			.LogicalBytes = Source.GetDecodedGeometrySize(), .StoredBytes = Bulk.GetPayloadSize(),
 			.Identity = Source.GetIdentity(),
 			.Diagnostic = "Storage readability unverified; restore/reimport authored data if acquisition fails."});
 		Result.bSourceResident = Source.IsGeometryResident();

@@ -84,6 +84,8 @@ namespace Durin
 		// Metadata queries never acquire geometry or read payload bytes.
 		ENGINE_API auto IsValid() const -> bool;
 		ENGINE_API auto GetIdentity() const -> FXxHash128;
+		auto GetDecodedGeometrySize() const -> uint64 { return DecodedSize ? DecodedSize : Geometry.GetPayloadSize(); }
+		ENGINE_API auto ReadCanonicalGeometry() const -> std::expected<FSharedByteBuffer, FStaticMeshSourceError>;
 		auto GetGeometryBulk() const -> const FEditorBulkData& { return Geometry; }
 		auto GetMaterialSlotCount() const -> uint32 { return MaterialSlotCount; }
 		auto GetMeshCount() const -> uint32 { return MeshCount; }
@@ -99,6 +101,16 @@ namespace Durin
 		uint32 MeshCount = 0;
 		DPROPERTY()
 		uint32 LODCount = 1;
+
+		// Zero decoded size denotes the legacy uncompressed geometry stream.
+		DPROPERTY()
+		uint64 DecodedSize = 0;
+		DPROPERTY()
+		uint64 CanonicalHashLow = 0;
+		DPROPERTY()
+		uint64 CanonicalHashHigh = 0;
+
+		auto StoreGeometry(FByteBuffer Bytes) -> FEditorBulkDataResult;
 
 		mutable std::mutex ResidencyMutex;
 		mutable FMeshDescriptionReadHandle ResidentGeometry;

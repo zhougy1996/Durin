@@ -177,7 +177,7 @@ namespace StaticMeshBuildTestSupport
 			auto Decoded = *Read;
 			EXPECT_EQ(Decoded->Sections.front().Positions.size(), Triangles * 3);
 			EXPECT_EQ(Source.AcquireGeometry().value(), Decoded);
-			EXPECT_EQ(Source.GetGeometryBulk().GetPayloadSize(), Triangles == 1 ? 195u : 4800147u);
+			EXPECT_EQ(Source.GetDecodedGeometrySize(), Triangles == 1 ? 195u : 4800147u);
 			EXPECT_EQ(Source.GetIdentity().HashLow, Triangles == 1 ? 4982799754724307949ull : 17565407108445809865ull);
 			EXPECT_EQ(Source.GetIdentity().HashHigh, Triangles == 1 ? 10298414200299834774ull : 892654471079648671ull);
 			std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
@@ -239,7 +239,7 @@ namespace StaticMeshBuildTestSupport
 				return std::chrono::duration_cast<std::chrono::nanoseconds>(Duration).count();
 			};
 			if (bMeasure) std::cout << "authored_budget_fixture triangles=" << TriangleCount
-				<< " canonical_bytes=" << Source.GetGeometryBulk().GetPayloadSize()
+				<< " canonical_bytes=" << Source.GetDecodedGeometrySize()
 				<< " collision_retained_bytes=" << Collision->Complex.GetRetainedBytes()
 				<< " decode_render_ns=" << Nanoseconds(RenderEnd - Start)
 				<< " collision_ns=" << Nanoseconds(CollisionEnd - CollisionStart) << std::endl;

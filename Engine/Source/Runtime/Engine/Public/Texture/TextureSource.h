@@ -42,6 +42,8 @@ namespace Durin
 		Raw = 0,
 		RunLength = 1,
 		Zstd = 2,
+		OpaqueGrayZstd = 3,
+		OpaqueRGBZstd = 4,
 	};
 
 	DSTRUCT()

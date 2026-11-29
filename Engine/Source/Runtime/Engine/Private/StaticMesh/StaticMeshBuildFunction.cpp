@@ -32,11 +32,12 @@ namespace Durin::StaticMeshPrivate
 		{
 		public:
 			explicit FRenderResolver(const FStaticMeshBuildRequest& Request)
-				: Geometry(Request.Source.GetGeometryBulk()), SourceHash(Request.Source.GetIdentity()),
+				: Geometry(Request.Source), SourceHash(Request.Source.GetIdentity()),
 				SlotCount(Request.Source.GetMaterialSlotCount()), MeshCount(Request.Source.GetMeshCount()),
 				LODCount(Request.Source.GetNumLODs()),
 				NormalizedSize(Request.Settings.NormalizedSize), Slots(Request.Settings.MaterialSlots)
 			{
+				Geometry.ReleaseGeometry();
 				ReconciliationHash = BuildStaticMeshReconciliationHash(Slots, NormalizedSize);
 			}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
@@ -60,10 +61,10 @@ namespace Durin::StaticMeshPrivate
 					|| std::ranges::find(Inputs, ReconciliationReference(ReconciliationHash)) == Inputs.end())
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				auto Payload = Geometry.GetPayload().GetResult();
+				auto Payload = Geometry.ReadCanonicalGeometry();
 				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				if (!Payload) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				if (Payload->GetSize() != Geometry.GetPayloadSize() || Payload->GetSize() > MaximumStaticMeshSourceBytes
+				if (Payload->GetSize() != Geometry.GetDecodedGeometrySize() || Payload->GetSize() > MaximumStaticMeshSourceBytes
 					|| BuildSourceIdentity(SlotCount, MeshCount, FXxHash128::HashBuffer(Payload->GetBytes()), LODCount) != SourceHash)
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				FBinaryWriter SourceMetadata; SourceMetadata.WriteU32(SlotCount); SourceMetadata.WriteU32(MeshCount);
@@ -86,7 +87,7 @@ namespace Durin::StaticMeshPrivate
 						.Values = {{"Settings", FSharedByteBuffer::Take(Settings.TakeBytes())}}}}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 		private:
-			FEditorBulkData Geometry;
+			FStaticMeshSource Geometry;
 			FXxHash128 SourceHash, ReconciliationHash;
 			uint32 SlotCount, MeshCount, LODCount;
 			float NormalizedSize;

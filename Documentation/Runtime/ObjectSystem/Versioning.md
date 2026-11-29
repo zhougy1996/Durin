@@ -114,9 +114,9 @@ Function revisions track edits independently of package versions.
 ## Static Mesh Source Versions
 
 `FStaticMeshSourceVersion` versions authored static mesh source metadata at
-version 1. `DStaticMesh::Serialize` declares it during authored discovery/save
-and requires the exact current file version on load, including meshes with
-default or empty source data. Missing, old and future records are rejected.
+version 2. `DStaticMesh::Serialize` declares it during authored discovery/save.
+Readers accept version 1 raw sources and version 2 sources with optional Zstd storage.
+Missing and unsupported versions fail even for meshes with empty source data.
 Construct-free `FAssetPackageInspection::CustomVersions` exposes file records
 without consulting the local registry; static mesh diagnostics use those records.
 

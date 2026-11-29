@@ -2,6 +2,7 @@
 #if DURIN_WITH_EDITORONLY_DATA
 #include "StaticMesh/StaticMeshSource.h"
 #include "StaticMeshSourceCodec.h"
+#include "SourceBulkCompression.h"
 
 #include "Materials/MeshMaterialSlot.h"
 #include "Math/Operations.h"
@@ -242,6 +243,9 @@ namespace Durin
 		if (this == &Other) return *this;
 		std::scoped_lock Lock(ResidencyMutex, Other.ResidencyMutex);
 		Geometry = Other.Geometry;
+		DecodedSize = Other.DecodedSize;
+		CanonicalHashLow = Other.CanonicalHashLow;
+		CanonicalHashHigh = Other.CanonicalHashHigh;
 		MaterialSlotCount = Other.MaterialSlotCount;
 		MeshCount = Other.MeshCount;
 		LODCount = Other.LODCount;
@@ -280,6 +284,40 @@ namespace Durin
 		return std::format("StaticMesh canonical geometry {}", Reason);
 	}
 
+	auto FStaticMeshSource::StoreGeometry(FByteBuffer Bytes) -> FEditorBulkDataResult
+	{
+		// Tiny streams cannot amortize the additional reflected storage metadata.
+		if (Bytes.size() >= 256)
+		{
+			auto Packed = SourceBulkCompression::Encode(Bytes);
+			if (!Packed.empty() && Packed.size() + 64 < Bytes.size())
+			{
+				const auto Hash = FXxHash128::HashBuffer(Bytes);
+				CanonicalHashLow = Hash.HashLow;
+				CanonicalHashHigh = Hash.HashHigh;
+				DecodedSize = Bytes.size();
+				Packed.shrink_to_fit();
+				return Geometry.UpdatePayload(FSharedByteBuffer::Take(std::move(Packed)));
+			}
+		}
+		return Geometry.UpdatePayload(FSharedByteBuffer::Take(std::move(Bytes)));
+	}
+
+	auto FStaticMeshSource::ReadCanonicalGeometry() const -> std::expected<FSharedByteBuffer, FStaticMeshSourceError>
+	{
+		if (!IsValid()) return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::InvalidHeader});
+		const auto Payload = Geometry.GetPayload().GetResult();
+		if (!Payload) return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::Read, .ReadCause = Payload.error()});
+		if (Payload->GetSize() != Geometry.GetPayloadSize())
+			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::PayloadSize, .Actual = Payload->GetSize(), .Expected = Geometry.GetPayloadSize()});
+		if (!DecodedSize) return *Payload;
+		FByteBuffer Bytes;
+		if (!SourceBulkCompression::Decode(Payload->GetBytes(), DecodedSize, MaximumStaticMeshSourceBytes, Bytes)
+			|| FXxHash128::HashBuffer(Bytes) != FXxHash128{.HashLow = CanonicalHashLow, .HashHigh = CanonicalHashHigh})
+			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::InvalidHeader});
+		return FSharedByteBuffer::Take(std::move(Bytes));
+	}
+
 	auto FStaticMeshSource::Initialize(
 		FMeshDescription Value) -> std::expected<void, FStaticMeshSourceError>
 	{
@@ -300,7 +338,7 @@ namespace Durin
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::EncodedSize, .Actual = Bytes.size(), .Expected = MaximumStaticMeshSourceBytes});
 		FStaticMeshSource Candidate;
 		Candidate.Geometry = Geometry;
-		if (const auto Updated = Candidate.Geometry.UpdatePayload(FSharedByteBuffer::Take(std::move(Bytes))); !Updated)
+		if (const auto Updated = Candidate.StoreGeometry(std::move(Bytes)); !Updated)
 		{
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::BulkUpdate, .BulkCause = Updated.error()});
 		}
@@ -355,7 +393,7 @@ namespace Durin
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::EncodeArchive});
 		FStaticMeshSource Candidate;
 		Candidate.Geometry = Geometry;
-		if (const auto Updated = Candidate.Geometry.UpdatePayload(FSharedByteBuffer::Take(std::move(Bytes))); !Updated)
+		if (const auto Updated = Candidate.StoreGeometry(std::move(Bytes)); !Updated)
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::BulkUpdate, .BulkCause = Updated.error()});
 		Candidate.MaterialSlotCount = static_cast<uint32>(Values.front().PolygonGroups.size());
 		Candidate.MeshCount = Sections;
@@ -455,18 +493,10 @@ namespace Durin
 			{
 				return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::InvalidHeader, .SlotCount = MaterialSlotCount, .MeshCount = MeshCount});
 			}
-			const FPackageResourceReadResult Payload = Geometry.GetPayload().GetResult();
+			const auto Payload = ReadCanonicalGeometry();
 			Control.Check();
-			if (!Payload)
-			{
-				return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::Read, .ReadCause = Payload.error()});
-			}
-			const FByteView Bytes = Payload->GetBytes();
-			if (Bytes.size() != Geometry.GetPayloadSize() || Bytes.size() > MaximumStaticMeshSourceBytes)
-			{
-				return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::PayloadSize, .Actual = Bytes.size(), .Expected = Geometry.GetPayloadSize()});
-			}
-			auto Decoded = StaticMeshPrivate::DecodeSourceLODs(Bytes, MaterialSlotCount, MeshCount, ShouldCancel);
+			if (!Payload) return std::unexpected(Payload.error());
+			auto Decoded = StaticMeshPrivate::DecodeSourceLODs(Payload->GetBytes(), MaterialSlotCount, MeshCount, ShouldCancel);
 			if (!Decoded) return std::unexpected(std::move(Decoded.error()));
 			if (Decoded->size() != LODCount)
 				return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::MetadataCounts});
@@ -500,13 +530,15 @@ namespace Durin
 			&& LODCount > 0 && LODCount <= MaximumStaticMeshSourceLODs
 			&& MeshCount > 0 && MeshCount <= 65536 * LODCount
 			&& Geometry.GetPayloadSize() > 0
-			&& Geometry.GetPayloadSize() <= MaximumStaticMeshSourceBytes;
+			&& Geometry.GetPayloadSize() <= MaximumStaticMeshSourceBytes
+			&& (!DecodedSize || (Geometry.GetPayloadSize() < DecodedSize && DecodedSize <= MaximumStaticMeshSourceBytes));
 	}
 
 	auto FStaticMeshSource::GetIdentity() const -> FXxHash128
 	{
 		if (!IsValid()) return {};
-		return StaticMeshPrivate::BuildSourceIdentity(MaterialSlotCount, MeshCount, Geometry.GetPayloadId(), LODCount);
+		return StaticMeshPrivate::BuildSourceIdentity(MaterialSlotCount, MeshCount, DecodedSize
+			? FXxHash128{.HashLow = CanonicalHashLow, .HashHigh = CanonicalHashHigh} : Geometry.GetPayloadId(), LODCount);
 	}
 
 }

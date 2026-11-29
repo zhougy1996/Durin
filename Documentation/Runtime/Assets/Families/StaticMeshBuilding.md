@@ -33,7 +33,11 @@ The independent geometry bulk codec uses `StaticMeshSourceGeometryPayloadVersion
 Compact descriptions retain version-1 canonical bytes, XXH3-128 hashing and source
 identity. Version 2 appends the explicit instance mapping to each section; readers
 accept both formats and the version-3 multi-LOD container, whose entries use the
-same per-description encoding. Single-LOD bytes and identities remain unchanged;
+same per-description encoding. The outer storage may use a Zstd frame for streams of at least 256 bytes when
+compression saves more than 64 bytes. Compressed sources persist their decoded
+size and canonical hash for bounded reads, build admission, and metadata-only
+identity queries. The resolver supplies verified canonical bytes to builders.
+Single-LOD canonical bytes and identities remain unchanged;
 multi-LOD identity also qualifies the LOD count. Render expands instances into render vertices;
 collision maps triangle instances back to geometric vertices. Render borrows
 section attributes and indices, allocating only expanded positions before

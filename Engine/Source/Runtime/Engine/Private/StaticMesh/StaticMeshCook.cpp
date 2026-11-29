@@ -47,7 +47,7 @@ namespace Durin
 			}
 #if DURIN_WITH_EDITORONLY_DATA
 			if (Mesh.GetSource().IsValid()) {
-				if (!Memory.Add(Mesh.GetSource().GetGeometryBulk().GetPayloadSize(), 64)
+				if (!Memory.Add(Mesh.GetSource().GetDecodedGeometrySize(), 64)
 					|| !Memory.Add(Mesh.GetSource().GetMeshCount(), 1024)
 					|| !Memory.Add(Mesh.GetMaterialSlots().size() * Mesh.GetSource().GetNumLODs(), 32768))
 					return std::unexpected("Cook mesh source exceeds its working-set budget.");

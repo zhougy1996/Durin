@@ -516,8 +516,11 @@ imply a provider exists.
 
 Texture source schema 3 separates raw texel format from storage compression.
 Raw is the package default and therefore retains existing inline/external Bulk
-Directory placement. Explicit initialization may select bounded byte-run
-lossless compression when it produces a smaller value. Metadata records decoded
+Directory placement. Initialization defaults to Zstd level 3 with a raw fallback.
+Opaque RGBA8 layers also try storing RGB, or one channel if R, G, and B match
+at every pixel. The writer selects the smaller compressed candidate and the
+reader restores opaque RGBA8 before checking its hash. Explicit initialization
+can also select raw or byte-run storage. Metadata records decoded
 size and the canonical decoded XXH3-128 hash, so raw and compressed storage have
 the same content identity. Snapshot creation verifies decompression and the
 canonical hash before publishing an immutable decoded buffer. Successful reads

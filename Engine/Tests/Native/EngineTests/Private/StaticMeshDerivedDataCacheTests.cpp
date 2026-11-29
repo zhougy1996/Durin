@@ -269,8 +269,17 @@ TEST(FStaticMeshLODTests, SourceRoundTripsEveryLODAndRejectsInvalidReplacementAt
 	EXPECT_FALSE(Source.InitializeLODs({}));
 	EXPECT_FALSE(Source.InitializeLODs(std::vector<FMeshDescription>(9, MakeResidencyGeometry())));
 	EXPECT_EQ(Source.GetIdentity(), Identity);
-	const auto Payload = Source.GetGeometryBulk().GetPayload().GetResult();
+	const auto Payload = Source.ReadCanonicalGeometry();
 	ASSERT_TRUE(Payload);
+	const auto Stored = Source.GetGeometryBulk().GetPayload().GetResult();
+	ASSERT_TRUE(Stored);
+	ASSERT_LT(Stored->GetSize(), Payload->GetSize());
+	auto DamagedSource = Source;
+	DamagedSource.ReleaseGeometry();
+	auto& DamagedBulk = const_cast<FEditorBulkData&>(DamagedSource.GetGeometryBulk());
+	ASSERT_TRUE(DamagedBulk.UpdatePayload(Stored->GetBytes().first(Stored->GetSize() - 1)));
+	EXPECT_FALSE(DamagedSource.ReadCanonicalGeometry());
+	EXPECT_FALSE(DamagedSource.AcquireLODs());
 	FByteBuffer Corrupt(Payload->GetBytes().begin(), Payload->GetBytes().end());
 	WriteU32(Corrupt, 4, 9);
 	EXPECT_FALSE(StaticMeshPrivate::DecodeSourceLODs(Corrupt, Source.GetMaterialSlotCount(), Source.GetMeshCount()));
@@ -1368,7 +1377,7 @@ TEST(FStaticMeshSourceVersionTests, AuthoredLoadRequiresFileVersionAndPreservesS
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Original, {}, Fixture.AssetPath, Saved));
 	ASSERT_EQ(Saved.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
-	for (const int32 Version : {-1, 0, 2})
+	for (const int32 Version : {-1, 0, FStaticMeshSourceVersion::CurrentVersion + 1})
 	{
 		std::optional<Durin::UnifiedError::FError> ResultError;
 		auto Candidate = Saved;
