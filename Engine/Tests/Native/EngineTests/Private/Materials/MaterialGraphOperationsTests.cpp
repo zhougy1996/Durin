@@ -71,8 +71,8 @@ TEST(FMaterialGraphOperationsTests, ValidCastPermitsDirectEmissiveWire)
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	const auto Wide = Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float4);
-	const auto Narrow = Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
+	const auto Wide = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float4);
+	const auto Narrow = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
 	ASSERT_TRUE(Wide);
 	ASSERT_TRUE(Narrow);
 	const auto Emissive = EMaterialProperty::MP_EmissiveColor;
@@ -87,14 +87,14 @@ TEST(FMaterialGraphOperationsTests, ValidCastPermitsDirectEmissiveWire)
 TEST(FMaterialGraphOperationsTests, SamplingOutputsRejectRetiredSelectorsWithoutMutatingGraph)
 {
 	InitializeDObjectSystem();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	using Mode = EMaterialTextureReadMode;
 	const auto SampleRows = SearchCatalog("texture sample");
-	for (const auto Opcode : {Op::TextureSample2D, Op::TextureSampleCube, Op::TextureSampleParameter2D, Op::TextureSampleParameterCube})
+	for (const auto Opcode : {MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSampleCube, false}}, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameterCube}})
 	{
-		const bool bCube = Opcode == Op::TextureSampleCube || Opcode == Op::TextureSampleParameterCube;
-		const bool bParameter = Opcode == Op::TextureSampleParameter2D || Opcode == Op::TextureSampleParameterCube;
+		const bool bCube = MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube) || MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube);
+		const bool bParameter = MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameter2D) || MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube);
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -103,12 +103,12 @@ TEST(FMaterialGraphOperationsTests, SamplingOutputsRejectRetiredSelectorsWithout
 		if (!bParameter)
 		{
 			EXPECT_FALSE(Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode, Type::Float4));
-			const auto Texture = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::TextureParameter, bCube ? Type::TextureCube : Type::Texture2D);
+			const auto Texture = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, bCube ? Type::TextureCube : Type::Texture2D);
 			ASSERT_TRUE(Texture) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Texture);
 			Resource = {Texture->front()};
 		}
 		const auto Sample = Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode, EMaterialProgramValueType::Float4, Resource);
-		const auto Surface = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::MakeMaterialAttributes, EMaterialProgramValueType::MaterialAttributes);
+		const auto Surface = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, EMaterialProgramValueType::MaterialAttributes);
 		ASSERT_TRUE(Sample) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Sample);
 		ASSERT_TRUE(Surface) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Surface);
 		const auto Id = Sample->front();
@@ -116,7 +116,7 @@ TEST(FMaterialGraphOperationsTests, SamplingOutputsRejectRetiredSelectorsWithout
 		const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 		const auto* Node = FindViewNode(View, Id);
 		ASSERT_NE(Node, nullptr);
-		const auto Row = std::ranges::find(SampleRows, Opcode, &FMaterialGraphCatalogEntry::Opcode);
+		const auto Row = std::ranges::find(SampleRows, Opcode, &FMaterialGraphCatalogEntry::Instruction);
 		ASSERT_NE(Row, SampleRows.end());
 		auto* Expression = AuthoringGraph->FindNode(Id)->GetMaterialExpression();
 		const auto Duplicated = DuplicateObject(Expression, nullptr, NAME_None);
@@ -211,7 +211,7 @@ TEST(FMaterialGraphOperationsTests, SamplingOutputsRejectRetiredSelectorsWithout
 TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectionWithoutAnOpcode)
 {
 	InitializeDObjectSystem();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -219,14 +219,14 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectionWithoutAnO
 	const auto* Class = DMaterialExpressionGerstnerWaves::StaticClass();
 	const auto* Description = FindMaterialExpressionDescription(Class);
 	ASSERT_NE(Description, nullptr);
-	EXPECT_FALSE(Description->SemanticOpcode);
+	EXPECT_FALSE(Description->Instruction);
 	ASSERT_EQ(Description->Shapes.size(), 1u);
 	EXPECT_EQ(Description->Shapes.front().ResultType, Type::Float3);
 
 	const auto Rows = SearchCatalog("gerstner waves");
 	ASSERT_EQ(Rows.size(), 1u);
 	EXPECT_EQ(Rows.front().ExpressionClass, Class);
-	EXPECT_FALSE(Rows.front().Opcode);
+	EXPECT_FALSE(Rows.front().Instruction);
 	EXPECT_TRUE(Rows.front().AcceptedInputTypes.empty());
 	const auto Menu = Graph->GetSchema().GetGraphContextActions(*Graph);
 	const auto Id = MakeCreationAction(Rows.front()).Id;
@@ -238,13 +238,13 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectionWithoutAnO
 	ASSERT_NE(Waves, nullptr);
 	const auto WavesId = Waves->Id;
 	EXPECT_EQ(Waves->GetClass(), Class);
-	EXPECT_FALSE((*Created)->GetView().Node.Opcode);
+	EXPECT_FALSE((*Created)->GetView().Node.Instruction);
 	ASSERT_EQ((*Created)->GetView().Outputs.size(), 2u);
 
 	auto Forged = Rows.front();
-	Forged.Opcode = Op::Constant;
+	Forged.Instruction = MIR::FInstruction{MIR::FConstant{}};
 	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*Graph, Forged, 0, 0, {}, false));
-	const auto Add = Testing::CreateGraphCatalogNode(*Graph, Op::Add, Type::Float);
+	const auto Add = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float);
 	ASSERT_TRUE(Add);
 	const auto Target = Testing::ExpressionInput(Add->front(), 0);
 	const FMaterialProgramLink TangentNormal{WavesId, 1};
@@ -397,18 +397,15 @@ TEST(FMaterialGraphOperationsTests,
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Catalog = EnumerateCatalog();
 	const auto Entry = std::ranges::find(Catalog,
-		EMaterialProgramOpcode::MakeMaterialAttributes,
+		MIR::FInstruction{MIR::FMakeMaterialAttributes{}},
 		[](const FMaterialGraphCatalogEntry& Value) {
-			return Value.Opcode;
+			return Value.Instruction;
 		});
 	ASSERT_NE(Entry, Catalog.end());
 	EXPECT_EQ(Entry->ResultType, EMaterialProgramValueType::MaterialAttributes);
 	EXPECT_TRUE(std::ranges::none_of(Catalog,
 		[](const FMaterialGraphCatalogEntry& Value) {
-			return Value.Opcode
-				== static_cast<EMaterialProgramOpcode>(30)
-				|| Value.Opcode
-					== static_cast<EMaterialProgramOpcode>(3);
+			return Value.Instruction && *Value.Instruction == MIR::FInstruction{};
 		}));
 	auto AggregateGraph = Testing::MakePBRMaterialExpressionsForTest();
 	auto Surface = Testing::MakeGraphExpression<DMaterialExpressionMakeMaterialAttributes>();
@@ -660,13 +657,14 @@ TEST(FMaterialGraphOperationsTests, UVSearchAliasesResolveToOneFixedWidthExpress
 {
 	InitializeDObjectSystem();
 	const auto Catalog = EnumerateCatalog();
-	EXPECT_EQ(std::ranges::count(Catalog, EMaterialProgramOpcode::UVChannel,
-		&FMaterialGraphCatalogEntry::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Catalog, [](const auto& Entry) {
+		return MIR::Matches(Entry.Instruction, MIR::EExternal::UVChannel);
+	}), 0);
 	for (const auto Query : {"texture coordinates", "UV Channel", "UVChannel"})
 	{
 		const auto Matches = SearchCatalog(Catalog, Query);
 		ASSERT_EQ(Matches.size(), 1u) << Query;
-		EXPECT_EQ(Matches.front().Opcode, EMaterialProgramOpcode::TextureCoordinates);
+		EXPECT_EQ(Matches.front().Instruction, MIR::FInstruction{MIR::EAuthoring::TextureCoordinates});
 		EXPECT_EQ(Matches.front().ResultType, EMaterialProgramValueType::Float2);
 		EXPECT_EQ(Matches.front().ExpressionClass, DMaterialExpressionTextureCoordinates::StaticClass());
 	}
@@ -682,9 +680,9 @@ TEST(FMaterialGraphOperationsTests, ExpressionMenuPreservesCategoriesAndExcludes
 		ASSERT_NE(Description, nullptr);
 		EXPECT_EQ(MakeCreationAction(Row).Category, Description->Category) << Row.OperationName;
 	}
-	for (const auto Opcode : {EMaterialProgramOpcode::PrimitiveCustomData,
-		EMaterialProgramOpcode::InstanceCustomData, EMaterialProgramOpcode::DecodeNormalRG})
-		EXPECT_FALSE(std::ranges::contains(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode));
+	for (const auto Opcode : {MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::PrimitiveCustomData}},
+		MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::InstanceCustomData}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}})
+		EXPECT_FALSE(std::ranges::contains(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction));
 	const auto Catalog = EnumerateCatalog();
 	for (auto* Class : {DMaterialExpressionPrimitiveCustomData::StaticClass(), DMaterialExpressionInstanceCustomData::StaticClass()})
 	{
@@ -694,7 +692,7 @@ TEST(FMaterialGraphOperationsTests, ExpressionMenuPreservesCategoriesAndExcludes
 		EXPECT_FALSE(std::ranges::contains(Catalog, Class, &FMaterialGraphCatalogEntry::ExpressionClass));
 		TStrongObjectPtr<DMaterialExpression> Expression(NewObject<DMaterialExpression>(Class, nullptr, NAME_None));
 		ASSERT_TRUE(Expression);
-		EXPECT_EQ(Expression->GetCreationInfo().Opcode, Description->SemanticOpcode);
+		EXPECT_EQ(Expression->GetCreationInfo().Instruction, Description->Instruction);
 		auto* Type = Expression->GetAuthoredResultType();
 		ASSERT_NE(Type, nullptr);
 		*Type = EMaterialProgramValueType::Float3;
@@ -716,26 +714,26 @@ TEST(FMaterialGraphOperationsTests, ExpressionMenuPreservesCategoriesAndExcludes
 TEST(FMaterialGraphOperationsTests, ParameterAndChannelPaletteGroupsWidths)
 {
 	InitializeDObjectSystem();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	const auto Rows = SearchCatalog("");
-	EXPECT_EQ(std::ranges::count(Rows, Op::Parameter, &FMaterialGraphCatalogEntry::Opcode), 2);
-	for (const auto Opcode : {Op::AppendVector, Op::Swizzle})
-		EXPECT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode), 1);
-	for (const auto Opcode : {Op::MakeFloat2, Op::MakeFloat3, Op::MakeFloat4, Op::Splat2, Op::Splat3, Op::Splat4})
-		EXPECT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode), 0);
+	EXPECT_EQ(std::ranges::count(Rows, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, &FMaterialGraphCatalogEntry::Instruction), 2);
+	for (const auto Opcode : {MIR::FInstruction{MIR::EAuthoring::AppendVector}, MIR::FInstruction{MIR::FSwizzle{}}})
+		EXPECT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction), 1);
+	for (const auto Opcode : {MIR::FInstruction{MIR::EComposite::MakeFloat2}, MIR::FInstruction{MIR::EComposite::MakeFloat3}, MIR::FInstruction{MIR::EComposite::MakeFloat4}, MIR::FInstruction{MIR::EComposite::Splat2}, MIR::FInstruction{MIR::EComposite::Splat3}, MIR::FInstruction{MIR::EComposite::Splat4}})
+		EXPECT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction), 0);
 	const auto Mask = SearchCatalog("component mask", Type::Float4);
 	ASSERT_EQ(Mask.size(), 1u);
-	EXPECT_EQ(Mask.front().Opcode, Op::Swizzle);
+	EXPECT_EQ(Mask.front().Instruction, MIR::FInstruction{MIR::FSwizzle{}});
 	EXPECT_EQ(SearchCatalog("truncate", Type::Float3).size(), 1u);
 	const auto Channels = SearchCatalog("channels", Type::Texture2D);
-	const auto Swizzle = std::ranges::find(Channels, Op::Swizzle, &FMaterialGraphCatalogEntry::Opcode);
+	const auto Swizzle = std::ranges::find(Channels, MIR::FInstruction{MIR::FSwizzle{}}, &FMaterialGraphCatalogEntry::Instruction);
 	ASSERT_NE(Swizzle, Channels.end());
 	const FMaterialSchema Schema;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	EXPECT_FALSE(Schema.CanCreate(*Material, MakeCreationAction(*Swizzle), Type::Texture2D));
 	const auto Samples = SearchCatalog("sample", Type::Texture2D);
-	const auto Sample = std::ranges::find(Samples, Op::TextureSample2D, &FMaterialGraphCatalogEntry::Opcode);
+	const auto Sample = std::ranges::find(Samples, MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, &FMaterialGraphCatalogEntry::Instruction);
 	ASSERT_NE(Sample, Samples.end());
 	EXPECT_TRUE(Schema.CanCreate(*Material, MakeCreationAction(*Sample), Type::Texture2D));
 }
@@ -743,22 +741,22 @@ TEST(FMaterialGraphOperationsTests, ParameterAndChannelPaletteGroupsWidths)
 TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptionalSwitchInputs)
 {
 	InitializeDObjectSystem();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
-	const auto MenuEntry = [](const FMaterialGraphCreationAction& Action) -> std::optional<Op> {
+	const auto MenuEntry = [](const FMaterialGraphCreationAction& Action) -> std::optional<MIR::FInstruction> {
 		const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload);
-		return Entry ? Entry->Opcode : std::nullopt;
+		return Entry ? Entry->Instruction : std::nullopt;
 	};
 	const auto MaterialMenu = MaterialGraph->GetSchema().GetGraphContextActions(*MaterialGraph);
 	const auto FunctionMenu = FunctionGraph->GetSchema().GetGraphContextActions(*FunctionGraph);
-	EXPECT_TRUE(std::ranges::contains(MaterialMenu, Op::TextureSampleParameter2D, MenuEntry));
-	EXPECT_FALSE(std::ranges::contains(FunctionMenu, Op::TextureSampleParameter2D, MenuEntry));
-	EXPECT_TRUE(std::ranges::contains(FunctionMenu, Op::TextureSample2D, MenuEntry));
+	EXPECT_TRUE(std::ranges::contains(MaterialMenu, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, MenuEntry));
+	EXPECT_FALSE(std::ranges::contains(FunctionMenu, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, MenuEntry));
+	EXPECT_TRUE(std::ranges::contains(FunctionMenu, MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, MenuEntry));
 
 	const auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
 	const auto FunctionInput = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
@@ -772,7 +770,7 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	for (auto* Graph : {MaterialGraph.Get(), FunctionGraph.Get()})
 	{
 		const auto& Menu = Graph == MaterialGraph.Get() ? MaterialMenu : FunctionMenu;
-		for (const auto Opcode : {Op::QualitySwitch, Op::FeatureLevelSwitch})
+		for (const auto Opcode : {MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch}})
 		{
 			const auto Action = std::ranges::find(Menu, Opcode, MenuEntry);
 			ASSERT_NE(Action, Menu.end());
@@ -781,7 +779,7 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 			const auto* Expression = (*Created)->GetMaterialExpression();
 			ASSERT_NE(Expression, nullptr);
 			const auto& Inputs = (*Created)->GetView().Inputs;
-			ASSERT_EQ(Inputs.size(), Opcode == Op::QualitySwitch ? 3u : 4u);
+			ASSERT_EQ(Inputs.size(), MIR::Matches(Opcode, MIR::EAuthoring::QualitySwitch) ? 3u : 4u);
 			EXPECT_EQ(Inputs.front().Name, "Default");
 			EXPECT_EQ(Inputs.front().InlineDefault.Kind, EMaterialInputDefaultKind::Literal);
 			EXPECT_EQ(Inputs.front().InlineDefault.Type, Type::Float);
@@ -802,14 +800,14 @@ TEST(FMaterialGraphOperationsTests, AppendInfersWidthsAndKeepsUndoableOverflowDi
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
-	const auto Vector = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::Parameter, Type::Float4);
+	const auto Vector = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, Type::Float4);
 	ASSERT_TRUE(Vector);
-	const auto Mask = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::Swizzle, Type::Float2, {Vector->front()});
+	const auto Mask = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FSwizzle{}}, Type::Float2, {Vector->front()});
 	ASSERT_TRUE(Mask);
 	const auto MaskId = Mask->front();
-	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::AppendVector, Type::Float2, {MaskId});
+	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::AppendVector}, Type::Float2, {MaskId});
 	ASSERT_TRUE(Append) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Append);
 	const auto Id = Append->front();
 	EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Node.ResultType, Type::Float2);
@@ -936,7 +934,7 @@ TEST(FMaterialGraphOperationsTests, CreationAndReplacementReplayConnectedExpress
 		EXPECT_FALSE(Graph->FindNode(Call.value()));
 		ASSERT_TRUE(Transactions->Redo());
 		const auto MakeConsumer = [&](FMaterialProgramLink Source) {
-			return Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::Saturate,
+			return Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}},
 				EMaterialProgramValueType::Float, Source, 240, 80, true);
 		};
 		const auto Middle = MakeConsumer({FunctionCall->Id, 0, Port.Id});
@@ -996,17 +994,17 @@ TEST(FMaterialGraphOperationsTests, CreationAndReplacementReplayConnectedExpress
 TEST(FMaterialGraphOperationsTests, FunctionNodeEditsRestoreDownstreamWidthsInOneHistoryStep)
 {
 	InitializeDObjectSystem();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	const auto Constant = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
 	ASSERT_TRUE(Constant);
-	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::Add, Type::Float, {Constant.value()});
+	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float, {Constant.value()});
 	ASSERT_TRUE(Add);
-	const auto Mask = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::Swizzle, Type::Float, {Add->front()});
+	const auto Mask = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FSwizzle{}}, Type::Float, {Add->front()});
 	ASSERT_TRUE(Mask);
-	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, Op::AppendVector, Type::Float2, {Mask->front()});
+	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::AppendVector}, Type::Float2, {Mask->front()});
 	ASSERT_TRUE(Append);
 	const auto Tail = Testing::CreateGraphConstant(*AuthoringGraph, 0.f);
 	ASSERT_TRUE(Tail);
@@ -1101,22 +1099,22 @@ TEST(FMaterialGraphOperationsTests, MathPaletteHasOneEntryPerOperationAndSourceW
 		{
 			if (!Entry.IsAdaptiveNumeric()) continue;
 			const bool bAllowed = Source != Type::Texture2D
-				&& !(Source == Type::Float && Entry.Opcode == EMaterialProgramOpcode::Reflect);
-			EXPECT_EQ(std::ranges::count(Rows, Entry.Opcode, &FMaterialGraphCatalogEntry::Opcode), bAllowed ? 1 : 0);
+				&& !(Source == Type::Float && MIR::Matches(Entry.Instruction, MIR::EOperator::Reflect));
+			EXPECT_EQ(std::ranges::count(Rows, Entry.Instruction, &FMaterialGraphCatalogEntry::Instruction), bAllowed ? 1 : 0);
 		}
 	}
 	const auto Rows = SearchCatalog(Catalog, {});
-	using Op = EMaterialProgramOpcode;
-	const auto ExpectWidth = [&](Op Opcode, Type Width) {
-		ASSERT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode), 1);
-		EXPECT_EQ(std::ranges::find(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode)->ResultType, Width);
+
+	const auto ExpectWidth = [&](MIR::FInstruction Opcode, Type Width) {
+		ASSERT_EQ(std::ranges::count(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction), 1);
+		EXPECT_EQ(std::ranges::find(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction)->ResultType, Width);
 	};
-	ExpectWidth(Op::AppendVector, Type::Float2);
-	ExpectWidth(Op::Swizzle, Type::Float);
-	for (const auto Opcode : {Op::MakeFloat2, Op::MakeFloat3, Op::MakeFloat4, Op::Splat2, Op::Splat3, Op::Splat4})
+	ExpectWidth(MIR::FInstruction{MIR::EAuthoring::AppendVector}, Type::Float2);
+	ExpectWidth(MIR::FInstruction{MIR::FSwizzle{}}, Type::Float);
+	for (const auto Opcode : {MIR::FInstruction{MIR::EComposite::MakeFloat2}, MIR::FInstruction{MIR::EComposite::MakeFloat3}, MIR::FInstruction{MIR::EComposite::MakeFloat4}, MIR::FInstruction{MIR::EComposite::Splat2}, MIR::FInstruction{MIR::EComposite::Splat3}, MIR::FInstruction{MIR::EComposite::Splat4}})
 	{
-		EXPECT_TRUE(std::ranges::contains(Catalog, Opcode, &FMaterialGraphCatalogEntry::Opcode));
-		EXPECT_FALSE(std::ranges::contains(Rows, Opcode, &FMaterialGraphCatalogEntry::Opcode));
+		EXPECT_TRUE(std::ranges::contains(Catalog, Opcode, &FMaterialGraphCatalogEntry::Instruction));
+		EXPECT_FALSE(std::ranges::contains(Rows, Opcode, &FMaterialGraphCatalogEntry::Instruction));
 	}
 }
 
@@ -1124,7 +1122,7 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 {
 	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
-	using Op = EMaterialProgramOpcode;
+
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, NAME_None));
@@ -1133,16 +1131,16 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Owner));
 		for (const auto Width : {Type::Float2, Type::Float3})
 		{
-			const auto Source = Testing::CreateGraphCatalogNode(*Graph, Op::Constant, Width);
+			const auto Source = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FConstant{}}, Width);
 			ASSERT_TRUE(Source);
 			const auto SourceId = Source->front();
 			const auto Address = FMaterialProgramLink{SourceId};
 			const auto Actions = Graph->GetSchema().GetGraphContextActions(*Graph, Testing::ResolvePin(*Graph, Address));
-			for (const auto Opcode : {Op::Add, Op::Normalize})
+			for (const auto Opcode : {MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}})
 			{
 				const auto Matches = [&](const FMaterialGraphCreationAction& Action) {
 					const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload);
-					return Entry && Entry->Opcode == Opcode;
+					return Entry && Entry->Instruction == Opcode;
 				};
 				ASSERT_EQ(std::ranges::count_if(Actions, Matches), 1);
 				const auto Action = std::ranges::find_if(Actions, Matches);
@@ -1159,7 +1157,7 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 				EXPECT_TRUE(std::ranges::contains(Output->LinkedTo, Input));
 				EXPECT_EQ(Node->GetView().Inputs.front().SourceType, Width);
 				EXPECT_EQ(Node->GetView().Outputs.front().Type, Width);
-				if (Opcode == Op::Add)
+				if (MIR::Matches(Opcode, MIR::EOperator::Add))
 				{
 					const DMaterialExpression* Expression = Node->GetMaterialExpression();
 					const auto* Add = Cast<DMaterialExpressionAdd>(Expression);
@@ -1189,15 +1187,15 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
 		const auto Catalog = EnumerateCatalog();
-		const auto Create = [&](EMaterialProgramOpcode Opcode, Type T) {
-			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Opcode == Opcode && E.ResultType == T; });
+		const auto Create = [&](MIR::FInstruction Opcode, Type T) {
+			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Instruction == Opcode && E.ResultType == T; });
 			return Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 0, 0, {}, false);
 		};
-		const auto Vector = Create(EMaterialProgramOpcode::Constant, Width);
-		const auto Scalar = Create(EMaterialProgramOpcode::Constant, Type::Float);
-		const auto Other = Create(EMaterialProgramOpcode::Constant, Width == Type::Float2 ? Type::Float3 : Type::Float2);
-		const auto Multiply = Create(EMaterialProgramOpcode::Multiply, Type::Float);
-		const auto Add = Create(EMaterialProgramOpcode::Add, Type::Float);
+		const auto Vector = Create(MIR::FInstruction{MIR::FConstant{}}, Width);
+		const auto Scalar = Create(MIR::FInstruction{MIR::FConstant{}}, Type::Float);
+		const auto Other = Create(MIR::FInstruction{MIR::FConstant{}}, Width == Type::Float2 ? Type::Float3 : Type::Float2);
+		const auto Multiply = Create(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float);
+		const auto Add = Create(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float);
 		ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar); ASSERT_TRUE(Other); ASSERT_TRUE(Multiply); ASSERT_TRUE(Add);
 		const auto M = Multiply->front(), A = Add->front();
 		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(A, 0), FMaterialProgramLink{M}, false, false));
@@ -1217,7 +1215,7 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 		ASSERT_TRUE(Built);
 		EXPECT_EQ(Built.IR.Nodes[Built.Roots.front()].ResultType, Width);
 		EXPECT_TRUE(std::ranges::any_of(Built.IR.Nodes, [&](const auto& N) {
-			return N.ResultType == Width && N.Opcode >= EMaterialProgramOpcode::Splat2 && N.Opcode <= EMaterialProgramOpcode::Splat4;
+			return N.ResultType == Width && MIR::InRange(N.GetInstruction(), MIR::EComposite::Splat2, MIR::EComposite::Splat4);
 		}));
 		const auto After = CaptureExpressions(*Material);
 		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(M, 1), FMaterialProgramLink{Other->front()}, true));
@@ -1230,7 +1228,7 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 		View = Testing::CaptureGraphView(*AuthoringGraph);
 		EXPECT_EQ(FindViewNode(View, M)->Node.ResultType, Type::Float);
 		EXPECT_EQ(FindViewNode(View, A)->Node.ResultType, Type::Float);
-		const auto MakeVector = Create(EMaterialProgramOpcode::MakeFloat2, Type::Float2);
+		const auto MakeVector = Create(MIR::FInstruction{MIR::EComposite::MakeFloat2}, Type::Float2);
 		ASSERT_TRUE(MakeVector);
 		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(MakeVector->front(), 0), FMaterialProgramLink{A}, false, false));
 		const auto Fixed = CaptureExpressions(*Material);
@@ -1246,7 +1244,7 @@ TEST(FMaterialGraphOperationsTests, PromoteOpenMakePinUsesAttributeDefault)
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	const auto Make = Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::MakeMaterialAttributes,
+	const auto Make = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FMakeMaterialAttributes{}},
 		EMaterialProgramValueType::MaterialAttributes);
 	ASSERT_TRUE(Make);
 	const auto Pin = Testing::ExpressionInput(Make->front(), uint32(EMaterialProperty::MP_Roughness));
@@ -1271,13 +1269,13 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Catalog = EnumerateCatalog();
-	const auto Create = [&](EMaterialProgramOpcode Opcode, Type T) {
-		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Opcode == Opcode && E.ResultType == T; });
+	const auto Create = [&](MIR::FInstruction Opcode, Type T) {
+		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Instruction == Opcode && E.ResultType == T; });
 		return Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 0, 0, {}, false);
 	};
-	const auto Scalar = Create(EMaterialProgramOpcode::Constant, Type::Float);
-	const auto Vector = Create(EMaterialProgramOpcode::Constant, Type::Float2);
-	const auto Surface = Create(EMaterialProgramOpcode::MakeMaterialAttributes, Type::MaterialAttributes);
+	const auto Scalar = Create(MIR::FInstruction{MIR::FConstant{}}, Type::Float);
+	const auto Vector = Create(MIR::FInstruction{MIR::FConstant{}}, Type::Float2);
+	const auto Surface = Create(MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, Type::MaterialAttributes);
 	ASSERT_TRUE(Scalar); ASSERT_TRUE(Vector); ASSERT_TRUE(Surface);
 	const auto S = Scalar->front(), V = Vector->front(), M = Surface->front();
 	const auto Before = CaptureExpressions(*Material);
@@ -1302,7 +1300,7 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 	for (const auto& E : Material->GetExpressionCollection().Expressions) Expressions.push_back(E.Get());
 	const auto Built = MIR::FGraphBuilder(Expressions).FinishSurface(Material->CaptureRootInputs());
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex].Opcode, EMaterialProgramOpcode::Splat3);
+	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex].GetInstruction(), MIR::FInstruction{MIR::EComposite::Splat3}));
 	ASSERT_TRUE(Transactions->Undo()); EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
 	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.GetExpressionId(), S);
 }
@@ -1315,18 +1313,18 @@ TEST(FMaterialGraphOperationsTests, FunctionMathAdaptsAndReportsNormalizeAndLerp
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	const auto Catalog = EnumerateCatalog();
-	const auto Create = [&](EMaterialProgramOpcode Opcode, Type T, FMaterialProgramLink Source = {}) {
-		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Opcode == Opcode && E.ResultType == T; });
+	const auto Create = [&](MIR::FInstruction Opcode, Type T, FMaterialProgramLink Source = {}) {
+		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& E) { return E.Instruction == Opcode && E.ResultType == T; });
 		return Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 0, 0, Source, false);
 	};
-	const auto Vector = Create(EMaterialProgramOpcode::Constant, Type::Float3);
-	const auto Scalar = Create(EMaterialProgramOpcode::Constant, Type::Float);
+	const auto Vector = Create(MIR::FInstruction{MIR::FConstant{}}, Type::Float3);
+	const auto Scalar = Create(MIR::FInstruction{MIR::FConstant{}}, Type::Float);
 	ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar);
 	const auto V = Vector->front(), S = Scalar->front();
-	const auto Normalize = Create(EMaterialProgramOpcode::Normalize, Type::Float2, {V});
+	const auto Normalize = Create(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, Type::Float2, {V});
 	ASSERT_TRUE(Normalize) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Normalize);
 	const auto N = Normalize->front();
-	const auto Lerp = Create(EMaterialProgramOpcode::Lerp, Type::Float, {N});
+	const auto Lerp = Create(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}, Type::Float, {N});
 	ASSERT_TRUE(Lerp) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Lerp);
 	const auto L = Lerp->front();
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
@@ -1345,7 +1343,7 @@ namespace
 	void ExpectCatalogNodeView(const FMaterialGraphCatalogEntry& Entry, DMaterial& Material,
 		DMaterialGraph& AuthoringGraph, DMaterialExpression& Created)
 	{
-		const bool NarrowParameter = Entry.Opcode == EMaterialProgramOpcode::Parameter
+		const bool NarrowParameter = MIR::Matches(Entry.Instruction, MIR::EParameter::Parameter)
 			&& (Entry.ResultType == EMaterialProgramValueType::Float2 || Entry.ResultType == EMaterialProgramValueType::Float3);
 		EXPECT_EQ(Created.GetClass(), NarrowParameter ? DMaterialExpressionComponentMask::StaticClass() : Entry.ExpressionClass);
 		EXPECT_EQ(Created.GetOuter(), &Material);
@@ -1367,16 +1365,16 @@ namespace
 		}
 		const auto* Viewed = FindViewNode(View, Created.Id);
 		ASSERT_NE(Viewed, nullptr);
-		EXPECT_EQ(Viewed->Node.Opcode, NarrowParameter ? EMaterialProgramOpcode::Swizzle : Entry.Opcode);
+		EXPECT_EQ(Viewed->Node.Instruction, NarrowParameter ? MIR::FInstruction{MIR::FSwizzle{}} : Entry.Instruction);
 		const bool bVectorParameter = Cast<DMaterialExpressionVector4Parameter>(&Created) != nullptr;
 		const auto ExpectedWidth = bVectorParameter ? EMaterialProgramValueType::Float3
-			: Entry.Opcode == EMaterialProgramOpcode::AppendVector ? EMaterialProgramValueType::Float2 : Entry.ResultType;
+			: MIR::Matches(Entry.Instruction, MIR::EAuthoring::AppendVector) ? EMaterialProgramValueType::Float2 : Entry.ResultType;
 		EXPECT_EQ(Viewed->Node.ResultType, ExpectedWidth);
 		EXPECT_EQ(Viewed->Inputs.size(), Created.GetAuthoredInputCount());
 		const auto Info = Created.GetCreationInfo();
-		if (Info.Opcode && (Info.FixedOutputType || Cast<DMaterialExpressionNumeric>(&Created)))
+		if (Info.Instruction && (Info.FixedOutputType || Cast<DMaterialExpressionNumeric>(&Created)))
 		{
-			EXPECT_EQ(Info.Opcode, Viewed->Node.Opcode);
+			EXPECT_EQ(Info.Instruction, Viewed->Node.Instruction);
 			EXPECT_EQ(Created.GetOutputValueType(0), Viewed->Node.ResultType);
 			EXPECT_FALSE(Created.GetOutput(bVectorParameter ? 6 : 1));
 			for (const auto& Input : Viewed->Inputs)
@@ -1432,7 +1430,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 	const std::array Definitions{Texture, Cube};
 	std::function<FMaterialExpressionInput(Type)> AddSource = [&](Type ValueType) {
 		if (ValueType == Type::Texture2D || ValueType == Type::TextureCube)
-			return Testing::MakeLink(Graph.Add(EMaterialProgramOpcode::TextureParameter, ValueType, {}, ValueType == Type::TextureCube ? Cube.Id : Texture.Id, {}, Definitions));
+			return Testing::MakeLink(Graph.Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, ValueType, {}, ValueType == Type::TextureCube ? Cube.Id : Texture.Id, {}, Definitions));
 		std::vector<FMaterialExpressionInput> Inputs;
 			if (ValueType == Type::MaterialAttributes)
 				for (uint32 Index = 0; Index < FMaterialAttributeDefinitionMap::GetDefinitions().size(); ++Index)
@@ -1444,7 +1442,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 					}
 					Inputs.push_back(Source);
 				}
-		return Testing::MakeLink(Graph.Add(ValueType == Type::MaterialAttributes ? EMaterialProgramOpcode::MakeMaterialAttributes : EMaterialProgramOpcode::Constant,
+		return Testing::MakeLink(Graph.Add(ValueType == Type::MaterialAttributes ? MIR::FInstruction{MIR::FMakeMaterialAttributes{}} : MIR::FInstruction{MIR::FConstant{}},
 			ValueType, std::move(Inputs), {}, ValueType == Type::Float3 ? FMaterialProgramLiteral{1,0,0} : FMaterialProgramLiteral{}));
 	};
 	std::array<FMaterialExpressionInput, static_cast<size_t>(Type::MaterialAttributes) + 1> Sources;
@@ -1489,16 +1487,16 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 		const bool bClamp = Entry.ExpressionClass == DMaterialExpressionClamp::StaticClass();
 		if (bClamp || bWaterOutput || FirstType == Type::MaterialAttributes || FirstType == Type::Texture2D || FirstType == Type::TextureCube)
 		{
-			const auto Opcode = (bWaterOutput || bClamp) ? EMaterialProgramOpcode::Constant
-				: FirstType == Type::MaterialAttributes ? EMaterialProgramOpcode::MakeMaterialAttributes : EMaterialProgramOpcode::TextureParameter;
-			const auto Found = std::ranges::find_if(Catalog, [&](const auto& Entry) { return Entry.Opcode == Opcode && Entry.ResultType == FirstType; });
+			const auto Opcode = (bWaterOutput || bClamp) ? MIR::FInstruction{MIR::FConstant{}}
+				: FirstType == Type::MaterialAttributes ? MIR::FInstruction{MIR::FMakeMaterialAttributes{}} : MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}};
+			const auto Found = std::ranges::find_if(Catalog, [&](const auto& Entry) { return Entry.Instruction == Opcode && Entry.ResultType == FirstType; });
 			ASSERT_NE(Found, Catalog.end());
 			const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, *Found, 0, 0, {}, false);
 			ASSERT_TRUE(Created); Prerequisite = {Created->front()};
 		}
 		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, Prerequisite, false);
 		ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
-		ASSERT_EQ(Created->size(), Entry.Opcode == EMaterialProgramOpcode::StaticSwitch ? 2u : 1u);
+		ASSERT_EQ(Created->size(), MIR::Matches(Entry.Instruction, MIR::EAuthoring::StaticSwitch) ? 2u : 1u);
 		const auto* Node = AuthoringGraph->FindNode(Created->front());
 		ASSERT_NE(Node, nullptr);
 		auto* Original = Node->GetMaterialExpression();
@@ -1515,9 +1513,9 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 		// Static selectors have an authoring-only condition or optional exact
 		// branches with Default fallback; their semantic matrix is covered by
 		// dedicated selector tests rather than this all-pins-required shape test.
-		if (Entry.Opcode == EMaterialProgramOpcode::StaticSwitch
-			|| Entry.Opcode == EMaterialProgramOpcode::QualitySwitch
-			|| Entry.Opcode == EMaterialProgramOpcode::FeatureLevelSwitch) continue;
+		if (MIR::Matches(Entry.Instruction, MIR::EAuthoring::StaticSwitch)
+			|| MIR::Matches(Entry.Instruction, MIR::EAuthoring::QualitySwitch)
+			|| MIR::Matches(Entry.Instruction, MIR::EAuthoring::FeatureLevelSwitch)) continue;
 		ASSERT_EQ(Original->GetAuthoredInputCount(), Entry.AcceptedInputTypes.size());
 		TStrongObjectPtr<DMaterialExpression> Target(DuplicateObject(Original, nullptr, NAME_None).value());
 		for (uint32 Pin = 0; Pin < Entry.AcceptedInputTypes.size(); ++Pin)
@@ -1530,15 +1528,15 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 					std::array<bool, static_cast<size_t>(Type::MaterialAttributes) + 1> Included{};
 					bool bNormalIncluded = false;
 			VisitMaterialExpressionInputs(*Target, [&](uint32 Index, FMaterialExpressionInput& Input) {
-					if (Entry.Opcode == EMaterialProgramOpcode::AppendVector && Index == 1 && Pin == 0 && SourceType == Type::Float4)
+					if (MIR::Matches(Entry.Instruction, MIR::EAuthoring::AppendVector) && Index == 1 && Pin == 0 && SourceType == Type::Float4)
 					{
 						Input = {};
 						return;
 					}
 					const auto TypeIndex = static_cast<size_t>(Index == Pin
 						? SourceType : Entry.AcceptedInputTypes[Index].front());
-					const bool bNormalInput = Entry.Opcode == EMaterialProgramOpcode::BlendNormalsRNM
-						|| (Entry.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes
+					const bool bNormalInput = MIR::Matches(Entry.Instruction, MIR::EOperator::BlendNormalsRNM)
+						|| (MIR::Matches(Entry.Instruction, MIR::FMakeMaterialAttributes{})
 							&& Index == static_cast<uint32>(EMaterialProperty::MP_Normal));
 					Input = bNormalInput && static_cast<Type>(TypeIndex) == Type::Float3
 						? NormalSource : Sources[TypeIndex];
@@ -1571,9 +1569,9 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 				ActivateSampleOperand(Cast<DMaterialExpressionTextureSampleParameter2D>(Target.Get()), 1);
 				Expressions.push_back(Target.Get());
 				const auto& Accepted = Entry.AcceptedInputTypes[Pin];
-				const bool bSpatialTransform = Entry.Opcode == EMaterialProgramOpcode::TransformPosition
-					|| Entry.Opcode == EMaterialProgramOpcode::TransformDirection
-					|| Entry.Opcode == EMaterialProgramOpcode::TransformNormal;
+				const bool bSpatialTransform = MIR::Matches(Entry.Instruction, MIR::ETransform::TransformPosition)
+					|| MIR::Matches(Entry.Instruction, MIR::ETransform::TransformDirection)
+					|| MIR::Matches(Entry.Instruction, MIR::ETransform::TransformNormal);
 				// Transform inputs are additionally constrained by spatial kind and source
 				// coordinate space. The generic constants in this shape matrix are
 				// intentionally non-spatial, so even Float3 must fail semantic validation.
@@ -1603,10 +1601,9 @@ TEST(FMaterialGraphOperationsTests, SignaturesRejectInvalidResultsAndKeepMaskPay
 			VisitMaterialExpressionInputs(*Target, [&](uint32, FMaterialExpressionInput& Input) { Input = {Source.Get()}; });
 			EXPECT_FALSE(MIR::FGraphBuilder::ValidateSurface(std::array<DMaterialExpression*, 2>{Source.Get(), Target.Get()}, {}));
 		}
-	EXPECT_FALSE(GetMaterialProgramNodeSignature(static_cast<EMaterialProgramOpcode>(3), Type::Float));
-	EXPECT_FALSE(GetMaterialProgramNodeSignature(static_cast<EMaterialProgramOpcode>(255), Type::Float));
-	EXPECT_FALSE(GetMaterialProgramNodeSignature(EMaterialProgramOpcode::Constant, static_cast<Type>(255)));
-	EXPECT_TRUE(GetMaterialProgramNodeSignature(EMaterialProgramOpcode::Normalize, Type::Float));
+	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::FInstruction{}, Type::Float));
+	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::FInstruction{MIR::FConstant{}}, static_cast<Type>(255)));
+	EXPECT_TRUE(GetMaterialProgramNodeSignature(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, Type::Float));
 	auto Mask = Testing::MakeGraphExpression<DMaterialExpressionComponentMask>();
 	Mask->Input = {Source.Get()}; Mask->SetChannels({true, false, false, false});
 	const std::array<DMaterialExpression*, 2> Expressions{Source.Get(), Mask.Get()};
@@ -1666,7 +1663,7 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Catalog = EnumerateCatalog();
 	const auto Entry = std::ranges::find_if(Catalog, [](const auto& Candidate) {
-		return Candidate.Opcode == EMaterialProgramOpcode::StaticSwitch
+		return MIR::Matches(Candidate.Instruction, MIR::EAuthoring::StaticSwitch)
 			&& Candidate.ResultType == EMaterialProgramValueType::Float;
 	});
 	ASSERT_NE(Entry, Catalog.end());
@@ -1678,8 +1675,8 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 		const auto First = MakeCreationAction(*Entry).PerformAction(*AuthoringGraph, 400, 200, {}, true, &Auxiliary);
 		ASSERT_TRUE(First) << FormatMaterialGraphCommandResult(First);
 		ASSERT_EQ(Auxiliary.size(), 1u);
-		EXPECT_EQ((*First)->GetView().Node.Opcode, EMaterialProgramOpcode::StaticSwitch);
-		EXPECT_EQ(Auxiliary.front()->GetView().Node.Opcode, EMaterialProgramOpcode::StaticBool);
+		EXPECT_EQ((*First)->GetView().Node.Instruction, MIR::FInstruction{MIR::EAuthoring::StaticSwitch});
+		EXPECT_EQ(Auxiliary.front()->GetView().Node.Instruction, MIR::FInstruction{MIR::EAuthoring::StaticBool});
 		const auto* Switch = (*First)->GetMaterialExpression();
 		const auto* Declaration = Auxiliary.front()->GetMaterialExpression();
 		EXPECT_EQ(Declaration->GetOutputValueType(0), EMaterialProgramValueType::StaticBool);
@@ -1726,7 +1723,7 @@ TEST(FMaterialGraphOperationsTests, CompactInputCommandsPreserveSharingFallbacks
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Multiply, EMaterialProgramValueType::Float, {}, 400, 200, true);
+	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float, {}, 400, 200, true);
 	ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
 	const auto Id = Created.value()[0];
 	const auto Before = CaptureExpressions(*Material);
@@ -1767,10 +1764,10 @@ TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBo
 		const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, 4);
 		ASSERT_TRUE(Source);
 		ASSERT_TRUE(Scalar);
-		const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Add, Type::Float, {Source.value()});
+		const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float, {Source.value()});
 		ASSERT_TRUE(Add);
 		const auto AddId = Add->front();
-		const auto Multiply = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Multiply, Type::Float, {AddId});
+		const auto Multiply = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float, {AddId});
 		ASSERT_TRUE(Multiply);
 		const auto B = Testing::ExpressionInput(AddId, 1);
 		ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, B, FMaterialProgramLink{Scalar.value()},
@@ -1895,7 +1892,7 @@ TEST(FMaterialGraphOperationsTests, UniformVectorInliningPreservesAddWidth)
 	const auto Source = Graph->CreateExpression(*Vector, 0, 0, false).transform(Testing::GraphNodeId);
 	const auto Scalar = Testing::CreateGraphConstant(*Graph, 2);
 	ASSERT_TRUE(Source && Scalar);
-	const auto Nodes = Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::Add, EMaterialProgramValueType::Float, {Source.value()});
+	const auto Nodes = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float, {Source.value()});
 	ASSERT_TRUE(Nodes);
 	const auto Id = Nodes->front();
 	const auto B = Testing::ExpressionInput(Id, 1);
@@ -2020,10 +2017,10 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4, {}, 400, 0, true);
+	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4, {}, 400, 0, true);
 	ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
 	const auto Id = Created.value()[0];
-	const auto CreatedUV = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::TextureCoordinates, EMaterialProgramValueType::Float2, {}, 0, 0, true);
+	const auto CreatedUV = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, EMaterialProgramValueType::Float2, {}, 0, 0, true);
 	ASSERT_TRUE(CreatedUV) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(CreatedUV);
 	const auto CoordinatesId = CreatedUV.value()[0];
 	ASSERT_TRUE(Testing::WriteInputDefault(Material, Testing::ExpressionInput(CoordinatesId, 0, {}), {.Kind = EMaterialInputDefaultKind::Literal,
@@ -2156,7 +2153,7 @@ TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPre
 	ASSERT_NE(Material, nullptr);
 	auto Entries = SearchCatalog("constant");
 	std::erase_if(Entries, [](const FMaterialGraphCatalogEntry& Entry) {
-		return Entry.Opcode != EMaterialProgramOpcode::Constant;
+		return !MIR::Matches(Entry.Instruction, MIR::FConstant{});
 	});
 	ASSERT_EQ(Entries.size(), 1u);
 	EXPECT_EQ(Entries.front().ResultType, EMaterialProgramValueType::Float);
@@ -2277,8 +2274,8 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Entries = EnumerateCatalog();
 	const auto IsParameter = [](const FMaterialGraphCatalogEntry& Entry) {
-		return Entry.Opcode == EMaterialProgramOpcode::Parameter
-			|| Entry.Opcode == EMaterialProgramOpcode::TextureParameter;
+		return MIR::Matches(Entry.Instruction, MIR::EParameter::Parameter)
+			|| MIR::Matches(Entry.Instruction, MIR::EParameter::TextureParameter);
 	};
 	std::erase_if(Entries, [&](const auto& Entry) { return !IsParameter(Entry); });
 	ASSERT_EQ(Entries.size(), 4u);
@@ -3031,8 +3028,9 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Normal)->Connection.OutputIndex, 1u);
 	const MIR::FNormalizationResult Normalized = Normalize(*Material);
 	ASSERT_TRUE(Normalized);
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::TextureSample2D,
-		&MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) {
+		return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D);
+	}), 1);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_Normal)->Connection.IsConnected());
 	EXPECT_EQ(Revision(), BeforeTexture + 2);
@@ -3600,7 +3598,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Color = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float3);
+	const auto Color = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3);
 	ASSERT_TRUE(Color);
 	const auto Id = Color->front();
 	ASSERT_TRUE(AuthoringGraph->FindNode(Id)->SetConstantValue(FMaterialParameterValue::MakeVector({.2, .4, .6}), false));
@@ -3630,7 +3628,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	EXPECT_EQ(ReadConsumer().OutputIndex, 0);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(ReadConsumer().OutputIndex, RGB);
-	const auto UV = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
+	const auto UV = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
 	ASSERT_TRUE(UV);
 	const auto Reused = MaterialEditing::ConvertConstantToParameter(*Material, UV->front(), "Tint", false);
 	ASSERT_TRUE(Reused) << FormatMaterialGraphCommandResult(Reused);
@@ -3857,7 +3855,7 @@ TEST(FMaterialGraphOperationsTests, VertexOffsetPinRetainsConnectionsAndDefaults
 	EXPECT_EQ(ReadMaterialNumericDefault(*Material->GetNumericInputForProperty(EMaterialProperty::MP_WorldPositionOffset), EMaterialProperty::MP_WorldPositionOffset),
 		(std::vector<float>{1.f, 2.f, 3.f}));
 	const auto Normal = Testing::CreateGraphCatalogNode(*AuthoringGraph,
-		EMaterialProgramOpcode::VertexNormal, EMaterialProgramValueType::Float3);
+		MIR::FInstruction{MIR::EExternal::VertexNormal}, EMaterialProgramValueType::Float3);
 	ASSERT_TRUE(Normal);
 	auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto* Terminal = FindViewNode(View, OutputId);
@@ -3956,7 +3954,7 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto Vector = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
+	const auto Vector = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
 	const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, .5f);
 	ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar);
 	const auto Original = Material->GetExpressionCollection().Expressions;
@@ -3983,7 +3981,7 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Source = Testing::CreateGraphConstant(*AuthoringGraph, .5f);
-	const auto Destination = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Add, EMaterialProgramValueType::Float);
+	const auto Destination = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float);
 	ASSERT_TRUE(Source); ASSERT_TRUE(Destination);
 	const auto Before = CaptureExpressions(*Material);
 	const auto Original = Material->GetExpressionCollection().Expressions;
@@ -4185,9 +4183,9 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 	for (const auto* Node : {GetNode, SetNode})
 	{
 		const auto& View = Node->GetView();
-		ASSERT_TRUE(View.Node.Opcode);
+		ASSERT_TRUE(View.Node.Instruction);
 		const auto Rows = SearchCatalog(View.PrimaryLabel);
-		const auto Row = std::ranges::find(Rows, View.Node.Opcode, &FMaterialGraphCatalogEntry::Opcode);
+		const auto Row = std::ranges::find(Rows, View.Node.Instruction, &FMaterialGraphCatalogEntry::Instruction);
 		ASSERT_NE(Row, Rows.end());
 		EXPECT_EQ(Row->InputNames, (std::vector<std::string>{"Attributes"}));
 		ASSERT_EQ(View.Inputs.size(), 1u);
@@ -4284,14 +4282,14 @@ TEST(FMaterialGraphOperationsTests, ConnectionUndoRestoresAppendAndDownstreamWid
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::AppendVector, EMaterialProgramValueType::Float2);
+	const auto Append = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::AppendVector}, EMaterialProgramValueType::Float2);
 	ASSERT_TRUE(Append);
 	const auto AppendId = Append->front();
 	const auto Tail = Testing::CreateGraphConstant(*AuthoringGraph, 0.f);
-	const auto Pair = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
+	const auto Pair = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
 	ASSERT_TRUE(Tail && Pair);
 	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(AppendId, 1), FMaterialProgramLink{Tail.value()}, false, false));
-	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Add, EMaterialProgramValueType::Float2, {AppendId});
+	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float2, {AppendId});
 	ASSERT_TRUE(Add);
 	Tests::FTestEditorTransactorOwner History;
 	const auto Widths = [&](EMaterialProgramValueType Type) {
@@ -4503,7 +4501,7 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	ASSERT_TRUE(Scalar);
 	const auto Catalog = EnumerateCatalog();
 	const auto Entry = std::ranges::find_if(Catalog, [](const auto& E) {
-		return E.Opcode == EMaterialProgramOpcode::Add && E.ResultType == EMaterialProgramValueType::Float;
+		return MIR::Matches(E.Instruction, MIR::EOperator::Add) && E.ResultType == EMaterialProgramValueType::Float;
 	});
 	ASSERT_NE(Entry, Catalog.end());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -4757,7 +4755,7 @@ TEST(FMaterialGraphOperationsTests, GraphSessionRetainsHistoryFailureAcrossRollb
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
-	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float);
+	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float);
 	ASSERT_TRUE(Created);
 	const auto NodeId = Created->front();
 	const auto Before = CaptureExpressions(*Material.Get());
@@ -5275,7 +5273,7 @@ TEST(FMaterialGraphOperationsTests, CatalogRejectionsReportStaleShapeAndAllowRet
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Catalog = EnumerateCatalog();
 	const auto Found = std::ranges::find_if(Catalog, [](const auto& Entry) {
-		return Entry.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes;
+		return MIR::Matches(Entry.Instruction, MIR::FMakeMaterialAttributes{});
 	});
 	ASSERT_NE(Found, Catalog.end());
 	auto Invalid = *Found;
@@ -5315,7 +5313,7 @@ TEST(FMaterialGraphOperationsTests, CreationErrorsReportPathFailureAndAllowRetry
 	EXPECT_FALSE(Transactions->CanUndo());
 	const auto Catalog = EnumerateCatalog();
 	const auto Found = std::ranges::find_if(Catalog, [](const auto& Entry) {
-		return Entry.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes;
+		return MIR::Matches(Entry.Instruction, MIR::FMakeMaterialAttributes{});
 	});
 	ASSERT_NE(Found, Catalog.end());
 	ASSERT_TRUE(MakeCreationAction(*Found).PerformAction(*AuthoringGraph, 40, 160));

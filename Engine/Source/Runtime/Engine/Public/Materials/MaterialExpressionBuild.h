@@ -120,9 +120,9 @@ namespace Durin
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32;
-			ENGINE_API auto Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+			ENGINE_API auto Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
 				std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32;
-			ENGINE_API auto Transform(EMaterialProgramOpcode Opcode,
+			ENGINE_API auto Transform(ETransform Operation,
 				const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
 				EMaterialCoordinateSpace Destination) -> uint32;
 			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;

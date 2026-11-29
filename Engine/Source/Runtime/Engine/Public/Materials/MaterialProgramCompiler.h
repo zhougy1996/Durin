@@ -4,7 +4,7 @@
 
 #include "EngineAPI.h"
 #include "Materials/MaterialCompilationConfiguration.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
@@ -107,128 +107,80 @@ namespace Durin
 
 	namespace MIR
 	{
-		struct FSwizzle
-		{
-			uint8 Length = 0;
-			std::array<uint8, 4> Components{};
-			auto operator==(const FSwizzle&) const -> bool = default;
-		};
-
-		// Only the selected immediate payload is present. Operations without immediates
-		// use monostate; opcode/payload agreement is checked before encoding/generation.
-		struct FCollectionParameter
-		{
-			FGuid CollectionId;
-			FGuid ParameterId;
-			auto operator==(const FCollectionParameter&) const -> bool = default;
-		};
-		struct FCustomDataRead
-		{
-			uint32 Index = 0;
-			auto operator==(const FCustomDataRead&) const -> bool = default;
-		};
-		struct FTextureRead
-		{
-			EMaterialTextureReadMode Mode = EMaterialTextureReadMode::Implicit;
-			auto operator==(const FTextureRead&) const -> bool = default;
-		};
-		struct FSceneTextureRead
-		{
-			EMaterialSceneTextureId SceneTextureId = EMaterialSceneTextureId::PostProcessInput0;
-			EMaterialSceneTextureFilter Filter = EMaterialSceneTextureFilter::Linear;
-			auto operator==(const FSceneTextureRead&) const -> bool = default;
-		};
-		using FPayload = std::variant<std::monostate, FMaterialProgramLiteral, std::string,
-			FSwizzle, FCollectionParameter, FMaterialTransformPayload, FCustomDataRead, FTextureRead, FSceneTextureRead>;
-
 		struct FNode
 		{
-			EMaterialProgramOpcode Opcode = EMaterialProgramOpcode::Constant;
+			FInstruction Instruction;
 			EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 			EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Both;
 			EMaterialSpatialKind SpatialKind = EMaterialSpatialKind::None;
 			EMaterialCoordinateSpace CoordinateSpace = EMaterialCoordinateSpace::None;
 			uint8 ScalarBroadcastMask = 0;
 			std::vector<uint32> Inputs;
-			FPayload Payload;
 
+			auto GetInstruction() const -> const FInstruction& { return Instruction; }
 			auto GetLiteral() const -> FMaterialProgramLiteral
 			{
-				const auto* Value = std::get_if<FMaterialProgramLiteral>(&Payload);
-				return Value ? *Value : FMaterialProgramLiteral{};
+				const auto* Value = std::get_if<FConstant>(&Instruction);
+				return Value ? Value->Literal : FMaterialProgramLiteral{};
+			}
+			auto GetParameterName() const -> const std::string*
+			{
+				const auto* Parameter = std::get_if<FParameter>(&Instruction);
+				return Parameter ? &Parameter->Name : nullptr;
 			}
 			auto GetParameterId() const -> FMaterialFieldKey
 			{
-				const auto* Name = std::get_if<std::string>(&Payload);
+				const auto* Name = GetParameterName();
 				return Name ? FMaterialFieldKey(*Name) : FMaterialFieldKey{};
 			}
 			auto GetSwizzle() const -> FSwizzle
 			{
-				const auto* Value = std::get_if<FSwizzle>(&Payload);
+				const auto* Value = std::get_if<FSwizzle>(&Instruction);
 				return Value ? *Value : FSwizzle{};
 			}
 			auto GetCollectionParameter() const -> FCollectionParameter
 			{
-				const auto* Value = std::get_if<FCollectionParameter>(&Payload);
+				const auto* Value = std::get_if<FCollectionParameter>(&Instruction);
 				return Value ? *Value : FCollectionParameter{};
+			}
+			auto FindTransform() const -> const FMaterialTransformPayload*
+			{
+				const auto* Transform = std::get_if<FTransform>(&Instruction);
+				return Transform ? &Transform->Spaces : nullptr;
 			}
 			auto GetTransform() const -> FMaterialTransformPayload
 			{
-				const auto* Value = std::get_if<FMaterialTransformPayload>(&Payload);
-				return Value ? *Value : FMaterialTransformPayload{};
+				const auto* Transform = FindTransform();
+				return Transform ? *Transform : FMaterialTransformPayload{};
 			}
 			auto GetTextureReadMode() const -> EMaterialTextureReadMode
 			{
-				const auto* Read = std::get_if<FTextureRead>(&Payload);
+				const auto* Read = std::get_if<FTextureRead>(&Instruction);
 				return Read ? Read->Mode : EMaterialTextureReadMode::Implicit;
 			}
 			auto GetSceneTextureRead() const -> FSceneTextureRead
 			{
-				const auto* Read = std::get_if<FSceneTextureRead>(&Payload);
+				const auto* Read = std::get_if<FSceneTextureRead>(&Instruction);
 				return Read ? *Read : FSceneTextureRead{};
 			}
 			auto GetSemantics() const -> FMaterialValueSemantics
 			{
 				return {ResultType, LegalStages, SpatialKind, CoordinateSpace};
 			}
-			auto HasValidPayload() const -> bool
+			auto HasValidInstruction() const -> bool
 			{
-				switch (Opcode)
-				{
-				case EMaterialProgramOpcode::SceneTexture:
-				case EMaterialProgramOpcode::SceneDepth:
-				{
-					const auto* Read = std::get_if<FSceneTextureRead>(&Payload);
-					return Read && Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
+				if (const auto* Read = std::get_if<FSceneTextureRead>(&Instruction))
+					return Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
 						&& Read->Filter <= EMaterialSceneTextureFilter::Linear
 						&& (Read->SceneTextureId != EMaterialSceneTextureId::SceneDepth || Read->Filter == EMaterialSceneTextureFilter::Point)
-						&& (Opcode != EMaterialProgramOpcode::SceneDepth || Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth);
-				}
-				case EMaterialProgramOpcode::PrimitiveCustomData:
-				case EMaterialProgramOpcode::InstanceCustomData:
-				{
-					const auto* Read = std::get_if<FCustomDataRead>(&Payload);
-					return Read && ResultType <= EMaterialProgramValueType::Float4
+						&& (Read->Op != ESceneTexture::SceneDepth || Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth);
+				if (const auto* Read = std::get_if<FCustomDataRead>(&Instruction))
+					return ResultType <= EMaterialProgramValueType::Float4
 						&& Read->Index < 32 && static_cast<uint32>(ResultType) + 1 <= 32 - Read->Index;
-				}
-				case EMaterialProgramOpcode::TextureSampleCube:
-				case EMaterialProgramOpcode::TextureSample2D:
-				{
-					const auto* Read = std::get_if<FTextureRead>(&Payload);
-					return Read ? Read->Mode <= EMaterialTextureReadMode::Grad : std::holds_alternative<std::monostate>(Payload);
-				}
-				case EMaterialProgramOpcode::Constant: return std::holds_alternative<FMaterialProgramLiteral>(Payload);
-				case EMaterialProgramOpcode::Parameter:
-				case EMaterialProgramOpcode::TextureParameter: return std::holds_alternative<std::string>(Payload);
-				case EMaterialProgramOpcode::CollectionParameter:
-					return std::holds_alternative<FCollectionParameter>(Payload);
-				case EMaterialProgramOpcode::Swizzle: return std::holds_alternative<FSwizzle>(Payload);
-				case EMaterialProgramOpcode::TransformPosition:
-				case EMaterialProgramOpcode::TransformDirection:
-				case EMaterialProgramOpcode::TransformNormal:
-					return std::holds_alternative<FMaterialTransformPayload>(Payload);
-				default: return std::holds_alternative<std::monostate>(Payload);
-				}
+				if (const auto* Read = std::get_if<FTextureRead>(&Instruction))
+					return Read->Mode <= EMaterialTextureReadMode::Grad
+						&& (Read->bExplicitMode || Read->Mode == EMaterialTextureReadMode::Implicit);
+				return !std::holds_alternative<std::monostate>(Instruction);
 			}
 
 			auto operator==(const FNode&) const -> bool = default;

@@ -8,7 +8,7 @@ namespace Durin::MaterialEditor
 		std::string& Error) -> void
 	{
 		const auto* Node = Graph.FindNode(CallId);
-		if (!Node || Node->GetView().Node.Opcode != EMaterialProgramOpcode::FunctionCall) return;
+		if (!Node || !MIR::Matches(Node->GetView().Node.Instruction, MIR::EAuthoring::FunctionCall)) return;
 		ImGui::PushID(CallId.ToString().c_str());
 		const FMaterialGraphPin* Disconnect = nullptr;
 		for (const auto& Pin : Node->GetView().Inputs)

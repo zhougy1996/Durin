@@ -593,22 +593,22 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 	for (const uint32 DeclarationCount : {1u, 4u, 8u})
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto& Base = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& Base = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .05f});
 		DMaterialExpression* Chain = &Base;
 		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		for (uint32 Index = 0; Index < DeclarationCount; ++Index)
 		{
-			auto& DeclarationNode = Graph.Add(EMaterialProgramOpcode::StaticBool,
+			auto& DeclarationNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
 				Type::StaticBool, {}, {}, {});
 			auto* Declaration = Cast<DMaterialExpressionStaticBool>(&DeclarationNode);
 			ASSERT_NE(Declaration, nullptr);
 			Declaration->Name = FName(std::format("QualificationStatic{}", Index));
 			Declaration->DefaultValue = false;
 			StaticBools.push_back({Declaration->DeclarationId, false});
-			auto& Enabled = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+			auto& Enabled = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 				{}, {}, {.X = .1f + .01f * static_cast<float>(Index)});
-			auto& SwitchNode = Graph.Add(EMaterialProgramOpcode::StaticSwitch,
+			auto& SwitchNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticSwitch},
 				Type::Float, {}, {}, {});
 			auto* Switch = Cast<DMaterialExpressionStaticSwitch>(&SwitchNode);
 			ASSERT_NE(Switch, nullptr);
@@ -619,24 +619,24 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		}
 		std::ranges::sort(StaticBools, {},
 			&FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId);
-		auto& Low = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& Low = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .2f});
-		auto& High = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& High = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .3f});
-		auto& QualityNode = Graph.Add(EMaterialProgramOpcode::QualitySwitch,
+		auto& QualityNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::QualitySwitch},
 			Type::Float, {}, {}, {});
 		auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
 		ASSERT_NE(Quality, nullptr);
 		Quality->DefaultValue.Connection = Testing::MakeLink(Low);
 		Quality->Low = Testing::MakeLink(Low);
 		Quality->High = Testing::MakeLink(High);
-		auto& ES31 = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& ES31 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .4f});
-		auto& SM5 = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& SM5 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .5f});
-		auto& SM6 = Graph.Add(EMaterialProgramOpcode::Constant, Type::Float,
+		auto& SM6 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .6f});
-		auto& FeatureNode = Graph.Add(EMaterialProgramOpcode::FeatureLevelSwitch,
+		auto& FeatureNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch},
 			Type::Float, {}, {}, {});
 		auto* Feature = Cast<DMaterialExpressionFeatureLevelSwitch>(&FeatureNode);
 		ASSERT_NE(Feature, nullptr);
@@ -644,9 +644,9 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		Feature->ES3_1 = Testing::MakeLink(ES31);
 		Feature->SM5 = Testing::MakeLink(SM5);
 		Feature->SM6 = Testing::MakeLink(SM6);
-		auto& QualityFeature = Graph.Add(EMaterialProgramOpcode::Add, Type::Float,
+		auto& QualityFeature = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float,
 			{Testing::MakeLink(QualityNode), Testing::MakeLink(FeatureNode)}, {}, {});
-		auto& Result = Graph.Add(EMaterialProgramOpcode::Add, Type::Float,
+		auto& Result = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float,
 			{Testing::MakeLink(*Chain), Testing::MakeLink(QualityFeature)}, {}, {});
 		Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(Result);
 		std::vector<DMaterialExpression*> Expressions;

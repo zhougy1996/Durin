@@ -225,24 +225,24 @@ namespace Durin::MaterialEditor
 	{
 		if (MaterialExpression.Get() != Expression) Pins.clear();
 		MaterialExpression = Expression;
-		FMaterialGraphNodeDescriptor Node{.Id = Expression->Id};
+		FMaterialGraphNodeDescriptor Node{.Id = Expression->Id, .ExpressionClass = Expression->GetClass()};
 		const auto* Description = FindMaterialExpressionDescription(Expression->GetClass());
 		if (Description)
 		{
-			Node.Opcode = Description->SemanticOpcode;
+			Node.Instruction = Description->Instruction;
 			if (!Description->Shapes.empty()) Node.ResultType = Description->Shapes.front().ResultType;
 		}
 		if (const auto* Type = Expression->GetAuthoredResultType()) Node.ResultType = *Type;
-		else if (Node.Opcode == EMaterialProgramOpcode::FunctionOutput)
+		else if (MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionOutput))
 			Node.ResultType = Expression->GetInputValueType(0).value_or(Node.ResultType);
-		else if (Node.Opcode && *Node.Opcode != EMaterialProgramOpcode::FunctionCall
-			&& *Node.Opcode != EMaterialProgramOpcode::GetMaterialAttributes && !IsMaterialSamplingNode(*Node.Opcode))
+		else if (Node.Instruction && !MIR::Matches(*Node.Instruction, MIR::EAuthoring::FunctionCall)
+			&& !MIR::Matches(*Node.Instruction, MIR::EAuthoring::GetMaterialAttributes) && !IsMaterialSamplingNode(*Node.Instruction))
 			Node.ResultType = Expression->GetOutputValueType(0).value_or(Node.ResultType);
 		if (const auto* Constant = Cast<DMaterialExpressionScalarConstant>(Expression)) Node.Data = FMaterialParameterValue::MakeScalar(Constant->Value);
 		else if (const auto* Constant = Cast<DMaterialExpressionVector2Constant>(Expression)) Node.Data = FMaterialParameterValue::MakeVector2(Constant->Value);
 		else if (const auto* Constant = Cast<DMaterialExpressionVector3Constant>(Expression)) Node.Data = FMaterialParameterValue::MakeVector(Constant->Value);
 		else if (const auto* Constant = Cast<DMaterialExpressionVector4Constant>(Expression)) Node.Data = FMaterialParameterValue::MakeVector4(Constant->Value);
-		else if (Node.Opcode && IsMaterialSamplingNode(*Node.Opcode))
+		else if (Node.Instruction && IsMaterialSamplingNode(*Node.Instruction))
 		{
 			const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression);
 			Node.Data = FMaterialGraphSampleInfo{Parameter ? Parameter->Metadata.Id : FGuid{}};
@@ -250,7 +250,7 @@ namespace Durin::MaterialEditor
 		else if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression)) Node.Data = FMaterialGraphParameterInfo{Parameter->Metadata.Id};
 		if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
 		{
-			Node.Opcode = EMaterialProgramOpcode::FunctionCall;
+			Node.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionCall};
 			if (!Call->FunctionOutputs.empty()) Node.ResultType = Call->FunctionOutputs.front().ExpectedType;
 		}
 		const FMaterialExpressionAuthoringShape* Shape = nullptr;
@@ -373,7 +373,7 @@ namespace Durin::MaterialEditor
 					.Stages = Semantics.Stages, .Kind = Semantics.Kind,
 					.Space = Semantics.Space};
 			}
-			if (MaterialInputAllowsValidCast(EMaterialProgramOpcode::MakeMaterialAttributes, uint32(Property)))
+			if (MaterialInputAllowsValidCast(MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Property)))
 				AppendMaterialValidCastSources(Pin.AcceptedTypes);
 			if (const auto& Numeric = Description->Numeric)
 			{
@@ -397,8 +397,8 @@ namespace Durin::MaterialEditor
 		const auto AppendInput = [&](uint32 InputIndex, const FMaterialExpressionInputInfo& Info, const FMaterialExpressionInput* Input) {
 			const auto Index = static_cast<int32>(InputIndex);
 			// Stale attribute selectors remain in storage for traversal but have no graph pin.
-			if (Node.Opcode == EMaterialProgramOpcode::SetMaterialAttributes && !Info.Type) return;
-			const auto Name = Info.Name.empty() && Node.Opcode != EMaterialProgramOpcode::FunctionOutput
+			if (MIR::Matches(Node.Instruction, MIR::EAuthoring::SetMaterialAttributes) && !Info.Type) return;
+			const auto Name = Info.Name.empty() && !MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionOutput)
 				? std::string_view{"Value"} : Info.Name;
 			FMaterialGraphPinView Pin{.InputIndex = InputIndex,
 				.Name = std::string(Name)};
@@ -407,8 +407,8 @@ namespace Durin::MaterialEditor
 			if (Shape && InputIndex < Shape->AcceptedInputTypes.size()) Pin.AcceptedTypes = Shape->AcceptedInputTypes[InputIndex];
 			else if (Info.Type) Pin.AcceptedTypes = {*Info.Type};
 			if (Info.bAllowImplicitCast) AppendMaterialValidCastSources(Pin.AcceptedTypes);
-			if (Node.Opcode && IsMaterialAdaptiveNumeric(*Node.Opcode)
-				&& !(Node.Opcode == EMaterialProgramOpcode::Lerp && InputIndex == 2))
+			if (Node.Instruction && IsMaterialAdaptiveNumeric(*Node.Instruction)
+				&& !(MIR::Matches(Node.Instruction, MIR::EOperator::Lerp) && InputIndex == 2))
 			{
 				// Keep the resolved width first for pin styling, while allowing reconnection.
 				const auto TypeHint = Info.Type.value_or(Node.ResultType);
@@ -445,7 +445,7 @@ namespace Durin::MaterialEditor
 			}
 			View.Inputs.push_back(std::move(Pin));
 		};
-		if (Node.Opcode == EMaterialProgramOpcode::FunctionCall)
+		if (MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionCall))
 		{
 			std::vector<FMaterialExpressionInputInfo> Inputs;
 			for (int32 Ordinal = 0; ; ++Ordinal)
@@ -471,7 +471,7 @@ namespace Durin::MaterialEditor
 			const auto& Output = Pin.Output;
 			const auto OutputIndex = Output.PortId.IsValid() ? uint8{0} : static_cast<uint8>(Pin.SourceIndex);
 			View.Outputs.push_back({.SourceIndex = Pin.SourceIndex, .OutputIndex = OutputIndex, .PortId = Output.PortId,
-				.Name = Output.Name.empty() && Node.Opcode != EMaterialProgramOpcode::FunctionInput
+				.Name = Output.Name.empty() && !MIR::Matches(Node.Instruction, MIR::EAuthoring::FunctionInput)
 					? GetProgramTypeName(Output.Type) : std::string(Output.Name), .Type = Output.Type,
 				.Constraint = Output.FunctionPort ? Output.FunctionPort->Constraint : FMaterialFunctionValueConstraint{}});
 		};

@@ -20,13 +20,20 @@ properties, and graph ownership do not depend on this header partition.
 
 ## Expression emission
 
-The material intermediate layer lives in `Durin::MIR`. `FModule`, `FNode`,
-`FPayload`, and `FSwizzle` describe detached IR; `FValue` represents an emitted
-index or a function texture default. `FEmitter` and `FGraphBuilder` construct it,
-and `FCompilerInput` carries the detached compiler contract. IR operations use
-`MIR::BuildGraph`, `MIR::Validate`, `MIR::Normalize`, `MIR::EncodeCanonical`, and
-`MIR::Compile`. Material assets, expression objects, and runtime material
-interfaces remain in `Durin`.
+The material intermediate layer lives in `Durin::MIR`. Each `FNode` holds
+a typed `FInstruction` and its result and operand links. For example, an
+`FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
+mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
+an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
+construct the module. `FCompilerInput` carries it to `MIR::Validate`,
+`MIR::Normalize`, `MIR::EncodeCanonical`, and `MIR::Compile`.
+
+Canonical MIR version 16 and the translation cache use their existing
+instruction numbers and field layouts. Encoding and decoding map those
+numbers to typed instructions at the serialization boundary. Signature queries
+read sampling modes and coordinate spaces from the instruction. Shader generation
+dispatches on the concrete instruction type and its family-specific enum.
+Reflected expression descriptions supply the editor with creation and pin shapes.
 
 Source generation accepts property-root MIR after aggregate lowering by
 `MIR::Normalize`. Make/Get/Set Attributes remain authoring constructs; an

@@ -110,7 +110,7 @@ namespace
 		FMaterialCompilerEnvironment Environment; ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 		auto Capture = SnapshotMaterialCompilerInput(*A, Environment); ASSERT_TRUE(Capture);
 		auto Input = Capture.Snapshot->Input; auto Other = Input;
-		Other.IR.Nodes.push_back({.Opcode = EMaterialProgramOpcode::Constant, .ResultType = EMaterialProgramValueType::Float, .Payload = FMaterialProgramLiteral{.739f}});
+		Other.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.739f}}, .ResultType = EMaterialProgramValueType::Float});
 		ASSERT_EQ(MIR::Normalize(Input).Identity, MIR::Normalize(Other).Identity);
 		const auto Before = GetMaterialCompilationStatistics();
 		const auto Joins = MaterialBuildPrivate::GetMaterialProgramCompileStatsForTests().Joins;
@@ -999,7 +999,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	Definition.Name = "IndependentAmount";
 	Durin::Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
-	auto& Node = Graph.Add(Durin::EMaterialProgramOpcode::Parameter, Durin::EMaterialProgramValueType::Float,
+	auto& Node = Graph.Add(Durin::MIR::FInstruction{Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}}, Durin::EMaterialProgramValueType::Float,
 		{}, Definition.Id, {}, Definitions);
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {&Node};
 	Durin::FThreadEvent Started, Release;

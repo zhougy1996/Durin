@@ -7,20 +7,21 @@ namespace Durin
 {
 	namespace
 	{
-		using Op = EMaterialProgramOpcode;
+		using Op = MIR::EOperator;
 		using Type = EMaterialProgramValueType;
 		struct FWaveEmitter
 		{
 			MIR::FEmitter& Emitter;
 			auto Add(MIR::FNode Node) -> uint32 { return Emitter.Emit(std::move(Node)); }
-			auto Constant(float V) -> uint32 { return Add({.Opcode = Op::Constant, .Payload = FMaterialProgramLiteral{V}}); }
-			auto Unary(Op Code, uint32 A, Type T = Type::Float) -> uint32 { return Add({.Opcode = Code, .ResultType = T, .Inputs = {A}}); }
-			auto Binary(Op Code, uint32 A, uint32 B, Type T = Type::Float) -> uint32 { return Add({.Opcode = Code, .ResultType = T, .Inputs = {A, B}}); }
-			auto Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32 { return Add({.Opcode = Op::MakeFloat3, .ResultType = Type::Float3, .Inputs = {X, Y, Z}}); }
+			auto Constant(float V) -> uint32 { return Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{V}}}); }
+			auto Unary(Op Code, uint32 A, Type T = Type::Float) -> uint32 { return Add({.Instruction = MIR::FOperator{Code}, .ResultType = T, .Inputs = {A}}); }
+			auto Binary(Op Code, uint32 A, uint32 B, Type T = Type::Float) -> uint32 { return Add({.Instruction = MIR::FOperator{Code}, .ResultType = T, .Inputs = {A, B}}); }
+			auto Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32 { return Add({.Instruction = MIR::EComposite::MakeFloat3, .ResultType = Type::Float3, .Inputs = {X, Y, Z}}); }
 			auto Scale(uint32 Vector, uint32 Scalar) -> uint32
 			{
-				return Add({.Opcode = Op::Multiply, .ResultType = Type::Float3, .ScalarBroadcastMask = 2,
-					.Inputs = {Vector, Unary(Op::Splat3, Scalar, Type::Float3)}});
+				const auto Broadcast = Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Scalar}});
+				return Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float3, .ScalarBroadcastMask = 2,
+					.Inputs = {Vector, Broadcast}});
 			}
 		};
 	}
@@ -38,13 +39,13 @@ namespace Durin
 	{
 		FWaveEmitter Wave{Emitter};
 		const auto Zero = Wave.Constant(0), One = Wave.Constant(1);
-		const auto UV = Wave.Add({.Opcode = Op::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
+		const auto UV = Wave.Add({.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
 		const auto Channel = [&](uint8 Index) {
-			return Wave.Add({.Opcode = Op::Swizzle, .Inputs = {UV}, .Payload = MIR::FSwizzle{1, {Index}}});
+			return Wave.Add({.Instruction = MIR::FSwizzle{1, {Index}}, .Inputs = {UV}});
 		};
-		const auto X = Channel(0), Y = Channel(1), Time = Wave.Add({.Opcode = Op::Time});
+		const auto X = Channel(0), Y = Channel(1), Time = Wave.Add({.Instruction = MIR::EExternal::Time});
 		const auto ReadParameter = [&](uint32 Index) {
-			return Wave.Add({.Opcode = Op::PrimitiveCustomData, .Payload = MIR::FCustomDataRead{Index}});
+			return Wave.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::PrimitiveCustomData}});
 		};
 		const auto BaseAmplitude = ReadParameter(0);
 		// Ordinary mesh previews have zeroed water parameters. Keep the zero-amplitude
@@ -70,7 +71,7 @@ namespace Durin
 			{
 				const uint32 Slot = (I - PrimitiveWaterWaves) * InstanceWaterWaveStride;
 				auto Instance = [&](uint32 Index) {
-					return Wave.Add({.Opcode = Op::InstanceCustomData, .Payload = MIR::FCustomDataRead{Index}});
+					return Wave.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::InstanceCustomData}});
 				};
 				const auto Angle = Instance(Slot);
 				DirectionX = Wave.Unary(Op::Cosine, Angle);
@@ -102,17 +103,16 @@ namespace Durin
 		{
 			FMaterialProgramLiteral Axis{};
 			if (I == 0) Axis.X = 1; else if (I == 1) Axis.Y = 1; else Axis.Z = 1;
-			const auto LocalAxis = Wave.Add({.Opcode = Op::Constant, .ResultType = Type::Float3,
-				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object, .Payload = Axis});
-			const auto WorldAxis = Wave.Add({.Opcode = Op::TransformDirection, .ResultType = Type::Float3, .Inputs = {LocalAxis},
-				.Payload = FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}});
+			const auto LocalAxis = Wave.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3,
+				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object});
+			const auto WorldAxis = Wave.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}}, .ResultType = Type::Float3, .Inputs = {LocalAxis}});
 			const auto Term = Wave.Scale(WorldAxis, Components[I]);
 			Offset = I ? Wave.Binary(Op::Add, Offset, Term, Type::Float3) : Term;
 		}
 		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Cross, Wave.Vector3(TXX, TXY, TXZ), Wave.Vector3(TXY, TYY, TYZ), Type::Float3), Type::Float3);
 		Emitter.Output(0, Offset);
-		Emitter.Output(1, Wave.Add({.Opcode = Op::Swizzle, .ResultType = Type::Float3,
+		Emitter.Output(1, Wave.Add({.Instruction = MIR::FSwizzle{3, {0, 1, 2}}, .ResultType = Type::Float3,
 			.SpatialKind = EMaterialSpatialKind::Normal, .CoordinateSpace = EMaterialCoordinateSpace::Tangent,
-			.Inputs = {Normal}, .Payload = MIR::FSwizzle{3, {0, 1, 2}}}));
+			.Inputs = {Normal}}));
 	}
 }

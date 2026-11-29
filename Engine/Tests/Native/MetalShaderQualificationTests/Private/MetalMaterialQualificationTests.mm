@@ -29,7 +29,7 @@ namespace
 		std::vector<Durin::FMaterialValueSemantics> Inputs;
 		for (const auto Index : Node.Inputs) Inputs.push_back(IR.Nodes.at(Index).GetSemantics());
 		const auto Result = Durin::ResolveMaterialProgramNodeSemantics(
-			Node.Opcode, Node.ResultType, Inputs);
+			Node.GetInstruction(), Node.ResultType, Inputs);
 		if (!Result) return;
 		Node.LegalStages = Result->Stages;
 		Node.SpatialKind = Result->Kind;
@@ -55,28 +55,26 @@ namespace
 				Input.IR.Nodes.push_back(std::move(Node));
 				return static_cast<uint32>(Input.IR.Nodes.size() - 1);
 			};
-			const auto TintValue = Add({.Opcode = EMaterialProgramOpcode::Parameter,
-				.ResultType = EMaterialProgramValueType::Float4, .Payload = TintId});
-			const auto UVValue = Add({.Opcode = EMaterialProgramOpcode::Parameter,
-				.ResultType = EMaterialProgramValueType::Float4, .Payload = UVId});
-			const auto UV2 = Add({.Opcode = EMaterialProgramOpcode::Swizzle,
-				.ResultType = EMaterialProgramValueType::Float2, .Inputs = {UVValue},
-				.Payload = MIR::FSwizzle{2, {0, 1}}});
-			const auto TextureValue = Add({.Opcode = EMaterialProgramOpcode::TextureParameter,
-				.ResultType = EMaterialProgramValueType::Texture2D, .Payload = TextureId});
-			const auto Sample = Add({.Opcode = EMaterialProgramOpcode::TextureSample2D,
+			const auto TintValue = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, TintId},
+				.ResultType = EMaterialProgramValueType::Float4});
+			const auto UVValue = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, UVId},
+				.ResultType = EMaterialProgramValueType::Float4});
+			const auto UV2 = Add({.Instruction = MIR::FSwizzle{2, {0, 1}},
+				.ResultType = EMaterialProgramValueType::Float2, .Inputs = {UVValue}});
+			const auto TextureValue = Add({.Instruction = MIR::FParameter{MIR::EParameter::TextureParameter, TextureId},
+				.ResultType = EMaterialProgramValueType::Texture2D});
+			const auto Sample = Add({.Instruction = MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false},
 				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {TextureValue, UV2}});
-			const auto Color4 = Add({.Opcode = EMaterialProgramOpcode::Multiply,
+			const auto Color4 = Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply},
 				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {TintValue, Sample}});
-			const auto Color3 = Add({.Opcode = EMaterialProgramOpcode::Swizzle,
-				.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Color4},
-				.Payload = MIR::FSwizzle{3, {0, 1, 2}}});
+			const auto Color3 = Add({.Instruction = MIR::FSwizzle{3, {0, 1, 2}},
+				.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Color4}});
 			Input.IR.SurfaceRoot.Inputs[0].bExpression = true;
 			Input.IR.SurfaceRoot.Inputs[0].ExpressionIndex = Color3;
 			Input.IR.SurfaceRoot.Inputs[7].bExpression = true;
 			Input.IR.SurfaceRoot.Inputs[7].ExpressionIndex = Add({
-				.Opcode = EMaterialProgramOpcode::Parameter,
-				.ResultType = EMaterialProgramValueType::Float, .Payload = MaskId});
+				.Instruction = MIR::FParameter{MIR::EParameter::Parameter, MaskId},
+				.ResultType = EMaterialProgramValueType::Float});
 		}
 		return Input;
 	}

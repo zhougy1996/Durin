@@ -6,7 +6,7 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialFunctionTypes.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionFunctionCall.gen.h"
 
@@ -42,7 +42,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::FunctionCall, .Name = "Function Call",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionCall}, .Name = "Function Call",
 				.Description = "Evaluates a material function with its bound inputs.", .Category = "Functions",
 				.bRequiresAsset = true, .bHasInstanceShape = true};
 		}

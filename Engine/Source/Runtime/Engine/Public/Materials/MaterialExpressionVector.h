@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionVector.gen.h"
 
@@ -20,7 +20,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Normalize, .Name = "Normalize",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, .Name = "Normalize",
 				.Description = "Returns a unit-length vector or one for a scalar input.",
 				.Category = "Math", .PaletteDefault = EMaterialProgramValueType::Float2};
 		}
@@ -45,7 +45,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Dot, .Name = "Dot Product",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, .Name = "Dot Product",
 				.Description = "Returns the dot product using the width of A.",
 				.Category = "Math"};
 		}
@@ -69,7 +69,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Cross, .Name = "Cross Product",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, .Name = "Cross Product",
 				.Description = "Returns the cross product using a Float3 input A.",
 				.Category = "Math"};
 		}
@@ -93,7 +93,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Length, .Name = "Length",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, .Name = "Length",
 				.Description = "Returns the magnitude of a scalar or vector.",
 				.Category = "Math"};
 		}
@@ -111,7 +111,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Distance, .Name = "Distance",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, .Name = "Distance",
 				.Description = "Returns the distance between numeric values.",
 				.Category = "Math"};
 		}
@@ -136,7 +136,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::MakeFloat2, .Name = "Make Vector",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat2}, .Name = "Make Vector",
 				.Description = "Combines scalar inputs into a vector.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -165,7 +165,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::MakeFloat3, .Name = "Make Vector",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat3}, .Name = "Make Vector",
 				.Description = "Combines scalar inputs into a vector.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -197,7 +197,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::MakeFloat4, .Name = "Make Vector",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::MakeFloat4}, .Name = "Make Vector",
 				.Description = "Combines scalar inputs into a vector.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -232,7 +232,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Splat2, .Name = "Splat",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat2}, .Name = "Splat",
 				.Description = "Replicates a scalar across vector components.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -254,7 +254,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Splat3, .Name = "Splat",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat3}, .Name = "Splat",
 				.Description = "Replicates a scalar across vector components.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -276,7 +276,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Splat4, .Name = "Splat",
+			return {.Instruction = MIR::FInstruction{MIR::EComposite::Splat4}, .Name = "Splat",
 				.Description = "Replicates a scalar across vector components.",
 				.Category = "Channels", .bShowInPalette = false};
 		}
@@ -298,7 +298,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::BlendNormalsRNM, .Name = "Blend Normals RNM",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}}, .Name = "Blend Normals RNM",
 				.Description = "Blends two tangent-space normals with RNM.",
 				.Category = "Textures"};
 		}
@@ -327,7 +327,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::AppendVector, .Name = "Append Vector",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::AppendVector}, .Name = "Append Vector",
 				.Description = "Concatenates A and B; output width follows the inputs (up to four components).",
 				.Category = "Channels", .PaletteDefault = EMaterialProgramValueType::Float2,
 				.bHasInstanceShape = true};
@@ -356,7 +356,7 @@ namespace Durin
 		explicit DMaterialExpressionComponentMask(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Swizzle, .Name = "Component Mask",
+			return {.Instruction = MIR::FInstruction{MIR::FSwizzle{}}, .Name = "Component Mask",
 				.Description = "Selects channels in RGBA order.", .Category = "Channels",
 				.PaletteDefault = EMaterialProgramValueType::Float, .SearchKeywords = "truncate", .bHasInstanceShape = true};
 		}
@@ -383,7 +383,7 @@ namespace Durin
 		}
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	protected:
-		ENGINE_API auto GetNumericResultType(EMaterialProgramOpcode) const -> std::optional<EMaterialProgramValueType> override;
+		ENGINE_API auto GetNumericResultType(const MIR::FInstruction&) const -> std::optional<EMaterialProgramValueType> override;
 	};
 
 }

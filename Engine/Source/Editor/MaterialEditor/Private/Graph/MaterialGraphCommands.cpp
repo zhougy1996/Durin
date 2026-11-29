@@ -30,7 +30,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 
 	auto GetExpressionInputFallback(const DMaterialExpression& Expression, int32 Index) -> std::vector<float>
 	{
-		const auto Opcode = Expression.GetCreationInfo().Opcode;
+		const auto Opcode = Expression.GetCreationInfo().Instruction;
 		if (!Opcode || Index < 0) return {};
 		const auto Type = IsMaterialSamplingNode(*Opcode)
 			? Expression.GetInputValueType(Index) : Expression.GetOutputValueType(0);

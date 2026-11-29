@@ -344,8 +344,8 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Sample, 1};
 	const auto Implicit = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Implicit);
-	EXPECT_EQ(std::ranges::count(Implicit.IR.Nodes, EMaterialProgramOpcode::UVChannel, &MIR::FNode::Opcode), 2);
-	EXPECT_EQ(std::ranges::count(Implicit.IR.Nodes, EMaterialProgramOpcode::Multiply, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Implicit.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EExternal::UVChannel); }), 2);
+	EXPECT_EQ(std::ranges::count_if(Implicit.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EOperator::Multiply); }), 0);
 	FMaterialRootInputs SingleOutput;
 	SingleOutput.Get(EMaterialProperty::MP_BaseColor) = {Owner, 1};
 	const auto ImplicitSingle = NormalizeTypedExpressions(Expressions, SingleOutput);
@@ -353,7 +353,7 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 	Owner->UV = Sample->UV = {UV};
 	const auto Explicit = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Explicit);
-	EXPECT_EQ(std::ranges::count(Explicit.IR.Nodes, EMaterialProgramOpcode::UVChannel, &MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Explicit.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EExternal::UVChannel); }), 1);
 	const auto ExplicitSingle = NormalizeTypedExpressions(Expressions, SingleOutput);
 	ASSERT_TRUE(ExplicitSingle);
 	EXPECT_EQ(ImplicitSingle.CanonicalBytes, ExplicitSingle.CanonicalBytes);
@@ -364,7 +364,7 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 	Owner->UV = Sample->UV = {Constant};
 	const auto Fixed = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Fixed);
-	EXPECT_EQ(std::ranges::count(Fixed.IR.Nodes, EMaterialProgramOpcode::UVChannel, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Fixed.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EExternal::UVChannel); }), 0);
 	Owner->UV = {WrongType};
 	EXPECT_FALSE(NormalizeTypedExpressions(Expressions, Outputs));
 	Owner->UV = {Constant}; Sample->UV = {WrongType};
@@ -394,7 +394,7 @@ TEST(FMaterialFunctionTests, CompactSamplingSharesFetchAndPreservesUVParameterRe
 	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Sample, 1}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3}; Outputs.Get(EMaterialProperty::MP_Metallic) = {Sample, 4};
 	const auto Baseline = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(std::ranges::count(Baseline.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Baseline.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
 	EXPECT_EQ(Baseline.ActiveParameters.size(), 2u);
 	EXPECT_TRUE(GenerateMaterialProgramSlang(Baseline.IR, Baseline.Layout));
 	const std::array<DMaterialExpression*, 4> Explicit{Texture, ExplicitSample, Channel, UV};
@@ -431,9 +431,9 @@ TEST(FMaterialFunctionTests, NormalRGBDecodesOnceAndRejectsRetiredSelectors)
 	Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, 1}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
 	const auto Normalized = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Normalized);
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::DecodeNormalRG, &MIR::FNode::Opcode), 1);
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::BlendNormalsRNM, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EOperator::DecodeNormalRG); }), 1);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EOperator::BlendNormalsRNM); }), 0);
 	auto* Separate = NewObject<DMaterialExpressionTextureSample2D>(nullptr, NAME_None);
 	Separate->Id = FGuid::NewGuid(); Separate->Texture = {Sample, 7};
 	Expressions.push_back(Separate); Outputs.Get(EMaterialProperty::MP_Normal) = {Separate, 1};
@@ -492,13 +492,13 @@ TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndPreservesIndependentSa
 	EXPECT_TRUE(std::ranges::any_of(Snapshot.Parameters, [&](const auto& Declaration) {
 		return Declaration.Id == Owner->Metadata.Name.ToString() && Declaration.Type == EMaterialParameterType::Texture;
 	}));
-	for (const auto& Node : Snapshot.IR.Nodes) EXPECT_TRUE(Node.HasValidPayload());
+	for (const auto& Node : Snapshot.IR.Nodes) EXPECT_TRUE(Node.HasValidInstruction());
 	const auto Normalized = MIR::Normalize(Snapshot);
 	ASSERT_TRUE(Normalized) << (Normalized.Diagnostics.empty() ? "" : Normalized.Diagnostics.front().Message);
 	ASSERT_EQ(Normalized.ActiveParameters.size(), 1u);
 	EXPECT_EQ(Normalized.ActiveParameters.front().Id, Owner->Metadata.Name.ToString());
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 2);
-	EXPECT_EQ(std::ranges::count(Normalized.IR.Nodes, EMaterialProgramOpcode::UVChannel, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 2);
+	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EExternal::UVChannel); }), 0);
 	EXPECT_EQ(Normalized.Layout.ResourceFieldCount, 1u);
 	MarkAsGarbage(Material); MarkAsGarbage(Texture); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -937,8 +937,8 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	ASSERT_TRUE(Normalized) << (Normalized.Diagnostics.empty() ? "" : Normalized.Diagnostics[0].Message);
 	const auto& Metal = Normalized.IR.Nodes[Normalized.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
 	const auto& Rough = Normalized.IR.Nodes[Normalized.IR.GetAttribute(EMaterialProperty::MP_Roughness).ExpressionIndex];
-	ASSERT_EQ(Metal.Opcode, EMaterialProgramOpcode::Add);
-	ASSERT_EQ(Rough.Opcode, EMaterialProgramOpcode::Add);
+	ASSERT_TRUE(MIR::Matches(Metal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
+	ASSERT_TRUE(MIR::Matches(Rough.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
 	const auto HasConstant = [&](const MIR::FNode& Node, float Value) {
 		return std::ranges::any_of(Node.Inputs, [&](uint32 Index) { return Normalized.IR.Nodes[Index].GetLiteral().X == Value; });
 	};
@@ -946,7 +946,7 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	EXPECT_TRUE(HasConstant(Metal, 1));
 	EXPECT_TRUE(HasConstant(Rough, 9));
 	EXPECT_EQ(Normalized.IR.Nodes[Normalized.IR.GetAttribute(EMaterialProperty::MP_AmbientOcclusion).ExpressionIndex].GetLiteral().X, 2);
-	EXPECT_TRUE(std::ranges::all_of(Normalized.IR.Nodes, [](const auto& Node) { return Node.Opcode < EMaterialProgramOpcode::FunctionInput; }));
+	EXPECT_TRUE(std::ranges::all_of(Normalized.IR.Nodes, [](const auto& Node) { return !std::holds_alternative<MIR::EAuthoring>(Node.Instruction); }));
 	EXPECT_TRUE(std::ranges::any_of(Normalized.Sources, [&](const auto& Source) {
 		return Source.NodeId == SumId && Source.FunctionAssetPath == Function->GetObjectPath()
 			&& Source.CallPath == std::vector<FGuid>{FirstCall};
@@ -1131,7 +1131,7 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	ASSERT_TRUE(Default) << (Default.Diagnostics.empty() ? "" : Default.Diagnostics[0].Message);
 	EXPECT_EQ(Default.Layout.ResourceFieldCount, 0u);
 	EXPECT_TRUE(std::ranges::any_of(Default.IR.Nodes, [](const auto& Node) {
-		return Node.Opcode == EMaterialProgramOpcode::Constant && Node.ResultType == EMaterialProgramValueType::Float4
+		return MIR::Matches(Node.GetInstruction(), MIR::FConstant{}) && Node.ResultType == EMaterialProgramValueType::Float4
 			&& Node.GetLiteral() == FMaterialProgramLiteral{0.5f, 0.5f, 1, 1};
 	}));
 	auto* Parameter = NewObject<DMaterialExpressionTextureParameter>(nullptr, NAME_None);
@@ -1141,7 +1141,7 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	const auto Connected = NormalizeTypedExpressions(Expressions, Outputs);
 	ASSERT_TRUE(Connected) << (Connected.Diagnostics.empty() ? "" : Connected.Diagnostics[0].Message);
 	EXPECT_EQ(Connected.Layout.ResourceFieldCount, 1u);
-	EXPECT_EQ(std::ranges::count(Connected.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Connected.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
 	ASSERT_EQ(Connected.ActiveParameters.size(), 1u);
 	EXPECT_EQ(Connected.ActiveParameters[0].Id, Parameter->Metadata.Name.ToString());
 	EXPECT_TRUE(GenerateMaterialProgramSlang(Connected.IR, Connected.Layout));
@@ -1319,8 +1319,8 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
-	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4));
-	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*FunctionAuthoringGraph, EMaterialProgramOpcode::Multiply));
+	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4));
+	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*FunctionAuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}));
 	const auto Call = AuthoringGraph->InsertFunctionCall(*Function, 300, 0, false).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(Call);
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, Function->GetFunctionSignature().Outputs[0].Id}, true, false));
@@ -1478,7 +1478,7 @@ TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAtt
 	ASSERT_TRUE(Normalized) << (Normalized.Diagnostics.empty() ? "" : Normalized.Diagnostics[0].Message);
 	EXPECT_EQ(Normalized.IR.Nodes[Normalized.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex].GetLiteral(), (FMaterialProgramLiteral{0, 0, 1}));
 	EXPECT_EQ(Normalized.IR.Nodes[Normalized.IR.GetAttribute(EMaterialProperty::MP_Roughness).ExpressionIndex].GetLiteral().X, 0.75f);
-	EXPECT_TRUE(std::ranges::all_of(Normalized.IR.Nodes, [](const auto& Node) { return Node.Opcode < EMaterialProgramOpcode::FunctionInput; }));
+	EXPECT_TRUE(std::ranges::all_of(Normalized.IR.Nodes, [](const auto& Node) { return !std::holds_alternative<MIR::EAuthoring>(Node.Instruction); }));
 	EXPECT_TRUE(GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout));
 	Get->AttributeIDs.push_back(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness));
 	const auto MoreVisible = NormalizeTypedExpressions(Expressions, Outputs);

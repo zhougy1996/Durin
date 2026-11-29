@@ -2,6 +2,7 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionNumeric.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -73,8 +74,8 @@ namespace Durin::MaterialEditor
 			if (Entry->AcceptedInputTypes.empty()) return false;
 			if (Accepts(Entry->AcceptedInputTypes.front(), *Source)) return true;
 			if (!Entry->IsAdaptiveNumeric()) return false;
-			const auto Inferred = GetMaterialProgramNodeSignature(*Entry->Opcode, *Source);
-			return Inferred && Inferred->InputCount && Accepts(Inferred->Inputs[0], *Source);
+			const auto* Inferred = FindMaterialExpressionAuthoringShape(Class, *Source);
+			return Inferred && Inferred->bAcceptsResultTypeOnFirstInput;
 		}
 		if (const auto* Port = std::get_if<FMaterialGraphPortCreation>(&Action.Payload))
 			return HasFunctionPorts() && Port->Type <= EMaterialProgramValueType::MaterialAttributes
@@ -264,7 +265,7 @@ namespace Durin::MaterialEditor
 			return std::unexpected(RejectCommand("The catalog expression class is unavailable for direct creation."));
 		const auto Shape = std::ranges::find(Description->Shapes, Entry.ResultType, &FMaterialExpressionAuthoringShape::ResultType);
 		if (Shape == Description->Shapes.end() || Entry.AcceptedInputTypes != Shape->AcceptedInputTypes
-			|| Description->SemanticOpcode != Entry.Opcode)
+			|| Description->Instruction != Entry.Instruction)
 			return std::unexpected(RejectCommand("The catalog expression shape is stale."));
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		FProposedCallOutputs Outputs;
@@ -294,7 +295,7 @@ namespace Durin::MaterialEditor
 			return Name;
 		};
 		FGuid GeneratedStaticBoolId;
-		if (Entry.Opcode == EMaterialProgramOpcode::StaticSwitch
+		if (MIR::Matches(Entry.Instruction, MIR::EAuthoring::StaticSwitch)
 			&& !FirstInput.IsConnected())
 		{
 			TStrongObjectPtr<DMaterialExpressionStaticBool> Condition(

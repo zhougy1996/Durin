@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Materials/MaterialIR.h"
+
 #include "Materials/MaterialExpression.h"
 
 #include "MaterialExpressionNumeric.gen.h"
@@ -24,6 +26,6 @@ namespace Durin
 	protected:
 		ENGINE_API auto GetNumericInputInfo(int32 Index, std::initializer_list<std::string_view> Names) const
 			-> FMaterialExpressionInputInfo;
-		ENGINE_API virtual auto GetNumericResultType(EMaterialProgramOpcode Opcode) const -> std::optional<EMaterialProgramValueType>;
+		ENGINE_API virtual auto GetNumericResultType(const MIR::FInstruction& Opcode) const -> std::optional<EMaterialProgramValueType>;
 	};
 }

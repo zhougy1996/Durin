@@ -1,4 +1,5 @@
 #include "MaterialTranslationCodec.h"
+#include "MaterialInstructionEncoding.h"
 #include "MaterialCompileTestSupport.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialCompilationOutputSerialization.h"
@@ -82,9 +83,21 @@ namespace Durin::MaterialBuildPrivate
 			}
 			template<class T> auto Node(T& Node) -> void
 			{
-				Value(Node.Opcode); Value(Node.ResultType); Value(Node.LegalStages); Value(Node.SpatialKind); Value(Node.CoordinateSpace); Value(Node.ScalarBroadcastMask);
+				uint8 Operation = 0;
+				if constexpr (!Reading) Operation = EncodeInstruction(Node.Instruction);
+				Value(Operation);
+				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.SpatialKind); Value(Node.CoordinateSpace); Value(Node.ScalarBroadcastMask);
 				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto& V) { Value(V); });
-				uint32 Kind = uint32(Node.Payload.index()); Value(Kind); Variant(Node.Payload, Kind, [&](auto& V) { Payload(V); });
+				FLegacyInstructionPayload Data;
+				if constexpr (!Reading) Data = EncodeMaterialInstructionPayload(Node.Instruction);
+				uint32 Kind = uint32(Data.index());
+				Value(Kind);
+				Variant(Data, Kind, [&](auto& V) { Payload(V); });
+				if constexpr (Reading)
+				{
+					Node.Instruction = DecodeMaterialInstruction(Operation, std::move(Data));
+					Good &= !std::holds_alternative<std::monostate>(Node.Instruction);
+				}
 			}
 			template<class T> auto Surface(T& Input) -> void
 			{ Value(Input.AttributeID); Value(Input.bExpression); Value(Input.ExpressionIndex); Value(Input.Type); Value(Input.LegalStages); Value(Input.SpatialKind); Value(Input.CoordinateSpace); Literal(Input.Literal); }

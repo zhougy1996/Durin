@@ -56,7 +56,7 @@ namespace Durin::MaterialEditor
 			Entry.OperationName = Description.Name;
 			Entry.Category = Description.Category;
 			Entry.Description = Description.Description;
-			Entry.Opcode = Description.SemanticOpcode;
+			Entry.Instruction = Description.Instruction;
 			Entry.ResultType = Shape.ResultType;
 			Entry.InputNames = Shape.InputNames;
 			Entry.AcceptedInputTypes = Shape.AcceptedInputTypes;

@@ -1,3 +1,4 @@
+#include "MaterialInstructionEncoding.h"
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialCompileTestSupport.h"
 #include "MaterialPreparedProgram.h"
@@ -96,7 +97,7 @@ namespace Durin
 			}
 			if (Aggregate != MIR::InvalidIndex) Index = Attribute(Aggregate, Definition.Property);
 			if (Index != MIR::InvalidIndex && MaterialInputAllowsValidCast(
-				EMaterialProgramOpcode::MakeMaterialAttributes, uint32(Definition.Property)))
+				MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Definition.Property)))
 				Index = *TryValidCast(Index, Root.Type).GetIndex();
 			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
 			const auto Actual = GetNode(Index).GetSemantics();
@@ -140,29 +141,30 @@ namespace Durin
 			Hash.UpdateValue(static_cast<uint32>(Built.IR.Nodes.size()));
 			for (const auto& Node : Built.IR.Nodes)
 			{
-				Hash.UpdateValue(Node.Opcode); Hash.UpdateValue(Node.ResultType);
+				Hash.UpdateValue(MaterialBuildPrivate::EncodeInstruction(Node.Instruction)); Hash.UpdateValue(Node.ResultType);
 				Hash.UpdateValue(Node.LegalStages); Hash.UpdateValue(Node.SpatialKind);
 				Hash.UpdateValue(Node.CoordinateSpace);
 				Hash.UpdateValue(Node.ScalarBroadcastMask);
 				Hash.UpdateValue(static_cast<uint32>(Node.Inputs.size()));
 				for (const auto Input : Node.Inputs) Hash.UpdateValue(Input);
-				Hash.UpdateValue(static_cast<uint32>(Node.Payload.index()));
-				if (const auto* Value = std::get_if<FMaterialProgramLiteral>(&Node.Payload)) Literal(*Value);
-				else if (const auto* Name = std::get_if<std::string>(&Node.Payload)) Hash.Update(*Name);
-				else if (const auto* Read = std::get_if<MIR::FTextureRead>(&Node.Payload)) Hash.UpdateValue(Read->Mode);
-				else if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Payload)) Hash.UpdateValue(Read->Index);
-				else if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Payload)) { Hash.UpdateValue(Read->SceneTextureId); Hash.UpdateValue(Read->Filter); }
-				else if (const auto* Collection = std::get_if<MIR::FCollectionParameter>(&Node.Payload))
+				const auto Payload = MaterialBuildPrivate::EncodeMaterialInstructionPayload(Node.Instruction);
+				Hash.UpdateValue(static_cast<uint32>(Payload.index()));
+				if (const auto* Value = std::get_if<FMaterialProgramLiteral>(&Payload)) Literal(*Value);
+				else if (const auto* Name = std::get_if<std::string>(&Payload)) Hash.Update(*Name);
+				else if (const auto* Read = std::get_if<MIR::FTextureRead>(&Payload)) Hash.UpdateValue(Read->Mode);
+				else if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Payload)) Hash.UpdateValue(Read->Index);
+				else if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Payload)) { Hash.UpdateValue(Read->SceneTextureId); Hash.UpdateValue(Read->Filter); }
+				else if (const auto* Collection = std::get_if<MIR::FCollectionParameter>(&Payload))
 				{
 					Hash.UpdateValue(Collection->CollectionId);
 					Hash.UpdateValue(Collection->ParameterId);
 				}
-				else if (const auto* Swizzle = std::get_if<MIR::FSwizzle>(&Node.Payload))
+				else if (const auto* Swizzle = std::get_if<MIR::FSwizzle>(&Payload))
 				{
 					Hash.UpdateValue(Swizzle->Length);
 					for (const auto Component : Swizzle->Components) Hash.UpdateValue(Component);
 				}
-				else if (const auto* Transform = std::get_if<FMaterialTransformPayload>(&Node.Payload))
+				else if (const auto* Transform = std::get_if<FMaterialTransformPayload>(&Payload))
 				{
 					Hash.UpdateValue(Transform->Source);
 					Hash.UpdateValue(Transform->Destination);

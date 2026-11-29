@@ -585,14 +585,14 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Definition.Value.GetTexture().TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 	Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
-	const auto Add = [&](EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+	const auto Add = [&](MIR::FInstruction Opcode, EMaterialProgramValueType Type,
 		std::vector<FMaterialExpressionInput> Inputs = {}, FGuid Id = {}) {
 		return Testing::MakeLink(Graph.Add(Opcode, Type, std::move(Inputs), Id, {}, Definitions));
 	};
-	const auto Texture = Add(EMaterialProgramOpcode::TextureParameter, EMaterialProgramValueType::Texture2D, {}, Definition.Id);
-	const auto UV = Add(EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
-	const auto Sample = Add(EMaterialProgramOpcode::TextureSample2D, EMaterialProgramValueType::Float4, {Texture, UV});
-	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float3, {Sample});
+	const auto Texture = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, EMaterialProgramValueType::Texture2D, {}, Definition.Id);
+	const auto UV = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
+	const auto Sample = Add(MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4, {Texture, UV});
+	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float3, {Sample});
 	ASSERT_TRUE(Graph.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));

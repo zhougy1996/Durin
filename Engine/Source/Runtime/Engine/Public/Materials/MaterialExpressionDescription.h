@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 namespace Durin
 {
@@ -18,6 +18,8 @@ namespace Durin
 		EMaterialProgramValueType ResultType;
 		std::vector<std::string> InputNames;
 		std::vector<std::vector<EMaterialProgramValueType>> AcceptedInputTypes;
+		uint32 ScalarBroadcastInputs = 0;
+		bool bAcceptsResultTypeOnFirstInput = false;
 	};
 
 	inline auto AppendMaterialValidCastSources(std::vector<EMaterialProgramValueType>& Types) -> void
@@ -34,7 +36,7 @@ namespace Durin
 	struct FMaterialExpressionDescription
 	{
 		DClass* ExpressionClass;
-		std::optional<EMaterialProgramOpcode> SemanticOpcode;
+		std::optional<MIR::FInstruction> Instruction;
 		std::string_view Category;
 		std::string_view Name;
 		std::string_view Description;
@@ -48,5 +50,7 @@ namespace Durin
 	};
 
 	ENGINE_API auto GetMaterialExpressionDescriptions() -> std::span<const FMaterialExpressionDescription>;
+	ENGINE_API auto FindMaterialExpressionAuthoringShape(const DClass* Class, EMaterialProgramValueType ResultType)
+		-> const FMaterialExpressionAuthoringShape*;
 	ENGINE_API auto FindMaterialExpressionDescription(const DClass* Class) -> const FMaterialExpressionDescription*;
 }

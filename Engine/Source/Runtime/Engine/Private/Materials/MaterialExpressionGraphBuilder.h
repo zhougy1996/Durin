@@ -38,9 +38,9 @@ namespace Durin::MIR
 		auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 		auto CollectionParameter(const DMaterialParameterCollection& Collection,
 			FGuid ParameterId) -> uint32;
-		auto Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+		auto Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
 			std::span<const FMaterialNumericInputView> Inputs) -> uint32;
-		auto Transform(EMaterialProgramOpcode Opcode, const FMaterialNumericInput& Input,
+		auto Transform(ETransform Operation, const FMaterialNumericInput& Input,
 			EMaterialCoordinateSpace Source, EMaterialCoordinateSpace Destination) -> uint32;
 		auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
 		auto StaticSwitch(const FMaterialExpressionInput& Condition,
@@ -80,7 +80,7 @@ namespace Durin::MIR
 		bool bCompileReachableOnly;
 		bool bValidateAuthoring = false;
 		FXxHash128Builder AuthoringCodeHash;
-		auto OpaqueAuthoringValue(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+		auto OpaqueAuthoringValue(EAuthoring Operation, EMaterialProgramValueType Type,
 			std::vector<uint32> Inputs = {}) -> uint32;
 		auto ValidateAuthoringCall(const DMaterialExpressionFunctionCall& Call, FEmitter& Emitter) -> void;
 		auto BuildAllExpressions() -> void;

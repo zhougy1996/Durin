@@ -6,7 +6,7 @@ namespace Durin::WaterMaterialRecipe
 {
 	namespace
 	{
-		using Op = EMaterialProgramOpcode;
+
 		using Type = EMaterialProgramValueType;
 		class FWaterMaterialBuilder
 		{
@@ -14,7 +14,7 @@ namespace Durin::WaterMaterialRecipe
 			MIR::FCompilerInput Input;
 			auto Add(MIR::FNode Node) -> uint32
 			{
-				if (Node.Opcode != Op::Constant)
+				if (!MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
 				{
 					std::vector<FMaterialValueSemantics> Arguments;
 					for (uint32 Slot = 0; Slot < Node.Inputs.size(); ++Slot)
@@ -23,22 +23,21 @@ namespace Durin::WaterMaterialRecipe
 						if (Node.ScalarBroadcastMask & (1u << Slot)) V.Type = Type::Float;
 						Arguments.push_back(V);
 					}
-					const auto* Transform = std::get_if<FMaterialTransformPayload>(&Node.Payload);
-					const auto S = ResolveMaterialProgramNodeSemantics(Node.Opcode, Node.ResultType, Arguments, Transform);
+					const auto S = ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Arguments);
 					check(S.has_value());
 					Node.LegalStages = S->Stages; Node.SpatialKind = S->Kind; Node.CoordinateSpace = S->Space;
 				}
 				Input.IR.Nodes.push_back(std::move(Node));
 				return uint32(Input.IR.Nodes.size() - 1);
 			}
-			auto C(float V) -> uint32 { return Add({.Opcode = Op::Constant, .Payload = FMaterialProgramLiteral{V}}); }
-			auto U(Op Code, uint32 A, Type T = Type::Float) -> uint32 { return Add({.Opcode = Code, .ResultType = T, .Inputs = {A}}); }
-			auto B(Op Code, uint32 A, uint32 B, Type T = Type::Float) -> uint32 { return Add({.Opcode = Code, .ResultType = T, .Inputs = {A, B}}); }
-			auto V3(uint32 X, uint32 Y, uint32 Z) -> uint32 { return Add({.Opcode = Op::MakeFloat3, .ResultType = Type::Float3, .Inputs = {X, Y, Z}}); }
+			auto C(float V) -> uint32 { return Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{V}}}); }
+			auto U(MIR::FInstruction Code, uint32 A, Type T = Type::Float) -> uint32 { return Add({.Instruction = Code, .ResultType = T, .Inputs = {A}}); }
+			auto B(MIR::FInstruction Code, uint32 A, uint32 B, Type T = Type::Float) -> uint32 { return Add({.Instruction = Code, .ResultType = T, .Inputs = {A, B}}); }
+			auto V3(uint32 X, uint32 Y, uint32 Z) -> uint32 { return Add({.Instruction = MIR::EComposite::MakeFloat3, .ResultType = Type::Float3, .Inputs = {X, Y, Z}}); }
 			auto Scale(uint32 Vector, uint32 Scalar) -> uint32
 			{
-				return Add({.Opcode = Op::Multiply, .ResultType = Type::Float3, .ScalarBroadcastMask = 2,
-					.Inputs = {Vector, U(Op::Splat3, Scalar, Type::Float3)}});
+				return Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float3, .ScalarBroadcastMask = 2,
+					.Inputs = {Vector, U(MIR::FInstruction{MIR::EComposite::Splat3}, Scalar, Type::Float3)}});
 			}
 		};
 
@@ -53,24 +52,23 @@ namespace Durin::WaterMaterialRecipe
 		B.Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal = {.02f, .18f, .24f};
 		B.Input.IR.GetAttribute(EMaterialProperty::MP_Roughness).Literal = {.22f};
 		B.Input.IR.GetAttribute(EMaterialProperty::MP_Opacity).Literal = {0.f};
-		const auto WorldPosition = B.Add({.Opcode = Op::WorldPosition, .ResultType = Type::Float3});
-		const auto ViewPosition = B.Add({.Opcode = Op::TransformPosition, .ResultType = Type::Float3, .Inputs = {WorldPosition},
-			.Payload = FMaterialTransformPayload{EMaterialCoordinateSpace::World, EMaterialCoordinateSpace::View}});
-		const auto ViewDepth = B.Add({.Opcode = Op::Swizzle, .Inputs = {ViewPosition}, .Payload = MIR::FSwizzle{1, {0}}});
-		const auto DepthFraction = B.U(Op::Saturate, B.B(Op::Divide, ViewDepth, B.C(50.f)));
+		const auto WorldPosition = B.Add({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
+		const auto ViewPosition = B.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformPosition, FMaterialTransformPayload{EMaterialCoordinateSpace::World, EMaterialCoordinateSpace::View}}, .ResultType = Type::Float3, .Inputs = {WorldPosition}});
+		const auto ViewDepth = B.Add({.Instruction = MIR::FSwizzle{1, {0}}, .Inputs = {ViewPosition}});
+		const auto DepthFraction = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Divide}}, ViewDepth, B.C(50.f)));
 		auto& Refraction = B.Input.IR.GetAttribute(EMaterialProperty::MP_Refraction);
 		Refraction.bExpression = true;
-		Refraction.ExpressionIndex = B.Add({.Opcode = Op::Lerp, .Inputs = {B.C(1.15f), B.C(1.02f), DepthFraction}});
+		Refraction.ExpressionIndex = B.Add({.Instruction = MIR::FOperator{MIR::EOperator::Lerp}, .Inputs = {B.C(1.15f), B.C(1.02f), DepthFraction}});
 		const auto Zero = B.C(0), One = B.C(1);
-		const auto UV = B.Add({.Opcode = Op::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
-		auto Channel = [&](uint8 I) { return B.Add({.Opcode = Op::Swizzle, .Inputs = {UV}, .Payload = MIR::FSwizzle{1, {I}}}); };
-		const auto X = Channel(0), Y = Channel(1), Time = B.Add({.Opcode = Op::Time});
+		const auto UV = B.Add({.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
+		auto Channel = [&](uint8 I) { return B.Add({.Instruction = MIR::FSwizzle{1, {I}}, .Inputs = {UV}}); };
+		const auto X = Channel(0), Y = Channel(1), Time = B.Add({.Instruction = MIR::EExternal::Time});
 		const auto ReadParameter = [&](uint32 Index) {
-			return B.Add({.Opcode = Op::PrimitiveCustomData, .Payload = MIR::FCustomDataRead{Index}});
+			return B.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::PrimitiveCustomData}});
 		};
 		std::array<uint32, WaterWaveDataStart> Parameters;
 		for (uint32 I = 0; I < Parameters.size(); ++I) Parameters[I] = ReadParameter(I);
-		const auto BaseK = B.B(Op::Divide, B.C(6.28318530718f), Parameters[1]);
+		const auto BaseK = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Divide}}, B.C(6.28318530718f), Parameters[1]);
 		const auto Gravity = B.C(9.81f);
 		uint32 DX = Zero, DY = Zero, DZ = Zero, TXX = One, TXY = Zero, TXZ = Zero, TYY = One, TYZ = Zero;
 		for (uint32 I = 0; I < MaxWaterWaves; ++I)
@@ -88,31 +86,31 @@ namespace Durin::WaterMaterialRecipe
 			{
 				const uint32 Slot = (I - PrimitiveWaterWaves) * InstanceWaterWaveStride;
 				auto Instance = [&](uint32 Index) {
-					return B.Add({.Opcode = Op::InstanceCustomData, .Payload = MIR::FCustomDataRead{Index}});
+					return B.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::InstanceCustomData}});
 				};
 				const auto Angle = Instance(Slot);
-				DirectionX = B.U(Op::Cosine, Angle);
-				DirectionY = B.U(Op::Sine, Angle);
+				DirectionX = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, Angle);
+				DirectionY = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, Angle);
 				Weight = Instance(Slot + 1);
 				Frequency = Instance(Slot + 2);
 			}
-			const auto A = B.B(Op::Multiply, Parameters[0], Weight);
-			const auto K = B.B(Op::Multiply, BaseK, Frequency);
-			const auto QA = B.B(Op::Multiply, Parameters[3], A);
-			const auto Dot = B.B(Op::Add, B.B(Op::Multiply, X, DirectionX), B.B(Op::Multiply, Y, DirectionY));
-			const auto Omega = B.B(Op::Multiply, Parameters[2], B.U(Op::Sqrt, B.B(Op::Multiply, Gravity, K)));
-			const auto Phase = B.B(Op::Subtract, B.B(Op::Multiply, K, Dot), B.B(Op::Multiply, Omega, Time));
-			const auto Sin = B.U(Op::Sine, Phase), Cos = B.U(Op::Cosine, Phase);
-			const auto Horizontal = B.B(Op::Multiply, QA, Cos), Derivative = B.B(Op::Multiply, B.B(Op::Multiply, QA, K), Sin);
-			DX = B.B(Op::Add, DX, B.B(Op::Multiply, Horizontal, DirectionX));
-			DY = B.B(Op::Add, DY, B.B(Op::Multiply, Horizontal, DirectionY));
-			DZ = B.B(Op::Add, DZ, B.B(Op::Multiply, A, Sin));
-			TXX = B.B(Op::Subtract, TXX, B.B(Op::Multiply, Derivative, B.B(Op::Multiply, DirectionX, DirectionX)));
-			TXY = B.B(Op::Subtract, TXY, B.B(Op::Multiply, Derivative, B.B(Op::Multiply, DirectionX, DirectionY)));
-			TYY = B.B(Op::Subtract, TYY, B.B(Op::Multiply, Derivative, B.B(Op::Multiply, DirectionY, DirectionY)));
-			const auto Vertical = B.B(Op::Multiply, B.B(Op::Multiply, A, K), Cos);
-			TXZ = B.B(Op::Add, TXZ, B.B(Op::Multiply, Vertical, DirectionX));
-			TYZ = B.B(Op::Add, TYZ, B.B(Op::Multiply, Vertical, DirectionY));
+			const auto A = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Parameters[0], Weight);
+			const auto K = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, BaseK, Frequency);
+			const auto QA = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Parameters[3], A);
+			const auto Dot = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, X, DirectionX), B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Y, DirectionY));
+			const auto Omega = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Parameters[2], B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sqrt}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Gravity, K)));
+			const auto Phase = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, K, Dot), B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Omega, Time));
+			const auto Sin = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, Phase), Cos = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, Phase);
+			const auto Horizontal = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, QA, Cos), Derivative = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, QA, K), Sin);
+			DX = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, DX, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Horizontal, DirectionX));
+			DY = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, DY, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Horizontal, DirectionY));
+			DZ = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, DZ, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, A, Sin));
+			TXX = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, TXX, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Derivative, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, DirectionX, DirectionX)));
+			TXY = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, TXY, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Derivative, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, DirectionX, DirectionY)));
+			TYY = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, TYY, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Derivative, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, DirectionY, DirectionY)));
+			const auto Vertical = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, A, K), Cos);
+			TXZ = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, TXZ, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Vertical, DirectionX));
+			TYZ = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, TYZ, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Vertical, DirectionY));
 		}
 		uint32 Offset = 0;
 		const std::array Components{DX, DY, DZ};
@@ -120,24 +118,23 @@ namespace Durin::WaterMaterialRecipe
 		{
 			FMaterialProgramLiteral Axis{};
 			if (I == 0) Axis.X = 1; else if (I == 1) Axis.Y = 1; else Axis.Z = 1;
-			const auto LocalAxis = B.Add({.Opcode = Op::Constant, .ResultType = Type::Float3,
-				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object, .Payload = Axis});
-			const auto WorldAxis = B.Add({.Opcode = Op::TransformDirection, .ResultType = Type::Float3, .Inputs = {LocalAxis},
-				.Payload = FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}});
+			const auto LocalAxis = B.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3,
+				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object});
+			const auto WorldAxis = B.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}}, .ResultType = Type::Float3, .Inputs = {LocalAxis}});
 			const auto Term = B.Scale(WorldAxis, Components[I]);
-			Offset = I ? B.B(Op::Add, Offset, Term, Type::Float3) : Term;
+			Offset = I ? B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Offset, Term, Type::Float3) : Term;
 		}
 		B.Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression = true; B.Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Offset;
-		const auto Normal = B.U(Op::Normalize, B.B(Op::Cross, B.V3(TXX, TXY, TXZ), B.V3(TXY, TYY, TYZ), Type::Float3), Type::Float3);
-		const auto XY = B.Add({.Opcode = Op::Swizzle, .ResultType = Type::Float2, .Inputs = {Normal}, .Payload = MIR::FSwizzle{2, {0, 1}}});
-		const auto Half = B.Add({.Opcode = Op::Constant, .ResultType = Type::Float2, .Payload = FMaterialProgramLiteral{.5f, .5f}});
-		const auto Encoded = B.B(Op::Add, B.B(Op::Multiply, XY, Half, Type::Float2), Half, Type::Float2);
+		const auto Normal = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, B.V3(TXX, TXY, TXZ), B.V3(TXY, TYY, TYZ), Type::Float3), Type::Float3);
+		const auto XY = B.Add({.Instruction = MIR::FSwizzle{2, {0, 1}}, .ResultType = Type::Float2, .Inputs = {Normal}});
+		const auto Half = B.Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.5f, .5f}}, .ResultType = Type::Float2});
+		const auto Encoded = B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, XY, Half, Type::Float2), Half, Type::Float2);
 		auto& Root = B.Input.IR.GetAttribute(EMaterialProperty::MP_Normal);
-		Root.bExpression = true; Root.ExpressionIndex = B.U(Op::DecodeNormalRG, Encoded, Type::Float3);
+		Root.bExpression = true; Root.ExpressionIndex = B.U(MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}, Encoded, Type::Float3);
 		auto SetWaterOutput = [&](FGuid Slot, Type ResultType, FMaterialProgramLiteral Value) {
 			auto& Output = B.Input.IR.GetCustomOutput(Slot);
 			Output.bExpression = true;
-			Output.ExpressionIndex = B.Add({.Opcode = Op::Constant, .ResultType = ResultType, .Payload = Value});
+			Output.ExpressionIndex = B.Add({.Instruction = MIR::FConstant{Value}, .ResultType = ResultType});
 		};
 		SetWaterOutput(SingleLayerWater::Scattering, Type::Float3, {.00035f, .00065f, .0009f});
 		SetWaterOutput(SingleLayerWater::Absorption, Type::Float3, {.004f, .0012f, .00065f});

@@ -6,6 +6,7 @@
 #include "DObject/ObjectPtr.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpression.gen.h"
 
@@ -77,7 +78,7 @@ namespace Durin
 
 	struct FMaterialExpressionCreationInfo
 	{
-		std::optional<EMaterialProgramOpcode> Opcode;
+		std::optional<MIR::FInstruction> Instruction;
 		std::string_view Name;
 		std::string_view Description;
 		std::string_view Category;

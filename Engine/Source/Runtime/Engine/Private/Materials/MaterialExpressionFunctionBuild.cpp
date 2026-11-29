@@ -24,7 +24,7 @@ namespace Durin
 		Emitter.FunctionCall(*this);
 	}
 
-	auto MIR::FGraphBuilderImpl::OpaqueAuthoringValue(EMaterialProgramOpcode Opcode,
+	auto MIR::FGraphBuilderImpl::OpaqueAuthoringValue(EAuthoring Operation,
 		EMaterialProgramValueType Type, std::vector<uint32> Inputs) -> uint32
 	{
 		check(bValidateAuthoring);
@@ -39,7 +39,7 @@ namespace Durin
 				const auto Semantics = GetMaterialSurfaceOutputSemantics(Output);
 				const auto Key = std::tuple{Semantics.Type, Semantics.Stages, Semantics.Kind, Semantics.Space};
 				auto [Shape, Inserted] = Shapes.try_emplace(Key, InvalidIndex);
-				if (Inserted) Shape->second = OpaqueAuthoringValue(Opcode, Semantics.Type, Inputs);
+				if (Inserted) Shape->second = OpaqueAuthoringValue(Operation, Semantics.Type, Inputs);
 				const auto Value = Shape->second;
 				if (Value != InvalidIndex)
 				{
@@ -63,7 +63,7 @@ namespace Durin
 		if (Depth > MaterialProgramMaxDepth) return Fail("Function authoring value exceeds expression depth.");
 		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
 		LinkCount += static_cast<uint32>(Inputs.size());
-		Result.IR.Nodes.push_back({.Opcode = Opcode, .ResultType = Type, .Inputs = std::move(Inputs)});
+		Result.IR.Nodes.push_back({.Instruction = Operation, .ResultType = Type, .Inputs = std::move(Inputs)});
 		Depths.push_back(Depth);
 		return Index;
 	}
@@ -135,7 +135,7 @@ namespace Durin
 			if (bInserted)
 			{
 				Value->second = OpaqueAuthoringValue(
-					EMaterialProgramOpcode::FunctionCall, Output.ExpectedType, Inputs);
+					EAuthoring::FunctionCall, Output.ExpectedType, Inputs);
 				if (Value->second != InvalidIndex && Output.ExpectedType <= EMaterialProgramValueType::Float4)
 				{
 					auto& Node = Result.IR.Nodes[Value->second];
@@ -176,7 +176,7 @@ namespace Durin
 				&& Port->Default.Kind == EMaterialFunctionDefaultKind::Texture)
 				return MIR::FTextureDefault{Port->Default.Sampler,
 					Port->Default.TextureFallback, Port->Type == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
-			const auto Value = OpaqueAuthoringValue(EMaterialProgramOpcode::FunctionInput, Port->Type);
+			const auto Value = OpaqueAuthoringValue(EAuthoring::FunctionInput, Port->Type);
 			if (Value != InvalidIndex && Port->Type <= EMaterialProgramValueType::Float4)
 			{
 				auto& Node = Result.IR.Nodes[Value];
@@ -226,7 +226,7 @@ namespace Durin
 		{
 			const std::array Zero{0.f};
 			const auto Channel = Literal(Zero);
-			Value = Emit({.Opcode = EMaterialProgramOpcode::UVChannel,
+			Value = Emit({.Instruction = MIR::EExternal::UVChannel,
 				.ResultType = EMaterialProgramValueType::Float2, .Inputs = {Channel}});
 			break;
 		}

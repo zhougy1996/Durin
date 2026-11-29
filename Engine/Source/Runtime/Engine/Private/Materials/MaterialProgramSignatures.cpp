@@ -1,9 +1,9 @@
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
 namespace Durin
 {
-	auto GetMaterialSampleOutputs(EMaterialProgramOpcode Opcode) -> std::span<const FMaterialSampleOutputDefinition>
+	auto GetMaterialSampleOutputs(const MIR::FInstruction& Instruction) -> std::span<const FMaterialSampleOutputDefinition>
 	{
 		using Output = EMaterialSampleOutput;
 		using Type = EMaterialProgramValueType;
@@ -21,33 +21,45 @@ namespace Durin
 			Values.back().Type = Type::TextureCube;
 			return Values;
 		}();
-		switch (Opcode)
+		if (MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube))
 		{
-		case EMaterialProgramOpcode::TextureSampleCube: return std::span{CubeDefinitions}.first(CubeDefinitions.size() - 1);
-		case EMaterialProgramOpcode::TextureSampleParameterCube: return CubeDefinitions;
-		case EMaterialProgramOpcode::TextureSample2D: return std::span{Definitions}.first(Definitions.size() - 1);
-		case EMaterialProgramOpcode::TextureSampleParameter2D: return Definitions;
-		default: return {};
+			return std::span{CubeDefinitions}.first(CubeDefinitions.size() - 1);
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameterCube))
+		{
+			return CubeDefinitions;
+		}
+		else if (MIR::Matches(Instruction, MIR::ETexture::TextureSample2D))
+		{
+			return std::span{Definitions}.first(Definitions.size() - 1);
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D))
+		{
+			return Definitions;
+		}
+		else
+		{
+			return {};
 		}
 	}
 
-	auto FindMaterialSampleOutput(EMaterialProgramOpcode Opcode, int32 OutputIndex) -> const FMaterialSampleOutputDefinition*
+	auto FindMaterialSampleOutput(const MIR::FInstruction& Instruction, int32 OutputIndex) -> const FMaterialSampleOutputDefinition*
 	{
-		for (const auto& Output : GetMaterialSampleOutputs(Opcode))
+		for (const auto& Output : GetMaterialSampleOutputs(Instruction))
 			if (static_cast<uint8>(Output.Id) == OutputIndex) return &Output;
 		return nullptr;
 	}
 
-	auto IsMaterialSamplingNode(EMaterialProgramOpcode Opcode) -> bool
+	auto IsMaterialSamplingNode(const MIR::FInstruction& Instruction) -> bool
 	{
-		return Opcode == EMaterialProgramOpcode::TextureSampleCube
-			|| Opcode == EMaterialProgramOpcode::TextureSampleParameterCube
-			|| Opcode == EMaterialProgramOpcode::TextureSample2D
-			|| Opcode == EMaterialProgramOpcode::TextureSampleParameter2D;
+		return MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube)
+			|| MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameterCube)
+			|| MIR::Matches(Instruction, MIR::ETexture::TextureSample2D)
+			|| MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D);
 	}
 
 	auto GetMaterialProgramNodeSignature(
-		EMaterialProgramOpcode Opcode, EMaterialProgramValueType ResultType, EMaterialTextureReadMode ReadMode)
+		const MIR::FInstruction& Instruction, EMaterialProgramValueType ResultType)
 		-> std::optional<FMaterialProgramNodeSignature>
 	{
 		using Type = EMaterialProgramValueType;
@@ -57,6 +69,7 @@ namespace Durin
 		const auto One = [](Type Value) -> std::span<const Type> {
 			return {&Types[static_cast<size_t>(Value)], 1};
 		};
+		const auto ReadMode = MIR::GetTextureReadMode(Instruction);
 		if (ReadMode > EMaterialTextureReadMode::Grad) return std::nullopt;
 		const bool bNumeric = ResultType >= Type::Float && ResultType <= Type::Float4;
 		FMaterialProgramNodeSignature Signature;
@@ -64,221 +77,219 @@ namespace Durin
 			Signature.InputCount = Count;
 			std::fill_n(Signature.Inputs.begin(), Count, One(InputType));
 		};
-		switch (Opcode)
+		if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
 		{
-		case EMaterialProgramOpcode::VertexInterpolator:
 			if (!bNumeric) return std::nullopt;
 			Same(1, ResultType);
-			break;
-		case EMaterialProgramOpcode::StaticBool:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::StaticBool))
+		{
 			if (ResultType != Type::StaticBool) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::StaticSwitch:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::StaticSwitch))
+		{
 			if (!bNumeric) return std::nullopt;
 			Signature.InputCount = 3;
 			Signature.Inputs[0] = One(Type::StaticBool);
 			Signature.Inputs[1] = Signature.Inputs[2] = One(ResultType);
-			break;
-		case EMaterialProgramOpcode::QualitySwitch:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::QualitySwitch))
+		{
 			if (!bNumeric) return std::nullopt;
 			Same(3, ResultType);
-			break;
-		case EMaterialProgramOpcode::FeatureLevelSwitch:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::FeatureLevelSwitch))
+		{
 			if (!bNumeric) return std::nullopt;
 			Same(4, ResultType);
-			break;
-		case EMaterialProgramOpcode::WorldPosition:
-		case EMaterialProgramOpcode::CameraPosition:
-		case EMaterialProgramOpcode::ProceduralSkyRadiance:
-		case EMaterialProgramOpcode::CameraVector:
-		case EMaterialProgramOpcode::ObjectPosition:
-		case EMaterialProgramOpcode::VertexNormal:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::WorldPosition, MIR::EExternal::CameraPosition, MIR::EExternal::ProceduralSkyRadiance,
+			MIR::EExternal::CameraVector, MIR::EExternal::ObjectPosition, MIR::EExternal::VertexNormal))
+		{
 			if (ResultType != Type::Float3) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::SceneTexture:
-		case EMaterialProgramOpcode::SceneDepth:
-			if (ResultType != (Opcode == EMaterialProgramOpcode::SceneTexture ? Type::Float4 : Type::Float3)) return std::nullopt;
-			Same(1, Type::Float2); break;
-		case EMaterialProgramOpcode::ScreenPosition:
-		case EMaterialProgramOpcode::ViewSize:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth))
+		{
+			if (ResultType != (MIR::Matches(Instruction, MIR::ESceneTexture::SceneTexture) ? Type::Float4 : Type::Float3)) return std::nullopt;
+			Same(1, Type::Float2);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::ScreenPosition, MIR::EExternal::ViewSize))
+		{
 			if (ResultType != Type::Float2) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::Time:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::Time))
+		{
 			if (ResultType != Type::Float) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::TransformPosition:
-		case EMaterialProgramOpcode::TransformDirection:
-		case EMaterialProgramOpcode::TransformNormal:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::ETransform::TransformPosition, MIR::ETransform::TransformDirection, MIR::ETransform::TransformNormal))
+		{
 			if (ResultType != Type::Float3) return std::nullopt;
 			Same(1, Type::Float3);
-			break;
-		case EMaterialProgramOpcode::Parameter:
+		}
+		else if (MIR::Matches(Instruction, MIR::EParameter::Parameter))
+		{
 			if (ResultType != Type::Float && ResultType != Type::Float4) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::CollectionParameter:
-		case EMaterialProgramOpcode::PrimitiveCustomData:
-		case EMaterialProgramOpcode::InstanceCustomData:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::FCollectionParameter{}, MIR::ECustomData::PrimitiveCustomData, MIR::ECustomData::InstanceCustomData))
+		{
 			if (!bNumeric) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::Constant:
+		}
+		else if (MIR::Matches(Instruction, MIR::FConstant{}))
+		{
 			if (!bNumeric) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::TextureParameter:
+		}
+		else if (MIR::Matches(Instruction, MIR::EParameter::TextureParameter))
+		{
 			if (ResultType != Type::Texture2D && ResultType != Type::TextureCube) return std::nullopt;
-			break;
-		case EMaterialProgramOpcode::UVChannel:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::UVChannel))
+		{
 			if (ResultType != Type::Float2) return std::nullopt;
 			Same(1, Type::Float);
-			break;
-		case EMaterialProgramOpcode::TextureCoordinates:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::TextureCoordinates))
+		{
 			if (ResultType != Type::Float2) return std::nullopt;
 			Same(1, Type::Float);
-			break;
-		case EMaterialProgramOpcode::TextureSampleParameterCube:
-		case EMaterialProgramOpcode::TextureSampleParameter2D:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::TextureSampleParameterCube, MIR::EAuthoring::TextureSampleParameter2D))
+		{
 			if (ResultType != Type::Float4) return std::nullopt;
-			Same(1, Opcode == EMaterialProgramOpcode::TextureSampleParameterCube ? Type::Float3 : Type::Float2);
+			Same(1, MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameterCube) ? Type::Float3 : Type::Float2);
 			if (ReadMode != EMaterialTextureReadMode::Implicit)
 			{
 				Signature.InputCount = ReadMode == EMaterialTextureReadMode::Grad ? 3 : 2;
 				Signature.Inputs[1] = One(ReadMode == EMaterialTextureReadMode::Grad ? Signature.Inputs[0].front() : Type::Float);
 				if (ReadMode == EMaterialTextureReadMode::Grad) Signature.Inputs[2] = Signature.Inputs[0];
 			}
-			break;
-		case EMaterialProgramOpcode::BlendMaterialAttributes:
+		}
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::BlendMaterialAttributes))
+		{
 			if (ResultType != Type::MaterialAttributes) return std::nullopt;
 			Signature.InputCount = 3;
 			Signature.Inputs[0] = One(Type::MaterialAttributes);
 			Signature.Inputs[1] = One(Type::MaterialAttributes);
 			Signature.Inputs[2] = One(Type::Float);
 			return Signature;
-		case EMaterialProgramOpcode::MakeMaterialAttributes:
+		}
+		else if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
+		{
 			if (ResultType != Type::MaterialAttributes) return std::nullopt;
 			Signature.InputCount = uint8(FMaterialAttributeDefinitionMap::GetDefinitions().size());
 			for (uint8 Index = 0; Index < Signature.InputCount; ++Index)
 				Signature.Inputs[Index] = One(GetMaterialSurfaceOutputType(
 					FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property));
-			break;
-		case EMaterialProgramOpcode::GetMaterialAttributes:
-		case EMaterialProgramOpcode::SetMaterialAttributes:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes))
+		{
 			if (ResultType != Type::MaterialAttributes) return std::nullopt;
 			Same(1, Type::MaterialAttributes);
-			break;
-		case EMaterialProgramOpcode::TextureSampleCube:
-		case EMaterialProgramOpcode::TextureSample2D:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::ETexture::TextureSample2D))
+		{
 			if (ResultType != Type::Float4) return std::nullopt;
 			Signature.InputCount = 2;
-			Signature.Inputs[0] = One(Opcode == EMaterialProgramOpcode::TextureSampleCube ? Type::TextureCube : Type::Texture2D);
-			Signature.Inputs[1] = One(Opcode == EMaterialProgramOpcode::TextureSampleCube ? Type::Float3 : Type::Float2);
+			Signature.Inputs[0] = One(MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube) ? Type::TextureCube : Type::Texture2D);
+			Signature.Inputs[1] = One(MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube) ? Type::Float3 : Type::Float2);
 			if (ReadMode != EMaterialTextureReadMode::Implicit)
 			{
 				Signature.InputCount = ReadMode == EMaterialTextureReadMode::Grad ? 4 : 3;
 				Signature.Inputs[2] = One(ReadMode == EMaterialTextureReadMode::Grad ? Signature.Inputs[1].front() : Type::Float);
 				if (ReadMode == EMaterialTextureReadMode::Grad) Signature.Inputs[3] = Signature.Inputs[1];
 			}
-			break;
-		case EMaterialProgramOpcode::BlendNormalsRNM:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::BlendNormalsRNM))
+		{
 			if (ResultType != Type::Float3) return std::nullopt;
 			Same(2, Type::Float3);
-			break;
-		case EMaterialProgramOpcode::Dot:
-		case EMaterialProgramOpcode::Distance:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Dot, MIR::EOperator::Distance))
+		{
 			if (ResultType != Type::Float) return std::nullopt;
 			Signature.InputCount = 2;
 			Signature.Inputs[0] = Signature.Inputs[1] = std::span(Types).first(4);
-			break;
-		case EMaterialProgramOpcode::Length:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Length))
+		{
 			if (ResultType != Type::Float) return std::nullopt;
 			Signature.InputCount = 1;
 			Signature.Inputs[0] = std::span(Types).first(4);
-			break;
-		case EMaterialProgramOpcode::Cross:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Cross))
+		{
 			if (ResultType != Type::Float3) return std::nullopt;
 			Same(2, Type::Float3);
-			break;
-		case EMaterialProgramOpcode::Reflect:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Reflect))
+		{
 			if (!bNumeric || ResultType == Type::Float) return std::nullopt;
 			Same(2, ResultType);
-			break;
-		case EMaterialProgramOpcode::Add:
-		case EMaterialProgramOpcode::Subtract:
-		case EMaterialProgramOpcode::Multiply:
-		case EMaterialProgramOpcode::Divide:
-		case EMaterialProgramOpcode::Minimum:
-		case EMaterialProgramOpcode::Maximum:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Add, MIR::EOperator::Subtract, MIR::EOperator::Multiply,
+			MIR::EOperator::Divide, MIR::EOperator::Minimum, MIR::EOperator::Maximum))
+		{
 			if (!bNumeric) return std::nullopt;
 			Same(2, ResultType);
-			break;
-		case EMaterialProgramOpcode::Normalize:
-		case EMaterialProgramOpcode::Negate:
-		case EMaterialProgramOpcode::OneMinus:
-		case EMaterialProgramOpcode::Absolute:
-		case EMaterialProgramOpcode::Saturate:
-		case EMaterialProgramOpcode::Sine:
-		case EMaterialProgramOpcode::Cosine:
-		case EMaterialProgramOpcode::Sqrt:
-		case EMaterialProgramOpcode::Exp:
-		case EMaterialProgramOpcode::Log:
-		case EMaterialProgramOpcode::Floor:
-		case EMaterialProgramOpcode::Ceil:
-		case EMaterialProgramOpcode::Round:
-		case EMaterialProgramOpcode::Frac:
-		case EMaterialProgramOpcode::Sign:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Normalize, MIR::EOperator::Negate, MIR::EOperator::OneMinus,
+			MIR::EOperator::Absolute, MIR::EOperator::Saturate, MIR::EOperator::Sine,
+			MIR::EOperator::Cosine, MIR::EOperator::Sqrt, MIR::EOperator::Exp,
+			MIR::EOperator::Log, MIR::EOperator::Floor, MIR::EOperator::Ceil,
+			MIR::EOperator::Round, MIR::EOperator::Frac, MIR::EOperator::Sign))
+		{
 			if (!bNumeric) return std::nullopt;
 			Same(1, ResultType);
-			break;
-		case EMaterialProgramOpcode::Pow:
-		case EMaterialProgramOpcode::Fmod:
-		case EMaterialProgramOpcode::Step:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Pow, MIR::EOperator::Fmod, MIR::EOperator::Step))
+		{
 			if (!bNumeric) return std::nullopt;
 			Same(2, ResultType);
-			break;
-		case EMaterialProgramOpcode::SmoothStep:
-			if (!bNumeric) return std::nullopt;
-			Same(3, ResultType);
-			break;
-		case EMaterialProgramOpcode::Clamp:
-		case EMaterialProgramOpcode::Lerp:
-			if (!bNumeric) return std::nullopt;
-			Same(3, ResultType);
-			if (Opcode == EMaterialProgramOpcode::Lerp) Signature.Inputs[2] = One(Type::Float);
-			break;
-		case EMaterialProgramOpcode::MakeFloat2:
-		case EMaterialProgramOpcode::MakeFloat3:
-		case EMaterialProgramOpcode::MakeFloat4:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::SmoothStep))
 		{
-			const uint8 Width = static_cast<uint8>(Opcode)
-				- static_cast<uint8>(EMaterialProgramOpcode::MakeFloat2) + 2;
+			if (!bNumeric) return std::nullopt;
+			Same(3, ResultType);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Clamp, MIR::EOperator::Lerp))
+		{
+			if (!bNumeric) return std::nullopt;
+			Same(3, ResultType);
+			if (MIR::Matches(Instruction, MIR::EOperator::Lerp)) Signature.Inputs[2] = One(Type::Float);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EComposite::MakeFloat2, MIR::EComposite::MakeFloat3, MIR::EComposite::MakeFloat4))
+		{
+			const uint8 Width = static_cast<uint8>(std::get<MIR::EComposite>(Instruction))
+				- static_cast<uint8>(MIR::EComposite::MakeFloat2) + 2;
 			if (ResultType != Types[Width - 1]) return std::nullopt;
 			Same(Width, Type::Float);
-			break;
 		}
-		case EMaterialProgramOpcode::Splat2:
-		case EMaterialProgramOpcode::Splat3:
-		case EMaterialProgramOpcode::Splat4:
+		else if (MIR::MatchesAny(Instruction, MIR::EComposite::Splat2, MIR::EComposite::Splat3, MIR::EComposite::Splat4))
 		{
-			const uint8 Width = static_cast<uint8>(Opcode)
-				- static_cast<uint8>(EMaterialProgramOpcode::Splat2) + 2;
+			const uint8 Width = static_cast<uint8>(std::get<MIR::EComposite>(Instruction))
+				- static_cast<uint8>(MIR::EComposite::Splat2) + 2;
 			if (ResultType != Types[Width - 1]) return std::nullopt;
 			Same(1, Type::Float);
-			break;
 		}
-		case EMaterialProgramOpcode::AppendVector:
+		else if (MIR::Matches(Instruction, MIR::EAuthoring::AppendVector))
+		{
 			if (!bNumeric || ResultType == Type::Float) return std::nullopt;
 			Signature.InputCount = 2;
 			Signature.Inputs[0] = std::span(Types).first(4);
 			Signature.Inputs[1] = std::span(Types).first(3);
-			break;
-		case EMaterialProgramOpcode::Swizzle:
+		}
+		else if (MIR::Matches(Instruction, MIR::FSwizzle{}))
+		{
 			if (!bNumeric) return std::nullopt;
 			Signature.InputCount = 1;
 			Signature.Inputs[0] = std::span(Types).first(4);
-			break;
-		case EMaterialProgramOpcode::DecodeNormalRG:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::DecodeNormalRG))
+		{
 			if (ResultType != Type::Float3) return std::nullopt;
 			Same(1, Type::Float2);
-			break;
-		default:
+		}
+		else
+		{
 			return std::nullopt;
 		}
 		return Signature;
@@ -311,24 +322,24 @@ namespace Durin
 		}
 	}
 
-	auto ResolveMaterialProgramNodeSemantics(EMaterialProgramOpcode Opcode,
+	auto ResolveMaterialProgramNodeSemantics(const MIR::FInstruction& Instruction,
 		EMaterialProgramValueType ResultType,
-		std::span<const FMaterialValueSemantics> Inputs,
-		const FMaterialTransformPayload* Transform, EMaterialTextureReadMode ReadMode)
+		std::span<const FMaterialValueSemantics> Inputs)
 		-> std::optional<FMaterialValueSemantics>
 	{
-		const auto Signature = GetMaterialProgramNodeSignature(Opcode, ResultType, ReadMode);
+		const auto Signature = GetMaterialProgramNodeSignature(Instruction, ResultType);
 		if (!Signature || Inputs.size() != Signature->InputCount) return std::nullopt;
 		for (size_t Index = 0; Index < Inputs.size(); ++Index)
 			if (!IsValidMaterialValueSemantics(Inputs[Index])
 				|| (!std::ranges::contains(Signature->Inputs[Index], Inputs[Index].Type)
-					&& !(MaterialNumericInputAllowsScalarBroadcast(Opcode, static_cast<uint32>(Index))
+					&& !(MaterialNumericInputAllowsScalarBroadcast(Instruction, static_cast<uint32>(Index))
 						&& Inputs[Index].Type == EMaterialProgramValueType::Float
 						)))
 				return std::nullopt;
 
+		const auto ReadMode = MIR::GetTextureReadMode(Instruction);
 		FMaterialValueSemantics Result{.Type = ResultType};
-		using OpcodeType = EMaterialProgramOpcode;
+
 		using Kind = EMaterialSpatialKind;
 		using Space = EMaterialCoordinateSpace;
 		using Stage = EMaterialEvaluationStage;
@@ -338,100 +349,125 @@ namespace Durin
 			return WithStages(Result, Inputs, Operation);
 		};
 
-		switch (Opcode)
+		if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
 		{
-		case OpcodeType::VertexInterpolator:
 			if (!MaterialStagesContain(Inputs[0].Stages, Stage::Vertex)) return std::nullopt;
 			Result = Inputs[0];
 			Result.Stages = Stage::Pixel;
 			return Result;
-		case OpcodeType::WorldPosition:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::WorldPosition))
+		{
 			Result.Kind = Kind::Position; Result.Space = Space::World;
 			return WithStages(Result, Inputs);
-		case OpcodeType::CameraPosition:
-		case OpcodeType::ObjectPosition:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::CameraPosition, MIR::EExternal::ObjectPosition))
+		{
 			Result.Kind = Kind::Position; Result.Space = Space::World;
 			return WithStages(Result, Inputs);
-		case OpcodeType::CameraVector:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::CameraVector))
+		{
 			Result.Kind = Kind::Direction; Result.Space = Space::World;
 			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::VertexNormal:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::VertexNormal))
+		{
 			Result.Kind = Kind::Normal; Result.Space = Space::World;
 			return WithStages(Result, Inputs, Stage::Vertex);
-		case OpcodeType::ProceduralSkyRadiance:
-		case OpcodeType::SceneTexture:
-		case OpcodeType::SceneDepth:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::ProceduralSkyRadiance, MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth))
+		{
 			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::ScreenPosition:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::ScreenPosition))
+		{
 			Result.Kind = Kind::ScreenCoordinate; Result.Space = Space::Screen;
 			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::ViewSize:
-			return WithStages(Result, Inputs);
-		case OpcodeType::Time:
-		case OpcodeType::Constant:
-		case OpcodeType::Parameter:
-		case OpcodeType::CollectionParameter:
-		case OpcodeType::PrimitiveCustomData:
-		case OpcodeType::InstanceCustomData:
-		case OpcodeType::TextureParameter:
-			return WithStages(Result, Inputs);
-		case OpcodeType::UVChannel:
-		case OpcodeType::TextureCoordinates:
-			return NonSpatial();
-		case OpcodeType::TextureSampleCube:
-		case OpcodeType::TextureSampleParameterCube:
+		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::ViewSize))
 		{
-			const uint32 CoordinateSlot = Opcode == OpcodeType::TextureSampleCube ? 1 : 0;
+			return WithStages(Result, Inputs);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::Time, MIR::FConstant{}, MIR::EParameter::Parameter,
+			MIR::FCollectionParameter{}, MIR::ECustomData::PrimitiveCustomData, MIR::ECustomData::InstanceCustomData,
+			MIR::EParameter::TextureParameter))
+		{
+			return WithStages(Result, Inputs);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::UVChannel, MIR::EAuthoring::TextureCoordinates))
+		{
+			return NonSpatial();
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::EAuthoring::TextureSampleParameterCube))
+		{
+			const uint32 CoordinateSlot = MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube) ? 1 : 0;
 			for (uint32 Slot = CoordinateSlot; Slot < Inputs.size(); ++Slot)
 				if (IsSpatial(Inputs[Slot]) && Inputs[Slot].Kind != Kind::Direction && Inputs[Slot].Kind != Kind::Normal)
 					return std::nullopt;
 			return WithStages(Result, Inputs, ReadMode == EMaterialTextureReadMode::Level ? Stage::Both : Stage::Pixel);
 		}
-		case OpcodeType::TextureSample2D:
-		case OpcodeType::TextureSampleParameter2D:
+		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSample2D, MIR::EAuthoring::TextureSampleParameter2D))
+		{
 			return NonSpatial(ReadMode == EMaterialTextureReadMode::Level ? Stage::Both : Stage::Pixel);
-		case OpcodeType::DecodeNormalRG:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::DecodeNormalRG))
+		{
 			if (IsSpatial(Inputs[0])) return std::nullopt;
 			Result.Kind = Kind::Normal; Result.Space = Space::Tangent;
 			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::BlendNormalsRNM:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::BlendNormalsRNM))
+		{
 			if (Inputs[0].Kind != Kind::Normal || Inputs[0].Space != Space::Tangent
 				|| !SameSpatial(Inputs[0], Inputs[1])) return std::nullopt;
 			Result.Kind = Kind::Normal; Result.Space = Space::Tangent;
 			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::Dot:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Dot))
+		{
 			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if ((Inputs[0].Kind != Kind::Direction && Inputs[0].Kind != Kind::Normal)
 				|| (Inputs[1].Kind != Kind::Direction && Inputs[1].Kind != Kind::Normal)
 				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Cross:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Cross))
+		{
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if ((Inputs[0].Kind != Kind::Direction && Inputs[0].Kind != Kind::Normal)
 				|| (Inputs[1].Kind != Kind::Direction && Inputs[1].Kind != Kind::Normal)
 				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
 			Result.Kind = Kind::Direction; Result.Space = Inputs[0].Space;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Length:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Length))
+		{
 			if (Inputs[0].Kind == Kind::Position
 				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Distance:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Distance))
+		{
 			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if (!SameSpatial(Inputs[0], Inputs[1])
 				|| (Inputs[0].Kind != Kind::Position
 					&& Inputs[0].Kind != Kind::ScreenCoordinate)) return std::nullopt;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Reflect:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Reflect))
+		{
 			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if (Inputs[0].Kind != Kind::Direction || Inputs[1].Kind != Kind::Normal
 				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
 			Result.Kind = Kind::Direction; Result.Space = Inputs[0].Space;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Add:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Add))
+		{
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if (Inputs[0].Space != Inputs[1].Space
 				&& IsSpatial(Inputs[0]) && IsSpatial(Inputs[1])) return std::nullopt;
@@ -448,7 +484,9 @@ namespace Durin
 			else return std::nullopt;
 			Result.Type = ResultType;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Subtract:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Subtract))
+		{
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if (Inputs[0].Kind == Kind::Position && Inputs[1].Kind == Kind::Position
 				&& Inputs[0].Space == Inputs[1].Space)
@@ -464,40 +502,49 @@ namespace Durin
 			else return std::nullopt;
 			Result.Type = ResultType;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Multiply:
-		case OpcodeType::Divide:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Multiply, MIR::EOperator::Divide))
 		{
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			const bool LeftScalar = Inputs[0].Type == EMaterialProgramValueType::Float
 				&& !IsSpatial(Inputs[0]);
 			const bool RightScalar = Inputs[1].Type == EMaterialProgramValueType::Float
 				&& !IsSpatial(Inputs[1]);
-			if (Opcode == OpcodeType::Divide && !RightScalar) return std::nullopt;
+			if (MIR::Matches(Instruction, MIR::EOperator::Divide) && !RightScalar) return std::nullopt;
 			if (!(LeftScalar ^ RightScalar)) return std::nullopt;
 			Result = LeftScalar ? Inputs[1] : Inputs[0]; Result.Type = ResultType;
 			return WithStages(Result, Inputs);
 		}
-		case OpcodeType::Negate:
+		else if (MIR::Matches(Instruction, MIR::EOperator::Negate))
+		{
 			if (Inputs[0].Kind == Kind::Position
 				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
 			Result = Inputs[0]; Result.Type = ResultType;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Normalize:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Normalize))
+		{
 			if (Inputs[0].Kind == Kind::Position
 				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
 			Result = Inputs[0]; Result.Type = ResultType;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Lerp:
+		}
+		else if (MIR::Matches(Instruction, MIR::EOperator::Lerp))
+		{
 			if (IsSpatial(Inputs[2])) return std::nullopt;
 			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
 			if (!SameSpatial(Inputs[0], Inputs[1])) return std::nullopt;
 			Result = Inputs[0]; Result.Type = ResultType;
 			return WithStages(Result, Inputs);
-		case OpcodeType::Swizzle:
+		}
+		else if (MIR::Matches(Instruction, MIR::FSwizzle{}))
+		{
 			if (!IsSpatial(Inputs[0])) return NonSpatial();
 			// Payload-specific identity checking is performed by the emitter/IR validator.
 			return WithStages(Result, Inputs);
-		case OpcodeType::MakeMaterialAttributes:
+		}
+		else if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
+		{
 			if (Inputs.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size()) return std::nullopt;
 			for (size_t Index = 0; Index < Inputs.size(); ++Index)
 			{
@@ -516,64 +563,47 @@ namespace Durin
 			}
 			Result.Stages = Stage::Both;
 			return Result;
-		case OpcodeType::GetMaterialAttributes:
-		case OpcodeType::SetMaterialAttributes:
-			return WithStages(Result, Inputs, Stage::Pixel);
-		case OpcodeType::FunctionInput:
-		case OpcodeType::FunctionOutput:
-		case OpcodeType::FunctionCall:
-			return WithStages(Result, Inputs);
-		case OpcodeType::TransformPosition:
-		case OpcodeType::TransformDirection:
-		case OpcodeType::TransformNormal:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes))
 		{
-			if (!Transform || Transform->Source == Transform->Destination
-				|| Transform->Source == Space::None || Transform->Destination == Space::None
-				|| Transform->Source == Space::Screen || Transform->Destination == Space::Screen)
+			return WithStages(Result, Inputs, Stage::Pixel);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::FunctionInput, MIR::EAuthoring::FunctionOutput, MIR::EAuthoring::FunctionCall))
+		{
+			return WithStages(Result, Inputs);
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::ETransform::TransformPosition, MIR::ETransform::TransformDirection, MIR::ETransform::TransformNormal))
+		{
+			const auto& Spaces = std::get<MIR::FTransform>(Instruction).Spaces;
+			if (Spaces.Source == Spaces.Destination
+				|| Spaces.Source == Space::None || Spaces.Destination == Space::None
+				|| Spaces.Source == Space::Screen || Spaces.Destination == Space::Screen)
 				return std::nullopt;
-			const Kind Expected = Opcode == OpcodeType::TransformPosition ? Kind::Position
-				: Opcode == OpcodeType::TransformDirection ? Kind::Direction : Kind::Normal;
-			if (Inputs[0].Kind != Expected || Inputs[0].Space != Transform->Source
-				|| (Expected == Kind::Position && (Transform->Source == Space::Tangent
-					|| Transform->Destination == Space::Tangent))) return std::nullopt;
-			Result.Kind = Expected; Result.Space = Transform->Destination;
-			const bool bTangent = Transform->Source == Space::Tangent
-				|| Transform->Destination == Space::Tangent;
+			const Kind Expected = MIR::Matches(Instruction, MIR::ETransform::TransformPosition) ? Kind::Position
+				: MIR::Matches(Instruction, MIR::ETransform::TransformDirection) ? Kind::Direction : Kind::Normal;
+			if (Inputs[0].Kind != Expected || Inputs[0].Space != Spaces.Source
+				|| (Expected == Kind::Position && (Spaces.Source == Space::Tangent
+					|| Spaces.Destination == Space::Tangent))) return std::nullopt;
+			Result.Kind = Expected; Result.Space = Spaces.Destination;
+			const bool bTangent = Spaces.Source == Space::Tangent
+				|| Spaces.Destination == Space::Tangent;
 			return WithStages(Result, Inputs, bTangent ? Stage::Pixel : Stage::Both);
 		}
-		case OpcodeType::Minimum:
-		case OpcodeType::Maximum:
-		case OpcodeType::OneMinus:
-		case OpcodeType::Absolute:
-		case OpcodeType::Saturate:
-		case OpcodeType::Clamp:
-		case OpcodeType::Sine:
-		case OpcodeType::Cosine:
-		case OpcodeType::Pow:
-		case OpcodeType::Sqrt:
-		case OpcodeType::Exp:
-		case OpcodeType::Log:
-		case OpcodeType::Floor:
-		case OpcodeType::Ceil:
-		case OpcodeType::Round:
-		case OpcodeType::Frac:
-		case OpcodeType::Fmod:
-		case OpcodeType::Step:
-		case OpcodeType::SmoothStep:
-		case OpcodeType::Sign:
-		case OpcodeType::MakeFloat2:
-		case OpcodeType::MakeFloat3:
-		case OpcodeType::MakeFloat4:
-		case OpcodeType::Splat2:
-		case OpcodeType::Splat3:
-		case OpcodeType::Splat4:
-		case OpcodeType::AppendVector:
+		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Minimum, MIR::EOperator::Maximum, MIR::EOperator::OneMinus,
+			MIR::EOperator::Absolute, MIR::EOperator::Saturate, MIR::EOperator::Clamp,
+			MIR::EOperator::Sine, MIR::EOperator::Cosine, MIR::EOperator::Pow,
+			MIR::EOperator::Sqrt, MIR::EOperator::Exp, MIR::EOperator::Log,
+			MIR::EOperator::Floor, MIR::EOperator::Ceil, MIR::EOperator::Round,
+			MIR::EOperator::Frac, MIR::EOperator::Fmod, MIR::EOperator::Step,
+			MIR::EOperator::SmoothStep, MIR::EOperator::Sign, MIR::EComposite::MakeFloat2,
+			MIR::EComposite::MakeFloat3, MIR::EComposite::MakeFloat4, MIR::EComposite::Splat2,
+			MIR::EComposite::Splat3, MIR::EComposite::Splat4, MIR::EAuthoring::AppendVector))
+		{
 			return NonSpatial();
-		case OpcodeType::BlendMaterialAttributes:
-		case OpcodeType::StaticBool:
-		case OpcodeType::StaticSwitch:
-		case OpcodeType::QualitySwitch:
-		case OpcodeType::FeatureLevelSwitch:
+		}
+		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::BlendMaterialAttributes, MIR::EAuthoring::StaticBool, MIR::EAuthoring::StaticSwitch,
+			MIR::EAuthoring::QualitySwitch, MIR::EAuthoring::FeatureLevelSwitch))
+		{
 			// Authoring-only operations must be eliminated before IR validation.
 			return std::nullopt;
 		}

@@ -577,7 +577,7 @@ namespace Durin::MaterialEditor
 			const bool bConnected = Upstream != nullptr;
 			const bool bInheritedContext = Pin.bSupportsConstant && !Pin.bUseConstant
 				&& (Selected.Node.IsSampleUVInput(Pin.InputIndex)
-					|| (Selected.Node.Opcode == EMaterialProgramOpcode::SetMaterialAttributes && Pin.InputIndex != 0));
+					|| (MIR::Matches(Selected.Node.Instruction, MIR::EAuthoring::SetMaterialAttributes) && Pin.InputIndex != 0));
 			const bool bRootNormal = bRoot && Pin.MaterialProperty == EMaterialProperty::MP_Normal;
 			const auto EditValue = [&](float Width) {
 				if (bRootNormal)

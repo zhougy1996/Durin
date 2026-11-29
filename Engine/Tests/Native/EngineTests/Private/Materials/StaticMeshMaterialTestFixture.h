@@ -33,9 +33,9 @@ namespace
 		using namespace Durin;
 		using Role = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto& Color = Graph.Add(EMaterialProgramOpcode::Parameter,
+		auto& Color = Graph.Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 			EMaterialProgramValueType::Float3, {}, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::BaseColor).Value, {});
-		auto& Opacity = Graph.Add(EMaterialProgramOpcode::Parameter,
+		auto& Opacity = Graph.Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 			EMaterialProgramValueType::Float, {}, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::Opacity).Value, {});
 		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(Color);
 		Graph.Outputs.Get(EMaterialProperty::MP_Opacity) = Testing::MakeLink(Opacity);

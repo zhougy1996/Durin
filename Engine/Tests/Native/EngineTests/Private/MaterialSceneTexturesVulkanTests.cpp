@@ -42,7 +42,7 @@ namespace Durin
 TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilteringSubrectResizeAndDepthConventions)
 {
 	using namespace Durin;
-	using Op = EMaterialProgramOpcode; using Type = EMaterialProgramValueType;
+	using Type = EMaterialProgramValueType;
 	ASSERT_TRUE(InitializeTaskScheduler(2));
 	struct FTasks { ~FTasks() { ShutdownTaskScheduler(); } } Tasks;
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
@@ -61,16 +61,15 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		const auto EnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 		ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
 		Input.IR.Nodes = {
-			{.Opcode = Op::ScreenPosition, .ResultType = Type::Float2, .LegalStages = EMaterialEvaluationStage::Pixel,
+			{.Instruction = MIR::EExternal::ScreenPosition, .ResultType = Type::Float2, .LegalStages = EMaterialEvaluationStage::Pixel,
 				.SpatialKind = EMaterialSpatialKind::ScreenCoordinate, .CoordinateSpace = EMaterialCoordinateSpace::Screen},
-			{.Opcode = Depth ? Op::SceneDepth : Op::SceneTexture, .ResultType = Depth ? Type::Float3 : Type::Float4,
-				.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {0},
-				.Payload = MIR::FSceneTextureRead{Depth ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
-					Depth || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear}}};
+			{.Instruction = MIR::FSceneTextureRead{Depth ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
+					Depth || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType = Depth ? Type::Float3 : Type::Float4,
+				.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {0}}};
 		uint32 Color = 1;
-		if (Mode >= 2) Input.IR.Nodes[0] = {.Opcode = Op::Constant, .ResultType = Type::Float2, .Payload = FMaterialProgramLiteral{Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}};
-		if (!Depth) { Color = 2; Input.IR.Nodes.push_back({.Opcode = Op::Swizzle, .ResultType = Type::Float3,
-			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}, .Payload = MIR::FSwizzle{3,{0,1,2}}}); }
+		if (Mode >= 2) Input.IR.Nodes[0] = {.Instruction = MIR::FConstant{FMaterialProgramLiteral{Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}}, .ResultType = Type::Float2};
+		if (!Depth) { Color = 2; Input.IR.Nodes.push_back({.Instruction = MIR::FSwizzle{3,{0,1,2}}, .ResultType = Type::Float3,
+			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}}); }
 		auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
 		const auto Compiled = MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
 		FByteBuffer Bytes; const std::array<const FMaterialProgram*,1> Family{&Compiled.Resource};

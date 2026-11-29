@@ -17,14 +17,14 @@ namespace Durin::Testing
 	inline auto MakeStandardMaterialExpressionsForTest(const AssetForge::Builtins::FStandardMaterialFunctions& Functions) -> FTestMaterialExpressionGraph
 	{
 		using Type = EMaterialProgramValueType;
-		using Op = EMaterialProgramOpcode;
+
 		using Entry = AssetForge::Builtins::EStandardMaterialFunction;
 		InitializeDObjectSystem();
 		FTestMaterialExpressionGraph Graph;
 		const auto Recipe = Durin::AssetForge::Builtins::MakePBRMaterialParameterDefinitions();
 		auto& Presentation = Graph.Presentation;
 		Presentation = {};
-		const auto Node = [&](Op Opcode, Type ValueType, std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}) {
+		const auto Node = [&](MIR::FInstruction Opcode, Type ValueType, std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}) {
 			auto& Expression = Graph.Add(Opcode, ValueType, std::move(Inputs), ParameterId, {}, Recipe);
 			Expression.Id = {0xf67a24b1, 0x4378491a, 6, static_cast<uint32>(Graph.Expressions.size())};
 			return FMaterialExpressionInput{&Expression};
@@ -49,7 +49,7 @@ namespace Durin::Testing
 				const auto Id = Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(Role, Kind);
 				const auto Definition = std::ranges::find(Recipe, Id, &FMaterialParameterDefinition::Id);
 				require(Definition != Recipe.end());
-				const auto Link = Node(ValueType == Type::Texture2D ? Op::TextureParameter : Op::Parameter, ValueType, {}, Id);
+				const auto Link = Node(ValueType == Type::Texture2D ? MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}} : MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, ValueType, {}, Id);
 				Presentation.Nodes.push_back({Link.GetExpressionId(), Column * 320, static_cast<int32>(I) * 600 + Row * 130});
 				return Link;
 			};
@@ -58,24 +58,24 @@ namespace Durin::Testing
 			const auto Scale = Parameter(ParameterKind::UVScale, Type::Float2, -2, 1);
 			const auto Offset = Parameter(ParameterKind::UVOffset, Type::Float2, -2, 2);
 			const auto Rotation = Parameter(ParameterKind::UVRotation, Type::Float, -2, 3);
-			const auto Coordinates = Node(Op::TextureCoordinates, Type::Float2, {Channel});
-			const auto Scaled = Node(Op::Multiply, Type::Float2, {Coordinates, Scale});
-			const auto Sine = Node(Op::Sine, Type::Float, {Rotation});
-			const auto Cosine = Node(Op::Cosine, Type::Float, {Rotation});
+			const auto Coordinates = Node(MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, Type::Float2, {Channel});
+			const auto Scaled = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float2, {Coordinates, Scale});
+			const auto Sine = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, Type::Float, {Rotation});
+			const auto Cosine = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, Type::Float, {Rotation});
 			const auto Swizzle = [&](uint8 Component) {
-				const auto Link = Node(Op::Swizzle, Type::Float, {Scaled});
+				const auto Link = Node(MIR::FInstruction{MIR::FSwizzle{}}, Type::Float, {Scaled});
 				Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels({Component == 0, Component == 1, Component == 2, Component == 3});
 				return Link;
 			};
 			const auto U = Swizzle(0), V = Swizzle(1);
-			const auto X = Node(Op::Subtract, Type::Float, {
-				Node(Op::Multiply, Type::Float, {Cosine, U}), Node(Op::Multiply, Type::Float, {Sine, V})});
-			const auto Y = Node(Op::Add, Type::Float, {
-				Node(Op::Multiply, Type::Float, {Sine, U}), Node(Op::Multiply, Type::Float, {Cosine, V})});
-			const auto UV = Node(Op::Add, Type::Float2, {Node(Op::MakeFloat2, Type::Float2, {X, Y}), Offset});
+			const auto X = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, Type::Float, {
+				Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float, {Cosine, U}), Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float, {Sine, V})});
+			const auto Y = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float, {
+				Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float, {Sine, U}), Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Type::Float, {Cosine, V})});
+			const auto UV = Node(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float2, {Node(MIR::FInstruction{MIR::EComposite::MakeFloat2}, Type::Float2, {X, Y}), Offset});
 			Presentation.Nodes.push_back({UV.GetExpressionId(), -320, static_cast<int32>(I) * 600});
 			const auto TextureId = Durin::AssetForge::Builtins::GetMaterialSurfaceParameterId(Role, ParameterKind::Texture);
-			auto Sample = Node(Op::TextureSampleParameter2D, Type::Float4, {UV}, TextureId);
+			auto Sample = Node(MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, Type::Float4, {UV}, TextureId);
 			Presentation.Nodes.push_back({Sample.GetExpressionId(), 0, static_cast<int32>(I) * 600});
 			Sample.OutputIndex = Channels[I];
 			if (I == 1)
@@ -86,7 +86,7 @@ namespace Durin::Testing
 				Presentation.Nodes.push_back({Sample.GetExpressionId(), 320, static_cast<int32>(I) * 600 + 150});
 			}
 			const auto FirstCompositionNode = Graph.Expressions.size();
-			*OutputLinks[I] = Node(I == 1 ? Op::BlendNormalsRNM : I == 5 ? Op::Add : Op::Multiply,
+			*OutputLinks[I] = Node(I == 1 ? MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}} : I == 5 ? MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}} : MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				GetMaterialSurfaceOutputType(Role), {Factor, Sample});
 			for (size_t N = FirstCompositionNode; N < Graph.Expressions.size(); ++N)
 				Presentation.Nodes.push_back({Graph.Expressions[N]->Id,

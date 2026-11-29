@@ -40,11 +40,11 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	DMaterial* Base = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	Testing::FTestMaterialExpressionGraph Graph;
-	auto& Detail = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
+	auto& Detail = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Detail);
 	ASSERT_TRUE(Declaration);
 	Declaration->Name = "UsePackageDetail";
-	auto& Branch = Graph.Add(EMaterialProgramOpcode::StaticSwitch, EMaterialProgramValueType::Float,
+	auto& Branch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, EMaterialProgramValueType::Float,
 		{Testing::MakeLink(Detail)}, {}, {});
 	auto* SwitchNode = Cast<DMaterialExpressionStaticSwitch>(&Branch);
 	ASSERT_TRUE(SwitchNode);
@@ -517,13 +517,13 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	Durin::FGuid SwitchId;
 	{
 		auto Graph = Durin::Testing::MakePBRMaterialExpressionsForTest();
-		auto& Node = Graph.Add(Durin::EMaterialProgramOpcode::StaticBool,
+		auto& Node = Graph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticBool},
 			Durin::EMaterialProgramValueType::StaticBool, {}, {}, {});
 		auto* Switch = Durin::Cast<Durin::DMaterialExpressionStaticBool>(&Node);
 		ASSERT_TRUE(Switch);
 		Switch->Name = "CookDetail";
 		SwitchId = Switch->DeclarationId;
-		auto& BranchNode = Graph.Add(Durin::EMaterialProgramOpcode::StaticSwitch,
+		auto& BranchNode = Graph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticSwitch},
 			Durin::EMaterialProgramValueType::Float, {}, {}, {});
 		auto* Branch = Durin::Cast<Durin::DMaterialExpressionStaticSwitch>(&BranchNode);
 		ASSERT_TRUE(Branch);
@@ -807,29 +807,29 @@ TEST(FDefaultMaterialCookTests, CustomLayoutAndSamplingSurvivePackageCookAndGrap
 	Texture.Value.GetTexture().SamplerState.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
 	Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Tint, Texture};
-	auto Add = [&](EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type, FGuid Id = {},
+	auto Add = [&](MIR::FInstruction Opcode, EMaterialProgramValueType Type, FGuid Id = {},
 		std::vector<FMaterialExpressionInput> Inputs = {}) {
 		return Testing::MakeLink(Graph.Add(Opcode, Type, std::move(Inputs), Id, {}, Definitions));
 	};
-	const auto TintNode = Add(EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float4, Tint.Id);
-	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float3, {}, {TintNode});
-	const auto TextureNode = Add(EMaterialProgramOpcode::TextureParameter, EMaterialProgramValueType::Texture2D, Texture.Id);
-	const auto MeshUV = Add(EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2);
-	const auto UV = Add(EMaterialProgramOpcode::VertexInterpolator, EMaterialProgramValueType::Float2, {}, {MeshUV});
+	const auto TintNode = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float4, Tint.Id);
+	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float3, {}, {TintNode});
+	const auto TextureNode = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, EMaterialProgramValueType::Texture2D, Texture.Id);
+	const auto MeshUV = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2);
+	const auto UV = Add(MIR::FInstruction{MIR::FVertexInterpolator{}}, EMaterialProgramValueType::Float2, {}, {MeshUV});
 	auto* PrimitiveData = NewObject<DMaterialExpressionPrimitiveCustomData>(nullptr, NAME_None);
 	PrimitiveData->Id = FGuid::NewGuid();
 	PrimitiveData->ResultType = EMaterialProgramValueType::Float3;
 	PrimitiveData->DataIndex = 29;
 	Graph.Expressions.emplace_back(PrimitiveData);
 	Graph.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset) = Testing::MakeLink(*PrimitiveData);
-	const auto Sample = Add(EMaterialProgramOpcode::TextureSample2D, EMaterialProgramValueType::Float4, {}, {TextureNode, UV});
-	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float3, {}, {Sample});
+	const auto Sample = Add(MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4, {}, {TextureNode, UV});
+	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float3, {}, {Sample});
 	auto* InstanceData = NewObject<DMaterialExpressionInstanceCustomData>(nullptr, NAME_None);
 	InstanceData->Id = FGuid::NewGuid();
 	InstanceData->ResultType = EMaterialProgramValueType::Float3;
 	InstanceData->DataIndex = 3;
 	Graph.Expressions.emplace_back(InstanceData);
-	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(EMaterialProgramOpcode::Multiply, EMaterialProgramValueType::Float3,
+	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float3,
 		{}, {Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor).Connection, Testing::MakeLink(*InstanceData)});
 	ASSERT_TRUE(Graph.Apply(*Source));
 	ASSERT_NE(Source->GetAcceptedCompiledProgram(), nullptr);

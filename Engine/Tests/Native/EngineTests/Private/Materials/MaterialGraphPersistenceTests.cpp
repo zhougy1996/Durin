@@ -333,7 +333,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Asset));
 		const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f);
-		const auto OneMinus = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::OneMinus);
+		const auto OneMinus = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}});
 		ASSERT_TRUE(Scalar);
 		ASSERT_TRUE(OneMinus);
 		const FMaterialProgramLink Link{Scalar.value()};

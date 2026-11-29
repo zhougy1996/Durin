@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionCollectionParameter.gen.h"
 
@@ -21,7 +21,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::CollectionParameter, .Name = "Collection Parameter",
+			return {.Instruction = MIR::FInstruction{MIR::FCollectionParameter{}}, .Name = "Collection Parameter",
 				.Description = "Reads a numeric value from a material parameter collection in the current world.",
 				.Category = "Parameters", .bRequiresAsset = true, .bHasInstanceShape = true};
 		}

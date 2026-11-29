@@ -70,7 +70,7 @@ namespace Durin
 			for (const auto& Node : Debug->IR.Nodes)
 			{
 				Bytes += Node.Inputs.capacity() * sizeof(uint32);
-				if (const auto* Name = std::get_if<std::string>(&Node.Payload)) Bytes += Name->capacity();
+				if (const auto* Name = Node.GetParameterName()) Bytes += Name->capacity();
 			}
 			return Bytes;
 		}

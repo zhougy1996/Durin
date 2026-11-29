@@ -6,7 +6,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionMaterialAttributes.gen.h"
 
@@ -54,7 +54,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::MakeMaterialAttributes, .Name = "Make Material Attributes",
+			return {.Instruction = MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, .Name = "Make Material Attributes",
 				.Description = "Constructs typed material attributes using the shared property definitions.",
 				.Category = "Surface", .FixedOutputType = EMaterialProgramValueType::MaterialAttributes};
 		}
@@ -100,7 +100,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::GetMaterialAttributes, .Name = "Get Material Attributes",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::GetMaterialAttributes}, .Name = "Get Material Attributes",
 				.Description = "Reads selected typed material attributes.",
 				.Category = "Surface", .bHasInstanceShape = true};
 		}
@@ -176,7 +176,7 @@ namespace Durin
 #endif
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::SetMaterialAttributes, .Name = "Set Material Attributes",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::SetMaterialAttributes}, .Name = "Set Material Attributes",
 				.Description = "Overrides connected attributes on the incoming surface. An open surface input uses the material attribute defaults.",
 				.Category = "Surface",
 				.FixedOutputType = EMaterialProgramValueType::MaterialAttributes, .bHasInstanceShape = true};
@@ -193,7 +193,7 @@ namespace Durin
 			if (!Definition || !std::ranges::contains(Attributes, Definition->AttributeID, &FMaterialExpressionAttributeBinding::AttributeID))
 				return {};
 			return {.Name = Definition->Name, .Type = GetMaterialSurfaceOutputType(Property),
-				.bAllowImplicitCast = MaterialInputAllowsValidCast(EMaterialProgramOpcode::MakeMaterialAttributes, static_cast<uint32>(Property))};
+				.bAllowImplicitCast = MaterialInputAllowsValidCast(MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, static_cast<uint32>(Property))};
 		}
 
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
@@ -218,7 +218,7 @@ namespace Durin
 		FMaterialNumericInput Alpha;
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::BlendMaterialAttributes, .Name = "Blend Material Attributes",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::BlendMaterialAttributes}, .Name = "Blend Material Attributes",
 				.Description = "Blends numeric attributes and safely normalizes blended normals.",
 				.Category = "Surface", .FixedOutputType = EMaterialProgramValueType::MaterialAttributes};
 		}

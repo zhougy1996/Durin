@@ -135,36 +135,108 @@ namespace
 		{
 			auto A = [&](uint32 I) -> FVector4f { return V.at(N.Inputs.at(I)); };
 			FVector4f R(0);
-			switch (N.Opcode)
+			do
 			{
-			case EMaterialProgramOpcode::Constant: { const auto C = N.GetLiteral(); R = {C.X, C.Y, C.Z, C.W}; break; }
-			case EMaterialProgramOpcode::UVChannel: R = {float(P.x), float(P.y), 0, 0}; break;
-			case EMaterialProgramOpcode::WorldPosition: R = {float(P.x), float(P.y), float(S.Elevation), 1}; break;
-			case EMaterialProgramOpcode::TransformPosition: R = A(0); break; // Identity view for the reference sample.
-			case EMaterialProgramOpcode::Saturate: R.x = std::clamp(A(0).x, 0.f, 1.f); break;
-			case EMaterialProgramOpcode::Lerp: R.x = std::lerp(A(0).x, A(1).x, A(2).x); break;
-			case EMaterialProgramOpcode::Time: R.x = float(Time); break;
-			case EMaterialProgramOpcode::InstanceCustomData: R.x = Instance.at(std::get<MIR::FCustomDataRead>(N.Payload).Index); break;
-			case EMaterialProgramOpcode::PrimitiveCustomData: R.x = Parameters.at(std::get<MIR::FCustomDataRead>(N.Payload).Index); break;
-			case EMaterialProgramOpcode::Swizzle: { const auto Sw = N.GetSwizzle(); for (uint8 I = 0; I < Sw.Length; ++I) R[I] = A(0)[Sw.Components[I]]; break; }
-			case EMaterialProgramOpcode::Splat3: R = FVector4f(A(0).x); break;
-			case EMaterialProgramOpcode::MakeFloat3: R = {A(0).x, A(1).x, A(2).x, 0}; break;
-			case EMaterialProgramOpcode::Multiply: R = A(0) * A(1); break;
-			case EMaterialProgramOpcode::Divide: R.x = A(0).x / A(1).x; break;
-			case EMaterialProgramOpcode::Add: R = A(0) + A(1); break;
-			case EMaterialProgramOpcode::Subtract: R = A(0) - A(1); break;
-			case EMaterialProgramOpcode::Sqrt: R.x = std::sqrt(A(0).x); break;
-			case EMaterialProgramOpcode::Sine: R.x = std::sin(A(0).x); break;
-			case EMaterialProgramOpcode::Cosine: R.x = std::cos(A(0).x); break;
-			case EMaterialProgramOpcode::Cross: R = FVector4f(Math::Cross(FVector3f(A(0)), FVector3f(A(1))), 0); break;
-			case EMaterialProgramOpcode::Normalize: R = FVector4f(Math::Normalize(FVector3f(A(0))), 0); break;
-			case EMaterialProgramOpcode::TransformDirection: R = A(0); break; // Identity component transform in this comparison.
-			case EMaterialProgramOpcode::DecodeNormalRG: {
-				const auto XY = FVector2f(A(0)) * 2.f - FVector2f(1);
-				R = FVector4f(XY, std::sqrt(std::max(0.f, 1.f - Math::Dot(XY, XY))), 0); break;
-			}
-			default: throw std::runtime_error("Unhandled Water material operation in independent evaluator.");
-			}
+				if (MIR::Matches(N.GetInstruction(), MIR::FConstant{}))
+				{
+					{ const auto C = N.GetLiteral(); R = {C.X, C.Y, C.Z, C.W}; break; }
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EExternal::UVChannel))
+				{
+					R = {float(P.x), float(P.y), 0, 0}; break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EExternal::WorldPosition))
+				{
+					R = {float(P.x), float(P.y), float(S.Elevation), 1}; break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::ETransform::TransformPosition))
+				{
+					R = A(0); break; // Identity view for the reference sample.
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Saturate))
+				{
+					R.x = std::clamp(A(0).x, 0.f, 1.f); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Lerp))
+				{
+					R.x = std::lerp(A(0).x, A(1).x, A(2).x); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EExternal::Time))
+				{
+					R.x = float(Time); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::ECustomData::InstanceCustomData))
+				{
+					R.x = Instance.at(std::get<MIR::FCustomDataRead>(N.Instruction).Index); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::ECustomData::PrimitiveCustomData))
+				{
+					R.x = Parameters.at(std::get<MIR::FCustomDataRead>(N.Instruction).Index); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::FSwizzle{}))
+				{
+					{ const auto Sw = N.GetSwizzle(); for (uint8 I = 0; I < Sw.Length; ++I) R[I] = A(0)[Sw.Components[I]]; break; }
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EComposite::Splat3))
+				{
+					R = FVector4f(A(0).x); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EComposite::MakeFloat3))
+				{
+					R = {A(0).x, A(1).x, A(2).x, 0}; break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Multiply))
+				{
+					R = A(0) * A(1); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Divide))
+				{
+					R.x = A(0).x / A(1).x; break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Add))
+				{
+					R = A(0) + A(1); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Subtract))
+				{
+					R = A(0) - A(1); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Sqrt))
+				{
+					R.x = std::sqrt(A(0).x); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Sine))
+				{
+					R.x = std::sin(A(0).x); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Cosine))
+				{
+					R.x = std::cos(A(0).x); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Cross))
+				{
+					R = FVector4f(Math::Cross(FVector3f(A(0)), FVector3f(A(1))), 0); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Normalize))
+				{
+					R = FVector4f(Math::Normalize(FVector3f(A(0))), 0); break;
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::ETransform::TransformDirection))
+				{
+					R = A(0); break; // Identity component transform in this comparison.
+				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::DecodeNormalRG))
+				{
+					{
+					const auto XY = FVector2f(A(0)) * 2.f - FVector2f(1);
+					R = FVector4f(XY, std::sqrt(std::max(0.f, 1.f - Math::Dot(XY, XY))), 0); break;
+					}
+				}
+				else
+				{
+					throw std::runtime_error("Unhandled Water material operation in independent evaluator.");
+				}
+			} while (false);
 			V.push_back(R);
 		}
 		const auto Offset = FVector3(V.at(Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex));

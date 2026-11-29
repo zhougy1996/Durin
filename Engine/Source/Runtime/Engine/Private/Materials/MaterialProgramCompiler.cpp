@@ -1,3 +1,4 @@
+#include "MaterialInstructionEncoding.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/Material.h"
@@ -61,14 +62,14 @@ namespace Durin
 
 		inline constexpr uint32 MaterialProgramIdentitySchemaVersion = 10;
 
-		auto IsCommutative(EMaterialProgramOpcode Opcode) -> bool
+		auto IsCommutative(const MIR::FInstruction& Opcode) -> bool
 		{
-			return Opcode == EMaterialProgramOpcode::Add
-				|| Opcode == EMaterialProgramOpcode::Multiply
-				|| Opcode == EMaterialProgramOpcode::Minimum
-				|| Opcode == EMaterialProgramOpcode::Maximum
-				|| Opcode == EMaterialProgramOpcode::Dot
-				|| Opcode == EMaterialProgramOpcode::Distance;
+			return MIR::Matches(Opcode, MIR::EOperator::Add)
+				|| MIR::Matches(Opcode, MIR::EOperator::Multiply)
+				|| MIR::Matches(Opcode, MIR::EOperator::Minimum)
+				|| MIR::Matches(Opcode, MIR::EOperator::Maximum)
+				|| MIR::Matches(Opcode, MIR::EOperator::Dot)
+				|| MIR::Matches(Opcode, MIR::EOperator::Distance);
 		}
 
 		template <typename TValue>
@@ -124,7 +125,7 @@ namespace Durin
 			FByteBuffer& Bytes,
 			const MIR::FNode& Node) -> void
 		{
-			AppendLittleEndian(Bytes, Node.Opcode);
+			AppendLittleEndian(Bytes, MaterialBuildPrivate::EncodeInstruction(Node.Instruction));
 			AppendLittleEndian(Bytes, Node.ResultType);
 			AppendLittleEndian(Bytes, Node.LegalStages);
 			AppendLittleEndian(Bytes, Node.SpatialKind);
@@ -133,7 +134,7 @@ namespace Durin
 			AppendLittleEndian(Bytes, static_cast<uint32>(Node.Inputs.size()));
 			for (uint32 Input : Node.Inputs) AppendLittleEndian(Bytes, Input);
 			AppendLiteral(Bytes, Node.GetLiteral());
-			const auto* Name = std::get_if<std::string>(&Node.Payload);
+			const auto* Name = Node.GetParameterName();
 			AppendLittleEndian(Bytes, static_cast<uint32>(Name ? Name->size() : 0));
 			if (Name) for (const char Ch : *Name) Bytes.push_back(static_cast<std::byte>(Ch));
 			AppendLittleEndian(Bytes, Node.GetSwizzle().Length);
@@ -146,9 +147,9 @@ namespace Durin
 			AppendLittleEndian(Bytes, Node.GetTransform().Source);
 			AppendLittleEndian(Bytes, Node.GetTransform().Destination);
 			AppendLittleEndian(Bytes, Node.GetTextureReadMode());
-			if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Payload))
+			if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Instruction))
 			{ AppendLittleEndian(Bytes, Read->SceneTextureId); AppendLittleEndian(Bytes, Read->Filter); }
-			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Payload))
+			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
 				AppendLittleEndian(Bytes, Read->Index);
 		}
 
@@ -518,18 +519,18 @@ namespace Durin
 		// Immediates outside the selected width cannot affect code identity.
 		for (auto& Node : Nodes)
 		{
-			if (Node.Opcode == EMaterialProgramOpcode::Constant)
+			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
 			{
 				auto Literal = Node.GetLiteral();
 				const std::array Components{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
 				for (uint32 Index = static_cast<uint32>(Node.ResultType) + 1; Index < 4; ++Index) *Components[Index] = 0.f;
-				Node.Payload = Literal;
+				std::get<MIR::FConstant>(Node.Instruction).Literal = Literal;
 			}
-			if (Node.Opcode == EMaterialProgramOpcode::Swizzle)
+			if (MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
 			{
 				auto Swizzle = Node.GetSwizzle();
 				for (uint32 Index = Swizzle.Length; Index < 4; ++Index) Swizzle.Components[Index] = 0;
-				Node.Payload = Swizzle;
+				Node.Instruction = Swizzle;
 			}
 		}
 		struct FStructuralKey
@@ -562,7 +563,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Count; ++Index)
 		{
 			Keys[Index].Inputs = Nodes[Index].Inputs;
-			if (IsCommutative(Nodes[Index].Opcode) && Keys[Index].Inputs.size() == 2
+			if (IsCommutative(Nodes[Index].GetInstruction()) && Keys[Index].Inputs.size() == 2
 				&& Compare(Keys[Index].Inputs[1], Keys[Index].Inputs[0]) < 0)
 			{
 				std::swap(Keys[Index].Inputs[0], Keys[Index].Inputs[1]);
@@ -650,14 +651,14 @@ namespace Durin
 			}
 		std::ranges::stable_sort(Result.Sources, {}, &MIR::FSource::ExpressionIndex);
 		for (const auto& Node : IR.Nodes)
-			if (Node.Opcode == EMaterialProgramOpcode::Parameter || Node.Opcode == EMaterialProgramOpcode::TextureParameter)
+			if (MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter))
 			{
 				const auto Parameter = std::ranges::find(Input.Parameters, Node.GetParameterId(), &FMaterialCompilerParameterDeclaration::Id);
 				if (!std::ranges::contains(Result.ActiveParameters, Parameter->Id, &FMaterialCompilerParameterDeclaration::Id))
 					Result.ActiveParameters.push_back(*Parameter);
 			}
 		for (const auto& Node : IR.Nodes)
-			if (Node.Opcode == EMaterialProgramOpcode::CollectionParameter)
+			if (MIR::Matches(Node.GetInstruction(), MIR::FCollectionParameter{}))
 			{
 				const auto Reference = Node.GetCollectionParameter();
 				const auto Collection = std::ranges::find(Input.Collections,
@@ -734,11 +735,12 @@ namespace Durin
 		AppendLittleEndian(OutBytes, static_cast<uint32>(IR.Nodes.size()));
 		for (const MIR::FNode& Node : IR.Nodes)
 		{
-			if (!Node.HasValidPayload()
+			if (!Node.HasValidInstruction()
+				|| MaterialBuildPrivate::EncodeInstruction(Node.Instruction) == MaterialBuildPrivate::InvalidInstructionNumber
 				|| !IsValidMaterialValueSemantics(Node.GetSemantics()))
 			{
 				OutBytes.clear();
-				return std::unexpected("Material IR opcode and immediate payload do not agree.");
+				return std::unexpected("Material IR contains an invalid instruction or value semantics.");
 			}
 			AppendIRNode(OutBytes, Node);
 		}

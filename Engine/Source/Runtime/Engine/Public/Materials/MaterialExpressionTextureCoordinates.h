@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionTextureCoordinates.gen.h"
 
@@ -20,7 +20,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::TextureCoordinates, .Name = "Texture Coordinates",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, .Name = "Texture Coordinates",
 				.Description = "Reads a mesh UV channel as Float2. Apply transforms with upstream math nodes.",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float2,
 				.SearchKeywords = "UV Channel UVChannel"};

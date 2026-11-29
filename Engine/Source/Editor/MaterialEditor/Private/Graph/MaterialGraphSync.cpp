@@ -84,7 +84,7 @@ namespace Durin::MaterialEditor
 				: Cast<DMaterialFunction>(Asset)->GetExpressionCollection().Expressions;
 			const bool HadCall = std::ranges::any_of(Nodes, [&](const auto& Node) {
 				const auto& Info = Node->GetView().Node;
-				return ChangedOutputs.contains(Info.Id) && Info.Opcode == EMaterialProgramOpcode::FunctionCall;
+				return ChangedOutputs.contains(Info.Id) && MIR::Matches(Info.Instruction, MIR::EAuthoring::FunctionCall);
 			});
 			if (HadCall || std::ranges::any_of(Expressions, [&](const auto& Expression) {
 				return ChangedOutputs.contains(Expression->Id) && Cast<DMaterialExpressionFunctionCall>(Expression.Get());

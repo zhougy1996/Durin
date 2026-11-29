@@ -2,6 +2,8 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Misc/UnifiedError.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionDescription.h"
+#include "Materials/MaterialExpressionVector.h"
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Transactions/Transaction.h"
 #include "Graph/MaterialGraphCreationShortcuts.h"
@@ -18,15 +20,16 @@ namespace Durin::MaterialEditor
 		auto FormatInputSignature(const FMaterialGraphCatalogEntry& Entry) -> std::string
 		{
 			std::string Result;
+			const auto* Shape = FindMaterialExpressionAuthoringShape(Entry.ExpressionClass, Entry.ResultType);
 			for (size_t Index = 0; Index < Entry.AcceptedInputTypes.size(); ++Index)
 			{
 				if (!Result.empty()) Result += ", ";
 				Result += Index < Entry.InputNames.size()
 					? Entry.InputNames[Index] : std::format("Input {}", Index + 1);
 				Result += ": ";
-				if (Entry.Opcode && MaterialNumericInputAllowsScalarBroadcast(*Entry.Opcode, static_cast<uint32>(Index)))
+				if (Shape && Index < MaterialProgramMaxNodeInputCount && (Shape->ScalarBroadcastInputs & (1u << Index)))
 				{
-					Result += Entry.Opcode == EMaterialProgramOpcode::Normalize ? "Vector (automatic)" : "Numeric (automatic)";
+					Result += Entry.ExpressionClass == DMaterialExpressionNormalize::StaticClass() ? "Vector (automatic)" : "Numeric (automatic)";
 					continue;
 				}
 				for (size_t TypeIndex = 0;
@@ -229,7 +232,7 @@ namespace Durin::MaterialEditor
 				}
 				ImGui::PushID(static_cast<int>(EntryIndex));
 				const std::string Label = !Entry ? Action.Name
-					: Entry->IsAdaptiveNumeric() || Entry->Opcode == EMaterialProgramOpcode::AppendVector || Entry->Opcode == EMaterialProgramOpcode::Swizzle
+					: Entry->IsAdaptiveNumeric() || Entry->ExpressionClass == DMaterialExpressionAppendVector::StaticClass() || Entry->ExpressionClass == DMaterialExpressionComponentMask::StaticClass()
 					? std::format("{}  {}", Action.Name, GetCreationShortcutHint(*Entry))
 					: std::format("{}  ({})  {}", Action.Name, GetProgramTypeName(Entry->ResultType), GetCreationShortcutHint(*Entry));
 				if (ImGui::Selectable(Label.c_str(),

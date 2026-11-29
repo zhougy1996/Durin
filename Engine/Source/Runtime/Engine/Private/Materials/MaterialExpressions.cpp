@@ -286,34 +286,34 @@ namespace Durin
 	{
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AttributeIDs.push_back(Definition.AttributeID);
 	}
-	auto GetMaterialNumericInputFallback(EMaterialProgramOpcode Opcode,
+	auto GetMaterialNumericInputFallback(MIR::FInstruction Opcode,
 		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>
 	{
-		if (Opcode == EMaterialProgramOpcode::TextureCoordinates) Opcode = EMaterialProgramOpcode::UVChannel;
+		if (MIR::Matches(Opcode, MIR::EAuthoring::TextureCoordinates)) Opcode = MIR::FInstruction{MIR::EExternal::UVChannel};
 
-		if (Opcode == EMaterialProgramOpcode::BlendMaterialAttributes && Slot == 2) return {.5f};
+		if (MIR::Matches(Opcode, MIR::EAuthoring::BlendMaterialAttributes) && Slot == 2) return {.5f};
 		if (IsMaterialSamplingNode(Opcode))
 		{
-			const bool Cube = Opcode == EMaterialProgramOpcode::TextureSampleCube || Opcode == EMaterialProgramOpcode::TextureSampleParameterCube;
-			const uint32 FirstOptional = Opcode == EMaterialProgramOpcode::TextureSample2D || Opcode == EMaterialProgramOpcode::TextureSampleCube ? 2 : 1;
+			const bool Cube = MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube) || MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube);
+			const uint32 FirstOptional = MIR::Matches(Opcode, MIR::ETexture::TextureSample2D) || MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube) ? 2 : 1;
 			if (Cube && Slot + 1 == FirstOptional) return {1.f,0.f,0.f};
 			if (Slot >= FirstOptional && Slot <= FirstOptional + 2)
 				return std::vector<float>(Slot == FirstOptional ? 1 : Cube ? 3 : 2, 0.f);
 		}
 		const auto Signature = GetMaterialProgramNodeSignature(Opcode, Type);
 		if (!Signature || Slot >= Signature->InputCount) return {};
-		if (Opcode == EMaterialProgramOpcode::MakeMaterialAttributes) return {}; // Connection-only pins.
+		if (MIR::Matches(Opcode, MIR::FMakeMaterialAttributes{})) return {}; // Connection-only pins.
 		const auto& Accepted = Signature->Inputs[Slot];
 		if (Accepted.empty() || Accepted.front() > EMaterialProgramValueType::Float4) return {};
-		if (Opcode == EMaterialProgramOpcode::Swizzle) return std::vector<float>(static_cast<uint32>(Type) + 1, 0.f);
+		if (MIR::Matches(Opcode, MIR::FSwizzle{})) return std::vector<float>(static_cast<uint32>(Type) + 1, 0.f);
 		const auto Width = IsMaterialAdaptiveNumeric(Opcode)
-			&& !(Opcode == EMaterialProgramOpcode::Lerp && Slot == 2)
+			&& !(MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2)
 			? static_cast<uint32>(Type) + 1 : static_cast<uint32>(Accepted.front()) + 1;
 		float Value = 0.f;
-		if (((Opcode == EMaterialProgramOpcode::Multiply || Opcode == EMaterialProgramOpcode::Divide) && Slot == 1)
-			|| (Opcode == EMaterialProgramOpcode::Clamp && Slot == 2)
-			|| (Opcode == EMaterialProgramOpcode::SmoothStep && Slot == 1)) Value = 1.f;
-		if (Opcode == EMaterialProgramOpcode::Lerp) Value = Slot == 1 ? 1.f : Slot == 2 ? .5f : 0.f;
+		if (((MIR::Matches(Opcode, MIR::EOperator::Multiply) || MIR::Matches(Opcode, MIR::EOperator::Divide)) && Slot == 1)
+			|| (MIR::Matches(Opcode, MIR::EOperator::Clamp) && Slot == 2)
+			|| (MIR::Matches(Opcode, MIR::EOperator::SmoothStep) && Slot == 1)) Value = 1.f;
+		if (MIR::Matches(Opcode, MIR::EOperator::Lerp)) Value = Slot == 1 ? 1.f : Slot == 2 ? .5f : 0.f;
 		return std::vector<float>(Width, Value);
 	}
 

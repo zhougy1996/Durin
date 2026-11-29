@@ -116,17 +116,17 @@ namespace Durin::MIR
 		return Builder.CollectionParameter(Collection, ParameterId);
 	}
 
-	auto FEmitter::Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+	auto FEmitter::Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
 		std::initializer_list<FMaterialNumericInputView> Inputs) -> uint32
 	{
-		return Builder.Numeric(Opcode, Type, Inputs);
+		return Builder.Numeric(std::move(Instruction), Type, Inputs);
 	}
 
-	auto FEmitter::Transform(EMaterialProgramOpcode Opcode,
+	auto FEmitter::Transform(ETransform Operation,
 		const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
 		EMaterialCoordinateSpace Destination) -> uint32
 	{
-		return Builder.Transform(Opcode, Input, Source, Destination);
+		return Builder.Transform(Operation, Input, Source, Destination);
 	}
 
 	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue
@@ -166,8 +166,8 @@ namespace Durin::MIR
 		const auto Index = *Value.GetIndex();
 		if (Index >= Builder.Result.IR.Nodes.size()) return false;
 		const auto& Node = GetNode(Index);
-		if (Node.Opcode != EMaterialProgramOpcode::TextureParameter) return false;
-		const auto Usage = Builder.Shared->TextureUsages.find(FName(std::get<std::string>(Node.Payload)));
+		if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) return false;
+		const auto Usage = Builder.Shared->TextureUsages.find(FName(std::get<FParameter>(Node.Instruction).Name));
 		return Usage != Builder.Shared->TextureUsages.end() && Usage->second == ETextureUsage::Normal;
 	}
 

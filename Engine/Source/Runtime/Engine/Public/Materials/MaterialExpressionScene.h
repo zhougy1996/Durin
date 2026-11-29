@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionScene.gen.h"
 
@@ -19,7 +19,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::WorldPosition, .Name = "World Position",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::WorldPosition}, .Name = "World Position",
 				.Description = "Surface position relative to the current view origin (Float3).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -35,7 +35,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Time, .Name = "Time",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::Time}, .Name = "Time",
 				.Description = "Elapsed real time in seconds (Float), updated every rendered view.",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float};
 		}
@@ -51,7 +51,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::CameraPosition, .Name = "Camera Position",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::CameraPosition}, .Name = "Camera Position",
 				.Description = "Active pass camera position in translated world space; zero at the view origin (Float3).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -67,7 +67,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::CameraVector, .Name = "Camera Vector",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::CameraVector}, .Name = "Camera Vector",
 				.Description = "Direction from the fragment to the active pass camera (Float3).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -83,7 +83,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::ProceduralSkyRadiance, .Name = "Procedural Sky Radiance",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::ProceduralSkyRadiance}, .Name = "Procedural Sky Radiance",
 				.Description = "Linear RGB radiance of the active analytic sky background. Returns black outside that background.",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -99,7 +99,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::ObjectPosition, .Name = "Object Position",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::ObjectPosition}, .Name = "Object Position",
 				.Description = "Render primitive bounds center relative to the current view origin (Float3).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -115,7 +115,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::VertexNormal, .Name = "Vertex Normal",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::VertexNormal}, .Name = "Vertex Normal",
 				.Description = "Post-vertex-factory world normal for vertex offsets or explicit interpolation.",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -131,7 +131,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::SceneTexture, .Name = "Scene Texture",
+			return {.Instruction = MIR::FInstruction{MIR::FSceneTextureRead{EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, MIR::ESceneTexture::SceneTexture}}, .Name = "Scene Texture",
 				.Description = "PostProcess-only logical scene input. Coordinates are viewport UV.",
 				.Category = "Scene", .FixedOutputType = EMaterialProgramValueType::Float4,
 				.SearchKeywords = "scene postprocess"};
@@ -161,7 +161,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::SceneDepth, .Name = "Scene Depth",
+			return {.Instruction = MIR::FInstruction{MIR::FSceneTextureRead{EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, MIR::ESceneTexture::SceneDepth}}, .Name = "Scene Depth",
 				.Description = "Point-sampled device depth, positive view depth and validity (Float3).",
 				.Category = "Scene", .FixedOutputType = EMaterialProgramValueType::Float3,
 				.SearchKeywords = "depth postprocess"};
@@ -186,7 +186,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::ScreenPosition, .Name = "Screen Position",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::ScreenPosition}, .Name = "Screen Position",
 				.Description = "Normalized position within the active pass viewport (Float2).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float2};
 		}
@@ -202,7 +202,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::ViewSize, .Name = "View Size",
+			return {.Instruction = MIR::FInstruction{MIR::EExternal::ViewSize}, .Name = "View Size",
 				.Description = "Active pass viewport size in pixels (Float2).",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float2};
 		}

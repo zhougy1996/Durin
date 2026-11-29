@@ -43,7 +43,7 @@ namespace Durin
 			std::function<void(uint32)> Visit = [&](uint32 Index) {
 				if (Visited[Index]) return;
 				Visited[Index] = true;
-				if (!Vertex && IR.Nodes[Index].Opcode == EMaterialProgramOpcode::VertexInterpolator) return;
+				if (!Vertex && MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
 				for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
 			};
 			for (const auto Property : Descriptor.GetRequiredProperties(Properties))
@@ -71,7 +71,7 @@ namespace Durin
 				std::vector<bool> Pixel(IR.Nodes.size());
 				std::function<void(uint32)> VisitPixel = [&](uint32 Index) {
 					if (Pixel[Index]) return; Pixel[Index] = true;
-					if (IR.Nodes[Index].Opcode == EMaterialProgramOpcode::VertexInterpolator) return;
+					if (MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
 					for (const auto Input : IR.Nodes[Index].Inputs) VisitPixel(Input);
 				};
 				for (const auto PixelEntry : Selected)
@@ -81,22 +81,22 @@ namespace Durin
 				for (const auto& Root : IR.CustomOutputRoots)
 					if (Root.bExpression) VisitPixel(Root.ExpressionIndex);
 				for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-					if (Pixel[Index] && IR.Nodes[Index].Opcode == EMaterialProgramOpcode::VertexInterpolator) Visit(Index);
+					if (Pixel[Index] && MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) Visit(Index);
 			}
 			MIR::FModule ContextIR; ContextIR.Domain = IR.Domain; ContextIR.Nodes.clear();
 			for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
 			{
 				if (!Visited[Index]) continue;
 				const auto& Node = IR.Nodes[Index]; ContextIR.Nodes.push_back(Node);
-				if (Node.Opcode == EMaterialProgramOpcode::SceneTexture || Node.Opcode == EMaterialProgramOpcode::SceneDepth)
+				if (MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneDepth))
 				{
 					const auto Read = Node.GetSceneTextureRead();
 					Requirements.SceneTextures.push_back({Read.SceneTextureId, Read.Filter, true});
 				}
-				if (Node.Opcode == EMaterialProgramOpcode::VertexInterpolator) Requirements.Interpolators.push_back(Node.GetSemantics());
-				if (Node.Opcode == EMaterialProgramOpcode::CollectionParameter)
+				if (MIR::Matches(Node.GetInstruction(), MIR::FVertexInterpolator{})) Requirements.Interpolators.push_back(Node.GetSemantics());
+				if (MIR::Matches(Node.GetInstruction(), MIR::FCollectionParameter{}))
 					Requirements.CollectionIDs.push_back(Node.GetCollectionParameter().CollectionId);
-				if (Node.Opcode != EMaterialProgramOpcode::Parameter && Node.Opcode != EMaterialProgramOpcode::TextureParameter) continue;
+				if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) && !MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) continue;
 				Requirements.ParameterIDs.push_back(Node.GetParameterId());
 				for (const auto& Field : Layout.Fields)
 					if (Field.ParameterId == Node.GetParameterId() && Field.Storage == EMaterialRenderFieldStorage::Resource)

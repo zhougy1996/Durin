@@ -564,32 +564,32 @@ namespace
 				FMaterialParameterValue::MakeScalar(2.0f))};
 		const FGuid RustAmountId = Definitions[5].Id;
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto Add = [&](EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+		auto Add = [&](MIR::FInstruction Opcode, EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}) {
 			return Testing::MakeLink(Graph.Add(Opcode, Type, std::move(Inputs), ParameterId, {}, Definitions));
 		};
 		auto Swizzle = [&](FMaterialExpressionInput Input,
 			EMaterialProgramValueType Type, std::initializer_list<uint8> Channels) {
-			const auto Result = Add(EMaterialProgramOpcode::Swizzle, Type, {Input});
+			const auto Result = Add(MIR::FInstruction{MIR::FSwizzle{}}, Type, {Input});
 			std::array<bool, 4> Selected{};
 			for (uint8 Channel : Channels) Selected.at(Channel) = true;
 			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels(Selected);
 			return Result;
 		};
-		const auto Channel = Add(EMaterialProgramOpcode::Constant,
+		const auto Channel = Add(MIR::FInstruction{MIR::FConstant{}},
 			EMaterialProgramValueType::Float);
-		const auto UV = Add(EMaterialProgramOpcode::UVChannel,
+		const auto UV = Add(MIR::FInstruction{MIR::EExternal::UVChannel},
 			EMaterialProgramValueType::Float2, {Channel});
-		const auto Tiling = Add(EMaterialProgramOpcode::Parameter,
+		const auto Tiling = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 			EMaterialProgramValueType::Float, {}, Definitions[6].Id);
-		const auto Tiling2 = Add(EMaterialProgramOpcode::Splat2,
+		const auto Tiling2 = Add(MIR::FInstruction{MIR::EComposite::Splat2},
 			EMaterialProgramValueType::Float2, {Tiling});
-		const auto ScaledUV = Add(EMaterialProgramOpcode::Multiply,
+		const auto ScaledUV = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 			EMaterialProgramValueType::Float2, {UV, Tiling2});
 		auto Sample = [&](size_t DefinitionIndex) {
-			const auto Parameter = Add(EMaterialProgramOpcode::TextureParameter,
+			const auto Parameter = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}},
 				EMaterialProgramValueType::Texture2D, {}, Definitions[DefinitionIndex].Id);
-			return Add(EMaterialProgramOpcode::TextureSample2D,
+			return Add(MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}},
 				EMaterialProgramValueType::Float4, {Parameter, ScaledUV});
 		};
 		const auto MetalColor = Swizzle(Sample(0), EMaterialProgramValueType::Float3, {0, 1, 2});
@@ -597,15 +597,15 @@ namespace
 		const auto RustColor = Swizzle(Sample(2), EMaterialProgramValueType::Float3, {0, 1, 2});
 		auto RustNormal = Sample(3); RustNormal.OutputIndex = 1;
 		const auto RustMask = Swizzle(Sample(4), EMaterialProgramValueType::Float, {0});
-		const auto Amount = Add(EMaterialProgramOpcode::Parameter,
+		const auto Amount = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 			EMaterialProgramValueType::Float, {}, RustAmountId);
-		const auto WeightedMask = Add(EMaterialProgramOpcode::Multiply,
+		const auto WeightedMask = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 			EMaterialProgramValueType::Float, {RustMask, Amount});
-		const auto Alpha = Add(EMaterialProgramOpcode::Saturate,
+		const auto Alpha = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}},
 			EMaterialProgramValueType::Float, {WeightedMask});
-		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(EMaterialProgramOpcode::Lerp,
+		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}},
 			EMaterialProgramValueType::Float3, {MetalColor, RustColor, Alpha});
-		Graph.Outputs.Get(EMaterialProperty::MP_Normal) = Add(EMaterialProgramOpcode::Lerp,
+		Graph.Outputs.Get(EMaterialProperty::MP_Normal) = Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}},
 			EMaterialProgramValueType::Float3, {MetalNormal, RustNormal, Alpha});
 		return {std::move(Definitions), std::move(Graph)};
 	}

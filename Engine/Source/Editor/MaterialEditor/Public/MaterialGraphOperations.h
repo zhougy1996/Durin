@@ -8,7 +8,7 @@
 
 #include "MaterialEditorAPI.h"
 #include "Transactions/Transaction.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin
@@ -101,15 +101,15 @@ namespace Durin::MaterialEditor
 		FMaterialFunctionValueConstraint Constraint;
 	};
 
-	// Class plus result type identifies an authored shape; Opcode carries operation semantics.
-	// Creation search selects exposed variants without treating MIR opcodes as registry keys.
+	// Class plus result type identifies an authored shape. The instruction
+	// describes its semantics for the editor.
 	struct FMaterialGraphCatalogEntry
 	{
 		std::string OperationName;
 		std::string Category;
 		std::string Description;
 		DClass* ExpressionClass = nullptr;
-		std::optional<EMaterialProgramOpcode> Opcode;
+		std::optional<MIR::FInstruction> Instruction;
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		std::vector<std::string> InputNames;
 		std::vector<std::vector<EMaterialProgramValueType>> AcceptedInputTypes;
@@ -117,7 +117,7 @@ namespace Durin::MaterialEditor
 		// allocate and normalize every searchable field.
 		std::array<std::string, 4> NormalizedSearchFields;
 
-		auto IsAdaptiveNumeric() const -> bool { return Opcode && IsMaterialAdaptiveNumeric(*Opcode); }
+		auto IsAdaptiveNumeric() const -> bool { return Instruction && IsMaterialAdaptiveNumeric(*Instruction); }
 	};
 
 	struct FMaterialGraphPortCreation
@@ -157,7 +157,8 @@ namespace Durin::MaterialEditor
 	{
 		FGuid Id;
 		bool bMaterialOutput = false;
-		std::optional<EMaterialProgramOpcode> Opcode;
+		const DClass* ExpressionClass = nullptr;
+		std::optional<MIR::FInstruction> Instruction;
 		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 		std::variant<std::monostate, FMaterialParameterValue, FMaterialGraphParameterInfo,
 			FMaterialGraphSampleInfo> Data;
@@ -169,8 +170,8 @@ namespace Durin::MaterialEditor
 		}
 		auto IsSampleUVInput(uint32 Index) const -> bool
 		{
-			return (Opcode == EMaterialProgramOpcode::TextureSample2D && Index == 1)
-				|| (Opcode == EMaterialProgramOpcode::TextureSampleParameter2D && Index == 0);
+			return (MIR::Matches(Instruction, MIR::ETexture::TextureSample2D) && Index == 1)
+				|| (MIR::Matches(Instruction, MIR::EAuthoring::TextureSampleParameter2D) && Index == 0);
 		}
 		MATERIALEDITOR_API auto GetConstantLiteral() const -> FMaterialProgramLiteral;
 	};

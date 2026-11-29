@@ -13,26 +13,25 @@ namespace Durin::MaterialEditor
 	inline auto IsHeaderOnlyGraphNode(const FMaterialGraphNodeView& Node) -> bool
 	{
 		return !Node.Node.bMaterialOutput && Node.Inputs.empty() && Node.Outputs.size() <= 1
-			&& (Node.Node.Opcode == EMaterialProgramOpcode::Constant
-			|| Node.Node.Opcode == EMaterialProgramOpcode::Time
-			|| Node.Node.Opcode == EMaterialProgramOpcode::WorldPosition
-			|| Node.Node.Opcode == EMaterialProgramOpcode::StaticBool
-			|| (Node.Node.Opcode >= EMaterialProgramOpcode::CameraPosition
-				&& Node.Node.Opcode <= EMaterialProgramOpcode::ViewSize));
+			&& (MIR::Matches(Node.Node.Instruction, MIR::FConstant{})
+			|| MIR::Matches(Node.Node.Instruction, MIR::EExternal::Time)
+			|| MIR::Matches(Node.Node.Instruction, MIR::EExternal::WorldPosition)
+			|| MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::StaticBool)
+			|| (MIR::InRange(Node.Node.Instruction, MIR::EExternal::CameraPosition, MIR::EExternal::ViewSize)));
 	}
 
 	inline auto IsCompactGraphOperation(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return Node.Node.Opcode && (IsMaterialAdaptiveNumeric(*Node.Node.Opcode)
-			|| Node.Node.Opcode == EMaterialProgramOpcode::Swizzle);
+		return Node.Node.Instruction && (IsMaterialAdaptiveNumeric(*Node.Node.Instruction)
+			|| MIR::Matches(Node.Node.Instruction, MIR::FSwizzle{}));
 	}
 
 	inline auto GraphNodeWidth(const FMaterialGraphNodeView& Node) -> float
 	{
-		if (!Node.Node.bMaterialOutput && Node.Node.Opcode == EMaterialProgramOpcode::Constant)
+		if (!Node.Node.bMaterialOutput && MIR::Matches(Node.Node.Instruction, MIR::FConstant{}))
 			return 112.0f + 32.0f * static_cast<float>(Node.Node.ResultType);
 		if (IsHeaderOnlyGraphNode(Node)) return 160.0f;
-		if (Node.Node.Opcode == EMaterialProgramOpcode::Parameter) return 192.0f;
+		if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter)) return 192.0f;
 		return IsCompactGraphOperation(Node) ? 160.0f : FMaterialGraphGeometry::GetMetrics().NodeWidth;
 	}
 
@@ -40,13 +39,13 @@ namespace Durin::MaterialEditor
 
 	inline auto HasGraphTexturePreview(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return Node.Node.Opcode == EMaterialProgramOpcode::TextureParameter
-			|| Node.Node.Opcode == EMaterialProgramOpcode::TextureSampleParameter2D;
+		return MIR::Matches(Node.Node.Instruction, MIR::EParameter::TextureParameter)
+			|| MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::TextureSampleParameter2D);
 	}
 
 	inline auto HasCompactTextureHeader(const FMaterialGraphNodeView& Node) -> bool
 	{
-		return HasGraphTexturePreview(Node) || Node.Node.Opcode == EMaterialProgramOpcode::TextureSampleParameterCube;
+		return HasGraphTexturePreview(Node) || MIR::Matches(Node.Node.Instruction, MIR::EAuthoring::TextureSampleParameterCube);
 	}
 
 	inline auto GraphNodeHeaderHeight(const FMaterialGraphNodeView& Node) -> float
@@ -62,7 +61,7 @@ namespace Durin::MaterialEditor
 	inline auto GraphNodePinOffset(const FMaterialGraphNodeView& Node) -> float
 	{
 		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
-		if (IsHeaderOnlyGraphNode(Node) || Node.Node.Opcode == EMaterialProgramOpcode::Parameter)
+		if (IsHeaderOnlyGraphNode(Node) || MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter))
 			return Metrics.HeaderHeight * 0.5f;
 		return GraphNodeHeaderHeight(Node) + Metrics.BodyPadding
 			+ (IsCompactGraphOperation(Node) || HasCompactTextureHeader(Node) ? 0.0f : Metrics.SecondaryHeight);
@@ -78,7 +77,7 @@ namespace Durin::MaterialEditor
 	{
 		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
 		if (IsHeaderOnlyGraphNode(Node)) return Metrics.HeaderHeight;
-		if (Node.Node.Opcode == EMaterialProgramOpcode::Parameter)
+		if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter))
 			return Metrics.HeaderHeight + Metrics.SecondaryHeight;
 		const auto Rows = std::max({Node.Inputs.size(), Node.Outputs.size(), size_t(1)});
 		const float PinHeight = GraphNodePinOffset(Node) + GraphNodePinRowHeight(Node) * Rows;
@@ -121,13 +120,13 @@ namespace Durin::MaterialEditor
 	{
 		FMaterialGraphNodeDisplay Display{Node.PrimaryLabel, Node.SecondaryLabel};
 		if (Node.Node.bMaterialOutput) return Display;
-		if (Node.Node.Opcode == EMaterialProgramOpcode::Constant)
+		if (MIR::Matches(Node.Node.Instruction, MIR::FConstant{}))
 		{
 			Display.Value = Node.Node.GetConstantLiteral();
 			Display.Title = FormatGraphNumericValue(Node.Node.ResultType, *Display.Value);
 			Display.Subtitle = std::format("Constant ({})", GetProgramTypeName(Node.Node.ResultType));
 		}
-		else if (Node.Node.Opcode == EMaterialProgramOpcode::Parameter && Material)
+		else if (MIR::Matches(Node.Node.Instruction, MIR::EParameter::Parameter) && Material)
 		{
 			FResolvedMaterialParameter Resolved;
 			if (const auto* Definition = Material->FindParameterDefinition(Node.Node.GetParameterId());

@@ -19,10 +19,10 @@ namespace Durin
 		{
 			using Behavior = EMaterialExpressionOutputBehavior;
 			const auto OutputBehavior = Info.bHasInstanceShape ? Behavior::Instance
-				: Info.Opcode && IsMaterialAdaptiveNumeric(*Info.Opcode) ? Behavior::AdaptiveNumeric : Behavior::Fixed;
-			FMaterialExpressionDescription Result{Class, Info.Opcode, Info.Category, Info.Name, Info.Description, Info.SearchKeywords,
+				: Info.Instruction && IsMaterialAdaptiveNumeric(*Info.Instruction) ? Behavior::AdaptiveNumeric : Behavior::Fixed;
+			FMaterialExpressionDescription Result{Class, Info.Instruction, Info.Category, Info.Name, Info.Description, Info.SearchKeywords,
 				OutputBehavior, {}, Info.bRequiresAsset, Info.PaletteDefault, Info.bShowInPalette, Info.bRegisterForEditorCreation};
-			if (!Info.Opcode)
+			if (!Info.Instruction)
 			{
 				auto Type = Info.FixedOutputType;
 #if DURIN_WITH_EDITORONLY_DATA
@@ -43,7 +43,7 @@ namespace Durin
 				Result.Shapes.push_back(std::move(Shape));
 				return Result;
 			}
-			const auto Opcode = *Info.Opcode;
+			const auto Opcode = *Info.Instruction;
 			for (uint8 TypeValue = 0; TypeValue <= static_cast<uint8>(EMaterialProgramValueType::StaticBool); ++TypeValue)
 			{
 				const auto Type = static_cast<EMaterialProgramValueType>(TypeValue);
@@ -51,14 +51,16 @@ namespace Durin
 				const auto Signature = GetMaterialProgramNodeSignature(Opcode, Type);
 				if (!Signature) continue;
 				FMaterialExpressionAuthoringShape Shape{Type, {}, {}};
+				Shape.bAcceptsResultTypeOnFirstInput = Signature->InputCount && std::ranges::contains(Signature->Inputs[0], Type);
 				for (uint8 Index = 0; Index < Signature->InputCount; ++Index)
 				{
 					Shape.InputNames.emplace_back(GetCatalogInputName(Default.GetInputInfo(Index)));
 					Shape.AcceptedInputTypes.emplace_back(Signature->Inputs[Index].begin(), Signature->Inputs[Index].end());
-					if (Opcode == EMaterialProgramOpcode::Cross && Index == 1)
+					if (MIR::Matches(Opcode, MIR::EOperator::Cross) && Index == 1)
 						Shape.AcceptedInputTypes.back() = {EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float,
 							EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float4};
 					if (!MaterialInputAllowsValidCast(Opcode, Index)) continue;
+					Shape.ScalarBroadcastInputs |= 1u << Index;
 					auto& Accepted = Shape.AcceptedInputTypes.back();
 					if (!IsMaterialAdaptiveNumeric(Opcode))
 						AppendMaterialValidCastSources(Accepted);
@@ -73,6 +75,7 @@ namespace Durin
 					if (!Input.Type) break;
 					Shape.InputNames.emplace_back(GetCatalogInputName(Input));
 					Shape.AcceptedInputTypes.push_back({*Input.Type});
+					if (MaterialNumericInputAllowsScalarBroadcast(Opcode, Index)) Shape.ScalarBroadcastInputs |= 1u << Index;
 				}
 				Result.Shapes.push_back(std::move(Shape));
 			}
@@ -117,5 +120,14 @@ namespace Durin
 		const auto& Cache = GetExpressionDescriptions();
 		const auto It = Cache.ByClass.find(Class);
 		return It == Cache.ByClass.end() ? nullptr : &Cache.Descriptions[It->second];
+	}
+
+	auto FindMaterialExpressionAuthoringShape(const DClass* Class, EMaterialProgramValueType ResultType)
+		-> const FMaterialExpressionAuthoringShape*
+	{
+		const auto* Description = FindMaterialExpressionDescription(Class);
+		if (!Description) return nullptr;
+		const auto Shape = std::ranges::find(Description->Shapes, ResultType, &FMaterialExpressionAuthoringShape::ResultType);
+		return Shape == Description->Shapes.end() ? nullptr : &*Shape;
 	}
 }

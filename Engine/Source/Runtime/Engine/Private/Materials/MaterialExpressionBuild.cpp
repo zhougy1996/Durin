@@ -170,7 +170,7 @@ namespace Durin::MIR
 		else if (Cast<DMaterialExpressionTextureSample2D>(&Expression) || Cast<DMaterialExpressionTextureSampleParameter2D>(&Expression))
 		{
 			const auto Opcode = Cast<DMaterialExpressionTextureSampleParameter2D>(&Expression)
-				? EMaterialProgramOpcode::TextureSampleParameter2D : EMaterialProgramOpcode::TextureSample2D;
+				? MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D} : MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}};
 			if (!FindMaterialSampleOutput(Opcode, Input.OutputIndex)) Fail("Sample expression output selector is invalid.");
 		}
 		else if (const auto* Attributes = Cast<DMaterialExpressionGetMaterialAttributes>(&Expression))
@@ -265,14 +265,13 @@ namespace Durin::MIR
 		if (SourceType == DestType) return Code;
 		if (!CanValidCast(SourceType, DestType)) return Fail("Expression input has an incompatible type.");
 		if (SourceType == EMaterialProgramValueType::Float)
-			return Emit({.Opcode = static_cast<EMaterialProgramOpcode>(static_cast<uint8>(EMaterialProgramOpcode::Splat2)
-				+ static_cast<uint8>(DestType) - 1), .ResultType = DestType, .Inputs = {Code}});
+			return Emit({.Instruction = static_cast<EComposite>(static_cast<uint8>(EComposite::Splat2) + static_cast<uint8>(DestType) - 1), .ResultType = DestType, .Inputs = {Code}});
 		if (GetNode(Code).SpatialKind != EMaterialSpatialKind::None)
 			return Fail("Use an explicit component mask to truncate a spatial value.");
 		FSwizzle Mask{.Length = static_cast<uint8>(static_cast<uint8>(DestType) + 1)};
 		for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) Mask.Components[Lane] = Lane;
-		return Emit({.Opcode = EMaterialProgramOpcode::Swizzle, .ResultType = DestType,
-			.Inputs = {Code}, .Payload = Mask});
+		return Emit({.Instruction = Mask, .ResultType = DestType,
+			.Inputs = {Code}});
 	}
 
 	auto FGraphBuilderImpl::TryValidCast(FValue Value, EMaterialProgramValueType DestType) -> FValue
@@ -288,7 +287,7 @@ namespace Durin::MIR
 		if (Aggregate == InvalidIndex) return InvalidIndex;
 		const auto& Node = GetNode(Aggregate);
 		const auto Slot = uint32(Property);
-		if (Node.Opcode != EMaterialProgramOpcode::MakeMaterialAttributes
+		if (!MIR::Matches(Node.GetInstruction(), MIR::FMakeMaterialAttributes{})
 			|| Node.Inputs.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size() || Slot >= Node.Inputs.size())
 			return Fail("Material attribute selection requires a constructed surface and a numeric property.");
 		return Node.Inputs[Slot];
@@ -305,7 +304,7 @@ namespace Durin::MIR
 
 	auto FGraphBuilderImpl::Aggregate(uint32 Prototype, const FEmitter::FAttributeAssignment& Assignment) -> uint32
 	{
-		FNode Node{.Opcode = EMaterialProgramOpcode::MakeMaterialAttributes, .ResultType = EMaterialProgramValueType::MaterialAttributes};
+		FNode Node{.Instruction = MIR::FMakeMaterialAttributes{}, .ResultType = EMaterialProgramValueType::MaterialAttributes};
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			uint32 Value = InvalidIndex;
@@ -325,24 +324,24 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::Emit(FNode Node) -> uint32
 	{
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		const auto Signature = GetMaterialProgramNodeSignature(Node.Opcode, Node.ResultType, Node.GetTextureReadMode());
-		if (!Node.HasValidPayload() || !Signature || Node.Inputs.size() != Signature->InputCount)
+		const auto Signature = GetMaterialProgramNodeSignature(Node.GetInstruction(), Node.ResultType);
+		if (!Node.HasValidInstruction() || !Signature || Node.Inputs.size() != Signature->InputCount)
 			return Fail("Expression opcode, result width, or input count is invalid.");
 		// Adapt authored fixed-width inputs before admitting strictly typed IR.
 		// Width-inferred arithmetic only broadcasts scalars between differing widths.
 		for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
 		{
 			if (Signature->Inputs[Slot].size() == 1
-				&& MaterialInputAllowsValidCast(Node.Opcode, static_cast<uint32>(Slot)))
+				&& MaterialInputAllowsValidCast(Node.GetInstruction(), static_cast<uint32>(Slot)))
 			{
 				const auto Before = Node.Inputs[Slot];
 				if (Before >= Result.IR.Nodes.size()) continue;
 				const auto SourceType = GetNode(Before).ResultType;
-				if (IsMaterialAdaptiveNumeric(Node.Opcode) && SourceType != EMaterialProgramValueType::Float) continue;
+				if (IsMaterialAdaptiveNumeric(Node.GetInstruction()) && SourceType != EMaterialProgramValueType::Float) continue;
 				Node.Inputs[Slot] = *TryValidCast(Before, Signature->Inputs[Slot].front()).GetIndex();
 				if (Node.Inputs[Slot] != Before && SourceType == EMaterialProgramValueType::Float
-					&& (Node.Opcode == EMaterialProgramOpcode::Multiply
-						|| Node.Opcode == EMaterialProgramOpcode::Divide))
+					&& (MIR::Matches(Node.GetInstruction(), MIR::EOperator::Multiply)
+						|| MIR::Matches(Node.GetInstruction(), MIR::EOperator::Divide)))
 					Node.ScalarBroadcastMask |= static_cast<uint8>(1u << Slot);
 			}
 		}
@@ -361,20 +360,20 @@ namespace Durin::MIR
 			Depth = std::max(Depth, Depths[Input] + 1);
 		}
 		if (Depth > MaterialProgramMaxDepth) return Fail("Expression Build exceeds the IR depth bound.");
-		if (Node.Opcode == EMaterialProgramOpcode::Constant)
+		if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
 		{
 			const std::array Values{Node.GetLiteral().X, Node.GetLiteral().Y, Node.GetLiteral().Z, Node.GetLiteral().W};
 			for (uint32 Index = 0; Index <= static_cast<uint32>(Node.ResultType); ++Index)
 				if (!std::isfinite(Values[Index])) return Fail("Expression constant must be finite.");
 		}
-		if (Node.Opcode == EMaterialProgramOpcode::TextureSampleCube)
+		if (MIR::Matches(Node.GetInstruction(), MIR::ETexture::TextureSampleCube))
 		{
 			const auto& Direction = Result.IR.Nodes[Node.Inputs[1]];
 			const auto V = Direction.GetLiteral();
-			if (Direction.Opcode == EMaterialProgramOpcode::Constant && V.X == 0 && V.Y == 0 && V.Z == 0)
+			if (MIR::Matches(Direction.GetInstruction(), MIR::FConstant{}) && V.X == 0 && V.Y == 0 && V.Z == 0)
 				return Fail("TextureCube direction must be nonzero.");
 		}
-		if (Node.Opcode == EMaterialProgramOpcode::Swizzle)
+		if (MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
 		{
 			if (Node.GetSwizzle().Length != static_cast<uint32>(Node.ResultType) + 1)
 				return Fail("Swizzle selection does not match its result width.");
@@ -390,18 +389,14 @@ namespace Durin::MIR
 		for (size_t Slot = 0; Slot < InputSemantics.size(); ++Slot)
 			if (Node.ScalarBroadcastMask & (1u << Slot))
 				InputSemantics[Slot].Type = EMaterialProgramValueType::Float;
-		const auto Transform = Node.Opcode == EMaterialProgramOpcode::TransformPosition
-			|| Node.Opcode == EMaterialProgramOpcode::TransformDirection
-			|| Node.Opcode == EMaterialProgramOpcode::TransformNormal
-			? &std::get<FMaterialTransformPayload>(Node.Payload) : nullptr;
 		const auto RequestedKind = Node.SpatialKind;
 		const auto RequestedSpace = Node.CoordinateSpace;
 		auto Semantics = ResolveMaterialProgramNodeSemantics(
-			Node.Opcode, Node.ResultType, InputSemantics, Transform, Node.GetTextureReadMode());
-		if (Node.Opcode == EMaterialProgramOpcode::Constant
+			Node.GetInstruction(), Node.ResultType, InputSemantics);
+		if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
 			&& Node.SpatialKind != EMaterialSpatialKind::None)
 			Semantics = Node.GetSemantics();
-		if (Semantics && Node.Opcode == EMaterialProgramOpcode::Swizzle)
+		if (Semantics && MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
 		{
 			const auto& Input = InputSemantics.front();
 			const auto Swizzle = Node.GetSwizzle();
@@ -439,28 +434,25 @@ namespace Durin::MIR
 		Node.LegalStages = Semantics->Stages;
 		Node.SpatialKind = Semantics->Kind;
 		Node.CoordinateSpace = Semantics->Space;
-		if (Node.Opcode == EMaterialProgramOpcode::Normalize && Node.ResultType == EMaterialProgramValueType::Float)
+		if (MIR::Matches(Node.GetInstruction(), MIR::EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
 		{
 			constexpr float One = 1.f;
 			return Literal(std::span(&One, 1));
 		}
-		const auto IsFoldable = [](EMaterialProgramOpcode Opcode) {
-			return Opcode >= EMaterialProgramOpcode::Dot
-				&& Opcode <= EMaterialProgramOpcode::Reflect;
-		};
-		if (IsFoldable(Node.Opcode) && !bValidateAuthoring)
+		const auto* Operator = std::get_if<FOperator>(&Node.Instruction);
+		if (Operator && Operator->Op >= EOperator::Dot && Operator->Op <= EOperator::Reflect
+			&& !bValidateAuthoring)
 		{
 			std::array<FMaterialProgramLiteral, 3> Values{};
 			bool bAllConstant = true;
 			for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
 			{
 				const auto& InputNode = Result.IR.Nodes[Node.Inputs[Slot]];
-				if (InputNode.Opcode == EMaterialProgramOpcode::Constant)
+				if (MIR::Matches(InputNode.GetInstruction(), MIR::FConstant{}))
 					Values[Slot] = InputNode.GetLiteral();
-				else if (InputNode.Opcode >= EMaterialProgramOpcode::Splat2
-					&& InputNode.Opcode <= EMaterialProgramOpcode::Splat4
+				else if (MIR::InRange(InputNode.GetInstruction(), MIR::EComposite::Splat2, MIR::EComposite::Splat4)
 					&& InputNode.Inputs.size() == 1
-					&& Result.IR.Nodes[InputNode.Inputs[0]].Opcode == EMaterialProgramOpcode::Constant)
+					&& MIR::Matches(Result.IR.Nodes[InputNode.Inputs[0]].GetInstruction(), MIR::FConstant{}))
 				{
 					const float Scalar = Result.IR.Nodes[InputNode.Inputs[0]].GetLiteral().X;
 					Values[Slot] = {Scalar, Scalar, Scalar, Scalar};
@@ -476,32 +468,32 @@ namespace Durin::MIR
 					return Component == 0 ? V.X : Component == 1 ? V.Y : Component == 2 ? V.Z : V.W;
 				};
 				const uint32 Width = static_cast<uint32>(Node.ResultType) + 1;
-				const uint32 InputWidth = Node.Opcode == EMaterialProgramOpcode::Dot
-					|| Node.Opcode == EMaterialProgramOpcode::Length
-					|| Node.Opcode == EMaterialProgramOpcode::Distance
+				const uint32 InputWidth = MIR::Matches(Node.GetInstruction(), MIR::EOperator::Dot)
+					|| MIR::Matches(Node.GetInstruction(), MIR::EOperator::Length)
+					|| MIR::Matches(Node.GetInstruction(), MIR::EOperator::Distance)
 					? static_cast<uint32>(Result.IR.Nodes[Node.Inputs[0]].ResultType) + 1 : Width;
 				for (uint32 Component = 0; Component < Width; ++Component)
 				{
 					const float A = Lane(0, Component), B = Lane(1, Component), C = Lane(2, Component);
-					switch (Node.Opcode)
+					switch (Operator->Op)
 					{
-					case EMaterialProgramOpcode::Pow: *Output[Component] = A <= 2.980233e-8f ? 0.f : std::pow(A, B); break;
-					case EMaterialProgramOpcode::Sqrt: *Output[Component] = std::sqrt(A); break;
-					case EMaterialProgramOpcode::Exp: *Output[Component] = std::exp(A); break;
-					case EMaterialProgramOpcode::Log: *Output[Component] = std::log(A); break;
-					case EMaterialProgramOpcode::Floor: *Output[Component] = std::floor(A); break;
-					case EMaterialProgramOpcode::Ceil: *Output[Component] = std::ceil(A); break;
-					case EMaterialProgramOpcode::Round: *Output[Component] = std::floor(A + .5f); break;
-					case EMaterialProgramOpcode::Frac: *Output[Component] = A - std::floor(A); break;
-					case EMaterialProgramOpcode::Fmod: *Output[Component] = std::fmod(A, B); break;
-					case EMaterialProgramOpcode::Step: *Output[Component] = A <= B ? 1.f : 0.f; break;
-					case EMaterialProgramOpcode::SmoothStep:
+					case EOperator::Pow: *Output[Component] = A <= 2.980233e-8f ? 0.f : std::pow(A, B); break;
+					case EOperator::Sqrt: *Output[Component] = std::sqrt(A); break;
+					case EOperator::Exp: *Output[Component] = std::exp(A); break;
+					case EOperator::Log: *Output[Component] = std::log(A); break;
+					case EOperator::Floor: *Output[Component] = std::floor(A); break;
+					case EOperator::Ceil: *Output[Component] = std::ceil(A); break;
+					case EOperator::Round: *Output[Component] = std::floor(A + .5f); break;
+					case EOperator::Frac: *Output[Component] = A - std::floor(A); break;
+					case EOperator::Fmod: *Output[Component] = std::fmod(A, B); break;
+					case EOperator::Step: *Output[Component] = A <= B ? 1.f : 0.f; break;
+					case EOperator::SmoothStep:
 					{
 						const float T = std::clamp((C - A) / (B - A), 0.f, 1.f);
 						*Output[Component] = T * T * (3.f - 2.f * T);
 						break;
 					}
-					case EMaterialProgramOpcode::Sign: *Output[Component] = A > 0.f ? 1.f : A < 0.f ? -1.f : 0.f; break;
+					case EOperator::Sign: *Output[Component] = A > 0.f ? 1.f : A < 0.f ? -1.f : 0.f; break;
 					default: break;
 					}
 				}
@@ -511,10 +503,10 @@ namespace Durin::MIR
 						Sum += Lane(Left, Component) * Lane(Right, Component);
 					return Sum;
 				};
-				if (Node.Opcode == EMaterialProgramOpcode::Dot) Folded.X = Dot(0, 1);
-				if (Node.Opcode == EMaterialProgramOpcode::Length)
+				if (Operator->Op == EOperator::Dot) Folded.X = Dot(0, 1);
+				if (Operator->Op == EOperator::Length)
 					Folded.X = InputWidth == 1 ? std::abs(Values[0].X) : std::sqrt(Dot(0, 0));
-				if (Node.Opcode == EMaterialProgramOpcode::Distance)
+				if (Operator->Op == EOperator::Distance)
 				{
 					float Sum = 0.f;
 					for (uint32 Component = 0; Component < InputWidth; ++Component)
@@ -524,11 +516,11 @@ namespace Durin::MIR
 					}
 					Folded.X = InputWidth == 1 ? std::abs(Values[0].X - Values[1].X) : std::sqrt(Sum);
 				}
-				if (Node.Opcode == EMaterialProgramOpcode::Cross)
+				if (Operator->Op == EOperator::Cross)
 					Folded = {Lane(0, 1) * Lane(1, 2) - Lane(0, 2) * Lane(1, 1),
 						Lane(0, 2) * Lane(1, 0) - Lane(0, 0) * Lane(1, 2),
 						Lane(0, 0) * Lane(1, 1) - Lane(0, 1) * Lane(1, 0)};
-				if (Node.Opcode == EMaterialProgramOpcode::Reflect)
+				if (Operator->Op == EOperator::Reflect)
 				{
 					const float Scale = 2.f * Dot(1, 0);
 					for (uint32 Component = 0; Component < Width; ++Component)
@@ -538,10 +530,9 @@ namespace Durin::MIR
 				for (uint32 Component = 0; Component < Width; ++Component)
 					if (!std::isfinite(FoldedComponents[Component]))
 						return Fail("Expression constant folding encountered an invalid domain or non-finite result.");
-				Node.Opcode = EMaterialProgramOpcode::Constant;
 				Node.Inputs.clear();
 				Node.ScalarBroadcastMask = 0;
-				Node.Payload = Folded;
+				Node.Instruction = FConstant{Folded};
 				Depth = 1;
 			}
 		}
@@ -558,14 +549,12 @@ namespace Durin::MIR
 		EMaterialSpatialKind Kind, EMaterialCoordinateSpace Space) -> uint32
 	{
 		if (Components.empty() || Components.size() > 4) return Fail("Numeric input requires a default of one to four components.");
-		FNode Node{.Opcode = EMaterialProgramOpcode::Constant,
-			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1),
-			.SpatialKind = Kind, .CoordinateSpace = Space};
 		FMaterialProgramLiteral Literal;
 		const std::array Targets{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
 		for (size_t Index = 0; Index < Components.size(); ++Index) *Targets[Index] = Components[Index];
-		Node.Payload = Literal;
-		return Emit(std::move(Node));
+		return Emit({.Instruction = FConstant{Literal},
+			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1),
+			.SpatialKind = Kind, .CoordinateSpace = Space});
 	}
 
 	auto FGraphBuilderImpl::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> uint32
@@ -587,8 +576,8 @@ namespace Durin::MIR
 		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Fail("Parameter name has conflicting types.");
 		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
 		if (Result.Parameters.size() > MaterialProgramMaxReferencedParameterCount) return Fail("Expression parameter count exceeds the bound.");
-		return Emit({.Opcode = Type == EMaterialParameterType::Texture ? EMaterialProgramOpcode::TextureParameter : EMaterialProgramOpcode::Parameter,
-			.ResultType = ValueType, .Payload = Id});
+		return Emit({.Instruction = FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Id},
+			.ResultType = ValueType});
 	}
 
 	auto FGraphBuilderImpl::CollectionParameter(
@@ -621,23 +610,23 @@ namespace Durin::MIR
 		case EMaterialParameterType::Vector4: ValueType = EMaterialProgramValueType::Float4; break;
 		default: return Fail("Collection parameter expression refers to an invalid collection schema.");
 		}
-		return Emit({.Opcode = EMaterialProgramOpcode::CollectionParameter,
-			.ResultType = ValueType,
-			.Payload = FCollectionParameter{Collection.GetCollectionId(), ParameterId}});
+		return Emit({.Instruction = FCollectionParameter{Collection.GetCollectionId(), ParameterId},
+			.ResultType = ValueType});
 	}
 
-	auto FGraphBuilderImpl::Numeric(EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+	auto FGraphBuilderImpl::Numeric(FInstruction Instruction, EMaterialProgramValueType Type,
 		std::span<const FMaterialNumericInputView> Inputs) -> uint32
 	{
+		const auto Opcode = Instruction;
 		const auto Signature = GetMaterialProgramNodeSignature(Opcode, Type);
 		if (!Signature || Inputs.size() != Signature->InputCount)
 			return Fail("Numeric expression signature does not match its inputs.");
-		FNode Node{.Opcode = Opcode, .ResultType = Type};
+		FNode Node{.Instruction = std::move(Instruction), .ResultType = Type};
 		for (size_t Slot = 0; Slot < Inputs.size(); ++Slot)
 		{
 			const bool bScalarDefault = IsMaterialAdaptiveNumeric(Opcode)
 				&& Type > EMaterialProgramValueType::Float && Type <= EMaterialProgramValueType::Float4
-				&& !(Opcode == EMaterialProgramOpcode::Lerp && Slot == 2);
+				&& !(MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2);
 			const bool bBroadcast = bScalarDefault
 				&& (!Inputs[Slot].Connection.IsConnected()
 					|| (Inputs.size() > 1 && MaterialNumericInputAllowsScalarBroadcast(
@@ -660,13 +649,13 @@ namespace Durin::MIR
 			if (bBroadcast && Index != InvalidIndex && GetNode(Index).ResultType == EMaterialProgramValueType::Float)
 			{
 				Index = ValidCast(Index, Type);
-				if (Opcode == EMaterialProgramOpcode::Multiply
-					|| Opcode == EMaterialProgramOpcode::Divide)
+				if (MIR::Matches(Opcode, MIR::EOperator::Multiply)
+					|| MIR::Matches(Opcode, MIR::EOperator::Divide))
 					Node.ScalarBroadcastMask |= static_cast<uint8>(1u << Slot);
 			}
 			Node.Inputs.push_back(Index);
 		}
-		if ((Opcode == EMaterialProgramOpcode::Lerp || Opcode == EMaterialProgramOpcode::BlendNormalsRNM)
+		if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) || MIR::Matches(Opcode, MIR::EOperator::BlendNormalsRNM))
 			&& Type == EMaterialProgramValueType::Float3
 			&& Node.Inputs[0] != InvalidIndex && Node.Inputs[1] != InvalidIndex)
 		{
@@ -679,27 +668,25 @@ namespace Durin::MIR
 				// Type this use without changing a shared literal or parameter output.
 				constexpr FSwizzle RGB{3, {0, 1, 2}};
 				auto Source = Node.Inputs[Slot];
-				if (Value.Opcode == EMaterialProgramOpcode::Swizzle && Value.GetSwizzle() == RGB
-					&& (GetNode(Value.Inputs.front()).Opcode == EMaterialProgramOpcode::Parameter
-						|| GetNode(Value.Inputs.front()).Opcode == EMaterialProgramOpcode::Constant))
+				if (MIR::Matches(Value.GetInstruction(), MIR::FSwizzle{}) && Value.GetSwizzle() == RGB
+					&& (MIR::Matches(GetNode(Value.Inputs.front()).GetInstruction(), MIR::EParameter::Parameter)
+						|| MIR::Matches(GetNode(Value.Inputs.front()).GetInstruction(), MIR::FConstant{})))
 					Source = Value.Inputs.front();
-				else if (Value.Opcode != EMaterialProgramOpcode::Constant) continue;
-				Node.Inputs[Slot] = Emit({.Opcode = EMaterialProgramOpcode::Swizzle, .ResultType = Type,
+				else if (!MIR::Matches(Value.GetInstruction(), MIR::FConstant{})) continue;
+				Node.Inputs[Slot] = Emit({.Instruction = RGB, .ResultType = Type,
 					.SpatialKind = Peer.SpatialKind, .CoordinateSpace = Peer.CoordinateSpace,
-					.Inputs = {Source}, .Payload = RGB});
+					.Inputs = {Source}});
 				break;
 			}
 		}
 		return Emit(std::move(Node));
 	}
 
-	auto FGraphBuilderImpl::Transform(EMaterialProgramOpcode Opcode,
+	auto FGraphBuilderImpl::Transform(ETransform Operation,
 		const FMaterialNumericInput& Stored, EMaterialCoordinateSpace Source,
 		EMaterialCoordinateSpace Destination) -> uint32
 	{
-		if (Opcode != EMaterialProgramOpcode::TransformPosition
-			&& Opcode != EMaterialProgramOpcode::TransformDirection
-			&& Opcode != EMaterialProgramOpcode::TransformNormal)
+		if (Operation > ETransform::TransformNormal)
 			return Fail("Numeric expression signature does not match its inputs.");
 		if (Stored.Constant.size() != 3
 			|| !std::ranges::all_of(Stored.Constant,
@@ -710,10 +697,10 @@ namespace Durin::MIR
 			return Fail("Disconnected numeric input has an output selector.");
 		const auto Index = Input.IsConnected() ? ResolveIndex(Input)
 			: Literal(Stored.UseConstant ? Stored.Constant
-				: GetMaterialNumericInputFallback(Opcode, EMaterialProgramValueType::Float3, 0));
+				: GetMaterialNumericInputFallback(FTransform{Operation, {}}, EMaterialProgramValueType::Float3, 0));
 		if (Index == InvalidIndex) return InvalidIndex;
-		return Emit({.Opcode = Opcode, .ResultType = EMaterialProgramValueType::Float3,
-			.Inputs = {Index}, .Payload = FMaterialTransformPayload{Source, Destination}});
+		return Emit({.Instruction = FTransform{Operation, {Source, Destination}}, .ResultType = EMaterialProgramValueType::Float3,
+			.Inputs = {Index}});
 	}
 
 	auto FGraphBuilderImpl::ResolveNumericChoice(const FMaterialNumericInput& Stored,
@@ -814,7 +801,7 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::Coordinates() -> uint32
 	{
 		const std::array Channel{0.f};
-		return Emit({.Opcode = EMaterialProgramOpcode::UVChannel,
+		return Emit({.Instruction = MIR::EExternal::UVChannel,
 			.ResultType = EMaterialProgramValueType::Float2, .Inputs = {Literal(Channel)}});
 	}
 

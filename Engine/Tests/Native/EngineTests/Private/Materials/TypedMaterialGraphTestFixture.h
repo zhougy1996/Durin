@@ -67,12 +67,12 @@ namespace Durin::Testing
 		return Ids;
 	}
 	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
-		EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type = EMaterialProgramValueType::Float,
+		MIR::FInstruction Opcode, EMaterialProgramValueType Type = EMaterialProgramValueType::Float,
 		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
 		-> MaterialEditor::TMaterialGraphResult<std::vector<FGuid>>
 	{
 		const auto Catalog = MaterialEditor::EnumerateCatalog();
-		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Value) { return Value.Opcode == Opcode && Value.ResultType == Type; });
+		const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Value) { return Value.Instruction == Opcode && Value.ResultType == Type; });
 		if (Entry == Catalog.end()) return std::unexpected(MaterialEditor::FMaterialGraphCommandResult{.Status = MaterialEditor::EMaterialGraphCommandStatus::Rejected,
 			.Message = "The catalog expression shape is stale."});
 		return CreateGraphCatalogNode(Graph, *Entry, X, Y, Input, Mode);

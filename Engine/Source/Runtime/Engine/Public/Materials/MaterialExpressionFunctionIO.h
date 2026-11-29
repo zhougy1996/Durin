@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "Materials/MaterialIR.h"
+
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialFunctionTypes.h"
@@ -21,7 +23,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::FunctionInput, .Name = "Function Input",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionInput}, .Name = "Function Input",
 				.Description = "Reads an input from the function signature.", .Category = "Functions",
 				.bRequiresAsset = true, .bHasInstanceShape = true};
 		}
@@ -54,7 +56,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::FunctionOutput, .Name = "Function Output",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FunctionOutput}, .Name = "Function Output",
 				.Description = "Publishes a value through the function signature.", .Category = "Functions",
 				.bRequiresAsset = true, .bHasInstanceShape = true};
 		}

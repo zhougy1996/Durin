@@ -82,10 +82,10 @@ TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyAndNormaliz
 	const auto Built = Builder.FinishSurface(Root);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 	const auto& Normal = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex];
-	EXPECT_EQ(Normal.Opcode, EMaterialProgramOpcode::Normalize);
+	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}));
 	EXPECT_EQ(Normal.SpatialKind, EMaterialSpatialKind::Normal);
 	const auto& Metallic = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
-	EXPECT_EQ(Metallic.Opcode, EMaterialProgramOpcode::Lerp);
+	EXPECT_TRUE(MIR::Matches(Metallic.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}));
 	EXPECT_EQ(Built.IR.Nodes[Metallic.Inputs[2]].GetLiteral().X, .25f);
 	EXPECT_TRUE(Built.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression);
 	B->BaseColor.OutputIndex = 1;
@@ -335,7 +335,7 @@ TEST(FMaterialExpressionTests, AuthoringRejectsDisconnectedInvalidNodesAndSnapsh
 	const auto BroadcastResult = Broadcast.FinishSurface(Wrong);
 	ASSERT_TRUE(BroadcastResult);
 	const auto& Color = BroadcastResult.IR.Nodes[BroadcastResult.IR.GetAttribute(EMaterialProperty::MP_BaseColor).ExpressionIndex];
-	EXPECT_EQ(Color.Opcode, EMaterialProgramOpcode::Splat3);
+	EXPECT_TRUE(MIR::Matches(Color.GetInstruction(), MIR::FInstruction{MIR::EComposite::Splat3}));
 	EXPECT_EQ(Color.ResultType, EMaterialProgramValueType::Float3);
 	Wrong.Get(EMaterialProperty::MP_BaseColor).Connection = {}; Wrong.Get(EMaterialProperty::MP_Roughness).SetConstant({std::numeric_limits<float>::quiet_NaN()});
 	MIR::FGraphBuilder BadDefault(Expressions);
@@ -626,10 +626,10 @@ TEST(FMaterialExpressionTests, BuildFunctionInvocationsBindGuidPortsAndRetainInd
 	EXPECT_EQ(Captures, 1u);
 	ASSERT_EQ(Built.Roots.size(), 3u);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .5f);
-	EXPECT_EQ(Built.IR.Nodes[Built.Roots[1]].Opcode, EMaterialProgramOpcode::Add);
+	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes[Built.Roots[1]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[2]].GetLiteral().X, .75f);
 	// Shared function bodies still produce one independent computation per invocation.
-	EXPECT_EQ(std::ranges::count(Built.IR.Nodes, EMaterialProgramOpcode::Add, &MIR::FNode::Opcode), 2);
+	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EOperator::Add); }), 2);
 	const auto CallAOutput = Built.Roots[1];
 	EXPECT_EQ(Built.IR.Nodes[CallAOutput].Inputs.front(), Built.Roots[0]);
 	const std::array RepeatedRoots{Roots[1], Roots[2], Roots[1], Roots[0]};
@@ -704,7 +704,7 @@ TEST(FMaterialExpressionTests, BuildNestedTextureDefaultsAreValuesAndRecursionIs
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.Dependencies.size(), 2u);
 	EXPECT_TRUE(Built.Parameters.empty());
-	EXPECT_EQ(std::ranges::count(Built.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 0);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral(), (FMaterialProgramLiteral{.5f, .5f, 1, 1}));
 	const std::array TextureRoots{Sample->Texture};
 	EXPECT_FALSE(MIR::BuildGraph(Graph, TextureRoots, Environment));
@@ -772,16 +772,16 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	EXPECT_NE(ColorFingerprint, NormalFingerprint);
 	const auto Normal = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Normal);
-	EXPECT_EQ(Normal.IR.Nodes[Normal.Roots[0]].Opcode, EMaterialProgramOpcode::DecodeNormalRG);
-	EXPECT_EQ(std::ranges::count(Normal.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
+	EXPECT_TRUE(MIR::Matches(Normal.IR.Nodes[Normal.Roots[0]].GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
+	EXPECT_EQ(std::ranges::count_if(Normal.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
 	Call->FunctionInputs.clear();
 	const auto Flat = MIR::BuildGraph(Graph, Roots, Environment);
 	ASSERT_TRUE(Flat);
 	const auto& Decoded = Flat.IR.Nodes[Flat.Roots[0]];
-	ASSERT_EQ(Decoded.Opcode, EMaterialProgramOpcode::DecodeNormalRG);
+	ASSERT_TRUE(MIR::Matches(Decoded.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	const auto& RG = Flat.IR.Nodes[Decoded.Inputs[0]];
 	EXPECT_EQ(Flat.IR.Nodes[RG.Inputs[0]].GetLiteral(), (FMaterialProgramLiteral{.5f, .5f, 1, 1}));
-	EXPECT_EQ(std::ranges::count(Flat.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 0);
+	EXPECT_EQ(std::ranges::count_if(Flat.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 0);
 }
 
 TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
@@ -824,15 +824,15 @@ TEST(FMaterialExpressionTests, FunctionPortsUseValidCast)
 		EXPECT_EQ(Result.ResultType, Width);
 		if (SourceType == Type::Float)
 		{
-			EXPECT_EQ(Result.Opcode, static_cast<EMaterialProgramOpcode>(static_cast<uint8>(EMaterialProgramOpcode::Splat2) + static_cast<uint8>(Width) - 1));
+			EXPECT_TRUE(MIR::Matches(Result.GetInstruction(), MIR::FInstruction(static_cast<MIR::EComposite>(static_cast<uint8>(MIR::EComposite::Splat2) + static_cast<uint8>(Width) - 1))));
 			ASSERT_EQ(Result.Inputs.size(), 1u);
 			EXPECT_FLOAT_EQ(Built.IR.Nodes[Result.Inputs[0]].GetLiteral().X, .25f);
 		}
 		else if (Width == Type::Float4)
-			EXPECT_EQ(Result.Opcode, EMaterialProgramOpcode::Constant);
+			EXPECT_TRUE(MIR::Matches(Result.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 		else
 		{
-			ASSERT_EQ(Result.Opcode, EMaterialProgramOpcode::Swizzle);
+			ASSERT_TRUE(MIR::Matches(Result.GetInstruction(), MIR::FInstruction{MIR::FSwizzle{}}));
 			const auto Mask = Result.GetSwizzle();
 			EXPECT_EQ(Mask.Length, static_cast<uint8>(Width) + 1);
 			for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) EXPECT_EQ(Mask.Components[Lane], Lane);
@@ -875,10 +875,10 @@ TEST(FMaterialExpressionTests, BuildFunctionDefaultsPreserveAliasUVAndSurfaceSem
 	ASSERT_TRUE(Built);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[Built.Roots[0]].GetLiteral().X, .625f);
 	const auto& UV = Built.IR.Nodes[Built.Roots[1]];
-	EXPECT_EQ(UV.Opcode, EMaterialProgramOpcode::UVChannel);
+	EXPECT_TRUE(MIR::Matches(UV.GetInstruction(), MIR::FInstruction{MIR::EExternal::UVChannel}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[UV.Inputs[0]].GetLiteral().X, 0.f);
 	const auto& Surface = Built.IR.Nodes[Built.Roots[2]];
-	EXPECT_EQ(Surface.Opcode, EMaterialProgramOpcode::MakeMaterialAttributes);
+	EXPECT_TRUE(MIR::Matches(Surface.GetInstruction(), MIR::FInstruction{MIR::FMakeMaterialAttributes{}}));
 	EXPECT_EQ(Built.IR.Nodes[Surface.Inputs[0]].GetLiteral(), (FMaterialProgramLiteral{.2f, .3f, .4f}));
 	Body.Signature.Inputs[0].Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = AliasId};
 	const auto Cyclic = MIR::BuildGraph(Graph, Roots, Environment);
@@ -934,7 +934,7 @@ TEST(FMaterialExpressionTests, BuildEmitsDetachedNumericIRAndRejectsInvalidGraph
 	ASSERT_TRUE(Built);
 	ASSERT_EQ(Built.IR.Nodes.size(), 3u);
 	EXPECT_EQ(Built.Roots[0], Built.Roots[1]);
-	EXPECT_EQ(Built.IR.Nodes.back().Opcode, EMaterialProgramOpcode::Add);
+	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes.back().GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}));
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[0].GetLiteral().X, .25f);
 	EXPECT_FLOAT_EQ(Built.IR.Nodes[1].GetLiteral().X, .5f);
 	EXPECT_EQ(Built.Sources.back().NodeId, Add->Id);
@@ -1010,8 +1010,8 @@ TEST(FMaterialExpressionTests, SamplingOutputSelectorsPreserveChannelsAndRejectR
 				: Index == 7 ? EMaterialProgramValueType::Texture2D : EMaterialProgramValueType::Float);
 			if (Index >= 1 && Index <= 5)
 			{
-				EXPECT_EQ(Root.Opcode, EMaterialProgramOpcode::Swizzle);
-				EXPECT_EQ(std::get<MIR::FSwizzle>(Root.Payload).Components[0], Index == 1 ? 0 : Index - 2);
+				EXPECT_TRUE(MIR::Matches(Root.GetInstruction(), MIR::FInstruction{MIR::FSwizzle{}}));
+				EXPECT_EQ(std::get<MIR::FSwizzle>(Root.Instruction).Components[0], Index == 1 ? 0 : Index - 2);
 			}
 		}
 	}
@@ -1033,14 +1033,14 @@ TEST(FMaterialExpressionTests, MultiOutputEmissionSharesSampleAndResourceAcrossC
 	ASSERT_TRUE(Built);
 	ASSERT_EQ(Built.Roots.size(), Roots.size());
 	EXPECT_EQ(Built.Roots[2], Built.Roots[5]);
-	EXPECT_EQ(std::ranges::count(Built.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
-	EXPECT_EQ(std::ranges::count(Built.IR.Nodes, EMaterialProgramOpcode::TextureParameter, &MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
+	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::EParameter::TextureParameter); }), 1);
 	const auto SampleIndex = Built.Roots[3];
 	EXPECT_EQ(Built.IR.Nodes[SampleIndex].Inputs.front(), Built.Roots[1]);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].Inputs.front(), SampleIndex);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[4]].Inputs.front(), SampleIndex);
 	const auto& Normal = Built.IR.Nodes[Built.Roots[2]];
-	EXPECT_EQ(Normal.Opcode, EMaterialProgramOpcode::DecodeNormalRG);
+	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}}));
 	EXPECT_EQ(Built.IR.Nodes[Normal.Inputs.front()].Inputs.front(), SampleIndex);
 	EXPECT_TRUE(std::ranges::all_of(Built.Sources, [&](const auto& Source) { return Source.NodeId == Sample->Id; }));
 
@@ -1093,7 +1093,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	const std::array Roots{FMaterialExpressionInput{Surface.Get()}, FMaterialExpressionInput{Get.Get(), 0}, FMaterialExpressionInput{Sample.Get(), 7}};
 	auto Built = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Built);
-	EXPECT_EQ(std::ranges::count(Built.IR.Nodes, EMaterialProgramOpcode::TextureSample2D, &MIR::FNode::Opcode), 1);
+	EXPECT_EQ(std::ranges::count_if(Built.IR.Nodes, [](const auto& Node) { return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D); }), 1);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[1]].ResultType, EMaterialProgramValueType::Float3);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].ResultType, EMaterialProgramValueType::Texture2D);
 	ASSERT_EQ(Built.Parameters.size(), 1u);
@@ -1257,7 +1257,7 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	ASSERT_TRUE(Disconnected);
 	const auto& LerpNode = Disconnected.IR.Nodes[Disconnected.Roots[0]];
 	const auto& Broadcast = Disconnected.IR.Nodes[LerpNode.Inputs[0]];
-	ASSERT_EQ(Broadcast.Opcode, EMaterialProgramOpcode::Splat3);
+	ASSERT_TRUE(MIR::Matches(Broadcast.GetInstruction(), MIR::FInstruction{MIR::EComposite::Splat3}));
 	EXPECT_EQ(Disconnected.IR.Nodes[Broadcast.Inputs[0]].GetLiteral().X, .1f);
 	Lerp->A = {Source.Get()};
 	Lerp->Alpha = {Source.Get()};
@@ -1280,7 +1280,7 @@ TEST(FMaterialExpressionTests, NumericDefaultsRemainConnectedAndBuildRejectsWidt
 	const auto Built = MIR::BuildGraph(Reordered, ReorderedRoots);
 	ASSERT_TRUE(Built);
 	const auto& Pair = Built.IR.Nodes[Built.Roots[0]];
-	ASSERT_EQ(Pair.Opcode, EMaterialProgramOpcode::MakeFloat2);
+	ASSERT_TRUE(MIR::Matches(Pair.GetInstruction(), MIR::FInstruction{MIR::EComposite::MakeFloat2}));
 	EXPECT_EQ(Built.IR.Nodes[Pair.Inputs[0]].GetSwizzle().Components[0], 2);
 	EXPECT_EQ(Built.IR.Nodes[Pair.Inputs[1]].GetSwizzle().Components[0], 0);
 	Blue->SetChannels({});
@@ -1306,7 +1306,7 @@ TEST(FMaterialExpressionTests, NewMathConstantFoldingIsFiniteDeterministicAndSou
 	const auto First = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(First); ASSERT_EQ(First.Roots.size(), 1u);
 	const auto& Folded = First.IR.Nodes[First.Roots[0]];
-	EXPECT_EQ(Folded.Opcode, EMaterialProgramOpcode::Constant);
+	EXPECT_TRUE(MIR::Matches(Folded.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 	EXPECT_EQ(Folded.ResultType, EMaterialProgramValueType::Float3);
 	EXPECT_EQ(Folded.GetLiteral(), (FMaterialProgramLiteral{4, 9, 16, 0}));
 	const auto Repeated = MIR::BuildGraph(Expressions, Roots);
@@ -1332,84 +1332,84 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(nullptr, "CatalogFunction"));
-	struct FEntry { DClass* Class; EMaterialProgramOpcode Opcode; EMaterialProgramValueType Type; };
+	struct FEntry { DClass* Class; MIR::FInstruction Instruction; EMaterialProgramValueType Type; };
 	const std::array Entries{
-		FEntry{DMaterialExpressionScalarConstant::StaticClass(), EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionScalarParameter::StaticClass(), EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionVector2Constant::StaticClass(), EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionScalarConstant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionScalarParameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionVector2Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2},
 
-		FEntry{DMaterialExpressionVector3Constant::StaticClass(), EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionVector3Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3},
 
-		FEntry{DMaterialExpressionVector4Constant::StaticClass(), EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionVector4Parameter::StaticClass(), EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionTextureParameter::StaticClass(), EMaterialProgramOpcode::TextureParameter, EMaterialProgramValueType::Texture2D},
-		FEntry{DMaterialExpressionAdd::StaticClass(), EMaterialProgramOpcode::Add, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSubtract::StaticClass(), EMaterialProgramOpcode::Subtract, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMultiply::StaticClass(), EMaterialProgramOpcode::Multiply, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDivide::StaticClass(), EMaterialProgramOpcode::Divide, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMinimum::StaticClass(), EMaterialProgramOpcode::Minimum, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionMaximum::StaticClass(), EMaterialProgramOpcode::Maximum, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionNegate::StaticClass(), EMaterialProgramOpcode::Negate, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionOneMinus::StaticClass(), EMaterialProgramOpcode::OneMinus, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionAbsolute::StaticClass(), EMaterialProgramOpcode::Absolute, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSaturate::StaticClass(), EMaterialProgramOpcode::Saturate, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionClamp::StaticClass(), EMaterialProgramOpcode::Clamp, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionLerp::StaticClass(), EMaterialProgramOpcode::Lerp, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSine::StaticClass(), EMaterialProgramOpcode::Sine, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCosine::StaticClass(), EMaterialProgramOpcode::Cosine, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDot::StaticClass(), EMaterialProgramOpcode::Dot, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCross::StaticClass(), EMaterialProgramOpcode::Cross, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionLength::StaticClass(), EMaterialProgramOpcode::Length, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionDistance::StaticClass(), EMaterialProgramOpcode::Distance, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionPow::StaticClass(), EMaterialProgramOpcode::Pow, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSqrt::StaticClass(), EMaterialProgramOpcode::Sqrt, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionExp::StaticClass(), EMaterialProgramOpcode::Exp, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionLog::StaticClass(), EMaterialProgramOpcode::Log, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFloor::StaticClass(), EMaterialProgramOpcode::Floor, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCeil::StaticClass(), EMaterialProgramOpcode::Ceil, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionRound::StaticClass(), EMaterialProgramOpcode::Round, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFrac::StaticClass(), EMaterialProgramOpcode::Frac, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFmod::StaticClass(), EMaterialProgramOpcode::Fmod, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionStep::StaticClass(), EMaterialProgramOpcode::Step, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSmoothStep::StaticClass(), EMaterialProgramOpcode::SmoothStep, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionSign::StaticClass(), EMaterialProgramOpcode::Sign, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionReflect::StaticClass(), EMaterialProgramOpcode::Reflect, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionNormalize::StaticClass(), EMaterialProgramOpcode::Normalize, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionMakeVector2::StaticClass(), EMaterialProgramOpcode::MakeFloat2, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionSplat2::StaticClass(), EMaterialProgramOpcode::Splat2, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionMakeVector3::StaticClass(), EMaterialProgramOpcode::MakeFloat3, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionSplat3::StaticClass(), EMaterialProgramOpcode::Splat3, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionMakeVector4::StaticClass(), EMaterialProgramOpcode::MakeFloat4, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionSplat4::StaticClass(), EMaterialProgramOpcode::Splat4, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionBlendNormalsRNM::StaticClass(), EMaterialProgramOpcode::BlendNormalsRNM, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionComponentMask::StaticClass(), EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionTextureSample2D::StaticClass(), EMaterialProgramOpcode::TextureSample2D, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionTextureSampleParameter2D::StaticClass(), EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4},
-		FEntry{DMaterialExpressionWorldPosition::StaticClass(), EMaterialProgramOpcode::WorldPosition, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTime::StaticClass(), EMaterialProgramOpcode::Time, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionCameraPosition::StaticClass(), EMaterialProgramOpcode::CameraPosition, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionCameraVector::StaticClass(), EMaterialProgramOpcode::CameraVector, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionProceduralSkyRadiance::StaticClass(), EMaterialProgramOpcode::ProceduralSkyRadiance, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionObjectPosition::StaticClass(), EMaterialProgramOpcode::ObjectPosition, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionVertexNormal::StaticClass(), EMaterialProgramOpcode::VertexNormal, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionScreenPosition::StaticClass(), EMaterialProgramOpcode::ScreenPosition, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionViewSize::StaticClass(), EMaterialProgramOpcode::ViewSize, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionStaticBool::StaticClass(), EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool},
-		FEntry{DMaterialExpressionStaticSwitch::StaticClass(), EMaterialProgramOpcode::StaticSwitch, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionQualitySwitch::StaticClass(), EMaterialProgramOpcode::QualitySwitch, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionFeatureLevelSwitch::StaticClass(), EMaterialProgramOpcode::FeatureLevelSwitch, EMaterialProgramValueType::Float},
-		FEntry{DMaterialExpressionTransformPosition::StaticClass(), EMaterialProgramOpcode::TransformPosition, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTransformDirection::StaticClass(), EMaterialProgramOpcode::TransformDirection, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTransformNormal::StaticClass(), EMaterialProgramOpcode::TransformNormal, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionTextureCoordinates::StaticClass(), EMaterialProgramOpcode::TextureCoordinates, EMaterialProgramValueType::Float2},
-		FEntry{DMaterialExpressionMakeMaterialAttributes::StaticClass(), EMaterialProgramOpcode::MakeMaterialAttributes, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionGetMaterialAttributes::StaticClass(), EMaterialProgramOpcode::GetMaterialAttributes, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionSetMaterialAttributes::StaticClass(), EMaterialProgramOpcode::SetMaterialAttributes, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionInput::StaticClass(), EMaterialProgramOpcode::FunctionInput, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionOutput::StaticClass(), EMaterialProgramOpcode::FunctionOutput, EMaterialProgramValueType::MaterialAttributes},
-		FEntry{DMaterialExpressionFunctionCall::StaticClass(), EMaterialProgramOpcode::FunctionCall, EMaterialProgramValueType::MaterialAttributes}};
+		FEntry{DMaterialExpressionVector4Constant::StaticClass(), MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionVector4Parameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionTextureParameter::StaticClass(), MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, EMaterialProgramValueType::Texture2D},
+		FEntry{DMaterialExpressionAdd::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSubtract::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionMultiply::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionDivide::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Divide}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionMinimum::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Minimum}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionMaximum::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionNegate::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Negate}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionOneMinus::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionAbsolute::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Absolute}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSaturate::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionClamp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Clamp}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionLerp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSine::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionCosine::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionDot::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionCross::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionLength::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionDistance::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionPow::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Pow}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSqrt::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sqrt}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionExp::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Exp}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionLog::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Log}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionFloor::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Floor}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionCeil::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Ceil}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionRound::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Round}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionFrac::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Frac}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionFmod::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Fmod}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionStep::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Step}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSmoothStep::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::SmoothStep}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionSign::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sign}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionReflect::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionNormalize::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionMakeVector2::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat2}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionSplat2::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat2}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionMakeVector3::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat3}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionSplat3::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat3}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionMakeVector4::StaticClass(), MIR::FInstruction{MIR::EComposite::MakeFloat4}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionSplat4::StaticClass(), MIR::FInstruction{MIR::EComposite::Splat4}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionBlendNormalsRNM::StaticClass(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionComponentMask::StaticClass(), MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionTextureSample2D::StaticClass(), MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionTextureSampleParameter2D::StaticClass(), MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4},
+		FEntry{DMaterialExpressionWorldPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::WorldPosition}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionProceduralSkyRadiance::StaticClass(), MIR::FInstruction{MIR::EExternal::ProceduralSkyRadiance}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionViewSize::StaticClass(), MIR::FInstruction{MIR::EExternal::ViewSize}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionStaticBool::StaticClass(), MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool},
+		FEntry{DMaterialExpressionStaticSwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionQualitySwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionFeatureLevelSwitch::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch}, EMaterialProgramValueType::Float},
+		FEntry{DMaterialExpressionTransformPosition::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionTransformDirection::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformDirection, {}}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionTransformNormal::StaticClass(), MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformNormal, {}}}, EMaterialProgramValueType::Float3},
+		FEntry{DMaterialExpressionTextureCoordinates::StaticClass(), MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, EMaterialProgramValueType::Float2},
+		FEntry{DMaterialExpressionMakeMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, EMaterialProgramValueType::MaterialAttributes},
+		FEntry{DMaterialExpressionGetMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::EAuthoring::GetMaterialAttributes}, EMaterialProgramValueType::MaterialAttributes},
+		FEntry{DMaterialExpressionSetMaterialAttributes::StaticClass(), MIR::FInstruction{MIR::EAuthoring::SetMaterialAttributes}, EMaterialProgramValueType::MaterialAttributes},
+		FEntry{DMaterialExpressionFunctionInput::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionInput}, EMaterialProgramValueType::MaterialAttributes},
+		FEntry{DMaterialExpressionFunctionOutput::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionOutput}, EMaterialProgramValueType::MaterialAttributes},
+		FEntry{DMaterialExpressionFunctionCall::StaticClass(), MIR::FInstruction{MIR::EAuthoring::FunctionCall}, EMaterialProgramValueType::MaterialAttributes}};
 	uint32 Index = 0;
-	std::unordered_set<EMaterialProgramOpcode> Covered;
+
 	for (const auto& Entry : Entries)
 	{
 		TStrongObjectPtr<DMaterialExpression> Expression(Cast<DMaterialExpression>(
@@ -1444,15 +1444,8 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 			EXPECT_EQ(Expression->GetInput(static_cast<int32>(Pin)), &Input);
 			EXPECT_EQ(Input.GetExpressionId(), (FGuid{11, 12, Index, Pin + 1}));
 		});
-		Covered.insert(Entry.Opcode);
+		EXPECT_EQ(Expression->GetCreationInfo().Instruction, Entry.Instruction);
 	}
-	// Unassigned opcodes and compiler-only normal decoding/UV reads have no authored class.
-	for (uint32 Opcode = 0; Opcode <= static_cast<uint32>(EMaterialProgramOpcode::TextureCoordinates); ++Opcode)
-		if (Opcode != 3 && Opcode != 30
-			&& Opcode != static_cast<uint32>(EMaterialProgramOpcode::DecodeNormalRG)
-			&& Opcode != static_cast<uint32>(EMaterialProgramOpcode::UVChannel)
-			&& !(Opcode >= 25 && Opcode <= 27))
-			EXPECT_TRUE(Covered.contains(static_cast<EMaterialProgramOpcode>(Opcode))) << Opcode;
 }
 
 TEST(FMaterialExpressionTests, LocalAuthoringValidationPreservesMissingDependenciesAndRejectsInvalidLinks)
@@ -1611,13 +1604,13 @@ TEST(FMaterialExpressionTests, AppendLowersInOrderAndInfersWidthWithoutCachedTyp
 	const auto Built = Context.Finish(Roots);
 	ASSERT_TRUE(Built);
 	const auto& Result = Built.IR.Nodes[Built.Roots.front()];
-	EXPECT_EQ(Result.Opcode, EMaterialProgramOpcode::MakeFloat4);
+	EXPECT_TRUE(MIR::Matches(Result.GetInstruction(), MIR::FInstruction{MIR::EComposite::MakeFloat4}));
 	EXPECT_EQ(Result.ResultType, EMaterialProgramValueType::Float4);
 	ASSERT_EQ(Result.Inputs.size(), 4u);
 	for (uint8 Channel = 0; Channel < 4; ++Channel)
 	{
 		const auto& Selection = Built.IR.Nodes[Result.Inputs[Channel]];
-		EXPECT_EQ(Selection.Opcode, EMaterialProgramOpcode::Swizzle);
+		EXPECT_TRUE(MIR::Matches(Selection.GetInstruction(), MIR::FInstruction{MIR::FSwizzle{}}));
 		EXPECT_EQ(Selection.GetSwizzle().Components[0], Channel % 2);
 		const auto& Source = Built.IR.Nodes[Selection.Inputs.front()];
 		EXPECT_FLOAT_EQ(Source.GetLiteral().X, Channel < 2 ? 1.f : 3.f);
@@ -1688,9 +1681,9 @@ TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
 	Clamp->Input = {Value.Get()};
 	Clamp->MinDefault = .2f;
 	Clamp->MaxDefault = .8f;
-	for (const auto [Mode, Opcode] : {std::pair{EMaterialClampMode::Clamp, EMaterialProgramOpcode::Clamp},
-		std::pair{EMaterialClampMode::ClampMin, EMaterialProgramOpcode::Maximum},
-		std::pair{EMaterialClampMode::ClampMax, EMaterialProgramOpcode::Minimum}})
+	for (const auto [Mode, Opcode] : {std::pair{EMaterialClampMode::Clamp, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Clamp}}},
+		std::pair{EMaterialClampMode::ClampMin, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}},
+		std::pair{EMaterialClampMode::ClampMax, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Minimum}}}})
 	{
 		Clamp->ClampMode = Mode;
 		EXPECT_EQ(Clamp->GetInputInfo(1).bActive, Mode != EMaterialClampMode::ClampMax);
@@ -1698,7 +1691,7 @@ TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
 		const auto Result = Build();
 		ASSERT_TRUE(Result);
 		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
-		EXPECT_EQ(Op.Opcode, Opcode);
+		EXPECT_TRUE(MIR::Matches(Op.GetInstruction(), Opcode));
 		ASSERT_EQ(Op.Inputs.size(), Mode == EMaterialClampMode::Clamp ? 3u : 2u);
 		EXPECT_EQ(Result.IR.Nodes[Op.Inputs[1]].GetLiteral().X, Mode == EMaterialClampMode::ClampMax ? .8f : .2f);
 		if (Mode == EMaterialClampMode::Clamp) EXPECT_EQ(Result.IR.Nodes[Op.Inputs[2]].GetLiteral().X, .8f);
@@ -1748,7 +1741,7 @@ TEST(FMaterialExpressionTests, VectorParameterPinsSelectChannelsFromOneFullWidth
 	const auto Built = MIR::BuildGraph(std::array<DMaterialExpression*, 1>{Vector}, Roots);
 	ASSERT_TRUE(Built);
 	const auto Full = Built.Roots.back();
-	EXPECT_EQ(Built.IR.Nodes[Full].Opcode, EMaterialProgramOpcode::Parameter);
+	EXPECT_TRUE(MIR::Matches(Built.IR.Nodes[Full].GetInstruction(), (MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}})));
 	EXPECT_EQ(Built.IR.Nodes[Full].ResultType, Type::Float4);
 	for (uint8 Pin = 0; Pin < 5; ++Pin)
 	{
@@ -1793,7 +1786,7 @@ TEST(FMaterialExpressionTests, ComponentMasksBuildTheSelectedChannelsInRGBAOrder
 TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnections)
 {
 	using namespace Durin;
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	InitializeDObjectSystem();
 	auto* Scalar = NewObject<DMaterialExpressionScalarConstant>(nullptr, NAME_None);
@@ -1820,7 +1813,7 @@ TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnec
 		const auto Result = Build(Node);
 		ASSERT_TRUE(Result);
 		const auto& Root = Result.IR.Nodes[Result.Roots.front()];
-		ASSERT_EQ(Root.Opcode, Op::Constant);
+		ASSERT_TRUE(MIR::Matches(Root.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 		EXPECT_FLOAT_EQ(Root.GetLiteral().X, Expected);
 	};
 	CheckScalar(Length, 3.f);
@@ -1835,12 +1828,12 @@ TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnec
 		ASSERT_TRUE(Result);
 		const auto& Root = Result.IR.Nodes[Result.Roots.front()];
 		const auto& Padded = Result.IR.Nodes[Root.Inputs.at(Slot)];
-		ASSERT_EQ(Padded.Opcode, Op::MakeFloat3);
+		ASSERT_TRUE(MIR::Matches(Padded.GetInstruction(), MIR::FInstruction{MIR::EComposite::MakeFloat3}));
 		ASSERT_EQ(Padded.Inputs.size(), 3u);
 		for (uint8 Lane = 0; Lane < 2; ++Lane)
 			EXPECT_EQ(Result.IR.Nodes[Padded.Inputs[Lane]].GetSwizzle().Components[0], Lane);
 		const auto& Zero = Result.IR.Nodes[Padded.Inputs[2]];
-		ASSERT_EQ(Zero.Opcode, Op::Constant);
+		ASSERT_TRUE(MIR::Matches(Zero.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 		EXPECT_FLOAT_EQ(Zero.GetLiteral().X, 0.f);
 	};
 	Dot->A = Cross->A = Distance->B = {Triple};
@@ -1855,7 +1848,7 @@ TEST(FMaterialExpressionTests, GeometryInputsUseTheOperandWidthsAndRequireConnec
 	const auto Truncated = Build(Dot);
 	ASSERT_TRUE(Truncated);
 	const auto& Swizzle = Truncated.IR.Nodes[Truncated.IR.Nodes[Truncated.Roots.front()].Inputs.at(1)];
-	ASSERT_EQ(Swizzle.Opcode, Op::Swizzle);
+	ASSERT_TRUE(MIR::Matches(Swizzle.GetInstruction(), MIR::FInstruction{MIR::FSwizzle{}}));
 	EXPECT_EQ(Swizzle.ResultType, Type::Float2);
 }
 
@@ -1869,7 +1862,7 @@ TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormali
 	const auto Build = [&](DMaterialExpression* Node) {
 		return MIR::BuildGraph(std::array<DMaterialExpression*, 2>{Source, Node}, std::array{FMaterialExpressionInput{Node}});
 	};
-	const auto Check = [&]<class T>(EMaterialProgramOpcode Opcode) {
+	const auto Check = [&]<class T>(MIR::FInstruction Opcode) {
 		auto* Trig = NewObject<T>(nullptr, NAME_None);
 		Trig->Id = FGuid::NewGuid();
 		EXPECT_EQ(Trig->Period, 1.f);
@@ -1881,19 +1874,19 @@ TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormali
 			const auto Result = Build(Trig);
 			ASSERT_TRUE(Result);
 			const auto& Op = Result.IR.Nodes[Result.Roots.front()];
-			ASSERT_EQ(Op.Opcode, Opcode);
+			ASSERT_TRUE(MIR::Matches(Op.GetInstruction(), Opcode));
 			const auto& Angle = Result.IR.Nodes[Op.Inputs.front()];
 			if (Period > 0.f)
 			{
-				ASSERT_EQ(Angle.Opcode, EMaterialProgramOpcode::Multiply);
+				ASSERT_TRUE(MIR::Matches(Angle.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}));
 				EXPECT_FLOAT_EQ(Result.IR.Nodes[Angle.Inputs[0]].GetLiteral().X, Source->Value);
 				EXPECT_FLOAT_EQ(Result.IR.Nodes[Angle.Inputs[1]].GetLiteral().X, 6.28318530718f / Period);
 			}
 			else EXPECT_FLOAT_EQ(Angle.GetLiteral().X, Source->Value);
 		}
 	};
-	Check.operator()<DMaterialExpressionSine>(EMaterialProgramOpcode::Sine);
-	Check.operator()<DMaterialExpressionCosine>(EMaterialProgramOpcode::Cosine);
+	Check.operator()<DMaterialExpressionSine>(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}});
+	Check.operator()<DMaterialExpressionCosine>(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}});
 	auto* Normalize = NewObject<DMaterialExpressionNormalize>(nullptr, NAME_None);
 	Normalize->Id = FGuid::NewGuid();
 	EXPECT_FALSE(Build(Normalize));
@@ -1904,7 +1897,7 @@ TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormali
 		const auto Result = Build(Normalize);
 		ASSERT_TRUE(Result);
 		const auto& Op = Result.IR.Nodes[Result.Roots.front()];
-		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Constant);
+		ASSERT_TRUE(MIR::Matches(Op.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 		EXPECT_EQ(Op.GetLiteral().X, 1.f);
 	}
 }
@@ -1935,7 +1928,7 @@ TEST(FMaterialExpressionTests, UnaryArithmeticStoresConnectionsAndOneMinusDefaul
 			const auto Result = Build();
 			ASSERT_TRUE(Result);
 			const auto& Op = Result.IR.Nodes[Result.Roots.front()];
-			ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::OneMinus);
+			ASSERT_TRUE(MIR::Matches(Op.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}}));
 			EXPECT_EQ(Result.IR.Nodes[Op.Inputs.front()].GetLiteral().X, 0.f);
 		}
 		else
@@ -1976,7 +1969,7 @@ TEST(FMaterialExpressionTests, PowerFmodAndStepUseTheirDeclaredPinsAndDefaults)
 		const auto Graph = Build(Node);
 		ASSERT_TRUE(Graph);
 		const auto& Root = Graph.IR.Nodes[Graph.Roots.front()];
-		ASSERT_EQ(Root.Opcode, EMaterialProgramOpcode::Constant);
+		ASSERT_TRUE(MIR::Matches(Root.GetInstruction(), MIR::FInstruction{MIR::FConstant{}}));
 		EXPECT_FLOAT_EQ(Root.GetLiteral().X, Expected);
 	};
 	Base->Value = 3.f;
@@ -2021,7 +2014,7 @@ TEST(FMaterialExpressionTests, GroupedConstantsPreserveConnectionPrecedenceAndRe
 		const auto Result = Build();
 		ASSERT_TRUE(Result);
 		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
-		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Negate);
+		ASSERT_TRUE(MIR::Matches(Op.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Negate}}));
 		EXPECT_FLOAT_EQ(Result.IR.Nodes[Op.Inputs[0]].GetLiteral().X, 7.f);
 	}
 	Negate->Input.Connection = {};
@@ -2031,7 +2024,7 @@ TEST(FMaterialExpressionTests, GroupedConstantsPreserveConnectionPrecedenceAndRe
 		const auto Result = Build();
 		ASSERT_TRUE(Result);
 		const auto& Op = Result.IR.Nodes[Result.Roots[0]];
-		ASSERT_EQ(Op.Opcode, EMaterialProgramOpcode::Negate);
+		ASSERT_TRUE(MIR::Matches(Op.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Negate}}));
 		EXPECT_FLOAT_EQ(Result.IR.Nodes[Op.Inputs[0]].GetLiteral().X, Enabled ? 3.f : 0.f);
 		EXPECT_EQ(Negate->Input.Constant, (std::vector<float>{3.f}));
 	}
@@ -2058,8 +2051,8 @@ TEST(FMaterialExpressionTests, ClassDescriptionsPreserveAuthoredShapesWithoutOwn
 		EXPECT_EQ(FindMaterialExpressionDescription(Description.ExpressionClass), &Description);
 		EXPECT_FALSE(Description.Name.empty());
 		EXPECT_FALSE(Description.Description.empty());
-		EXPECT_NE(Description.SemanticOpcode, EMaterialProgramOpcode::UVChannel);
-		EXPECT_NE(Description.SemanticOpcode, EMaterialProgramOpcode::DecodeNormalRG);
+		EXPECT_NE(Description.Instruction, MIR::FInstruction{MIR::EExternal::UVChannel});
+		EXPECT_NE(Description.Instruction, MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}});
 		TStrongObjectPtr<DMaterialExpression> Expression(NewObject<DMaterialExpression>(Description.ExpressionClass, nullptr, NAME_None));
 		ASSERT_TRUE(Expression);
 		for (const auto& Shape : Description.Shapes)
@@ -2097,7 +2090,7 @@ TEST(FMaterialExpressionTests, ClassDescriptionsPreserveAuthoredShapesWithoutOwn
 TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndStages)
 {
 	using namespace Durin;
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
 	using Stage = EMaterialEvaluationStage;
 	using Kind = EMaterialSpatialKind;
@@ -2106,20 +2099,20 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndSt
 	struct FCase
 	{
 		DClass* Class;
-		Op Opcode;
+		MIR::FInstruction Instruction;
 		FMaterialValueSemantics Semantics;
 	};
 	const FCase Cases[]{
-		{DMaterialExpressionTextureCoordinates::StaticClass(), Op::UVChannel, {Type::Float2}},
-		{DMaterialExpressionWorldPosition::StaticClass(), Op::WorldPosition, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionObjectPosition::StaticClass(), Op::ObjectPosition, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionCameraPosition::StaticClass(), Op::CameraPosition, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionCameraVector::StaticClass(), Op::CameraVector, {Type::Float3, Stage::Pixel, Kind::Direction, Space::World}},
-		{DMaterialExpressionVertexNormal::StaticClass(), Op::VertexNormal, {Type::Float3, Stage::Vertex, Kind::Normal, Space::World}},
-		{DMaterialExpressionScreenPosition::StaticClass(), Op::ScreenPosition, {Type::Float2, Stage::Pixel, Kind::ScreenCoordinate, Space::Screen}},
-		{DMaterialExpressionViewSize::StaticClass(), Op::ViewSize, {Type::Float2}},
-		{DMaterialExpressionTime::StaticClass(), Op::Time, {Type::Float}},
-		{DMaterialExpressionProceduralSkyRadiance::StaticClass(), Op::ProceduralSkyRadiance, {Type::Float3, Stage::Pixel}},
+		{DMaterialExpressionTextureCoordinates::StaticClass(), MIR::FInstruction{MIR::EExternal::UVChannel}, {Type::Float2}},
+		{DMaterialExpressionWorldPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::WorldPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
+		{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
+		{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
+		{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, {Type::Float3, Stage::Pixel, Kind::Direction, Space::World}},
+		{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, {Type::Float3, Stage::Vertex, Kind::Normal, Space::World}},
+		{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, {Type::Float2, Stage::Pixel, Kind::ScreenCoordinate, Space::Screen}},
+		{DMaterialExpressionViewSize::StaticClass(), MIR::FInstruction{MIR::EExternal::ViewSize}, {Type::Float2}},
+		{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, {Type::Float}},
+		{DMaterialExpressionProceduralSkyRadiance::StaticClass(), MIR::FInstruction{MIR::EExternal::ProceduralSkyRadiance}, {Type::Float3, Stage::Pixel}},
 	};
 	for (const auto& Case : Cases)
 	{
@@ -2127,10 +2120,10 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndSt
 		TStrongObjectPtr<DMaterialExpression> Expression(NewObject<DMaterialExpression>(Case.Class, nullptr, NAME_None));
 		ASSERT_TRUE(Expression);
 		Expression->Id = FGuid::NewGuid();
-		const bool bCoordinates = Case.Opcode == Op::UVChannel;
+		const bool bCoordinates = MIR::Matches(Case.Instruction, MIR::EExternal::UVChannel);
 		const auto* Description = FindMaterialExpressionDescription(Case.Class);
 		ASSERT_NE(Description, nullptr);
-		EXPECT_EQ(Expression->GetCreationInfo().Opcode, bCoordinates ? Op::TextureCoordinates : Case.Opcode);
+		EXPECT_EQ(Expression->GetCreationInfo().Instruction, bCoordinates ? MIR::FInstruction{MIR::EAuthoring::TextureCoordinates} : Case.Instruction);
 		ASSERT_EQ(Description->Shapes.size(), 1u);
 		EXPECT_EQ(Description->Shapes.front().ResultType, Case.Semantics.Type);
 		EXPECT_EQ(Expression->GetOutputValueType(0), Case.Semantics.Type);
@@ -2140,7 +2133,7 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndSt
 		ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 		ASSERT_EQ(Built.Roots.size(), 1u);
 		const auto& Output = Built.IR.Nodes.at(Built.Roots.front());
-		EXPECT_EQ(Output.Opcode, Case.Opcode);
+		EXPECT_TRUE(MIR::Matches(Output.GetInstruction(), Case.Instruction));
 		EXPECT_EQ(Output.GetSemantics(), Case.Semantics);
 		if (bCoordinates)
 		{
@@ -2178,7 +2171,7 @@ TEST(FMaterialExpressionTests, TextureReadModesLowerOnlyActiveOperandsAndPreserv
 		const auto Built = Build();
 		ASSERT_TRUE(Built) << (Built.Diagnostics.empty() ? "" : Built.Diagnostics.front().Message);
 		const auto& Read = Built.IR.Nodes[Built.Roots.front()];
-		EXPECT_EQ(Read.Opcode, EMaterialProgramOpcode::TextureSample2D);
+		EXPECT_TRUE(MIR::Matches(Read.GetInstruction(), (MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}})));
 		EXPECT_EQ(Read.GetTextureReadMode(), ReadMode);
 		EXPECT_EQ(Read.Inputs.size(), ReadMode == Mode::Implicit ? 2u : ReadMode == Mode::Grad ? 4u : 3u);
 		EXPECT_EQ(Read.LegalStages, ReadMode == Mode::Level ? EMaterialEvaluationStage::Both : EMaterialEvaluationStage::Pixel);

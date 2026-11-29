@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionVertexInterpolator.gen.h"
 
@@ -19,7 +19,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::VertexInterpolator, .Name = "Vertex Interpolator",
+			return {.Instruction = MIR::FInstruction{MIR::FVertexInterpolator{}}, .Name = "Vertex Interpolator",
 				.Description = "Evaluates the input per vertex and interpolates its value to pixel calculations.",
 				.Category = "Vertex"};
 		}

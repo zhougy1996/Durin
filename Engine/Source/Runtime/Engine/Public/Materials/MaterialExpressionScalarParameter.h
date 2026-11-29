@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionScalarParameter.gen.h"
@@ -20,7 +20,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Parameter, .Name = "Scalar Parameter",
+			return {.Instruction = MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, .Name = "Scalar Parameter",
 				.Description = "Create a new numeric parameter exposed to material instances.",
 				.Category = "Parameters", .FixedOutputType = EMaterialProgramValueType::Float};
 		}

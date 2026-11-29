@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionConstant.gen.h"
 
@@ -19,7 +19,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Constant, .Name = "Constant",
+			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
 				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
 				.Category = "Inputs", .FixedOutputType = EMaterialProgramValueType::Float};
 		}
@@ -41,7 +41,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Constant, .Name = "Constant",
+			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
 				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
 				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float2};
 		}
@@ -63,7 +63,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Constant, .Name = "Constant",
+			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
 				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
 				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float3};
 		}
@@ -88,7 +88,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Constant, .Name = "Constant",
+			return {.Instruction = MIR::FInstruction{MIR::FConstant{}}, .Name = "Constant",
 				.Description = "A literal numeric value. Choose Float, Float2, Float3, or Float4 from the node type menu.",
 				.Category = "Inputs", .bShowInPalette = false, .FixedOutputType = EMaterialProgramValueType::Float4};
 		}

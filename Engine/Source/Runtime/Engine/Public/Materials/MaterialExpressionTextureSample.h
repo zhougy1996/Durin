@@ -5,7 +5,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionTextureSample.gen.h"
@@ -56,7 +56,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = EMaterialProgramOpcode::TextureSample2D;
+		static constexpr auto Opcode = MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}};
 	};
 
 	// Samples a connected resource using a Float3 direction source.
@@ -99,7 +99,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = EMaterialProgramOpcode::TextureSampleCube;
+		static constexpr auto Opcode = MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSampleCube, false}};
 	};
 
 	// A combined resource owner adds only UV sampling state.
@@ -143,7 +143,7 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = EMaterialProgramOpcode::TextureSampleParameter2D;
+		static constexpr auto Opcode = MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D};
 	};
 
 	// A combined resource owner owns Cube direction sampling state.
@@ -183,6 +183,6 @@ namespace Durin
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 
 	private:
-		static constexpr auto Opcode = EMaterialProgramOpcode::TextureSampleParameterCube;
+		static constexpr auto Opcode = MIR::FInstruction{MIR::EAuthoring::TextureSampleParameterCube};
 	};
 }

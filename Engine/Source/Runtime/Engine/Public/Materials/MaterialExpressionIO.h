@@ -6,6 +6,7 @@
 #include "DObject/ObjectMacros.h"
 #include "DObject/ObjectPtr.h"
 #include "EngineAPI.h"
+#include "Materials/MaterialIR.h"
 #include "Misc/Guid.h"
 
 #include "MaterialExpressionIO.gen.h"
@@ -14,7 +15,6 @@ namespace Durin
 {
 	class DMaterialExpression;
 	enum class EMaterialDomain : uint8;
-	enum class EMaterialProgramOpcode : uint8;
 	enum class EMaterialProgramValueType : uint8;
 	enum class EMaterialProperty : uint8;
 
@@ -128,7 +128,7 @@ namespace Durin
 		float Constant[3]{};
 	};
 
-	ENGINE_API auto GetMaterialNumericInputFallback(EMaterialProgramOpcode Opcode,
+	ENGINE_API auto GetMaterialNumericInputFallback(MIR::FInstruction Opcode,
 		EMaterialProgramValueType Type, uint32 Slot) -> std::vector<float>;
 
 	struct FMaterialInputDescription

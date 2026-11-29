@@ -4,7 +4,7 @@
 
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionArithmetic.gen.h"
 
@@ -20,7 +20,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Add, .Name = "Add",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, .Name = "Add",
 				.Description = "Adds two values component by component.",
 				.Category = "Math"};
 		}
@@ -66,7 +66,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Subtract, .Name = "Subtract",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, .Name = "Subtract",
 				.Description = "Subtracts the second value from the first.",
 				.Category = "Math"};
 		}
@@ -112,7 +112,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Multiply, .Name = "Multiply",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, .Name = "Multiply",
 				.Description = "Multiplies two values component by component.",
 				.Category = "Math"};
 		}
@@ -158,7 +158,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Divide, .Name = "Divide",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Divide}}, .Name = "Divide",
 				.Description = "Divides the first value by the second.",
 				.Category = "Math"};
 		}
@@ -204,7 +204,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Minimum, .Name = "Minimum",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Minimum}}, .Name = "Minimum",
 				.Description = "Returns the component-wise minimum.",
 				.Category = "Math"};
 		}
@@ -250,7 +250,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Maximum, .Name = "Maximum",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}, .Name = "Maximum",
 				.Description = "Returns the component-wise maximum.",
 				.Category = "Math"};
 		}
@@ -296,7 +296,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Negate, .Name = "Negate",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Negate}}, .Name = "Negate",
 				.Description = "Reverses the sign of a value.",
 				.Category = "Math"};
 		}
@@ -322,7 +322,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::OneMinus, .Name = "One Minus",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}}, .Name = "One Minus",
 				.Description = "Subtracts a value from one.",
 				.Category = "Math"};
 		}
@@ -352,7 +352,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Absolute, .Name = "Absolute",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Absolute}}, .Name = "Absolute",
 				.Description = "Returns the absolute value.",
 				.Category = "Math"};
 		}
@@ -378,7 +378,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Saturate, .Name = "Saturate",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, .Name = "Saturate",
 				.Description = "Clamps a value to the zero-to-one range.",
 				.Category = "Math"};
 		}
@@ -403,7 +403,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Sine, .Name = "Sine",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, .Name = "Sine",
 				.Description = "Returns the component-wise sine. Period sets the input units per cycle. A nonpositive period uses radians.",
 				.Category = "Math"};
 		}
@@ -431,7 +431,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Cosine, .Name = "Cosine",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, .Name = "Cosine",
 				.Description = "Returns the component-wise cosine. Period sets the input units per cycle. A nonpositive period uses radians.",
 				.Category = "Math"};
 		}
@@ -458,7 +458,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Pow, .Name = "Power",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Pow}}, .Name = "Power",
 				.Description = "Raises each base component to its exponent.",
 				.Category = "Math"};
 		}
@@ -496,7 +496,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Sqrt, .Name = "Square Root",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sqrt}}, .Name = "Square Root",
 				.Description = "Returns the component-wise square root.",
 				.Category = "Math"};
 		}
@@ -517,7 +517,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Exp, .Name = "Exponential",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Exp}}, .Name = "Exponential",
 				.Description = "Returns the component-wise natural exponential.",
 				.Category = "Math"};
 		}
@@ -538,7 +538,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Log, .Name = "Natural Log",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Log}}, .Name = "Natural Log",
 				.Description = "Returns the component-wise natural logarithm.",
 				.Category = "Math"};
 		}
@@ -559,7 +559,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Floor, .Name = "Floor",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Floor}}, .Name = "Floor",
 				.Description = "Rounds each component down.",
 				.Category = "Math"};
 		}
@@ -580,7 +580,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Ceil, .Name = "Ceil",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Ceil}}, .Name = "Ceil",
 				.Description = "Rounds each component up.",
 				.Category = "Math"};
 		}
@@ -601,7 +601,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Round, .Name = "Round",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Round}}, .Name = "Round",
 				.Description = "Rounds each component to the nearest integer.",
 				.Category = "Math"};
 		}
@@ -622,7 +622,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Frac, .Name = "Fraction",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Frac}}, .Name = "Fraction",
 				.Description = "Returns each component's fractional part.",
 				.Category = "Math"};
 		}
@@ -643,7 +643,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Fmod, .Name = "Fmod",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Fmod}}, .Name = "Fmod",
 				.Description = "Returns the component-wise floating-point remainder.",
 				.Category = "Math"};
 		}
@@ -670,7 +670,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Step, .Name = "Step",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Step}}, .Name = "Step",
 				.Description = "Returns zero when X is below Y and one otherwise.",
 				.Category = "Math"};
 		}
@@ -712,7 +712,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::SmoothStep, .Name = "Smooth Step",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::SmoothStep}}, .Name = "Smooth Step",
 				.Description = "Returns smooth Hermite interpolation between Min and Max.",
 				.Category = "Math"};
 		}
@@ -762,7 +762,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Sign, .Name = "Sign",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sign}}, .Name = "Sign",
 				.Description = "Returns the sign of each component.",
 				.Category = "Math"};
 		}
@@ -783,7 +783,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Reflect, .Name = "Reflect",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, .Name = "Reflect",
 				.Description = "Reflects an incident vector around a normal of equal width.",
 				.Category = "Math", .PaletteDefault = EMaterialProgramValueType::Float2};
 		}
@@ -815,7 +815,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Clamp, .Name = "Clamp",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Clamp}}, .Name = "Clamp",
 				.Description = "Constrains a value between minimum and maximum inputs.",
 				.Category = "Math"};
 		}
@@ -870,7 +870,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::Lerp, .Name = "Lerp",
+			return {.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}, .Name = "Lerp",
 				.Description = "Interpolates between two values.",
 				.Category = "Math"};
 		}

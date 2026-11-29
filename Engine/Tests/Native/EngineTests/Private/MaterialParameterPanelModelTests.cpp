@@ -694,7 +694,7 @@ TEST(FMaterialParameterPanelModelTests, RootPanelIncludesUnreachableCustomDefaul
 	Definition.Value = Durin::FMaterialParameterValue::MakeVector4({1, 2, 3, 4});
 	Durin::Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
-	Graph.Add(Durin::EMaterialProgramOpcode::Parameter, Durin::EMaterialProgramValueType::Float4, {}, Definition.Id, {}, Definitions);
+	Graph.Add(Durin::MIR::FInstruction{Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}}, Durin::EMaterialProgramValueType::Float4, {}, Definition.Id, {}, Definitions);
 	ASSERT_TRUE(Graph.Apply(*Material));
 	const Durin::MaterialEditor::FMaterialParameterPanelModel Model(Material);
 	ASSERT_EQ(Model.GetEntries().size(), 1u);

@@ -5,7 +5,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionNumeric.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionSwitch.gen.h"
 
@@ -21,7 +21,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::StaticBool, .Name = "Static Bool",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::StaticBool}, .Name = "Static Bool",
 				.Description = "Declares a root-owned compile-time boolean keyed by stable GUID.",
 				.Category = "Static Selection", .FixedOutputType = EMaterialProgramValueType::StaticBool};
 		}
@@ -43,7 +43,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::StaticSwitch, .Name = "Static Switch",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, .Name = "Static Switch",
 				.Description = "Selects exactly one branch from a static bool before normalized MIR.",
 				.Category = "Static Selection"};
 		}
@@ -72,7 +72,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::QualitySwitch, .Name = "Quality Switch",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, .Name = "Quality Switch",
 				.Description = "Selects Low or High, using Default when that branch is unconnected.",
 				.Category = "Static Selection"};
 		}
@@ -107,7 +107,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::FeatureLevelSwitch, .Name = "Feature Level Switch",
+			return {.Instruction = MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch}, .Name = "Feature Level Switch",
 				.Description = "Selects the accepted RHI feature tier, using Default when unconnected.",
 				.Category = "Static Selection"};
 		}

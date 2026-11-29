@@ -135,92 +135,6 @@ namespace Durin
 	DENUM()
 	enum class EMaterialSceneTextureFilter : uint8 { Point, Linear };
 
-	DENUM()
-	enum class EMaterialProgramOpcode : uint8
-	{
-		Constant,
-		Parameter,
-		TextureParameter,
-		TextureSample2D = 4,
-		Add,
-		Subtract,
-		Multiply,
-		Divide,
-		Minimum,
-		Maximum,
-		Negate,
-		OneMinus,
-		Absolute,
-		Saturate,
-		Normalize,
-		Clamp,
-		Lerp,
-		MakeFloat2,
-		MakeFloat3,
-		MakeFloat4,
-		Swizzle,
-		Splat2,
-		Splat3,
-		Splat4,
-		// Retired channel opcodes 25-27 remain unassigned.
-		DecodeNormalRG = 28,
-		BlendNormalsRNM,
-		UVChannel = 31,
-		Sine,
-		Cosine,
-		MakeMaterialAttributes,
-		FunctionInput,
-		FunctionOutput,
-		FunctionCall,
-		GetMaterialAttributes,
-		SetMaterialAttributes,
-		TextureSampleParameter2D,
-		TextureCoordinates,
-		AppendVector,
-		WorldPosition,
-		Time,
-		CollectionParameter,
-		TransformPosition,
-		TransformDirection,
-		TransformNormal,
-		Dot,
-		Cross,
-		Length,
-		Distance,
-		Pow,
-		Sqrt,
-		Exp,
-		Log,
-		Floor,
-		Ceil,
-		Round,
-		Frac,
-		Fmod,
-		Step,
-		SmoothStep,
-		Sign,
-		Reflect,
-		CameraPosition,
-		CameraVector,
-		ObjectPosition,
-		VertexNormal,
-		ScreenPosition,
-		ViewSize,
-		StaticBool,
-		StaticSwitch,
-		QualitySwitch,
-		FeatureLevelSwitch,
-		VertexInterpolator,
-		PrimitiveCustomData,
-		InstanceCustomData,
-		BlendMaterialAttributes,
-		TextureSampleCube,
-		TextureSampleParameterCube,
-		SceneTexture,
-		SceneDepth,
-		// Retired terminal opcode 84 remains unassigned.
-		ProceduralSkyRadiance = 85,
-	};
 
 	struct FMaterialTransformPayload
 	{
@@ -228,16 +142,6 @@ namespace Durin
 		EMaterialCoordinateSpace Destination = EMaterialCoordinateSpace::None;
 		auto operator==(const FMaterialTransformPayload&) const -> bool = default;
 	};
-
-	// Numeric authoring nodes infer their width from their operands in the editor.
-	inline auto IsMaterialAdaptiveNumeric(EMaterialProgramOpcode Opcode) -> bool
-	{
-		return (Opcode >= EMaterialProgramOpcode::Add && Opcode <= EMaterialProgramOpcode::Lerp)
-			|| Opcode == EMaterialProgramOpcode::Sine || Opcode == EMaterialProgramOpcode::Cosine
-			|| (Opcode >= EMaterialProgramOpcode::Pow && Opcode <= EMaterialProgramOpcode::Sign)
-			|| Opcode == EMaterialProgramOpcode::Reflect
-			|| Opcode == EMaterialProgramOpcode::VertexInterpolator;
-	}
 
 	DENUM()
 	enum class EMaterialProperty : uint8
@@ -249,59 +153,6 @@ namespace Durin
 		MP_MaterialAttributes = 255,
 	};
 
-	inline auto MaterialNumericInputAllowsScalarBroadcast(
-		EMaterialProgramOpcode Opcode, uint32 Slot) -> bool
-	{
-		if (Opcode == EMaterialProgramOpcode::SceneTexture || Opcode == EMaterialProgramOpcode::SceneDepth
-			|| Opcode == EMaterialProgramOpcode::TextureSample2D
-			|| Opcode == EMaterialProgramOpcode::TextureSampleCube
-			|| Opcode == EMaterialProgramOpcode::TextureSampleParameterCube
-			|| Opcode == EMaterialProgramOpcode::TextureSampleParameter2D
-			|| Opcode == EMaterialProgramOpcode::Normalize
-			|| Opcode == EMaterialProgramOpcode::BlendNormalsRNM
-			|| Opcode == EMaterialProgramOpcode::DecodeNormalRG
-			|| Opcode == EMaterialProgramOpcode::TransformPosition
-			|| Opcode == EMaterialProgramOpcode::TransformDirection
-			|| Opcode == EMaterialProgramOpcode::TransformNormal
-			|| (Opcode >= EMaterialProgramOpcode::Dot
-				&& Opcode <= EMaterialProgramOpcode::Distance)
-			|| Opcode == EMaterialProgramOpcode::Reflect
-			|| (Opcode == EMaterialProgramOpcode::Lerp && Slot == 2)
-			|| (Opcode == EMaterialProgramOpcode::MakeMaterialAttributes
-				&& (Slot == static_cast<uint32>(EMaterialProperty::MP_Normal)
-					|| Slot == static_cast<uint32>(EMaterialProperty::MP_WorldPositionOffset))))
-			return false;
-		return true;
-	}
-
-	// Implicit width casts use the same fixed-input policy as scalar broadcast.
-	inline auto MaterialInputAllowsValidCast(EMaterialProgramOpcode Opcode, uint32 Slot) -> bool
-	{
-		return MaterialNumericInputAllowsScalarBroadcast(Opcode, Slot);
-	}
-
-	// Describes base pin types only; literal, parameter, and swizzle payloads need validation.
-	struct FMaterialProgramNodeSignature
-	{
-		std::array<std::span<const EMaterialProgramValueType>, MaterialProgramMaxNodeInputCount> Inputs{};
-		uint8 InputCount = 0;
-	};
-
-	// Returns no signature for an unsupported opcode/result pair. Input spans have static lifetime.
-	ENGINE_API auto GetMaterialProgramNodeSignature(
-		EMaterialProgramOpcode Opcode, EMaterialProgramValueType ResultType,
-		EMaterialTextureReadMode ReadMode = EMaterialTextureReadMode::Implicit)
-		-> std::optional<FMaterialProgramNodeSignature>;
-
-	// Resolves one concrete semantic result and validates every operand. The
-	// returned error is deterministic and independent from editor presentation.
-	ENGINE_API auto ResolveMaterialProgramNodeSemantics(
-		EMaterialProgramOpcode Opcode,
-		EMaterialProgramValueType ResultType,
-		std::span<const FMaterialValueSemantics> Inputs,
-		const FMaterialTransformPayload* Transform = nullptr,
-		EMaterialTextureReadMode ReadMode = EMaterialTextureReadMode::Implicit)
-		-> std::optional<FMaterialValueSemantics>;
 	ENGINE_API auto GetMaterialSurfaceOutputSemantics(EMaterialProperty Output)
 		-> FMaterialValueSemantics;
 
@@ -372,7 +223,7 @@ namespace Durin
 	// A sample's local coordinates, replaced in full by its connected UV expression.
 
 
-	ENGINE_API auto IsMaterialSamplingNode(EMaterialProgramOpcode Opcode) -> bool;
+
 
 	// Serialized output identities; retired index 6 must not be reused.
 	enum class EMaterialSampleOutput : uint8
@@ -389,10 +240,7 @@ namespace Durin
 	};
 
 	// Definitions are in display order, independent of serialized identities.
-	ENGINE_API auto GetMaterialSampleOutputs(EMaterialProgramOpcode Opcode)
-		-> std::span<const FMaterialSampleOutputDefinition>;
-	ENGINE_API auto FindMaterialSampleOutput(EMaterialProgramOpcode Opcode, int32 OutputIndex)
-		-> const FMaterialSampleOutputDefinition*;
+
 
 	DSTRUCT()
 	struct FMaterialAttributeValue

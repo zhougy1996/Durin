@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 
 #include "MaterialExpressionCustomData.gen.h"
 
@@ -18,7 +18,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::PrimitiveCustomData, .Name = "Custom Primitive Data",
+			return {.Instruction = MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::PrimitiveCustomData}}, .Name = "Custom Primitive Data",
 				.Description = "Reads indexed numeric channels shared by the primitive's instances.",
 				.Category = "Inputs", .SearchKeywords = "CPD",
 				.bRegisterForEditorCreation = false};
@@ -41,7 +41,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::InstanceCustomData, .Name = "Per Instance Custom Data",
+			return {.Instruction = MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::InstanceCustomData}}, .Name = "Per Instance Custom Data",
 				.Description = "Reads indexed numeric channels of the current stable mesh instance.",
 				.Category = "Inputs", .SearchKeywords = "PICD",
 				.bRegisterForEditorCreation = false};

@@ -27,7 +27,7 @@ namespace Durin::Testing
 		FTestMaterialExpressionGraph Graph;
 		std::vector<std::pair<FGuid, FGuid>> UVExpressions;
 		Graph.Expressions.reserve(MaterialProgramMaxNodeCount);
-		auto AddNode = [&](EMaterialProgramOpcode Opcode,
+		auto AddNode = [&](MIR::FInstruction Opcode,
 			EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs = {},
 			FGuid ParameterId = {},
@@ -37,18 +37,18 @@ namespace Durin::Testing
 		};
 		auto Parameter = [&](FGuid Id, EMaterialProgramValueType Type)
 			-> DMaterialExpression& {
-			return AddNode(EMaterialProgramOpcode::Parameter, Type, {}, Id);
+			return AddNode(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, Type, {}, Id);
 		};
 		auto Sample = [&](FGuid TextureId) -> DMaterialExpression& {
 			auto& Texture = AddNode(
-				EMaterialProgramOpcode::TextureParameter,
+				MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}},
 				EMaterialProgramValueType::Texture2D, {}, TextureId);
 			auto& UV = AddNode(
-				EMaterialProgramOpcode::Add,
+				MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}},
 				EMaterialProgramValueType::Float2);
 			UVExpressions.emplace_back(UV.Id, TextureId);
 			return AddNode(
-				EMaterialProgramOpcode::TextureSample2D,
+				MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}},
 				EMaterialProgramValueType::Float4,
 				{MakeLink(Texture), MakeLink(UV)});
 		};
@@ -56,17 +56,17 @@ namespace Durin::Testing
 			EMaterialProgramValueType Type,
 			std::initializer_list<uint8> Mask) -> DMaterialExpression& {
 			auto& Node = AddNode(
-				EMaterialProgramOpcode::Swizzle, Type, {MakeLink(Source)});
+				MIR::FInstruction{MIR::FSwizzle{}}, Type, {MakeLink(Source)});
 			std::array<bool, 4> Selected{};
 			for (uint8 Channel : Mask) Selected.at(Channel) = true;
 			Cast<DMaterialExpressionComponentMask>(&Node)->SetChannels(Selected);
 			return Node;
 		};
-		auto Unary = [&](EMaterialProgramOpcode Opcode,
+		auto Unary = [&](MIR::FInstruction Opcode,
 			DMaterialExpression& Input) -> DMaterialExpression& {
 			return AddNode(Opcode, Graph.Types.at(Input.Id), {MakeLink(Input)});
 		};
-		auto Binary = [&](EMaterialProgramOpcode Opcode,
+		auto Binary = [&](MIR::FInstruction Opcode,
 			DMaterialExpression& A,
 			DMaterialExpression& B) -> DMaterialExpression& {
 			return AddNode(Opcode, Graph.Types.at(A.Id), {MakeLink(A), MakeLink(B)});
@@ -74,7 +74,7 @@ namespace Durin::Testing
 		auto Constant = [&](EMaterialProgramValueType Type,
 			float X, float Y = 0.0f, float Z = 0.0f, float W = 0.0f)
 			-> DMaterialExpression& {
-			return AddNode(EMaterialProgramOpcode::Constant, Type, {}, {},
+			return AddNode(MIR::FInstruction{MIR::FConstant{}}, Type, {}, {},
 				{.X = X, .Y = Y, .Z = Z, .W = W});
 		};
 
@@ -85,16 +85,16 @@ namespace Durin::Testing
 		auto& BaseRgb = Swizzle(
 			BaseSample, EMaterialProgramValueType::Float3, {0, 1, 2});
 		auto& BaseSaturated = Unary(
-			EMaterialProgramOpcode::Saturate, BaseParameter);
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, BaseParameter);
 		auto& BaseColor = Binary(
-			EMaterialProgramOpcode::Multiply, BaseSaturated, BaseRgb);
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, BaseSaturated, BaseRgb);
 
 		auto& NormalParameter = Parameter(
 			NormalIds.Value,
 			EMaterialProgramValueType::Float3);
 		auto& NormalSample = Sample(NormalIds.Texture);
 		const auto NormalLink = FMaterialExpressionInput{&NormalSample, 1};
-		auto& Normal = AddNode(EMaterialProgramOpcode::BlendNormalsRNM,
+		auto& Normal = AddNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::BlendNormalsRNM}},
 			EMaterialProgramValueType::Float3, {MakeLink(NormalParameter), NormalLink});
 
 		auto MakeScalarProduct = [&](FGuid ParameterId, FGuid TextureId,
@@ -105,11 +105,11 @@ namespace Durin::Testing
 			auto& Channel = Swizzle(
 				TextureSample, EMaterialProgramValueType::Float, {Component});
 			auto& SaturatedValue = Unary(
-				EMaterialProgramOpcode::Saturate, Value);
+				MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, Value);
 			auto& SaturatedChannel = Unary(
-				EMaterialProgramOpcode::Saturate, Channel);
+				MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, Channel);
 			return Binary(
-				EMaterialProgramOpcode::Multiply,
+				MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				SaturatedValue, SaturatedChannel);
 		};
 
@@ -122,7 +122,7 @@ namespace Durin::Testing
 		auto& RoughnessMaximum = Constant(
 			EMaterialProgramValueType::Float, 1.0f);
 		auto& Roughness = AddNode(
-			EMaterialProgramOpcode::Clamp,
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Clamp}},
 			EMaterialProgramValueType::Float,
 			{MakeLink(RoughnessProduct), MakeLink(RoughnessMinimum),
 				MakeLink(RoughnessMaximum)});
@@ -138,11 +138,11 @@ namespace Durin::Testing
 		auto& Zero3 = Constant(
 			EMaterialProgramValueType::Float3, 0.0f, 0.0f, 0.0f);
 		auto& PositiveEmissive = Binary(
-			EMaterialProgramOpcode::Maximum, EmissiveParameter, Zero3);
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}, EmissiveParameter, Zero3);
 		auto& PositiveEmissiveSample = Binary(
-			EMaterialProgramOpcode::Maximum, EmissiveRgb, Zero3);
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Maximum}}, EmissiveRgb, Zero3);
 		auto& Emissive = Binary(
-			EMaterialProgramOpcode::Add,
+			MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}},
 			PositiveEmissive, PositiveEmissiveSample);
 
 		auto& Opacity = MakeScalarProduct(
@@ -159,12 +159,12 @@ namespace Durin::Testing
 		Graph.Outputs.Get(EMaterialProperty::MP_Opacity).Connection = MakeLink(Opacity);
 		Graph.Outputs.Get(EMaterialProperty::MP_OpacityMask).Connection = MakeLink(OpacityMask);
 
-		auto AppendNode = [&](EMaterialProgramOpcode Opcode, EMaterialProgramValueType Type,
+		auto AppendNode = [&](MIR::FInstruction Opcode, EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}, FMaterialProgramLiteral Literal = {}) -> FMaterialExpressionInput {
 			return MakeLink(AddNode(Opcode, Type, std::move(Inputs), ParameterId, Literal));
 		};
 		auto AppendSwizzleScalar = [&](FMaterialExpressionInput Source, uint8 Component) {
-			const auto Link = AppendNode(EMaterialProgramOpcode::Swizzle,
+			const auto Link = AppendNode(MIR::FInstruction{MIR::FSwizzle{}},
 				EMaterialProgramValueType::Float, {Source});
 			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels({Component == 0, Component == 1, Component == 2, Component == 3});
 			return Link;
@@ -189,37 +189,37 @@ namespace Durin::Testing
 				UVExpression->second,
 				Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterKind::Texture);
 			const auto Ids = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(TextureRole);
-			const auto Channel = AppendNode(EMaterialProgramOpcode::Parameter,
+			const auto Channel = AppendNode(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 				EMaterialProgramValueType::Float, {}, Ids.UVChannel);
-			const auto UV = AppendNode(EMaterialProgramOpcode::UVChannel,
+			const auto UV = AppendNode(MIR::FInstruction{MIR::EExternal::UVChannel},
 				EMaterialProgramValueType::Float2, {Channel});
-			const auto Scale = AppendNode(EMaterialProgramOpcode::Parameter,
+			const auto Scale = AppendNode(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 				EMaterialProgramValueType::Float2, {}, Ids.UVScale);
-			const auto Scaled = AppendNode(EMaterialProgramOpcode::Multiply,
+			const auto Scaled = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				EMaterialProgramValueType::Float2, {UV, Scale});
-			const auto Rotation = AppendNode(EMaterialProgramOpcode::Parameter,
+			const auto Rotation = AppendNode(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 				EMaterialProgramValueType::Float, {}, Ids.UVRotation);
-			const auto Sine = AppendNode(EMaterialProgramOpcode::Sine,
+			const auto Sine = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}},
 				EMaterialProgramValueType::Float, {Rotation});
-			const auto Cosine = AppendNode(EMaterialProgramOpcode::Cosine,
+			const auto Cosine = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}},
 				EMaterialProgramValueType::Float, {Rotation});
 			const auto X = AppendSwizzleScalar(Scaled, 0);
 			const auto Y = AppendSwizzleScalar(Scaled, 1);
-			const auto CX = AppendNode(EMaterialProgramOpcode::Multiply,
+			const auto CX = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				EMaterialProgramValueType::Float, {Cosine, X});
-			const auto SY = AppendNode(EMaterialProgramOpcode::Multiply,
+			const auto SY = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				EMaterialProgramValueType::Float, {Sine, Y});
-			const auto SX = AppendNode(EMaterialProgramOpcode::Multiply,
+			const auto SX = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				EMaterialProgramValueType::Float, {Sine, X});
-			const auto CY = AppendNode(EMaterialProgramOpcode::Multiply,
+			const auto CY = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}},
 				EMaterialProgramValueType::Float, {Cosine, Y});
-			const auto RotatedX = AppendNode(EMaterialProgramOpcode::Subtract,
+			const auto RotatedX = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}},
 				EMaterialProgramValueType::Float, {CX, SY});
-			const auto RotatedY = AppendNode(EMaterialProgramOpcode::Add,
+			const auto RotatedY = AppendNode(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}},
 				EMaterialProgramValueType::Float, {SX, CY});
-			const auto Rotated = AppendNode(EMaterialProgramOpcode::MakeFloat2,
+			const auto Rotated = AppendNode(MIR::FInstruction{MIR::EComposite::MakeFloat2},
 				EMaterialProgramValueType::Float2, {RotatedX, RotatedY});
-			const auto Offset = AppendNode(EMaterialProgramOpcode::Parameter,
+			const auto Offset = AppendNode(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 				EMaterialProgramValueType::Float2, {}, Ids.UVOffset);
 			auto* Final = Cast<DMaterialExpressionAdd>(Node.Get());
 			check(Final && Final->Id == PreservedId);

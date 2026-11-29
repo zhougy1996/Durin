@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialTypes.h"
 
 #include "MaterialExpressionTextureParameter.gen.h"
@@ -20,7 +20,7 @@ namespace Durin
 
 		auto GetCreationInfo() const -> FMaterialExpressionCreationInfo override
 		{
-			return {.Opcode = EMaterialProgramOpcode::TextureParameter, .Name = "Texture Object Parameter",
+			return {.Instruction = MIR::FInstruction{MIR::FParameter{MIR::EParameter::TextureParameter, {}}}, .Name = "Texture Object Parameter",
 				.Description = "A texture resource for function inputs or multiple samples. For ordinary texture mapping, use Texture Sample Parameter 2D.",
 				.Category = "Parameters"};
 		}

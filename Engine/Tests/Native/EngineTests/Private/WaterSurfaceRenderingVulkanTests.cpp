@@ -44,7 +44,7 @@ namespace
 	auto MakeWaterPathInput(bool Displace) -> Durin::MIR::FCompilerInput
 	{
 		using namespace Durin;
-		using Op = EMaterialProgramOpcode;
+
 		using Type = EMaterialProgramValueType;
 		MIR::FCompilerInput Input;
 		MIR::FGraphBuilder Empty(std::span<DMaterialExpression* const>{});
@@ -53,7 +53,7 @@ namespace
 		auto Add = [&](MIR::FNode Node) {
 			std::vector<FMaterialValueSemantics> Arguments;
 			for (uint32 Index : Node.Inputs) Arguments.push_back(Input.IR.Nodes[Index].GetSemantics());
-			const auto Semantics = ResolveMaterialProgramNodeSemantics(Node.Opcode, Node.ResultType, Arguments);
+			const auto Semantics = ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Arguments);
 			check(Semantics.has_value());
 			Node.LegalStages = Semantics->Stages;
 			Node.SpatialKind = Semantics->Kind;
@@ -61,29 +61,29 @@ namespace
 			Input.IR.Nodes.push_back(std::move(Node));
 			return uint32(Input.IR.Nodes.size() - 1);
 		};
-		auto Constant = [&](float Value) { return Add({.Opcode = Op::Constant, .Payload = FMaterialProgramLiteral{Value}}); };
-		auto Binary = [&](Op Code, uint32 A, uint32 B) { return Add({.Opcode = Code, .Inputs = {A, B}}); };
+		auto Constant = [&](float Value) { return Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{Value}}}); };
+		auto Binary = [&](MIR::FInstruction Code, uint32 A, uint32 B) { return Add({.Instruction = Code, .Inputs = {A, B}}); };
 		const auto Zero = Constant(0), One = Constant(1);
-		const auto UV = Add({.Opcode = Op::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
-		const auto X = Add({.Opcode = Op::Swizzle, .Inputs = {UV}, .Payload = MIR::FSwizzle{1, {0}}});
-		const auto Time = Add({.Opcode = Op::Time});
-		const auto Phase = Binary(Op::Subtract, Binary(Op::Multiply, X, Constant(6)), Binary(Op::Multiply, Time, Constant(2)));
-		const auto Sine = Add({.Opcode = Op::Sine, .Inputs = {Phase}});
-		const auto Cosine = Add({.Opcode = Op::Cosine, .Inputs = {Phase}});
-		const auto Offset = Add({.Opcode = Op::MakeFloat3, .ResultType = Type::Float3,
-			.Inputs = {Binary(Op::Multiply, Cosine, Constant(.04f)), Zero, Binary(Op::Multiply, Sine, Constant(.08f))}});
-		const auto Normal = Add({.Opcode = Op::MakeFloat3, .ResultType = Type::Float3,
-			.Inputs = {Binary(Op::Multiply, Cosine, Constant(-.48f)), Zero,
-				Binary(Op::Subtract, One, Binary(Op::Multiply, Sine, Constant(.24f)))}});
-		const auto UnitNormal = Add({.Opcode = Op::Normalize, .ResultType = Type::Float3, .Inputs = {Normal}});
-		const auto NormalXY = Add({.Opcode = Op::Swizzle, .ResultType = Type::Float2,
-			.Inputs = {UnitNormal}, .Payload = MIR::FSwizzle{2, {0, 1}}});
-		const auto Half = Add({.Opcode = Op::Constant, .ResultType = Type::Float2, .Payload = FMaterialProgramLiteral{.5f, .5f}});
-		const auto ScaledNormal = Add({.Opcode = Op::Multiply, .ResultType = Type::Float2, .Inputs = {NormalXY, Half}});
-		const auto EncodedNormal = Add({.Opcode = Op::Add, .ResultType = Type::Float2, .Inputs = {ScaledNormal, Half}});
+		const auto UV = Add({.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {Zero}});
+		const auto X = Add({.Instruction = MIR::FSwizzle{1, {0}}, .Inputs = {UV}});
+		const auto Time = Add({.Instruction = MIR::EExternal::Time});
+		const auto Phase = Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, X, Constant(6)), Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Time, Constant(2)));
+		const auto Sine = Add({.Instruction = MIR::FOperator{MIR::EOperator::Sine}, .Inputs = {Phase}});
+		const auto Cosine = Add({.Instruction = MIR::FOperator{MIR::EOperator::Cosine}, .Inputs = {Phase}});
+		const auto Offset = Add({.Instruction = MIR::EComposite::MakeFloat3, .ResultType = Type::Float3,
+			.Inputs = {Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Cosine, Constant(.04f)), Zero, Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Sine, Constant(.08f))}});
+		const auto Normal = Add({.Instruction = MIR::EComposite::MakeFloat3, .ResultType = Type::Float3,
+			.Inputs = {Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Cosine, Constant(-.48f)), Zero,
+				Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Subtract}}, One, Binary(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, Sine, Constant(.24f)))}});
+		const auto UnitNormal = Add({.Instruction = MIR::FOperator{MIR::EOperator::Normalize}, .ResultType = Type::Float3, .Inputs = {Normal}});
+		const auto NormalXY = Add({.Instruction = MIR::FSwizzle{2, {0, 1}}, .ResultType = Type::Float2,
+			.Inputs = {UnitNormal}});
+		const auto Half = Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.5f, .5f}}, .ResultType = Type::Float2});
+		const auto ScaledNormal = Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float2, .Inputs = {NormalXY, Half}});
+		const auto EncodedNormal = Add({.Instruction = MIR::FOperator{MIR::EOperator::Add}, .ResultType = Type::Float2, .Inputs = {ScaledNormal, Half}});
 		// DecodeNormalRG gives the analytic upward normal the material terminal's
 		// required Tangent/Normal semantics without adding a new expression type.
-		const auto SurfaceNormal = Add({.Opcode = Op::DecodeNormalRG, .ResultType = Type::Float3, .Inputs = {EncodedNormal}});
+		const auto SurfaceNormal = Add({.Instruction = MIR::FOperator{MIR::EOperator::DecodeNormalRG}, .ResultType = Type::Float3, .Inputs = {EncodedNormal}});
 		auto& NormalRoot = Input.IR.GetAttribute(EMaterialProperty::MP_Normal);
 		NormalRoot.bExpression = true; NormalRoot.ExpressionIndex = SurfaceNormal;
 		Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal = {.02f, .2f, .3f};
@@ -319,19 +319,19 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			Input.IR.GetAttribute(P::MP_Opacity).Literal = {0};
 		if (bMaskHole)
 		{
-			using Op = EMaterialProgramOpcode;
+
 			using Type = EMaterialProgramValueType;
 			Input.IR.Nodes = {
-				{.Opcode = Op::Constant, .ResultType = Type::Float, .Payload = FMaterialProgramLiteral{}},
-				{.Opcode = Op::UVChannel, .ResultType = Type::Float2, .Inputs = {0}},
-				{.Opcode = Op::Swizzle, .ResultType = Type::Float, .Inputs = {1}, .Payload = MIR::FSwizzle{1, {0}}},
-				{.Opcode = Op::Step, .ResultType = Type::Float, .Inputs = {0, 2}},
+				{.Instruction = MIR::FConstant{FMaterialProgramLiteral{}}, .ResultType = Type::Float},
+				{.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {0}},
+				{.Instruction = MIR::FSwizzle{1, {0}}, .ResultType = Type::Float, .Inputs = {1}},
+				{.Instruction = MIR::FOperator{MIR::EOperator::Step}, .ResultType = Type::Float, .Inputs = {0, 2}},
 			};
 			for (auto& Node : Input.IR.Nodes)
 			{
 				std::vector<FMaterialValueSemantics> Operands;
 				for (uint32 Link : Node.Inputs) Operands.push_back(Input.IR.Nodes[Link].GetSemantics());
-				const auto Semantics = ResolveMaterialProgramNodeSemantics(Node.Opcode, Node.ResultType, Operands);
+				const auto Semantics = ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Operands);
 				check(Semantics.has_value());
 				Node.LegalStages = Semantics->Stages;
 			}

@@ -40,7 +40,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	Durin::DMaterial* Base = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(BasePath, Base));
 	auto BaseGraph = Durin::Testing::MakePBRMaterialExpressionsForTest();
-	auto& StaticBool = BaseGraph.Add(Durin::EMaterialProgramOpcode::StaticBool,
+	auto& StaticBool = BaseGraph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticBool},
 		Durin::EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* StaticDeclaration = Durin::Cast<Durin::DMaterialExpressionStaticBool>(&StaticBool);
 	ASSERT_NE(StaticDeclaration, nullptr);
@@ -48,7 +48,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	StaticDeclaration->DefaultValue = false;
 	const Durin::FGuid StaticBoolId = StaticDeclaration->DeclarationId;
 	const Durin::FGuid StaticBoolNodeId = StaticDeclaration->Id;
-	const Durin::FGuid StaticSwitchNodeId = BaseGraph.Add(Durin::EMaterialProgramOpcode::StaticSwitch,
+	const Durin::FGuid StaticSwitchNodeId = BaseGraph.Add(Durin::MIR::FInstruction{Durin::MIR::EAuthoring::StaticSwitch},
 		Durin::EMaterialProgramValueType::Float, {Durin::Testing::MakeLink(StaticBool)}, {}, {}).Id;
 	ASSERT_TRUE(BaseGraph.Apply(*Base));
 	Base->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.4, 0.6));
@@ -195,7 +195,7 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>(nullptr, NAME_None));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	auto& Switch = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
+	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	auto* Declaration = Cast<DMaterialExpressionStaticBool>(&Switch);
 	ASSERT_NE(Declaration, nullptr);
 	Declaration->Name = "Detail";
@@ -225,7 +225,7 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>(nullptr, NAME_None));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto AddSwitch = [&](FName Name) {
-		auto& Node = Graph.Add(EMaterialProgramOpcode::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
+		auto& Node = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
 		auto* Switch = Cast<DMaterialExpressionStaticBool>(&Node);
 		if (Switch) Switch->Name = Name;
 		return Switch;
@@ -267,18 +267,18 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	auto Authored = Testing::MakePBRMaterialExpressionsForTest();
-	auto& WorldPosition = Authored.Add(EMaterialProgramOpcode::WorldPosition,
+	auto& WorldPosition = Authored.Add(MIR::FInstruction{MIR::EExternal::WorldPosition},
 		EMaterialProgramValueType::Float3, {}, {}, {});
-	auto& Transform = Authored.Add(EMaterialProgramOpcode::TransformPosition,
+	auto& Transform = Authored.Add(MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}},
 		EMaterialProgramValueType::Float3, {Testing::MakeLink(WorldPosition)}, {}, {});
 	auto* TransformPosition = Cast<DMaterialExpressionTransformPosition>(&Transform);
 	ASSERT_NE(TransformPosition, nullptr);
 	TransformPosition->Source = EMaterialCoordinateSpace::World;
 	TransformPosition->Destination = EMaterialCoordinateSpace::View;
 	Authored.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset).SetConstant({1.f, 2.f, 3.f});
-	const auto Time = Testing::MakeLink(Authored.Add(EMaterialProgramOpcode::Time,
+	const auto Time = Testing::MakeLink(Authored.Add(MIR::FInstruction{MIR::EExternal::Time},
 		EMaterialProgramValueType::Float, {}, {}, {}));
-	Authored.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Authored.Add(EMaterialProgramOpcode::VertexInterpolator,
+	Authored.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Authored.Add(MIR::FInstruction{MIR::FVertexInterpolator{}},
 		EMaterialProgramValueType::Float3, {Time}, {}, {}));
 	std::ranges::reverse(Authored.Expressions);
 	const auto LabelId = Authored.Expressions.front()->Id;
@@ -671,27 +671,27 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
-	using Op = EMaterialProgramOpcode;
+
 	using Type = EMaterialProgramValueType;
-	auto& Source = Graph.Add(Op::Constant, Type::Float3, {}, {}, {2, 3, 4});
-	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(Op::Pow, Type::Float3, {{&Source}}, {}, {}));
+	auto& Source = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float3, {}, {}, {2, 3, 4});
+	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Pow}}, Type::Float3, {{&Source}}, {}, {}));
 	Power.ConstExponent = 3.f;
-	auto& Mod = Graph.Add(Op::Fmod, Type::Float3, {{&Power}, {&Source}}, {}, {});
-	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(Op::Step, Type::Float3, {{&Mod}}, {}, {}));
+	auto& Mod = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Fmod}}, Type::Float3, {{&Power}, {&Source}}, {}, {});
+	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Step}}, Type::Float3, {{&Mod}}, {}, {}));
 	Step.ConstX = .75f;
 	std::vector<FGuid> UnaryIds;
-	for (const auto Opcode : {Op::OneMinus, Op::Absolute, Op::Sqrt, Op::Exp, Op::Log,
-		Op::Floor, Op::Ceil, Op::Round, Op::Frac, Op::Sign, Op::Saturate, Op::Normalize})
+	for (const auto Opcode : {MIR::FInstruction{MIR::FOperator{MIR::EOperator::OneMinus}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Absolute}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sqrt}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Exp}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Log}},
+		MIR::FInstruction{MIR::FOperator{MIR::EOperator::Floor}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Ceil}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Round}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Frac}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sign}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}})
 		UnaryIds.push_back(Graph.Add(Opcode, Type::Float3, {{&Source}}, {}, {}).Id);
-	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(Op::Sine, Type::Float3, {{&Source}}, {}, {}));
-	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(Op::Cosine, Type::Float3, {{&Source}}, {}, {}));
+	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Sine}}, Type::Float3, {{&Source}}, {}, {}));
+	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cosine}}, Type::Float3, {{&Source}}, {}, {}));
 	Sine.Period = 4.f;
 	Cosine.Period = 0.f;
 	const std::array ProductIds{
-		Graph.Add(Op::Dot, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(Op::Cross, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(Op::Distance, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
-	const auto LengthId = Graph.Add(Op::Length, Type::Float, {{&Cosine}}, {}, {}).Id;
+		Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
+	const auto LengthId = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, Type::Float, {{&Cosine}}, {}, {}).Id;
 	const auto SineId = Sine.Id;
 	const auto CosineId = Cosine.Id;
 	const auto StepId = Step.Id;

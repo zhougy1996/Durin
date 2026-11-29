@@ -322,9 +322,9 @@ namespace Durin::MaterialEditor
 				else if (Input.Default.Kind != EMaterialFunctionDefaultKind::None)
 					return std::unexpected(RejectCommand("Override the inherited function default with a constant first."));
 			}
-			if (View.Node.Opcode == EMaterialProgramOpcode::MakeMaterialAttributes)
+			if (MIR::Matches(View.Node.Instruction, MIR::FMakeMaterialAttributes{}))
 				Literal = FMaterialAttributeDefinitionMap::GetDefinitions()[Input.InputIndex].DefaultValue;
-			if (View.Node.Opcode == EMaterialProgramOpcode::SetMaterialAttributes && Input.InputIndex != 0)
+			if (MIR::Matches(View.Node.Instruction, MIR::EAuthoring::SetMaterialAttributes) && Input.InputIndex != 0)
 				return std::unexpected(RejectCommand("An unconnected attribute inherits its value from the incoming surface."));
 			if (Input.bSupportsConstant && !Input.bUseConstant && View.Node.IsSampleUVInput(Input.InputIndex))
 				return std::unexpected(RejectCommand("Enable a constant before promoting an inherited input."));
@@ -434,7 +434,7 @@ namespace Durin::MaterialEditor
 				for (uint32 Slot = 0; Slot < Expression->GetAuthoredInputCount(); ++Slot)
 				{
 					if (Slot == InputView.InputIndex || !Expression->GetInputInfo(Slot).bActive
-						|| (Slot == 2 && Expression->GetCreationInfo().Opcode == EMaterialProgramOpcode::Lerp)) continue;
+						|| (Slot == 2 && MIR::Matches(Expression->GetCreationInfo().Instruction, MIR::EOperator::Lerp))) continue;
 					const auto* Other = Expression->GetInput(Slot);
 					if (!Other || !Other->IsConnected()) continue;
 					HasOtherOperand = true;

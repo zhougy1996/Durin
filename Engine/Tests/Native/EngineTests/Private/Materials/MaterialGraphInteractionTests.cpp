@@ -321,10 +321,10 @@ namespace Durin::MaterialEditor
 			auto& Menu = std::get<FMaterialGraphCanvas::FNodeCreationMenuInteraction>(Canvas.Interaction);
 			std::snprintf(Menu.Search.data(), Menu.Search.size(), "%s", Query);
 		}
-		static auto Remember(FMaterialGraphCanvas& Canvas, EMaterialProgramOpcode Opcode) -> void
+		static auto Remember(FMaterialGraphCanvas& Canvas, MIR::FInstruction Opcode) -> void
 		{
 			const auto Entry = std::ranges::find_if(Canvas.Catalog, [&](const auto& Value) {
-				return Value.Opcode == Opcode && Value.ResultType == EMaterialProgramValueType::Float;
+				return Value.Instruction == Opcode && Value.ResultType == EMaterialProgramValueType::Float;
 			});
 			ASSERT_NE(Entry, Canvas.Catalog.end());
 			Canvas.RememberCreation(MakeCreationAction(*Entry));
@@ -335,8 +335,8 @@ namespace Durin::MaterialEditor
 			const auto& Rows = Canvas.CachedCreationMenuResults;
 			const auto Base = SearchCatalogIndices(Canvas.Catalog, "");
 			ASSERT_GE(Rows.size(), Base.size() + 2);
-			EXPECT_EQ(std::get<FMaterialGraphCatalogEntry>(Canvas.CachedCreationActions[Rows[0]].Payload).Opcode, EMaterialProgramOpcode::Add);
-			EXPECT_EQ(std::get<FMaterialGraphCatalogEntry>(Canvas.CachedCreationActions[Rows[1]].Payload).Opcode, EMaterialProgramOpcode::Multiply);
+			EXPECT_EQ(std::get<FMaterialGraphCatalogEntry>(Canvas.CachedCreationActions[Rows[0]].Payload).Instruction, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}});
+			EXPECT_EQ(std::get<FMaterialGraphCatalogEntry>(Canvas.CachedCreationActions[Rows[1]].Payload).Instruction, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}});
 			for (size_t I = 0; I < Base.size(); ++I)
 				EXPECT_EQ(Canvas.CachedCreationActions[Rows[I + 2]].Id, MakeCreationAction(Canvas.Catalog[Base[I]]).Id);
 			EXPECT_EQ(std::ranges::count(Rows, Rows[0]), 2);
@@ -852,7 +852,7 @@ TEST(FMaterialGraphInteractionTests, CanvasGeometryUsesStableMetricsAndZoomHyste
 	EXPECT_FLOAT_EQ(FMaterialGraphGeometry::GetNodeHeight(0), 94.0f);
 	EXPECT_FLOAT_EQ(FMaterialGraphGeometry::GetNodeHeight(3), 142.0f);
 	FMaterialGraphNodeView Constant;
-	Constant.Node.Opcode = EMaterialProgramOpcode::Constant;
+	Constant.Node.Instruction = MIR::FInstruction{MIR::FConstant{}};
 	Constant.Node.ResultType = EMaterialProgramValueType::Float;
 	EXPECT_FLOAT_EQ(GraphNodeWidth(Constant), 112.0f);
 	EXPECT_FLOAT_EQ(GraphNodeHeight(Constant), Metrics.HeaderHeight);
@@ -860,7 +860,7 @@ TEST(FMaterialGraphInteractionTests, CanvasGeometryUsesStableMetricsAndZoomHyste
 	Constant.Node.ResultType = EMaterialProgramValueType::Float4;
 	EXPECT_FLOAT_EQ(GraphNodeWidth(Constant), 208.0f);
 	FMaterialGraphNodeView Add;
-	Add.Node.Opcode = EMaterialProgramOpcode::Add;
+	Add.Node.Instruction = MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}};
 	Add.Inputs.resize(2);
 	EXPECT_FLOAT_EQ(GraphNodeWidth(Add), 160.0f);
 	EXPECT_LT(GraphNodeHeight(Add), FMaterialGraphGeometry::GetNodeHeight(2));
@@ -1155,16 +1155,16 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 	FMaterialGraphCanvasTestAccess::TogglePins(Canvas, SampleId);
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	const auto SecondSample = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::TextureSample2D, EMaterialProgramValueType::Float4, {SampleId, 7});
+	const auto SecondSample = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, false}}, EMaterialProgramValueType::Float4, {SampleId, 7});
 	ASSERT_TRUE(SecondSample);
-	const auto RG = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Swizzle, EMaterialProgramValueType::Float2, {SampleId, 0});
+	const auto RG = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FSwizzle{}}, EMaterialProgramValueType::Float2, {SampleId, 0});
 	ASSERT_TRUE(RG);
 	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*AuthoringGraph), RG->front())->PrimaryLabel, "Component Mask RG");
-	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::DecodeNormalRG,
+	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::DecodeNormalRG}},
 		EMaterialProgramValueType::Float3, {RG->front()}));
 	const auto NormalizeCatalog = EnumerateCatalog();
 	const auto NormalizeEntry = std::ranges::find_if(NormalizeCatalog, [](const auto& Entry) {
-		return Entry.Opcode == EMaterialProgramOpcode::Normalize && Entry.ResultType == EMaterialProgramValueType::Float3;
+		return MIR::Matches(Entry.Instruction, MIR::EOperator::Normalize) && Entry.ResultType == EMaterialProgramValueType::Float3;
 	});
 	ASSERT_NE(NormalizeEntry, NormalizeCatalog.end());
 	const auto NormalConsumer = Testing::CreateGraphCatalogNode(*AuthoringGraph, *NormalizeEntry, 0, 0, {SampleId, 1}, false);
@@ -1472,7 +1472,7 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	ASSERT_EQ(SurfaceView->Inputs.size(), 2u);
 	EXPECT_EQ(SurfaceView->Inputs[0].AcceptedTypes, std::vector{EMaterialProgramValueType::MaterialAttributes});
 	EXPECT_EQ(SurfaceView->Inputs[1].Link, AmountSource);
-	const auto Destination = Testing::CreateGraphCatalogNode(*DocumentCommandGraph, EMaterialProgramOpcode::Saturate, EMaterialProgramValueType::Float, {Constant.value()}, 350);
+	const auto Destination = Testing::CreateGraphCatalogNode(*DocumentCommandGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Saturate}}, EMaterialProgramValueType::Float, {Constant.value()}, 350);
 	ASSERT_TRUE(Destination);
 	auto Presentation = Material->GetMaterialGraphPresentation();
 	Material->SetRootPosition(700, 0);
@@ -1566,9 +1566,9 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Parameter, Type);
+		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, Type);
 		ASSERT_TRUE(Created);
-		const auto Other = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Parameter,
+		const auto Other = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}},
 			EMaterialProgramValueType::Float, {}, 350);
 		ASSERT_TRUE(Other);
 		const auto Id = Created->front();
@@ -1738,7 +1738,7 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	const auto Constant = Testing::CreateGraphCatalogNode(*Graph, EMaterialProgramOpcode::Constant,
+	const auto Constant = Testing::CreateGraphCatalogNode(*Graph, MIR::FInstruction{MIR::FConstant{}},
 		EMaterialProgramValueType::Float3, {}, 0, 0, false);
 	ASSERT_TRUE(Constant);
 	const auto Id = Constant->front();
@@ -1897,7 +1897,7 @@ TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	const auto Constant = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float, {}, 0, 0, true);
+	const auto Constant = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float, {}, 0, 0, true);
 	ASSERT_TRUE(Constant);
 	const auto Id = Constant->front();
 	ASSERT_TRUE(AuthoringGraph->FindNode(Id)->SetConstantValue( FMaterialParameterValue::MakeScalar(0.5f), true));
@@ -1915,7 +1915,7 @@ TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 	EXPECT_EQ(MakeGraphNodeDisplay(*FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), Id), Material).Title, "0.5");
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(MakeGraphNodeDisplay(*FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), Id), Material).Title, "(1, 0.5, -2)");
-	const auto Parameter = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float4, {}, 300, 0, true);
+	const auto Parameter = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float4, {}, 300, 0, true);
 	ASSERT_TRUE(Parameter);
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto* Node = FindViewNode(View, Parameter->front());
@@ -1964,19 +1964,19 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 	};
 	const ImVec2 Point{600, 500};
 	Frame(Point, false); Frame(Point, false);
-	struct FCase { ImGuiKey Key; EMaterialProgramOpcode Opcode; EMaterialProgramValueType Type; };
+	struct FCase { ImGuiKey Key; MIR::FInstruction Instruction; EMaterialProgramValueType Type; };
 	const FCase Cases[] = {
-		{ImGuiKey_1, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float},
-		{ImGuiKey_2, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float2},
-		{ImGuiKey_3, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float3},
-		{ImGuiKey_4, EMaterialProgramOpcode::Constant, EMaterialProgramValueType::Float4},
-		{ImGuiKey_A, EMaterialProgramOpcode::Add, EMaterialProgramValueType::Float},
-		{ImGuiKey_M, EMaterialProgramOpcode::Multiply, EMaterialProgramValueType::Float},
-		{ImGuiKey_L, EMaterialProgramOpcode::Lerp, EMaterialProgramValueType::Float},
-		{ImGuiKey_U, EMaterialProgramOpcode::TextureCoordinates, EMaterialProgramValueType::Float2},
-		{ImGuiKey_S, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float},
-		{ImGuiKey_V, EMaterialProgramOpcode::Parameter, EMaterialProgramValueType::Float3},
-		{ImGuiKey_T, EMaterialProgramOpcode::TextureSampleParameter2D, EMaterialProgramValueType::Float4},
+		{ImGuiKey_1, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float},
+		{ImGuiKey_2, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float2},
+		{ImGuiKey_3, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3},
+		{ImGuiKey_4, MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float4},
+		{ImGuiKey_A, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float},
+		{ImGuiKey_M, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}}, EMaterialProgramValueType::Float},
+		{ImGuiKey_L, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}, EMaterialProgramValueType::Float},
+		{ImGuiKey_U, MIR::FInstruction{MIR::EAuthoring::TextureCoordinates}, EMaterialProgramValueType::Float2},
+		{ImGuiKey_S, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float},
+		{ImGuiKey_V, MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float3},
+		{ImGuiKey_T, MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4},
 	};
 	for (const auto& Case : Cases)
 	{
@@ -1987,7 +1987,7 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 		const auto View = Testing::CaptureGraphView(*InspectionGraph);
 		ASSERT_EQ(View.Nodes.size(), 2u);
 		const auto& CreatedNode = *std::ranges::find_if(View.Nodes, [](const auto& N) { return !N.Node.bMaterialOutput; });
-		EXPECT_EQ(CreatedNode.Node.Opcode, Case.Opcode);
+		EXPECT_EQ(CreatedNode.Node.Instruction, Case.Instruction);
 		EXPECT_EQ(CreatedNode.Node.ResultType, Case.Type);
 		EXPECT_EQ(CreatedNode.Presentation.X, static_cast<int32>(std::round((Point.x - Origin.x) / 0.75f)));
 		EXPECT_EQ(CreatedNode.Presentation.Y, static_cast<int32>(std::round((Point.y - Origin.y) / 0.75f)));
@@ -2071,9 +2071,9 @@ TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchR
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
 	Canvas.CancelInteraction(); Frame(Moved, false);
 	FMaterialGraphCanvasTestAccess::SearchMenu(Canvas, ""); Frame({900, 600}, false);
-	FMaterialGraphCanvasTestAccess::Remember(Canvas, EMaterialProgramOpcode::Add);
-	FMaterialGraphCanvasTestAccess::Remember(Canvas, EMaterialProgramOpcode::Multiply);
-	FMaterialGraphCanvasTestAccess::Remember(Canvas, EMaterialProgramOpcode::Add);
+	FMaterialGraphCanvasTestAccess::Remember(Canvas, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}});
+	FMaterialGraphCanvasTestAccess::Remember(Canvas, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Multiply}});
+	FMaterialGraphCanvasTestAccess::Remember(Canvas, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}});
 	Frame({900, 600}, false);
 	FMaterialGraphCanvasTestAccess::CheckRecentRows(Canvas);
 	FMaterialGraphCanvasTestAccess::SearchMenu(Canvas, "texture"); Frame({900, 600}, false);
@@ -2599,7 +2599,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	const auto NormalID = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal);
 	Surface->AttributeIDs = {BaseColorID, NormalID};
 	ASSERT_TRUE(AuthoringGraph->CreateExpression(*Surface.Get(), 0, 0, false));
-	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, EMaterialProgramOpcode::Add,
+	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}},
 		EMaterialProgramValueType::Float3, {Surface->Id, 0, BaseColorID});
 	ASSERT_TRUE(Add) << FormatMaterialGraphCommandResult(Add);
 	const auto AddId = Add->front();

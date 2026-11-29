@@ -9,6 +9,7 @@
 #include "MaterialExpressionParameters.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialExpressionDescription.h"
 
 namespace Durin::MaterialEditor
 {
@@ -99,7 +100,7 @@ namespace Durin::MaterialEditor
 				}
 				const auto Pin = FindExpressionOutputPin(*E, Input.OutputIndex);
 				if (!Pin) { bValid = false; return Type::Float; }
-				const auto Operation = E->GetCreationInfo().Opcode;
+				const auto Operation = E->GetCreationInfo().Instruction;
 				// Inferred widths describe the primary numeric result only.
 				if (!Operation || Pin->SourceIndex != 0 || Pin->Output.PortId.IsValid()) return Pin->Output.Type;
 				const auto Opcode = *Operation;
@@ -119,7 +120,7 @@ namespace Durin::MaterialEditor
 				{
 					Active.erase(E); Resolved.emplace(E, Result); return Result;
 				}
-				if (IsMaterialAdaptiveNumeric(Opcode) || Opcode == EMaterialProgramOpcode::AppendVector) ++InferredCount;
+				if (IsMaterialAdaptiveNumeric(Opcode) || MIR::Matches(Opcode, MIR::EAuthoring::AppendVector)) ++InferredCount;
 				if (auto* Append = Cast<DMaterialExpressionAppendVector>(E))
 				{
 					const auto Width = [&](const FMaterialExpressionInput& Input) -> size_t {
@@ -146,7 +147,7 @@ namespace Durin::MaterialEditor
 						if (Value != Type::Float) Inferred = Value;
 					};
 					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if ((Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
+						if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
 						if (Effective(Operand).IsConnected()) Merge(Resolve(Effective(Operand)));
 						else if (const auto* Numeric = E->FindNumericInput(Operand); Numeric && EffectiveNumeric(*Numeric).UseConstant)
 						{
@@ -157,10 +158,10 @@ namespace Durin::MaterialEditor
 						}
 					});
 					if (bOperand) Result = Inferred;
-					if (!GetMaterialProgramNodeSignature(Opcode, Result)) bValid = false;
+					if (!FindMaterialExpressionAuthoringShape(E->GetClass(), Result)) bValid = false;
 					if (AuthoredType && *AuthoredType != Result) Write(*E, *AuthoredType, Result);
 					VisitMaterialExpressionInputs(*E, [&](uint32 Slot, FMaterialExpressionInput& Operand) {
-						if ((Opcode == EMaterialProgramOpcode::Lerp && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
+						if ((MIR::Matches(Opcode, MIR::EOperator::Lerp) && Slot == 2) || !E->GetInputInfo(Slot).bActive) return;
 						if (auto* Numeric = E->FindNumericInput(Operand))
 						{
 							const auto& Values = EffectiveNumeric(*Numeric).Constant;
@@ -170,7 +171,7 @@ namespace Durin::MaterialEditor
 					});
 				}
 				if (Result != PreviousType) ChangedTypes.insert(E);
-				else if (!ForcedOutputs.contains(E) && (IsMaterialAdaptiveNumeric(Opcode) || Opcode == EMaterialProgramOpcode::AppendVector))
+				else if (!ForcedOutputs.contains(E) && (IsMaterialAdaptiveNumeric(Opcode) || MIR::Matches(Opcode, MIR::EAuthoring::AppendVector)))
 					ChangedTypes.erase(E);
 				Active.erase(E);
 				Resolved.emplace(E, Result);
@@ -179,8 +180,8 @@ namespace Durin::MaterialEditor
 			for (const auto& E : Nodes)
 			{
 				if (!Affected.contains(E.Get())) continue;
-				const auto Opcode = E->GetCreationInfo().Opcode;
-				if (Opcode && (IsMaterialAdaptiveNumeric(*Opcode) || *Opcode == EMaterialProgramOpcode::AppendVector)) Resolve({E.Get()});
+				const auto Opcode = E->GetCreationInfo().Instruction;
+				if (Opcode && (IsMaterialAdaptiveNumeric(*Opcode) || MIR::Matches(*Opcode, MIR::EAuthoring::AppendVector))) Resolve({E.Get()});
 			}
 			return bValid;
 		}
@@ -564,7 +565,7 @@ namespace Durin::MaterialEditor
 		if (const auto* Input = FindInputPin(static_cast<uint32>(Property) + 1)) return Graph->GetSchema().CanCreateConnection(Output, Input);
 		const auto SourceType = Output->GetOwningNode()->GetView().Outputs[Output->DisplayIndex].Type;
 		const auto Type = GetMaterialSurfaceOutputType(Property);
-		const bool Compatible = SourceType == Type || (MaterialInputAllowsValidCast(EMaterialProgramOpcode::MakeMaterialAttributes, uint32(Property))
+		const bool Compatible = SourceType == Type || (MaterialInputAllowsValidCast(MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Property))
 			&& FMaterialGraphSchema::AcceptsPort(Type, SourceType));
 		return CheckConnection(*Output, *this, Compatible, nullptr);
 	}

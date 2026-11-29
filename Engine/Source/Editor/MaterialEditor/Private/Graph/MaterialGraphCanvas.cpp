@@ -2,7 +2,18 @@
 #include "Graph/MaterialGraphInteraction.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialExpressionMaterialAttributes.h"
+#include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialExpressionTextureCoordinates.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "DObject/Class.h"
 #include "Graph/MaterialGraphCreationShortcuts.h"
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Graph/MaterialGraphCanvas.h"
@@ -65,7 +76,7 @@ namespace Durin::MaterialEditor
 				{
 					const auto& Link = Pin.Link;
 					if (Link.SourceNodeId.IsValid() && !Link.SourceOutputId.IsValid()
-						&& FindMaterialSampleOutput(EMaterialProgramOpcode::TextureSampleParameter2D, Link.SourceOutputIndex))
+						&& FindMaterialSampleOutput(MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, Link.SourceOutputIndex))
 						UsedSampleOutputs[Link.SourceNodeId] |= static_cast<uint16>(1u << Link.SourceOutputIndex);
 				}
 			for (auto& Node : View.Nodes)
@@ -74,7 +85,7 @@ namespace Durin::MaterialEditor
 					if (bCollapsible) CollapsibleNodes.insert(Node.Node.Id);
 					return bCollapsible && !ExpandedNodes.contains(Node.Node.Id);
 				};
-				if (Node.Node.Opcode && IsMaterialSamplingNode(*Node.Node.Opcode))
+				if (Node.Node.Instruction && IsMaterialSamplingNode(*Node.Node.Instruction))
 					std::erase_if(Node.Outputs, [&](const auto& Pin) {
 						return Hide(Pin.Type == EMaterialProgramValueType::Texture2D
 							&& !(UsedSampleOutputs[Node.Node.Id] & (1u << Pin.OutputIndex)));
@@ -161,33 +172,51 @@ namespace Durin::MaterialEditor
 				DrawList.AddBezierCubic(A, ControlA, ControlB, B, Color, Thickness);
 		}
 
-		auto NodeTitleColor(std::optional<EMaterialProgramOpcode> Opcode) -> ImU32
+		auto NodeTitleColor(const DClass* ExpressionClass) -> ImU32
 		{
-			using Op = EMaterialProgramOpcode;
 			constexpr auto DefaultColor = IM_COL32(66, 72, 83, 255);
-			if (!Opcode) return DefaultColor;
-			switch (*Opcode)
-			{
-			case Op::Parameter: case Op::TextureParameter: case Op::TextureSampleParameter2D:
+			if (!ExpressionClass) return DefaultColor;
+			if (ExpressionClass->IsChildOf(DMaterialExpressionParameter::StaticClass())
+				&& !ExpressionClass->IsChildOf(DMaterialExpressionTextureSampleParameterCube::StaticClass()))
 				return IM_COL32(48, 100, 66, 255);
-			case Op::Constant: case Op::TextureCoordinates: case Op::WorldPosition: case Op::Time:
-			case Op::CameraPosition: case Op::CameraVector: case Op::ObjectPosition:
-			case Op::VertexNormal: case Op::ScreenPosition: case Op::ViewSize:
-				return IM_COL32(44, 83, 126, 255);
-			case Op::TextureSample2D: case Op::BlendNormalsRNM:
-				return IM_COL32(114, 79, 43, 255);
-			case Op::Swizzle: case Op::AppendVector: case Op::MakeFloat2: case Op::MakeFloat3: case Op::MakeFloat4:
-			case Op::Splat2: case Op::Splat3: case Op::Splat4:
-				return IM_COL32(91, 65, 122, 255);
-			case Op::FunctionInput: case Op::FunctionOutput: case Op::FunctionCall:
-				return IM_COL32(39, 99, 105, 255);
-			case Op::StaticBool: case Op::StaticSwitch: case Op::QualitySwitch:
-			case Op::FeatureLevelSwitch:
-				return IM_COL32(112, 76, 142, 255);
-			case Op::MakeMaterialAttributes: case Op::GetMaterialAttributes: case Op::SetMaterialAttributes:
-				return IM_COL32(119, 57, 60, 255);
-			default: return DefaultColor;
-			}
+
+			static const std::unordered_map<const DClass*, ImU32> Colors{
+				{DMaterialExpressionScalarConstant::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionVector2Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionVector3Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionVector4Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionTextureCoordinates::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionWorldPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionTime::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionCameraPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionCameraVector::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionObjectPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionVertexNormal::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionScreenPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionViewSize::StaticClass(), IM_COL32(44, 83, 126, 255)},
+				{DMaterialExpressionTextureSample2D::StaticClass(), IM_COL32(114, 79, 43, 255)},
+				{DMaterialExpressionBlendNormalsRNM::StaticClass(), IM_COL32(114, 79, 43, 255)},
+				{DMaterialExpressionComponentMask::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionAppendVector::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionMakeVector2::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionMakeVector3::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionMakeVector4::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionSplat2::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionSplat3::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionSplat4::StaticClass(), IM_COL32(91, 65, 122, 255)},
+				{DMaterialExpressionFunctionInput::StaticClass(), IM_COL32(39, 99, 105, 255)},
+				{DMaterialExpressionFunctionOutput::StaticClass(), IM_COL32(39, 99, 105, 255)},
+				{DMaterialExpressionFunctionCall::StaticClass(), IM_COL32(39, 99, 105, 255)},
+				{DMaterialExpressionStaticBool::StaticClass(), IM_COL32(112, 76, 142, 255)},
+				{DMaterialExpressionStaticSwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
+				{DMaterialExpressionQualitySwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
+				{DMaterialExpressionFeatureLevelSwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
+				{DMaterialExpressionMakeMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
+				{DMaterialExpressionGetMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
+				{DMaterialExpressionSetMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
+			};
+			const auto Color = Colors.find(ExpressionClass);
+			return Color != Colors.end() ? Color->second : DefaultColor;
 		}
 
 		auto TypeColor(EMaterialProgramValueType Type) -> ImU32
@@ -753,7 +782,7 @@ namespace Durin::MaterialEditor
 				ContextSelection = GetSelectedProgramNodes();
 			else ContextSelection = {ContextNodeView->Node.Id};
 			const auto& Edited = ContextNodeView->Node;
-			if (!Edited.bMaterialOutput && Edited.Opcode == EMaterialProgramOpcode::Constant && ImGui::BeginMenu("Type"))
+			if (!Edited.bMaterialOutput && MIR::Matches(Edited.Instruction, MIR::FConstant{}) && ImGui::BeginMenu("Type"))
 			{
 				for (EMaterialProgramValueType Type : {EMaterialProgramValueType::Float,
 					EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float3,
@@ -767,7 +796,7 @@ namespace Durin::MaterialEditor
 				}
 				ImGui::EndMenu();
 			}
-			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && Edited.Opcode == EMaterialProgramOpcode::Constant && ImGui::BeginMenu("Convert to Parameter"))
+			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && MIR::Matches(Edited.Instruction, MIR::FConstant{}) && ImGui::BeginMenu("Convert to Parameter"))
 			{
 				ImGui::InputTextWithHint("##ParameterName", "Parameter name", PromotionNameDraft.data(), PromotionNameDraft.size());
 				if (ImGui::MenuItem("Create / Reuse"))
@@ -881,7 +910,7 @@ namespace Durin::MaterialEditor
 		{
 			if (!ImGui::IsKeyDown(Shortcut.Key)) continue;
 			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Candidate) {
-				return Candidate.Opcode == Shortcut.Opcode && Candidate.ResultType == Shortcut.Type;
+				return Candidate.ExpressionClass == Shortcut.GetExpressionClass() && Candidate.ResultType == Shortcut.Type;
 			});
 			if (Entry == Catalog.end()) continue;
 			std::vector<DMaterialGraphNode*> AuxiliaryNodes;
@@ -1356,7 +1385,7 @@ namespace Durin::MaterialEditor
 					6.0f);
 				DrawList->AddRectFilled(Visual.Minimum,
 					{Visual.Maximum.x, Visual.Minimum.y + GraphNodeHeaderHeight(*Visual.View) * Zoom},
-					NodeTitleColor(Visual.View->Node.Opcode), 6.0f,
+					NodeTitleColor(Visual.View->Node.ExpressionClass), 6.0f,
 					IsHeaderOnlyGraphNode(*Visual.View) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersTop);
 				DrawList->AddRect(Visual.Minimum, Visual.Maximum,
 					bSelected ? IM_COL32(90, 170, 245, 255) : IM_COL32(78, 84, 96, 255),
@@ -1480,13 +1509,13 @@ namespace Durin::MaterialEditor
 				ImGui::BeginTooltip();
 				const auto& Node = *HoveredNode->View;
 				const auto Display = MakeGraphNodeDisplay(Node, Material);
-				const bool bConstant = !Node.Node.bMaterialOutput && Node.Node.Opcode == EMaterialProgramOpcode::Constant;
+				const bool bConstant = !Node.Node.bMaterialOutput && MIR::Matches(Node.Node.Instruction, MIR::FConstant{});
 				if (!bConstant) ImGui::TextUnformatted(Display.Title.c_str());
 				if (Display.Value)
 					ImGui::TextUnformatted(FormatGraphNumericValue(Node.Node.ResultType, *Display.Value, 9).c_str());
 				if ((bConstant || !Display.Value) && !Display.Subtitle.empty() && Display.Subtitle != Display.Title)
 					ImGui::TextDisabled("%s", Display.Subtitle.c_str());
-				if (!bConstant && Node.Node.Opcode != EMaterialProgramOpcode::FunctionInput && Node.Outputs.size() == 1)
+				if (!bConstant && Node.Node.ExpressionClass != DMaterialExpressionFunctionInput::StaticClass() && Node.Outputs.size() == 1)
 					ImGui::TextDisabled("Output: %s", GetProgramTypeName(Node.Outputs.front().Type));
 				ImGui::EndTooltip();
 			}
