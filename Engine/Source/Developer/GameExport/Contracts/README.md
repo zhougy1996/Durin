@@ -325,9 +325,6 @@ dynamic native/data declarations. The fixture manifest hashes are symbolic test
 identities, not checksums of real built products. `cases.json` encodes negative
 schema cases and the Stage 1 bootstrap execution matrix; schema tests do not claim
 that native bootstrap failures or reparse-point validation already pass.
-`baseline.json` preserves historical Sandbox Debug/Release receipt identities,
-bounded outcomes and raw report hashes; original reports remain under ignored
-Build outputs. Those receipts cannot qualify the new schema/layout or a clean OS.
 
 Run the portable contract suite with the checkout's prepared Python:
 

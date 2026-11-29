@@ -643,8 +643,7 @@ Stage 1 validation on 2026-11-13, tested against `ba0e2f652` plus these changes:
 
 These are Stage 1 migration receipts. Release, read-only/per-user installation,
 installed-style execution, clean-machine prerequisites, full client orchestration
-and native macOS staging are not closed by this evidence. Historical fixtures
-remain in [portable goldens](../../Engine/Tests/Fixtures/GameExport).
+and native macOS staging are not closed by this evidence.
 
 Stage 0 validation on 2026-11-13: 77 portable pytest/jsonschema contract cases pass
 on Windows with the checkout's prepared Python environment, against
@@ -1023,8 +1022,7 @@ explicit developer/test CRT provision and does not redistribute Debug CRT.
   freeze the engine service/worker boundary, tool-component capabilities and
   versioned client request/progress/cancel/result protocol.
 - [x] Add portable schema/golden fixtures for no-plugin, content-only, dependent
-  Runtime+Editor, dynamic native modules and native non-asset data. Preserve the
-  Sandbox Debug/Release receipts as historical baseline inputs.
+  Runtime+Editor, dynamic native modules and native non-asset data.
 
 Acceptance: schema fixtures encode valid layouts and target identities plus
 invalid/missing manifest, containment and incompatible-version cases. Protocol

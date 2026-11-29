@@ -246,17 +246,3 @@ def test_tool_component_binds_all_referenced_metadata():
     assert component["Worker"] in files
     assert set(component["Schemas"] + component["ProviderMetadata"] + [component["BackendMetadata"]]) <= files
     assert "build-source" not in component["Capabilities"]
-
-
-def test_historical_baselines_remain_distinct_from_new_format_qualification():
-    value = load(FIXTURES / "baseline.json")
-    assert value["Revision"] == "871de3b06486954716dba968b25dad4163b904ad"
-    assert {c["Configuration"] for c in value["Configurations"]} == {"Debug", "Release"}
-    for receipt in value["Configurations"]:
-        assert receipt["Status"] == "passed"
-        assert {p["Name"] for p in receipt["Processes"]} == {"exported", "relocated"}
-        assert all(p["Exit"] == 0 and p["Ticks"] == 120 for p in receipt["Processes"])
-        for report in receipt["Reports"]:
-            assert report["Path"].startswith("Build/Exports/")
-            assert len(report["Sha256"]) == 64
-    assert "not v2" in value["Purpose"]
