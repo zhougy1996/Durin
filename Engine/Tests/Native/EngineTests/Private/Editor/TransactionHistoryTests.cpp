@@ -1204,6 +1204,23 @@ TEST(FTransBufferTests, InverseCaptureFaultReportsOriginalRecord)
 	EXPECT_DEATH((void)Buffer->Redo(), std::format("Transaction {} during Redo record 0: .*Injected capture failure", Id));
 }
 
+TEST(FTransBufferTests, UndoReportsExpiredExternalHardReferenceAtItsRecord)
+{
+	using namespace Durin;
+	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
+	auto* Referenced = NewObject<DObject>();
+	Target->Hard = Referenced;
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Clear reference"});
+		ASSERT_TRUE(Target->Modify(false));
+		Target->Hard = nullptr;
+	}
+	MarkAsGarbage(Referenced);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_DEATH((void)Buffer->Undo(), "during Undo record 0: .*hard reference no longer resolves");
+}
+
 TEST(FTransBufferTests, WholeObjectContainersPreserveExcludedFieldsOfMatchingElements)
 {
 	using namespace Durin;
@@ -1624,7 +1641,7 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_NE(Durin::ResolveObjectKey(FirstHandle), nullptr);
 		EXPECT_NE(Durin::ResolveObjectKey(HardHandle), nullptr);
-		EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
+		EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), Weak);
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_NE(Durin::ResolveObjectKey(FirstHandle), nullptr);
@@ -1641,6 +1658,7 @@ TEST(FTransBufferTests, CollectorRetainsPendingAndHistoryEdgesAndReleasesBranche
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::ResolveObjectKey(FirstHandle), nullptr);
 	EXPECT_EQ(Durin::ResolveObjectKey(HardHandle), nullptr);
+	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
 	Buffer->Reset();
 	SecondRoot = Durin::TStrongObjectPtr<Durin::DObject>(nullptr);
 	const auto SecondHandle = Durin::FObjectKey(Second);
@@ -2951,7 +2969,7 @@ TEST(FTransBufferTests, PieInspectionIncludesDeclaredCustomAndAnnotationDependen
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST(FTransBufferTests, PieInspectionDoesNotPromoteWeakReferences)
+TEST(FTransBufferTests, WeakPieFieldMakesTheWholeTransactionTransient)
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
@@ -2959,10 +2977,43 @@ TEST(FTransBufferTests, PieInspectionDoesNotPromoteWeakReferences)
 	TStrongObjectPtr<DObject> Pie(NewObject<DObject>(Package.Get(), "WeakDependency"));
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->Weak = Pie.Get();
-	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Weak PIE"}); ASSERT_TRUE(Target->Modify()); Target->Value = 1; }
-	EXPECT_EQ(Buffer->GetQueueLength(), 1u); EXPECT_FALSE(Buffer->ContainsPieObjects());
-	Package->SetPlayInEditor(false); EXPECT_FALSE(Package->IsPlayInEditor());
-	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0);
+	TStrongObjectPtr<DTransactionRecordParticipant> Peer(NewObject<DTransactionRecordParticipant>());
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Weak PIE"});
+		ASSERT_TRUE(Peer->Modify());
+		Peer->Value = 2;
+		ASSERT_TRUE(Target->Modify());
+		Target->Value = 1;
+	}
+	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+	EXPECT_FALSE(Buffer->Undo());
+	EXPECT_EQ(Peer->Value, 2);
+	EXPECT_EQ(Target->Value, 1);
+}
+
+TEST(FTransBufferTests, HistoryAloneRetainsWeakFieldTargetThroughUndoAndRedo)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
+	auto* Target = NewObject<DObject>();
+	const FObjectKey Key(Target);
+	Owner->Weak = Target;
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Clear weak field"});
+		ASSERT_TRUE(Owner->Modify());
+		Owner->Weak = nullptr;
+	}
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(ResolveObjectKey(Key), Target);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Owner->Weak.Get(), Target);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Owner->Weak.Get(), nullptr);
+	Buffer->Reset("Release weak field target");
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(ResolveObjectKey(Key), nullptr);
 }
 
 TEST(FTransBufferTests, ScopedStoreUndoRecordsAlreadyAppliedWritesWithoutApplyingAgain)

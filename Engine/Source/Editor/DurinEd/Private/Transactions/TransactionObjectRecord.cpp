@@ -6,61 +6,9 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/TransactionObjectAnnotation.h"
-#include "DObject/ObjectGraphReplacement.h"
 
 namespace Durin
 {
-	auto FTransaction::FWholeObjectData::HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool
-	{
-		class FCheck final : public FReferenceCollector
-		{
-		public:
-			explicit FCheck(const FObjectReplacementMap& InMap) : Map(InMap) {}
-			auto AddReferencedObject(DObject*& Object) -> void override { bMapped |= Map.Find(Object) != nullptr; }
-			const FObjectReplacementMap& Map;
-			bool bMapped = false;
-		} Check(Map);
-		AddReferencedObjects(Check);
-		if (Check.bMapped) return true;
-		for (const auto* State : {&SerializedObject, &SerializedObjectFlip})
-			if (*State && (*State)->GetSerializedCapture().HasReplacementReferences(Map)) return true;
-		return false;
-	}
-
-	auto FTransaction::FWholeObjectData::Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult
-	{
-		auto Reference = Target.CreateReplacement(Map);
-		if (!Reference) return std::unexpected(Reference.error());
-		const bool bTargetChanged = Target.GetKey() != Reference->GetKey();
-		if (auto* Object = Target.Get(); Object && !bTargetChanged)
-			for (auto* Outer = Object->GetOuter(); Outer; Outer = Outer->GetOuter())
-				if (Map.Find(Outer)) return std::unexpected("The snapshot target has no replacement under its reinstanced owner.");
-		Target = std::move(*Reference);
-		for (auto* State : {&SerializedObject, &SerializedObjectFlip})
-			if (*State)
-			{
-				auto Observation = DiffUtil::PrepareObjectReplacement((*State)->Observation, Map);
-				if (!Observation) return std::unexpected(Observation.error());
-				(*State)->Observation = std::move(*Observation);
-				auto Annotation = ReinstanceTransactionAnnotation((*State)->Annotation, Map);
-				if (!Annotation) return std::unexpected(Annotation.error());
-			}
-		if (!SerializedObject) return std::unexpected("Transaction object state is unavailable.");
-		if (bTargetChanged)
-		{
-			const auto Policy = SerializedObject->GetSerializedCapture();
-			auto* Object = Target.Get();
-			if (!Object) return std::unexpected("Replacement target is unavailable.");
-			auto Current = CaptureSerializedObject(*Object, &Policy);
-			if (!Current) return std::unexpected(Current.error());
-			if (!Policy.HasSameSchema(*Current) || (SerializedObjectFlip &&
-				(!SerializedObjectFlip->GetSerializedCapture().HasSameSchema(*Current)
-					|| SerializedObjectFlip->Observation.SerializationContext->ExcludedMembers != Policy.Context->ExcludedMembers)))
-				return std::unexpected("Replacement target has an incompatible transaction schema.");
-		}
-		return {};
-	}
-
 	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
 		const FSerializedObject* PreviousSnapshot) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
 	{
@@ -80,9 +28,9 @@ namespace Durin
 			const auto* PreviousState = PreviousSnapshot ? PreviousSnapshot : CapturePolicy;
 			const auto Previous = PreviousState ? PreviousState->Annotation : nullptr;
 			State.Annotation = Previous ? Previous->CreateSnapshot(Object) : Object.FindOrCreateTransactionAnnotation();
-			const auto Policy = CapturePolicy ? CapturePolicy->GetSerializedCapture() : FSerializedObjectCapture{};
-			auto Captured = CaptureSerializedObject(Object, CapturePolicy ? &Policy : nullptr, &State.Observation);
+			auto Captured = CaptureSerializedObject(Object, CapturePolicy ? &CapturePolicy->Observation : nullptr);
 			if (!Captured) return std::unexpected(Captured.error());
+			State.Observation = std::move(*Captured);
 			State.Observation.ObjectInfo = Info;
 		}
 		catch (const std::exception& Error) { return std::unexpected(std::format("Transaction serialization capture threw: {}", Error.what())); }
@@ -90,7 +38,7 @@ namespace Durin
 		return State;
 	}
 
-	auto FTransaction::FWholeObjectData::FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FTransaction::FWholeObjectData::FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Observation.AddReferencedObjects(Collector);
 		if (Annotation) Annotation->AddReferencedObjects(Collector);
@@ -153,12 +101,18 @@ namespace Durin
 	auto FTransaction::FWholeObjectData::CaptureInverse() -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!SerializedObject) throw std::runtime_error("Transaction object initial state is unavailable.");
 		auto* Object = Target.Get();
-		if (!Object) throw std::runtime_error("Transaction inverse capture target is unavailable.");
-		auto State = Capture(*Object, &*SerializedObject);
+		if (!Object)
+		{
+			if (Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::RootObject)
+				throw std::runtime_error("Transaction inverse capture target is unavailable.");
+			SerializedObjectFlip.reset();
+			return;
+		}
+		const auto& Policy = SerializedObject ? SerializedObject : SerializedObjectFlip;
+		auto State = Capture(*Object, Policy ? &*Policy : nullptr);
 		if (!State) throw std::runtime_error(State.error());
-		if (!SerializedObject->HasSameSchema(*State)) throw std::runtime_error("Transaction serialized field schema changed.");
+		if (Policy && !Policy->HasSameSchema(*State)) throw std::runtime_error("Transaction serialized field schema changed.");
 		// Preserve the lifecycle transition recorded at finalization.
 		if (SerializedObjectFlip)
 			State->Observation.ObjectInfo.bIsPendingKill = SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill;
@@ -169,10 +123,14 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		auto* Object = Target.Get();
-		if (!Object) throw std::runtime_error("Transaction restore target is unavailable.");
-		if (SerializedObject->Annotation)
-			if (auto Valid = SerializedObject->Annotation->Validate(); !Valid) throw std::runtime_error(Valid.error());
-		LoadSerializedObject(*Object, SerializedObject->GetSerializedCapture());
+		if (!Object && Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::RootObject)
+			throw std::runtime_error("Transaction restore target is unavailable.");
+		if (Object && SerializedObject)
+		{
+			if (SerializedObject->Annotation)
+				if (auto Valid = SerializedObject->Annotation->Validate(); !Valid) throw std::runtime_error(Valid.error());
+			LoadSerializedObject(*Object, SerializedObject->Observation);
+		}
 		SerializedObject.swap(SerializedObjectFlip);
 	}
 
@@ -182,15 +140,14 @@ namespace Durin
 	{
 		if (!FinalizedChange && !CurrentAnnotation) return {};
 		auto* Object = Target.Get();
-		if (!Object) return {};
+		if (!Object || !SerializedObject) return {};
 		const auto& Baseline = SerializedObject;
 		FTransactionObjectChange Change = FinalizedChange.value_or(FTransactionObjectChange{});
 		static_cast<FTransactionObjectId&>(Change) = Baseline->Observation.ObjectInfo.Identity;
 		Change.OriginalFlags = Baseline->Observation.ObjectInfo.OriginalFlags;
 		if (Type == ETransactionObjectEventType::UndoRedo && Change.bHasPendingKillChange && !Object->IsGarbage())
 		{
-			const auto Policy = Baseline->GetSerializedCapture();
-			auto Live = DiffUtil::GetDiffableObject(*Object, &Policy);
+			auto Live = DiffUtil::GetDiffableObject(*Object, &Baseline->Observation);
 			if (!Live) return std::unexpected(Live.error());
 			FDiffableObject Dead{.ObjectInfo = Baseline->Observation.ObjectInfo};
 			Dead.ObjectInfo.bIsPendingKill = true;
@@ -220,7 +177,7 @@ namespace Durin
 		if (!Properties.empty())
 			std::erase_if(Change.ChangedProperties, [&](FName Name) { return !std::ranges::contains(Properties, Name); });
 		auto Annotation = Current->Annotation;
-		LastSnapshot = std::make_shared<const FSerializedObject>(std::move(*Current));
+		LastSnapshot = std::make_shared<FSerializedObject>(std::move(*Current));
 		Object = Target.Get();
 		if (!Object) return std::unexpected("Transaction snapshot target became unavailable.");
 		if (Change.HasChanges() || Annotation)
@@ -229,7 +186,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FTransaction::FWholeObjectData::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FTransaction::FWholeObjectData::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Target.AddReferencedObjects(Collector);
 		if (SerializedObject) SerializedObject->AddReferencedObjects(Collector);

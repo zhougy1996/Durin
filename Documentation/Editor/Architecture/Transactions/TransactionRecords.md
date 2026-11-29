@@ -41,6 +41,12 @@ destruction begins. Published CDO/default-subobject chains instead retain an exa
 root and checked Outer/name steps, as defined by the
 [runtime reference contract](../../../Runtime/ObjectSystem/Transactions.md#coredobject-boundary).
 
+A missing logical whole-object target contributes an empty inverse during replay.
+Its load consumes no object data and the record still swaps sides. Other records
+in the transaction replay normally. If the child appears before the opposite
+operation, that empty slot leaves its current fields intact. External hard
+references read from a present object's payload retain their normal validation.
+
 An ordinary root reference never falls back to object path, name, Outer path, class lookup,
 or a newly allocated object in a reused slot. Rename and reparent therefore
 preserve identity, while physical removal invalidates it. Live access through
@@ -92,9 +98,8 @@ The record's private editor `FSerializedObject` owns an `FDiffableObject` and
 annotation. This is distinct from CoreDObject's byte payload of the same name,
 following UE's editor/runtime ownership split. The load and flip slots each retain one identity, immutable payload,
 compatibility context and set of tags from one Serialize call. Whole-object replay reads
-indices into the capture's hard and weak reference tables. Diff compares the
-referenced identities across captures, since each capture assigns its own indices. Load/validate uses
-a temporary transfer view of that storage.
+indices into the capture's single object reference table. Diff compares the
+referenced identities across captures, since each capture assigns its own indices. Load and diff borrow the stored snapshot.
 CoreDObject accounts transfer allocations and observation tags at their owner;
 the record adds annotation allocations once. Collector traversal follows the same
 observation and annotation ownership.
@@ -155,7 +160,8 @@ capture authored fields. Actor completion uses normal Level activation after rec
 [native construction](../../../Runtime/World/NativeConstruction.md#transaction-reconstruction).
 
 Each retained payload enumerates its exact hard edges through the enclosing
-record's collector callback. Weak and soft targets remain non-owning. Removing
+record's collector callback. Whole-object captures retain weak-field targets in their
+object table. Detached property payloads retain only hard targets. Removing
 records removes those hard edges without manual per-record roots. Material graph
 commands own property payloads for their structural/domain operations and use
 CoreDObject property capture/restore directly; they do not use a parallel generic
@@ -177,20 +183,26 @@ with the old-to-new map on the game thread, between history operations, while
 both generations are alive. Transaction buffers subscribe directly.
 
 Whole-object records rebind their target and both serialized slots in place.
-Immutable serialized payloads use copy-on-write when embedded object keys change.
-Weak slots are remapped without adding GC ownership. Commands and ordinary
+The buffer visits active and temporarily removed history through `AddReferencedObjects`.
+Each snapshot owns one deduplicated object table. The collector updates their slots
+in place, independently for the load and flip snapshots.
+Entries originating from weak fields also follow instance replacements. Commands and ordinary
 annotations expose writable references through `AddReferencedObjects`; the
-buffer retains their instances. Actor annotations additionally remap
-the Actor target, typed instance data and historical root and attachment endpoints.
+buffer retains their instances. Actor annotations expose the Actor target, typed component data, historical root and
+attachment endpoints to the same collector. Both snapshots retain their values and
+derived data instances. Component reconstruction matches generated sources by
+owner, construction key and exact class.
 
 Explicit instance maps update mapped references on both sides of the cursor.
-When only references change, remapping uses the recorded reference tables without
-serializing a live object. When the target allocation changes, each whole-object
-record captures the replacement schema once using the record's frozen policy
-and compares it with both retained slots. No historical fields are loaded.
+Rebinding uses the recorded reference tables for each snapshot, including when
+the record target changes. The publisher supplies instances that can replay the
+recorded payload. Rebinding performs zero object saves and loads.
 
-Ordinary reinstancing preserves compatible entries and their relative order.
-An incompatible entry is removed, with its cursor and barriers adjusted.
+Only a non-null replacement changes a slot. Missing entries and null destinations
+preserve the original hard and weak identities. Reinstancing preserves entry order,
+the cursor, Undo barriers and package dirty checkpoints. It emits no
+`UndoBufferChanged` notification. Custom changes enumerate writable slots or
+handle expiry locally. Reference collector callbacks must complete without throwing.
 
 Editor package reload and asset discard use `DEditorEngine::PreparePackageReload`
 to coordinate open toolkits and the current transaction buffer. Prepared assets

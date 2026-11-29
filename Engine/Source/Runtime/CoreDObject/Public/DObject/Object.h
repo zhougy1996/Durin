@@ -267,7 +267,7 @@ namespace Durin
 		std::unordered_map<const ITargetPlatform*, std::shared_ptr<ICookedPlatformData>> CookedPlatformDataCache;
 		auto UpdateTopLevelAssetRegistration() -> void;
 		friend class FSerializedObjectDataReader;
-		// Called only after transaction metadata/reference preflight; preserves package indexes.
+		// The reader has resolved the historical Outer and checked for cycles before displacement.
 		COREDOBJECT_API auto RestoreTransactionMetadata(FName Name, DObject* Outer, bool bWasTransient) -> void;
 		friend COREDOBJECT_API auto DObjectForceRegistration(DObject* Object) -> void;
 

@@ -59,7 +59,7 @@ namespace Durin
 	}
 	auto FActorComponentInstanceSourceInfo::MatchesGenerated(const AActor& Owner, const FActorGeneratedComponentKey& InKey) const -> bool
 	{ return GeneratedOwner.Resolve() == &Owner && Key == InKey; }
-	auto FActorComponentInstanceSourceInfo::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FActorComponentInstanceSourceInfo::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{ Exact.AddReferencedObjects(Collector); GeneratedOwner.AddReferencedObjects(Collector); Class.AddReferencedObjects(Collector); Owner.AddReferencedObjects(Collector); }
 	FActorRootComponentReconstructionData::FActorRootComponentReconstructionData(const AActor& Actor, const FActorRootComponentReconstructionData* Previous)
 		: SourceActor(const_cast<AActor*>(&Actor))
@@ -147,10 +147,10 @@ namespace Durin
 		}
 		return {};
 	}
-	auto FActorRootComponentReconstructionData::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FActorRootComponentReconstructionData::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		SourceActor.AddReferencedObjects(Collector); Root.AddReferencedObjects(Collector); RootParent.AddReferencedObjects(Collector);
-		for (const auto& Child : Attached) { Child.Target.AddReferencedObjects(Collector); Child.Parent.AddReferencedObjects(Collector); }
+		for (auto& Child : Attached) { Child.Target.AddReferencedObjects(Collector); Child.Parent.AddReferencedObjects(Collector); }
 	}
 	auto FActorRootComponentReconstructionData::GetAllocatedSize() const -> size_t
 	{
@@ -180,7 +180,7 @@ namespace Durin
 	auto FActorComponentInstanceData::MatchesComponent(const DActorComponent& Component, const FActorGeneratedComponentKey* Key) const -> bool
 	{ return Source.MatchesComponent(Component, Key); }
 	auto FActorComponentInstanceData::ApplyToComponent(DActorComponent&) const -> void {}
-	auto FActorComponentInstanceData::AddReferencedObjects(FReferenceCollector& Collector) const -> void { Source.AddReferencedObjects(Collector); }
+	auto FActorComponentInstanceData::AddReferencedObjects(FReferenceCollector& Collector) -> void { Source.AddReferencedObjects(Collector); }
 
 	FSceneComponentInstanceData::FSceneComponentInstanceData(const DActorComponent& Component)
 		: FActorComponentInstanceData(Component), Relative(static_cast<const DSceneComponent&>(Component).GetRelativeTransform()) {}
@@ -251,7 +251,7 @@ namespace Durin
 					}
 			}
 	}
-	auto FComponentInstanceDataCache::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FComponentInstanceDataCache::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		SourceActor.AddReferencedObjects(Collector);
 		for (const auto& Data : ComponentsInstanceData) if (Data) Data->AddReferencedObjects(Collector);

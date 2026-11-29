@@ -113,7 +113,7 @@ namespace
 		DObject* AnnotationHard = nullptr;
 		size_t AnnotationBytes = sizeof(FStateTestAnnotation);
 		std::vector<std::string>* CaptureTrace = nullptr;
-		std::optional<FSerializedObjectCapture> ManagedState;
+		std::optional<FDiffableObject> ManagedState;
 	};
 }
 
@@ -126,7 +126,6 @@ TEST(FTransactionSerializationTests, NativeTransferDoesNotAcquireAnnotations)
 	auto Captured = CaptureSerializedObject(*Object); ASSERT_TRUE(Captured);
 	EXPECT_EQ(Object->AnnotationCaptures, 0u);
 	Object->Count = 21; Object->Session = 22; Object->Native = 23; Object->Ignored = 24;
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Captured));
 	LoadSerializedObject(*Object, *Captured);
 	EXPECT_EQ(Object->Count, 11); EXPECT_EQ(Object->Session, 12); EXPECT_EQ(Object->Native, 13);
 	EXPECT_EQ(Object->Ignored, 24);
@@ -140,7 +139,6 @@ TEST(FTransactionSerializationTests, FailedTransferReportsErrorAfterWritingCaptu
 	Object->Count = 31;
 	auto Captured = CaptureSerializedObject(*Object); ASSERT_TRUE(Captured);
 	Object->Count = 41;
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Captured));
 	Object->bFailLoadOnce = true;
 	EXPECT_THROW(LoadSerializedObject(*Object, *Captured), std::runtime_error);
 	EXPECT_EQ(Object->Count, 31);
@@ -151,16 +149,14 @@ TEST(FTransactionSerializationTests, VirtualSerializationIncludesNativeAndTransi
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->Count = 3; Object->Session = 4; Object->Ignored = 5; Object->Native = 6;
-	FDiffableObject Observation;
-	auto Before = CaptureSerializedObject(*Object, nullptr, &Observation);
+	auto Before = CaptureSerializedObject(*Object);
 	ASSERT_TRUE(Before) << Before.error();
 	Object->Count = 30; Object->Session = 40; Object->Ignored = 50; Object->Native = 60; Object->Deprecated = 70;
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Before));
 	LoadSerializedObject(*Object, *Before);
 	EXPECT_EQ(Object->Count, 3); EXPECT_EQ(Object->Session, 4); EXPECT_EQ(Object->Ignored, 50); EXPECT_EQ(Object->Native, 6);
 	EXPECT_EQ(Object->Deprecated, 70);
-	EXPECT_TRUE(std::ranges::any_of(Observation.SerializedTaggedData, [](const auto& Field) { return Field.Name == FName("Native") && !Field.bReflected; }));
-	EXPECT_TRUE(std::ranges::any_of(Observation.SerializedTaggedData, [](const auto& Field) { return Field.Name == FName("Count") && Field.bReflected; }));
+	EXPECT_TRUE(std::ranges::any_of(Before->SerializedTaggedData, [](const auto& Field) { return Field.Name == FName("Native") && !Field.bReflected; }));
+	EXPECT_TRUE(std::ranges::any_of(Before->SerializedTaggedData, [](const auto& Field) { return Field.Name == FName("Count") && Field.bReflected; }));
 	size_t Bytes = 0;
 	EXPECT_TRUE(Before->TryGetAllocatedSize(Bytes)); EXPECT_GT(Bytes, 0u);
 }
@@ -173,11 +169,7 @@ TEST(FTransactionSerializationTests, RestoresExactNameOuterAndTransientWithoutRe
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(FirstOuter.Get(), "Original"));
 	const auto Key = FObjectKey(Object.Get());
 	auto Before = CaptureSerializedObject(*Object); ASSERT_TRUE(Before);
-	auto InvalidConstruction = *Before;
-	InvalidConstruction.Info.OriginalFlags |= EObjectFlags::Intrinsic;
-	EXPECT_FALSE(ValidateSerializedObjectIdentity(*Object, InvalidConstruction));
 	Object->Rename("Edited"); Object->SetOuterPrivate(SecondOuter.Get()); Object->SetFlags(EObjectFlags::Public | EObjectFlags::Transient);
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Before));
 	LoadSerializedObject(*Object, *Before);
 	EXPECT_EQ(Object->GetFName(), FName("Original")); EXPECT_EQ(Object->GetOuter(), FirstOuter.Get());
 	EXPECT_TRUE(Object->HasAnyObjectFlags(EObjectFlags::Public));
@@ -185,7 +177,7 @@ TEST(FTransactionSerializationTests, RestoresExactNameOuterAndTransientWithoutRe
 	EXPECT_EQ(FObjectKey(Object.Get()), Key);
 	auto* GarbageObject = Object.Get();
 	MarkAsGarbage(GarbageObject);
-	EXPECT_FALSE(ValidateSerializedObject(*GarbageObject, *Before));
+	ASSERT_NO_THROW(LoadSerializedObject(*GarbageObject, *Before));
 	EXPECT_TRUE(GarbageObject->IsGarbage());
 }
 
@@ -198,7 +190,6 @@ TEST(FTransactionSerializationTests, NameConflictIsDisplacedOnlyWhenLoadingTheHi
 	Object->Rename("Moved"); Object->Count = 7;
 	TStrongObjectPtr<DObject> Impostor(NewObject<DObject>(Outer.Get(), "Reserved"));
 	TStrongObjectPtr<DObject> ExistingSuffix(NewObject<DObject>(Outer.Get(), "Reserved_1"));
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Before));
 	EXPECT_EQ(Impostor->GetFName(), FName("Reserved"));
 	LoadSerializedObject(*Object, *Before);
 	EXPECT_EQ(Object->GetFName(), FName("Reserved"));
@@ -226,6 +217,38 @@ TEST(FTransactionSerializationTests, RestoringRootNameRespectsItsCurrentOccupant
 	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, OriginalName), Original.Get());
 }
 
+TEST(FTransactionSerializationTests, OuterCycleFailsBeforeDisplacingHistoricalOccupant)
+{
+	Testing::InitializeDObjectSystemForTests();
+	TStrongObjectPtr<DObject> Parent(NewObject<DObject>());
+	auto* Target = NewObject<DTransactionStateObject>(Parent.Get(), "Slot");
+	auto Before = CaptureSerializedObject(*Target);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Target->Rename("Moved", GetTransientPackage()));
+	ASSERT_TRUE(Parent->Rename(NAME_None, Target));
+	auto* Occupant = NewObject<DObject>(Parent.Get(), "Slot");
+	EXPECT_THROW(LoadSerializedObject(*Target, *Before), std::runtime_error);
+	EXPECT_EQ(Target->GetOuter(), GetTransientPackage());
+	EXPECT_EQ(Parent->GetOuter(), Target);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Parent.Get(), "Slot"), Occupant);
+}
+
+TEST(FTransactionSerializationTests, ExpiredHistoricalOuterCannotFallBackToCurrentOuter)
+{
+	Testing::InitializeDObjectSystemForTests();
+	auto* Parent = NewObject<DObject>();
+	TStrongObjectPtr<DTransactionStateObject> Target(NewObject<DTransactionStateObject>(Parent, "Original"));
+	auto Before = CaptureSerializedObject(*Target);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Target->Rename("MovedFromExpiredOuter", GetTransientPackage()));
+	MarkAsGarbage(Parent);
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(Before->ObjectInfo.Outer.Get(), nullptr);
+	EXPECT_THROW(LoadSerializedObject(*Target, *Before), std::runtime_error);
+	EXPECT_EQ(Target->GetFName(), FName("MovedFromExpiredOuter"));
+	EXPECT_EQ(Target->GetOuter(), GetTransientPackage());
+}
+
 TEST(FTransactionSerializationTests, TemplateOccupantKeepsItsConstructionIdentity)
 {
 	Testing::InitializeDObjectSystemForTests();
@@ -241,7 +264,7 @@ TEST(FTransactionSerializationTests, TemplateOccupantKeepsItsConstructionIdentit
 	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Moved"), Object);
 }
 
-TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardReferencesButNotWeakReferences)
+TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardAndWeakFieldTargets)
 {
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
@@ -252,13 +275,42 @@ TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardReferencesBut
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Owner->ManagedState = std::move(*State); Object->NativeHard = nullptr; Object->NativeWeak = nullptr;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_NE(ResolveObjectKey(HardKey), nullptr); EXPECT_EQ(ResolveObjectKey(WeakKey), nullptr);
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Owner->ManagedState));
+	EXPECT_NE(ResolveObjectKey(HardKey), nullptr); EXPECT_NE(ResolveObjectKey(WeakKey), nullptr);
 	LoadSerializedObject(*Object, *Owner->ManagedState);
-	EXPECT_EQ(Object->NativeHard, ResolveObjectKey(HardKey)); EXPECT_FALSE(Object->NativeWeak.IsValid());
+	EXPECT_EQ(Object->NativeHard, ResolveObjectKey(HardKey)); EXPECT_EQ(Object->NativeWeak.Get(), Weak);
 	EXPECT_EQ(Object->NativeWeak.GetBase().GetKey(), WeakKey);
 	Object->NativeHard = nullptr; Owner->ManagedState.reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(ResolveObjectKey(HardKey), nullptr);
+	EXPECT_EQ(ResolveObjectKey(WeakKey), nullptr);
+}
+
+TEST(FTransactionSerializationTests, WeakReplayDistinguishesRegisteredGarbageFromDestroyedGenerations)
+{
+	Testing::InitializeDObjectSystemForTests();
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
+	auto* Target = NewObject<DObject>();
+	const FObjectKey Key(Target);
+	Object->NativeWeak = Target;
+	MarkAsGarbage(Target);
+	ASSERT_EQ(Object->NativeWeak.Get(), nullptr);
+	ASSERT_EQ(GDObjectArray.Resolve(Key), Target);
+	auto Registered = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Registered);
+	Object->NativeWeak = nullptr;
+	LoadSerializedObject(*Object, *Registered);
+	EXPECT_EQ(Object->NativeWeak.GetBase().GetKey(), Key);
+
+	// A local snapshot outside collector traversal does not retain the target.
+	CollectGarbage(Durin::EObjectFlags::Standalone);
+	ASSERT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	auto Expired = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Expired);
+	for (const auto* Snapshot : {&*Registered, &*Expired})
+	{
+		Object->NativeWeak = Object.Get();
+		LoadSerializedObject(*Object, *Snapshot);
+		EXPECT_TRUE(Object->NativeWeak.GetBase().GetKey().IsNull());
+	}
 }
 
 TEST(FTransactionSerializationTests, NativeLoadExceptionPreservesItsDiagnosticAndAppliedWrites)
@@ -267,13 +319,12 @@ TEST(FTransactionSerializationTests, NativeLoadExceptionPreservesItsDiagnosticAn
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	auto Capture = CaptureSerializedObject(*Object); ASSERT_TRUE(Capture);
 	Object->Count = 17; Object->Native = 27;
-	ASSERT_TRUE(ValidateSerializedObject(*Object, *Capture));
 	Object->bThrowLoadOnce = true;
 	EXPECT_THROW(LoadSerializedObject(*Object, *Capture), std::runtime_error);
 	EXPECT_EQ(Object->Count, 0); EXPECT_EQ(Object->Native, 0);
 }
 
-TEST(FTransactionSerializationTests, IncompatibleNativeSchemaAndExpiredHardReferenceRejectBeforeLoad)
+TEST(FTransactionSerializationTests, LoadingRejectsIncompatibleNativeSchemaAndExpiredHardReference)
 {
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
@@ -281,10 +332,14 @@ TEST(FTransactionSerializationTests, IncompatibleNativeSchemaAndExpiredHardRefer
 	Object->NativeHard = Reference.Get();
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Object->Count = 8; Object->Native = 9; Object->NativeVersion = 2;
-	EXPECT_FALSE(ValidateSerializedObject(*Object, *State)); EXPECT_EQ(Object->Count, 8); EXPECT_EQ(Object->Native, 9);
+	EXPECT_THROW(LoadSerializedObject(*Object, *State), std::runtime_error);
 	Object->NativeVersion = 1;
-	MarkAsGarbage(Reference.Get()); Object->NativeHard = nullptr;
-	EXPECT_FALSE(ValidateSerializedObject(*Object, *State)); EXPECT_EQ(Object->Count, 8); EXPECT_EQ(Object->Native, 9);
+	MarkAsGarbage(Reference.Get());
+	Object->NativeHard = Object.Get();
+	Object->Count = 8; Object->Native = 9;
+	EXPECT_THROW(LoadSerializedObject(*Object, *State), std::runtime_error);
+	EXPECT_EQ(Object->Count, 0); EXPECT_EQ(Object->Native, 0);
+	EXPECT_EQ(Object->NativeHard, Object.Get());
 }
 
 TEST(FTransactionDiffTests, DiffReportsActualFieldsNativeDataAndOriginalIdentity)
@@ -349,67 +404,60 @@ TEST(FTransactionDiffTests, DiffRejectsIncompatibleTargetsAndNativeSchemas)
 	auto Changed = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Changed); EXPECT_FALSE(DiffUtil::GenerateObjectDiff(*Before, *Changed));
 }
 
-TEST(FTransactionDiffTests, SharedObservationUsesTransferOnceWithoutAcquiringAnnotations)
+TEST(FTransactionDiffTests, SnapshotSupportsDiffAndLoadWithoutAcquiringAnnotations)
 {
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->bEnableAnnotation = true;
-	FDiffableObject Observation;
-	auto Capture = CaptureSerializedObject(*Object, nullptr, &Observation); ASSERT_TRUE(Capture);
-	EXPECT_EQ(Capture->Data, Observation.SerializedObject);
-	EXPECT_EQ(Capture->Context, Observation.SerializationContext);
-	EXPECT_EQ(Object->AnnotationCaptures, 0u);
+	auto Before = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Before);
+	const auto Count = Object->Count;
 	Object->Count = 7;
-	auto Current = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Current);
-	auto Changes = DiffUtil::GenerateObjectDiff(Observation, *Current); ASSERT_TRUE(Changes);
+	auto Current = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Current);
+	auto Changes = DiffUtil::GenerateObjectDiff(*Before, *Current);
+	ASSERT_TRUE(Changes);
 	EXPECT_EQ(Changes->ChangedProperties, (std::vector<FName>{"Count"}));
-	size_t CaptureBytes = 0, ObservationBytes = 0, ReservedBytes = 0;
-	ASSERT_TRUE(Capture->TryGetAllocatedSize(CaptureBytes));
-	ASSERT_TRUE(Observation.TryGetAllocatedSize(ObservationBytes));
-	EXPECT_EQ(ObservationBytes, CaptureBytes + Observation.SerializedTaggedData.capacity() * sizeof(FSerializedTaggedData));
-	auto& OuterPath = Observation.ObjectInfo.Identity.OriginalOuterPath;
+	LoadSerializedObject(*Object, *Before);
+	EXPECT_EQ(Object->Count, Count);
+	EXPECT_EQ(Object->AnnotationCaptures, 0u);
+
+	size_t OriginalBytes = 0, ReservedBytes = 0;
+	ASSERT_TRUE(Before->TryGetAllocatedSize(OriginalBytes));
+	auto& OuterPath = Before->ObjectInfo.Identity.OriginalOuterPath;
 	const auto OriginalCapacity = OuterPath.capacity();
 	OuterPath.reserve(4096);
-	ASSERT_TRUE(Observation.TryGetAllocatedSize(ReservedBytes));
-	EXPECT_EQ(ReservedBytes, ObservationBytes + OuterPath.capacity() - OriginalCapacity);
+	ASSERT_TRUE(Before->TryGetAllocatedSize(ReservedBytes));
+	EXPECT_EQ(ReservedBytes, OriginalBytes + OuterPath.capacity() - OriginalCapacity);
 }
 
-TEST(FTransactionDiffTests, LargeObservationsShareTransferStorageAndReleasePreviousSnapshots)
+TEST(FTransactionDiffTests, LargeSnapshotsSerializeOnceAndReleasePreviousPayloads)
 {
 	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	Object->Text.assign(1024u * 1024u, 'x');
-	std::vector<std::string> Trace; Object->CaptureTrace = &Trace;
-	Object->bEnableAnnotation = true;
-	FDiffableObject Observation;
-	std::weak_ptr<const FSerializedObject> PreviousPayload;
-	std::weak_ptr<const FTransactionSerializationContext> PreviousContext;
-	size_t RetainedBytes = 0, PayloadBytes = 0;
+	std::vector<std::string> Trace;
+	Object->CaptureTrace = &Trace;
+	std::weak_ptr<const FByteBuffer> PreviousBytes;
+	size_t RetainedBytes = 0;
 	for (uint32 Index = 0; Index < 32; ++Index)
 	{
 		Object->Count = static_cast<int32>(Index);
-		auto Capture = CaptureSerializedObject(*Object, nullptr, &Observation); ASSERT_TRUE(Capture);
-		EXPECT_TRUE(PreviousPayload.expired()); EXPECT_TRUE(PreviousContext.expired());
-		EXPECT_EQ(Capture->Data, Observation.SerializedObject);
-		EXPECT_EQ(Capture->Context, Observation.SerializationContext);
-		EXPECT_EQ(Capture->Data.use_count(), 2); EXPECT_EQ(Capture->Context.use_count(), 2);
-		EXPECT_EQ(Trace.size(), Index + 1u); EXPECT_EQ(Object->AnnotationCaptures, 0u);
-		PayloadBytes = Capture->Data->SerializedData->size();
-		EXPECT_GE(PayloadBytes, Object->Text.size()); EXPECT_LT(PayloadBytes, Object->Text.size() + 4096u);
-		size_t CurrentBytes = 0; ASSERT_TRUE(Observation.TryGetAllocatedSize(CurrentBytes));
+		auto Snapshot = CaptureSerializedObject(*Object);
+		ASSERT_TRUE(Snapshot);
+		EXPECT_TRUE(PreviousBytes.expired());
+		EXPECT_EQ(Trace.size(), Index + 1u);
+		const auto& Bytes = Snapshot->SerializedObject->SerializedData;
+		EXPECT_GE(Bytes->size(), Object->Text.size());
+		EXPECT_LT(Bytes->size(), Object->Text.size() + 4096u);
+		size_t CurrentBytes = 0;
+		ASSERT_TRUE(Snapshot->TryGetAllocatedSize(CurrentBytes));
 		if (Index == 0) RetainedBytes = CurrentBytes;
 		else EXPECT_EQ(CurrentBytes, RetainedBytes);
-		PreviousPayload = Capture->Data; PreviousContext = Capture->Context;
-		*Capture = {};
-		EXPECT_FALSE(PreviousPayload.expired()); EXPECT_FALSE(PreviousContext.expired());
-		EXPECT_EQ(Observation.SerializedObject.use_count(), 1);
+		PreviousBytes = Bytes;
 	}
-	Observation = {};
-	EXPECT_TRUE(PreviousPayload.expired()); EXPECT_TRUE(PreviousContext.expired());
+	EXPECT_TRUE(PreviousBytes.expired());
 	Object->CaptureTrace = nullptr;
-	RecordProperty("payload_bytes", std::to_string(PayloadBytes));
-	RecordProperty("retained_observation_bytes", std::to_string(RetainedBytes));
-	RecordProperty("captures", "32");
 }
 
 TEST(FTransactionDiffTests, InvalidAndOverlappingTaggedRangesRejectComparison)

@@ -383,7 +383,7 @@ namespace Durin::Tests::ObjectState
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
 			DObject::AddReferencedObjects(Collector);
-			for (const FRecordAccess::Record& Snapshot : Records)
+			for (auto& Snapshot : Records)
 				Snapshot.AddReferencedObjects(Collector);
 		}
 

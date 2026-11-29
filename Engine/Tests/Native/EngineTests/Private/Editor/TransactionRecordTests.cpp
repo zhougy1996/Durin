@@ -2,7 +2,7 @@
 
 using namespace Durin::Tests::ObjectState;
 
-TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardReferences)
+TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObjectFieldKinds)
 {
 	InitializeDObjectSystem();
 	auto* Owner = Durin::NewObject<DTransactionRecordOwner>();
@@ -21,7 +21,7 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardRefere
 	HardRecord.AddReferencedObjects(CountingCollector);
 	EXPECT_TRUE(std::ranges::contains(CountingCollector.References, Target));
 	EXPECT_TRUE(std::ranges::contains(CountingCollector.References, Hard));
-	EXPECT_FALSE(std::ranges::contains(CountingCollector.References, Weak));
+	EXPECT_TRUE(std::ranges::contains(CountingCollector.References, Weak));
 	Owner->Records.push_back(std::move(HardRecord));
 	Owner->Records.push_back(Owner->Records.front());
 	Owner->Records.erase(Owner->Records.begin());
@@ -34,7 +34,7 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardRefere
 	EXPECT_TRUE(Contains(Outer));
 	EXPECT_TRUE(Contains(Hard));
 	EXPECT_EQ(Durin::ResolveObjectKey(SiblingHandle), nullptr);
-	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
+	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), Weak);
 
 	const Durin::FObjectKey TargetHandle = Durin::FObjectKey(Target);
 	const Durin::FObjectKey OuterHandle = Durin::FObjectKey(Outer);
@@ -44,6 +44,7 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndHardRefere
 	EXPECT_EQ(Durin::ResolveObjectKey(TargetHandle), nullptr);
 	EXPECT_EQ(Durin::ResolveObjectKey(OuterHandle), nullptr);
 	EXPECT_EQ(Durin::ResolveObjectKey(HardHandle), nullptr);
+	EXPECT_EQ(Durin::ResolveObjectKey(WeakHandle), nullptr);
 }
 
 TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)

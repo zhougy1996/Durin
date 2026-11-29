@@ -30,7 +30,6 @@ namespace Durin
 		auto GetRootReconstructionData() const -> const FActorRootComponentReconstructionData& { return Data.RootData; }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API auto GetAllocatedSize() const -> size_t override;
-		ENGINE_API auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult override;
 	private:
 		FActorTransactionAnnotationData Data;
 	};

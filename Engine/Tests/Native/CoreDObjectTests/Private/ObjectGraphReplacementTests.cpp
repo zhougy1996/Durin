@@ -117,8 +117,6 @@ namespace
 		{
 			DObject::AddReferencedObjects(Collector);
 			Collector.AddReferencedObject(NativeReference);
-			if (Capture) Capture->AddReferencedObjects(Collector);
-			if (Observation) Observation->AddReferencedObjects(Collector);
 		}
 		auto Serialize(FArchive& Ar) -> void override
 		{
@@ -143,8 +141,6 @@ namespace
 		TWeakObjectPtr<DObject> Weak;
 		int32 Value = 0;
 		uint32 NativeVersion = 1;
-		std::optional<FSerializedObjectCapture> Capture;
-		std::optional<FDiffableObject> Observation;
 	};
 
 	// Owns a native cache and its optional strong handle through the retirement receipt.
@@ -210,14 +206,6 @@ namespace
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 		auto Prepare() -> std::expected<void, FObjectReplacementError> { return Operation->Prepare(std::span(&Pair, 1)); }
-		auto CaptureSource(DObject& Object) -> testing::AssertionResult
-		{
-			Owner->Observation.emplace();
-			auto Capture = CaptureSerializedObject(Object, nullptr, &*Owner->Observation);
-			if (!Capture) return testing::AssertionFailure() << Capture.error();
-			Owner->Capture = std::move(*Capture);
-			return testing::AssertionSuccess();
-		}
 		Testing::FScopedMountRegistryFixture Mounts;
 		FPackagePath Path;
 		DPackage* Current = nullptr;
@@ -245,45 +233,56 @@ TEST_F(FObjectGraphReplacementTests, DiffComparesReferencedObjectsAcrossLocalTab
 	EXPECT_FALSE(Diff->bNonPropertyDataChanged);
 }
 
-TEST_F(FObjectGraphReplacementTests, RemappingRejectsRemovedHardReferencesAndClearsRemovedWeakReferences)
+TEST_F(FObjectGraphReplacementTests, IndependentSnapshotsRebindOnlyTheirOwnWeakAndHardSlots)
 {
-	auto* Removed = NewObject<DObject>(Old, "Removed");
-	Old->Reference = Removed;
-	ASSERT_TRUE(CaptureSource(*Old));
+	auto* Previous = NewObject<DObject>();
+	auto* Replacement = NewObject<DObject>();
+	Old->Weak = Previous;
+	auto First = CaptureSerializedObject(*Old);
+	auto Second = CaptureSerializedObject(*Old);
+	ASSERT_TRUE(First);
+	ASSERT_TRUE(Second);
 	FObjectReplacementMap Map;
-	ASSERT_TRUE(Map.Build(std::span(&Pair, 1)));
-	EXPECT_FALSE(PrepareSerializedObjectReplacement(*Owner->Capture, Map));
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
+	const FObjectReplacementMap::FEntry Entry{Previous, Replacement};
+	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	FReinstancingReferenceCollector Collector(Map);
+	First->AddReferencedObjects(Collector);
+	LoadSerializedObject(*Old, *First);
+	EXPECT_EQ(Old->Weak.Get(), Replacement);
+	LoadSerializedObject(*Old, *Second);
+	EXPECT_EQ(Old->Weak.Get(), Previous);
 
-	Old->Reference = nullptr;
-	Old->Weak = Removed;
-	ASSERT_TRUE(CaptureSource(*Old));
-	auto Remapped = PrepareSerializedObjectReplacement(*Owner->Capture, Map);
-	ASSERT_TRUE(Remapped);
-	EXPECT_TRUE(Remapped->Data->ReferencedObjects.empty());
-	LoadSerializedObject(*New, *Remapped);
-	EXPECT_TRUE(New->Weak.GetBase().GetKey().IsNull());
+	Old->Reference = Previous;
+	Old->Weak = nullptr;
+	First = CaptureSerializedObject(*Old);
+	Second = CaptureSerializedObject(*Old);
+	ASSERT_TRUE(First);
+	ASSERT_TRUE(Second);
+	Second->AddReferencedObjects(Collector);
+	LoadSerializedObject(*Old, *Second);
+	EXPECT_EQ(Old->Reference, Replacement);
+	LoadSerializedObject(*Old, *First);
+	EXPECT_EQ(Old->Reference, Previous);
 }
 
-TEST_F(FObjectGraphReplacementTests, DetachedSerializedPreparationRejectsCorruptOrIncompleteReferenceLayout)
+TEST_F(FObjectGraphReplacementTests, DiffChecksReferenceLayoutAndLoadChecksTheIndexItReads)
 {
 	Old->Reference = Old;
-	ASSERT_TRUE(CaptureSource(*Old));
-	FObjectReplacementMap Mapping;
-	ASSERT_TRUE(Mapping.Build(std::span(&Pair, 1)));
-	auto Context = std::make_shared<FTransactionSerializationContext>(*Owner->Capture->Context);
-	auto Corrupt = *Owner->Capture;
-	Corrupt.Context = Context;
-	Context->ReferenceSlots[0].Offset = Corrupt.Data->SerializedData->size();
-	EXPECT_FALSE(PrepareSerializedObjectReplacement(Corrupt, Mapping));
-	Context->ReferenceSlots.clear();
-	EXPECT_FALSE(PrepareSerializedObjectReplacement(Corrupt, Mapping));
-	Corrupt = *Owner->Capture;
-	auto Payload = std::make_shared<FSerializedObject>(*Corrupt.Data);
-	Payload->ReferencedObjects.clear();
-	Corrupt.Data = Payload;
-	EXPECT_FALSE(ValidateSerializedObject(*Old, Corrupt));
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
+	auto Original = CaptureSerializedObject(*Old);
+	ASSERT_TRUE(Original);
+	auto Corrupt = *Original;
+	auto Context = std::make_shared<FTransactionSerializationContext>(*Corrupt.SerializationContext);
+	Corrupt.SerializationContext = Context;
+	Context->ReferenceOffsets.front() = Corrupt.SerializedObject->SerializedData->size();
+	EXPECT_FALSE(DiffUtil::GenerateObjectDiff(*Original, Corrupt));
+	Context->ReferenceOffsets.clear();
+	EXPECT_FALSE(DiffUtil::GenerateObjectDiff(*Original, Corrupt));
+
+	Old->Reference = nullptr;
+	ASSERT_NO_THROW(LoadSerializedObject(*Old, Corrupt));
+	EXPECT_EQ(Old->Reference, Old);
+	Corrupt.SerializedObject->ReferencedObjects.clear();
+	EXPECT_THROW(LoadSerializedObject(*Old, Corrupt), std::runtime_error);
 }
 
 TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)

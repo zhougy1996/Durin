@@ -1,5 +1,6 @@
 #include "Viewport/TransformProxy.h"
 #include "DObject/Package.h"
+#include "DObject/ObjectGraphReplacement.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "ViewportTestSupport.h"
 #include "Viewport/ViewportPickingService.h"
@@ -1577,6 +1578,72 @@ TEST(FTransformGizmoTests, UndoAndRedoDriveEachTargetThroughItsSetter)
 	for (auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, After.Translation);
 	EXPECT_EQ(Writes, 4u);
 }
+
+class FGizmoReinstancingTests : public testing::TestWithParam<bool> {};
+
+TEST_P(FGizmoReinstancingTests, ReplacementExpiresOnlyTheGestureInMixedHistory)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	auto& Target = *Probe.Objects.front();
+	Tests::FTestEditorTransactorOwner Buffer;
+	int Neighbor = 0;
+	const auto Prefix = Tests::RecordTestEdit(*Buffer.Get(), std::make_unique<FGestureCommand>(Neighbor));
+	Buffer->SetUndoBarrier();
+	const auto Before = Target.GetTransform();
+	Probe.Begin(Buffer.Get());
+	Probe.Move(Buffer.Get());
+	auto* Proxy = Probe.Gizmo.GetActiveTarget();
+	Probe.Release(Buffer.Get());
+	const auto After = Target.GetTransform();
+	ASSERT_NE(Before.Translation, After.Translation);
+	const auto Gesture = Buffer->GetUndoContext().TransactionId;
+	ASSERT_EQ(Buffer->GetTransaction(1)->GetRecordCount(), 2u);
+	const auto Suffix = Tests::RecordTestEdit(*Buffer.Get(), std::make_unique<FGestureCommand>(Neighbor));
+	ASSERT_TRUE(Buffer->Undo());
+
+	const bool bReplaceProxy = GetParam();
+	auto* Component = Target.Owner.Get();
+	auto* SnapshotTarget = Component;
+	FObjectReplacementMap::FEntry Entry;
+	if (bReplaceProxy)
+		Entry = {Proxy, NewObject<DTransformProxy>(Proxy->GetOuter())};
+	else
+	{
+		SnapshotTarget = NewObject<DSceneComponent>(Component->GetOuter());
+		SnapshotTarget->SetRelativeTransform(After);
+		Entry = {Component, SnapshotTarget};
+	}
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	auto ExpectHistory = [&] {
+		EXPECT_EQ(Buffer->GetQueueLength(), 3u);
+		EXPECT_EQ(Buffer->GetUndoCount(), 1u);
+		EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 1);
+		EXPECT_EQ(Buffer->FindTransactionIndex(Prefix), 0);
+		EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Gesture);
+		EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Suffix);
+	};
+	ExpectHistory();
+	OnObjectsReinstanced().Broadcast(Map);
+	ExpectHistory();
+	size_t Writes = 0;
+	Target.Setter = [&](const FTransform&) { ++Writes; };
+	ASSERT_TRUE(IsValid(Component));
+	ASSERT_TRUE(Buffer->Undo());
+	ExpectVectorNear(SnapshotTarget->GetRelativeLocation(), Before.Translation);
+	EXPECT_FALSE(Buffer->CanUndo());
+	ASSERT_TRUE(Buffer->Redo());
+	ExpectVectorNear(SnapshotTarget->GetRelativeLocation(), After.Translation);
+	ExpectHistory();
+	EXPECT_TRUE(IsValid(Component));
+	EXPECT_EQ(Writes, 0u);
+}
+
+INSTANTIATE_TEST_SUITE_P(FTransformGizmoTests, FGizmoReinstancingTests, testing::Bool(),
+	[](const testing::TestParamInfo<bool>& Info) { return Info.param ? "Proxy" : "Component"; });
 
 TEST(FTransformGizmoTests, EmptyGestureUndoAndRedoNeverWriteComponents)
 {

@@ -8,7 +8,6 @@ namespace Durin
 {
 	class FReferenceCollector;
 	class DObject;
-	class FObjectReplacementMap;
 
 	// Supplements serialized state with object-owned reconstruction information.
 	// Captured annotations own their data and enumerate every retained hard edge.
@@ -24,9 +23,6 @@ namespace Durin
 		// Refresh from live state while preserving any recovery participant scope
 		// introduced by this snapshot. Ordinary annotations simply use the object hook.
 		COREDOBJECT_API virtual auto CreateSnapshot(const DObject& Object) const -> std::shared_ptr<ITransactionObjectAnnotation>;
-		// Typed reconstruction caches also rebind encoded component identities.
-		COREDOBJECT_API virtual auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 	};
-	COREDOBJECT_API auto ReinstanceTransactionAnnotation(const std::shared_ptr<ITransactionObjectAnnotation>& Source,
-		const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
+
 }

@@ -188,18 +188,29 @@ TEST(FEngineTransactionAnnotationTests, GeneratedRootRecreatesWithoutRetainingOl
 	}
 	EXPECT_EQ(Actor->GetRootComponent(), nullptr); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
 	Actor->bRequestCollectionDuringConstruction = true;
-	const auto DetachedPose = Other->GetRootComponent()->GetWorldLocation();
+	auto* ReplacementOwner = Fixture.World->SpawnActor<DTransactionConstructionActor>("ReplacementAttachedActor");
+	ASSERT_NE(ReplacementOwner, nullptr);
+	auto* OldChild = Other->GetRootComponent();
+	auto* ReplacementChild = ReplacementOwner->GetRootComponent();
+	ASSERT_NE(ReplacementChild, nullptr);
+	ReplacementChild->SetRelativeTransform(OldChild->GetRelativeTransform());
+	const FObjectReplacementMap::FEntry Entries[]{{Other, ReplacementOwner}, {OldChild, ReplacementChild}};
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.BuildFromObjects(Entries));
+	OnObjectsReinstanced().Broadcast(Map);
+	const auto DetachedPose = ReplacementChild->GetWorldLocation();
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
 		ASSERT_TRUE(Buffer->Undo());
 		auto* Restored = static_cast<DTransactionLifecycleScene*>(Actor->GetRootComponent()); ASSERT_NE(Restored, nullptr);
 		EXPECT_NE(FObjectKey(Restored), OldKey); EXPECT_EQ(Restored->GetWorldLocation(), BeforeWorld); EXPECT_EQ(Restored->CreatedLocation, FVector3(0.0));
 		EXPECT_EQ(Restored->Created, 1u); EXPECT_EQ(Restored->Registered, 1u); EXPECT_EQ(Restored->Initialized, 1u);
-		EXPECT_EQ(Other->GetRootComponent()->GetAttachParent(), Restored); EXPECT_EQ(Other->GetRootComponent()->GetWorldLocation(), ChildWorld);
+		EXPECT_EQ(ReplacementChild->GetAttachParent(), Restored); EXPECT_EQ(ReplacementChild->GetWorldLocation(), ChildWorld);
+		EXPECT_EQ(OldChild->GetAttachParent(), nullptr);
 		ASSERT_TRUE(Buffer->Redo());
 		EXPECT_EQ(Actor->GetRootComponent(), nullptr);
-		EXPECT_EQ(Other->GetRootComponent()->GetAttachParent(), nullptr);
-		EXPECT_EQ(Other->GetRootComponent()->GetWorldLocation(), DetachedPose);
+		EXPECT_EQ(ReplacementChild->GetAttachParent(), nullptr);
+		EXPECT_EQ(ReplacementChild->GetWorldLocation(), DetachedPose);
 	}
 }
 

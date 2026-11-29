@@ -2,19 +2,16 @@
 
 namespace Durin
 {
-	auto FDiffableObject::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FDiffableObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		ObjectInfo.AddReferencedObjects(Collector);
 		if (SerializedObject) SerializedObject->AddReferencedObjects(Collector);
 	}
 
-	auto DiffUtil::GetDiffableObject(DObject& Object, const FSerializedObjectCapture* CapturePolicy)
+	auto DiffUtil::GetDiffableObject(DObject& Object, const FDiffableObject* CapturePolicy)
 		-> std::expected<FDiffableObject, std::string>
 	{
-		FDiffableObject Observation;
-		auto Captured = CaptureSerializedObject(Object, CapturePolicy, &Observation);
-		if (!Captured) return std::unexpected(Captured.error());
-		return Observation;
+		return CaptureSerializedObject(Object, CapturePolicy);
 	}
 
 	namespace
@@ -46,14 +43,14 @@ namespace Durin
 				End = Field.End;
 			}
 			if (!State.SerializationContext) return FByteView(*Data.SerializedData);
-			auto Layout = VisitTransactionReferenceIndices(Data, *State.SerializationContext, [&](const auto& Slot, int32 Index) {
+			auto Layout = VisitTransactionReferenceIndices(Data, *State.SerializationContext, [&](uint64 Offset, int32 Index) {
 				if (Index < 0) return;
-				const auto Key = Slot.bWeak ? Data.WeakReferencedObjects[Index] : Data.ReferencedObjects[Index].GetKey();
+				const auto Key = Data.ReferencedObjects[Index].GetKey();
 				int32 Common = Key.IsNull() ? -1 : Indices.try_emplace(Key, static_cast<int32>(Indices.size())).first->second;
 				if (Common == Index) return;
 				if (Scratch.empty()) Scratch = *Data.SerializedData;
 				if constexpr (std::endian::native != std::endian::little) Common = std::byteswap(Common);
-				std::memcpy(Scratch.data() + Slot.Offset, &Common, sizeof(Common));
+				std::memcpy(Scratch.data() + Offset, &Common, sizeof(Common));
 			});
 			if (!Layout) return std::unexpected(Layout.error());
 			return FByteView(Scratch.empty() ? *Data.SerializedData : Scratch);

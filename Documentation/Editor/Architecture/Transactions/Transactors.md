@@ -182,17 +182,18 @@ Redo is unrestricted. GetCurrentUndoBarrier returns `-1` without a
 barrier. CanUndo, Undo and checked context queries all honor the
 same bound. Controls require Idle with no global recording, preventing replay
 callbacks from changing admission. Reset clears the stack. Prefix eviction,
-branch removal, package/module retirement and checked reinstancing remap every
+branch removal and package/module retirement remap every
 bound by the removed queue positions; a bound never points beyond retained data.
-Reinstancing uses the current history and remaps the current barriers at publication.
+Ordinary instance replacement visits the current history with the barrier stack intact.
 CanTransact, CanUndo and CanRedo all reject another buffer's live GUndo;
 unavailable history queries return a nonempty explanation.
 
 PIE membership comes from the package's session flag. `ContainsPieObjects()`
 examines the visible queue, including its active tail.
 It follows declared strong references from targets, primary context, commands,
-annotations, array values and package transitions. Weak and soft references
-retain their usual semantics. The buffer query conservatively returns true on a
+annotations, snapshot reference tables and package transitions. A captured weak
+field pointing into PIE makes the entire recording transient, even when only a
+sibling property changed. Soft paths contribute no collector edge. The buffer query conservatively returns true on a
 busy traversal or inspection error.
 
 Outermost End discards recordings that retain PIE references and preserves the
@@ -360,7 +361,7 @@ primary objects, targets, capture participants, package transitions, tracked
 package states, and domain-declared hard dependencies. Persistent references use
 exact object generations. Undo and Redo records retain explicitly reported
 hard references across GC even after a participant is marked garbage. Its
-garbage flag still controls ordinary access. Weak and soft payloads remain non-owning. See [transaction records](TransactionRecords.md).
+garbage flag still controls ordinary access. Whole-object snapshots also retain the targets of weak fields. Soft paths remain non-owning. See [transaction records](TransactionRecords.md).
 
 Cancellation, branch replacement, eviction, Reset, module retirement, destruction,
 and editor shutdown erase the corresponding record data and collector edges.

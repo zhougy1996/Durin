@@ -105,7 +105,7 @@ namespace Durin
 			}
 			bool bFound = false;
 		};
-		auto InspectPieReferences(const FTransaction& Source) -> std::expected<bool, std::string>
+		auto InspectPieReferences(FTransaction& Source) -> std::expected<bool, std::string>
 		{
 			try
 			{
@@ -121,35 +121,6 @@ namespace Durin
 	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change)
 		: Data(FCommandRecord{FPersistentObjectRef::FromKey(FObjectKey(&Target)), std::move(Change)})
 	{}
-
-	auto FTransaction::FObjectRecord::HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool
-	{
-		if (const auto* Record = std::get_if<FTransaction::FWholeObjectData>(&Data)) return Record->HasReplacementReferences(Map);
-		class FCheck final : public FReferenceCollector
-		{
-		public:
-			explicit FCheck(const FObjectReplacementMap& InMap) : Map(InMap) {}
-			auto AddReferencedObject(DObject*& Object) -> void override { bMapped |= Map.Find(Object) != nullptr; }
-			const FObjectReplacementMap& Map;
-			bool bMapped = false;
-		} Check(Map);
-		AddReferencedObjects(Check);
-		return Check.bMapped;
-	}
-
-	auto FTransaction::FObjectRecord::Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult
-	{
-		if (auto* Object = std::get_if<FWholeObjectData>(&Data)) return Object->Reinstance(Map);
-		auto& Custom = std::get<FCommandRecord>(Data);
-		auto& Command = Custom.Change;
-		if (!Command) return std::unexpected("A missing custom command cannot be reinstanced.");
-		FReinstancingReferenceCollector Collector(Map);
-		Custom.Target.AddReferencedObjects(Collector);
-		Command->AddReferencedObjects(Collector);
-		if (HasReplacementReferences(Map)) return std::unexpected("Command retained a replaced reference.");
-		if (!Custom.Target.Get()) return std::unexpected("The custom transaction target is unavailable.");
-		return {};
-	}
 
 	auto FTransaction::FObjectRecord::GetTarget() const -> const FPersistentObjectRef&
 	{
@@ -194,9 +165,9 @@ namespace Durin
 		}, Data);
 	}
 
-	auto FTransaction::FObjectRecord::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FTransaction::FObjectRecord::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
-		std::visit([&](const auto& Record) {
+		std::visit([&](auto& Record) {
 			using T = std::decay_t<decltype(Record)>;
 			if constexpr (std::is_same_v<T, FCommandRecord>)
 			{
@@ -284,7 +255,8 @@ namespace Durin
 		if (bBusy) return std::unexpected("Transaction references are already being inspected or changed.");
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const TGuardValue BusyScope(bBusy, true);
-		return InspectPieReferences(*this);
+		// PIE inspection uses a read-only collector on the shared traversal.
+		return InspectPieReferences(const_cast<FTransaction&>(*this));
 	}
 
 	auto FTransaction::IndexRecord(FObjectIndex& Index, const FTransaction::FObjectRecord& Record, size_t Position) -> void
@@ -514,7 +486,7 @@ namespace Durin
 				}
 				auto& Entry = ChangedObjects[It->second];
 				Entry.Record = &Record;
-				Entry.Annotation = Whole ? Whole->SerializedObject->Annotation : nullptr;
+				Entry.Annotation = Whole && Whole->SerializedObject ? Whole->SerializedObject->Annotation : nullptr;
 				if (Whole && Whole->SerializedObject && Whole->SerializedObjectFlip)
 				{
 					const bool bDesired = Whole->SerializedObject->Observation.ObjectInfo.bIsPendingKill;
@@ -588,7 +560,7 @@ namespace Durin
 		});
 	}
 
-	auto FTransaction::ReferencesPackage(const DPackage& Package) const -> bool
+	auto FTransaction::ReferencesPackage(const DPackage& Package) -> bool
 	{
 		// Lifetime dependencies include snapshot values and custom participants,
 		// even when the transaction does not modify their package.
@@ -609,12 +581,12 @@ namespace Durin
 		return Collector.bFound;
 	}
 
-	auto FTransaction::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FTransaction::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		PrimaryObject.AddReferencedObjects(Collector);
-		for (const FTransaction::FObjectRecord& Record : Records)
+		for (auto& Record : Records)
 			Record.AddReferencedObjects(Collector);
-		for (const FTransactionPackageRecord& Transition : PackageRecords)
+		for (auto& Transition : PackageRecords)
 			Transition.Package.AddReferencedObjects(Collector);
 	}
 
@@ -1240,30 +1212,6 @@ namespace Durin
 		}
 	}
 
-	auto FTransaction::Reinstance(const FObjectReplacementMap& Map)
-		-> FTransactionCaptureResult try
-	{
-		FReinstancingReferenceCollector Collector(Map);
-		PrimaryObject.AddReferencedObjects(Collector);
-		for (auto& Transition : PackageRecords)
-		{
-			const auto Before = Transition.Package.GetKey();
-			Transition.Package.AddReferencedObjects(Collector);
-			if (Before != Transition.Package.GetKey()) Transition.bWasDirty = true;
-		}
-		for (auto& Record : Records)
-		{
-			if (Record.HasReplacementReferences(Map))
-			{
-				if (auto Result = Record.Reinstance(Map); !Result) return Result;
-			}
-		}
-		return {};
-	}
-	catch (const std::bad_alloc&) { std::terminate(); }
-	catch (const std::exception& Error) { return std::unexpected(std::string(Error.what())); }
-	catch (...) { return std::unexpected("Transaction replacement hook threw."); }
-
 	// The graph publisher needs an owner for references retained by history until publication.
 	class FTransactionReloadGuard final : public IObjectReplacementParticipant
 	{
@@ -1308,32 +1256,13 @@ namespace Durin
 		return true;
 	}
 
-	auto DTransBuffer::OnObjectsReinstanced(const FObjectReplacementMap& Mapping) -> void
+	auto DTransBuffer::OnObjectsReinstanced(const FObjectReplacementMap& Mapping) noexcept -> void
 	{
 		CheckGameThread();
 		if (Mapping.GetEntries().empty() || History.empty()) return;
 		check(IsHistoryIdle());
-		std::vector<std::unique_ptr<FTransaction>> Retired;
-		{
-			const TGuardValue Inspect(bTraversingHistory, true);
-			for (size_t Index = 0; Index < History.size();)
-			{
-				auto& Entry = History[Index];
-				auto Result = Entry->Reinstance(Mapping);
-				if (Result)
-				{
-					++Index;
-					continue;
-				}
-
-				DURIN_ERROR("Discarding transaction {} during reinstancing: {}", Entry->GetId(), Result.error());
-				RetireHistoryEntry(Index, Retired);
-			}
-		}
-		if (!Retired.empty())
-		{
-			ReleaseTransactions(std::move(Retired));
-			NotifyUndoBufferChanged();
-		}
+		const TGuardValue Inspect(bTraversingHistory, true);
+		FReinstancingReferenceCollector Collector(Mapping);
+		AddReferencedObjects(Collector);
 	}
 }

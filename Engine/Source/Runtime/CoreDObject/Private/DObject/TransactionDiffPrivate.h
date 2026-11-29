@@ -9,25 +9,23 @@ namespace Durin
 	auto VisitTransactionReferenceIndices(const FSerializedObject& Data, const FTransactionSerializationContext& Context,
 		Visitor&& Visit) -> FTransactionCaptureResult
 	{
-		size_t HardCount = 0, WeakCount = 0, End = 0;
+		size_t Count = 0, End = 0;
 		const FByteView Bytes(*Data.SerializedData);
-		for (const auto& Slot : Context.ReferenceSlots)
+		for (const uint64 Offset : Context.ReferenceOffsets)
 		{
-			if (Slot.Offset < End || Slot.Offset > Bytes.size() || Bytes.size() - Slot.Offset < sizeof(int32))
+			if (Offset < End || Offset > Bytes.size() || Bytes.size() - Offset < sizeof(int32))
 				return std::unexpected("Transaction reference slot exceeds the serialized layout.");
-			End = Slot.Offset + sizeof(int32);
+			End = Offset + sizeof(int32);
 			int32 Index;
-			std::memcpy(&Index, Bytes.data() + Slot.Offset, sizeof(Index));
+			std::memcpy(&Index, Bytes.data() + Offset, sizeof(Index));
 			if constexpr (std::endian::native != std::endian::little) Index = std::byteswap(Index);
-			auto& Count = Slot.bWeak ? WeakCount : HardCount;
-			const auto Size = Slot.bWeak ? Data.WeakReferencedObjects.size() : Data.ReferencedObjects.size();
-			if (Index < -1 || (Index >= 0 && (size_t(Index) >= Size || size_t(Index) > Count)))
+			if (Index < -1 || (Index >= 0 && (size_t(Index) >= Data.ReferencedObjects.size() || size_t(Index) > Count)))
 				return std::unexpected("Transaction reference index is invalid.");
 			if (Index >= 0 && size_t(Index) == Count) ++Count;
-			Visit(Slot, Index);
+			Visit(Offset, Index);
 		}
-		if (HardCount != Data.ReferencedObjects.size() || WeakCount != Data.WeakReferencedObjects.size())
-			return std::unexpected("Transaction reference layout does not cover its tables.");
+		if (Count != Data.ReferencedObjects.size())
+			return std::unexpected("Transaction reference layout does not cover its table.");
 		return {};
 	}
 }

@@ -3,24 +3,10 @@
 #include "Components/ActorComponent.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
-#include "DObject/ObjectGraphReplacement.h"
 #include "Engine/Actor.h"
 
 namespace Durin
 {
-
-	auto FActorTransactionAnnotation::FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult
-	{
-		FActorTransactionAnnotation Rebound(*this);
-		auto Key = Map.RemapObjectKey(Rebound.Data.Target.GetKey());
-		if (!Key) return std::unexpected(ToString(Key.error()));
-		Rebound.Data.Target = FPersistentObjectRef::FromKey(*Key);
-		if (auto Valid = Rebound.Data.ComponentInstanceData.FindAndReplaceInstances(Map); !Valid) return std::unexpected(Valid.error());
-		if (auto Valid = Rebound.Data.RootData.FindAndReplaceInstances(Map); !Valid) return std::unexpected(Valid.error());
-		if (auto Valid = Rebound.Validate(); !Valid) return Valid;
-		Data = std::move(Rebound.Data);
-		return {};
-	}
 
 	FActorTransactionAnnotation::FActorTransactionAnnotation(const AActor& Actor, const FActorTransactionAnnotation* Previous)
 		: Data{FPersistentObjectRef(const_cast<AActor*>(&Actor)),

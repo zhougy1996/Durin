@@ -1,4 +1,5 @@
 #include "Editor/TransactionRecordTestSupport.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "Actors/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
@@ -17,6 +18,18 @@ TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecrea
 	Default->ClearFlags(EObjectFlags::Transactional);
 	EXPECT_FALSE(CanTransactObject(*Default));
 	EXPECT_FALSE(CaptureSerializedObject(*Default));
+	Default->SetFlags(EObjectFlags::Transactional);
+	auto State = CaptureSerializedObject(*Default);
+	ASSERT_TRUE(State);
+	const auto TemplateName = Default->GetFName();
+	const auto* TemplateOuter = Default->GetOuter();
+	State->ObjectInfo.Identity.OriginalName = "ObsoleteTemplateName";
+	State->ObjectInfo.Outer = FPersistentObjectRef(GetTransientPackage());
+	ASSERT_NO_THROW(LoadSerializedObject(*Default, *State));
+	EXPECT_EQ(Default->GetFName(), TemplateName);
+	EXPECT_EQ(Default->GetOuter(), TemplateOuter);
+	Default->ClearFlags(EObjectFlags::Transactional);
+	EXPECT_THROW(LoadSerializedObject(*Default, *State), std::runtime_error);
 	Default->SetFlags(EObjectFlags::Transactional);
 	const FPersistentObjectRef Logical(Default);
 	const auto Exact = FPersistentObjectRef::FromKey(FObjectKey(Default));
@@ -146,8 +159,6 @@ namespace
 	class FReinstancedValueCommand final : public Durin::FCommandChange
 	{
 	public:
-		inline static std::function<void(Durin::DObject*)> DestructionObserver;
-		~FReinstancedValueCommand() override { if (DestructionObserver) DestructionObserver(Target.Resolve()); }
 		FReinstancedValueCommand(DTransactionRecordParticipant* Object, int32 InBefore, int32 InAfter, bool InSupport = true)
 			: Target(Durin::FPersistentObjectRef::FromKey(Durin::FObjectKey(Object))), Before(InBefore), After(InAfter), bSupport(InSupport) {}
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return !Target.Resolve(); }
@@ -257,6 +268,75 @@ TEST_F(FTransactionReinstancingTests, UndoDeletionAfterSameNameOverwriteUsesTheS
 	EXPECT_FALSE(std::ranges::contains(Current->GetTopLevelAssets(), Old));
 }
 
+TEST_F(FTransactionReinstancingTests, RootOnlyReplacementResolvesLogicalTargetsAndHardReferencesAtReplay)
+{
+	using namespace Durin;
+	auto MakeSlot = [](DObject* Root) { return NewObject<DObject>(Root, "Slot", EObjectFlags::DefaultSubobject); };
+	auto* Original = NewObject<DTransactionRecordParticipant>(MakeSlot(Old), "Leaf");
+	auto* Holder = NewObject<DTransactionRecordParticipant>(Current, "Holder");
+	Holder->Hard = Original;
+	const FPersistentObjectRef Exact = FPersistentObjectRef::FromKey(FObjectKey(Original));
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Edit logical leaf", Original});
+		ASSERT_TRUE(Original->Modify(false));
+		ASSERT_TRUE(Holder->Modify(false));
+		Original->Value = 11;
+		Holder->Hard = nullptr;
+	}
+	auto* Root = NewObject<DTransactionRecordParticipant>(Current, "ReplacementRoot");
+	const FObjectReplacementMap::FEntry Entry{Old, Root};
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	OnObjectsReinstanced().Broadcast(Map);
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_EQ(Buffer->GetUndoContext().PrimaryObject, nullptr);
+	auto* Leaf = NewObject<DTransactionRecordParticipant>(MakeSlot(Root), "Leaf");
+	Leaf->Value = 72;
+	EXPECT_EQ(Buffer->GetUndoContext().PrimaryObject, Leaf);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Holder->Hard.Get(), Leaf);
+	EXPECT_EQ(Leaf->Value, 0);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Holder->Hard.Get(), nullptr);
+	EXPECT_EQ(Leaf->Value, 72);
+	EXPECT_EQ(Original->Value, 11);
+	EXPECT_EQ(Exact.Get(), Original);
+}
+
+TEST_F(FTransactionReinstancingTests, MissingLogicalTargetFlipsAnEmptyInverseAndReplaysItsPeer)
+{
+	using namespace Durin;
+	auto* OldSlot = NewObject<DObject>(Old, "Slot", EObjectFlags::DefaultSubobject);
+	auto* Original = NewObject<DTransactionRecordParticipant>(OldSlot, "Leaf");
+	auto* Peer = NewObject<DTransactionRecordParticipant>(Current, "Peer");
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Missing logical leaf"});
+		ASSERT_TRUE(Original->Modify(false));
+		ASSERT_TRUE(Peer->Modify(false));
+		Original->Value = 11;
+		Peer->Value = 23;
+	}
+	auto* Root = NewObject<DTransactionRecordParticipant>(Current, "Root");
+	const FObjectReplacementMap::FEntry Entry{Old, Root};
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	OnObjectsReinstanced().Broadcast(Map);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Peer->Value, 0);
+	EXPECT_EQ(Original->Value, 11);
+	auto* Slot = NewObject<DObject>(Root, "Slot", EObjectFlags::DefaultSubobject);
+	auto* Leaf = NewObject<DTransactionRecordParticipant>(Slot, "Leaf");
+	Leaf->Value = 73;
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Peer->Value, 23);
+	EXPECT_EQ(Leaf->Value, 73);
+	EXPECT_EQ(Leaf->SerializationLoads, 0);
+	Leaf->Value = 91;
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Leaf->Value, 73);
+	EXPECT_EQ(Peer->Value, 0);
+}
+
 TEST_F(FTransactionReinstancingTests, ExplicitReplacementPreservesRedoIdentityAcrossCollection)
 {
 	using namespace Durin;
@@ -281,34 +361,72 @@ TEST_F(FTransactionReinstancingTests, ExplicitReplacementPreservesRedoIdentityAc
 	EXPECT_EQ(Old->Value, 0);
 	MarkAsGarbage(Old);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
+	ASSERT_EQ(GDObjectArray.Resolve(OldKey), nullptr);
 	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Reinstanced->Value, 77);
 	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Id);
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Reinstanced->Value, 42);
 }
 
-TEST_F(FTransactionReinstancingTests, OrdinaryReplacementKeepsCompatibleHistoryAndDropsAnIncompatibleSchema)
+TEST_F(FTransactionReinstancingTests, TargetReplacementPreservesAdjacentHistoryWithoutSerializing)
 {
 	using namespace Durin;
 	Old->bAnnotationEnabled = true;
 	Old->AnnotationReference = Old;
 	Record(11);
-	const auto CompatibleId = Buffer->GetUndoContext().TransactionId;
-	Old->NativeFieldVersion = 2;
+	const auto FirstId = Buffer->GetUndoContext().TransactionId;
 	Record(22);
+	const auto MiddleId = Buffer->GetUndoContext().TransactionId;
+	Record(33);
+	const auto RedoId = Buffer->GetUndoContext().TransactionId;
+	ASSERT_TRUE(Buffer->Undo());
 	auto* Replacement = NewObject<DTransactionRecordParticipant>(Current, "SchemaReplacement");
+	Replacement->Value = Old->Value;
 	const FObjectReplacementMap::FEntry Entry{Old, Replacement};
 	FObjectReplacementMap Map;
 	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
 	Durin::OnObjectsReinstanced().Broadcast(Map);
-	EXPECT_EQ(Replacement->SerializationSaves, 2);
+	EXPECT_EQ(Replacement->SerializationSaves, 0);
 	EXPECT_EQ(Replacement->SerializationLoads, 0);
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, CompatibleId);
+	ASSERT_EQ(Buffer->GetQueueLength(), 3u);
+	EXPECT_EQ(Buffer->GetUndoCount(), 1u);
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, MiddleId);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Replacement->Value, 11);
+	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, FirstId);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Replacement->Value, 0);
 	EXPECT_EQ(Old->Value, 22);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Replacement->Value, 11);
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, MiddleId);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Replacement->Value, 22);
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Replacement->Value, 33);
+}
+
+TEST_F(FTransactionReinstancingTests, RebindingPreservesHistoryWithDifferentConstructionFlagsInTheOppositeSnapshot)
+{
+	using namespace Durin;
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Change value and construction flags", Old});
+		ASSERT_TRUE(Old->Modify(false));
+		Old->Value = 7;
+		Old->SetFlags(EObjectFlags::Intrinsic);
+	}
+	Old->ClearFlags(EObjectFlags::Intrinsic);
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
+	auto* Replacement = NewObject<DTransactionRecordParticipant>(Current, "Replacement");
+	FObjectReplacementMap Map;
+	const FObjectReplacementMap::FEntry Entry{Old, Replacement};
+	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	Durin::OnObjectsReinstanced().Broadcast(Map);
+	EXPECT_EQ(Replacement->SerializationSaves, 0);
+	EXPECT_EQ(Replacement->SerializationLoads, 0);
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 }
 
 TEST_F(FTransactionReinstancingTests, ExplicitMapRebindsWeakSlotsAndCommandsWithoutValidatingUnmappedPeers)
@@ -317,96 +435,123 @@ TEST_F(FTransactionReinstancingTests, ExplicitMapRebindsWeakSlotsAndCommandsWith
 	TStrongObjectPtr<DTransactionRecordParticipant> Replacement(NewObject<DTransactionRecordParticipant>(Current, "Replacement"));
 	TStrongObjectPtr<DTransactionRecordParticipant> Peer(NewObject<DTransactionRecordParticipant>(Current, "Peer"));
 	TStrongObjectPtr<DTransactionRecordParticipant> Observer(NewObject<DTransactionRecordParticipant>(Current, "Observer"));
+	TStrongObjectPtr<DTransactionRecordParticipant> HardOwner(NewObject<DTransactionRecordParticipant>(Current, "HardOwner"));
 	Observer->Weak = Old;
+	HardOwner->Hard = Old;
 	{
 		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Mixed instance replacement", Old});
 		ASSERT_TRUE(Peer->Modify());
 		Peer->Value = 15;
 		ASSERT_TRUE(Observer->Modify());
 		Observer->Weak = nullptr;
+		ASSERT_TRUE(HardOwner->Modify());
+		HardOwner->Hard = nullptr;
 		Old->Value = 12;
 		GUndo->StoreUndo(Old, std::make_unique<FReinstancedValueCommand>(Old, 0, 12));
 	}
 	const auto Id = Buffer->GetUndoContext().TransactionId;
 	const auto Saves = Peer->SerializationSaves;
+	const auto ObserverSaves = Observer->SerializationSaves;
+	const auto ObserverLoads = Observer->SerializationLoads;
+	const auto HardSaves = HardOwner->SerializationSaves;
+	const auto HardLoads = HardOwner->SerializationLoads;
 	Peer->bFailSave = true;
 	FObjectReplacementMap Map;
 	const FObjectReplacementMap::FEntry Entry{Old, Replacement.Get()};
 	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
 	Durin::OnObjectsReinstanced().Broadcast(Map);
 	EXPECT_EQ(Peer->SerializationSaves, Saves);
+	EXPECT_EQ(Observer->SerializationSaves, ObserverSaves);
+	EXPECT_EQ(Observer->SerializationLoads, ObserverLoads);
+	EXPECT_EQ(HardOwner->SerializationSaves, HardSaves);
+	EXPECT_EQ(HardOwner->SerializationLoads, HardLoads);
 	EXPECT_EQ(Peer->Value, 15);
 	Peer->bFailSave = false;
 	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Observer->Weak.Get(), Replacement.Get());
+	EXPECT_EQ(HardOwner->Hard.Get(), Replacement.Get());
 	EXPECT_EQ(Old->Value, 12);
 	EXPECT_EQ(Peer->Value, 0);
 	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Id);
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Observer->Weak.Get(), nullptr);
+	EXPECT_EQ(HardOwner->Hard.Get(), nullptr);
 	EXPECT_EQ(Replacement->Value, 12);
 }
 
-TEST_F(FTransactionReinstancingTests, ExplicitReplacementRetiresFailedEntriesOnceAndPreservesAdjacentRedo)
+TEST_F(FTransactionReinstancingTests, ReinstancingPreservesCursorBarriersNullSlotsAndPackageCheckpoints)
 {
 	using namespace Durin;
-	TStrongObjectPtr<DTransactionRecordParticipant> Replacement(NewObject<DTransactionRecordParticipant>(Current, "Replacement", EObjectFlags::Public));
-	auto RecordOpaque = [&](int32 Value) {
-		const int32 Before = Old->Value;
-		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Opaque command", Old});
-		Old->Value = Value;
-		GUndo->StoreUndo(Old, std::make_unique<FReinstancedValueCommand>(Old, Before, Value, false));
-	};
-	RecordOpaque(7);
+	Record(7);
+	const auto Prefix = Buffer->GetUndoContext().TransactionId;
 	Buffer->SetUndoBarrier();
-	Record(42);
-	const auto Valid = Buffer->GetUndoContext().TransactionId;
-	RecordOpaque(88);
+	auto* Retained = NewObject<DObject>();
+	Old->Hard = Retained;
+	Old->Weak = Retained;
+	Current->ClearDirty();
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Clear references", Old});
+		ASSERT_TRUE(Old->Modify());
+		Old->Value = 42;
+		Old->Hard = nullptr;
+		Old->Weak = nullptr;
+	}
+	const auto Middle = Buffer->GetUndoContext().TransactionId;
+	Record(88);
+	const auto Suffix = Buffer->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Buffer->Undo());
-	ASSERT_TRUE(Buffer->Undo());
+	ASSERT_TRUE(Current->IsDirty());
 
-	const FObjectReplacementMap::FEntry Entry{Old, Replacement.Get()};
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TransactionReinstance/Reinstanced", Path));
+	auto* Package = CreatePackage(Path);
+	auto* Replacement = NewObject<DTransactionRecordParticipant>(Package, "Target", EObjectFlags::Public);
+	Package->SetFlags(EObjectFlags::Transactional);
+	Package->MarkDirty();
+	Replacement->Value = Old->Value;
+	const FObjectReplacementMap::FEntry Entries[]{{Current, Package}, {Old, Replacement}, {Retained, nullptr}};
 	FObjectReplacementMap Map;
-	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
+	ASSERT_TRUE(Map.BuildFromObjects(Entries));
+	const auto OldSaves = Old->SerializationSaves;
+	const auto OldLoads = Old->SerializationLoads;
 	int Notifications = 0;
-	const auto Listener = Buffer->OnUndoBufferChanged().AddLambda([&] {
-		++Notifications;
-		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-		EXPECT_EQ(Buffer->GetUndoCount(), 1u);
-		EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 0);
-		EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Valid);
-	});
-	int Destructions = 0;
-	FReinstancedValueCommand::DestructionObserver = [&](DObject* Object) {
-		EXPECT_EQ(Object, Old);
-		EXPECT_TRUE(IsValid(Object));
-		EXPECT_FALSE(Buffer->CanTransact());
-		EXPECT_FALSE(Buffer->Redo());
-		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-		EXPECT_EQ(Buffer->GetUndoCount(), 1u);
-		EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 0);
-		EXPECT_EQ(Buffer->FindTransactionIndex(Valid), 0);
-		ASSERT_NE(Buffer->GetTransaction(0), nullptr);
-		EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), Valid);
-		EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Valid);
-		++Destructions;
-	};
-	struct FResetObserver { ~FResetObserver() { FReinstancedValueCommand::DestructionObserver = {}; } } ResetObserver;
-	Durin::OnObjectsReinstanced().Broadcast(Map);
-	EXPECT_EQ(Notifications, 1);
+	const auto Listener = Buffer->OnUndoBufferChanged().AddLambda([&] { ++Notifications; });
+	OnObjectsReinstanced().Broadcast(Map);
 	Buffer->OnUndoBufferChanged().Remove(Listener);
-	EXPECT_EQ(Destructions, 2);
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetId(), Valid);
-	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Valid);
+	EXPECT_EQ(Notifications, 0);
+	EXPECT_EQ(Old->SerializationSaves, OldSaves);
+	EXPECT_EQ(Old->SerializationLoads, OldLoads);
+	EXPECT_EQ(Replacement->SerializationSaves, 0);
+	EXPECT_EQ(Replacement->SerializationLoads, 0);
+	ASSERT_EQ(Buffer->GetQueueLength(), 3u);
+	EXPECT_EQ(Buffer->FindTransactionIndex(Prefix), 0);
+	EXPECT_EQ(Buffer->GetUndoCount(), 1u);
+	EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Middle);
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, Suffix);
+	EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 1);
+	EXPECT_TRUE(Package->IsDirty());
+
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_FALSE(Buffer->CanUndo());
+	EXPECT_EQ(Replacement->Value, 7);
+	EXPECT_EQ(Replacement->Hard.Get(), Retained);
+	EXPECT_EQ(Replacement->Weak.Get(), Retained);
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(Current->IsDirty());
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Replacement->Value, 42);
-	EXPECT_EQ(Old->Value, 7);
-	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Valid);
+	EXPECT_EQ(Replacement->Hard.Get(), nullptr);
+	EXPECT_EQ(Replacement->Weak.Get(), nullptr);
+	EXPECT_TRUE(Package->IsDirty());
+	ASSERT_EQ(Buffer->GetRedoContext().TransactionId, Suffix);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Replacement->Value, 88);
+	EXPECT_EQ(Old->Value, 42);
 	ASSERT_TRUE(Buffer->Undo());
-	EXPECT_EQ(Replacement->Value, 0);
-	EXPECT_EQ(Old->Value, 7);
+	EXPECT_EQ(Replacement->Value, 42);
+	EXPECT_EQ(Buffer->GetCurrentUndoBarrier(), 1);
+	MarkObjectHierarchyAsGarbage(Package);
 }
 
 TEST_F(FTransactionReinstancingTests, ActorAnnotationRebindsTypedSceneCacheInPlace)
@@ -418,12 +563,13 @@ TEST_F(FTransactionReinstancingTests, ActorAnnotationRebindsTypedSceneCacheInPla
 	ASSERT_TRUE(AfterActor->RerunConstructionScripts());
 	auto* BeforeRoot = static_cast<DSceneComponent*>(BeforeActor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)));
 	auto* AfterRoot = static_cast<DSceneComponent*>(AfterActor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)));
+	static_cast<DTransactionLifecycleScene*>(BeforeRoot)->bUnsupportedInstanceData = true;
 	BeforeRoot->SetRelativeLocation({17.0, 0.0, 0.0});
 	std::shared_ptr<ITransactionObjectAnnotation> Source = std::make_shared<FActorTransactionAnnotation>(*BeforeActor);
 	FObjectReplacementMap Map;
 	ASSERT_TRUE(Map.Build(std::span(&Pair, 1)));
-	auto Replaced = ReinstanceTransactionAnnotation(Source, Map);
-	ASSERT_TRUE(Replaced) << Replaced.error();
+	FReinstancingReferenceCollector Collector(Map);
+	Source->AddReferencedObjects(Collector);
 	EXPECT_EQ(AfterRoot->GetRelativeLocation().x, 0.0);
 	const auto* Annotation = dynamic_cast<const FActorTransactionAnnotation*>(Source.get());
 	ASSERT_NE(Annotation, nullptr);
@@ -444,9 +590,16 @@ TEST_F(FTransactionReinstancingTests, GeneratedSourceRejectsSameNamedAuthoredCom
 	auto* BeforeScene = static_cast<DSceneComponent*>(BeforeActor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)));
 	BeforeScene->SetRelativeLocation({17.0, 0.0, 0.0});
 	FComponentInstanceDataCache Cache(*BeforeActor);
+	FActorTransactionAnnotation Annotation(*BeforeActor);
 	auto* Impostor = AfterActor->AddInstanceComponent(DTransactionLifecycleScene::StaticClass(), BeforeScene->GetFName());
 	ASSERT_NE(Impostor, nullptr);
 	FObjectReplacementMap Map; ASSERT_TRUE(Map.Build(std::span(&Pair, 1)));
+	FReinstancingReferenceCollector Collector(Map);
+	Annotation.AddReferencedObjects(Collector);
+	auto* Authored = static_cast<DSceneComponent*>(Impostor);
+	Authored->SetRelativeLocation({91.0, 0.0, 0.0});
+	Annotation.GetComponentInstanceDataCache().ApplyToActor(*AfterActor);
+	EXPECT_EQ(Authored->GetRelativeLocation().x, 91.0);
 	EXPECT_FALSE(Cache.FindAndReplaceInstances(Map));
 	EXPECT_TRUE(Cache.Validate(BeforeActor));
 	EXPECT_FALSE(Cache.Validate(AfterActor));

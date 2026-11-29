@@ -67,12 +67,10 @@ namespace Durin
 			DURINED_API auto NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 				ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& Annotation) const
 				-> FTransactionCaptureResult;
-			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 			auto GetTarget() const -> const FPersistentObjectRef& { return Target; }
-			DURINED_API auto Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
-			DURINED_API auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
 
 		private:
 			friend class FTransaction;
@@ -82,12 +80,9 @@ namespace Durin
 			{
 				FDiffableObject Observation;
 				std::shared_ptr<ITransactionObjectAnnotation> Annotation;
-				auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+				auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 				auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 				auto GetAnnotation() const -> const std::shared_ptr<ITransactionObjectAnnotation>& { return Annotation; }
-				// A transient transfer view; identity and immutable allocations have one owner.
-				auto GetSerializedCapture() const -> FSerializedObjectCapture
-				{ return {Observation.SerializedObject, Observation.ObjectInfo, Observation.SerializationContext}; }
 				auto HasSameSchema(const FSerializedObject& Other) const -> bool
 				{ return Observation.ObjectInfo.Class == Other.Observation.ObjectInfo.Class
 					&& Observation.SerializationContext && Other.Observation.SerializationContext
@@ -99,7 +94,7 @@ namespace Durin
 			FPersistentObjectRef Target;
 			std::optional<FSerializedObject> SerializedObject;
 			std::optional<FSerializedObject> SerializedObjectFlip;
-			std::shared_ptr<const FSerializedObject> LastSnapshot;
+			std::shared_ptr<FSerializedObject> LastSnapshot;
 			bool bFinalized = false;
 			std::optional<FTransactionObjectChange> FinalizedChange;
 		};
@@ -115,12 +110,10 @@ namespace Durin
 			DURINED_API auto HasExpired() const noexcept -> bool;
 			auto HasChanges() const -> bool;
 			DURINED_API auto Apply(bool bBefore) -> void;
-			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
-			DURINED_API auto Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
-			DURINED_API auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
 
 		private:
 			friend class FTransaction;
@@ -155,19 +148,17 @@ namespace Durin
 		auto IsBusy() const -> bool { return bBusy; }
 		DURINED_API auto HasExpired() const noexcept -> bool;
 		DURINED_API auto Apply() -> void override;
-		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		DURINED_API auto TryGetOwnedSize(size_t& OutBytes) const -> bool;
 		DURINED_API auto GetDescription() const -> std::string;
 		DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 		DURINED_API auto GetTransactionObjects() const -> std::vector<DObject*>;
 		DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 		// Includes modified packages and collector-enumerated hard lifetime dependencies.
-		DURINED_API auto ReferencesPackage(const DPackage& Package) const -> bool;
+		DURINED_API auto ReferencesPackage(const DPackage& Package) -> bool;
 
 	private:
 		friend class DTransBuffer;
-		auto Reinstance(const FObjectReplacementMap& Map)
-			-> FTransactionCaptureResult;
 		bool bUndoNext = true;
 		struct FChangedObject
 		{
@@ -347,7 +338,7 @@ namespace Durin
 		auto RetireHistoryEntry(size_t Index, std::vector<std::unique_ptr<FTransaction>>& Retired) -> void;
 		auto ReleaseTransactions(std::vector<std::unique_ptr<FTransaction>> Retired,
 			std::vector<std::unique_ptr<FTransaction>> Displaced = {}) -> void;
-		auto OnObjectsReinstanced(const FObjectReplacementMap& Map) -> void;
+		auto OnObjectsReinstanced(const FObjectReplacementMap& Map) noexcept -> void;
 		FDelegateHandle ReinstancingHandle;
 		auto RemapUndoBarriers(size_t First, size_t Count) -> void;
 		auto CanReplayInHost(std::string* Reason) const -> bool;

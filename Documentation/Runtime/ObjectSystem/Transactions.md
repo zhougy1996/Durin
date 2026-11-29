@@ -80,34 +80,39 @@ Each step checks exact Class and CDO/default-subobject category; CDOs must be th
 class's current published default. Ordinary same-name objects and slot reuse
 cannot substitute for those categories. Stored references retain nothing by
 themselves; a managed owner must enumerate their live hard edges. Collector
-traversal visits the root and cached exact leaf without doing name lookup.
+traversal visits the root, recorded step classes and cached leaf without doing name lookup.
+A replacement root invalidates the leaf cache. The next lookup walks the recorded
+steps under the new root, even when the replacement map contained no child entries.
+A missing step returns null and subsequent lookups can retry.
 Editor object records and domain commands use this same runtime identity.
 
 `DObject/TransactionSerialization.h` owns the shared transaction-purpose virtual
 `Serialize` transfer. `FSerializedObject` stores immutable `SerializedData` with signed 32-bit indices into
-`ReferencedObjects` (persistent hard references) and `WeakReferencedObjects`
-(exact generation keys). An index of -1 represents null.
+`ReferencedObjects`, the deduplicated table for hard and weak fields. An index of -1 represents null.
 `FSerializedObjectInfo` composes capture-time `FTransactionObjectId`, persistent
 target/class/Outer/package references and supported flags. The ID owns original
 Name and path text without mixing identity with change flags.
 `FTransactionSerializationContext` owns schema, versions, frozen field
-exclusions and archive-recorded hard/weak reference positions. Capture uses `FObjectArchive`, includes reflected and native
-serialized fields, and preserves weak keys and soft paths without
-retaining their targets. These helpers never acquire annotations.
+exclusions and archive-recorded reference offsets. Capture uses `FObjectArchive`, includes reflected and native
+serialized fields, and records soft references as paths. A weak field resolves its exact generation
+against the object registry at capture, including objects marked garbage. A destroyed
+generation writes a null index. These helpers never acquire annotations.
 
 `CanTransactObject` admits ordinary objects and Transactional nodes of a current
 published class-default graph. Native callers explicitly opt template nodes in
 with that flag and use the ordinary Modify/SaveObject path. The const-only default
 getter, script/reflected mutation rejection, package persistence exclusions and
-template Name/Outer/construction guards remain intact. Template replay also
-rejects changes to identity or flags. Actor/component template completion does
-not capture instance lifecycle annotations or activate runtime registration.
+template construction guards remain intact. Logical subobject references resolve
+through the published graph. Loading preserves their current Name and Outer.
+Templates must still be admitted and retain their construction-time transient
+state. Actor/component template completion leaves runtime registration alone.
 
-`ValidateSerializedObject` checks identity, field schema and native field versions
-without loading historical fields. Ordinary editor replay checks retained identities
-and references, compares the live inverse schema, then calls
-`LoadSerializedObject` to transfer the historical data. The load returns void. Archive errors and native
-exceptions propagate with their original reason, including after partial writes.
+Ordinary replay captures the inverse, then loads the record. The reader
+checks the target and class, resolves an ordinary object's historical Outer once,
+and checks for a cycle on a change of Outer before displacing any occupant.
+Each hard-reference field checks its index and resolves its value when read.
+An invalid external hard reference faults that field before assignment. Earlier
+writes remain applied. Weak fields accept an unresolved slot as null. Both field types reject an invalid index.
 Editor replay reports the transaction ID, direction and record index, then terminates.
 Renaming with `NAME_None` assigns an available name. A move to another Outer keeps
 the current name when available. Undo and Redo load the recorded names and Outers
@@ -147,56 +152,44 @@ DObject supplies no annotation by default and broadcasts transaction events from
 `PostTransacted`. Both default `PostEditUndo` overloads call `PostEditChange`
 for valid objects. The annotation overload calls the base parameterless
 implementation directly. The editor record captures annotations before virtual Serialize at initial,
-final and inverse capture; schema-only validation skips that hook. Records own
+final and inverse capture. Records own
 immutable supplemental snapshots, enumerate their hard references and check
 allocation addition for overflow. Editor no-op pruning retains annotated records
 even when serialized bytes match.
 History holds the annotation in memory and passes it directly to the object's
 completion hook on replay. Ordinary instance replacement rebinds its retained references. Engine types own native reconstruction and reconciliation.
 
-`DObject/TransactionDiff.h` owns `FDiffableObject`, `FSerializedTaggedData` and
-`DiffUtil::GetDiffableObject/GenerateObjectDiff`. Observation owns capture identity
-and tagged reflected/native ranges. Its immutable payload and transfer context
-are shared with the undo capture from the same Serialize pass; it has no restore
-operation or annotation. Capture output and observations retain their exact hard
-edges through an enclosing collector owner. There is no mixed runtime object-state
-coordinator.
+Each call to `CaptureSerializedObject` returns one `FDiffableObject` containing
+identity, tagged field ranges, transfer context, immutable bytes and its own
+reference table. Load and `DiffUtil::GenerateObjectDiff` borrow
+this snapshot by const reference. An enclosing collector owner retains the
+targets in that table while the snapshot is reachable.
 
 Observations use the ordinary virtual `Serialize` path and its frozen field policy.
-Strong and weak references use their respective capture tables. Field comparison
-resolves local indices to object identities across the two captures.
+Field comparison resolves local indices to object identities across the two captures.
 
 `FDiffableObject::TryGetAllocatedSize` accounts its actual retained identity,
-shared transfer allocations and tagged-range capacity. It shares the transfer
-accounting implementation with `FSerializedObjectCapture`; callers must not count
-a second stored copy of the same identity or derive retained string capacity from
-a temporary transfer view. Annotation allocations remain the enclosing owner's
-responsibility.
+payload, reference table, serialization context and tagged-range capacity.
+The enclosing record accounts for its annotation.
 
-`PrepareSerializedObjectReplacement` and `DiffUtil::PrepareObjectReplacement`
-prepare detached values using the existing `FObjectReplacementMap`. Replacement updates the indexed reference tables and shares the original
-serialized bytes. Live target/class/Outer/package references
-rebind explicitly. Expired or removed hard references reject preparation. Removed
-weak references clear; expired weak keys remain expired and never resolve by Name.
-Soft paths retain their canonical path representation. Preparing a detached
-capture checks the remapped identity and reference slots without serializing the target.
+GC, PIE inspection and ordinary instance replacement share the history owner's
+`AddReferencedObjects` traversal. The replacement collector writes non-null
+destinations to matching slots. Diff validates the stored reference layout while
+normalizing indices. Loading checks each index and hard reference as it is read.
 `FObjectReplacementMap::BuildFromObjects` accepts an explicit native old-to-new
 map without discovering or publishing packages. It validates unique source and
 destination identities, mapped Class and Outer, and template categories before
 replacing the previous map. Callers own graph lifetimes and other reference owners;
 package graph replacement continues to use its existing package-pair builder.
 
-`FSerializedObjectCapture::HasReplacementReferences` checks metadata, hard edges
-and weak table entries. A weak-only stored dependency can therefore participate
-without becoming a collector-owned hard reference; byte-pattern scanning is not used.
+History rebinds metadata and updates each snapshot’s reference slots in place.
+Targets originating from weak fields participate in GC, PIE inspection and reinstancing.
 
 Transaction commands and annotations enumerate writable references through
 `AddReferencedObjects(FReferenceCollector&)`. During reinstancing the collector
 writes replacement objects into those slots. An exact persistent reference records
 the new object key; logical references retain their subobject resolution rules.
-Annotations with typed reconstruction data can specialize `FindAndReplaceInstances`
-to remap encoded identities that GC traversal cannot see. Successful fixup
-preserves the command and annotation instances. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
+Actor annotations visit their cached component and attachment slots in place. Validation runs when the record loads. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
 
 Ordinary diffing requires the same exact target, class and compatible transfer schema. It
 reports actual changed reflected member names and compares the remaining native

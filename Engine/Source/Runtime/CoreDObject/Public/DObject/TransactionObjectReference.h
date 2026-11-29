@@ -7,7 +7,6 @@
 namespace Durin
 {
 	class FReferenceCollector;
-	class FObjectReplacementMap;
 
 	// Native transaction admission does not grant reflected/script mutation access.
 	COREDOBJECT_API auto CanTransactObject(const DObject& Object) -> bool;
@@ -23,12 +22,11 @@ namespace Durin
 		COREDOBJECT_API explicit FPersistentObjectRef(DObject* Object);
 		COREDOBJECT_API static auto FromKey(FObjectKey Handle) -> FPersistentObjectRef;
 
-		auto IsNull() const -> bool { return IsObjectKeyNull(Handle); }
-		auto GetKey() const -> FObjectKey { return Handle; }
+		auto IsNull() const -> bool { return Root.IsNull(); }
+		auto GetKey() const -> FObjectKey { return Hierarchy.empty() ? Root : FObjectKey(Resolve()); }
 		COREDOBJECT_API auto GetHash() const noexcept -> size_t;
 		auto GetReferenceType() const -> EReferenceType { return Hierarchy.empty() ? EReferenceType::RootObject : EReferenceType::SubObject; }
 		auto GetAllocatedSize() const -> size_t { return Hierarchy.capacity() * sizeof(FSubObject); }
-		COREDOBJECT_API auto CreateReplacement(const FObjectReplacementMap& Map) const -> std::expected<FPersistentObjectRef, std::string>;
 		COREDOBJECT_API auto Resolve() const -> DObject*;
 		// History can resolve a retained garbage root until destruction begins.
 		COREDOBJECT_API auto Get() const -> DObject*;
@@ -40,7 +38,7 @@ namespace Durin
 		{ return A.Root == B.Root && A.Hierarchy == B.Hierarchy; }
 
 	private:
-		FObjectKey Handle;
+		mutable FObjectKey Handle;
 		FObjectKey Root;
 		struct FSubObject
 		{

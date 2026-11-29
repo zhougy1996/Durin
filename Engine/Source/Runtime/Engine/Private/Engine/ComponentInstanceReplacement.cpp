@@ -18,7 +18,7 @@ namespace Durin
 			bool bOld = false;
 		};
 		template<typename T>
-		auto HasOldReferences(const T& Value, const FObjectReplacementMap& Map) -> bool
+		auto HasOldReferences(T& Value, const FObjectReplacementMap& Map) -> bool
 		{
 			FPreviousReferences Check(Map);
 			Value.AddReferencedObjects(Check);

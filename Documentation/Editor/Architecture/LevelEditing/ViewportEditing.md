@@ -264,7 +264,11 @@ final frame authoritative on Redo.
 The command drives its original bindings with the recorded frame on
 Undo and Redo, even after a selection change. While that selection is active,
 replay also restores the command's proxy as the handle target. Changing
-selection detaches the old proxies from the viewport.
+selection detaches the old proxies from the viewport. Replacing the proxy, a
+bound component or its bound root owner expires the gesture command because
+its setters capture the original binding. Undo and Redo skip those setters
+even while the old objects are alive. Valid object snapshots in the same
+transaction still replay. This expiry preserves the history cursor and barriers.
 The document controller owns save admission for both commands and direct calls:
 saving and save-producing rename require an idle transactor and no active gesture
 or unfinished restore.

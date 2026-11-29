@@ -26,7 +26,7 @@ namespace Durin
 		ENGINE_API auto MatchesGenerated(const AActor& Owner, const FActorGeneratedComponentKey& Key) const -> bool;
 		auto operator==(const FActorComponentInstanceSourceInfo&) const -> bool = default;
 		auto IsNull() const -> bool { return Exact.IsNull() && GeneratedOwner.IsNull(); }
-		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		ENGINE_API auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 	private:
 		FPersistentObjectRef Exact, GeneratedOwner, Class, Owner;
@@ -37,7 +37,7 @@ namespace Durin
 	struct FInstanceCacheDataBase
 	{
 		virtual ~FInstanceCacheDataBase() = default;
-		virtual auto AddReferencedObjects(FReferenceCollector& Collector) const -> void = 0;
+		virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void = 0;
 		virtual auto GetAllocatedSize() const -> size_t = 0;
 	};
 
@@ -58,7 +58,7 @@ namespace Durin
 		virtual auto ContainsData() const -> bool { return false; }
 		ENGINE_API virtual auto ApplyToComponent(DActorComponent& Component) const -> void;
 		ENGINE_API auto MatchesComponent(const DActorComponent& Component, const FActorGeneratedComponentKey* CandidateKey = nullptr) const -> bool;
-		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void override;
+		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API virtual auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 		ENGINE_API virtual auto GetDataType() const -> const FComponentInstanceDataType&;
 		ENGINE_API auto CreateReplacement(const FObjectReplacementMap& Map) const
@@ -104,7 +104,7 @@ namespace Durin
 		auto HasInstanceData() const -> bool { return bCachedGeneratedRoot || !Attached.empty(); }
 		ENGINE_API auto Validate(const AActor* ExpectedActor = nullptr) const -> FTransactionCaptureResult;
 		ENGINE_API auto ApplyToActor(AActor& Actor, bool bRequireRoot = true) const -> std::expected<void, std::string>;
-		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		ENGINE_API auto GetAllocatedSize() const -> size_t;
 		ENGINE_API auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 	private:
@@ -125,7 +125,7 @@ namespace Durin
 		ENGINE_API auto ValidateComponent(const DActorComponent& Component,
 			const FActorGeneratedComponentKey* CandidateKey = nullptr) const -> FTransactionCaptureResult;
 		ENGINE_API auto ApplyToActor(AActor& Actor) const -> void;
-		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		ENGINE_API auto GetAllocatedSize() const -> size_t;
 		ENGINE_API auto FindAndReplaceInstances(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 	private:

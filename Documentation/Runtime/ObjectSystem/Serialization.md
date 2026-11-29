@@ -476,16 +476,18 @@ serialized transaction fields, so excluded fields do not acquire history retenti
 `FTransactionObjectState` uses a nonpersistent object Archive and invokes virtual
 `DObject::Serialize`, including named native fields, rather than expanding Modify
 into independent reflected records. It owns canonical bytes, field ranges and
-schema/version evidence plus exact hard references. Weak references retain their
-original generation keys; soft references remain paths. Collector traversal is
+schema/version evidence and a single object table for hard and weak fields.
+Weak fields capture the registered generation and load an unresolved target as null.
+Soft references remain paths. Collector traversal is
 explicit and creates no per-snapshot roots. Direct construction-owned generated
 members are excluded under a stable capture policy.
 
 State captures Name, exact Outer and owning package, class identity and original
 object flags. Loading applies the recorded `Transient` bit and leaves current
 visibility, lifetime and recording eligibility flags intact. Events expose the
-complete captured flags. Identity validation checks the target, class, Outer
-chain, construction flags and template eligibility before loading. Metadata
+complete captured flags. Ordinary loads verify the target, class and template eligibility, check a changed
+Outer before moving the object, and validate external hard references at the field.
+Diff checks the recorded reference layout. Collector traversal updates each snapshot’s reference slots in place and preserves its recorded bytes and schema. Metadata
 restoration maintains the Outer index and direct package export registration.
 The [transaction contract](Transactions.md) covers lifecycle changes, occupied
 historical names, package dirty checkpoints and replay faults.

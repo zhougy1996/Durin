@@ -93,9 +93,22 @@ namespace Durin
 		auto Revert(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), From); }
 		auto AddReferencedObjects(FReferenceCollector& Collector) -> void override
 		{
-			// Transaction package inspection visits direct references only.
+			auto* Proxy = Cast<DTransformProxy>(ProxyKey.ResolveObjectPtr());
+			if (!Proxy) return;
+			// The gesture's setters capture their original objects. A replacement expires the command.
+			auto Visit = [&](DObject* Original) {
+				if (!Original) return;
+				auto* Object = Original;
+				Collector.AddReferencedObject(Object);
+				if (Object != Original) ProxyKey = {};
+			};
+			Visit(Proxy);
 			if (RegisteredCount)
-				if (auto* Proxy = Cast<DTransformProxy>(ProxyKey.ResolveObjectPtr())) Proxy->CollectTargetReferences(Collector);
+				for (const auto& Bound : Proxy->Targets)
+				{
+					Visit(Bound.Target->Component.Get());
+					Visit(Bound.Target->RootOwner.GetKey().ResolveObjectPtr());
+				}
 		}
 
 	private:
@@ -119,7 +132,7 @@ namespace Durin
 		auto HasExpired(const DObject* Owner) const noexcept -> bool override try
 		{
 			const auto* Proxy = Cast<DTransformProxy>(Owner);
-			return !IsValid(Proxy)
+			return !IsValid(Proxy) || ProxyKey != FObjectKey(Proxy)
 				|| !std::ranges::all_of(TopologyChecks, [this](const auto& Pair) {
 					auto* Component = Pair.first.ResolveObjectPtr();
 					return Component && Pair.second.ReadRevision(*Component, HistoryId) == Pair.second.Revision;

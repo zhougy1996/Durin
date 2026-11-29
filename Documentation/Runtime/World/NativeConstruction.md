@@ -133,7 +133,9 @@ by a same-name authored component or an assignable but different class. An
 ambiguous generated owner or incomplete serialized source is invalid. An expired
 exact component reference never acquires a new generation by Name.
 
-Cache replacement prepares independent typed entries through the shared
+Ordinary transaction reinstancing visits writable reference slots in the retained cache and root data. Generated sources keep their construction keys and resolve on the replacement owner.
+
+Explicit cache replacement prepares independent typed entries through the shared
 `CreateReplacement` implementation and publishes only after every reference check
 succeeds. A derived entry overrides `GetDataType()` with `CopyType<T>()`.
 Replacement checks the descriptor against the entry's dynamic type before invoking

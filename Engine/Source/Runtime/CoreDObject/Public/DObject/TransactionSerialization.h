@@ -8,14 +8,12 @@
 
 namespace Durin
 {
-	class FObjectReplacementMap;
-	// Replay stores table indices in immutable bytes. Only persistent hard edges are collected.
+	// Replay stores table indices in immutable bytes. History retains targets captured from both hard and weak fields.
 	struct FSerializedObject
 	{
 		std::shared_ptr<const FByteBuffer> SerializedData = std::make_shared<const FByteBuffer>();
 		std::vector<FPersistentObjectRef> ReferencedObjects;
-		std::vector<FObjectKey> WeakReferencedObjects;
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		COREDOBJECT_API auto operator==(const FSerializedObject& Other) const -> bool;
 	};
 
@@ -27,19 +25,12 @@ namespace Durin
 		EObjectFlags OriginalFlags = EObjectFlags::NoFlags;
 		bool bIsPendingKill = false;
 		auto WasTransient() const -> bool { return EnumHasAnyFlags(OriginalFlags, EObjectFlags::Transient); }
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		auto operator==(const FSerializedObjectInfo& Other) const -> bool
 		{
 			return Target == Other.Target && Class == Other.Class && Outer == Other.Outer
 				&& Package == Other.Package && bIsPendingKill == Other.bIsPendingKill && OriginalFlags == Other.OriginalFlags && Identity.OriginalName == Other.Identity.OriginalName;
 		}
-	};
-
-	struct FSerializedObjectReferenceSlot
-	{
-		uint64 Offset = 0;
-		bool bWeak = false;
-		auto operator==(const FSerializedObjectReferenceSlot&) const -> bool = default;
 	};
 
 	// Compatibility, filtering and reference layout belong to transfer, not annotations.
@@ -48,38 +39,35 @@ namespace Durin
 		FByteBuffer Schema;
 		FArchiveVersionContext Versions;
 		std::vector<FName> ExcludedMembers;
-		std::vector<FSerializedObjectReferenceSlot> ReferenceSlots;
+		std::vector<uint64> ReferenceOffsets;
 		COREDOBJECT_API auto IsCompatibleWith(const FTransactionSerializationContext& Other) const -> bool;
 	};
 
-	struct FDiffableObject;
-
-	struct FSerializedObjectCapture
+	struct FSerializedTaggedData
 	{
-		std::shared_ptr<const FSerializedObject> Data;
-		FSerializedObjectInfo Info;
-		std::shared_ptr<const FTransactionSerializationContext> Context;
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
+		FName DeclaringType;
+		FName Name;
+		uint64 Begin = 0, End = 0;
+		bool bReflected = false;
+		auto operator==(const FSerializedTaggedData&) const -> bool = default;
+	};
+
+	// One capture owns the reference slots used by replay and diff.
+	struct FDiffableObject
+	{
+		FSerializedObjectInfo ObjectInfo;
+		std::optional<FSerializedObject> SerializedObject;
+		std::shared_ptr<const FTransactionSerializationContext> SerializationContext;
+		std::vector<FSerializedTaggedData> SerializedTaggedData;
+		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 		COREDOBJECT_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-		// Replacement relevance includes stored weak slots without retaining them.
-		COREDOBJECT_API auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
-		auto HasSameSchema(const FSerializedObjectCapture& Other) const -> bool
-		{ return Info.Class == Other.Info.Class && Context && Other.Context && Context->IsCompatibleWith(*Other.Context); }
 	};
 
 	// These helpers never acquire or restore transaction annotations and never
 	// compensate a failed load. The replay coordinator owns that failure policy.
 	COREDOBJECT_API auto CaptureSerializedObject(DObject& Object,
-		const FSerializedObjectCapture* CapturePolicy = nullptr, FDiffableObject* Observation = nullptr)
-		-> std::expected<FSerializedObjectCapture, std::string>;
-	COREDOBJECT_API auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture)
-		-> FTransactionCaptureResult;
-	COREDOBJECT_API auto ValidateSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture)
-		-> FTransactionCaptureResult;
-	// Validate the capture before loading. A load fault propagates after any writes already performed.
-	COREDOBJECT_API auto LoadSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture) -> void;
-	// Prepare immutable copies only; callers publish through the graph participant protocol.
-	COREDOBJECT_API auto PrepareSerializedObjectReplacement(const FSerializedObjectCapture& Source,
-		const FObjectReplacementMap& Map) -> std::expected<FSerializedObjectCapture, std::string>;
-
+		const FDiffableObject* CapturePolicy = nullptr)
+		-> std::expected<FDiffableObject, std::string>;
+	// A load fault propagates at the failing field or metadata change, preserving earlier writes.
+	COREDOBJECT_API auto LoadSerializedObject(DObject& Object, const FDiffableObject& Capture) -> void;
 }

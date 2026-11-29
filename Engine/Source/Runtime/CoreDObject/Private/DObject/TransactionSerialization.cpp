@@ -17,9 +17,6 @@ namespace Durin
 {
 	namespace
 	{
-		constexpr auto NonConstructionFlags = EObjectFlags::Transient | EObjectFlags::Public
-			| EObjectFlags::Standalone | EObjectFlags::Transactional;
-
 		auto AppendType(FArchive& Ar, const FArchiveLogicalTypeDescriptor& Type, uint32 Depth = 0) -> void
 		{
 			if (Depth > 64) { Ar.SetError("Transaction field type exceeds the schema depth limit."); return; }
@@ -178,7 +175,7 @@ namespace Durin
 	{
 	public:
 		FSerializedObjectDataWriter(DObject& Object, FSerializedObject& InData, FByteBuffer& InBytes, FTransactionSerializationContext& Context, bool FrozenPolicy, const FDefaultObjectGraphMap* InGraph)
-			: FTransactionArchive(Object, false, Context.ExcludedMembers), Data(InData), Bytes(InBytes), References(Context.ReferenceSlots), bFrozenPolicy(FrozenPolicy), Graph(InGraph) {}
+			: FTransactionArchive(Object, false, Context.ExcludedMembers), Data(InData), Bytes(InBytes), References(Context.ReferenceOffsets), bFrozenPolicy(FrozenPolicy), Graph(InGraph) {}
 
 		auto Tell() const -> uint64 override { return Bytes.size(); }
 		auto SerializeRawBytes(FMutableByteView Value) -> void override
@@ -187,32 +184,23 @@ namespace Durin
 		}
 		auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 		{
-			if (!IsCurrentFieldAvailable()) return;
-			References.push_back({Tell(), true});
-			auto Key = Value.GetKey();
-			if (Graph)
-				if (const auto* Instance = Graph->FindInstance(Value.Get())) Key = FObjectKey(Instance);
-			WriteIndex(Data.WeakReferencedObjects, Key, Key.IsNull(), std::identity{});
+			auto* Target = GDObjectArray.Resolve(Value.GetKey());
+			SerializeObjectReference(Target);
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override
 		{
 			if (!IsCurrentFieldAvailable()) return;
-			References.push_back({Tell(), false});
+			References.push_back(Tell());
 			const auto* Instance = Graph ? Graph->FindInstance(Value) : nullptr;
 			FPersistentObjectRef Reference(Instance ? const_cast<DObject*>(Instance) : Value);
-			WriteIndex(Data.ReferencedObjects, Reference, Reference.IsNull(), &FPersistentObjectRef::GetKey);
-		}
-	private:
-		template<typename T, typename Projection>
-		auto WriteIndex(std::vector<T>& Table, const T& Value, bool IsNull, Projection Key) -> void
-		{
+			auto& Table = Data.ReferencedObjects;
 			int32 Index = -1;
-			if (!IsNull)
+			if (!Reference.IsNull())
 			{
-				auto Found = std::ranges::find(Table, std::invoke(Key, Value), Key);
+				auto Found = std::ranges::find(Table, Reference.GetKey(), &FPersistentObjectRef::GetKey);
 				if (Found - Table.begin() > std::numeric_limits<int32>::max()) { SetError("Transaction reference table overflow."); return; }
 				Index = static_cast<int32>(Found - Table.begin());
-				if (Found == Table.end()) Table.push_back(Value);
+				if (Found == Table.end()) Table.push_back(std::move(Reference));
 			}
 			*this << Index;
 		}
@@ -237,80 +225,109 @@ namespace Durin
 	private:
 		FSerializedObject& Data;
 		FByteBuffer& Bytes;
-		std::vector<FSerializedObjectReferenceSlot>& References;
+		std::vector<uint64>& References;
 		bool bFrozenPolicy;
 		const FDefaultObjectGraphMap* Graph;
 	};
 
+	static auto ResolveTransactionOuter(const DObject& Object, const FPersistentObjectRef& Reference)
+		-> std::expected<DObject*, std::string>
+	{
+		auto* Outer = Reference.Get();
+		if (!Outer && (!Reference.IsNull() || Object.GetOuter()))
+			return std::unexpected("Transaction object Outer no longer resolves.");
+		if (Outer != Object.GetOuter())
+			for (auto* Parent = Outer; Parent; Parent = Parent->GetOuter())
+				if (Parent == &Object) return std::unexpected("Transaction object Outer would create a cycle.");
+		return Outer;
+	}
+
 	class FSerializedObjectDataReader final : public FTransactionArchive
 	{
 	public:
-		FSerializedObjectDataReader(DObject& Object, const FSerializedObjectCapture& InState, std::vector<FName>& Excluded)
-			: FTransactionArchive(Object, true, Excluded, InState.Context->Versions), State(InState) {}
+		FSerializedObjectDataReader(DObject& Object, const FDiffableObject& InState, std::vector<FName>& Excluded)
+			: FTransactionArchive(Object, true, Excluded, InState.SerializationContext->Versions), State(InState) {}
 		auto RestoreMetadata() -> void
-		{ Object.RestoreTransactionMetadata(State.Info.Identity.OriginalName, State.Info.Outer.Get(), State.Info.WasTransient()); }
+		{
+			const auto& Info = State.ObjectInfo;
+			if (Info.Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::SubObject || Object.IsTemplateObject())
+			{
+				Object.SetTransient(Info.WasTransient());
+				return;
+			}
+			auto Outer = ResolveTransactionOuter(Object, Info.Outer);
+			if (!Outer) throw std::runtime_error(Outer.error());
+			Object.RestoreTransactionMetadata(Info.Identity.OriginalName, *Outer, Info.WasTransient());
+		}
 		auto Tell() const -> uint64 override { return Offset; }
-		auto GetRemainingPayloadBytes() const -> uint64 override { return State.Data->SerializedData->size() - Offset; }
+		auto GetRemainingPayloadBytes() const -> uint64 override { return State.SerializedObject->SerializedData->size() - Offset; }
 		auto SerializeRawBytes(FMutableByteView Bytes) -> void override
 		{
 			if (IsError() || !IsCurrentFieldAvailable()) return;
 			if (Bytes.size() > GetRemainingPayloadBytes()) { SetError("Truncated transaction object state."); return; }
-			if (!Bytes.empty()) std::memcpy(Bytes.data(), State.Data->SerializedData->data() + Offset, Bytes.size());
+			if (!Bytes.empty()) std::memcpy(Bytes.data(), State.SerializedObject->SerializedData->data() + Offset, Bytes.size());
 			Offset += Bytes.size();
 		}
 		auto SerializeObjectReference(DObject*& Value) -> void override
 		{
 			if (!IsCurrentFieldAvailable()) return;
-			auto Index = ReadIndex(State.Data->ReferencedObjects.size());
-			if (IsError()) return;
-			Value = Index < 0 ? nullptr : State.Data->ReferencedObjects[Index].Get();
-			if (Index >= 0 && Value != &Object && !IsValid(Value)) SetError("A transaction hard reference no longer resolves.");
+			auto* Target = ReadReference(true);
+			if (!IsError()) Value = Target;
 		}
 		auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 		{
 			if (!IsCurrentFieldAvailable()) return;
-			auto Index = ReadIndex(State.Data->WeakReferencedObjects.size());
-			if (!IsError()) Value.SetKey(Index < 0 ? FObjectKey{} : State.Data->WeakReferencedObjects[Index]);
+			auto* Target = ReadReference(false);
+			if (!IsError()) Value = Target;
 		}
 	private:
-		auto ReadIndex(size_t Count) -> int32
+		auto ReadReference(bool bRequireLiveTarget) -> DObject*
 		{
 			int32 Index = -1;
 			*this << Index;
-			if (Index < -1 || (Index >= 0 && static_cast<size_t>(Index) >= Count)) SetError("Invalid transaction reference index.");
-			return Index;
+			if (IsError() || Index == -1) return nullptr;
+			const auto& Table = State.SerializedObject->ReferencedObjects;
+			if (Index < 0 || static_cast<size_t>(Index) >= Table.size())
+			{
+				SetError("Invalid transaction reference index.");
+				return nullptr;
+			}
+			auto* Target = Table[Index].Get();
+			if (bRequireLiveTarget && Target != &Object && !IsValid(Target))
+				SetError("A transaction hard reference no longer resolves.");
+			return Target;
 		}
-		const FSerializedObjectCapture& State;
+		const FDiffableObject& State;
 		uint64 Offset = 0;
 	};
 
-	static auto CaptureSerializedObjectImpl(DObject& Object, const FSerializedObjectCapture* CapturePolicy, FDiffableObject* Observation,
-		const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {}) -> std::expected<FSerializedObjectCapture, std::string>
+	static auto CaptureSerializedObjectImpl(DObject& Object, const FDiffableObject* CapturePolicy,
+		const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {}) -> std::expected<FDiffableObject, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!Graph && !CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Info.Target.Get() == &Object && Object.IsGarbage()))
+		if (!Graph && !CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
 			return std::unexpected("Transaction capture requires a live object or a transactional published default graph.");
-		if (CapturePolicy && (!CapturePolicy->Data || !CapturePolicy->Context || CapturePolicy->Info.Target.Get() != &Object))
+		if (CapturePolicy && (!CapturePolicy->SerializedObject || !CapturePolicy->SerializationContext || CapturePolicy->ObjectInfo.Target.Get() != &Object))
 			return std::unexpected("Transaction capture policy belongs to a different object.");
 		// Lazily declared intrinsic classes can be pending after object construction.
 		// Complete their registration before recording a generation-checked identity.
 		DObjectForceRegistration(Object.GetClass());
 		if (!IsValid(Object.GetClass())) return std::unexpected("Transaction class metadata is unavailable.");
-		FSerializedObjectCapture State;
+		FDiffableObject State;
 		auto Bytes = std::make_shared<FByteBuffer>();
-		auto Data = std::make_shared<FSerializedObject>(Bytes);
+		auto& Data = State.SerializedObject.emplace(Bytes);
 		auto Context = std::make_shared<FTransactionSerializationContext>();
-		State.Info.Target = FPersistentObjectRef(&Object);
-		State.Info.Class = FPersistentObjectRef(Object.GetClass());
-		State.Info.Outer = FPersistentObjectRef(Object.GetOuter());
-		State.Info.Package = FPersistentObjectRef(Object.GetPackage());
-		State.Info.Identity = CaptureTransactionObjectIdentity(Object); State.Info.OriginalFlags = Object.GetObjectFlags();
-		State.Info.bIsPendingKill = Object.IsGarbage();
-		if (CapturePolicy) Context->ExcludedMembers = CapturePolicy->Context->ExcludedMembers;
+		State.ObjectInfo.Target = FPersistentObjectRef(&Object);
+		State.ObjectInfo.Class = FPersistentObjectRef(Object.GetClass());
+		State.ObjectInfo.Outer = FPersistentObjectRef(Object.GetOuter());
+		State.ObjectInfo.Package = FPersistentObjectRef(Object.GetPackage());
+		State.ObjectInfo.Identity = CaptureTransactionObjectIdentity(Object); State.ObjectInfo.OriginalFlags = Object.GetObjectFlags();
+		State.ObjectInfo.bIsPendingKill = Object.IsGarbage();
+		if (CapturePolicy) Context->ExcludedMembers = CapturePolicy->SerializationContext->ExcludedMembers;
 		else Context->ExcludedMembers.assign(ExcludedMembers.begin(), ExcludedMembers.end());
 		try
 		{
-			FSerializedObjectDataWriter Writer(Object, *Data, *Bytes, *Context, CapturePolicy != nullptr, Graph);
+			FSerializedObjectDataWriter Writer(Object, Data, *Bytes, *Context, CapturePolicy != nullptr, Graph);
 			{
 				auto Scope = Writer.EnterObject(Object);
 				if (!Writer.IsError())
@@ -319,17 +336,17 @@ namespace Durin
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
 			Context->Schema = std::move(Writer.Schema);
 			Context->Versions = Writer.GetVersionContext();
-			State.Data = Data; State.Context = Context;
-			if (Observation) *Observation = {State.Info, State.Data, State.Context, std::move(Writer.Fields)};
+			State.SerializationContext = std::move(Context);
+			State.SerializedTaggedData = std::move(Writer.Fields);
 		}
 		catch (const std::exception& Error) { return std::unexpected(std::format("Transaction serialization capture threw: {}", Error.what())); }
 		catch (...) { return std::unexpected("Transaction serialization capture threw an unknown exception."); }
 		return State;
 	}
 
-	auto CaptureSerializedObject(DObject& Object, const FSerializedObjectCapture* CapturePolicy, FDiffableObject* Observation)
-		-> std::expected<FSerializedObjectCapture, std::string>
-	{ return CaptureSerializedObjectImpl(Object, CapturePolicy, Observation); }
+	auto CaptureSerializedObject(DObject& Object, const FDiffableObject* CapturePolicy)
+		-> std::expected<FDiffableObject, std::string>
+	{ return CaptureSerializedObjectImpl(Object, CapturePolicy); }
 
 	auto DiffUtil::GetArchetypeDiffableObject(const FDiffableObject& Restored) -> std::expected<FDiffableObject, std::string>
 	{
@@ -350,55 +367,33 @@ namespace Durin
 		if (Template)
 		{
 			// The saving archive takes a mutable object even for read-only observations.
-			auto Capture = CaptureSerializedObjectImpl(*const_cast<DObject*>(Template), nullptr, &Baseline, &Graph,
+			return CaptureSerializedObjectImpl(*const_cast<DObject*>(Template), nullptr, &Graph,
 				Restored.SerializationContext->ExcludedMembers);
-			if (!Capture) return std::unexpected(Capture.error());
 		}
-		else Baseline.SerializedObject = std::make_shared<FSerializedObject>();
+		Baseline.SerializedObject.emplace();
 		return Baseline;
 	}
 
-	auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
+	static auto ValidateLoadTarget(DObject& Object, const FDiffableObject& Capture) -> FTransactionCaptureResult
 	{
-		if (!Capture.Data || !Capture.Context) return std::unexpected("Transaction capture is incomplete.");
-		if (auto Layout = VisitTransactionReferenceIndices(*Capture.Data, *Capture.Context, [](auto&, int32) {}); !Layout) return Layout;
-		if (Capture.Info.Target.Get() != &Object)
-			return std::unexpected("Transaction object identity is no longer available.");
-		if (Capture.Info.Class.Resolve() != Object.GetClass()) return std::unexpected("Transaction object class is no longer compatible.");
+		if (!Capture.SerializedObject || !Capture.SerializedObject->SerializedData || !Capture.SerializationContext) return std::unexpected("Transaction capture is incomplete.");
+		if (Capture.ObjectInfo.Target.Get() != &Object) return std::unexpected("Transaction object identity is no longer available.");
+		if (Capture.ObjectInfo.Class.Resolve() != Object.GetClass()) return std::unexpected("Transaction object class is no longer compatible.");
 		if (!Object.IsGarbage() && !CanTransactObject(Object)) return std::unexpected("Transaction object is no longer admitted.");
-		if (Object.IsTemplateObject() && (Capture.Info.Identity.OriginalName != Object.GetFName()
-			|| Capture.Info.Outer.Get() != Object.GetOuter() || Capture.Info.WasTransient() != Object.HasAnyObjectFlags(EObjectFlags::Transient)))
-			return std::unexpected("Template transactions cannot change construction identity or flags.");
-		if ((!Capture.Info.Outer.IsNull() && !Capture.Info.Outer.Get()) || (!Capture.Info.Package.IsNull() && !Capture.Info.Package.Get()))
-			return std::unexpected(std::format("Transaction object '{}' Outer or package no longer resolves.", Object.GetObjectPath()));
-		if ((Capture.Info.OriginalFlags & ~NonConstructionFlags) != (Object.GetObjectFlags() & ~NonConstructionFlags))
-			return std::unexpected("Transaction replay cannot restore object construction flags.");
-		for (auto* Parent = Capture.Info.Outer.Get(); Parent; Parent = Parent->GetOuter())
-			if (Parent == &Object) return std::unexpected("Transaction object Outer would create a cycle.");
-		for (const auto& Reference : Capture.Data->ReferencedObjects)
-			if (!Reference.IsNull() && Reference != Capture.Info.Target && !Reference.Resolve()) return std::unexpected("A transaction object hard reference expired.");
+		if (Object.IsTemplateObject() && Capture.ObjectInfo.WasTransient() != Object.HasAnyObjectFlags(EObjectFlags::Transient))
+			return std::unexpected("Template transactions cannot change construction flags.");
 		return {};
 	}
 
-	auto ValidateSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
-	{
-		if (!IsValid(&Object)) return std::unexpected("Transaction validation requires a live target.");
-		if (auto Result = ValidateSerializedObjectIdentity(Object, Capture); !Result) return Result;
-		auto Current = CaptureSerializedObject(Object, &Capture);
-		if (!Current) return std::unexpected(Current.error());
-		if (!Capture.HasSameSchema(*Current)) return std::unexpected("Transaction serialized field schema changed.");
-		return {};
-	}
-
-	auto LoadSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture) -> void
+	auto LoadSerializedObject(DObject& Object, const FDiffableObject& Capture) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (auto Result = ValidateSerializedObjectIdentity(Object, Capture); !Result) throw std::runtime_error(Result.error());
-		auto Excluded = Capture.Context->ExcludedMembers;
+		if (auto Result = ValidateLoadTarget(Object, Capture); !Result) throw std::runtime_error(Result.error());
+		auto Excluded = Capture.SerializationContext->ExcludedMembers;
 		FSerializedObjectDataReader Reader(Object, Capture, Excluded);
 		Reader.RestoreMetadata();
 		{ auto Scope = Reader.EnterObject(Object); if (!Reader.IsError()) Object.Serialize(Reader); }
-		if (!Reader.IsError() && (Reader.GetRemainingPayloadBytes() != 0 || Reader.Schema != Capture.Context->Schema))
+		if (!Reader.IsError() && (Reader.GetRemainingPayloadBytes() != 0 || Reader.Schema != Capture.SerializationContext->Schema))
 			Reader.SetError("Transaction object state did not consume its complete matching schema.");
 		if (Reader.IsError()) throw std::runtime_error(std::string(Reader.GetError()));
 	}
@@ -406,18 +401,17 @@ namespace Durin
 	auto FSerializedObject::operator==(const FSerializedObject& Other) const -> bool
 	{
 		return (SerializedData == Other.SerializedData || *SerializedData == *Other.SerializedData)
-			&& WeakReferencedObjects == Other.WeakReferencedObjects
 			&& std::ranges::equal(ReferencedObjects, Other.ReferencedObjects, [](const auto& A, const auto& B) {
 				return A.GetKey() == B.GetKey() && A == B;
 			});
 	}
 
-	auto FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
-		for (const auto& Reference : ReferencedObjects) Reference.AddReferencedObjects(Collector);
+		for (auto& Reference : ReferencedObjects) Reference.AddReferencedObjects(Collector);
 	}
 
-	auto FSerializedObjectInfo::AddReferencedObjects(FReferenceCollector& Collector) const -> void
+	auto FSerializedObjectInfo::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Target.AddReferencedObjects(Collector); Class.AddReferencedObjects(Collector);
 		Outer.AddReferencedObjects(Collector); Package.AddReferencedObjects(Collector);
@@ -430,9 +424,6 @@ namespace Durin
 				return Left.Format == Right.Format && Left.Version == Right.Version;
 			});
 	}
-
-	auto FSerializedObjectCapture::AddReferencedObjects(FReferenceCollector& Collector) const -> void
-	{ Info.AddReferencedObjects(Collector); if (Data) Data->AddReferencedObjects(Collector); }
 
 	namespace
 	{
@@ -451,10 +442,9 @@ namespace Durin
 				|| !Add(Info.Identity.OriginalClassPath.capacity(), 1)
 				|| !Add(Info.Identity.OriginalPackagePath.capacity(), 1)) return false;
 			if (!Add(Data->SerializedData->capacity(), 1) || !Add(Context->Schema.capacity(), 1)
-				|| !Add(Data->WeakReferencedObjects.capacity(), sizeof(FObjectKey))
 				|| !Add(Data->ReferencedObjects.capacity(), sizeof(FPersistentObjectRef))
 				|| !Add(Context->ExcludedMembers.capacity(), sizeof(FName))
-				|| !Add(Context->ReferenceSlots.capacity(), sizeof(FSerializedObjectReferenceSlot))
+				|| !Add(Context->ReferenceOffsets.capacity(), sizeof(uint64))
 				|| !Add(Context->Versions.Formats.capacity(), sizeof(FArchiveFormatVersion))
 				|| !Add(Context->Versions.CustomVersions.capacity(), sizeof(FArchiveCustomVersion))) return false;
 			for (const auto* Reference : {&Info.Target, &Info.Class, &Info.Outer, &Info.Package})
@@ -465,13 +455,10 @@ namespace Durin
 		}
 	}
 
-	auto FSerializedObjectCapture::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{ return TryGetSerializedAllocationSize(Data.get(), Info, Context.get(), OutBytes); }
-
 	auto FDiffableObject::TryGetAllocatedSize(size_t& OutBytes) const -> bool
 	{
 		size_t Total = 0;
-		if (!TryGetSerializedAllocationSize(SerializedObject.get(), ObjectInfo, SerializationContext.get(), Total)
+		if (!TryGetSerializedAllocationSize(SerializedObject ? &*SerializedObject : nullptr, ObjectInfo, SerializationContext.get(), Total)
 			|| SerializedTaggedData.capacity() > (std::numeric_limits<size_t>::max() - Total) / sizeof(FSerializedTaggedData)) return false;
 		OutBytes = Total + SerializedTaggedData.capacity() * sizeof(FSerializedTaggedData);
 		return true;
