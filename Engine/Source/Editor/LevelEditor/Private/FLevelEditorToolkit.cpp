@@ -3,6 +3,7 @@
 #include "Asset/LoadErrors.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "FLevelEditorToolkit.h"
+#include "KeepSimulationChanges.h"
 #include "LevelEditorSubsystem.h"
 
 #include "Asset/Asset.h"
@@ -704,20 +705,17 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::ApplyPlayChanges(bool bSelectedOnly) -> void
 	{
-		if (!Context->EditorHost || !Context) return;
+		if (!Context || !Context->EditorHost) return;
 		std::vector<AActor*> Actors;
 		if (bSelectedOnly)
 		{
-			for (const TObjectPtr<AActor>& Actor : Context->GetSelectedActors()) if (Actor) Actors.push_back(Actor.Get());
+			for (const auto& Actor : Context->GetSelectedActors()) if (Actor) Actors.push_back(Actor.Get());
+			if (Actors.empty()) return;
 		}
-		uint32 AppliedCount = 0;
-		std::string Error;
-		if (!Context->EditorHost->ApplyPlaySessionChanges(Actors, &AppliedCount, &Error))
-		{
-			SetError(std::move(Error));
-			return;
-		}
-		DURIN_INFO("Applied runtime changes from {} actor(s) to the editor level.", AppliedCount);
+		const auto Result = KeepSimulationChanges(*Context->EditorHost,
+			bSelectedOnly ? EKeepSimulationScope::SelectedActors : EKeepSimulationScope::AllActors, Actors);
+		if (!Result) SetError(Result.error());
+		else DURIN_INFO("Applied runtime changes from {} actor(s) to the editor level.", *Result);
 	}
 
 	auto FLevelEditorToolkit::BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void

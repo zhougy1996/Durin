@@ -1,6 +1,8 @@
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
 #include "LevelEditorModule.h"
+#include "KeepSimulationChanges.h"
+#include "Console/ConsoleCommand.h"
 #include "Toolkits/ToolkitManager.h"
 #include "LevelAssetEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -86,6 +88,7 @@ namespace Durin
 	struct FLevelEditorModule::FIntegrationState
 	{
 		FName Provider;
+		FConsoleCommandHandle ApplyPlayChanges;
 		FLevelViewportEditModeHandle SelectMode;
 		std::unique_ptr<FEditorSubsystemRegistration> Levels;
 		std::unique_ptr<FNativeToolset> PIE;
@@ -145,6 +148,14 @@ namespace Durin
 		checkf(std::ranges::all_of(DetailCustomizationHandles, [](FDetailCustomizationHandle Handle) { return static_cast<bool>(Handle); }), "LevelEditor built-in detail customizations must register exactly once");
 		Integration->Levels = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 			.Type = DLevelEditorSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
+		Integration->ApplyPlayChanges = FConsoleCommandRegistry::Get().RegisterCommand({
+			"pie.apply", "Keeps editable runtime changes from all source actors.", "pie.apply all",
+			[](std::span<const std::string> Args) {
+				if (!GEditor || Args.size() != 1 || Args.front() != "all") return FConsoleCommandResult::Failure("Usage: pie.apply all");
+				const auto Result = LevelEditor::KeepSimulationChanges(*GEditor, LevelEditor::EKeepSimulationScope::AllActors);
+				return Result ? FConsoleCommandResult::Success(std::format("Applied runtime changes from {} actor(s).", *Result))
+					: FConsoleCommandResult::Failure(Result.error());
+			}});
 		Integration->PIE = CreatePIEToolset();
 		Integration->PIERegistration = RegisterModularFeature(*Integration->PIE);
 		require(RegisterContentBrowserExtensions());
@@ -158,6 +169,7 @@ namespace Durin
 
 	LEVELEDITOR_API auto FLevelEditorModule::ShutdownModule() -> void
 	{
+		FConsoleCommandRegistry::Get().UnregisterCommand(Integration->ApplyPlayChanges);
 		Integration->ContentBrowserExtensions.clear();
 		Integration->StaticMeshPlacement.Reset();
 		Integration->PIERegistration.Reset();

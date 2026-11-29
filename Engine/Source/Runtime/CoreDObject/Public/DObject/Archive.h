@@ -453,4 +453,9 @@ namespace Durin
 
 	// Passing the same object remaps references in place and preserves its other editable values.
 	COREDOBJECT_API auto CopyEditableObjectProperties(DObject* Source, DObject* Destination, const std::unordered_map<DObject*, DObject*>& ReferenceMap) -> std::expected<void, FObjectPropertyCopyError>;
+	// Called only for changed values, after remapping their references and before writing.
+	using FAcceptEditablePropertyChange = std::function<bool(FProperty&, std::span<DObject* const>)>;
+	COREDOBJECT_API auto CopyChangedEditableObjectProperties(DObject* Source, DObject* Destination,
+		const std::unordered_map<DObject*, DObject*>& ReferenceMap, const FAcceptEditablePropertyChange& Accept)
+		-> std::expected<void, FObjectPropertyCopyError>;
 }

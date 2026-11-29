@@ -89,12 +89,20 @@ runtime roles and no retained controller, pawn, view target, or semantic input.
 ## Editor Integration
 
 The active workspace receives Save, Undo, and Redo commands from the host.
-Shared reflected-property transactions remain editor-wide across document and
-project transitions and are cleared at explicit PIE lifecycle boundaries.
-Starting Play and applying Play results require transaction admission before
-side effects and check the final Reset result before reporting success. Busy,
-foreign recording and an in-progress history transition refuse those operations. Teardown and
-failed-copy cleanup still use best-effort Reset when the buffer is available.
+Starting Play pushes an undo barrier at the committed cursor. The host disables
+history replay while the Play world is active. Stopping Play removes the session
+barrier and preserves both history branches. If the buffer contains PIE references,
+teardown resets it before the retired world is marked for garbage collection.
+A busy transaction defers this check and retains the world until history is idle.
+A failed start releases any barrier it installed through the same cleanup path.
+
+The Level Editor's Keep Simulation Changes command records one transaction for the
+selected PIE actors or for all editor-backed actors when explicitly requested.
+An empty selection or a repeated writeback with identical values leaves history
+intact. The command compares editable values after remapping references, skips
+values that still reference PIE objects, and calls `Modify(false)` on each changed
+editor object before its first write. After Stop, one Undo reverts the batch and
+one Redo restores it. Earlier edits remain reachable.
 
 The Level Editor toolbar resolves editor-interaction and render-settings targets
 separately. Transform, edit-mode, snapping, grid, drag/drop, and editor-camera

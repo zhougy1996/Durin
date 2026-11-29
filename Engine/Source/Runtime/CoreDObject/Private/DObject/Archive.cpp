@@ -2381,6 +2381,13 @@ namespace Durin
 
 	auto CopyEditableObjectProperties(DObject* Source, DObject* Destination, const std::unordered_map<DObject*, DObject*>& ReferenceMap) -> std::expected<void, FObjectPropertyCopyError>
 	{
+		return CopyChangedEditableObjectProperties(Source, Destination, ReferenceMap, {});
+	}
+
+	auto CopyChangedEditableObjectProperties(DObject* Source, DObject* Destination,
+		const std::unordered_map<DObject*, DObject*>& ReferenceMap, const FAcceptEditablePropertyChange& Accept)
+		-> std::expected<void, FObjectPropertyCopyError>
+	{
 		using E = EObjectPropertyCopyError;
 		auto Fail = [&](E Code, FProperty* Property = nullptr, uint32 Index = 0) {
 			return MakeCopyError(Code, EObjectPropertyCopyOperation::Editable, Source, Destination, Property, Index);
@@ -2390,10 +2397,11 @@ namespace Durin
 		class FEditableCopyWriter final : public FObjectMemoryWriter
 		{
 		public:
-			FEditableCopyWriter(FByteBuffer& Bytes, std::vector<DObject*>& InReferences)
+			FEditableCopyWriter(FByteBuffer& Bytes, std::vector<DObject*>& InReferences, bool bCanonical)
 				: FObjectMemoryWriter(Bytes, EArchivePurpose::EditableCopy), References(InReferences)
 			{
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
+				if (bCanonical) EnableCapabilities(EArchiveCapability::CanonicalMapOrder);
 			}
 			auto SerializeObjectReference(DObject*& Object) -> void override
 			{
@@ -2478,11 +2486,10 @@ namespace Durin
 				if (Source == Destination && std::ranges::none_of(Original.Snapshot.GetReferencedObjects(),
 					[&](DObject* Object) { return ReferenceMap.contains(Object); }))
 					continue;
-				OriginalValues.push_back(std::move(Original));
 
 				FByteBuffer Bytes;
 				std::vector<DObject*> References;
-				FEditableCopyWriter Writer(Bytes, References);
+				FEditableCopyWriter Writer(Bytes, References, static_cast<bool>(Accept));
 				SerializeReflectedPropertyValue(Writer, *Property, Source, Index);
 				if (Writer.IsError())
 				{
@@ -2490,6 +2497,25 @@ namespace Durin
 					CopyArchiveDiagnostic(Result.error(), Writer);
 					return;
 				}
+				if (Accept)
+				{
+					FByteBuffer CurrentBytes;
+					std::vector<DObject*> CurrentReferences;
+					FEditableCopyWriter CurrentWriter(CurrentBytes, CurrentReferences, true);
+					SerializeReflectedPropertyValue(CurrentWriter, *Property, Destination, Index);
+					if (CurrentWriter.IsError())
+					{
+						Result = Fail(E::ArchiveWrite, Property, Index);
+						CopyArchiveDiagnostic(Result.error(), CurrentWriter);
+						return;
+					}
+					auto MappedReferences = References;
+					for (DObject*& Reference : MappedReferences)
+						if (const auto It = ReferenceMap.find(Reference); It != ReferenceMap.end()) Reference = It->second;
+					if (Bytes == CurrentBytes && MappedReferences == CurrentReferences) continue;
+					if (!Accept(*Property, MappedReferences)) continue;
+				}
+				OriginalValues.push_back(std::move(Original));
 				FRemappingReader Reader(Bytes, References, ReferenceMap);
 				SerializeReflectedPropertyValue(Reader, *Property, Destination, Index);
 				if (Reader.IsError() || Reader.GetRemainingPayloadBytes() != 0)
@@ -2507,7 +2533,7 @@ namespace Durin
 			RollBack();
 			return Result;
 		}
-		if (Source != Destination || !OriginalValues.empty()) Destination->MarkPackageDirty();
+		if (!OriginalValues.empty() || (!Accept && Source != Destination)) Destination->MarkPackageDirty();
 		return {};
 	}
 }

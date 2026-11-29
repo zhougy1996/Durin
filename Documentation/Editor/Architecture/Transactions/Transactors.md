@@ -178,7 +178,7 @@ busy traversal or inspection error.
 Outermost End discards recordings that retain PIE references and preserves the
 existing Redo branch. Undo and Redo can capture a live PIE reference in the
 inverse. An explicit buffer query sees that reference on either side of the
-cursor. The editor resets its history at Play start and stop.
+cursor. Play pushes a barrier at the current cursor. At teardown the editor resets history only if this query detects a PIE reference. Otherwise it removes the session barrier and keeps both history branches.
 
 Record `CaptureAfter()` and transaction `Finalize()` return `void`. Each whole
 record marks itself finalized before capturing its terminal state. A capture

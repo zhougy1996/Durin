@@ -36,11 +36,11 @@ durin_add_native_test(WorldTests
 	REQUIREMENT_RATIONALE "WorldTests requires the DurinEd editor world lifecycle."
 	KIND feature
 	DOMAINS world
-	MODULES engine durin-ed
+	MODULES engine durin-ed level-editor
 	STACKS editor
 	SOURCES ${_durin_world_test_sources}
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	LIBRARIES Engine DurinEd AssetForgeBuiltins
+	LIBRARIES Engine DurinEd LevelEditor AssetForgeBuiltins
 	HEAVY_RUNTIME_RATIONALE "Exercises DurinEd world editing integration."
 )
 

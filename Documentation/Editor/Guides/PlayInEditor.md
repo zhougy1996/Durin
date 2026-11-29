@@ -45,8 +45,10 @@ diagnostic target.
 copy reflected `Edit` properties from actors that originated in the editor level.
 Internal runtime references are mapped back to their editor counterparts. Actor
 ownership arrays, transient values, runtime-spawned actors, and the temporary Play
-From Camera actor are not copied. Applying marks the editor package dirty; Stop
-still discards every runtime value that was not applied.
+From Camera actor are excluded. An empty selection changes nothing. Each command
+that changes values marks the editor package dirty and creates one **Keep Simulation
+Changes** entry. After Stop, Undo and Redo replay the whole batch, including changes
+to components on different actors. Earlier edits remain in history.
 
 ## Console commands
 
@@ -55,7 +57,7 @@ still discards every runtime value that was not applied.
 - `pie.pause [on|off|toggle]`
 - `pie.step`
 - `pie.physics <on|off>`
-- `pie.apply`
+- `pie.apply all` applies changes from all editor-backed actors.
 - `pie.status`
 
 The reflected `Physics Component` supplies the current built-in physics baseline:

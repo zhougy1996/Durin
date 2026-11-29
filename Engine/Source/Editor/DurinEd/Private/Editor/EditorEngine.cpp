@@ -111,7 +111,7 @@ namespace Durin
 	}
 	auto DEditorEngine::CanReplayTransactions() const -> bool
 	{
-		return !IsPlaying() && (!EditorWorld || (!EditorWorld->IsShutdownRequested()
+		return !IsPlaying() && !bPlayHistoryCleanupPending && (!EditorWorld || (!EditorWorld->IsShutdownRequested()
 			&& EditorWorld->GetPlayState() == EWorldPlayState::Stopped));
 	}
 
@@ -191,14 +191,6 @@ namespace Durin
 			const bool bEnabled = Args[0] == "on";
 			GEditor->GetPlayWorld()->SetPhysicsSimulationEnabled(bEnabled);
 			return FConsoleCommandResult::Success(bEnabled ? "Physics enabled." : "Physics disabled.");
-		}});
-		RegisterCommand({"pie.apply", "Applies editable runtime values to all source actors.", "pie.apply", [](std::span<const std::string> Args) {
-			if (!Args.empty() || !GEditor) return FConsoleCommandResult::Failure("Usage: pie.apply");
-			uint32 AppliedCount = 0;
-			std::string Error;
-			return GEditor->ApplyPlaySessionChanges({}, &AppliedCount, &Error)
-				? FConsoleCommandResult::Success(std::format("Applied runtime changes from {} actor(s).", AppliedCount))
-				: FConsoleCommandResult::Failure(std::move(Error));
 		}});
 		const bool bWorkspaceReady = InitializeProjectWorkspace();
 		if (bShutdownRequested) return false;
@@ -646,7 +638,8 @@ namespace Durin
 			if (OutError) *OutError = "The current editor level is not available for Play.";
 			return false;
 		}
-		if (!Trans || !Trans->CanTransact())
+		if (bPlayHistoryCleanupPending) ReleaseRetiredPlaySessions();
+		if (!Trans || !Trans->CanTransact() || Trans->IsActive() || bPlayHistoryCleanupPending)
 		{
 			if (OutError) *OutError = "Play cannot start while transaction history is busy or requires recovery.";
 			return false;
@@ -665,38 +658,38 @@ namespace Durin
 		NewPlayWorld->SetRenderScene(GetMainScene());
 		struct FInitializationCleanup
 		{
+			DEditorEngine& Editor;
 			DWorld* World;
-			DPackage* Package;
-			EPlayState& State;
 			~FInitializationCleanup()
 			{
 				if (!World) return;
 				World->CleanupWorld();
-				MarkObjectHierarchyAsGarbage(Package);
-				State = EPlayState::Stopped;
+				Editor.EditorToPlayObjects.clear();
+				Editor.PlayState = EPlayState::Stopped;
+				Editor.RetiredPlayWorlds.emplace_back(World);
+				Editor.RetiredPlayLevels.emplace_back(nullptr);
+				Editor.RetiredPlayFences.emplace_back();
+				Editor.bPlayHistoryCleanupPending = true;
+				Editor.ReleaseRetiredPlaySessions();
 			}
-		} InitializationCleanup{NewPlayWorld, PlayPackage, PlayState};
+		} InitializationCleanup{*this, NewPlayWorld};
 		NewPlayWorld->InitializeSubsystems(this);
 		if (bShutdownRequested || NewPlayWorld->IsShutdownRequested())
 		{
 			if (OutError) *OutError = "Play World retired during initialization.";
 			return false;
 		}
-		InitializationCleanup.World = nullptr;
 		EditorToPlayObjects.clear();
 		const auto Duplicated = DuplicateObject(
 			SourceLevel, NewPlayWorld,
 			FName(std::format("{}_PIE", SourceLevel->GetName())),
 			&EditorToPlayObjects);
-		DLevel* PlayLevel = Duplicated.value();
-		if (!PlayLevel)
+		if (!Duplicated)
 		{
-			NewPlayWorld->CleanupWorld();
-			MarkObjectHierarchyAsGarbage(PlayPackage);
-			PlayState = EPlayState::Stopped;
 			if (OutError) *OutError = ToString(Duplicated.error());
 			return false;
 		}
+		DLevel* PlayLevel = *Duplicated;
 		DClass* GameModeClass = GameModeOverride.value_or(nullptr);
 		if (!GameModeOverride)
 		{
@@ -707,20 +700,12 @@ namespace Durin
 					FProjectGameSettingsStore::ForProject(*Project).Load(Settings);
 				if (!SettingsResult)
 				{
-					EditorToPlayObjects.clear();
-					NewPlayWorld->CleanupWorld();
-					MarkObjectHierarchyAsGarbage(PlayPackage);
-					PlayState = EPlayState::Stopped;
 					if (OutError) *OutError = SettingsResult.Message;
 					return false;
 				}
 				const FNativeGameModeResolution Resolution = ResolveNativeGameMode(Settings);
 				if (!Resolution)
 				{
-					EditorToPlayObjects.clear();
-					NewPlayWorld->CleanupWorld();
-					MarkObjectHierarchyAsGarbage(PlayPackage);
-					PlayState = EPlayState::Stopped;
 					if (OutError) *OutError = Resolution.Result.Message;
 					return false;
 				}
@@ -732,7 +717,7 @@ namespace Durin
 		PlayWorld = NewPlayWorld;
 		PlayDestination = Request.Destination;
 		PlayToEditorObjects.clear();
-		for (const auto& [EditorObject, PlayObject] : EditorToPlayObjects) PlayToEditorObjects.emplace(PlayObject, EditorObject);
+		for (const auto& [EditorObject, PlayObject] : EditorToPlayObjects) PlayToEditorObjects.emplace_back(FObjectKey(PlayObject), FObjectKey(EditorObject));
 		EditorWorld->SetCurrentLevel(nullptr, false);
 		SetWorld(NewPlayWorld);
 		if (!NewPlayWorld->SetCurrentLevel(PlayLevel))
@@ -743,12 +728,10 @@ namespace Durin
 			EditorLevel = nullptr;
 			EditorToPlayObjects.clear();
 			PlayToEditorObjects.clear();
-			NewPlayWorld->CleanupWorld();
-			MarkObjectHierarchyAsGarbage(PlayPackage);
-			PlayState = EPlayState::Stopped;
 			if (OutError) *OutError = "Could not activate the duplicated Play level.";
 			return false;
 		}
+		InitializationCleanup.World = nullptr;
 		NewPlayWorld->SetPhysicsSimulationEnabled(Request.bSimulatePhysics);
 		AActor* ViewTargetOverride = nullptr;
 		if (Request.StartLocation == EPlayStartLocation::EditorCamera)
@@ -781,13 +764,14 @@ namespace Durin
 			SetGameInputWindow(PlayWindow->GetNativeWindow());
 		}
 
-		if (!Trans->CanTransact())
+		if (!Trans->CanTransact() || Trans->IsActive())
 		{
 			if (OutError) *OutError = "Transaction history became unavailable while starting Play.";
 			StopPlaySession();
 			return false;
 		}
-		Trans->Reset("Starting Play");
+		Trans->SetUndoBarrier();
+		bPlayUndoBarrier = true;
 		NewPlayWorld->BeginPlay({
 			.GameModeClass = GameModeClass,
 			.ViewTargetOverride = ViewTargetOverride});
@@ -863,7 +847,7 @@ namespace Durin
 			RetiredPlayLevels.emplace_back(LevelToDestroy);
 			RetiredPlayFences.emplace_back(std::move(RetirementFence));
 		}
-		if (Trans->CanTransact()) Trans->Reset("Stopping Play");
+		bPlayHistoryCleanupPending = true;
 		PlayState = EPlayState::Stopped;
 		PlayDestination = EPlayDestination::EmbeddedViewport;
 		ReleaseRetiredPlaySessions();
@@ -871,6 +855,18 @@ namespace Durin
 
 	auto DEditorEngine::ReleaseRetiredPlaySessions(bool bReleaseAll) -> void
 	{
+		if (bPlayHistoryCleanupPending)
+		{
+			if (Trans)
+			{
+				// Keep the PIE graph resolvable while another recorder or callback owns history.
+				if (!Trans->CanTransact() || Trans->IsActive()) return;
+				if (Trans->ContainsPieObjects()) Trans->Reset("Undo history contains Play-in-Editor objects");
+				else if (bPlayUndoBarrier) Trans->RemoveUndoBarrier();
+			}
+			bPlayUndoBarrier = false;
+			bPlayHistoryCleanupPending = false;
+		}
 		check(RetiredPlayWorlds.size() == RetiredPlayLevels.size());
 		check(RetiredPlayWorlds.size() == RetiredPlayFences.size());
 		for (size_t Index = RetiredPlayFences.size(); Index-- > 0;)
@@ -988,32 +984,9 @@ namespace Durin
 		return RequestPlayMouseCapture(Window);
 	}
 
-	auto DEditorEngine::GetEditorObjectForPlayObject(const DObject* PlayObject) const -> DObject*
+	auto DEditorEngine::WithPlaySessionObjects(const std::function<void(const FPlayToEditorObjectMap&)>& Visit) -> bool
 	{
-		const auto It = PlayToEditorObjects.find(const_cast<DObject*>(PlayObject));
-		return It == PlayToEditorObjects.end() ? nullptr : It->second;
-	}
-
-	auto DEditorEngine::ApplyPlaySessionChanges(const std::vector<AActor*>& PlayActors, uint32* OutAppliedActorCount, std::string* OutError) -> bool
-	{
-		if (OutAppliedActorCount) *OutAppliedActorCount = 0;
-		if (OutError) OutError->clear();
-		if ((PlayState != EPlayState::Playing && PlayState != EPlayState::Paused) || !PlayWorld || !EditorLevel)
-		{
-			if (OutError) *OutError = "No Play session is active.";
-			return false;
-		}
-		if (!Trans || !Trans->CanTransact())
-		{
-			if (OutError) *OutError = "Play changes cannot be applied while transaction history is busy or requires recovery.";
-			return false;
-		}
-
-		if (bApplyingPlayChanges)
-		{
-			if (OutError) *OutError = "Play changes are already being applied.";
-			return false;
-		}
+		if (bApplyingPlayChanges || (PlayState != EPlayState::Playing && PlayState != EPlayState::Paused)) return false;
 		bApplyingPlayChanges = true;
 		struct FApplyScope
 		{
@@ -1024,47 +997,15 @@ namespace Durin
 				if (std::exchange(Engine.bStopAfterApply, false)) Engine.StopPlaySession();
 			}
 		} Scope{*this};
-		std::unordered_set<DObject*> SelectedRoots;
-		if (PlayActors.empty())
+		FPlayToEditorObjectMap Counterparts;
+		Counterparts.reserve(PlayToEditorObjects.size());
+		for (const auto& [PlayKey, EditorKey] : PlayToEditorObjects)
 		{
-			for (const TObjectPtr<AActor>& Actor : PlayWorld->GetActors()) if (GetEditorObjectForPlayObject(Actor.Get())) SelectedRoots.insert(Actor.Get());
+			auto* PlayObject = ResolveObjectKey(PlayKey);
+			auto* EditorObject = ResolveObjectKey(EditorKey);
+			if (IsValid(PlayObject) && IsValid(EditorObject)) Counterparts.emplace(PlayObject, EditorObject);
 		}
-		else
-		{
-			for (AActor* Actor : PlayActors) if (Actor && PlayWorld->ContainsActor(Actor) && GetEditorObjectForPlayObject(Actor)) SelectedRoots.insert(Actor);
-		}
-		if (SelectedRoots.empty())
-		{
-			if (OutError) *OutError = "The selection contains no actors originating from the editor level.";
-			return false;
-		}
-
-		auto IsUnderSelectedActor = [&](DObject* Object) {
-			for (DObject* Current = Object; Current; Current = Current->GetOuter()) if (SelectedRoots.contains(Current)) return true;
-			return false;
-		};
-		Trans->Reset("Applying Play changes");
-		for (const auto& [PlayObject, EditorObject] : PlayToEditorObjects)
-		{
-			if (!IsUnderSelectedActor(PlayObject)) continue;
-			if (const auto CopyResult = CopyEditableObjectProperties(PlayObject, EditorObject, PlayToEditorObjects); !CopyResult)
-			{
-				if (DPackage* Package = EditorLevel->GetPackage()) Package->MarkDirty();
-				if (OutError) *OutError = ToString(CopyResult.error());
-				return false;
-			}
-		}
-		for (DObject* PlayActor : SelectedRoots)
-		{
-			if (auto* EditorActor = Cast<AActor>(GetEditorObjectForPlayObject(PlayActor)))
-			{
-				if (DSceneComponent* Root = EditorActor->GetRootComponent()) Root->UpdateComponentToWorld();
-				EditorActor->MarkPackageDirty();
-			}
-		}
-		if (DPackage* Package = EditorLevel->GetPackage())
-			Package->MarkDirty();
-		if (OutAppliedActorCount) *OutAppliedActorCount = static_cast<uint32>(SelectedRoots.size());
+		Visit(Counterparts);
 		return true;
 	}
 

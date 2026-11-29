@@ -139,6 +139,7 @@ an authorization grant. Pause always requires an explicit boolean, including for
 queued calls. Console uses the same structured result format for every tool.
 
 The four migrated callbacks are removed from EditorEngine's legacy registry.
-`pie.step`, `pie.physics`, `pie.apply`, `clear`, `asset.fixup_redirectors`, viewport,
+The Level Editor registers `pie.apply all` for explicit bulk writeback.
+`pie.step`, `pie.physics`, `clear`, `asset.fixup_redirectors`, viewport,
 and renderer commands retain their existing legacy paths. The same PIE Toolset
 is exposed through [MCP](MCPTools.md) and [Python](PythonTools.md).

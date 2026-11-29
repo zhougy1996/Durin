@@ -4,6 +4,7 @@
 
 #include "DurinEdAPI.h"
 #include "EditorModeManager.h"
+#include "DObject/ObjectKey.h"
 #include "Engine/Engine.h"
 #include "Delegates/Delegate.h"
 #include "Engine/HostStartup.h"
@@ -146,8 +147,9 @@ namespace Durin
 			bool bCaptureClicked) -> void;
 		DURINED_API auto RequestPlayMouseCapture(const std::shared_ptr<FGenericWindow>& Window) -> bool;
 		DURINED_API auto ReleasePlayMouseCapture() -> void;
-		DURINED_API auto ApplyPlaySessionChanges(const std::vector<AActor*>& PlayActors, uint32* OutAppliedActorCount = nullptr, std::string* OutError = nullptr) -> bool;
-		DURINED_API auto GetEditorObjectForPlayObject(const DObject* PlayObject) const -> DObject*;
+		using FPlayToEditorObjectMap = std::unordered_map<DObject*, DObject*>;
+		// Keeps the counterpart map alive for one synchronous visitor, deferring a reentrant Stop.
+		DURINED_API auto WithPlaySessionObjects(const std::function<void(const FPlayToEditorObjectMap&)>& Visit) -> bool;
 		DURINED_API auto GetPlayViewportRenderSettingsClient() -> FViewportClient*;
 		auto GetPlayState() const -> EPlayState { return PlayState; }
 		auto IsPlaying() const -> bool { return PlayState != EPlayState::Stopped; }
@@ -237,12 +239,14 @@ namespace Durin
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DLevel>> RetiredPlayLevels;
 
+		bool bPlayUndoBarrier = false;
+		bool bPlayHistoryCleanupPending = false;
 		bool bApplyingPlayChanges = false;
 		bool bStopAfterApply = false;
 		EPlayState PlayState = EPlayState::Stopped;
 		EPlayDestination PlayDestination = EPlayDestination::EmbeddedViewport;
 		std::unordered_map<DObject*, DObject*> EditorToPlayObjects;
-		std::unordered_map<DObject*, DObject*> PlayToEditorObjects;
+		std::vector<std::pair<FObjectKey, FObjectKey>> PlayToEditorObjects;
 		std::shared_ptr<FSceneViewport> PreviousSceneViewport;
 		std::unique_ptr<FViewportClient> PlayWindowViewportClient;
 		std::shared_ptr<FSceneViewport> PlayWindowViewport;
