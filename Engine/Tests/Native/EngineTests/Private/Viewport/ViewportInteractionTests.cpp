@@ -476,6 +476,58 @@ TEST(FLevelEditorViewportClientTests, AdjustsAndClampsFlySpeed)
 	EXPECT_FLOAT_EQ(Client.GetMovementSpeed(), 10000.0f);
 }
 
+TEST(FLevelEditorViewportClientTests, ScrollsPastTheOrbitPivotAlongTheViewDirection)
+{
+	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	const Durin::FVector3 Pivot(200.0, 300.0, 400.0);
+	Client.FocusLocation(Pivot);
+	const Durin::FVector3 Start = Client.GetCameraTransform().GetLocation();
+	const Durin::FVector3 Forward = Client.GetCameraTransform().GetForwardVector();
+	const Durin::FVector3 Step = Forward * 1.25;
+	Durin::LevelEditor::FLevelEditorViewportInput Input;
+	Input.bHovered = true;
+	Input.bFocused = true;
+	Input.MouseWheel = 1.0f;
+	Client.Update(nullptr, nullptr, Input);
+	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Start + Step);
+	ExpectVectorNear(Client.GetCameraTransform().GetOrbitPivot(), Pivot);
+
+	for (int Index = 0; Index < 4; ++Index) Client.Update(nullptr, nullptr, Input);
+	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Pivot + Step);
+	EXPECT_GT(Durin::Math::Dot(Client.GetCameraTransform().GetOrbitPivot() - Client.GetCameraTransform().GetLocation(), Forward), 0.0);
+
+	Input.MouseWheel = -1.0f;
+	Client.Update(nullptr, nullptr, Input);
+	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Pivot);
+}
+
+TEST(FLevelEditorViewportClientTests, AltRightDragDolliesWithoutPassingTheOrbitPivot)
+{
+	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	const Durin::FVector3 Pivot(200.0, 300.0, 400.0);
+	Client.FocusLocation(Pivot);
+	const Durin::FVector3 Forward = Client.GetCameraTransform().GetForwardVector();
+	const float FlySpeed = Client.GetMovementSpeed();
+	Durin::LevelEditor::FLevelEditorViewportInput Input;
+	Input.bHovered = true;
+	Input.bFocused = true;
+	Input.bAlt = true;
+	Input.bRightMousePressed = true;
+	Input.bRightMouseDown = true;
+	Input.MouseDelta = {10.0f, -200.0f};
+	Input.MouseWheel = 1.0f;
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_FALSE(Client.IsFlyNavigating());
+	EXPECT_FLOAT_EQ(Client.GetMovementSpeed(), FlySpeed);
+	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Pivot - Forward * 0.05);
+	ExpectVectorNear(Client.GetCameraTransform().GetOrbitPivot(), Pivot);
+
+	Input.bRightMousePressed = false;
+	Input.MouseDelta = {0.0f, 50.0f};
+	Client.Update(nullptr, nullptr, Input);
+	ExpectVectorNear(Client.GetCameraTransform().GetLocation(), Pivot - Forward * 0.55);
+}
+
 TEST(FLevelEditorViewportClientTests, SupportsDirectLocalAndWorldCameraMovement)
 {
 	Durin::LevelEditor::FLevelEditorViewportClient Client;

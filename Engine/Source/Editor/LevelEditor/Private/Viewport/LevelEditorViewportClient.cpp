@@ -26,6 +26,8 @@ namespace Durin::LevelEditor
 		constexpr float LookSensitivity = 0.15f;
 		constexpr float OrbitSensitivity = 0.2f;
 		constexpr float PanSensitivity = 0.01f;
+		constexpr float DollySensitivity = 0.01f;
+		constexpr FReal WheelMoveStep = 1.25;
 		constexpr float SpeedWheelScale = 1.2f;
 		constexpr float MinMovementSpeed = 0.05f;
 		constexpr float MaxMovementSpeed = 10000.0f;
@@ -404,14 +406,12 @@ namespace Durin::LevelEditor
 			return;
 		}
 
-		if (Input.bRightMousePressed && Input.bHovered) bFlyNavigation = true;
+		if (Input.bRightMousePressed && Input.bHovered) bRightMouseNavigation = true;
 		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt) bOrbitNavigation = true;
 		if (Input.bMiddleMousePressed && Input.bHovered) bPanNavigation = true;
-		if (!Input.bRightMouseDown)
-		{
-			bFlyNavigation = false;
-			ResetFlyMotion();
-		}
+		if (!Input.bRightMouseDown) bRightMouseNavigation = false;
+		bFlyNavigation = bRightMouseNavigation && !Input.bAlt;
+		if (!bFlyNavigation) ResetFlyMotion();
 		if (!Input.bLeftMouseDown || !Input.bAlt) bOrbitNavigation = false;
 		if (!Input.bMiddleMouseDown) bPanNavigation = false;
 
@@ -450,6 +450,14 @@ namespace Durin::LevelEditor
 			CameraTransform.MoveLocal(MovementDelta);
 			CameraTransform.Rotate(LookDelta.x * 0.5f, LookDelta.y * 0.5f);
 		}
+		else if (bRightMouseNavigation)
+		{
+			if (Input.MouseDelta.y != 0.0f)
+			{
+				const float Scale = static_cast<float>(std::max(1.0, CameraTransform.GetOrbitDistance())) * DollySensitivity;
+				CameraTransform.Dolly(-Input.MouseDelta.y * Scale);
+			}
+		}
 		else if (bOrbitNavigation)
 		{
 			CameraTransform.Orbit(Input.MouseDelta.x * OrbitSensitivity, -Input.MouseDelta.y * OrbitSensitivity);
@@ -461,7 +469,7 @@ namespace Durin::LevelEditor
 		}
 		else if (Input.bHovered && Input.MouseWheel != 0.0f)
 		{
-			CameraTransform.Dolly(Input.MouseWheel * static_cast<float>(std::max(0.25, CameraTransform.GetOrbitDistance() * 0.15)));
+			CameraTransform.MoveAlongView(Input.MouseWheel * WheelMoveStep);
 		}
 
 		if (!Input.bWantTextInput && Input.bFocusSelection) FocusActor(SelectedActor);
@@ -536,6 +544,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::ResetNavigation() -> void
 	{
+		bRightMouseNavigation = false;
 		bFlyNavigation = false;
 		bOrbitNavigation = false;
 		bPanNavigation = false;

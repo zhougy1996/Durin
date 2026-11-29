@@ -41,9 +41,10 @@ Starting a right-drag in the Scene Viewport also dismisses an open popup menu an
 | --- | --- |
 | `Alt` + left-drag | Orbit around the current focal point |
 | Middle-drag | Pan along the current view plane |
-| Mouse wheel | Move toward or away from the focal point |
+| Mouse wheel | Move forward or backward along the view direction |
+| `Alt` + right-drag | Drag up to move toward the focal point or down to move away |
 
-The focal point moves with the view during focusing, panning, and free-fly navigation. Orbit navigation always rotates around the current focal point.
+Orbit and `Alt` + right-drag use the current focal point. The drag stops short of that point when moving toward it. The mouse wheel can move past it.
 
 ## Focusing The Selected Actor
 
@@ -197,7 +198,7 @@ Make sure the pointer is over the Scene Viewport and click inside it to give it 
 
 ### The mouse wheel changes speed instead of moving the view
 
-While the right mouse button is held, the mouse wheel adjusts free-fly speed. Release the right mouse button to use the wheel for moving toward or away from the focal point.
+During right-button free-fly navigation, the mouse wheel adjusts flight speed. Release the right mouse button to move forward or backward with the wheel.
 
 ### The view changes after switching levels
 

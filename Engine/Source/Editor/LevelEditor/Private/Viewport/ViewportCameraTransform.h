@@ -39,6 +39,7 @@ namespace Durin::LevelEditor
 		}
 		auto Rotate(float DeltaYawDegrees, float DeltaPitchDegrees) -> void;
 		auto MoveLocal(const FVector3& LocalDelta) -> void;
+		auto MoveAlongView(FReal Distance) -> void;
 		auto Pan(float DeltaRight, float DeltaUp) -> void;
 		auto Orbit(float DeltaYawDegrees, float DeltaPitchDegrees) -> void;
 		auto Dolly(float Distance) -> void;

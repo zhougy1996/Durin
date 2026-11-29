@@ -113,6 +113,7 @@ namespace Durin::LevelEditor
 		FVector2f FlyLookVelocity{0.0f};
 		FVector3 FlyMovementVelocity{0.0};
 		bool bShowGrid = true;
+		bool bRightMouseNavigation = false;
 		bool bFlyNavigation = false;
 		bool bOrbitNavigation = false;
 		bool bPanNavigation = false;

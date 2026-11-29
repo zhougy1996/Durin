@@ -47,6 +47,19 @@ namespace Durin::LevelEditor
 		OrbitPivot += Delta;
 	}
 
+	auto FViewportCameraTransform::MoveAlongView(FReal Distance) -> void
+	{
+		const FVector3 Forward = GetForwardVector();
+		Location += Forward * Distance;
+		OrbitDistance -= Distance;
+		if (OrbitDistance < MinOrbitDistance)
+		{
+			// Keep the pivot in front of the camera for the next orbit gesture.
+			OrbitDistance = MinOrbitDistance;
+			OrbitPivot = Location + Forward * OrbitDistance;
+		}
+	}
+
 	auto FViewportCameraTransform::Pan(float DeltaRight, float DeltaUp) -> void
 	{
 		const FVector3 Delta = GetRightVector() * static_cast<FReal>(DeltaRight) + GetUpVector() * static_cast<FReal>(DeltaUp);
