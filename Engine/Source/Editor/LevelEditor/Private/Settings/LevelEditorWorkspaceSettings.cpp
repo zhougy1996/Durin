@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "Asset/RegistryOperations.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 
@@ -69,7 +70,7 @@ namespace Durin::LevelEditor
 					if (!FPackagePath::TryCreate(StoredPath, Path)) continue;
 					const FPackagePathResolveResult Resolution =
 						ResolvePackagePathForOperation(
-							Path, {.ExpectedClass = DLevel::StaticClass()});
+							Path, {.ExpectedClass = DWorld::StaticClass()});
 					if (!Resolution) continue;
 					const std::string FinalPath = Resolution.FinalPath.ToString();
 					const bool bExact = Resolution.RedirectChain.empty();

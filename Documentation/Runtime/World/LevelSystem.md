@@ -4,10 +4,11 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-11-29
 
-`DLevel` is the persistent scene asset. A packaged level is a top-level asset
-in a `.dasset` package. Levels retain actors through reflected `TObjectPtr` arrays.
+A map is a top-level `DWorld` in a `.dasset` package. Its serialized
+`PersistentLevel` points to a `DLevel` named PersistentLevel whose Outer is
+that World. Use the World for map references and the Level for actor operations. Levels retain actors through reflected `TObjectPtr` arrays.
 Each Actor's transient reflected `OwnedComponents` array is the ordered runtime
 authority for every live component. Native inner objects persist through the
 shared object graph; `InstanceComponents` records persistent instance membership.
@@ -62,7 +63,14 @@ The editor owns attachment snapshots, registration-state restoration, collector
 retention and persistence admission; see
 [Actor structure commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
-`DWorld` is a runtime or editor session container. It activates at most one level, forwards actor APIs to that level, and registers or unregisters the level's components when switching. Each active Level owns the non-owning registry for stable Actor and Component Tick functions; Level detachment clears that registry before the World endpoint is removed. Tick ownership, groups, mutation, and lifetime rules are defined by [Tick Scheduling](TickScheduling.md). Replacing a transient level structurally owned by the world marks that complete level hierarchy as garbage. A persistent packaged level is structurally owned by its package instead, so switching worlds does not destroy it; an object that must survive a transient world must likewise be explicitly reparented before world retirement.
+The editor activates the authored World. Game travel prepares an independent
+copy before committing it. Each active World forwards actor operations to its
+current level and registers or unregisters components on activation changes.
+Inspect the level's Outer for structural ownership before activation.
+`DLevel::GetWorld()` reports the active world and clears on detachment.
+The persistent level survives detachment while the World owns it. Each active
+level owns its actor/component tick registry and clears it before detachment.
+See [Tick Scheduling](TickScheduling.md) for ordering and lifetime rules.
 
 The single `DWorld` contract is implemented in three responsibility-focused
 translation units: `WorldCore.cpp` owns level/actor/render-scene ownership,

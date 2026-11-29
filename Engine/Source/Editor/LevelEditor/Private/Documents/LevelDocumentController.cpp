@@ -185,11 +185,11 @@ namespace Durin::LevelEditor
 		return World ? World->GetCurrentLevel() : nullptr;
 	}
 
-	auto FLevelDocumentController::GetCurrentLevelAsset() const -> DLevel*
+	auto FLevelDocumentController::GetCurrentLevelAsset() const -> DWorld*
 	{
-		auto* Level = GetCurrentLevel();
-		const auto* Package = Level ? Level->GetPackage() : nullptr;
-		return Package && Package->IsAssetPackage() && !Level->HasAnyObjectFlags(EObjectFlags::Transient) ? Level : nullptr;
+		auto* World = Context.EditorHost ? Context.EditorHost->GetEditorWorld() : nullptr;
+		const auto* Package = World ? Cast<DPackage>(World->GetOuter()) : nullptr;
+		return Package && Package->IsAssetPackage() ? World : nullptr;
 	}
 
 	auto FLevelDocumentController::IsCurrentLevelDirty() const -> bool
@@ -310,7 +310,7 @@ namespace Durin::LevelEditor
 			return false;
 		}
 
-		const FEditorAssetMove Move{TWeakObjectPtr<DObject>(Context.Level), OldPathString.substr(0, Separator), NewName};
+		const FEditorAssetMove Move{TWeakObjectPtr<DObject>(GetCurrentLevelAsset()), OldPathString.substr(0, Separator), NewName};
 		std::string MoveError;
 		const bool MoveResult = AssetMoveCoordinator.MoveAssets(std::span{&Move, 1}, &MoveError);
 		if (!MoveError.empty()) SetError(MoveError);

@@ -344,7 +344,8 @@ namespace Durin::LevelEditor
 	{
 		const auto* Level = DocumentController ? DocumentController->GetCurrentLevel() : nullptr;
 		if (!Level) return "Level Editor";
-		return DocumentController->GetCurrentLevelAsset() ? Level->GetName() : "Untitled";
+		const auto* World = DocumentController->GetCurrentLevelAsset();
+		return World ? World->GetName() : "Untitled";
 	}
 
 	auto FLevelEditorToolkit::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
@@ -603,7 +604,7 @@ namespace Durin::LevelEditor
 				.ComboId = "##DefaultLevel",
 				.SearchId = "##DefaultLevelSearch",
 				.SearchHint = "Search levels...",
-				.RequiredClass = DLevel::StaticClass(),
+				.RequiredClass = DWorld::StaticClass(),
 				.ClassPolicy = EAssetClassPolicy::Exact,
 				.AssignmentMode = EAssetAssignmentMode::AssetPath,
 				.CurrentSelectionPath =
@@ -660,7 +661,7 @@ namespace Durin::LevelEditor
 		if (!bCanApply) ImGui::BeginDisabled();
 		if (ImGui::Button("Apply", ImVec2(ButtonWidth, 0.0f)))
 		{
-			const TSoftObjectPtr<DLevel> PreviousDefaultLevel = DefaultLevel;
+			const TSoftObjectPtr<DWorld> PreviousDefaultLevel = DefaultLevel;
 			DefaultLevel = PendingDefaultLevel;
 			if (!SaveProjectSettings()) { DefaultLevel = PreviousDefaultLevel; OutError = EditorError; }
 			else OutError.clear();

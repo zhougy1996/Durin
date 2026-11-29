@@ -212,8 +212,8 @@ scalars. Updates to the default level preserve the native pair and unrelated
 YAML settings; the obsolete `Editor.DefaultLevel` route is not read as an
 alias. `DefaultLevel` names a package, not an exact object path. The package may
 contain other top-level asset types but must contain exactly one top-level
-`DLevel`; startup and editor activation reject packages with zero or multiple
-matching levels instead of deriving an asset name from the package leaf.
+`DWorld`; startup and editor activation reject packages with zero or multiple
+matching Worlds. Resolution uses the registered object name, which may differ from the package leaf.
 
 Optional `DefaultData` names a top-level `DPrimaryDataAsset` by exact object path.
 Gameplay consumes the project-specific data type; Cook retains that package and

@@ -69,7 +69,7 @@ namespace
 	{
 		static const bool Initialized = [] {
 			Durin::Testing::InitializeAssetSystemForTests();
-			(void)Durin::DLevel::StaticClass();
+			(void)Durin::DWorld::StaticClass();
 			return true;
 		}();
 		(void)Initialized;
@@ -116,7 +116,7 @@ namespace
 			<< "RootValue: 17\n";
 		EXPECT_TRUE(Settings.good());
 		Settings.close();
-		Durin::DLevel* Level = nullptr;
+		Durin::DWorld* Level = nullptr;
 		EXPECT_TRUE(Durin::CreatePackageLeafAssetForTesting(Scenario.OldPath, Level));
 		EXPECT_NE(Level, nullptr);
 		if (Level) EXPECT_TRUE(Durin::SavePackage(Level->GetPackage()));
@@ -199,7 +199,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, CookContributesCanonicalRootWithou
 	EXPECT_TRUE(Snapshot.Occurrences.front().bCookRoot);
 	EXPECT_EQ(
 		Snapshot.Occurrences.front().ExpectedClass,
-		Durin::DLevel::StaticClass()->GetQualifiedName().ToString());
+		Durin::DWorld::StaticClass()->GetQualifiedName().ToString());
 
 	std::vector<Durin::FPackagePath> Reachable;
 	ASSERT_TRUE(Durin::BuildCookReachability(
@@ -217,7 +217,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, ResolvesUniqueLevelWithoutInferrin
 	const auto LegacyPath = MakePath("/DefaultLevelTests/Levels/LegacyPackage");
 	auto* Package = Durin::CreatePackage(LegacyPath);
 	ASSERT_NE(Package, nullptr);
-	ASSERT_NE(Durin::NewObject<Durin::DLevel>(Package, "LegacyLevel",
+	ASSERT_NE(Durin::NewObject<Durin::DWorld>(Package, "LegacyLevel",
 		Durin::EObjectFlags::Public | Durin::EObjectFlags::Standalone), nullptr);
 	ASSERT_TRUE(Durin::SavePackage(Package));
 	Durin::FSoftObjectPath LevelPath;
@@ -234,10 +234,10 @@ TEST(FProjectDefaultLevelReferenceStoreTests, RejectsPackageWithoutTopLevelLevel
 	auto MountFixture = ConfigureAssets(Scenario);
 	const Durin::FPackagePath WorldPath =
 		MakePath("/DefaultLevelTests/Worlds/OnlyWorld");
-	Durin::DWorld* World = nullptr;
+	Durin::DLevel* World = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(WorldPath, World));
 	ASSERT_NE(World, nullptr);
-	EXPECT_FALSE(Durin::SavePackage(World->GetPackage()));
+	ASSERT_TRUE(Durin::SavePackage(World->GetPackage()));
 	ASSERT_TRUE(Durin::SavePackage(World->GetPackage(), {.Mode = Durin::EAssetPackageSaveMode::Complete}));
 
 	Durin::FSoftObjectPath LevelPath;
@@ -254,8 +254,8 @@ TEST(FProjectDefaultLevelReferenceStoreTests, RejectsPackageWithMultipleTopLevel
 	Durin::DPackage* Package =
 		Durin::FindResidentPackage(Scenario.NewPath);
 	ASSERT_NE(Package, nullptr);
-	Durin::DLevel* Secondary =
-		Durin::NewObject<Durin::DLevel>(Package, "Secondary");
+	Durin::DWorld* Secondary =
+		Durin::NewObject<Durin::DWorld>(Package, "Secondary");
 	ASSERT_NE(Secondary, nullptr);
 	ASSERT_TRUE(Durin::SavePackage(Package));
 
@@ -315,7 +315,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionRejectsMissingAnd
 	ASSERT_TRUE(Store.SaveDefaultLevel(Scenario.NewPath.ToString()));
 	auto* Package = Durin::FindResidentPackage(Scenario.NewPath);
 	ASSERT_NE(Package, nullptr);
-	ASSERT_NE(Durin::NewObject<Durin::DLevel>(Package, "Secondary"), nullptr);
+	ASSERT_NE(Durin::NewObject<Durin::DWorld>(Package, "Secondary"), nullptr);
 	ASSERT_TRUE(Durin::SavePackage(Package));
 	EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Path.IsValid());

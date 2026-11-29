@@ -11,8 +11,8 @@ for Play In Editor (PIE). User-facing controls are documented in
 ## World Isolation
 
 `DEditorEngine` keeps the persistent editor world separate from a transient PIE
-world. Starting Play duplicates only the level's owned object tree; references
-to assets outside that tree remain shared.
+world. Starting Play duplicates the editor World with its PersistentLevel and authored
+actors. References to external assets remain shared. Each World initializes its own services.
 
 The editor level is detached from the active scene without being destroyed.
 After duplication, PIE reads the same Engine-owned project `Game` settings as

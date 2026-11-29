@@ -11,6 +11,7 @@
 #include "ComponentReregisterContext.h"
 #include "ScopedSuspendRerunConstructionScripts.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -22,6 +23,30 @@ namespace Durin
 	DWorld::DWorld(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer), Subsystems(*this), Timers(*this)
 	{
+	}
+
+	auto DWorld::PostInitProperties() -> void
+	{
+		Super::PostInitProperties();
+		const auto* Package = Cast<DPackage>(GetOuter());
+		if (GetConstructionPurpose() == EObjectConstructionPurpose::RuntimeObject && Package && Package->IsAssetPackage())
+			InitializePersistentLevel();
+	}
+
+	auto DWorld::InitializePersistentLevel() -> DLevel*
+	{
+		if (!PersistentLevel) PersistentLevel = NewObject<DLevel>(this, "PersistentLevel");
+		return PersistentLevel.Get();
+	}
+
+	auto DWorld::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
+	{
+		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
+		const auto* Package = Cast<DPackage>(GetOuter());
+		if (!PersistentLevel && (!Package || !Package->IsAssetPackage())) return {};
+		if (!PersistentLevel || PersistentLevel->GetOuter() != this || PersistentLevel->GetFName() != FName("PersistentLevel"))
+			return RejectLoadedObjectGraph(GetObjectPath(), "Map World requires an owned PersistentLevel.");
+		return {};
 	}
 
 	auto DWorld::SetWorldType(EWorldType InType) -> bool
@@ -206,7 +231,7 @@ namespace Durin
 				}
 			}
 		}
-		if (bDestroyPreviousOwnedLevel && Previous && Previous->GetOuter() == this)
+		if (bDestroyPreviousOwnedLevel && Previous && Previous != PersistentLevel.Get() && Previous->GetOuter() == this)
 			MarkObjectHierarchyAsGarbage(Previous);
 		return !bShutdownRequested;
 	}

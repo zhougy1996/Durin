@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "Serialization/BinaryFormat.h"
 #include "DObject/AssetManagementSerialization.h"
 #include "Engine/AssetManager.h"
@@ -235,7 +236,7 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	EXPECT_TRUE(Entry->PrimaryAssetId.IsValid());
 	auto* MapPackage = CreatePackage(Path("Map").GetPackagePath());
 	TStrongObjectPtr<DPackage> MapOwner(MapPackage);
-	auto* Map = NewObject<DLevel>(MapPackage, FName("Map"), EObjectFlags::Public);
+	auto* Map = NewObject<DWorld>(MapPackage, FName("Map"), EObjectFlags::Public);
 	ASSERT_EQ(MapPackage->FindTopLevelAsset(FName("Map")), Map);
 	FAssetWriteResult MapSaved;
 	SavePackage(MapPackage, {}, &MapSaved);

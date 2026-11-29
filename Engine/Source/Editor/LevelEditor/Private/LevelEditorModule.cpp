@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
 #include "LevelEditorModule.h"
@@ -64,7 +65,7 @@ namespace Durin
 				}
 			});
 			Durin::FScopedFeedbackContext CreationFeedbackScope(CreatedFeedback);
-			const auto Created = Durin::IAssetTools::Get().CreateAsset((AssetPath).GetAssetName(), (AssetPath).GetPackagePath().ToString().substr(0, (AssetPath).GetPackagePath().ToString().find_last_of('/')), DLevel::StaticClass(), nullptr);
+			const auto Created = Durin::IAssetTools::Get().CreateAsset((AssetPath).GetAssetName(), (AssetPath).GetPackagePath().ToString().substr(0, (AssetPath).GetPackagePath().ToString().find_last_of('/')), DWorld::StaticClass(), nullptr);
 			if (!Created)
 			{
 				OutError = CreatedError;

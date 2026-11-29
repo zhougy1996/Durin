@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "TargetPlatform.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
@@ -307,7 +308,7 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	const auto DataId = Data->GetPrimaryAssetId();
 	ASSERT_TRUE(SavePackage(DataPackage));
 	auto* MapPackage = CreatePackage(MapPath);
-	auto* Map = NewObject<DLevel>(MapPackage, "Map");
+	auto* Map = NewObject<DWorld>(MapPackage, "Map");
 	const auto MapId = Map->GetPrimaryAssetId();
 	ASSERT_TRUE(SavePackage(MapPackage));
 	auto* UnusedPackage = CreatePackage(UnusedPath); ASSERT_NE(NewObject<DObject>(UnusedPackage, "Unused"), nullptr);

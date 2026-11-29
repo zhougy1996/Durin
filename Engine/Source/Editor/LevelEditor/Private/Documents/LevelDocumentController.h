@@ -38,7 +38,7 @@ namespace Durin::LevelEditor
 		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto DrawDialogs() -> void;
 		auto GetCurrentLevel() const -> DLevel*;
-		auto GetCurrentLevelAsset() const -> DLevel*;
+		auto GetCurrentLevelAsset() const -> DWorld*;
 		auto IsCurrentLevelDirty() const -> bool;
 		auto CanEditCurrentLevel() const -> bool;
 		auto CanSaveCurrentLevel() const -> bool;

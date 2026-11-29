@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -247,7 +248,9 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 	const auto Result = LoadObject<DObject>(ObjectPath, nullptr, &ResultError);
 	Loaded = Result;
 	ASSERT_TRUE(Result) << (ResultError ? ResultError->ToString() : "");
-	auto* Level = Cast<DLevel>(Loaded);
+	auto* World = Cast<DWorld>(Loaded);
+	ASSERT_NE(World, nullptr);
+	auto* Level = World->GetPersistentLevel();
 	ASSERT_NE(Level, nullptr);
 	std::string Error;
 	int RoadCount = 0;
@@ -265,7 +268,8 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 		}
 	EXPECT_GT(RoadCount, 0);
 	EXPECT_FALSE(Level->GetPackage()->IsDirty());
-	EXPECT_TRUE(Level->HasAnyObjectFlags(EObjectFlags::Standalone));
+	EXPECT_TRUE(World->HasAnyObjectFlags(EObjectFlags::Standalone));
+	EXPECT_EQ(Level->GetOuter(), World);
 	const TWeakObjectPtr<DLevel> WeakLevel(Level);
 	CollectGarbage(EObjectFlags::Standalone);
 	ASSERT_EQ(WeakLevel.Get(), Level);

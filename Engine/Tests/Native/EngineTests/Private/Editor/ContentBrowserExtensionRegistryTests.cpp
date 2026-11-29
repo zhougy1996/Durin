@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
 #include "Editor/ContentBrowserModelFixture.h"
@@ -292,7 +293,7 @@ namespace Durin::ContentBrowser
 		int Creations = 0;
 		std::string Revealed;
 		std::string Opened;
-		DLevel* OpenedLevel = nullptr;
+		DWorld* OpenedLevel = nullptr;
 		std::string OpenError;
 		DPackage* CreatedPackage = nullptr;
 		struct FPackageCleanup
@@ -308,7 +309,7 @@ namespace Durin::ContentBrowser
 				Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 					if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 				});
-				const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (Path).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DLevel::StaticClass(), nullptr); }());
+				const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (Path).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DWorld::StaticClass(), nullptr); }());
 				if (!Created) { Error = CreatedError; return false; }
 				CreatedPackage = Created->GetPackage();
 				FAssetWriteResult Saved;
@@ -316,17 +317,17 @@ namespace Durin::ContentBrowser
 				Error = (Saved.Error ? Saved.Error->ToString() : std::string{});
 				return Saved.Succeeded();
 			},
-			.AssetClassNameToOpen = DLevel::StaticClass()->GetQualifiedName().ToString()});
+			.AssetClassNameToOpen = DWorld::StaticClass()->GetQualifiedName().ToString()});
 		const FExtensionInvocation Invocation{
 			.Context = {.VirtualDirectory = "/DeferredCreation"},
 			.RevealAsset = [&](std::string_view Path) { Revealed = Path; return true; },
 			.OpenAsset = [&](std::string_view Path, std::string_view ClassName) {
 				std::optional<Durin::UnifiedError::FError> ResultError;
 				Opened = Path;
-				EXPECT_EQ(ClassName, DLevel::StaticClass()->GetQualifiedName().ToString());
+				EXPECT_EQ(ClassName, DWorld::StaticClass()->GetQualifiedName().ToString());
 				FSoftObjectPath ObjectPath;
 				if (const auto PathValidation = FSoftObjectPath::TryCreateWithDiagnostic(Path, ObjectPath); !PathValidation) { OpenError = Durin::ToString(PathValidation.error()); return false; }
-				const auto Result = LoadObject<DLevel>(ObjectPath, nullptr, &ResultError);
+				const auto Result = LoadObject<DWorld>(ObjectPath, nullptr, &ResultError);
 				OpenedLevel = Result;
 				OpenError = ResultError ? ResultError->ToString() : "";
 				return (Result != nullptr);

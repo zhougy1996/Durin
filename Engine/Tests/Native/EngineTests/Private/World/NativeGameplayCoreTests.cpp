@@ -1140,7 +1140,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	auto* World = NewObject<DWorld>(nullptr, "PlayHistoryWorld");
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
-	auto* Level = NewObject<DLevel>(World, "PlayHistoryLevel");
+	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
 	ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
 	FEditorEngineTestAccess::SetEditorWorld(*Engine, World);
@@ -1207,7 +1207,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	auto* EditorWorld = Durin::NewObject<Durin::DWorld>(Package, "EditorWorld");
 	EditorWorld->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(EditorWorld->InitializeSubsystems());
-	auto* EditorLevel = Durin::NewObject<Durin::DLevel>(EditorWorld, "EditorLevel");
+	auto* EditorLevel = EditorWorld->InitializePersistentLevel();
 	ASSERT_TRUE(EditorWorld->SetCurrentLevel(EditorLevel));
 	ASSERT_NE(EditorLevel->SpawnActor<Durin::APlayerStart>("Start"), nullptr);
 	auto* AuthoredCamera = EditorLevel->SpawnActor<Durin::ACameraActor>("AuthoredCamera");

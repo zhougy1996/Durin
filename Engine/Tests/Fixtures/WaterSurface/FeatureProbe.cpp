@@ -52,7 +52,7 @@ namespace
 	auto Length(FVector3 V) -> double { return std::sqrt(Math::Dot(V, V)); }
 
 #if DURIN_WITH_EDITOR
-	auto PopulateWaterDemo(DLevel& Level) -> void
+	auto PopulateWaterDemo(DWorld& World) -> void
 	{
 		auto& Modules = FModuleManager::Get();
 		Modules.LoadModuleChecked("Engine");
@@ -61,11 +61,10 @@ namespace
 		TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>(nullptr, {}));
 		FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host);
 		struct FShutdown { DEditorEngine& Host; ~FShutdown() { Host.PreExit(); } } Shutdown{*Host};
-		auto* World = NewObject<DWorld>(Host.Get(), "WaterDemoWorld");
-		World->SetWorldType(EWorldType::Editor);
-		World->InitializeSubsystems();
-		Require(World->SetCurrentLevel(&Level), "Cannot attach water demo level.");
-		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
+		World.SetWorldType(EWorldType::Editor);
+		World.InitializeSubsystems(Host.Get());
+		Require(World.SetCurrentLevel(World.GetPersistentLevel()), "Cannot attach water demo level.");
+		FEditorEngineTestAccess::SetEditorWorld(*Host, &World);
 		auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
 		Require(Tools, "Editor tools are unavailable.");
 		FPythonRuntime Runtime;
@@ -89,14 +88,16 @@ namespace
 		FPackagePath Path;
 		Require(FPackagePath::TryCreate("/Game/Levels/SingleLayerWaterDemo", Path), "Invalid demo level path.");
 		auto* Package = CreatePackage(Path);
-		auto* Level = NewObject<DLevel>(Package, "SingleLayerWaterDemo", EObjectFlags::Public);
-		PopulateWaterDemo(*Level);
+		auto* World = NewObject<DWorld>(Package, "SingleLayerWaterDemo", EObjectFlags::Public);
+		auto* Level = World->GetPersistentLevel();
+		PopulateWaterDemo(*World);
 		const auto ActorCount = Level->GetActors().size();
 		Require(bool(SavePackage(Package)), "Demo level save failed.");
 		const auto Unloaded = CollectPackageExports(std::array{TWeakObjectPtr<DPackage>(Package)});
 		Require(bool(Unloaded.Admission) && Unloaded.CollectedCount > 0, "Demo level unload failed.");
 		const auto Loaded = LoadPackage(Path);
-		auto* Reloaded = Loaded ? Cast<DLevel>(Loaded->FindTopLevelAsset("SingleLayerWaterDemo")) : nullptr;
+		auto* LoadedWorld = Loaded ? Cast<DWorld>(Loaded->FindTopLevelAsset("SingleLayerWaterDemo")) : nullptr;
+		auto* Reloaded = LoadedWorld ? LoadedWorld->GetPersistentLevel() : nullptr;
 		Require(ActorCount == 11 && Reloaded && Reloaded->GetActors().size() == ActorCount, "Demo level actors did not reopen.");
 		auto* ReloadedWater = Cast<AWaterSurfaceActor>(Reloaded->FindActorByName("Water"));
 		auto Settings = FWaterSurfaceSettings{};
@@ -458,7 +459,8 @@ int main(int Argc, char** Argv)
 			FPackagePath Path; Require(FPackagePath::TryCreate("/Game/WaterSurfaceLevel", Path), "Invalid level path.");
 			const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
 			Require(bool(Loaded), Loaded ? "" : LoadedError->ToString());
-			auto* Level = Cast<DLevel>(Loaded->FindTopLevelAsset("WaterSurfaceLevel"));
+			auto* LoadedWorld = Loaded ? Cast<DWorld>(Loaded->FindTopLevelAsset("WaterSurfaceLevel")) : nullptr;
+			auto* Level = LoadedWorld ? LoadedWorld->GetPersistentLevel() : nullptr;
 			Require(Level, "Saved water level did not load.");
 			CheckSavedWaveAsset(*Level);
 			auto* Actor = Cast<AWaterSurfaceActor>(Level->GetActors()[0].Get());
@@ -551,7 +553,7 @@ int main(int Argc, char** Argv)
 			std::optional<Durin::UnifiedError::FError> LoadedError;
 			FPackagePath Path; Require(FPackagePath::TryCreate("/Game/WaterSurfaceLevel", Path), "Invalid level path.");
 			auto* Package = CreatePackage(Path);
-			auto* Level = NewObject<DLevel>(Package, "WaterSurfaceLevel", EObjectFlags::Public);
+			auto* Level = NewObject<DWorld>(Package, "WaterSurfaceLevel", EObjectFlags::Public)->GetPersistentLevel();
 			auto* Water = Level->SpawnActor<AWaterSurfaceActor>("Water");
 			Require(Water && Water->GetWaterComponent(), "Water actor construction failed.");
 			auto S = Water->GetWaterComponent()->GetSettings(); S.Extent = {24, 20}; S.Elevation = 2.5f;
@@ -574,7 +576,8 @@ int main(int Argc, char** Argv)
 			Require(bool(Unloaded.Admission) && Unloaded.CollectedCount > 0, "Level unload failed.");
 			const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
 			Require(bool(Loaded), Loaded ? "" : LoadedError->ToString());
-			auto* Reloaded = Cast<DLevel>(Loaded->FindTopLevelAsset("WaterSurfaceLevel"));
+			auto* LoadedWorld = Loaded ? Cast<DWorld>(Loaded->FindTopLevelAsset("WaterSurfaceLevel")) : nullptr;
+			auto* Reloaded = LoadedWorld ? LoadedWorld->GetPersistentLevel() : nullptr;
 			Require(Reloaded, "Level did not reopen.");
 			CheckSavedWaveAsset(*Reloaded);
 			auto* Actor = Cast<AWaterSurfaceActor>(Reloaded->GetActors()[0].Get());

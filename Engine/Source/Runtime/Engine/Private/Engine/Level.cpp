@@ -78,18 +78,18 @@ namespace Durin
 			if (!AssetClass)
 				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format("The default-level package '{}' contains the unknown top-level class '{}'.",
 						Resolution.FinalPath.ToString(), Asset.AssetClassName)});
-			if (!AssetClass->IsChildOf(DLevel::StaticClass())) continue;
+			if (!AssetClass->IsChildOf(DWorld::StaticClass())) continue;
 			++LevelCount;
 			if (!FSoftObjectPath::TryCreate(
 					Asset.AssetPath, std::span<const std::string>{}, LevelPath))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "The default-level package contains an invalid Level object path."});
+				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "The default-level package contains an invalid map World object path."});
 		}
 
 		if (LevelCount == 0)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format("The package '{}' does not contain a top-level Level asset.",
+			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format("The package '{}' requires a top-level World asset. Regenerate legacy Level maps.",
 					Resolution.FinalPath.ToString())});
 		if (LevelCount > 1)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPackageType, std::format("The package '{}' contains multiple top-level Level assets; a default-level package must contain exactly one.",
+			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPackageType, std::format("The package '{}' contains multiple top-level World assets; a default-level package must contain exactly one.",
 					Resolution.FinalPath.ToString())});
 
 		OutLevelPath = std::move(LevelPath);

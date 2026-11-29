@@ -918,8 +918,9 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	FPackagePath PackagePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MapChangeWithoutView/Candidate", PackagePath));
-	DLevel* Level = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Level));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
+	auto* Level = Map->GetPersistentLevel();
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapWithoutViewHost"));
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
@@ -931,14 +932,14 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	auto* Actor = Level->SpawnActor<AStaticMeshActor>("DeferredPSOActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Component = Actor->GetStaticMeshComponent();
-	auto* Mesh = NewObject<DStaticMesh>(Level, "UnpreparedMesh");
+	auto* Mesh = NewObject<DStaticMesh>(Host.Get(), "UnpreparedMesh");
 	Component->SetStaticMesh(Mesh);
 	const auto Request = FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed");
 	Component->SetMaterialPSOPrecacheData({Request});
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath),
 		.OnComplete = [&](const FMapChangeProgress& Progress) {
 			++Completions;
-			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed);
+			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed) << Progress.Diagnostic;
 		}}));
 	for (int Frame = 0; Frame < 12 && Host->GetMapChangeProgress()->Phase != EMapChangePhase::RegisteringWorld; ++Frame)
 	{
@@ -954,7 +955,9 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	EXPECT_EQ(Completions, 1);
 	EXPECT_FALSE(Host->IsPreparingMapChange());
 	EXPECT_NE(Host->GetWorld(), Previous);
-	EXPECT_EQ(Host->GetWorld()->GetCurrentLevel(), Level);
+	EXPECT_NE(Host->GetWorld(), Map);
+	EXPECT_NE(Host->GetWorld()->GetCurrentLevel(), Level);
+	EXPECT_EQ(Host->GetWorld()->GetPersistentLevel(), Host->GetWorld()->GetCurrentLevel());
 	EXPECT_EQ(Mesh->GetRenderData(), nullptr); // Resource readiness does not gate commit.
 	EXPECT_FALSE(Component->IsPSOPrecacheReadyForProxyCreation());
 	EXPECT_EQ(Request.GetDiagnostic(), "Required pipeline failed");
@@ -975,15 +978,16 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	FPackagePath PackagePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/PrimaryMapPreload/Candidate", PackagePath));
-	DLevel* Level = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Level));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
+	auto* Level = Map->GetPersistentLevel();
 	FAssetWriteResult Saved;
 	SavePackage(Level->GetPackage(), {}, &Saved);
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(RefreshAssetRegistry());
 	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>(nullptr, "PrimaryMapManager"));
 	ASSERT_TRUE(Manager->StartInitialLoading());
-	const auto Primary = Level->GetPrimaryAssetId();
+	const auto Primary = Map->GetPrimaryAssetId();
 	auto Managed = Manager->LoadPrimaryAsset(Primary);
 	const auto LoadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!Managed->IsComplete() && std::chrono::steady_clock::now() < LoadDeadline)
@@ -1004,8 +1008,8 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath), .Preload = Preload,
 		.OnComplete = [&](const FMapChangeProgress& Progress) {
 			++Completions;
-			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed);
-			EXPECT_EQ(Manager->GetPrimaryAssetObject(Primary), Level);
+			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed) << Progress.Diagnostic;
+			EXPECT_EQ(Manager->GetPrimaryAssetObject(Primary), Map);
 		}}));
 	Preload.reset();
 	FMapChangeTestAccess::Tick(*Host);
@@ -1017,11 +1021,36 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	ASSERT_EQ(Completions, 1);
-	EXPECT_EQ(Manager->GetPrimaryAssetObject(Primary), Level);
+	EXPECT_EQ(Manager->GetPrimaryAssetObject(Primary), Map);
 	ASSERT_TRUE(Manager->UnloadPrimaryAsset(Primary));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_NE(Host->GetWorld(), nullptr);
-	EXPECT_EQ(Host->GetWorld()->GetCurrentLevel(), Level);
+	EXPECT_NE(Host->GetWorld(), Map);
+	EXPECT_NE(Host->GetWorld()->GetCurrentLevel(), Level);
+	EXPECT_EQ(Host->GetWorld()->GetPersistentLevel(), Host->GetWorld()->GetCurrentLevel());
+	auto* FirstVisit = Host->GetWorld();
+	ASSERT_NE(FirstVisit->SpawnActor<AActor>("FirstVisitOnly"), nullptr);
+	EXPECT_EQ(Level->FindActorByName("FirstVisitOnly"), nullptr);
+	FPackagePath OtherPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/PrimaryMapPreload/Other", OtherPath));
+	DWorld* OtherMap = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, OtherMap));
+	ASSERT_NE(OtherMap->GetPersistentLevel()->SpawnActor<AActor>("OtherMapOnly"), nullptr);
+	ASSERT_TRUE(SavePackage(OtherMap->GetPackage()));
+	for (const auto& Destination : {PackagePath, OtherPath, PackagePath})
+	{
+		ASSERT_TRUE(Host->OpenLevel(Testing::MakePackageLeafAssetObjectPathForTests(Destination)));
+		const auto TravelDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < TravelDeadline)
+		{
+			ProcessAsyncLoading(10, 100);
+			FMapChangeTestAccess::Tick(*Host);
+		}
+		ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Committed);
+		EXPECT_NE(Host->GetWorld(), FirstVisit);
+		EXPECT_EQ(Host->GetWorld()->FindActorByName("FirstVisitOnly"), nullptr);
+		EXPECT_EQ(Host->GetWorld()->FindActorByName("OtherMapOnly") != nullptr, Destination == OtherPath);
+	}
 	Host->PreExit(); Manager->Shutdown();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 	if (FindResidentPackage(PackagePath)) EXPECT_TRUE(UnloadPackage(PackagePath));
@@ -1041,8 +1070,9 @@ TEST(FWorldTests, MapChangeInitializationFailurePreservesTheCurrentWorld)
 	{
 		FPackagePath PackagePath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/MapChangeFailures/Candidate", PackagePath));
-		DLevel* Level = nullptr;
-		ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Level));
+		DWorld* Map = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
+		auto* Level = Map->GetPersistentLevel();
 		TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "MapBuilderFailureHost"));
 		FMapChangeTestAccess::SetRenderer(*Host, Renderer);
 		auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);

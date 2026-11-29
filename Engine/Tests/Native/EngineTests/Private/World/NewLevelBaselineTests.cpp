@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -52,7 +53,9 @@ namespace
 	auto ExpectReconstructionManifest(Durin::DLevel* Level) -> void
 	{
 		ASSERT_NE(Level, nullptr);
-		EXPECT_EQ(Level->GetName(), "Reconstruction");
+		EXPECT_EQ(Level->GetName(), "PersistentLevel");
+		ASSERT_NE(Level->GetOuter(), nullptr);
+		EXPECT_EQ(Level->GetOuter()->GetName(), "Reconstruction");
 		ASSERT_EQ(Level->GetActors().size(), 3u);
 		EXPECT_EQ(Level->GetActors()[0]->GetName(), "DirectionalLight");
 		EXPECT_EQ(Level->GetActors()[1]->GetName(), "Camera");
@@ -144,8 +147,14 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	Durin::FPackagePath LevelPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/LevelReconstruction/Reconstruction", LevelPath));
-	Durin::DLevel* Level = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(LevelPath, Level));
+	Durin::DWorld* Map = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(LevelPath, Map));
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_NE(Level, nullptr);
+	ASSERT_TRUE(Level->Rename("InvalidChildName"));
+	EXPECT_FALSE(Map->ValidateLoadedObjectGraph({}));
+	ASSERT_TRUE(Level->Rename("PersistentLevel"));
+	ASSERT_TRUE(Map->ValidateLoadedObjectGraph({}));
 
 	Durin::ADirectionalLightActor* Light =
 		Level->SpawnActor<Durin::ADirectionalLightActor>("DirectionalLight");
@@ -197,8 +206,8 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	EXPECT_EQ(Durin::FindResidentPackage(MeshPath), nullptr);
 
 	Durin::DLevel* Loaded = nullptr;
-	const auto LevelLoad = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), nullptr, &LevelLoadError);
-	Loaded = LevelLoad;
+	const auto LevelLoad = Durin::LoadObject<Durin::DWorld>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), nullptr, &LevelLoadError);
+	Loaded = LevelLoad ? LevelLoad->GetPersistentLevel() : nullptr;
 	ASSERT_TRUE(LevelLoad) << (LevelLoadError ? LevelLoadError->ToString() : "");
 	EXPECT_NE(Durin::FindResidentPackage(MeshPath), nullptr);
 	ASSERT_NO_FATAL_FAILURE(ExpectReconstructionManifest(Loaded));

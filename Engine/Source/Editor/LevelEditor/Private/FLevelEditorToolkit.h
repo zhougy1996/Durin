@@ -13,6 +13,7 @@
 namespace Durin
 {
 	class DLevel;
+	class DWorld;
 	class FPackagePath;
 	class FLevelEditorModule;
 }
@@ -119,8 +120,8 @@ namespace Durin::LevelEditor
 		bool bWasActive = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;
 		FEditorSettingsPageRegistration ProjectSettingsPage;
-		TSoftObjectPtr<DLevel> DefaultLevel;
-		TSoftObjectPtr<DLevel> PendingDefaultLevel;
+		TSoftObjectPtr<DWorld> DefaultLevel;
+		TSoftObjectPtr<DWorld> PendingDefaultLevel;
 		std::string EditorError;
 		bool bReleased = false;
 	};

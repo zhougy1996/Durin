@@ -23,7 +23,7 @@ namespace Durin
 		auto Tick() -> void;
 		auto Advance() -> void;
 		auto Commit() -> void;
-		auto GetLevel() const -> DLevel*;
+		auto GetMapAsset() const -> DWorld*;
 		auto GetProgress() const -> FMapChangeProgress;
 		auto SetPhase(EMapChangePhase Next) -> void;
 		auto RetireCandidate() -> void;

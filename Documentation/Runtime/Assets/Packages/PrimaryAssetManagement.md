@@ -4,7 +4,7 @@ Summary: Define metadata-only primary discovery, logical identity redirects, man
 
 Modules: CoreDObject, AssetRegistry, Engine, Launch
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-11-29
 
 ## Identity And Discovery
 
@@ -15,7 +15,7 @@ requires an explicit ID redirect. Relocating a package while retaining the ID
 changes its discovered path. Deletion and save publication invalidate the
 derived manager map on the next catalog revision.
 
-`DObject::GetPrimaryAssetId` returns an invalid ID by default. `DLevel` uses
+`DObject::GetPrimaryAssetId` returns an invalid ID by default. `DWorld` uses
 `Map:<asset name>`. `DPrimaryDataAsset` uses the native reflected class name and
 asset name. Native subclasses override `UpdateAssetBundleData` to publish exact
 top-level asset paths grouped by bundle name. Bundle names and paths are sorted
@@ -50,7 +50,7 @@ AssetManager:
   DefaultRules: {Priority: 0, ChunkId: -1, ApplyRecursively: true, CookRule: Unknown}
   Types:
     - Type: Map
-      BaseClass: Durin::DLevel
+      BaseClass: Durin::DWorld
       Directories: [/Game]
       EditorOnly: false
       Rules: {Priority: 1}

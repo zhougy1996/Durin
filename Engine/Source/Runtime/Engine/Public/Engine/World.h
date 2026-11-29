@@ -85,13 +85,18 @@ namespace Durin
 	};
 
 	// Owns the active level and drives actor lifetime, play state, ticking, and physics policy.
-	DCLASS(NoClassDefaultObject)
+	DCLASS()
 	class DWorld : public DObject
 	{
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DWorld(const FObjectInitializer& ObjectInitializer);
 		~DWorld() override = default;
+		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
+		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
+		ENGINE_API auto PostInitProperties() -> void override;
+		ENGINE_API auto InitializePersistentLevel() -> DLevel*;
+		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		// Call after host context/type selection and before attaching a Level. Never creates on lookup.
 		// Explicit host supports package-owned PIE worlds; ordinary worlds infer it from Outer.
 		ENGINE_API auto InitializeSubsystems(DEngine* Host = nullptr) -> void;
@@ -205,6 +210,9 @@ namespace Durin
 		auto CanContinueTicking(const DLevel* Level) const -> bool;
 
 		// A world may intentionally have no active level during project transitions.
+		DPROPERTY()
+		TObjectPtr<DLevel> PersistentLevel;
+
 		DPROPERTY(Transient)
 		TObjectPtr<DLevel> CurrentLevel;
 		// Residency follows the active Level, not its completed loading handler.

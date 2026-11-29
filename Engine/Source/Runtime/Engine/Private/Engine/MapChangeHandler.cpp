@@ -5,6 +5,7 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/Level.h"
 #include "DObject/ObjectLifecycle.h"
+#include "DObject/Archive.h"
 #include "IRendererModule.h"
 #include "Rendering/SceneInterface.h"
 #include "Threading/RunnableThread.h"
@@ -65,7 +66,7 @@ namespace Durin
 		return {Id, Phase, std::chrono::duration<double>(Now - Started).count(),
 			std::chrono::duration<double>(Now - PhaseStarted).count(), Error};
 	}
-	auto FMapChangeHandler::GetLevel() const -> DLevel* { return Assets ? Cast<DLevel>(Assets->GetLoadedAsset()) : nullptr; }
+	auto FMapChangeHandler::GetMapAsset() const -> DWorld* { return Assets ? Cast<DWorld>(Assets->GetLoadedAsset()) : nullptr; }
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
@@ -118,11 +119,11 @@ namespace Durin
 		switch (Phase)
 		{
 		case EMapChangePhase::LoadingAssets:
-			if (!Assets) Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, DLevel::StaticClass());
+			if (!Assets) Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, DWorld::StaticClass());
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
 			if (Preload && (Preload->HasError() || Preload->WasCanceled())) return Fail("Primary map preload failed or was canceled.");
 			if (Assets->HasError()) return Fail(Assets->GetError()->ToString());
-			if (!GetLevel()) return Fail("required Level is missing.");
+			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
 			SetPhase(EMapChangePhase::RegisteringWorld);
 			return;
 		case EMapChangePhase::RegisteringWorld:
@@ -130,13 +131,17 @@ namespace Durin
 			Scene = Host.GetRendererModule()->CreateScene();
 			if (!Scene) return Fail("candidate scene creation failed.");
 			if (bCancelRequested) return;
-			World = NewObject<DWorld>(&Host, FName(std::format("SceneCandidate{}", Id)));
+			{
+				const auto Instance = DuplicateObject(GetMapAsset(), &Host, FName(std::format("SceneCandidate{}", Id)));
+				if (!Instance) return Fail(ToString(Instance.error()));
+				World = *Instance;
+			}
 			World->SetWorldType(Host.GetInitialWorldType());
 			World->SetRenderScene(Scene.get());
 			World->InitializeSubsystems(&Host);
 			if (bCancelRequested) return;
 			if (World->IsShutdownRequested()) return Fail("Candidate World retired during initialization.");
-			if (!World->SetCurrentLevel(GetLevel())) return Fail("Level registration was rejected; the previous document remains active.");
+			if (!World->SetCurrentLevel(World->GetPersistentLevel())) return Fail("Level registration was rejected; the previous document remains active.");
 			if (bCancelRequested) return;
 			if (GameMode.has_value())
 			{

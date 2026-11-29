@@ -36,7 +36,6 @@ namespace Durin
 	public:
 		ENGINE_API explicit DLevel(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API ~DLevel() override;
-		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
 		ENGINE_API auto PreEditUndo() -> void override;
 		ENGINE_API auto PostEditUndo() -> void override;
 		using Super::PostEditUndo;
@@ -97,7 +96,7 @@ namespace Durin
 		friend class FTickRegistry;
 	};
 
-	// Resolves a package-valued level setting to its unique top-level Level.
+	// Resolves a package-valued level setting to its unique top-level map World.
 	// Package redirects are followed, and failure leaves OutLevelPath unchanged.
 	ENGINE_API auto ResolveLevelPackage(
 		const FPackagePath& PackagePath,

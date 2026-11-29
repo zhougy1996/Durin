@@ -214,7 +214,7 @@ namespace Durin
 		if (!StartupError.empty()) return EHostStartupState::Failed;
 		if (InitialLevelPath.IsValid())
 		{
-			if (!GetWorld() || !GetWorld()->GetCurrentLevel() || GetWorld()->GetCurrentLevel()->GetObjectPath() != InitialLevelPath.ToString())
+			if (!GetWorld() || !GetWorld()->GetCurrentLevel() || GetWorld()->GetObjectPath() != InitialLevelPath.ToString())
 			{
 				OutError = "The initial level did not become active or was closed before presentation.";
 				return EHostStartupState::Failed;
@@ -253,7 +253,7 @@ namespace Durin
 		if (MainScene) { MainScene->Release(); MainScene.reset(); }
 		// Consume component removal commands before collecting the old object graph.
 		FlushRenderingCommands();
-		if (Previous) MarkObjectHierarchyAsGarbage(Previous);
+		if (Previous && !Cast<DPackage>(Previous->GetOuter())) MarkObjectHierarchyAsGarbage(Previous);
 	}
 
 	auto DEditorEngine::Map_Load(const FSoftObjectPath& Path, std::string& Error) -> bool
@@ -311,7 +311,7 @@ namespace Durin
 			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
 				if (auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate()
 					&& (!Package->IsNewlyCreated() || (EditorWorld && EditorWorld->GetCurrentLevel() && EditorWorld->GetCurrentLevel()->GetPackage() == Package))
-					&& std::ranges::any_of(Package->GetTopLevelAssets(), [](DObject* Asset) { return Cast<DLevel>(Asset) != nullptr; }))
+					&& std::ranges::any_of(Package->GetTopLevelAssets(), [](DObject* Asset) { return Cast<DWorld>(Asset) != nullptr; }))
 					Packages.emplace_back(Package);
 			EditorDestroyWorld();
 			const auto Collection = CollectPackageExports(Packages);
@@ -322,16 +322,15 @@ namespace Durin
 			if (!Error.empty()) return false;
 		}
 		std::optional<UnifiedError::FError> LoadError;
-		TStrongObjectPtr<DLevel> Level(LoadObject<DLevel>(Path, nullptr, &LoadError));
-		if (!Level) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
+		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Path, nullptr, &LoadError));
+		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
 		auto Scene = RendererModule->CreateScene();
 		if (!Scene) { Error = "Map scene creation failed."; return false; }
-		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(this, {}));
 		FUnpublishedEditorWorld Unpublished{World.Get()};
 		World->SetWorldType(EWorldType::Editor);
 		World->SetRenderScene(Scene.get());
 		World->InitializeSubsystems(this);
-		if (bShutdownRequested || World->IsShutdownRequested() || !World->SetCurrentLevel(Level.Get()))
+		if (bShutdownRequested || World->IsShutdownRequested() || !World->SetCurrentLevel(World->GetPersistentLevel()))
 		{ Error = "Map world initialization failed."; return false; }
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
@@ -360,7 +359,7 @@ namespace Durin
 		World->SetWorldType(EWorldType::Editor);
 		World->SetRenderScene(Scene.get());
 		World->InitializeSubsystems(this);
-		auto* Level = NewObject<DLevel>(World.Get(), "Untitled", EObjectFlags::Transient);
+		auto* Level = World->InitializePersistentLevel();
 		if (bShutdownRequested || World->IsShutdownRequested() || !World->SetCurrentLevel(Level)) return nullptr;
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
@@ -403,7 +402,7 @@ namespace Durin
 		Error.clear();
 		auto* World = EditorWorld.Get();
 		auto* Current = World ? World->GetCurrentLevel() : nullptr;
-		if (!Current || bShutdownRequested || IsPlaying() || bLoadingEditorMap || World->IsShutdownRequested()
+		if (!Current || Current != World->GetPersistentLevel() || bShutdownRequested || IsPlaying() || bLoadingEditorMap || World->IsShutdownRequested()
 			|| (Trans && (!Trans->CanTransact() || Trans->IsActive())))
 		{ Error = "Save As requires an idle current level."; return false; }
 		const auto Destination = InspectAssetDestination(Path.GetView());
@@ -415,14 +414,14 @@ namespace Durin
 		const FScopedEditorMapOperation Operation(bLoadingEditorMap);
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		if (!Package) { Error = "The destination level package could not be created."; return false; }
-		const auto Copy = DuplicateObject(Current, Package.Get(), FName(Path.GetPackageName()));
+		const auto Copy = DuplicateObject(World, Package.Get(), FName(Path.GetPackageName()));
 		if (!Copy)
 		{
 			Error = ToString(Copy.error());
 			MarkObjectHierarchyAsGarbage(Package.Get());
 			return false;
 		}
-		TStrongObjectPtr<DLevel> Saved(Cast<DLevel>(*Copy));
+		TStrongObjectPtr<DWorld> Saved(*Copy);
 		check(Saved);
 		Saved->ClearFlags(EObjectFlags::Transient);
 		Saved->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional);
@@ -434,12 +433,21 @@ namespace Durin
 			return false;
 		}
 
+		auto Scene = RendererModule->CreateScene();
+		if (!Scene) { Error = "The map was saved but scene creation failed."; return false; }
+		FUnpublishedEditorWorld Unpublished{Saved.Get()};
+		Saved->SetWorldType(EWorldType::Editor);
+		Saved->SetRenderScene(Scene.get());
+		Saved->InitializeSubsystems(this);
+		if (!Saved->SetCurrentLevel(Saved->GetPersistentLevel()))
+		{ Error = "The saved map could not be activated."; return false; }
 		try { MapChanged.Broadcast(World, EMapChangeType::TearDownWorld); }
 		catch (const std::exception& Exception) { Error = Exception.what(); return false; }
-		if (bShutdownRequested || World->IsShutdownRequested() || World->GetCurrentLevel() != Current
-			|| !World->SetCurrentLevel(Saved.Get()))
-		{ Error = "The level was saved but could not be activated."; return false; }
-		try { MapChanged.Broadcast(World, EMapChangeType::SaveMapAs); }
+		if (bShutdownRequested || World->IsShutdownRequested() || World->GetCurrentLevel() != Current)
+		{ Error = "The map was saved but could not be activated."; return false; }
+		AdoptSceneWorld(Saved.Get(), std::move(Scene), GetSceneGeneration() + 1);
+		Unpublished.World = nullptr;
+		try { MapChanged.Broadcast(Saved.Get(), EMapChangeType::SaveMapAs); }
 		catch (...) { DURIN_ERROR("Save As map notification failed."); }
 		return true;
 	}
@@ -633,7 +641,8 @@ namespace Durin
 			if (OutError) *OutError = "A Play session is already active.";
 			return false;
 		}
-		if (!EditorWorld || !SourceLevel || EditorWorld->GetCurrentLevel() != SourceLevel)
+		if (!EditorWorld || !SourceLevel || EditorWorld->GetCurrentLevel() != SourceLevel
+			|| EditorWorld->GetPersistentLevel() != SourceLevel)
 		{
 			if (OutError) *OutError = "The current editor level is not available for Play.";
 			return false;
@@ -652,7 +661,17 @@ namespace Durin
 		auto* PlayPackage = NewObject<DPackage>(nullptr, "PlaySession", EObjectFlags::Transient);
 		TStrongObjectPtr<DPackage> PackageGuard(PlayPackage);
 		PlayPackage->SetPlayInEditor(true);
-		DWorld* NewPlayWorld = NewObject<DWorld>(PlayPackage, "PlayWorld");
+		EditorToPlayObjects.clear();
+		const auto Copy = DuplicateObject(EditorWorld.Get(), PlayPackage, FName("PlayWorld"), &EditorToPlayObjects);
+		if (!Copy)
+		{
+			if (OutError) *OutError = ToString(Copy.error());
+			MarkObjectHierarchyAsGarbage(PlayPackage);
+			EditorToPlayObjects.clear();
+			PlayState = EPlayState::Stopped;
+			return false;
+		}
+		DWorld* NewPlayWorld = *Copy;
 		TStrongObjectPtr<DWorld> ConstructionGuard(NewPlayWorld);
 		NewPlayWorld->SetWorldType(EWorldType::PIE);
 		NewPlayWorld->SetRenderScene(GetMainScene());
@@ -679,17 +698,12 @@ namespace Durin
 			if (OutError) *OutError = "Play World retired during initialization.";
 			return false;
 		}
-		EditorToPlayObjects.clear();
-		const auto Duplicated = DuplicateObject(
-			SourceLevel, NewPlayWorld,
-			FName(std::format("{}_PIE", SourceLevel->GetName())),
-			&EditorToPlayObjects);
-		if (!Duplicated)
+		DLevel* PlayLevel = NewPlayWorld->GetPersistentLevel();
+		if (!PlayLevel)
 		{
-			if (OutError) *OutError = ToString(Duplicated.error());
+			if (OutError) *OutError = "The Play World has no PersistentLevel.";
 			return false;
 		}
-		DLevel* PlayLevel = *Duplicated;
 		DClass* GameModeClass = GameModeOverride.value_or(nullptr);
 		if (!GameModeOverride)
 		{

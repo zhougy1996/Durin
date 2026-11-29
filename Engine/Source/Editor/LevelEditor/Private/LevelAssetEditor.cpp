@@ -26,7 +26,7 @@ namespace Durin
 		Toolkit->Construct();
 		return Toolkit;
 	}
-	auto DLevelAssetDefinition::GetAssetClassPath() const -> std::string { return DLevel::StaticClass()->GetQualifiedName().ToString(); }
+	auto DLevelAssetDefinition::GetAssetClassPath() const -> std::string { return DWorld::StaticClass()->GetQualifiedName().ToString(); }
 	auto DLevelAssetDefinition::GetAssetIcon() const -> std::string { return Icons::Home; }
 	auto DLevelAssetDefinition::PrepareToActivateAssets(const FAssetActivateArgs& Args) const -> std::vector<FAssetOpenTarget>
 	{
@@ -38,7 +38,7 @@ namespace Durin
 			FFeedbackContext::Get().Error("Stop Play in Editor before opening a level.");
 			return {};
 		}
-		const auto Resolved = ResolveAssetObjectPathForOperation(Targets.front().AssetPath, {.ExpectedClass = DLevel::StaticClass()});
+		const auto Resolved = ResolveAssetObjectPathForOperation(Targets.front().AssetPath, {.ExpectedClass = DWorld::StaticClass()});
 		if (!Resolved)
 		{
 			FFeedbackContext::Get().Error("The level asset could not be resolved.");
@@ -77,7 +77,7 @@ namespace Durin
 		for (const auto& Target : Args.Assets)
 		{
 			std::optional<UnifiedError::FError> Error;
-			auto* Level = LoadObject<DLevel>(Target.AssetPath, nullptr, &Error);
+			auto* Level = LoadObject<DWorld>(Target.AssetPath, nullptr, &Error);
 			if (!IsValid(Level) || Level->IsTemplateObject()
 				|| Level->GetClass()->GetQualifiedName().ToString() != Target.AssetClassName || !Level->GetPackage())
 			{

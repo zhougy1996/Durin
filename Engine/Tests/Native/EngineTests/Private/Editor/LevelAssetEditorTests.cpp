@@ -1,3 +1,4 @@
+#include "AssetTools/IAssetTools.h"
 #include "CoreMinimal.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
@@ -164,7 +165,8 @@ namespace
 			FPackagePath PackagePath;
 			ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Map", PackagePath));
 			Level = nullptr;
-			ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Level));
+			ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, World));
+			Level = World->GetPersistentLevel();
 			Actor = Level->SpawnActor<AActor>("SavedActor");
 			ASSERT_NE(Actor, nullptr);
 			Component = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Root"));
@@ -172,9 +174,9 @@ namespace
 			ASSERT_TRUE(Actor->SetRootComponent(Component));
 			ASSERT_TRUE(Actor->SetActorLabel("On disk"));
 			ASSERT_TRUE(SavePackage(Level->GetPackage()));
-			World = NewObject<DWorld>(Host.Get(), "OriginalWorld");
+
 			World->SetWorldType(EWorldType::Editor);
-			World->InitializeSubsystems();
+			World->InitializeSubsystems(Host.Get());
 			ASSERT_TRUE(World->SetCurrentLevel(Level));
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
@@ -183,15 +185,15 @@ namespace
 			ASSERT_TRUE(Module->InitializeLevelEditor(*Editors, {}, [] {}));
 			Toolkit = Module->GetOrCreateLevelEditor(*Editors)->GetToolkit();
 			ASSERT_TRUE(Toolkit);
-			EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Level});
+			EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
 			ASSERT_TRUE(Actor->SetActorLabel("Unsaved edit"));
 			Level->GetPackage()->MarkDirty();
 			PreviousLevel = Level;
 			PreviousActor = Actor;
 			PreviousComponent = Component;
 			FSoftObjectPath Path;
-			ASSERT_TRUE(FSoftObjectPath::TryCreate(Level->GetObjectPath(), Path));
-			Target = {Path, DLevel::StaticClass()->GetQualifiedName().ToString()};
+			ASSERT_TRUE(FSoftObjectPath::TryCreate(World->GetObjectPath(), Path));
+			Target = {Path, DWorld::StaticClass()->GetQualifiedName().ToString()};
 			Prompts = 0;
 			FEditorFileUtils::SetSavePrompt([&](auto, const auto&) { ++Prompts; return FEditorFileUtils::PR_Declined; });
 			Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(Target.AssetClassName);
@@ -260,7 +262,8 @@ namespace
 			EXPECT_FALSE(Diagnostic.empty());
 			EXPECT_NE(Diagnostic.find("remains referenced"), std::string::npos);
 			ASSERT_NE(Host->GetEditorWorld(), nullptr);
-			EXPECT_FALSE(OriginalWorld.IsValid());
+			EXPECT_NE(OriginalWorld.Get(), Host->GetEditorWorld());
+			if (auto* Retired = OriginalWorld.Get()) EXPECT_TRUE(Retired->IsShutdownRequested());
 			ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
 			EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 			EXPECT_TRUE(CurrentResource().empty());
@@ -284,7 +287,7 @@ namespace
 		EXPECT_TRUE(Reloaded->FindActorByName("SavedActor")->GetRootComponent()->IsRegistered());
 		EXPECT_EQ(Reloaded->FindActorByName("SavedActor")->GetRootComponent()->GetOwner(), Reloaded->FindActorByName("SavedActor"));
 		EXPECT_EQ(Reloaded->GetWorld(), Host->GetEditorWorld());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Reloaded}));
+		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Reloaded->GetWorld()}));
 		EXPECT_FALSE(Reloaded->GetPackage()->IsDirty());
 		const TWeakObjectPtr<DLevel> FirstReload(Reloaded);
 		ASSERT_TRUE(Reloaded->FindActorByName("SavedActor")->SetActorLabel("Second unsaved edit"));
@@ -303,9 +306,9 @@ namespace
 		// Switching away also discards the old map's resident graph, so returning reads disk.
 		FPackagePath OtherPackagePath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Other", OtherPackagePath));
-		DLevel* Other = nullptr;
+		DWorld* Other = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPackagePath, Other));
-		ASSERT_NE(Other->SpawnActor<AActor>("OtherActor"), nullptr);
+		ASSERT_NE(Other->GetPersistentLevel()->SpawnActor<AActor>("OtherActor"), nullptr);
 		ASSERT_TRUE(SavePackage(Other->GetPackage()));
 		FSoftObjectPath OtherPath;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(Other->GetObjectPath(), OtherPath));
@@ -339,7 +342,7 @@ namespace
 		EXPECT_NE(Host->GetEditorWorld()->GetSubsystem<FMapLifecycleSubsystem>(), nullptr);
 		auto* Blank = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(Blank, nullptr);
-		EXPECT_TRUE(Blank->HasAnyObjectFlags(EObjectFlags::Transient));
+		EXPECT_EQ(nullptr, Blank->GetPackage());
 		EXPECT_NE(Blank->SpawnActor<AActor>("EditableBlankMap"), nullptr);
 		EXPECT_TRUE(CurrentResource().empty());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
@@ -361,7 +364,7 @@ namespace
 		EXPECT_FALSE(Diagnostic.empty());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_TRUE(Host->GetEditorWorld()->GetCurrentLevel()->HasAnyObjectFlags(EObjectFlags::Transient));
+		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
 		// Recovery is a usable state: another open can succeed after the file returns.
 		Diagnostic.clear();
@@ -436,7 +439,7 @@ namespace
 		ASSERT_NE(nullptr, Reopened);
 		Toolkit = Reopened->GetToolkit();
 		EXPECT_EQ(CurrentResource(), Target.AssetPath.ToString());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Level}));
+		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{World}));
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	}
 
@@ -446,7 +449,7 @@ namespace
 		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Cancelled; });
 		EXPECT_FALSE(LevelToolkit.RequestCloseLevel());
 		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Level});
+		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
 		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Declined; });
 		ASSERT_TRUE(LevelToolkit.RequestCloseLevel());
 		EXPECT_EQ(nullptr, Host->GetEditorWorld());
@@ -472,7 +475,7 @@ namespace
 		const std::string Window(Toolkit->GetWindowId());
 		EXPECT_FALSE(LevelToolkit.SaveLevelAs(Target.AssetPath.GetPackagePath()));
 		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Level});
+		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
 		FPackagePath SavedPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedAs", SavedPath));
 		ASSERT_TRUE(LevelToolkit.SaveLevelAs(SavedPath)) << LevelToolkit.GetLastOperationError();
@@ -480,14 +483,21 @@ namespace
 		ASSERT_NE(Level, Saved);
 		ASSERT_NE(nullptr, Saved);
 		EXPECT_EQ(SavedPath, Saved->GetPackage()->GetPackagePathIdentity());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Saved});
-		EXPECT_EQ(Toolkit->GetEditorInstance(), Editors->FindEditorForAsset(Saved, false));
+		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Saved->GetWorld()});
+		EXPECT_EQ(Toolkit->GetEditorInstance(), Editors->FindEditorForAsset(Saved->GetWorld(), false));
 		EXPECT_EQ(nullptr, Editors->FindEditorForAsset(Level, false));
 		EXPECT_EQ(Window, Toolkit->GetWindowId());
 		EXPECT_FALSE(Saved->GetPackage()->IsDirty());
 		const auto* SavedActor = Saved->FindActorByName("SavedActor");
 		ASSERT_NE(nullptr, SavedActor);
 		EXPECT_EQ("Unsaved edit", SavedActor->GetActorLabel());
+
+		auto* Map = Saved->GetWorld();
+		const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Map), "/LevelDiskReload", "RenamedMap"};
+		ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+		EXPECT_EQ(Map->GetPersistentLevel(), Saved);
+		EXPECT_EQ(Saved->FindActorByName("SavedActor"), SavedActor);
+		EXPECT_EQ(CurrentResource(), "/LevelDiskReload/RenamedMap.RenamedMap");
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SaveAsPromotesAnUntitledLevelToAnAsset)
@@ -507,7 +517,7 @@ namespace
 		ASSERT_NE(nullptr, Saved);
 		EXPECT_FALSE(Saved->HasAnyObjectFlags(EObjectFlags::Transient));
 		EXPECT_EQ("FirstSave", Toolkit->GetEditorDisplayName());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Saved});
+		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Saved->GetWorld()});
 		EXPECT_NE(nullptr, Saved->FindActorByName("TransientActor"));
 		EXPECT_TRUE(Toolkit->GetUnsavedChanges().empty());
 	}
@@ -546,7 +556,7 @@ namespace
 		ASSERT_TRUE(Module->InitializeLevelEditor(*Editors, {}, [] {}));
 		const auto Reopened = Module->GetOrCreateLevelEditor(*Editors)->GetToolkit();
 		EXPECT_EQ(&GLevelEditorModeTools(*Host), Modes);
-		EXPECT_EQ(Reopened->GetEditingObjects(), (std::vector<DObject*>{Level}));
+		EXPECT_EQ(Reopened->GetEditingObjects(), (std::vector<DObject*>{World}));
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
 	}
@@ -575,7 +585,7 @@ namespace
 		EXPECT_FALSE(OriginalWorld.IsValid());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_TRUE(Host->GetEditorWorld()->GetCurrentLevel()->HasAnyObjectFlags(EObjectFlags::Transient));
+		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
 		EXPECT_EQ(Prompts, 1);
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.GetPackagePath().ToString()));
@@ -620,7 +630,7 @@ namespace
 		auto* Reloaded = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(Reloaded->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Reloaded->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
-		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Reloaded}));
+		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Reloaded->GetWorld()}));
 	}
 
 	TEST_F(FLevelMapLifecycleTests, FailedLoadReplacesEvenASurvivingWorld)
@@ -633,10 +643,11 @@ namespace
 		EXPECT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		Host->MapChanged.Remove(Handle);
 		EXPECT_NE(Diagnostic.find("teardown interrupted"), std::string::npos);
-		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_NE(OriginalWorld.Get(), Host->GetEditorWorld());
+		if (auto* Retired = OriginalWorld.Get()) EXPECT_TRUE(Retired->IsShutdownRequested());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_TRUE(Host->GetEditorWorld()->GetCurrentLevel()->HasAnyObjectFlags(EObjectFlags::Transient));
+		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
 	}
 

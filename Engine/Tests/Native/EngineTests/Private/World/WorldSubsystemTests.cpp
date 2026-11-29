@@ -1341,7 +1341,7 @@ TEST_F(FWorldSubsystemTests, PlayInitializationExceptionCleansUnpublishedWorldAn
 	Worlds.emplace_back(World);
 	ASSERT_TRUE(World->SetWorldType(EWorldType::Editor));
 	World->InitializeSubsystems();
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "EditorLevel")));
+	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	FWorldSubsystemRegistration Throwing({.Type = FSubsystemProbeA::StaticClass()});
 	TWeakObjectPtr<DWorld> Candidate;
@@ -1379,7 +1379,7 @@ TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWor
 	Worlds.emplace_back(EditorWorld);
 	EditorWorld->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(EditorWorld->InitializeSubsystems());
-	ASSERT_TRUE(EditorWorld->SetCurrentLevel(NewObject<DLevel>(EditorWorld, "EditorLevel")));
+	ASSERT_TRUE(EditorWorld->SetCurrentLevel(EditorWorld->InitializePersistentLevel()));
 	First->SetEditorWorld(EditorWorld);
 	EXPECT_EQ(First->GetEditorWorldContext().World(), EditorWorld);
 	EXPECT_EQ(First->GetEditorWorldContext().WorldType, EWorldType::Editor);
@@ -1741,7 +1741,7 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 		Worlds.emplace_back(World);
 		World->SetWorldType(EWorldType::Editor);
 		ASSERT_NO_THROW(World->InitializeSubsystems());
-		ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "EditorDocumentLevel")));
+		ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
 		Host->SetEditorWorld(World);
 	}
 	auto* Level = First->GetEditorWorld()->GetCurrentLevel();
@@ -1753,7 +1753,7 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 	EXPECT_EQ(Service->GetEditor(), First.Get());
 	auto* OtherWorld = NewObject<DWorld>(First.Get(), "OtherDocumentWorld"); Worlds.emplace_back(OtherWorld);
 	OtherWorld->SetWorldType(EWorldType::EditorPreview); ASSERT_NO_THROW(OtherWorld->InitializeSubsystems());
-	ASSERT_TRUE(OtherWorld->SetCurrentLevel(NewObject<DLevel>(OtherWorld, "OtherDocumentLevel")));
+	ASSERT_TRUE(OtherWorld->SetCurrentLevel(OtherWorld->InitializePersistentLevel()));
 	EXPECT_FALSE(Service->SpawnActor(*OtherWorld->GetCurrentLevel(), AActor::StaticClass(), "ForeignLevel", {}, Context));
 	const auto Pending = First->GetTransactor()->Begin("test", "Grouped host history");
 	ASSERT_GE(Pending, 0);
@@ -1788,7 +1788,7 @@ TEST_F(FWorldSubsystemTests, ActorPreparationCannotPublishAfterItsHostClosesAdmi
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "EditorDocumentLevel")));
+	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	TStrongObjectPtr<DLevel> Level(World->GetCurrentLevel());
 	auto* Service = Host->GetEditorSubsystem<DEditorActorSubsystem>();
@@ -1814,7 +1814,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsSubsystemBeginPlayBefo
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "EditorDocumentLevel")));
+	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	auto* Level = World->GetCurrentLevel();
 	auto* Actor = Level->SpawnActor<ACameraActor>("LifecycleOwner");
@@ -1850,7 +1850,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsWorldShutdownRequestBe
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "EditorDocumentLevel")));
+	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	auto* Level = World->GetCurrentLevel();
 	auto* Actor = Level->SpawnActor<ACameraActor>("ClosingOwner");

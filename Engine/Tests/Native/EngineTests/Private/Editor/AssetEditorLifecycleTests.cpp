@@ -660,17 +660,17 @@ namespace
 
 	TEST_F(FAssetEditorLifecycleTests, StartupLevelObservationRequiresAnActualWorld)
 	{
-		auto* Level = NewObject<DLevel>(Package.Get(), "InitialLevel");
+		auto* World = NewObject<DWorld>(Package.Get(), "InitialLevel");
+		auto* Level = World->GetPersistentLevel();
 		FSoftObjectPath Path;
-		ASSERT_TRUE(FSoftObjectPath::TryCreate(Level->GetObjectPath(), Path));
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(World->GetObjectPath(), Path));
 		FEditorEngineTestAccess::SetInitialLevelPath(*Host, Path);
 		FEditorEngineTestAccess::SetStartupState(*Host, EHostStartupState::Ready);
 		std::string Error;
 		EXPECT_EQ(EHostStartupState::Failed, Host->GetStartupCompletion(Error));
 		EXPECT_FALSE(Error.empty());
-		auto* World = NewObject<DWorld>(Host.Get(), "InitialWorld");
 		World->SetWorldType(EWorldType::Editor);
-		World->InitializeSubsystems();
+		World->InitializeSubsystems(Host.Get());
 		ASSERT_TRUE(World->SetCurrentLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		// Loading succeeded; first-frame presentation remains a separate startup gate.

@@ -1,3 +1,4 @@
+#include "Engine/World.h"
 #include "Settings/ProjectDefaultLevelReferenceStore.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -139,7 +140,7 @@ namespace Durin::LevelEditor
 				.StableId = std::string(StableId),
 				.TargetPath = State.Path,
 				.DisplayRoute = "Configs/Project.yaml:Game.DefaultLevel",
-				.ExpectedClass = DLevel::StaticClass()->GetQualifiedName().ToString(),
+				.ExpectedClass = DWorld::StaticClass()->GetQualifiedName().ToString(),
 				.bCookRoot = true});
 		return {};
 	}
