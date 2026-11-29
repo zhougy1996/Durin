@@ -7,6 +7,10 @@
 #include "Misc/PackageWriter.h"
 namespace Durin::AssetPrivate
 {
+	auto CanonicalizeCookOutput(FByteView Bytes, FByteView BulkBytes,
+		const FPackagePath& Source, const FPackagePath& Output, FByteBuffer& OutBytes, FByteBuffer& OutBulk,
+		const std::map<FPackagePath, std::pair<FSoftObjectPath, const DClass*>>& GeneratedExports)
+		-> std::expected<void, UnifiedError::FError>;
 	inline constexpr std::string_view CookPackageSerializer = "engine-package";
 	inline constexpr uint32 CookPackageSerializerVersion = 4;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT

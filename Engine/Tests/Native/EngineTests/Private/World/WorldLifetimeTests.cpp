@@ -5,6 +5,8 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "Engine/MapChange.h"
+#include "Modules/ModuleManager.h"
+#include "Asset/AssetCompilingManager.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/AssetManager.h"
 #include "AssetRegistry/Catalog.h"
@@ -907,6 +909,72 @@ TEST(FWorldTests, MapChangeCompletionExceptionsDoNotEscapeOrRedeliver)
 	}
 	Host->PreExit();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", FPaths::RootDir() + "Sandbox/Content/", true, false);
+	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
+#if DURIN_WORLD_WATER_TESTS
+	Testing::RegisterMountPointForTests("/Plugins/Water/", FPaths::EngineDir() + "Plugins/Water/Content/", true, false);
+	FModuleManager::Get().LoadModuleChecked("Water");
+#endif
+	ASSERT_TRUE(RefreshAssetRegistry());
+
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>(nullptr, "SingleLevelTravel"));
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	const char* Itinerary[] = {"NewLevel",
+#if DURIN_WORLD_WATER_TESTS
+		"SingleLayerWaterDemo",
+#endif
+		"GrayboxStage15", "NewLevel"};
+	for (const char* Name : Itinerary)
+	{
+		FPackagePath Package;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/Game/Levels/") + Name, Package));
+		FSoftObjectPath Map;
+		const auto Resolved = ResolveLevelPackage(Package, Map);
+		ASSERT_TRUE(Resolved) << Resolved.error().ToString();
+		TStrongObjectPtr<DWorld> Previous(Host->GetWorld());
+		TStrongObjectPtr<AActor> PreviousActor;
+		if (Previous)
+		{
+			PreviousActor = Previous->SpawnActor<AActor>("TravelMarker");
+			ASSERT_TRUE(PreviousActor && Previous->ContainsActor(PreviousActor.Get()));
+		}
+		ASSERT_TRUE(Host->OpenLevel({.Path = Map}));
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+		{
+			FMapChangeTestAccess::Tick(*Host);
+			ProcessAsyncLoading(10, 100);
+			std::this_thread::yield();
+		}
+		const auto Progress = Host->GetMapChangeProgress();
+		ASSERT_TRUE(Progress);
+		ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
+		auto* Current = Host->GetWorld();
+		ASSERT_TRUE(Current && Current != Previous.Get());
+		EXPECT_EQ(Current->GetWorldPartition(), nullptr);
+		EXPECT_TRUE(Current->GetStreamingLevels().empty());
+		ASSERT_EQ(Current->GetLevels().size(), 1u);
+		EXPECT_EQ(Current->GetCurrentLevel(), Current->GetPersistentLevel());
+		EXPECT_EQ(Current->FindActorByName("TravelMarker"), nullptr);
+		if (PreviousActor) EXPECT_FALSE(Current->ContainsActor(PreviousActor.Get()));
+	}
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	Host->PreExit();
+	MarkObjectHierarchyAsGarbage(Host.Get());
+	Host.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)

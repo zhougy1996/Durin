@@ -1,4 +1,5 @@
 #include "Asset/PackageSerialization.h"
+#include "CookOutputInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/RegistryOperations.h"
@@ -74,6 +75,14 @@ namespace Durin
 		FByteBuffer& OutBytes,
 		FByteBuffer& OutBulkBytes) -> std::expected<void, UnifiedError::FError>
 	{
+		return AssetPrivate::CanonicalizeCookOutput(Bytes, BulkBytes, SourcePackagePath, OutputPackagePath, OutBytes, OutBulkBytes, {});
+	}
+
+	auto AssetPrivate::CanonicalizeCookOutput(FByteView Bytes, FByteView BulkBytes, const FPackagePath& SourcePackagePath,
+		const FPackagePath& OutputPackagePath, FByteBuffer& OutBytes, FByteBuffer& OutBulkBytes,
+		const std::map<FPackagePath, std::pair<FSoftObjectPath, const DClass*>>& GeneratedExports)
+		-> std::expected<void, UnifiedError::FError>
+	{
 		OutBytes.clear();
 		OutBulkBytes.clear();
 		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
@@ -114,7 +123,7 @@ namespace Durin
 
 		std::vector<FAssetPackageReferenceMapping> Mappings;
 		auto ResolveReference = [&](const FPackagePath& Path,
-			std::string_view ExpectedClassName, std::string_view Route) -> std::expected<void, Durin::UnifiedError::FError> {
+			std::string_view ExpectedClassName, std::string_view Route, const FSoftObjectPath* ObjectPath = nullptr) -> std::expected<void, Durin::UnifiedError::FError> {
 			DClass* ExpectedClass = nullptr;
 			if (!ExpectedClassName.empty())
 			{
@@ -123,6 +132,13 @@ namespace Durin
 					return Error(Durin::AssetLoadErrors::UnknownClass, std::format(
 						"CookCanonicalizationUnknownExpectedClass: {} expects unavailable class {}.",
 						Route, ExpectedClassName));
+			}
+			if (const auto Export = GeneratedExports.find(Path); Export != GeneratedExports.end())
+			{
+				const auto& [Target, Class] = Export->second;
+				if ((ObjectPath && *ObjectPath != Target) || (ExpectedClass && !Class->IsChildOf(ExpectedClass)))
+					return Error(AssetLoadErrors::TypeMismatch, "Invalid generated export at " + std::string(Route));
+				return {};
 			}
 			const FPackagePathResolveResult Resolution = Durin::ResolvePackagePathForOperation(
 				Path, {.ExpectedClass = ExpectedClass});
@@ -152,7 +168,7 @@ namespace Durin
 		for (const FAssetReferenceEdge& Reference : References)
 		{
 			Result = ResolveReference(Reference.TargetPath.GetPackagePath(), Reference.ExpectedClass,
-				Reference.DisplayRoute);
+				Reference.DisplayRoute, &Reference.TargetPath);
 			if (!Result) return Result;
 		}
 		if (Mappings.empty())

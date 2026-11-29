@@ -1,4 +1,5 @@
 #include "Engine/World.h"
+#include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/StreamableManager.h"
 #include "Asset/Cook.h"
 #include "DObject/StrongObjectPtr.h"
@@ -16,6 +17,10 @@
 #include "Asset/PackageInspection.h"
 #include "Engine/Level.h"
 #include "Actors/CameraActor.h"
+#include "Actors/PlayerStart.h"
+#include "Actors/GameMode.h"
+#include "Actors/Pawn.h"
+#include "DObject/DurinPropertyTypes.h"
 #if DURIN_WITH_EDITOR
 #include "NativeAssetBuildTestSupport.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
@@ -40,6 +45,38 @@ using namespace Durin::RoadNet;
 
 namespace
 {
+	// A persisted actor-to-actor property, registered only in this test executable.
+	class ALinkedMarker final : public APlayerStart
+	{
+	public:
+		using APlayerStart::APlayerStart;
+		TObjectPtr<AActor> Peer;
+		TObjectPtr<AActor> TransientPeer;
+		static auto __DefaultConstructor(const FObjectInitializer& I) -> void { new (I.GetObj()) ALinkedMarker(I); }
+		static auto StaticClassNoRegister() -> DClass*
+		{
+			static DClass* Class = [] {
+				auto* C = new DClass(EC_StaticConstructor, "ALinkedMarker", sizeof(ALinkedMarker), alignof(ALinkedMarker),
+					EObjectFlags::NoFlags, EClassFlags::None, EClassCastFlags::DClass, &InternalConstructor<ALinkedMarker>);
+				C->SetSuperStructBase(APlayerStart::StaticClass());
+				C->Register(DClass::StaticClass, "", "ALinkedMarker");
+				return C;
+			}();
+			return Class;
+		}
+		static auto StaticClass() -> DClass*
+		{
+			using namespace DurinCodeGen;
+			static const auto Property = FObjectPropertyParams::ObjectPtr<AActor>("Peer",
+				EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, Peer), &AActor::StaticClass);
+			static const auto Transient = FObjectPropertyParams::ObjectPtr<AActor>("TransientPeer",
+				EPropertyFlags::Transient, 1, STRUCT_OFFSET_UINT16(ALinkedMarker, TransientPeer), &AActor::StaticClass);
+			static const FPropertyParamsBase* Properties[]{&Property, &Transient};
+			static const FClassParams Params{&StaticClassNoRegister, "ALinkedMarker", "ALinkedMarker", Properties, std::size(Properties)};
+			static DClass* Class = ConstructDClass(Params);
+			return Class;
+		}
+	};
 	auto Definition() -> FDefinition
 	{
 		FRoadNetBuilder Builder;
@@ -266,8 +303,19 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 			ASSERT_NE(Actor->GetRoadNet(), nullptr);
 			EXPECT_FALSE(Actor->GetRoadNet()->HasAnyObjectFlags(EObjectFlags::Standalone));
 			EmbeddedRoadNet = TWeakObjectPtr<DRoadNet>(Actor->GetRoadNet());
+			const auto& Value = Actor->GetRoadNet()->GetDefinition();
+			EXPECT_FALSE(Value.Planet.bRadialUp);
+			EXPECT_EQ(Value.Planet.ReferenceUp, FVector3(0, 0, 1));
+			ASSERT_EQ(Value.Roads.size(), 1u);
+			for (const auto& Node : Value.Nodes) EXPECT_EQ(Node.Position.z, 0.);
+			const auto* Partition = World->GetWorldPartition();
+			ASSERT_NE(Partition, nullptr);
+			ASSERT_EQ(Partition->ActorDescs.size(), 1u);
+			EXPECT_EQ(Partition->ActorDescs.front().Actor.Get(), Actor);
+			EXPECT_TRUE(Partition->ActorDescs.front().ActorId.IsValid());
 			EXPECT_TRUE(ValidateDefinition(Actor->GetRoadNet()->GetDefinition())) << Error;
 		}
+	EXPECT_NE(Cast<APlayerStart>(Level->FindActorByName("PlayerStart")), nullptr);
 	EXPECT_GT(RoadCount, 0);
 	EXPECT_FALSE(Level->GetPackage()->IsDirty());
 	EXPECT_TRUE(World->HasAnyObjectFlags(EObjectFlags::Standalone));
@@ -282,6 +330,237 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 	ASSERT_TRUE(UnloadPackage(Level->GetPackage()));
 	EXPECT_FALSE(WeakLevel.IsValid());
 	EXPECT_FALSE(EmbeddedRoadNet.IsValid());
+}
+
+TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoordinates)
+{
+	Testing::InitializeAssetSystemForTests();
+	const auto Root = Testing::CreateTestFixtureDirectory("WholeActorCells");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Spatial", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Partition = Map->CreateWorldPartition();
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PersistentMarker"));
+	int Id = 0;
+	for (const auto& [Name, X] : std::initializer_list<std::pair<const char*, double>>{
+		{"Negative", -3.}, {"First", 3.}, {"Second", 8.}})
+	{
+		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
+		ASSERT_TRUE(Marker->SetActorLocation({X, 0, 0}));
+		Partition->ActorDescs.push_back({.ActorId = FGuid(1,2,3,++Id), .Actor = Marker,
+			.LocalMin = {-1.,-1.}, .LocalMax = {1.,1.}});
+	}
+	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Result = FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; });
+	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+	EXPECT_EQ(Level->GetActors().size(), 4u);
+	EXPECT_TRUE(Map->GetStreamingLevels().empty());
+	const auto Published = PublishCookContext(Context, Root / "Cook");
+	ASSERT_TRUE(Published) << FormatCookContextPublishError(Published);
+	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
+		FAssetPackageInspection Inspection;
+		FPackagePath Identity;
+		ASSERT_TRUE(FPackagePath::TryCreate("/Game/" + std::filesystem::path(Package).replace_extension().generic_string(), Identity));
+		const auto Inspected = InspectAssetPackage((Root / "Cook/Game" / Package).generic_string(), Identity, Inspection);
+		ASSERT_TRUE(Inspected) << Inspected.error().ToString();
+		std::set<std::string> Markers;
+		for (const auto& Object : Inspection.Objects)
+			if (Object.ClassName == "Durin::APlayerStart") Markers.emplace(Object.ObjectName);
+		EXPECT_EQ(Markers, Expected);
+	};
+	Check("Spatial.dasset", {"PersistentMarker"});
+	Check("Spatial_Cells/Cell_-1_0.dasset", {"Negative"});
+	Check("Spatial_Cells/Cell_0_0.dasset", {"First", "Second"});
+	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
+{
+	Testing::InitializeAssetSystemForTests();
+	const auto Root = Testing::CreateTestFixtureDirectory("PartitionActorReferences");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Linked", Path));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PlayerStart"));
+	auto* Partition = Map->CreateWorldPartition();
+	auto Spatial = [&](const char* Name, int Id, double X) {
+		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
+		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
+		Partition->ActorDescs.push_back({.ActorId = FGuid(1,2,3,Id), .Actor = Actor});
+		return Actor;
+	};
+	auto* A = Spatial("West", 1, 5);
+	auto* B = Spatial("East", 2, 95);
+	auto* C = Spatial("Middle", 3, 55);
+	const auto Cook = Root / "Cook";
+	auto Capture = [&](std::vector<std::string> Expected, bool Publish) {
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		std::vector<std::string> Cells;
+		auto Result = FWorldPartitionCook::Capture(*Map, Context, [&](const FPackagePath& Cell, FXxHash128) {
+			Cells.emplace_back(Cell.GetPackageName());
+			return false;
+		});
+		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+		EXPECT_EQ(Cells, Expected);
+		if (Publish) ASSERT_TRUE(PublishCookContext(Context, Cook));
+	};
+	A->TransientPeer = B;
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_0_0","Cell_1_0","Cell_2_0"}, false));
+	A->Peer = Level->FindActorByName("PlayerStart");
+	{
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Context, [](const FPackagePath&, FXxHash128) { return false; }), std::runtime_error);
+	}
+	A->Peer = B;
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, false));
+	B->Peer = A;
+	ASSERT_TRUE(C->GetRootComponent()->AttachToComponent(B->GetRootComponent(), EAttachmentTransformRule::KeepWorld));
+	std::ranges::reverse(Partition->ActorDescs);
+	ASSERT_NO_FATAL_FAILURE(Capture({"Cell_1_0"}, true));
+	ASSERT_TRUE(UnloadPackage(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	Testing::RegisterMountPointForTests("/Game/", (Cook / "Game").generic_string() + "/");
+	ASSERT_TRUE(Runtime.RestartCooked(Cook));
+	auto* Source = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Source);
+	const auto Copy = DuplicateObject(Source, nullptr, "PartitionRuntime");
+	ASSERT_TRUE(Copy);
+	TStrongObjectPtr<DWorld> Host(*Copy);
+	Host->SetWorldType(EWorldType::Game);
+	Host->InitializeSubsystems();
+	ASSERT_TRUE(Host->SetCurrentLevel(Host->GetPersistentLevel()));
+	Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
+	ASSERT_TRUE(Host->GetDefaultPawn());
+	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);
+	auto* Cell = Cast<DWorldPartitionCell>(Host->GetStreamingLevels().front().Get());
+	ASSERT_TRUE(Cell);
+	EXPECT_EQ(Cell->ActorIds.size(), 3u);
+	EXPECT_EQ(Cell->BoundsMin.x, 5.);
+	EXPECT_EQ(Cell->BoundsMax.x, 95.);
+	auto Visit = [&](double X, bool Visible) {
+		ASSERT_TRUE(Host->GetDefaultPawn()->SetActorLocation({X,0,0}));
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		do {
+			ProcessAsyncLoading();
+			Host->Tick({.DeltaSeconds = 1.f / 60});
+			if (Cell->GetCurrentState() == DLevelStreaming::ECurrentState::FailedToLoad) FAIL() << Cell->GetLastError();
+			if (Visible ? Cell->IsLevelVisible() : !Cell->IsLevelLoaded()) return;
+		} while (std::chrono::steady_clock::now() < Deadline);
+		FAIL() << "Streaming timeout at " << X;
+	};
+	auto CheckLinks = [&]() {
+		auto* Instance = Cell->GetLoadedLevel();
+		ASSERT_TRUE(Instance);
+		auto* West = Instance->FindActorByName("West");
+		auto* East = Instance->FindActorByName("East");
+		auto* Middle = Instance->FindActorByName("Middle");
+		ASSERT_TRUE(West && East && Middle);
+		ASSERT_TRUE(West->IsA(ALinkedMarker::StaticClass()) && East->IsA(ALinkedMarker::StaticClass()));
+		EXPECT_EQ(static_cast<ALinkedMarker*>(West)->Peer.Get(), East);
+		EXPECT_EQ(static_cast<ALinkedMarker*>(East)->Peer.Get(), West);
+		EXPECT_EQ(Middle->GetRootComponent()->GetAttachParent(), East->GetRootComponent());
+	};
+	ASSERT_NO_FATAL_FAILURE(Visit(5, true));
+	ASSERT_NO_FATAL_FAILURE(CheckLinks());
+	TWeakObjectPtr<AActor> OldWest(Cell->GetLoadedLevel()->FindActorByName("West"));
+	TWeakObjectPtr<AActor> OldEast(Cell->GetLoadedLevel()->FindActorByName("East"));
+	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
+	EXPECT_EQ(OldWest.Get(), Cell->GetLoadedLevel()->FindActorByName("West"));
+	ASSERT_NO_FATAL_FAILURE(Visit(150, false));
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(OldWest.IsValid());
+	EXPECT_FALSE(OldEast.IsValid());
+	ASSERT_NO_FATAL_FAILURE(Visit(95, true));
+	ASSERT_NO_FATAL_FAILURE(CheckLinks());
+	Host->CleanupWorld();
+}
+
+TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
+{
+	Testing::InitializeAssetSystemForTests();
+	Testing::FScopedMountRegistryFixture Mounts;
+	FModuleManager::Get().LoadModuleChecked("RoadWeaver");
+	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+	const auto Root = Testing::CreateTestFixtureDirectory("PartitionIncremental");
+	const auto Content = Root / "Content";
+	std::filesystem::copy(Project / "Content", Content, std::filesystem::copy_options::recursive);
+	Testing::RegisterMountPointForTests("/Game/", Content.generic_string() + "/");
+	Testing::RegisterMountPointForTests("/Engine/", (Project.parent_path() / "Engine/Content").generic_string() + "/", true, false);
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FSoftObjectPath Map;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", Map));
+	auto* World = LoadObject<DWorld>(Map);
+	ASSERT_NE(World, nullptr);
+	auto* RoadActor = Cast<ARoadNetActor>(World->GetPersistentLevel()->FindActorByName("RoadNetPreview"));
+	ASSERT_NE(RoadActor, nullptr);
+	auto* Net = RoadActor->GetRoadNet();
+	ASSERT_NE(Net, nullptr);
+	auto Value = Net->GetDefinition();
+	auto& Road = Value.Roads.front();
+	const auto Template = Road.LaneSections.front();
+	Road.LaneSections.clear();
+	double Start = 0.;
+	for (double End : {45., 75., 100.})
+	{
+		auto Section = Template;
+		Section.StartDistanceMeters = Start;
+		Section.EndDistanceMeters = End;
+		for (size_t i = 0; i < Section.Lanes.size(); ++i)
+		{
+			auto& Lane = Section.Lanes[i];
+			Lane.Id = FGuid(0xc011, 0, static_cast<uint32>(End), static_cast<uint32>(i + 1));
+			if (!Road.LaneSections.empty())
+			{
+				auto From = Road.LaneSections.back().Lanes[i].Id;
+				auto To = Lane.Id;
+				if (Lane.Direction == ELaneDirection::AgainstReferenceLine) std::swap(From, To);
+				Road.SectionTransitions.push_back({From, To});
+			}
+		}
+		Road.LaneSections.push_back(std::move(Section));
+		Start = End;
+	}
+
+	std::string Error;
+	std::map<std::string, FXxHash128> Keys;
+	auto Capture = [&](std::vector<std::string>& Misses) {
+		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		const auto Result = FWorldPartitionCook::Capture(*World, Context, [&](const FPackagePath& Path, FXxHash128 Key) {
+			const auto Name = Path.GetPackageName();
+			auto [It, Inserted] = Keys.emplace(std::string(Name), Key);
+			if (!Inserted && It->second == Key) return true;
+			It->second = Key;
+			Misses.emplace_back(Name);
+			return false;
+		});
+		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+		EXPECT_TRUE(World->GetStreamingLevels().empty());
+		EXPECT_TRUE(World->GetPersistentLevel()->ContainsActor(RoadActor));
+	};
+	ASSERT_TRUE(Net->SetDefinition(Value, Error)) << Error;
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	const auto SourceFile = Content / "Levels/L_RoadNet.dasset";
+	std::filesystem::copy_file(SourceFile, Root / "Before.dasset");
+	std::vector<std::string> Misses;
+	ASSERT_NO_FATAL_FAILURE(Capture(Misses));
+	EXPECT_EQ(Misses, (std::vector<std::string>{"Cell_0_0", "Cell_1_0", "Cell_2_0"}));
+	Road.LaneSections[1].Lanes.front().SpeedLimitMetersPerSecond = 8.;
+	ASSERT_TRUE(Net->SetDefinition(Value, Error)) << Error;
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	std::filesystem::copy_file(SourceFile, Root / "After.dasset");
+	Misses.clear();
+	ASSERT_NO_FATAL_FAILURE(Capture(Misses));
+	EXPECT_EQ(Misses, (std::vector<std::string>{"Cell_1_0"}));
+	ASSERT_TRUE(UnloadPackage(World->GetPackage()));
 }
 
 #endif

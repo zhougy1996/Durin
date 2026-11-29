@@ -97,6 +97,7 @@ namespace Durin
 
 		friend class AActor;
 		friend class DWorld;
+		friend class FWorldPartitionCook;
 		friend struct FWorldLevelTestAccess;
 		friend class FTickFunction;
 		friend class FTickRegistry;

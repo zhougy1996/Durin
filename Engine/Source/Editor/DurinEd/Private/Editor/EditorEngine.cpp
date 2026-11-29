@@ -10,6 +10,7 @@
 #include "Toolkits/ToolkitManager.h"
 #include "Tickable.h"
 #include "Editor/EditorEngine.h"
+#include "WorldPartition/WorldPartitionCook.h"
 #include "Editor/EditorStartup.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Notifications/Notification.h"
@@ -692,6 +693,12 @@ namespace Durin
 				Editor.ReleaseRetiredPlaySessions();
 			}
 		} InitializationCleanup{*this, NewPlayWorld};
+		try { FWorldPartitionCook::PreparePlayWorld(*EditorWorld, *NewPlayWorld, EditorToPlayObjects); }
+		catch (const std::exception& Error)
+		{
+			if (OutError) *OutError = Error.what();
+			return false;
+		}
 		NewPlayWorld->InitializeSubsystems(this);
 		if (bShutdownRequested || NewPlayWorld->IsShutdownRequested())
 		{

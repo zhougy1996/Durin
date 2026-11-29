@@ -684,7 +684,9 @@ namespace Durin
 					if (DCameraComponent* Camera = Target->FindComponentByClass<DCameraComponent>()) return Camera;
 				}
 			}
-			if (ACameraActor* Camera = World->GetCurrentLevel()->GetPrimaryCameraActor()) return Camera->GetCameraComponent();
+			for (const auto& Level : World->GetLevels())
+				if (auto* Camera = Level->GetPrimaryCameraActor(); Camera && !Camera->IsBeingDestroyed() && !Camera->IsPendingKill())
+					return Camera->GetCameraComponent();
 		}
 		return nullptr;
 	}

@@ -8,6 +8,9 @@
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "Asset/Cook.h"
+#include "WorldPartition/WorldPartitionCook.h"
+#include "Engine/World.h"
+#include "Serialization/BinaryFormat.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Shader/IShaderBuildModule.h"
 #if DURIN_WITH_EDITOR
@@ -567,7 +570,41 @@ namespace Durin
 							return Finish(ECookRunStatus::Failed, ECookRunError::PrepareInjectedFailure);
 						if (!AuthoredPackage)
 							return Finish(ECookRunStatus::Failed, ECookRunError::MissingPackage);
-						const auto Prepared = Context.AddPackage(Path.ToString(), AuthoredPackage);
+						DWorld* PartitionWorld = nullptr;
+						for (auto* Export : AuthoredPackage->GetTopLevelAssets())
+							if (auto* Candidate = Cast<DWorld>(Export); Candidate && Candidate->GetWorldPartition())
+							{
+								if (PartitionWorld) return PolicyFailure("Multiple partition Worlds in one package.");
+								PartitionWorld = Candidate;
+							}
+						std::map<std::string, std::vector<FCookBuildDependency>> CellInputs;
+						std::vector<FCookSavePlan> ReusedCells;
+						auto TryReuseCell = [&](const FPackagePath& CellPath, FXxHash128 Key) {
+							auto& Local = CellInputs[CellPath.ToString()];
+							Local = Dependencies;
+							// Replace only this owning map's source bytes. Keep target, native
+							// schema, owned bulk and all external dependency identities.
+							auto Source = std::ranges::find_if(Local, [&](const auto& Input) {
+								return Input.Kind == ECookBuildDependencyKind::SourcePackage && Input.LogicalName == Path.ToString();
+							});
+							if (Source == Local.end()) throw std::runtime_error("Missing map source dependency.");
+							FBinaryWriter Writer;
+							Writer.WriteHash128(Key);
+							Source->Value = Writer.TakeBytes();
+							const auto Previous = PriorEntries.find(CellPath.ToString());
+							if (!Inputs.CanReuseOutput(Path) || Previous == PriorEntries.end()) return false;
+							const auto& Hit = *Previous->second;
+							if (Hit.Serializer != "partition-cell" || Hit.SerializerVersion != CookPackageSerializerVersion
+								|| Hit.BuildDependencies != Local) return false;
+							FCookSavePlan Cached;
+							if (!ReadCachedCookPlan(Request, Hit, PreviousManifest,
+								[&] { return CheckInputs().Succeeded(); }, Cached)) return false;
+							Cached.SourcePackagePath = CellPath;
+							ReusedCells.push_back(std::move(Cached));
+							return true;
+						};
+						const auto Prepared = PartitionWorld ? FWorldPartitionCook::Capture(*PartitionWorld, Context, TryReuseCell)
+							: Context.AddPackage(Path.ToString(), AuthoredPackage);
 						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 						if (Prepared.Error.Code == ECookPlanError::Canceled)
 							return Finish(ECookRunStatus::Cancelled, ECookRunError::Cancelled);
@@ -580,7 +617,8 @@ namespace Durin
 							return Finish(ECookRunStatus::Failed, ECookRunError::CaptureInjectedFailure);
 						std::vector<FCookSavePlan> PackagePlans;
 						const auto Captured = Context.TakeSavePlans(PackagePlans);
-						if (!Captured || PackagePlans.size() != 1)
+						if (!Captured || (!PartitionWorld && PackagePlans.size() != 1)
+							|| std::ranges::count(PackagePlans, Path.ToString(), &FCookSavePlan::VirtualPath) != 1)
 						{
 							FCookCaptureResult Failure{.Error = Captured ? ECookCaptureError::PlanCount : ECookCaptureError::Finalization,
 								.Package = Path, .Serializer = std::string(CookPackageSerializer), .ActualPlans = PackagePlans.size()};
@@ -588,18 +626,37 @@ namespace Durin
 							OutResult.CaptureCause = std::make_shared<FCookCaptureResult>(std::move(Failure));
 							return Finish(ECookRunStatus::Failed, ECookRunError::CaptureFailed);
 						}
-						FCookSavePlan Plan = std::move(PackagePlans.front());
-						Plan.InputFingerprint = Fingerprint;
-						Plan.Serializer = CookPackageSerializer;
-						Plan.SerializerVersion = CookPackageSerializerVersion;
-						Plan.BuildProvenance = CookPackageStatusName(ECookPackageStatus::Captured);
-						if (!RetainOutput(Plan.PackageFileSize, Plan.SegmentFileSize)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
-						OutResult.ChangedBytes += Plan.PackageFileSize + Plan.SegmentFileSize;
-						NewState.Entries.push_back(MakeCookStateEntry(Plan));
-						OutResult.Packages.push_back({{}, Path, Plan.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.PackageFileSize, Plan.SegmentFileSize});
-						NewState.Entries.back().BuildDependencies = Dependencies;
-						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
-						Plans.push_back(std::move(Plan));
+						PackagePlans.append_range(std::move(ReusedCells) | std::views::as_rvalue);
+						for (auto& Plan : PackagePlans)
+						{
+							const auto& OutputPath = Plan.SourcePackagePath;
+							if (OutputPath != Path && Catalog.FindExact(OutputPath))
+								return InputFailure({ECookInputStatus::InvalidDependency, "Generated package shadows " + OutputPath.ToString()});
+							if (Plan.bReuseExistingOutput)
+							{
+								const auto& Hit = *PriorEntries.at(Plan.VirtualPath);
+								NewState.Entries.push_back(Hit);
+								OutResult.ReusedBytes += Hit.PackageSize + Hit.SegmentSize;
+								OutResult.Packages.push_back({{}, OutputPath, Hit.Serializer, ECookPackageStatus::CookHit,
+									ECookOperationStage::Capture, Hit.PackageSize, Hit.SegmentSize});
+								Plans.push_back(std::move(Plan));
+								continue;
+							}
+							const bool IsCell = OutputPath != Path;
+							const auto& OutputInputs = IsCell ? CellInputs.at(Plan.VirtualPath) : Dependencies;
+							if (!FingerprintCookBuildDependencies(OutputInputs, Plan.InputFingerprint))
+								return Finish(ECookRunStatus::Failed, ECookRunError::FingerprintFailed);
+							Plan.Serializer = IsCell ? "partition-cell" : PartitionWorld ? "partition-world" : CookPackageSerializer;
+							Plan.SerializerVersion = CookPackageSerializerVersion;
+							Plan.BuildProvenance = CookPackageStatusName(ECookPackageStatus::Captured);
+							if (!RetainOutput(Plan.PackageFileSize, Plan.SegmentFileSize)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
+							OutResult.ChangedBytes += Plan.PackageFileSize + Plan.SegmentFileSize;
+							NewState.Entries.push_back(MakeCookStateEntry(Plan));
+							OutResult.Packages.push_back({{}, OutputPath, Plan.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.PackageFileSize, Plan.SegmentFileSize});
+							NewState.Entries.back().BuildDependencies = OutputInputs;
+							if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
+							Plans.push_back(std::move(Plan));
+						}
 					}
 					NewState.Inputs = Inputs.TakeProjections();
 					// Native runtime programs are needed even when no asset retains them.
@@ -634,6 +691,8 @@ namespace Durin
 		}
 		std::ranges::sort(Plans, {}, &FCookSavePlan::VirtualPath);
 		std::ranges::sort(NewState.Entries, {}, &FCookStateEntry::VirtualPackagePath);
+		if (std::ranges::adjacent_find(Plans, {}, &FCookSavePlan::VirtualPath) != Plans.end())
+			return PolicyFailure("Cook generators produced colliding package paths.");
 		if (Request.bDryRun) return Finish(ECookRunStatus::Succeeded, ECookRunError::None);
 		std::unique_ptr<ICookOutputStore> OwnedStore;
 		if (!OutputStore)

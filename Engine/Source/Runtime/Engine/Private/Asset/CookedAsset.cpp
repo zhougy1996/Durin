@@ -688,6 +688,7 @@ namespace Durin
 	{
 		OutPlans.clear();
 		auto Plans = std::exchange(Packages, {});
+		const auto Exports = std::exchange(GeneratedExports, {});
 		if (!IsValidTarget(TargetPlatform, TargetProfile))
 			return {.Error = {.Code = ECookPlanError::Target, .TargetPlatform = TargetPlatform, .TargetProfile = TargetProfile}};
 		for (FCookSavePlan& Plan : Plans)
@@ -701,12 +702,12 @@ namespace Durin
 					&& !FPackagePath::TryCreateProjectContent(
 						Plan.VirtualPath, PackagePath))
 					return {.Error = {.Code = ECookPlanError::SourceIdentity, .VirtualPath = Plan.VirtualPath}};
-				const auto CanonicalResult = CanonicalizeAssetPackageForCook(
+				const auto CanonicalResult = AssetPrivate::CanonicalizeCookOutput(
 					Plan.PackageBytes, Plan.BulkBytes,
 					Plan.SourcePackagePath.IsValid()
 						? Plan.SourcePackagePath : PackagePath,
 					PackagePath,
-					CanonicalBytes, CanonicalBulkBytes
+					CanonicalBytes, CanonicalBulkBytes, Exports
 				);
 				if (!CanonicalResult)
 					return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Plan.VirtualPath,

@@ -28,7 +28,8 @@ durin_add_native_test(RoadEditorIntegrationTests
 	MODULES roadweaver durin-ed
 	STACKS editor
 	SOURCES Private/RoadEditorIntegrationTests.cpp
-	LIBRARIES RoadWeaver Engine DurinEd
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private/Editor
+	LIBRARIES RoadWeaver Engine DurinEd MeshBuilder AssetForgeBuiltins TextureCompressor
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Qualifies road structural edits through the editor property session and transaction buffer."
 	HEAVY_RUNTIME_RATIONALE "Composes reflected road assets, generated previews and editor transaction history."

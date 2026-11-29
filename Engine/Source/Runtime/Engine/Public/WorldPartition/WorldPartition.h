@@ -1,0 +1,65 @@
+#pragma once
+
+#include "Engine/LevelStreaming.h"
+#include "Engine/Actor.h"
+#include "WorldPartition.gen.h"
+
+namespace Durin
+{
+	struct FWorldPartitionStreamingSource;
+	class AActor;
+	class DWorld;
+
+	// Local bounds select a whole actor's home cell by its center. Fragment providers
+	// may instead contribute geometry to each intersected cell.
+	DSTRUCT()
+	struct FWorldPartitionActorDesc
+	{
+		GENERATED_BODY()
+
+		DPROPERTY()
+		FGuid ActorId;
+		DPROPERTY()
+		TObjectPtr<AActor> Actor;
+		DPROPERTY(Edit)
+		FVector2 LocalMin{0.};
+		DPROPERTY(Edit)
+		FVector2 LocalMax{0.};
+	};
+
+	DCLASS()
+	class DWorldPartition : public DObject
+	{
+		GENERATED_BODY()
+	public:
+		DPROPERTY(Edit)
+		double CellSize = 40.;
+		DPROPERTY(Edit)
+		FVector2 GridOrigin{0., -20.};
+		// Maximum hidden-to-visible cell transitions started per World tick. Zero pauses activation.
+		DPROPERTY(Edit)
+		uint32 MaxCellActivationsPerFrame = 1;
+		DPROPERTY(EditorOnly)
+		std::vector<FWorldPartitionActorDesc> ActorDescs;
+	private:
+		friend class DWorld;
+		uint32 CellActivationsThisFrame = 0;
+	};
+
+	DCLASS()
+	class DWorldPartitionCell : public DLevelStreaming
+	{
+		GENERATED_BODY()
+	public:
+		explicit DWorldPartitionCell(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		DPROPERTY()
+		FVector2 BoundsMin{0.};
+		DPROPERTY()
+		FVector2 BoundsMax{0.};
+		DPROPERTY()
+		std::vector<FGuid> ActorIds;
+		DPROPERTY(Transient)
+		TObjectPtr<DWorld> PlayCellSource;
+		ENGINE_API auto UpdateDemand(std::span<const FWorldPartitionStreamingSource> Sources) -> void;
+	};
+}

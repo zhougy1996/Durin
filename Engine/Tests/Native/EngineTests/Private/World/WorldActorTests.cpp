@@ -4,6 +4,7 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "WorldTestSupport.h"
+#include "Engine/ActorIterator.h"
 #include "DObject/Package.h"
 #include "Engine/ComponentInstanceDataCache.h"
 #include "ScopedSuspendRerunConstructionScripts.h"
@@ -113,6 +114,38 @@ namespace
 	{
 		return {"TestGenerated", Durin::FGuid(0x44555249, 0x4E47454E, 0, Value)};
 	}
+}
+
+TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentLevel)
+{
+	using namespace Durin;
+	auto* World = CreateEmptyWorld();
+	auto* Root = World->InitializePersistentLevel();
+	ASSERT_TRUE(World->SetCurrentLevel(Root));
+	auto* Child = NewObject<DLevel>(World, "StartInstance");
+	FWorldLevelTestAccess::Attach(*World, Child);
+	auto* Start = Child->SpawnActor<APlayerStart>("OnlyStart");
+	ASSERT_TRUE(Start && Start->SetActorLocation({85., 0., 0.}));
+	FActorRange RootStarts(World, {.ActorClass = APlayerStart::StaticClass(), .bRequireCurrentLevel = true});
+	EXPECT_EQ(RootStarts.begin(), RootStarts.end());
+	EXPECT_EQ(World->FindActorByName("OnlyStart"), Start);
+	World->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
+	auto* Controller = World->GetLocalPlayerController();
+	auto* Pawn = World->GetDefaultPawn();
+	ASSERT_TRUE(Pawn && Controller);
+	EXPECT_EQ(Controller->GetLevel(), Root);
+	EXPECT_EQ(Pawn->GetLevel(), Root);
+	EXPECT_EQ(Pawn->GetActorTransform().Translation.x, 85.);
+	ASSERT_TRUE(Start->SetActorLocation({90., 0., 0.}));
+	const auto Restart = World->RestartPlayer();
+	ASSERT_TRUE(Restart) << Restart.Message;
+	EXPECT_EQ(Restart.Pawn->GetLevel(), Root);
+	EXPECT_EQ(Restart.Pawn->GetActorTransform().Translation.x, 90.);
+	EXPECT_EQ(Controller->GetPawn(), Restart.Pawn);
+	World->EndPlay();
+	FWorldLevelTestAccess::Detach(*World, Child);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)

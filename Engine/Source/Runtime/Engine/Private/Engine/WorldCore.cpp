@@ -226,13 +226,18 @@ namespace Durin
 
 	auto DWorld::FindActorByName(FName Name) const -> AActor*
 	{
-		return CurrentLevel ? CurrentLevel->FindActorByName(Name) : nullptr;
+		for (const auto& Level : Levels)
+			if (auto* Actor = Level->FindActorByName(Name); Actor && !Actor->IsPendingKill() && !Actor->IsBeingDestroyed()) return Actor;
+		return nullptr;
 	}
 
-	auto DWorld::GetActors() const -> const std::vector<TObjectPtr<AActor>>&
+	auto DWorld::GetActors() const -> std::vector<TObjectPtr<AActor>>
 	{
-		static const std::vector<TObjectPtr<AActor>> Empty;
-		return CurrentLevel ? CurrentLevel->GetActors() : Empty;
+		std::vector<TObjectPtr<AActor>> Result;
+		for (const auto& Level : Levels)
+			for (const auto& Actor : Level->GetActors())
+				if (Actor && !Actor->IsPendingKill() && !Actor->IsBeingDestroyed()) Result.push_back(Actor);
+		return Result;
 	}
 
 	auto DWorld::SetCurrentLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
@@ -381,13 +386,10 @@ namespace Durin
 		Timers.ClearAllTimersForObject(Actor);
 		for (const auto& Component : Actor->GetComponentsSnapshot())
 			if (Component) Timers.ClearAllTimersForObject(Component.Get());
-		if (CurrentLevel)
-		{
-			const std::vector<TObjectPtr<AActor>> Actors = CurrentLevel->GetActors();
-			for (const TObjectPtr<AActor>& Candidate : Actors)
+		for (const auto& Level : Levels)
+			for (const auto& Candidate : Level->GetActors())
 				if (auto* PlayerController = Cast<APlayerController>(Candidate.Get()))
 					PlayerController->HandleViewTargetDestroyed(Actor);
-		}
 		if (!GameplaySession) return;
 		if (GameplaySession->DefaultPawn.Get() == Actor) GameplaySession->DefaultPawn = nullptr;
 		if (GameplaySession->LocalPlayerController.Get() == Actor) GameplaySession->LocalPlayerController = nullptr;

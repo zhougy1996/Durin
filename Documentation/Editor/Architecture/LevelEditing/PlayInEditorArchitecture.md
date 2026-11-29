@@ -14,6 +14,13 @@ for Play In Editor (PIE). User-facing controls are documented in
 world. Starting Play duplicates the editor World with its PersistentLevel and authored
 actors. References to external assets remain shared. Each World initializes its own services.
 
+For a partitioned World, PIE builds session-owned cell templates from the current
+editor objects before activating the play level. It uses the Cook cell grid,
+dependency groups and fragment providers, so unsaved road edits reach streamed
+fragments. The play PersistentLevel retains the non-spatial actors. Streaming
+sources activate and evict cell instances through the usual World lifecycle.
+Generated fragments have no editor actor mapping for Keep Simulation Changes.
+
 The editor level is detached from the active scene without being destroyed.
 After duplication, PIE reads the same Engine-owned project `Game` settings as
 standalone startup, loads the optional native module, and resolves only the

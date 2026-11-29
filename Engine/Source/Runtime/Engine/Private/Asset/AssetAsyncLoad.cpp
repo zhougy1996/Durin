@@ -317,6 +317,7 @@ namespace Durin
 			for (const auto& Child : State.Children)
 			{
 				if (!Child->IsComplete()) bComplete = false;
+				if (Child->GetState() == EAssetLoadState::Loading) State.State = EAssetLoadState::Loading;
 				if (Result && Child->HasError())
 				{
 					Result = std::unexpected(*Child->GetError());

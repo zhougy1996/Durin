@@ -1,3 +1,15 @@
+#include "EditorEngineTestSupport.h"
+#include "AssetForge/Builtins/StaticMeshImportData.h"
+#include "NativeAssetBuildTestSupport.h"
+#include "NativePackageUnloadTestSupport.h"
+#include "Threading/TaskRuntime.h"
+#include "Misc/UnifiedError.h"
+#include "Misc/FileHelper.h"
+#include "AssetRegistry/Scan.h"
+#include "Asset/PackageSerialization.h"
+#include "Engine/World.h"
+#include "Modules/ModuleManager.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
 #include "NativePropertyControlTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "RoadNet/RoadNetActor.h"
@@ -144,6 +156,81 @@ namespace
 		TStrongObjectPtr<DEditorEngine> Editor;
 		FDefinition Original;
 	};
+
+	TEST(RoadPartitionPIE, UnsavedRoadEditAppearsInStreamedCell)
+	{
+		Testing::InitializeAssetSystemForTests();
+		Testing::FScopedMountRegistryFixture Mounts;
+		InitializeTaskScheduler(2);
+		if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+		FModuleManager::Get().LoadModuleChecked("Engine");
+		AssetForge::Builtins::DStaticMeshImportData::StaticClass();
+		FModuleManager::Get().LoadModuleChecked("RoadWeaver");
+		const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+		const auto Content = Testing::CreateTestFixtureDirectory("RoadPartitionPIE") / "Content";
+		std::filesystem::copy(Project / "Content", Content, std::filesystem::copy_options::recursive);
+		Testing::RegisterMountPointForTests("/Game/", Content.generic_string() + "/");
+		Testing::RegisterMountPointForTests("/Engine/", (Project.parent_path() / "Engine/Content").generic_string() + "/", true, false);
+		ASSERT_TRUE(RefreshAssetRegistry());
+		FSoftObjectPath Path;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", Path));
+		std::optional<UnifiedError::FError> LoadError;
+		auto* World = LoadObject<DWorld>(Path, nullptr, &LoadError);
+		ASSERT_NE(World, nullptr) << (LoadError ? LoadError->ToString() : "");
+		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>(nullptr, "PartitionEditor"));
+		ASSERT_TRUE(Editor->ActivateEditor());
+		World->SetWorldType(EWorldType::Editor);
+		World->InitializeSubsystems(Editor.Get());
+		auto* Level = World->GetPersistentLevel();
+		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
+		auto* Road = Cast<ARoadNetActor>(Level->FindActorByName("RoadNetPreview"));
+		ASSERT_TRUE(Road && Road->GetRoadNet());
+		const auto MapFile = Content / "Levels/L_RoadNet.dasset";
+		const auto Saved = FFileHelper::LoadFileToArray(MapFile);
+		ASSERT_TRUE(Saved);
+		auto* Net = Road->GetRoadNet();
+		auto Definition = Net->GetDefinition();
+		auto& Speed = Definition.Roads.front().LaneSections.front().Lanes.front().SpeedLimitMetersPerSecond;
+		Speed += 3.;
+		std::string Error;
+		ASSERT_TRUE(Net->SetDefinition(Definition, Error)) << Error;
+		ASSERT_TRUE(World->GetPackage()->IsDirty());
+		ASSERT_TRUE(Editor->StartPlaySession(Level, &Error)) << Error;
+		auto* Play = Editor->GetPlayWorld();
+		ASSERT_EQ(Play->GetStreamingLevels().size(), 3u);
+		EXPECT_EQ(Play->GetPersistentLevel()->FindActorByName("RoadNetPreview"), nullptr);
+		struct FSource : IWorldPartitionStreamingSourceProvider
+		{
+			auto GetStreamingSource(FWorldPartitionStreamingSource& Source) const -> bool override
+			{ Source = {"Middle", {60., 0., 0.}}; return true; }
+		} Source;
+		auto* Subsystem = Play->GetSubsystem<DWorldPartitionSubsystem>();
+		ASSERT_TRUE(Subsystem && Subsystem->RegisterStreamingSourceProvider(&Source));
+		for (int Frame = 0; Frame < 8; ++Frame) Play->Tick({.DeltaSeconds = .01f});
+		ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
+		const auto& Middle = Play->GetStreamingLevels()[1];
+		ASSERT_TRUE(Middle->IsLevelVisible()) << Middle->GetLastError();
+		auto* Fragment = Cast<ARoadNetActor>(Middle->GetLoadedLevel()->FindActorByName("RoadNetPreview"));
+		ASSERT_TRUE(Fragment && Fragment->GetRoadNet());
+		EXPECT_EQ(Fragment->GetGenerationState(), "Ready") << Fragment->GetDiagnostic();
+		EXPECT_EQ(Fragment->GetPackage(), Play->GetPackage());
+		const auto& Section = Fragment->GetRoadNet()->GetRoads().front().LaneSections.front();
+		EXPECT_DOUBLE_EQ(Section.EndDistanceMeters, 40.);
+		EXPECT_DOUBLE_EQ(Section.Lanes.front().SpeedLimitMetersPerSecond, Speed);
+		Editor->StopPlaySession();
+		const auto AfterPlay = FFileHelper::LoadFileToArray(MapFile);
+		ASSERT_TRUE(AfterPlay);
+		EXPECT_EQ(*Saved, *AfterPlay);
+		EXPECT_TRUE(World->GetStreamingLevels().empty());
+		EXPECT_EQ(Level->FindActorByName("RoadNetPreview"), Road);
+		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		Editor->PreExit();
+		MarkObjectHierarchyAsGarbage(Editor.Get());
+		Editor.Reset();
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_TRUE(Testing::EnsurePackageNotResident(Path.GetPackagePath(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+	}
 
 	TEST_P(FRoadEditorIntegrationTests, StructuralPropertyCommitUndoRedoRestoresGraphPreviewAndSavedRevision)
 	{

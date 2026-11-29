@@ -1,4 +1,5 @@
 #include "DObject/Archive.h"
+#include "DObject/ObjectGroupDuplication.h"
 
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -1957,7 +1958,7 @@ namespace Durin
 		return Message;
 	}
 
-	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>
+	static auto DuplicateRoots(const FObjectDuplicationParameters& Parameters, std::span<DObject* const> AdditionalRoots) -> std::expected<DObject*, FObjectGraphError>
 	{
 		auto* RootObject = const_cast<DObject*>(Parameters.SourceObject);
 		if (!RootObject)
@@ -1978,22 +1979,34 @@ namespace Durin
 			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly)) GatherInnerTree(Inner);
 		};
 		GatherInnerTree(RootObject);
+		std::unordered_set<DObject*> Roots{RootObject};
+		for (auto* Sibling : AdditionalRoots)
+		{
+			if (!Sibling || Sibling->GetOuter() != RootObject->GetOuter() || Sibling->IsTemplateObject()
+				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || !Roots.insert(Sibling).second)
+				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
+			GatherInnerTree(Sibling);
+		}
 
 		std::unordered_map<DObject*, DObject*> Duplicates;
 		std::unordered_set<DObject*> ClaimedConstructedInners;
 		DObject* DuplicateRoot = nullptr;
-		auto DiscardDuplicates = [&DuplicateRoot]() { MarkObjectHierarchyAsGarbage(DuplicateRoot); };
+		std::vector<FObjectPtr> RootHandles;
+		auto DiscardDuplicates = [&]() {
+			for (const auto& Handle : RootHandles) MarkObjectHierarchyAsGarbage(Handle.Get());
+		};
 		for (DObject* Source : Sources)
 		{
-			DObject* DuplicateOuter = Source == RootObject ? Parameters.DestOuter : Duplicates[Source->GetOuter()];
-			if (Source != RootObject && !DuplicateOuter)
+			const bool IsRoot = Roots.contains(Source);
+			DObject* DuplicateOuter = IsRoot ? Parameters.DestOuter : Duplicates[Source->GetOuter()];
+			if (!IsRoot && !DuplicateOuter)
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::OuterIdentity, .ObjectName = Source->GetObjectPath()});
 			}
 
 			DObject* Duplicate = nullptr;
-			if (Source != RootObject)
+			if (!IsRoot)
 			{
 				// Actor constructors create their default components. Reuse those matching inners
 				// instead of constructing a second component with the same identity.
@@ -2032,6 +2045,7 @@ namespace Durin
 				DObjectForceRegistration(Duplicate);
 			}
 			Duplicates.emplace(Source, Duplicate);
+			if (IsRoot) RootHandles.emplace_back(Duplicate);
 			if (Source == RootObject) DuplicateRoot = Duplicate;
 		}
 
@@ -2199,21 +2213,42 @@ namespace Durin
 		}
 		if (!Parameters.bSkipPostLoad)
 		{
-			const FObjectPtr RootHandle(DuplicateRoot);
+			// Each root's inner tree is contiguous in Sources. Validate the active
+			// root before dispatch in case another root's callback retired it.
+			size_t ActiveRoot = RootHandles.size() - 1;
 			for (auto It = Sources.rbegin(); It != Sources.rend(); ++It)
 			{
-				Duplicates[*It]->PostLoad();
-				// A child callback can retire the preparation before its parent runs PostLoad.
-				if (!RootHandle.IsValid())
+				const auto& Handle = RootHandles[ActiveRoot];
+				if (Handle.IsValid()) Duplicates[*It]->PostLoad();
+				if (!Handle.IsValid())
 				{
-					MarkObjectHierarchyAsGarbage(RootHandle.Get());
+					DiscardDuplicates();
 					return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Duplicate root retired during PostLoad."});
 				}
+				if (ActiveRoot && Roots.contains(*It)) --ActiveRoot;
+			}
+			if (std::ranges::any_of(RootHandles, [](const auto& Root) { return !Root.IsValid(); }))
+			{
+				DiscardDuplicates();
+				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot, .Message = "Sibling root retired during PostLoad."});
 			}
 		}
 		if (Parameters.CreatedObjects)
 			for (const auto& [Source, Copy] : Duplicates) Parameters.CreatedObjects->insert_or_assign(Source, Copy);
 		return DuplicateRoot;
+	}
+
+	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>
+	{
+		return DuplicateRoots(Parameters, {});
+	}
+
+	auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
+		std::unordered_map<DObject*, DObject*>& Copies) -> std::expected<DObject*, FObjectGraphError>
+	{
+		Copies.clear();
+		if (Roots.empty()) return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
+		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies}, Roots.subspan(1));
 	}
 
 	auto DuplicateObject(const DObject* SourceObject, DObject* NewOuter,

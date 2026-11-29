@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-11-29
+Last reviewed: 2026-11-30
 
 A map is a top-level `DWorld` in a `.dasset` package. Its serialized
 `PersistentLevel` points to a `DLevel` named PersistentLevel whose Outer is
@@ -150,6 +150,64 @@ redirector Fix Up is the only transaction that rewrites the setting. Projects
 without a default level start with an empty editor; missing or invalid defaults
 and failed level loads are non-fatal.
 
+## World Partition actor references
+
+Project Cook follows persistent hard object references from registered spatial
+actors and their referenced subobjects. A reference to an actor-owned component
+connects its owning actor. A single directed reference joins both actors into
+one residency group. Chains and cycles share the same group. Transient fields,
+weak pointers and soft paths do not establish residency. A hard edge between a
+spatial actor and an always-loaded actor fails Cook with both object paths.
+
+Durin selects a cell in its flat XY grid using the center of the group's combined
+world bounds. The streaming descriptor covers the full bounds, so either end
+can request the group. A connected actor that normally supplies fragments is
+kept whole to preserve its object identity. Other actors assigned to the same
+cell share that cell's lifetime. Widely separated references can therefore
+increase the resident working set.
+
+Cook copies all whole actors in a cell with one object identity map. Each
+streamed Level instance resolves hard references to its own actors and components.
+Unloading retires the instance together. Reloading creates new objects and
+restores their internal references. Runtime code retaining an observation across
+eviction can use a weak pointer to detect retirement.
+
+## World Partition streaming sources
+
+The World collects a game-thread snapshot of streaming sources once per streaming
+update. The local player controller supplies the possessed pawn's position,
+falling back to its view target. Gameplay code can override
+`IsStreamingSourceEnabled` or turn off `bEnableStreamingSource`.
+
+Attach a `DWorldPartitionStreamingSourceComponent` to an actor for another
+independently movable source. Its position follows the actor. Set `Radius` in
+world units (5 m by default) and `TargetState` to `Loaded` for hidden preloading
+or `Activated` for visibility. The component registers with the owning World's
+`DWorldPartitionSubsystem` and can be enabled or disabled at runtime. Custom
+providers implement `GetStreamingSource` for one source or append multiple
+sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
+`UnregisterStreamingSourceProvider` before destroying a native provider.
+
+A source covers a cell when its XY disk touches the cell's content bounds.
+One activated source makes the cell visible. If only preload sources remain,
+the same Level stays resident and becomes hidden. With no sources in range,
+the World withdraws the load request and retires the instance through normal
+level streaming. Explicit Level Instance placements retain their own targets.
+
+A Cell that loses its last source while loading cancels its own streamable
+handle. Other consumers keep their requests. An already dispatched worker read
+can finish, and the loader checks cancellation before applying its result.
+Returning demand creates a fresh handle. If the package completed between
+World ticks, withdrawal releases its residency and requests collection even
+when the World had not yet created a Level instance.
+
+`DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
+can start their hidden-to-visible transition per World tick. The default is
+one. Zero pauses activation while allowing asynchronous loads, hides and
+unloads to continue. Ready cells advance in streaming-entry order. Repeated
+streaming updates within a tick share its budget. Each activation mounts a
+whole Level, so its cost depends on the actors in the cell.
+
 ## Engine World Contexts
 
 One active editor engine owns the editor session and its services. Editor, PIE
@@ -253,8 +311,8 @@ objects immediately, so dispatch must continue checking for retired objects. The
 A request without a game-mode class starts the ordinary lifecycle only and
 creates no gameplay Actors. A request with a constructible `AGameMode` class
 transactionally creates one game mode, one local `APlayerController`, and one
-default `APawn` through `DLevel`. The first live `APlayerStart` in stable Actor
-order supplies the pawn transform. The World places and possesses the pawn,
+default `APawn` in the attached root. The first live `APlayerStart` in World
+query order supplies the pawn transform, including a start in a visible streamed Level. The World places and possesses the pawn,
 publishes its private gameplay-session roles, and only then dispatches the
 subsystem callbacks followed by the normal forward Actor BeginPlay pass.
 
@@ -267,7 +325,7 @@ uses the same select/place/possess ordering; a failed restart leaves the
 controller alive and unpossessed.
 
 `AController` exclusively owns `Possess` and `UnPossess`. Controller and pawn
-hold reciprocal transient pointers, validate live same-level membership before
+hold reciprocal transient pointers, validate live membership in the same World before
 mutation, detach prior pairs before attaching a transfer, and clear the pair on
 EndPlay, destruction, World stop, and Level replacement. `DLevel::DestroyActor`
 invokes protected `AActor::OnActorDestroyed()` exactly once after accepting
@@ -350,26 +408,24 @@ instance membership exactly once.
 
 ## Actor Iteration
 
-`FActorRange` and `FActorIterator` provide finite, game-thread Actor
-enumeration. A range captures the World's current Level and makes one
-contiguous copy of its `TObjectPtr<AActor>` candidates. Iterator copies share
-that stable candidate state; they never borrow a `std::vector` iterator or
-register a Spawn callback.
+`DWorld::GetActors()` returns a snapshot of live actors in participating Levels.
+The root comes first, followed by visible streaming Levels in placement order.
+Each Level retains its actor order. `DWorld::FindActorByName` returns the first
+live match in that order. For names repeated across instances,
+`DLevel::FindActorByName` resolves the name within a particular Level.
+Loaded-hidden instances remain accessible through their streaming entry.
 
-Before dereference, the iterator filters candidates whose captured World or
-Level is no longer valid, whose Level no longer belongs to the captured World,
-whose structural Level membership changed, or which are destroying or pending
-kill. `FActorIteratorFilter::ActorClass` optionally accepts only Actors whose
-reflected class derives from the requested class without using C++ RTTI.
-`bRequireCurrentLevel` additionally requires the captured Level to remain the
-World's active Level.
+`FActorRange` captures the same World membership. Iterator copies share the
+candidate snapshot and revalidate each actor against live World membership.
+Actors spawned later are excluded. Destroying an actor, hiding its Level or
+replacing the root prevents a stale candidate from being returned.
+`FActorIteratorFilter::ActorClass` selects a reflected class and its subclasses.
+Set `bRequireCurrentLevel` to restrict the range to the current root.
 
-The initial candidate count never changes. Actors spawned after range
-construction are not observed, so iteration terminates even when each visited
-Actor spawns another. Destroying the current or a later candidate is safe; the
-invalid entry is skipped when iteration advances. Replacing the active Level
-invalidates every remaining candidate from the captured Level.
-
-Lifecycle dispatch keeps its explicit forward or reverse snapshots rather than
-routing through this public range, and the per-frame Tick path is not migrated
-to it. Those paths retain their own ordering and performance contracts.
+A controller can possess a pawn or select a camera target in any participating
+Level of its World. On streaming hide or eviction, surviving controllers release
+departing pawns. The local controller can repossess its original live, unclaimed
+default pawn. A departing view target falls back to the possessed pawn. When
+the view target supplies no camera component, the engine checks the primary
+camera of each participating Level in World order. Hidden Levels contribute
+neither query results nor cameras, even while their packages are resident.

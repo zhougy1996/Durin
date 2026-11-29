@@ -4,6 +4,7 @@
 
 #include "Actors/Controller.h"
 #include "Input/InputActions.h"
+#include "WorldPartition/WorldPartitionStreamingSource.h"
 
 #include "PlayerController.gen.h"
 
@@ -13,11 +14,15 @@ namespace Durin
 
 	// Translates raw local-player input and owns the local controller's transient camera target.
 	DCLASS()
-	class APlayerController : public AController
+	class APlayerController : public AController, public IWorldPartitionStreamingSourceProvider
 	{
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit APlayerController(const FObjectInitializer& ObjectInitializer);
+		DPROPERTY(Edit)
+		bool bEnableStreamingSource = true;
+		virtual auto IsStreamingSourceEnabled() const -> bool { return bEnableStreamingSource; }
+		ENGINE_API auto GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool override;
 		ENGINE_API auto SetViewTarget(AActor* Target) -> void;
 		auto GetViewTarget() const -> AActor* { return ViewTarget.Get(); }
 		auto GetInputActions() -> FInputActionEvaluator& { return InputActions; }

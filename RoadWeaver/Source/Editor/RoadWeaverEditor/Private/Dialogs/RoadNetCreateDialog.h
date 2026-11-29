@@ -30,7 +30,7 @@ namespace Durin::RoadNet::Editor
 		::Durin::FImportDialogDestinationModel Destination;
 		FCreateDialogCallbacks Callbacks;
 		std::string SubmissionError;
-		bool bSpherical = true;
+		bool bSpherical = false;
 		double PlanetRadiusMeters = 1000.0;
 		double RoadLengthMeters = 100.0;
 		int32 LanesPerDirection = 1;

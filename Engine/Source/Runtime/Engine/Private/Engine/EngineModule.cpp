@@ -3,6 +3,7 @@
 #include "Shader/GlobalShader.h"
 #include "RHIGlobals.h"
 #include "Collision/CollisionDebugSubsystem.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
 #include "Materials/MaterialParameterCollection.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildSession.h"
@@ -24,6 +25,8 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 			(void)DerivedData::GetBuild();
 #endif
+			WorldPartition = std::make_unique<FWorldSubsystemRegistration>(FSubsystemDescriptor{
+				.Type = DWorldPartitionSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
 			CollisionDebug = std::make_unique<FWorldSubsystemRegistration>(FSubsystemDescriptor{
 				.Type = DCollisionDebugSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
 			MaterialParameterCollections = std::make_unique<FWorldSubsystemRegistration>(FSubsystemDescriptor{
@@ -42,9 +45,11 @@ namespace Durin
 #endif
 			MaterialParameterCollections.reset();
 			CollisionDebug.reset();
+			WorldPartition.reset();
 		}
 	private:
 		FDelegateHandle RHIReleaseResourcesHandle;
+		std::unique_ptr<FWorldSubsystemRegistration> WorldPartition;
 		std::unique_ptr<FWorldSubsystemRegistration> CollisionDebug;
 		std::unique_ptr<FWorldSubsystemRegistration> MaterialParameterCollections;
 	};

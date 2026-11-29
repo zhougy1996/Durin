@@ -12,6 +12,14 @@ namespace Durin
 	{
 	}
 
+	auto APlayerController::GetStreamingSource(FWorldPartitionStreamingSource& OutSource) const -> bool
+	{
+		const AActor* Target = GetPawn() ? static_cast<AActor*>(GetPawn()) : GetViewTarget();
+		if (!IsStreamingSourceEnabled() || !Target) return false;
+		OutSource = {GetFName(), Target->GetActorTransform().Translation};
+		return true;
+	}
+
 	auto APlayerController::SetViewTarget(AActor* Target) -> void
 	{
 		if (!Target)
@@ -22,14 +30,10 @@ namespace Durin
 		if (IsPendingKill() || IsBeingDestroyed()) { DURIN_WARN("The player controller is being destroyed."); return; }
 		if (Target->IsPendingKill() || Target->IsBeingDestroyed()) { DURIN_WARN("The requested view target is being destroyed."); return; }
 		auto* ControllerLevel = Cast<DLevel>(GetOuter());
-		auto* TargetLevel = Cast<DLevel>(Target->GetOuter());
 		DWorld* World = ControllerLevel ? ControllerLevel->GetWorld() : nullptr;
-		if (!ControllerLevel || ControllerLevel != TargetLevel || !World
-			|| World->GetCurrentLevel() != ControllerLevel
-			|| !ControllerLevel->ContainsActor(this)
-			|| !ControllerLevel->ContainsActor(Target))
+		if (!World || !World->ContainsActor(this) || !World->ContainsActor(Target))
 		{
-			DURIN_WARN("The view target must be a live actor in the controller's active World level.");
+			DURIN_WARN("The view target must be a live actor in the controller's active World.");
 			return;
 		}
 		if (World->IsEndingPlay()) { DURIN_WARN("View targets cannot change while the World is ending play."); return; }

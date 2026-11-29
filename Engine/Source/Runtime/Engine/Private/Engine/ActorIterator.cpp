@@ -16,33 +16,44 @@ namespace Durin
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			if (!World) return;
-			Level = World->GetCurrentLevel();
-			if (Level) Candidates = Level->GetActors();
+			const auto& Levels = World->GetLevels();
+			for (size_t L = 0; L < Levels.size(); ++L)
+			{
+				auto* Level = Levels[L].Get();
+				if (Filter.bRequireCurrentLevel && Level != World->GetCurrentLevel()) continue;
+				const auto& Actors = Level->GetActors();
+				for (size_t I = 0; I < Actors.size(); ++I)
+					if (Actors[I] && !Actors[I]->IsPendingKill() && !Actors[I]->IsBeingDestroyed())
+						Candidates.push_back({Actors[I], L, I});
+			}
 		}
 
 		auto IsEligible(size_t CandidateIndex) const -> bool
 		{
 			DWorld* CapturedWorld = World.Get();
-			DLevel* CapturedLevel = Level.Get();
-			if (!CapturedWorld || !CapturedLevel) return false;
-			if (CapturedLevel->GetWorld() != CapturedWorld) return false;
-			if (Filter.bRequireCurrentLevel && CapturedWorld->GetCurrentLevel() != CapturedLevel) return false;
-			if (CandidateIndex >= Candidates.size()) return false;
-
-			AActor* Actor = Candidates[CandidateIndex].Get();
-			if (!Actor
-				|| Actor->IsPendingKill()
-				|| Actor->IsBeingDestroyed()
-				|| Actor->GetOuter() != CapturedLevel)
-			{
-				return false;
-			}
-			return !Filter.ActorClass || Actor->IsA(Filter.ActorClass);
+			if (!CapturedWorld || CandidateIndex >= Candidates.size()) return false;
+			const auto& Candidate = Candidates[CandidateIndex];
+			auto* Actor = Candidate.Actor.Get();
+			if (!Actor || Actor->IsBeingDestroyed() || Actor->IsPendingKill() || (Filter.ActorClass && !Actor->IsA(Filter.ActorClass))) return false;
+			auto* Level = Actor->GetLevel();
+			if (!Level || Level->GetWorld() != CapturedWorld || (Filter.bRequireCurrentLevel && Level != CapturedWorld->GetCurrentLevel())) return false;
+			// Most traversals leave membership unchanged. Validate the captured slots
+			// in constant time and fall back to lookup when a callback reordered them.
+			const auto& Levels = CapturedWorld->GetLevels();
+			const auto& Actors = Level->GetActors();
+			if (Candidate.LevelIndex < Levels.size() && Levels[Candidate.LevelIndex].Get() == Level
+				&& Candidate.ActorIndex < Actors.size() && Actors[Candidate.ActorIndex].Get() == Actor) return true;
+			return CapturedWorld->ContainsActor(Actor);
 		}
 
 		TObjectPtr<DWorld> World;
-		TObjectPtr<DLevel> Level;
-		std::vector<TObjectPtr<AActor>> Candidates;
+		struct FCandidate
+		{
+			TObjectPtr<AActor> Actor;
+			size_t LevelIndex;
+			size_t ActorIndex;
+		};
+		std::vector<FCandidate> Candidates;
 		FActorIteratorFilter Filter;
 	};
 
@@ -63,7 +74,7 @@ namespace Durin
 	{
 		Normalize();
 		check(State && Index < State->Candidates.size());
-		return State->Candidates[Index].Get();
+		return State->Candidates[Index].Actor.Get();
 	}
 
 	auto FActorIterator::operator->() const -> pointer

@@ -79,10 +79,10 @@ namespace Durin
 				return PlayFailure("The game mode selected an invalid default-pawn class.");
 			}
 			APlayerStart* PlayerStart = GameMode->ChoosePlayerStart(*this);
-			if (!PlayerStart || !Level->ContainsActor(PlayerStart))
+			if (!PlayerStart || !ContainsActor(PlayerStart))
 			{
 				Rollback();
-				return PlayFailure("The active level has no valid player start.");
+				return PlayFailure("The World has no active player start.");
 			}
 
 			auto* Controller = Cast<APlayerController>(Level->SpawnActor(ControllerClass, "LocalPlayerController"));
@@ -200,6 +200,7 @@ namespace Durin
 			|| ScaledDelta > std::numeric_limits<float>::max()) return;
 		const float GameplayDelta = static_cast<float>(ScaledDelta);
 		ProcessPendingLevelTransition();
+		if (WorldPartition) WorldPartition->CellActivationsThisFrame = 0;
 		UpdateLevelStreaming();
 		if (!CanDispatchSubsystems()) return;
 		FOperationScope OperationScope(*this, EOperation::Ticking);
@@ -326,8 +327,8 @@ namespace Durin
 		if (!CanConstructObjectOfClass(PawnClass, APawn::StaticClass()))
 			return RestartFailure(EPlayerRestartError::InvalidPawnClass, "The game mode selected an invalid default-pawn class.");
 		APlayerStart* PlayerStart = GameMode->ChoosePlayerStart(*this);
-		if (!PlayerStart || !CurrentLevel->ContainsActor(PlayerStart))
-			return RestartFailure(EPlayerRestartError::MissingPlayerStart, "The active level has no valid player start.");
+		if (!PlayerStart || !ContainsActor(PlayerStart))
+			return RestartFailure(EPlayerRestartError::MissingPlayerStart, "The World has no active player start.");
 		auto* Pawn = Cast<APawn>(SpawnActorInternal(PawnClass, {.Name = "DefaultPawn"}, false));
 		if (!Pawn) return RestartFailure(EPlayerRestartError::PawnSpawnFailed, "Could not spawn the replacement pawn.");
 		GameplaySession->RuntimeActors.emplace_back(Pawn);

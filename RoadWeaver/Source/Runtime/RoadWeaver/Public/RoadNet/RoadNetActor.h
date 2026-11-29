@@ -7,7 +7,7 @@
 #include "RoadNet/RoadSurface.h"
 #include "RoadNetActor.gen.h"
 
-namespace Durin { class DStaticMesh; }
+namespace Durin { class DStaticMesh; class DLevelStreaming; }
 
 namespace Durin::RoadNet
 {
@@ -42,6 +42,7 @@ namespace Durin::RoadNet
 		ROADWEAVER_API auto OnConstruction(const FTransform& Transform) -> void override;
 
 	private:
+		friend class FRoadPartitionFragments;
 		auto BindAsset() -> void;
 		DPROPERTY(Category = "Road", Edit)
 		TObjectPtr<DRoadNet> RoadNet;

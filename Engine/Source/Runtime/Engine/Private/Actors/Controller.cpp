@@ -28,14 +28,10 @@ namespace Durin
 		if (TargetPawn->IsPendingKill() || TargetPawn->IsBeingDestroyed()) { DURIN_WARN("The pawn is being destroyed."); return; }
 
 		auto* ControllerLevel = Cast<DLevel>(GetOuter());
-		auto* PawnLevel = Cast<DLevel>(TargetPawn->GetOuter());
 		DWorld* World = ControllerLevel ? ControllerLevel->GetWorld() : nullptr;
-		if (!ControllerLevel || ControllerLevel != PawnLevel || !World
-			|| World->GetCurrentLevel() != ControllerLevel
-			|| !ControllerLevel->ContainsActor(this)
-			|| !ControllerLevel->ContainsActor(TargetPawn))
+		if (!World || !World->ContainsActor(this) || !World->ContainsActor(TargetPawn))
 		{
-			DURIN_WARN("Controller and pawn must be live actors in the same active World level.");
+			DURIN_WARN("Controller and pawn must be live actors in the same active World.");
 			return;
 		}
 		if (World->IsEndingPlay()) { DURIN_WARN("Possession is unavailable while the World is ending play."); return; }

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Engine/LevelStreaming.h"
+#include "WorldPartition/WorldPartition.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Level.h"
@@ -17,6 +17,7 @@
 namespace Durin
 {
 	class AActor;
+	class DWorldPartition;
 	class APawn;
 	class AGameMode;
 	class APlayerController;
@@ -102,6 +103,8 @@ namespace Durin
 		ENGINE_API explicit DWorld(const FObjectInitializer& ObjectInitializer);
 		~DWorld() override = default;
 		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
+		ENGINE_API auto CreateWorldPartition() -> DWorldPartition*;
+		auto GetWorldPartition() const -> DWorldPartition* { return WorldPartition.Get(); }
 		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
 		ENGINE_API auto UpdateLevelStreaming() -> void;
 		auto GetStreamingLevels() const -> const std::vector<TObjectPtr<DLevelStreaming>>& { return StreamingLevels; }
@@ -143,7 +146,7 @@ namespace Durin
 		ENGINE_API auto DestroyAllActors() -> void;
 		ENGINE_API auto ContainsActor(const AActor* Actor) const -> bool;
 		ENGINE_API auto FindActorByName(FName Name) const -> AActor*;
-		ENGINE_API auto GetActors() const -> const std::vector<TObjectPtr<AActor>>&;
+		ENGINE_API auto GetActors() const -> std::vector<TObjectPtr<AActor>>;
 		// Immediately changes the active Level while stopped. Gameplay code must request a deferred transition instead.
 		ENGINE_API auto SetCurrentLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
 		// Queues one Level change for the next World tick so callbacks cannot invalidate their active lifecycle stack.
@@ -248,6 +251,9 @@ namespace Durin
 		// A world may intentionally have no active level during project transitions.
 		DPROPERTY()
 		TObjectPtr<DLevel> PersistentLevel;
+		DPROPERTY()
+		TObjectPtr<DWorldPartition> WorldPartition;
+		friend class FWorldPartitionCook;
 
 		DPROPERTY(Transient)
 		TObjectPtr<DLevel> CurrentLevel;

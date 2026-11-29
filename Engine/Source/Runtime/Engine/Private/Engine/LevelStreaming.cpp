@@ -1,7 +1,11 @@
 #include "Engine/World.h"
+#include "WorldPartition/WorldPartition.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
+#include "Actors/PlayerController.h"
 #include "WorldOperation.h"
 
 #include "Actors/Controller.h"
+#include "Actors/Pawn.h"
 #include "Components/ActorComponent.h"
 #include "DObject/Archive.h"
 #include "DObject/ObjectLifecycle.h"
@@ -48,6 +52,28 @@ namespace Durin
 		VisibilityRequested = bVisible;
 	}
 
+	auto DWorld::CreateWorldPartition() -> DWorldPartition*
+	{
+		if (!WorldPartition) WorldPartition = NewObject<DWorldPartition>(this, "WorldPartition");
+		return WorldPartition.Get();
+	}
+
+	auto DWorldPartitionCell::UpdateDemand(std::span<const FWorldPartitionStreamingSource> Sources) -> void
+	{
+		bool Loaded = false, Visible = false;
+		for (const auto& Source : Sources)
+		{
+			const FVector2 Position(Source.Location);
+			if (!std::isfinite(Position.x) || !std::isfinite(Position.y) || !std::isfinite(Source.Radius) || Source.Radius < 0.) continue;
+			const auto Delta = Position - glm::clamp(Position, BoundsMin, BoundsMax);
+			if (std::hypot(Delta.x, Delta.y) > Source.Radius) continue;
+			Loaded = true;
+			if (Source.TargetState == EStreamingSourceTargetState::Activated) { Visible = true; break; }
+		}
+		if (Loaded != ShouldBeLoaded()) SetShouldBeLoaded(Loaded);
+		if (Visible != ShouldBeVisible()) SetShouldBeVisible(Visible);
+	}
+
 	auto DWorld::UpdateLevelStreaming() -> void
 	{
 		if (StreamingLevels.empty() || !CurrentLevel || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
@@ -55,9 +81,25 @@ namespace Durin
 		if (PersistentLevel && CurrentLevel != PersistentLevel) return;
 		FOperationScope Scope(*this, EOperation::Streaming);
 		const auto Entries = StreamingLevels;
+		std::vector<FWorldPartitionStreamingSource> Sources;
+		if (WorldPartition)
+		{
+			if (const auto* Subsystem = GetSubsystem<DWorldPartitionSubsystem>()) Subsystem->GetStreamingSources(Sources);
+			else if (const auto* Controller = GetLocalPlayerController()) Controller->GetStreamingSources(Sources);
+		}
 		for (const auto& Entry : Entries)
 		{
 			if (!CanDispatchSubsystems()) break;
+			if (auto* Cell = Cast<DWorldPartitionCell>(Entry.Get()))
+			{
+				Cell->UpdateDemand(Sources);
+				if (WorldPartition && Cell->GetCurrentState() == EState::LoadedNotVisible
+					&& Cell->ShouldBeLoaded() && Cell->ShouldBeVisible())
+				{
+					if (WorldPartition->CellActivationsThisFrame >= WorldPartition->MaxCellActivationsPerFrame) continue;
+					++WorldPartition->CellActivationsThisFrame;
+				}
+			}
 			if (!Entry || (Entry->GetCurrentState() == EState::Unloaded && !Entry->ShouldBeLoaded())) continue;
 			try { AdvanceStreamingLevel(*Entry); }
 			catch (...)
@@ -75,22 +117,27 @@ namespace Durin
 	{
 		if (!Entry.ShouldBeLoaded()) return UnloadStreamingLevel(Entry);
 		if (Entry.State == EState::FailedToLoad) return;
-		if (!Entry.Residency)
+		auto* Cell = Cast<DWorldPartitionCell>(&Entry);
+		auto* Source = Cell ? Cell->PlayCellSource.Get() : nullptr;
+		if (Entry.State == EState::Unloaded)
 		{
 			// Poll only this consumer's current handle. Canceled generations have no callback into the World.
-			Entry.Residency = GetStreamableManager().RequestAsyncLoad(Entry.WorldAsset.ToSoftObjectPath(), {}, DWorld::StaticClass());
+			if (!Source) Entry.Residency = GetStreamableManager().RequestAsyncLoad(Entry.WorldAsset.ToSoftObjectPath(), {}, DWorld::StaticClass());
 			Entry.State = EState::Loading;
 			return;
 		}
 		if (Entry.State == EState::Loading)
 		{
-			if (!Entry.Residency->IsComplete()) return;
-			if (Entry.Residency->HasError()) throw std::runtime_error(Entry.Residency->GetError()->ToString());
-			auto* Source = Cast<DWorld>(Entry.Residency->GetLoadedAsset());
+			if (!Source)
+			{
+				if (!Entry.Residency->IsComplete()) return;
+				if (Entry.Residency->HasError()) throw std::runtime_error(Entry.Residency->GetError()->ToString());
+				Source = Cast<DWorld>(Entry.Residency->GetLoadedAsset());
+			}
 			if (!Source || !Source->GetPersistentLevel()) throw std::runtime_error("Map has no persistent level.");
 			if (Source == this || !Source->GetStreamingLevels().empty()) throw std::runtime_error("Nested streaming maps are unsupported.");
 			static uint64 InstanceSerial = 0;
-			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source,
+			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = WorldType == EWorldType::PIE ? &Entry : nullptr,
 				.DestName = FName(std::format("StreamingWorld_{}", ++InstanceSerial)), .ApplyFlags = EObjectFlags::Transient});
 			if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 			Entry.InstanceWorld = Cast<DWorld>(*Copy);
@@ -164,6 +211,28 @@ namespace Durin
 		};
 		Entry.State = EState::MakingInvisible;
 		RemoveLevelMembership(Level);
+		// Repair surviving controllers before the departing actors receive EndPlay.
+		for (const auto& Candidate : GetActors())
+		{
+			auto* Controller = Cast<AController>(Candidate.Get());
+			if (!Controller) continue;
+			auto* Player = Cast<APlayerController>(Controller);
+			TObjectPtr<AActor> PreviousView = Player ? Player->GetViewTarget() : nullptr;
+			const auto* Pawn = Controller->GetPawn();
+			if (Pawn && Pawn->GetLevel() == Level)
+			{
+				Cleanup([&] { Controller->UnPossess(); });
+				if (!ContainsActor(Candidate.Get())) continue;
+				auto* Default = GetDefaultPawn();
+				if (Player && Player == GetLocalPlayerController() && !Controller->GetPawn() && ContainsActor(Default)
+					&& !Default->GetController() && !Default->IsBeingDestroyed())
+					Cleanup([&] { Player->Possess(Default); });
+				if (!ContainsActor(Candidate.Get())) continue;
+				if (Player && ContainsActor(PreviousView.Get())) Player->SetViewTarget(PreviousView.Get());
+			}
+			if (Player && PreviousView && PreviousView->GetLevel() == Level)
+				Player->SetViewTarget(Player->GetPawn());
+		}
 		const auto Actors = Level->GetActors();
 		for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
 		{
@@ -198,12 +267,15 @@ namespace Durin
 			catch (...) { DURIN_ERROR("Streaming level teardown failed for {}: {}", Entry.GetObjectPath(), DescribeFailure()); }
 		}
 		const bool bWasLoaded = Entry.IsLevelLoaded();
+		// The loader can publish the package before the next World tick creates its Level instance.
+		const bool bHadPackage = Entry.Residency && Entry.Residency->GetLoadedPackage();
 		Entry.LoadedLevel = nullptr;
 		Entry.InstanceWorld = nullptr;
 		if (Entry.Residency) Entry.Residency->CancelHandle();
 		Entry.Residency.reset();
 		Entry.State = EState::Unloaded;
 		if (bWasLoaded) Notify(Entry.OnLevelUnloaded);
+		if ((bWasLoaded || bHadPackage) && Cast<DWorldPartitionCell>(&Entry)) RequestGarbageCollection();
 	}
 
 	auto DWorld::RetireStreamingLevels() -> void

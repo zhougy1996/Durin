@@ -17,7 +17,7 @@ namespace Durin::RoadNet::Editor
 	{
 		Callbacks = std::move(InCallbacks);
 		SubmissionError.clear();
-		bSpherical = true;
+		bSpherical = false;
 		PlanetRadiusMeters = 1000.0;
 		RoadLengthMeters = 100.0;
 		LanesPerDirection = 1;

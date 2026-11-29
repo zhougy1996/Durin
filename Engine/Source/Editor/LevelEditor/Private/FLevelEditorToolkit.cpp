@@ -278,7 +278,7 @@ namespace Durin::LevelEditor
 				&& ResolvedLevelPath != DefaultLevel.ToSoftObjectPath()))
 		{
 			SetError(Resolution
-				? "The selected Level is not the unique top-level Level in its package."
+				? "Select the top-level World asset for this map package."
 				: Resolution.error().ToString());
 			return false;
 		}
@@ -637,7 +637,7 @@ namespace Durin::LevelEditor
 					}
 					if (LevelPath.GetAssetPath() != AssetPath)
 					{
-						OutError = "The selected Level is not the unique top-level Level in its package.";
+						OutError = "Select the top-level World asset for this map package.";
 						return false;
 					}
 					PendingDefaultLevel = std::move(LevelPath);

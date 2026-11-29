@@ -86,7 +86,7 @@ namespace Durin
 		}
 
 		if (LevelCount == 0)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format("The package '{}' requires a top-level World asset. Regenerate legacy Level maps.",
+			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format("The package '{}' requires a top-level World asset.",
 					Resolution.FinalPath.ToString())});
 		if (LevelCount > 1)
 			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPackageType, std::format("The package '{}' contains multiple top-level World assets; a default-level package must contain exactly one.",

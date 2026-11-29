@@ -596,6 +596,9 @@ namespace Durin
 			-> FCookPackagePreparationOptions;
 
 	private:
+		friend class FWorldPartitionCook;
+		// Exact exports supplied by the current generation, including verified cache hits.
+		std::map<FPackagePath, std::pair<FSoftObjectPath, const DClass*>> GeneratedExports;
 		FReadInput ReadInput;
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;

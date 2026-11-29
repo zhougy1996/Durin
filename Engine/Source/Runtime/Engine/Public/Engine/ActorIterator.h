@@ -13,7 +13,7 @@ namespace Durin
 	struct FActorIteratorFilter
 	{
 		DClass* ActorClass = nullptr;
-		bool bRequireCurrentLevel = true;
+		bool bRequireCurrentLevel = false;
 	};
 
 	class FActorRange;

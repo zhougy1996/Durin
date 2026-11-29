@@ -2,10 +2,10 @@
 
 Summary: Keep explicit Level Instances for reusable maps and qualify World Partition cell streaming with a continuous RoadWeaver road.
 
-Last reviewed: 2026-11-29
+Last reviewed: 2026-11-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-11-30
 
 ## Current Status
 
@@ -18,7 +18,7 @@ list. The four checked-in maps need no conversion.
 Root replacement still resets World timers. Streaming detaches one instance at a
 time. Play routing and tick groups now visit the visible levels so a streamed
 sibling continues playing during unload. Actor iteration, name lookup and player
-restart selection remain integration work for Stage 4. The current
+start selection now traverse the active Levels in World order. The current
 contracts are documented in [Level System](../Runtime/World/LevelSystem.md),
 [Tick Scheduling](../Runtime/World/TickScheduling.md) and [PIE](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md).
 
@@ -50,6 +50,84 @@ The same Room package was loaded at two transforms. Hiding and collecting one
 instance preserved the sibling actor, light, physics body and timer. Regression
 coverage passed WorldTests (245), PhysicsSceneTests (86), SandboxGameplayTests
 (15) and RoadSceneIntegrationTests (5). RoadViewportQualificationTests built.
+
+Stage 4 corridor qualification passed on changes to base `8b9afbc99` under
+Win64 Debug. Project Cook captured the host map and three generated cell Worlds.
+The staged Game loaded its default map and possessed a pawn at the new player
+start. Run `RunGame.bat --startup-command=roadweaver.verify-cells` from the
+staged directory to repeat the ten-stop forward and return trip. The command
+checks visible levels, resident packages after Game GC, both ends of every
+loaded fragment, road and lane IDs, boundary-node IDs and +Z up. At the last
+stop all three cells were unloaded. AssetCookTests (39), RoadSceneIntegrationTests
+(6) and RoadEditorIntegrationTests (8) passed.
+
+The engine World Partition now indexes explicitly registered spatial actors and
+generates cell Worlds during project Cook. RoadWeaver supplies the fragment
+payload for its straight planar corridor. On changes to base `afc7af79f`,
+editing one lane's speed limit in the 45–75 m section of a 100 m road rebuilt
+only `Cell_1_0` (40–80 m). Both neighboring cells were Cook hits. An unchanged
+repeat hit all three cells. The host and all three edited cell packages matched
+a clean Cook byte for byte. The packaged qualification map passed all ten
+visibility and package-residency checks, ending with zero cells resident.
+
+Stage 4 dependency grouping on changes to base `eaaa31166` was exercised by
+`RoadSceneIntegration.HardReferencesBundleAcrossCellsAndSurviveStreaming`
+under Win64 Debug. Markers at 5, 55 and 95 m started in three 40 m cells. A
+hard link between the outer markers placed both in `Cell_1_0`. A reverse link
+and a component attachment to the middle marker tested cyclic and transitive
+references. The cooked Game World loaded the cell from both endpoints, retired
+both observed actors after eviction and GC, and resolved the links to the new
+instances on reload. The test also exercises transient and incompatible
+always-loaded references.
+
+Stage 4 streaming sources were verified on changes to base `c2bea1caa` in the
+staged Win64 Debug RoadWeaver Game with `roadweaver.verify-cells`. The player
+at 60 m and a source component at 65 m covered `Cell_1_0`. Moving either to
+150 m left the same Level and road actor visible with its package resident.
+With only a preload source, the same instance became hidden and could activate
+again. Moving both to 150 m unloaded the package and invalidated both weak
+instance handles after Game GC. All ten original corridor stops also passed.
+RoadSceneIntegrationTests (9), WorldTests (245) and SandboxGameplayTests (15)
+passed under Win64 Debug Editor.
+
+Stage 4 cancellation and activation budgets were verified on changes to base
+`93e365332` with four independent launches of the staged Win64 Debug RoadWeaver
+Game using `roadweaver.verify-cells`. The middle cell's cold request reached
+`Loading`. Withdrawing the player cancelled the handle before game-thread
+publication. Immediate return loaded live road geometry with a fresh handle.
+Withdrawal after package publication and before Level instancing also released
+residency. With all three cells preloaded, budgets of one and two produced
+visible masks 1/3/7 and 3/7 on consecutive World ticks. An extra streaming
+update in each tick preserved the mask; zero budget kept all ready cells hidden.
+
+On changes to base `79cbb7fb9`, the staged Win64 Debug RoadWeaver Game
+exercised two visible cells containing distinct actors named `RoadNetPreview`.
+Name lookup, World snapshots and class-filtered iteration (including a range
+captured before hide) agreed on active membership. Hiding the middle cell
+kept the player pawn and restored the persistent camera. Evicting it while its
+guest pawn was possessed returned control to the same persistent pawn and
+controller. GC retired the guest pawn, camera and middle road while the east
+road remained queryable. After the east cell also unloaded, the road count
+was zero and name lookup returned null. The command creates a persistent camera fixture when
+the corridor has no active camera. WorldTests (246), SandboxGameplayTests (15)
+and RoadSceneIntegrationTests (9) passed, including bootstrap and restart from
+a streamed player start with persistent gameplay actors.
+
+On changes to base `963027ab8`, the Win64 Debug Editor regression changed an
+embedded lane speed in the checked-in RoadWeaver map and entered PIE without
+saving. The visible middle cell contained 40 m of ready road geometry and
+the edited speed. Stopping PIE restored the dirty editor map with identical
+on-disk bytes. Two placements of the same Room retained independent actors,
+physics and timers through eviction and collection. Runtime travel committed
+Sandbox NewLevel, SingleLayerWaterDemo, GrayboxStage15 and NewLevel in order.
+Each World exposed only its PersistentLevel and excluded the previous marker.
+The single-level gate covers current World assets in the repository. Top-level
+DLevel packages have no supported reader or migration requirement. WorldTests
+(247), RoadEditorIntegrationTests (9) and RoadSceneIntegrationTests (9)
+passed. A fresh Win64 Debug project Cook published ten packages, including
+three cells. The staged Game completed `roadweaver.verify-cells` with exit
+code zero after the ten corridor stops, overlapping sources, cancellation,
+activation budgets and player/camera fallback checks.
 
 ## Goal
 
@@ -214,23 +292,40 @@ instigator and matching names in East and West do not select a level.
 - Use this data-only corridor prototype to choose the production manifest,
   dependency and eviction contracts. Extend coverage to curved roads, junctions,
   transformed networks, negative coordinates and multiple sources before
-  promoting the generator to the project Cook pipeline.
+  extending the corridor-specific Cook generator to other maps.
 
 ### Stage 4: Integrate World Partition into authoring, Cook and play
 
-- [ ] Keep the persistent World as the authoring document. Index spatial actors
-  by stable IDs and bounds. Record always-loaded content, cell dependencies and
-  explicit Level Instances. Defer the traditional Levels panel.
-- [ ] Integrate deterministic cell generation with project Cook, incremental
-  invalidation, manifest publication and stale-cell removal. Load generated
-  payloads directly; verify independent residency in a staged game after removing
-  access to the authored map packages.
-- [ ] Drive cell demand from gameplay streaming sources. Define overlap,
-  cancellation, activation budgets and seam handoff. Reuse Stage 2 registration,
-  rollback and retirement for cell actors. Keep runtime spawn ownership explicit.
-- [ ] Cover world-wide actor queries, camera/possession fallback and persistent
-  player lifetime across cell eviction. Exercise unsaved PIE edits, two Level
-  Instances of one map, map travel and a legacy single-level map.
-- [ ] Gate: drive the staged RoadWeaver corridor forward and backward, retain
+- [x] Default new RoadWeaver roads to Plane in the creation dialog and author
+  the qualification map on the XY plane with fixed +Z up.
+  Regenerate the embedded road and standalone example as two-lane planar roads.
+  Check the cooked road elevation and up direction on both sides of each cell seam.
+- [x] Keep the persistent World as the authoring document. Index registered
+  spatial actors by stable IDs and bounds. Preserve unregistered actors in the
+  host and authored Level Instance placements alongside generated cells.
+- [x] Group spatial actors connected by persistent hard references. Verify
+  transitive component references, cyclic actor pointers and instance retirement
+  and reload in the cooked runtime.
+- [x] Capture the planar qualification corridor with project Cook. Publish the
+  host manifest and generated cell Worlds together. Project Cook recaptures the
+  host and independently verifies cached cell payloads.
+- [x] Generate deterministic cell Worlds in Engine, publish their manifest and
+  reuse each verified output according to its local content and Cook dependencies.
+  Verify a local road edit against a clean Cook and independent staged residency.
+- [x] Verify stale output retirement. Replacing the partitioned input with a
+  single-level map removed all three cell packages from the output directory
+  and from the next Cook report.
+- [x] Drive cell demand from the local player and registered gameplay streaming
+  source providers. Verify overlapping activated and preload sources, instance
+  continuity, last-source eviction and boundary handoff in the staged Game.
+- [x] Verify last-source cancellation during a dispatched async load, immediate
+  re-entry and withdrawal after package publication but before instancing.
+- [x] Enforce a per-World-tick cell activation count and verify frames with
+  zero, one and two activation slots against three simultaneously ready cells.
+- [x] Qualify World-wide actor queries, camera/possession fallback and persistent
+  player lifetime across Cell hide and eviction in a staged Game.
+- [x] Exercise unsaved RoadWeaver edits in PIE, independent eviction of two
+  Level Instances of one map and travel between checked-in single-level World maps.
+- [x] Gate: drive the staged RoadWeaver corridor forward and backward, retain
   traversable road and lane connections at each boundary, and verify that the
   working set follows the streaming sources as distant cells retire.
