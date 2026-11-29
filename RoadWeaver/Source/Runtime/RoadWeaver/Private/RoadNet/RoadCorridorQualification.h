@@ -75,12 +75,12 @@ namespace Durin::RoadNet
 		constexpr auto Active = EStreamingSourceTargetState::Activated;
 		constexpr auto Loaded = EStreamingSourceTargetState::Loaded;
 		return Check("both", 60, 65, Active, EState::LoadedVisible)
-			&& Check("player only", 60, 150, Active, EState::LoadedVisible)
-			&& Check("probe only", 150, 65, Active, EState::LoadedVisible)
+			&& Check("player only", 60, -30, Active, EState::LoadedVisible)
+			&& Check("probe only", -30, 65, Active, EState::LoadedVisible)
 			&& Check("both with preload", 60, 65, Loaded, EState::LoadedVisible)
-			&& Check("probe only preload", 150, 65, Loaded, EState::LoadedNotVisible)
-			&& Check("probe only active", 150, 65, Active, EState::LoadedVisible)
-			&& Check("neither", 150, 150, Active, EState::Unloaded);
+			&& Check("probe only preload", -30, 65, Loaded, EState::LoadedNotVisible)
+			&& Check("probe only active", -30, 65, Active, EState::LoadedVisible)
+			&& Check("neither", -30, -30, Active, EState::Unloaded);
 	}
 
 	// Runs in the staged development Game after its initial map is ready.
@@ -88,9 +88,9 @@ namespace Durin::RoadNet
 	{
 		auto* World = GEngine->GetWorld();
 		auto* Pawn = World ? World->GetDefaultPawn() : nullptr;
-		if (!Pawn || World->GetStreamingLevels().size() != 3)
+		if (!Pawn || World->GetStreamingLevels().size() < 3)
 		{
-			DURIN_ERROR("RoadWeaver qualification requires the corridor map, three cells and a possessed pawn.");
+			DURIN_ERROR("RoadWeaver qualification requires the three-cell entrance corridor and a possessed pawn.");
 			return 1;
 		}
 		const auto* Host = Cast<ARoadNetActor>(World->GetCurrentLevel()->FindActorByName("RoadNetPreview"));
@@ -101,7 +101,7 @@ namespace Durin::RoadNet
 		std::array<std::optional<FGuid>, 4> BoundaryIds;
 		std::array<std::optional<FGuid>, 2> LaneIds;
 		struct FStop { double X; unsigned Mask; };
-		for (const auto [X, Mask] : std::initializer_list<FStop>{{10,1},{40,3},{65,2},{80,6},{95,4},{80,6},{65,2},{40,3},{10,1},{-20,0}})
+		for (const auto [X, Mask] : std::initializer_list<FStop>{{10,1},{40,3},{65,2},{80,6},{90,4},{80,6},{65,2},{40,3},{10,1},{-20,0}})
 		{
 			FTransform Local;
 			Local.Translation = {X, 0, 0};

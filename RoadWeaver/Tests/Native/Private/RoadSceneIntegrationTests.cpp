@@ -431,8 +431,8 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 	ASSERT_TRUE(Runtime.RestartCooked(Cook));
 	auto* Source = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_TRUE(Source);
-	const auto Copy = DuplicateObject(Source, nullptr, "PartitionRuntime");
-	ASSERT_TRUE(Copy);
+	const auto Copy = DuplicateObject(Source, GetTransientPackage(), "PartitionRuntime");
+	ASSERT_TRUE(Copy) << ToString(Copy.error());
 	TStrongObjectPtr<DWorld> Host(*Copy);
 	Host->SetWorldType(EWorldType::Game);
 	Host->InitializeSubsystems();

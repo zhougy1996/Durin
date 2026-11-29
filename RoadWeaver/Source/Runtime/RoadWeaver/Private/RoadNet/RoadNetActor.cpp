@@ -1,5 +1,6 @@
 #include "RoadNet/RoadPropertyEditValidation.h"
 #include "RoadNet/RoadNetActor.h"
+#include "RoadPreviewIntervals.h"
 
 #include "Components/SplineMeshComponent.h"
 #include "Asset/AssetCompilingManager.h"
@@ -81,7 +82,6 @@ namespace Durin::RoadNet
 	auto ARoadNetActor::OnConstruction(const FTransform& Transform) -> void
 	{
 		BindAsset();
-		std::string OutError;
 		auto Fail = [&](std::string Message) -> void {
 			Alignments.clear();
 			Diagnostic = std::move(Message);
@@ -108,44 +108,9 @@ namespace Durin::RoadNet
 		if (!Bounds || Bounds->Max.x - Bounds->Min.x <= 1.e-6 || Bounds->Max.y - Bounds->Min.y <= 1.e-6)
 			return Fail("Preview mesh CPU data is unavailable or its X/Y extent is degenerate.");
 		std::vector<std::shared_ptr<const FRoadAlignment>> Candidates;
-		struct FSpec { FActorGeneratedComponentKey Key; FSplineMeshParams Params; };
-		std::vector<FSpec> Specs;
-		for (const auto& Road : RoadNet->GetRoads())
-		{
-			std::shared_ptr<const FRoadAlignment> Alignment;
-			if (!FRoadAlignment::Build(Road, RoadNet->GetDefinition().Planet, Alignment, OutError)) return Fail(OutError);
-			FRoadSample Start;
-			if (!Alignment->Sample(0, Start, OutError)) return Fail(OutError);
-			double Left = 0, Right = 0;
-			for (const auto& Extent : Start.Lanes)
-			{
-				Left = std::min(Left, Extent.MinimumMeters);
-				Right = std::max(Right, Extent.MaximumMeters);
-			}
-			for (const auto& Section : Road.LaneSections)
-			{
-				double SectionLeft = 0, SectionRight = 0;
-				for (const auto& Lane : Section.Lanes)
-					if (Lane.Index > 0) SectionRight += Lane.WidthMeters; else SectionLeft -= Lane.WidthMeters;
-				if (std::abs(SectionLeft - Left) > RoadEndpointTolerance || std::abs(SectionRight - Right) > RoadEndpointTolerance)
-					return Fail("P0 preview requires constant left and right road widths across all sections.");
-			}
-			for (const auto& Interval : Alignment->GetIntervals())
-			{
-				auto Params = Interval.Params;
-				Params.SourceForwardMin = Bounds->Min.x;
-				Params.SourceForwardMax = Bounds->Max.x;
-				Params.StartScale.x = Params.EndScale.x = (Right - Left) / (Bounds->Max.y - Bounds->Min.y);
-				Params.StartOffset.x = Params.EndOffset.x = (Right + Left) * 0.5
-					- (Bounds->Max.y + Bounds->Min.y) * 0.5 * Params.StartScale.x;
-				FSplineMeshParams Normalized;
-				const auto Validation = FSplineMeshDeformer::Normalize(Params, Normalized);
-				if (!Validation) return Fail(FormatSplineMeshValidationError(Validation.Error));
-				Specs.push_back({{FName(std::format("Road-{}-{}", Interval.SegmentIndex, Interval.SubdivisionKey)),
-					Road.Id}, Normalized});
-			}
-			Candidates.push_back(std::move(Alignment));
-		}
+		std::vector<FRoadPreviewInterval> Specs;
+		try { BuildRoadPreviewIntervals(*RoadNet, *Bounds, Specs, Candidates); }
+		catch (const std::runtime_error& Error) { return Fail(Error.what()); }
 		std::vector<DSplineMeshComponent*> Components;
 		for (const auto& Spec : Specs)
 		{

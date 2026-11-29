@@ -137,7 +137,7 @@ namespace Durin
 			if (!Source || !Source->GetPersistentLevel()) throw std::runtime_error("Map has no persistent level.");
 			if (Source == this || !Source->GetStreamingLevels().empty()) throw std::runtime_error("Nested streaming maps are unsupported.");
 			static uint64 InstanceSerial = 0;
-			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = WorldType == EWorldType::PIE ? &Entry : nullptr,
+			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = &Entry,
 				.DestName = FName(std::format("StreamingWorld_{}", ++InstanceSerial)), .ApplyFlags = EObjectFlags::Transient});
 			if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 			Entry.InstanceWorld = Cast<DWorld>(*Copy);

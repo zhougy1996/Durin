@@ -35,7 +35,7 @@ namespace Durin::RoadNet
 			EStreamingSourceTargetState MiddleTarget = EStreamingSourceTargetState::Activated;
 			auto GetStreamingSources(std::vector<FWorldPartitionStreamingSource>& Out) const -> bool override
 			{
-				if (EastEnabled) Out.push_back({FName("East"), {95,0,0}});
+				if (EastEnabled) Out.push_back({FName("East"), {90,0,0}});
 				if (MiddleEnabled) Out.push_back({FName("Middle"), {60,0,0}, 5., MiddleTarget});
 				return EastEnabled || MiddleEnabled;
 			}

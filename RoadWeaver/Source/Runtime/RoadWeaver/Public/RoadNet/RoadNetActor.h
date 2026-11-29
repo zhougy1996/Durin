@@ -29,6 +29,9 @@ namespace Durin::RoadNet
 		GENERATED_BODY()
 	public:
 		ROADWEAVER_API explicit ARoadNetActor(const FObjectInitializer& ObjectInitializer);
+		// Stream a pre-sectioned network with its spatial actor bounds.
+		DPROPERTY(Category = "Road", Edit)
+		bool bStreamAsWholeActor = false;
 		ROADWEAVER_API auto SetRoadNet(DRoadNet* Asset) -> void;
 		ROADWEAVER_API auto SetPreviewMesh(DStaticMesh* Mesh) -> void;
 		auto GetRoadNet() const -> DRoadNet* { return RoadNet.Get(); }

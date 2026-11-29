@@ -1,4 +1,10 @@
 #include "EditorEngineTestSupport.h"
+#include "Input/GameInputState.h"
+#include "Components/CameraComponent.h"
+#include "RoadWalk.h"
+#include "Actors/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "StaticMesh/StaticMeshResources.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -29,6 +35,16 @@
 #include "Misc/MountPathTestSupport.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin
+{
+	struct FGameInputStateTestAccess
+	{
+		static void Focus(FGameInputState& Input) { Input.SetEnabled(true); Input.SetFocused(true); }
+		static void Key(FGameInputState& Input, EKey Key, bool Down) { Input.SetKey(Key, Down); }
+		static void Finish(FGameInputState& Input) { Input.FinishGameTick(); }
+	};
+}
 
 namespace
 {
@@ -156,21 +172,31 @@ namespace
 		FDefinition Original;
 	};
 
-	TEST(RoadPartitionPIE, UnsavedRoadEditAppearsInStreamedCell)
+	class RoadPartitionPIE : public testing::Test
 	{
-		Testing::InitializeAssetSystemForTests();
-		Testing::FScopedMountRegistryFixture Mounts;
-		InitializeTaskScheduler(2);
-		if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-		FModuleManager::Get().LoadModuleChecked("Engine");
-		AssetForge::Builtins::DStaticMeshImportData::StaticClass();
-		FModuleManager::Get().LoadModuleChecked("RoadWeaver");
-		const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
-		const auto Content = Testing::CreateTestFixtureDirectory("RoadPartitionPIE") / "Content";
-		std::filesystem::copy(Project / "Content", Content, std::filesystem::copy_options::recursive);
-		Testing::RegisterMountPointForTests("/Game/", Content.generic_string() + "/");
-		Testing::RegisterMountPointForTests("/Engine/", (Project.parent_path() / "Engine/Content").generic_string() + "/", true, false);
-		ASSERT_TRUE(RefreshAssetRegistry());
+	protected:
+		std::optional<Testing::FScopedMountRegistryFixture> Mounts;
+		std::filesystem::path Content;
+		void SetUp() override
+		{
+			Testing::InitializeAssetSystemForTests();
+			Mounts.emplace();
+			InitializeTaskScheduler(2);
+			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+			FModuleManager::Get().LoadModuleChecked("Engine");
+			AssetForge::Builtins::DStaticMeshImportData::StaticClass();
+			FModuleManager::Get().LoadModuleChecked("RoadWeaver");
+			const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+			Content = Testing::CreateTestFixtureDirectory("RoadPartitionPIE") / "Content";
+			std::filesystem::copy(Project / "Content", Content, std::filesystem::copy_options::recursive);
+			Testing::RegisterMountPointForTests("/Game/", Content.generic_string() + "/");
+			Testing::RegisterMountPointForTests("/Engine/", (Project.parent_path() / "Engine/Content").generic_string() + "/", true, false);
+			ASSERT_TRUE(RefreshAssetRegistry());
+		}
+	};
+
+	TEST_F(RoadPartitionPIE, UnsavedRoadEditAppearsInStreamedCell)
+	{
 		FSoftObjectPath Path;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadNet.NewLevel", Path));
 		std::optional<UnifiedError::FError> LoadError;
@@ -224,6 +250,198 @@ namespace
 		EXPECT_TRUE(World->GetStreamingLevels().empty());
 		EXPECT_EQ(Level->FindActorByName("RoadNetPreview"), Road);
 		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		Editor->PreExit();
+		MarkObjectHierarchyAsGarbage(Editor.Get());
+		Editor.Reset();
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_TRUE(Testing::EnsurePackageNotResident(Path.GetPackagePath(), EAssetPackageUnloadPolicy::DiscardUnsaved));
+	}
+
+	TEST_F(RoadPartitionPIE, WalkAcrossCellsAndBackWithKeyboard)
+	{
+		FSoftObjectPath Path;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate("/Game/Levels/L_RoadWalk.L_RoadWalk", Path));
+		auto* World = LoadObject<DWorld>(Path);
+		ASSERT_TRUE(World);
+		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
+		ASSERT_TRUE(Editor->ActivateEditor());
+		World->SetWorldType(EWorldType::Editor);
+		World->InitializeSubsystems(Editor.Get());
+		auto* Level = World->GetPersistentLevel();
+		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
+		std::string Error;
+		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Editor, {.SourceLevel = Level},
+			ARoadWalkGameMode::StaticClass(), &Error)) << Error;
+		auto* Play = Editor->GetPlayWorld();
+		auto* Pawn = Play->GetDefaultPawn();
+		ASSERT_TRUE(Cast<ARoadWalkPawn>(Pawn));
+		ASSERT_EQ(Play->GetLocalPlayerController()->GetViewTarget(), Pawn);
+		auto* Camera = Pawn->FindComponentByClass<DCameraComponent>();
+		ASSERT_TRUE(Camera && Camera == Editor->GetActiveCameraComponent());
+		const auto Initial = Pawn->GetActorTransform().Translation;
+		const auto Eye = Camera->GetWorldLocation();
+		FGameInputState Input;
+		FGameInputStateTestAccess::Focus(Input);
+		auto Tick = [&](int Frames) {
+			for (int I = 0; I < Frames; ++I)
+			{
+				Play->Tick({.DeltaSeconds = 1.f / 30.f, .GameInput = &Input});
+				FGameInputStateTestAccess::Finish(Input);
+			}
+		};
+		auto Walk = [&](EKey Key, int Frames) {
+			FGameInputStateTestAccess::Key(Input, Key, true);
+			Tick(Frames);
+			FGameInputStateTestAccess::Key(Input, Key, false);
+			Tick(5);
+		};
+		// Find the south edge of the entrance grid square in the actual PIE camera submission.
+		auto EntranceOutline = [&]() -> std::optional<FSimpleElementLine> {
+			const auto View = FEditorEngineTestAccess::BuildMainSceneView(*Editor, 800, 600);
+			for (const auto& Element : View.SimpleElements.GetElements())
+				if (const auto* Line = std::get_if<FSimpleElementLine>(&Element.Value);
+					Line && Element.DepthPriorityGroup == ESceneDepthPriorityGroup::Foreground
+					&& glm::distance(Line->Start, FVector3(.2, -19.8, .05)) < .001
+					&& glm::distance(Line->End, FVector3(39.8, -19.8, .05)) < .001)
+					return *Line;
+			return std::nullopt;
+		};
+		Tick(5);
+		auto* Entrance = Play->GetStreamingLevels().front().Get();
+		ASSERT_TRUE(Entrance->IsLevelVisible());
+		const auto VisibleEdge = EntranceOutline();
+		ASSERT_TRUE(VisibleEdge);
+		EXPECT_EQ(VisibleEdge->Color, FVector4f(.1f, 1.f, .2f, 1.f));
+		Play->GetWorldPartition()->bShowPlayCellBounds = false;
+		EXPECT_FALSE(EntranceOutline());
+		Play->GetWorldPartition()->bShowPlayCellBounds = true;
+		Walk(EKey::W, 375);
+		EXPECT_NEAR(Pawn->GetActorTransform().Translation.x - Initial.x, 150., .001);
+		EXPECT_NEAR(Camera->GetWorldLocation().x - Eye.x, 150., .001);
+		EXPECT_FALSE(Entrance->IsLevelLoaded());
+		const auto UnloadedEdge = EntranceOutline();
+		ASSERT_TRUE(UnloadedEdge);
+		EXPECT_EQ(UnloadedEdge->Style.Pattern, ESimpleElementLinePattern::Dashed);
+		EXPECT_EQ(UnloadedEdge->Color, FVector4f(.55f, .55f, .55f, 1.f));
+		Walk(EKey::D, 30);
+		EXPECT_NEAR(Pawn->GetActorTransform().Translation.y - Initial.y, 12., .001);
+		Walk(EKey::A, 30);
+		// Drive the authored bends with the same keyboard path, including the turn back toward -X.
+		auto WalkTo = [&](FVector3 Target) {
+			for (int Frame = 0; Frame < 600; ++Frame)
+			{
+				const auto Delta = Target - Pawn->GetActorTransform().Translation;
+				FGameInputStateTestAccess::Key(Input, EKey::W, Delta.x > .4);
+				FGameInputStateTestAccess::Key(Input, EKey::S, Delta.x < -.4);
+				FGameInputStateTestAccess::Key(Input, EKey::D, Delta.y > .4);
+				FGameInputStateTestAccess::Key(Input, EKey::A, Delta.y < -.4);
+				if (std::max(std::abs(Delta.x), std::abs(Delta.y)) <= .4)
+				{
+					Tick(4);
+					return true;
+				}
+				Tick(1);
+			}
+			return false;
+		};
+		auto* Network = Cast<ARoadNetActor>(Level->FindActorByName("RoadNetPreview"));
+		ASSERT_TRUE(Network && Network->GetRoadNet());
+		ASSERT_EQ(World->GetWorldPartition()->ActorDescs.size(), 1u);
+		ASSERT_EQ(std::ranges::count_if(Level->GetActors(), [](const auto& A) { return Cast<ARoadNetActor>(A.Get()) != nullptr; }), 1);
+		auto Fragment = [](DLevelStreaming* Cell) -> AStaticMeshActor* {
+			return Cell && Cell->IsLevelVisible() ? Cast<AStaticMeshActor>(Cell->GetLoadedLevel()->FindActorByName("RoadNetPreview")) : nullptr;
+		};
+		// Compare the actual rendered LOD's cut vertices in world space, including road width and thickness.
+		auto Seam = [&](DLevelStreaming* Cell, int Axis, double Plane) {
+			std::vector<FVector3> Points;
+			if (auto* Actor = Fragment(Cell))
+			{
+				auto* Mesh = Actor->GetStaticMeshComponent()->GetStaticMesh();
+				if (!Mesh || !Mesh->EnsureRenderDataLoadedBlocking()) { ADD_FAILURE() << "Missing cell render mesh"; return Points; }
+				const auto Transform = Actor->GetActorTransform();
+				for (const auto& Local : Mesh->GetRenderData()->LODResources.front().VertexBuffers.PositionVertexBuffer.GetPositions())
+				{
+					const auto P = Transform.Translation + FVector3(Local) * Transform.Scale3D;
+					if (std::abs(P[Axis] - Plane) < .0001 && std::ranges::none_of(Points,
+						[&](const auto& Existing){ return glm::distance(Existing, P) < .0001; })) Points.push_back(P);
+				}
+			}
+			return Points;
+		};
+		auto SameSeam = [](const auto& A, const auto& B) {
+			return A.size() >= 2 && A.size() == B.size() && std::ranges::all_of(A, [&](const auto& P) {
+				return std::ranges::any_of(B, [&](const auto& Q){ return glm::distance(P, Q) < .0001; });
+			});
+		};
+		// The outbound bend crosses x=160 within row 0; keep watching these same two cells on return.
+		auto FindCell = [&](int X, int Y) -> DWorldPartitionCell* {
+			for (const auto& Entry : Play->GetStreamingLevels())
+				if (auto* Cell = Cast<DWorldPartitionCell>(Entry.Get()); Cell && Cell->PlayGridCoordinate == std::pair{X,Y})
+					return Cell;
+			return nullptr;
+		};
+		auto* Before = FindCell(3, 0);
+		auto* After = FindCell(4, 0);
+		ASSERT_TRUE(Before && After);
+		constexpr double Plane = 160.;
+		std::vector<FVector3> OriginalSeam;
+		FObjectKey AfterIdentity;
+		bool IndependentlyUnloaded = false;
+		std::vector<FVector3> Stations;
+		double RouteLength = 0.;
+		for (const auto& Road : Network->GetRoadNet()->GetRoads())
+		{
+			const auto Curve = Road.ReferenceLine.BuildEvaluationData();
+			ASSERT_TRUE(Curve);
+			const auto Length = Curve->GetLocalLength();
+			RouteLength += Length;
+			const int Steps = static_cast<int>(std::ceil(Length / 3.));
+			for (int Step = 1; Step <= Steps; ++Step)
+			{
+				const auto Position = Curve->EvaluateAtLocalDistance(Length * Step / Steps).Position;
+				ASSERT_TRUE(WalkTo(Position));
+				if (OriginalSeam.empty() && Fragment(Before) && Fragment(After))
+				{
+					OriginalSeam = Seam(Before, 0, Plane);
+					ASSERT_TRUE(SameSeam(OriginalSeam, Seam(After, 0, Plane)));
+					AfterIdentity = FObjectKey(Fragment(After));
+				}
+				if (!IndependentlyUnloaded && !OriginalSeam.empty() && !Before->IsLevelLoaded() && Fragment(After))
+				{
+					EXPECT_EQ(FObjectKey(Fragment(After)), AfterIdentity);
+					EXPECT_TRUE(SameSeam(OriginalSeam, Seam(After, 0, Plane)));
+					IndependentlyUnloaded = true;
+				}
+				Stations.push_back(Position);
+			}
+		}
+		ASSERT_TRUE(IndependentlyUnloaded);
+		ASSERT_FALSE(Before->IsLevelLoaded());
+		ASSERT_FALSE(After->IsLevelLoaded());
+		bool Rejoined = false;
+		EXPECT_GT(RouteLength, 700.);
+		EXPECT_FALSE(Entrance->IsLevelLoaded());
+		for (auto It = Stations.rbegin(); It != Stations.rend(); ++It)
+		{
+			ASSERT_TRUE(WalkTo(*It));
+			if (!Rejoined && Fragment(Before) && Fragment(After))
+			{
+				EXPECT_NE(FObjectKey(Fragment(After)), AfterIdentity);
+				EXPECT_TRUE(SameSeam(OriginalSeam, Seam(Before, 0, Plane)));
+				EXPECT_TRUE(SameSeam(OriginalSeam, Seam(After, 0, Plane)));
+				Rejoined = true;
+			}
+		}
+		EXPECT_TRUE(Rejoined);
+		ASSERT_TRUE(WalkTo(Initial));
+		EXPECT_LT(glm::distance(Pawn->GetActorTransform().Translation, Initial), .6);
+		EXPECT_TRUE(Entrance->IsLevelVisible());
+		const auto ReturnedEdge = EntranceOutline();
+		ASSERT_TRUE(ReturnedEdge);
+		EXPECT_EQ(ReturnedEdge->Color, VisibleEdge->Color);
+		EXPECT_EQ(ReturnedEdge->Style.Pattern, ESimpleElementLinePattern::Solid);
+		Editor->StopPlaySession();
 		Editor->PreExit();
 		MarkObjectHierarchyAsGarbage(Editor.Get());
 		Editor.Reset();

@@ -39,6 +39,9 @@ namespace Durin
 		// Maximum hidden-to-visible cell transitions started per World tick. Zero pauses activation.
 		DPROPERTY(Edit)
 		uint32 MaxCellActivationsPerFrame = 1;
+#if DURIN_WITH_EDITOR
+		bool bShowPlayCellBounds = true;
+#endif
 		DPROPERTY(EditorOnly)
 		std::vector<FWorldPartitionActorDesc> ActorDescs;
 	private:
@@ -58,6 +61,9 @@ namespace Durin
 		FVector2 BoundsMax{0.};
 		DPROPERTY()
 		std::vector<FGuid> ActorIds;
+#if DURIN_WITH_EDITOR
+		std::optional<std::pair<int32, int32>> PlayGridCoordinate;
+#endif
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> PlayCellSource;
 		ENGINE_API auto UpdateDemand(std::span<const FWorldPartitionStreamingSource> Sources) -> void;

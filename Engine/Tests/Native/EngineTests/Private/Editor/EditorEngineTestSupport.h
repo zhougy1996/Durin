@@ -5,6 +5,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Project/Project.h"
+#include "SceneView.h"
 
 namespace Durin
 {
@@ -45,6 +46,9 @@ namespace Durin
 			Testing::InitializeAssetSystemForTests();
 			StartEditorWithInitializedAssets(Editor);
 		}
+
+		static auto BuildMainSceneView(DEditorEngine& Editor, uint32 Width, uint32 Height) -> FSceneView
+		{ return Editor.BuildMainSceneView(Width, Height); }
 
 		static auto SetEditorWorld(DEditorEngine& Editor, DWorld* World) -> void
 		{ Editor.EditorWorld = World; Editor.SetWorld(World); }

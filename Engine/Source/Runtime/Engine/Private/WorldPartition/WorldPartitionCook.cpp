@@ -86,7 +86,7 @@ namespace Durin
 			std::set<FGuid> Ids;
 			std::unordered_map<AActor*, size_t> Actors;
 			std::vector<FGroup> Groups;
-			std::vector<const IWorldPartitionFragmentProvider*> Providers;
+			std::vector<std::optional<FWorldPartitionFragmentSource>> Sources;
 			const double Size = Partition.CellSize;
 			if (!std::isfinite(Size) || Size <= 0.) throw std::runtime_error("Invalid World Partition cell size.");
 			size_t Contributions = 0;
@@ -102,10 +102,11 @@ namespace Durin
 					if (Provider) throw std::runtime_error("Multiple partition providers claim " + Actor->GetObjectPath());
 					Provider = &Candidate;
 				});
-				const auto B = Provider ? Provider->GetWorldBounds(*Actor) : WorldBounds(Desc);
+				auto& Source = Sources.emplace_back();
+				if (Provider) Source = Provider->Prepare(Desc, Partition);
+				const auto B = Source ? Source->Bounds : WorldBounds(Desc);
 				CheckBounds(B);
 				Groups.push_back({Groups.size(), 1, B});
-				Providers.push_back(Provider);
 			}
 			auto Root = [&](size_t I) {
 				while (Groups[I].Parent != I) { Groups[I].Parent = Groups[Groups[I].Parent].Parent; I = Groups[I].Parent; }
@@ -162,7 +163,7 @@ namespace Durin
 				const auto& B = Group.Bounds;
 				// A referenced actor needs one runtime identity, including actors that
 				// would otherwise be represented by independent provider fragments.
-				const auto* Provider = Group.Count == 1 ? Providers[I] : nullptr;
+				const auto* Provider = Group.Count == 1 && Sources[I] ? &*Sources[I] : nullptr;
 				auto First = Provider ? B.Min : .5 * B.Min + .5 * B.Max;
 				auto Last = Provider ? B.Max : First;
 				auto Range = [&](double Min, double Max, double Origin) {
@@ -179,7 +180,11 @@ namespace Durin
 						const FPartitionBounds Intersection = Provider
 							? FPartitionBounds{glm::max(Start, B.Min), glm::min(Start + Size, B.Max)} : B;
 						FWorldPartitionFragment Fragment;
-						if (Provider) Fragment = Provider->Describe(Desc, Intersection);
+						if (Provider)
+						{
+							Fragment = Provider->Describe(Intersection);
+							if (!Fragment.Populate) continue;
+						}
 						Index[{static_cast<int32>(X), static_cast<int32>(Y)}].push_back(
 							{Desc.ActorId, Intersection, std::move(Fragment), Provider ? nullptr : Actor});
 					}
@@ -235,6 +240,7 @@ namespace Durin
 			std::ranges::sort(Items, {}, &FContribution::Id);
 			const auto Leaf = std::format("Cell_{}_{}", Coord.first, Coord.second);
 			auto* Entry = NewObject<DWorldPartitionCell>(&Play, FName(Leaf));
+			Entry->PlayGridCoordinate = Coord;
 			DescribeCell(*Entry, Prefix + "_Cells/" + Leaf, Items);
 			if (!Play.AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Leaf);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");

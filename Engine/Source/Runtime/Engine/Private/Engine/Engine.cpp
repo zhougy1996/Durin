@@ -41,6 +41,48 @@ namespace Durin
 {
 	namespace
 	{
+#if DURIN_WITH_EDITOR
+		void DrawPlayCellBounds(const DWorld& World, FSceneView& View)
+		{
+			const auto* Partition = World.GetWorldPartition();
+			if (World.GetWorldType() != EWorldType::PIE || !Partition || !Partition->bShowPlayCellBounds)
+				return;
+			FViewPrimitiveDrawInterface Draw(View);
+			for (const auto& Entry : World.GetStreamingLevels())
+			{
+				const auto* Cell = Cast<DWorldPartitionCell>(Entry.Get());
+				if (!Cell || !Cell->PlayGridCoordinate) continue;
+				const auto [X, Y] = *Cell->PlayGridCoordinate;
+				const double Size = Partition->CellSize;
+				const FVector2 Min = Partition->GridOrigin + FVector2(X, Y) * Size;
+				const FVector2 Max = Min + Size;
+				const FVector2 Eye(View.ViewLocation);
+				if (glm::distance(Eye, glm::clamp(Eye, Min, Max)) > View.ViewRenderDistance) continue;
+
+				using EState = DLevelStreaming::ECurrentState;
+				FVector4f Color{1.f};
+				FSimpleElementLineStyle Style{.WidthPixels = 2.f};
+				switch (Cell->GetCurrentState())
+				{
+				case EState::Unloaded: Color = {.55f, .55f, .55f, 1.f}; Style.Pattern = ESimpleElementLinePattern::Dashed; break;
+				case EState::Loading: Color = {1.f, .55f, .04f, 1.f}; break;
+				case EState::LoadedNotVisible: Color = {.05f, .65f, 1.f, 1.f}; break;
+				case EState::MakingVisible: Color = {1.f, .95f, .05f, 1.f}; break;
+				case EState::LoadedVisible: Color = {.1f, 1.f, .2f, 1.f}; break;
+				case EState::MakingInvisible: Color = {.75f, .25f, 1.f, 1.f}; break;
+				case EState::FailedToLoad: Color = {1.f, .05f, .05f, 1.f}; break;
+				}
+				// Leave both outlines readable where differently colored cells touch.
+				const double Inset = Size * .005;
+				const std::array<FVector3, 4> Corners{{
+					{Min.x + Inset, Min.y + Inset, .05}, {Max.x - Inset, Min.y + Inset, .05},
+					{Max.x - Inset, Max.y - Inset, .05}, {Min.x + Inset, Max.y - Inset, .05}}};
+				for (size_t I = 0; I < Corners.size(); ++I)
+					Draw.DrawLine(Corners[I], Corners[(I + 1) % Corners.size()], Color,
+						ESceneDepthPriorityGroup::Foreground, Style);
+			}
+		}
+#endif
 		auto ApplyCameraAspectRatio(const DCameraComponent& Camera, uint32 TargetWidth, uint32 TargetHeight, FSceneView& View) -> float
 		{
 			const float TargetAspectRatio = TargetHeight > 0 ? static_cast<float>(TargetWidth) / TargetHeight : 1.0f;
@@ -652,6 +694,9 @@ namespace Durin
 			View.FarClipDistance = Camera->GetFarClip();
 			const auto& Distance = Camera->GetViewDistance();
 			SceneViewProjection::ClampViewDistances(View.FarClipDistance, Distance.FadeStart, Distance.RenderDistance, View.ViewFadeStart, View.ViewRenderDistance);
+#if DURIN_WITH_EDITOR
+			DrawPlayCellBounds(World, View);
+#endif
 		}
 		FViewPrimitiveDrawInterface(View).Seal();
 		return View;
@@ -716,6 +761,9 @@ namespace Durin
 				const FViewDistanceSettings& ViewDistance =
 					CameraComponent->GetViewDistance();
 				SceneViewProjection::ClampViewDistances(OutView.FarClipDistance, ViewDistance.FadeStart, ViewDistance.RenderDistance, OutView.ViewFadeStart, OutView.ViewRenderDistance);
+#if DURIN_WITH_EDITOR
+				if (const auto* World = GetWorld()) DrawPlayCellBounds(*World, OutView);
+#endif
 				FinalizePersistentState();
 				return true;
 			}

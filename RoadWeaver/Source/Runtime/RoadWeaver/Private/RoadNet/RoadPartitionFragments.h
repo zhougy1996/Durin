@@ -8,30 +8,53 @@
 #include "DObject/Class.h"
 #include "Serialization/BinaryFormat.h"
 #include "StaticMesh/StaticMesh.h"
+#include "RoadPartitionSurface.h"
 
 namespace Durin::RoadNet
 {
-	// Produces road geometry for an engine-selected intersection. The qualification
-	// road is straight and aligned to X. Its full width must fit a grid row.
+	// Preserve station and lane identities when a straight road can be cut across its full width.
 	class FRoadPartitionFragments final : public IWorldPartitionFragmentProvider
 	{
 	public:
-		auto Supports(const AActor& Actor) const -> bool override { return Actor.IsA(ARoadNetActor::StaticClass()); }
+		auto Supports(const AActor& Actor) const -> bool override {
+			const auto* Road = Cast<ARoadNetActor>(&Actor);
+			return Road && !Road->bStreamAsWholeActor;
+		}
 
-		auto GetWorldBounds(const AActor& Actor) const -> FPartitionBounds override
+		auto Prepare(const FWorldPartitionActorDesc& Desc, const DWorldPartition& Grid) const -> FWorldPartitionFragmentSource override
 		{
-			const auto& Host = static_cast<const ARoadNetActor&>(Actor);
+			const auto& Host = *static_cast<ARoadNetActor*>(Desc.Actor.Get());
 			const auto* Net = Host.GetRoadNet();
-			if (!Net || !Host.PreviewMesh || Net->GetDefinition().Planet.bRadialUp
-				|| Net->GetRoads().size() != 1 || !Net->GetJunctions().empty())
-				throw std::runtime_error("Road partitioning requires one planar road and preview mesh.");
+			if (!Net || !Host.PreviewMesh || Net->GetDefinition().Planet.bRadialUp)
+				throw std::runtime_error("Partitioned roads require a planar road network and preview mesh.");
+			if (Net->GetRoads().size() == 1 && Net->GetJunctions().empty())
+			{
+				const auto& Points = Net->GetRoads().front().ReferenceLine.GetPoints();
+				const auto Placement = Host.GetActorTransform();
+				if (Points.size() == 2 && Points.front().Position == FVector3(0.) && Points.back().Position.x > 0.
+					&& Points.back().Position.y == 0. && Points.back().Position.z == 0.
+					&& Placement.Rotation == FQuatConstants::Identity && Placement.Scale3D == FVector3(1.))
+				{
+					const auto Curve = Net->GetRoads().front().ReferenceLine.BuildEvaluationData();
+					if (Curve && std::abs(Curve->GetLocalLength() - Points.back().Position.x) <= 1.e-6)
+					{
+						const auto B = GetStraightBounds(Host);
+						if (std::floor((B.Min.y - Grid.GridOrigin.y) / Grid.CellSize)
+							== std::ceil((B.Max.y - Grid.GridOrigin.y) / Grid.CellSize) - 1.)
+							return {B, [&Desc, B](const FPartitionBounds& Cut) { return DescribeStraight(Desc, B, Cut); }};
+					}
+				}
+			}
+			return PrepareRoadSurface(Host, *Host.PreviewMesh);
+		}
+
+	private:
+		static auto GetStraightBounds(const ARoadNetActor& Host) -> FPartitionBounds
+		{
+			const auto* Net = Host.GetRoadNet();
 			const auto& Road = Net->GetRoads().front();
 			const auto& Points = Road.ReferenceLine.GetPoints();
-			const auto Transform = Actor.GetActorTransform();
-			if (Points.size() != 2 || Points.front().Position != FVector3(0.) || Points.back().Position.y != 0.
-				|| Points.back().Position.z != 0. || Points.back().Position.x <= 0.
-				|| Transform.Rotation != FQuatConstants::Identity || Transform.Scale3D != FVector3(1.))
-				throw std::runtime_error("Road fragments require an axis-aligned +X corridor.");
+			const auto Transform = Host.GetActorTransform();
 			std::shared_ptr<const FRoadAlignment> Alignment;
 			FRoadSample Sample;
 			std::string Error;
@@ -47,13 +70,10 @@ namespace Durin::RoadNet
 			return B;
 		}
 
-		auto Describe(const FWorldPartitionActorDesc& Desc, const FPartitionBounds& Intersection) const
-			-> FWorldPartitionFragment override
+		static auto DescribeStraight(const FWorldPartitionActorDesc& Desc, const FPartitionBounds& Bounds, const FPartitionBounds& Intersection)
+			-> FWorldPartitionFragment
 		{
 			const auto& Host = *static_cast<ARoadNetActor*>(Desc.Actor.Get());
-			const auto Bounds = GetWorldBounds(Host);
-			if (Intersection.Min.y != Bounds.Min.y || Intersection.Max.y != Bounds.Max.y)
-				throw std::runtime_error("Lateral road clipping across grid rows is unsupported.");
 			const auto* Net = Host.GetRoadNet();
 			FDefinition Fragment;
 			Fragment.Planet = Net->GetDefinition().Planet;

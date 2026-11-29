@@ -1,4 +1,4 @@
 Game:
-  DefaultLevel: /Game/Levels/L_RoadNet
-  NativeModule: Engine
-  GameModeClass: Durin::AGameMode
+  DefaultLevel: /Game/Levels/L_RoadWalk
+  NativeModule: RoadWeaver
+  GameModeClass: Durin::RoadNet::ARoadWalkGameMode

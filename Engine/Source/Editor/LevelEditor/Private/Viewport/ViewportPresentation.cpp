@@ -304,6 +304,11 @@ namespace Durin::LevelEditor
 					if (DrawToggleRow("World Grid", bShowGrid, Capabilities.bCanEditScene))
 						EditorClient->SetGridVisible(bShowGrid);
 				}
+				if (auto* Play = Context.EditorHost ? Context.EditorHost->GetPlayWorld() : nullptr)
+					if (auto* Partition = Play->GetWorldPartition())
+						DrawToggleRow("World Partition Cells", Partition->bShowPlayCellBounds, true,
+							"Dashed gray: unloaded | Orange: loading | Blue: loaded, hidden | Yellow: activating | "
+							"Green: visible | Purple: hiding | Red: load failed");
 				if (Context.World)
 				{
 					bool bShowCollision = Context.World->IsCollisionDebugDrawEnabled();

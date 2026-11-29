@@ -22,14 +22,20 @@ namespace Durin
 		std::function<void(DLevel&)> Populate;
 	};
 
+	// Prepared once per indexing pass. An empty fragment denotes an unoccupied intersection.
+	struct FWorldPartitionFragmentSource
+	{
+		FPartitionBounds Bounds;
+		std::function<FWorldPartitionFragment(const FPartitionBounds&)> Describe;
+	};
+
 	class IWorldPartitionFragmentProvider : public IModularFeature
 	{
 	public:
 		static constexpr const char* FeatureName = "WorldPartitionFragmentProvider";
 		virtual auto Supports(const AActor& Actor) const -> bool = 0;
-		virtual auto GetWorldBounds(const AActor& Actor) const -> FPartitionBounds = 0;
-		virtual auto Describe(const FWorldPartitionActorDesc& Actor, const FPartitionBounds& Intersection) const
-			-> FWorldPartitionFragment = 0;
+		virtual auto Prepare(const FWorldPartitionActorDesc& Actor, const DWorldPartition& Grid) const
+			-> FWorldPartitionFragmentSource = 0;
 	};
 
 	class FWorldPartitionCook

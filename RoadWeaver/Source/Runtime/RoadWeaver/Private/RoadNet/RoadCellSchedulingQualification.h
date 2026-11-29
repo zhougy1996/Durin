@@ -26,7 +26,7 @@ namespace Durin::RoadNet
 			return {};
 		};
 		auto Withdraw = [&] {
-			if (!Pawn.SetActorLocation({150, 0, 0})) return false;
+			if (!Pawn.SetActorLocation({-30, 0, 0})) return false;
 			World.Tick({.DeltaSeconds = 1.f / 60});
 			if (IsGarbageCollectionRequested()) CollectGarbage(EObjectFlags::NoFlags);
 			return Cell.GetCurrentState() == EState::Unloaded && !Cell.GetLoadedLevel() && !FindResidentPackage(Path);
@@ -76,7 +76,7 @@ namespace Durin::RoadNet
 			EStreamingSourceTargetState Target = EStreamingSourceTargetState::Loaded;
 			auto GetStreamingSource(FWorldPartitionStreamingSource& Out) const -> bool override
 			{
-				Out = {FName("EntireCorridor"), {50, 0, 0}, 100., Target};
+				Out = {FName("EntireCorridor"), {50, 0, 0}, 43., Target};
 				return true;
 			}
 		} Source;
@@ -99,6 +99,11 @@ namespace Durin::RoadNet
 			for (size_t I = 0; I < Entries.size(); ++I)
 			{
 				const auto* Entry = Entries[I].Get();
+				if (I >= 3)
+				{
+					if (Entry->GetCurrentState() != DLevelStreaming::ECurrentState::Unloaded) return false;
+					continue;
+				}
 				if (!Entry->GetLoadedLevel() || !FindResidentPackage(Entry->WorldAsset.ToSoftObjectPath().GetPackagePath())) return false;
 				if (Entry->IsLevelVisible()) VisibleMask |= 1u << I;
 			}
