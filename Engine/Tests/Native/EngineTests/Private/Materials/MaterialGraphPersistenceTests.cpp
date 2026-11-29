@@ -1538,7 +1538,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4WorkingCopyAppliesDomainAndModelAcros
 		{
 			Tests::FTestEditorTransactorOwner Transactions;
 			FMaterialEditingSession Session; std::string Error;
-			ASSERT_TRUE(Session.Initialize(*Source,EMaterialEditCompileMode::Manual,Error,Transactions.Get())) << Error;
+			ASSERT_TRUE(Session.Initialize(*Source,EMaterialEditCompileMode::Manual,Error)) << Error;
 			auto* Draft=Session.GetWorkingMaterial(); ASSERT_TRUE(Draft);
 			EXPECT_EQ(Draft->GetDomain(),OriginalDomain); EXPECT_EQ(Draft->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Session.HasUnappliedChanges());
 			ASSERT_TRUE(MaterialEditing::SetConfiguration(*Draft, Configuration)); EXPECT_TRUE(Session.HasUnappliedChanges());

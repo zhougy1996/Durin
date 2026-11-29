@@ -352,10 +352,6 @@ namespace Durin
 
 	auto FAssetToolsModule::ShutdownModule() -> void
 	{
-		if (GEditor)
-			checkf(GEditor->GetTransactor()
-				->DiscardCustomChangesByModule("AssetTools"),
-				"AssetTools cannot retire while one of its custom changes is active");
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
 			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);

@@ -49,8 +49,6 @@ namespace Durin::MaterialEditor
 	{
 		RetirePreview();
 		if (PreviewPackage.Get()) MarkObjectHierarchyAsGarbage(PreviewPackage.Get());
-		if (WorkingPackage && Transactor.IsValid()) Transactor.Get()->ForgetPackage(*WorkingPackage);
-		if (WorkingPackage) MarkObjectHierarchyAsGarbage(WorkingPackage.Get());
 	}
 
 
@@ -149,7 +147,7 @@ namespace Durin::MaterialEditor
 		}
 		auto Document = std::make_shared<FMaterialFunctionEditingSession>();
 		std::string Error;
-		if (!Document->Initialize(Source, EditorSession.GetEditor() ? EditorSession.GetEditor()->GetTransactor() : nullptr, Error))
+		if (!Document->Initialize(Source, Error))
 		{ SetError(std::move(Error)); return false; }
 		auto* Function = Document->Function();
 		Document->Canvas = std::make_unique<FMaterialGraphCanvas>(*Document->Graph,

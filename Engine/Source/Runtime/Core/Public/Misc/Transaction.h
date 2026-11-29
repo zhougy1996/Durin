@@ -43,7 +43,6 @@ namespace Durin
 		virtual auto ToString() const -> std::string = 0;
 		virtual auto AddReferencedObjects(FReferenceCollector&) -> void {}
 		virtual auto GetAllocatedSize() const -> size_t { return 0; }
-		virtual auto GetOwningModule() const -> std::string_view { return {}; }
 	};
 
 	// Execute applies the stored operation and returns its inverse for the same target.

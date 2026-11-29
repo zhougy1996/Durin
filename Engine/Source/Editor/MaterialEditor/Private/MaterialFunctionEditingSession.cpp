@@ -9,7 +9,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "Misc/MountPaths.h"
-#include "Transactions/Transactor.h"
 
 namespace Durin::MaterialEditor
 {
@@ -27,11 +26,10 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialFunctionEditingSession::Initialize(DMaterialFunction& Original,
-		DTransactor* Transactions, std::string& Error) -> bool
+		std::string& Error) -> bool
 	{
 		if (!Original.GetPackage()) { Error = "A function document requires a source package."; return false; }
 		Source = &Original;
-		Transactor = Transactions;
 		RefreshSourceRevision();
 		const auto Mount = FMountPaths::FindMountForVirtualPath(Original.GetPackage()->GetPackagePath());
 		if (!Mount) { Error = ToString(Mount.error()); return false; }

@@ -1206,10 +1206,6 @@ namespace Durin
 		Toolsets->NamePoolRegistration.Reset();
 		Toolsets->TracyRegistration.Reset();
 		Toolsets.reset();
-		if (GEditor)
-			checkf(GEditor->GetTransactor()
-				->DiscardCustomChangesByModule("ContentBrowser"),
-				"ContentBrowser cannot retire while one of its custom changes is active");
 	}
 
 	auto FMainFrameModule::CreateDefaultMainFrame(

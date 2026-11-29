@@ -7098,7 +7098,7 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 		auto Finalize() -> void override {}
 		auto SnapshotObject(DObject*, std::span<const FProperty* const>) -> void override {}
 		auto StoreUndo(DObject*, std::unique_ptr<FChange>) -> void override { ADD_FAILURE() << "Unexpected command in capture-only recorder."; }
-		auto ContainsPieObjects() const -> std::expected<bool, std::string> override { return std::unexpected("Capture-only test recorder."); }
+		auto ContainsPieObjects() const -> bool override { return false; }
 		int& Captures;
 		DObject* Saved = nullptr;
 	} Recorder(Captures);

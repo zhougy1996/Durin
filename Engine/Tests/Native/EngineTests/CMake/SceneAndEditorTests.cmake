@@ -642,7 +642,7 @@ set_source_files_properties(Private/MCPIntegrationTests.cpp PROPERTIES SKIP_PREC
 durin_add_native_test(EditorHostToolTests
 	KIND feature
 	DOMAINS editor-shell
-	MODULES durin-ed main-frame level-editor
+	MODULES durin-ed main-frame level-editor material-editor asset-tools
 	STACKS editor
 	PRIVATE_SOURCE_OWNER MainFrame
 	PRIVATE_SOURCE_RATIONALE
@@ -656,7 +656,7 @@ durin_add_native_test(EditorHostToolTests
 		${_durin_main_frame_private}/Settings/MainFrameSettings.cpp
 		${_durin_main_frame_private}/AssetCompatibilityWindow.cpp
 		${_durin_main_frame_private}/Widgets/EditorNotificationOverlay.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor MainFrame AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
+	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor MainFrame MaterialEditor AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
 	INCLUDE_DIRECTORIES ${_durin_main_frame_private} ${_durin_level_editor_private}
 	COMPILE_DEFINITIONS MAINFRAME_EXPORTS
 	REQUIRES editor

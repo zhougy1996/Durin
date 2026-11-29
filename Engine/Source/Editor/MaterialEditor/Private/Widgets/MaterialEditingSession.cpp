@@ -8,7 +8,6 @@
 #include "CoreGlobals.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
-#include "Transactions/Transactor.h"
 #include "Misc/MountPaths.h"
 
 namespace Durin::MaterialEditor
@@ -30,13 +29,10 @@ namespace Durin::MaterialEditor
 	{
 		if (Working && WorkingChangeHandle.IsValid()) Working->GetGraphChanges().Unsubscribe(WorkingChangeHandle);
 		if (Working) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Working);
-		if (WorkingPackage && Transactor.IsValid()) Transactor->ForgetPackage(*WorkingPackage);
-		if (Working) MarkAsGarbage(Working.Get());
-		if (WorkingPackage) MarkAsGarbage(WorkingPackage.Get());
 	}
 
 	auto FMaterialEditingSession::Initialize(DMaterial& InSource,
-		EMaterialEditCompileMode Mode, std::string& Error, DTransactor* InTransactor) -> bool
+		EMaterialEditCompileMode Mode, std::string& Error) -> bool
 	{
 		if (Working || !InSource.GetPackage())
 		{
@@ -44,7 +40,6 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		Source = &InSource;
-		Transactor = InTransactor;
 		SourceRevision = Source->GetGraphChanges().GetEditRevision();
 		FPackagePath Path;
 		const auto Mount = FMountPaths::FindMountForVirtualPath(Source->GetPackage()->GetPackagePath());

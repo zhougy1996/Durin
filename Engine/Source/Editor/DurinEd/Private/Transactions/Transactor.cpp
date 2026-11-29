@@ -94,28 +94,7 @@ namespace Durin
 			Total += Value;
 			return true;
 		}
-		class FPieCollector final : public FReferenceCollector
-		{
-		public:
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				auto* Package = Cast<DPackage>(Object);
-				if (!Package && Object) Package = Object->GetPackage();
-				bFound |= Package && Package->IsPlayInEditor();
-			}
-			bool bFound = false;
-		};
-		auto InspectPieReferences(FTransaction& Source) -> std::expected<bool, std::string>
-		{
-			try
-			{
-				FPieCollector Collector;
-				Source.AddReferencedObjects(Collector);
-				return Collector.bFound;
-			}
-			catch (const std::exception& Error) { return std::unexpected(std::format("PIE inspection failed: {}", Error.what())); }
-			catch (...) { return std::unexpected("PIE inspection failed."); }
-		}
+
 	}
 
 	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change)
@@ -126,6 +105,25 @@ namespace Durin
 	{
 		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data)) return Whole->GetTarget();
 		return std::get<FCommandRecord>(Data).Target;
+	}
+
+	auto FTransaction::FObjectRecord::ContainsPieObject() const -> bool
+	{
+		auto InPiePackage = [](const FPersistentObjectRef& Reference) {
+			auto* Object = Reference.Get();
+			auto* Package = Object ? Object->GetPackage() : nullptr;
+			return Package && Package->IsPlayInEditor();
+		};
+		if (InPiePackage(GetTarget())) return true;
+		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data))
+		{
+			for (const auto* Side : {&Whole->SerializedObject, &Whole->SerializedObjectFlip})
+			{
+				if (*Side && std::ranges::any_of((**Side).Observation.SerializedObject->ReferencedObjects, InPiePackage))
+					return true;
+			}
+		}
+		return false;
 	}
 
 	auto FTransaction::FObjectRecord::HasExpired() const noexcept -> bool
@@ -195,13 +193,6 @@ namespace Durin
 		}, Data);
 	}
 
-	auto FTransaction::FObjectRecord::IsOwnedByModule(std::string_view ModuleName) const -> bool
-	{
-		if (const auto* Custom = std::get_if<FCommandRecord>(&Data); Custom && Custom->Change)
-			return Custom->Change->GetOwningModule() == ModuleName;
-		return false;
-	}
-
 	FTransaction::FTransaction(FTransactionId InId, FTransactionContext InContext, DTransBuffer* InRecordingOwner)
 		: RecordingOwner(InRecordingOwner), Id(InId)
 		, Context(std::move(InContext))
@@ -250,13 +241,10 @@ namespace Durin
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
 		AddRecord(*Target, std::move(Change));
 	}
-	auto FTransaction::ContainsPieObjects() const -> std::expected<bool, std::string>
+	auto FTransaction::ContainsPieObjects() const -> bool
 	{
-		if (bBusy) return std::unexpected("Transaction references are already being inspected or changed.");
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const TGuardValue BusyScope(bBusy, true);
-		// PIE inspection uses a read-only collector on the shared traversal.
-		return InspectPieReferences(const_cast<FTransaction&>(*this));
+		return std::ranges::any_of(Records, &FObjectRecord::ContainsPieObject);
 	}
 
 	auto FTransaction::IndexRecord(FObjectIndex& Index, const FTransaction::FObjectRecord& Record, size_t Position) -> void
@@ -428,9 +416,13 @@ namespace Durin
 
 	auto FTransaction::IsTransient() const -> bool
 	{
-		const auto Pie = ContainsPieObjects();
-		if (!Pie) TransactionFault(Id, "IsTransient", Pie.error());
-		return *Pie || std::ranges::none_of(Records, &FObjectRecord::HasChanges);
+		bool bHasChanges = false;
+		for (const auto& Record : Records)
+		{
+			if (Record.ContainsPieObject()) return true;
+			bHasChanges |= Record.HasChanges();
+		}
+		return !bHasChanges;
 	}
 
 	auto FTransaction::HasExpired() const noexcept -> bool
@@ -551,34 +543,6 @@ namespace Durin
 		}
 		std::erase_if(Packages, [](const DPackage* Package) { return Package->IsTransientPackage(); });
 		return Packages;
-	}
-
-	auto FTransaction::IsOwnedByModule(std::string_view ModuleName) const -> bool
-	{
-		return std::ranges::any_of(Records, [&](const FTransaction::FObjectRecord& Record) {
-			return Record.IsOwnedByModule(ModuleName);
-		});
-	}
-
-	auto FTransaction::ReferencesPackage(const DPackage& Package) -> bool
-	{
-		// Lifetime dependencies include snapshot values and custom participants,
-		// even when the transaction does not modify their package.
-		class FPackageReferenceCollector final : public FReferenceCollector
-		{
-		public:
-			explicit FPackageReferenceCollector(const DPackage& InPackage) : Package(InPackage) {}
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				if (Object && (Object == &Package || Object->GetPackage() == &Package))
-					bFound = true;
-			}
-			const DPackage& Package;
-			bool bFound = false;
-		};
-		FPackageReferenceCollector Collector(Package);
-		AddReferencedObjects(Collector);
-		return Collector.bFound;
 	}
 
 	auto FTransaction::AddReferencedObjects(FReferenceCollector& Collector) -> void
@@ -1008,14 +972,6 @@ namespace Durin
 		ReleaseTransactions(std::move(Retired), std::exchange(RemovedTransactions, {}));
 	}
 
-	auto DTransBuffer::RetireHistoryEntry(size_t Index, std::vector<std::unique_ptr<FTransaction>>& Retired) -> void
-	{
-		Retired.push_back(std::move(History[Index]));
-		History.erase(History.begin() + Index);
-		RemapUndoBarriers(Index, 1);
-		if (Index < Cursor) --Cursor;
-	}
-
 	auto DTransBuffer::ReleaseTransactions(std::vector<std::unique_ptr<FTransaction>> Retired,
 		std::vector<std::unique_ptr<FTransaction>> Displaced) -> void
 	{
@@ -1024,29 +980,6 @@ namespace Durin
 		for (auto& Entry : Displaced) Entry->bBusy = true;
 		Displaced.clear();
 		Retired.clear();
-	}
-
-	auto DTransBuffer::DiscardCustomChangesByModule(std::string_view ModuleName) -> bool
-	{
-		CheckThread();
-		if (ModuleName.empty() || !IsHistoryIdle()) return false;
-		std::vector<std::unique_ptr<FTransaction>> Retired;
-		{
-			const TGuardValue Inspect(bTraversingHistory, true);
-			for (size_t Index = History.size(); Index-- > 0;)
-			{
-				if (!History[Index]->IsOwnedByModule(ModuleName)) continue;
-				for (auto* Package : History[Index]->GetAffectedPackages())
-					if (IsValid(Package) && Package->IsAssetPackage()) Package->MarkDirty();
-				RetireHistoryEntry(Index, Retired);
-			}
-		}
-		if (!Retired.empty())
-		{
-			ReleaseTransactions(std::move(Retired));
-			NotifyUndoBufferChanged();
-		}
-		return true;
 	}
 
 
@@ -1097,10 +1030,7 @@ namespace Durin
 		if (GIsTransacting || AreHistoryWritesBlocked() || (Recording && Recording->IsBusy()))
 			return true;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const TGuardValue Inspect(bTraversingHistory, true);
-		for (const auto& Transaction : History)
-			if (Transaction->ContainsPieObjects().value_or(true)) return true;
-		return false;
+		return std::ranges::any_of(History, &FTransaction::ContainsPieObjects);
 	}
 
 	auto DTransBuffer::CanRedo(std::string* Reason) const -> bool
@@ -1189,27 +1119,6 @@ namespace Durin
 			return !std::ranges::contains(Packages, Record.Package.Resolve());
 		});
 		for (auto* Package : Packages) SavePackage(Package);
-	}
-
-	auto DTransBuffer::ForgetPackage(DPackage& Package) -> void
-	{
-		if (!IsHistoryIdle()) return;
-		std::vector<std::unique_ptr<FTransaction>> Retired;
-		{
-			const TGuardValue Inspect(bTraversingHistory, true);
-			for (size_t Index = History.size(); Index-- > 0;)
-			{
-				if (!History[Index]->ReferencesPackage(Package)) continue;
-				for (auto* Affected : History[Index]->GetAffectedPackages())
-					if (IsValid(Affected) && Affected != &Package && Affected->IsAssetPackage()) Affected->MarkDirty();
-				RetireHistoryEntry(Index, Retired);
-			}
-		}
-		if (!Retired.empty())
-		{
-			ReleaseTransactions(std::move(Retired));
-			NotifyUndoBufferChanged();
-		}
 	}
 
 	// The graph publisher needs an owner for references retained by history until publication.

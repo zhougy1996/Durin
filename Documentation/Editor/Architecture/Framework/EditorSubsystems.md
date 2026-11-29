@@ -220,8 +220,8 @@ boundary. The common collection batch/removal entries check initialization and
 mutation state; the Editor adapter does not repeat those checks. Single-type
 additions use the same batch entry as catalog additions, including unregistered
 no-op requests. Unrelated transaction
-recovery does not block service membership changes. LevelEditor retains its own
-transaction restriction because its shutdown discards module-owned custom changes.
+recovery does not block service membership changes. LevelEditor rejects a standalone stop during transaction recording or replay.
+An admitted standalone stop resets editor history before releasing its services.
 
 Consumer-owned cancellation tokens do not provide module residency. Providers must finish
 module-owned work and detach external callbacks in their existing ShutdownModule

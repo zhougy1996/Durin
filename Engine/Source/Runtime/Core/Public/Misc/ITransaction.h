@@ -27,7 +27,7 @@ namespace Durin
 		// Store an already-applied command. Its explicit target suppresses later Modify() snapshots.
 		// Call Modify() before the first write to keep a whole-object baseline alongside the command.
 		virtual auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void = 0;
-		// Unsupported inspection must be reported, never interpreted as no PIE references.
-		virtual auto ContainsPieObjects() const -> std::expected<bool, std::string> = 0;
+		// Checks record targets and both captured object reference tables.
+		virtual auto ContainsPieObjects() const -> bool = 0;
 	};
 }

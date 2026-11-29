@@ -1698,25 +1698,6 @@ TEST(FActorMutationTests, UnavailableServiceAndBusyHistoryRejectBeforePreparatio
 	EXPECT_EQ(Level->FindActorByName("FinalizationBlocked"), nullptr);
 }
 
-TEST(FActorMutationTests, OrdinaryRenameSurvivesDurinEdCustomCommandRetirement)
-{
-	FComponentFixture F;
-	auto* Level = F.World->GetCurrentLevel();
-	auto* Editor = F.Editor.GetActorEditor();
-	ASSERT_TRUE(Editor->RenameActor(*Level, F.Actor, "ModuleOwnedActor", {false}));
-	auto* Added = Editor->AddComponent(*F.Actor, DSceneComponent::StaticClass(), nullptr, {false});
-	ASSERT_NE(Added, nullptr);
-	const auto UndoId = F.Transactions->GetUndoContext().TransactionId;
-	EXPECT_TRUE(F.Transactions->DiscardCustomChangesByModule("LevelEditor"));
-	EXPECT_EQ(F.Transactions->GetUndoContext().TransactionId, UndoId);
-	ASSERT_TRUE(F.Transactions->DiscardCustomChangesByModule("DurinEd"));
-	EXPECT_EQ(F.Transactions->GetUndoContext().TransactionId, UndoId);
-	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_FALSE(F.Actor->OwnsComponent(Added));
-	ASSERT_TRUE(F.Transactions->Undo());
-	EXPECT_EQ(F.Actor->GetName(), "Owner");
-}
-
 TEST(FComponentMutationTests, DetachedOwnerRestoresComponentOwnershipWithoutActivation)
 {
 	for (int Operation = 0; Operation < 4; ++Operation)
@@ -2091,7 +2072,6 @@ TEST(FActorMutationTests, LabelAndWholeObjectModifyComposeInEitherOrderWithoutCu
     EXPECT_EQ(Actor->GetName(), "Original");
     ASSERT_EQ(F.GetTransactions()->GetQueueLength(), 1u);
     EXPECT_EQ(F.GetTransactions()->GetTransaction(0)->GetRecordCount(), 1u);
-    EXPECT_FALSE(F.GetTransactions()->GetTransaction(0)->IsOwnedByModule("DurinEd"));
     {
         Durin::FScopedTransaction Scope("test", "Modify then label", nullptr);
         ASSERT_TRUE(Actor->Modify()); Actor->SetHidden(false);

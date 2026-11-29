@@ -598,7 +598,6 @@ TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPositio
 			EXPECT_EQ(Buffer.CanRedo(), Buffer.GetUndoCount() > 0);
 			EXPECT_FALSE(Buffer.Undo());
 			EXPECT_FALSE(Buffer.Redo());
-			EXPECT_FALSE(Buffer.DiscardCustomChangesByModule("unused"));
 			Counts.push_back(Buffer.GetUndoCount());
 			return true;
 		}
@@ -811,8 +810,6 @@ TEST(FEditorTransactionManagerTests, InitiallyDirtyPackageStaysDirtyOnUndo)
 	Package->ClearDirty();
 	EXPECT_FALSE(Package->IsDirty());
 
-	Manager->ForgetPackage(*Package);
-	EXPECT_FALSE(Manager->CanRedo());
 }
 
 TEST(FEditorTransactionManagerTests, UndoAfterEvictionRestoresCleanPackage)
@@ -888,53 +885,6 @@ TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwner
 	World->CleanupWorld();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(WeakPackage.Get(), nullptr);
-}
-
-TEST(FEditorTransactionManagerTests, ForgettingLevelPreservesUnrelatedUndoRedoAndDirtyFlags)
-{
-	auto* Previous = MakeRevisionTestPackage("Previous");
-	auto* Material = MakeRevisionTestPackage("Material");
-	auto* Texture = MakeRevisionTestPackage("Texture");
-	Durin::Testing::FScopedMountRegistryFixture MountFixture;
-	Durin::Testing::RegisterMountPointForTests("/EditorRevisionTests/", Durin::Testing::GetTestWorkDirectory().generic_string());
-	Durin::NewObject<Durin::DObject>(Material, "SavedAsset");
-	int LevelValue = 0;
-	int MaterialValue = 0;
-	int TextureValue = 0;
-	Durin::Tests::FTestTransactorOwner Manager;
-	Previous->ClearDirty();
-	Material->ClearDirty();
-	Texture->ClearDirty();
-	const auto MaterialEdit = Durin::Tests::RecordTestEdit(*Manager, *Material, std::make_unique<FCountingTransaction>(
-		MaterialValue));
-	ASSERT_TRUE(MaterialEdit);
-	ASSERT_TRUE(Durin::Tests::SaveTransactionTestPackage(*Material));
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Previous, std::make_unique<FCountingTransaction>(
-		LevelValue)));
-	const auto TextureEdit = Durin::Tests::RecordTestEdit(*Manager, *Texture, std::make_unique<FCountingTransaction>(
-		TextureValue));
-	ASSERT_TRUE(TextureEdit);
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Previous, std::make_unique<FCountingTransaction>(
-		LevelValue)));
-	ASSERT_TRUE(Manager->Undo());
-	ASSERT_TRUE(Manager->Undo());
-
-	Manager->ForgetPackage(*Previous);
-	EXPECT_EQ(Manager->GetUndoContext().TransactionId, MaterialEdit);
-	EXPECT_EQ(Manager->GetRedoContext().TransactionId, TextureEdit);
-	EXPECT_FALSE(Material->IsDirty());
-	EXPECT_FALSE(Texture->IsDirty());
-	ASSERT_TRUE(Manager->Redo());
-	EXPECT_EQ(TextureValue, 1);
-	EXPECT_TRUE(Texture->IsDirty());
-	EXPECT_FALSE(Manager->CanRedo());
-	ASSERT_TRUE(Manager->Undo());
-	ASSERT_TRUE(Manager->Undo());
-	EXPECT_EQ(MaterialValue, 0);
-	EXPECT_TRUE(Material->IsDirty());
-	EXPECT_FALSE(Manager->CanUndo());
-	ASSERT_TRUE(Manager->Redo());
-	EXPECT_FALSE(Material->IsDirty());
 }
 
 TEST(FViewportCameraTransformTests, ClampsPitchAndBuildsOrthonormalDirections)

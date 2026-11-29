@@ -204,8 +204,6 @@ namespace Durin::LevelEditor
 		auto* World = Context.EditorHost ? Context.EditorHost->GetEditorWorld() : nullptr;
 		auto* Level = World ? World->GetCurrentLevel() : nullptr;
 		auto* Package = Level ? Level->GetPackage() : nullptr;
-		if (DocumentPackage.Get() && DocumentPackage.Get() != Package && Context.EditorHost && Context.EditorHost->GetTransactor())
-			Context.EditorHost->GetTransactor()->ForgetPackage(*DocumentPackage.Get());
 		if (Package && DocumentPackage.Get() != Package) FAssetEditorSession::Activate(Package);
 		Context.Synchronize(World);
 		WorkspaceSettings.RestoreViewportState(Level, SceneViewportPanel);

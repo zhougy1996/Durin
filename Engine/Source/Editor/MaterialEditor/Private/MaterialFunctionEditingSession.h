@@ -2,11 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "DObject/StrongObjectPtr.h"
-#include "DObject/WeakObjectPtr.h"
 #include "Materials/MaterialFunction.h"
 #include "MaterialFunctionPreview.h"
-
-namespace Durin { class DTransactor; }
 
 namespace Durin::MaterialEditor
 {
@@ -20,7 +17,6 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DMaterialFunction> Source;
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterialFunction> Working;
-		TWeakObjectPtr<DTransactor> Transactor;
 		std::pair<uint64, uint64> SourceRevision;
 		uint64 PublishedWorkingRevision = 0;
 		bool bPublishing = false;
@@ -44,7 +40,7 @@ namespace Durin::MaterialEditor
 		auto GetSource() const -> DMaterialFunction* { return Source.Get(); }
 		auto Function() const -> DMaterialFunction* { return Working.Get(); }
 		auto Material() const -> DMaterial*;
-		auto Initialize(DMaterialFunction& Original, DTransactor* Transactions, std::string& Error) -> bool;
+		auto Initialize(DMaterialFunction& Original, std::string& Error) -> bool;
 		auto IsDirty() const -> bool;
 		auto Publish(std::string& Error, bool bForce = false) -> bool;
 		auto RetirePreview() -> void;

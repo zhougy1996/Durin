@@ -109,10 +109,10 @@ namespace Durin
 
 			DURINED_API auto HasExpired() const noexcept -> bool;
 			auto HasChanges() const -> bool;
+			auto ContainsPieObject() const -> bool;
 			DURINED_API auto Apply(bool bBefore) -> void;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
 
 		private:
@@ -138,7 +138,7 @@ namespace Durin
 		DURINED_API auto BeginOperation() -> FTransactionCaptureResult override;
 		DURINED_API auto EndOperation() -> FTransactionCaptureResult override;
 		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void override;
-		DURINED_API auto ContainsPieObjects() const -> std::expected<bool, std::string> override;
+		DURINED_API auto ContainsPieObjects() const -> bool override;
 		auto GetRecordCount() const -> size_t { return Records.size(); }
 		DURINED_API auto IsTransient() const -> bool override;
 		DURINED_API auto SaveObject(DObject* Object) -> void override;
@@ -153,9 +153,6 @@ namespace Durin
 		DURINED_API auto GetDescription() const -> std::string;
 		DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 		DURINED_API auto GetTransactionObjects() const -> std::vector<DObject*>;
-		DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
-		// Includes modified packages and collector-enumerated hard lifetime dependencies.
-		DURINED_API auto ReferencesPackage(const DPackage& Package) -> bool;
 
 	private:
 		friend class DTransBuffer;
@@ -226,7 +223,6 @@ namespace Durin
 		DURINED_API virtual auto Reset(std::string_view Reason = {}) -> void = 0;
 		DURINED_API virtual auto CanTransact() const -> bool = 0;
 		DURINED_API virtual auto SetPrimaryUndoObject(DObject* Object) -> void = 0;
-		DURINED_API virtual auto DiscardCustomChangesByModule(std::string_view ModuleName) -> bool = 0;
 		DURINED_API virtual auto CanUndo(std::string* Reason = nullptr) const -> bool = 0;
 		DURINED_API virtual auto CanRedo(std::string* Reason = nullptr) const -> bool = 0;
 		DURINED_API virtual auto SetUndoBarrier() -> void = 0;
@@ -249,7 +245,6 @@ namespace Durin
 		DURINED_API virtual auto GetUndoContext(bool bCheckWhetherUndoPossible = true) const -> FTransactionContext = 0;
 		DURINED_API virtual auto GetRedoContext() const -> FTransactionContext = 0;
 		virtual auto GetUndoCount() const -> size_t = 0;
-		DURINED_API virtual auto ForgetPackage(DPackage& Package) -> void = 0;
 
 	protected:
 		DURINED_API explicit DTransactor(const FObjectInitializer& ObjectInitializer);
@@ -284,7 +279,6 @@ namespace Durin
 				&& (!GUndo || (IsActive() && Recording && !Recording->IsBusy()));
 		}
 		DURINED_API auto SetPrimaryUndoObject(DObject* Object) -> void override;
-		DURINED_API auto DiscardCustomChangesByModule(std::string_view ModuleName) -> bool override;
 		DURINED_API auto CanUndo(std::string* Reason = nullptr) const -> bool override;
 		DURINED_API auto CanRedo(std::string* Reason = nullptr) const -> bool override;
 		DURINED_API auto SetUndoBarrier() -> void override;
@@ -298,7 +292,6 @@ namespace Durin
 		auto GetQueueLength() const -> size_t override { return History.size(); }
 		DURINED_API auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 override;
 		auto GetTransaction(size_t Index) const -> const FTransaction* override { return Index < History.size() ? History[Index].get() : nullptr; }
-		DURINED_API auto ForgetPackage(DPackage& Package) -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		DURINED_API auto BeginDestroy() -> void override;
 		auto GetMemoryBudget() const -> size_t { return MemoryBudget; }
@@ -335,7 +328,6 @@ namespace Durin
 		auto RestorePreviousHistory() -> void;
 		auto ClearHistory(std::string Reason) -> void;
 		auto ReleaseAllHistory() -> void;
-		auto RetireHistoryEntry(size_t Index, std::vector<std::unique_ptr<FTransaction>>& Retired) -> void;
 		auto ReleaseTransactions(std::vector<std::unique_ptr<FTransaction>> Retired,
 			std::vector<std::unique_ptr<FTransaction>> Displaced = {}) -> void;
 		auto OnObjectsReinstanced(const FObjectReplacementMap& Map) noexcept -> void;

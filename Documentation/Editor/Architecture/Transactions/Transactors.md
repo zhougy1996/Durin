@@ -148,7 +148,7 @@ destroying removed transactions. Destructors can inspect entries by index or ID
 and read the adjacent Undo/Redo contexts. Attempts to change history or replay
 from a destructor are rejected.
 
-Budget measurement and PIE reference inspection can call custom change code.
+Budget measurement and object replacement can call custom change code.
 A traversal scope prevents recursive scans and history writes until the walk
 finishes. Cancel, failure and queue-change delegates use a read-only scope
 where a nested write could cancel twice, consume a neighboring entry or change
@@ -174,6 +174,13 @@ Reset cancels the complete active recording and purges history, barriers and per
 dirty flags. Its destructors see an empty queue, cleared barriers and the new reset reason.
 A reset requested during replay is refused.
 
+The editor engine resets the whole buffer when loading, replacing or closing the
+current map. Save As prepares and saves a duplicate World and runs the teardown
+notification and activation checks before resetting history, immediately before
+adopting the duplicate. If preparation fails or the transition is vetoed, the
+old World keeps both history branches. Saving in place and releasing the Level
+Editor view preserve the buffer.
+
 ### Undo Barriers And PIE References
 
 SetUndoBarrier pushes the committed cursor, RemoveUndoBarrier pops one bound,
@@ -181,8 +188,8 @@ and ClearUndoBarriers removes all bounds. Only the top bound restricts Undo;
 Redo is unrestricted. GetCurrentUndoBarrier returns `-1` without a
 barrier. CanUndo, Undo and checked context queries all honor the
 same bound. Controls require Idle with no global recording, preventing replay
-callbacks from changing admission. Reset clears the stack. Prefix eviction,
-branch removal and package/module retirement remap every
+callbacks from changing admission. Reset clears the stack. Prefix eviction and
+branch removal remap every
 bound by the removed queue positions; a bound never points beyond retained data.
 Ordinary instance replacement visits the current history with the barrier stack intact.
 CanTransact, CanUndo and CanRedo all reject another buffer's live GUndo;
@@ -190,11 +197,13 @@ unavailable history queries return a nonempty explanation.
 
 PIE membership comes from the package's session flag. `ContainsPieObjects()`
 examines the visible queue, including its active tail.
-It follows declared strong references from targets, primary context, commands,
-annotations, snapshot reference tables and package transitions. A captured weak
-field pointing into PIE makes the entire recording transient, even when only a
-sibling property changed. Soft paths contribute no collector edge. The buffer query conservatively returns true on a
-busy traversal or inspection error.
+For each record it resolves the target and the entries in both whole-object
+snapshot reference tables. It checks each resolved object's current outermost
+package. This includes captured weak fields and live inverses captured during
+replay. A command contributes its record target. Primary context, command
+bindings, annotations, intermediate snapshots and package dirty checkpoints
+are outside the query. The buffer conservatively returns true during replay or
+while protected history operations are in progress.
 
 Outermost End discards recordings that retain PIE references and preserves the
 existing Redo branch. Undo and Redo can capture a live PIE reference in the
@@ -209,7 +218,7 @@ deliver the stored primary delta again in the current operation. Only the first
 capture supplies the terminal annotation.
 Listeners that call Finalize must bound their own recursion.
 
-Required capture, inspection, synchronous lifecycle or dirty-notification faults
+Required capture, synchronous lifecycle or dirty-notification faults
 during finalization terminate with the transaction ID, phase and original cause.
 
 ### Synchronous Object Events
@@ -363,12 +372,12 @@ exact object generations. Undo and Redo records retain explicitly reported
 hard references across GC even after a participant is marked garbage. Its
 garbage flag still controls ordinary access. Whole-object snapshots also retain the targets of weak fields. Soft paths remain non-owning. See [transaction records](TransactionRecords.md).
 
-Cancellation, branch replacement, eviction, Reset, module retirement, destruction,
+Cancellation, branch replacement, eviction, Reset, destruction,
 and editor shutdown erase the corresponding record data and collector edges.
-Module history retirement requires Idle, so callbacks cannot erase a record
-currently replaying. Retirement discards the entire mixed entry, remaps barriers, and marks its affected asset packages dirty. Package forgetting applies the same conservative rule to surviving
-affected packages. A module cannot unload while retained custom executable code
-requires it. Clearing history releases the references held by its records.
+Stopping LevelEditor while the editor is running resets the whole buffer and releases
+Gizmo commands before its services retire. Active recording or replay blocks the stop.
+Normal editor exit releases history through buffer destruction. Stopping MaterialEditor,
+AssetTools or MainFrame preserves both history branches and Undo barriers.
 
 ## Related Documentation
 

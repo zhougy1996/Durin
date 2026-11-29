@@ -27,8 +27,7 @@ The inverse supplies its own references, expiry, description and allocation size
 Replay skips an expired change and continues with the remaining records. An execution failure
 follows the buffer's [terminal fault contract](Transactors.md#replay-outcomes).
 
-Commands report hard dependencies, owned native allocations and the module
-whose executable code or deleter they retain. See
+Commands report their hard dependencies and owned native allocations. See
 [runtime participant ownership](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership)
 and [package dirty state](Transactors.md#package-dirty-state).
 

@@ -4,8 +4,6 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Materials/Material.h"
 
-namespace Durin { class DTransactor; }
-
 namespace Durin::MaterialEditor
 {
 	class DMaterialGraph;
@@ -21,7 +19,7 @@ namespace Durin::MaterialEditor
 		FMaterialEditingSession();
 		~FMaterialEditingSession();
 		auto Initialize(DMaterial& Source, EMaterialEditCompileMode Mode,
-			std::string& Error, DTransactor* InTransactor = nullptr) -> bool;
+			std::string& Error) -> bool;
 		auto GetWorkingMaterial() const -> DMaterial* { return Working.Get(); }
 		auto GetSourceMaterial() const -> DMaterial* { return Source.Get(); }
 		auto HasUnappliedChanges() const -> bool;
@@ -45,7 +43,6 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterial> Working;
 		FDelegateHandle WorkingChangeHandle;
-		TObjectPtr<DTransactor> Transactor;
 		uint64 SourceRevision = 0;
 		uint64 RequestedWorkingRevision = 0;
 		uint64 PublishedWorkingRevision = 0;

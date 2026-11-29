@@ -1077,7 +1077,6 @@ TEST_F(FAssetPackageReloadTests, EditorDiscardResetsHistoryAndPreservesTransacti
 	EXPECT_FALSE(Session.Redo());
 	EXPECT_EQ(Texture->IsSRGB(), SavedSRGB);
 	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
-	EditorOwner->ForgetPackage(*Texture->GetPackage());
 	Cloud->SetWeatherTexture(nullptr);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);

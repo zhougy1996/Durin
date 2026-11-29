@@ -319,8 +319,7 @@ namespace Durin::MaterialEditor
 		auto Session = std::make_shared<FMaterialEditingSession>();
 		std::string Error;
 		if (!Session->Initialize(Source, ProfileSettings->bAutoCompile
-			? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual, Error,
-			EditorSession.GetEditor() ? EditorSession.GetEditor()->GetTransactor() : nullptr))
+			? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual, Error))
 		{
 			SetError(std::move(Error));
 			return false;

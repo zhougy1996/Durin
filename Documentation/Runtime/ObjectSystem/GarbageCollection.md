@@ -221,7 +221,7 @@ or siblings.
 
 The reachable editor `DTransBuffer` also enumerates pending and retained custom
 participants, transaction package transitions, and tracked package-revision
-state. Package forgetting, redo replacement, eviction, Reset, module drain, and
+state. Redo replacement, eviction, Reset, and
 editor shutdown erase the corresponding native storage before its collector
 edge disappears; none of these paths installs a transaction-specific manual
 root.

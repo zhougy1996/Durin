@@ -446,6 +446,7 @@ namespace Durin
 		catch (const std::exception& Exception) { Error = Exception.what(); return false; }
 		if (bShutdownRequested || World->IsShutdownRequested() || World->GetCurrentLevel() != Current)
 		{ Error = "The map was saved but could not be activated."; return false; }
+		if (Trans) Trans->Reset("Save map as");
 		AdoptSceneWorld(Saved.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
 		try { MapChanged.Broadcast(Saved.Get(), EMapChangeType::SaveMapAs); }

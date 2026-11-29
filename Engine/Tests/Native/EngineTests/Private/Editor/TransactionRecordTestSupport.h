@@ -419,10 +419,8 @@ namespace Durin::Tests::ObjectState
 	public:
 
 		FTestCustomChange(int& InValue, int InBefore, int InAfter,
-			Durin::DObject* InReference = nullptr,
-			std::string InModule = {})
-			: Value(InValue), Before(InBefore), After(InAfter), Reference(InReference),
-			  Module(std::move(InModule))
+			Durin::DObject* InReference = nullptr)
+			: Value(InValue), Before(InBefore), After(InAfter), Reference(InReference)
 		{
 		}
 
@@ -456,15 +454,13 @@ namespace Durin::Tests::ObjectState
 		}
 		auto GetAllocatedSize() const -> size_t override
 		{
-			return bOverflowed ? std::numeric_limits<size_t>::max() : Payload.capacity() + Module.capacity();
+			return bOverflowed ? std::numeric_limits<size_t>::max() : Payload.capacity();
 		}
-		auto GetOwningModule() const -> std::string_view override { return Module; }
 
 		int& Value;
 		int Before = 0;
 		int After = 0;
 		Durin::TObjectPtr<Durin::DObject> Reference;
-		std::string Module;
 		std::string Payload;
 		bool bFailUndo = false;
 		bool bFailRedo = false;

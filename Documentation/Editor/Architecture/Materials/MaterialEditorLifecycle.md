@@ -216,8 +216,11 @@ publication also retains its source. A single scoped publication guard rejects
 reentrant Apply, Discard, normal close, function-toolkit history commands and reload. Forced Toolkit
 close releases the session, unregisters history notifications and retires
 preview presentation immediately. An executing callback can finish safely but
-cannot perform a late Save or resume rendering a retired session. Final session
-destruction forgets working-package history and retires its transient packages.
+cannot perform a late Save or resume rendering a retired session. The session releases its working copy and package. Closing or rebuilding a draft
+preserves the global history, cursor and Undo barriers. History references keep
+old draft objects alive across GC. Replay targets those original objects, and
+only a transaction affecting the current working package can trigger publication
+from the open function editor.
 
 Discard cancels pending Apply. If the source is clean, it simply recreates the
 working copy from the source. If the source has unsaved applied changes, the

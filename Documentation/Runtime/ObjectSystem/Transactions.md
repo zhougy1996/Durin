@@ -172,7 +172,7 @@ Field comparison resolves local indices to object identities across the two capt
 payload, reference table, serialization context and tagged-range capacity.
 The enclosing record accounts for its annotation.
 
-GC, PIE inspection and ordinary instance replacement share the history owner's
+GC, package-dependency inspection and ordinary instance replacement share the history owner's
 `AddReferencedObjects` traversal. The replacement collector writes non-null
 destinations to matching slots. Diff validates the stored reference layout while
 normalizing indices. Loading checks each index and hard reference as it is read.
@@ -183,7 +183,8 @@ replacing the previous map. Callers own graph lifetimes and other reference owne
 package graph replacement continues to use its existing package-pair builder.
 
 History rebinds metadata and updates each snapshot’s reference slots in place.
-Targets originating from weak fields participate in GC, PIE inspection and reinstancing.
+PIE queries inspect record targets and entries of both replay snapshots, including
+targets originating from weak fields. They do not invoke collector callbacks.
 
 Transaction commands and annotations enumerate writable references through
 `AddReferencedObjects(FReferenceCollector&)`. During reinstancing the collector

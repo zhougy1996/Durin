@@ -164,12 +164,17 @@ namespace Durin
 
 	LEVELEDITOR_API auto FLevelEditorModule::CanShutdownModule() const -> bool
 	{
-		return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating()
-			&& (!GEditor->GetTransactor() || GEditor->GetTransactor()->CanTransact())));
+		if (IsGarbageCollecting()) return false;
+		if (!GEditor) return true;
+		const auto* History = GEditor->GetTransactor();
+		return !GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating()
+			&& (!History || (!History->IsActive() && History->CanTransact()));
 	}
 
 	LEVELEDITOR_API auto FLevelEditorModule::ShutdownModule() -> void
 	{
+		if (GEditor && !GEditor->IsShutdownRequested() && GEditor->GetTransactor())
+			GEditor->GetTransactor()->Reset("LevelEditor shutdown");
 		FConsoleCommandRegistry::Get().UnregisterCommand(Integration->ApplyPlayChanges);
 		Integration->ContentBrowserExtensions.clear();
 		Integration->StaticMeshPlacement.Reset();
@@ -177,12 +182,6 @@ namespace Durin
 		Integration->PIE.reset();
 		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits())
 			if (Cast<DLevelAssetEditor>(Toolkit->GetOwningAssetEditor())) FToolkitManager::Get().CloseToolkit(*Toolkit);
-		if (GEditor)
-		{
-			const auto Discarded = GEditor->GetTransactor()->DiscardCustomChangesByModule("LevelEditor");
-			requiref(Discarded,
-				"LevelEditor cannot retire while one of its custom changes is active");
-		}
 		if (GEditor) GEditor->RemoveEditorSubsystems(Integration->Provider);
 		Integration->Levels.reset();
 		UnregisterAssetReferenceStore(

@@ -287,7 +287,7 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardDropsOnlyTheDraftAndPreservesAppli
 	EXPECT_EQ(Original, Document().GetSource());
 	EXPECT_EQ(Initial, Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_FALSE(Toolkit->CanUndo());
+	EXPECT_TRUE(Toolkit->CanUndo());
 	ASSERT_TRUE(Rename(*Document().Function(), "Applied but unsaved"));
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
@@ -300,10 +300,81 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardDropsOnlyTheDraftAndPreservesAppli
 	EXPECT_EQ("Applied but unsaved", Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_FALSE(Toolkit->CanUndo());
+	EXPECT_TRUE(Toolkit->CanUndo());
 	ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 	EXPECT_EQ("Applied but unsaved", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
+}
+
+TEST_F(FMaterialFunctionDocumentTests, DiscardAndClosePreserveMixedHistoryAcrossGC)
+{
+	auto* Editor = Host->GetAssetEditorSubsystem()->GetEditor();
+	auto* History = Editor->GetTransactor();
+	TStrongObjectPtr<DObject> External(NewObject<DObject>());
+	External->SetFlags(EObjectFlags::Transactional);
+	const auto SetExternalName = [&](const char* Name) {
+		return External->Modify() && External->Rename(Name);
+	};
+	ASSERT_GE(Editor->BeginTransaction("Before draft edit"), 0);
+	ASSERT_TRUE(SetExternalName("BeforeDraft"));
+	Editor->EndTransaction();
+	History->SetUndoBarrier();
+	const auto Barrier = History->GetCurrentUndoBarrier();
+	ASSERT_GT(Barrier, 0);
+
+	TWeakObjectPtr<DMaterialFunction> OldDraft(Document().Function());
+	const auto Initial = Source->GetFunctionSignature().Outputs.front().Name;
+	ASSERT_GE(Editor->BeginTransaction("Edit function draft and external object"), 0);
+	ASSERT_TRUE(SetExternalName("WithDraft"));
+	ASSERT_TRUE(Rename(*OldDraft.Get(), "Draft output", true));
+	Editor->EndTransaction();
+	const auto MixedId = History->GetUndoContext().TransactionId;
+	ASSERT_GE(Editor->BeginTransaction("After draft edit"), 0);
+	ASSERT_TRUE(SetExternalName("AfterDraft"));
+	Editor->EndTransaction();
+	ASSERT_TRUE(History->Undo());
+	const auto RedoId = History->GetRedoContext().TransactionId;
+	const auto Length = History->GetQueueLength();
+	const auto UndoCount = History->GetUndoCount();
+
+	const auto CheckRelease = [&](auto Release) {
+		int Broadcasts = 0;
+		const auto Handle = History->OnUndoBufferChanged().AddLambda([&] { ++Broadcasts; });
+		const bool Released = Release();
+		History->OnUndoBufferChanged().Remove(Handle);
+		EXPECT_TRUE(Released);
+		EXPECT_EQ(Broadcasts, 0);
+		EXPECT_EQ(History->GetQueueLength(), Length);
+		EXPECT_EQ(History->GetUndoCount(), UndoCount);
+		EXPECT_EQ(History->GetCurrentUndoBarrier(), Barrier);
+		EXPECT_EQ(History->GetUndoContext().TransactionId, MixedId);
+		EXPECT_EQ(History->GetRedoContext().TransactionId, RedoId);
+	};
+	CheckRelease([&] { return Toolkit->DiscardAsset(*Source); });
+	ASSERT_NE(Document().Function(), OldDraft.Get());
+	const auto ReplayMixed = [&] {
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_TRUE(OldDraft.IsValid());
+		ASSERT_TRUE(History->Undo());
+		EXPECT_EQ(External->GetFName(), FName("BeforeDraft"));
+		EXPECT_EQ(OldDraft.Get()->GetFunctionSignature().Outputs.front().Name, Initial);
+		EXPECT_FALSE(History->CanUndo());
+		ASSERT_TRUE(History->Redo());
+		EXPECT_EQ(External->GetFName(), FName("WithDraft"));
+		EXPECT_EQ(OldDraft.Get()->GetFunctionSignature().Outputs.front().Name, "Draft output");
+		EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, Initial);
+		EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	};
+	ReplayMixed();
+	EXPECT_EQ(Document().Function()->GetFunctionSignature().Outputs.front().Name, Initial);
+	EXPECT_FALSE(Document().IsDirty());
+	CheckRelease([&] { return Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed); });
+	ReplayMixed();
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(External->GetFName(), FName("AfterDraft"));
+	History->Reset("Release retained draft");
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(OldDraft.IsValid());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, ApplyRejectsProspectiveSourceRecursionWithoutMutation)
@@ -407,7 +478,7 @@ TEST_F(FMaterialFunctionDocumentTests, ForcedCloseDuringSaveRetiresPreviewAndSki
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 	EXPECT_TRUE(Preview.expired());
 	EXPECT_EQ(nullptr, Toolkit->GetOwningAssetEditor());
-	EXPECT_FALSE(Host->GetAssetEditorSubsystem()->GetEditor()->GetTransactor()->CanUndo());
+	EXPECT_TRUE(Host->GetAssetEditorSubsystem()->GetEditor()->GetTransactor()->CanUndo());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, PublicationKeepsNewDraftEditsFromNotificationCallbacks)

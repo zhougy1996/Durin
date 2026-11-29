@@ -11,8 +11,6 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/Asset.h"
 #include "AssetTools/IAssetTools.h"
-#include "Editor/EditorEngine.h"
-#include "Transactions/Transaction.h"
 #include "MaterialAssetCreation.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
@@ -102,10 +100,6 @@ namespace Durin
 		FDetailCustomizationRegistry::Get().Unregister(DetailCustomizationRegistration);
 		DetailCustomizationRegistration = {};
 		MaterialEditor::FMaterialGraphCanvas::ClearSharedClipboard();
-		if (GEditor)
-			checkf(GEditor->GetTransactor()
-				->DiscardCustomChangesByModule("MaterialEditor"),
-				"MaterialEditor cannot retire while one of its custom changes is active");
 	}
 
 	auto FMaterialEditorModule::RegisterContributions(DThumbnailManager& ThumbnailManager) -> bool

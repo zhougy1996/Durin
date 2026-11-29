@@ -87,7 +87,6 @@ namespace Durin
 		FTransform From, To;
 		bool bSetPivotMode = false;
 		auto ToString() const -> std::string override { return Description; }
-		auto GetOwningModule() const -> std::string_view override { return "LevelEditor"; }
 
 		auto Apply(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), To); }
 		auto Revert(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), From); }

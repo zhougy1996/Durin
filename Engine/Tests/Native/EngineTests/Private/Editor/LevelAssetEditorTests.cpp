@@ -2,8 +2,10 @@
 #include "CoreMinimal.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
+#include "Viewport/TransformProxy.h"
 #include "EditorModeManager.h"
 #include "FileHelpers.h"
+#include "Transactions/Transactor.h"
 #include "Misc/FeedbackContext.h"
 #include "ContentBrowserAssetDataSource.h"
 #include "ContentBrowserAssetDataPayload.h"
@@ -78,6 +80,103 @@ namespace Durin
 
 namespace
 {
+	// Stopped modules stay mapped and cannot be started again in the same test process.
+	void CheckModuleStopHistory(bool bExitEditor)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		auto& Modules = FModuleManager::Get();
+		ASSERT_TRUE(Modules.LoadModule("AssetTools"));
+		ASSERT_TRUE(Modules.LoadModule("MainFrame"));
+		ASSERT_TRUE(Modules.LoadModule("MaterialEditor"));
+		auto& LevelEditor = FModuleManager::LoadModuleChecked<FLevelEditorModule>("LevelEditor");
+		TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
+		ASSERT_TRUE(Host->ActivateEditor());
+		auto* History = Host->GetTransactor();
+		TStrongObjectPtr<DObject> Other(NewObject<DObject>());
+		Other->SetFlags(EObjectFlags::Transactional);
+		ASSERT_GE(History->Begin("test", "Before Gizmo"), 0);
+		ASSERT_TRUE(Other->Modify());
+		ASSERT_TRUE(Other->Rename("BeforeGizmo"));
+		History->End();
+		History->SetUndoBarrier();
+		TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+		TWeakObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
+		Proxy.Get()->AddComponent(Component.Get());
+		ASSERT_GE(History->Begin("test", "Gizmo"), 0);
+		EXPECT_FALSE(LevelEditor.CanShutdownModule());
+		{
+			FTransformProxyChangeSource Source(Proxy.Get(), History->GetHistoryId());
+			Source.BeginChange();
+			auto Frame = Proxy.Get()->GetTransform();
+			Frame.Translation.x = 25;
+			Proxy.Get()->SetTransform(Frame);
+			GUndo->StoreUndo(Proxy.Get(), Source.EndChange());
+		}
+		History->End();
+		const auto GizmoId = History->GetUndoContext().TransactionId;
+		ASSERT_TRUE(History->Undo());
+		CollectGarbage(EObjectFlags::Standalone);
+		ASSERT_TRUE(Proxy.IsValid());
+		ASSERT_TRUE(LevelEditor.CanShutdownModule());
+
+		int Broadcasts = 0;
+		const auto Listener = History->OnUndoBufferChanged().AddLambda([&] { ++Broadcasts; });
+		for (const auto* Name : {"MaterialEditor", "MainFrame", "AssetTools"})
+		{
+			SCOPED_TRACE(Name);
+			Modules.ShutdownModule(Name);
+			EXPECT_EQ(Broadcasts, 0);
+			EXPECT_EQ(History->GetQueueLength(), 2u);
+			EXPECT_EQ(History->GetUndoCount(), 1u);
+			EXPECT_EQ(History->GetCurrentUndoBarrier(), 1);
+			EXPECT_EQ(History->GetRedoContext().TransactionId, GizmoId);
+		}
+		ASSERT_TRUE(History->Redo());
+		EXPECT_EQ(Component->GetWorldTransform().Translation.x, 25);
+		ASSERT_TRUE(History->Undo());
+		EXPECT_EQ(Component->GetWorldTransform().Translation.x, 0);
+		Broadcasts = 0;
+		if (bExitEditor)
+		{
+			Host->PreExit();
+			ASSERT_EQ(GEditor, nullptr);
+			MarkObjectHierarchyAsGarbage(Host.Get());
+			Host.Reset();
+			CollectGarbage(EObjectFlags::Standalone);
+			EXPECT_FALSE(Proxy.IsValid());
+			Modules.ShutdownModule("LevelEditor");
+			EXPECT_EQ(Broadcasts, 0);
+		}
+		else
+		{
+			Modules.ShutdownModule("LevelEditor");
+			EXPECT_EQ(Broadcasts, 1);
+			EXPECT_EQ(History->GetQueueLength(), 0u);
+			EXPECT_EQ(History->GetUndoCount(), 0u);
+			EXPECT_EQ(History->GetCurrentUndoBarrier(), -1);
+			EXPECT_FALSE(History->CanRedo());
+			History->OnUndoBufferChanged().Remove(Listener);
+			Host->PreExit();
+		}
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_FALSE(Proxy.IsValid());
+	}
+
+	TEST(FEditorModuleStopDeathTest, StandaloneLevelEditorStopReleasesGizmoHistory)
+	{
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
+		EXPECT_EXIT({ CheckModuleStopHistory(false); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
+			testing::ExitedWithCode(0), "");
+	}
+
+	TEST(FEditorModuleStopDeathTest, EditorExitReleasesGizmoHistoryBeforeModulesStop)
+	{
+		GTEST_FLAG_SET(death_test_style, "threadsafe");
+		EXPECT_EXIT({ CheckModuleStopHistory(true); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
+			testing::ExitedWithCode(0), "");
+	}
+
 	using namespace Durin;
 	class FReloadTestScene final : public FSceneInterface
 	{
@@ -498,6 +597,73 @@ namespace
 		EXPECT_EQ(Map->GetPersistentLevel(), Saved);
 		EXPECT_EQ(Saved->FindActorByName("SavedActor"), SavedActor);
 		EXPECT_EQ(CurrentResource(), "/LevelDiskReload/RenamedMap.RenamedMap");
+	}
+
+	TEST_F(FLevelMapLifecycleTests, SaveAsResetsBothHistoryBranchesOnlyWhenAdoptingTheNewWorld)
+	{
+		auto* History = Host->GetTransactor();
+		ASSERT_NE(History, nullptr);
+		Actor->SetFlags(EObjectFlags::Transactional);
+		ASSERT_GE(Host->BeginTransaction("Edit map actor"), 0);
+		ASSERT_TRUE(Actor->Modify());
+		ASSERT_TRUE(Actor->SetActorLabel("Recorded edit"));
+		Host->EndTransaction();
+
+		TStrongObjectPtr<DObject> Other(NewObject<DObject>());
+		const auto OriginalName = Other->GetFName();
+		Other->SetFlags(EObjectFlags::Transactional);
+		ASSERT_GE(Host->BeginTransaction("Edit outside map"), 0);
+		ASSERT_TRUE(Other->Modify());
+		ASSERT_TRUE(Other->Rename("NonMapEdit"));
+		Host->EndTransaction();
+		ASSERT_TRUE(History->Undo());
+
+		auto CheckBranches = [&] {
+			ASSERT_EQ(Host->GetEditorWorld(), World);
+			ASSERT_TRUE(History->Undo());
+			EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+			ASSERT_TRUE(History->Redo());
+			EXPECT_EQ(Actor->GetActorLabel(), "Recorded edit");
+			ASSERT_TRUE(History->Redo());
+			EXPECT_EQ(Other->GetFName(), FName("NonMapEdit"));
+			ASSERT_TRUE(History->Undo());
+			EXPECT_EQ(Other->GetFName(), OriginalName);
+		};
+		ASSERT_TRUE(Toolkit->SaveActiveDocument());
+		CheckBranches();
+		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		CheckBranches();
+
+		std::string Error;
+		EXPECT_FALSE(Host->SaveMapAs(Target.AssetPath.GetPackagePath(), Error));
+		CheckBranches();
+		FPackagePath VetoedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/VetoedSaveAs", VetoedPath));
+		const auto Veto = Host->MapChanged.AddLambda([](DWorld*, EMapChangeType Type) {
+			if (Type == EMapChangeType::TearDownWorld) throw std::runtime_error("Cancel world switch");
+		});
+		const bool Switched = Host->SaveMapAs(VetoedPath, Error);
+		Host->MapChanged.Remove(Veto);
+		EXPECT_FALSE(Switched);
+		EXPECT_EQ(Error, "Cancel world switch");
+		CheckBranches();
+
+		FPackagePath SavedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/CommittedSaveAs", SavedPath));
+		int Resets = 0;
+		const auto Listener = History->OnUndoBufferChanged().AddLambda([&] {
+			++Resets;
+			EXPECT_EQ(Host->GetEditorWorld(), World);
+			EXPECT_FALSE(History->CanUndo());
+			EXPECT_FALSE(History->CanRedo());
+		});
+		const bool Saved = Host->SaveMapAs(SavedPath, Error);
+		History->OnUndoBufferChanged().Remove(Listener);
+		ASSERT_TRUE(Saved) << Error;
+		EXPECT_EQ(Resets, 1);
+		EXPECT_NE(Host->GetEditorWorld(), World);
+		EXPECT_FALSE(History->Undo());
+		EXPECT_FALSE(History->Redo());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SaveAsPromotesAnUntitledLevelToAnAsset)
