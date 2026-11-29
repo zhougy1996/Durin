@@ -320,7 +320,7 @@ namespace Durin
 	{
 		if (MIR::Matches(Opcode, MIR::EAuthoring::TextureCoordinates)) Opcode = MIR::FInstruction{MIR::EExternal::UVChannel};
 
-		if (MIR::Matches(Opcode, MIR::EAuthoring::BlendMaterialAttributes) && Slot == 2) return {.5f};
+		if (MIR::Matches(Opcode, MIR::EAuthoring::BlendMaterialAttributes) && Slot == 2) return {0.f};
 		if (IsMaterialSamplingNode(Opcode))
 		{
 			const bool Cube = MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube) || MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube);

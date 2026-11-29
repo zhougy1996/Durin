@@ -62,7 +62,7 @@ TEST(FMaterialAttributeAuthoringTests, InvalidBindingsAndConfigurationRollBackAt
 	EXPECT_EQ(Material->CaptureRootInputs(), Before);
 }
 
-TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyAndNormalizesNormals)
+TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyWithLinearNormalsAndZeroAlphaFallback)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -82,12 +82,23 @@ TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyAndNormaliz
 	const auto Built = Builder.FinishSurface(Root);
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 	const auto& Normal = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex];
-	EXPECT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Normalize}}));
+	ASSERT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::EOperator::Lerp));
 	EXPECT_EQ(Normal.SpatialKind, EMaterialSpatialKind::Normal);
+	EXPECT_EQ(Normal.CoordinateSpace, EMaterialCoordinateSpace::Tangent);
 	const auto& Metallic = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
 	EXPECT_TRUE(MIR::Matches(Metallic.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}));
 	EXPECT_EQ(Built.IR.Nodes[Metallic.Inputs[2]].GetLiteral().X, .25f);
 	EXPECT_TRUE(Built.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression);
+
+	Blend->Alpha.UseConstant = false;
+	MIR::FGraphBuilder FallbackBuilder(Expressions);
+	const auto WithFallback = FallbackBuilder.FinishSurface(Root);
+	ASSERT_TRUE(WithFallback) << FormatMaterialProgramDiagnostics(WithFallback.Diagnostics);
+	const auto& FallbackMetallic = WithFallback.IR.Nodes[WithFallback.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
+	ASSERT_TRUE(MIR::Matches(FallbackMetallic.GetInstruction(), MIR::EOperator::Lerp));
+	EXPECT_EQ(WithFallback.IR.Nodes[FallbackMetallic.Inputs[2]].GetLiteral().X, 0.f);
+	EXPECT_EQ(GetMaterialExpressionInputFallback(*Blend, 2), (std::vector{0.f}));
+
 	B->BaseColor.OutputIndex = 1;
 	MIR::FGraphBuilder Invalid(Expressions);
 	EXPECT_FALSE(Invalid.FinishSurface(Root));

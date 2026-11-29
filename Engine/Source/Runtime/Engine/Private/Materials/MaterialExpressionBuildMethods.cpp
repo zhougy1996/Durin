@@ -428,7 +428,7 @@ namespace Durin
 			return Emitter.Fail("Attribute blend alpha has an invalid retained default or selector.");
 		const auto Weight = Alpha.Connection.IsConnected()
 			? Emitter.ValidCast(Emitter.ResolveIndex(Alpha.Connection), EMaterialProgramValueType::Float)
-			: Emitter.Literal(Alpha.UseConstant ? std::span<const float>(Alpha.Constant) : std::span<const float>(std::array{.5f}));
+			: Emitter.Literal(Alpha.UseConstant ? std::span<const float>(Alpha.Constant) : std::span<const float>(std::array{0.f}));
 		if (Weight == MIR::InvalidIndex) return;
 		Emitter.Output(0, Emitter.Aggregate(MIR::InvalidIndex, [&](EMaterialProperty Property) -> std::optional<uint32> {
 			const auto* Field = FMaterialAttributeDefinitionMap::Find(Property);

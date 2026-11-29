@@ -70,7 +70,7 @@ namespace Durin
 	auto DMaterialExpressionSetMaterialAttributes::GetMenuCategory() const -> std::string_view { return "Surface"; }
 
 	auto DMaterialExpressionBlendMaterialAttributes::GetCreationName() const -> std::string_view { return "Blend Material Attributes"; }
-	auto DMaterialExpressionBlendMaterialAttributes::GetCreationDescription() const -> std::string_view { return "Blends numeric attributes and safely normalizes blended normals."; }
+	auto DMaterialExpressionBlendMaterialAttributes::GetCreationDescription() const -> std::string_view { return "Linearly blends material attributes using Alpha, which defaults to zero."; }
 	auto DMaterialExpressionBlendMaterialAttributes::GetMenuCategory() const -> std::string_view { return "Surface"; }
 
 	auto DMaterialExpressionScalarParameter::GetCreationName() const -> std::string_view { return "Scalar Parameter"; }

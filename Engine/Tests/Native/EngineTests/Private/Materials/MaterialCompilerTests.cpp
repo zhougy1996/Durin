@@ -92,7 +92,7 @@ TEST(FMaterialAttributeContractTests, FrozenDefinitionsOwnTypesStagesDefaultsAnd
 	EXPECT_EQ(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_WorldPositionOffset), (FGuid{0x4d415454,0x52505250,1,9}));
 	const auto* Normal = FMaterialAttributeDefinitionMap::Find(EMaterialProperty::MP_Normal);
 	EXPECT_EQ(Normal->DefaultValue, (FMaterialProgramLiteral{0,0,1}));
-	EXPECT_EQ(Normal->Blend, EMaterialAttributeBlend::NormalizedNormal);
+	EXPECT_EQ(Normal->Blend, EMaterialAttributeBlend::Linear);
 	EXPECT_EQ(FMaterialAttributeDefinitionMap::Find(EMaterialProperty::MP_WorldPositionOffset)->Semantics.Stages, EMaterialEvaluationStage::Vertex);
 	const auto Unlit = FMaterialAttributeDefinitionMap::GetActiveProperties(EMaterialDomain::Surface, {.ShadingModel = EMaterialShadingModel::Unlit});
 	EXPECT_FALSE(std::ranges::contains(Unlit, EMaterialProperty::MP_BaseColor));

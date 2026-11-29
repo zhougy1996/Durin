@@ -74,7 +74,7 @@ namespace Durin
 			// The 2D coordinates use the vertex factory's default UV when unlinked.
 			return {};
 		}
-		if (Cast<DMaterialExpressionBlendMaterialAttributes>(&Expression) && Slot == 2) return {.5f};
+		if (Cast<DMaterialExpressionBlendMaterialAttributes>(&Expression) && Slot == 2) return {0.f};
 		if (Cast<DMaterialExpressionMakeMaterialAttributes>(&Expression)) return {};
 #if DURIN_WITH_EDITORONLY_DATA
 		using Type = EMaterialProgramValueType;

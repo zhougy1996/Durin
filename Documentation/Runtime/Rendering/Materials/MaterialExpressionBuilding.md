@@ -192,6 +192,9 @@ The read-only input description carries the connection, type, name and optional
 numeric view for both live and detached root validation. MIR constructs aggregates
 and selects properties through the graph builder. Make, Set, Get and Blend use
 the emitter interface, which owns the dense representation and default literals.
+Blend Material Attributes uses a scalar Alpha with a fallback of zero when the
+input is disconnected and has no enabled constant. It linearly interpolates the
+Normal attribute, leaving normalization to final surface evaluation.
 Historical comparisons store source IDs, selectors, flags and component values.
 Dynamic attribute selectors and overrides retain their attribute GUIDs. Visitors borrow live inputs for the
 current owning-thread operation. Editor commands, clipboard, and layout share
