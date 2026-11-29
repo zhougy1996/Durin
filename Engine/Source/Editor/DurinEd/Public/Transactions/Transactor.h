@@ -15,7 +15,6 @@
 #include "DObject/Archive.h"
 #include "DObject/PropertyChange.h"
 #include "DObject/TransactionObjectEvent.h"
-#include "Asset/PackageReload.h"
 
 #include "Transactor.gen.h"
 
@@ -23,7 +22,6 @@ namespace Durin { class DTransactor; class DTransBuffer; class DEditorEngine; }
 
 namespace Durin
 {
-	class FArrayProperty;
 	// Selects a transaction owner for nested UI/asset callbacks without publishing GEditor.
 	class FScopedEditorTransactionContext
 	{
@@ -61,9 +59,8 @@ namespace Durin
 		public:
 			DURINED_API static auto CaptureWhole(DObject& Object)
 				-> std::expected<FWholeObjectData, std::string>;
-			DURINED_API auto IsNoOp() const -> bool;
+			DURINED_API auto HasChanges() const -> bool;
 			DURINED_API auto HasExpired() const noexcept -> bool;
-			DURINED_API auto Validate() const -> FTransactionCaptureResult;
 			DURINED_API auto CaptureAfter() -> void;
 			DURINED_API auto Apply(EPropertyChangeOrigin Origin) -> void;
 			DURINED_API auto CaptureInverse() -> void;
@@ -81,7 +78,6 @@ namespace Durin
 
 		private:
 			friend class FTransaction;
-			auto ValidateSource() const -> FTransactionCaptureResult;
 			auto Snapshot(const FTransactionContext& Context, std::span<const FName> Properties) -> FTransactionCaptureResult;
 			// UE's editor FSerializedObject is distinct from the runtime byte payload.
 			struct FSerializedObject
@@ -90,7 +86,6 @@ namespace Durin
 				std::shared_ptr<ITransactionObjectAnnotation> Annotation;
 				auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 				auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-				auto Validate(DObject& Object) const -> FTransactionCaptureResult;
 				auto GetAnnotation() const -> const std::shared_ptr<ITransactionObjectAnnotation>& { return Annotation; }
 				// A transient transfer view; identity and immutable allocations have one owner.
 				auto GetSerializedCapture() const -> FSerializedObjectCapture
@@ -108,46 +103,7 @@ namespace Durin
 			std::optional<FSerializedObject> SerializedObjectFlip;
 			std::shared_ptr<const FSerializedObject> LastSnapshot;
 			bool bFinalized = false;
-			bool bFollowArrayRecords = false;
 			std::optional<FTransactionObjectChange> FinalizedChange;
-		};
-
-		class FArrayData
-		{
-		public:
-			static auto Capture(const FTransactionArrayCapture& Request, uint64 HistoryId) -> std::expected<FArrayData, std::string>;
-			auto HasExpired() const noexcept -> bool;
-			auto Validate() const -> FTransactionCaptureResult;
-			auto ValidateSourceRange() const -> FTransactionCaptureResult;
-			auto Apply(EPropertyChangeOrigin Origin) -> void;
-			auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
-			auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-			auto GetTarget() const -> const FPersistentObjectRef& { return Target; }
-			auto Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
-			auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
-
-		private:
-			struct FElement
-			{
-				FPropertyValueSnapshotPayload Payload;
-				std::vector<FPersistentObjectRef> HardReferences;
-			};
-			auto ResolveContainer(void** OutParent = nullptr) const -> void*;
-			auto CaptureRange(size_t Num) const -> std::expected<std::vector<FElement>, std::string>;
-			FPersistentObjectRef Target;
-			FPersistentObjectRef Class;
-			const FArrayProperty* Member = nullptr;
-			std::vector<const FProperty*> StructPath;
-			std::vector<FElement> Data;
-			size_t Index = 0;
-			size_t Count = 0;
-			uint32 MemberIndex = 0;
-			ETransactionArrayOperation Operation = ETransactionArrayOperation::Replace;
-			uint64 (*ReadTopologyRevision)(const DObject&, uint64) noexcept = nullptr;
-			uint64 HistoryId = 0;
-			uint64 TopologyRevision = 0;
-			bool bChangesOrder = false;
-			const FProperty* Companion = nullptr;
 		};
 
 		// Records replay in edit order for Redo and in reverse for Undo.
@@ -156,13 +112,10 @@ namespace Durin
 		public:
 			explicit FObjectRecord(FWholeObjectData Record)
 				: Data(std::move(Record)) {}
-			explicit FObjectRecord(FArrayData Record)
-				: Data(std::move(Record)) {}
 			DURINED_API explicit FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change);
 
 			DURINED_API auto HasExpired() const noexcept -> bool;
-			DURINED_API auto Validate() const -> FTransactionCaptureResult;
-			auto IsNoOp() const -> bool;
+			auto HasChanges() const -> bool;
 			DURINED_API auto Apply(
 				bool bBefore,
 				EPropertyChangeOrigin Origin) -> void;
@@ -170,7 +123,6 @@ namespace Durin
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
-			DURINED_API auto CaptureInverse() -> void;
 			DURINED_API auto Reinstance(const FObjectReplacementMap& Map) -> FTransactionCaptureResult;
 			DURINED_API auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
 
@@ -183,7 +135,7 @@ namespace Durin
 				FPersistentObjectRef Target;
 				std::unique_ptr<FChange> Change;
 			};
-			std::variant<FWholeObjectData, FCommandRecord, FArrayData> Data;
+			std::variant<FWholeObjectData, FCommandRecord> Data;
 		};
 	public:
 		DURINED_API FTransaction(FTransactionId Id, FTransactionContext Context, DTransBuffer* RecordingOwner = nullptr);
@@ -197,18 +149,16 @@ namespace Durin
 		DURINED_API auto SetPrimaryObject(DObject* Object) -> void override;
 		DURINED_API auto BeginOperation() -> FTransactionCaptureResult override;
 		DURINED_API auto EndOperation() -> FTransactionCaptureResult override;
-		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> FTransactionCaptureResult override;
+		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void override;
 		DURINED_API auto ContainsPieObjects() const -> std::expected<bool, std::string> override;
 		auto GetRecordCount() const -> size_t { return Records.size(); }
-		DURINED_API auto RemoveNoOpRecords() -> void;
+		DURINED_API auto IsTransient() const -> bool override;
 		DURINED_API auto SaveObject(DObject* Object) -> void override;
-		DURINED_API auto SaveArray(const FTransactionArrayCapture& Capture) -> FTransactionCaptureResult override;
 		DURINED_API auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void override;
-		DURINED_API auto ContainsObject(const DObject* Object, bool bWholeObjectOnly = false) const -> bool override;
+		DURINED_API auto ContainsObject(const DObject* Object) const -> bool override;
 		DURINED_API auto Finalize() -> void override;
 		auto IsBusy() const -> bool { return bBusy; }
 		DURINED_API auto HasExpired() const noexcept -> bool;
-		DURINED_API auto Validate() const -> std::expected<void, std::string>;
 		DURINED_API auto Apply() -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 		DURINED_API auto TryGetOwnedSize(size_t& OutBytes) const -> bool;
@@ -221,14 +171,8 @@ namespace Durin
 
 	private:
 		friend class DTransBuffer;
-		struct FReplayResult
-		{
-			std::vector<std::pair<FObjectKey, bool>> LifecycleSources;
-		};
-		auto PrepareReplay(bool bUndo, FReplayResult& Replay, bool bCheckExpiry = true) const -> FTransactionCaptureResult;
-		auto Reinstance(const FObjectReplacementMap& Map, std::vector<DPackage*>* OutPreReloadPackages = nullptr)
+		auto Reinstance(const FObjectReplacementMap& Map)
 			-> FTransactionCaptureResult;
-		auto ApplyPrepared(bool bUndo, FReplayResult& Replay) -> void;
 		bool bUndoNext = true;
 		struct FChangedObject
 		{
@@ -243,21 +187,13 @@ namespace Durin
 		std::optional<std::string> FailureReason;
 		friend struct FTransBufferTestAccess;
 		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void;
-		struct FObjectCapture
-		{
-			bool bWholeObject = false;
-			bool bCommand = false;
-			bool bArray = false;
-		};
 		struct FIndexedObjectCapture
 		{
-			FObjectCapture Kind;
-			size_t WholeRecord = 0;
+			std::optional<size_t> WholeRecord;
 			std::optional<std::vector<FName>> SnapshotProperties;
 		};
 		using FObjectIndex = std::unordered_map<FPersistentObjectRef, FIndexedObjectCapture>;
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record, size_t Position) -> void;
-		auto FindCapture(const DObject* Object) const -> FObjectCapture;
 		auto SavePackage(DPackage* Package) -> void;
 		auto PreparePackageRecords() -> void;
 		auto GetCaptureIndex() -> FObjectIndex&;
@@ -278,7 +214,7 @@ namespace Durin
 namespace Durin
 {
 	struct FTransBufferTestAccess;
-	class FTransactorReplacementParticipant;
+	class FTransactionReloadGuard;
 
 	// Synchronous notifications for the lifetime of an outer recording.
 	enum class ETransactionStateEventType : uint8
@@ -299,9 +235,6 @@ namespace Durin
 		DURINED_API virtual auto End() -> int32 = 0;
 		DURINED_API virtual auto Cancel(int32 StartIndex = 0) -> void = 0;
 		DURINED_API virtual auto IsActive() const -> bool = 0;
-		// Store an already-applied command. Its explicit target suppresses later Modify() snapshots.
-		// Call Modify() before the first write to keep a whole-object baseline alongside the command.
-		DURINED_API virtual auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError = nullptr) -> bool = 0;
 		DURINED_API virtual auto Undo(bool bCanRedo = true) -> bool = 0;
 		DURINED_API virtual auto Redo() -> bool = 0;
 		DURINED_API virtual auto Reset(std::string_view Reason = {}) -> void = 0;
@@ -325,6 +258,7 @@ namespace Durin
 		auto OnRedo() -> FReplayDelegate& { return RedoDelegate; }
 		DURINED_API virtual auto GetQueueLength() const -> size_t = 0;
 		virtual auto GetUndoSize() const -> size_t = 0;
+		DURINED_API virtual auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 = 0;
 		DURINED_API virtual auto GetTransaction(size_t Index) const -> const FTransaction* = 0;
 		DURINED_API virtual auto GetUndoContext(bool bCheckWhetherUndoPossible = true) const -> FTransactionContext = 0;
 		DURINED_API virtual auto GetRedoContext() const -> FTransactionContext = 0;
@@ -353,10 +287,7 @@ namespace Durin
 		DURINED_API auto Begin(std::string_view Context, std::string_view Description) -> int32 override;
 		DURINED_API auto End() -> int32 override;
 		DURINED_API auto Cancel(int32 StartIndex = 0) -> void override;
-		// Replays the pending recording before discarding it and returns whether replay ran.
-		DURINED_API bool CancelAndRestore();
 		auto IsActive() const -> bool override { return ActiveCount != 0; }
-		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError = nullptr) -> bool override;
 		DURINED_API auto Undo(bool bCanRedo = true) -> bool override;
 		DURINED_API auto Redo() -> bool override;
 		DURINED_API auto Reset(std::string_view Reason = {}) -> void override;
@@ -374,6 +305,7 @@ namespace Durin
 		// The next outer Begin can temporarily remove old entries to meet this budget.
 		DURINED_API auto SetMemoryBudget(size_t Bytes) -> bool;
 		auto GetQueueLength() const -> size_t override { return History.size(); }
+		DURINED_API auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 override;
 		auto GetTransaction(size_t Index) const -> const FTransaction* override { return Guard != EHistoryGuard::Finalizing && Index < History.size() ? History[Index].get() : nullptr; }
 		DURINED_API auto ForgetPackage(DPackage& Package) -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
@@ -387,7 +319,7 @@ namespace Durin
 
 	private:
 		friend class FTransaction;
-		friend class FTransactorReplacementParticipant;
+		friend class FTransactionReloadGuard;
 
 		// Mutating blocks reentry. Inspection also blocks recursive head queries,
 		// and finalization hides entries while the buffer publishes or retires them.
@@ -398,12 +330,11 @@ namespace Durin
 		auto CanInspectReplayHistory() const -> bool
 		{ return CanAccessReplayHistory() || (Guard == EHistoryGuard::Notifying && !Pending && ActiveCount == 0); }
 		auto ReleaseRecording() -> void;
-		bool CancelRecording(bool bRestore);
 		auto CheckThread() const -> void;
 		auto FinalizePending() -> void;
 		auto ClearHistory(std::string Reason) -> void;
-		auto OnObjectsReinstanced(const FObjectReplacementMap& Map, bool bPackageReload,
-			std::vector<std::unique_ptr<FTransaction>>& Retired) -> void;
+		auto OnObjectsReinstanced(const FObjectReplacementMap& Map) -> void;
+		FDelegateHandle ReinstancingHandle;
 		auto RemapUndoBarriers(size_t First, size_t Count) -> void;
 		auto CanReplayInHost(std::string* Reason) const -> bool;
 		auto Replay(bool bUndo, bool bCanRedo = true) -> bool;
@@ -422,15 +353,6 @@ namespace Durin
 		friend struct FTransBufferTestAccess;
 	};
 
-	// Register with the publisher of an explicit old-to-new instance map.
-	DURINED_API auto CreateTransactorReplacementParticipant(DTransBuffer& Transactor)
-		-> std::shared_ptr<IObjectReplacementParticipant>;
-
-	// Prepares retained history against the same checked graph map. Unsupported
-	// state retires its whole transaction. Busy or changed buffers reject publication.
-	DURINED_API auto CreateTransactorReloadParticipant(
-		DTransactor& Transactor, std::span<DPackage* const> Packages)
-		-> std::shared_ptr<IPackageReloadParticipant>;
 }
 
 namespace Durin

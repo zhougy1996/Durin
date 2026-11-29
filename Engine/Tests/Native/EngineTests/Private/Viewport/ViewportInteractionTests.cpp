@@ -11,6 +11,17 @@
 namespace
 {
 
+	class FGestureCommand final : public Durin::FCommandChange
+	{
+	public:
+		explicit FGestureCommand(int& InValue) : Value(InValue) {}
+		void Apply(Durin::DObject*) override { Value = 1; }
+		void Revert(Durin::DObject*) override { Value = 0; }
+		auto ToString() const -> std::string override { return "Gesture test command"; }
+	private:
+		int& Value;
+	};
+
 	struct FEditModeProbe
 	{
 		int EnterCount = 0;
@@ -47,6 +58,7 @@ namespace
 			Options.Identity = {this};
 			Options.Label = "Probe";
 			Options.Capabilities = Capabilities;
+			Options.bRecordComponentState = bRecordComponentState;
 			Options.ReadRevision = RevisionReader;
 			Options.Validate = [Self](uint64) { return Self->bValid; };
 			if constexpr (std::is_same_v<TSelection, Durin::DTransformProxy>)
@@ -72,6 +84,7 @@ namespace
 		std::function<void(const Durin::FTransform&)> Setter;
 		Durin::LevelEditor::ETransformGizmoCapability Capabilities = Durin::LevelEditor::ETransformGizmoCapability::All;
 		bool bValid = true;
+		bool bRecordComponentState = false;
 	};
 
 	auto SimulateFlyNavigation(
@@ -618,8 +631,6 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	EXPECT_EQ(Modes.GetActiveMode(), nullptr);
 	EXPECT_FALSE(Client.GetTransformGizmo().IsDragging());
 	ExpectVectorNear(Actor->GetActorTransform().Translation, InitialLocation);
-	EXPECT_TRUE(Package->IsDirty());
-	Package->ClearDirty();
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_FALSE(TransformTransactions->CanUndo());
 
@@ -1013,8 +1024,8 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 	EXPECT_EQ(Entry->GetId(), Id);
 	EXPECT_FALSE(Buffer->IsActive());
 	ASSERT_EQ(Entry->GetRecordCount(), 3u);
-	EXPECT_TRUE(Entry->ContainsObject(Probe.Objects[0]->Owner.Get(), true));
-	EXPECT_TRUE(Entry->ContainsObject(Probe.Objects[1]->Owner.Get(), true));
+	EXPECT_TRUE(Entry->ContainsObject(Probe.Objects[0]->Owner.Get()));
+	EXPECT_TRUE(Entry->ContainsObject(Probe.Objects[1]->Owner.Get()));
 	CollectGarbage(EObjectFlags::Standalone);
 	ASSERT_TRUE(Buffer->Undo());
 	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Before.Translation);
@@ -1228,7 +1239,7 @@ TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameA
 	auto Change = Source.EndChange();
 	for (const auto& Element : Probe.Objects) EXPECT_EQ(Element->TransformReads, 0u);
 	EXPECT_EQ(RevisionReads, 1u);
-	ASSERT_TRUE(Buffer->StoreUndo(Proxy.Get(), std::move(Change)));
+	Durin::GUndo->StoreUndo(Proxy.Get(), std::move(Change));
 	Buffer->End();
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 2u); // One shared owner snapshot and one proxy change.
@@ -1260,8 +1271,8 @@ TEST(FTransformGizmoTests, MixedSelectionReplaysComponentsWithAndWithoutSnapshot
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 	const auto* Entry = Buffer->GetTransaction(0);
 	ASSERT_NE(Entry, nullptr);
-	EXPECT_TRUE(Entry->ContainsObject(First.Owner.Get(), true));
-	EXPECT_FALSE(Entry->ContainsObject(Second.Owner.Get(), true));
+	EXPECT_TRUE(Entry->ContainsObject(First.Owner.Get()));
+	EXPECT_FALSE(Entry->ContainsObject(Second.Owner.Get()));
 	EXPECT_EQ(Entry->GetRecordCount(), 2u);
 	ASSERT_TRUE(Buffer->Undo());
 	ExpectVectorNear(First.GetTransform().Translation, BeforeFirst.Translation);
@@ -1402,12 +1413,18 @@ TEST(FTransformGizmoTests, EscapeUsesSnapshotsOnlyForTargetsLeftUnrestoredByRepl
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner History;
-	Probe.Objects.back()->Owner->ClearFlags(EObjectFlags::Transactional);
+	for (auto& Target : Probe.Objects) Target->bRecordComponentState = true;
 	const auto Initial = Probe.Objects.front()->GetTransform();
 	Probe.Begin(History.Get());
-	Probe.Move(History.Get());
 	ASSERT_NE(GUndo, nullptr);
-	ASSERT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 1u);
+	int CommandValue = 1;
+	auto* CommandTarget = Probe.Objects.back()->Owner.Get();
+	GUndo->StoreUndo(CommandTarget, std::make_unique<FGestureCommand>(CommandValue));
+	ASSERT_TRUE(GUndo->ContainsObject(CommandTarget));
+	Probe.Move(History.Get());
+	ASSERT_EQ(static_cast<FTransaction*>(GUndo)->GetRecordCount(), 2u);
+	ASSERT_TRUE(GUndo->ContainsObject(Probe.Objects.front()->Owner.Get()));
+	ASSERT_NE(CommandTarget->GetRelativeLocation(), Initial.Translation);
 
 	std::array<size_t, 2> RestoreWrites{};
 	for (size_t Index = 0; Index < Probe.Objects.size(); ++Index)
@@ -1421,9 +1438,25 @@ TEST(FTransformGizmoTests, EscapeUsesSnapshotsOnlyForTargetsLeftUnrestoredByRepl
 	for (const auto& Target : Probe.Objects) Target->Setter = {};
 	ASSERT_TRUE(bCanceled);
 
+	EXPECT_EQ(CommandValue, 0);
 	EXPECT_EQ(RestoreWrites[0], 0u);
 	EXPECT_EQ(RestoreWrites[1], 1u);
 	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+}
+
+TEST(FTransformGizmoTests, CommandSubmissionFailureLeavesGestureAvailableForCancellation)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	FTransformGizmoTransactionProvider Provider(History.Get());
+	ASSERT_TRUE(Provider.BeginUndoTransaction("Failed command"));
+	int Value = 1;
+	EXPECT_FALSE(Provider.EmitObjectChange(nullptr, std::make_unique<FGestureCommand>(Value)));
+	EXPECT_TRUE(Provider.IsRecording());
+	Provider.CancelUndoTransaction(true);
+	EXPECT_FALSE(History->IsActive());
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 }
 
@@ -1442,7 +1475,7 @@ TEST(FTransformGizmoTests, EscapeRestoresBeforeAnOutsideWriteThatPrecedesTheFirs
 	Owner.SetRelativeLocation(Initial + FVector3(100, 200, 300));
 	Probe.Move(History.Get());
 	ASSERT_NE(GUndo, nullptr);
-	ASSERT_TRUE(GUndo->ContainsObject(&Owner, /*bWholeObjectOnly=*/true));
+	ASSERT_TRUE(GUndo->ContainsObject(&Owner));
 	Probe.Input.bCancel = true;
 	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get()));
 

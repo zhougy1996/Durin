@@ -272,8 +272,9 @@ namespace Durin::Tests::ObjectState
 			DObject::Serialize(Archive);
 			if (Archive.IsSaving() && Archive.IsTransacting()) ++SerializationSaves;
 			if (Archive.IsLoading() && Archive.IsTransacting()) ++SerializationLoads;
-			auto Field = Durin::EnterArchiveField(Archive, {StaticClass()->GetQualifiedName(), "NativeValue",
-				Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32), 1});
+			auto Type = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32);
+			Type.NativeFieldVersion = NativeFieldVersion;
+			auto Field = Durin::EnterArchiveField(Archive, {StaticClass()->GetQualifiedName(), "NativeValue", Type, 1});
 			Archive << NativeValue;
 			if (Archive.IsLoading() && bFailLoadOnce)
 			{
@@ -283,6 +284,7 @@ namespace Durin::Tests::ObjectState
 			if (Archive.IsLoading() && bThrowLoadOnce)
 			{ bThrowLoadOnce = false; throw std::runtime_error("Injected native transaction load exception."); }
 		}
+		uint32 NativeFieldVersion = 1;
 		int32 NativeValue = 0;
 		int32 SerializationSaves = 0;
 		int32 SerializationLoads = 0;

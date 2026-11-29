@@ -70,7 +70,6 @@ namespace Durin
 		DURINED_API auto FindEditorForAsset(DObject* Asset, bool bFocusIfOpen) -> IAssetEditorInstance*;
 		DURINED_API auto FindEditorsForAsset(DObject* Asset) -> std::vector<IAssetEditorInstance*>;
 		// Registers one participation set for the affected open Toolkits and transaction history.
-		DURINED_API auto AddPackageReloadParticipants(FPackageReloadRequest& Request) -> bool;
 		DURINED_API auto GetAllEditedAssets() -> std::vector<DObject*>;
 		DURINED_API auto GetAllOpenEditors() -> std::vector<IAssetEditorInstance*>;
 		DURINED_API auto GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>;
@@ -83,6 +82,8 @@ namespace Durin
 		DURINED_API auto NotifyEditorClosed(IAssetEditorInstance* Instance) -> void;
 	private:
 		friend class DAssetEditor;
+		friend class DEditorEngine;
+		auto AddPackageReloadParticipants(FPackageReloadRequest& Request) -> bool;
 		friend class DEditorEngine;
 		friend class FAssetEditorToolkit;
 		friend class FBaseAssetToolkit;

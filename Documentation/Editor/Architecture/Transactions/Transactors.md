@@ -98,7 +98,7 @@ world-transform caches.
 
 ## Structural History And Barriers
 
-`DTransactor::GetQueueLength()` reports the committed queue length. `GetTransaction(Index)` reads an entry in that history.
+`DTransactor::GetQueueLength()` reports the committed queue length. `FindTransactionIndex(Id)` returns the zero-based index across both the Undo and Redo portions of that queue, or `INDEX_NONE` for an unpublished or removed ID. `GetTransaction(Index)` reads an entry in that history.
 `DTransBuffer::GetUndoCount()` counts retained transactions after the cursor,
 including expired entries crossed by Undo. `GetQueueLength() - GetUndoCount()`
 counts entries before the cursor. Redo moves entries across the cursor.
@@ -121,12 +121,10 @@ entry within the undo barrier. Each candidate crosses the cursor before its
 expiry check. During Apply, GetUndoCount and GetUndoContext(false) see that
 position; checked contexts and nested replay are unavailable. Undo(false)
 drops the Redo suffix after each candidate, including each expired entry.
-A read-only record refusal
-leaves the rejected candidate on its original side; already crossed expired
-entries stay consumed in that direction.
-Expiry is evaluated once per candidate on each operation. Crossing an expired entry
-leaves its objects and package checkpoints untouched. An admitted transaction
-replays every record and exchanges its package dirty checkpoints after success.
+Crossing an expired entry leaves its objects, package checkpoints and next
+application direction untouched. Each successful application flips the entry's
+direction. Custom commands check expiry again when invoked.
+
 
 `FTransaction::GetDescription()` reads custom change descriptions on demand
 and joins them in record order, one per line. It returns the transaction title
@@ -177,12 +175,10 @@ annotations, array values and package transitions. Weak and soft references
 retain their usual semantics. The buffer query conservatively returns true on a
 busy traversal or inspection error.
 
-Outermost End treats an entry
-with PIE references as transient. During replay, an existing PIE reference
-rejects admission. All inverses are inspected after capture and before the first load. A PIE
-reference at that point is an execution fault. Load and completion callbacks can
-change references after that check. The operation succeeds and retains its history. The next replay
-checks its selected entry at admission.
+Outermost End discards recordings that retain PIE references and preserves the
+existing Redo branch. Undo and Redo can capture a live PIE reference in the
+inverse. An explicit buffer query sees that reference on either side of the
+cursor. The editor resets its history at Play start and stop.
 
 Record `CaptureAfter()` and transaction `Finalize()` return `void`. Each whole
 record marks itself finalized before capturing its terminal state. A capture
@@ -227,8 +223,9 @@ runs the completion hook without a field-diff event. Command-only participants
 receive one pre- and post-undo hook per replay in either direction.
 
 Open the owning scope before a synchronous domain edit. After applying the edit,
-`StoreUndo` appends to the active recording and rejects idle or foreign buffers.
-The caller owns any write made before a rejected submission. Viewport transforms
+`GUndo->StoreUndo(Target, Change)` appends the command to that transaction. The
+void operation throws on an invalid target, missing command or closed recording.
+The tool that owns the scope handles failed submission and its preview writes. Viewport transforms
 record from press and capture before preview writes. Interactive material
 parameters record at preview commit.
 
@@ -247,16 +244,13 @@ around the complete replay. Per-property notifications precede completion;
 domains retain their derived-state synchronization. See
 [reflected property editing](../PropertyEditing/ReflectedPropertyEditing.md#object-notification-contract).
 
-A standalone transaction's `Apply()` returns void, starting with Undo and flipping
-direction after each application. `Validate()` checks admission for its next
-direction. The buffer selects direction from the cursor, including after it
-crosses expired entries. Undo and Redo return false on admission refusal or
-exhaustion of expired entries.
-Host, state, barrier and read-only record validation refusals
-leave the rejected entry and its package dirty flags intact. If any whole-object
-target is unavailable, preflight rejects the entry before object hooks or writes.
-Restoring access to the recorded target allows retry with the same transaction ID.
-A recorded deletion grants replay access to the retained generation during preflight.
+The buffer and the Gizmo cancellation provider both call `FTransaction::Apply()`.
+The buffer owns the operation ID and skips expired entries before publishing
+`UndoRedoStarted`. Apply uses the entry's own direction, starting with Undo.
+It exchanges package dirty checkpoints, finalizes any unfinished records and
+applies their recorded lifecycle transitions. It captures all whole-object
+inverses before loading the first record. Each load validates its recorded
+identity and annotation. A missing required target faults at the affected record.
 
 Once execution begins, a required callback exception or a failed inverse,
 record application, completion, notification or publication is a programming or
@@ -264,17 +258,13 @@ execution fault. The native diagnostic includes transaction ID, direction, cause
 and the record index when available, then terminates the process. Completion
 hooks run only on the normal path. Failure triggers no extra PostEditUndo,
 package dirtying, history clearing or branch restoration. Successful replay
-publishes the live inverse for the opposite direction, exchanges the recorded
-package dirty state and advances the cursor. Undo(false) discards the Redo suffix.
+publishes the live inverse for the opposite direction. Undo(false) discards the Redo suffix.
 
 Subscribe before editing. Recording observers use `OnTransactionStateChanged`.
 Replay observers bind to `OnUndo` or `OnRedo` and receive the transaction
 context and success flag synchronously. On success, the cursor has moved and
 the operation ID is live. `UndoRedoStarted` precedes application and
-`UndoRedoFinalized` follows the directional delegate. An unavailable head
-or a rejected candidate reports false with an empty context. A record-admission
-refusal restores the candidate cursor before the directional delegate and emits
-no replay state events. Exhaustion of expired entries also reports an empty context. A
+`UndoRedoFinalized` follows the directional delegate. An unavailable head or exhaustion of expired entries reports false with an empty context. A
 reentrant request during notification returns false without a nested broadcast.
 Undo and Redo notifications use the transaction title and replay result.
 Queue observers use `OnUndoBufferChanged`.
@@ -294,13 +284,11 @@ canceled edit can therefore leave a dirty package without a history entry.
 During buffer Undo/Redo, `GIsTransacting` suppresses `DObject::MarkPackageDirty()`
 through expiry checks, object callbacks and successful completion notifications.
 Outside replay, a transient object or transient Outer cannot dirty its package through this entry point. Ordinary component removal leaves callback edits free to mark other packages dirty.
-The buffer updates recorded packages directly.
-
-On successful Undo or Redo, the buffer restores the captured dirty bit if the
-save count still matches. Crossing a persistent save keeps the package dirty.
-The dirty bit and count from the start of replay become the baseline for the
-opposite direction. Checked replay publishes these changes after object replay
-succeeds.
+Apply updates recorded packages directly before object callbacks. It restores the
+captured dirty bit if the save count still matches. Crossing a persistent save
+keeps the package dirty. The bit and count at the start of Apply become the
+checkpoint for the opposite direction. A save performed by a completion callback
+takes effect immediately and advances the fence for the next application.
 
 The transaction module counts persistent saves and resident package deletions
 by package object identity. It subscribes to the package lifecycle events

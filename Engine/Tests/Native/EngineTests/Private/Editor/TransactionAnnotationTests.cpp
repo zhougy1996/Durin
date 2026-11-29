@@ -253,7 +253,7 @@ TEST(FEngineTransactionAnnotationTests, ReconstructionFaultIsTerminal)
 	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
 }
 
-TEST(FEngineTransactionAnnotationTests, ExpiredAnnotationParticipantRejectsBeforeSerializedMutation)
+TEST(FEngineTransactionAnnotationTests, UnavailableAttachmentFaultsWhenCapturingTheInverse)
 {
 	using namespace Durin; using namespace Durin;
 	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
@@ -267,9 +267,7 @@ TEST(FEngineTransactionAnnotationTests, ExpiredAnnotationParticipantRejectsBefor
 		Actor->GeneratedCount = 0; ASSERT_TRUE(Actor->RerunConstructionScripts());
 	}
 	MarkAsGarbage(Other->GetRootComponent());
-	EXPECT_FALSE(Buffer->Undo()); EXPECT_EQ(Actor->GeneratedCount, 0); EXPECT_EQ(Buffer->GetUndoCount(), 0u);
-	EXPECT_TRUE(Buffer->CanTransact());
-	EXPECT_FALSE(Buffer->IsActive());
+	EXPECT_DEATH((void)Buffer->Undo(), "Undo record 0: .*attachment participant expired");
 }
 
 TEST(FEngineTransactionAnnotationTests, RegistrationCallbackCanRetireComponentDuringUndo)

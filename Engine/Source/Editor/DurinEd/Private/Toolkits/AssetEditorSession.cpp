@@ -11,7 +11,6 @@
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"
 
-#include "Subsystems/AssetEditorSubsystem.h"
 
 namespace Durin
 {
@@ -63,25 +62,10 @@ namespace Durin
 		if (!FPackagePath::TryCreate(PreviousPackage->GetPackagePath(), PackagePath)) return false;
 		FPackageReloadRequest Request{.Packages = {PreviousPackage}};
 		auto* Editor = GetEditor();
-		auto* Editors = Editor ? Editor->GetEditorSubsystem<DAssetEditorSubsystem>() : nullptr;
-		if (Editors)
+		if (Editor && !Editor->PreparePackageReload(Request))
 		{
-			if (!Editors->AddPackageReloadParticipants(Request))
-			{
-				if (ReportError) ReportError("Discard requires idle editor and transaction state.");
-				return false;
-			}
-		}
-		if (!Editors && GetEditor() && GetEditor()->GetTransactor())
-		{
-			auto Participant = CreateTransactorReloadParticipant(
-				*GetEditor()->GetTransactor(), Request.Packages);
-			if (!Participant)
-			{
-				if (ReportError) ReportError("Discard requires an idle transaction history.");
-				return false;
-			}
-			Request.Participants.push_back(std::move(Participant));
+			if (ReportError) ReportError("Discard requires idle editor and transaction state.");
+			return false;
 		}
 		auto Operation = ReloadPackages(Request);
 		FPackageReloadResult Result = Operation.GetResult();

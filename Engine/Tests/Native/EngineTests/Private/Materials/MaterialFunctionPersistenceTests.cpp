@@ -450,7 +450,7 @@ TEST_F(FMaterialFunctionDocumentTests, ExplicitReloadRejectsDirtyDraftAndRebases
 	auto Reload = [&] {
 		auto* Previous = Document().GetSource()->GetPackage();
 		FPackageReloadRequest Request{.Packages = {Previous}};
-		EXPECT_TRUE(Host->GetAssetEditorSubsystem()->AddPackageReloadParticipants(Request));
+		EXPECT_TRUE(Host->GetAssetEditorSubsystem()->GetEditor()->PreparePackageReload(Request));
 		Source.Reset();
 		const auto Result = ReloadPackages(Request).Wait();
 		Source = Document().GetSource();

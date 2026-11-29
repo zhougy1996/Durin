@@ -6902,16 +6902,16 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 	{
 		explicit FRecorder(int& InCaptures) : Captures(InCaptures) {}
 		auto SaveObject(DObject* Target) -> void override { ++Captures; Saved = Target; }
-		auto ContainsObject(const DObject* Target, bool) const -> bool override { return Saved == Target; }
+		auto ContainsObject(const DObject* Target) const -> bool override { return Saved == Target; }
+		auto IsTransient() const -> bool override { return Captures == 0; }
 		auto GetContext() const -> FTransactionContext override { return {}; }
 		auto SetPrimaryObject(DObject*) -> void override {}
 		auto BeginOperation() -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
 		auto EndOperation() -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
 		auto Apply() -> void override { ADD_FAILURE() << "Unexpected replay of capture-only recorder"; }
 		auto Finalize() -> void override {}
-		auto SaveArray(const FTransactionArrayCapture&) -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
 		auto SnapshotObject(DObject*, std::span<const FProperty* const>) -> void override {}
-		auto StoreUndo(DObject*, std::unique_ptr<FChange>) -> FTransactionCaptureResult override { return std::unexpected("Capture-only test recorder."); }
+		auto StoreUndo(DObject*, std::unique_ptr<FChange>) -> void override { ADD_FAILURE() << "Unexpected command in capture-only recorder."; }
 		auto ContainsPieObjects() const -> std::expected<bool, std::string> override { return std::unexpected("Capture-only test recorder."); }
 		int& Captures;
 		DObject* Saved = nullptr;

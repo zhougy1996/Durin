@@ -14,7 +14,6 @@ namespace Durin
 {
 	class FChange;
 	class FTransformProxyChange;
-	class ITransaction;
 
 	// The binding is fixed for the lifetime of this proxy.
 	DCLASS(NoClassDefaultObject)
@@ -58,8 +57,7 @@ namespace Durin
 		auto DescribeChange(std::string_view Action) const -> std::string;
 		auto RecordsComponentState() const -> bool;
 		bool HasValidTargets() const;
-		auto GetRecordedComponentWrites(const ITransaction& Transaction) const -> std::unordered_set<size_t>;
-		bool Restore(const std::optional<std::unordered_set<size_t>>& ReplayedComponentWrites);
+		bool Restore(bool bReplayed);
 		void ClearEditState();
 		void PreserveInitialTransforms();
 

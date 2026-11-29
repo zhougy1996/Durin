@@ -653,8 +653,12 @@ links and function dependencies against the candidate graph. The shared
 transaction buffer owns the undo data, including liveness transitions and hard
 references across GC.
 Native completion repairs expression ownership before graph observers read it.
-An external bulk replacement retires the old children. History requiring a
-retired child fails preflight even when its replacement carries the same GUID.
+A structural record restores the owner's ordered references and recorded child
+allocations. An out-of-history insertion with the same GUID does not redirect
+history. Completion detaches displaced live expressions from the asset. If a
+detached object already occupies the root name, the displaced expression takes
+a fresh temporary name and keeps its authored GUID. A bulk edit that retires a required target without a recorded lifecycle
+transition can still make that target unavailable for replay.
 
 The Details panel binds scalar and vector constant expressions to the shared
 `IDetailsView`. Their reflected values use whole-object recording and publish

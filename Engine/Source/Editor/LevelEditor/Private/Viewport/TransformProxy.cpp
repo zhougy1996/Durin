@@ -413,23 +413,13 @@ namespace Durin
 		});
 	}
 
-	auto DTransformProxy::GetRecordedComponentWrites(const ITransaction& Transaction) const -> std::unordered_set<size_t>
-	{
-		std::unordered_set<size_t> Recorded;
-		for (const auto Index : WrittenTargets)
-			if (Transaction.ContainsObject(Targets[Index].Target->GetDataOwner(), /*bWholeObjectOnly=*/true))
-				Recorded.insert(Index);
-		return Recorded;
-	}
-
-	bool DTransformProxy::Restore(const std::optional<std::unordered_set<size_t>>& ReplayedComponentWrites)
+	bool DTransformProxy::Restore(bool bReplayed)
 	{
 		if (!InitialReferenceFrame) return true;
 		const FFrameMapping Mapping(InitialFrame, *InitialReferenceFrame, bInitialRotatePerObject);
 		std::vector<FTransformGizmoWrite> Writes;
 		for (size_t Index = 0; Index < Targets.size(); ++Index)
 		{
-			if (ReplayedComponentWrites && ReplayedComponentWrites->contains(Index)) continue;
 			const auto& Snapshot = Targets[Index];
 			if (!Snapshot.Target->IsValid() || FObjectKey(Snapshot.Target->GetDataOwner()) != Snapshot.Owner) continue;
 			if (GUndo) return false;
@@ -440,7 +430,19 @@ namespace Durin
 			if (Override != InitialTransformOverrides.end()) Initial = Override->second;
 			else if (!Mapping.ToWorld(Snapshot.Relative, Initial))
 				throw std::runtime_error("Unable to reconstruct the initial transform.");
-			if (!bRestoreState && ReplayedComponentWrites && SameTransform(Snapshot.Target->GetTransform(), Initial)) continue;
+			if (bReplayed)
+			{
+				const auto& Options = Snapshot.Target->Options;
+				if (bRestoreState && Options.MatchesRestoreTransform)
+				{
+					if (Options.MatchesRestoreTransform(Initial)) continue;
+				}
+				else
+				{
+					const auto Current = bRestoreState && Options.GetRestoreTransform ? Options.GetRestoreTransform() : Snapshot.Target->GetTransform();
+					if (SameTransform(Current, Initial)) continue;
+				}
+			}
 			if (GUndo) return false;
 			const FTransformGizmoWriteContext Context{0, bRestoreState};
 			if (SetTransforms) Writes.push_back({*Snapshot.Target, Initial, Context});

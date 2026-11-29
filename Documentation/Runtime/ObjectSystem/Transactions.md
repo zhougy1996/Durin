@@ -22,13 +22,13 @@ Undo calls `Revert(Target)` and Redo calls `Apply(Target)` on command changes.
 Both directions call `Execute(Target)` on swap changes and replace the stored
 change with its non-null swap inverse. An execution fault terminates replay with
 the transaction and record diagnostic.
-Both recording interfaces take ownership of an `FChange`. A change can supply
+`ITransaction::StoreUndo` takes ownership of an `FChange`. A change can supply
 a diagnostic description with `ToString()`. This query leaves the change,
 edited objects, and history untouched.
 Object listeners receive `ETransactionObjectEventType::UndoRedo` for both directions.
 A custom change implements HasExpired when its target or dependencies can
 become unavailable. A command reporting expiry makes the entire history entry ineligible for that replay.
-Both recording interfaces require a live `DObject* Target` and reject null
+`StoreUndo` requires a live `DObject* Target` and rejects null
 before appending a command. `Apply` and `Revert` receive a validated pointer.
 `HasExpired` can receive null when the recorded generation is unavailable.
 See [participant ownership](#participant-ownership) for capture order and
@@ -41,21 +41,15 @@ identity and resolve it when returning context; Core does not implement GC
 ownership. A primary object is presentation context, not an implicit modified
 participant or affected package.
 
-Transaction IDs remain stable for a history entry. Each recording or replay
+Transaction IDs remain stable for a history entry. Each buffer recording or replay
 operation obtains a fresh nonzero process-wide operation ID. BeginOperation
 rejects an already active operation; EndOperation rejects an inactive one.
 Allocation never wraps into a reused identity; zero reports exhaustion.
 
-The capture interface exposes whole-object and array range recording,
-finalization, already-applied custom changes and PIE reference inspection.
-`SaveArray` receives an owner, reflected array path, index, count, and impending
-operation. Call it before mutating the range. If the recorder rejects the range,
-the caller can request a whole-object baseline before writing.
-
 Call `SnapshotObject` after a live edit to compare a whole-object record with
 its previous observation or recorded baseline. It reports reflected property
 changes through a synchronous `Snapshot` object event during recording.
-Objects recorded only through `SaveArray` or custom changes are skipped.
+Objects recorded only through custom changes are skipped.
 Optional top-level properties accumulate across calls. An empty list selects all
 properties for the rest of the recording. Snapshot observations are discarded
 at the end of recording. The original undo baseline remains available for
@@ -107,8 +101,9 @@ rejects changes to identity or flags. Actor/component template completion does
 not capture instance lifecycle annotations or activate runtime registration.
 
 `ValidateSerializedObject` checks identity, field schema and native field versions
-without loading historical fields. Callers preflight before using
-`LoadSerializedObject` to transfer the data. The load returns void. Archive errors and native
+without loading historical fields. Ordinary editor replay checks retained identities
+and references, compares the live inverse schema, then calls
+`LoadSerializedObject` to transfer the historical data. The load returns void. Archive errors and native
 exceptions propagate with their original reason, including after partial writes.
 Editor replay reports the transaction ID, direction and record index, then terminates.
 An anonymous object can replay against its exact recorded generation while its
@@ -118,7 +113,7 @@ validation.
 Construction flags and physical destruction are irreversible. A whole-object record
 captures `bIsPendingKill`. When that bit changes during an edit, the transactor
 can resolve the retained generation during replay and apply `ClearGarbage()` or
-`MarkAsGarbage()` before loading fields. If a whole-object target still cannot resolve with that access, preflight rejects the entire entry.
+`MarkAsGarbage()` before loading fields. Failure to resolve a required target faults the affected record.
 Loading a historical Name or Outer gives a live occupant a unique sibling name
 before restoring the recorded identity. Undoing a recorded deletion also frees
 the name before reviving and registering the retained object.
@@ -139,7 +134,7 @@ immutable supplemental snapshots, enumerate their hard references and check
 allocation addition for overflow. Editor no-op pruning retains annotated records
 even when serialized bytes match.
 History holds the annotation in memory and passes it directly to the object's
-completion hook on replay. Package reload rebinds its retained references. Engine types own native reconstruction and reconciliation.
+completion hook on replay. Ordinary instance replacement rebinds its retained references. Engine types own native reconstruction and reconciliation.
 
 `DObject/TransactionDiff.h` owns `FDiffableObject`, `FSerializedTaggedData` and
 `DiffUtil::GetDiffableObject/GenerateObjectDiff`. Observation owns capture identity
@@ -165,23 +160,14 @@ prepare detached values using the existing `FObjectReplacementMap`. Replacement 
 serialized bytes. Live target/class/Outer/package references
 rebind explicitly. Expired or removed hard references reject preparation. Removed
 weak references clear; expired weak keys remain expired and never resolve by Name.
-Soft paths retain their canonical path representation. Preparation validates the
-replacement target's schema without loading historical fields.
+Soft paths retain their canonical path representation. Preparing a detached
+capture checks the remapped identity and reference slots without serializing the target.
 `FObjectReplacementMap::BuildFromObjects` accepts an explicit native old-to-new
 map without discovering or publishing packages. It validates unique source and
 destination identities, mapped Class and Outer, and template categories before
 replacing the previous map. Callers own graph lifetimes and other reference owners;
 package graph replacement continues to use its existing package-pair builder.
 
-`CreateSerializedObjectReplacementParticipant` binds captures and/or observations
-to a retained collector owner. Paired values must share their original transfer
-state and share the prepared payload/context after publication. Unchanged payload
-bytes reuse their allocation. The participant verifies complete mapped native
-reference coverage, rechecks source values and replacement schema before commit,
-then publishes with nonthrowing swaps under the existing graph protocol. Its
-owner and binding storage must remain stable throughout the operation. This
-runtime facility does not itself rebind editor history, annotations or custom
-commands; those owners must prepare their complete retained state together.
 `FSerializedObjectCapture::HasReplacementReferences` checks metadata, hard edges
 and weak table entries. A weak-only stored dependency can therefore participate
 without becoming a collector-owned hard reference; byte-pattern scanning is not used.
@@ -192,16 +178,14 @@ writes replacement objects into those slots. An exact persistent reference recor
 the new object key; logical references retain their subobject resolution rules.
 Annotations with typed reconstruction data can specialize `FindAndReplaceInstances`
 to remap encoded identities that GC traversal cannot see. Successful fixup
-preserves the command and annotation instances. The editor owns validation and whole-entry retirement for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
+preserves the command and annotation instances. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
 
 Ordinary diffing requires the same exact target, class and compatible transfer schema. It
 reports actual changed reflected member names and compares the remaining native
 stream, including unnamed bytes. Reflected lengths may change without inventing
 native changes; overlapping or out-of-bounds ranges fail. Full diff compares Name,
 flags, direct Outer and package metadata; owned ancestor path text remains capture
-context. Source preflight compares the selected recorded reflected members in
-order supplied by the caller and reports the first mismatch. It uses
-the same reference identities and checked field ranges as the full event diff.
+context.
 
 Resurrection reports the historical identity and compares the live tagged and
 native data with its template in the owning native default graph. References to
@@ -209,9 +193,9 @@ corresponding graph nodes compare equal. If the owning graph cannot be matched, 
 class default. An object without a template compares against empty data.
 Template observation is read-only and requires no transactional flag.
 
-Annotations may implement a pure `Validate` preflight for retained participants;
-the default succeeds. Validation failures and exceptions reject replay before
-historical fields load. Actor and component `PostEditUndo` restore their annotations
+Annotations may implement a pure `Validate` check for retained participants.
+The default succeeds. Loading the owning record checks its annotation before
+writing historical fields. A validation error is a replay fault. Actor and component `PostEditUndo` restore their annotations
 through void execution hooks. A restore fault propagates to the active replay;
 ordinary construction retains its own failure result. Ordinary captures obtain
 a fresh immutable snapshot.
@@ -226,17 +210,16 @@ Editor recording retains each command's explicit target by exact generation.
 Membership, object summaries, replay hooks and the
 [package checkpoint](../../Editor/Architecture/Transactions/Transactors.md#package-dirty-state)
 use this target. Collector-only dependencies remain eligible for ordinary
-capture. Retention alone does not trigger completion hooks. An unavailable
-target fails validation before writes.
+capture. Retention alone does not trigger completion hooks. Applying a command with an unavailable required target raises a record fault.
 Logical default-graph resolution does not grant an opaque native command access
 to a recreated participant. Such commands require explicit checked replacement;
 otherwise their frozen participant expires before native replay.
 
 Commands and whole-object snapshots retain their recording order.
-`ContainsObject()` includes explicit command targets. A command recorded first
+`ContainsObject(Object)` reports membership for both whole-object records and explicit command targets. A command recorded first
 suppresses later `Modify()` capture for that target. To also capture a baseline,
 call `Modify()` before the first write. Domains submit already-applied commands
-through `StoreUndo(Target, Change)` and restore their own canceled previews.
+through the active `ITransaction::StoreUndo(Target, Change)` and restore their own canceled previews.
 
 `CoreTransactionContractTests` links only Core/CoreDObject and is registered in
 both editor and non-editor variants. It covers the runtime boundary independently

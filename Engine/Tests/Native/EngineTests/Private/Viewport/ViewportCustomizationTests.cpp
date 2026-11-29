@@ -283,7 +283,7 @@ TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 			const auto* Entry = History->GetTransaction(0);
 			ASSERT_NE(Entry, nullptr);
 			EXPECT_EQ(Entry->GetRecordCount(), 1u);
-			EXPECT_TRUE(Entry->ContainsObject(Spline.Get(), /*bWholeObjectOnly=*/true));
+			EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 			const auto UndoSize = History->GetUndoSize();
 			ASSERT_TRUE(History->Undo());
 			EXPECT_EQ(Spline->GetSplinePoints(), Before);
@@ -386,7 +386,7 @@ TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemains
 	const auto* Delete = Transactions->GetTransaction(0);
 	ASSERT_NE(Delete, nullptr);
 	EXPECT_EQ(Delete->GetRecordCount(), 1u);
-	EXPECT_TRUE(Delete->ContainsObject(Spline, /*bWholeObjectOnly=*/true));
+	EXPECT_TRUE(Delete->ContainsObject(Spline));
 	const auto DeletedPoints = Spline->GetSplinePoints();
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Spline->GetNumSplinePoints(), 3u);
@@ -466,7 +466,11 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	auto EqualTangents = InitialPoint;
 	EqualTangents.ArriveTangent = EqualTangents.LeaveTangent;
 	ASSERT_TRUE(Spline->SetSplinePoint(0, EqualTangents));
+	// The displayed leave tangent still matches, but its coupled arrive tangent changed.
+	ASSERT_TRUE(Handles.Targets.front()->Options.MatchesRestoreTransform);
+	EXPECT_FALSE(Handles.Targets.front()->Options.MatchesRestoreTransform(RestoreHandle));
 	const auto RestoreAlignedHandle = Handles.Targets.front()->Options.GetRestoreTransform();
+	EXPECT_TRUE(Handles.Targets.front()->Options.MatchesRestoreTransform(RestoreAlignedHandle));
 	Handles.Targets.front()->SetTransform(MovedHandle);
 	Handles.Targets.front()->SetTransform(RestoreAlignedHandle, {.bRestore = true});
 	EXPECT_EQ(*Spline->GetSplinePoint(0), EqualTangents);
@@ -497,7 +501,6 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		ASSERT_EQ(History->GetQueueLength(), 2u);
 		EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_TRUE(History->GetTransaction(0)->ContainsObject(Spline));
-		EXPECT_TRUE(History->GetTransaction(0)->ContainsObject(Spline, /*bWholeObjectOnly=*/true));
 		ASSERT_TRUE(History->Undo());
 		EXPECT_EQ(*Spline->GetSplinePoint(0), First);
 		ASSERT_TRUE(History->Undo());
@@ -555,8 +558,8 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline));
 	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second));
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline, /*bWholeObjectOnly=*/true));
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second, /*bWholeObjectOnly=*/true));
+	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline));
+	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second));
 	const FVector3 Dragged = Spline->GetSplinePoint(0)->Position;
 	ASSERT_GT(Math::Length(Dragged - Start), 1.e-3);
 	const FVector3 SecondDragged = Second->GetSplinePoint(0)->Position;
@@ -860,7 +863,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			ASSERT_NE(Entry, nullptr);
 			EXPECT_EQ(Entry->GetRecordCount(), 1u);
 			EXPECT_TRUE(Entry->ContainsObject(Spline));
-			EXPECT_TRUE(Entry->ContainsObject(Spline, /*bWholeObjectOnly=*/true));
 			const auto HistorySize = Transactions->GetUndoSize();
 			auto& SmallHistorySize = SmallHistorySizes[CaseIndex];
 			if (SmallHistorySize) EXPECT_GT(HistorySize, SmallHistorySize);

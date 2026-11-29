@@ -3,6 +3,7 @@
 #include "Transactions/Transactor.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Editor/AssetEditorTestQueries.h"
+#include "Asset/PackageReload.h"
 #include "Asset/Testing/PackageReloadTesting.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -454,7 +455,7 @@ namespace
 		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
 		EXPECT_TRUE(EditorInstance->GetToolkit()->IsAssetDirty(*Collection));
 		FPackageReloadRequest FailedReload{.Packages = {Collection->GetPackage()}};
-		ASSERT_TRUE(AssetEditorSubsystem->AddPackageReloadParticipants(FailedReload));
+		ASSERT_TRUE(AssetEditorSubsystem->GetEditor()->PreparePackageReload(FailedReload));
 		{
 			Testing::FScopedPackageReloadFault FaultScope([](auto Point, uint64, uint64) {
 				return Point == Testing::EPackageReloadFaultPoint::BeforeCommit;
@@ -505,7 +506,7 @@ namespace
 		const auto Window = Edit->GetPresentationRootKey("StaticMeshEditor");
 		const auto Profile = Edit->GetLayoutProfileKey();
 		FPackageReloadRequest Request{.Packages = {Object->GetPackage()}};
-		ASSERT_TRUE(AssetEditorSubsystem->AddPackageReloadParticipants(Request));
+		ASSERT_TRUE(AssetEditorSubsystem->GetEditor()->PreparePackageReload(Request));
 		const auto Reload = ReloadPackages(Request).Wait();
 		EXPECT_EQ(EPackageReloadStatus::Failed, Reload.Status);
 		EXPECT_EQ(EPackageReloadFailure::Unsupported, Reload.Failure);

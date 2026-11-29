@@ -265,7 +265,7 @@ itself. Typed errors format at the owning presentation boundary.
 
 PackageTools unload keeps its dirty and transaction-buffer policies. Reload
 filters invalid/unsaved inputs, checks the retained identity after any prompt,
-coordinates transaction history and waits for native reload retirement before
+resets the editor transaction buffer once after batch publication and waits for native reload retirement before
 returning. Interactive Dirty reload requires a positive host decision;
 AssumePositive and AssumeNegative are explicit caller policies. Protected native
 owners can still reject replacement. Editor document Save/Discard continues to

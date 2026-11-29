@@ -373,23 +373,6 @@ TEST(FTransactionDiffTests, LargeObservationsShareTransferStorageAndReleasePrevi
 	RecordProperty("captures", "32");
 }
 
-TEST(FTransactionDiffTests, SourceComparisonReportsFirstSelectedMismatchAndIgnoresUnselectedChanges)
-{
-	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>(nullptr, "PartialObservation"));
-	auto Before = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Before);
-	const auto InitialSession = Object->Session;
-	Object->Rename("PartialObservationRenamed"); Object->Count = 3; Object->Session = 4; Object->RawNative = 9;
-	auto After = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(After);
-	const std::array Selected{FName("Session"), FName("Count")};
-	auto Changed = DiffUtil::FindFirstChangedProperty(*Before, *After, Selected);
-	ASSERT_TRUE(Changed); EXPECT_EQ(*Changed, Selected.front());
-	Object->Session = InitialSession;
-	auto Restored = DiffUtil::GetDiffableObject(*Object); ASSERT_TRUE(Restored);
-	auto Match = DiffUtil::FindFirstChangedProperty(*Before, *Restored, std::span(Selected).first(1));
-	ASSERT_TRUE(Match); EXPECT_TRUE(Match->IsNone());
-}
-
 TEST(FTransactionDiffTests, InvalidAndOverlappingTaggedRangesRejectComparison)
 {
 	Testing::InitializeDObjectSystemForTests();

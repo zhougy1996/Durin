@@ -358,7 +358,7 @@ namespace Durin
 		return Baseline;
 	}
 
-	static auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
+	auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture) -> FTransactionCaptureResult
 	{
 		if (!Capture.Data || !Capture.Context) return std::unexpected("Transaction capture is incomplete.");
 		if (auto Layout = VisitTransactionReferenceIndices(*Capture.Data, *Capture.Context, [](auto&, int32) {}); !Layout) return Layout;

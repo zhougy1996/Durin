@@ -64,6 +64,8 @@ namespace Durin::LevelEditor
 		std::function<bool(uint64)> Validate;
 		// Optional exact transform passed back to component-backed bindings with bRestore.
 		FComponentTransformGetter GetRestoreTransform;
+		// Compare the complete authored state when a gesture also changes coupled values.
+		std::function<bool(const FTransform&)> MatchesRestoreTransform;
 		FTopologyRevisionReader ReadRevision = nullptr;
 		bool bRecordComponentState = false;
 		bool bModifyComponentOnTransform = true;

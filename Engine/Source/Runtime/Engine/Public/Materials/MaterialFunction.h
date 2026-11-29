@@ -28,7 +28,7 @@ namespace Durin
 	private:
 		friend class DMaterialFunction;
 		friend struct FMaterialExpressionEditing;
-		DPROPERTY(EditorOnly, AlwaysSerialize, MetaData="ValidateTransactionSource=true")
+		DPROPERTY(EditorOnly, AlwaysSerialize)
 		FMaterialExpressionCollection ExpressionCollection;
 #endif
 	};

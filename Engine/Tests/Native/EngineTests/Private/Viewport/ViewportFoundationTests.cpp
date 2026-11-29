@@ -558,7 +558,7 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_EQ(Value, 10);
 
-	// The command owns expiry and may become available in the opposite direction.
+	// Crossing an expired entry leaves its own Apply direction untouched.
 	Expired = false;
 	ASSERT_EQ(Manager->GetRedoContext().TransactionId, First);
 	ASSERT_TRUE(Manager->Redo());
@@ -566,7 +566,7 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	ASSERT_TRUE(Manager->Redo());
 	ASSERT_EQ(Manager->GetRedoContext().TransactionId, Last);
 	ASSERT_TRUE(Manager->Redo());
-	EXPECT_EQ(Value, 22);
+	EXPECT_EQ(Value, 2);
 }
 
 TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPosition)
@@ -720,7 +720,7 @@ TEST(FEditorTransactionManagerTests, NewEditsReplaceTheSavedRedoBranch)
 	EXPECT_FALSE(Manager->CanRedo());
 }
 
-TEST(FEditorTransactionManagerTests, RedoFaultReportsTheCommandBeforePackageNotification)
+TEST(FEditorTransactionManagerTests, RedoExchangesPackageStateBeforeApplyingCommands)
 {
 	auto Run = [&] {
 		Durin::DPackage* First = MakeRevisionTestPackage("First");
@@ -747,7 +747,7 @@ TEST(FEditorTransactionManagerTests, RedoFaultReportsTheCommandBeforePackageNoti
 		});
 		Manager->Redo();
 	};
-	EXPECT_DEATH(Run(), "during Redo record 0");
+	EXPECT_DEATH(Run(), "during Redo: Injected dirty notification failure");
 }
 
 TEST(FEditorTransactionManagerTests, FailedExecutePreservesCleanPackage)

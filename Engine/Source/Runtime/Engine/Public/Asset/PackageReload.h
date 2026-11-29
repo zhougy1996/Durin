@@ -85,15 +85,6 @@ namespace Durin
 		uint64 MaximumCandidateGpuBytes = 256ull * 1024 * 1024;
 	};
 
-	// Engine participants bridge native owners that cannot be discovered through
-	// reflected writable slots. Their Prepare/Validate/Commit contract is the
-	// CoreDObject atomic replacement contract.
-	class IPackageReloadParticipant : public IObjectReplacementParticipant
-	{
-	public:
-		~IPackageReloadParticipant() override = default;
-	};
-
 	enum class EPackageReloadReceiptState : uint8
 	{
 		Pending,
@@ -122,7 +113,7 @@ namespace Durin
 	struct FPackageReloadRequest
 	{
 		std::vector<DPackage*> Packages;
-		std::vector<std::shared_ptr<IPackageReloadParticipant>> Participants;
+		std::vector<std::shared_ptr<IObjectReplacementParticipant>> Participants;
 		FPackageReloadBudget Budget;
 		std::function<bool()> IsCancelled;
 		// Runs synchronously after commit and before external binding notifications.

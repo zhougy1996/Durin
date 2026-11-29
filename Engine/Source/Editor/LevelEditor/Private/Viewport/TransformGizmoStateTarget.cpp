@@ -66,15 +66,13 @@ namespace Durin
 	{
 		bCancelPending = true;
 		bool bReplay = false;
-		std::unordered_set<size_t> RecordedComponentWrites;
 		if (bRestoreOnCancel && Proxy && TransactionProvider.IsRecording())
 		{
 			InvokeTransformGizmoCallback("cancellation validation", [&] {
 				bReplay = Proxy->HasValidTargets() && TransactionProvider.IsRecording();
-				if (bReplay) RecordedComponentWrites = Proxy->GetRecordedComponentWrites(*GUndo);
 			});
 		}
-		if (TransactionProvider.CancelUndoTransaction(bReplay)) ReplayedComponentWrites = std::move(RecordedComponentWrites);
+		if (TransactionProvider.CancelUndoTransaction(bReplay)) bReplayed = true;
 		if (TransactionProvider.IsRecording() || (bRestoreOnCancel && GUndo)) return;
 		if (bRestoreOnCancel && Proxy)
 		{
@@ -85,7 +83,7 @@ namespace Durin
 					const TGuardValue PivotMode(Proxy->bSetPivotMode, true);
 					Proxy->SetTransform(Proxy->InitialFrame);
 				}
-				else bRestored = Proxy->Restore(ReplayedComponentWrites);
+				else bRestored = Proxy->Restore(bReplayed);
 			});
 			if (!bRestored || GUndo) return;
 		}
@@ -106,7 +104,7 @@ namespace Durin
 	void DTransformGizmoStateTarget::ReleaseGesture()
 	{
 		ChangeSource.reset();
-		ReplayedComponentWrites.reset();
+		bReplayed = false;
 		if (bRestoreOnCancel && Proxy)
 		{
 			Proxy->bRetainEditState = false;

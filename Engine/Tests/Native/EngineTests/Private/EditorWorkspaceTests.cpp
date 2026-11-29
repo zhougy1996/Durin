@@ -138,8 +138,8 @@ TEST(FAssetEditorSessionTests, UndoToActivatedRevisionClearsDirtyState)
 	auto& Transactions = *Editor->GetTransactor();
 	{
 		Durin::FScopedTransaction Recording("Edit Asset");
-		ASSERT_TRUE(Transactions.StoreUndo(Asset,
-			std::make_unique<FAppliedPackageEdit>()));
+		Durin::GUndo->StoreUndo(Asset,
+			std::make_unique<FAppliedPackageEdit>());
 	}
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(Documents.Undo());

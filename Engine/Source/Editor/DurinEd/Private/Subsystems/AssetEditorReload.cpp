@@ -13,7 +13,7 @@ namespace Durin
 	namespace
 	{
 		// Keeps the admitted Toolkit and its current association stable across preparation.
-		class FEditorReloadParticipant final : public IPackageReloadParticipant
+		class FEditorReloadParticipant final : public IObjectReplacementParticipant
 		{
 		public:
 			explicit FEditorReloadParticipant(std::shared_ptr<FAssetEditorToolkit> InToolkit)
@@ -45,8 +45,7 @@ namespace Durin
 			auto GetStrongReferenceCount(const DObject& Object) const -> uint32 override
 			{ return Participant->GetStrongReferenceCount(Object); }
 			auto Commit() noexcept -> void override { Participant->Commit(); }
-			auto OnObjectsReinstanced(const FObjectReplacementMap& Map) noexcept -> void override
-			{ Participant->OnObjectsReinstanced(Map); }
+			auto PostCommit() noexcept -> void override { Participant->PostCommit(); }
 			auto Abort() noexcept -> void override { if (Participant) Participant->Abort(); }
 			auto CanRetire() const -> bool override { return Participant->CanRetire(); }
 
@@ -61,10 +60,6 @@ namespace Durin
 	auto DAssetEditorSubsystem::AddPackageReloadParticipants(FPackageReloadRequest& Request) -> bool
 	{
 		if (!CanCall()) return false;
-		auto* Transactions = GetEditor()->GetTransactor();
-		auto History = Transactions ? CreateTransactorReloadParticipant(*Transactions, Request.Packages) : nullptr;
-		if (Transactions && !History) return false;
-
 		std::unordered_set<IAssetEditorInstance*> AffectedEditors;
 		for (const auto& [Key, Editors] : OpenedAssets)
 			if (const auto* Object = Key.ResolveObjectPtr(); Object && std::ranges::contains(Request.Packages, Object->GetPackage()))
@@ -76,7 +71,6 @@ namespace Durin
 				Request.Participants.push_back(std::make_shared<FEditorReloadParticipant>(Toolkit));
 				Affected.push_back(Toolkit);
 			}
-		if (History) Request.Participants.push_back(std::move(History));
 		if (Affected.empty()) return true;
 
 		std::vector<std::pair<DPackage*, FPackagePath>> Packages;

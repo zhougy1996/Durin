@@ -19,7 +19,7 @@ namespace Durin
 			bool bMapped = false;
 		} Before(Map), After(Map);
 		Source->AddReferencedObjects(Before);
-		if (!Before.bMapped) return {};
+		if (!Before.bMapped) return Source->Validate();
 		if (auto Result = Source->FindAndReplaceInstances(Map); !Result) return Result;
 		Source->AddReferencedObjects(After);
 		if (After.bMapped) return std::unexpected("Annotation retained a replaced object.");

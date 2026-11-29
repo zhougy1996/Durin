@@ -536,6 +536,10 @@ namespace Durin::LevelEditor
 							*OriginalOppositeTangent = Target.CaptureOppositeTangent();
 							return Target.GetRestoreTransform();
 						};
+						Options.MatchesRestoreTransform = [Target, OriginalOppositeTangent](const FTransform& Initial) {
+							return Target.GetRestoreTransform().Translation == Initial.Translation
+								&& Target.CaptureOppositeTangent() == *OriginalOppositeTangent;
+						};
 						Setter = [Target, OriginalOppositeTangent](const FTransform& Value, FTransformGizmoWriteContext Context) {
 							Target.SetTransform(Value, Context, *OriginalOppositeTangent);
 						};

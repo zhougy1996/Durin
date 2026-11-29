@@ -87,6 +87,7 @@ namespace Durin
 	class FRenderCommandFence;
 	class MWindow;
 	class FGenericWindow;
+	struct FPackageReloadRequest;
 	struct FEditorEngineTestAccess;
 	class IMainFrameModule;
 
@@ -112,6 +113,7 @@ namespace Durin
 		auto GetStartupError() const -> const std::string& override { return StartupError; }
 		DURINED_API auto PreExit() -> void override;
 		DURINED_API auto BeginDestroy() -> void override;
+		DURINED_API auto PreparePackageReload(FPackageReloadRequest& Request) -> bool;
 		auto GetTransactor() const -> DTransactor* { return Trans.Get(); }
 		DURINED_API auto BeginTransaction(std::string_view Description) -> int32;
 		DURINED_API auto BeginTransaction(std::string_view Context, std::string_view Description, DObject* PrimaryObject = nullptr) -> int32 override;

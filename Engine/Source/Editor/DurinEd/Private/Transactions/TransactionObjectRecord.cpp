@@ -32,7 +32,8 @@ namespace Durin
 	{
 		auto Reference = Target.CreateReplacement(Map);
 		if (!Reference) return std::unexpected(Reference.error());
-		if (auto* Object = Target.Get(); Object && Reference->Get() == Object)
+		const bool bTargetChanged = Target.GetKey() != Reference->GetKey();
+		if (auto* Object = Target.Get(); Object && !bTargetChanged)
 			for (auto* Outer = Object->GetOuter(); Outer; Outer = Outer->GetOuter())
 				if (Map.Find(Outer)) return std::unexpected("The snapshot target has no replacement under its reinstanced owner.");
 		Target = std::move(*Reference);
@@ -45,7 +46,20 @@ namespace Durin
 				auto Annotation = ReinstanceTransactionAnnotation((*State)->Annotation, Map);
 				if (!Annotation) return std::unexpected(Annotation.error());
 			}
-		return Validate();
+		if (!SerializedObject) return std::unexpected("Transaction object state is unavailable.");
+		if (bTargetChanged)
+		{
+			const auto Policy = SerializedObject->GetSerializedCapture();
+			auto* Object = Target.Get();
+			if (!Object) return std::unexpected("Replacement target is unavailable.");
+			auto Current = CaptureSerializedObject(*Object, &Policy);
+			if (!Current) return std::unexpected(Current.error());
+			if (!Policy.HasSameSchema(*Current) || (SerializedObjectFlip &&
+				(!SerializedObjectFlip->GetSerializedCapture().HasSameSchema(*Current)
+					|| SerializedObjectFlip->Observation.SerializationContext->ExcludedMembers != Policy.Context->ExcludedMembers)))
+				return std::unexpected("Replacement target has an incompatible transaction schema.");
+		}
+		return {};
 	}
 
 	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
@@ -75,16 +89,6 @@ namespace Durin
 		catch (const std::exception& Error) { return std::unexpected(std::format("Transaction serialization capture threw: {}", Error.what())); }
 		catch (...) { return std::unexpected("Transaction serialization capture threw an unknown exception."); }
 		return State;
-	}
-
-	auto FTransaction::FWholeObjectData::FSerializedObject::Validate(DObject& Object) const -> FTransactionCaptureResult
-	{
-		if (auto Result = ValidateSerializedObject(Object, GetSerializedCapture()); !Result) return Result;
-		if (Annotation)
-			try { if (auto Result = Annotation->Validate(); !Result) return Result; }
-			catch (const std::exception& Error) { return std::unexpected(std::format("Transaction annotation validation threw: {}", Error.what())); }
-			catch (...) { return std::unexpected("Transaction annotation validation threw an unknown exception."); }
-		return {};
 	}
 
 	auto FTransaction::FWholeObjectData::FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) const -> void
@@ -119,11 +123,10 @@ namespace Durin
 		return Record;
 	}
 
-	auto FTransaction::FWholeObjectData::IsNoOp() const -> bool
+	auto FTransaction::FWholeObjectData::HasChanges() const -> bool
 	{
-		return SerializedObject && SerializedObjectFlip && !SerializedObject->GetAnnotation() && !SerializedObjectFlip->GetAnnotation()
-			&& SerializedObject->Observation.ObjectInfo == SerializedObjectFlip->Observation.ObjectInfo
-			&& *SerializedObject->Observation.SerializedObject == *SerializedObjectFlip->Observation.SerializedObject && SerializedObject->HasSameSchema(*SerializedObjectFlip);
+		return FinalizedChange.has_value() || (SerializedObject && SerializedObject->GetAnnotation())
+			|| (SerializedObjectFlip && SerializedObjectFlip->GetAnnotation());
 	}
 
 	auto FTransaction::FWholeObjectData::HasExpired() const noexcept -> bool
@@ -132,40 +135,6 @@ namespace Durin
 			return State && State->GetAnnotation() && State->GetAnnotation()->HasExpired();
 		};
 		return Expired(SerializedObject) || Expired(SerializedObjectFlip);
-	}
-
-	auto FTransaction::FWholeObjectData::Validate() const -> FTransactionCaptureResult
-	{
-		auto* Object = Target.Get();
-		if (!Object) return std::unexpected("Transaction object target is unavailable.");
-		if (!SerializedObject) return std::unexpected("Transaction object state is unavailable.");
-		if (auto Result = SerializedObject->Validate(*Object); !Result) return Result;
-		if (SerializedObjectFlip) return SerializedObjectFlip->Validate(*Object);
-		return {};
-	}
-
-	// Only a field explicitly requiring an exact starting state opts into this check.
-	auto FTransaction::FWholeObjectData::ValidateSource() const -> FTransactionCaptureResult
-	{
-		const auto& SourceState = SerializedObjectFlip ? *SerializedObjectFlip : *SerializedObject;
-		const auto& Source = SourceState.Observation;
-		auto* Object = Target.Get();
-		std::vector<FName> ProtectedProperties;
-		for (const auto& Tag : Source.SerializedTaggedData)
-		{
-			if (!Tag.bReflected) continue;
-			const auto* Field = Object->GetClass()->FindPropertyByName(Tag.Name);
-			if (Field && Field->GetMetaData("ValidateTransactionSource") == "true") ProtectedProperties.push_back(Tag.Name);
-		}
-		if (ProtectedProperties.empty()) return {};
-		const auto Policy = SourceState.GetSerializedCapture();
-		FDiffableObject Current;
-		if (auto Captured = CaptureSerializedObject(*Object, &Policy, &Current); !Captured) return std::unexpected(Captured.error());
-		auto Changed = DiffUtil::FindFirstChangedProperty(Source, Current, ProtectedProperties);
-		if (!Changed) return std::unexpected(Changed.error());
-		if (!Changed->IsNone())
-			return std::unexpected(std::format("Transaction source property '{}' changed outside history.", Changed->ToString()));
-		return {};
 	}
 
 	auto FTransaction::FWholeObjectData::CaptureAfter() -> void
@@ -198,6 +167,7 @@ namespace Durin
 		if (!Object) throw std::runtime_error("Transaction inverse capture target is unavailable.");
 		auto State = Capture(*Object, &*SerializedObject);
 		if (!State) throw std::runtime_error(State.error());
+		if (!SerializedObject->HasSameSchema(*State)) throw std::runtime_error("Transaction serialized field schema changed.");
 		// Preserve the lifecycle transition recorded at finalization.
 		if (SerializedObjectFlip)
 			State->Observation.ObjectInfo.bIsPendingKill = SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill;
@@ -209,7 +179,8 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		auto* Object = Target.Get();
 		if (!Object) throw std::runtime_error("Transaction restore target is unavailable.");
-		if (auto Validated = SerializedObject->Validate(*Object); !Validated) throw std::runtime_error(Validated.error());
+		if (SerializedObject->Annotation)
+			if (auto Valid = SerializedObject->Annotation->Validate(); !Valid) throw std::runtime_error(Valid.error());
 		LoadSerializedObject(*Object, SerializedObject->GetSerializedCapture());
 		// Per-member notifications describe the fields this load actually replaced.
 		auto Changes = DiffUtil::GenerateObjectDiff(SerializedObjectFlip->Observation, SerializedObject->Observation);

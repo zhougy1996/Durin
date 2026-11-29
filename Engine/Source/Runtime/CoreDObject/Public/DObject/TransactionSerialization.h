@@ -9,7 +9,6 @@
 namespace Durin
 {
 	class FObjectReplacementMap;
-	class IObjectReplacementParticipant;
 	// Replay stores table indices in immutable bytes. Only persistent hard edges are collected.
 	struct FSerializedObject
 	{
@@ -72,6 +71,8 @@ namespace Durin
 	COREDOBJECT_API auto CaptureSerializedObject(DObject& Object,
 		const FSerializedObjectCapture* CapturePolicy = nullptr, FDiffableObject* Observation = nullptr)
 		-> std::expected<FSerializedObjectCapture, std::string>;
+	COREDOBJECT_API auto ValidateSerializedObjectIdentity(DObject& Object, const FSerializedObjectCapture& Capture)
+		-> FTransactionCaptureResult;
 	COREDOBJECT_API auto ValidateSerializedObject(DObject& Object, const FSerializedObjectCapture& Capture)
 		-> FTransactionCaptureResult;
 	// Validate the capture before loading. A load fault propagates after any writes already performed.
@@ -79,15 +80,5 @@ namespace Durin
 	// Prepare immutable copies only; callers publish through the graph participant protocol.
 	COREDOBJECT_API auto PrepareSerializedObjectReplacement(const FSerializedObjectCapture& Source,
 		const FObjectReplacementMap& Map) -> std::expected<FSerializedObjectCapture, std::string>;
-
-	struct FSerializedObjectReplacementBinding
-	{
-		FSerializedObjectCapture* Capture = nullptr;
-		FDiffableObject* Observation = nullptr;
-	};
-	// Owner must enumerate these captures/observations. Preparation rejects any
-	// additional mapped native references rather than claiming partial coverage.
-	COREDOBJECT_API auto CreateSerializedObjectReplacementParticipant(DObject& Owner,
-		std::span<const FSerializedObjectReplacementBinding> Bindings) -> std::shared_ptr<IObjectReplacementParticipant>;
 
 }

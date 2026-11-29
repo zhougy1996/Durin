@@ -30,7 +30,7 @@ namespace Durin
 		void ReleaseGesture();
 		TStrongObjectPtr<DTransformProxy> Proxy;
 		std::optional<FTransformProxyChangeSource> ChangeSource;
-		std::optional<std::unordered_set<size_t>> ReplayedComponentWrites;
+		bool bReplayed = false;
 		FTransformGizmoTransactionProvider TransactionProvider;
 		std::string Action;
 		bool bPivotEdit = false;

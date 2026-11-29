@@ -15,12 +15,10 @@ namespace Durin
 
 	bool FTransformGizmoTransactionProvider::EmitObjectChange(DObject* Target, std::unique_ptr<FChange> Change)
 	{
-		auto* Owner = Transactor.Get();
-		if (!Owner || !IsRecording()) return false;
-		bool bStored = false;
+		if (!IsRecording()) return false;
 		return InvokeTransformGizmoCallback("change submission", [&] {
-			bStored = Owner->StoreUndo(Target, std::move(Change));
-		}) && bStored;
+			GUndo->StoreUndo(Target, std::move(Change));
+		});
 	}
 
 	bool FTransformGizmoTransactionProvider::EndUndoTransaction()
@@ -35,9 +33,12 @@ namespace Durin
 		if (!Recording) return false;
 		bool bReplayed = false;
 		InvokeTransformGizmoCallback("transaction cancellation", [&] {
-			auto* Buffer = bReplay && IsRecording() ? Cast<DTransBuffer>(Transactor.Get()) : nullptr;
-			if (Buffer) bReplayed = Buffer->CancelAndRestore();
-			else Recording->Cancel();
+			if (bReplay && IsRecording() && Transactor.Get()->CanTransact())
+			{
+				GUndo->Apply();
+				bReplayed = true;
+			}
+			Recording->Cancel();
 		});
 		if (!IsRecording()) Recording.reset();
 		return bReplayed;

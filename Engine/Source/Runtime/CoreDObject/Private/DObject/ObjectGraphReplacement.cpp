@@ -11,6 +11,12 @@
 
 namespace Durin
 {
+	auto OnObjectsReinstanced() -> TMulticastDelegate<void(const FObjectReplacementMap&)>&
+	{
+		static TMulticastDelegate<void(const FObjectReplacementMap&)> Event;
+		return Event;
+	}
+
 	namespace
 	{
 		using K = DurinCodeGen::EPropertyGenFlags;
@@ -826,7 +832,7 @@ namespace Durin
 		for (const auto& P : Impl->Participants) P->Commit();
 		Durin::Private::InvalidateSoftObjectCaches();
 		Impl->State = FImpl::EState::Committed;
-		for (const auto& Participant : Impl->Participants) Participant->OnObjectsReinstanced(Impl->Map);
+		for (const auto& Participant : Impl->Participants) Participant->PostCommit();
 		if (!Impl->Packages.empty()) Private::NotifyAssetPackageChanged();
 	}
 

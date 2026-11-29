@@ -277,16 +277,17 @@ editor callbacks are handled where the gesture invokes those callbacks.
 An empty command-backed drag records one proxy command and leaves the scene
 package's dirty flag unchanged. A spline drag with no state changes leaves no
 history entry.
-A fully clamped write still marks its package dirty. Cancel restores transforms
-and leaves the current dirty flags in place. History-free previews and discarded
+A fully clamped write still marks its package dirty. Cancel restores transforms. Applying a recorded drag also exchanges its package dirty checkpoints. History-free previews and discarded
 PIE recordings also mark the asset package on each preview write. Target capability masks prevent unsupported operations before mutation.
 
-On Escape, `CancelUpdate()` asks the provider to replay and discard the gesture's
-pending recording. This leaves the Undo/Redo cursor and the existing Redo entries
+On Escape, the Gizmo transaction provider applies its pending transaction and then
+cancels the owning scope. Plain transaction cancellation only discards the recording. This leaves the Undo/Redo cursor and the existing Redo entries
 in place. Cancellation replays the records already in the transaction and
 discards the staged proxy change. Gesture snapshots restore surviving targets
-whose values remain unrestored after replay, including history-free edits and
-recordings that were lost or cannot be replayed safely. The fallback waits for
+whose values remain unrestored after replay. Bindings compare the current authored value with the value saved at gesture start.
+Aligned spline tangent handles include the opposite tangent in that comparison.
+The gesture also restores history-free previews and surviving targets when its
+recording was lost or its bindings became invalid. The fallback waits for
 any other recorder to release `GUndo` before writing initial values. The Spline mode rebinds the
 current selection after Escape when component replay refreshes its topology
 revision.

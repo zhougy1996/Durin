@@ -607,8 +607,7 @@ namespace Durin
 			std::vector<FObjectReplacementPackagePair> Pairs;
 			for (size_t Index = 0; Index < Packages.size(); ++Index)
 				Pairs.push_back({Packages[Index], Graphs[Index].GetPackage()});
-			std::vector<std::shared_ptr<IObjectReplacementParticipant>> Participants(
-				Request.Participants.begin(), Request.Participants.end());
+			auto Participants = Request.Participants;
 			Participants.push_back(MakeMaterialReferenceReplacementParticipant());
 			if (Injected(Testing::EPackageReloadFaultPoint::PrepareReferences)
 				|| Injected(Testing::EPackageReloadFaultPoint::PrepareNativeParticipant)

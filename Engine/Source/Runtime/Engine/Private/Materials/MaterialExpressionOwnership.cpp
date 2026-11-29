@@ -206,7 +206,18 @@ namespace Durin
 		auto& Expressions = GetExpressions(Owner);
 		std::unordered_set<DMaterialExpression*> Current;
 		for (auto& E : Expressions) Current.insert(E.Get());
-		for (auto* E : Previous) if (!Current.contains(E) && E->GetOuter() == &Owner) E->SetOuterPrivate(nullptr);
+		for (auto* Expression : Previous)
+		{
+			if (Current.contains(Expression) || Expression->GetOuter() != &Owner) continue;
+			Expression->SetOuterPrivate(nullptr);
+			if (Expression->GetOuter())
+			{
+				// A detached expression with the same authored GUID can already occupy the root name.
+				Expression->Rename(FName("DetachedExpression_" + FGuid::NewGuid().ToString()), ERenameFlags::DoNotDirty);
+				Expression->SetOuterPrivate(nullptr);
+				check(!Expression->GetOuter());
+			}
+		}
 		for (auto& E : Expressions)
 			if (E->GetOuter() != &Owner)
 			{

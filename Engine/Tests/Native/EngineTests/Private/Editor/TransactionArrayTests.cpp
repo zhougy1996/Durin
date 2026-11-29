@@ -5,103 +5,6 @@
 using namespace Durin;
 using namespace Durin::Tests::ObjectState;
 
-namespace
-{
-	template<typename Edit>
-	void CheckArrayHistory(Edit ApplyEdit, const std::vector<int32>& Expected, size_t Records, int32 ExpectedValue = 7)
-	{
-		InitializeDObjectSystem();
-		Tests::FTestTransactorOwner Buffer;
-		TStrongObjectPtr<DTransactionRecordParticipant> Object(NewObject<DTransactionRecordParticipant>(nullptr, "ArrayOwner"));
-		const std::vector<int32> Original{1, 2, 3};
-		Object->Numbers = Original;
-		Object->Value = 7;
-		{
-			Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit array owner"});
-			ApplyEdit(*Object);
-		}
-		ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-		ASSERT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), Records);
-		EXPECT_EQ(Object->Numbers, Expected);
-		EXPECT_EQ(Object->Value, ExpectedValue);
-		for (int Cycle = 0; Cycle < 2; ++Cycle)
-		{
-			SCOPED_TRACE(Cycle);
-			ASSERT_TRUE(Buffer->Undo());
-			EXPECT_EQ(Object->Numbers, Original);
-			EXPECT_EQ(Object->Value, 7);
-			EXPECT_FALSE(Buffer->CanUndo());
-			ASSERT_TRUE(Buffer->Redo());
-			EXPECT_EQ(Object->Numbers, Expected);
-			EXPECT_EQ(Object->Value, ExpectedValue);
-			EXPECT_FALSE(Buffer->CanRedo());
-			EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-		}
-	}
-
-	auto SaveNumbers(DTransactionRecordParticipant& Owner, size_t Index, ETransactionArrayOperation Operation)
-		-> FTransactionCaptureResult
-	{
-		return GUndo->SaveArray({.Object = &Owner, .Member = Owner.GetClass()->FindPropertyByName("Numbers"),
-			.Index = Index, .Count = 1, .Operation = Operation});
-	}
-}
-
-TEST(FTransactionArrayTests, ConsecutiveHeadInsertions)
-{
-	CheckArrayHistory([](auto& Owner) {
-		ASSERT_TRUE(SaveNumbers(Owner, 0, ETransactionArrayOperation::Insert));
-		Owner.Numbers.insert(Owner.Numbers.begin(), 4);
-		ASSERT_TRUE(SaveNumbers(Owner, 0, ETransactionArrayOperation::Insert));
-		Owner.Numbers.insert(Owner.Numbers.begin(), 5);
-	}, {5, 4, 1, 2, 3}, 2);
-}
-
-TEST(FTransactionArrayTests, ConsecutiveHeadRemovals)
-{
-	CheckArrayHistory([](auto& Owner) {
-		ASSERT_TRUE(SaveNumbers(Owner, 0, ETransactionArrayOperation::Remove));
-		Owner.Numbers.erase(Owner.Numbers.begin());
-		ASSERT_TRUE(SaveNumbers(Owner, 0, ETransactionArrayOperation::Remove));
-		Owner.Numbers.erase(Owner.Numbers.begin());
-	}, {3}, 2);
-}
-
-TEST(FTransactionArrayTests, RepeatedWritesToSameElement)
-{
-	CheckArrayHistory([](auto& Owner) {
-		ASSERT_TRUE(SaveNumbers(Owner, 1, ETransactionArrayOperation::Replace));
-		Owner.Numbers[1] = 4;
-		ASSERT_TRUE(SaveNumbers(Owner, 1, ETransactionArrayOperation::Replace));
-		Owner.Numbers[1] = 5;
-	}, {1, 5, 3}, 2);
-}
-
-TEST(FTransactionArrayTests, SnapshotIgnoresArrayOnlyRecords)
-{
-	CheckArrayHistory([](auto& Owner) {
-		std::vector<ETransactionObjectEventType> Events;
-		Owner.TransactionObserver = [&](const FTransactionObjectEvent& Event) { Events.push_back(Event.Type); };
-		EXPECT_TRUE(SaveNumbers(Owner, 1, ETransactionArrayOperation::Replace));
-		Owner.Numbers[1] = 4;
-		GUndo->SnapshotObject(&Owner);
-		EXPECT_TRUE(Events.empty());
-		Owner.TransactionObserver = {};
-	}, {1, 4, 3}, 1);
-}
-
-TEST(FTransactionArrayTests, StructuralEditsAndSiblingField)
-{
-	CheckArrayHistory([](auto& Owner) {
-		ASSERT_TRUE(SaveNumbers(Owner, 0, ETransactionArrayOperation::Insert));
-		Owner.Numbers.insert(Owner.Numbers.begin(), 4);
-		ASSERT_TRUE(Owner.Modify());
-		Owner.Value = 42;
-		ASSERT_TRUE(SaveNumbers(Owner, 1, ETransactionArrayOperation::Remove));
-		Owner.Numbers.erase(Owner.Numbers.begin() + 1);
-	}, {4, 2, 3}, 2, 42);
-}
-
 TEST(FTransactionArrayTests, SplineComponentMutationsDoNotRecordUndo)
 {
 	InitializeDObjectSystem();
@@ -148,7 +51,6 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 		ASSERT_NE(Entry, nullptr);
 		EXPECT_EQ(Entry->GetRecordCount(), 1u);
 		EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
-		EXPECT_TRUE(Entry->ContainsObject(Spline.Get(), /*bWholeObjectOnly=*/true));
 		if (SmallHistorySize) EXPECT_GT(Buffer->GetUndoSize(), *SmallHistorySize);
 		else SmallHistorySize = Buffer->GetUndoSize();
 		for (int Cycle = 0; Cycle < 2; ++Cycle)
@@ -202,7 +104,7 @@ TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOr
 			const auto* Entry = Buffer->GetTransaction(0);
 			ASSERT_NE(Entry, nullptr);
 			EXPECT_EQ(Entry->GetRecordCount(), 1u);
-			EXPECT_TRUE(Entry->ContainsObject(Spline.Get(), /*bWholeObjectOnly=*/true));
+			EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 			const auto UndoSize = Buffer->GetUndoSize();
 			const auto Topology = Spline->GetSplineTopologyRevision();
 			ASSERT_TRUE(Buffer->Undo());
@@ -262,7 +164,7 @@ TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 	auto* Object = NewObject<DTransactionRecordParticipant>(nullptr, "ArrayDeleteOwner");
 	Object->Numbers = {1, 2};
 	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit range and delete owner"});
+		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit array and delete owner"});
 		ASSERT_TRUE(Object->Modify());
 		Object->Numbers[1] = 3;
 		Object->Value = 42;

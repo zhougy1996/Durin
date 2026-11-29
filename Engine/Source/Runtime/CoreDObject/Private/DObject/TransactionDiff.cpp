@@ -84,27 +84,6 @@ namespace Durin
 		};
 	}
 
-	auto DiffUtil::FindFirstChangedProperty(const FDiffableObject& Recorded, const FDiffableObject& Current,
-		std::span<const FName> Properties) -> std::expected<FName, std::string>
-	{
-		if (!CompatibleCaptures(Recorded, Current))
-			return std::unexpected("Transaction source comparison requires the same compatible target and schema.");
-		FComparisonBytes Bytes;
-		if (auto Ready = Bytes.Prepare(Recorded, Current); !Ready) return std::unexpected(Ready.error());
-		for (FName Name : Properties)
-		{
-			bool Found = false;
-			for (const auto& Field : Recorded.SerializedTaggedData)
-			{
-				if (!Field.bReflected || Field.Name != Name) continue;
-				Found = true;
-				if (Bytes.HasChanged(Field, Current)) return Name;
-			}
-			if (!Found) return Name;
-		}
-		return NAME_None;
-	}
-
 	auto DiffUtil::GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject) -> std::expected<FTransactionObjectChange, std::string>
 	{
 		const auto& Before = OldObject.ObjectInfo; const auto& After = NewObject.ObjectInfo;

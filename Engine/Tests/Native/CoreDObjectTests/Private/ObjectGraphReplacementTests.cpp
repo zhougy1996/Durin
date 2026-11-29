@@ -218,12 +218,6 @@ namespace
 			Owner->Capture = std::move(*Capture);
 			return testing::AssertionSuccess();
 		}
-		auto SerializedParticipant() -> std::shared_ptr<IObjectReplacementParticipant>
-		{
-			const FSerializedObjectReplacementBinding Binding{Owner->Capture ? &*Owner->Capture : nullptr,
-				Owner->Observation ? &*Owner->Observation : nullptr};
-			return CreateSerializedObjectReplacementParticipant(*Owner, std::span(&Binding, 1));
-		}
 		Testing::FScopedMountRegistryFixture Mounts;
 		FPackagePath Path;
 		DPackage* Current = nullptr;
@@ -251,143 +245,24 @@ TEST_F(FObjectGraphReplacementTests, DiffComparesReferencedObjectsAcrossLocalTab
 	EXPECT_FALSE(Diff->bNonPropertyDataChanged);
 }
 
-TEST_F(FObjectGraphReplacementTests, SerializedCaptureAndObservationPublishTogetherAndReleaseOldGraph)
-{
-	Old->Reference = Old;
-	Old->FixedReferences[0] = Old;
-	Old->NestedReferences = {{Old, Old}};
-	Old->StructReference.Reference = Old;
-	Old->Weak = Old;
-	Old->Value = 42;
-	ASSERT_TRUE(CaptureSource(*Old));
-	const auto Before = Owner->Capture->Data;
-	const auto Identity = Owner->Capture->Info.Identity;
-	const FObjectKey OldKey(Old);
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	auto Ready = Operation->Prepare(std::span(&Pair, 1), Participants);
-	ASSERT_TRUE(Ready) << ToString(Ready.error());
-	EXPECT_EQ(Owner->Capture->Data, Before);
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(New->Value, 0);
-	ASSERT_TRUE(Operation->TryCommit());
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), New);
-	EXPECT_EQ(Owner->Capture->Info.Package.Resolve(), Prepared);
-	EXPECT_EQ(Owner->Capture->Info.Identity, Identity);
-	EXPECT_NE(Owner->Capture->Data, Before);
-	EXPECT_EQ(Owner->Capture->Data->SerializedData, Before->SerializedData);
-	ASSERT_EQ(Owner->Capture->Data->WeakReferencedObjects.size(), 1u);
-	EXPECT_EQ(Owner->Capture->Data->WeakReferencedObjects[0], FObjectKey(New));
-	EXPECT_EQ(Owner->Capture->Data, Owner->Observation->SerializedObject);
-	EXPECT_EQ(Owner->Capture->Context, Owner->Observation->SerializationContext);
-	ASSERT_EQ(Owner->Capture->Data->ReferencedObjects.size(), 1u);
-	EXPECT_EQ(Owner->Capture->Data->ReferencedObjects[0].GetKey(), FObjectKey(New));
-	LoadSerializedObject(*New, *Owner->Capture);
-	EXPECT_EQ(New->Value, 42);
-	EXPECT_EQ(New->Reference.Get(), New);
-	EXPECT_EQ(New->FixedReferences[0].Get(), New);
-	EXPECT_EQ(New->NestedReferences[0][0].Get(), New);
-	EXPECT_EQ(New->StructReference.Reference.Get(), New);
-	EXPECT_EQ(New->Weak.Get(), New);
-	auto Live = DiffUtil::GetDiffableObject(*New);
-	ASSERT_TRUE(Live);
-	auto Diff = DiffUtil::GenerateObjectDiff(*Owner->Observation, *Live);
-	ASSERT_TRUE(Diff);
-	EXPECT_FALSE(Diff->HasChanges());
-	ASSERT_TRUE(Operation->Retire());
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(ResolveObjectKey(OldKey), nullptr);
-}
-
-TEST_F(FObjectGraphReplacementTests, SerializedPublicationWaitsForMemoryCommit)
-{
-	ASSERT_TRUE(CaptureSource(*Old));
-	const auto Before = Owner->Capture->Data;
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	EXPECT_EQ(Owner->Capture->Data, Before);
-	EXPECT_EQ(Owner->Observation->ObjectInfo.Target.Resolve(), Old);
-	ASSERT_TRUE(Operation->TryCommit());
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), New);
-	EXPECT_EQ(Owner->Capture->Data, Before); // No reference-byte changes require no payload copy.
-	ASSERT_TRUE(Operation->Retire());
-}
-
-TEST_F(FObjectGraphReplacementTests, AbortingSerializedReplacementPreservesBothOriginalAllocations)
-{
-	Old->Reference = Old;
-	ASSERT_TRUE(CaptureSource(*Old));
-	const auto Data = Owner->Capture->Data;
-	const auto Context = Owner->Capture->Context;
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	Operation->Abort();
-	EXPECT_EQ(Owner->Capture->Data, Data);
-	EXPECT_EQ(Owner->Observation->SerializedObject, Data);
-	EXPECT_EQ(Owner->Capture->Context, Context);
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, ChangedSerializedCaptureRejectsBeforeAnyPublication)
-{
-	ASSERT_TRUE(CaptureSource(*Old));
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	Owner->Capture->Info.Identity.OriginalOuterPath += "Changed";
-	auto Committed = Operation->TryCommit();
-	ASSERT_FALSE(Committed);
-	EXPECT_EQ(Committed.error().Reason, EObjectReplacementReason::ParticipantChanged);
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Observation->ObjectInfo.Target.Resolve(), Old);
-	EXPECT_EQ(FindPackage(Path.GetView()), Current);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, ChangedReplacementNativeSchemaRejectsBeforePublication)
-{
-	ASSERT_TRUE(CaptureSource(*Old));
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	++New->NativeVersion;
-	EXPECT_FALSE(Operation->TryCommit());
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, SerializedParticipantRejectsUncoveredNativeReferenceEvenToSameTarget)
-{
-	ASSERT_TRUE(CaptureSource(*Old));
-	Owner->NativeReference = Old;
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	EXPECT_FALSE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->NativeReference, Old);
-	EXPECT_EQ(FindPackage(Path.GetView()), Current);
-}
-
-TEST_F(FObjectGraphReplacementTests, RemovedSerializedHardReferenceRejectsPreparation)
+TEST_F(FObjectGraphReplacementTests, RemappingRejectsRemovedHardReferencesAndClearsRemovedWeakReferences)
 {
 	auto* Removed = NewObject<DObject>(Old, "Removed");
 	Old->Reference = Removed;
 	ASSERT_TRUE(CaptureSource(*Old));
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	EXPECT_FALSE(Operation->Prepare(std::span(&Pair, 1), Participants));
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.Build(std::span(&Pair, 1)));
+	EXPECT_FALSE(PrepareSerializedObjectReplacement(*Owner->Capture, Map));
 	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-}
 
-TEST_F(FObjectGraphReplacementTests, RemovedSerializedWeakReferenceClearsWithoutBecomingHard)
-{
-	Old->Weak = NewObject<DObject>(Old, "RemovedWeak");
+	Old->Reference = nullptr;
+	Old->Weak = Removed;
 	ASSERT_TRUE(CaptureSource(*Old));
-	EXPECT_TRUE(Owner->Capture->Data->ReferencedObjects.empty());
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	ASSERT_TRUE(Operation->TryCommit());
-	LoadSerializedObject(*New, *Owner->Capture);
+	auto Remapped = PrepareSerializedObjectReplacement(*Owner->Capture, Map);
+	ASSERT_TRUE(Remapped);
+	EXPECT_TRUE(Remapped->Data->ReferencedObjects.empty());
+	LoadSerializedObject(*New, *Remapped);
 	EXPECT_TRUE(New->Weak.GetBase().GetKey().IsNull());
-	EXPECT_TRUE(Owner->Capture->Data->ReferencedObjects.empty());
-	ASSERT_TRUE(Operation->Retire());
 }
 
 TEST_F(FObjectGraphReplacementTests, DetachedSerializedPreparationRejectsCorruptOrIncompleteReferenceLayout)
@@ -409,77 +284,6 @@ TEST_F(FObjectGraphReplacementTests, DetachedSerializedPreparationRejectsCorrupt
 	Corrupt.Data = Payload;
 	EXPECT_FALSE(ValidateSerializedObject(*Old, Corrupt));
 	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, ObservationOnlyUsesSameCheckedReplacementProtocol)
-{
-	Old->Reference = Old;
-	ASSERT_TRUE(CaptureSource(*Old));
-	Owner->Capture.reset();
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	ASSERT_TRUE(Operation->TryCommit());
-	EXPECT_EQ(Owner->Observation->ObjectInfo.Target.Resolve(), New);
-	EXPECT_EQ(Owner->Observation->SerializedObject->ReferencedObjects[0].GetKey(), FObjectKey(New));
-	ASSERT_TRUE(Operation->Retire());
-}
-
-TEST_F(FObjectGraphReplacementTests, ExpiredSerializedWeakIdentityCannotBindSameNamedObject)
-{
-	auto* Expired = NewObject<DObject>(nullptr, "ExpiredSerializedWeak");
-	Old->Weak = Expired;
-	const FObjectKey ExpiredKey(Expired);
-	ASSERT_TRUE(CaptureSource(*Old));
-	MarkAsGarbage(Expired);
-	auto* Impostor = NewObject<DObject>(nullptr, "ExpiredSerializedWeak");
-	ASSERT_NE(FObjectKey(Impostor), ExpiredKey);
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	EXPECT_FALSE(Operation->GetMap().RemapObjectKey(ExpiredKey));
-	ASSERT_TRUE(Operation->TryCommit());
-	LoadSerializedObject(*New, *Owner->Capture);
-	EXPECT_EQ(New->Weak.GetBase().GetKey(), ExpiredKey);
-	EXPECT_FALSE(New->Weak.IsValid());
-	ASSERT_TRUE(Operation->Retire());
-}
-
-TEST_F(FObjectGraphReplacementTests, IncompatibleSerializedSchemaRejectsPreparationWithoutLoading)
-{
-	Old->Value = 91;
-	ASSERT_TRUE(CaptureSource(*Old));
-	New->Value = 17;
-	++New->NativeVersion;
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	EXPECT_FALSE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	EXPECT_EQ(New->Value, 17);
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Observation->ObjectInfo.Target.Resolve(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, MismatchedPairedObservationRejectsBeforePublication)
-{
-	ASSERT_TRUE(CaptureSource(*Old));
-	Owner->Observation->ObjectInfo.Identity.OriginalClassPath += "Changed";
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	EXPECT_FALSE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Old);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-}
-
-TEST_F(FObjectGraphReplacementTests, RetainedOrdinaryObjectCaptureRebindsPayloadWithoutChangingItsTarget)
-{
-	ASSERT_TRUE(CaptureSource(*Owner));
-	Owner->Observation.reset();
-	const auto Data = Owner->Capture->Data;
-	const std::shared_ptr<IObjectReplacementParticipant> Participants[]{SerializedParticipant()};
-	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	ASSERT_TRUE(Operation->TryCommit());
-	EXPECT_EQ(Owner->Capture->Info.Target.Resolve(), Owner.Get());
-	EXPECT_NE(Owner->Capture->Data, Data);
-	Owner->Reference = nullptr;
-	LoadSerializedObject(*Owner, *Owner->Capture);
-	EXPECT_EQ(Owner->Reference.Get(), New);
-	ASSERT_TRUE(Operation->Retire());
 }
 
 TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Delegates/Delegate.h"
 
 #include "CoreDObjectAPI.h"
 #include "DObject/ObjectHandle.h"
@@ -14,6 +15,8 @@ namespace Durin
 	class DObject;
 	class DPackage;
 	class FObjectGraphReplacement;
+	class FObjectReplacementMap;
+	COREDOBJECT_API auto OnObjectsReinstanced() -> TMulticastDelegate<void(const FObjectReplacementMap&)>&;
 
 	// No result reports partial publication. Stale and all preparation failures preserve live state.
 	enum class EObjectReplacementError : uint8
@@ -186,8 +189,8 @@ namespace Durin
 		// Counts exact old-generation FStrongObjectPtr owners rebound by this participant.
 		virtual auto GetStrongReferenceCount(const DObject& Object) const -> uint32 = 0;
 		virtual auto Commit() noexcept -> void = 0;
-		// Synchronous fixup after every participant has published, while old objects are pinned.
-		virtual auto OnObjectsReinstanced(const FObjectReplacementMap&) noexcept -> void {}
+		// Runs once after every participant has committed, while both generations are pinned.
+		virtual auto PostCommit() noexcept -> void {}
 		virtual auto Abort() noexcept -> void = 0;
 		virtual auto CanRetire() const -> bool = 0;
 	};

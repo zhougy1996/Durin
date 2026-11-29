@@ -115,13 +115,12 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::HandleTransaction(const FTransactionContext& Context, bool bUndo) -> void
 	{
 		auto* Transactions = EditorSession.GetEditor()->GetTransactor();
-		std::vector<DPackage*> Packages;
-		for (size_t Index = 0; Index < Transactions->GetQueueLength(); ++Index)
-			if (const auto* Entry = Transactions->GetTransaction(Index); Entry && Entry->GetId() == Context.TransactionId)
-			{ Packages = Entry->GetAffectedPackages(); break; }
+		const auto Index = Transactions->FindTransactionIndex(Context.TransactionId);
+		if (Index == INDEX_NONE) return;
+		const auto* Entry = Transactions->GetTransaction(Index);
 		auto* Working = FunctionSession ? static_cast<DObject*>(FunctionSession->Function())
 			: EditingSession ? EditingSession->GetWorkingMaterial() : nullptr;
-		if (!Working || !std::ranges::contains(Packages, Working->GetPackage())) return;
+		if (!Working || !Entry || !std::ranges::contains(Entry->GetAffectedPackages(), Working->GetPackage())) return;
 		if (bUndo) PostUndo(true);
 		else PostRedo(true);
 	}

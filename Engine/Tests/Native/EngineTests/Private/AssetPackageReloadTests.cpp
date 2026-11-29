@@ -640,7 +640,7 @@ TEST_F(FAssetPackageReloadTests, SecondPackagePreparationFailurePreservesTheWhol
 	}
 }
 
-TEST_F(FAssetPackageReloadTests, ReloadRetainsCrossPackageHistoryAndRebindsTheSavedCheckpoint)
+TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatchesPreserveTheCursor)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadedError;
 	using namespace Durin;
@@ -658,8 +658,8 @@ TEST_F(FAssetPackageReloadTests, ReloadRetainsCrossPackageHistoryAndRebindsTheSa
 	}
 
 	const std::array SavedSRGB{Textures[0]->IsSRGB(), Textures[1]->IsSRGB()};
-	auto* Transactions = NewObject<DTransBuffer>(nullptr, "ReloadHistory");
-	TStrongObjectPtr<DTransBuffer> TransactionRoot(Transactions);
+	Tests::FTestEditorTransactorOwner EditorOwner("ReloadHistory");
+	auto* Transactions = EditorOwner.Get();
 	Textures[0]->GetPackage()->ClearDirty();
 	Textures[1]->GetPackage()->ClearDirty();
 	{
@@ -676,15 +676,30 @@ TEST_F(FAssetPackageReloadTests, ReloadRetainsCrossPackageHistoryAndRebindsTheSa
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	ASSERT_TRUE(Textures[1]->GetPackage()->IsDirty());
 
-	FPackageReloadRequest Request{.Packages = {Textures[0]->GetPackage()}};
-	Request.Participants.push_back(CreateTransactorReloadParticipant(
-		*Transactions, Request.Packages));
+	TStrongObjectPtr<DObject> Unrelated(NewObject<DObject>(nullptr, "UnrelatedReloadHistory", EObjectFlags::Transactional));
+	{
+		Tests::FBufferRecording Scope(Transactions, {"test", "Unrelated redo entry"});
+		ASSERT_TRUE(Unrelated->Modify());
+		ASSERT_TRUE(Unrelated->Rename("EditedUnrelatedReloadHistory"));
+	}
+	ASSERT_TRUE(Transactions->Undo());
+	const auto UndoId = Transactions->GetUndoContext().TransactionId;
+	const auto RedoId = Transactions->GetRedoContext().TransactionId;
+	FPackageReloadRequest Request{.Packages = {Textures[0]->GetPackage(), Textures[1]->GetPackage()}};
+	ASSERT_TRUE(GEditor->PreparePackageReload(Request));
+	ASSERT_TRUE(GEditor->PreparePackageReload(Request));
+	Request.IsCancelled = [] { return true; };
+	EXPECT_EQ(ReloadPackages(Request).GetResult().Status, EPackageReloadStatus::Cancelled);
+	EXPECT_EQ(Transactions->GetUndoContext().TransactionId, UndoId);
+	EXPECT_EQ(Transactions->GetRedoContext().TransactionId, RedoId);
+	Request.IsCancelled = {};
 	{
 		Testing::FScopedPackageReloadFault FaultScope([](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
-			return Point == Testing::EPackageReloadFaultPoint::PrepareHistory;
+			return Point == Testing::EPackageReloadFaultPoint::BeforeCommit;
 		});
 		EXPECT_EQ(ReloadPackages(Request).GetResult().Status, EPackageReloadStatus::Failed);
-		EXPECT_EQ(Transactions->GetQueueLength(), 1u);
+		EXPECT_EQ(Transactions->GetUndoContext().TransactionId, UndoId);
+		EXPECT_EQ(Transactions->GetRedoContext().TransactionId, RedoId);
 		EXPECT_TRUE(Transactions->CanUndo());
 		for (size_t Index = 0; Index < Paths.size(); ++Index)
 		{
@@ -692,32 +707,31 @@ TEST_F(FAssetPackageReloadTests, ReloadRetainsCrossPackageHistoryAndRebindsTheSa
 			EXPECT_TRUE(Textures[Index]->GetPackage()->IsDirty());
 		}
 	}
+	int Resets = 0;
+	Request.OnPublished = [&] { EXPECT_EQ(Resets, 1); };
+	const auto Handle = Transactions->OnUndoBufferChanged().AddLambda([&] {
+		++Resets;
+		EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+		for (size_t Index = 0; Index < Paths.size(); ++Index)
+		{
+			EXPECT_TRUE(IsValid(Textures[Index]));
+			EXPECT_NE(FindResidentPackage(Paths[Index]), Textures[Index]->GetPackage());
+		}
+	});
 	auto Operation = ReloadPackages(Request);
+	Transactions->OnUndoBufferChanged().Remove(Handle);
+	EXPECT_EQ(Resets, 1);
 	ASSERT_TRUE(Operation.Wait());
-	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
-	auto Reloaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Paths[0]), nullptr, &ReloadedError);
-	ASSERT_TRUE(Reloaded); Textures[0] = Reloaded;
-
-
-	EXPECT_FALSE(Textures[0]->GetPackage()->IsDirty());
-
-
-
-	EXPECT_TRUE(Textures[1]->GetPackage()->IsDirty());
-
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Textures[0]->IsSRGB(), SavedSRGB[0]);
-	EXPECT_EQ(Textures[1]->IsSRGB(), SavedSRGB[1]);
-	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Textures[0]->IsSRGB(), SavedSRGB[0]);
-	EXPECT_NE(Textures[1]->IsSRGB(), SavedSRGB[1]);
-	EXPECT_FALSE(Textures[0]->GetPackage()->IsDirty());
-	EXPECT_TRUE(Textures[1]->GetPackage()->IsDirty());
-
-	ASSERT_TRUE(SavePackage(Textures[1]->GetPackage()));
-	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Textures[1]);
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Textures[1]);
-	TransactionRoot.Reset();
+	EXPECT_FALSE(Transactions->CanUndo());
+	EXPECT_FALSE(Transactions->CanRedo());
+	for (size_t Index = 0; Index < Paths.size(); ++Index)
+	{
+		auto* Reloaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Paths[Index]), nullptr, &ReloadedError);
+		ASSERT_TRUE(Reloaded);
+		EXPECT_EQ(Reloaded->IsSRGB(), SavedSRGB[Index]);
+		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Reloaded);
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Reloaded);
+	}
 	// Exercise actual references after the editor owners release their assets.
 	CollectGarbage(Durin::EObjectFlags::NoFlags);
 	EXPECT_EQ(FindResidentPackage(Paths[0]), nullptr);
@@ -981,7 +995,7 @@ TEST(FPackageReloadReceiptTests, RetainsOwnedFailureAndRejectsInvalidTransitions
 	EXPECT_TRUE(Ready.GetFailure().Message.empty());
 }
 
-TEST_F(FAssetPackageReloadTests, EditorDiscardPreservesReinstancedHistoryAndTransactionalAdmission)
+TEST_F(FAssetPackageReloadTests, EditorDiscardResetsHistoryAndPreservesTransactionalAdmission)
 {
 	using namespace Durin;
 	Tests::FTestEditorTransactorOwner EditorOwner("DiscardReinstancing");
@@ -1005,10 +1019,9 @@ TEST_F(FAssetPackageReloadTests, EditorDiscardPreservesReinstancedHistoryAndTran
 	ASSERT_TRUE(Session.Discard(Texture, {}, [&](std::string Message) { Error = std::move(Message); })) << Error;
 	Texture = Cloud->GetWeatherTexture(); ASSERT_NE(Texture, nullptr);
 	EXPECT_TRUE(Texture->HasAnyObjectFlags(EObjectFlags::Transactional));
-	ASSERT_EQ(EditorOwner->GetQueueLength(), 1u);
-	EXPECT_EQ(EditorOwner->GetUndoContext().PrimaryObject, Texture);
-	EXPECT_TRUE(Session.Undo());
-	EXPECT_TRUE(Session.Redo());
+	ASSERT_EQ(EditorOwner->GetQueueLength(), 0u);
+	EXPECT_FALSE(Session.Undo());
+	EXPECT_FALSE(Session.Redo());
 	EXPECT_EQ(Texture->IsSRGB(), SavedSRGB);
 	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 	EditorOwner->ForgetPackage(*Texture->GetPackage());

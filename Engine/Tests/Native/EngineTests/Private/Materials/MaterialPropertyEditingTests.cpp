@@ -885,10 +885,8 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 				Templates.push_back(Child);
 			}
 			Template->GetClass()->ForEachProperty([&](Durin::FProperty* Property) {
-				// Dynamic authored collections are explicitly serialized and have no fixed CDO children.
-				if ((Class == Durin::DMaterialFunction::StaticClass() || Class == Durin::DMaterial::StaticClass())
-					&& Property->NamePrivate == Durin::FName("ExpressionCollection")) return;
-				if ((Class == Durin::DMaterial::StaticClass() || Class == Durin::DMaterialInstanceConstant::StaticClass())
+				if ((Class == Durin::DMaterial::StaticClass() || Class == Durin::DMaterialFunction::StaticClass()
+					|| Class == Durin::DMaterialInstanceConstant::StaticClass())
 					&& Property->NamePrivate == Durin::FName("EditorOnlyData"))
 				{
 					// Package-owned editor data is created per asset and restored from its export.

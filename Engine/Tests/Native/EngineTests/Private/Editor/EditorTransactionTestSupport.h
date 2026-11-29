@@ -70,7 +70,8 @@ namespace Durin::Tests
 		if (!Scope.IsOutstanding()) return 0;
 		Change->Apply(&Target);
 		const auto Id = GUndo->GetContext().TransactionId;
-		return Buffer.StoreUndo(&Target, std::move(Change)) ? Id : 0;
+		GUndo->StoreUndo(&Target, std::move(Change));
+		return Id;
 	}
 
 	// Counter-only fixtures still need an explicit, independently collectible record target.

@@ -108,14 +108,9 @@ Each whole-object record delivers its event to its own target. Actor annotations
 component and attachment state for
 [native construction](../../../Runtime/World/NativeConstruction.md#transaction-reconstruction).
 
-An always-serialized reflected property marked `ValidateTransactionSource=true` opts into Durin's
-checked replay preflight. The first differing protected field identifies the refusal. Undo compares the live property's tagged bytes to the
-recorded after side and Redo compares them to the before side. The check runs
-before replay callbacks and writes. Material and function expression collections
-use this for ordered membership, including the case where a different live
-object has the same authored GUID. Actor instance-component lists restore the recorded destination, including root replacement.
-Both sides still undergo ordinary reference
-and schema validation.
+Material and function owners restore their ordered expression collection by
+recorded object reference. A different current member with the same authored GUID
+can be displaced by that load. The GUID never redirects an expression record.
 
 Ordinary rename and Outer changes preserve the current identity on a sibling
 name collision. During GC a reachable child must leave a destroyed Outer.
@@ -127,9 +122,12 @@ Reflected member notifications follow the complete load and precede object
 completion; native data does not invent reflected members. Whole-object capture
 and admission validation return the original diagnostic on rejection.
 
-Undo and Redo first capture each whole-object inverse in replay
-order, then load the records in that same order. Commands execute in the load pass. The editor record
-validates the desired state before loading it through CoreDObject's serializer.
+Ordinary Undo and Redo save each whole-object inverse once under its original
+capture policy. The inverse supplies the live schema check and the before side
+of change notifications. All saves finish before the first load. Each record then
+loads its destination once in replay order. Commands execute in the load pass.
+Admission checks retained targets, references, lifecycle and annotations without
+serializing live objects.
 The first Modify fills only the load slot. Finalize writes the end state into
 the flip slot. After replay admission, inverse capture replaces the flip slot
 with live state while preserving the recorded lifecycle transition. Each
@@ -139,7 +137,7 @@ Record-level `CaptureInverse` and `Apply` return `void`. A fault in either repor
 the transaction ID, replay direction, original record index and cause, then
 terminates.
 
-No-op detection applies to the complete transaction, as in UE's `IsTransient`.
+After finalization the buffer calls `ITransaction::IsTransient()` to decide whether to publish the complete transaction. This read-only query returns true for a PIE reference or a transaction with no changes. It preserves the recorded baselines and the current Redo branch when publication is skipped.
 If any record or annotation retains an edit, unchanged SaveObject baselines stay
 in that ordered transaction too. They can be needed to restore serialized fields
 around an opaque native command even when initial and final bytes compare equal.
@@ -165,23 +163,18 @@ transaction snapshot abstraction.
 
 ## Array Edits
 
-`SaveArray` records a reflected range before insertion, removal or replacement.
-The record locates the current container through its owner and struct path.
-It retains only the affected serialized elements and their references. Undo
-walks records in reverse and Redo walks them forward. Each range captures its
-inverse when reached, so consecutive operations can shift indices or move the
-container allocation. An earlier whole-object baseline covers subsequent range
-writes on the same owner. A later whole-object snapshot still records sibling
-fields and replays in order with earlier ranges.
+Call `Modify()` on the owning object before changing a transactional array.
+The first snapshot covers membership, order, element values and the owner's
+other serialized fields. Call `Modify()` on referenced objects whose own
+fields also change. Replay reports changed top-level members through
+`ValueSet` and invokes the owner's reconstruction hooks. Domain operations
+with specialized replay requirements can supply an object-bound `FChange`.
 
 ## Controlled Reinstancing
 
-An explicit instance publisher registers `CreateTransactorReplacementParticipant`
-with its replacement operation. Package reload registers
-`CreateTransactorReloadParticipant` with the packages it will replace. Each
-participant checks that the buffer is idle and the map identities are valid
-before publication. After publication it forwards the map synchronously to
-`DTransBuffer::OnObjectsReinstanced` while the publisher still pins the old objects.
+A publisher of ordinary replacement instances broadcasts `OnObjectsReinstanced`
+with the old-to-new map on the game thread, between history operations, while
+both generations are alive. Transaction buffers subscribe directly.
 
 Whole-object records rebind their target and both serialized slots in place.
 Immutable serialized payloads use copy-on-write when embedded object keys change.
@@ -191,17 +184,21 @@ buffer retains their instances. Actor annotations additionally remap
 the Actor target, typed instance data and historical root and attachment endpoints.
 
 Explicit instance maps update mapped references on both sides of the cursor.
-Unmapped peers keep their existing state. Package reload also makes eligible
-prepared objects transactional, validates all records in affected entries, and
-checks that the retiring graph has no remaining references in those entries.
-When an entry fails, reload marks its surviving peer packages dirty.
+When only references change, remapping uses the recorded reference tables without
+serializing a live object. When the target allocation changes, each whole-object
+record captures the replacement schema once using the record's frozen policy
+and compares it with both retained slots. No historical fields are loaded.
 
-Both paths process the history present at publication. Successfully rebound entries
-keep their IDs and relative order. A failure removes the whole entry and logs its
-ID and cause. The buffer remaps the cursor and Undo barriers for each removal and
-broadcasts one queue change after all removals in the batch. Requests carrying
-removed IDs are rejected. The participant holds the removed entries until the
-retirement phase, when their commands are destroyed while old objects are still pinned.
+Ordinary reinstancing preserves compatible entries and their relative order.
+An incompatible entry is removed, with its cursor and barriers adjusted.
+
+Editor package reload and asset discard use `DEditorEngine::PreparePackageReload`
+to coordinate open toolkits and the current transaction buffer. Prepared assets
+retain transactional admission. The buffer accounts for its native references
+until the entire batch publishes. Its publication callback resets all Undo and
+Redo entries and barriers once, while the old objects are still pinned, before
+toolkits receive their reload callbacks. Preparation failure, cancellation and
+commit rejection leave the original history intact.
 CDO/default-subobject transactions use
 the native admission and logical reference categories above; arbitrary archetypes
 and script template mutation remain unsupported.

@@ -60,28 +60,7 @@ TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 	EXPECT_EQ(Owner->Records.front().GetTarget().Resolve(), nullptr);
 }
 
-TEST(FTransactionObjectRecordTests, RejectsIncompatibleReflectedSchemaBeforeMutation)
-{
-	InitializeDObjectSystem();
-	auto* Target = Durin::NewObject<DTransactionRecordParticipant>(nullptr, "IncompatibleWholeRecord");
-	Durin::TStrongObjectPtr<Durin::DObject> Root(Target);
-	auto Record = CaptureRecord(Target);
-	auto* Class = Target->GetClass();
-	auto* OriginalProperties = Class->GetChildProperties();
-	Durin::FNumericProperty Incompatible(Durin::FFieldVariant(Class), "Value", Durin::EObjectFlags::NoFlags,
-		Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Value),
-		sizeof(int64), Durin::DurinCodeGen::EPropertyGenFlags::Int64, nullptr);
-	SetValueLifecycle<int64>(Incompatible);
-	Incompatible.SetNext(OriginalProperties->GetNext());
-	Class->SetChildProperties(&Incompatible);
-	const auto Rejected = Record.Validate();
-	Class->SetChildProperties(OriginalProperties);
-	EXPECT_FALSE(Rejected);
-	EXPECT_EQ(Target->Value, 0);
-	EXPECT_TRUE(Record.Validate());
-}
-
-TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndPreflightDoesNotRecaptureIt)
+TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndRestoresTheRecordedValue)
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
@@ -90,9 +69,9 @@ TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndPreflightD
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 17;
 	auto Record = FRecordAccess::Capture(*Target); ASSERT_TRUE(Record);
 	ASSERT_EQ(Trace.size(), 2u); EXPECT_EQ(Trace[0], "annotation"); EXPECT_EQ(Trace[1], "serialize");
-	ASSERT_TRUE(Record->Validate()); EXPECT_EQ(Target->AnnotationCaptures, 1u);
+	EXPECT_EQ(Target->AnnotationCaptures, 1u);
 	Target->SupplementalValue = 29; Record->CaptureAfter();
-	EXPECT_FALSE(Record->IsNoOp());
+	EXPECT_TRUE(Record->HasChanges());
 	Record->CaptureInverse();
 	Record->Apply(EPropertyChangeOrigin::Undo);
 	auto Annotation = std::dynamic_pointer_cast<FRecordTestAnnotation>(Record->GetReplayAnnotation());
@@ -156,6 +135,26 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 	Buffer->Reset();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+}
+
+TEST(FTransactionObjectRecordTests, ApplyBeforeCancelRestoresDeletedObjectAndItsOwner)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>(nullptr, "CancelOwner"));
+	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "CancelChild");
+	Owner->Hard = Child;
+	Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Cancel deletion"});
+	ASSERT_TRUE(Owner->Modify());
+	ASSERT_TRUE(Child->Modify());
+	Owner->Hard = nullptr;
+	Child->MarkAsGarbage();
+	GUndo->Apply();
+	Scope.Cancel();
+	EXPECT_FALSE(Child->IsGarbage());
+	EXPECT_EQ(Owner->Hard.Get(), Child);
+	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
 TEST(FTransactionObjectRecordTests, FailedDeleteUndoTerminatesExecution)

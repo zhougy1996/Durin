@@ -967,6 +967,29 @@ TEST(FMaterialGraphOperationsTests, CreationAndReplacementReplayConnectedExpress
 		ASSERT_TRUE(Transactions->Redo());
 		EXPECT_EQ(Downstream->Input.Connection.Expression.Get(), Replacement);
 		EXPECT_EQ(Replacement->A.Connection, SecondOutput);
+
+		const auto Members = [&]() -> const auto& {
+			if (auto* Material = Cast<DMaterial>(Owner.Get())) return Material->GetExpressionCollection().Expressions;
+			return Cast<DMaterialFunction>(Owner.Get())->GetExpressionCollection().Expressions;
+		};
+		const auto BeforeDelete = Members();
+		ASSERT_TRUE(Graph->RemoveNodes(std::array{MiddleId, Sink->front()}));
+		const auto AfterDelete = Members();
+		EXPECT_EQ(AfterDelete.size() + 2, BeforeDelete.size());
+		ASSERT_TRUE(Transactions->Undo());
+		EXPECT_EQ(Members(), BeforeDelete);
+		ASSERT_TRUE(Graph->FindNode(MiddleId));
+		ASSERT_TRUE(Graph->FindNode(Sink->front()));
+		EXPECT_EQ(Graph->FindNode(MiddleId)->GetMaterialExpression(), Replacement);
+		EXPECT_EQ(Graph->FindNode(Sink->front())->GetMaterialExpression(), Downstream);
+		EXPECT_EQ(Replacement->GetOuter(), Owner.Get());
+		EXPECT_EQ(Downstream->GetOuter(), Owner.Get());
+		EXPECT_EQ(Replacement->A.Connection, SecondOutput);
+		EXPECT_EQ(Downstream->Input.Connection.Expression.Get(), Replacement);
+		ASSERT_TRUE(Transactions->Redo());
+		EXPECT_EQ(Members(), AfterDelete);
+		EXPECT_FALSE(Graph->FindNode(MiddleId));
+		EXPECT_FALSE(Graph->FindNode(Sink->front()));
 	}
 }
 
@@ -3895,6 +3918,32 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	Material->GetGraphChanges().Unsubscribe(Observer);
 }
 
+TEST(FMaterialGraphOperationsTests, CancelPendingNodeCreationPreservesTheOriginalRedo)
+{
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
+	Durin::Tests::FTestEditorTransactorOwner History;
+	const auto Original = Testing::CreateGraphConstant(*Graph, .25f, 12, 34, true);
+	ASSERT_TRUE(Original);
+	ASSERT_TRUE(History->Undo());
+	const auto RedoId = History->GetRedoContext().TransactionId;
+
+	Durin::FScopedTransaction Scope("Cancel node creation");
+	const auto Preview = Testing::CreateGraphConstant(*Graph, .75f, 56, 78, true);
+	ASSERT_TRUE(Preview);
+	ASSERT_NE(Graph->FindNode(*Preview), nullptr);
+	Durin::GUndo->Apply();
+	Scope.Cancel();
+	EXPECT_EQ(Graph->FindNode(*Preview), nullptr);
+	EXPECT_EQ(FindMaterialExpression(Material->GetExpressionCollection().Expressions, *Preview), nullptr);
+	ASSERT_EQ(History->GetRedoContext().TransactionId, RedoId);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_NE(Graph->FindNode(*Original), nullptr);
+	EXPECT_EQ(Graph->FindNode(*Preview), nullptr);
+}
+
 TEST(FMaterialGraphOperationsTests, CompoundCreationAndDeletionReplayAcrossGC)
 {
 	InitializeDObjectSystem();
@@ -3931,7 +3980,7 @@ TEST(FMaterialGraphOperationsTests, CompoundCreationAndDeletionReplayAcrossGC)
 	EXPECT_EQ(Find(), nullptr);
 }
 
-TEST(FMaterialGraphOperationsTests, MissingAllocationRejectsTheWholeGraphReplay)
+TEST(FMaterialGraphOperationsTests, MissingAllocationFaultIdentifiesTheDeletedExpression)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
@@ -3954,42 +4003,54 @@ TEST(FMaterialGraphOperationsTests, MissingAllocationRejectsTheWholeGraphReplay)
 	ASSERT_TRUE(History.EndOperation());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_EQ(GDObjectArray.Resolve(Key), nullptr);
-	const auto Before = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
-	const auto Result = History.Validate();
-	ASSERT_FALSE(Result);
-	EXPECT_EQ(CaptureExpressions(*Material), Before);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_DEATH(History.Apply(), "Undo record 1: Transaction inverse capture target is unavailable");
 }
 
-TEST(FMaterialGraphOperationsTests, StructuralReplayRejectsDifferentMemberWithTheSameGuid)
+TEST(FMaterialGraphOperationsTests, StructuralReplayRestoresRecordedAllocationDespiteSameGuidMember)
 {
 	InitializeDObjectSystem();
-	for (bool bUndo : {true, false})
-	{
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-		Durin::Tests::FTestEditorTransactorOwner History;
-		auto Draft = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
-		ASSERT_TRUE(Graph->CreateExpression(*Draft, 0, 0, bUndo ? false : true));
-		if (bUndo) ASSERT_TRUE(Graph->RemoveNodes(std::array{Draft->Id}));
-		else ASSERT_TRUE(History->Undo());
-		ASSERT_TRUE(Graph->CreateExpression(*Draft, 10, 15, false));
-		const auto Current = Material->GetExpressionCollection().Expressions;
-		int Events = 0;
-		const auto Handle = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) { ++Events; });
-		const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
-		EXPECT_FALSE(bUndo ? History->Undo() : History->Redo());
-		EXPECT_TRUE(bUndo ? History->CanUndo() : History->CanRedo());
-		EXPECT_EQ(Material->GetExpressionCollection().Expressions, Current);
-		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
-		EXPECT_EQ(Events, 0);
-		Material->GetGraphChanges().Unsubscribe(Handle);
-	}
+	for (bool bFunction : {false, true})
+		for (bool bUndo : {true, false})
+		{
+			SCOPED_TRACE(bFunction ? "function" : "material");
+			SCOPED_TRACE(bUndo ? "undo deletion" : "redo creation");
+			TStrongObjectPtr<DObject> Owner(bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>(nullptr, NAME_None))
+				: static_cast<DObject*>(NewObject<DMaterial>(nullptr, NAME_None)));
+			TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Owner));
+			Durin::Tests::FTestEditorTransactorOwner History;
+			auto Draft = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
+			Draft->Value = .25f;
+			ASSERT_TRUE(Graph->CreateExpression(*Draft, 0, 0, !bUndo));
+			auto* Original = Graph->FindNode(Draft->Id)->GetMaterialExpression();
+			if (bUndo) ASSERT_TRUE(Graph->RemoveNodes(std::array{Draft->Id}));
+			else ASSERT_TRUE(History->Undo());
+
+			Draft->Value = .75f;
+			ASSERT_TRUE(Graph->CreateExpression(*Draft, 10, 15, false));
+			TStrongObjectPtr<DMaterialExpressionScalarConstant> Replacement(
+				Cast<DMaterialExpressionScalarConstant>(Graph->FindNode(Draft->Id)->GetMaterialExpression()));
+			ASSERT_TRUE(Replacement);
+			ASSERT_NE(Original, Replacement.Get());
+			ASSERT_EQ(Original->Id, Replacement->Id);
+			ASSERT_TRUE(bUndo ? History->Undo() : History->Redo());
+			auto* Restored = Graph->FindNode(Draft->Id);
+			ASSERT_TRUE(Restored);
+			EXPECT_EQ(Restored->GetMaterialExpression(), Original);
+			EXPECT_EQ(Original->GetOuter(), Owner.Get());
+			EXPECT_FLOAT_EQ(Cast<DMaterialExpressionScalarConstant>(Original)->Value, .25f);
+			EXPECT_FLOAT_EQ(Replacement->Value, .75f);
+			EXPECT_NE(Replacement->GetOuter(), Owner.Get());
+
+			ASSERT_TRUE(bUndo ? History->Redo() : History->Undo());
+			auto* InverseMember = Graph->FindNode(Draft->Id);
+			ASSERT_TRUE(InverseMember);
+			EXPECT_EQ(InverseMember->GetMaterialExpression(), Replacement.Get());
+			EXPECT_EQ(Replacement->GetOuter(), Owner.Get());
+			EXPECT_FLOAT_EQ(Replacement->Value, .75f);
+		}
 }
 
-TEST(FMaterialGraphOperationsTests, MissingExpressionBlocksUndoWithoutChangingGraph)
+TEST(FMaterialGraphOperationsTests, MissingExpressionFaultsAtInverseCapture)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(nullptr, NAME_None));
@@ -4003,15 +4064,7 @@ TEST(FMaterialGraphOperationsTests, MissingExpressionBlocksUndoWithoutChangingGr
 	for (auto& E : Material->GetExpressionCollection().Expressions)
 		if (E->Id != Created.value()) Nodes.push_back(E.Get());
 	ASSERT_TRUE(Material->SetMaterialExpressions(Nodes));
-	const auto Before = CaptureExpressions(*Material);
-	const auto Revision = Material->GetMaterialProgramRevision();
-	const auto Id = Transactions->GetUndoContext().TransactionId;
-	EXPECT_FALSE(Transactions->Undo());
-	EXPECT_EQ(Transactions->GetUndoContext().TransactionId, Id);
-	EXPECT_FALSE(Transactions->CanRedo());
-	EXPECT_EQ(CaptureExpressions(*Material), Before);
-	EXPECT_EQ(Material->GetMaterialProgramRevision(), Revision);
-	EXPECT_TRUE(Transactions->CanUndo());
+	EXPECT_DEATH((void)Transactions->Undo(), "Undo record 0: Transaction inverse capture target is unavailable");
 }
 
 TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStructuralChanges)

@@ -34,9 +34,6 @@ namespace Durin
 		// Observe a live object under its recorded serialization policy.
 		COREDOBJECT_API auto GetDiffableObject(DObject& Object,
 			const FSerializedObjectCapture* CapturePolicy = nullptr) -> std::expected<FDiffableObject, std::string>;
-		// Returns NAME_None when the selected recorded properties match the current capture.
-		COREDOBJECT_API auto FindFirstChangedProperty(const FDiffableObject& Recorded, const FDiffableObject& Current,
-			std::span<const FName> Properties) -> std::expected<FName, std::string>;
 		// An identity-only pending-kill observation compares restored data against the native template.
 		COREDOBJECT_API auto GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject) -> std::expected<FTransactionObjectChange, std::string>;
 	}

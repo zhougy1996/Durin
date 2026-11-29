@@ -1060,10 +1060,8 @@ def read():
             Register(FToolSchema(EToolValueType::Object), true, [&](const auto& Request, const auto&) {
                 auto Change = std::make_unique<FFailingHistoryChange>();
                 auto* Probe = Change.get();
-                if (Host->GetTransactor()->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::move(Change)))
-                    Probe->bFailInspection = true;
-                else
-                    ADD_FAILURE() << "Could not record the inspection probe";
+                GUndo->StoreUndo(NewObject<DObject>(nullptr, NAME_None), std::move(Change));
+                Probe->bFailInspection = true;
                 return FToolResult{EToolStatus::Succeeded, Request.Arguments};
             });
             auto Job = Submit(R"PY(

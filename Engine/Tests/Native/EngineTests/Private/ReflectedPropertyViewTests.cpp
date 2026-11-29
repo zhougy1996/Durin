@@ -830,6 +830,61 @@ TEST(FReflectedPropertyViewTests, SoftObjectPathEditsUndoRedoFixedArrayArrayAndM
 	EXPECT_EQ(Object.SoftMap.at("Alpha").ToSoftObjectPath(), Fourth);
 }
 
+TEST(FReflectedPropertyViewTests, ArrayAddEditAndRemoveReplayThroughOwnerHistory)
+{
+	using namespace Durin;
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>(nullptr, "ArrayHistory"));
+	const auto First = MakeSoftObjectPropertyViewPath("First");
+	const auto Added = MakeSoftObjectPropertyViewPath("Added");
+	Owner->SoftArray.emplace_back(First);
+	FPropertyViewTestTransactorOwner Transactions;
+	FPropertyView View;
+	const FPropertyViewContext Context{};
+	auto Member = FPropertyEditTarget::ForMember(Owner.Get(), Reflection.ArrayProperty);
+	auto Resize = [&](size_t Count, EPropertyChangeType::Type ChangeType) {
+		auto Target = Member;
+		Target.ChangeType = ChangeType;
+		return View.SubmitPropertyValueEdit(Context, Target, [Count](FProperty* Property, void* Container, uint32 ArrayIndex) {
+			ASSERT_TRUE(static_cast<FArrayProperty*>(Property)->Resize(Container, Count, ArrayIndex));
+		}, false);
+	};
+	auto ExpectArray = [&](std::vector<FSoftObjectPath> Expected) {
+		ASSERT_EQ(Owner->SoftArray.size(), Expected.size());
+		for (size_t Index = 0; Index < Expected.size(); ++Index)
+			EXPECT_EQ(Owner->SoftArray[Index].ToSoftObjectPath(), Expected[Index]);
+	};
+
+	ASSERT_TRUE(Resize(2, EPropertyChangeType::ArrayAdd));
+	ExpectArray({First, {}});
+	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Member.ForArrayElement(Reflection.ArrayInner, 1),
+		[&](FProperty* Property, void* Container, uint32 ArrayIndex) {
+			*static_cast<FSoftObjectProperty*>(Property)->GetSoftObjectPtr(Container, ArrayIndex) = Added;
+		}, false));
+	ExpectArray({First, Added});
+	ASSERT_TRUE(Resize(1, EPropertyChangeType::ArrayRemove));
+	ExpectArray({First});
+	ASSERT_EQ(Transactions->GetQueueLength(), 3u);
+	for (int Index = 0; Index < 3; ++Index)
+		EXPECT_TRUE(Transactions->GetTransaction(Index)->ContainsObject(Owner.Get()));
+
+	for (int Cycle = 0; Cycle < 2; ++Cycle)
+	{
+		ASSERT_TRUE(Transactions->Undo());
+		ExpectArray({First, Added});
+		ASSERT_TRUE(Transactions->Undo());
+		ExpectArray({First, {}});
+		ASSERT_TRUE(Transactions->Undo());
+		ExpectArray({First});
+		ASSERT_TRUE(Transactions->Redo());
+		ExpectArray({First, {}});
+		ASSERT_TRUE(Transactions->Redo());
+		ExpectArray({First, Added});
+		ASSERT_TRUE(Transactions->Redo());
+		ExpectArray({First});
+	}
+}
+
 TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHiddenOrEscapedEdits)
 {
 	using namespace Durin;
