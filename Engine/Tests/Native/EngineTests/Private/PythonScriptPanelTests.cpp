@@ -184,8 +184,7 @@ namespace
 
     TEST_F(PythonScriptPanelTests, CancelledPanelJobAllowsTheNextFileToRun)
     {
-        ASSERT_TRUE(Panel->RunFile(Script("import durin\ndef steps():\n    while True:\n        yield None\ndurin.defer(steps())\n")));
-        Tools->TickScripts(); Panel->Tick();
+        ASSERT_TRUE(Panel->RunFile(Script("raise AssertionError('cancelled script ran')")));
         const auto Job = FPythonScriptPanelTestAccess::Job(*Panel);
         ASSERT_TRUE(Python->GetRuntime().CancelJob(Job));
         Pump();

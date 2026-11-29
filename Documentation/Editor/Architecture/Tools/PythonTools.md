@@ -264,42 +264,18 @@ only externally exposed tools; trusted native hosts may select Native.
 RunString/RunFile admit owned source into a bounded queue. File paths resolve
 against FPaths::ProjectDir, and contents are read before admission. Each job gets
 fresh globals, `__name__` and `__file__`; imports share interpreter state. Tool
-facades and invocation handles reject use by another job or host.
+facades reject use by another job or host.
 
 Editor Tick drains tools, then calls `TickScripts`. CPU/native hosts use the same
 explicit boundary. `IEditorScriptPump` version 2 executes outside provider dispatch.
-Plain script bodies run synchronously. `durin.defer(callback_or_generator)` appends
-ordered continuations to that same job; a callback runs once, and a generator
-holds its position until completion. A callback returning a generator uses one
-step to create it, then starts it on a later tick. Dynamic registrations append
-without recursive entry. Bare yield resumes on a later pump boundary; yielding a
-job-owned invocation waits for validated native completion and sends converted Data
-or throws ToolError into the generator. Other yielded values/foreign handles fail.
-
-Each ready job runs at most one step per pump round. Ready jobs rotate through the
-existing queue, with at most 16 steps and a soft 2 ms budget checked between steps.
-A single callback/native handler still runs until return and can block the UI.
-The interpreter remains on GameThread. There is no worker interpreter, asyncio,
-automatic bytecode slicing or nested editor tick. Native completion never reenters
-Python inline. Every entry rebinds job tools/globals, host, stdout/stderr, tracing
-and cancellation; suspended references remain owned until owner-thread cleanup.
+A queued script runs to completion on GameThread before control returns to the editor.
+The pump checks its 2 ms scheduling budget between jobs. A long script blocks UI
+interaction. Ordinary Python generators can be iterated within the script.
 
 `durin.tools.list/describe` expose native names, versions and schemas. Toolset and
 local names remain separate. Schema `type` is the EToolValueType integer.
 `tools.call` uses CallNow and rejects may-pend descriptors before provider callbacks.
-`tools.submit` uses SubmitNow to admit and dispatch exactly one invocation without
-pumping a queue or tick. Ready handlers still return completed handles immediately;
-pending handlers leave the handle running. Both paths share source, version,
-availability, schema, value and result-budget validation. No provider is retried.
-
-Handles retain the native invocation identity and its authoritative validated
-Future; Python keeps no FToolResult cache. `result()` returns converted data/raises
-ToolError when ready, otherwise raises `durin.NotReady` without waiting. `cancel()`
-signals that invocation only. Dropping observation is separate from cancellation.
-Native retention accounting survives receipt TTL eviction. A job remains Running
-until its continuations and owned invocations settle or cancellation safely detaches
-them; submission without reading a handle is not implicit fire-and-forget.
-The old per-call/result timeout argument is removed. Python conversion preserves
+Python conversion preserves
 signed/unsigned 64-bit values and rejects cycles, non-finite and unsupported values.
 
 ## Transactions
@@ -316,19 +292,12 @@ self. Exit ends recording and returns None, including when an exception leaves
 the block. Exceptions propagate. Cancel discards the entire active recording,
 including when called on an inner scope, and returns None. Applied edits remain.
 
-Entry validates the script endpoint's editor and opens a native scope through the active editor. Endpoint shutdown releases outstanding native scopes before another host can record. Ordinary native domain scopes join it. A script can read a
-result, make subsequent edits and group them into one Undo/Redo entry. Each
-participant still calls Modify or records its native command change. Exit after
-cancel is harmless; a completed scope can be entered again. Unfinished job-owned
-scopes close in reverse entry order before the terminal snapshot is published;
-retaining a Python scope in imported state cannot keep recording across jobs.
-A scope may span yield and keeps the editor's global recording open: UI/native
-edits and other jobs on that host join it. Undo/Redo follows the native recording
-state. Sessions share the active editor's history; suspension
-releases interpreter execution, not the recording. After cancellation, exit all remaining native and Python scopes from that recording
-before starting another transaction on the same host. This also applies across jobs and yields.
-Prefer waiting/preparation outside recording, then revalidate and apply in a short
-synchronous scope. No isolation, automatic splitting or rollback is supplied.
+The Python object stores the integer nesting index returned by the editor's
+`BeginTransaction`. Exit calls `EndTransaction()`, and explicit cancellation
+passes the index to `CancelTransaction(index)`. Both clear the stored index.
+An inactive index makes exit and cancel harmless. A completed scope can be reused.
+The caller owns the matching exit or cancellation when invoking enter manually.
+The editor records participating synchronous native edits in the same history entry.
 See [native recording](../Transactions/Transactors.md#transactions-and-scoped-recording).
 
 ## Results, Limits and Closure
@@ -345,35 +314,25 @@ fails the job even when caught by Python.
 | Retained jobs | 64; oldest terminal jobs evicted first |
 | Source / filename | 1 MiB / 4096 bytes, no NUL; UTF-8 source |
 | Output / exception text | 64 KiB each |
-| Owned native submissions per job | 256 |
-| Live continuations per job | 256 |
-| Steps per pump / soft between-step budget | 16 / 2 ms |
+| Jobs per pump / soft between-job budget | 16 / 2 ms |
 | Job deadline | Optional positive FPythonRuntimeOptions::JobDeadline; default absent |
 
 Snapshots are Queued, Running, Succeeded, Failed or Cancelled. Unknown/evicted IDs
-fail explicitly. Terminal publication follows native return, Python reference and
-scope cleanup. Completed jobs release their endpoint. Closing a session signals
+fail explicitly. Terminal publication follows native return, Python reference cleanup. Completed jobs release their endpoint. Closing a session signals
 jobs; queued jobs have no interpreter references and can cancel immediately.
-Running/suspended jobs stop normal resumes and signal owned native work, then
-close generators/finally and release still-valid scopes on GameThread before terminal
-publication. Python scope exit returns None and preserves any exception from the
-`with` body. A native transaction finalization fault terminates the host, including during Python scope exit. Job
-cleanup reports generator and Python reference cleanup failures. Job-owned cyclic references are collected
+Running jobs observe cancellation during bytecode tracing and binding calls.
+The Python context manager ends recording as cancellation unwinds a with block.
+A native transaction finalization fault terminates the host. Job-owned cyclic references are collected
 under this cleanup context, so finalizers cannot submit new editor work. Cancellation and explicit transaction Cancel
 remain different: neither promises rollback of applied edits.
 
 The optional deadline measures total elapsed time from job admission, including
-queueing and suspension. The pump and Python line/opcode tracing check that same
+queueing and execution. The pump and Python line/opcode tracing check that same
 deadline; native code cannot be preempted. There is no mandatory runtime deadline
 or inert per-call timeout. Existing transport deadlines remain adapter policy.
-Host deinitialization calls the existing pump's CloseEndpoint boundary to close
-suspended references/scopes before releasing editor state. Late native completion
-cannot revive a cancelled job or authorize DObject access through a closed host.
-
-Stop cancels admission/work on GameThread. During a native callback it defers
-finalization until the active step returns. Suspended generators and job references
-are cleaned before Py_FinalizeEx. Finalization/cleanup failures are reported; no
-restored effects or safe producer unload are inferred. An
+Host deinitialization cancels jobs before
+releasing editor state. Stop requested inside a native callback waits until
+the script unwinds before finalizing CPython. An
 outer safe-point Stop retires its registration; repeated Stop is harmless. The
 process interpreter reservation is released when finalization actually completes,
 so another native runtime can start after return. Retiring the old registration
@@ -402,7 +361,7 @@ its admission failure, rather than submitting the file again. Recreating or
 closing the panel does not restart the job or stop its session.
 MainFrame polls panel job snapshots from `TickMainFrame` after the script pump,
 independently of panel visibility or rendering; terminal output and errors also
-reach the Console log. Long individual steps block panel interaction;
+reach the Console log. Long scripts block panel interaction;
 external detached cancellation remains available. Editor subsystem deinitialization closes the Python session and stops its
 runtime before tool-service retirement; module shutdown unregisters and
 reconciles the subsystem and repeats the idempotent Stop. The MainFrame only
@@ -419,9 +378,8 @@ use normal dispatch. Closed endpoints and ambiguous/retired routes reject access
 This narrow path preserves existing [MCP job controls](MCPTools.md#python-script-jobs)
 without adding a general asynchronous provider scheduler or changing transport.
 
-`PythonToolIntegrationTests` exercises deployed CPython, ready/pending completion,
-ordered/fair continuations, real return-to-tick boundaries, global recording,
-result-dependent short apply, cancellation/finally, multiple client sessions and sequential editor teardown.
+`PythonToolIntegrationTests` covers synchronous execution, pending-tool rejection,
+transaction grouping, cancellation, session ownership and editor shutdown.
 `MCPPythonJobTests` verifies existing transport consumers with the explicit script
 pump. Follow [usage](../../Guides/PythonScripts.md), [testing](../../../Agents/Testing.md)
 and [build guidance](../../../Agents/BuildAndRun.md).

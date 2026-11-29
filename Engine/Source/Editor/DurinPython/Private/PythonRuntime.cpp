@@ -3,7 +3,6 @@
 #include "Tools/EditorToolSubsystem.h"
 #include "Tools/EditorScriptPump.h"
 #include "Editor/EditorEngine.h"
-#include "Transactions/Transactor.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Threading/RunnableThread.h"
@@ -61,19 +60,8 @@ namespace Durin
             FPythonJobResult Result;
             bool OutputOverflow = false;
             std::optional<std::chrono::steady_clock::time_point> Deadline;
-            std::map<uint64, FEditorToolSubmission> Invocations;
-            struct FScope
-            {
-                uint64 Id;
-                std::unique_ptr<FScopedTransaction> Native;
-            };
-            std::vector<FScope> Scopes;
 #if DURIN_WITH_PYTHON
-            struct FContinuation { FPy Object; uint64 Waiting = 0; };
-            std::deque<FContinuation> Continuations;
-            FPy Globals, Tools, Output;
-            bool Started = false, Cleaning = false, InContinuation = false;
-            uint64 LastPump = 0;
+            bool Cleaning = false;
 #endif
         };
     }
@@ -85,7 +73,6 @@ namespace Durin
         thread_local DEditorEngine* CurrentEditor = nullptr;
         PyObject* ToolError = nullptr;
         PyObject* CancelledError = nullptr;
-        PyObject* NotReady = nullptr;
         PyObject* ScriptAccessError = nullptr;
 
         auto Fail(const char* Message) -> PyObject* { PyErr_SetString(PyExc_ValueError, Message); return nullptr; }
@@ -95,6 +82,8 @@ namespace Durin
             if (CurrentJob->Cancellation.GetToken().IsCancellationRequested() || CurrentJob->Client.Cancellation.IsCancellationRequested() || CurrentJob->EndpointCancellation.IsCancellationRequested() || (CurrentJob->Deadline && std::chrono::steady_clock::now() >= *CurrentJob->Deadline))
             {
                 CurrentJob->Cancellation.Cancel();
+                // Let Python unwind with/finally without injecting cancellation again.
+                PyEval_SetTrace(nullptr, nullptr);
                 PyErr_SetString(CancelledError, "Script cancelled, session closed, or deadline exceeded; effects are not rolled back.");
                 return true;
             }
@@ -260,8 +249,7 @@ namespace Durin
             const char* Operation; PyObject* Params;
             if (!PyArg_ParseTuple(Args, "sO!", &Operation, &PyTuple_Type, &Params)) return nullptr;
             const std::string_view Op(Operation);
-            const bool TransactionCleanup = Op == "transaction_end" || Op == "transaction_cancel";
-            const bool Cleanup = TransactionCleanup || (CurrentJob && CurrentJob->Cleaning && (Op == "write" || Op == "owner"));
+            const bool Cleanup = CurrentJob && CurrentJob->Cleaning && (Op == "write" || Op == "owner");
             if (!CurrentJob) { PyErr_SetString(PyExc_RuntimeError, "No active Durin script job."); return nullptr; }
             if (CurrentJob->Cleaning && !Cleanup) { PyErr_SetString(CancelledError, "New work is forbidden during job cleanup."); return nullptr; }
             if (!Cleanup && CheckCancelled()) return nullptr;
@@ -279,39 +267,6 @@ namespace Durin
             {
                 if (!PyArg_ParseTuple(Params, "")) return nullptr;
                 return PythonReflection::GenerateStubs();
-            }
-            if (Op == "transaction_begin")
-            {
-                const char* Description;
-                if (!PyArg_ParseTuple(Params, "s", &Description)) return nullptr;
-                const auto Id = NextIdentity++;
-                if (GEditor != CurrentEditor) return Fail("The script editor is no longer active.");
-                auto Scope = std::make_unique<FScopedTransaction>(Description);
-                if (!Scope->IsOutstanding()) return Fail("The editor rejected transaction recording.");
-                CurrentJob->Scopes.push_back({Id, std::move(Scope)});
-                return Py_BuildValue("KK", static_cast<unsigned long long>(CurrentJob->Id), static_cast<unsigned long long>(Id));
-            }
-            if (TransactionCleanup)
-            {
-                unsigned long long Owner, Id;
-                if (!PyArg_ParseTuple(Params, "KK", &Owner, &Id)) return nullptr;
-                if (Owner != CurrentJob->Id) return Fail("Transaction belongs to another script job.");
-                const auto It = std::ranges::find(CurrentJob->Scopes, Id, [](const auto& Scope) { return Scope.Id; });
-                if (It != CurrentJob->Scopes.end())
-                {
-                    auto Native = std::move(It->Native);
-                    CurrentJob->Scopes.erase(It);
-                    if (Op == "transaction_cancel") Native->Cancel();
-                }
-                Py_RETURN_NONE;
-            }
-            if (Op == "defer")
-            {
-                PyObject* Work;
-                if (!PyArg_ParseTuple(Params, "O", &Work)) return nullptr;
-                if (CurrentJob->Continuations.size() + (CurrentJob->InContinuation ? 1 : 0) >= 256) return Fail("Script continuation budget exceeded.");
-                Py_IncRef(Work); CurrentJob->Continuations.push_back({FPy(Work)});
-                Py_RETURN_NONE;
             }
             if (Op == "owner")
             {
@@ -341,7 +296,7 @@ namespace Durin
                             Values.emplace_back(FToolValue::FObject{{"toolset", Set.Descriptor.Name}, {"tool", Tool.Name}, {"version", static_cast<uint64>(Tool.ContractVersion)}, {"description", Tool.Description}});
                 return ToPython(Values);
             }
-            if (Op == "describe" || Op == "submit" || Op == "call")
+            if (Op == "describe" || Op == "call")
             {
                 const char* Set; const char* Name; PyObject* Input = nullptr; PyObject* Version = Py_None;
                 if (Op == "describe") { if (!PyArg_ParseTuple(Params, "ss", &Set, &Name)) return nullptr; }
@@ -350,7 +305,6 @@ namespace Durin
                 if (Op == "describe") return ToPython(FToolValue::FObject{{"toolset", Set}, {"tool", Name},
                     {"version", static_cast<uint64>(Descriptor->ContractVersion)}, {"description", Descriptor->Description},
                     {"input", SchemaValue(Descriptor->Input)}, {"output", SchemaValue(Descriptor->Output)}});
-                if (Op == "submit" && CurrentJob->Invocations.size() >= 256) return Fail("Script invocation budget exceeded.");
                 if (!PyDict_CheckExact(Input)) return Fail("Tool arguments must be a dict.");
                 FConversion Conversion; auto Value = Conversion.From(Input, &Descriptor->Input); if (!Value) return nullptr;
                 uint32 Contract = Descriptor->ContractVersion;
@@ -365,32 +319,9 @@ namespace Durin
                 auto* Tools = CurrentEditor->GetEditorSubsystem<DEditorToolSubsystem>();
                 if (!Tools) { PyErr_SetString(ToolError, "Editor tools are unavailable."); return nullptr; }
                 FToolRequest Request{{Set, Name}, Contract, std::move(*Value)};
-                if (Op == "call")
-                {
-                    auto Result = Tools->CallNow(Request, CurrentJob->Source, CurrentJob->Client, CurrentJob->Cancellation.GetToken());
-                    if (CheckCancelled()) return nullptr;
-                    return Result.Status == EToolStatus::Succeeded ? ToPython(Result.Data) : RaiseTool(Result.Diagnostics);
-                }
-                auto Submitted = Tools->SubmitNow(Request, CurrentJob->Source, CurrentJob->Client, CurrentJob->Cancellation.GetToken());
-                if (!Submitted) return RaiseTool({Submitted.error()});
-                const uint64 Id = Submitted->Id.Sequence;
-                CurrentJob->Invocations.emplace(Id, std::move(*Submitted));
+                auto Result = Tools->CallNow(Request, CurrentJob->Source, CurrentJob->Client, CurrentJob->Cancellation.GetToken());
                 if (CheckCancelled()) return nullptr;
-                return Py_BuildValue("KK", static_cast<unsigned long long>(CurrentJob->Id), static_cast<unsigned long long>(Id));
-            }
-            if (Op == "state" || Op == "cancel" || Op == "result")
-            {
-                unsigned long long Owner, Id;
-                if (!PyArg_ParseTuple(Params, "KK", &Owner, &Id)) return nullptr;
-                if (Owner != CurrentJob->Id) return Fail("Invocation belongs to another script job/session.");
-                auto It = CurrentJob->Invocations.find(Id);
-                if (It == CurrentJob->Invocations.end()) return Fail("Unknown invocation handle.");
-                if (Op == "cancel")
-                { (void)CurrentJob->Endpoint->Cancel(It->second.Id); Py_RETURN_NONE; }
-                auto Result = It->second.Future.GetResultShared();
-                if (Op == "state") return PyUnicode_FromString(Result ? "completed" : "running");
-                if (!Result) { PyErr_SetString(NotReady, "Invocation has not completed; yield the handle to wait cooperatively."); return nullptr; }
-                return Result->Status == EToolStatus::Succeeded ? ToPython(Result->Data) : RaiseTool(Result->Diagnostics);
+                return Result.Status == EToolStatus::Succeeded ? ToPython(Result.Data) : RaiseTool(Result.Diagnostics);
             }
             return Fail("Unknown Durin binding operation.");
         }
@@ -402,17 +333,113 @@ namespace Durin
         }
         PyMethodDef Methods[] = {{"_request", Request, METH_VARARGS, nullptr}, {nullptr, nullptr, 0, nullptr}};
         PyModuleDef Module = {PyModuleDef_HEAD_INIT, "_durin", nullptr, -1, Methods};
+        struct FPyTransaction
+        {
+            PyObject_HEAD
+            PyObject* Description;
+            int32 StartIndex;
+        };
+
+        auto NewTransaction(PyTypeObject* Type, PyObject* Args, PyObject* Keywords) -> PyObject*
+        {
+            static const char* const Names[] = {"desc", nullptr};
+            const char* Description;
+            if (!PyArg_ParseTupleAndKeywords(Args, Keywords, "s:ScopedEditorTransaction", Names, &Description)) return nullptr;
+            FPy Text(PyUnicode_FromString(Description));
+            if (!Text) return nullptr;
+            auto* Self = reinterpret_cast<FPyTransaction*>(PyType_GenericAlloc(Type, 0));
+            if (!Self) return nullptr;
+            Self->Description = Text.release();
+            Self->StartIndex = INDEX_NONE;
+            return reinterpret_cast<PyObject*>(Self);
+        }
+
+        auto DeleteTransaction(PyObject* Object) -> void
+        {
+            auto* Type = Py_TYPE(Object);
+            Py_DECREF(reinterpret_cast<FPyTransaction*>(Object)->Description);
+            PyObject_Free(Object);
+            Py_DECREF(Type);
+        }
+
+        auto TransactionEditor() -> DEditorEngine*
+        {
+            if (CurrentJob && CurrentEditor && GEditor == CurrentEditor) return CurrentEditor;
+            PyErr_SetString(PyExc_RuntimeError, "The script editor is no longer active.");
+            return nullptr;
+        }
+
+        auto EnterTransaction(PyObject* Object, PyObject*) -> PyObject*
+        {
+            auto* Editor = TransactionEditor();
+            if (!Editor || CheckCancelled()) return nullptr;
+            if (CurrentJob->Cleaning) return Fail("New work is forbidden during job cleanup.");
+            auto* Self = reinterpret_cast<FPyTransaction*>(Object);
+            if (Self->StartIndex != INDEX_NONE)
+            {
+                PyErr_SetString(PyExc_RuntimeError, "Transaction is already entered.");
+                return nullptr;
+            }
+            const char* Description = PyUnicode_AsUTF8(Self->Description);
+            if (!Description) return nullptr;
+            Self->StartIndex = Editor->BeginTransaction(Description);
+            Py_IncRef(Object);
+            return Object;
+        }
+
+        auto ExitTransaction(PyObject* Object, PyObject* Args) -> PyObject*
+        {
+            PyObject *Type, *Value, *Traceback;
+            if (!PyArg_ParseTuple(Args, "OOO:__exit__", &Type, &Value, &Traceback)) return nullptr;
+            auto* Self = reinterpret_cast<FPyTransaction*>(Object);
+            if (Self->StartIndex != INDEX_NONE)
+            {
+                auto* Editor = TransactionEditor();
+                if (!Editor) return nullptr;
+                Editor->EndTransaction();
+                Self->StartIndex = INDEX_NONE;
+            }
+            Py_RETURN_NONE;
+        }
+
+        auto CancelTransaction(PyObject* Object, PyObject*) -> PyObject*
+        {
+            auto* Self = reinterpret_cast<FPyTransaction*>(Object);
+            if (Self->StartIndex != INDEX_NONE)
+            {
+                auto* Editor = TransactionEditor();
+                if (!Editor) return nullptr;
+                Editor->CancelTransaction(Self->StartIndex);
+                Self->StartIndex = INDEX_NONE;
+            }
+            Py_RETURN_NONE;
+        }
+
+        auto CreateTransactionType() -> PyObject*
+        {
+            static PyMethodDef ScopeMethods[] = {
+                {"__enter__", EnterTransaction, METH_NOARGS, nullptr},
+                {"__exit__", ExitTransaction, METH_VARARGS, nullptr},
+                {"cancel", CancelTransaction, METH_NOARGS, nullptr},
+                {nullptr, nullptr, 0, nullptr}};
+            PyType_Slot Slots[] = {
+                {Py_tp_new, reinterpret_cast<void*>(NewTransaction)},
+                {Py_tp_dealloc, reinterpret_cast<void*>(DeleteTransaction)},
+                {Py_tp_methods, ScopeMethods}, {0, nullptr}};
+            PyType_Spec Spec{"durin.ScopedEditorTransaction", sizeof(FPyTransaction), 0, Py_TPFLAGS_DEFAULT, Slots};
+            return PyType_FromSpecWithBases(&Spec, nullptr);
+        }
         auto InitModule() -> PyObject*
         {
             FPy Result(PyModule_Create(&Module)); if (!Result) return nullptr;
+            FPy TransactionType(CreateTransactionType());
+            if (!TransactionType || PyModule_AddObjectRef(Result.get(), "ScopedEditorTransaction", TransactionType.get()) < 0) return nullptr;
             ToolError = PyErr_NewException("durin.ToolError", PyExc_RuntimeError, nullptr);
             CancelledError = PyErr_NewException("durin.CancelledError", PyExc_BaseException, nullptr);
             ScriptAccessError = PyErr_NewException("durin.ScriptAccessError", PyExc_RuntimeError, nullptr);
-            NotReady = PyErr_NewException("durin.NotReady", PyExc_RuntimeError, nullptr);
-            if (!ToolError || !CancelledError || !NotReady || !ScriptAccessError) return nullptr;
+            if (!ToolError || !CancelledError || !ScriptAccessError) return nullptr;
             if (PyModule_AddObjectRef(Result.get(), "ToolError", ToolError) < 0 ||
                 PyModule_AddObjectRef(Result.get(), "CancelledError", CancelledError) < 0 ||
-                PyModule_AddObjectRef(Result.get(), "NotReady", NotReady) < 0 ||
                 PyModule_AddObjectRef(Result.get(), "ScriptAccessError", ScriptAccessError) < 0) return nullptr;
             return Result.release();
         }
@@ -439,7 +466,6 @@ namespace Durin
         std::map<uint64, std::shared_ptr<FJob>> Jobs;
         std::deque<std::shared_ptr<FJob>> Queue;
         bool Executing = false;
-        uint64 PumpSerial = 0;
         FModularFeatureRegistration Registration;
 #if DURIN_WITH_PYTHON
         PyThreadState* ThreadState = nullptr;
@@ -487,111 +513,55 @@ namespace Durin
             Job.Result.Error += Error;
             if (Job.Result.Error.size() > MaxOutput) Job.Result.Error.resize(Utf8Prefix(Job.Result.Error, MaxOutput));
         }
-        auto Settled(const FJob& Job) const -> bool
+        auto Execute(FJob& Job, FPy& Globals) -> bool
         {
-            return std::ranges::all_of(Job.Invocations, [](const auto& Entry) { return Entry.second.Future.IsReady(); });
+            Globals.reset(PyDict_New());
+            FPy Name(PyUnicode_FromString("__main__"));
+            FPy File(PyUnicode_DecodeUTF8(Job.Filename.data(), static_cast<Py_ssize_t>(Job.Filename.size()), "strict"));
+            if (!Globals || !Name || !File || PyDict_SetItemString(Globals.get(), "__name__", Name.get()) < 0
+                || PyDict_SetItemString(Globals.get(), "__file__", File.get()) < 0) return false;
+            FPy Source(PyUnicode_DecodeUTF8(Job.Code.data(), static_cast<Py_ssize_t>(Job.Code.size()), "strict"));
+            FPy Code(Source ? Py_CompileString(Job.Code.c_str(), Job.Filename.c_str(), Py_file_input) : nullptr);
+            FPy Result(Code ? PyEval_EvalCode(Code.get(), Globals.get(), Globals.get()) : nullptr);
+            return static_cast<bool>(Result);
         }
-        auto Runnable(const FJob& Job) const -> bool
+        auto Run(FJob& Job) -> bool
         {
-            if (Job.Cancellation.GetToken().IsCancellationRequested()) return true;
-            if (!Job.Started) return true;
-            if (Job.Continuations.empty()) return Settled(Job);
-            const auto Id = Job.Continuations.front().Waiting;
-            return !Id || Job.Invocations.at(Id).Future.IsReady();
-        }
-        auto Step(FJob& Job) -> bool
-        {
-            if (!Job.Started)
-            {
-                Job.Started = true; Job.Globals.reset(PyDict_New());
-                FPy Name(PyUnicode_FromString("__main__"));
-                FPy File(PyUnicode_DecodeUTF8(Job.Filename.data(), static_cast<Py_ssize_t>(Job.Filename.size()), "strict"));
-                if (!Job.Globals || !Name || !File || PyDict_SetItemString(Job.Globals.get(), "__name__", Name.get()) < 0
-                    || PyDict_SetItemString(Job.Globals.get(), "__file__", File.get()) < 0) return false;
-                FPy Source(PyUnicode_DecodeUTF8(Job.Code.data(), static_cast<Py_ssize_t>(Job.Code.size()), "strict"));
-                FPy Code(Source ? Py_CompileString(Job.Code.c_str(), Job.Filename.c_str(), Py_file_input) : nullptr);
-                FPy Result(Code ? PyEval_EvalCode(Code.get(), Job.Globals.get(), Job.Globals.get()) : nullptr);
-                return static_cast<bool>(Result);
-            }
-            if (Job.Continuations.empty()) return true;
-            auto Continuation = std::move(Job.Continuations.front()); Job.Continuations.pop_front();
-            Job.InContinuation = true;
-            struct FStepExit { FJob& Job; ~FStepExit() { Job.InContinuation = false; } } StepExit{Job};
-            auto Failed = [&]() { Job.Continuations.push_front(std::move(Continuation)); return false; };
-            FPy Value, Error;
-            if (Continuation.Waiting)
-            {
-                auto Result = Job.Invocations.at(Continuation.Waiting).Future.GetResultShared();
-                if (!Result) return Failed();
-                if (Result->Status == EToolStatus::Succeeded) Value.reset(ToPython(Result->Data));
-                else { (void)RaiseTool(Result->Diagnostics); Error.reset(PyErr_GetRaisedException()); }
-                if (PyErr_Occurred()) return Failed();
-            }
-            FPy Result(PyObject_CallMethod(Continuation.Object.get(), "step", "OO", Value ? Value.get() : Py_None, Error ? Error.get() : Py_None));
-            int Done = 0; unsigned long long Owner = 0, Id = 0;
-            if (!Result || !PyArg_ParseTuple(Result.get(), "pKK", &Done, &Owner, &Id)) return Failed();
-            if (Id && (Owner != Job.Id || !Job.Invocations.contains(Id))) { Fail("Yielded invocation belongs to another job."); return Failed(); }
-            if (!Done) { Continuation.Waiting = Id; Job.Continuations.push_front(std::move(Continuation)); }
-            return true;
-        }
-        // Every entry binds the full job facade/output/trace context, including close/finally.
-        auto Enter(FJob& Job, bool Cleanup) -> bool
-        {
-            CurrentJob = &Job; Job.Cleaning = Cleanup;
+            CurrentJob = &Job;
             FPy Sys(PyImport_ImportModule("sys")), Durin(PyImport_ImportModule("durin"));
             FPy OldOut(Sys ? PyObject_GetAttrString(Sys.get(), "stdout") : nullptr);
             FPy OldErr(Sys ? PyObject_GetAttrString(Sys.get(), "stderr") : nullptr);
             FPy OldTools(Durin ? PyObject_GetAttrString(Durin.get(), "tools") : nullptr);
-            if (!Job.Tools && Durin) Job.Tools.reset(PyObject_CallMethod(Durin.get(), "_Tools", "K", static_cast<unsigned long long>(Job.Id)));
-            if (!Job.Output && Durin) Job.Output.reset(PyObject_CallMethod(Durin.get(), "_Output", nullptr));
-            bool Ready = Sys && Durin && OldOut && OldErr && OldTools && Job.Tools && Job.Output;
-            if (Ready) Ready = PyObject_SetAttrString(Durin.get(), "tools", Job.Tools.get()) == 0
-                && PyObject_SetAttrString(Sys.get(), "stdout", Job.Output.get()) == 0 && PyObject_SetAttrString(Sys.get(), "stderr", Job.Output.get()) == 0;
-            bool Success = Ready;
-            try
+            FPy Tools(Durin ? PyObject_CallMethod(Durin.get(), "_Tools", "K", static_cast<unsigned long long>(Job.Id)) : nullptr);
+            FPy Output(Durin ? PyObject_CallMethod(Durin.get(), "_Output", nullptr) : nullptr);
+            FPy Globals;
+            bool Success = Sys && Durin && OldOut && OldErr && OldTools && Tools && Output
+                && PyObject_SetAttrString(Durin.get(), "tools", Tools.get()) == 0
+                && PyObject_SetAttrString(Sys.get(), "stdout", Output.get()) == 0
+                && PyObject_SetAttrString(Sys.get(), "stderr", Output.get()) == 0;
+            if (Success)
             {
-                if (Cleanup)
-                {
-                    for (const auto& [Id, Invocation] : Job.Invocations) { (void)Id; (void)Job.Endpoint->Cancel(Invocation.Id); }
-                    while (!Job.Continuations.empty())
-                    {
-                        auto Continuation = std::move(Job.Continuations.front()); Job.Continuations.pop_front();
-                        FPy Closed(PyObject_CallMethod(Continuation.Object.get(), "close", nullptr));
-                        if (!Closed) { AppendError(Job, "Generator cleanup failed: " + PythonError()); Success = false; }
-                    }
-                    Job.Globals.reset();
-                    if (PyGC_Collect() < 0 || PyErr_Occurred()) { AppendError(Job, "Python reference cleanup failed: " + PythonError()); Success = false; }
-                    while (!Job.Scopes.empty())
-                    {
-                        auto Native = std::move(Job.Scopes.back().Native);
-                        Job.Scopes.pop_back();
-                    }
-                }
-                else if (Ready)
-                {
-                    PyEval_SetTrace(Trace, nullptr);
-                    Success = Step(Job);
-                    PyEval_SetTrace(nullptr, nullptr);
-                }
+                PyEval_SetTrace(Trace, nullptr);
+                try { Success = Execute(Job, Globals); }
+                catch (const std::exception& Error) { AppendError(Job, Error.what()); Success = false; }
+                catch (...) { AppendError(Job, "Native script failure."); Success = false; }
+                PyEval_SetTrace(nullptr, nullptr);
             }
-            catch (const std::exception& Error) { PyEval_SetTrace(nullptr, nullptr); AppendError(Job, Error.what()); Success = false; }
-            catch (...) { PyEval_SetTrace(nullptr, nullptr); AppendError(Job, "Native continuation failure."); Success = false; }
             if (!Success && PyErr_Occurred()) AppendError(Job, PythonError());
+            Job.Cleaning = true;
+            Globals.reset();
+            if (PyGC_Collect() < 0 || PyErr_Occurred())
+            {
+                AppendError(Job, "Python reference cleanup failed: " + PythonError());
+                Success = false;
+            }
             if (Job.OutputOverflow) { AppendError(Job, "Script output exceeded 64 KiB."); Success = false; }
             if (Sys && OldOut) (void)PyObject_SetAttrString(Sys.get(), "stdout", OldOut.get());
             if (Sys && OldErr) (void)PyObject_SetAttrString(Sys.get(), "stderr", OldErr.get());
             if (Durin && OldTools) (void)PyObject_SetAttrString(Durin.get(), "tools", OldTools.get());
-            if (Cleanup) { Job.Tools.reset(); Job.Output.reset(); Job.Invocations.clear(); Job.Code.clear(); Job.Started = false; }
+            Tools.reset(); Output.reset();
             PyErr_Clear(); Job.Cleaning = false; CurrentJob = nullptr;
             return Success;
-        }
-        auto Finish(FJob& Job, EPythonJobState Outcome) -> void
-        {
-            if (!Enter(Job, true) && Outcome == EPythonJobState::Succeeded) Outcome = EPythonJobState::Failed;
-            Job.Endpoint.reset();
-            std::lock_guard Lock(Job.Mutex);
-            Job.Result.State = Job.Cancellation.GetToken().IsCancellationRequested() || Job.Client.Cancellation.IsCancellationRequested() || Job.EndpointCancellation.IsCancellationRequested()
-                ? EPythonJobState::Cancelled : Outcome;
         }
         auto Initialize() -> std::string
         {
@@ -624,7 +594,7 @@ namespace Durin
             if (!Durin)
             {
                 auto Error = PythonError(); Durin.reset();
-                PythonReflection::Stop(); Py_CLEAR(ScriptAccessError); Py_CLEAR(ToolError); Py_CLEAR(CancelledError); Py_CLEAR(NotReady); Py_FinalizeEx(); return Error;
+                PythonReflection::Stop(); Py_CLEAR(ScriptAccessError); Py_CLEAR(ToolError); Py_CLEAR(CancelledError); Py_FinalizeEx(); return Error;
             }
             Durin.reset(); ThreadState = PyEval_SaveThread(); return {};
         }
@@ -633,12 +603,7 @@ namespace Durin
             if (!ThreadState) return;
             PyEval_RestoreThread(std::exchange(ThreadState, nullptr));
             CurrentEditor = nullptr;
-            for (auto& [Id, Job] : Jobs)
-            {
-                (void)Id;
-                if (Job->Started) { Job->Cancellation.Cancel(); Finish(*Job, EPythonJobState::Cancelled); }
-            }
-            PythonReflection::Stop(); Py_CLEAR(ScriptAccessError); Py_CLEAR(ToolError); Py_CLEAR(CancelledError); Py_CLEAR(NotReady);
+            PythonReflection::Stop(); Py_CLEAR(ScriptAccessError); Py_CLEAR(ToolError); Py_CLEAR(CancelledError);
             if (Py_FinalizeEx() < 0) DURIN_ERROR("Python finalization reported cleanup failures.");
             ReleaseInterpreter();
         }
@@ -647,21 +612,9 @@ namespace Durin
         {
 #if DURIN_WITH_PYTHON
             PythonReflection::PurgeEndpoint(Endpoint->GetSessionId());
-            std::vector<std::shared_ptr<FJob>> Closing;
-            {
-                std::lock_guard Lock(Mutex);
-                for (const auto& [Id, Job] : Jobs) if (Job->Endpoint == Endpoint) { Cancel(Job); Closing.push_back(Job); }
-            }
-            if (Executing || !ThreadState)
-            {
-                // Python cleanup is deferred. Release native scopes before their editor is replaced.
-                for (auto& Job : Closing)
-                    while (!Job->Scopes.empty()) Job->Scopes.pop_back();
-                return;
-            }
-            Executing = true; PyEval_RestoreThread(std::exchange(ThreadState, nullptr)); CurrentEditor = nullptr;
-            for (auto& Job : Closing) if (Job->Started) { Finish(*Job, EPythonJobState::Cancelled); std::lock_guard Lock(Mutex); std::erase(Queue, Job); }
-            ThreadState = PyEval_SaveThread(); Executing = false;
+            std::lock_guard Lock(Mutex);
+            for (const auto& [Id, Job] : Jobs)
+                if (Job->Endpoint == Endpoint) Cancel(Job);
 #else
             (void)Endpoint;
 #endif
@@ -675,27 +628,26 @@ namespace Durin
             size_t Remaining;
             { std::lock_guard Lock(Mutex); PruneClients(); Remaining = Queue.size(); }
             const auto Start = std::chrono::steady_clock::now();
-            const auto Round = ++PumpSerial;
-            for (size_t Steps = 0; Remaining-- && Steps < 16 && (Steps == 0 || std::chrono::steady_clock::now() - Start < std::chrono::milliseconds(2));)
+            for (size_t JobsRun = 0; Remaining-- && JobsRun < 16 && (JobsRun == 0 || std::chrono::steady_clock::now() - Start < std::chrono::milliseconds(2));)
             {
                 std::shared_ptr<FJob> Job;
                 {
                     std::lock_guard Lock(Mutex);
                     if (Queue.empty()) break;
                     Job = Queue.front(); Queue.pop_front();
-                    if (Job->LastPump == Round || (Job->Endpoint != Endpoint && !Job->Cancellation.GetToken().IsCancellationRequested()) || !Runnable(*Job))
+                    if (Job->Endpoint != Endpoint)
                     { Queue.push_back(Job); continue; }
                     std::lock_guard JobLock(Job->Mutex); Job->Result.State = EPythonJobState::Running;
                 }
-                ++Steps; Job->LastPump = Round; CurrentEditor = Job->Endpoint == Endpoint ? &Editor : nullptr;
+                ++JobsRun; CurrentEditor = &Editor;
                 const bool Published = PythonReflection::Publish();
                 if (!Published) { const auto Error = PythonError(); std::lock_guard Lock(Job->Mutex); Job->Result.Error = Error; }
-                bool Cancelled = Job->Cancellation.GetToken().IsCancellationRequested();
-                const bool Success = Cancelled || !Published ? false : Enter(*Job, false);
-                Cancelled = Job->Cancellation.GetToken().IsCancellationRequested();
-                if (!Success || Cancelled || (Job->Continuations.empty() && Settled(*Job)))
-                    Finish(*Job, Success ? EPythonJobState::Succeeded : EPythonJobState::Failed);
-                else { std::lock_guard Lock(Mutex); Queue.push_back(Job); }
+                const bool Success = Published && !Job->Cancellation.GetToken().IsCancellationRequested() && Run(*Job);
+                Job->Code.clear();
+                Job->Endpoint.reset();
+                std::lock_guard JobLock(Job->Mutex);
+                const bool Cancelled = Job->Cancellation.GetToken().IsCancellationRequested() || Job->Client.Cancellation.IsCancellationRequested() || Job->EndpointCancellation.IsCancellationRequested();
+                Job->Result.State = Cancelled ? EPythonJobState::Cancelled : Success ? EPythonJobState::Succeeded : EPythonJobState::Failed;
                 CurrentEditor = nullptr;
             }
             ThreadState = PyEval_SaveThread(); Executing = false;

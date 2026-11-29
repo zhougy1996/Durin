@@ -89,50 +89,14 @@ except durin.ToolError as error:
 
 `call` executes immediately on GameThread and returns final business data,
 including None for a native null result. Scripts block editor UI interaction
-until a step returns. Call rejects tools declared as potentially pending before
+until the script returns. Call rejects tools declared as potentially pending before
 their provider executes.
 Explicit `version=...` pins a known contract; mismatches fail without retry.
 
-## Invocation Handles And Later Steps
-
-```python
-import durin
-
-invocation = durin.tools.submit('editor.pie', 'status', {})
-print(invocation.state())
-print(invocation.result())  # Ready handlers still complete immediately.
-```
-
-A pending handle's result() raises `durin.NotReady`; it never blocks. Native
-failures raise ToolError. Handles and tool facades belong to their creating job.
-Use a generator to wait cooperatively:
-
-```python
-import durin
-
-def prepare_and_apply():
-    # Replace these illustrative names with registered native tools.
-    prepared = yield durin.tools.submit('your.toolset', 'prepare', {})
-    with durin.ScopedEditorTransaction('Apply prepared edit'):
-        durin.tools.call('your.toolset', 'apply', prepared)
-    yield  # Resume any remaining work on a later tick.
-
-durin.defer(prepare_and_apply())
-```
-
-`durin.defer` also accepts one-shot callbacks and callbacks returning generators.
-Registrations run in order within the job; dynamic registrations append. A generator
-finishes before later continuations in that job. Other ready jobs interleave between
-steps. A callback returning a generator takes one step to create it and starts its
-body on a later tick. Each individual step runs synchronously, so split long work
-explicitly. There is no automatic asyncio or background Python execution.
-
-A job remains live until its continuations and owned native calls settle. Dropping
-a pending handle does not create fire-and-forget work. Handle cancel() requests
-cooperative cancellation of that invocation; job Cancel stops normal resumes,
-signals owned work and closes generators so finally blocks run on GameThread.
-Cleanup finishes before terminal status. Neither cancellation restores applied edits.
-The per-call/result timeout parameter has been removed.
+Scripts run to completion on the editor thread. To migrate an existing
+`durin.defer` callback, call the function directly. For immediate tools, replace
+`yield durin.tools.submit(...)` with `durin.tools.call(...)`. Tools that require
+later editor ticks must complete outside the script before it uses their results.
 
 ## Group Native Edits
 
@@ -149,12 +113,9 @@ use the same native history as C++. Nested scopes join one outer recording.
 Normal exit and exception exit both End; exceptions propagate. Calling the scope's
 `cancel()` discards the entire recording, including from an inner scope. Applied
 edits remain after exception or cancellation. Neither operation promises rollback.
-A job closes unfinished scopes before it publishes completion.
-
-A scope spanning yield keeps that editor's global recording open. UI/native edits
-and other jobs on the same host can join it, and Undo/Redo stays unavailable during
-recording. Other hosts keep separate histories. Prefer waiting outside a transaction,
-then revalidate the target and apply within a short synchronous scope.
+Use `with` so exceptions and cancellation exit the scope. If you call `__enter__()`
+manually, pair it with `__exit__()` or `cancel()`. Returning from a script or dropping
+the wrapper leaves a manually opened recording active.
 
 ## Query and Edit Actors
 
@@ -285,9 +246,8 @@ discovery workflow above.
 
 Scripts have fresh globals but share imported module state. Source is limited to
 1 MiB and output/error text to 64 KiB each. Native hosts can configure one optional
-total-elapsed JobDeadline, including queueing and suspension; the default has no
-fixed deadline. It cannot preempt native code. Tool values follow Core limits; each
-job retains at most 256 submissions and 256 live continuations.
+total-elapsed JobDeadline, including queueing and execution. The default has no
+fixed deadline. It cannot preempt native code. Tool values follow Core limits.
 Use builtin/pure-Python standard-library facilities. Native extension packages,
 background Python threads and cancellation suppression remain unsupported.
 Exposed native types are available through durin.get_type(qualified_name), and

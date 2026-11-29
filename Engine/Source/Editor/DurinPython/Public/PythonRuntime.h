@@ -22,7 +22,7 @@ namespace Durin
     struct FPythonRuntimeOptions
     {
         std::filesystem::path RuntimeDirectory;
-        // Total elapsed time from admission, including queueing and suspension.
+        // Total elapsed time from admission, including queueing and execution.
         std::optional<std::chrono::milliseconds> JobDeadline;
     };
 

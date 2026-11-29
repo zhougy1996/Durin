@@ -1221,7 +1221,7 @@ else:
     }
     TEST_F(PythonReflectionTests, CancelledJobDoesNotInvalidateSameHostObjects)
     {
-        Save(); const auto Pending = Runtime.RunString(Session, "import durin\ndurin.defer(lambda: None)"); ASSERT_TRUE(Pending);
+        Save(); const auto Pending = Runtime.RunString(Session, "pass"); ASSERT_TRUE(Pending);
         Runtime.CancelJob(*Pending); Tools->TickScripts();
         EXPECT_EQ(Runtime.GetJobResult(*Pending)->State, EPythonJobState::Cancelled);
         Pass("assert builtins.cached() == builtins.proxy.get_name()");

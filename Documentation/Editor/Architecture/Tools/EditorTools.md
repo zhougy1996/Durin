@@ -175,9 +175,8 @@ for exactly one ready/pending invocation. SubmitNow reserves native pending/resu
 capacity before effects and returns identity plus its retained validated Future;
 it never drains another request or ticks the editor. The host
 callback and feature dispatch scopes retain host/code lifetime through return;
-same-service native provider reentrancy remains rejected. One script step may
-block UI; explicit continuations return to this pump on later ticks. Version 2
-also supplies CloseEndpoint during host deinitialization for suspended job cleanup.
+same-service native provider reentrancy remains rejected. Each script runs to completion before the next job or editor tick.
+CloseEndpoint cancels jobs during host deinitialization.
 
 Only editor.python status/cancel has a detached control path while a script pump
 is active. The endpoint reuses request/source/version/schema validation and checks

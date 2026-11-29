@@ -94,12 +94,11 @@ namespace
             FToolBinding Binding{Descriptor};
             Binding.AsyncHandler = [this, Future](const auto&, const auto& Context) {
                 EXPECT_TRUE(IsInGameThread()); EXPECT_NE(nullptr, GetToolEditor(Context));
-                PendingCancellation = Context.Cancellation; ++PendingCalls; return Future;
+                ++PendingCalls; return Future;
             };
             PendingToolset = std::make_unique<FNativeToolset>("python.pending", "Test-only detached preparation", std::vector<FToolBinding>{std::move(Binding)});
             PendingRegistration = RegisterModularFeature(*PendingToolset); (void)Tools->ListToolsets();
         }
-        FToolCancellationToken PendingCancellation;
         int PendingCalls = 0;
         std::unique_ptr<FNativeToolset> PendingToolset;
         FModularFeatureRegistration PendingRegistration;
@@ -299,7 +298,7 @@ cycle = []; cycle.append(cycle)
 deep = None
 for i in range(40): deep = [deep]
 for value in (cycle, deep, [None]*1025, 'x'*65537, {1: None}, object(), float('nan'), 2**65):
-    try: durin.tools.submit('python.tests', 'echo', {'value': value})
+    try: durin.tools.call('python.tests', 'echo', {'value': value})
     except (ValueError, OverflowError): pass
     else: raise AssertionError('invalid conversion accepted')
 )PY"));
@@ -320,19 +319,29 @@ else: raise AssertionError('source override accepted')
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error; EXPECT_EQ(0, Calls);
     }
-    TEST_F(FPythonToolIntegrationTests, ImmediateHandlesNeverWaitForAToolTick)
+    TEST_F(FPythonToolIntegrationTests, OnlySynchronousToolCallsAreExposed)
     {
         auto Result = Wait(Submit(R"PY(
 import durin
-handle = durin.tools.submit('editor.pie', 'status', {})
-assert handle.state() == 'completed'
-handle.cancel()
-assert handle.state() == 'completed'
-assert handle.result()['state'] == 'stopped'
+assert not hasattr(durin, 'defer')
+assert not hasattr(durin.tools, 'submit')
+assert not hasattr(durin, 'NotReady')
 assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
 )PY"), false);
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
         EXPECT_TRUE(Tools->GetService()->Configure({}));
+    }
+    TEST_F(FPythonToolIntegrationTests, RejectsPendingToolsBeforeCallingTheProvider)
+    {
+        FToolPromise Promise;
+        RegisterPending(Promise.GetFuture().Share());
+        auto Job = Submit("import durin\ndurin.tools.call('python.pending', 'read', {})");
+        Tools->TickScripts();
+        auto Result = Runtime.GetJobResult(Job);
+        ASSERT_TRUE(Result);
+        EXPECT_EQ(EPythonJobState::Failed, Result->State);
+        EXPECT_NE(std::string::npos, Result->Error.find("may pend"));
+        EXPECT_EQ(0, PendingCalls);
     }
     TEST_F(FPythonToolIntegrationTests, CancelsRunningPythonAndClosesSessionWithoutAToolTick)
     {
@@ -345,7 +354,7 @@ assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
         EXPECT_FALSE(Runtime.RunString(Session, "pass"));
         Runtime.Stop(); Runtime.Stop();
     }
-    TEST_F(FPythonToolIntegrationTests, BoundsAdmissionAndPreventsCrossJobHandles)
+    TEST_F(FPythonToolIntegrationTests, BoundsAdmissionAndRejectsStaleToolFacades)
     {
         auto Loop = Submit("while True:\n    pass\n");
         std::vector<uint64> Queued;
@@ -353,17 +362,13 @@ assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
         EXPECT_FALSE(Runtime.RunString(Session, "pass"));
         for (auto Id : Queued) EXPECT_TRUE(Runtime.CancelJob(Id));
         Runtime.CancelJob(Loop); (void)Wait(Loop, false);
-        auto First = Wait(Submit("import durin\ndurin.saved_tools = durin.tools\ndurin.saved = durin.tools.submit('editor.pie', 'status', {})"), false);
+        auto First = Wait(Submit("import durin\ndurin.saved_tools = durin.tools"), false);
         EXPECT_EQ(EPythonJobState::Succeeded, First.State);
         auto Second = Wait(Submit(R"PY(
 import durin
 try: durin.saved_tools.list()
 except ValueError: pass
 else: raise AssertionError('stale tools facade accepted')
-try: durin.saved.result()
-except ValueError: pass
-else: raise AssertionError('cross-job handle accepted')
-del durin.saved
 del durin.saved_tools
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Second.State) << Second.Error;
@@ -371,7 +376,7 @@ del durin.saved_tools
     TEST_F(FPythonToolIntegrationTests, RejectsRetiredProviderWithoutRedirectingAcceptedWork)
     {
         Register(FToolSchema(EToolValueType::Object));
-        auto Job = Submit("import durin\nh = durin.tools.submit('python.tests', 'echo', {})\nprint(h.result())");
+        auto Job = Submit("import durin\ndurin.tools.call('python.tests', 'echo', {})");
         Registration.Reset();
         auto Result = Wait(Job); EXPECT_EQ(EPythonJobState::Failed, Result.State); EXPECT_EQ(0, Calls);
     }
@@ -445,7 +450,7 @@ else: raise AssertionError('null was treated as absent')
         EXPECT_FALSE(Runtime.RunString(Closed, "pass"));
         EXPECT_EQ(GEditor, Host.Get());
     }
-    TEST_F(FPythonToolIntegrationTests, ImmediateHandlesIgnoreServiceReceiptTTLAndJobsBoundRetention)
+    TEST_F(FPythonToolIntegrationTests, ImmediateCallsIgnoreServiceReceiptTTLAndJobsBoundRetention)
     {
         FEditorToolLimits Limits; Limits.ResultTTL = std::chrono::milliseconds(0); ASSERT_TRUE(Tools->GetService()->Configure(Limits));
         auto Expired = Wait(Submit("import durin\ndurin.tools.call('editor.pie', 'status', {})"));
@@ -655,25 +660,41 @@ with durin.ScopedEditorTransaction('Cancelled job keeps applied edit'):
         ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(0.0, Object->GetRelativeLocation().x);
         ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(7.0, Object->GetRelativeLocation().x);
     }
-    TEST_F(FPythonToolIntegrationTests, DeadlineClosesUnfinishedScopesBeforePublishingCancellation)
+    TEST_F(FPythonToolIntegrationTests, DeadlineUnwindsTransactionContextBeforePublishingCancellation)
     {
         Runtime.Stop();
         ASSERT_TRUE(Runtime.Start({.JobDeadline = std::chrono::milliseconds(100)}));
         auto Created = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Created); Session = *Created;
-        const auto Job = Submit("import durin\ndurin.pending_scope = durin.ScopedEditorTransaction('Deadline')\ndurin.pending_scope.__enter__()\nwhile True: pass");
+        const auto Job = Submit("import durin\nwith durin.ScopedEditorTransaction('Deadline'):\n    while True: pass");
         Tools->TickScripts(); // Explicit optional elapsed deadline; no worker cancellation.
         auto Result = Runtime.GetJobResult(Job); ASSERT_TRUE(Result);
         EXPECT_EQ(EPythonJobState::Cancelled, Result->State); EXPECT_NE(std::string::npos, Result->Error.find("deadline"));
         EXPECT_FALSE(Host->GetTransactor()->IsActive());
         auto Reuse = Wait(Submit(R"PY(
 import durin
-try: durin.pending_scope.__exit__(None, None, None)
-except ValueError: pass
-else: raise AssertionError('previous job scope reused')
-del durin.pending_scope
 with durin.ScopedEditorTransaction('Next job'): pass
 )PY"), false);
         EXPECT_EQ(EPythonJobState::Succeeded, Reuse.State) << Reuse.Error;
+        EXPECT_FALSE(Host->GetTransactor()->IsActive());
+    }
+
+    TEST_F(FPythonToolIntegrationTests, ExplicitTransactionLifetimeFollowsEnterAndExit)
+    {
+        auto Entered = Wait(Submit(R"PY(
+import durin
+durin.scope = durin.ScopedEditorTransaction(desc='Explicit scope')
+assert durin.scope.__enter__() is durin.scope
+)PY"));
+        ASSERT_EQ(EPythonJobState::Succeeded, Entered.State) << Entered.Error;
+        ASSERT_TRUE(Host->GetTransactor()->IsActive());
+        auto Exited = Wait(Submit(R"PY(
+import durin
+assert durin.scope.__exit__(None, None, None) is None
+with durin.scope as scope:
+    scope.cancel()
+del durin.scope
+)PY"));
+        EXPECT_EQ(EPythonJobState::Succeeded, Exited.State) << Exited.Error;
         EXPECT_FALSE(Host->GetTransactor()->IsActive());
     }
 
@@ -697,318 +718,25 @@ with durin.ScopedEditorTransaction('Next job'): pass
         EXPECT_EQ(EPythonJobState::Succeeded, Result->State); EXPECT_EQ("new owner\n", Result->Output);
     }
 
-    TEST_F(FPythonToolIntegrationTests, ContinuationsPreserveRegistrationOrderAndRebindJobContext)
+    TEST_F(FPythonToolIntegrationTests, ScriptFinishesBeforeAnotherJobCanEnterItsTransaction)
     {
-        const auto First = Submit(R"PY(
+        auto First = Submit(R"PY(
 import durin
-label = 'first'
-@durin.defer
-def one():
-    print(label + ':one')
-    durin.defer(lambda: print(label + ':dynamic'))
-@durin.defer
-def two():
-    saved = durin.tools
-    print(label + ':two')
-    yield
-    assert durin.tools is saved
-    assert saved.call('editor.pie', 'status', {})['state'] == 'stopped'
-    print(label + ':three')
+def values():
+    yield 1
+    yield 2
+with durin.ScopedEditorTransaction('Synchronous iteration'):
+    for value in values():
+        print(value)
 )PY");
-        const auto Second = Submit(R"PY(
-import durin
-label = 'second'
-@durin.defer
-def other():
-    print(label + ':one')
-    yield
-    print(label + ':two')
-)PY");
+        auto Second = Submit("print('next job')");
         Tools->TickScripts();
-        EXPECT_EQ(EPythonJobState::Running, Runtime.GetJobResult(First)->State);
-        const auto SecondState = Runtime.GetJobResult(Second)->State;
-        EXPECT_TRUE(SecondState == EPythonJobState::Queued || SecondState == EPythonJobState::Running);
-        auto A = Wait(First, false), B = Wait(Second, false);
-        EXPECT_EQ(EPythonJobState::Succeeded, A.State) << A.Error;
-        EXPECT_EQ(EPythonJobState::Succeeded, B.State) << B.Error;
-        EXPECT_EQ("first:one\nfirst:two\nfirst:three\nfirst:dynamic\n", A.Output);
-        EXPECT_EQ("second:one\nsecond:two\n", B.Output);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, PendingPreparationReturnsToTicksBeforeResultDependentShortApply)
-    {
-        TStrongObjectPtr<DSceneComponent> Object(NewObject<DSceneComponent>(nullptr, "PreparedObject", EObjectFlags::Transactional));
-        TWeakObjectPtr<DSceneComponent> Target(Object.Get());
-        uint64 Revision = 1;
-        FToolSchema Schema(EToolValueType::Object);
-        Schema.Properties.emplace("value", FToolSchema(EToolValueType::Integer));
-        Schema.Properties.emplace("revision", FToolSchema(EToolValueType::UnsignedInteger));
-        Schema.Properties.emplace("target", FToolSchema(EToolValueType::String));
-        Schema.Required = {"value", "revision", "target"};
-        Register(Schema, true, [&](const auto& Request, const auto& Context) {
-            const auto& Arguments = std::get<FToolValue::FObject>(Request.Arguments.Data);
-            auto* Resolved = Target.Get();
-            if (std::get<std::string>(Arguments.at("target").Data) != "fixture-object" || !Resolved)
-                return FToolResult{EToolStatus::Failed, {}, {{EToolError::TargetNotFound, "Exact fixture target retired", {}}}};
-            if (std::get<uint64>(Arguments.at("revision").Data) != Revision)
-                return FToolResult{EToolStatus::Failed, {}, {{EToolError::RevisionConflict, "Prepared revision is stale", {}}}};
-            Durin::FScopedTransaction Scope("Apply prepared value");
-            EXPECT_TRUE(Resolved->Modify()); Resolved->SetRelativeLocation({static_cast<double>(std::get<int64>(std::get<FToolValue::FObject>(Request.Arguments.Data).at("value").Data)), 0, 0});
-            ++Revision; return FToolResult{EToolStatus::Succeeded, Request.Arguments};
-        });
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share(), Schema);
-        auto Job = Submit(R"PY(
-import durin
-try: durin.tools.call('python.pending', 'read', {})
-except durin.ToolError: pass
-else: raise AssertionError('may-pend call executed')
-@durin.defer
-def prepare():
-    handle = durin.tools.submit('python.pending', 'read', {})
-    try: handle.result()
-    except durin.NotReady: pass
-    else: raise AssertionError('pending result was exposed')
-    value = yield handle
-    with durin.ScopedEditorTransaction('Prepared apply'):
-        durin.tools.call('python.tests', 'echo', value)
-)PY");
-        Tools->TickScripts(); EXPECT_EQ(0, PendingCalls);
-        Tools->TickScripts(); EXPECT_EQ(0, PendingCalls); // A callback returning a generator is one step.
-        Tools->TickScripts(); EXPECT_EQ(1, PendingCalls); EXPECT_EQ(0, Calls);
-        EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        EXPECT_EQ(0u, Host->GetTransactor()->GetQueueLength());
-        EXPECT_TRUE(Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{{"value", 7}, {"revision", uint64{1}}, {"target", "fixture-object"}}}));
-        EXPECT_EQ(0, Calls); // Completion never reenters Python inline.
-        Tools->TickScripts(); EXPECT_EQ(0, Calls); // Raw provider readiness is not validated publication.
-        Tools->TickTools(); Tools->TickScripts();
-        auto Result = Runtime.GetJobResult(Job); ASSERT_TRUE(Result);
+        auto Result = Runtime.GetJobResult(First);
+        ASSERT_TRUE(Result);
         EXPECT_EQ(EPythonJobState::Succeeded, Result->State) << Result->Error;
-        EXPECT_EQ(7.0, Object->GetRelativeLocation().x); EXPECT_EQ(1u, Host->GetTransactor()->GetQueueLength());
-        ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(0.0, Object->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(7.0, Object->GetRelativeLocation().x);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, CrossYieldRecordingIncludesNativeUiAndOtherJobEdits)
-    {
-        TStrongObjectPtr<DSceneComponent> Object(NewObject<DSceneComponent>(nullptr, "SharedRecording", EObjectFlags::Transactional));
-        TStrongObjectPtr<DSceneComponent> UiObject(NewObject<DSceneComponent>(nullptr, "SharedUiRecording", EObjectFlags::Transactional));
-        FToolSchema Schema(EToolValueType::Object); Schema.Properties.emplace("value", FToolSchema(EToolValueType::Integer)); Schema.Required = {"value"};
-        Register(Schema, true, [&](const auto& Request, const auto& Context) {
-            Durin::FScopedTransaction Scope("Native edit");
-            EXPECT_TRUE(Object->Modify()); Object->SetRelativeLocation({static_cast<double>(std::get<int64>(std::get<FToolValue::FObject>(Request.Arguments.Data).at("value").Data)), 0, 0});
-            return FToolResult{EToolStatus::Succeeded, Request.Arguments};
-        });
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share());
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def edit():
-    with durin.ScopedEditorTransaction('Across ticks'):
-        durin.tools.call('python.tests', 'echo', {'value': 1})
-        yield durin.tools.submit('python.pending', 'read', {})
-        durin.tools.call('python.tests', 'echo', {'value': 3})
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts();
-        EXPECT_TRUE(Host->GetTransactor()->IsActive()); EXPECT_FALSE(Host->GetTransactor()->CanUndo());
-        { EXPECT_TRUE(UiObject->Modify()); UiObject->SetRelativeLocation({9, 0, 0}); }
-        auto Other = Submit("import durin\ndurin.tools.call('python.tests', 'echo', {'value': 2})");
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Other).State);
-        EXPECT_EQ(2.0, Object->GetRelativeLocation().x); EXPECT_TRUE(Host->GetTransactor()->IsActive());
-        Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{}});
-        auto Result = Wait(Job); EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
-        EXPECT_EQ(1u, Host->GetTransactor()->GetQueueLength());
-        ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(0.0, Object->GetRelativeLocation().x); EXPECT_EQ(0.0, UiObject->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(3.0, Object->GetRelativeLocation().x); EXPECT_EQ(9.0, UiObject->GetRelativeLocation().x);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, SuspendedCancellationClosesFinallyAndDetachesLateResultsWithoutRollback)
-    {
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share());
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def work():
-    try:
-        with durin.ScopedEditorTransaction('Suspended cancellation'):
-            yield durin.tools.submit('python.pending', 'read', {})
-    finally:
-        print('finally')
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts(); ASSERT_TRUE(Host->GetTransactor()->IsActive());
-        ASSERT_TRUE(Runtime.CancelJob(Job)); EXPECT_TRUE(PendingCancellation.IsCancellationRequested());
-        EXPECT_EQ(EPythonJobState::Running, Runtime.GetJobResult(Job)->State);
-        Tools->TickScripts();
-        auto Result = Runtime.GetJobResult(Job); ASSERT_TRUE(Result);
-        EXPECT_EQ(EPythonJobState::Cancelled, Result->State); EXPECT_EQ("finally\n", Result->Output) << Result->Error;
+        EXPECT_EQ("1\n2\n", Result->Output);
         EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{}}); Tools->TickTools(); Tools->TickScripts();
-        EXPECT_EQ(EPythonJobState::Cancelled, Runtime.GetJobResult(Job)->State);
-        EXPECT_EQ("finally\n", Runtime.GetJobResult(Job)->Output);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, SuspendedHostCloseRunsFinallyBeforeTerminalPublication)
-    {
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def work():
-    try:
-        with durin.ScopedEditorTransaction('Host close'):
-            yield
-    finally:
-        print('closed')
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts(); ASSERT_TRUE(Host->GetTransactor()->IsActive());
-        Host->PreExit();
-        auto Result = Runtime.GetJobResult(Job); ASSERT_TRUE(Result);
-        EXPECT_EQ(EPythonJobState::Cancelled, Result->State); EXPECT_EQ("closed\n", Result->Output) << Result->Error;
-        EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        Tests::FTestEditorTransactorOwner NextEditor;
-        FScopedTransaction Next("New host");
-        ASSERT_TRUE(Next.IsOutstanding());
-        Runtime.Stop();
-        EXPECT_TRUE(NextEditor->IsActive());
-    }
-
-    TEST_F(FPythonToolIntegrationTests, SuspendedStopClosesGeneratorsBeforeInterpreterRestart)
-    {
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def work():
-    with durin.ScopedEditorTransaction('Stop suspended'):
-        yield
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts(); EXPECT_TRUE(Host->GetTransactor()->IsActive());
-        Runtime.Stop(); EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        ASSERT_TRUE(Runtime.Start()); auto Created = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Created); Session = *Created;
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Submit("print('restarted')")).State);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, PendingFailureIsThrownIntoGeneratorAndForeignYieldFails)
-    {
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share());
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def work():
-    try: yield durin.tools.submit('python.pending', 'read', {})
-    except durin.ToolError: print('caught')
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts();
-        Source.TrySetValue({EToolStatus::Failed, {}, {{EToolError::DomainFailure, "Expected failure", {}}}});
-        auto Result = Wait(Job); EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error; EXPECT_EQ("caught\n", Result.Output);
-        auto Invalid = Wait(Submit(R"PY(
-import durin
-@durin.defer
-def work():
-    with durin.ScopedEditorTransaction('Invalid yield'):
-        yield 123
-)PY"));
-        EXPECT_EQ(EPythonJobState::Failed, Invalid.State); EXPECT_NE(std::string::npos, Invalid.Error.find("may yield")); EXPECT_FALSE(Host->GetTransactor()->IsActive());
-    }
-
-    TEST_F(FPythonToolIntegrationTests, ClientSessionsShareSuspendedEditorRecording)
-    {
-        TStrongObjectPtr<DSceneComponent> Target(NewObject<DSceneComponent>(nullptr, "SharedRecordingTarget", EObjectFlags::Transactional));
-        FToolSchema Schema(EToolValueType::Object); Schema.Properties.emplace("value", FToolSchema(EToolValueType::Integer)); Schema.Required = {"value"};
-        Register(Schema, true, [&](const auto& Request, const auto& Context) {
-            EXPECT_EQ(GetToolEditor(Context), Host.Get());
-            FScopedTransaction Scope("Shared editor edit");
-            EXPECT_TRUE(Target->Modify());
-            Target->SetRelativeLocation({static_cast<double>(std::get<int64>(std::get<FToolValue::FObject>(Request.Arguments.Data).at("value").Data)), 0, 0});
-            return FToolResult{EToolStatus::Succeeded, Request.Arguments};
-        });
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share());
-        auto OtherSession = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(OtherSession);
-        const std::string Code = R"PY(
-import durin
-@durin.defer
-def edit():
-    with durin.ScopedEditorTransaction('Shared suspended recording'):
-        durin.tools.call('python.tests', 'echo', {'value': 1})
-        yield durin.tools.submit('python.pending', 'read', {})
-        durin.tools.call('python.tests', 'echo', {'value': 3})
-)PY";
-        auto A = Submit(Code); auto B = Runtime.RunString(*OtherSession, Code); ASSERT_TRUE(B);
-        // The per-pump time budget can defer a session under load. Observe both
-        // pending native requests before checking their shared recording.
-        for (int I = 0; I < 100 && PendingCalls < 2; ++I) Tools->TickScripts();
-        ASSERT_EQ(2, PendingCalls);
-        EXPECT_TRUE(Host->GetTransactor()->IsActive());
-        EXPECT_EQ(1.0, Target->GetRelativeLocation().x);
-        Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{}});
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(A).State);
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(*B).State);
-        EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        EXPECT_EQ(Host->GetTransactor()->GetQueueLength(), 1u);
-        ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(0.0, Target->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(3.0, Target->GetRelativeLocation().x);
-        Runtime.CloseSession(*OtherSession);
-    }
-    TEST_F(FPythonToolIntegrationTests, UnconsumedPendingInvocationKeepsJobLiveUntilSettlement)
-    {
-        auto Source = FToolPromise{}; RegisterPending(Source.GetFuture().Share());
-        auto Job = Submit("import durin\ndurin.tools.submit('python.pending', 'read', {})\nprint('submitted')");
-        Tools->TickScripts(); EXPECT_EQ(EPythonJobState::Running, Runtime.GetJobResult(Job)->State);
-        EXPECT_EQ("submitted\n", Runtime.GetJobResult(Job)->Output);
-        Source.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{}});
-        EXPECT_EQ(EPythonJobState::Running, Runtime.GetJobResult(Job)->State);
-        Tools->TickTools(); Tools->TickScripts();
-        EXPECT_EQ(EPythonJobState::Succeeded, Runtime.GetJobResult(Job)->State);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, ElapsedDeadlineIncludesSuspensionAndCleanupFailuresAreReported)
-    {
-        Runtime.Stop(); ASSERT_TRUE(Runtime.Start({.JobDeadline = std::chrono::milliseconds(100)}));
-        auto Created = Runtime.CreateSession(Tools->GetService()); ASSERT_TRUE(Created); Session = *Created;
-        auto Job = Submit(R"PY(
-import durin
-@durin.defer
-def wait():
-    try:
-        with durin.ScopedEditorTransaction('Elapsed deadline'):
-            while True: yield
-    finally:
-        raise RuntimeError('expected cleanup diagnostic')
-)PY");
-        Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts();
-        ASSERT_TRUE(Host->GetTransactor()->IsActive());
-        std::this_thread::sleep_for(std::chrono::milliseconds(120)); // Measures total suspension time, not step execution.
-        Tools->TickScripts();
-        auto Result = Runtime.GetJobResult(Job); ASSERT_TRUE(Result);
-        EXPECT_EQ(EPythonJobState::Cancelled, Result->State); EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        EXPECT_NE(std::string::npos, Result->Error.find("deadline"));
-        EXPECT_NE(std::string::npos, Result->Error.find("expected cleanup diagnostic"));
-    }
-
-    TEST_F(FPythonToolIntegrationTests, CrossYieldInnerCancelUnwindsOuterBeforeReplacement)
-    {
-        TStrongObjectPtr<DSceneComponent> Object(NewObject<DSceneComponent>(nullptr, "CrossYieldCancel", EObjectFlags::Transactional));
-        FToolSchema Schema(EToolValueType::Object); Schema.Properties.emplace("value", FToolSchema(EToolValueType::Integer)); Schema.Required = {"value"};
-        Register(Schema, true, [&](const auto& Request, const auto& Context) {
-            Durin::FScopedTransaction Scope("Native edit");
-            EXPECT_TRUE(Object->Modify()); Object->SetRelativeLocation({static_cast<double>(std::get<int64>(std::get<FToolValue::FObject>(Request.Arguments.Data).at("value").Data)), 0, 0});
-            return FToolResult{EToolStatus::Succeeded, Request.Arguments};
-        });
-        auto Result = Wait(Submit(R"PY(
-import durin
-@durin.defer
-def edit():
-    with durin.ScopedEditorTransaction('Discarded outer'):
-        durin.tools.call('python.tests', 'echo', {'value': 6})
-        yield
-        with durin.ScopedEditorTransaction('Inner') as inner:
-            inner.cancel()
-        yield
-    yield
-    with durin.ScopedEditorTransaction('Replacement'):
-        durin.tools.call('python.tests', 'echo', {'value': 9})
-)PY"));
-        EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
-        EXPECT_EQ(9.0, Object->GetRelativeLocation().x); EXPECT_EQ(1u, Host->GetTransactor()->GetQueueLength());
-        ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(6.0, Object->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(9.0, Object->GetRelativeLocation().x);
+        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Second).State);
     }
 
     TEST_F(FPythonToolIntegrationTests, CleanupRejectsNewNativeWorkFromCyclicFinalizers)
@@ -1025,21 +753,6 @@ probe.cycle = probe
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
         EXPECT_EQ("blocked during cleanup\n", Result.Output); EXPECT_EQ(0, Calls);
-    }
-
-    TEST_F(FPythonToolIntegrationTests, ReadyHandleRetainsNativeResultAcrossReceiptExpiryAndYield)
-    {
-        FEditorToolLimits Limits; Limits.ResultTTL = std::chrono::milliseconds(0);
-        ASSERT_TRUE(Tools->GetService()->Configure(Limits));
-        auto Result = Wait(Submit(R"PY(
-import durin
-@durin.defer
-def read():
-    handle = durin.tools.submit('editor.pie', 'status', {})
-    yield
-    print(handle.result()['state'])
-)PY"), false);
-        EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error; EXPECT_EQ("stopped\n", Result.Output);
     }
 
     TEST_F(FPythonToolIntegrationTests, PythonScopeFinalizationFaultTerminatesTheHost)
@@ -1066,105 +779,11 @@ def read():
             });
             auto Job = Submit(R"PY(
 import durin
-@durin.defer
-def edit():
-    with durin.ScopedEditorTransaction('Fail final inspection'):
-        durin.tools.call('python.tests', 'echo', {})
-        yield
-    print('continued after scope')
+with durin.ScopedEditorTransaction('Fail final inspection'):
+    durin.tools.call('python.tests', 'echo', {})
 )PY");
-            Tools->TickScripts(); Tools->TickScripts(); Tools->TickScripts();
-            ASSERT_TRUE(Host->GetTransactor()->IsActive());
             (void)Wait(Job);
         };
         EXPECT_DEATH(Run(), "Injected final inspection failure");
     }
-
-    TEST_F(FPythonToolIntegrationTests, IntegratedFoundationRevalidatesAndPreservesCancelledGlobalRecording)
-    {
-        TStrongObjectPtr<DSceneComponent> Object(NewObject<DSceneComponent>(nullptr, "IntegratedTarget", EObjectFlags::Transactional));
-        TStrongObjectPtr<DSceneComponent> UiObject(NewObject<DSceneComponent>(nullptr, "IntegratedUi", EObjectFlags::Transactional));
-        TWeakObjectPtr<DSceneComponent> Target(Object.Get());
-        uint64 Revision = 1; int Effects = 0;
-        FToolSchema Schema(EToolValueType::Object);
-        Schema.Properties.emplace("value", FToolSchema(EToolValueType::Integer));
-        Schema.Properties.emplace("revision", FToolSchema(EToolValueType::UnsignedInteger));
-        Schema.Properties.emplace("target", FToolSchema(EToolValueType::String));
-        Schema.Required = {"value", "revision", "target"};
-        Register(Schema, true, [&](const auto& Request, const auto& Context) {
-            const auto& Args = std::get<FToolValue::FObject>(Request.Arguments.Data);
-            auto* Resolved = Target.Get();
-            if (!Resolved || std::get<std::string>(Args.at("target").Data) != "fixture")
-                return FToolResult{EToolStatus::Failed, {}, {{EToolError::TargetNotFound, "Target retired", {}}}};
-            if (std::get<uint64>(Args.at("revision").Data) != Revision)
-                return FToolResult{EToolStatus::Failed, {}, {{EToolError::RevisionConflict, "Revision changed during preparation", {}}}};
-            Durin::FScopedTransaction Apply("Short native apply");
-            EXPECT_TRUE(Resolved->Modify()); Resolved->SetRelativeLocation({static_cast<double>(std::get<int64>(Args.at("value").Data)), 0, 0});
-            ++Revision; ++Effects; return FToolResult{EToolStatus::Succeeded, Request.Arguments};
-        });
-        auto Preparation = FToolPromise{}; RegisterPending(Preparation.GetFuture().Share(), Schema);
-        auto Stale = Submit(R"PY(
-import durin
-@durin.defer
-def prepare():
-    prepared = yield durin.tools.submit('python.pending', 'read', {})
-    try:
-        with durin.ScopedEditorTransaction('Revalidate short apply'):
-            durin.tools.call('python.tests', 'echo', prepared)
-    except durin.ToolError:
-        print('revision conflict')
-)PY");
-        for (int I = 0; I < 3; ++I) Host->Tick(0.0f, false);
-        ASSERT_EQ(1, PendingCalls); EXPECT_FALSE(Host->GetTransactor()->IsActive());
-        {
-            Durin::FScopedTransaction Ui("UI changes revision");
-            EXPECT_TRUE(Object->Modify()); Object->SetRelativeLocation({2, 0, 0}); ++Revision;
-        }
-        Preparation.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{{"value", 4}, {"revision", uint64{1}}, {"target", "fixture"}}});
-        Host->Tick(0.0f, false);
-        auto Rejected = Runtime.GetJobResult(Stale); ASSERT_TRUE(Rejected);
-        EXPECT_EQ(EPythonJobState::Succeeded, Rejected->State) << Rejected->Error;
-        EXPECT_EQ("revision conflict\n", Rejected->Output); EXPECT_EQ(0, Effects);
-        EXPECT_EQ(2.0, Object->GetRelativeLocation().x); EXPECT_EQ(1u, Host->GetTransactor()->GetQueueLength());
-
-        PendingRegistration.Reset(); PendingToolset.reset();
-        auto Pending = FToolPromise{}; RegisterPending(Pending.GetFuture().Share(), Schema);
-        auto Cancelled = Submit(R"PY(
-import durin
-@durin.defer
-def edit():
-    try:
-        with durin.ScopedEditorTransaction('Cancelled global recording'):
-            durin.tools.call('python.tests', 'echo', {'value': 6, 'revision': 2, 'target': 'fixture'})
-            yield durin.tools.submit('python.pending', 'read', {})
-    finally:
-        print('closed')
-)PY");
-        for (int I = 0; I < 3; ++I) Host->Tick(0.0f, false);
-        ASSERT_TRUE(Host->GetTransactor()->IsActive()); EXPECT_FALSE(Host->GetTransactor()->CanUndo());
-        auto Other = Submit("import durin\ndurin.tools.call('python.tests', 'echo', {'value': 7, 'revision': 3, 'target': 'fixture'})");
-        EXPECT_EQ(EPythonJobState::Succeeded, Wait(Other).State);
-        { EXPECT_TRUE(UiObject->Modify()); UiObject->SetRelativeLocation({9, 0, 0}); }
-
-        TStrongObjectPtr<DSceneComponent> OtherDocument(NewObject<DSceneComponent>(nullptr, "IntegratedOtherDocument", EObjectFlags::Transactional));
-        {
-            FScopedTransaction Scope("Other document");
-            EXPECT_TRUE(OtherDocument->Modify()); OtherDocument->SetRelativeLocation({4, 0, 0});
-        }
-        EXPECT_EQ(4.0, OtherDocument->GetRelativeLocation().x);
-        EXPECT_TRUE(Host->GetTransactor()->IsActive()); EXPECT_EQ(7.0, Object->GetRelativeLocation().x);
-        ASSERT_TRUE(Runtime.CancelJob(Cancelled)); EXPECT_TRUE(PendingCancellation.IsCancellationRequested());
-        Host->Tick(0.0f, false);
-        auto Result = Runtime.GetJobResult(Cancelled); ASSERT_TRUE(Result);
-        EXPECT_EQ(EPythonJobState::Cancelled, Result->State); EXPECT_EQ("closed\n", Result->Output) << Result->Error;
-        EXPECT_FALSE(Host->GetTransactor()->IsActive()); EXPECT_EQ(2u, Host->GetTransactor()->GetQueueLength());
-        EXPECT_EQ(2, Effects); EXPECT_EQ(7.0, Object->GetRelativeLocation().x); EXPECT_EQ(9.0, UiObject->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_EQ(2.0, Object->GetRelativeLocation().x); EXPECT_EQ(0.0, UiObject->GetRelativeLocation().x);
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(7.0, Object->GetRelativeLocation().x); EXPECT_EQ(9.0, UiObject->GetRelativeLocation().x);
-        Pending.TrySetValue({EToolStatus::Succeeded, FToolValue::FObject{{"value", 999}, {"revision", uint64{2}}, {"target", "fixture"}}});
-        Host->Tick(0.0f, false);
-        EXPECT_EQ(EPythonJobState::Cancelled, Runtime.GetJobResult(Cancelled)->State);
-        EXPECT_EQ(2, Effects); EXPECT_EQ(7.0, Object->GetRelativeLocation().x);
-    }
-
 }

@@ -35,6 +35,7 @@ namespace Durin::PythonABI
         decltype(&::Py_InitializeFromConfig) pPy_InitializeFromConfig = nullptr;
         decltype(&::Py_IsInitialized) pPy_IsInitialized = nullptr;
         decltype(&::PyArg_ParseTuple) pPyArg_ParseTuple = nullptr;
+        decltype(&::PyArg_ParseTupleAndKeywords) pPyArg_ParseTupleAndKeywords = nullptr;
         decltype(&::PyBool_FromLong) pPyBool_FromLong = nullptr;
         decltype(&::PyBool_Type) pPyBool_Type = nullptr;
         decltype(&::PyConfig_Clear) pPyConfig_Clear = nullptr;
@@ -136,6 +137,9 @@ namespace Durin::PythonABI
             else return std::unexpected(Symbol.error());
             if (const auto Symbol = FPlatformLibrary::FindSymbol(Library, "PyArg_ParseTuple"); Symbol)
                 pPyArg_ParseTuple = reinterpret_cast<decltype(pPyArg_ParseTuple)>(*Symbol);
+            else return std::unexpected(Symbol.error());
+            if (const auto Symbol = FPlatformLibrary::FindSymbol(Library, "PyArg_ParseTupleAndKeywords"); Symbol)
+                pPyArg_ParseTupleAndKeywords = reinterpret_cast<decltype(pPyArg_ParseTupleAndKeywords)>(*Symbol);
             else return std::unexpected(Symbol.error());
             if (const auto Symbol = FPlatformLibrary::FindSymbol(Library, "PyBool_FromLong"); Symbol)
                 pPyBool_FromLong = reinterpret_cast<decltype(pPyBool_FromLong)>(*Symbol);
@@ -381,6 +385,7 @@ namespace Durin::PythonABI
 #define Py_InitializeFromConfig Durin::PythonABI::API.pPy_InitializeFromConfig
 #define Py_IsInitialized Durin::PythonABI::API.pPy_IsInitialized
 #define PyArg_ParseTuple Durin::PythonABI::API.pPyArg_ParseTuple
+#define PyArg_ParseTupleAndKeywords Durin::PythonABI::API.pPyArg_ParseTupleAndKeywords
 #define PyBool_FromLong Durin::PythonABI::API.pPyBool_FromLong
 #define PyBool_Type (*Durin::PythonABI::API.pPyBool_Type)
 #define PyConfig_Clear Durin::PythonABI::API.pPyConfig_Clear

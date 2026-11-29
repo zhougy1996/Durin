@@ -151,7 +151,7 @@ MCP discovers and invokes it through the same EditorToolService path as other
 Toolsets; MCPServer has no Python-specific catalog, routing or job map. These are
 ordinary MCP tools/call operations, not a protocol Tasks extension. Their short
 handlers run at the GameThread tool safe point and require editor ticking; scripts
-run through the GameThread script pump, with explicit cooperative continuations.
+run through the GameThread script pump, one script at a time until completion.
 Submit returns job admission without
 waiting for script completion.
 
@@ -187,9 +187,9 @@ poll status to observe its actual outcome. It is false if no request can be made
 including terminal jobs or a concurrent retention eviction.
 
 MCP session deletion, idle expiry and server stop cancel the generic client lifetime
-passed in FToolContext.Client. Python observes it in tracing, binding calls and continuation admission. Queued
-jobs cancel on runtime access; active/suspended Python cleanup runs at the next
-owner-thread boundary. Signalling client closure needs no editor tick. These operations do not stop the
+passed in FToolContext.Client. Python observes it in tracing and binding calls. Queued
+jobs cancel on runtime access. A running job cleans up before returning control to the editor.
+Signalling client closure needs no editor tick. These operations do not stop the
 shared runtime or cancel UI/other-client sessions. HTTP disconnect does not cancel
 admitted scripts. notifications/cancelled addresses an in-flight RPC only; after
 submit returns, cancel the job through editor.python.cancel. The job retains its
