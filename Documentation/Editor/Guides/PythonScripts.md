@@ -54,6 +54,14 @@ again while any marked Actor exists reports an error before editing, even if its
 label changed. Undo followed by another run reuses the `Example_*` labels; internal
 object names may differ because history retains the original objects.
 
+With the Water plugin enabled, run `Scripts/Examples/CreateSingleLayerWaterDemo.py`
+in an empty writable Level to build the water, depth beds, piers, observation
+deck, camera and lighting. The script loads existing assets through
+`AssetEditorSubsystem.LoadAsset(object_path)`. Pass a top-level object path such
+as `/Engine/Models/Box.Box`; an invalid or unresolved path returns None.
+On a loaded StaticMesh, `GetNormalizedSize()` returns the mesh normalization
+size used by the example to scale each box to its intended dimensions.
+
 For an explicit startup script, set `DURIN_PYTHON_SCRIPT` to its absolute path in
 the launching process before starting the editor. Unset it after the intended
 launch. The editor log records the final status, output and traceback.

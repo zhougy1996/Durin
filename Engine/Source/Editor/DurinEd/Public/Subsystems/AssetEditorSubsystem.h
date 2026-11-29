@@ -37,6 +37,9 @@ namespace Durin
 		DURINED_API explicit DAssetEditorSubsystem(const FObjectInitializer& Initializer);
 		DURINED_API auto Initialize(FSubsystemCollection& Collection) -> void override;
 		DURINED_API auto Deinitialize() noexcept -> void override;
+		// Resolve a top-level object path in the active asset domain. Failure returns null.
+		DFUNCTION(ScriptCallable)
+		DURINED_API auto LoadAsset(const std::string& ObjectPath) const -> DObject*;
 		DURINED_API auto CanOpenEditorForAsset(DObject* Asset, std::string* OutErrorMsg = nullptr) -> bool;
 		DURINED_API auto OpenEditorForAsset(DObject* Asset) -> bool;
 		DURINED_API auto CanOpenAsset(const FAssetOpenTarget& Target,

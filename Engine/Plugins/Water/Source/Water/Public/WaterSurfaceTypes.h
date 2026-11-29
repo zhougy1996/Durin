@@ -36,7 +36,7 @@ namespace Durin
 	{
 		GENERATED_BODY()
 
-		DPROPERTY(Edit)
+		DPROPERTY(Edit, ScriptReadWrite)
 		FVector2 Extent{32, 32};
 		DPROPERTY(Edit)
 		float Elevation = 0;

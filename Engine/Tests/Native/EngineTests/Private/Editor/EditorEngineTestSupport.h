@@ -33,12 +33,17 @@ namespace Durin
 			Editor.InitializeEditorSubsystems();
 		}
 
+		static auto StartEditorWithInitializedAssets(DEditorEngine& Editor) -> void
+		{
+			const bool bActivated = Editor.ActivateEditor();
+			requiref(bActivated, "Editor activation failed.");
+			Editor.InitializeEditorSubsystems();
+		}
+
 		static auto StartEditor(DEditorEngine& Editor) -> void
 		{
 			Testing::InitializeAssetSystemForTests();
-			const bool bActivated = Editor.ActivateEditor();
-			requiref(bActivated, "Editor activation failed.");
-			InitializeServices(Editor);
+			StartEditorWithInitializedAssets(Editor);
 		}
 
 		static auto SetEditorWorld(DEditorEngine& Editor, DWorld* World) -> void

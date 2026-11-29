@@ -1,5 +1,6 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 
+#include "Asset/Load.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
@@ -41,6 +42,13 @@ namespace Durin
 		OpenedAssets.clear();
 		OpenedEditors.clear();
 		OpeningAssets.clear();
+	}
+
+	auto DAssetEditorSubsystem::LoadAsset(const std::string& ObjectPath) const -> DObject*
+	{
+		FTopLevelAssetPath Path;
+		if (!CanCall() || !FTopLevelAssetPath::TryCreate(ObjectPath, Path)) return nullptr;
+		return LoadObject<DObject>(Path);
 	}
 
 	auto DAssetEditorSubsystem::CanOpenEditorForAsset(DObject* Asset, std::string* OutErrorMsg) -> bool

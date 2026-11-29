@@ -228,6 +228,7 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetSource() const -> const FStaticMeshSource& { return Source; }
 #endif
+		DFUNCTION(ScriptCallable)
 		auto GetNormalizedSize() const -> float { return NormalizedSize; }
 		auto GetCookedRenderData() const -> const FBulkData& { return CookedRenderData; }
 		auto GetCookedCollisionData() const -> const FBulkData& { return CookedCollisionData; }

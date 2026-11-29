@@ -31,12 +31,13 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
 #if DURIN_WITH_EDITOR
-#include "Actors/CameraActor.h"
-#include "Actors/DirectionalLightActor.h"
-#include "Actors/PlayerStart.h"
+#include "Editor/EditorEngineTestSupport.h"
+#include "Engine/World.h"
+#include "Misc/Paths.h"
+#include "PythonRuntime.h"
+#include "Tools/EditorToolSubsystem.h"
 #include "Actors/SkyLightActor.h"
 #include "Actors/StaticMeshActor.h"
-#include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Math/Transform.h"
@@ -51,68 +52,73 @@ namespace
 	auto Length(FVector3 V) -> double { return std::sqrt(Math::Dot(V, V)); }
 
 #if DURIN_WITH_EDITOR
+	auto PopulateWaterDemo(DLevel& Level) -> void
+	{
+		auto& Modules = FModuleManager::Get();
+		Modules.LoadModuleChecked("Engine");
+		Modules.LoadModuleChecked("DurinEd");
+		Modules.LoadModuleChecked("DurinPython");
+		TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>(nullptr, {}));
+		FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host);
+		struct FShutdown { DEditorEngine& Host; ~FShutdown() { Host.PreExit(); } } Shutdown{*Host};
+		auto* World = NewObject<DWorld>(Host.Get(), "WaterDemoWorld");
+		World->SetWorldType(EWorldType::Editor);
+		World->InitializeSubsystems();
+		Require(World->SetCurrentLevel(&Level), "Cannot attach water demo level.");
+		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
+		auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
+		Require(Tools, "Editor tools are unavailable.");
+		FPythonRuntime Runtime;
+		const auto Started = Runtime.Start();
+		Require(bool(Started), Started ? "" : Started.error());
+		const auto Session = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {},
+			{.EditPolicy = EPythonEditPolicy::NonDocumentReadWrite});
+		Require(bool(Session), Session ? "" : Session.error());
+		const auto Script = std::filesystem::path(FPaths::EngineContentDir()) / "Scripts/Examples/CreateSingleLayerWaterDemo.py";
+		const auto Job = Runtime.RunFile(*Session, Script);
+		Require(bool(Job), Job ? "" : Job.error());
+		Tools->TickScripts();
+		const auto Result = Runtime.GetJobResult(*Job);
+		Require(bool(Result), Result ? "" : Result.error());
+		Require(Result->State == EPythonJobState::Succeeded, "Water demo script failed: " + Result->Error);
+	}
+
 	auto AuthorWaterDemoLevel() -> void
 	{
 		Require(bool(RefreshAssetRegistry()), "Asset registry scan failed.");
-		FSoftObjectPath BoxPath, SkyPath;
-		Require(FSoftObjectPath::TryCreate("/Engine/Models/Box.Box", BoxPath), "Invalid box path.");
-		Require(FSoftObjectPath::TryCreate("/Engine/Renderer/DefaultStudioCube.DefaultStudioCube", SkyPath), "Invalid sky path.");
-		std::optional<UnifiedError::FError> AssetError;
-		auto* Box = LoadObject<DStaticMesh>(BoxPath, nullptr, &AssetError);
-		Require(Box && Box->GetNormalizedSize() > 0.f, AssetError ? AssetError->ToString() : "Demo box is unavailable.");
-		auto* Sky = LoadObject<DTextureCube>(SkyPath, nullptr, &AssetError);
-		Require(Sky != nullptr, AssetError ? AssetError->ToString() : "Demo studio sky is unavailable.");
-
 		FPackagePath Path;
 		Require(FPackagePath::TryCreate("/Game/Levels/SingleLayerWaterDemo", Path), "Invalid demo level path.");
 		auto* Package = CreatePackage(Path);
 		auto* Level = NewObject<DLevel>(Package, "SingleLayerWaterDemo", EObjectFlags::Public);
-		const auto Place = [](AActor* Actor, const FVector3& Position, const FVector3& Angles = {},
-			const FVector3& Scale = FVector3(1.0)) {
-			FTransform Transform;
-			Transform.Translation = Position;
-			Transform.Rotation = Math::MakeQuaternionFromEulerDegrees(Angles);
-			Transform.Scale3D = Scale;
-			Require(Actor && Actor->SetActorTransform(Transform), "Demo actor placement failed.");
-		};
-		const auto AddBox = [&](FName Name, const FVector3& Center, const FVector3& Dimensions) {
-			auto* Actor = Level->SpawnActor<AStaticMeshActor>(Name);
-			Place(Actor, Center, {}, Dimensions / double(Box->GetNormalizedSize()));
-			Actor->GetStaticMeshComponent()->SetStaticMesh(Box);
-		};
-
-		auto* Water = Level->SpawnActor<AWaterSurfaceActor>("Water");
-		Require(Water && Water->GetWaterComponent(), "Water actor construction failed.");
-		auto Settings = Water->GetWaterComponent()->GetSettings();
-		Settings.Extent = {16., 12.};
-		Require(bool(Water->GetWaterComponent()->SetSettings(Settings)), "Demo water settings rejected.");
-
-		// Tops of the three beds sit at 25, 100 and 200 cm below the still surface.
-		const double Width = Settings.Extent.x / 3.0;
-		AddBox("Bed025cm", {-Width, 0, -.4}, {Width, 12., .3});
-		AddBox("Bed100cm", {0, 0, -1.15}, {Width, 12., .3});
-		AddBox("Bed200cm", {Width, 0, -2.15}, {Width, 12., .3});
-		AddBox("PierShallow", {-4., 2., .35}, {.65, .65, 1.5});
-		AddBox("PierDeep", {4., -2., -.45}, {.75, .75, 3.3});
-		AddBox("ObservationDeck", {-10., 0., -.15}, {4., 5., .6});
-		Place(Level->SpawnActor<APlayerStart>("PlayerStart"), {-10.5, 0., 1.5});
-		Place(Level->SpawnActor<ACameraActor>("WaterOverview"), {-12., 0., 7.}, {0., 27., 0.});
-		auto* Sun = Level->SpawnActor<ADirectionalLightActor>("Sun");
-		Place(Sun, {0., 0., 5.}, {0., 52., -30.});
-		Sun->GetLightComponent()->SetIntensity(3.f);
-		auto* SkyLight = Level->SpawnActor<ASkyLightActor>("StudioSky");
-		Require(SkyLight != nullptr, "Demo sky light construction failed.");
-		SkyLight->GetSkyLightComponent()->SetSource(ESkyLightSourceMode::SpecifiedCube, Sky);
-
+		PopulateWaterDemo(*Level);
 		const auto ActorCount = Level->GetActors().size();
 		Require(bool(SavePackage(Package)), "Demo level save failed.");
 		const auto Unloaded = CollectPackageExports(std::array{TWeakObjectPtr<DPackage>(Package)});
 		Require(bool(Unloaded.Admission) && Unloaded.CollectedCount > 0, "Demo level unload failed.");
 		const auto Loaded = LoadPackage(Path);
 		auto* Reloaded = Loaded ? Cast<DLevel>(Loaded->FindTopLevelAsset("SingleLayerWaterDemo")) : nullptr;
-		Require(Reloaded && Reloaded->GetActors().size() == ActorCount, "Demo level actors did not reopen.");
+		Require(ActorCount == 11 && Reloaded && Reloaded->GetActors().size() == ActorCount, "Demo level actors did not reopen.");
 		auto* ReloadedWater = Cast<AWaterSurfaceActor>(Reloaded->FindActorByName("Water"));
+		auto Settings = FWaterSurfaceSettings{};
+		Settings.Extent = {16, 12};
 		Require(ReloadedWater && ReloadedWater->GetWaterComponent()->GetSettings() == Settings, "Demo wave settings did not persist.");
+		for (const auto* Name : {"Bed025cm", "Bed100cm", "Bed200cm", "PierShallow", "PierDeep", "ObservationDeck"})
+		{
+			auto* Piece = Cast<AStaticMeshActor>(Reloaded->FindActorByName(Name));
+			auto* Mesh = Piece ? Piece->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+			Require(Mesh && Mesh->GetObjectPath() == "/Engine/Models/Box.Box", std::string("Missing demo box: ") + Name);
+		}
+		for (const auto& [Name, Depth] : {std::pair{"Bed025cm", .25}, {"Bed100cm", 1.0}, {"Bed200cm", 2.0}})
+		{
+			auto* Bed = Cast<AStaticMeshActor>(Reloaded->FindActorByName(Name));
+			const auto Pose = Bed->GetActorTransform();
+			const auto Side = Bed->GetStaticMeshComponent()->GetStaticMesh()->GetNormalizedSize();
+			const double Top = Pose.Translation.z + .5 * Pose.Scale3D.z * Side;
+			Require(std::abs(Top + Depth) < 1.e-5, std::string("Incorrect depth after reload: ") + Name);
+		}
+		auto* Studio = Cast<ASkyLightActor>(Reloaded->FindActorByName("StudioSky"));
+		auto* Cube = Studio ? Studio->GetSkyLightComponent()->GetTextureCube() : nullptr;
+		Require(Cube && Cube->GetObjectPath() == "/Engine/Renderer/DefaultStudioCube.DefaultStudioCube", "Demo sky did not persist.");
 		std::cout << "SingleLayerWaterDemo saved and reopened with " << ActorCount << " actors\n";
 	}
 #endif
