@@ -2429,10 +2429,16 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	auto Source = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	auto Previous = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	auto Consumer = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
-	ASSERT_TRUE(DocumentCommandGraph->CreateExpression(*Source.Get(), 0, 0, false));
-	ASSERT_TRUE(DocumentCommandGraph->CreateExpression(*Previous.Get(), 0, 280, false));
-	Consumer->Input = {FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner), Previous->Id)};
-	ASSERT_TRUE(DocumentCommandGraph->CreateExpression(*Consumer.Get(), 350, 0, false));
+	const auto CreatedSource = DocumentCommandGraph->CreateExpression(*Source.Get(), 0, 0, false);
+	ASSERT_TRUE(CreatedSource);
+	const auto SourceId = Testing::GraphNodeId(*CreatedSource);
+	const auto CreatedPrevious = DocumentCommandGraph->CreateExpression(*Previous.Get(), 0, 280, false);
+	ASSERT_TRUE(CreatedPrevious);
+	const auto PreviousId = Testing::GraphNodeId(*CreatedPrevious);
+	Consumer->Input = {FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner), PreviousId)};
+	const auto CreatedConsumer = DocumentCommandGraph->CreateExpression(*Consumer.Get(), 350, 0, false);
+	ASSERT_TRUE(CreatedConsumer);
+	const auto ConsumerId = Testing::GraphNodeId(*CreatedConsumer);
 	ImGuiContext* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 760}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
@@ -2463,26 +2469,26 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Frame({1100, 600}, false); Frame({1100, 600}, false);
 	const ImVec2 Header{Origin.x + 80, Origin.y + 12};
 	Click(Header);
-	EXPECT_TRUE(Canvas.GetSelection().contains(Source->Id));
+	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true); Frame(Header, false); Click(Header);
-	EXPECT_FALSE(Canvas.GetSelection().contains(Source->Id));
+	EXPECT_FALSE(Canvas.GetSelection().contains(SourceId));
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 	Click(Header);
-	EXPECT_TRUE(Canvas.GetSelection().contains(Source->Id));
+	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false); Frame(Header, false);
 
 	// Empty-space marquee replaces selection; Shift adds another region.
 	Frame({Origin.x + 330, Origin.y - 10}, true);
 	Frame({Origin.x + 590, Origin.y + 150}, true);
 	Frame({Origin.x + 590, Origin.y + 150}, false);
-	EXPECT_TRUE(Canvas.GetSelection().contains(Consumer->Id));
-	EXPECT_FALSE(Canvas.GetSelection().contains(Source->Id));
+	EXPECT_TRUE(Canvas.GetSelection().contains(ConsumerId));
+	EXPECT_FALSE(Canvas.GetSelection().contains(SourceId));
 	IO.AddKeyEvent(ImGuiMod_Shift, true); Frame({Origin.x - 10, Origin.y - 10}, false);
 	Frame({Origin.x - 10, Origin.y - 10}, true);
 	Frame({Origin.x + 245, Origin.y + 150}, true);
 	Frame({Origin.x + 245, Origin.y + 150}, false);
-	EXPECT_TRUE(Canvas.GetSelection().contains(Source->Id));
-	EXPECT_TRUE(Canvas.GetSelection().contains(Consumer->Id));
+	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
+	EXPECT_TRUE(Canvas.GetSelection().contains(ConsumerId));
 	IO.AddKeyEvent(ImGuiMod_Shift, false); Frame({1050, 580}, false);
 
 	// A group drag is one undo step, and Escape discards the entire draft.
@@ -2490,39 +2496,39 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
 	Frame({Header.x + 40, Header.y + 20}, false);
 	EXPECT_FALSE(Transactions->CanUndo());
-	EXPECT_EQ(DocumentCommandGraph->FindNode(Source->Id)->GetView().Presentation.X, 0);
+	EXPECT_EQ(DocumentCommandGraph->FindNode(SourceId)->GetView().Presentation.X, 0);
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	Frame(Header, false);
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Source->Id)->Presentation.X, 40);
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Consumer->Id)->Presentation.X, 390);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), SourceId)->Presentation.X, 40);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), ConsumerId)->Presentation.X, 390);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Source->Id)->Presentation.X, 0);
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Consumer->Id)->Presentation.X, 350);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), SourceId)->Presentation.X, 0);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), ConsumerId)->Presentation.X, 350);
 	Frame(Header, false); Frame(Header, true); Frame({Header.x + 60, Header.y + 30}, true);
 	IO.AddKeyEvent(ImGuiKey_Escape, true); Frame({Header.x + 60, Header.y + 30}, true);
 	IO.AddKeyEvent(ImGuiKey_Escape, false); Frame(Header, false);
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Source->Id)->Presentation.X, 0);
-	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Consumer->Id)->Presentation.X, 350);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), SourceId)->Presentation.X, 0);
+	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), ConsumerId)->Presentation.X, 350);
 
 	const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
 	const float PinY = Metrics.HeaderHeight + Metrics.SecondaryHeight + Metrics.BodyPadding;
 	const auto View = Testing::CaptureGraphView(*DocumentCommandGraph);
-	const ImVec2 Input{Origin.x + 350, Origin.y + GraphNodePinOffset(*FindViewNode(View, Consumer->Id))};
-	const auto* SourceView = FindViewNode(View, Source->Id);
+	const ImVec2 Input{Origin.x + 350, Origin.y + GraphNodePinOffset(*FindViewNode(View, ConsumerId))};
+	const auto* SourceView = FindViewNode(View, SourceId);
 	const ImVec2 Output{Origin.x + GraphNodeWidth(*SourceView), Origin.y + GraphNodePinOffset(*SourceView)};
-	const auto SourceLink = [&] { return FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), Consumer->Id)->Inputs.front().Link.SourceNodeId; };
+	const auto SourceLink = [&] { return FindViewNode(Testing::CaptureGraphView(*DocumentCommandGraph), ConsumerId)->Inputs.front().Link.SourceNodeId; };
 	Frame(Input, true); Frame(Output, true);
-	EXPECT_EQ(SourceLink(), Previous->Id); // Preserve the authored link throughout the drag.
+	EXPECT_EQ(SourceLink(), PreviousId); // Preserve the authored link throughout the drag.
 	Frame(Output, false);
-	EXPECT_EQ(SourceLink(), Source->Id);
-	ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(SourceLink(), Previous->Id);
-	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(SourceLink(), Source->Id);
+	EXPECT_EQ(SourceLink(), SourceId);
+	ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(SourceLink(), PreviousId);
+	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(SourceLink(), SourceId);
 	Frame(Input, false); Frame(Input, true); Frame({1000, 560}, true); Frame({1000, 560}, false);
-	EXPECT_EQ(SourceLink(), Source->Id);
+	EXPECT_EQ(SourceLink(), SourceId);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 	Frame(Input, true); IO.AddKeyEvent(ImGuiKey_Escape, true); Frame(Output, true);
 	IO.AddKeyEvent(ImGuiKey_Escape, false); Frame(Output, false);
-	EXPECT_EQ(SourceLink(), Source->Id);
+	EXPECT_EQ(SourceLink(), SourceId);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 
 	// Stable function-call input IDs also reconnect through either owner.
@@ -2533,7 +2539,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	const auto Call = DocumentCommandGraph->InsertFunctionCall(*Dependency, 700, 0, false).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(Call);
 	const auto CallId = Call.value();
-	ASSERT_TRUE(Testing::WriteConnection(Owner, Testing::ExpressionInput(CallId, 0, PortId), FMaterialProgramLink{Previous->Id}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Owner, Testing::ExpressionInput(CallId, 0, PortId), FMaterialProgramLink{PreviousId}, false, false));
 	const auto CallView = Testing::CaptureGraphView(*DocumentCommandGraph);
 	const auto* CallNode = FindViewNode(CallView, CallId);
 	const auto Port = std::ranges::find(CallNode->Inputs, PortId, &FMaterialGraphPinView::PortId);
@@ -2543,21 +2549,21 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Frame(CallInput, false); Frame(CallInput, true); Frame(Output, true); Frame(Output, false);
 	const auto ConnectedView = Testing::CaptureGraphView(*DocumentCommandGraph);
 	const auto* ConnectedCall = FindViewNode(ConnectedView, CallId);
-	EXPECT_EQ(std::ranges::find(ConnectedCall->Inputs, PortId, &FMaterialGraphPinView::PortId)->Link.SourceNodeId, Source->Id);
+	EXPECT_EQ(std::ranges::find(ConnectedCall->Inputs, PortId, &FMaterialGraphPinView::PortId)->Link.SourceNodeId, SourceId);
 	ASSERT_TRUE(Transactions->Undo());
 	const auto UndoneView = Testing::CaptureGraphView(*DocumentCommandGraph);
 	const auto* UndoneCall = FindViewNode(UndoneView, CallId);
-	EXPECT_EQ(std::ranges::find(UndoneCall->Inputs, PortId, &FMaterialGraphPinView::PortId)->Link.SourceNodeId, Previous->Id);
+	EXPECT_EQ(std::ranges::find(UndoneCall->Inputs, PortId, &FMaterialGraphPinView::PortId)->Link.SourceNodeId, PreviousId);
 
 	// Shared keyboard commands retain selection and one-step undo.
-	FMaterialGraphCanvasTestAccess::Select(Canvas, {Source->Id});
+	FMaterialGraphCanvasTestAccess::Select(Canvas, {SourceId});
 	const auto BeforeDuplicate = Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size();
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true); Frame({1050, 580}, false);
 	Key(ImGuiKey_D);
 	EXPECT_EQ(Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size(), BeforeDuplicate + 1);
 	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
 	const auto DuplicateId = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).front();
-	EXPECT_NE(DuplicateId, Source->Id);
+	EXPECT_NE(DuplicateId, SourceId);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(DocumentCommandGraph->FindNode(DuplicateId));
 	ASSERT_TRUE(Transactions->Redo());
@@ -2599,15 +2605,17 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	const auto BaseColorID = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_BaseColor);
 	const auto NormalID = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal);
 	Surface->AttributeIDs = {BaseColorID, NormalID};
-	ASSERT_TRUE(AuthoringGraph->CreateExpression(*Surface.Get(), 0, 0, false));
-	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass(), {Surface->Id, 0, BaseColorID});
+	const auto CreatedSurface = AuthoringGraph->CreateExpression(*Surface.Get(), 0, 0, false);
+	ASSERT_TRUE(CreatedSurface);
+	const auto SurfaceId = Testing::GraphNodeId(*CreatedSurface);
+	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass(), {SurfaceId, 0, BaseColorID});
 	ASSERT_TRUE(Add) << FormatMaterialGraphCommandResult(Add);
 	const auto AddId = Add->front();
 	ASSERT_TRUE(AuthoringGraph->GetSchema().TryCreateConnection(
-		AuthoringGraph->FindNode(Surface->Id)->GetOutputPin(1), AuthoringGraph->FindNode(AddId)->GetInputPin(1),
+		AuthoringGraph->FindNode(SurfaceId)->GetOutputPin(1), AuthoringGraph->FindNode(AddId)->GetInputPin(1),
 		false, false));
 	const auto CheckConnections = [&](bool BaseColorEnabled) {
-		const auto* Source = AuthoringGraph->FindNode(Surface->Id);
+		const auto* Source = AuthoringGraph->FindNode(SurfaceId);
 		const auto* Target = AuthoringGraph->FindNode(AddId);
 		ASSERT_NE(Source, nullptr);
 		ASSERT_NE(Target, nullptr);
@@ -2638,7 +2646,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	CheckConnections(true);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Owner), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-	FMaterialGraphCanvasTestAccess::Select(Canvas, {Surface->Id});
+	FMaterialGraphCanvasTestAccess::Select(Canvas, {SurfaceId});
 	auto* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {800, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
@@ -2649,7 +2657,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 		ImGui::NewFrame();
 		ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({600, 500});
 		ImGui::Begin("Shared Details", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
-		ImGui::PushID(Surface->Id.ToString().c_str());
+		ImGui::PushID(SurfaceId.ToString().c_str());
 		const auto TableId = ImGui::GetID("NodeProperties");
 		ImGui::PopID();
 		Canvas.DrawSelectionDetails();
@@ -2663,7 +2671,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	Frame(Checkbox, false); Frame(Checkbox, true); Frame(Checkbox, false);
 	const auto& Expressions = GetParam() ? Cast<DMaterialFunction>(Owner)->GetExpressionCollection().Expressions
 		: Cast<DMaterial>(Owner)->GetExpressionCollection().Expressions;
-	const auto Node = std::ranges::find(Expressions, Surface->Id, [](const auto& E) { return E->Id; });
+	const auto Node = std::ranges::find(Expressions, SurfaceId, [](const auto& E) { return E->Id; });
 	ASSERT_NE(Node, Expressions.end());
 	const auto* Edited = Cast<DMaterialExpressionGetMaterialAttributes>(Node->Get());
 	ASSERT_NE(Edited, nullptr);

@@ -25,8 +25,7 @@ class DMaterialExpressionParameter;
 		ENGINE_API static auto ValidateStorage(DObject& Owner) -> FMaterialProgramValidationResult;
 		ENGINE_API static auto ValidateStorage(const DObject& Owner, const FMaterialExpressionCollection& Collection,
 			const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
-		ENGINE_API static auto ReconcileOwnership(DObject& Owner,
-			std::span<DMaterialExpression* const> Previous) -> void;
+		ENGINE_API static auto AdoptNewExpressions(DObject& Owner) -> void;
 		ENGINE_API static auto Publish(DObject& Owner, uint64 OperationId = 0) -> void;
 	};
 #endif

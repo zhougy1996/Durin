@@ -175,6 +175,7 @@ namespace Durin::MaterialEditor
 			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		MATERIALEDITOR_API auto RemovePort(bool bOutput, const FGuid& PortId,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
+		// Creates a new graph member with its own GUID, even when Expression is already in the graph.
 		MATERIALEDITOR_API auto CreateExpression(const DMaterialExpression& Expression, int32 X = 0, int32 Y = 0,
 			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		MATERIALEDITOR_API auto ReplaceExpression(const DMaterialExpression& Expression,

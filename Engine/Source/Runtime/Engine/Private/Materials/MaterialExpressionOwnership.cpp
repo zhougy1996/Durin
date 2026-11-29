@@ -19,6 +19,37 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Threading/RunnableThread.h"
 
+namespace Durin::Private
+{
+	// Reserve final export names before publishing drafts or staged copies. An object
+	// retained for undo still owns its name until it leaves the Outer index.
+	class FExpressionObjectNames
+	{
+	public:
+		explicit FExpressionObjectNames(DObject& Owner) { IncludeOuter(&Owner); }
+
+		auto IncludeOuter(const DObject* Outer) -> void
+		{
+			for (const auto* Child : GDObjectArray.GetObjectsWithOuter(Outer, EObjectQueryScope::IncludeUnpublished, true))
+				Occupied.insert(Child->GetFName());
+		}
+
+		auto Reserve(const DMaterialExpression& Expression) -> FName
+		{
+			// Game-thread allocation also keeps new names distinct from expressions
+			// temporarily detached by transaction replay.
+			static uint64 NextSuffix = 0;
+			FName Candidate;
+			do { Candidate = FName(std::format("{}_{}", Expression.GetClass()->GetName(), NextSuffix++)); }
+			while (!Occupied.insert(Candidate).second);
+			return Candidate;
+		}
+
+	private:
+		std::unordered_set<FName> Occupied;
+	};
+}
+
 #if DURIN_WITH_EDITORONLY_DATA
 namespace Durin::Private
 {
@@ -63,10 +94,24 @@ namespace Durin
 	// ownership here so observers and package export see the same collection.
 	static auto RestoreExpressionOwnership(DObject& Owner) -> void
 	{
-		std::vector<DMaterialExpression*> Children;
-		for (auto* Object : GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly))
-			if (auto* Expression = Cast<DMaterialExpression>(Object)) Children.push_back(Expression);
-		FMaterialExpressionEditing::ReconcileOwnership(Owner, Children);
+		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(Owner);
+		std::unordered_set<DMaterialExpression*> Members;
+		for (const auto& Expression : Expressions) Members.insert(Expression.Get());
+		for (auto* Child : GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly))
+		{
+			auto* Expression = Cast<DMaterialExpression>(Child);
+			if (!Expression || Members.contains(Expression)) continue;
+			Expression->SetOuterPrivate(nullptr);
+			// Independent graphs can detach identically named exports at the root.
+			// Give this instance a private Outer so both keep their recorded names.
+			if (Expression->GetOuter())
+				Expression->SetOuterPrivate(NewObject<DObject>(nullptr, NAME_None));
+		}
+		for (const auto& Expression : Expressions)
+		{
+			Expression->SetOuterPrivate(&Owner);
+			check(Expression->GetOuter() == &Owner);
+		}
 	}
 
 	auto DMaterialEditorOnlyData::PostEditUndo() -> void
@@ -200,32 +245,20 @@ namespace Durin
 		return ValidateMaterialFunctionSignature(DeriveMaterialFunctionSignature(Nodes));
 	}
 
-	auto FMaterialExpressionEditing::ReconcileOwnership(DObject& Owner,
-		std::span<DMaterialExpression* const> Previous) -> void
+	auto FMaterialExpressionEditing::AdoptNewExpressions(DObject& Owner) -> void
 	{
-		auto& Expressions = GetExpressions(Owner);
-		std::unordered_set<DMaterialExpression*> Current;
-		for (auto& E : Expressions) Current.insert(E.Get());
-		for (auto* Expression : Previous)
+		std::optional<Private::FExpressionObjectNames> Names;
+		std::unordered_set<const DObject*> DraftOuters;
+		for (const auto& Expression : GetExpressions(Owner))
 		{
-			if (Current.contains(Expression) || Expression->GetOuter() != &Owner) continue;
-			Expression->SetOuterPrivate(nullptr);
-			if (Expression->GetOuter())
-			{
-				// A detached expression with the same authored GUID can already occupy the root name.
-				Expression->Rename(FName("DetachedExpression_" + FGuid::NewGuid().ToString()), ERenameFlags::DoNotDirty);
-				Expression->SetOuterPrivate(nullptr);
-				check(!Expression->GetOuter());
-			}
+			if (Expression->GetOuter() == &Owner) continue;
+			if (!Names) Names.emplace(Owner);
+			// Rename still checks siblings in the draft's current Outer.
+			if (DraftOuters.insert(Expression->GetOuter()).second) Names->IncludeOuter(Expression->GetOuter());
+			require(Expression->Rename(Names->Reserve(*Expression), ERenameFlags::DoNotDirty));
+			Expression->SetOuterPrivate(&Owner);
+			check(Expression->GetOuter() == &Owner);
 		}
-		for (auto& E : Expressions)
-			if (E->GetOuter() != &Owner)
-			{
-				// Detached drafts may share a temporary name. Package exports require
-				// a unique logical identity under their final owner.
-				E->Rename(FName(std::string("Expression_") + E->Id.ToString()));
-				E->SetOuterPrivate(&Owner);
-			}
 	}
 
 	auto FMaterialExpressionEditing::Publish(DObject& Owner, uint64 OperationId) -> void
@@ -281,9 +314,10 @@ namespace Durin::Private
 		TStrongObjectPtr<DObject> Staging(NewObject<DObject>(nullptr, "MaterialExpressionApply"));
 		FMaterialExpressionCollection Copies;
 		Copies.Expressions.reserve(Expressions.size());
+		FExpressionObjectNames Names(Owner);
 		for (auto* Expression : Expressions)
 		{
-			const auto Duplicated = DuplicateObject(Expression, Staging.Get(), FName(std::string("Expression_") + Expression->Id.ToString()));
+			const auto Duplicated = DuplicateObject(Expression, Staging.Get(), Names.Reserve(*Expression));
 			if (!Duplicated)
 			{
 				FMaterialProgramValidationResult Result;

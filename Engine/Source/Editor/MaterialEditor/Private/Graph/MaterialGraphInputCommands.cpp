@@ -130,7 +130,7 @@ namespace Durin::MaterialEditor
 				return RecordGraphEdit(Owner, Recording, std::move(Description), Objects, [&] {
 					Call->FunctionInputs.swap(Bindings);
 					FMaterialExpressionEditing::GetExpressions(Owner).swap(Candidate.Expressions);
-					FMaterialExpressionEditing::ReconcileOwnership(Owner, {});
+					FMaterialExpressionEditing::AdoptNewExpressions(Owner);
 				});
 			}
 			return CommitGraphEdit(Owner, Recording, std::move(Description), Candidate, nullptr, {{&Slot, Next}});
@@ -497,7 +497,7 @@ namespace Durin::MaterialEditor
 					{
 						FMaterialExpressionEditing::GetExpressions(Owner).swap(Candidate.Expressions);
 						Source->MarkAsGarbage();
-						FMaterialExpressionEditing::ReconcileOwnership(Owner, {});
+						FMaterialExpressionEditing::AdoptNewExpressions(Owner);
 					}
 				});
 			}

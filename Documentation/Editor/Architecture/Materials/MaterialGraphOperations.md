@@ -412,7 +412,9 @@ edits use typed commands. Material and function nodes share the selection Detail
 editor and submit ordinary properties directly through transactions; there is no
 separate function-node draft or Apply Node step. Function graph
 publication validates dependency closure, including recursive replacement targets.
-`CreateExpression()` publishes a concrete candidate with a stable GUID and position.
+`CreateExpression()` assigns a fresh node GUID to each published expression. Callers
+use the returned node to address the new graph member. Pasting or duplicating nodes
+also creates fresh GUIDs. Package loading and Undo/Redo preserve recorded GUIDs.
 Creating a Static Bool assigns its declaration GUID at command time, derives a
 unique root-local name, and commits node storage, presentation, dirty state, and
 history atomically. Static Switch, Quality Switch, and Feature Level Switch use

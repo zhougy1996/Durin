@@ -64,7 +64,7 @@ namespace Durin::MaterialEditor
 					if (!bMembershipChanged) return;
 					FMaterialExpressionEditing::GetExpressions(Owner).swap(Collection.Expressions);
 					for (auto* Node : Removed) Node->MarkAsGarbage();
-					FMaterialExpressionEditing::ReconcileOwnership(Owner, {});
+					FMaterialExpressionEditing::AdoptNewExpressions(Owner);
 				}
 			};
 

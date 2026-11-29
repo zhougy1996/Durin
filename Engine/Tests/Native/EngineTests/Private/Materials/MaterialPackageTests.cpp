@@ -287,6 +287,12 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 		Authored.Presentation.Nodes.push_back({.NodeId = LabelId, .DisplayName = "Persisted presentation metadata"});
 	else Label->DisplayName = "Persisted presentation metadata";
 	ASSERT_TRUE(Authored.Apply(*Material));
+	// Previously saved packages may use a GUID-derived export name.
+	const auto& First = Material->GetExpressionCollection().Expressions.front();
+	ASSERT_TRUE(First->Rename(FName("Expression_" + First->Id.ToString())));
+	std::vector<FName> SavedNames;
+	for (const auto& Expression : Material->GetExpressionCollection().Expressions)
+		SavedNames.push_back(Expression->GetFName());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	const auto Presentation = Material->GetMaterialGraphPresentation();
 	const auto CheckGraph = [&](DMaterial* Candidate) {
@@ -302,6 +308,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 			ASSERT_NE(Actual, nullptr);
 			EXPECT_NE(Actual, Expected);
 			EXPECT_EQ(Actual->GetOuter(), Candidate);
+			EXPECT_EQ(Actual->GetFName(), SavedNames[Index]);
 			ASSERT_EQ(Actual->GetClass(), Expected->GetClass());
 			EXPECT_TRUE(HaveSameMaterialExpressionFields(*Children[Index], *Authored.Expressions[Index]));
 		}

@@ -148,7 +148,6 @@ namespace Durin::MaterialEditor
 				TStrongObjectPtr<DMaterialExpressionCollectionParameter> Expression(
 					NewRegisteredMaterialExpression<DMaterialExpressionCollectionParameter>());
 				if (!Expression) return std::unexpected(RejectCommand("The collection parameter expression class is unavailable."));
-				Expression->Id = FGuid::NewGuid();
 				Expression->Collection = Loaded;
 				Expression->ParameterId = Spec->ParameterId;
 				return Graph.CreateExpression(*Expression, X, Y, bShouldTransact);
@@ -352,13 +351,11 @@ namespace Durin::MaterialEditor
 			if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
 			if (!Expression.IsAllowedIn(Owner.Get())) return std::unexpected(RejectCommand("This expression is not supported by the graph."));
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
-			if (std::ranges::any_of(Candidate.Expressions, [&](const auto& Value) { return Value->Id == Expression.Id; }))
-				return std::unexpected(RejectCommand("The expression GUID already exists."));
 			const auto Duplicated = DuplicateObject(&Expression, nullptr, NAME_None);
 			if (!Duplicated) return std::unexpected(RejectCommand(ToString(Duplicated.error())));
 			auto* Copy = *Duplicated;
 			Candidate.Expressions.emplace_back(Copy);
-			if (!Copy->Id.IsValid()) Copy->Id = FGuid::NewGuid();
+			Copy->Id = FGuid::NewGuid();
 			const auto Id = Copy->Id;
 			if (auto* Parameter = Cast<DMaterialExpressionParameter>(Copy))
 			{
