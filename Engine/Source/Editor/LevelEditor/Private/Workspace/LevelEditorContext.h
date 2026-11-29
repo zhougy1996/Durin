@@ -41,6 +41,7 @@ namespace Durin::LevelEditor
 		std::function<void(EPlayStartLocation, EPlayDestination)> StartPlay;
 		std::function<void(bool)> ApplyPlayChanges;
 		std::function<bool(std::string_view)> ActivateViewportEditMode;
+		std::function<bool()> CancelViewportTransform;
 		std::function<bool(const FPackagePath&, std::string&)> RevealAsset;
 		std::function<bool(const FPackagePath&, std::string&)> OpenAsset;
 

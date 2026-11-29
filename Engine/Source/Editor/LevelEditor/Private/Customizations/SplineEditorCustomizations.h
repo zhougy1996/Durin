@@ -9,6 +9,7 @@
 namespace Durin
 {
 	class DSplineComponent;
+	enum class ESplineTangentMode : uint8;
 }
 
 namespace Durin::LevelEditor
@@ -20,4 +21,6 @@ namespace Durin::LevelEditor
 
 	auto CalculateSplineAppendPosition(const DSplineComponent& Spline) -> FVector3;
 	auto SplitSplineSegment(DSplineComponent& Spline, uint32 SegmentIndex, double T) -> bool;
+	auto SetSelectedSplineTangentMode(FLevelEditorContext& Context, DSplineComponent& Spline,
+		bool bShouldTransact, ESplineTangentMode Mode) -> bool;
 } // namespace Durin::LevelEditor

@@ -238,9 +238,15 @@ mapping cannot reproduce its exact starting value. Spline setters write the
 owning component's transactional `SplineCurve`. If a recording is lost, the proxy
 restores the point's local transform or the handle's authored tangent through
 its regular start transform storage. It retains an exact local override when
-the world transform cannot supply that value directly. Only aligned handles
-capture extra state for the opposite tangent and returning to the starting
-handle position. The fallback preserves fields the gesture did not write and
+the world transform cannot supply that value directly. Switching to Manual
+Aligned first cancels any active drag, then copies Leave into Arrive in a
+separate mode-switch transaction. Selecting Manual Aligned again applies the
+same edit to an existing unequal pair. Loading leaves authored tangents and
+curve evaluation intact. Equal tangents restore from one starting value.
+For an older unequal pair, the Spline editor's tangent binding retains the
+opposite value for restoration. A mode change requires the drag to finish restoring
+and other recordings to close.
+The fallback preserves fields the gesture did not write and
 uses the original local values even if another transaction moved the component.
 
 `DTransformGizmoStateTarget::BeginUpdate()` opens the gesture through

@@ -290,6 +290,14 @@ namespace Durin::LevelEditor
 		}
 		ViewportClient->SetEditorOwner(Context.EditorHost);
 		Context.ActivateViewportEditMode = [this, &Context](std::string_view Id) { return EditModeManager.Activate(Id, Context); };
+		Context.CancelViewportTransform = [this] {
+			if (auto* Gizmo = GetTransformGizmo())
+			{
+				Gizmo->CancelUpdate();
+				return !Gizmo->IsDragging();
+			}
+			return true;
+		};
 		const bool bPlayingInNewWindow = Context.EditorHost && Context.EditorHost->IsPlayingInNewWindow();
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 		const bool bPanelVisible = TabLayout::BeginDockablePanel(

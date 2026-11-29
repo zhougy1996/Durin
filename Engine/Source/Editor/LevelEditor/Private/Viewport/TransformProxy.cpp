@@ -72,7 +72,6 @@ namespace Durin
 		{
 			if (Index < RegisteredCount) return;
 			const auto& Bound = Proxy.Targets[Index];
-			if (auto State = Proxy.EditStates.find(Index); State != Proxy.EditStates.end()) EditStates.emplace(*State);
 			if (const auto Reader = Bound.Target->GetTopologyRevisionReader())
 			{
 				if (!TopologyChecks.contains(Bound.Owner))
@@ -107,7 +106,7 @@ namespace Durin
 			if (bSetPivotMode) Proxy.SetTransform(Frame);
 			else if (RegisteredCount)
 			{
-				if (!Proxy.ApplyTransform(Frame, EditStates, HistoryId))
+				if (!Proxy.ApplyTransform(Frame, HistoryId))
 					throw std::runtime_error("The transform recording changed during replay.");
 			}
 			else Proxy.SharedFrame = Frame; // Empty gestures have no component writes to replay.
@@ -137,7 +136,6 @@ namespace Durin
 		size_t RegisteredCount = 0;
 		std::vector<size_t> ObjectBindings;
 		std::string Description;
-		DTransformProxy::FEditStates EditStates;
 		std::unordered_map<FObjectKey, FTopologyCheck, FObjectKeyHash> TopologyChecks;
 	};
 
@@ -246,12 +244,10 @@ namespace Durin
 		const bool bRotateIndividually = bRotatePerObject && Targets.size() > 1;
 		const FFrameMapping Mapping(SharedFrame, ReferenceFrame, bRotateIndividually);
 		std::unordered_map<size_t, FTransform> Overrides;
-		FEditStates States;
 		for (size_t Index = 0; Index < Targets.size(); ++Index)
 		{
 			const auto& Bound = Targets[Index];
 			if (!Bound.Target->IsValid()) throw std::runtime_error("Transform binding expired before the edit sequence.");
-			if (auto State = Bound.Target->CaptureEditState()) States.emplace(Index, std::move(State));
 			const auto Actual = Bound.Target->Options.bRecordComponentState && Bound.Target->Options.GetRestoreTransform
 				? Bound.Target->Options.GetRestoreTransform() : Bound.Target->GetTransform();
 			FTransform Mapped;
@@ -263,7 +259,6 @@ namespace Durin
 		InitialReferenceFrame = ReferenceFrame;
 		bInitialRotatePerObject = bRotateIndividually;
 		InitialTransformOverrides = std::move(Overrides);
-		EditStates = std::move(States);
 		OnBeginTransformEdit.Broadcast(this);
 	}
 
@@ -309,7 +304,7 @@ namespace Durin
 			SharedFrame = ReferenceFrame = Frame;
 			OnPivotChanged.Broadcast(this, SharedFrame);
 		}
-		else if (!ApplyTransform(Frame, EditStates, 0) && !bRetainEditState)
+		else if (!ApplyTransform(Frame, 0) && !bRetainEditState)
 			throw std::runtime_error("The transform recording changed during a write.");
 	}
 
@@ -331,9 +326,10 @@ namespace Durin
 		});
 	}
 
-	bool DTransformProxy::ApplyTransform(const FTransform& Frame, const FEditStates& States, uint64 ReplayHistoryId)
+	bool DTransformProxy::ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId)
 	{
 		const FFrameMapping Mapping(Frame, ReferenceFrame, bRotatePerObject && Targets.size() > 1);
+		const bool bAtStart = !ReplayHistoryId && InitialReferenceFrame && SameTransform(Frame, InitialFrame);
 		auto* const Recording = GUndo;
 		const auto Operation = Recording ? Recording->GetContext().OperationId : 0;
 		const auto OwnsRecording = [&] {
@@ -359,12 +355,6 @@ namespace Durin
 				const bool bUnchanged = SameTransform(World, Bound.Target->GetTransform());
 				if (!OwnsRecording()) return false;
 				if (bUnchanged) continue;
-				// A binding may start requiring extra restore state only after it has changed modes.
-				if (InitialReferenceFrame && Bound.Target->Options.CaptureEditState && !EditStates.contains(Index))
-				{
-					if (auto State = Bound.Target->CaptureEditState()) EditStates.emplace(Index, std::move(State));
-					if (!OwnsRecording()) return false;
-				}
 				if (GUndo && !Owner->IsTemplateObject()) Owner->SetFlags(EObjectFlags::Transactional);
 				WrittenTargets.insert(Index);
 			}
@@ -382,8 +372,11 @@ namespace Durin
 				RecordingChange->RegisterTarget(*this, Index);
 				if (!OwnsRecording()) return false;
 			}
-			const auto State = States.find(Index);
-			const FTransformGizmoWriteContext Context{State == States.end() ? nullptr : State->second.get(), ReplayHistoryId};
+			const bool bRestore = bAtStart && Bound.Target->Options.bRecordComponentState;
+			if (bRestore)
+				if (const auto Override = InitialTransformOverrides.find(Index); Override != InitialTransformOverrides.end())
+					World = Override->second;
+			const FTransformGizmoWriteContext Context{ReplayHistoryId, bRestore};
 			if (SetTransforms) Writes.push_back({*Bound.Target, World, Context});
 			else
 			{
@@ -449,8 +442,7 @@ namespace Durin
 				throw std::runtime_error("Unable to reconstruct the initial transform.");
 			if (!bRestoreState && ReplayedComponentWrites && SameTransform(Snapshot.Target->GetTransform(), Initial)) continue;
 			if (GUndo) return false;
-			const auto State = EditStates.find(Index);
-			const FTransformGizmoWriteContext Context{State == EditStates.end() ? nullptr : State->second.get(), 0, bRestoreState};
+			const FTransformGizmoWriteContext Context{0, bRestoreState};
 			if (SetTransforms) Writes.push_back({*Snapshot.Target, Initial, Context});
 			else Snapshot.Target->SetTransform(Initial, Context);
 		}
@@ -519,7 +511,6 @@ namespace Durin
 		WrittenTargets.clear();
 		InitialReferenceFrame.reset();
 		InitialTransformOverrides.clear();
-		EditStates.clear();
 	}
 
 	auto DTransformProxy::EndTransformEditSequence() -> void

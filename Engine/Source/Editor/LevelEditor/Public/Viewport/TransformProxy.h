@@ -76,9 +76,7 @@ namespace Durin
 		void RebuildBinding(const LevelEditor::FTransformGizmoTargetSet& Selection);
 		FTransform ReferenceFrame;
 		void CollectTargetReferences(FReferenceCollector& Collector) const;
-		using FEditStates = std::unordered_map<size_t, std::shared_ptr<const LevelEditor::FTransformGizmoEditState>>;
-		FEditStates EditStates;
-		bool ApplyTransform(const FTransform& Frame, const FEditStates& States, uint64 ReplayHistoryId);
+		bool ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId);
 		std::weak_ptr<TStrongObjectPtr<DTransformProxy>> ActiveSelection;
 		FVector3 LastCenter{};
 		FQuat LastRotation{1.0, 0.0, 0.0, 0.0};

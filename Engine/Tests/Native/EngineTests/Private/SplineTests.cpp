@@ -277,6 +277,8 @@ TEST(FSplineCurveTests, ClampedAndAlignedTangentModesApplyTheirContracts)
 		Durin::ESplineTangentMode::ManualBroken);
 	End.ArriveTangent = {3.0, 4.0, 0.0};
 	Curve.SetPoints({Start, End});
+	ASSERT_NE(Curve.GetPoint(0), nullptr);
+	EXPECT_EQ(Curve.GetPoint(0)->ArriveTangent, Start.ArriveTangent);
 	Evaluation = Curve.BuildEvaluationData();
 	ExpectVectorNear(Evaluation->Evaluate({0, 0.0}).FirstDerivative, {0.0, 2.0, 0.0});
 	ExpectVectorNear(Evaluation->Evaluate({0, 1.0}).FirstDerivative, {3.0, 4.0, 0.0});
@@ -705,9 +707,9 @@ TEST(FSplineComponentTests, LevelPackageRoundTripsControlPointsAndLoopKey)
 	Level->GetPackage()->ClearDirty();
 	EXPECT_FALSE(Level->GetPackage()->IsDirty());
 	using namespace Durin;
-	auto First = MakePoint({1.0, 2.0, 3.0}, ESplineSegmentInterpolation::Linear);
+	auto First = MakePoint({1.0, 2.0, 3.0}, ESplineSegmentInterpolation::Cubic);
 	First.InputKey = 2.0;
-	auto Middle = MakePoint({10.0, 12.0, 13.0}, ESplineSegmentInterpolation::Cubic, ESplineTangentMode::ManualBroken);
+	auto Middle = MakePoint({10.0, 12.0, 13.0}, ESplineSegmentInterpolation::Cubic, ESplineTangentMode::ManualAligned);
 	Middle.InputKey = 4.0;
 	Middle.ArriveTangent = {-3.0, 1.0, 2.0};
 	Middle.LeaveTangent = {6.0, 2.0, -1.0};
@@ -719,6 +721,7 @@ TEST(FSplineComponentTests, LevelPackageRoundTripsControlPointsAndLoopKey)
 	EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(11.0));
 	const double SavedLength = Spline->GetLocalSplineLength();
+	const FSplineSample SavedIncomingSample = Spline->GetSampleAtSplineInputKey(3.0);
 	const FSplineSample SavedSeamSample = Spline->GetSampleAtSplineInputKey(9.0);
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
 	ASSERT_TRUE(Durin::UnloadPackage(Path));
@@ -741,6 +744,9 @@ TEST(FSplineComponentTests, LevelPackageRoundTripsControlPointsAndLoopKey)
 	EXPECT_EQ(*LoadedSpline->GetSplinePoint(0), First);
 	EXPECT_EQ(*LoadedSpline->GetSplinePoint(1), Middle);
 	EXPECT_EQ(*LoadedSpline->GetSplinePoint(2), Last);
+	const FSplineSample LoadedIncomingSample = LoadedSpline->GetSampleAtSplineInputKey(3.0);
+	ExpectVectorNear(LoadedIncomingSample.Position, SavedIncomingSample.Position);
+	ExpectVectorNear(LoadedIncomingSample.FirstDerivative, SavedIncomingSample.FirstDerivative);
 	const FSplineSample LoadedSeamSample = LoadedSpline->GetSampleAtSplineInputKey(9.0);
 	ExpectVectorNear(LoadedSeamSample.Position, SavedSeamSample.Position);
 	ExpectVectorNear(LoadedSeamSample.Scale, SavedSeamSample.Scale);
