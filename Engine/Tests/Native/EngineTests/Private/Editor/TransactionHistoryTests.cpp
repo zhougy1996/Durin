@@ -19,7 +19,6 @@ namespace
 		auto Apply(Durin::DObject*) -> void override {}
 		auto Revert(Durin::DObject*) -> void override {}
 		auto ToString() const -> std::string override { if (OnDescribe) OnDescribe(); return "Management probe"; }
-		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { if (OnPackages) OnPackages(); return {}; }
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
 			if (OnInspect) OnInspect();
@@ -33,7 +32,7 @@ namespace
 		std::function<void()> OnInspect;
 		std::function<void()> OnDestroy;
 		std::function<void()> OnMeasure;
-		std::function<void()> OnDescribe, OnPackages;
+		std::function<void()> OnDescribe;
 	};
 
 	class FSwapValueChange final : public Durin::FSwapChange
@@ -154,24 +153,11 @@ TEST(FTransBufferTests, AdmissionFailurePreservesHistoryAndOwningScope)
 		ASSERT_TRUE(Buffer->Undo());
 		std::optional<FScopedTransaction> Outer(std::in_place, "Outer", bJoined);
 		auto* Original = GUndo;
-		auto Change = std::make_unique<FManagementProbeChange>();
-		Change->OnPackages = [&] {
-			auto* Admitting = GUndo;
-			EXPECT_NE(Admitting, nullptr);
-			Buffer->Cancel();
-			Outer->Cancel();
-			EXPECT_EQ(Outer->IsOutstanding(), bJoined);
-			EXPECT_EQ(Buffer->End(), 0);
-			Buffer->Reset(); EXPECT_FALSE(Buffer->CanTransact());
-			EXPECT_LT(Buffer->Begin("Test", "Reentry"), 0);
-			EXPECT_EQ(GUndo, Admitting);
-			throw std::runtime_error("Admission failed");
-		};
 		std::string Message;
-		ASSERT_FALSE(Buffer->StoreUndo(Durin::NewObject<Durin::DObject>(nullptr, NAME_None), std::move(Change), &Message));
+		ASSERT_FALSE(Buffer->StoreUndo(nullptr, std::make_unique<FManagementProbeChange>(), &Message));
 		if (bJoined)
 		{
-			EXPECT_EQ(Message, "Admission failed");
+			EXPECT_EQ(Message, "The custom transaction target is unavailable.");
 		}
 		else
 		{
@@ -985,36 +971,21 @@ TEST(FTransBufferTests, ModifyUsesVirtualSerializationAndOneRecordPerObject)
 	using namespace Durin;
 	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "VirtualModify"));
+	Target->NativeValue = 5;
 	{
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Native and reflected data"});
-		ASSERT_TRUE(Target->Modify()); ASSERT_TRUE(Target->Modify());
+		ASSERT_TRUE(Target->Modify(false));
+		Target->Value = 1;
+		ASSERT_TRUE(Target->Modify());
 		EXPECT_EQ(Target->SerializationSaves, 1);
-		Target->Value = 3; Target->NativeValue = 7;
+		Target->Value = 3; Target->SessionValue = 9; Target->NativeValue = 7;
 	}
 	EXPECT_EQ(Target->SerializationSaves, 2);
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u); EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
-	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(Target->NativeValue, 0);
-	EXPECT_EQ(Target->SerializationLoads, 1);
-	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 3); EXPECT_EQ(Target->NativeValue, 7);
-	EXPECT_EQ(Target->SerializationLoads, 2);
-}
-
-TEST(FTransBufferTests, ExplicitRecordsAndModifyShareFirstBeforeAndFinalAfter)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "RepeatedModify"));
-	Target->NativeValue = 5;
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Repeated whole capture"});
-		ASSERT_TRUE(Target->Modify(false));
-		Target->Value = 1;
-		ASSERT_TRUE(Target->Modify()); Target->Value = 4; Target->SessionValue = 9; Target->NativeValue = 10;
-	}
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(Target->SessionValue, 0); EXPECT_EQ(Target->NativeValue, 5);
-	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 4); EXPECT_EQ(Target->SessionValue, 9); EXPECT_EQ(Target->NativeValue, 10);
+	EXPECT_EQ(Target->SerializationLoads, 1);
+	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 3); EXPECT_EQ(Target->SessionValue, 9); EXPECT_EQ(Target->NativeValue, 7);
+	EXPECT_EQ(Target->SerializationLoads, 2);
 }
 
 TEST(FTransBufferTests, SerializedMetadataRestoresNameOuterAndFlagsWithoutChangingIdentity)
@@ -1150,6 +1121,7 @@ TEST(FTransBufferTests, MultipleWholeCapturesCoalesceAcrossNestedMemberEdits)
 		{ Durin::Tests::FBufferRecording Inner(Buffer.Get(), {"test", "Nested member"}); ASSERT_TRUE(RecordEdit(Target->SessionValue, 2)); }
 		ASSERT_TRUE(RecordEdit(Target->Value, 3));
 	}
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_EQ(Target->SessionValue, 0);
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 3); EXPECT_EQ(Target->SessionValue, 2);
@@ -1252,30 +1224,6 @@ TEST(FTransBufferTests, UndoCountTracksUndoneEntriesAcrossReplayAndBranchReplace
 	EXPECT_FALSE(Buffer->CanRedo());
 	Buffer->Reset();
 	ExpectCounts(0, 0);
-}
-
-TEST(FTransBufferTests, NestedModifyPreservesOutermostFinalState)
-{
-	using namespace Durin;
-	using namespace Durin;
-	InitializeDObjectSystem();
-	TStrongObjectPtr<DTransBuffer> Buffer(NewObject<DTransBuffer>(nullptr, "NestedModifyBuffer"));
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(nullptr, "NestedModifyTarget"));
-	Durin::Tests::FBufferRecording Outer(Buffer.Get(), {"test", "Nested object modification"});
-	(void)Target.Get()->Modify();
-	Target->Value = 1;
-	{
-		Durin::Tests::FBufferRecording Inner(Buffer.Get(), {"test", "Inner modification"});
-		(void)Target.Get()->Modify();
-		Target->Value = 2;
-	}
-	Target->Value = 3;
-	ASSERT_TRUE(Outer.End());
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	ASSERT_TRUE(Buffer->Undo());
-	EXPECT_EQ(Target->Value, 0);
-	ASSERT_TRUE(Buffer->Redo());
-	EXPECT_EQ(Target->Value, 3);
 }
 
 TEST(FTransBufferTests, EditorScopeIsImmobileAndCancelIsIdempotent)

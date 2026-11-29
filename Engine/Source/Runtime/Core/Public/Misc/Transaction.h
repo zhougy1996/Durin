@@ -5,7 +5,6 @@
 namespace Durin
 {
 	class DObject;
-	class DPackage;
 	class FReferenceCollector;
 
 	using FTransactionId = uint64;
@@ -42,7 +41,6 @@ namespace Durin
 		// A missing target is passed as nullptr so tools can expire the entire entry.
 		virtual auto HasExpired(const DObject* Target) const noexcept -> bool { return false; }
 		virtual auto ToString() const -> std::string = 0;
-		virtual auto GetAffectedPackages() const -> std::span<DPackage* const> { return {}; }
 		virtual auto AddReferencedObjects(FReferenceCollector&) -> void {}
 		virtual auto GetAllocatedSize() const -> size_t { return 0; }
 		virtual auto GetOwningModule() const -> std::string_view { return {}; }

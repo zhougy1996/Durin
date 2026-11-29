@@ -115,45 +115,28 @@ namespace
 		FTransactionControl& Control;
 	};
 
-	class FPackageCountingTransaction final : public Durin::FCommandChange
+	class FExpiringCountingTransaction final : public Durin::FCommandChange
 	{
 	public:
 
-		FPackageCountingTransaction(
-			int& InValue,
-			std::initializer_list<Durin::DPackage*> InPackages,
-			int InDelta = 1,
-			FTransactionControl* InControl = nullptr,
-			const bool* InExpired = nullptr
-		)
-			: Value(InValue)
-			, Packages(InPackages)
-			, Delta(InDelta)
-			, Control(InControl)
-			, Expired(InExpired)
-		{
-		}
+		FExpiringCountingTransaction(int& InValue, int InDelta, const bool& InExpired)
+			: Value(InValue), Delta(InDelta), Expired(InExpired) {}
 
-		auto ToString() const -> std::string override { return "Package Counting"; }
-		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return Expired && *Expired; }
-		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { return Packages; }
+		auto ToString() const -> std::string override { return "Counting"; }
+		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return Expired; }
 		auto Revert(Durin::DObject*) -> void override
 		{
-			if (Control && Control->bFailUndo) throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation}));
 			Value -= Delta;
 		}
 		auto Apply(Durin::DObject*) -> void override
 		{
-			if (Control && Control->bFailRedo) throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation}));
 			Value += Delta;
 		}
 
 	private:
 		int& Value;
-		std::vector<Durin::DPackage*> Packages;
 		int Delta;
-		FTransactionControl* Control = nullptr;
-		const bool* Expired = nullptr;
+		const bool& Expired;
 	};
 
 	auto MakeRevisionTestPackage(std::string_view Label = "Package") -> Durin::DPackage*

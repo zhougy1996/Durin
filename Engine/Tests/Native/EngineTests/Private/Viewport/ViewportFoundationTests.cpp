@@ -542,8 +542,7 @@ TEST(FEditorTransactionManagerTests, UndoAndRedoSkipExpiredEntriesAfterInspectin
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
 	const FTransactionId First = Manager->GetUndoContext().TransactionId;
 	Manager->SetUndoBarrier();
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		Value, std::initializer_list<DPackage*>{}, 10, nullptr, &Expired)));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
 	const FTransactionId Middle = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value)));
 	const FTransactionId Last = Manager->GetUndoContext().TransactionId;
@@ -620,10 +619,9 @@ TEST(FEditorTransactionManagerTests, ExpiredCommandSkipsWholeGroupAndPreservesPa
 	ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 100)));
 	{
 		Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Mixed expiry"});
-		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-			Value, std::initializer_list{LivePackage, SharedPackage})));
-		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-			Value, std::initializer_list{ExpiredPackage, SharedPackage}, 10, nullptr, &Expired)));
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *LivePackage, std::make_unique<FCountingTransaction>(Value)));
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *SharedPackage, std::make_unique<FCountingTransaction>(Value, 0)));
+		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *ExpiredPackage, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
 	}
 	const auto Group = Manager->GetUndoContext().TransactionId;
 	ASSERT_TRUE(Tests::RecordTestEdit(*Manager, std::make_unique<FCountingTransaction>(Value, 1000)));
@@ -688,7 +686,7 @@ TEST(FEditorTransactionManagerTests, FlipsPackageDirtyStateAcrossCommitUndoRedoA
 	Package->ClearDirty();
 	EXPECT_FALSE(Package->IsDirty());
 
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package})));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
 	EXPECT_TRUE(Package->IsDirty());
 
 	ASSERT_TRUE(Manager->Undo());
@@ -713,11 +711,11 @@ TEST(FEditorTransactionManagerTests, NewEditsReplaceTheSavedRedoBranch)
 	int Value = 0;
 	Durin::Tests::FTestTransactorOwner Manager;
 	Package->ClearDirty();
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package})));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
 	ASSERT_TRUE(Durin::Tests::SaveTransactionTestPackage(*Package));
 	ASSERT_TRUE(Manager->Undo());
 
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package}, 2)));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value, 2)));
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(Manager->CanRedo());
 }
@@ -732,9 +730,11 @@ TEST(FEditorTransactionManagerTests, RedoFaultReportsTheCommandBeforePackageNoti
 		Durin::Tests::FTestTransactorOwner Manager;
 		First->ClearDirty();
 		Second->ClearDirty();
-		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-			Value, std::initializer_list{First, Second, First}, 1, &Control
-		)));
+		{
+			Durin::Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Edit both packages"});
+			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *First, std::make_unique<FControlledTransaction>(Value, Control)));
+			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Second, std::make_unique<FCountingTransaction>(Value, 0)));
+		}
 		EXPECT_TRUE(First->IsDirty());
 		EXPECT_TRUE(Second->IsDirty());
 
@@ -757,9 +757,7 @@ TEST(FEditorTransactionManagerTests, FailedExecutePreservesCleanPackage)
 	FTransactionControl Control;
 	Control.bFailRedo = true;
 	Durin::Tests::FTestTransactorOwner Manager;
-	EXPECT_THROW(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		Value, std::initializer_list{Package}, 1, &Control
-	)), std::runtime_error);
+	EXPECT_THROW(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FControlledTransaction>(Value, Control)), std::runtime_error);
 	EXPECT_EQ(Value, 0);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_FALSE(Manager->CanUndo());
@@ -775,7 +773,7 @@ TEST(FEditorTransactionManagerTests, InitiallyDirtyPackageStaysDirtyOnUndo)
 	Package->MarkDirty();
 	EXPECT_TRUE(Package->IsDirty());
 
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package})));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_TRUE(Package->IsDirty());
 	Package->ClearDirty();
@@ -796,10 +794,10 @@ TEST(FEditorTransactionManagerTests, UndoAfterEvictionRestoresCleanPackage)
 	Package->ClearDirty();
 	for (int Index = 0; Index < 256; ++Index)
 	{
-		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package})));
+		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
 	}
 	ASSERT_TRUE(Durin::Tests::SaveTransactionTestPackage(*Package));
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(Value, std::initializer_list{Package})));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_FALSE(Package->IsDirty());
@@ -875,17 +873,17 @@ TEST(FEditorTransactionManagerTests, ForgettingLevelPreservesUnrelatedUndoRedoAn
 	Previous->ClearDirty();
 	Material->ClearDirty();
 	Texture->ClearDirty();
-	const auto MaterialEdit = Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		MaterialValue, std::initializer_list{Material}));
+	const auto MaterialEdit = Durin::Tests::RecordTestEdit(*Manager, *Material, std::make_unique<FCountingTransaction>(
+		MaterialValue));
 	ASSERT_TRUE(MaterialEdit);
 	ASSERT_TRUE(Durin::Tests::SaveTransactionTestPackage(*Material));
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		LevelValue, std::initializer_list{Previous})));
-	const auto TextureEdit = Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		TextureValue, std::initializer_list{Texture}));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Previous, std::make_unique<FCountingTransaction>(
+		LevelValue)));
+	const auto TextureEdit = Durin::Tests::RecordTestEdit(*Manager, *Texture, std::make_unique<FCountingTransaction>(
+		TextureValue));
 	ASSERT_TRUE(TextureEdit);
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FPackageCountingTransaction>(
-		LevelValue, std::initializer_list{Previous})));
+	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Previous, std::make_unique<FCountingTransaction>(
+		LevelValue)));
 	ASSERT_TRUE(Manager->Undo());
 	ASSERT_TRUE(Manager->Undo());
 

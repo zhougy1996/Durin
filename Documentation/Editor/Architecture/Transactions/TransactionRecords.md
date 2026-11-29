@@ -4,7 +4,7 @@ Summary: Define whole-object and custom records, collector ownership, and replay
 
 Modules: CoreDObject, DurinEd
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-11-29
 
 ## Scope
 
@@ -20,25 +20,17 @@ run on the game thread under CoreDObject's synchronous collection contract.
 
 ## Custom Replay Results
 
-Undo calls Revert and Redo calls Apply on already-recorded commands. Both
-directions execute a swap change and install its inverse in the same record.
-The inverse supplies its own references, expiration, description and size.
-Affected-package checkpoints remain bound to the original edit. Declare any
-additional modified packages when recording the first swap change so they can be
-captured before replay. Any custom change reporting expiry through `HasExpired`
-makes its entire entry ineligible. During execution the buffer reports a change
-error or exception as a terminal fault. A domain
-error's recovery flag does not change the buffer's behavior.
-See [replay outcomes](Transactors.md#replay-outcomes).
+Each custom record retains one explicit target by exact identity. On replay,
+command changes receive that target in `Revert` or `Apply`. Swap changes
+receive it in `Execute` and replace the stored change with the returned inverse.
+The inverse supplies its own references, expiry, description and allocation size.
+An expired change makes the entire entry ineligible. An execution failure
+follows the buffer's [terminal fault contract](Transactors.md#replay-outcomes).
 
-Each custom record retains one explicit target by exact identity and passes it to
-the command during replay. Summaries, replay hooks and package effects use that
-target. A transaction can contain several records for different owners. Commands must
-report hard dependencies, modified packages, native owned allocations, and the
-module whose executable code/deleter they retain. Collector-only dependencies
-receive no object completion hooks. See
-[runtime transaction contracts](../../../Runtime/ObjectSystem/Transactions.md) for module
-ownership and the runtime boundary.
+Commands report hard dependencies, owned native allocations and the module
+whose executable code or deleter they retain. See
+[runtime participant ownership](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership)
+and [package dirty state](Transactors.md#package-dirty-state).
 
 ## Exact Participant Identity
 
@@ -90,14 +82,11 @@ retains only hard identities actually serialized by that transaction archive.
 Whole-object recording captures virtual Serialize, metadata and
 supplemental annotation before an edit. During recording, a membership set tracks captured objects by
 persistent identity.
-Nested scopes share this index. Custom commands index their
-explicit target by exact generation for `ContainsObject()` and suppress later
-whole-object capture for that target. An earlier baseline retains its position.
-The outermost End captures final state, including the pending-kill bit, and releases the index. Retained
-history uses the ordered records for replay, reference collection, membership
-queries and controlled replacement. Recorded property edits use virtual Modify. Interactive drafts remain property-editor values;
-there is no separate focused history, field locator, promotion or record-update
-API.
+Nested scopes share this index. The outermost End captures final state,
+including the pending-kill bit, and releases the index. Retained history uses
+the ordered records for replay, collection, membership queries and replacement.
+Property edits capture through virtual `Modify`. Interactive drafts belong to
+the property editor.
 
 The record's private editor `FSerializedObject` owns an `FDiffableObject` and
 annotation. This is distinct from CoreDObject's byte payload of the same name,

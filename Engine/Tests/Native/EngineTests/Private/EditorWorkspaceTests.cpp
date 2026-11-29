@@ -57,23 +57,11 @@ namespace
 	{
 	public:
 
-		explicit FAppliedPackageEdit(Durin::DPackage& InPackage)
-			: Package{&InPackage}
-		{
-		}
-
 		auto ToString() const -> std::string override { return "Edit Asset"; }
-		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override
-		{
-			return Package;
-		}
 		auto Revert(Durin::DObject*) -> void override
 		{}
 		auto Apply(Durin::DObject*) -> void override
 		{}
-
-	private:
-		std::array<Durin::DPackage*, 1> Package{};
 	};
 
 
@@ -150,10 +138,8 @@ TEST(FAssetEditorSessionTests, UndoToActivatedRevisionClearsDirtyState)
 	auto& Transactions = *Editor->GetTransactor();
 	{
 		Durin::FScopedTransaction Recording("Edit Asset");
-		ASSERT_TRUE(Asset->Modify(false));
-		Package->MarkDirty();
 		ASSERT_TRUE(Transactions.StoreUndo(Asset,
-			std::make_unique<FAppliedPackageEdit>(*Package)));
+			std::make_unique<FAppliedPackageEdit>()));
 	}
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(Documents.Undo());

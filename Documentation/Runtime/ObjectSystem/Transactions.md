@@ -4,7 +4,7 @@ Summary: Define runtime-neutral transaction capture, custom changes, exact objec
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-11-29
 
 ## Core Boundary
 
@@ -31,9 +31,8 @@ become unavailable. A command reporting expiry makes the entire history entry in
 Both recording interfaces require a live `DObject* Target` and reject null
 before appending a command. `Apply` and `Revert` receive a validated pointer.
 `HasExpired` can receive null when the recorded generation is unavailable.
-Each custom record binds one explicit data owner. Collector traversal declares
-additional lifetime dependencies. An edit spanning several owners can append
-one command per owner within the same transaction.
+See [participant ownership](#participant-ownership) for capture order and
+collector dependencies.
 
 `FTransactionContext` owns context/description strings. Its primary-object pointer
 is borrowed and must not outlive the retaining transaction or be dereferenced
@@ -224,17 +223,20 @@ root or attachment. This refresh never mutates the original snapshot.
 ## Participant Ownership
 
 Editor recording retains each command's explicit target by exact generation.
-Membership, object summaries, replay hooks and the package checkpoint use this target.
-Additional collector dependencies receive no completion hooks merely because the
-command retains them. An unavailable target fails validation before writes.
+Membership, object summaries, replay hooks and the
+[package checkpoint](../../Editor/Architecture/Transactions/Transactors.md#package-dirty-state)
+use this target. Collector-only dependencies remain eligible for ordinary
+capture. Retention alone does not trigger completion hooks. An unavailable
+target fails validation before writes.
 Logical default-graph resolution does not grant an opaque native command access
 to a recreated participant. Such commands require explicit checked replacement;
 otherwise their frozen participant expires before native replay.
 
-Commands and whole-object snapshots retain their recording order. Each explicit
-command target is visible to `ContainsObject()`. A command recorded first suppresses later `Modify()` capture for that target. To capture a baseline as well, call `Modify()` before the first write.
-Collector-only dependencies remain eligible for ordinary capture. Domains register an already-applied command
-through `StoreUndo(Target, Change)` and own the restoration of canceled previews.
+Commands and whole-object snapshots retain their recording order.
+`ContainsObject()` includes explicit command targets. A command recorded first
+suppresses later `Modify()` capture for that target. To also capture a baseline,
+call `Modify()` before the first write. Domains submit already-applied commands
+through `StoreUndo(Target, Change)` and restore their own canceled previews.
 
 `CoreTransactionContractTests` links only Core/CoreDObject and is registered in
 both editor and non-editor variants. It covers the runtime boundary independently

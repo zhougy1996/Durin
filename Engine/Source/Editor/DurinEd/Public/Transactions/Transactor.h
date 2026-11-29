@@ -168,7 +168,6 @@ namespace Durin
 				EPropertyChangeOrigin Origin) -> void;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-			DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 			DURINED_API auto IsOwnedByModule(std::string_view ModuleName) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
 			DURINED_API auto CaptureInverse() -> void;
@@ -183,7 +182,6 @@ namespace Durin
 			{
 				FPersistentObjectRef Target;
 				std::unique_ptr<FChange> Change;
-				FTransactionObjectReferenceSet DeclaredPackages;
 			};
 			std::variant<FWholeObjectData, FCommandRecord, FArrayData> Data;
 		};
@@ -244,7 +242,7 @@ namespace Durin
 		bool bNotifyingPreFinalize = false;
 		std::optional<std::string> FailureReason;
 		friend struct FTransBufferTestAccess;
-		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> uint64;
+		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void;
 		struct FObjectCapture
 		{
 			bool bWholeObject = false;
@@ -263,7 +261,7 @@ namespace Durin
 		auto SavePackage(DPackage* Package) -> void;
 		auto PreparePackageRecords() -> void;
 		auto GetCaptureIndex() -> FObjectIndex&;
-		auto AppendRecord(FObjectRecord&& Record) -> size_t;
+		auto AppendRecord(FObjectRecord&& Record) -> void;
 		std::unique_ptr<FObjectIndex> CaptureIndex;
 		DTransBuffer* RecordingOwner = nullptr;
 		FTransactionId Id = 0;
@@ -399,7 +397,6 @@ namespace Durin
 		auto CanAccessReplayHistory() const -> bool { return IsHistoryIdle() && !GUndo && !GIsTransacting; }
 		auto CanInspectReplayHistory() const -> bool
 		{ return CanAccessReplayHistory() || (Guard == EHistoryGuard::Notifying && !Pending && ActiveCount == 0); }
-		auto AppendCommandRecord(FTransaction::FObjectRecord&& Record) -> void;
 		auto ReleaseRecording() -> void;
 		bool CancelRecording(bool bRestore);
 		auto CheckThread() const -> void;

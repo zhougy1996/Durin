@@ -143,26 +143,21 @@ namespace
 		inline static std::function<void(Durin::DObject*)> DestructionObserver;
 		~FReinstancedValueCommand() override { if (DestructionObserver) DestructionObserver(Target.Resolve()); }
 		FReinstancedValueCommand(DTransactionRecordParticipant* Object, int32 InBefore, int32 InAfter, bool InSupport = true)
-			: Target(Durin::FPersistentObjectRef::FromKey(Durin::FObjectKey(Object))), Before(InBefore), After(InAfter), bSupport(InSupport), Packages{Object->GetPackage()} {}
+			: Target(Durin::FPersistentObjectRef::FromKey(Durin::FObjectKey(Object))), Before(InBefore), After(InAfter), bSupport(InSupport) {}
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override { return !Target.Resolve(); }
 		auto Apply(Durin::DObject* Owner) -> void override { static_cast<DTransactionRecordParticipant*>(Owner)->Value = After; }
 		auto Revert(Durin::DObject* Owner) -> void override { static_cast<DTransactionRecordParticipant*>(Owner)->Value = Before; }
 		auto ToString() const -> std::string override { return "Reinstanced native value"; }
-		auto GetAffectedPackages() const -> std::span<Durin::DPackage* const> override { return Packages; }
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
 			if (!bSupport) { std::as_const(Target).AddReferencedObjects(Collector); return; }
 			Target.AddReferencedObjects(Collector);
-			Durin::DObject* Package = Packages.front();
-			Collector.AddReferencedObject(Package);
-			Packages.front() = Durin::Cast<Durin::DPackage>(Package);
 		}
 		auto GetAllocatedSize() const -> size_t override { return sizeof(*this); }
 	private:
 		Durin::FPersistentObjectRef Target;
 		int32 Before, After;
 		bool bSupport;
-		std::array<Durin::DPackage*, 1> Packages;
 	};
 
 	class FTransactionReinstancingTests : public testing::Test
@@ -536,7 +531,7 @@ TEST_F(FTransactionReinstancingTests, ActorAnnotationRebindsTypedSceneCacheInPla
 	EXPECT_THROW(Annotation->CreateSnapshot(*BeforeActor), std::runtime_error);
 }
 
-TEST_F(FTransactionReinstancingTests, WritableCommandKeepsItsInstanceAndRebindsParticipantsAndPackages)
+TEST_F(FTransactionReinstancingTests, WritableCommandKeepsItsInstanceAndRebindsItsTarget)
 {
 	using namespace Durin;
 	ASSERT_EQ(Buffer->Begin("test", "Native command"), 0);

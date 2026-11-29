@@ -119,13 +119,8 @@ namespace Durin
 	}
 
 	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change)
-		: Data(FCommandRecord{FPersistentObjectRef::FromKey(FObjectKey(&Target)), std::move(Change), {}})
-	{
-		auto& Custom = std::get<FCommandRecord>(Data);
-		if (Custom.Change)
-			for (DPackage* Package : Custom.Change->GetAffectedPackages())
-				Custom.DeclaredPackages.Add(FPersistentObjectRef::FromKey(FObjectKey(Package)));
-	}
+		: Data(FCommandRecord{FPersistentObjectRef::FromKey(FObjectKey(&Target)), std::move(Change)})
+	{}
 
 	auto FTransaction::FObjectRecord::HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool
 	{
@@ -152,10 +147,7 @@ namespace Durin
 		if (!Command) return std::unexpected("A missing custom command cannot be reinstanced.");
 		FReinstancingReferenceCollector Collector(Map);
 		Custom.Target.AddReferencedObjects(Collector);
-		Custom.DeclaredPackages.AddReferencedObjects(Collector);
 		Command->AddReferencedObjects(Collector);
-		for (auto* Package : Command->GetAffectedPackages())
-			if (Map.Find(Package)) return std::unexpected("Command retained a replaced package.");
 		if (HasReplacementReferences(Map)) return std::unexpected("Command retained a replaced reference.");
 		return {};
 	}
@@ -214,17 +206,9 @@ namespace Durin
 				if (!Target) throw std::runtime_error("The custom transaction target is unavailable.");
 				if (Record.Change->GetChangeType() == FChange::EChangeStyle::InPlaceSwap)
 				{
-					const auto* TargetPackage = Target->GetPackage();
 					auto Inverse = Record.Change->Execute(Target);
 					if (!Inverse || Inverse->GetChangeType() != FChange::EChangeStyle::InPlaceSwap)
 						throw std::runtime_error("A swap change must return a non-null swap inverse.");
-					for (const auto* Package : Inverse->GetAffectedPackages())
-					{
-						if (Package && Package != TargetPackage
-							&& !std::ranges::contains(Record.DeclaredPackages.GetReferences(),
-								FPersistentObjectRef::FromKey(FObjectKey(Package))))
-							throw std::runtime_error("A swap inverse declared a package outside the recorded edit.");
-					}
 					Record.Change = std::move(Inverse);
 				}
 				else if (bBefore) Record.Change->Revert(Target);
@@ -241,7 +225,6 @@ namespace Durin
 			if constexpr (std::is_same_v<T, FCommandRecord>)
 			{
 				Record.Target.AddReferencedObjects(Collector);
-				Record.DeclaredPackages.AddReferencedObjects(Collector);
 				if (Record.Change) Record.Change->AddReferencedObjects(Collector);
 			}
 			else Record.AddReferencedObjects(Collector);
@@ -259,25 +242,10 @@ namespace Durin
 				if (Allocated > std::numeric_limits<size_t>::max()
 					- sizeof(FChange)) return false;
 				OutBytes = sizeof(FChange) + Allocated;
-				if (!AddSize(OutBytes, Record.Target.GetAllocatedSize())) return false;
-				size_t PackageBytes = 0;
-				if (!Record.DeclaredPackages.TryGetAllocatedSize(PackageBytes) || !AddSize(OutBytes, PackageBytes)) return false;
-				return true;
+				return AddSize(OutBytes, Record.Target.GetAllocatedSize());
 			}
 			else return Record.TryGetAllocatedSize(OutBytes);
 		}, Data);
-	}
-
-	auto FTransaction::FObjectRecord::GetAffectedPackages() const -> std::vector<DPackage*>
-	{
-		if (const auto* Object = std::get_if<FTransaction::FWholeObjectData>(&Data)) return Object->GetAffectedPackages();
-		std::vector<DPackage*> Packages;
-		if (auto* Object = GetTarget().Get())
-			if (auto* Package = Object->GetPackage()) Packages.push_back(Package);
-		if (const auto* Custom = std::get_if<FCommandRecord>(&Data))
-			for (const auto& Reference : Custom->DeclaredPackages.GetReferences())
-				if (auto* Package = Cast<DPackage>(Reference.Get()); Package && !std::ranges::contains(Packages, Package)) Packages.push_back(Package);
-		return Packages;
 	}
 
 	auto FTransaction::FObjectRecord::IsOwnedByModule(std::string_view ModuleName) const -> bool
@@ -373,7 +341,7 @@ namespace Durin
 		return *CaptureIndex;
 	}
 
-	auto FTransaction::AppendRecord(FTransaction::FObjectRecord&& Record) -> size_t
+	auto FTransaction::AppendRecord(FTransaction::FObjectRecord&& Record) -> void
 	{
 		auto& Index = GetCaptureIndex();
 		try
@@ -387,14 +355,13 @@ namespace Durin
 			CaptureIndex.reset();
 			throw;
 		}
-		return Records.size();
 	}
 
-	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> uint64
+	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void
 	{
-		if (bBusy || bFinalized) return 0;
+		if (bBusy || bFinalized) return;
 		const TGuardValue BusyScope(bBusy, true);
-		return AppendRecord(FTransaction::FObjectRecord(Target, std::move(Change)));
+		AppendRecord(FTransaction::FObjectRecord(Target, std::move(Change)));
 	}
 
 	auto FTransaction::FindCapture(const DObject* Object) const -> FObjectCapture
@@ -777,9 +744,9 @@ namespace Durin
 			if (auto* Object = Record.GetTarget().Get())
 				if (auto* Package = Object->GetPackage(); Package && !std::ranges::contains(Packages, Package))
 					Packages.push_back(Package);
-			for (DPackage* Package : Record.GetAffectedPackages())
-				if (Package && !std::ranges::contains(Packages, Package))
-					Packages.push_back(Package);
+			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
+				for (DPackage* Package : Whole->GetAffectedPackages())
+					if (!std::ranges::contains(Packages, Package)) Packages.push_back(Package);
 		}
 		return Packages;
 	}
@@ -1008,13 +975,6 @@ namespace Durin
 	}
 	auto DTransBuffer::SetPrimaryUndoObject(DObject* Object) -> void
 	{ if (CanTransact() && Pending) Pending->SetPrimaryObject(Object); }
-	auto DTransBuffer::AppendCommandRecord(FTransaction::FObjectRecord&& Record) -> void
-	{
-		for (DPackage* Package : Record.GetAffectedPackages())
-			Pending->SavePackage(Package);
-		Pending->AppendRecord(std::move(Record));
-	}
-
 	auto DTransBuffer::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change, std::string* OutError) -> bool
 	try
 	{
@@ -1023,9 +983,11 @@ namespace Durin
 		if (!IsValid(Target)) return FailWithReason(OutError, "The custom transaction target is unavailable.");
 		if (!Change) return FailWithReason(OutError, "The custom transaction change is unavailable.");
 		const TGuardValue BusyScope(Pending->bBusy, true);
-		// Native package callbacks may throw after mutating the model.
-		FTransaction::FObjectRecord Record(*Target, std::move(Change));
-		try { AppendCommandRecord(std::move(Record)); }
+		try
+		{
+			Pending->SavePackage(Target->GetPackage());
+			Pending->AppendRecord(FTransaction::FObjectRecord(*Target, std::move(Change)));
+		}
 		catch (const std::bad_alloc&) { return FailWithReason(OutError, "Could not allocate the custom transaction record."); }
 		catch (const std::length_error&) { return FailWithReason(OutError, "The custom record exceeds transaction capacity."); }
 		return true;

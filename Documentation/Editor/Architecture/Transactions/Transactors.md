@@ -4,7 +4,7 @@ Summary: Define UE-shaped native recording, synchronous Undo/Redo, package dirty
 
 Modules: Core, CoreDObject, Engine, DurinEd
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-11-29
 
 ## Service Ownership
 
@@ -83,29 +83,18 @@ set or clear it. Templates are excluded from ordinary editor property/script
 editing; native default-graph transactions have explicit
 [runtime admission](../../../Runtime/ObjectSystem/Transactions.md#coredobject-boundary).
 
-`FTransaction` owns first-before capture and deduplicates objects across every
-nested action. Final-after capture happens at outermost End, so 0, outer write 1,
-inner write 2, outer write 3 replays as Undo 0 / Redo 3. Property editing and
-explicit whole-object recording use that same first-before baseline. AActor overrides Modify to include its native root
-component, following the pinned Actor.cpp traversal. A failed capture of either eligible object invalidates the recording. Generated roots are rebuilt by construction. Direct references to Generated objects are excluded from
-automatic capture. Derived component membership, reverse attachment lists, and
-world-transform caches are NonTransactional and rebuilt by replay hooks.
-Final capture includes reflected Transient fields;
-`NonTransactional` and Deprecated fields are excluded, including reflected
-fields inside struct payloads. Transaction archives carry their own filtering
-mode through capture and restore. Transaction participation
-and persistence exclusion are independent policies.
+`FTransaction` captures one initial whole-object baseline per object across
+nested scopes. Outermost End captures the final state. Both captures use virtual
+`Serialize`. Save traversals also serve schema checks and inverse capture, so
+serializers must keep them free of domain mutations. See
+[snapshot filtering](TransactionRecords.md#transaction-snapshot-filtering) and
+[whole-object records](TransactionRecords.md#whole-object-records).
 
-General capture calls virtual Serialize once for the initial state and once at
-finalization; repeated Modify does not duplicate the object record. Replay also
-uses save traversals for schema checks and inverse capture, so serializers must
-keep saving free of domain mutations. Each object has one canonical whole-object
-replay owner; there is no focused undo or promotion path. [Transaction records](TransactionRecords.md) defines inverse capture and replay failure behavior.
-
-`Modify(false)` requests capture without directly marking the package dirty.
-A committed edit marks its affected packages dirty at outermost End.
-The default `Modify()` also requests package dirtiness, even outside a recording.
-An unchanged or canceled default call can therefore leave a dirty package without a history entry.
+`AActor::Modify` also captures its native root component. Failure to capture
+either eligible object invalidates the recording. Construction rebuilds
+generated roots. Automatic capture excludes direct references to Generated
+objects. Replay hooks rebuild derived membership, reverse attachment lists and
+world-transform caches.
 
 ## Structural History And Barriers
 
@@ -226,17 +215,10 @@ During capture and object-event dispatch, Begin, End, Cancel, capture, record ch
 and operation closure cannot invalidate the in-flight records. Modify still reports
 existing membership and may mark a package dirty; it is not an edit veto.
 
-Domains call `StoreUndo(Target, Change)` after applying the edit. The record
-retains the explicit target for membership, notification and package tracking,
-and passes the resolved target to `Apply`, `Revert` and `HasExpired`.
-
-A command recorded first claims capture for its target.
-A later `Modify()` on that participant adds no baseline, so the command must cover
-the edits that need replay. Collector-only dependencies remain eligible for capture.
-To combine a whole-object baseline with a command, call `Modify()` before the first
-write, then append the command. Undo reverts the command before loading the snapshot.
-Redo loads the snapshot before applying the command. Commands that also write a
-snapshotted field must restore explicit endpoints.
+For a [mixed snapshot and command](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership),
+Undo reverts the command before loading the snapshot. Redo loads the snapshot
+before applying the command. If the command also writes a snapshotted field, it
+must restore explicit endpoints.
 
 Finalize uses the first recorded entry for each object's event data. Undo and Redo
 use the last entry visited in their respective traversal. With a snapshot followed
@@ -244,16 +226,11 @@ by one command, Finalize and Undo use the snapshot. Redo selects the command and
 runs the completion hook without a field-diff event. Command-only participants
 receive one pre- and post-undo hook per replay in either direction.
 
-Open the owning scope before a synchronous domain edit. `StoreUndo` appends to
-the active recording, including a nested recording, and rejects idle or foreign
-buffers. The scope owner controls finalization. Viewport transform drags open a recording on press and
-call `Modify()` on the component before each preview write. The transaction captures its whole-object baseline once. Interactive material parameter edits
-open or join a scope when the user commits their preview.
-
-During admission, command package enumeration excludes reentrant
-recording changes. A metadata exception returns a failed submission and leaves
-the owner's recording and retained history intact. The caller owns any write
-performed before admission.
+Open the owning scope before a synchronous domain edit. After applying the edit,
+`StoreUndo` appends to the active recording and rejects idle or foreign buffers.
+The caller owns any write made before a rejected submission. Viewport transforms
+record from press and capture before preview writes. Interactive material
+parameters record at preview commit.
 
 The editor host admits replay while its editor World is open, stopped and
 outside Play. Standalone buffers have no host World. Domain owners define the
@@ -304,9 +281,15 @@ Queue observers use `OnUndoBufferChanged`.
 
 ## Package Dirty State
 
-The transaction records each affected package's dirty bit and save count on its
-first capture. The outermost commit marks affected packages dirty. The primary
-context alone does not make its package dirty.
+The transaction records each affected asset package's dirty bit and save count
+at first capture. `StoreUndo` registers the target object's package before
+appending the record. For a cross-package command, record each affected owner
+in the same scope. Whole-object records also track the packages in historical
+snapshots. The outermost commit marks the affected packages dirty.
+
+`Modify(false)` requests capture without directly marking the package dirty.
+`Modify()` also requests dirtiness outside a recording. An unchanged or
+canceled edit can therefore leave a dirty package without a history entry.
 
 During buffer Undo/Redo, `GIsTransacting` suppresses `DObject::MarkPackageDirty()`
 through expiry checks, object callbacks and successful completion notifications.
