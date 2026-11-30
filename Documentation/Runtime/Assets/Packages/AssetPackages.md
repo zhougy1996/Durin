@@ -564,9 +564,8 @@ Indexed containers retain child visitation masks because the Archive API permits
 indexed traversal rather than requiring a sequential formatter cursor.
 
 Synchronous `SavePackage` returns `bool`. Callers that need diagnostics or commit
-effects use `SavePackageDetailed`, which returns `FAssetWriteResult` by value.
-`FAssetWriteResult` remains the completion report for asynchronous persistence and
-mutations; `FAssetBatchSaveResult` additionally owns batch progress. The report
+effects use `SavePackageDetailed`, which returns `FSavePackageResult` by value.
+Asynchronous saves return the same result. `FAssetBatchSaveResult` also records batch progress. The report
 stores only optional owning `Error` and independent `Effect`. Absence of an error
 means success; an error with an empty message still means failure. There is no
 separate write-error enumeration, cached message, or duplicate cause. Success
@@ -603,7 +602,7 @@ retains only its diagnostic; the completion owner constructs the write report. T
 failures crossing the encoding interface retain their original owning error,
 without a cached formatted-message copy.
 
-Asynchronous callers retain `Tasks::TTask<FAssetWriteResult>` from
+Asynchronous callers retain `Tasks::TTask<FSavePackageResult>` from
 `SavePackageAsync(Package, Args, IsCancellationRequested)`; its result reports
 final persistence and Registry disposition. Admission rejection returns a valid
 completed task carrying the original error through the same result channel. See

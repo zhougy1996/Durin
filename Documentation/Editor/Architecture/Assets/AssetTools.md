@@ -172,7 +172,11 @@ use `FAssetDeleteModel`; object counts describe retired selected objects, while
 folder counts describe removed selected folders, matching UE's parameter/result
 roles; recursive descendant effects remain private facts. `DoDelete` reports acceptance
 of an action, independently of persistence success and the deleted-object count.
-A failed or completed attempt cannot run again. Diagnostics retain write failures.
+The public `FDeleteItemsResult` contains both counts. The private physical
+callback records paths it removed or could no longer verify after removal.
+The coordinator uses these paths on failure to fence stale catalog entries.
+It reports a pending Registry update when physical removal completed and catalog
+publication failed. A rejected repeat attempt preserves the affected paths.
 
 `DeleteObjects` delegates to `DeleteItems`, matching UE's entrypoint roles.
 ObjectTools shares model scanning, confirmation and object execution with

@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
+#include "Asset/SavePackageResult.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageSaveOverrides.h"
@@ -49,14 +50,14 @@ namespace Durin
 	};
 
 	// Applies to one ordinary package save. Catalog publication may still need reconciliation.
-	inline auto IsPackageSaveCommitted(const FAssetWriteResult& Result) -> bool
+	inline auto IsPackageSaveCommitted(const FSavePackageResult& Result) -> bool
 	{
-		return Result.Succeeded() || Result.Effect == EAssetWriteEffect::ContentCommittedProjectionPending;
+		return Result.Succeeded() || Result.Effect == ESavePackageEffect::ContentCommittedProjectionPending;
 	}
 
 	// Every admission outcome is returned through the task, including immediate rejection.
 	ENGINE_API auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args = {},
-		std::function<bool()> IsCancellationRequested = {}) -> Tasks::TTask<FAssetWriteResult>;
+		std::function<bool()> IsCancellationRequested = {}) -> Tasks::TTask<FSavePackageResult>;
 
 	ENGINE_API auto SerializeAssetPackageBytes(
 		DPackage* Package,
@@ -71,7 +72,7 @@ namespace Durin
 	) -> ObjectPackage::FPackageWriterResult;
 	struct FAssetBatchSaveResult
 	{
-		FAssetWriteResult Result;
+		FSavePackageResult Result;
 		std::vector<FPackagePath> SavedPackages;
 		FPackagePath FailedPackage;
 		auto Succeeded() const -> bool { return Result.Succeeded(); }
@@ -83,7 +84,7 @@ namespace Durin
 		std::span<DPackage* const> Packages,
 		const FAssetPackageSaveArgs& Args = {}
 	) -> FAssetBatchSaveResult;
-	ENGINE_API auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> FAssetWriteResult;
+	ENGINE_API auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> FSavePackageResult;
 	ENGINE_API auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> bool;
 	ENGINE_API auto AdmitAssetPackageToCatalog(
 		const FPackagePath& Path

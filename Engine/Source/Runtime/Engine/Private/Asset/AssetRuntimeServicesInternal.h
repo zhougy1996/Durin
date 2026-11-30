@@ -117,7 +117,7 @@ namespace Durin
 		{
 		}
 
-		auto SavePackage(DPackage* Package, EAssetPackageSaveMode Mode) -> FAssetWriteResult;
+		auto SavePackage(DPackage* Package, EAssetPackageSaveMode Mode) -> FSavePackageResult;
 		auto SavePackages(
 			std::span<DPackage* const> Packages,
 			const FAssetPackageSaveArgs& Options) -> FAssetBatchSaveResult;

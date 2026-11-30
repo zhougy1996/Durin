@@ -84,7 +84,7 @@ namespace Durin
 	auto AssetToolsPrivate::FAssetRenameManager::SaveRenamed(DObject* Asset) -> bool
 	{
 		auto* Package = Asset->GetPackage();
-		FAssetWriteResult Result;
+		FSavePackageResult Result;
 		if (Package->IsDirty() || Package->IsNewlyCreated() || IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity()))
 			Result = SavePackageDetailed(Package);
 		if (!Result)
@@ -275,7 +275,7 @@ namespace Durin
 			if (!Fixed.Result)
 			{
 				Success = false;
-				Reject(Fixed.Result.Error ? Fixed.Result.Error->ToString() : "Reference store update failed; the old alias remains valid.");
+				Reject(Fixed.Result.error().ToString());
 				for (const auto& Backup : Fixed.BackupLocations) FFeedbackContext::Get().Warning("Recovery backup: " + Backup.generic_string());
 			}
 		}
@@ -431,7 +431,7 @@ namespace Durin
 		}
 		const auto Result = FixupPackageAliases(Paths, Mode == ERedirectFixupMode::DeleteFixedUpRedirectors
 			? EPackageAliasFixupMode::RewriteAndDelete : EPackageAliasFixupMode::RewriteOnly, &Facts);
-		if (!Result.Result) FFeedbackContext::Get().Error(Result.Result.Error ? Result.Result.Error->ToString() : "Redirector fix-up failed.");
+		if (!Result.Result) FFeedbackContext::Get().Error(Result.Result.error().ToString());
 		for (const auto& Backup : Result.BackupLocations) FFeedbackContext::Get().Warning("Recovery backup: " + Backup.generic_string());
 	}
 	auto AssetToolsPrivate::FAssetRenameManager::FixupReferencers(std::span<DAssetRedirector* const> Objects, ERedirectFixupMode Mode) const -> void

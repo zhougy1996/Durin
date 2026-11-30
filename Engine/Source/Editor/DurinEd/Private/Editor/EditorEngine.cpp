@@ -444,7 +444,7 @@ namespace Durin
 		if (!Write)
 		{
 			Error = Write.Error ? Write.Error->ToString() : "The new level package could not be saved.";
-			if (Write.Effect == EAssetWriteEffect::None) MarkObjectHierarchyAsGarbage(Package.Get());
+			if (Write.Effect == ESavePackageEffect::None) MarkObjectHierarchyAsGarbage(Package.Get());
 			return false;
 		}
 

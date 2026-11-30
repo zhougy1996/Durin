@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/SavePackageResult.h"
 
 #include "DurinEdAPI.h"
 
@@ -48,7 +48,7 @@ namespace Durin
 		std::shared_ptr<const IFactoryErrorDetail> FactoryCause;
 		// Absent unless successful reimport was followed by an explicit save request.
 		// Saving never changes Status, Message or FactoryCause.
-		std::optional<FAssetWriteResult> SaveResult;
+		std::optional<FSavePackageResult> SaveResult;
 
 		auto Succeeded() const -> bool
 		{

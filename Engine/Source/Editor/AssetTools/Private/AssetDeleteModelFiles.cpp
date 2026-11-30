@@ -691,20 +691,19 @@ namespace Durin::AssetToolsPrivate
 		return true;
 	}
 
-	auto FFileDeletionState::DeletePhysicalRoots(std::vector<std::filesystem::path>& RemovedPaths) -> FAssetWriteResult
+	auto FFileDeletionState::DeletePhysicalRoots(std::vector<std::filesystem::path>& AffectedPaths) -> std::expected<void, UnifiedError::FError>
 	{
 		Started = true;
-		FAssetWriteResult Status;
-		bool bUncertain = false;
+		std::expected<void, UnifiedError::FError> Status;
 		auto Fail = [&](UnifiedError::FError Error) {
-			if (!Status.Error) Status.Error = std::move(Error);
+			if (Status) Status = std::unexpected(std::move(Error));
 			else
 			{
-				Status.Error->PushContext("additional failure domain", Error.GetDomain())
+				Status.error().PushContext("additional failure domain", Error.GetDomain())
 					.PushContext("additional failure code", Error.GetCode())
 					.PushContext("additional failure message", Error.GetMessage());
 				for (const auto& Context : Error.GetContexts())
-					Status.Error->PushContext("additional " + Context.Key, Context.Value);
+					Status.error().PushContext("additional " + Context.Key, Context.Value);
 			}
 		};
 		auto Entries = Snapshot.Entries;
@@ -725,7 +724,7 @@ namespace Durin::AssetToolsPrivate
 			if (Hooks.CanExecuteEffect && !Hooks.CanExecuteEffect()) Effects.bStopped = true;
 			if (DeleteAssets && AssetOperation.GetRegistryRevision() != GetAssetCatalogRevision()) Effects.bStopped = true;
 			if (Effects.bCancelled || Effects.bStopped)
-			{ Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, "Deletion stopped before this effect."); if (!Status.Error) Fail(UnifiedError::FError{Effects.bCancelled ? AssetWriteErrors::Cancelled : AssetWriteErrors::StaleData, "Deletion stopped before this effect."}); continue; }
+			{ Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, "Deletion stopped before this effect."); if (Status) Fail(UnifiedError::FError{Effects.bCancelled ? AssetWriteErrors::Cancelled : AssetWriteErrors::StaleData, "Deletion stopped before this effect."}); continue; }
 			if (Entry.Kind == EFileDeletionEntryKind::ManagedCompanion)
 			{
 				const bool OwnerSurvives = std::ranges::any_of(AssetOperation.GetEntries(), [&](const auto& Asset) {
@@ -739,7 +738,7 @@ namespace Durin::AssetToolsPrivate
 			const bool Invalid = !Mount || !Mount.Mount->bContentWritable
 				|| FindReparsePointInPath(Mount.Mount->GetContentDir(), Entry.PhysicalPath, Reparse, Ec) || Ec;
 			if (Ec && Ec != std::errc::no_such_file_or_directory && Ec != std::errc::not_a_directory)
-			{ Fail(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Entry.PhysicalPath).generic_string()), Ec})); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.Error->ToString()); continue; }
+			{ Fail(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Entry.PhysicalPath).generic_string()), Ec})); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.error().ToString()); continue; }
 			const auto Current = std::filesystem::symlink_status(Entry.PhysicalPath, Ec);
 			if (!DeleteAssets && Entry.Kind == EFileDeletionEntryKind::Directory && (Ec == std::errc::no_such_file_or_directory || Current.type() == std::filesystem::file_type::not_found)) { Effects.bNoChanges = true; continue; }
 			if (!DeleteAssets && Entry.Kind == EFileDeletionEntryKind::OrdinaryFile)
@@ -752,13 +751,13 @@ namespace Durin::AssetToolsPrivate
 				{ Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, "File ownership changed before deletion."); Effects.bStopped = true; Fail(UnifiedError::FError{AssetWriteErrors::StaleData, "File ownership changed."}); continue; }
 			}
 			if (Ec && Ec != std::errc::no_such_file_or_directory && Ec != std::errc::not_a_directory)
-			{ Fail(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Entry.PhysicalPath).generic_string()), Ec})); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.Error->ToString()); continue; }
+			{ Fail(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Entry.PhysicalPath).generic_string()), Ec})); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.error().ToString()); continue; }
 			bool Changed = Invalid || Ec || std::filesystem::is_symlink(Current) || !std::filesystem::exists(Current);
 			if (!Changed && Entry.Kind != EFileDeletionEntryKind::Directory)
 			{
 				const auto Identity = FFileHelper::HashFileXx128(Entry.PhysicalPath);
 				if (!Identity)
-				{ Fail(ToError(Identity.error())); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.Error->ToString()); continue; }
+				{ Fail(ToError(Identity.error())); Effects.bStopped = true; Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Unattempted, Status.error().ToString()); continue; }
 				Changed = *Identity != Entry.ByteIdentity;
 			}
 			if (Changed)
@@ -769,6 +768,7 @@ namespace Durin::AssetToolsPrivate
 			if (Gone)
 			{
 				Removed.insert(Entry.PhysicalPath);
+				AffectedPaths.emplace_back(Entry.PhysicalPath);
 				Effects.Add(Entry.PhysicalPath, EFileDeletionEffectStatus::Committed);
 			}
 			if (Error || !Gone)
@@ -779,18 +779,16 @@ namespace Durin::AssetToolsPrivate
 				else if (Ec) Fail(ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Entry.PhysicalPath).generic_string()), Ec}));
 				else Fail(UnifiedError::FError{AssetWriteErrors::IoError, Message});
 				if (Ec && Ec != std::errc::no_such_file_or_directory)
-				{ bUncertain = true; Effects.bStopped = true; Effects.Effects.back().RecoveryLocations.push_back(Entry.PhysicalPath); }
+				{ AffectedPaths.emplace_back(Entry.PhysicalPath); Effects.bStopped = true; Effects.Effects.back().RecoveryLocations.push_back(Entry.PhysicalPath); }
 			}
 		}
-		RemovedPaths.clear();
 		for (const auto& Entry : Snapshot.Entries)
 		{
 			std::error_code Error;
 			const auto State = std::filesystem::symlink_status(Entry.PhysicalPath, Error);
-			if ((!Error || Error == std::errc::no_such_file_or_directory) && State.type() == std::filesystem::file_type::not_found) RemovedPaths.push_back(Normalize(Entry.PhysicalPath));
+			if (!Removed.contains(Entry.PhysicalPath) && (!Error || Error == std::errc::no_such_file_or_directory)
+				&& State.type() == std::filesystem::file_type::not_found) AffectedPaths.push_back(Normalize(Entry.PhysicalPath));
 		}
-		if (Status.Error) Status.Effect = bUncertain ? EAssetWriteEffect::ContentUncertain
-			: Removed.empty() ? EAssetWriteEffect::None : EAssetWriteEffect::PartiallyWritten;
 		return Status;
 	}
 
@@ -817,15 +815,15 @@ namespace Durin::AssetToolsPrivate
 			FAssetDeletionFileIdentities Identities;
 			if (!ValidatePhysicalState(Identities, PeerScopeValidated, &Result.Error)) return false;
 			std::vector<std::filesystem::path> Removed;
-			Result = DeletePhysicalRoots(Removed);
+			if (auto Deleted = DeletePhysicalRoots(Removed); !Deleted) Result.Error = std::move(Deleted.error());
 			return bool(Result);
 		}
 		Result = AssetOperation.Delete({
-			.Delete = [this](auto& RemovedPaths) { return DeletePhysicalRoots(RemovedPaths); },
+			.Delete = [this](auto& AffectedPaths) { return DeletePhysicalRoots(AffectedPaths); },
 			.ValidateFiles = [this](FAssetDeletionFileIdentities& Identities, std::optional<UnifiedError::FError>* OutError) {
 				return ValidatePhysicalState(Identities, false, OutError);
 			}});
-		return Result.Succeeded();
+		return bool(Result);
 	}
 	auto FFileDeletionState::DoDelete() -> bool
 	{
@@ -871,8 +869,8 @@ namespace Durin::AssetToolsPrivate
 			if (Effect.Status == EFileDeletionEffectStatus::Failed && !Effect.Diagnostic.empty()) Report(ELogLevel::Error, Effect.Diagnostic);
 			for (const auto& Path : Effect.RecoveryLocations) Report(ELogLevel::Warn, "Recovery location: " + Path);
 		}
-		if (!Result && Result.Error && std::ranges::none_of(Effects.Effects, [&](const auto& Effect) { return Effect.Status == EFileDeletionEffectStatus::Failed && Effect.Diagnostic == Result.Error->GetMessage(); }))
-			Report(Result.Effect == EAssetWriteEffect::ContentCommittedProjectionPending ? ELogLevel::Warn : ELogLevel::Error, Result.Error->ToString());
+		if (Result.Error && std::ranges::none_of(Effects.Effects, [&](const auto& Effect) { return Effect.Status == EFileDeletionEffectStatus::Failed && Effect.Diagnostic == Result.Error->GetMessage(); }))
+			Report(Result.bRegistryUpdatePending ? ELogLevel::Warn : ELogLevel::Error, Result.Error->ToString());
 		NotifyContentMutation(Policy, std::move(Changes));
 		return Started;
 	}

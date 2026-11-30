@@ -4,7 +4,7 @@
 #include "AssetToolsAPI.h"
 #include "DObject/AssetPath.h"
 
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 
 namespace Durin
@@ -12,7 +12,7 @@ namespace Durin
 	// Snapshot of private byte-transform evidence for native characterization only.
 	struct FPackageMutationTestResult
 	{
-		FAssetWriteResult Result;
+		std::expected<void, UnifiedError::FError> Result;
 		std::vector<std::filesystem::path> AffectedFiles;
 		std::vector<std::filesystem::path> BackupLocations;
 	};

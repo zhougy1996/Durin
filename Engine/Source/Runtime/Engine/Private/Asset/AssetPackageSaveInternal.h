@@ -35,7 +35,7 @@ namespace Durin::AssetPrivate
 	auto BuildSavedAssetMetadata(const FAssetPackageHeader& Header,
 		const std::filesystem::path& Destination, uintmax_t FileSize,
 		std::filesystem::file_time_type LastWriteTime) -> FPackageData;
-	auto ToAssetWriteResult(FPackageWriteResult Result) -> FAssetWriteResult;
+	auto ToSavePackageResult(FPackageWriteResult Result) -> FSavePackageResult;
 
 	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
 
@@ -43,5 +43,5 @@ namespace Durin::AssetPrivate
 	// then owns Registry publication, compensation, revision acknowledgement and finalization.
 	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,
 		const FPackageSaveCommitContext& Context,
-		const FAssetRegistryPublication& Expected) -> FAssetWriteResult;
+		const FAssetRegistryPublication& Expected) -> FSavePackageResult;
 }

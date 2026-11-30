@@ -512,8 +512,7 @@ There is no Browser last-result cache or executable confirmation handle.
 If physical removal completes but Registry publication fails, the data source
 reports a warning and committed removals plus failed projection in partial-result
 facts. The File source reconciles mounted packages during background discovery.
-Explicit Refresh also retries catalog discovery. The Panel
-never inspects `EAssetWriteEffect`, parses diagnostic prefixes or repeats I/O.
+Explicit Refresh also retries catalog discovery. The Panel refreshes from content-change notifications.
 
 ## Related Documentation
 

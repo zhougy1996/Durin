@@ -3,7 +3,7 @@
 #include "Misc/FileHelper.h"
 #include "HAL/PlatformFile.h"
 #include "Misc/FileTime.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 namespace Durin::AssetToolsPrivate
 {

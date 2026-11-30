@@ -3,7 +3,7 @@
 #include "Misc/ContentMountPaths.h"
 #include "Misc/ContentFilesystem.h"
 #include "HAL/PlatformFile.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 #include "AssetRegistry/ContentChangeScopes.h"
 
 namespace Durin::ContentStorage

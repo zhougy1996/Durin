@@ -225,7 +225,7 @@ TEST(FAssetPlacementTests, RedirectorDispatchesWithDestinationMetadata)
 	ASSERT_TRUE(Write) << Write.Error->ToString();
 	DAssetRedirector* Redirector = nullptr;
 	const auto Created = Testing::CreateAssetRedirectorForTests(Alias, Target, Redirector);
-	ASSERT_TRUE(Created) << Created.Error->ToString();
+	ASSERT_TRUE(Created) << Created.error().ToString();
 	const auto RedirectorWrite = SavePackageDetailed(Redirector->GetPackage());
 	ASSERT_TRUE(RedirectorWrite) << RedirectorWrite.Error->ToString();
 	const auto AliasData = FindAssetExact(Testing::MakePackageLeafAssetObjectPathForTests(Alias).GetAssetPath());

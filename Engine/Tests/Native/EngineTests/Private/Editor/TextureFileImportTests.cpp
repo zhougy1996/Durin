@@ -257,7 +257,7 @@ namespace
 			Texture->SetPlatformData(std::move(Platform));
 			return Texture;
 		}
-		auto FinishSave(Tasks::TTask<FAssetWriteResult>& Save) -> FAssetWriteResult
+		auto FinishSave(Tasks::TTask<FSavePackageResult>& Save) -> FSavePackageResult
 		{
 			EXPECT_TRUE(DPackage::DrainAsyncSaves());
 			if (!Save.IsValid() || !Save.IsCompleted()) return {.Error = Durin::UnifiedError::FError{AssetWriteErrors::IoError, "Task execution failed."}};
@@ -360,7 +360,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveCapturesFaultOwnershipBeforeScopeEnds)
 	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
 	auto Owner = std::make_shared<std::string>("owned fault");
 	const std::weak_ptr<std::string> WeakOwner = Owner;
-	Tasks::TTask<FAssetWriteResult> Save;
+	Tasks::TTask<FSavePackageResult> Save;
 	{
 		Durin::Testing::FScopedPackageSaveFault Fault([Owner](auto Phase, size_t) {
 			return *Owner == "owned fault" && Phase == Durin::Testing::EPackageSaveFaultPoint::PublishPackage;
@@ -373,7 +373,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveCapturesFaultOwnershipBeforeScopeEnds)
 	DPackage::WaitForAsyncFileWrites();
 	const auto Failed = FinishSave(Save);
 	EXPECT_TRUE(Failed.Error && Failed.Error->Is(AssetWriteErrors::IoError));
-	EXPECT_EQ(Failed.Effect, EAssetWriteEffect::None);
+	EXPECT_EQ(Failed.Effect, ESavePackageEffect::None);
 	EXPECT_TRUE(SavePackage(Texture->GetPackage()));
 }
 
@@ -402,7 +402,7 @@ TEST_F(FTextureImportQueueTests, SavePathsRejectUnsupportedVersionBeforeStaging)
 		ASSERT_TRUE(Failure.Error);
 		EXPECT_TRUE(Failure.Error->Is(PackageReadErrors::UnsupportedVersion)) << Failure.Error->ToString();
 	}
-	FAssetWriteResult Admission;
+	FSavePackageResult Admission;
 	auto Save = SavePackageAsync((Package));
 	ASSERT_TRUE(Save.IsCompleted());
 	Admission = Save.GetResult();
@@ -436,7 +436,7 @@ TEST_F(FTextureImportQueueTests, SaveTransactionsIgnoreUnownedStagingAndBackups)
 		const FByteBuffer UnownedBytes(3, std::byte{0x7f});
 		for (const auto& File : Leftovers) ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnownedBytes, File));
 		Package->MarkDirty();
-		FAssetWriteResult Result;
+		FSavePackageResult Result;
 		if (Mode == 0) Result = SavePackageDetailed(Package);
 		else if (Mode == 1)
 		{
@@ -582,7 +582,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveDistinguishesPrecommitFailureFromCommi
 		if (Failure == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry)
 		{
 			EXPECT_NE(BeforePackage, AfterPackage);
-			EXPECT_EQ(Save.GetResult().Effect, EAssetWriteEffect::ContentCommittedProjectionPending);
+			EXPECT_EQ(Save.GetResult().Effect, ESavePackageEffect::ContentCommittedProjectionPending);
 			ASSERT_TRUE(SavePackage(Texture->GetPackage()));
 			EXPECT_FALSE(IsAssetRegistryProjectionFenced(Texture->GetPackage()->GetPackagePathIdentity()));
 		}
@@ -605,7 +605,7 @@ TEST_F(FTextureImportQueueTests, SaveTaskReportsProjectionFailureAndShutdownDrai
 	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
 	auto* Package = Texture->GetPackage();
 	const auto Path = Package->GetPackagePathIdentity();
-	Tasks::TTask<FAssetWriteResult> Save;
+	Tasks::TTask<FSavePackageResult> Save;
 	{
 		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) {
 			return Phase == Testing::EPackageSaveFaultPoint::PublishRegistry;
@@ -614,7 +614,7 @@ TEST_F(FTextureImportQueueTests, SaveTaskReportsProjectionFailureAndShutdownDrai
 	}
 	ASSERT_TRUE(Save.IsValid());
 	DPackage::WaitForAsyncFileWrites();
-	EXPECT_EQ(FinishSave(Save).Effect, EAssetWriteEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(FinishSave(Save).Effect, ESavePackageEffect::ContentCommittedProjectionPending);
 	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
 
 	auto Retry = SavePackageAsync(Package);
@@ -923,7 +923,7 @@ TEST_F(FTextureImportQueueTests, AsyncCapacityRejectionPreservesBusyIdentityInCo
 	const auto& Report = Rejected.GetResult();
 	ASSERT_TRUE(Report.Error);
 	EXPECT_TRUE(Report.Error->Is(PackageSaveErrors::Busy));
-	EXPECT_EQ(Report.Effect, EAssetWriteEffect::None);
+	EXPECT_EQ(Report.Effect, ESavePackageEffect::None);
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
 }

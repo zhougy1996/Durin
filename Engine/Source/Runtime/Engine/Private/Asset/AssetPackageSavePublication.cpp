@@ -34,18 +34,18 @@ namespace Durin::AssetPrivate
 			.LastWriteTimeTicks = FileTime::ToStableTicks(LastWriteTime)};
 	}
 
-	auto ToAssetWriteResult(FPackageWriteResult Result) -> FAssetWriteResult
+	auto ToSavePackageResult(FPackageWriteResult Result) -> FSavePackageResult
 	{
-		FAssetWriteResult Out{.Error = std::move(Result.Error)};
+		FSavePackageResult Out{.Error = std::move(Result.Error)};
 		// File diagnostics remain owned by the physical package writer.
 		if (!Result)
 			for (const auto& File : Result.AffectedFiles)
 				DURIN_ERROR("Affected package file: {}", File.string());
 		if (Result.State == EPackageWriteState::PartiallyWritten)
-			Out.Effect = EAssetWriteEffect::PartiallyWritten;
+			Out.Effect = ESavePackageEffect::PartiallyWritten;
 		if (Result.State == EPackageWriteState::RecoveryRequired
 			|| (!Result && Result.State == EPackageWriteState::Committed))
-			Out.Effect = EAssetWriteEffect::ContentUncertain;
+			Out.Effect = ESavePackageEffect::ContentUncertain;
 		for (const auto& File : Result.RecoveryFiles)
 			if (Out.Error) Out.Error->PushContext("retained package backup", File.generic_string());
 		return Out;
@@ -53,7 +53,7 @@ namespace Durin::AssetPrivate
 	namespace
 	{
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FAssetWriteResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
+		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FSavePackageResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
 
 		auto ValidatePackageWriteAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>
 		{
@@ -83,10 +83,10 @@ namespace Durin::AssetPrivate
 					Existing->FormatVersion,
 					OrdinaryAssetPackageWriterVersion));
 		}
-		auto RollbackAssetWrite(IPackageWriteOperation& Write, FAssetWriteResult Failure) -> FAssetWriteResult
+		auto RollbackAssetWrite(IPackageWriteOperation& Write, FSavePackageResult Failure) -> FSavePackageResult
 		{
 			auto Restored = Write.Rollback();
-			auto Rollback = ToAssetWriteResult(Restored);
+			auto Rollback = ToSavePackageResult(Restored);
 			if (Restored.State == EPackageWriteState::RecoveryRequired)
 			{
 				Failure.Effect = Rollback.Effect;
@@ -111,14 +111,14 @@ namespace Durin::AssetPrivate
 
 	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,
 		const FPackageSaveCommitContext& Context,
-		const FAssetRegistryPublication& Expected) -> FAssetWriteResult
+		const FAssetRegistryPublication& Expected) -> FSavePackageResult
 	{
 		DPackage* Package = Prepared.Package.Get();
 		const auto& Path = Prepared.Header.PackagePath;
 		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return {.Error = Guard.error()};
 		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
 			return WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved.");
-		if (auto Admission = ValidatePackageSaveAdmission(Path); !Admission) return FAssetWriteResult{Admission.error()};
+		if (auto Admission = ValidatePackageSaveAdmission(Path); !Admission) return FSavePackageResult{Admission.error()};
 		if (Package->GetPackagePathIdentity() != Path)
 			return WriteFailure(AssetWriteErrors::StaleData, "Package changed during save preparation.");
 		if (Context.Fault)
@@ -130,17 +130,17 @@ namespace Durin::AssetPrivate
 		const auto& Destination = Prepared.Destination;
 		auto& Write = *Prepared.Write;
 		// Until physical commit succeeds, the writer owns failed-write cleanup.
-		if (auto Result = ToAssetWriteResult(Write.Commit()); !Result) return Result;
+		if (auto Result = ToSavePackageResult(Write.Commit()); !Result) return Result;
 		FFilePublicationStamp Stamp;
 		std::optional<FFileSystemError> InspectionError;
 		if (!FFilePublicationStamp::Inspect(Destination, Stamp, &InspectionError))
-			return RollbackAssetWrite(Write, FAssetWriteResult{.Error = ToError(*InspectionError)});
+			return RollbackAssetWrite(Write, FSavePackageResult{.Error = ToError(*InspectionError)});
 		if (!Stamp.Exists)
-			return RollbackAssetWrite(Write, FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::StaleData, "Committed package disappeared."}});
+			return RollbackAssetWrite(Write, FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::StaleData, "Committed package disappeared."}});
 		Package->ClearDirtyIfRevisionMatches(Prepared.EditRevision);
 		OnPackageSaved().Broadcast(*Package);
 		const bool Inject = Context.Fault && Context.Fault(Testing::EPackageSaveFaultPoint::PublishRegistry, Context.PackageIndex);
-		FAssetWriteResult RegistryResult;
+		FSavePackageResult RegistryResult;
 		if (Inject) RegistryResult.Error.emplace(AssetWriteErrors::StaleData, "Injected Registry publication failure.");
 		else if (auto Published = AssetsSaved({BuildSavedAssetMetadata(Header, Destination, Stamp.Size, Stamp.Time)}, Expected); !Published)
 			RegistryResult.Error = Durin::ToError(Published);
@@ -149,11 +149,11 @@ namespace Durin::AssetPrivate
 			Package->RecordDiskExports(Prepared.DiskExports, Prepared.MainDigest);
 			Package->MarkAsPublished();
 		}
-		auto Finalized = ToAssetWriteResult(Write.Finalize());
+		auto Finalized = ToSavePackageResult(Write.Finalize());
 		if (!RegistryResult)
 		{
 			FenceAssetRegistryProjection(std::span(&Path, 1));
-			RegistryResult.Effect = EAssetWriteEffect::ContentCommittedProjectionPending;
+			RegistryResult.Effect = ESavePackageEffect::ContentCommittedProjectionPending;
 			if (Finalized.Error)
 			{
 				RegistryResult.Error->PushContext("finalize domain", Finalized.Error->GetDomain())

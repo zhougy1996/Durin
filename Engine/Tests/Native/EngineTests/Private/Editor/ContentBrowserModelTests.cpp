@@ -2270,7 +2270,7 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 	ASSERT_TRUE(External->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
 	const auto Commit = Job.Delete({
-		.Delete = [](auto&) { return FAssetWriteResult{}; },
+		.Delete = [](auto&) { return std::expected<void, UnifiedError::FError>{}; },
 	});
 	EXPECT_FALSE(Commit);
 
@@ -2295,11 +2295,12 @@ TEST_F(FContentBrowserModelTests, DeletionOperationExecutesOnlyThePreparedOwnerO
 
 	uint32 Calls = 0;
 	const FAssetDeletionCommit Commit{
-		.Delete = [&](auto&) -> FAssetWriteResult {
+		.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 			++Calls;
 			std::error_code Ec;
 			std::filesystem::remove(File, Ec);
-			return Ec ? FAssetWriteResult{.Error = Durin::UnifiedError::FError{AssetWriteErrors::IoError, Ec.message()}} : FAssetWriteResult{};
+			if (Ec) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Ec.message()});
+			return {};
 		}};
 	FAssetDeletionOperation Original;
 	EXPECT_FALSE(Original.Delete(Commit));
@@ -2337,7 +2338,7 @@ TEST_F(FContentBrowserModelTests, DeletionBlocksFailedCompanionInspectionBeforeC
 		return TestKind(Blocker) == EAssetDeletionBlocker::CompanionInspectionFailed;
 	}));
 	bool bCalled = false;
-	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> FAssetWriteResult {
+	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}}));
@@ -2402,7 +2403,7 @@ TEST_F(FContentBrowserModelTests, StandardCompanionOwnershipUsesMetadataWithoutV
 	std::filesystem::resize_file(BulkPath, Data->BulkSegmentExtent - 1);
 	EXPECT_FALSE(QueryAssetCompanionOwnership(BulkPath, Ownership));
 	bool bCalled = false;
-	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> FAssetWriteResult {
+	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}}));
@@ -2494,9 +2495,9 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
 	World->CleanupWorld();
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	ASSERT_TRUE(Operation.Delete({.Delete = [&](auto& Removed) -> FAssetWriteResult {
+	ASSERT_TRUE(Operation.Delete({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
 		std::error_code Error;
-		if (!std::filesystem::remove(File, Error)) return {.Error = Durin::UnifiedError::FError{AssetWriteErrors::IoError, Error.message()}};
+		if (!std::filesystem::remove(File, Error)) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Error.message()});
 		Removed.push_back(File);
 		return {};
 	}}));
@@ -2521,7 +2522,7 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
 	{ std::optional<UnifiedError::FError> Error; EXPECT_FALSE(Operation.Validate(&Error)); EXPECT_TRUE(Error && Error->Is(AssetWriteErrors::InUse)); }
 	uint32 Deletes = 0;
-	const auto Delete = [&](auto&) -> FAssetWriteResult { ++Deletes; return {}; };
+	const auto Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> { ++Deletes; return {}; };
 	EXPECT_FALSE(Operation.Delete({.Delete = Delete}));
 	EXPECT_EQ(Deletes, 0u);
 	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
@@ -2568,14 +2569,15 @@ TEST_F(FContentBrowserModelTests, DeletionSharesFreshHostHashesAndRequiresComple
 	} Guard;
 #endif
 	const FAssetDeletionCommit Commit{
-		.Delete = [&](auto&) -> FAssetWriteResult {
+		.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 #ifdef _WIN32
 			Guard.Reset();
 #endif
 			++Deletes;
 			std::error_code Error;
 			std::filesystem::remove(File, Error);
-			return Error ? FAssetWriteResult{.Error = Durin::UnifiedError::FError{AssetWriteErrors::IoError, Error.message()}} : FAssetWriteResult{};
+			if (Error) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Error.message()});
+			return {};
 		},
 		.ValidateFiles = [&](FAssetDeletionFileIdentities& Identities, std::optional<UnifiedError::FError>* OutError) -> bool { if (OutError) OutError->reset();
 			if (bOmitIdentity) return true;
@@ -2646,7 +2648,7 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
 	Store->Fingerprint = "second";
 	bool bCalled = false;
-	const auto Deletion = Operation.Delete({.Delete = [&](auto&) -> FAssetWriteResult {
+	const auto Deletion = Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}});
@@ -3026,7 +3028,7 @@ TEST_F(FContentBrowserModelTests, DeletionProjectionFailureRetainsStructuredComm
 	FAssetDeletionOperation Operation;
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
 	int Calls = 0;
-	const FAssetDeletionCommit Commit{.Delete = [&](auto&) -> FAssetWriteResult {
+	const FAssetDeletionCommit Commit{.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		++Calls;
 		std::filesystem::remove(Physical);
 		// Reconciliation between physical removal and publication changes the revision.
@@ -3036,12 +3038,12 @@ TEST_F(FContentBrowserModelTests, DeletionProjectionFailureRetainsStructuredComm
 	}};
 	const auto Result = Operation.Delete(Commit);
 	EXPECT_FALSE(Result);
-	EXPECT_EQ(Result.Effect, EAssetWriteEffect::ContentCommittedProjectionPending);
+	EXPECT_TRUE(Result.bRegistryUpdatePending);
 	EXPECT_NE(std::ranges::find(Operation.GetAffectedFiles(), std::filesystem::path(Physical)), Operation.GetAffectedFiles().end());
 	const auto Retry = Operation.Delete(Commit);
 	ASSERT_TRUE(Retry.Error);
 	EXPECT_TRUE(Retry.Error->Is(AssetWriteErrors::StaleData));
-	EXPECT_EQ(Retry.Effect, EAssetWriteEffect::None);
+	EXPECT_FALSE(Retry.bRegistryUpdatePending);
 	EXPECT_FALSE(Operation.GetAffectedFiles().empty());
 	EXPECT_EQ(Calls, 1);
 }
@@ -4747,7 +4749,7 @@ TEST_F(FContentBrowserModelTests, DeletionPreservesObservedEffectsAndRejectsFals
 	InitializeDObjectSystem();
 	for (int Case = 0; Case < 3; ++Case)
 	{
-		const auto Effect = Case == 2 ? EAssetWriteEffect::ContentUncertain : EAssetWriteEffect::None;
+		const bool bUncertain = Case == 2;
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/ContentBrowserTests/DeleteObserved{}", Case), Path));
 		DMaterial* Material = nullptr;
@@ -4756,17 +4758,18 @@ TEST_F(FContentBrowserModelTests, DeletionPreservesObservedEffectsAndRejectsFals
 		FAssetDeletionOperation Operation;
 		ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
 		const auto File = TestPhysicalPath(Operation.GetEntries().front().RegistryEntry);
-		const auto Report = Operation.Delete({.Delete = [Effect, Case](auto&) -> FAssetWriteResult {
+		const auto Report = Operation.Delete({.Delete = [&](auto& Affected) -> std::expected<void, UnifiedError::FError> {
 			if (Case == 1) return {};
-			return {.Error = Durin::UnifiedError::FError{{"TestDeletion", "Rejected"}}, .Effect = Effect};
+			if (bUncertain) Affected.push_back(File);
+			return std::unexpected(Durin::UnifiedError::FError{{"TestDeletion", "Rejected"}});
 		}});
 		EXPECT_FALSE(Report);
 		ASSERT_TRUE(Report.Error);
 		EXPECT_TRUE(Case == 1 ? Report.Error->Is(AssetWriteErrors::StaleData) : Report.Error->Is({"TestDeletion", "Rejected"}));
-		EXPECT_EQ(Report.Effect, Effect);
-		EXPECT_TRUE(Operation.GetAffectedFiles().empty());
+		EXPECT_FALSE(Report.bRegistryUpdatePending);
+		EXPECT_EQ(Operation.GetAffectedFiles().empty(), !bUncertain);
 		EXPECT_TRUE(std::filesystem::exists(File));
-		EXPECT_EQ(IsAssetRegistryProjectionFenced(Path), Effect != EAssetWriteEffect::None);
+		EXPECT_EQ(IsAssetRegistryProjectionFenced(Path), bUncertain);
 	}
 }
 
@@ -4847,7 +4850,7 @@ TEST_F(FContentBrowserModelTests, RejectedFileValidationNeedsNoDiagnosticAndNeve
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
 	uint32 Deletes = 0;
 	const auto Deletion = Operation.Delete({
-		.Delete = [&](auto&) -> FAssetWriteResult { ++Deletes; return {}; },
+		.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> { ++Deletes; return {}; },
 		.ValidateFiles = [](FAssetDeletionFileIdentities&, std::optional<UnifiedError::FError>*) { return false; }});
 	EXPECT_EQ(Deletes, 0u);
 	EXPECT_TRUE(std::filesystem::exists(File));

@@ -46,13 +46,13 @@ namespace Durin
 	using AssetPrivate::LoadPackageBulkBytes;
 	using AssetPrivate::FPreparedPackageSave;
 	using AssetPrivate::BuildSavedAssetMetadata;
-	using AssetPrivate::ToAssetWriteResult;
+	using AssetPrivate::ToSavePackageResult;
 	using AssetPrivate::CommitPreparedPackageSave;
 
 	namespace
 	{
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FAssetWriteResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
+		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FSavePackageResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
 
 		auto GetPhysicalPath(const FPackagePath& Path) -> std::string
 		{
@@ -198,7 +198,7 @@ namespace Durin
 		static auto Begin(DPackage*, std::optional<UnifiedError::FError>*, const FAssetPackageSaveArgs&) -> std::shared_ptr<FProtectedAssetSave>;
 		~FProtectedAssetSave() { check(IsInGameThread()); }
 		auto Stage() -> void;
-		auto Complete() -> FAssetWriteResult;
+		auto Complete() -> FSavePackageResult;
 		auto GetDetachedBytes() const -> uint64;
 	private:
 		FProtectedAssetSave() = default;
@@ -206,7 +206,7 @@ namespace Durin
 		FSaveParticipants Participants;
 		AssetPrivate::FPackageSaveCommitContext CommitContext;
 		std::optional<UnifiedError::FError> StagingError;
-		std::optional<FAssetWriteResult> CachedResult;
+		std::optional<FSavePackageResult> CachedResult;
 		bool bCommitting = false;
 	};
 
@@ -252,13 +252,13 @@ namespace Durin
 			StagingError = std::move(Staged.error());
 	}
 	auto FProtectedAssetSave::GetDetachedBytes() const -> uint64 { return Prepared.DetachedBytes; }
-	auto FProtectedAssetSave::Complete() -> FAssetWriteResult
+	auto FProtectedAssetSave::Complete() -> FSavePackageResult
 	{
 		check(IsInGameThread());
 		auto& Data = *this;
 		if (Data.CachedResult) return *Data.CachedResult;
 		if (Data.bCommitting) return WriteFailure(AssetWriteErrors::StaleData, "Save publication is already running.");
-		if (Data.StagingError) return *(Data.CachedResult = FAssetWriteResult{.Error = Data.StagingError});
+		if (Data.StagingError) return *(Data.CachedResult = FSavePackageResult{.Error = Data.StagingError});
 		const bool ParticipantsChanged = SaveParticipantsChanged(Data.Participants, Data.Prepared.Header.PackagePath);
 		if (FindResidentPackage(Data.Prepared.Header.PackagePath) != Data.Prepared.Package.Get()
 			|| Data.Prepared.Package->GetPackagePath() != Data.Prepared.Header.PackagePath.GetView()
@@ -273,22 +273,22 @@ namespace Durin
 		}
 		catch (const std::exception& Error)
 		{
-			Data.CachedResult = FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::IoError, Error.what()},
-				.Effect = EAssetWriteEffect::ContentUncertain};
+			Data.CachedResult = FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::IoError, Error.what()},
+				.Effect = ESavePackageEffect::ContentUncertain};
 		}
 		Data.bCommitting = false;
 		return *Data.CachedResult;
 	}
 
 	auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args,
-		std::function<bool()> IsCancellationRequested) -> Tasks::TTask<FAssetWriteResult>
+		std::function<bool()> IsCancellationRequested) -> Tasks::TTask<FSavePackageResult>
 	{
 		if (auto Admission = PackageSavePrivate::CheckAsyncAdmission(); !Admission)
-			return Tasks::MakeCompletedTask(FAssetWriteResult{.Error = std::move(Admission.error())});
+			return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Admission.error())});
 		std::optional<UnifiedError::FError> Error;
 		auto Operation = FProtectedAssetSave::Begin(Package, &Error, Args);
-		if (!Operation) return Tasks::MakeCompletedTask(FAssetWriteResult{.Error = std::move(Error)});
-		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FAssetWriteResult>(Operation->GetDetachedBytes(),
+		if (!Operation) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Error)});
+		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FSavePackageResult>(Operation->GetDetachedBytes(),
 			[Operation] { Operation->Stage(); },
 			[Operation, IsCancellationRequested = std::move(IsCancellationRequested)]() mutable {
 				const bool bCancelled = IsCancellationRequested && IsCancellationRequested();
@@ -297,7 +297,7 @@ namespace Durin
 				Operation.reset();
 				return Result;
 			});
-		if (!Submitted) return Tasks::MakeCompletedTask(FAssetWriteResult{.Error = std::move(Submitted.error())});
+		if (!Submitted) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Submitted.error())});
 		return std::move(*Submitted);
 	}
 
@@ -312,12 +312,12 @@ namespace Durin
 		std::span<DPackage* const> Packages, const FAssetPackageSaveArgs& Args) -> FAssetBatchSaveResult
 	{
 		FAssetBatchSaveResult Batch;
-		auto Fail = [&](FAssetWriteResult Result, const FPackagePath& Path = {}) {
+		auto Fail = [&](FSavePackageResult Result, const FPackagePath& Path = {}) {
 			Batch.FailedPackage = Path;
 			Batch.Result = std::move(Result);
 			return Batch;
 		};
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return Fail(FAssetWriteResult{.Error = Guard.error()});
+		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return Fail(FSavePackageResult{.Error = Guard.error()});
 		if (Packages.empty()) return Fail(WriteFailure(AssetWriteErrors::InvalidData, "A save batch must contain at least one package."));
 		if (RuntimeConfiguration.IsCooked()) return Fail(WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."));
 		const auto Fault = Testing::CapturePackageSaveFault();
@@ -334,9 +334,9 @@ namespace Durin
 			const auto Expected = CaptureAssetRegistryPublication();
 
 			FPreparedPackageSave Staged;
-			if (auto Result = PreparePackageSave(Package, Path, Args.Mode, Staged); !Result) return Fail(FAssetWriteResult{Result.error()}, Path);
+			if (auto Result = PreparePackageSave(Package, Path, Args.Mode, Staged); !Result) return Fail(FSavePackageResult{Result.error()}, Path);
 			if (auto Stage = Staged.Write->Stage(); !Stage)
-				return Fail(FAssetWriteResult{.Error = std::move(Stage.error())}, Path);
+				return Fail(FSavePackageResult{.Error = std::move(Stage.error())}, Path);
 			if (auto Result = CommitPreparedPackageSave(Staged, {.Fault = Fault, .PackageIndex = Index}, Expected); !Result)
 				return Fail(Result, Path);
 			Batch.SavedPackages.push_back(Path);
@@ -397,7 +397,7 @@ namespace Durin
 	}
 
 
-	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, EAssetPackageSaveMode Mode) -> FAssetWriteResult
+	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, EAssetPackageSaveMode Mode) -> FSavePackageResult
 	{
 		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("mutation", ""); !Guard) return {.Error = Guard.error()};
 		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
@@ -407,7 +407,7 @@ namespace Durin
 			return WriteFailure(AssetWriteErrors::InvalidData, "A live persistent package is required.");
 		const auto Expected = CaptureAssetRegistryPublication();
 		FPreparedPackageSave Prepared;
-		if (auto Result = PreparePackageSave(Package, Package->GetPackagePathIdentity(), Mode, Prepared); !Result) return FAssetWriteResult{Result.error()};
+		if (auto Result = PreparePackageSave(Package, Package->GetPackagePathIdentity(), Mode, Prepared); !Result) return FSavePackageResult{Result.error()};
 		if (auto Stage = Prepared.Write->Stage(); !Stage)
 			return {.Error = std::move(Stage.error())};
 		return CommitPreparedPackageSave(Prepared, {.Fault = Testing::CapturePackageSaveFault()}, Expected);

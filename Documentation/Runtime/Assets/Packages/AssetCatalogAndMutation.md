@@ -158,11 +158,11 @@ actual/expected bounds or revisions, filesystem code, envelope code and complete
 package Reader cause. `FormatAssetRegistryError` is the presentation boundary.
 Nonfatal cache-warning contracts remain separate.
 Engine status-only reads return `std::expected<void, UnifiedError::FError>`;
-`SavePackageDetailed` returns `FAssetWriteResult` by value; effectful mutation and asynchronous completion retain `FAssetWriteResult`.
+`SavePackageDetailed` returns `FSavePackageResult` by value. Asynchronous saves deliver the same type.
 Read diagnostics retain domain/code identity, optional text and ordered context.
 Request cancellation and pending Registry projection remain states of their owning
 request and Registry contracts, with matching diagnostic identity on propagation.
-`FAssetWriteResult::Error` is the sole optional failure channel. Read, encoding
+`FSavePackageResult::Error` is the sole optional failure channel. Read, encoding
 and Registry failures retain their original identities; they are not remapped
 through a write-error enumeration. Asset-write policy rejections use the
 `AssetWrite` domain. Only native write reports carry observed write effects. Private byte-transform
@@ -260,9 +260,9 @@ Deletion returns object/folder counts through ObjectTools and exposes incrementa
 analysis through FAssetDeleteModel; see the [deletion contract](../../../Editor/Architecture/Assets/AssetTools.md#deletion).
 No common editor result envelope is introduced.
 
-Native `FAssetWriteResult` and private byte-transform records retain disk effects
+Native `FSavePackageResult` and private byte-transform records retain disk effects
 and recovery paths at the owning I/O boundary. Private deletion attempts retain
-their native write result and affected files after rejected repeat execution. A false high-level return does not
+their affected paths after rejected repeat execution. Each attempt reports its own error. A false high-level return does not
 prove that no bytes changed: orchestration requiring partial-commit evidence
 observes the owning native persistence boundary. Browser commands return booleans and
 operation-specific item outputs. Their independent item-update notifier drives refresh from observed content changes;
@@ -281,7 +281,7 @@ write-effect state; presentation combines the error with those completion facts.
 `SavePackage(Package, Args)` performs synchronous saving.
 For asynchronous persistence use
 `SavePackageAsync(Package, Args, IsCancellationRequested)`, which returns
-`Tasks::TTask<FAssetWriteResult>`. Synchronous and asynchronous saving share
+`Tasks::TTask<FSavePackageResult>`. Synchronous and asynchronous saving share
 `FAssetPackageSaveArgs`; the async entry point also accepts cancellation.
 Clean resident packages are accepted, with the same revision checks as dirty ones.
 The Engine entry point keeps asset readiness,
@@ -325,7 +325,7 @@ or reclassify earlier successes. Failure injection uses the zero-based commit
 index for every phase, including Registry publication.
 
 Editor consumers directly retain and observe the typed save Task and consume its
-native `FAssetWriteResult`; no editor result adapter is involved. The feature
+native `FSavePackageResult`; no editor result adapter is involved. The feature
 owner presents successful saves once at its own completion boundary.
 Dropping UI observation does not cancel admitted Engine work or retain callbacks
 into the destroyed UI. Synchronous batch and canonical-resave requests remain
@@ -379,7 +379,7 @@ valid content. These mechanisms provide no startup replay or multi-file crash
 atomicity. Retried editor identity operations recognize already moved objects;
 private byte repair prepares a new operation from current content.
 
-Private byte-transform records retain write effects, affected files and every
+Private byte-transform records retain their diagnostic, affected files and every
 backup location. The explicit native characterization surface copies this evidence
 into FPackageMutationTestResult; production commands have no dependency on that
 test result. These are not public editor rename/fix-up results. Reference stores retain their

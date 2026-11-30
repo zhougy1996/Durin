@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadAudit.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 #include "AssetMaintenanceAPI.h"
 #include "AssetMaintenance/CompatibilityAudit.h"

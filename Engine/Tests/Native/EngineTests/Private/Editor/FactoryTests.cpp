@@ -894,14 +894,14 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 		SCOPED_TRACE(static_cast<int>(Phase));
 		auto* Copy = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); auto* Source = Durin::LoadObject(Testing::MakePackageLeafTopLevelAssetPathForTests(SourcePath), nullptr); std::vector<Durin::DObject*> Copies; Durin::ObjectTools::DuplicateObjects(std::span{&Source, 1}, {}, "/AssetToolsTests/FailedCopies", false, &Copies); return Copies.empty() ? nullptr : Copies.front(); }());
 		ASSERT_NE(Copy, nullptr);
-		FAssetWriteResult Saved;
+		FSavePackageResult Saved;
 		{
 			Testing::FScopedPackageSaveFault Fault([Phase](auto Current, size_t) { return Current == Phase; });
 			Saved = SavePackageDetailed(Copy->GetPackage());
 		}
 		EXPECT_FALSE(Saved);
 		EXPECT_EQ(Saved.Effect, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
-			? EAssetWriteEffect::ContentCommittedProjectionPending : EAssetWriteEffect::None);
+			? ESavePackageEffect::ContentCommittedProjectionPending : ESavePackageEffect::None);
 		const auto Path = Copy->GetPackage()->GetPackagePathIdentity();
 		EXPECT_EQ(FindResidentPackage(Path), Copy->GetPackage());
 		EXPECT_EQ(Copy->GetPackage()->IsDirty(), Phase != Testing::EPackageSaveFaultPoint::PublishRegistry);
@@ -1069,7 +1069,7 @@ TEST(DFactoryTests, ReimportProjectionFailureRetainsSaveEffectAndImportSuccess)
 	EXPECT_EQ(Result.Message, "100");
 	ASSERT_TRUE(Result.SaveResult);
 	EXPECT_FALSE(*Result.SaveResult);
-	EXPECT_EQ(Result.SaveResult->Effect, Durin::EAssetWriteEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Result.SaveResult->Effect, Durin::ESavePackageEffect::ContentCommittedProjectionPending);
 	EXPECT_FALSE(Result.FactoryCause);
 	EXPECT_FALSE(Created->GetPackage()->IsDirty());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());

@@ -62,7 +62,7 @@ namespace Durin
 		return LoadObject(ObjectPath, ExpectedClass, OutReport, OutError);
 	}
 
-	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FAssetWriteResult
+	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
 	{
 		return FAssetRuntimeState::Get().GetMutationCoordinator().SavePackage(Package, Args.Mode);
 	}

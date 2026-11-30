@@ -594,7 +594,7 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 	EXPECT_EQ(Session.GetTask()->GetObjects().size(), Result.ImportedPackages.size());
 
 	EXPECT_EQ(Result.SaveResult->SavedPackages.size(), 1u) << Result.Message;
-	EXPECT_EQ(Result.SaveResult->Result.Effect, EAssetWriteEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Result.SaveResult->Result.Effect, ESavePackageEffect::ContentCommittedProjectionPending);
 	EXPECT_NE(Result.Message.find("saved 1 of"), std::string::npos);
 	EXPECT_NE(Result.Message.find("asset catalog requires synchronization"), std::string::npos);
 	for (const auto& Path : Result.ImportedPackages) EXPECT_NE(FindResidentPackage(Path), nullptr);

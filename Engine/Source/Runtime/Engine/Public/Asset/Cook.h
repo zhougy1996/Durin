@@ -4,7 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/CookInputResult.h"
 #include "Asset/AssetBuildTaskContext.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 
 #include "EngineAPI.h"

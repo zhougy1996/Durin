@@ -85,7 +85,7 @@ only failures carry an owning identity and context. Package capture keeps `std::
 closure unchanged. Live capture and linker mutation share one encode-and-read-back
 validation path; relocation consumers do not repeat that validation.
 
-`SavePackage` returns `bool` and `SavePackageDetailed` returns `FAssetWriteResult`;
+`SavePackage` returns `bool` and `SavePackageDetailed` returns `FSavePackageResult`;
 asynchronous completion and batch operations retain their completion reports.
 A write report owns one optional structured `Error` and the observed write
 `Effect`. There is no separate message, error classification or cause; presentation
@@ -93,7 +93,7 @@ formats the retained error. Read failures propagate directly, and encoding failu
 convert once through `ObjectPackage::ToError` without changing their identity.
 Preparation failures never claim committed content. Mutation file ledgers and
 backup roots remain private to byte-transform executors; private deletion attempts
-retain their write report and affected files. Editor callers use the
+retain the affected paths and report errors for each attempt. Editor callers use the
 [operation-specific contracts](../../../Editor/Architecture/Assets/AssetTools.md),
 without a public native effect ledger. The physical package
 writer retains its native contract; the asset boundary preserves its failure

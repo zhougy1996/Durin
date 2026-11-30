@@ -17,7 +17,7 @@ namespace Durin
 	{
 		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
 		{ if (OutError) *OutError = std::move(Error); return false; }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FAssetWriteResult
+		auto DeletionFailure(UnifiedError::FErrorId Code, std::string Message) -> FAssetDeletionResult
 		{ return {.Error = UnifiedError::FError{Code, std::move(Message)}};
 		}
 
@@ -74,7 +74,7 @@ namespace Durin
 			std::vector<FAssetDeletionBlocker>& OutBlockers, std::optional<UnifiedError::FError>* OutError) -> bool;
 		auto Validate(std::optional<UnifiedError::FError>* OutError) const -> bool;
 		auto ValidateResidents(std::optional<UnifiedError::FError>* OutError) const -> bool;
-		auto Delete(const FAssetDeletionCommit& Commit, std::vector<std::filesystem::path>& AffectedFiles) -> FAssetWriteResult;
+		auto Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult;
 	};
 
 	FAssetDeletionOperation::FAssetDeletionOperation() = default;
@@ -117,32 +117,32 @@ namespace Durin
 		static const FAssetDeletionFileIdentities Empty;
 		return State ? State->ConfirmedBytes : Empty;
 	}
-	auto FAssetDeletionOperation::Delete(const FAssetDeletionCommit& Commit) -> FAssetWriteResult
+	auto FAssetDeletionOperation::Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult
 	{
 		if (!State)
-			return WriteFailure(AssetWriteErrors::InvalidData, "No deletion operation is prepared.");
+			return DeletionFailure(AssetWriteErrors::InvalidData, "No deletion operation is prepared.");
 		if (State->bExecuted || State->bExecuting)
-			return WriteFailure(AssetWriteErrors::StaleData, "The deletion operation has already executed.");
+			return DeletionFailure(AssetWriteErrors::StaleData, "The deletion operation has already executed.");
 		State->bExecuting = true;
 		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{State->bExecuting};
 		State->AffectedFiles.clear();
-		return State->Delete(Commit, State->AffectedFiles);
+		return State->Delete(Commit);
 	}
 
 	auto FAssetDeletionOperation::FState::Delete(
-		const FAssetDeletionCommit& Commit, std::vector<std::filesystem::path>& AffectedFiles) -> FAssetWriteResult
+		const FAssetDeletionCommit& Commit) -> FAssetDeletionResult
 	{
 		if (!bPrepared || bExecuted)
-			return WriteFailure(AssetWriteErrors::StaleData,
+			return DeletionFailure(AssetWriteErrors::StaleData,
 				"Only a prepared asset deletion job can execute.");
 		if (!Commit.Delete)
-			return WriteFailure(AssetWriteErrors::StaleData,
+			return DeletionFailure(AssetWriteErrors::StaleData,
 				"The asset deletion job has no destructive callback.");
 
-		FAssetWriteResult Result;
+		FAssetDeletionResult Result;
 		if (!Validate(&Result.Error)) return Result;
 		if (GetAssetCatalogRevision() != RegistryRevision)
-			return WriteFailure(AssetWriteErrors::StaleData,
+			return DeletionFailure(AssetWriteErrors::StaleData,
 				"The asset Registry changed after deletion confirmation.");
 		if (!ValidateFiles(Commit, &Result.Error)) return Result;
 		// The host supplies freshly verified bytes. Do not reopen guarded files or
@@ -153,11 +153,11 @@ namespace Durin
 			if (const auto Captured = CaptureAssetReferenceStores(Stores); !Captured)
 				return {.Error = Captured.error()};
 			if (Stores != ReferenceStores)
-				return WriteFailure(AssetWriteErrors::StaleData, "External reference owners changed during file validation.");
+				return DeletionFailure(AssetWriteErrors::StaleData, "External reference owners changed during file validation.");
 		}
 		if (!ValidateResidents(&Result.Error)) return Result;
 		if (GetAssetCatalogRevision() != RegistryRevision)
-			return WriteFailure(AssetWriteErrors::StaleData, "Deletion metadata changed during file validation.");
+			return DeletionFailure(AssetWriteErrors::StaleData, "Deletion metadata changed during file validation.");
 		std::vector<FPackageData> Packages;
 		for (const FAssetDeletionEntry& Entry : Entries)
 			if (FindPackageExact(Entry.RegistryEntry.PackagePath))
@@ -165,44 +165,40 @@ namespace Durin
 		if (auto Released = ReleasePackagesForRemoval(Packages, RegistryRevision, RetainedOwners, true); !Released)
 			return {.Error = std::move(Released.error())};
 		bExecuted = true;
-		const FAssetWriteResult DeleteResult = Commit.Delete(AffectedFiles);
+		auto DeleteResult = Commit.Delete(AffectedFiles);
 		RecordRemovedFiles();
 		for (const auto& File : RemovedFiles) AffectedFiles.emplace_back(File);
 		std::ranges::sort(AffectedFiles);
 		AffectedFiles.erase(std::ranges::unique(AffectedFiles).begin(), AffectedFiles.end());
 		if (!DeleteResult)
 		{
-			auto Failure = DeleteResult;
-			if (Failure.Effect == EAssetWriteEffect::None && !AffectedFiles.empty())
-				Failure.Effect = EAssetWriteEffect::PartiallyWritten;
-			if (Failure.Effect != EAssetWriteEffect::None)
+			if (!AffectedFiles.empty())
 			{
 				std::vector<FPackagePath> Paths;
 				for (const FAssetDeletionEntry& Entry : Entries)
 					Paths.push_back(Entry.RegistryEntry.PackagePath);
 				FenceAssetRegistryProjection(Paths);
 			}
-			Failure.Error->PushContext("operation", "AssetDeletionFailed: deletion attempt failed; prepare a new operation before retrying.");
-			return Failure;
+			DeleteResult.error().PushContext("operation", "AssetDeletionFailed: deletion attempt failed; prepare a new operation before retrying.");
+			return {.Error = std::move(DeleteResult.error())};
 		}
-		if (Packages.empty()) return DeleteResult;
+		if (Packages.empty()) return {};
 		if (auto Published = PublishPackageRemoval(Packages, RegistryRevision); !Published)
 		{
 			auto Error = std::move(Published.error());
-			const auto Effect = Error.Is({"File", "IoError"}) ? EAssetWriteEffect::ContentUncertain
-				: RemovedFiles.size() == ConfirmedBytes.size() ? EAssetWriteEffect::ContentCommittedProjectionPending
-				: AffectedFiles.empty() ? EAssetWriteEffect::None : EAssetWriteEffect::PartiallyWritten;
-			if (Effect != EAssetWriteEffect::None)
+			const bool bInspectionFailed = Error.Is({"File", "IoError"});
+			const bool bRegistryUpdatePending = !bInspectionFailed && RemovedFiles.size() == ConfirmedBytes.size();
+			if (bInspectionFailed || bRegistryUpdatePending || !AffectedFiles.empty())
 			{
 				std::vector<FPackagePath> Paths;
 				for (const FAssetDeletionEntry& Entry : Entries)
 					Paths.push_back(Entry.RegistryEntry.PackagePath);
 				FenceAssetRegistryProjection(Paths);
 			}
-			Error.PushContext("operation", Effect == EAssetWriteEffect::ContentCommittedProjectionPending
+			Error.PushContext("operation", bRegistryUpdatePending
 				? "Destructive deletion committed; Registry reconcile is required."
 				: "Deletion could not publish catalog removal; prepare a new operation before retrying.");
-			return {.Error = std::move(Error), .Effect = Effect};
+			return {.Error = std::move(Error), .bRegistryUpdatePending = bRegistryUpdatePending};
 		}
 		return {};
 	}

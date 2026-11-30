@@ -80,7 +80,7 @@ namespace Durin
 					{
 						Result.SaveResult = SavePackageDetailed(Package);
 					}
-					else Result.SaveResult = FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::InvalidPath, "Only packaged assets can be persisted after reimport."}};
+					else Result.SaveResult = FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::InvalidPath, "Only packaged assets can be persisted after reimport."}};
 				}
 				if (Completion) Completion(std::move(Result));
 			};

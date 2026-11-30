@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 #include "AssetToolsAPI.h"
 #include "Misc/FeedbackContext.h"
@@ -67,10 +67,17 @@ namespace Durin
 	// Keys are normalized absolute generic paths; values identify complete file bytes.
 	using FAssetDeletionFileIdentities = std::unordered_map<std::string, FXxHash128>;
 
-	// Host-owned physical I/O; reports removed files separately from write status.
+	struct FAssetDeletionResult
+	{
+		std::optional<UnifiedError::FError> Error;
+		bool bRegistryUpdatePending = false;
+		explicit operator bool() const { return !Error; }
+	};
+
+	// Record paths removed or left unverifiable by destructive I/O, including on failure.
 	struct FAssetDeletionCommit
 	{
-		std::function<FAssetWriteResult(std::vector<std::filesystem::path>&)> Delete;
+		std::function<std::expected<void, UnifiedError::FError>(std::vector<std::filesystem::path>&)> Delete;
 		// Optional host validation of its complete immutable physical selection. Called
 		// once per attempt after asset policy validation, before residency release.
 		// It must freshly hash confirmed files and reject changes,
@@ -113,7 +120,7 @@ namespace Durin
 		ASSETTOOLS_API auto Validate(std::optional<UnifiedError::FError>* OutError = nullptr) const -> bool;
 		// Rejects empty, moved-from, blocked, stale, and completed operations before I/O.
 		// The destructive callback runs once; failure reports partial effects with fenced paths.
-		ASSETTOOLS_API auto Delete(const FAssetDeletionCommit& Commit) -> FAssetWriteResult;
+		ASSETTOOLS_API auto Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult;
 		// Rejected repeated execution preserves the file ledger.
 		ASSETTOOLS_API auto GetAffectedFiles() const -> std::span<const std::filesystem::path>;
 		ASSETTOOLS_API auto GetFileIdentities() const -> const FAssetDeletionFileIdentities&;

@@ -109,14 +109,14 @@ namespace Durin::AssetToolsPrivate
 		ContentStorage::FContentMutationPolicy Policy;
 		ContentStorage::FFileDeletionHooks Hooks;
 		FAssetDeletionOperation AssetOperation;
-		FAssetWriteResult Result;
+		FAssetDeletionResult Result;
 		ContentStorage::FFileDeletionResult Effects;
 		bool Attempted = false, Started = false, PeerScopeValidated = false;
 		bool DeleteAssets = true, DeleteFiles = true;
 	private:
 		auto Execute() -> bool;
 		auto ValidatePhysicalState(FAssetDeletionFileIdentities&, bool OwnedOnly = false, std::optional<UnifiedError::FError>* = nullptr) -> bool;
-		auto DeletePhysicalRoots(std::vector<std::filesystem::path>&) -> FAssetWriteResult;
+		auto DeletePhysicalRoots(std::vector<std::filesystem::path>&) -> std::expected<void, UnifiedError::FError>;
 	};
 
 	// Internal construction and native-test inspection; callers execute through FAssetDeleteModel.

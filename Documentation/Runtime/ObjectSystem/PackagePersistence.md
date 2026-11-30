@@ -68,7 +68,7 @@ this API does not add a general object loader.
 `FSavePackageContext::SaveAsync(Package)` returns
 `Tasks::TTask<FPackageWriteResult>` for Engine-independent file persistence.
 Engine's `SavePackageAsync(Package, Args, IsCancellationRequested)` returns
-`Tasks::TTask<FAssetWriteResult>` with asset policy and Registry publication.
+`Tasks::TTask<FSavePackageResult>` with asset policy and Registry publication.
 There is no implicit file-only fallback. Options and cancellation callbacks are
 copied at submission and must own their state or keep borrowed state alive until
 the task and async-save owner retire. Every ordinary rejection returns a valid,

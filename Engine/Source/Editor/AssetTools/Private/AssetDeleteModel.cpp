@@ -309,7 +309,7 @@ namespace Durin
 			for (const auto& Path : Entry.CompanionFiles) if (!SafeFile(Path)) return false;
 		}
 		bool Accepted = false;
-		const auto Deleted = S.WholePackages.Delete({.Delete = [&](auto& Removed) -> FAssetWriteResult {
+		const auto Deleted = S.WholePackages.Delete({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
 			Accepted = true;
 			for (const auto& Entry : S.WholePackages.GetEntries())
 			{
@@ -320,12 +320,10 @@ namespace Durin
 					const auto Expected = S.WholePackages.GetFileIdentities().find(std::filesystem::absolute(File).lexically_normal().generic_string());
 					const auto Actual = FFileHelper::HashFileXx128(File);
 					if (!SafeFile(File) || !Actual || Expected == S.WholePackages.GetFileIdentities().end() || *Actual != Expected->second)
-						return {.Error = UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion file changed immediately before destruction."},
-							.Effect = Removed.empty() ? EAssetWriteEffect::None : EAssetWriteEffect::PartiallyWritten};
+						return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion file changed immediately before destruction."});
 					std::error_code Error;
 					if (!std::filesystem::remove(File, Error) || Error)
-						return {.Error = UnifiedError::FError{AssetWriteErrors::IoError, "Could not remove " + File.generic_string()},
-							.Effect = Removed.empty() ? EAssetWriteEffect::None : EAssetWriteEffect::PartiallyWritten};
+						return std::unexpected(UnifiedError::FError{AssetWriteErrors::IoError, "Could not remove " + File.generic_string()});
 					Removed.push_back(File);
 				}
 			}

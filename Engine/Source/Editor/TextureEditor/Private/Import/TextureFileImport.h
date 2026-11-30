@@ -4,7 +4,7 @@
 
 #include "FileHelpers.h"
 #include "Misc/FeedbackContext.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/SavePackageResult.h"
 #include "Threading/Task.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "DObject/StrongObjectPtr.h"
@@ -59,7 +59,7 @@ namespace Durin::TextureEditor
 		static auto PrepareFile(const std::string& Filename) -> FPreparation;
 		std::future<FPreparation> Preparation;
 		TStrongObjectPtr<DTexture2D> Active;
-		Tasks::TTask<FAssetWriteResult> DiskSave;
+		Tasks::TTask<FSavePackageResult> DiskSave;
 		std::chrono::steady_clock::time_point SaveStarted;
 		std::vector<std::string> Files;
 		std::string Directory;

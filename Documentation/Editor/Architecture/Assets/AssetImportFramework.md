@@ -239,7 +239,7 @@ Factories do not save. `FReimportResult::Status`, `Message` and `FactoryCause`
 describe only source capture, validation and authored application. Its boolean
 conversion checks reimport success independently of persistence. `FReimportManager`
 performs saving only after successful reimport when `FReimportOptions::bSave` is
-set. `SaveResult` is an optional owned `FAssetWriteResult`: absent when saving was
+set. `SaveResult` is an optional owned `FSavePackageResult`: absent when saving was
 not attempted, and present for both successful and failed saves. Failed or canceled
 reimports never attempt saving. A save error does not rewrite the reimport status,
 message or factory cause. It retains the ordinary save error and observed effects,

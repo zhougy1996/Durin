@@ -4,7 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 
 #include "EngineAPI.h"
 #include "AssetRegistry/Catalog.h"

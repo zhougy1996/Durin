@@ -6,7 +6,7 @@
 #include "Asset/PackageEditing.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Publication.h"
-#include "Asset/AssetWriteResult.h"
+#include "Asset/AssetWriteErrors.h"
 #include "Asset/RegistryOperations.h"
 
 #include "CoreGlobals.h"
@@ -36,8 +36,8 @@ namespace Durin
 	{
 		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
 		{ if (OutError) *OutError = std::move(Error); return false; }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FAssetWriteResult
-		{ return {.Error = UnifiedError::FError{Code, std::move(Message)}};
+		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> std::expected<void, UnifiedError::FError>
+		{ return std::unexpected(UnifiedError::FError{Code, std::move(Message)});
 		}
 
 		struct FFixupFailureInjection
@@ -137,7 +137,7 @@ namespace Durin
 	static auto ValidateRedirectorFixupCommit(
 		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup, std::optional<UnifiedError::FError>* OutError) -> bool;
 	static auto CommitRedirectorFixup(
-		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup) -> FAssetWriteResult;
+		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup) -> std::expected<void, UnifiedError::FError>;
 
 	struct FAssetRedirectorFixupState
 	{
@@ -466,8 +466,13 @@ namespace Durin
 		FAssetMutationResultDetails Details;
 		FAssetReferenceFixup LocalFacts;
 		auto& Facts = SharedFacts ? *SharedFacts : LocalFacts;
-		auto Fixup = PrepareRedirectorFixupState(Redirectors, Mode, Facts, &Details.Result.Error);
-		if (!Fixup) return Details;
+		std::optional<UnifiedError::FError> Error;
+		auto Fixup = PrepareRedirectorFixupState(Redirectors, Mode, Facts, &Error);
+		if (!Fixup)
+		{
+			Details.Result = std::unexpected(std::move(*Error));
+			return Details;
+		}
 		if (BeforeCommit) BeforeCommit();
 		if (bDiscardAfterPrepare) return Details;
 		Details.Result = CommitRedirectorFixup(Fixup);
@@ -556,23 +561,23 @@ namespace Durin
 	}
 
 	static auto CommitRedirectorFixup(
-		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup) -> FAssetWriteResult
+		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup) -> std::expected<void, UnifiedError::FError>
 	{
-		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return FAssetWriteResult{Guard.error()};
+		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return std::unexpected(Guard.error());
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!Fixup)
 			return WriteFailure(AssetWriteErrors::StaleData,
 				"The redirector Fix Up job state is empty.");
 		auto& State = *Fixup;
-		FAssetWriteResult Result;
-		if (!ValidateRedirectorFixupCommit(Fixup, &Result.Error)) return Result;
+		std::optional<UnifiedError::FError> Error;
+		if (!ValidateRedirectorFixupCommit(Fixup, &Error)) return std::unexpected(std::move(*Error));
 		if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::StageOriginal))
 			return WriteFailure(AssetWriteErrors::IoError,
 				"Injected Fix Up original-staging failure.");
 
 		State.Staging.bRetainBackups = true;
 		bool bStoreWriteAttempted = false;
-		auto PublicationFailed = [&](UnifiedError::FError Failure) -> FAssetWriteResult {
+		auto PublicationFailed = [&](UnifiedError::FError Failure) -> std::expected<void, UnifiedError::FError> {
 			std::vector<FPackagePath> Paths = State.Redirectors;
 			for (const FFixupPackageState& Package : State.Packages)
 				Paths.push_back(Package.SourcePath);
@@ -580,7 +585,8 @@ namespace Durin
 			Failure.PushContext("operation", std::format(
 				"AssetMutationFailed: operation {} stopped; inspect partial changes before preparing another operation.",
 				State.Staging.OperationId));
-			return {.Error = std::move(Failure), .Effect = State.Staging.PublishedFiles.empty() && !bStoreWriteAttempted ? EAssetWriteEffect::None : EAssetWriteEffect::PartiallyWritten};
+			if (bStoreWriteAttempted) Failure.PushContext("reference store", "write attempted");
+			return std::unexpected(std::move(Failure));
 		};
 
 		for (size_t Index = 0; Index < State.Staging.Entries.size(); ++Index)
@@ -589,7 +595,7 @@ namespace Durin
 			if (Entry.Role == EAssetMutationPublicationRole::Redirector) continue;
 			if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::PublishPackage))
 				return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError, "Injected Fix Up package-publication failure."});
-			if (!PublishRelocationFile(Entry, &Result.Error)) return PublicationFailed(*Result.Error);
+			if (!PublishRelocationFile(Entry, &Error)) return PublicationFailed(std::move(*Error));
 			State.Staging.PublishedFiles.push_back(Entry.PhysicalPath);
 		}
 		for (FFixupStoreState& Store : State.Stores)
@@ -662,7 +668,7 @@ namespace Durin
 						EAssetRedirectorFixupFailurePoint::DeleteRedirector))
 					return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError,
 						"Injected Fix Up redirector-deletion failure."});
-				if (!PublishRelocationFile(Entry, &Result.Error)) return PublicationFailed(*Result.Error);
+				if (!PublishRelocationFile(Entry, &Error)) return PublicationFailed(std::move(*Error));
 				State.Staging.PublishedFiles.push_back(Entry.PhysicalPath);
 			}
 		}

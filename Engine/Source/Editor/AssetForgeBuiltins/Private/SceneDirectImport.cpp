@@ -1171,7 +1171,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 					const auto Fault = [Captured = SaveFault, Index](Testing::EPackageSaveFaultPoint Phase, size_t) {
 						return Captured && Captured(Phase, Index);
 					};
-					Tasks::TTask<FAssetWriteResult> Task;
+					Tasks::TTask<FSavePackageResult> Task;
 					{
 						Testing::FScopedPackageSaveFault Scope(Fault);
 						Task = SavePackageAsync(Package, *SaveArgs, IsCancellationRequested);
@@ -1184,7 +1184,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 					Batch.FailedPackage = Package->GetPackagePathIdentity();
 					const std::string_view Disposition = IsPackageSaveCommitted(Batch.Result)
 						? "Current package content was saved; the asset catalog requires synchronization. "
-						: Batch.Result.Effect == EAssetWriteEffect::None ? ""
+						: Batch.Result.Effect == ESavePackageEffect::None ? ""
 						: "Current package files may have changed; inspect recovery details. ";
 					Result.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
 						Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,

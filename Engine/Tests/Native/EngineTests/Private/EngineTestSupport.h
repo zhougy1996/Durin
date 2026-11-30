@@ -34,7 +34,7 @@ inline auto InitializeDObjectSystem() -> void
 
 // Runtime fixture cleanup uses only the package removal primitives.
 inline auto DeleteAssetClosureForTest(std::initializer_list<Durin::FPackagePath> Paths)
-	-> Durin::FAssetWriteResult
+	-> std::expected<void, Durin::UnifiedError::FError>
 {
 	return Durin::Testing::RemoveAssetPackagesForTests(std::span{Paths.begin(), Paths.size()});
 }
