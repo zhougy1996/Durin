@@ -37,7 +37,6 @@ namespace Durin
 		std::shared_ptr<const FCubeSkyViewEnvironment> Environment;
 	};
 
-	ENGINE_API auto RequestProceduralSkyMaterialProxy_RenderThread() -> FMaterialRenderProxyRef;
 	ENGINE_API auto GetDefaultMaterial() -> DMaterialInterface*;
 	inline constexpr std::string_view DefaultMaterialPackagePath =
 		"/Engine/Materials/DefaultMaterial";

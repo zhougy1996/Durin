@@ -96,7 +96,6 @@ namespace Durin
 			VertexNormal,
 			ScreenPosition,
 			ViewSize,
-			ProceduralSkyRadiance,
 		};
 
 		enum class EAuthoring : uint8

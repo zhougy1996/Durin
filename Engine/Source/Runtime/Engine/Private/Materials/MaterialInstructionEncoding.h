@@ -122,7 +122,6 @@ namespace Durin::MaterialBuildPrivate
 				case MIR::EExternal::VertexNormal: return 69;
 				case MIR::EExternal::ScreenPosition: return 70;
 				case MIR::EExternal::ViewSize: return 71;
-				case MIR::EExternal::ProceduralSkyRadiance: return 85;
 				}
 			}
 			if constexpr (std::same_as<T, MIR::EAuthoring>)
@@ -232,7 +231,6 @@ namespace Durin::MaterialBuildPrivate
 		case 81: return MIR::EAuthoring::TextureSampleParameterCube;
 		case 82: return MIR::FSceneTextureRead{EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, MIR::ESceneTexture::SceneTexture};
 		case 83: return MIR::FSceneTextureRead{EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, MIR::ESceneTexture::SceneDepth};
-		case 85: return MIR::EExternal::ProceduralSkyRadiance;
 		default: return std::monostate{};
 		}
 	}

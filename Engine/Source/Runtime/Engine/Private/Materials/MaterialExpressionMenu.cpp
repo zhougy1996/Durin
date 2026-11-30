@@ -93,9 +93,6 @@ namespace Durin
 	auto DMaterialExpressionCameraVector::GetCreationDescription() const -> std::string_view { return "Direction from the fragment to the active pass camera (Float3)."; }
 	auto DMaterialExpressionCameraVector::GetMenuCategory() const -> std::string_view { return "Inputs"; }
 
-	auto DMaterialExpressionProceduralSkyRadiance::GetCreationName() const -> std::string_view { return "Procedural Sky Radiance"; }
-	auto DMaterialExpressionProceduralSkyRadiance::GetCreationDescription() const -> std::string_view { return "Linear RGB radiance of the active analytic sky background. Returns black outside that background."; }
-	auto DMaterialExpressionProceduralSkyRadiance::GetMenuCategory() const -> std::string_view { return "Inputs"; }
 
 	auto DMaterialExpressionObjectPosition::GetCreationName() const -> std::string_view { return "Object Position"; }
 	auto DMaterialExpressionObjectPosition::GetCreationDescription() const -> std::string_view { return "Render primitive bounds center relative to the current view origin (Float3)."; }

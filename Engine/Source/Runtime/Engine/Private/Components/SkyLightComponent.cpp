@@ -65,14 +65,13 @@ namespace Durin
 						- UpdateStatus->CaptureTime.load()));
 				break;
 			}
-			case ESkyLightUpdateState::MissingProvider: EligibilityStatus = "No eligible Procedural Sky in this World"; break;
             case ESkyLightUpdateState::Backpressure: EligibilityStatus = "GPU image budget retained by in-flight work; retry pending"; break;
 			case ESkyLightUpdateState::Failed: EligibilityStatus = "GPU update failed; retry pending"; break;
 			case ESkyLightUpdateState::Unsupported: EligibilityStatus = "GPU sky lighting is unsupported"; break;
 			default: EligibilityStatus = "Sky lighting update pending"; break;
 			}
 			if (SourceMode == ESkyLightSourceMode::CapturedSky)
-				EligibilityStatus += ". Clouds, fog and geometry are excluded.";
+				EligibilityStatus += ". Captures visible Is Sky mesh sections.";
 		}
 	}
 
@@ -108,6 +107,7 @@ namespace Durin
 		Proxy->SourceMode = SourceMode;
 		Proxy->Texture = TextureCube ? TextureCube->GetTextureReferenceRHI() : FRHITextureReferenceRef{};
 		const bool bValidRotation = Math::TryNormalize(GetWorldRotation(), Proxy->Rotation, 1.e-8);
+		Proxy->CaptureOrigin = GetWorldLocation();
 		Proxy->Intensity = Intensity;
 		Proxy->bAutomaticRefresh = bAutomaticRefresh;
 		Proxy->RefreshInterval = RefreshInterval;

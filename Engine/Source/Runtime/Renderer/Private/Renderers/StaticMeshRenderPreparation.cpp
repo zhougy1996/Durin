@@ -928,6 +928,7 @@ namespace Durin
 						}
 						continue;
 					}
+					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material.PlanningPassIdentity.bIsSky) continue;
 					Item.Command = FrozenElement.Command;
 					Item.StaticMeshIndex = Captured.StaticMeshIndex;
 					Item.MaterialUniformIndex = FrozenElement.MaterialUniformIndex;

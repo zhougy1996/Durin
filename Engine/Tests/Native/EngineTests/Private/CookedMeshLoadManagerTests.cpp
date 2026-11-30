@@ -106,8 +106,6 @@ namespace
 		auto RemovePrimitive(DPrimitiveComponent*) -> void override {}
 		auto AddLight(DLightComponent*) -> void override {}
 		auto RemoveLight(DLightComponent*) -> void override {}
-		auto AddProceduralSky(DProceduralSkyComponent*) -> void override {}
-		auto RemoveProceduralSky(DProceduralSkyComponent*) -> void override {}
 		auto AddSkyLight(DSkyLightComponent*) -> void override {}
 		auto RemoveSkyLight(DSkyLightComponent*) -> void override {}
 		auto AddVolumetricCloud(DVolumetricCloudComponent*) -> void override {}

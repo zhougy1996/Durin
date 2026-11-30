@@ -5,10 +5,9 @@
 #include "RenderResource.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "../Materials/ExplicitMaterialProgramTestFixture.h"
-#include "Actors/ProceduralSkyActor.h"
+#include "SkyMeshTestSupport.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Actors/SkyLightActor.h"
-#include "Components/ProceduralSkyComponent.h"
 #include "Components/SkyLightComponent.h"
 #include <glm/gtc/packing.hpp>
 #include "Threading/TaskRuntime.h"
@@ -1242,7 +1241,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 	EXPECT_NE(Durin::FindResidentPackage(CubeMaterialPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	ValidateDynamicSkyLighting(Renderer, CaptureDirectory);
-	EXPECT_NE(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
+	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	Durin::ShutdownDefaultMaterialService();
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	RendererLifecycle.Shutdown();
@@ -1269,7 +1268,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
     EXPECT_NO_THROW(World->InitializeSubsystems());
     World->SetRenderScene(&Scene);
     EXPECT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World,"SkyLevel")));
-    auto* Sky=World->SpawnActor<AProceduralSkyActor>("Sky")->GetSkyComponent();
+    Durin::Testing::FSkyMeshFixture Sky;
+    ASSERT_TRUE(Sky.Initialize(*World));
     auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
     auto OtherSceneOwner=Renderer.CreateScene();
     auto& OtherScene=static_cast<FScene&>(*OtherSceneOwner);
@@ -1277,11 +1277,13 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
     AddToRoot(OtherWorld); EXPECT_NO_THROW(OtherWorld->InitializeSubsystems());
     OtherWorld->SetRenderScene(&OtherScene);
     EXPECT_TRUE(OtherWorld->SetCurrentLevel(NewObject<DLevel>(OtherWorld,"OtherSkyLevel")));
-    OtherWorld->SpawnActor<AProceduralSkyActor>("OtherSky")->GetSkyComponent()->SetRadianceColors({1,3,5},{1,3,5},{1,3,5},{0,0,0});
+    Testing::FSkyMeshFixture OtherSky;
+    ASSERT_TRUE(OtherSky.Initialize(*OtherWorld));
+    OtherSky.SetRadianceColors({1,3,5},{1,3,5},{1,3,5},{0,0,0});
     auto* OtherLight=OtherWorld->SpawnActor<ASkyLightActor>("OtherLight")->GetSkyLightComponent();
     OtherLight->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
     OtherLight->SetRefreshPolicy(true,0.25f);
-    Sky->SetExposure(4);
+    ASSERT_TRUE(Sky.Material->SetScalarParameterValue("ExposureEV", 4));
     Light->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
     Light->SetRefreshPolicy(true,60.0f);
     EnqueueRenderCommand("EndSkySetup",[](FRHICommandListImmediate& Cmd) { GDynamicRHI->RHIEndFrame_RenderThread(Cmd); });
@@ -1289,7 +1291,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
     bool Ready=false;
     uint64 Revision=0;
     uint64 PublishedRequest=0;
-    uint64 SelectedSkyRevision=0;
     FByteBuffer Before,After;
     const auto Pump=[&](bool Read, bool TickWorlds = true) {
         EnqueueRenderCommand("BeginSkyTick",[](FRHICommandListImmediate& Cmd) { ++GRenderFrameCounterRenderThread; GDynamicRHI->RHIBeginFrame_RenderThread(Cmd); });
@@ -1300,8 +1301,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         }
         EnqueueRenderCommand("EndSkyTick",[&](FRHICommandListImmediate& Cmd) {
             Renderer.BeginFrame_RenderThread(Cmd);
-            const auto SelectedSky = Scene.GetProceduralSky_RenderThread();
-            SelectedSkyRevision = SelectedSky ? SelectedSky->Revision : 0;
             Ready=bool(Scene.SkyLighting->Published);
             if (Ready)
             {
@@ -1318,10 +1317,17 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         FlushRenderingCommands();
     };
     const auto WaitForSelectedSkyCapture = [&] {
+        Light->Recapture();
+        uint64 ExpectedRequest = 0;
+        EnqueueRenderCommand("ObserveRequestedCapture", [&](FRHICommandListImmediate&) {
+            if (const auto Selected = Scene.GetSkyLight_RenderThread()) ExpectedRequest = Selected->RequestSerial;
+        });
+        FlushRenderingCommands();
+        if (!ExpectedRequest) return false;
         for (int Poll = 0; Poll < 100; ++Poll)
         {
             Pump(false);
-            if (Ready && SelectedSkyRevision && Revision == SelectedSkyRevision) return true;
+            if (Ready && PublishedRequest == ExpectedRequest) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         return false;
@@ -1343,8 +1349,12 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
             return glm::unpackHalf2x16(uint32(Bits)).x;
         };
         EXPECT_GT(Half(Before,(64*128+64)*4),1.0f);
-        Sky->SetSunDirection(FVector3f(0,0,1));
-        for(int i=0;i<100 && Revision==FirstRevision;++i) { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        Sky.SetColor("ToSun", FVector3f(0,0,1));
+        for (int Poll = 0; Poll < 100 && After == Before; ++Poll)
+        {
+            Pump(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         EXPECT_GT(Revision,FirstRevision);
         EXPECT_GE(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         std::cout << "Measured sky capture update: " << Light->GetUpdateStatus()->UpdateMilliseconds.load() << " ms\n";
@@ -1370,8 +1380,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         Pump(true);
         EXPECT_TRUE(FFileHelper::SaveArrayToFile(After, CaptureDirectory / "capture-positive-z.rgba16f"));
         EXPECT_NE(Before,After);
-        Sky->SetExposure(0);
-        Sky->SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
+        ASSERT_TRUE(Sky.Material->SetScalarParameterValue("ExposureEV", 0));
+        Sky.SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyHotspot",[&](FRHICommandListImmediate& Cmd) {
             GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
@@ -1404,9 +1414,16 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         });
         FlushRenderingCommands();
         EXPECT_TRUE(VisibleColor);
+        const auto SkyView = [](const FVector3& Direction) {
+            auto View = MakePrincipalAxisView(Direction, {}, 17, 17);
+            View.ViewProjectionMatrixOverride.reset();
+            View.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, {});
+            View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+            return View;
+        };
         if (VisibleColor)
         {
-            const auto Outcome=RenderPreparedSkyView(Renderer,Scene,MakePrincipalAxisView({0,0,1},{},17,17),VisibleColor,{},nullptr,
+            const auto Outcome=RenderPreparedSkyView(Renderer,Scene,SkyView({0,0,1}),VisibleColor,{},nullptr,
                 [&](FRHICommandListImmediate& Cmd) {
                     FByteBuffer Pixels;
                     if (!GDynamicRHI->RHIReadTexture2D(Cmd,VisibleColor,0,0,Pixels))
@@ -1418,8 +1435,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
                     ExpectRgbNear(Pixels,17,8,8,Expected,4);
                 });
             EXPECT_EQ(Outcome,ERenderViewResult::Success);
-            Sky->SetRadianceColors({0,0,0},{0.5f,1.f,2.f},{0,0,0},{16,8,4});
-            const auto Horizon = RenderPreparedSkyView(Renderer, Scene, MakePrincipalAxisView({1,0,0},{},17,17),
+            Sky.SetRadianceColors({0,0,0},{0.5f,1.f,2.f},{0,0,0},{16,8,4});
+            const auto Horizon = RenderPreparedSkyView(Renderer, Scene, SkyView({1,0,0}),
                 VisibleColor, {}, nullptr, [&](FRHICommandListImmediate& Cmd) {
                     FByteBuffer Pixels;
                     ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, VisibleColor, 0, 0, Pixels));
@@ -1434,7 +1451,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         }
         EnqueueRenderCommand("ReleaseVisibleSkyTarget", [&](FRHICommandListImmediate&) { VisibleColor={}; });
         FlushRenderingCommands();
-        Sky->SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+        Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyEnergy",[&](FRHICommandListImmediate& Cmd) {
             GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
@@ -1499,7 +1516,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
         Light->SetRefreshPolicy(false,0.25f);
         SetRHIGPUTimingSamplingEnabled(false);
         const uint64 StableRevision=Revision;
-        Sky->SetSunDirection({1,0,0});
+        Sky.SetColor("ToSun", {1,0,0});
         Pump(false);
         EXPECT_EQ(Revision,StableRevision);
         Light->Recapture();
@@ -1527,8 +1544,30 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
             Light->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
             Pump(false);
         }
-        Sky->SetEnabled(false); Pump(false); EXPECT_FALSE(Ready);
-        Sky->SetEnabled(true);
+        Sky.Actor->SetActorHiddenInGame(true);
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_EQ(Half(After,(64*128+64)*4), 0.f);
+        Sky.Actor->SetActorHiddenInGame(false);
+        auto* Dome = Sky.Actor->GetStaticMeshComponent();
+        const auto Bounds = Dome->GetStaticMesh()->GetLOD0LocalBounds();
+        ASSERT_TRUE(Bounds);
+        // Only the projected mesh should cover the +Z face.
+        Sky.Actor->SetActorLocation({0, 0, 4.0 * Bounds->GetExtent().z});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_NEAR(Half(After,(64*128+64)*4), 2.f, 0.01f);
+        EXPECT_EQ(Half(After,0), 0.f);
+        auto* Ordinary = NewObject<DMaterial>();
+        FMaterialRootInputs Outputs;
+        Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({8.f, 2.f, 1.f});
+        ASSERT_TRUE(Ordinary->SetMaterialExpressions({}, Outputs));
+        ASSERT_TRUE(Ordinary->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}));
+        FAssetCompilingManager::Get().FinishCompilationForObject(*Ordinary);
+        ASSERT_TRUE(Dome->SetMaterial(Ordinary));
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_EQ(Half(After,(64*128+64)*4), 0.f);
         Light->SetEnabled(false);
         Pump(false);
         EXPECT_FALSE(Ready);

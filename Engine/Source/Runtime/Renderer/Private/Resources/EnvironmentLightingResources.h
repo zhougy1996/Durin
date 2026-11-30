@@ -14,6 +14,7 @@ namespace Durin
     class FRHICommandListImmediate;
     class FRendererRDGAllocator;
     class FScene;
+    class FStaticMeshRenderer;
     class FRendererResourceRetirementQueue;
 
     struct FSkyLightingGeneration
@@ -21,7 +22,7 @@ namespace Durin
         FTextureRHIRef Radiance, Irradiance, Prefiltered, BrdfLut;
         FXxHash128 ShaderMapKey{};
         FSamplerRHIRef Sampler;
-        uint64 Owner = 0, SourceEpoch = 0, Provider = 0, Revision = 0, Request = 0;
+        uint64 Owner = 0, SourceEpoch = 0, Revision = 0, Request = 0;
         FTextureRHIRef Source;
         double CaptureTime = 0;
     };
@@ -36,7 +37,7 @@ namespace Durin
 
     struct FSkyLightingRequestKey
     {
-        uint64 Owner = 0, SourceEpoch = 0, Provider = 0, Request = 0;
+        uint64 Owner = 0, SourceEpoch = 0, Request = 0;
         auto operator==(const FSkyLightingRequestKey&) const -> bool = default;
     };
 
@@ -77,7 +78,7 @@ namespace Durin
         explicit FEnvironmentLightingResources(FRendererResourceRetirementQueue& InRetirement);
         ~FEnvironmentLightingResources();
         auto UpdateScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene,
-            FRendererRDGAllocator& Allocator, FRHITexture* FallbackCube) -> void;
+            FRendererRDGAllocator& Allocator, FStaticMeshRenderer& Meshes) -> void;
         auto GetSceneBinding_RenderThread(const FScene* Scene) const -> std::shared_ptr<const FSkyLightingGeneration>;
         auto ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
         auto ReleaseResources_RenderThread(FRHICommandListImmediate& Commands) -> void;

@@ -11,11 +11,9 @@
 #if DURIN_MATERIAL_PIXEL_STAGE
 
 #if DURIN_MATERIAL_SHADING_MODEL == 1
-import ProceduralSky;
 
 struct MaterialSkyUniform
 {
-    FProceduralSkyUniform ProceduralSky;
     float4 RayBasis[3];
     float4 Viewport;
 };
@@ -44,13 +42,7 @@ float4 SkydomeMain(float4 position : SV_Position, float3 localDirection : TEXCOO
     input.worldNormal = direction;
     input.uv0 = uv;
     input.color = float4(1);
-#if DURIN_MATERIAL_PROCEDURAL_SKY
-    float3 radiance = MaterialSky.ProceduralSky.ToSunEnabled.w > 0.5
-        ? EvaluateProceduralSky(MaterialSky.ProceduralSky, direction) : float3(0);
-    return float4(EvaluateGeneratedMaterial(input, radiance).emissive, 1);
-#else
     return float4(EvaluateGeneratedMaterial(input).emissive, 1);
-#endif
 }
 #endif
 

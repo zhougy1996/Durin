@@ -4,7 +4,6 @@
 
 #include "RendererAPI.h"
 
-#include "Rendering/ProceduralSkySceneProxy.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -12,7 +11,6 @@ namespace Durin
 	struct FViewSkyParameters
 	{
 		FQuat Rotation{1.0, 0.0, 0.0, 0.0};
-		FProceduralSkyUniform ProceduralSky;
 	};
 }
 

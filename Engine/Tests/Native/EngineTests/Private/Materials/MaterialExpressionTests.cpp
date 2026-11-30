@@ -1469,7 +1469,6 @@ TEST(FMaterialExpressionTests, EveryMappedConcreteClassExposesApplicableInputs)
 		FEntry{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, EMaterialProgramValueType::Float},
 		FEntry{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, EMaterialProgramValueType::Float3},
 		FEntry{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, EMaterialProgramValueType::Float3},
-		FEntry{DMaterialExpressionProceduralSkyRadiance::StaticClass(), MIR::FInstruction{MIR::EExternal::ProceduralSkyRadiance}, EMaterialProgramValueType::Float3},
 		FEntry{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, EMaterialProgramValueType::Float3},
 		FEntry{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, EMaterialProgramValueType::Float3},
 		FEntry{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, EMaterialProgramValueType::Float2},
@@ -2318,7 +2317,6 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndSt
 		{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, {Type::Float2, Stage::Pixel, Kind::ScreenCoordinate, Space::Screen}},
 		{DMaterialExpressionViewSize::StaticClass(), MIR::FInstruction{MIR::EExternal::ViewSize}, {Type::Float2}},
 		{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, {Type::Float}},
-		{DMaterialExpressionProceduralSkyRadiance::StaticClass(), MIR::FInstruction{MIR::EExternal::ProceduralSkyRadiance}, {Type::Float3, Stage::Pixel}},
 	};
 	for (const auto& Case : Cases)
 	{

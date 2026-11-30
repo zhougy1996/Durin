@@ -1,8 +1,6 @@
-#include "Actors/ProceduralSkyActor.h"
 #include "DObject/Package.h"
 #include "DObject/Archive.h"
 #include "Misc/UnifiedError.h"
-#include "Components/ProceduralSkyComponent.h"
 #include "NativeAssetTestSupport.h"
 #include "SkyBoxTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -107,10 +105,6 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 		Durin::FlushRenderingCommands();
 		return Result;
 	};
-	EXPECT_FALSE(Observe());
-	EXPECT_TRUE(Observe(false)) << "A missing provider may delay capture, but must not delay shader preparation.";
-	auto* Provider = World->SpawnActor<Durin::AProceduralSkyActor>("Provider");
-	EXPECT_NE(Provider, nullptr);
 	auto Selected = Observe();
 	ASSERT_TRUE(Selected);
 	EXPECT_EQ(Selected->PersistentId, std::min(A->GetPersistentId(), B->GetPersistentId()));

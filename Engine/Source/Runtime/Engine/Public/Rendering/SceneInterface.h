@@ -15,7 +15,6 @@ namespace Durin
 	class IRendererModule;
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
-	class DProceduralSkyComponent;
 	class DVolumetricCloudComponent;
 	struct FMaterialRenderProxyBindingUpdate;
 	struct FMaterialParameterCollectionSnapshot;
@@ -37,8 +36,6 @@ namespace Durin
 		virtual auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void = 0;
 		virtual auto AddLight(DLightComponent* Light) -> void = 0;
 		virtual auto RemoveLight(DLightComponent* Light) -> void = 0;
-		virtual auto AddProceduralSky(DProceduralSkyComponent* Sky) -> void = 0;
-		virtual auto RemoveProceduralSky(DProceduralSkyComponent* Sky) -> void = 0;
 		virtual auto AddSkyLight(DSkyLightComponent* SkyLight) -> void = 0;
 		virtual auto RemoveSkyLight(DSkyLightComponent* SkyLight) -> void = 0;
 		virtual auto AddVolumetricCloud(

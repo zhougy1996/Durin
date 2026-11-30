@@ -2,7 +2,7 @@
 
 Summary: Move visible SkyBox and Procedural Sky to material-backed backgrounds while preserving scene-owned Sky Light capture and existing levels.
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-11-30
 Status: Active
 Completed:
 
@@ -16,12 +16,13 @@ retires the compatibility types. Use a static mesh and an authored instance
 of `DefaultCubeSky` for custom cubemaps. Surface materials marked `Is Sky` draw
 on their authored mesh sections at the far depth for the view.
 
-Per-view cubemaps and the procedural environment use a camera-centered,
-indexed skydome with spherical UV0. Forward and hybrid views draw the dome
-before water and clouds. The first view that needs either skydome material
-requests that material on the game thread. Authored sky meshes resolve their
-material slots normally. Both skydome materials remain built-in Cook roots.
-Sky Light captures the analytic provider independently.
+A subsequent rendering change replaces Stage 2's analytic provider with an
+authored Is Sky material on ordinary mesh sections. Captured Sky now renders
+those sections from the Sky Light location so material instance edits affect
+lighting and the visible background together. Per-view cube overrides retain
+the camera-centered indexed skydome. Both sky materials remain built-in Cook
+roots. The [sky lighting contract](../Runtime/Rendering/Features/SkyLighting.md)
+describes current authoring and capture behavior.
 
 Win64 Vulkan readback verified that an authored sky triangle covered only its
 projected area in both forward and hybrid views. With reversed Z, the Graybox
@@ -200,7 +201,7 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
   selected snapshot and the sky direction to the default Unlit sky material.
   Expose the shared `EvaluateProceduralSky` calculation through a sky-specific
   material expression or intrinsic with defined behavior when the provider is
-  absent. Use the same [radiance evaluator](../../Engine/Shaders/Slang/ProceduralSky.slang)
+  absent. Use the same analytic radiance evaluator
   in the visible draw and the [Sky Light capture](../Runtime/Rendering/Features/SkyLighting.md).
 - [x] Keep `Captured Sky` scoped to the analytic provider and `Specified Cube`
   scoped to its explicit asset. Preserve the existing capture scheduling and

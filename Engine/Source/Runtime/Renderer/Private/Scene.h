@@ -9,7 +9,6 @@
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Rendering/LightSceneProxy.h"
 #include "Rendering/SkyLightSceneProxy.h"
-#include "Rendering/ProceduralSkySceneProxy.h"
 #include "Rendering/VolumetricCloudSceneProxy.h"
 #include "Rendering/SceneInterface.h"
 
@@ -43,9 +42,6 @@ namespace Durin
 		RENDERER_API auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void override;
 		RENDERER_API auto AddLight(DLightComponent* Light) -> void override;
 		RENDERER_API auto RemoveLight(DLightComponent* Light) -> void override;
-		RENDERER_API auto AddProceduralSky(DProceduralSkyComponent* Sky) -> void override;
-		RENDERER_API auto RemoveProceduralSky(DProceduralSkyComponent* Sky) -> void override;
-		RENDERER_API auto GetProceduralSky_RenderThread() const -> std::shared_ptr<const FProceduralSkySceneProxy>;
 		RENDERER_API auto AddSkyLight(DSkyLightComponent* SkyLight) -> void override;
 		RENDERER_API auto RemoveSkyLight(DSkyLightComponent* SkyLight) -> void override;
 		// Preparation may select a pending source; drawing/filtering require it ready.
@@ -140,7 +136,6 @@ namespace Durin
 		std::unique_ptr<FLightSceneRegistry> Lights;
 		std::unique_ptr<FVolumetricCloudSceneRegistry> VolumetricClouds;
 		std::unordered_map<const FSkyLightSceneProxy*, std::shared_ptr<const FSkyLightSceneProxy>> SkyLights;
-		std::unordered_map<const FProceduralSkySceneProxy*, std::shared_ptr<const FProceduralSkySceneProxy>> ProceduralSkies;
 		std::unordered_map<FGuid, std::shared_ptr<const FMaterialParameterCollectionSnapshot>> MaterialParameterCollections;
 		std::atomic<ELifecycleState> LifecycleState{ELifecycleState::Active};
 

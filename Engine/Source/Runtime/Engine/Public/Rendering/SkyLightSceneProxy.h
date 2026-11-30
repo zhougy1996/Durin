@@ -8,7 +8,7 @@
 namespace Durin
 {
 	// Native diagnostic mailbox; no component or managed asset crosses this boundary.
-	enum class ESkyLightUpdateState : uint8 { Pending, Ready, Failed, Unsupported, MissingProvider, Backpressure };
+	enum class ESkyLightUpdateState : uint8 { Pending, Ready, Failed, Unsupported, Backpressure };
 	struct FSkyLightUpdateStatus
 	{
 		std::atomic<ESkyLightUpdateState> State{ESkyLightUpdateState::Pending};
@@ -33,6 +33,7 @@ namespace Durin
 		bool bEligible = false;
 		ESkyLightSourceMode SourceMode = ESkyLightSourceMode::SpecifiedCube;
 		FRHITextureReferenceRef Texture;
+		FVector3 CaptureOrigin{0.0};
 		FQuat Rotation{1.0, 0.0, 0.0, 0.0};
 		float Intensity = 1.0f;
 		bool bAutomaticRefresh = true;

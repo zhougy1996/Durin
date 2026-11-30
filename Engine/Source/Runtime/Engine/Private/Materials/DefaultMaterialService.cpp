@@ -10,8 +10,6 @@
 #include "SceneView.h"
 #include "RenderingThread.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
-#include "RenderPipelineCreation.h"
 
 namespace Durin
 {
@@ -21,23 +19,13 @@ namespace Durin
 		{
 			DMaterial* Material = nullptr;
 			DMaterial* CubeSky = nullptr;
-			DMaterial* ProceduralSky = nullptr;
 			FMaterialRenderProxyRef Proxy;
-			uint64 Generation = 0;
 			bool bInitialized = false;
 			bool bAcceptingBindings = false;
 		};
 
 		FDefaultMaterialServiceState GDefaultMaterialService;
 		FMaterialRenderProxyRef GDefaultMaterialProxy_RenderThread;
-		struct FSkyMaterialRequest
-		{
-			FMaterialRenderProxyRef Proxy;
-			Tasks::TTask<void> Load;
-			bool bPublished = false;
-		};
-		FSkyMaterialRequest GProceduralSky_RenderThread;
-		uint64 GMaterialGeneration_RenderThread = 0;
 		constexpr std::array<std::string_view, 3> GBuiltInCookRoots{
 			DefaultMaterialPackagePath, "/Engine/Materials/DefaultCubeSky", "/Engine/Materials/DefaultProceduralSky"};
 
@@ -46,47 +34,22 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto LoadSkyMaterial(bool bProcedural) -> DMaterial*
+		auto LoadSkyMaterial() -> DMaterial*
 		{
-			const char* Name = bProcedural ? "/Engine/Materials/DefaultProceduralSky.DefaultProceduralSky"
-				: "/Engine/Materials/DefaultCubeSky.DefaultCubeSky";
+			const char* Name = "/Engine/Materials/DefaultCubeSky.DefaultCubeSky";
 			FSoftObjectPath Path;
 			if (!FSoftObjectPath::TryCreate(Name, Path)) return nullptr;
 			return LoadObject<DMaterial>(Path);
 		}
 
-		auto PublishDefaultMaterialProxy(FMaterialRenderProxyRef Proxy, uint64 Generation) -> void
+		auto PublishDefaultMaterialProxy(FMaterialRenderProxyRef Proxy) -> void
 		{
 			if (IsRenderingThreadRunning())
-				EnqueueRenderCommand("PublishDefaultMaterialProxy", [Proxy = std::move(Proxy), Generation](FRHICommandListImmediate&) {
+				EnqueueRenderCommand("PublishDefaultMaterialProxy", [Proxy = std::move(Proxy)](FRHICommandListImmediate&) {
 					GDefaultMaterialProxy_RenderThread = Proxy;
-					GMaterialGeneration_RenderThread = Generation;
-					GProceduralSky_RenderThread = {};
 				});
 		}
 
-		auto PrepareProceduralSkyMaterial_GameThread(uint64 Generation) -> void
-		{
-			if (!GDefaultMaterialService.bAcceptingBindings || Generation != GDefaultMaterialService.Generation) return;
-			auto*& Material = GDefaultMaterialService.ProceduralSky;
-			Material = LoadSkyMaterial(true);
-			FMaterialRenderProxyRef Proxy;
-			if (Material)
-			{
-				AddToRoot(Material);
-				Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-				if (Material->GetAcceptedCompiledProgram()) Proxy = Material->GetRenderProxy();
-			}
-			if (!Proxy)
-				DURIN_ERROR_CATEGORY("Material", "Unable to prepare procedural skydome material: {}",
-					Material ? Material->GetMaterialCookDiagnostic() : "asset unavailable");
-			EnqueueRenderCommand("PublishSkyMaterial", [Generation, Proxy = std::move(Proxy)](FRHICommandListImmediate&) {
-				if (Generation != GMaterialGeneration_RenderThread) return;
-				auto& Slot = GProceduralSky_RenderThread;
-				Slot.Proxy = Proxy;
-				Slot.bPublished = true;
-			});
-		}
 	}
 
 	auto FCubeSkyCaptureMaterial::Create(const FViewEnvironmentOverride& Input)
@@ -98,7 +61,7 @@ namespace Durin
 		auto*& Parent = GDefaultMaterialService.CubeSky;
 		if (!Parent)
 		{
-			Parent = LoadSkyMaterial(false);
+			Parent = LoadSkyMaterial();
 			if (!Parent) return std::unexpected("DefaultCubeSky asset is unavailable.");
 			AddToRoot(Parent);
 		}
@@ -192,7 +155,7 @@ namespace Durin
 		AddToRoot(Material);
 		GDefaultMaterialService.Material = Material;
 		GDefaultMaterialService.Proxy = std::move(Proxy);
-		PublishDefaultMaterialProxy(GDefaultMaterialService.Proxy, ++GDefaultMaterialService.Generation);
+		PublishDefaultMaterialProxy(GDefaultMaterialService.Proxy);
 		GDefaultMaterialService.bAcceptingBindings = true;
 		return true;
 	}
@@ -202,13 +165,8 @@ namespace Durin
 		CheckDefaultMaterialGameThread();
 		if (!GDefaultMaterialService.bInitialized) return;
 		GDefaultMaterialService.bAcceptingBindings = false;
-		PublishDefaultMaterialProxy({}, 0);
+		PublishDefaultMaterialProxy({});
 		GDefaultMaterialService.Proxy = {};
-		if (GDefaultMaterialService.ProceduralSky)
-		{
-			RemoveFromRoot(GDefaultMaterialService.ProceduralSky);
-			GDefaultMaterialService.ProceduralSky = nullptr;
-		}
 		if (GDefaultMaterialService.CubeSky)
 		{
 			RemoveFromRoot(GDefaultMaterialService.CubeSky);
@@ -230,21 +188,6 @@ namespace Durin
 			: FMaterialRenderProxyRef{};
 	}
 
-	auto RequestProceduralSkyMaterialProxy_RenderThread() -> FMaterialRenderProxyRef
-	{
-		CheckRenderingThread();
-		if (!GMaterialGeneration_RenderThread) return {};
-		auto& Slot = GProceduralSky_RenderThread;
-		if (Slot.bPublished) return Slot.Proxy;
-		if (!Slot.Load.IsValid())
-			Slot.Load = Tasks::LaunchTask("PrepareSkyMaterial", [Generation = GMaterialGeneration_RenderThread] {
-				PrepareProceduralSkyMaterial_GameThread(Generation);
-			}, Tasks::ETaskThread::GameThread);
-		// Publication follows material and binding updates on the render command pipe.
-		if (Slot.Load.IsValid())
-			FRenderPipelinePreparationBatch::MarkResourcePending();
-		return {};
-	}
 
 	auto GetDefaultMaterialRenderProxy_RenderThread() -> FMaterialRenderProxy*
 	{

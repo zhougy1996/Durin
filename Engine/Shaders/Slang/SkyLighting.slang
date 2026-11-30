@@ -1,4 +1,16 @@
-import ProceduralSky;
+float3 SkyCubeDirection(uint face, float2 uv)
+{
+    float2 p = uv * 2.0 - 1.0;
+    switch (face)
+    {
+    case 0: return normalize(float3( 1.0, -p.y, -p.x));
+    case 1: return normalize(float3(-1.0, -p.y,  p.x));
+    case 2: return normalize(float3( p.x,  1.0,  p.y));
+    case 3: return normalize(float3( p.x, -1.0, -p.y));
+    case 4: return normalize(float3( p.x, -p.y,  1.0));
+    default:return normalize(float3(-p.x, -p.y, -1.0));
+    }
+}
 
 // Dispatch.x values supplied by EnvironmentLightingResources.cpp.
 static const uint SkyOperationRadiance = 0u;
@@ -8,7 +20,7 @@ static const uint SkyOperationBrdfIntegration = 3u;
 
 struct FSkyLightingUniform
 {
-    FProceduralSkyUniform Sky;
+
     uint4 Dispatch; // operation, face, dimension, sample count
     float4 Filter; // roughness, source dimension, source mip count, reserved
 };
@@ -54,20 +66,21 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
     float3 result = 0.0;
     if (operation == SkyOperationRadiance)
     {
-        // Each ordinary mip integrates the same frozen analytic radiance.
+        // Accumulate differences so constant HDR values survive every half-float mip.
+        float3 center = Source.SampleLevel(SourceSampler, n, 0).rgb;
         float weight = 0.0;
-        for (uint y = 0; y < 4; ++y)
-        for (uint x = 0; x < 4; ++x)
+        for (uint y = 0; y < samples; ++y)
+        for (uint x = 0; x < samples; ++x)
         {
             float2 sampleUV = (float2(tid.xy)
-                + (float2(x, y) + 0.5) / 4.0) / float(dimension);
+                + (float2(x, y) + 0.5) / float(samples)) / float(dimension);
             float2 plane = sampleUV * 2.0 - 1.0;
             float solidAngle = pow(1.0 + dot(plane, plane), -1.5);
-            result += EvaluateProceduralSky(
-                Params.Sky, SkyCubeDirection(Params.Dispatch.y, sampleUV)) * solidAngle;
+            float3 child = Source.SampleLevel(SourceSampler, SkyCubeDirection(Params.Dispatch.y, sampleUV), 0).rgb;
+            result += (child - center) * solidAngle;
             weight += solidAngle;
         }
-        result /= weight;
+        result = center + result / weight;
     }
     else if (operation == SkyOperationDiffuseIrradiance)
     {
@@ -89,6 +102,7 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
         if (roughness == 0.0) result = Source.SampleLevel(SourceSampler, n, 0).rgb;
         else
         {
+            float3 center = Source.SampleLevel(SourceSampler, n, 0).rgb;
             float weight = 0;
             for (uint i = 0; i < samples; ++i)
             {
@@ -105,11 +119,11 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
                     float omegaSample = 1.0 / (float(samples) * pdf);
                     float omegaTexel = 4.0 * Pi / (6.0 * Params.Filter.y * Params.Filter.y);
                     float mip = clamp(0.5 * log2(omegaSample / omegaTexel), 0.0, Params.Filter.z - 1.0);
-                    result += Source.SampleLevel(SourceSampler, l, mip).rgb * NoL;
+                    result += (Source.SampleLevel(SourceSampler, l, mip).rgb - center) * NoL;
                     weight += NoL;
                 }
             }
-            result /= max(weight, 1.0e-6);
+            result = center + result / max(weight, 1.0e-6);
         }
     }
     else

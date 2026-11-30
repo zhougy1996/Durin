@@ -95,7 +95,7 @@ namespace Durin
 			if (!bNumeric) return std::nullopt;
 			Same(4, ResultType);
 		}
-		else if (MIR::MatchesAny(Instruction, MIR::EExternal::WorldPosition, MIR::EExternal::CameraPosition, MIR::EExternal::ProceduralSkyRadiance,
+		else if (MIR::MatchesAny(Instruction, MIR::EExternal::WorldPosition, MIR::EExternal::CameraPosition,
 			MIR::EExternal::CameraVector, MIR::EExternal::ObjectPosition, MIR::EExternal::VertexNormal))
 		{
 			if (ResultType != Type::Float3) return std::nullopt;
@@ -374,7 +374,7 @@ namespace Durin
 			Result.Kind = Kind::Normal; Result.Space = Space::World;
 			return WithStages(Result, Inputs, Stage::Vertex);
 		}
-		else if (MIR::MatchesAny(Instruction, MIR::EExternal::ProceduralSkyRadiance, MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth))
+		else if (MIR::MatchesAny(Instruction, MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth))
 		{
 			return WithStages(Result, Inputs, Stage::Pixel);
 		}

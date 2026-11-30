@@ -4,7 +4,6 @@ module MaterialCompilerEnvironment;
 import Material.SurfaceMaterial;
 import Material.MeshUniforms;
 import SceneData;
-import ProceduralSky;
 import Material.SpecularAntialiasing;
 import Lighting.DirectionalShadow;
 import Lighting.ViewLightingUniform;

@@ -3361,7 +3361,7 @@ TEST(FRendererSceneContractTests, SkyLightingDependencyPollingDoesNotDelayFirstO
 {
     using namespace Durin;
     FSkyLightingCaptureSchedule Schedule;
-    FSkyLightingRequestKey Request{1, 1, 1, 1};
+    FSkyLightingRequestKey Request{1, 1, 1};
     // Shader and PSO become ready on successive frames. A 60-second automatic
     // interval must not turn those two Pending results into minute-long waits.
     EXPECT_TRUE(Schedule.CanAttempt(Request, 0.0, true, 60.0));
@@ -3382,13 +3382,13 @@ TEST(FRendererSceneContractTests, SkyLightingFailureBackoffDoesNotBlockNewCaptur
 {
     using namespace Durin;
     FSkyLightingCaptureSchedule Schedule;
-    const FSkyLightingRequestKey Failed{1, 1, 1, 1};
+    const FSkyLightingRequestKey Failed{1, 1, 1};
     Schedule.Fail(Failed, 10.0, 1.0);
     EXPECT_FALSE(Schedule.CanAttempt(Failed, 10.016, true, 1.0));
     EXPECT_TRUE(Schedule.CanAttempt(Failed, 11.0, true, 1.0));
     for (const FSkyLightingRequestKey NewRequest : {
-        FSkyLightingRequestKey{2, 1, 1, 1}, FSkyLightingRequestKey{1, 2, 1, 1},
-        FSkyLightingRequestKey{1, 1, 2, 1}, FSkyLightingRequestKey{1, 1, 1, 2}})
+        FSkyLightingRequestKey{2, 1, 1}, FSkyLightingRequestKey{1, 2, 1},
+        FSkyLightingRequestKey{1, 1, 2}})
         EXPECT_TRUE(Schedule.CanAttempt(NewRequest, 10.016, true, 1.0));
     Schedule.Submit(11.0);
     // A subsequent Pending dependency poll carries no stale failure deadline.

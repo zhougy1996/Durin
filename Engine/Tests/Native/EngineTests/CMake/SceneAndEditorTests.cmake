@@ -336,14 +336,14 @@ durin_add_native_test(RendererResourceSlotCacheQualificationTests
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
 	KIND qualification
 	DOMAINS render-performance renderer shadow
-	MODULES asset-forge-builtins engine renderer
+	MODULES asset-forge-builtins engine renderer static-mesh-build
 	BACKENDS vulkan
 	STACKS editor renderer
 	TIMEOUT 900
 	RUNTIME_ONLY_RATIONALE "RHIInit selects VulkanRHI dynamically for the hardware-backed baseline captures."
 	RUNTIME_ONLY_TARGETS VulkanRHI
 	SOURCES Private/DirectionalShadowBaselineVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine AssetForgeBuiltins ApplicationCore RenderCore Renderer ShaderBuild
+	LIBRARIES Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder RenderCore Renderer ShaderBuild
 	DATA_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Data/DirectionalShadowQ0
 		${CMAKE_CURRENT_SOURCE_DIR}/Data/DirectionalShadowQ1

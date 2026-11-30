@@ -268,10 +268,6 @@ namespace Durin::Testing
 				{
 					Expression = NewObject<DMaterialExpressionCameraVector>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::ProceduralSkyRadiance))
-				{
-					Expression = NewObject<DMaterialExpressionProceduralSkyRadiance>(); break;
-				}
 				else if (MIR::Matches(Opcode, MIR::EExternal::ObjectPosition))
 				{
 					Expression = NewObject<DMaterialExpressionObjectPosition>(); break;

@@ -1221,8 +1221,7 @@ Authored sky meshes use their material slots. Each cube capture creates a transi
 instance of the shared DefaultCubeSky parent on the game thread and sets
 SkyTexture, SkyTint, and SkyIntensity together. The view retains the instance
 proxy through submission. Its finalized texture binding must match the physical
-cube allocation registered for the RDG read. Procedural skies request the
-shared DefaultProceduralSky proxy during view preparation.
+cube allocation registered for the RDG read. Procedural sky meshes resolve DefaultProceduralSky through their authored material slots.
 
 The authored default is opaque, lit, one-sided, automatic-depth-write black
 with BaseColor `(0, 0, 0)`, Normal `(0, 0, 1)`, Metallic `0`,

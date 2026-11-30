@@ -5,7 +5,16 @@
 #include "Resources/RendererResourceRetirement.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/RendererResourceDiagnostics.h"
-#include "Rendering/ProceduralSkySceneProxy.h"
+#include "Renderers/StaticMeshRenderer.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/SceneVisibility.h"
+#include "Renderers/SceneRendererProfiling.h"
+#include "Resources/RenderTargetLayouts.h"
+#include "SceneInfo.h"
+#include "Misc/Time.h"
+#include "Renderers/SceneViewPreparation.h"
+#include "CoreGlobals.h"
+#include "SceneViewProjection.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "Scene.h"
@@ -39,7 +48,7 @@ namespace Durin
 
         struct FSkyLightingUniform
         {
-            FProceduralSkyUniform Sky;
+
             std::array<uint32,4> Dispatch{};
             FVector4f Filter{0};
         };
@@ -57,6 +66,79 @@ namespace Durin
                 return &Metadata;
             }
         };
+        auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FStaticMeshRenderer& Meshes,
+            FRendererRDGAllocator& Allocator, const FVector3& Origin) -> FTextureRHIRef
+        {
+            constexpr uint32 Size = 128;
+            const auto Cube = RHICreateTexture(FRHITextureCreateDesc::CreateCube("Sky.MeshCapture").SetExtent(Size)
+                .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+            const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("Sky.CaptureDepth", Size, Size, EPixelFormat::D32)
+                .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+            if (!Cube || !Depth) return {};
+            const std::array Begin{
+                FRHITextureTransition::Whole(Cube, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
+                FRHITextureTransition::Whole(Depth, ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)};
+            Commands.TransitionTextures(Begin);
+            const std::array<FVector3, 6> Forward{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
+            const std::array<FVector3, 6> Right{{{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}}};
+            const std::array<FVector3, 6> Up{{{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}}};
+            const double MaterialTime = FTime::Seconds() - GStartTime;
+            for (uint32 Face = 0; Face < 6; ++Face)
+            {
+                FMatrix Camera(1.0);
+                Camera[0] = FVector4(Forward[Face], 0);
+                Camera[1] = FVector4(Right[Face], 0);
+                Camera[2] = FVector4(Up[Face], 0);
+                Camera[3] = FVector4(Origin, 1);
+                FSceneViewInitOptions Options;
+                Options.ViewLocation = Origin;
+                Options.ViewMatrix = glm::inverse(Camera);
+                if (!SceneViewProjection::BuildPerspectiveProjection(90.0, 1.0, Options.NearClipDistance,
+                    Options.FarClipDistance, Options.DepthConvention, Options.ProjectionMatrix)) return {};
+                Options.FeatureLevel = Scene.GetFeatureLevel();
+                Options.MaterialTimeSeconds = MaterialTime;
+                FSceneView View(Options);
+                View.SetViewRectangle({0, 0, Size, Size});
+                FViewRenderTelemetry Telemetry;
+                const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
+                const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
+                    ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
+                FResolvedStaticMeshView Resolved;
+                auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene.GPUScene);
+                Resolved.GPUSceneDynamicContext = Dynamic;
+                Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
+                if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()
+                    || !Dynamic->UploadImmediate(Commands, Allocator)
+                    || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved, true)) return {};
+                std::vector<RendererPrivate::FStaticMeshCommandBuildRequest> Requests;
+                RendererPrivate::FMeshDrawCommandBindingCache Bindings;
+                if (!Meshes.PrepareUniforms_RenderThread(Commands, &Scene, View, Prepared, Resolved, Requests, false, false)) return {};
+                if (!Requests.empty()) FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(Scene, Requests, Bindings);
+                if (!Meshes.BindDrawPasses_RenderThread(Commands, Bindings, Prepared, Resolved, {})
+                    || !RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
+                auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
+                Desc.Dimension = ERHITextureViewDimension::Texture2D;
+                Desc.Range = {ERHITextureAspect::Color, 0, 1, Face, 1};
+                const auto Attachment = GDynamicRHI->RHICreateTextureView(Cube, Desc);
+                if (!Attachment) return {};
+                FRHIRenderPassInfo Pass;
+                Pass.RenderTargetLayout = RenderTargetLayouts::MakeGraphSceneTargets();
+                Pass.ColorRenderTargets[0] = Cube;
+                Pass.ColorRenderTargetViews[0] = Attachment;
+                Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+                Pass.DepthStencilRenderTarget = Depth;
+                Pass.DepthStencilClearValue = FClearValueBinding(1.f, 0u);
+                Commands.BeginRenderPass(Pass, "Sky.MeshCapture");
+                RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
+                Meshes.ExecutePass_RenderThread(Commands, Resolved, {RendererPrivate::EMeshPipelinePass::Sky}, EMeshBasePass::Opaque, View);
+                Commands.EndRenderPass();
+                if (Resolved.Observations.SuccessfulDraws != Prepared.Opaque.size()) return {};
+            }
+            const std::array End{FRHITextureTransition::Whole(Cube, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead)};
+            Commands.TransitionTextures(End);
+            return Cube;
+        }
+
         auto Now() -> double
         {
             return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -156,7 +238,7 @@ namespace Durin
     }
 
     auto FEnvironmentLightingResources::UpdateScene_RenderThread(FRHICommandListImmediate& Commands,
-        FScene& Scene, FRendererRDGAllocator& Allocator, FRHITexture* FallbackCube) -> void
+        FScene& Scene, FRendererRDGAllocator& Allocator, FStaticMeshRenderer& Meshes) -> void
     {
         CheckRenderingThread();
         const double CPUStart=Now();
@@ -167,14 +249,13 @@ namespace Durin
         S.bUpdatePending = false;
         const auto Light=Scene.GetSkyLight_RenderThread();
         const auto PendingLight=Scene.GetSkyLight_RenderThread(false);
-        const auto Sky=Scene.GetProceduralSky_RenderThread();
+
         const bool Captured=Light && Light->SourceMode==ESkyLightSourceMode::CapturedSky;
         FRHITexture* Source=Light && Light->Texture ? Light->Texture->GetReferencedTexture_RenderThread() : nullptr;
         const auto ShaderMapKey = GetSkyLightingShaderKey(GetGlobalShaderMap().GetShader<FSkyLightingShader>());
-        const uint64 Provider=Captured && Sky ? Sky->InstanceId : 0;
         const auto HasAuthority=[&](const FSkyLightingGeneration& G) {
-            return Light && (!Captured || Sky) && G.Owner==Light->InstanceId && G.SourceEpoch==Light->SourceEpoch
-                && G.Provider==Provider && (Captured || G.Source.GetReference()==Source) && G.ShaderMapKey==ShaderMapKey;
+            return Light && G.Owner==Light->InstanceId && G.SourceEpoch==Light->SourceEpoch
+                && (Captured || G.Source.GetReference()==Source) && G.ShaderMapKey==ShaderMapKey;
         };
         if (S.Published && !HasAuthority(*S.Published))
         {
@@ -192,7 +273,7 @@ namespace Durin
             {
                 if (Current && !Finished->Completion.IsComplete() && Light)
                     S.Schedule.Fail({Finished->Output->Owner, Finished->Output->SourceEpoch,
-                        Finished->Output->Provider, Finished->Output->Request},
+                        Finished->Output->Request},
                         Now(), Light->RefreshInterval);
                 if (S.Published != Previous) RetirePublished_RenderThread(Commands, std::move(Previous));
                 if (Finished->Completion.IsComplete() && Finished->Output->ShaderMapKey == ShaderMapKey)
@@ -223,8 +304,8 @@ namespace Durin
         if (!PreparationLight) return;
         const double Time=Now();
         const bool Manual=!Light || !S.Published || S.Published->Request!=Light->RequestSerial;
-        const bool Changed=Captured && S.Published && S.Published->Revision!=Sky->Revision;
-        if (Light && !Manual && !(Light->bAutomaticRefresh && Changed))
+        // Material animation and texture updates can change a mesh without a scene edit.
+        if (Light && !Manual && !(Light->bAutomaticRefresh && Captured))
         {
             // A lower-priority ready light may be used while the preferred
             // source loads. Keep observing its stable texture reference.
@@ -234,7 +315,6 @@ namespace Durin
         }
         S.bUpdatePending = true;
         const FSkyLightingRequestKey Request{PreparationLight->InstanceId, PreparationLight->SourceEpoch,
-            PreparationLight->SourceMode == ESkyLightSourceMode::CapturedSky && Sky ? Sky->InstanceId : 0,
             PreparationLight->RequestSerial};
         if (!S.Schedule.CanAttempt(Request, Time, Manual, PreparationLight->RefreshInterval))
         {
@@ -249,14 +329,14 @@ namespace Durin
             return;
         }
         const auto Availability = PrepareResources_RenderThread();
-        if (Availability != ERenderResourceAvailability::Ready || !FallbackCube)
+        if (Availability != ERenderResourceAvailability::Ready)
         {
             const bool Failed = Availability == ERenderResourceAvailability::Failed;
             PreparationLight->UpdateStatus->State = Failed ? ESkyLightUpdateState::Failed : ESkyLightUpdateState::Pending;
             if (Failed) S.Schedule.Fail(Request, Time, PreparationLight->RefreshInterval);
             return;
         }
-        if (!Light || (Captured && !Sky)) return;
+        if (!Light) return;
         // Reserve a conservative 4 MiB including alignment for the fixed output
         // envelope before allocation. Count exports and consumers, not RDG pool entries.
         const auto [LightingBytes,SourceBytes]=MeasureImages();
@@ -274,16 +354,30 @@ namespace Durin
         auto Candidate=std::make_shared<FSkyLightingGeneration>();
         Candidate->ShaderMapKey=ShaderMapKey; Candidate->Owner=Light->InstanceId;
         Candidate->Sampler=State->Sampler;
-        Candidate->SourceEpoch=Light->SourceEpoch; Candidate->Provider=Provider;
-        Candidate->Revision=Captured ? Sky->Revision : 0; Candidate->Request=Light->RequestSerial;
+        Candidate->SourceEpoch=Light->SourceEpoch;
+        Candidate->Revision = Captured ? Light->UpdateStatus->CompletedUpdates.load() + 1 : 0;
+        Candidate->Request = Light->RequestSerial;
         Candidate->Source=Captured ? nullptr : Source; Candidate->CaptureTime=Time;
         const bool bTiming = Light->bMeasureGPUTime && ShouldSampleRHIGPUTiming();
         auto Query = bTiming ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
+        if (Query) Commands.BeginGPUTimingQuery(Query);
         FRDGBuilder Graph;
-        auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Captured ? FallbackCube : Source),"Sky.Source",
+        FTextureRHIRef Capture;
+        if (Captured)
+        {
+            Capture = CaptureSkyMeshes(Commands, Scene, Meshes, Allocator, Light->CaptureOrigin);
+            if (!Capture)
+            {
+                if (Query) Commands.EndGPUTimingQuery(Query);
+                return;
+            }
+            Source = Capture;
+        }
+        auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Source),"Sky.Source",
             ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
-        uint32 SourceDimension=Captured ? FallbackCube->GetSizeX() : Source->GetSizeX();
-        uint32 SourceMips=Captured ? FallbackCube->GetNumMips() : Source->GetNumMips();
+        uint32 SourceDimension = Source->GetSizeX();
+        uint32 SourceMips = Source->GetNumMips();
+        uint32 SourceFirstMip = 0;
         const auto CreateCube=[&](const char* Name,uint32 Dimension,uint32 Mips) {
             return Graph.CreateTexture({.Texture=FRHITextureCreateDesc::CreateCube(Name).SetExtent(Dimension)
                 .SetNumMips(Mips).SetFormat(EPixelFormat::RGBA16_FLOAT)
@@ -291,12 +385,11 @@ namespace Durin
         };
         const auto AddPass=[&](FRDGTextureHandle Output,uint32 Op,uint32 Mip,uint32 Dimension,uint32 Samples,float Roughness,uint32 Faces) {
             auto P=Graph.AllocParameters<FPassParameters>();
-            P->Source={Input,{ERHITextureAspect::Color,0,SourceMips,0,6}};
+            P->Source={Input,{ERHITextureAspect::Color,SourceFirstMip,SourceMips,0,6}};
             // Declare the entire mip, then bind one writable 2D face at a time.
             // Batching the faces avoids exhausting Metal's unsubmitted buffers.
             P->Output={Output,{ERHITextureAspect::Color,Mip,1,0,Faces}};
             FSkyLightingUniform Uniform;
-            if (Captured) Uniform.Sky=MakeProceduralSkyUniform(Sky->Parameters);
             Uniform.Dispatch={Op,0,Dimension,Samples};
             Uniform.Filter={Roughness,float(SourceDimension),float(SourceMips),0};
             Graph.AddPass(std::format("Sky.{}.Mip{}",Op,Mip),ERDGPassType::Compute,std::move(P),
@@ -342,9 +435,15 @@ namespace Durin
         {
             const auto Radiance=CreateCube("Sky.Radiance",128,8);
             for (uint32 Mip=0;Mip<8;++Mip)
-                AddPass(Radiance,0,Mip,std::max(128u>>Mip,1u),16,0,6);
+            {
+                // Mip zero copies the capture. Each subsequent pass integrates its
+                // four children through a sampled view of the preceding mip.
+                AddPass(Radiance,0,Mip,128u >> Mip,Mip == 0 ? 1u : 2u,0,6);
+                Input = Radiance;
+                SourceFirstMip = Mip;
+            }
             Graph.QueueTextureExtraction(Radiance,&Candidate->Radiance,ERHIAccess::GraphicsShaderRead);
-            Input=Radiance; SourceDimension=128; SourceMips=8;
+            SourceFirstMip=0; SourceDimension=128; SourceMips=8;
         }
         const auto Irradiance=CreateCube("Sky.Irradiance",16,1);
         const auto Prefiltered=CreateCube("Sky.Prefiltered",128,8);
@@ -354,7 +453,6 @@ namespace Durin
         Graph.QueueTextureExtraction(Irradiance,&Candidate->Irradiance,ERHIAccess::GraphicsShaderRead);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
-        if (Query) Commands.BeginGPUTimingQuery(Query);
         const auto Result=Graph.Execute(Commands,&Allocator);
         if (Query) Commands.EndGPUTimingQuery(Query);
         Commands.SwitchPipeline(ERHIPipeline::Graphics);

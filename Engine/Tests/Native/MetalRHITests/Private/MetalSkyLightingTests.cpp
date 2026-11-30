@@ -1,8 +1,8 @@
 #include "EngineTestSupport.h"
-#include "Actors/ProceduralSkyActor.h"
+#include "SkyMeshTestSupport.h"
 #include "Actors/SkyLightActor.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Components/ProceduralSkyComponent.h"
+#include "AssetRegistry/Scan.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
@@ -49,7 +49,9 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
     InitializeAssetCompilingManager();
     ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+    ASSERT_TRUE(RefreshAssetRegistry());
     ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
+    ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
     for (const char* BackendName : {"metal", "vulkan"})
     for (const char* Mode : {"inline", "threaded"})
     {
@@ -70,9 +72,10 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         ASSERT_NO_THROW(World->InitializeSubsystems());
         World->SetRenderScene(&Scene);
         ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "SkyLevel")));
-        auto* Sky = World->SpawnActor<AProceduralSkyActor>("Sky")->GetSkyComponent();
+        Durin::Testing::FSkyMeshFixture Sky;
+        ASSERT_TRUE(Sky.Initialize(*World));
         auto* Light = World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
-        Sky->SetRadianceColors({2,4,8}, {2,4,8}, {2,4,8}, {0,0,0});
+        Sky.SetRadianceColors({2,4,8}, {2,4,8}, {2,4,8}, {0,0,0});
         Light->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
         Light->SetRefreshPolicy(false, 0.25f);
         bool Ready = false;
@@ -138,7 +141,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         Light->SetGPUTimeMeasurementEnabled(true);
         const auto FirstRequest = Request;
-        Sky->SetRadianceColors({1,3,5}, {1,3,5}, {1,3,5}, {0,0,0});
+        Sky.SetRadianceColors({1,3,5}, {1,3,5}, {1,3,5}, {0,0,0});
         Light->Recapture();
         for (int Poll = 0; Poll < 200 && Request == FirstRequest; ++Poll)
         {
@@ -162,7 +165,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
 
         // A nonuniform sky catches wrong face indices or cube orientation.
         const auto ConstantRequest=Request;
-        Sky->SetRadianceColors({4,2,1},{1,1,1},{0.125f,0.25f,0.5f},{0,0,0});
+        Sky.SetRadianceColors({4,2,1},{1,1,1},{0.125f,0.25f,0.5f},{0,0,0});
         Light->Recapture();
         for(int Poll=0;Poll<200 && Request==ConstantRequest;++Poll)
         {

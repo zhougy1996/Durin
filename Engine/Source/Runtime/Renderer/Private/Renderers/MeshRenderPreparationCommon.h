@@ -48,6 +48,7 @@ namespace Durin
 	enum class ERenderPreparationMode : uint8
 	{
 		Full,
+		SkyCapture,
 		ShadowDepth,
 	};
 

@@ -1,11 +1,12 @@
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
+#include "AssetRegistry/Scan.h"
+#include "Misc/MountPaths.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/StandardMaterialFunctionTestFixture.h"
 #include "CoreGlobals.h"
-#include "Components/ProceduralSkyComponent.h"
 #include "Components/SkyLightComponent.h"
-#include "Actors/ProceduralSkyActor.h"
+#include "SkyMeshTestSupport.h"
 #include "Actors/SkyLightActor.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
@@ -84,6 +85,8 @@ namespace
 			Durin::FShaderPaths::RegisterMountPoint("/GeometryQualification/",
 				(Root / "Source").generic_string(), (Root / "Cache").generic_string());
 			InitializeDObjectSystem();
+			ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
+			ASSERT_TRUE(Durin::RefreshAssetRegistry());
 			Durin::InitializeAssetCompilingManager();
 			Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 			ASSERT_TRUE(Durin::Tests::PrepareGeometryDepthCaptureShadersSync());
@@ -3542,9 +3545,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	ASSERT_NO_THROW(SkyWorld->InitializeSubsystems());
 	SkyWorld->SetRenderScene(&Scene);
 	ASSERT_TRUE(SkyWorld->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(SkyWorld,"ParityLevel")));
-	auto* Sky = SkyWorld->SpawnActor<Durin::AProceduralSkyActor>("ParitySky")->GetSkyComponent();
+	Durin::Testing::FSkyMeshFixture Sky;
+	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	ASSERT_TRUE(Sky.Initialize(*SkyWorld));
 	auto* SkyLight = SkyWorld->SpawnActor<Durin::ASkyLightActor>("ParitySkyLight")->GetSkyLightComponent();
-	Sky->SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+	Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
 	SkyLight->SetSource(Durin::ESkyLightSourceMode::CapturedSky,nullptr);
 	Durin::FByteBuffer SkyOutput, SkyForward, SkyDeferred, SkySurface;
 	const auto CaptureSkyParity = [&]() {

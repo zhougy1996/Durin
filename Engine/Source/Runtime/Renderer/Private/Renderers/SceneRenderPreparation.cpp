@@ -157,12 +157,6 @@ namespace Durin
 			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
 				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
 			Visibility.SceneInfos.clear();
-			if (!PreparedView.Environment)
-				if (const auto Sky = Scene->GetProceduralSky_RenderThread())
-				{
-					PreparedView.Environment.emplace();
-					PreparedView.Environment->SkyBox.ProceduralSky = MakeProceduralSkyUniform(Sky->Parameters);
-				}
 			const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 			const auto GatherStart = MeasureLights ? FTime::Nanoseconds() : 0;
 			PreparedView.Lighting.Lights = GatherAndSortLights_RenderThread(

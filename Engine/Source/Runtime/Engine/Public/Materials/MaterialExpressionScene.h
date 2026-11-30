@@ -86,25 +86,6 @@ namespace Durin
 	};
 
 	DCLASS()
-	class DMaterialExpressionProceduralSkyRadiance : public DMaterialExpression
-	{
-		GENERATED_BODY()
-	public:
-		explicit DMaterialExpressionProceduralSkyRadiance(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-#if DURIN_WITH_EDITORONLY_DATA
-		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
-		{
-			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
-		}
-#endif
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-	};
-
-	DCLASS()
 	class DMaterialExpressionObjectPosition : public DMaterialExpression
 	{
 		GENERATED_BODY()

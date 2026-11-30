@@ -137,8 +137,7 @@ namespace Durin
 	{
 		using namespace RendererPrivate;
 		const auto& Sky = Environment.SkyBox;
-		const bool bProcedural = Sky.ProceduralSky.ToSunEnabled.w > 0.5f;
-		const auto Proxy = bProcedural ? RequestProceduralSkyMaterialProxy_RenderThread() : Environment.CubeMaterial;
+		const auto Proxy = Environment.CubeMaterial;
 		if (!Proxy) return false;
 		const auto& Data = Proxy->QueryMaterial_RenderThread();
 		if (Data.bPending)
@@ -228,11 +227,10 @@ namespace Durin
 		const auto MaterialBuffer = Payload.empty() ? FRHIUniformBufferRange{} : Commands.CreateUniformBufferRange(Payload.data(),Payload.size());
 		struct FSkyMaterialUniform
 		{
-			FProceduralSkyUniform ProceduralSky;
 			std::array<FVector4f, 3> RayBasis;
 			FVector4f Viewport;
 		};
-		const FSkyMaterialUniform SkyUniform{Sky.ProceduralSky, Uniform.RayBasis,
+		const FSkyMaterialUniform SkyUniform{Uniform.RayBasis,
 			{float(View.ViewRect.X), float(View.ViewRect.Y), 1.f / View.ViewRect.Width, 1.f / View.ViewRect.Height}};
 		const auto SkyBuffer = Commands.CreateUniformBufferRange(&SkyUniform, sizeof(SkyUniform));
 		const auto ViewBuffer = PrepareMeshViewUniform(Commands, View, false);
@@ -249,17 +247,14 @@ namespace Durin
 			{}, {}, ViewBuffer, {}, Collections, Bindings, {}, {}, SkyBuffer)) return false;
 		// RDG tracks the physical allocation. Admit the draw only if its finalized
 		// texture binding points to that exact allocation after reference resolution.
-		if (!bProcedural)
+		bool bBoundEnvironment = false;
+		for (const auto& Parameter : Bindings.Parameters)
 		{
-			bool bBoundEnvironment = false;
-			for (const auto& Parameter : Bindings.Parameters)
-			{
-				if (Parameter.Type != ERHIBindingType::Texture) continue;
-				if (Parameter.Resource != Environment.Texture.GetReference()) return false;
-				bBoundEnvironment = true;
-			}
-			if (!bBoundEnvironment) return false;
+			if (Parameter.Type != ERHIBindingType::Texture) continue;
+			if (Parameter.Resource != Environment.Texture.GetReference()) return false;
+			bBoundEnvironment = true;
 		}
+		if (!bBoundEnvironment) return false;
 		Draw->VertexBuffer = State->VertexBuffer;
 		Draw->IndexBuffer = State->IndexBuffer;
 		auto& Mesh = Draw->Command;

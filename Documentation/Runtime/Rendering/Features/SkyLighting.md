@@ -1,6 +1,6 @@
 # Sky Lighting
 
-Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture a bounded procedural sky and generate transient diffuse/specular lighting on the GPU.
+Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sky mesh sections and generate transient diffuse/specular lighting on the GPU.
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
@@ -8,50 +8,38 @@ Last reviewed: 2026-11-19
 
 ## Authoring and source selection
 
-Add a Sky Light actor independently of a Sky Box or Procedural Sky actor.
+Add a Sky Light actor independently of the static mesh actors that draw the sky.
 Specified Cube accepts a linear RGBA32F ordinary TextureCube, at most 512 pixels
 per face. Import a panorama with HDR output using the normal cube importer;
 reimport, retained source, ordinary mips, and Cook follow [Cube Textures](../../Assets/Families/CubeTextures.md).
-Captured Sky requires an enabled Procedural Sky actor in the same World.
-It captures only that analytic infinite sky: no meshes, clouds, fog, atmosphere,
-sun disc, or Sky Box textures. Directional lights still supply direct sunlight.
+Captured Sky renders six 90-degree views from the Sky Light's world location.
+Visible mesh sections with an Is Sky material contribute HDR emissive color.
+Uncovered directions clear to black. The capture uses the mesh transforms, UVs,
+material instances and one shared material evaluation time for all faces.
+Directional lights supply direct sunlight.
 
 Each Scene selects eligible components by descending Priority, ascending
 persistent GUID, then object path. Priority is bounded to -1000..1000.
 Missing inputs contribute black. Intensity is bounded to 0..16 and applied
 while sampling. Specified Cube sampling uses inverse component rotation;
-Captured Sky ignores Sky Light rotation. Translation and scale have no effect.
-The procedural actor's world rotation transforms its up and sun directions.
+Captured Sky uses world-aligned cube directions. Moving the Sky Light moves the capture origin.
 
-Automatic Refresh defaults to one second, bounded to 0.25..60 seconds. It
-regenerates only after the procedural snapshot changes. Recapture requests a
+Automatic Refresh defaults to one second, bounded to 0.25..60 seconds. Animated
+and parameter-driven materials are sampled at the configured interval. Recapture requests a
 refresh even with automatic updates disabled. Details exposes eligibility,
 generation age, GPU update time, and pending/failure state. Editing intensity
 or specified-cube rotation does not require filtering again.
 
 ## Radiance and filter conventions
 
-The visible procedural background evaluates the Unlit material
-`/Engine/Materials/DefaultProceduralSky`. Its Procedural Sky Radiance expression
-receives the selected provider snapshot and normalized view direction. Captured
-Sky evaluates that provider directly with the same broad solar halo and no direct sun disc. SkyBox
-material overrides affect the visible background only.
+To author a procedural sky, assign `/Engine/Materials/DefaultProceduralSky` or an
+instance to a sphere enclosing the camera and the Sky Light. The material
+exposes Zenith, Horizon, Ground, Halo, Tint, Up, ToSun, HorizonExponent,
+HaloExponent and ExposureEV. The same mesh and material generate the visible
+background and captured environment. For a textured sky use DefaultCubeSky.
 
-Visible sky and capture use `ProceduralSky.slang`. Coordinates are +X forward,
-+Y right, +Z up; cube layers are +X, -X, +Y, -Y, +Z, -Z.
-For normalized direction D, h=dot(D,Up). Above the horizon the base is
-lerp(Horizon,Zenith,pow(h,p)); below it is lerp(Horizon,Ground,-h).
-The broad halo adds HaloColor * pow(max(dot(D,ToSun),0),q) *
-smoothstep(-0.05,0.05,h). Multiply by Tint and exp2(exposure), then clamp linear
-radiance to 0..16384. Display mapping happens only at presentation.
-
-Default Zenith is (0.18,0.28,0.50), Horizon (0.30,0.32,0.35), Ground
-(0.025,0.020,0.018), Halo (0.5,0.39,0.275), normalized ToSun (-0.4,0.5,0.75),
-Up +Z, Tint white, p=1, q=16, exposure=0. Colors/tint are bounded to 0..16,
-p to 0.25..8, q to 1..64, exposure to -8..8.
-
-Capture uses a 128-face RGBA16F cube with eight ordinary mips, integrating
-16 solid-angle-weighted samples per texel. Diffuse is a 16-face RGBA16F cube
+Capture uses a 128-face RGBA16F cube with eight ordinary mips. Each lower mip integrates
+four solid-angle-weighted texels from the preceding level. Diffuse is a 16-face RGBA16F cube
 with 256 cosine-distributed samples: stored irradiance E equals pi*C for
 constant input C; consumers divide by pi. Specular is a 128-face RGBA16F cube
 with eight mips and 128 GGX samples, alpha=roughness squared, source LOD from
@@ -72,7 +60,7 @@ Sky Light registration queues an early capture. Completing level registration
 requests a final capture after actor registration and construction scripts; requests
 not yet submitted coalesce. This boundary guarantees object registration, not
 render-resource readiness. Specified-cube captures still wait for an eligible HDR
-texture, and captured-sky captures wait for an eligible procedural provider.
+texture. A captured scene with no sky geometry produces black radiance.
 Shader/PSO preparation can advance while those inputs are pending.
 
 World Tick coalesces subsequent requests even without a viewport. Pending scenes
@@ -82,7 +70,7 @@ before viewport submission, so dynamic upload allocation always has a live frame
 producer. Immutable native snapshots
 retain counted texture references and diagnostic mailboxes, never components
 or managed asset pointers. Ownership/source epochs are distinct from animated
-provider revisions. An admitted job is allowed to complete while animation
+capture generations. An admitted job is allowed to complete while animation
 coalesces into the latest pending state; animation cannot starve publication.
 
 Each Scene admits at most one GPU job. The job owns its input, candidate
@@ -130,8 +118,7 @@ interval. Shader/content preparation failures retain bounded refresh backoff;
 native creation failures and OOM terminate through RHI rather than retrying.
 Canceled or invalidated capture work retains its separate scheduling policy;
 changing the owner, source epoch, provider or explicit request bypasses stale failure
-backoff. Automatic Refresh remains change-driven and interval-limited; it is not a
-continuous, time-sliced real-time capture mode.
+backoff. Each automatic refresh captures all six faces together at the configured interval.
 
 World-driven scenes admit once at frame start; later views in that frame reuse
 the published result. View-only preview scenes can admit through their render
