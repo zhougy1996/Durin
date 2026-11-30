@@ -361,6 +361,18 @@ namespace Durin::LevelEditor
 		return {{GetEditorDisplayName(), Asset ? Asset->GetObjectPath() : std::string{}}};
 	}
 
+	auto FLevelEditorToolkit::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
+	{
+		if (!IsEditorOpen() || !DocumentController) return false;
+		if (const auto* Current = DocumentController->GetCurrentLevelAsset(); Current && Current->GetObjectPath() == Path.ToString()) return true;
+		return RequestDeactivate() && DocumentController->RequestOpenLevel(Path);
+	}
+
+	auto FLevelEditorToolkit::ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool
+	{
+		return DocumentController && DocumentController->ResolveUnsavedLevelDialog(Decision);
+	}
+
 	auto FLevelEditorToolkit::RequestCloseLevel() -> bool
 	{
 		return IsEditorOpen() && RequestDeactivate() && DocumentController && DocumentController->RequestCloseLevel();

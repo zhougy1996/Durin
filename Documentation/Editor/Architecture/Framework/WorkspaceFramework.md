@@ -222,13 +222,12 @@ The Level Toolkit uses its own dock space and reads the current level from the
 editor world. `FLevelDocumentController` handles level transitions and viewport state. Closing the Level Editor window preserves the
 current world; Close Level runs the map-close workflow.
 
-Interactive level activation selects the first level and resolves its identity.
-It offers to save
-dirty map and content packages. Declining permits the switch; cancellation or
-save failure leaves the current level active. The level definition copies the
-asset path and directly calls synchronous `FEditorFileUtils::LoadMap`, matching
-UE's World asset definition. Content Browser preloading holds no asset roots
-across activation/opening; the target may be collected during same-map reload.
+Interactive activation of the current level focuses its Toolkit and preserves
+the world and undo history. When switching or closing levels, the document
+controller presents Save, Discard and Cancel for unsaved changes. Switching also
+includes dirty disk-backed map packages eligible for collection. The controller
+keeps the destination path while awaiting a decision. Cancellation and save
+failure preserve the current level. An untitled level uses Save Level As.
 Editor startup uses the same map publication path once the startup map loads.
 Scripting `DLevelEditorSubsystem::LoadLevel` calls
 `DEditorLoadingAndSavingUtils::LoadMap`; true means the requested map is active.
@@ -240,10 +239,10 @@ before invoking `Map_Load`. Mode exit ends gestures while their original targets
 remain valid. Ordinary toolkit `RequestDeactivate` settles Details editing only;
 it does not deactivate modes or clear viewport selection. Failure feedback and blank-map
 recovery belong to the file utility. Direct asset opening rejects never-saved
-level packages and searches for the first valid level. Loading entrypoints do
-not prompt to save; interactive activation owns that prompt. `Handled` reports
+level packages and searches for the first valid level. The file utility and
+scripting entrypoints load synchronously. `Handled` reports
 asset-command dispatch, while the file utility bool and scripting World result
-report actual loading success. There is no editor map queue or cancellation API.
+report actual loading success. The document controller permits one pending transition.
 
 The editor engine owns map teardown and loading for both reopening and switching
 levels. At an admitted owner boundary it validates the target, resets transaction

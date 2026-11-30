@@ -17,6 +17,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 #include "FLevelEditorToolkit.h"
+#include "Documents/DocumentDialogPresenters.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "NativeDObjectTestSupport.h"
@@ -318,27 +319,21 @@ namespace
 		}
 	};
 
-	TEST_F(FLevelMapLifecycleTests, CancelSavePromptPreservesCurrentMap)
+	TEST_F(FLevelMapLifecycleTests, OpeningCurrentLevelPreservesDirtyWorld)
 	{
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Cancelled; });
-		EXPECT_TRUE(Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {Target}}).empty());
-		EXPECT_EQ(World->GetCurrentLevel(), Level);
+		Actor->SetFlags(EObjectFlags::Transactional);
+		ASSERT_GE(Host->BeginTransaction("Rename actor"), 0);
+		ASSERT_TRUE(Actor->Modify());
+		ASSERT_TRUE(Actor->SetActorLabel("Recorded edit"));
+		Host->EndTransaction();
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Actor->GetActorLabel(), "Recorded edit");
+		ASSERT_TRUE(Host->GetTransactor()->Undo());
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
-		EXPECT_TRUE(OriginalWorld.IsValid());
-	}
-
-	TEST_F(FLevelMapLifecycleTests, SaveThenReloadReadsSavedEdits)
-	{
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
-		const auto SavedTargets = Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {Target}});
-		ASSERT_EQ(SavedTargets.size(), 1u);
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = SavedTargets}));
-		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
-		EXPECT_FALSE(PreviousLevel.IsValid());
-		auto* Reloaded = Host->GetEditorWorld()->GetCurrentLevel();
-		ASSERT_NE(Reloaded->FindActorByName("SavedActor"), nullptr);
-		EXPECT_EQ(Reloaded->FindActorByName("SavedActor")->GetActorLabel(), "Unsaved edit");
-		EXPECT_FALSE(Reloaded->GetPackage()->IsDirty());
+		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Prompts, 0);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, ScriptLoadRejectsUnfinishedTransactionWithoutDestroyingWorld)
@@ -357,7 +352,7 @@ namespace
 	{
 		{
 			TStrongObjectPtr<DLevel> ExternalReference(Level);
-			ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+			ASSERT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 			EXPECT_FALSE(Diagnostic.empty());
 			EXPECT_NE(Diagnostic.find("remains referenced"), std::string::npos);
 			ASSERT_NE(Host->GetEditorWorld(), nullptr);
@@ -371,9 +366,9 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, RepeatedDiscardReloadsDiskObjects)
 	{
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
-		EXPECT_EQ(Prompts, 1);
+		EXPECT_EQ(Prompts, 0);
 		EXPECT_FALSE(PreviousLevel.IsValid());
 		EXPECT_FALSE(PreviousActor.IsValid());
 		EXPECT_FALSE(PreviousComponent.IsValid());
@@ -391,16 +386,15 @@ namespace
 		const TWeakObjectPtr<DLevel> FirstReload(Reloaded);
 		ASSERT_TRUE(Reloaded->FindActorByName("SavedActor")->SetActorLabel("Second unsaved edit"));
 		Reloaded->GetPackage()->MarkDirty();
-		const auto SecondTargets = Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {Target}});
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = SecondTargets}));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_FALSE(FirstReload.IsValid());
-		EXPECT_EQ(Prompts, 2);
+		EXPECT_EQ(Prompts, 0);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
 	}
 
-	TEST_F(FLevelMapLifecycleTests, SwitchingMapsDiscardsResidentEdits)
+	TEST_F(FLevelMapLifecycleTests, SwitchingMapsSavesOrDiscardsAfterConfirmation)
 	{
 		// Switching away also discards the old map's resident graph, so returning reads disk.
 		FPackagePath OtherPackagePath;
@@ -416,7 +410,14 @@ namespace
 		Departing.Get()->GetPackage()->MarkDirty();
 		const FAssetOpenTarget OtherTarget{OtherPath, Target.AssetClassName};
 		const auto OtherTargets = Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {OtherTarget}});
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Cancel));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_FALSE(Departing.IsValid());
 		EXPECT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("OtherActor"), nullptr);
@@ -424,6 +425,14 @@ namespace
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
+		auto* Current = Host->GetEditorWorld()->GetCurrentLevel();
+		ASSERT_TRUE(Current->FindActorByName("SavedActor")->SetActorLabel("Saved on switch"));
+		Current->GetPackage()->MarkDirty();
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "Saved on switch");
+		EXPECT_EQ(Prompts, 0);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SceneFailureCreatesFreshWorldAndClearsDocument)
@@ -432,7 +441,7 @@ namespace
 		const TWeakObjectPtr<DWorld> LastWorld(Host->GetEditorWorld());
 		const int Deinitializations = FMapLifecycleSubsystem::Deinitializations;
 		Renderer.FailNextScene = true;
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_FALSE(Diagnostic.empty());
 		EXPECT_FALSE(LastWorld.IsValid());
 		EXPECT_EQ(FMapLifecycleSubsystem::Deinitializations, Deinitializations + 1);
@@ -441,7 +450,7 @@ namespace
 		EXPECT_NE(Host->GetEditorWorld()->GetSubsystem<FMapLifecycleSubsystem>(), nullptr);
 		auto* Blank = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(Blank, nullptr);
-		EXPECT_EQ(nullptr, Blank->GetPackage());
+		EXPECT_EQ(Host->GetPackage(), Blank->GetPackage());
 		EXPECT_NE(Blank->SpawnActor<AActor>("EditableBlankMap"), nullptr);
 		EXPECT_TRUE(CurrentResource().empty());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
@@ -456,18 +465,18 @@ namespace
 		const auto FailureHandle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType Type) {
 			if (Type == EMapChangeType::TearDownWorld) std::filesystem::rename(MapFile, HeldFile);
 		});
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		Host->MapChanged.Remove(FailureHandle);
 		if (std::filesystem::exists(HeldFile)) std::filesystem::rename(HeldFile, MapFile);
 		EXPECT_FALSE(Diagnostic.empty());
 		EXPECT_FALSE(Diagnostic.empty());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
+		EXPECT_EQ(Host->GetPackage(), Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
 		// Recovery is a usable state: another open can succeed after the file returns.
 		Diagnostic.clear();
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 
 
@@ -478,7 +487,7 @@ namespace
 		const auto Handle = Host->MapChanged.AddLambda([](DWorld*, EMapChangeType Type) {
 			if (Type == EMapChangeType::LoadMap || Type == EMapChangeType::NewMap) throw std::runtime_error("observer failure");
 		});
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_TRUE(Diagnostic.empty());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
@@ -545,12 +554,14 @@ namespace
 	TEST_F(FLevelMapLifecycleTests, CloseLevelCancellationKeepsTheWorldAndDiscardKeepsTheWindow)
 	{
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Cancelled; });
-		EXPECT_FALSE(LevelToolkit.RequestCloseLevel());
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+		ASSERT_TRUE(LevelToolkit.RequestCloseLevel());
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Cancel));
 		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
 		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Declined; });
 		ASSERT_TRUE(LevelToolkit.RequestCloseLevel());
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_FALSE(OriginalWorld.IsValid());
 		EXPECT_EQ(nullptr, Host->GetEditorWorld());
 		EXPECT_TRUE(Toolkit->IsEditorOpen());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
@@ -738,10 +749,10 @@ namespace
 		EXPECT_FALSE(OriginalWorld.IsValid());
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
-		EXPECT_EQ(Prompts, 1); // Only fixture's interactive preflight prompted.
+		EXPECT_EQ(Prompts, 0);
 		EXPECT_TRUE(FToolkitManager::Get().GetToolkits(Editors).empty());
 		EXPECT_FALSE(Levels->LoadLevel("/LevelDiskReload/Missing.Missing"));
-		EXPECT_EQ(Prompts, 1);
+		EXPECT_EQ(Prompts, 0);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SynchronousLoadFailureReturnsNullDespiteBlankMapRecovery)
@@ -751,16 +762,16 @@ namespace
 		EXPECT_FALSE(OriginalWorld.IsValid());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
+		EXPECT_EQ(Host->GetPackage(), Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
-		EXPECT_EQ(Prompts, 1);
+		EXPECT_EQ(Prompts, 0);
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.GetPackagePath().ToString()));
 		EXPECT_EQ(CurrentResource(), Target.AssetPath.ToString());
 		auto* LoadedWorld = DEditorLoadingAndSavingUtils::LoadMap(Target.AssetPath.ToString());
 		EXPECT_EQ(LoadedWorld, Host->GetEditorWorld());
 	}
 
-	TEST_F(FLevelMapLifecycleTests, ContentBrowserReloadReleasesTemporaryReferences)
+	TEST_F(FLevelMapLifecycleTests, ContentBrowserOpeningCurrentLevelKeepsEdits)
 	{
 		struct FItemSink : ContentBrowser::IContentBrowserItemDataSink
 		{
@@ -784,19 +795,12 @@ namespace
 		const ContentBrowser::FContentBrowserItemData Item(*Source,
 			ContentBrowser::EContentBrowserItemFlags::Type_File | ContentBrowser::EContentBrowserItemFlags::Category_Asset,
 			Target.AssetPath.ToString(), "Target", "", Payload);
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Cancelled; });
 		ASSERT_TRUE(Source->EditItem(Item));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_TRUE(PreviousLevel.IsValid());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
-		FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Declined; });
-		ASSERT_TRUE(Source->EditItem(Item));
-		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
-		EXPECT_FALSE(PreviousLevel.IsValid());
-		ASSERT_NE(Host->GetEditorWorld(), nullptr);
-		auto* Reloaded = Host->GetEditorWorld()->GetCurrentLevel();
-		ASSERT_NE(Reloaded->FindActorByName("SavedActor"), nullptr);
-		EXPECT_EQ(Reloaded->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
-		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{Reloaded->GetWorld()}));
+		EXPECT_EQ(Prompts, 0);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, FailedLoadReplacesEvenASurvivingWorld)
@@ -813,7 +817,7 @@ namespace
 		if (auto* Retired = OriginalWorld.Get()) EXPECT_TRUE(Retired->IsShutdownRequested());
 		ASSERT_NE(Host->GetEditorWorld(), nullptr);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_EQ(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
+		EXPECT_EQ(Host->GetPackage(), Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
 		EXPECT_TRUE(CurrentResource().empty());
 	}
 
@@ -847,7 +851,7 @@ namespace
 				Hosts.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
 			}
 		} Release{Module, Hosts};
-		const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(DLevel::StaticClass());
+		const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(DWorld::StaticClass());
 		ASSERT_NE(nullptr, Definition);
 		EXPECT_FALSE(Definition->GetAssetOpenSupport({EAssetOpenMethod::View}).IsSupported);
 		EXPECT_EQ(EToolkitMode::WorldCentric, Definition->GetAssetOpenSupport({EAssetOpenMethod::Edit}).RequiredToolkitMode);

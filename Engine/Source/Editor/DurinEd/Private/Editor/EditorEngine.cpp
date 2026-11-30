@@ -378,6 +378,13 @@ namespace Durin
 		if (bShutdownRequested || IsPlaying() || bLoadingEditorMap)
 		{ Error = "Closing the level requires an idle editor outside Play in Editor."; return false; }
 		if (!EditorWorld || !EditorWorld->GetCurrentLevel()) return true;
+		auto* Package = Cast<DPackage>(EditorWorld->GetOuter());
+		const TWeakObjectPtr<DPackage> DepartingMap(Package && Package->IsAssetPackage() ? Package : nullptr);
+		if (DepartingMap.IsValid())
+		{
+			if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
+			{ Error = Admission.error().ToString(); return false; }
+		}
 		const FScopedEditorMapOperation Operation(bLoadingEditorMap);
 		if (Trans && !Trans->CanTransact())
 		{ Error = "Closing the map requires available transaction history."; return false; }
@@ -394,6 +401,13 @@ namespace Durin
 		}
 		try { MapChanged.Broadcast(nullptr, EMapChangeType::CloseMap); }
 		catch (...) { DURIN_ERROR("Close map notification failed."); }
+		if (DepartingMap.IsValid())
+		{
+			const auto Collection = CollectPackageExports(std::span{&DepartingMap, 1});
+			if (!Collection.Admission) { Error = Collection.Admission.error().ToString(); return false; }
+			if (!Collection.ReferencedPackages.empty())
+			{ Error = Collection.ReferencedPackages.front().ToString() + " remains referenced after closing."; return false; }
+		}
 		return true;
 	}
 

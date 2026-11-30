@@ -31,6 +31,7 @@ namespace Durin::LevelEditor
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
 	class FLevelDocumentController;
+	enum class EUnsavedLevelDialogDecision : uint8;
 	class FSceneViewportPanel;
 	class FRenderingDiagnosticsPanel;
 	class FSceneImportDialog;
@@ -56,6 +57,8 @@ namespace Durin::LevelEditor
 		auto PrepareForExit() -> bool override;
 		auto SaveForExit() -> bool override;
 		auto GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange> override;
+		auto RequestOpenLevel(const FSoftObjectPath& Path) -> bool;
+		LEVELEDITOR_API auto ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool;
 		LEVELEDITOR_API auto RequestCloseLevel() -> bool;
 		LEVELEDITOR_API auto SaveLevelAs(const FPackagePath& Path) -> bool;
 		LEVELEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;

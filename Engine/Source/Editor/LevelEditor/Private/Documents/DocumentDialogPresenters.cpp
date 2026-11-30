@@ -4,7 +4,7 @@
 
 namespace Durin::LevelEditor
 {
-	auto FUnsavedLevelDialogPresenter::Draw(bool bRequestOpen, const FResolve& Resolve)
+	auto FUnsavedLevelDialogPresenter::Draw(bool bRequestOpen, const std::string& Message, const std::string& Error, const FResolve& Resolve)
 		-> std::optional<EUnsavedLevelDialogDecision>
 	{
 		if (bRequestOpen) ImGui::OpenPopup("Unsaved Level");
@@ -16,7 +16,8 @@ namespace Durin::LevelEditor
 			return std::nullopt;
 
 		std::optional<EUnsavedLevelDialogDecision> Decision;
-		ImGui::TextUnformatted("The current level has unsaved changes.");
+		ImGui::TextWrapped("%s", Message.c_str());
+		if (!Error.empty()) ImGui::TextWrapped("%s", Error.c_str());
 		if (ImGui::Button("Save")) Decision = EUnsavedLevelDialogDecision::Save;
 		ImGui::SameLine();
 		if (ImGui::Button("Discard")) Decision = EUnsavedLevelDialogDecision::Discard;

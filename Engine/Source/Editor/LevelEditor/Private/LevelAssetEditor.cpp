@@ -5,12 +5,8 @@
 #include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "Engine/World.h"
-#include "FileHelpers.h"
 #include "Misc/FeedbackContext.h"
-#include "Misc/UnifiedError.h"
 #include "Transactions/Transactor.h"
-#include "LevelEditorSubsystem.h"
-#include "Engine/Level.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/Class.h"
 #include "Icons/FontAwesomeIcons.h"
@@ -46,16 +42,12 @@ namespace Durin
 		}
 		Targets.resize(1);
 		Targets.front().AssetPath = Resolved.FinalPath;
+		if (const auto* World = Editor->GetEditorWorld(); World && World->GetObjectPath() == Resolved.FinalPath.ToString()) return Targets;
 		auto* Transactions = Editor->GetTransactor();
 		if (Transactions && (!Transactions->CanTransact() || Transactions->IsActive()))
 		{
 			FFeedbackContext::Get().Error("Finish the current edit or transaction recovery before opening a level.");
 			return {};
-		}
-		if (!FEditorFileUtils::SaveDirtyPackages(true, true, true))
-		{
-			Targets.clear();
-			return Targets;
 		}
 		const auto* Package = FindResidentPackage(Resolved.FinalPath.GetPackagePath());
 		if (Package && Package->IsNewlyCreated())
@@ -69,30 +61,15 @@ namespace Durin
 	auto DLevelAssetDefinition::OpenAssets(const FAssetOpenArgs& Args) const -> EAssetCommandResult
 	{
 		if (!Args.AssetEditors || Args.bIsRestore || (Args.bCreateSingleEditor && Args.Assets.size() > 1)) return EAssetCommandResult::Unhandled;
-		if (Args.Host)
-		{
-			auto* Owner = FModuleManager::LoadModuleChecked<FLevelEditorModule>("LevelEditor").GetOrCreateLevelEditor(*Args.AssetEditors);
-			if (!Owner || Owner->GetToolkitHost() != Args.Host) return EAssetCommandResult::Unhandled;
-		}
+		if (Args.Assets.empty()) return EAssetCommandResult::Unhandled;
+		auto* Owner = FModuleManager::LoadModuleChecked<FLevelEditorModule>("LevelEditor").GetOrCreateLevelEditor(*Args.AssetEditors);
+		if (!Owner || (Args.Host && Owner->GetToolkitHost() != Args.Host)) return EAssetCommandResult::Unhandled;
+		const auto Toolkit = std::static_pointer_cast<LevelEditor::FLevelEditorToolkit>(Owner->GetToolkit());
 		for (const auto& Target : Args.Assets)
 		{
-			std::optional<UnifiedError::FError> Error;
-			auto* Level = LoadObject<DWorld>(Target.AssetPath, nullptr, &Error);
-			if (!IsValid(Level) || Level->IsTemplateObject()
-				|| Level->GetClass()->GetQualifiedName().ToString() != Target.AssetClassName || !Level->GetPackage())
-			{
-				if (Error) FFeedbackContext::Get().Error(Error->ToString());
-				continue;
-			}
-			if (Level->GetPackage()->IsNewlyCreated())
-			{
-				FFeedbackContext::Get().Error("The level you are trying to open needs to be saved first.");
-				continue;
-			}
-			// Copy identity before synchronous loading retires the resident asset graph.
-			const std::string MapPath = Level->GetObjectPath();
-			FEditorFileUtils::LoadMap(MapPath);
-			return EAssetCommandResult::Handled;
+			if (Target.AssetClassName != GetAssetClassPath()) continue;
+			const auto Resolved = ResolveAssetObjectPathForOperation(Target.AssetPath, {.ExpectedClass = DWorld::StaticClass()});
+			if (Resolved && Toolkit->RequestOpenLevel(Resolved.FinalPath)) return EAssetCommandResult::Handled;
 		}
 		return EAssetCommandResult::Unhandled;
 	}

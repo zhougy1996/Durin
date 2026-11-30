@@ -64,39 +64,53 @@ namespace Durin::LevelEditor
 			SetError("A level transition is already in progress.");
 			return;
 		}
-		PendingPath = std::move(ProjectFile);
-		if (IsCurrentLevelDirty())
+		BeginTransition(ETransition::OpenProject, std::move(ProjectFile));
+	}
+
+	auto FLevelDocumentController::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
+	{
+		if (!Context.EditorHost || !Context.EditorHost->GetCapabilities().bRunTools || Context.EditorHost->IsPlaying()
+			|| HasPendingTransition() || (GetCurrentLevel() && !CanEditCurrentLevel())) return false;
+		if (const auto* Package = FindResidentPackage(Path.GetPackagePath()); Package && Package->IsNewlyCreated())
 		{
-			PendingLevel = FObjectKey(GetCurrentLevel());
-			QueuedPopup = EQueuedPopup::UnsavedLevel;
-			return;
+			SetError("Save the target level before opening it.");
+			return false;
 		}
-		RelaunchEditorForProject(std::exchange(PendingPath, {}));
+		return BeginTransition(ETransition::OpenLevel, Path.ToString());
 	}
 
 	auto FLevelDocumentController::RequestCloseLevel() -> bool
 	{
-		if (!CanEditCurrentLevel() || HasPendingTransition()) return false;
-		if (!IsCurrentLevelDirty()) return CloseCurrentLevel();
+		return CanEditCurrentLevel() && !HasPendingTransition() && BeginTransition(ETransition::CloseLevel);
+	}
+
+	auto FLevelDocumentController::BeginTransition(ETransition Operation, std::string Path) -> bool
+	{
+		Transition = Operation;
+		PendingPath = std::move(Path);
 		PendingLevel = FObjectKey(GetCurrentLevel());
-		if (auto* Asset = GetCurrentLevelAsset())
+		PromptError.clear();
+		const auto* Current = GetCurrentLevelAsset();
+		if (Operation == ETransition::OpenLevel)
 		{
-			FEditorFileUtils::FPromptForCheckoutAndSaveParams Prompt{
-				.bCheckDirty = true, .bPromptToSave = true, .bIsExplicitSave = true,
-				.Title = "Close Level", .Message = "Save the current level before closing?"};
-			const auto Response = FEditorFileUtils::PromptForCheckoutAndSave(std::array{Asset->GetPackage()}, Prompt);
-			const bool bSameLevel = FObjectKey(GetCurrentLevel()) == std::exchange(PendingLevel, {});
-			return bSameLevel && (Response == FEditorFileUtils::PR_Success || Response == FEditorFileUtils::PR_Declined)
-				&& CloseCurrentLevel();
+			// LoadEditorMap also retires resident disk-backed maps when leaving the current world.
+			for (auto* Package : FEditorFileUtils::GetDirtyPackages(true, false))
+				if (!Package->IsNewlyCreated() && (!Current || Current->GetPackage() != Package)) OtherDirtyMaps.emplace_back(Package);
 		}
-		bPendingCloseLevel = true;
+		const bool Dirty = IsCurrentLevelDirty();
+		if (!Dirty && OtherDirtyMaps.empty()) return CompletePendingTransition();
+		if (Operation == ETransition::OpenLevel) PromptMessage = "Save changes before opening " + PendingPath + "?";
+		else if (Operation == ETransition::CloseLevel) PromptMessage = "Save changes before closing the current level?";
+		else PromptMessage = "Save changes before opening the project?";
+		if (Dirty) PromptMessage += Current ? "\n" + Current->GetPackage()->GetPackagePath() : "\nUntitled";
+		for (const auto& Map : OtherDirtyMaps) PromptMessage += "\n" + Map.Get()->GetPackagePath();
 		QueuedPopup = EQueuedPopup::UnsavedLevel;
-		return false;
+		return true;
 	}
 
 	auto FLevelDocumentController::HasPendingTransition() const -> bool
 	{
-		return bPendingCloseLevel || !PendingPath.empty() || !PendingLevel.IsNull();
+		return Transition != ETransition::None || !PendingLevel.IsNull();
 	}
 
 	auto FLevelDocumentController::CloseCurrentLevel() -> bool
@@ -121,7 +135,7 @@ namespace Durin::LevelEditor
 	auto FLevelDocumentController::DrawDialogs() -> void
 	{
 		const bool bOpenUnsavedLevel = std::exchange(QueuedPopup, EQueuedPopup::None) == EQueuedPopup::UnsavedLevel;
-		(void)UnsavedLevelDialog.Draw(bOpenUnsavedLevel,
+		(void)UnsavedLevelDialog.Draw(bOpenUnsavedLevel, PromptMessage, PromptError,
 			[this](EUnsavedLevelDialogDecision Decision) { return ResolveUnsavedLevelDialog(Decision); });
 
 		if (std::exchange(bOpenSaveAs, false)) ImGui::OpenPopup("Save Level As");
@@ -151,31 +165,57 @@ namespace Durin::LevelEditor
 
 	auto FLevelDocumentController::ResolveUnsavedLevelDialog(EUnsavedLevelDialogDecision Decision) -> bool
 	{
-		if (Decision == EUnsavedLevelDialogDecision::None) return false;
+		if (Decision == EUnsavedLevelDialogDecision::None || !HasPendingTransition()) return false;
+		QueuedPopup = EQueuedPopup::None;
 		if (Decision == EUnsavedLevelDialogDecision::Cancel || FObjectKey(GetCurrentLevel()) != PendingLevel)
 		{
 			PendingPath.clear();
 			PendingLevel = {};
-			bPendingCloseLevel = false;
+			Transition = ETransition::None;
+			OtherDirtyMaps.clear();
 			return true;
 		}
 		if (Decision == EUnsavedLevelDialogDecision::Save)
 		{
-			if (!GetCurrentLevelAsset())
+			for (const auto& Map : OtherDirtyMaps)
 			{
-				RequestSaveAs();
-				return bOpenSaveAs;
+				auto* Package = Map.Get();
+				if (Package && !DEditorLoadingAndSavingUtils::SavePackages(std::array{Package}, true))
+				{
+					PromptError = "Could not save " + Package->GetPackagePath() + ". Retry or cancel.";
+					return false;
+				}
 			}
-			if (!SaveCurrentLevel()) return false;
+			if (IsCurrentLevelDirty())
+			{
+				if (!GetCurrentLevelAsset())
+				{
+					RequestSaveAs();
+					return bOpenSaveAs;
+				}
+				if (!SaveCurrentLevel())
+				{
+					PromptError = "The current level could not be saved. Retry or cancel.";
+					return false;
+				}
+			}
 		}
-		return CompletePendingTransition();
+		CompletePendingTransition();
+		return true;
 	}
 
 	auto FLevelDocumentController::CompletePendingTransition() -> bool
 	{
 		PendingLevel = {};
-		if (std::exchange(bPendingCloseLevel, false)) return CloseCurrentLevel();
-		if (!PendingPath.empty()) RelaunchEditorForProject(std::exchange(PendingPath, {}));
+		OtherDirtyMaps.clear();
+		const auto Path = std::exchange(PendingPath, {});
+		switch (std::exchange(Transition, ETransition::None))
+		{
+		case ETransition::OpenLevel: return FEditorFileUtils::LoadMap(Path);
+		case ETransition::CloseLevel: return CloseCurrentLevel();
+		case ETransition::OpenProject: RelaunchEditorForProject(Path); break;
+		case ETransition::None: break;
+		}
 		return true;
 	}
 

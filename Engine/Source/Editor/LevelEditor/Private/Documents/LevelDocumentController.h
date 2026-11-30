@@ -44,6 +44,7 @@ namespace Durin::LevelEditor
 		auto CanSaveCurrentLevel() const -> bool;
 		auto SaveCurrentLevelAs(const FPackagePath& Path) -> bool;
 		auto RequestSaveAs() -> void;
+		auto RequestOpenLevel(const FSoftObjectPath& Path) -> bool;
 		auto RequestCloseLevel() -> bool;
 		auto HasPendingTransition() const -> bool;
 		auto SaveCurrentLevel() -> bool;
@@ -76,7 +77,12 @@ namespace Durin::LevelEditor
 		EQueuedPopup QueuedPopup = EQueuedPopup::None;
 		std::string PendingPath;
 		FObjectKey PendingLevel;
-		bool bPendingCloseLevel = false;
+		enum class ETransition { None, OpenLevel, CloseLevel, OpenProject };
+		ETransition Transition = ETransition::None;
+		std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
+		std::string PromptMessage;
+		std::string PromptError;
+		auto BeginTransition(ETransition Operation, std::string Path = {}) -> bool;
 		bool bOpenSaveAs = false;
 		std::array<char, 512> SaveAsPath{};
 		std::string SaveAsError;
