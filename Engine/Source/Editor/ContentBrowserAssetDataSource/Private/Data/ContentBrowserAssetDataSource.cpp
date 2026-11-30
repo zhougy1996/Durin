@@ -6,8 +6,9 @@
 #include "ContentBrowserAssetDataPayload.h"
 #include "Data/ContentBrowserNativeDescription.h"
 #include "Data/ContentBrowserAssetActions.h"
-#include "AssetTools/ContentFolderOperation.h"
+#include "AssetTools/ContentMutation.h"
 #include "Data/ContentBrowserAssetSave.h"
+#include "Misc/EnumClassFlags.h"
 #include "Data/ContentBrowserNativeTransfer.h"
 #include "ContentBrowserTransferHelpers.h"
 #include "Misc/StringHelper.h"
@@ -32,7 +33,6 @@ namespace Durin
 	{
 		using ContentBrowser::AssetDataSource::Private::FContentBrowserNativeItem;
 		using FAssetActions = ContentBrowser::AssetDataSource::Private::FContentBrowserAssetActions;
-		using FFolderOperation = ContentStorage::FContentFolderOperation;
 		auto ResolveOpenTarget(const FSoftObjectPath& Path) -> std::optional<FAssetOpenTarget>
 		{
 			const auto Resolved = ResolveAssetObjectPathForOperation(Path);
@@ -146,11 +146,10 @@ namespace Durin
 		}
 
 
-		auto SaveMode(EContentBrowserItemSaveFlags Flags) -> std::optional<bool>
+		auto AreSaveFlagsSupported(EContentBrowserItemSaveFlags Flags) -> bool
 		{
-			const auto Bits = static_cast<uint8>(Flags);
-			if (Bits > 3) return {};
-			return (Bits & 1) ? false : true;
+			constexpr auto Supported = EContentBrowserItemSaveFlags::SaveOnlyIfDirty | EContentBrowserItemSaveFlags::SaveOnlyIfLoaded;
+			return EnumHasAllFlags(Supported, Flags);
 		}
 		auto Destination(std::string_view Path) -> std::string
 		{
@@ -359,8 +358,8 @@ namespace Durin
 		const DContentBrowserDataSource& Source = *this;
 		if (!Source.IsActive()) return false;
 		const std::filesystem::path Virtual(Path);
-		FFolderOperation Context(NativePolicy(ScopedHost(*const_cast<DContentBrowserDataSource*>(&Source), {})));
-		return Context.CanCreateFolder(Destination(Virtual.parent_path().generic_string()), Virtual.filename().string(), Error);
+		const auto Policy = NativePolicy(ScopedHost(*const_cast<DContentBrowserDataSource*>(&Source), {}));
+		return ContentStorage::CanCreateFolder(Policy, Destination(Virtual.parent_path().generic_string()), Virtual.filename().string(), Error);
 	}
 
 	auto DContentBrowserAssetDataSource::CreateFolder(std::string_view Path, FContentBrowserItemDataTemporaryContext& Out, const FContentBrowserOperationContext& Host) -> bool
@@ -371,18 +370,17 @@ namespace Durin
 		const std::filesystem::path Virtual(Path);
 		const auto Directory = Destination(Virtual.parent_path().generic_string());
 		auto RawPolicy = std::make_shared<const FContentBrowserOperationContext>(Host);
-		auto Policy = std::make_shared<const FContentBrowserOperationContext>(ScopedHost(Source, Host));
-		auto Operations = std::make_shared<FFolderOperation>(NativePolicy(*Policy));
-		if (!Operations->CanCreateFolder(Directory, Virtual.filename().string())) return false;
+		auto Policy = std::make_shared<const ContentStorage::FContentMutationPolicy>(NativePolicy(ScopedHost(Source, Host)));
+		if (!ContentStorage::CanCreateFolder(*Policy, Directory, Virtual.filename().string())) return false;
 		FContentBrowserNativeItem Native{.Kind = EContentBrowserItemKind::Folder, .Name = Virtual.filename().string(), .VirtualPath = std::string(Path), .PhysicalPath = Destination(Path)};
 		auto Data = BindNative(Source, Native, RawPolicy);
 		Data = FContentBrowserItemData(Source, Data.GetItemFlags() | EContentBrowserItemFlags::Temporary_Creation, Data.GetVirtualPath(), Data.GetItemName(), Data.GetDisplayName(), Data.GetPayload());
-		Out = {Data, [Data, Operations, Directory](std::string_view Name, std::string* Error) { return Data.GetOwnerDataSource() && Operations->CanCreateFolder(Directory, Name, Error); }, [Data, Operations, Directory, RawPolicy](std::string_view Name, FContentBrowserItemData& Result) {
+		Out = {Data, [Data, Policy, Directory](std::string_view Name, std::string* Error) { return Data.GetOwnerDataSource() && ContentStorage::CanCreateFolder(*Policy, Directory, Name, Error); }, [Data, Policy, Directory, RawPolicy](std::string_view Name, FContentBrowserItemData& Result) {
 			auto* Owner = Data.GetOwnerDataSource();
 			if (!Owner) return false;
 			TStrongObjectPtr<DContentBrowserDataSource> KeepAlive(Owner);
 			std::string Created;
-			if (!Operations->CreateFolder(Directory, Name, Created)) return false;
+			if (!ContentStorage::CreateFolder(*Policy, Directory, Name, Created)) return false;
 			Result = {};
 			if (Data.GetOwnerDataSource()) Result = BindNative(*Owner, {.Kind = EContentBrowserItemKind::Folder, .Name = std::string(Name), .PhysicalPath = std::move(Created)}, RawPolicy);
 			return true;
@@ -409,26 +407,28 @@ namespace Durin
 	auto DContentBrowserAssetDataSource::CanSaveItem(const FContentBrowserItemData& Item, EContentBrowserItemSaveFlags Flags, std::string* Error) const -> bool
 	{
 		auto P = Payload(*this, Item);
-		auto Mode = SaveMode(Flags);
-		if ((static_cast<uint8>(Flags) & static_cast<uint8>(EContentBrowserItemSaveFlags::SaveOnlyIfLoaded)) && (!P || !FindResidentPackage(P->Item.PackagePath))) return false;
-		return P && Mode && ContentBrowser::AssetDataSource::Private::FContentBrowserAssetSaveOperation(*P->Host).CanSaveItem(P->Item, *Mode, Error);
+		return P && AreSaveFlagsSupported(Flags) && ContentBrowser::AssetDataSource::Private::CanSaveAsset(P->Item, Flags, *P->Host, Error);
+	}
+	auto DContentBrowserAssetDataSource::SaveItem(const FContentBrowserItemData& Item, EContentBrowserItemSaveFlags Flags) -> bool
+	{
+		return BulkSaveItems(std::span{&Item, 1}, Flags);
 	}
 	auto DContentBrowserAssetDataSource::BulkSaveItems(std::span<const FContentBrowserItemData> Data, EContentBrowserItemSaveFlags Flags) -> bool
 	{
 		TStrongObjectPtr<DContentBrowserDataSource> Lifetime(this);
-		const auto Mode = SaveMode(Flags);
+		if (!AreSaveFlagsSupported(Flags)) return false;
 		std::vector<FContentBrowserNativeItem> Items;
 		std::vector<std::shared_ptr<const FContentBrowserOperationContext>> Policies;
 		std::vector<FStrongObjectPtr> LoadedRoots;
 		for (const auto& Entry : Data)
 		{
 			auto P = Payload(*this, Entry);
-			if (!P || P->Item.Kind != EContentBrowserItemKind::Asset || !Mode)
+			if (!P || P->Item.Kind != EContentBrowserItemKind::Asset)
 			{
 				return false;
 			}
 			Policies.push_back(P->Host);
-			if (static_cast<uint8>(Flags) & static_cast<uint8>(EContentBrowserItemSaveFlags::SaveOnlyIfLoaded))
+			if (EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfLoaded))
 			{
 				auto* Package = FindResidentPackage(P->Item.PackagePath);
 				if (!Package)
@@ -446,7 +446,7 @@ namespace Durin
 			for (const auto& Policy : Policies) if (Policy->CanMutateContent && !Policy->CanMutateContent()) return false;
 			return true;
 		};
-		return ContentBrowser::AssetDataSource::Private::FContentBrowserAssetSaveOperation(std::move(Host)).BulkSaveItems(Items, *Mode);
+		return ContentBrowser::AssetDataSource::Private::SaveAssets(Items, Flags, Host);
 	}	namespace
 	{
 		auto RenameTarget(const FContentBrowserNativeItem& Item, std::string_view Name) -> std::filesystem::path

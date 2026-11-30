@@ -145,7 +145,13 @@ namespace Durin
 	auto DContentBrowserDataSource::CreateFolder(std::string_view, FContentBrowserItemDataTemporaryContext&, const FContentBrowserOperationContext&) -> bool { return false; }
 
 	auto DContentBrowserDataSource::CanSaveItem(const FContentBrowserItemData&, EContentBrowserItemSaveFlags, std::string*) const -> bool { return false; }
-	auto DContentBrowserDataSource::BulkSaveItems(std::span<const FContentBrowserItemData>, EContentBrowserItemSaveFlags) -> bool { return false; }
+	auto DContentBrowserDataSource::SaveItem(const FContentBrowserItemData&, EContentBrowserItemSaveFlags) -> bool { return false; }
+	auto DContentBrowserDataSource::BulkSaveItems(std::span<const FContentBrowserItemData> Items, EContentBrowserItemSaveFlags Flags) -> bool
+	{
+		bool Saved = false;
+		for (const auto& Item : Items) Saved |= SaveItem(Item, Flags);
+		return Saved;
+	}
 	auto DContentBrowserDataSource::CanRenameItem(const FContentBrowserItemData&, std::optional<std::string_view>, std::string*) const -> bool { return false; }
 	auto DContentBrowserDataSource::RenameItem(const FContentBrowserItemData&, std::string_view, FContentBrowserItemData& Out) -> bool { Out = {}; return false; }
 	auto DContentBrowserDataSource::CanCopyItem(const FContentBrowserItemData&, std::string_view, std::string*) const -> bool { return false; }

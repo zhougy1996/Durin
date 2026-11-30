@@ -23,6 +23,10 @@ namespace Durin::ContentStorage
 	ASSETTOOLS_API auto PublishContentDirectoryChanges(const FContentChangeBatch&, const DObject* Origin, EContentDirectoryChangeReason Reason = EContentDirectoryChangeReason::Mutation) -> void;
 
 	ASSETTOOLS_API auto CanModifyContent(const FContentMutationPolicy&, std::string* Error = nullptr) -> bool;
+	ASSETTOOLS_API auto CanCreateFolder(const FContentMutationPolicy&, std::string_view Directory,
+		std::string_view Name, std::string* Error = nullptr) -> bool;
+	ASSETTOOLS_API auto CreateFolder(const FContentMutationPolicy&, std::string_view Directory,
+		std::string_view Name, std::string& PhysicalPath) -> bool;
 	ASSETTOOLS_API auto MakeContentMutationFeedback(const FContentMutationPolicy&) -> FFeedbackContext;
 	ASSETTOOLS_API auto NotifyContentMutation(const FContentMutationPolicy&, FContentChangeBatch) -> void;
 	ASSETTOOLS_API auto ReportContentMutationFailure(const FContentMutationPolicy&, const UnifiedError::FError&) -> bool;

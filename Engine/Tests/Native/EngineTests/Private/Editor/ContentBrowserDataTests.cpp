@@ -107,11 +107,11 @@ namespace Durin
 		bool bFailSave = false;
 		std::function<void()> BeforeSave;
 		auto CanSaveItem(const ContentBrowser::FContentBrowserItemData& Item, ContentBrowser::EContentBrowserItemSaveFlags, std::string*) const -> bool override { return Item.GetOwnerDataSource() == this; }
-		auto BulkSaveItems(std::span<const ContentBrowser::FContentBrowserItemData> Items, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override
+		auto SaveItem(const ContentBrowser::FContentBrowserItemData& Item, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override
 		{
 			++Saves;
 			if (BeforeSave) BeforeSave();
-			return !bFailSave && !Items.empty();
+			return !bFailSave && Item.GetOwnerDataSource() == this;
 		}
 		std::string Name = "Probe";
 		std::string ItemPath = "/Probe/Item";
@@ -1002,7 +1002,7 @@ namespace
 		const auto Handle = Source->BindItemData(*Item.GetPrimaryInternalItem());
 		const std::array Items{Handle};
 		EXPECT_TRUE(Source->CanSaveItem(Handle, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
-		EXPECT_TRUE(Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
+		EXPECT_TRUE(Source->SaveItem(Handle, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
 		Asset->MarkPackageDirty();
 		EXPECT_TRUE(Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::SaveOnlyIfDirty | EContentBrowserItemSaveFlags::SaveOnlyIfLoaded));
 		EXPECT_FALSE(Asset->GetPackage()->IsDirty());

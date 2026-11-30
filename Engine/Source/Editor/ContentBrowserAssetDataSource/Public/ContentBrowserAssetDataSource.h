@@ -34,6 +34,7 @@ namespace Durin
 		CONTENTBROWSERASSETDATASOURCE_API auto FixUpRedirectorsInFolder(std::string_view, const ContentBrowser::FContentBrowserOperationContext&) -> bool;
 		CONTENTBROWSERASSETDATASOURCE_API auto FixUpAllRedirectors(const ContentBrowser::FContentBrowserOperationContext&) -> bool;
 		CONTENTBROWSERASSETDATASOURCE_API auto CanSaveItem(const ContentBrowser::FContentBrowserItemData&, ContentBrowser::EContentBrowserItemSaveFlags, std::string* = nullptr) const -> bool override;
+		CONTENTBROWSERASSETDATASOURCE_API auto SaveItem(const ContentBrowser::FContentBrowserItemData&, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto BulkSaveItems(std::span<const ContentBrowser::FContentBrowserItemData>, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto GetDataSourceName() const -> FName override;
 		CONTENTBROWSERASSETDATASOURCE_API auto GetItemAttribute(const ContentBrowser::FContentBrowserItemData&, bool, std::string_view, ContentBrowser::FContentBrowserItemDataAttributeValue&) const -> bool override;

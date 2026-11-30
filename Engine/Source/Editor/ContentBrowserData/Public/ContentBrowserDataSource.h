@@ -93,6 +93,7 @@ namespace Durin
 		CONTENTBROWSERDATA_API virtual auto CanCreateFolder(std::string_view Path, std::string* Error = nullptr) const -> bool;
 		CONTENTBROWSERDATA_API virtual auto CreateFolder(std::string_view Path, ContentBrowser::FContentBrowserItemDataTemporaryContext& Out, const ContentBrowser::FContentBrowserOperationContext& Host = {}) -> bool;
 		CONTENTBROWSERDATA_API virtual auto CanSaveItem(const ContentBrowser::FContentBrowserItemData&, ContentBrowser::EContentBrowserItemSaveFlags, std::string* Error = nullptr) const -> bool;
+		CONTENTBROWSERDATA_API virtual auto SaveItem(const ContentBrowser::FContentBrowserItemData&, ContentBrowser::EContentBrowserItemSaveFlags) -> bool;
 		CONTENTBROWSERDATA_API virtual auto BulkSaveItems(std::span<const ContentBrowser::FContentBrowserItemData>, ContentBrowser::EContentBrowserItemSaveFlags) -> bool;
 		CONTENTBROWSERDATA_API virtual auto CanRenameItem(const ContentBrowser::FContentBrowserItemData&, std::optional<std::string_view> = std::nullopt, std::string* Error = nullptr) const -> bool;
 		CONTENTBROWSERDATA_API virtual auto RenameItem(const ContentBrowser::FContentBrowserItemData&, std::string_view, ContentBrowser::FContentBrowserItemData& Out) -> bool;

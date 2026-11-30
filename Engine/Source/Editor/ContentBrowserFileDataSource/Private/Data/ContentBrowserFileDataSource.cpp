@@ -3,7 +3,7 @@
 #include "ContentBrowserFileDataSource.h"
 #include "ContentBrowserFileDataPayload.h"
 #include "Data/ContentBrowserNativeDescription.h"
-#include "AssetTools/ContentFolderOperation.h"
+#include "AssetTools/ContentMutation.h"
 #include "Data/ContentBrowserNativeTransfer.h"
 #include "ContentBrowserTransferHelpers.h"
 #include "Misc/StringHelper.h"
@@ -26,7 +26,6 @@ namespace Durin
 	namespace
 	{
 		using ContentBrowser::FileDataSource::Private::FContentBrowserNativeItem;
-		using FFolderOperation = ContentStorage::FContentFolderOperation;
 		auto NativePolicy(const FContentBrowserOperationContext& Host) -> ContentStorage::FContentMutationPolicy
 		{ return {Host.CanMutateContent, Host.ReportDiagnostic, Host.NotifyContentMutation}; }
 		auto ResolveItemPath(FContentBrowserNativeItem& Item) -> void
@@ -303,8 +302,8 @@ namespace Durin
 		const DContentBrowserDataSource& Source = *this;
 		if (!Source.IsActive()) return false;
 		const std::filesystem::path Virtual(Path);
-		FFolderOperation Context(NativePolicy(ScopedHost(*const_cast<DContentBrowserDataSource*>(&Source), {})));
-		return Context.CanCreateFolder(Destination(Virtual.parent_path().generic_string()), Virtual.filename().string(), Error);
+		const auto Policy = NativePolicy(ScopedHost(*const_cast<DContentBrowserDataSource*>(&Source), {}));
+		return ContentStorage::CanCreateFolder(Policy, Destination(Virtual.parent_path().generic_string()), Virtual.filename().string(), Error);
 	}
 
 	auto DContentBrowserFileDataSource::CreateFolder(std::string_view Path, FContentBrowserItemDataTemporaryContext& Out, const FContentBrowserOperationContext& Host) -> bool
@@ -315,18 +314,17 @@ namespace Durin
 		const std::filesystem::path Virtual(Path);
 		const auto Directory = Destination(Virtual.parent_path().generic_string());
 		auto RawPolicy = std::make_shared<const FContentBrowserOperationContext>(Host);
-		auto Policy = std::make_shared<const FContentBrowserOperationContext>(ScopedHost(Source, Host));
-		auto Operations = std::make_shared<FFolderOperation>(NativePolicy(*Policy));
-		if (!Operations->CanCreateFolder(Directory, Virtual.filename().string())) return false;
+		auto Policy = std::make_shared<const ContentStorage::FContentMutationPolicy>(NativePolicy(ScopedHost(Source, Host)));
+		if (!ContentStorage::CanCreateFolder(*Policy, Directory, Virtual.filename().string())) return false;
 		FContentBrowserNativeItem Native{.Kind = EContentBrowserItemKind::Folder, .Name = Virtual.filename().string(), .VirtualPath = std::string(Path), .PhysicalPath = Destination(Path)};
 		auto Data = BindNative(Source, Native, RawPolicy);
 		Data = FContentBrowserItemData(Source, Data.GetItemFlags() | EContentBrowserItemFlags::Temporary_Creation, Data.GetVirtualPath(), Data.GetItemName(), Data.GetDisplayName(), Data.GetPayload());
-		Out = {Data, [Data, Operations, Directory](std::string_view Name, std::string* Error) { return Data.GetOwnerDataSource() && Operations->CanCreateFolder(Directory, Name, Error); }, [Data, Operations, Directory, RawPolicy](std::string_view Name, FContentBrowserItemData& Result) {
+		Out = {Data, [Data, Policy, Directory](std::string_view Name, std::string* Error) { return Data.GetOwnerDataSource() && ContentStorage::CanCreateFolder(*Policy, Directory, Name, Error); }, [Data, Policy, Directory, RawPolicy](std::string_view Name, FContentBrowserItemData& Result) {
 			auto* Owner = Data.GetOwnerDataSource();
 			if (!Owner) return false;
 			TStrongObjectPtr<DContentBrowserDataSource> KeepAlive(Owner);
 			std::string Created;
-			if (!Operations->CreateFolder(Directory, Name, Created)) return false;
+			if (!ContentStorage::CreateFolder(*Policy, Directory, Name, Created)) return false;
 			Result = {};
 			if (Data.GetOwnerDataSource()) Result = BindNative(*Owner, {.Kind = EContentBrowserItemKind::Folder, .Name = std::string(Name), .PhysicalPath = std::move(Created)}, RawPolicy);
 			return true;

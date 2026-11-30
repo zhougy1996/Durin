@@ -1,6 +1,8 @@
 #include "Data/ContentBrowserAssetSave.h"
 #include "Misc/ContentMountPaths.h"
 #include "FileHelpers.h"
+#include "Misc/EnumClassFlags.h"
+#include "Misc/FeedbackContext.h"
 #include "AssetRegistry/Catalog.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
@@ -14,7 +16,8 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		auto SetQueryError(std::string* Error, std::string_view Message) -> bool
 		{ if (Error) *Error = Message; return false; }
 	}
-	auto FContentBrowserAssetSaveOperation::CanSaveItem(const FContentBrowserNativeItem& Item, bool IncludeClean, std::string* OutErrorMsg) const -> bool
+	auto CanSaveAsset(const FContentBrowserNativeItem& Item, EContentBrowserItemSaveFlags Flags,
+		const FContentBrowserOperationContext& Host, std::string* OutErrorMsg) -> bool
 	{
 		if (OutErrorMsg) OutErrorMsg->clear();
 		if (Host.CanMutateContent && !Host.CanMutateContent()) return SetQueryError(OutErrorMsg, "Content mutation is currently disabled.");
@@ -25,15 +28,18 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			return SetQueryError(OutErrorMsg, "Save requires a writable content mount.");
 		if (IsPackageLoading(Item.PackagePath))
 			return SetQueryError(OutErrorMsg, "An incomplete package cannot be saved.");
-		if (IncludeClean)
+		auto* Package = FindResidentPackage(Item.PackagePath);
+		if (!Package && EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfLoaded))
+			return SetQueryError(OutErrorMsg, "Save requires a loaded package.");
+		if (!EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfDirty))
 		{
-			return FindResidentPackage(Item.PackagePath) || FindPackageExact(Item.PackagePath) ? true
+			return Package || FindPackageExact(Item.PackagePath) ? true
 				: SetQueryError(OutErrorMsg, "Save requires an available package.");
 		}
-		const auto* Package = FindResidentPackage(Item.PackagePath);
 		return Package && Package->IsDirty() ? true : SetQueryError(OutErrorMsg, "Save requires a resident dirty package.");
 	}
-	auto FContentBrowserAssetSaveOperation::BulkSaveItems(std::span<const FContentBrowserNativeItem> Items, bool IncludeClean) -> bool
+	auto SaveAssets(std::span<const FContentBrowserNativeItem> Items, EContentBrowserItemSaveFlags Flags,
+		const FContentBrowserOperationContext& Host) -> bool
 	{
 		bool Success = false;
 		auto& FallbackFeedback = FFeedbackContext::Get();
@@ -63,7 +69,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				break;
 			}
 			std::string Error;
-			if (!CanSaveItem(Item, IncludeClean, &Error))
+			if (!CanSaveAsset(Item, Flags, Host, &Error))
 			{
 				// Policy callbacks may withdraw admission while capabilities are queried.
 				Stopped = Host.CanMutateContent && !Host.CanMutateContent();
@@ -85,7 +91,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			};
 			auto* Package = FindResidentPackage(Item.PackagePath);
 			std::optional<UnifiedError::FError> LoadError;
-			if (!Package && IncludeClean) Package = LoadPackage(Item.PackagePath, nullptr, &LoadError);
+			if (!Package && Flags == EContentBrowserItemSaveFlags::None) Package = LoadPackage(Item.PackagePath, nullptr, &LoadError);
 			if (!Package && LoadError) Feedback.Error(LoadError->ToString());
 			std::vector<FStrongObjectPtr> Owners;
 			if (Package)
@@ -95,7 +101,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			}
 			if (Host.CanMutateContent && !Host.CanMutateContent()) { Report(ELogLevel::Error, "Save admission was withdrawn during loading."); break; }
 			FScopedPackageSaveObserver Observer(OnSaved);
-			const bool Saved = Package && DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, !IncludeClean);
+			const bool Saved = Package && DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
 
 			Success |= Committed;
 			if (!Saved || !Committed)
