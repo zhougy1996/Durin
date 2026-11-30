@@ -334,7 +334,30 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	EXPECT_EQ(Inventory(Fixture / "Content"), Before);
 	std::filesystem::rename(Fixture / "Content", Fixture / "HiddenContent");
 	Testing::FScopedAssetRuntimeForTests Runtime;
+	const auto IndexFile = Request.OutputRoot / "CookedRegistry.bin";
+	const auto Index = FFileHelper::LoadFileToArray(IndexFile);
+	ASSERT_TRUE(Index);
+	auto BadIndex = *Index;
+	BadIndex.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(BadIndex, IndexFile));
+	EXPECT_FALSE(Runtime.RestartCooked(Request.OutputRoot));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Index, IndexFile));
+
+	const auto SecondaryFile = Request.OutputRoot / "CookPrimary/Secondary.dasset";
+	const auto SecondaryBytes = FFileHelper::LoadFileToArray(SecondaryFile);
+	ASSERT_TRUE(SecondaryBytes);
+	ASSERT_TRUE(std::filesystem::remove(SecondaryFile));
 	ASSERT_TRUE(Runtime.RestartCooked(Request.OutputRoot));
+	ASSERT_TRUE(FindPackageExact(SecondaryPath));
+	EXPECT_EQ(LoadPackage(SecondaryPath), nullptr);
+	auto Corrupt = *SecondaryBytes;
+	Corrupt.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, SecondaryFile));
+	std::optional<UnifiedError::FError> Failure;
+	EXPECT_EQ(LoadPackage(SecondaryPath, nullptr, &Failure), nullptr);
+	ASSERT_TRUE(Failure);
+	EXPECT_NE(Failure->ToString().find("differs from CookManifest"), std::string::npos);
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*SecondaryBytes, SecondaryFile));
 	// No mount reconfiguration or authored/Editor registry scan after switching.
 	EXPECT_EQ(FindPackageExact(UnusedPath), nullptr);
 	ASSERT_TRUE(Manager->StartInitialLoading(Settings));
@@ -638,6 +661,8 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	const auto Before = Inventory(Request.OutputRoot);
+	const auto IndexFile = Request.OutputRoot / "CookedRegistry.bin";
+	const auto IndexTime = std::filesystem::last_write_time(IndexFile);
 	class FCheckingStore final : public ICookOutputStore
 	{
 	public:
@@ -660,9 +685,14 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	Store.Store = CreateLocalLooseCookOutputStore(Request.OutputRoot, Request.TargetPlatform, Request.TargetProfile);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result, &Store)) << FormatCookRunError(Result);
 	EXPECT_TRUE(Store.bCalled);
+	EXPECT_EQ(std::filesystem::last_write_time(IndexFile), IndexTime);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 	const std::array Corrupt{std::byte{0}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, IndexFile));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
+	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Request.OutputRoot / "CookTests/Reuse.dasset"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Captured);
@@ -1588,7 +1618,9 @@ TEST_F(FCookFunctionalTests, SourceOnlyExplicitRootIsOmittedSuccessfully)
 	ASSERT_EQ(Result.Packages.size(), 1u); EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Omitted);
 	EXPECT_TRUE(std::filesystem::exists(Request.OutputRoot / "CookManifest.bin"));
 	FCookManifest Manifest; auto Bytes = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
-	ASSERT_TRUE(Bytes); ASSERT_TRUE(DecodeCookManifest(*Bytes, Manifest)); EXPECT_TRUE(Manifest.Entries.empty());
+	ASSERT_TRUE(Bytes); ASSERT_TRUE(DecodeCookManifest(*Bytes, Manifest));
+	ASSERT_EQ(Manifest.Entries.size(), 1u);
+	EXPECT_EQ(Manifest.Entries.front().Kind, ECookManifestEntryKind::RegistryIndex);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)); EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Omitted);
 	FCookContext Direct(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	const auto Saved = Direct.AddPackage(Path.ToString(), Package);

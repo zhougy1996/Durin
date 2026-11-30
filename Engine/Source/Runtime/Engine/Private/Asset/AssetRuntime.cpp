@@ -723,6 +723,10 @@ namespace Durin
 			if (BulkError && BulkError != std::errc::no_such_file_or_directory)
 				return Error(Durin::PackageReadErrors::IoError, std::format("Asset {} bulk companion could not be inspected.", Path.ToString()));
 		}
+		if (RuntimeConfiguration.IsCooked())
+		{
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, FXxHash128::HashBuffer(Bytes)); !Valid) return Valid;
+		}
 		if (Record.bRestoring)
 		{
 			const auto Expected = Record.Package->GetDiskImageDigest();
@@ -974,12 +978,24 @@ namespace Durin
 		GetPackageResourceManager().RetireAllPackages();
 		std::vector<DPackage*> Packages = GetResidentAssetPackages();
 		Loader.Reset();
+		CookedPackageDigests.store(nullptr);
 		for (DPackage* Package : Packages)
 		{
 			MarkObjectHierarchyAsGarbage(Package);
 		}
 		State = EState::Stopped;
 		Durin::Private::InvalidateSoftObjectCaches();
+	}
+
+	auto FAssetRuntimeState::ValidateCookedPackage(const FPackagePath& Path, FXxHash128 Digest) const -> std::expected<void, UnifiedError::FError>
+	{
+		if (const auto Digests = CookedPackageDigests.load())
+		{
+			const auto Found = Digests->find(Path);
+			if (Found == Digests->end() || Found->second != Digest)
+				return Error(PackageReadErrors::CorruptFile, "Cooked package differs from CookManifest: " + Path.ToString());
+		}
+		return {};
 	}
 
 	auto FAssetRuntimeState::Initialize(FAssetRuntimeConfiguration Configuration)
@@ -998,8 +1014,10 @@ namespace Durin
 		// First initialization must not touch reflected types before DObjectInit.
 		if (!Loader.IsIdle() || (State == EState::Stopped && !GetResidentAssetPackages().empty()))
 			return Error(AssetLoadErrors::InUse, "Asset loading or resident package cleanup is incomplete.");
+		std::shared_ptr<const AssetPrivate::FCookedPackageDigests> Digests;
 		if (Configuration.IsCooked())
-			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration); !Result) return Result;
+			if (auto Result = AssetPrivate::InitializeCookedAssetRegistry(Configuration, Digests); !Result) return Result;
+		CookedPackageDigests.store(std::move(Digests));
 		RuntimeConfiguration = std::move(Configuration);
 		PackageSavePrivate::SetAsyncSaveAdmission(true);
 		bAcceptingRequests = true;

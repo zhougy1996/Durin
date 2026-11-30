@@ -1,4 +1,5 @@
 #include "AssetPackageInspectionInternal.h"
+#include "AssetRuntimeStateInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetPackageCodec.h"
@@ -257,6 +258,7 @@ namespace Durin
 			OutInspection = {};
 			auto Result = MakePackageFingerprint(PhysicalPath, Bytes, OutInspection.Fingerprint);
 			if (!Result) return Result;
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, OutInspection.Fingerprint.ContentHash); !Valid) return Valid;
 			const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
 			if (Result = AssetPrivate::ResolveAssetPackageReader(Bytes, Codec); !Result)
 				return Result;

@@ -6,6 +6,7 @@
 #include "EngineAPI.h"
 
 #include "AssetRuntimeServicesInternal.h"
+#include "CookedAssetRegistry.h"
 #include "DObject/ObjectLifecycle.h"
 
 namespace Durin
@@ -28,6 +29,7 @@ namespace Durin
 			return RuntimeConfiguration;
 		}
 
+		auto ValidateCookedPackage(const FPackagePath& Path, FXxHash128 Digest) const -> std::expected<void, UnifiedError::FError>;
 		auto GetLoadService() -> FAssetLoadService& { return Loader; }
 		auto GetLoadService() const -> const FAssetLoadService& { return Loader; }
 		auto GetMutationCoordinator() -> FAssetMutationCoordinator& { return Mutations; }
@@ -40,6 +42,7 @@ namespace Durin
 			FAssetRuntimeConfiguration::Authored();
 		EState State = EState::Uninitialized;
 		bool bAcceptingRequests = false;
+		std::atomic<std::shared_ptr<const AssetPrivate::FCookedPackageDigests>> CookedPackageDigests;
 		FAssetLoadService Loader;
 		FAssetMutationCoordinator Mutations;
 		FObjectReferencePurgeRegistration PackageRetirement;

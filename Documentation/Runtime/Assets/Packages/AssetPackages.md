@@ -19,9 +19,10 @@ configuration before `DObjectInit` registers reflected types and constructs CDOs
 The singleton starts with requests closed; its construction does not initialize
 the runtime. First initialization installs configuration without accessing
 reflected classes or loading default assets. In the Cooked domain it first
-admits the complete catalog/reference projection from the existing manifest's
-listed DAST package headers. This metadata-only step does not enumerate authored
-directories or construct objects; a failed header read publishes nothing.
+publishes the catalog and references from the registry index bound by the v2
+Cook manifest. Startup checks the index before publishing. A missing or modified
+package is reported on disk load, and a resident lookup reuses the loaded object.
+Legacy v1 manifests discover the same catalog from their listed DAST headers.
 Default material and game preload services remain later Engine responsibilities.
 
 Startup CDOs may synchronously load static assets in the selected domain.

@@ -47,11 +47,11 @@ CoreDObject's construct-free Registry reader. Unsupported
 versions fail before metadata publication; ordinary discovery has no legacy
 header fallback.
 
-Cooked execution instead admits the existing CookManifest.bin inventory and
-bounded headers of its cooked packages at runtime bootstrap, before reflected
-default objects. It publishes the complete catalog and reference index together;
-any bad listed header retains the previous revision. The Game Engine path does
-not refresh authored mounts. Primary ID/bundle discovery reads this same catalog
+Cooked execution publishes the catalog and references from the manifest-bound
+registry index before reflected defaults are constructed. If index validation
+fails, the previous revision remains visible. Each disk load checks package
+identity against the admitted generation. Legacy v1 manifests read loose DAST
+headers during bootstrap. Primary ID/bundle discovery reads this same catalog
 and needs no Editor services or live-object scan. See
 [Cooking](../Build/Cooking.md#primary-asset-policy-and-cooked-discovery) for
 inclusion policy, current-format admission and the loose-fixture boundary.

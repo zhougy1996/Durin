@@ -13,6 +13,10 @@ namespace Durin::AssetPrivate
 		-> std::expected<void, UnifiedError::FError>;
 	inline constexpr std::string_view CookPackageSerializer = "engine-package";
 	inline constexpr uint32 CookPackageSerializerVersion = 4;
+	inline constexpr char CookRegistryFilename[] = "CookedRegistry.bin";
+	inline constexpr uint32 CookRegistryMagic = 0x47455243; // CREG
+	inline constexpr uint32 CookRegistryVersion = 1;
+	inline constexpr uint64 MaximumCookRegistryBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT
 	inline constexpr uint32 CookStateVersion = 5;
 	inline constexpr uint64 MaximumCookStateBytes = 256ull * 1024 * 1024;
@@ -34,7 +38,8 @@ namespace Durin::AssetPrivate
 	// Bounded streaming verification, also used at the publication boundary. A
 	// discovery hit is advisory: output can disappear before the writer lock.
 	inline auto ValidateCookOutputFile(const std::filesystem::path& Path, uint64 Size,
-		const FXxHash128& Digest, const std::function<bool()>& Continue = {}) -> bool
+		const FXxHash128& Digest, const std::function<bool()>& Continue = {},
+		const std::function<bool(uint64, FByteView)>& ObserveChunk = {}) -> bool
 	{
 		std::error_code Error;
 		if (!std::filesystem::is_regular_file(Path, Error) || Error) return false;
@@ -49,6 +54,7 @@ namespace Durin::AssetPrivate
 		{
 			const auto Chunk = std::span(Buffer).first(static_cast<size_t>(std::min<uint64>(Buffer.size(), Size - Offset)));
 			if ((Continue && !Continue()) || !(*File)->ReadAt(reinterpret_cast<uint8*>((Chunk).data()), static_cast<int64>(std::span(Chunk).size_bytes()), static_cast<int64>(Offset))) return false;
+			if (ObserveChunk && !ObserveChunk(Offset, Chunk)) return false;
 			Hash.Update(Chunk);
 		}
 		return (!Continue || Continue()) && Hash.Finalize() == Digest;

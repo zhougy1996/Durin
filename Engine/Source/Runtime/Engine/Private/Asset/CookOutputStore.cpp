@@ -198,7 +198,8 @@ namespace Durin
 				{
 					const FCookAuxiliaryOutput& Output = AuxiliaryOutputs[Index];
 					const std::filesystem::path Relative(Output.RelativePath);
-					if ((Output.Kind != ECookManifestEntryKind::ShaderLibrary && Output.Kind != ECookManifestEntryKind::PluginSnapshot)
+					if ((Output.Kind != ECookManifestEntryKind::ShaderLibrary && Output.Kind != ECookManifestEntryKind::PluginSnapshot
+						&& Output.Kind != ECookManifestEntryKind::RegistryIndex)
 						|| Output.RelativePath.empty() || Relative.is_absolute()
 						|| Relative.lexically_normal() != Relative
 						|| Relative.native().starts_with(std::filesystem::path("..").native())
@@ -260,7 +261,10 @@ namespace Durin
 				}
 				for (const FCookAuxiliaryOutput& Auxiliary : AuxiliaryOutputs)
 				{
-					Outputs.push_back({Auxiliary.Kind, CookManifestEntryPresent, Auxiliary.RelativePath, Auxiliary.Bytes, static_cast<uint64>(Auxiliary.Bytes.size()), Auxiliary.Digest, ECookOperationStage::StageAuxiliary, ECookOperationStage::CommitAuxiliary, false});
+					const bool ReuseIndex = Auxiliary.Kind == ECookManifestEntryKind::RegistryIndex && bHasPreviousManifest
+						&& MatchesCookManifestOutput(PreviousManifest, Auxiliary.RelativePath, Auxiliary.Kind,
+							CookManifestEntryPresent, Auxiliary.Bytes.size(), Auxiliary.Digest);
+					Outputs.push_back({Auxiliary.Kind, CookManifestEntryPresent, Auxiliary.RelativePath, Auxiliary.Bytes, static_cast<uint64>(Auxiliary.Bytes.size()), Auxiliary.Digest, ECookOperationStage::StageAuxiliary, ECookOperationStage::CommitAuxiliary, ReuseIndex});
 					Manifest.Entries.push_back({Auxiliary.Kind, CookManifestEntryPresent, Auxiliary.RelativePath, static_cast<uint64>(Auxiliary.Bytes.size()), Auxiliary.Digest.HashLow, Auxiliary.Digest.HashHigh});
 				}
 

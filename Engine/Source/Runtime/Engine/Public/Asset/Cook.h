@@ -34,7 +34,8 @@ namespace Durin
 		CookedBulk = 2,
 		PackageBulk = 3,
 		ShaderLibrary = 4,
-        PluginSnapshot = 5,
+		PluginSnapshot = 5,
+		RegistryIndex = 6,
 	};
 
 	inline constexpr uint8 CookManifestEntryPresent = 1u << 0;

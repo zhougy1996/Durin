@@ -187,15 +187,69 @@ spelling bShouldAcquireMissingChunksOnLoad) fail explicitly. Disabled installati
 retains the default behavior. No physical chunks, installer,
 or distribution-specific Cook modes are provided.
 
-Cooked DAST headers carry each retained asset's primary ID and bundle metadata
-through the existing package transaction; no additional catalog file or format
-is needed. Cooked runtime bootstrap reads only CookManifest.bin and its listed
-package headers and atomically publishes a complete catalog/reference projection
-before reflected default construction. It never scans authored directories or
-constructs assets to discover IDs. The Game Engine path skips authored registry
-refresh. Corrupt/missing listed headers leave the previous catalog unchanged and
-fail initialization. Cook accepts DAST v11 and v12 inputs and writes v12 outputs. Loose cooked fixtures without a manifest keep their explicit
-catalog-admission setup. See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
+Cook writes the DAST front matter of every retained package, including generated
+cells and incremental hits, to `CookedRegistry.bin`. Rows follow the manifest's
+relative package path order and carry the main file digest. The v2 manifest
+binds the index by kind, path, size and XXH128 digest. Publication stages the
+index with the other auxiliary files and commits the manifest last.
+
+Game bootstrap verifies the index and decodes its front matter with the DAST
+registry reader, publishing primary IDs, bundle metadata, references and
+fingerprints together before reflected default construction. Missing or corrupt
+index data fails bootstrap before publication. The loader checks package bytes
+against the committed digest when loading from storage. External bulk retains
+its generation check at resource registration. Legacy v1 manifests use loose
+package headers. Cook accepts DAST v11 and v12 inputs and writes v12 outputs.
+See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
+
+The Win64 Release Game measurement below times catalog initialization after
+configuration. Each project used 30 fresh processes reading new copies written
+with unbuffered, write-through I/O on a Samsung 870 EVO SSD. Projects alternated
+order. P95 uses nearest rank. File opens were traced in separate, untimed runs.
+
+| Project | Packages | Index bytes | Content opens, loose → indexed | Cold P50, ms | Cold P95, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sandbox | 12 | 18,798 | 15 → 4 | 11.30 → 1.57 | 16.69 → 2.16 |
+| RoadWeaver | 36 | 96,647 | 39 → 4 | 32.65 → 2.38 | 49.58 → 3.15 |
+
+Both indexed runs opened the manifest, index and two Cook plugin snapshots.
+Including metadata probes, native file-open attempts fell from 191 to 4 for
+Sandbox and from 755 to 4 for RoadWeaver. The comparisons use source Cook
+output directories containing both plugin snapshots.
+
+**Exported Game startup.** At revision `c10c4ce6d`, both projects were
+exported twice with the Win64 Release exporter. The v1 control used loose
+header discovery and the pre-index load behavior. Both deliveries used identical
+native binaries, config, shaders and package payloads. Each timed launch ran
+until the configured default map committed and its scene generation presented
+a frame. A temporary timer captured that event before writing the trace.
+
+| Stage, median | Sandbox v1 | Sandbox v2 | RoadWeaver v1 | RoadWeaver v2 |
+| --- | ---: | ---: | ---: | ---: |
+| Process launch to default level presented, s | 2.132 | 2.063 | 1.889 | 1.796 |
+| Registry initialization, ms | 16.66 | 1.45 | 62.80 | 2.61 |
+| Main package file reads, ms | 1.65 | 5.39 | 0.83 | 1.92 |
+| Manifest digest check on main bytes, ms | 0 | 0.049 | 0 | 0.025 |
+| External bulk read and validation, ms | 21.16 | 21.21 | 7.33 | 7.36 |
+
+Each project had 16 paired launches at fixed installation paths, alternating
+project and version order after one warm-up per delivery. Native binaries and
+driver caches could stay warm. Each launch used fresh unbuffered, write-through
+copies of the manifest, runtime snapshot, index (v2), main packages and bulk
+files. The GPU was a GTX 1060 6 GB. Registry time starts after configuration.
+File-read times cover both synchronous and async reads. First-load I/O counts
+the union of read, digest and bulk-validation intervals before scene readiness.
+
+Sandbox presented `/Game/Levels/GrayboxStage15` after reading 11 of 12 packages
+and validating four bulk files (5,847,514 bytes). RoadWeaver presented
+`/Game/Levels/L_RoadWalk` after reading three of 36 packages and validating one
+bulk file (2,099,120 bytes). Counts and bytes matched between versions in every
+pair. The median paired registry savings were 15.52 and 58.90 ms respectively.
+First-load I/O increased by 2.56 and 0.93 ms on the same paired statistic,
+about 16% and 2% of those savings. The median paired increase for main reads
+and their new digest check alone was 3.86 and 1.14 ms. Bulk validation already
+ran on load in v1. Whole-game readiness varied in both directions: v2 presented
+sooner in 10 of 16 Sandbox pairs and 11 of 16 RoadWeaver pairs.
 
 Cook reference discovery uses ordinary authored loading's generic removed-field
 rule. A serialized field missing from its known declaring class is skipped;
@@ -573,7 +627,7 @@ constants and payload versions remain explicit dependency values.
 All save plans are detached before `ICookOutputStore` opens its transaction.
 The local loose store enforces one writer per output root, stages and validates
 every changed file, retains overwritten bytes, commits segments before packages,
-then `CookState.bin`, and commits `CookManifest.bin` last. Failure or
+then the registry index and other auxiliary outputs, then `CookState.bin`, and commits `CookManifest.bin` last. Failure or
 cancellation before the manifest commit restores the prior closure in reverse
 order. Unchanged validated plans preserve bytes and timestamps.
 Only after manifest publication may paths owned solely by the previous
