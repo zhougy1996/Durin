@@ -11,6 +11,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/EditorAssistanceRendering.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/SingleLayerWaterRendering.h"
@@ -43,18 +44,27 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options, size_t ViewCount) -> void
+	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options) const -> void
 	{
+		uint64 AttributeRanges = 0;
+		for (const auto& View : Views)
+			if (const auto& Context = View.Resolved.GPUSceneDynamicContext) AttributeRanges += Context->GetAttributeUploadRanges();
+		const auto ViewCount = Views.size();
 		const auto Limit = [ViewCount](uint32 PerView) -> uint32 {
 			constexpr auto Max = std::numeric_limits<uint32>::max();
 			return ViewCount > Max / PerView ? Max : uint32(ViewCount) * PerView;
 		};
+		// Sparse updates author one transfer pass per range. Each drawing pass can read all ranges.
+		const auto WithUploads = [AttributeRanges](uint32 Base, uint32 PerRange) -> uint32 {
+			constexpr auto Max = std::numeric_limits<uint32>::max();
+			return AttributeRanges > (Max - Base) / std::max(1u, PerRange) ? Max : Base + uint32(AttributeRanges) * PerRange;
+		};
 		Graph.SetAsyncComputeEnabled(Options.bEnableAsyncCompute);
 		Graph.SetTransientAliasingEnabled(Options.bEnableTransientAliasing);
 		Graph.SetBudget({
-			.MaxPasses = Limit(256),
-			.MaxDependencies = Limit(4096),
-			.MaxBufferTransitions = Limit(4096),
+			.MaxPasses = WithUploads(Limit(256), 1),
+			.MaxDependencies = WithUploads(Limit(4096), Limit(256)),
+			.MaxBufferTransitions = WithUploads(Limit(4096), Limit(256)),
 			.MaxTextureTransitions = Limit(4096),
 			.MaxCompileMicroseconds = Limit(5000),
 			.MaxExecuteMicroseconds = Limit(250000),
@@ -87,7 +97,7 @@ namespace Durin
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
 		const auto& Logical = Views.front().Logical;
-		ConfigureGraph(Graph, Logical.Options, Views.size());
+		ConfigureGraph(Graph, Logical.Options);
 		SceneTextures = CreateSceneTextures(Graph, Logical.Width, Logical.Height);
 		if (Logical.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
 			return false;

@@ -67,7 +67,7 @@ namespace Durin
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 		FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-		FStaticMeshSectionResourceContext* ResourceContext, bool bAllowPartial) -> bool
+		FStaticMeshSectionResourceContext* ResourceContext, bool bPrepareOnly) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -167,21 +167,22 @@ namespace Durin
 			RendererPrivate::FMeshDrawCommandBindingCache BindingCache;
 			Timings.Next("CascadeUniforms");
 			if (bReady) bReady = StaticMeshes.PrepareUniforms_RenderThread(CommandList, Scene,
-				Shadow.View.Cascades[Cascade].CasterView, Prepared, Resolved, CacheRequests, false, false, true, bAllowPartial);
+				Shadow.View.Cascades[Cascade].CasterView, Prepared, Resolved, CacheRequests, false, false, true, !bPrepareOnly);
 			if (bReady && !CacheRequests.empty())
 				FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*Scene, CacheRequests, BindingCache);
 			Timings.Next("CascadeBindings");
 			if (bReady)
 			{
-				const bool bBindingsReady = StaticMeshes.PrepareBindings_RenderThread(CommandList, BindingCache,
-					Prepared, Resolved, {}, true);
-				bComplete = bBindingsReady && bComplete;
+				const bool bPassesReady = bPrepareOnly
+					? StaticMeshes.CheckDrawResources_RenderThread(CommandList, BindingCache, Prepared, Resolved)
+					: StaticMeshes.BindDrawPasses_RenderThread(CommandList, BindingCache, Prepared, Resolved, {});
+				bComplete = bPassesReady && bComplete;
 				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 					bComplete &= std::ranges::all_of(Resolved.Draws, &FResolvedMeshDrawRecord::bReady);
-				bReady = bBindingsReady || bAllowPartial;
+				bReady = bPassesReady || !bPrepareOnly;
 			}
 		}
-		bReady = bReady && (bAllowPartial || bComplete);
+		bReady = bReady && (!bPrepareOnly || bComplete);
 		if (!bReady)
 		{
 			++Telemetry.DirectionalShadow.ShadowPreparationFailures;

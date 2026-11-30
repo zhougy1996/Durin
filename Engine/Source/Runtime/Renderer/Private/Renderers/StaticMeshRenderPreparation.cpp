@@ -1017,8 +1017,12 @@ namespace Durin
 		// Direct and CPU-compacted commands may coexist with indirect draws.
 		// Each fallback command retains its selected ID buffer; the generated stream
 		// in InstanceIdOffsetBuffer overrides it only for admitted indirect draws.
-		Parameters.InstanceIdsBuffer = RegisterGPUSceneBuffer(Graph, GPUSceneBuffers->InstanceIds);
-		Parameters.DynamicInstanceIdsBuffer = RegisterGPUSceneBuffer(Graph, DynamicInstancingInstanceIds);
+		const auto RegisterIds = [&](const FBufferRHIRef& Buffer) {
+			return GPUSceneBuffers->DynamicContext ? GPUSceneBuffers->DynamicContext->GetInstanceIdsParameter(Graph, Buffer)
+				: RegisterGPUSceneBuffer(Graph, Buffer);
+		};
+		Parameters.InstanceIdsBuffer = RegisterIds(GPUSceneBuffers->InstanceIds);
+		Parameters.DynamicInstanceIdsBuffer = RegisterIds(DynamicInstancingInstanceIds);
 		return Parameters;
 	}
 	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context)

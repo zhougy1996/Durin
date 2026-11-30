@@ -328,7 +328,7 @@ namespace Durin::RendererPrivate
 	}
 
 	auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing) -> bool
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph) -> bool
 	{
 		std::vector<uint32> MergedIds;
 		std::vector<const FPreparedStaticMeshDraw*> SourceDraws(Resolved.Draws.size());
@@ -413,7 +413,7 @@ namespace Durin::RendererPrivate
 		}
 		if (MergedIds.empty()) return true;
 		if (MergedIds.size() > UINT32_MAX / sizeof(uint32) || !Resolved.GPUSceneDynamicContext) return false;
-		Resolved.DynamicInstancingInstanceIds = Resolved.GPUSceneDynamicContext->UploadInstanceIds(Commands, MergedIds);
+		Resolved.DynamicInstancingInstanceIds = Resolved.GPUSceneDynamicContext->UploadInstanceIds(Commands, MergedIds, Graph);
 		if (!Resolved.DynamicInstancingInstanceIds) return false;
 		for (auto& [Pass, Target] : Resolved.MeshDrawCommandPasses)
 			for (auto& Item : Target->VisibleMeshDrawCommands)

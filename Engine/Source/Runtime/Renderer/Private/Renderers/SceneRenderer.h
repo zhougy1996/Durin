@@ -48,18 +48,21 @@ namespace Durin
 		};
 
 		static auto CreateSceneTextures(FRDGBuilder& Graph, uint32 Width, uint32 Height) -> FSceneTextures;
-		static auto ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options, size_t ViewCount) -> void;
+		auto ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FViewInfo& View) -> void;
 		auto AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View, std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		struct FHistoryCandidates;
-		auto InitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FHistoryCandidates& Histories) -> ERenderViewResult;
-		auto PrepareSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
+		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics, std::vector<std::shared_ptr<FPipelineState>>* Requests, ERenderViewResult& WarmupResult) -> ERenderViewResult;
-		auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
+		auto CollectViewGPUScene(FViewInfo& View) -> ERenderViewResult;
+		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
+			std::vector<std::shared_ptr<FPipelineState>>* Requests, ERenderViewResult& WarmupResult) -> ERenderViewResult;
+		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void;
 		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> ERenderViewResult;
 		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult;

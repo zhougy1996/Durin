@@ -42,9 +42,11 @@ namespace Durin
 		static auto NeedsGBufferModelData(const FPreparedStaticMeshView& View) -> bool;
 		auto PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView, std::optional<bool> ModelData = {}) -> bool;
-		auto PrepareBindings_RenderThread(FRHICommandListImmediate& CommandList, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
+		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			const FRHIUniformBufferRange& Lighting, bool bShadow = false, FRHIStorageBufferRange LocalLights = {}) -> bool;
+			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
 		FStaticMeshRenderer(
 			FRendererResourceCoordinator& InCoordinator,
 			RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials

@@ -18,6 +18,7 @@ namespace Durin
 		FBufferRHIRef InstanceIds;
 		std::shared_ptr<FGPUSceneDynamicContext> DynamicContext;
 		bool bStandaloneScene = false;
+		uint64 UploadGraphId = 0;
 		uint32 NumAllocatedPrimitives = 0, NumAllocatedInstances = 0;
 		uint64 ResourceGeneration = 0;
 		RENDERER_API auto GetShaderParameters() const -> FGPUSceneShaderParameters;
@@ -71,11 +72,14 @@ namespace Durin
 		RENDERER_API ~FGPUSceneDynamicContext();
 		FGPUSceneDynamicContext(const FGPUSceneDynamicContext&) = delete;
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
-		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> void;
-		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids) -> FBufferRHIRef;
+		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
+		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph = nullptr) -> FBufferRHIRef;
+		auto GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> std::optional<FRDGBufferParameter>;
+		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate ? PendingUpdate->UploadRanges : 0; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
-		RENDERER_API auto Upload(FRHICommandListImmediate& Commands, FRDGAllocator& Allocator) -> bool;
+		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
+		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGAllocator& Allocator) -> bool;
 
 	private:
 		friend class FGPUScenePrimitiveCollector;
@@ -86,6 +90,7 @@ namespace Durin
 		std::map<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>, uint32, std::owner_less<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>>> DynamicInstances;
 		std::vector<std::weak_ptr<FGPUSceneBufferSet>> PendingBufferSets;
 		std::vector<uint32> InstanceIds;
+		std::optional<FGPUSceneUpdateResult> PendingUpdate;
 		std::vector<std::shared_ptr<FGPUSceneInstanceIdBuffer>> InstanceIdUploads;
 	};
 

@@ -40,6 +40,8 @@
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"
+#include "Scene.h"
+#include "GPUScene.h"
 #include "MeshReadbackTestSupport.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "SceneView.h"
@@ -141,7 +143,13 @@ namespace
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				Renderer.BeginFrame_RenderThread(Commands);
 				Capture(Commands, [&](const FSceneViewFamily& Family, FRHITexture* Target) {
+					const auto& GPUScene = *static_cast<FScene*>(Family.Scene)->GPUScene;
+					const auto Before = GPUScene.GetStatistics();
 					const auto State = Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
+					const auto After = GPUScene.GetStatistics();
+					EXPECT_EQ(After.UploadBytes, Before.UploadBytes);
+					EXPECT_EQ(After.InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
+					EXPECT_EQ(After.InstanceIdBufferReuses, Before.InstanceIdBufferReuses);
 					if (State == ERenderResourcePreparationState::Ready)
 						Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
 					else

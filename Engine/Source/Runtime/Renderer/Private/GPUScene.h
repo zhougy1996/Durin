@@ -76,6 +76,7 @@ namespace Durin
 		friend class FGPUSceneDynamicContext;
 		std::vector<uint32> Ids;
 		FXxHash64 Hash;
+		uint64 PendingGraph = 0;
 		FRHIGPUSyncPointRef LastUse;
 	};
 
@@ -115,6 +116,8 @@ namespace Durin
 		RENDERER_API auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty = EGPUSceneDirtyState::All) -> bool;
 		RENDERER_API auto UpdateCPUData() -> void;
 		RENDERER_API auto Update(FRDGBuilder& GraphBuilder) -> FGPUSceneUpdateResult;
+		auto PrepareDrawBuffers(FRDGBuilder& Graph, std::array<FBufferRHIRef, 3>& Buffers,
+			std::optional<FGPUSceneUpdateResult>& OwnedUpdate) -> bool;
 		RENDERER_API auto GetShaderParameters(FRDGBuilder& GraphBuilder) const -> FGPUSceneResourceParameters;
 		// Must be called after this exact graph executes; failed/unexecuted graphs
 		// never acknowledge dirty data. Dropping a result also leaves it pending.
@@ -130,9 +133,11 @@ namespace Durin
 		RENDERER_API auto FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>;
 		RENDERER_API auto IsDirty() const -> bool;
 		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> void;
-		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids)
+		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph = nullptr)
 			-> std::shared_ptr<FGPUSceneInstanceIdBuffer>;
+		auto FinishInstanceIdUpload(const FRDGBuilder& Graph, const std::shared_ptr<FGPUSceneInstanceIdBuffer>& Upload) -> void;
 	private:
+		auto RecordUpdate(FRDGBuilder& Graph, bool bForDraw) -> FGPUSceneUpdateResult;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

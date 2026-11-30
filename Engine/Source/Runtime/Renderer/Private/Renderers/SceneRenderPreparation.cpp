@@ -3,7 +3,6 @@
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "GPUScene.h"
-#include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/StaticMeshSectionResources.h"
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -370,6 +369,40 @@ namespace Durin
 		Telemetry.ShadowLogicalPreparationNanoseconds += FTime::Nanoseconds() - Start;
 	}
 
+	auto FSceneRenderer::CollectViewGPUScene(FViewInfo& ViewInfo) -> ERenderViewResult
+	{
+		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
+		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
+		if (PreparedView.DirectionalShadow)
+		{
+			ResolvedSceneResources.DirectionalShadow.emplace();
+			for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
+				FinishShadowCascade(ViewInfo, Cascade);
+		}
+		if (!PreparationRequests)
+		{
+			auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(ViewInfo.Logical.Scene ? ViewInfo.Logical.Scene->GPUScene : nullptr);
+			ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, Dynamic);
+			if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
+			if (PreparedView.DirectionalShadow)
+			{
+				for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
+				{
+					const auto& Prepared = PreparedView.DirectionalShadow->StaticMeshes[Cascade];
+					auto& Resolved = ResolvedSceneResources.DirectionalShadow->StaticMeshes[Cascade];
+					Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
+					if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
+				}
+			}
+			ResolvedSceneResources.Receiver.StaticMeshes.GPUSceneDynamicContext = Dynamic;
+			if (ResolvedSceneResources.DirectionalShadow)
+				for (auto& Resolved : ResolvedSceneResources.DirectionalShadow->StaticMeshes) Resolved.GPUSceneDynamicContext = Dynamic;
+			ViewInfo.Resolved.GPUSceneDynamicContext = std::move(Dynamic);
+		}
+
+		return ERenderViewResult::Success;
+	}
+
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		FViewInfo& ViewInfo, bool& bComplete
@@ -378,35 +411,8 @@ namespace Durin
 		const bool bPrepareOnly = PreparationRequests != nullptr;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveSceneResources");
-		Timings.Next("CollectGPUScene");
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
-		if (!ViewInfo.Resolved.GPUSceneDynamicContext)
-		{
-			auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(ViewInfo.Logical.Scene ? ViewInfo.Logical.Scene->GPUScene : nullptr);
-			ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, Dynamic);
-			if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
-			if (PreparedView.DirectionalShadow)
-			{
-				ResolvedSceneResources.DirectionalShadow.emplace();
-				for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
-				{
-					FinishShadowCascade(ViewInfo, Cascade);
-					const auto& Prepared = PreparedView.DirectionalShadow->StaticMeshes[Cascade];
-					auto& Resolved = ResolvedSceneResources.DirectionalShadow->StaticMeshes[Cascade];
-					Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
-					if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
-				}
-			}
-			Timings.Next("UploadGPUScene");
-			FRendererRDGAllocator UploadAllocator(Service.GetResourceCoordinator());
-			if (!Dynamic->Upload(CommandList, UploadAllocator)) return ERenderViewResult::RendererResourcesUnavailable;
-			ResolvedSceneResources.Receiver.StaticMeshes.GPUSceneDynamicContext = Dynamic;
-			if (ResolvedSceneResources.DirectionalShadow)
-				for (auto& Resolved : ResolvedSceneResources.DirectionalShadow->StaticMeshes) Resolved.GPUSceneDynamicContext = Dynamic;
-			ViewInfo.Resolved.GPUSceneDynamicContext = std::move(Dynamic);
-		}
-
 		Timings.Next("StaticMeshResources");
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const FSceneView& View = ViewInfo;
@@ -428,7 +434,7 @@ namespace Durin
 		{
 			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, ViewInfo.Logical.Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
-				Telemetry.View, &SectionResources, !bPrepareOnly);
+				Telemetry.View, &SectionResources, bPrepareOnly);
 			if (PreparedView.DirectionalShadow->View.bEnabled) bComplete &= bShadowReady;
 		}
 

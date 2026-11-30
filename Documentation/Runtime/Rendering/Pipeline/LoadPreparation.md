@@ -34,8 +34,10 @@ on the render thread while resource descriptions need resolution. Preserve that
 configuration through use; create a new request for changed coverage.
 
 Preparation runs the normal logical and resource phases, stopping before graph
-authoring, temporal-history mutation, drawing or readback. Each call builds its
-own snapshot; borrowed frame/proxy values never escape to workers. Ready means
+authoring, temporal-history mutation, drawing or readback. For static mesh receivers and directional shadow casters it checks geometry,
+material resources, selected shaders and pipelines, and persistent mesh command readiness.
+The draw submission collects GPUScene ranges, uploads scene attributes and instance IDs,
+and binds its mesh passes. Each preparation call builds its own snapshot; borrowed frame/proxy values never escape to workers. Ready means
 all selected resources and native PSOs completed, not coverage of future routes.
 
 | Unfinished work | Owner and progress rule |

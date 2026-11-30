@@ -208,7 +208,7 @@ namespace Durin::RendererPrivate
 	RENDERER_API auto BuildMeshDrawCommandRuns(std::span<const FVisibleMeshDrawCommand> Visible, std::span<const FMeshDrawCommandCullingPayload> Sources) -> std::vector<FMeshDrawCommandRun>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing) -> bool;
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph = nullptr) -> bool;
 	// One prepared pass list and its source mapping; resources are retained once per owner.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -250,7 +250,7 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 	private:
 		friend struct FMeshDrawCommandPassTestAccess;
-		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool) -> bool;
+		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*) -> bool;
 		// Each pass owns selection and retained cache metadata; dynamic commands share one allocation owner.
 		struct FRetainedCachedDraw
 		{
@@ -454,6 +454,8 @@ namespace Durin::RendererPrivate
 			const FPrimitiveSceneProxy* PrimitiveSceneProxy, int32 StaticMeshId = INDEX_NONE) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			std::shared_ptr<const FMeshDrawCommand> Existing = {}) const -> FShaderCompletion;
+		auto CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
+			FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion;
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
 			const FMaterialProgram* Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
 			ERenderResourceCreateErrorCategory* FailureCategory = nullptr) const -> FShaderMapQueryResult;
@@ -493,6 +495,8 @@ namespace Durin::RendererPrivate
 			const FPSOPrecacheParams& Params, uint8 Count, bool bShadow = false, bool bPicking = false)
 			-> std::vector<FMeshPSOPrecacheVariant>;
 	private:
+		auto PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
+			FMeshDrawCommandBindingCache& Cache, FMeshPassDrawListContext* Context, const FMeshDrawCommand* Existing) const -> FShaderCompletion;
 		FMeshPassDrawListContext* DrawListContext = nullptr;
 		std::unique_ptr<FMeshPSOPrecacheResources> PSOResources;
 		struct FSelection

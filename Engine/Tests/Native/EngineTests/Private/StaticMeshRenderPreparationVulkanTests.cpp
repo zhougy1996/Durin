@@ -2963,6 +2963,40 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		{
 			bDynamicInstancing = false;
 			Render(Instanced.Get(), false, Mode, Direct);
+			if (Mode == ERenderMode::Unlit)
+			{
+				EnqueueRenderCommand("SplitViewGPUSceneUpload", [&](FRHICommandListImmediate& Commands) {
+					FGeometryQualificationFrame Frame(Commands);
+					FSceneViewFamily Family;
+					Family.Scene = Instanced.Get();
+					Family.StatisticsScope = EViewStatisticsScope::AllViews;
+					for (uint32 Eye = 0; Eye < 2; ++Eye)
+					{
+						FSceneViewInitOptions Options(Family);
+						Options.Settings.Mode.RenderMode = Mode;
+						Options.UnconstrainedViewRect = {96 * Eye, 0, 96, 96};
+						AddSceneView(std::move(Options));
+					}
+					auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+						"GPUScene.SplitView", 192, 96, EPixelFormat::SRGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+					ASSERT_TRUE(Target);
+					auto& SceneData = *Instanced->GPUScene;
+					SceneData.ReleaseRHI();
+					for (bool Cold : {true, false})
+					{
+						const auto Before = SceneData.GetStatistics();
+						const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+						ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+						ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
+						for (const auto& Stats : Result.PerViewStatistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
+						const auto After = SceneData.GetStatistics();
+						EXPECT_EQ(After.UploadRanges - Before.UploadRanges, Cold ? 3u : 0u);
+						EXPECT_EQ(After.UploadBytes - Before.UploadBytes, Cold ? After.CapacityBytes : 0u);
+					}
+				});
+				FlushRenderingCommands();
+			}
 			// Force both policies on the same retained scene. Unlit exercises the
 			// forward pass; Lit exercises GBuffer with nonzero custom instance data.
 			FObservation SerialRecording, ParallelRecording;
@@ -5373,7 +5407,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                     FRendererRDGAllocator UploadAllocator(UploadCoordinator);
                     const auto SceneContext = std::make_shared<FGPUSceneDynamicContext>();
                     const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext);
-                    ASSERT_TRUE(SceneContext->Upload(Commands, UploadAllocator));
+                    ASSERT_TRUE(SceneContext->UploadImmediate(Commands, UploadAllocator));
 					ASSERT_EQ(SceneData.size(), Prepared.Primitives.size());
 					ASSERT_TRUE(SceneData[BindingDraw.PrimitiveIndex].Buffers);
 					Input.GPUScene = SceneData[BindingDraw.PrimitiveIndex].Buffers->GetShaderParameters();

@@ -101,12 +101,13 @@ all mirrors dirty before retry. A potentially recorded prefix must not retain
 unknown access state or grant allocation reuse. Rejected compilation preserves
 the previous committed buffers because it cannot have recorded any writes.
 
-Production preparation commits dirty data in a dedicated upload graph before
-resolving mesh bindings. The drawing graph imports the committed buffers, declares
-graphics reads and registers its terminal completion through `RegisterGraphUse`. Additional unchanged views upload zero scene
-attribute bytes. Intervening scene commands create another revision; suppression
-does not use frame number alone. Buffers finish graphics-readable; future
-compute consumers must declare read ranges and queue uses in their graphs.
+Family preparation collects all views and shadow cascades before recording the
+scene revision in the family graph. Mesh commands bind the candidate native
+buffers during setup. RDG orders attribute and instance ID writes before their
+graphics and compute readers. Views sharing a scene reuse its attribute update.
+The renderer publishes persistent buffers and acknowledges dirty records after
+successful graph execution. Each view retains its own direct and compacted ID
+lists, with immutable content reuse across compatible submissions.
 
 ## Shader Access and Submission
 
@@ -201,14 +202,10 @@ buffer/context owner releases the scope without a collector/context ownership cy
 eligibility, hardware-instance counts, persistent/dynamic source selection,
 fallback record creation and projection into the prepared primitive order. Neither
 the collector nor DynamicContext receives a prepared StaticMesh view.
-All receiver/cascade collectors commit before the shared `Upload`, so growth
-completes once and every view binds the same final attribute buffers.
-`UpdateCPUData` refreshes membership/ID lookup without executing a graph.
-Independent preview/picking requests explicitly collect and upload using their
-own contexts. The submission registers terminal drawing-graph use once.
-Durin still executes one dedicated attribute upload graph before native binding
-construction; UE can author uploads in its drawing graph. This integration boundary
-does not change range retirement or permit per-view attribute graph execution.
+Receiver and cascade collectors share a per-view context. All family collectors
+commit before the first upload, so dynamic ranges can grow before the scene
+revision is frozen. `UpdateCPUData` refreshes membership and ID lookup.
+Standalone picking uses the immediate upload adapter for its native draw path.
 Factories opt in through `SupportsGPUScene`; unsupported factories retain uniform access.
 The collector creates a direct ID list, repeating the selected ID for existing multi-instance
 geometry. `InstanceIdOffset` overrides emitted `FirstInstance`; source draw
@@ -377,7 +374,7 @@ failed/canceled/abandoned updates do not increase those committed counters.
 They exclude historical generations awaiting retirement, allocator overhead,
 lookup maps, geometry, pass attachments and transient ID/argument storage. They
 are capacity observations, not total GPU residency or per-view traffic. Snapshot
-differences include updates performed during preparation retries and allow
+differences cover submitted uploads and allow
 camera-only/additional-view zero-upload checks independently of uniform counters.
 `InstanceIdBufferCreates`, `InstanceIdBufferReuses` and `InstanceIdUploadBytes`
 separately count admitted ID allocations, immutable/storage reuse and recorded

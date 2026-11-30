@@ -237,7 +237,7 @@ namespace
 			-> std::vector<FGPUScenePrimitiveData>
 		{
 			auto Result = CollectGPUScenePrimitives(Prepared, Context);
-			return Result.size() == Prepared.Primitives.size() && Context->Upload(Executor.GetImmediateCommandList(), Allocator)
+			return Result.size() == Prepared.Primitives.size() && Context->UploadImmediate(Executor.GetImmediateCommandList(), Allocator)
 				? Result : std::vector<FGPUScenePrimitiveData>{};
 		}
 		auto Info(uint32 Index = 0) -> FPrimitiveSceneInfo& { return *(*Scene)->GetPrimitiveSceneInfos()[Index]; }
@@ -493,6 +493,57 @@ namespace
 		FlushRenderingCommands();
 	}
 
+	TEST_F(FGPUSceneTests, FamilyUploadPublishesOnlyAfterSuccessfulExecution)
+	{
+		Add(1, Sources({7, 8}));
+		EnqueueRenderCommand("GPUSceneFamilyUpload", [&](FRHICommandListImmediate&) {
+			auto GPU = (*Scene)->GPUScene;
+			auto& Commands = Executor.GetImmediateCommandList();
+			const auto Before = GPU->GetStatistics();
+			const auto Previous = GPU->GetResourceBuffers();
+			for (const bool Reject : {true, false})
+			{
+				FRDGBuilder Graph;
+				auto Left = std::make_shared<FGPUSceneDynamicContext>(GPU);
+				auto Right = std::make_shared<FGPUSceneDynamicContext>(GPU);
+				FGPUScenePrimitiveCollector A(Left), B(Right);
+				A.Add(Info().GetPersistentIndex(), {7});
+				B.Add(Info().GetPersistentIndex(), {8});
+				ASSERT_TRUE(A.Commit());
+				ASSERT_TRUE(B.Commit());
+				ASSERT_TRUE(Left->Upload(Graph));
+				ASSERT_TRUE(Right->Upload(Graph));
+				const auto& First = A.GetPrimitiveData(0).Buffers;
+				const auto& Second = B.GetPrimitiveData(0).Buffers;
+				EXPECT_EQ(First->SceneData, Second->SceneData);
+				EXPECT_NE(First->InstanceIds, Second->InstanceIds);
+				EXPECT_EQ(GPU->GetResourceBuffers(), Previous);
+				EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
+				if (Reject)
+					Graph.RegisterExternalBuffer(First->InstanceIds, "Invalid entrance", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
+				const auto Executed = Graph.Execute(Commands, &Allocator);
+				ASSERT_EQ(Executed.has_value(), !Reject);
+				EXPECT_EQ(GPU->GetStatistics().UploadBytes, Before.UploadBytes);
+				Left->RegisterGraphUse(Graph);
+				Right->RegisterGraphUse(Graph);
+				if (Reject)
+				{
+					EXPECT_EQ(GPU->GetResourceBuffers(), Previous);
+					EXPECT_TRUE(GPU->IsDirty());
+					EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
+				}
+				else
+				{
+					EXPECT_EQ(GPU->GetResourceBuffers(), First->SceneData);
+					EXPECT_FALSE(GPU->IsDirty());
+					EXPECT_EQ(GPU->GetStatistics().UploadRanges - Before.UploadRanges, 3u);
+					EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes - Before.InstanceIdUploadBytes, 2 * sizeof(uint32));
+				}
+			}
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FGPUSceneTests, DirectIdsReusePersistentBuffersAndDynamicFactsOwnTheirStorage)
 	{
 		Add(1); Run();
@@ -581,7 +632,7 @@ namespace
 			const auto Distinct = Collect(Context, Records);
 			ASSERT_EQ(Distinct.size(), 2u); EXPECT_NE(Distinct[0].InstanceId, Changed[0].InstanceId);
 			EXPECT_EQ(GPU->GetStatistics().UploadBytes, Bytes);
-			ASSERT_TRUE(Context->Upload(Commands, Allocator));
+			ASSERT_TRUE(Context->UploadImmediate(Commands, Allocator));
 			EXPECT_EQ(First[0].Buffers->SceneData, Changed[0].Buffers->SceneData);
 			EXPECT_EQ(Again[0].Buffers->SceneData, Distinct[0].Buffers->SceneData);
 			EXPECT_EQ(First[0].Buffers->InstanceIds, Changed[0].Buffers->InstanceIds);
@@ -589,10 +640,10 @@ namespace
 			EXPECT_NE(First[0].InstanceIdOffset, Again[0].InstanceIdOffset);
 			EXPECT_EQ(GPU->GetStatistics().InstanceIdBufferCreates, 1u);
 			const auto Uploaded = GPU->GetStatistics().UploadBytes;
-			ASSERT_TRUE(Context->Upload(Commands, Allocator)); EXPECT_EQ(GPU->GetStatistics().UploadBytes, Uploaded);
+			ASSERT_TRUE(Context->UploadImmediate(Commands, Allocator)); EXPECT_EQ(GPU->GetStatistics().UploadBytes, Uploaded);
 			const auto IndependentContext = std::make_shared<FGPUSceneDynamicContext>();
 			const auto Independent = Collect(IndependentContext, Records);
-			ASSERT_TRUE(IndependentContext->Upload(Commands, Allocator));
+			ASSERT_TRUE(IndependentContext->UploadImmediate(Commands, Allocator));
 			ASSERT_EQ(Independent.size(), 2u); EXPECT_NE(Independent[0].Buffers->DynamicContext, Context);
 			EXPECT_NE(Independent[0].Buffers->SceneData[1], Changed[0].Buffers->SceneData[1]);
 			auto OtherGPU = CreateRenderResource<FGPUScene>();
@@ -628,7 +679,7 @@ namespace
             EXPECT_EQ(Shared.InstanceIdOffset, First.InstanceIdOffset + 3);
             Context.reset(); EXPECT_FALSE(Lifetime.expired());
             // Collectors are gone before the single shared upload phase.
-            ASSERT_TRUE(First.Buffers->DynamicContext->Upload(Executor.GetImmediateCommandList(), Allocator));
+            ASSERT_TRUE(First.Buffers->DynamicContext->UploadImmediate(Executor.GetImmediateCommandList(), Allocator));
             Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
             ASSERT_TRUE(First.Buffers->SceneData[1]);
             const auto& Bytes = static_cast<FSceneBuffer*>(First.Buffers->InstanceIds.GetReference())->Bytes;
@@ -682,7 +733,7 @@ namespace
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
             EXPECT_EQ(Context->GetGPUScene().GetPrimitiveSceneInfo(Old.PersistentPrimitiveIndex), &Info());
             EXPECT_FALSE(Collector->Commit());
-            EXPECT_TRUE(Context->Upload(Executor.GetImmediateCommandList(), Allocator));
+            EXPECT_TRUE(Context->UploadImmediate(Executor.GetImmediateCommandList(), Allocator));
             Collector.reset(); Context.reset();
         });
         FlushRenderingCommands();

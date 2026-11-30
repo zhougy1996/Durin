@@ -334,7 +334,8 @@ namespace Durin
 			CullParameters->VisibleInstances = {VisibleInstances, 0, VisibleBytes};
 			CullParameters->Arguments = {IndirectArguments, 0, ArgumentBytes};
 			auto Import = [&](const FBufferRHIRef& Resource) {
-				const auto Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+				auto Handle = Graph.FindExternalBuffer(Resource);
+				if (!Handle.IsValid()) Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 				return FRDGBufferParameter{Handle, 0, Resource->GetSize()};
 			};
 			CullParameters->InstanceSceneData = Import(InstanceSceneData);

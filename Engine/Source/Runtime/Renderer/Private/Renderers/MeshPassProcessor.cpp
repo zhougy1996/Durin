@@ -491,12 +491,21 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 		std::shared_ptr<const FMeshDrawCommand> Existing) const -> FShaderCompletion
 	{
+		if (!DrawListContext) return FShaderCompletion::Failure("Mesh command build requires a local draw-list context.");
+		return PrepareMeshDrawCommand(Batch, Input, DrawListContext->Cache, DrawListContext, Existing.get());
+	}
+	auto FMeshPassProcessor::CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
+		FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion
+	{
+		return PrepareMeshDrawCommand(Batch, Input, Cache, nullptr, nullptr);
+	}
+	auto FMeshPassProcessor::PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
+		FMeshDrawCommandBindingCache& Cache, FMeshPassDrawListContext* Context, const FMeshDrawCommand* Existing) const -> FShaderCompletion
+	{
 		FSelection Selection;
 		const auto Selected = SelectMeshPass(Batch, Selection);
 		if (!Selected) return Selected;
-		if (!DrawListContext) return FShaderCompletion::Failure("Mesh command build requires a local draw-list context.");
-		auto& DrawContext = *DrawListContext;
-		auto& Cache = DrawContext.Cache;
+		const bool bCached = Context && Context->IsCached();
 		const auto MeshPass = Selection.MeshPass;
 		const auto& Fragment = Selection.Fragment;
 		const auto& Description = Selection.Description;
@@ -516,13 +525,13 @@ namespace Durin::RendererPrivate
 			|| !Pipeline->GetInitializer().ShaderMap || Pipeline->GetInitializer().ShaderMap.GetIdentity() != Batch.Material.ShaderMap
 			|| Pipeline->GetInitializer().VertexFactoryPass != MeshPass || Pipeline->GetInitializer().FragmentType != Fragment.Type
 			|| Pipeline->GetInitializer().FactoryKey != Key.FactoryKey || Pipeline->GetInitializer().LayoutKey != Key.LayoutKey
-			|| (DrawContext.IsCached() && Input.HitProxy.Buffer))
+			|| (bCached && Input.HitProxy.Buffer))
 		{ return FShaderCompletion::Failure("Mesh command binding context does not match the selected pass and admitted batch."); }
 		if (!Pipeline->GetInitializer().PipelineInitializer || !Pipeline->GetInitializer().VertexShader || !Pipeline->GetInitializer().FragmentShader)
 		{ return FShaderCompletion::Failure("Mesh command binding requires prepared native resources."); }
 		FMeshDrawCommand Initializer;
-		auto* Command = &DrawContext.AddCommand(Initializer);
-		Command->Pipeline = Pipeline.get(); Command->bCached = DrawContext.IsCached();
+		auto* Command = Context ? &Context->AddCommand(Initializer) : &Initializer;
+		Command->Pipeline = Pipeline.get(); Command->bCached = bCached;
 		Command->InstanceIdOffset = Command->bCached ? INDEX_NONE_U32 : Input.InstanceIdOffset;
 		if (!Existing && !Command->SetDrawParameters(Primitive, Draw))
 		{ return FShaderCompletion::Failure("Mesh command geometry finalization failed."); }
@@ -532,7 +541,7 @@ namespace Durin::RendererPrivate
 		if (!Command->bCached && GetPass() == EMeshPipelinePass::ShadowDepth && Draw.RasterBias) Command->DepthBias = *Draw.RasterBias;
 		if (Existing)
 		{
-			if (DrawContext.IsCached() || !Existing->bFinalized || !Existing->bCached || Existing->Pipeline != Pipeline.get() || Input.HitProxy.Buffer)
+			if (bCached || !Existing->bFinalized || !Existing->bCached || Existing->Pipeline != Pipeline.get() || Input.HitProxy.Buffer)
 			{ return FShaderCompletion::Failure("Cached mesh command does not match the selected pass."); }
 			Command->VertexStreams = Existing->VertexStreams; Command->IndexBuffer = Existing->IndexBuffer;
 			Command->IndexBufferOffset = Existing->IndexBufferOffset; Command->DrawParameters = Existing->DrawParameters;
@@ -576,12 +585,13 @@ namespace Durin::RendererPrivate
 				++Cache.PreparedSurfaceBindingBatches;
 			}
 		}
-		if (!DrawContext.IsCached())
+		if (!Context) return {};
+		if (!bCached)
 		{
 			const auto Result = PreparePassBindings(Input, Cache, Command->PassBindings);
 			if (!Result) return Result;
 		}
-		DrawContext.FinalizeCommand(Input, *Command); return FShaderCompletion{};
+		Context->FinalizeCommand(Input, *Command); return FShaderCompletion{};
 	}
 	auto FMeshPassProcessor::PreparePassBindings(const FMeshDrawCommandBuildInput& Input,
 		FMeshDrawCommandBindingCache& Cache, FMeshPassBindings& Out) const -> FShaderCompletion
