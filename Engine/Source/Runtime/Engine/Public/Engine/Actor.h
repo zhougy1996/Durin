@@ -102,6 +102,7 @@ namespace Durin
 		ENGINE_API virtual auto Tick(float DeltaSeconds) -> void;
 		ENGINE_API virtual auto EndPlay() -> void;
 		ENGINE_API auto BeginDestroy() -> void override;
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto Modify(bool bAlwaysMarkDirty = true) -> bool override;
 		ENGINE_API auto CanEditChange(const FProperty* Property) const -> bool override;
@@ -226,6 +227,9 @@ namespace Durin
 		// Called exactly once after Level accepts destruction and before EndPlay or component teardown.
 		ENGINE_API virtual auto OnActorDestroyed() -> void;
 		// Native construction notification. Recreated components are immediately actor-owned.
+		// Override when construction creates native state that object duplication cannot copy.
+		virtual auto RequiresConstructionOnPIEDuplicate() const -> bool { return false; }
+		auto IsPendingPIEPostLoad() const -> bool { return bPendingPIEPostLoad; }
 		ENGINE_API virtual auto OnConstruction(const FTransform& Transform) -> void;
 
 		template<typename T>
@@ -261,6 +265,7 @@ namespace Durin
 		EActorPlayState PlayState = EActorPlayState::NotBegun;
 		EActorDestructionState DestructionState = EActorDestructionState::Alive;
 		bool bEndPlayRequested = false;
+		bool bPendingPIEPostLoad = false;
 		uint64 NativeConstructionGeneration = 0;
 		bool bNativeConstructionRunning = false;
 		bool bRunningConstructionScript = false;

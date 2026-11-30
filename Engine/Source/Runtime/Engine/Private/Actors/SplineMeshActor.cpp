@@ -33,7 +33,7 @@ namespace Durin
 		SetRootComponent(SplineComponent);
 		SplineMutationListenerId = SplineComponent->AddSplineMutationListener(
 			[this](uint64, ESplineChangeFlags, std::shared_ptr<const FSplineEvaluationData>) {
-				if (!IsBeingDestroyed()) RerunConstructionScripts();
+				if (!IsBeingDestroyed() && !IsPendingPIEPostLoad()) RerunConstructionScripts();
 			});
 	}
 

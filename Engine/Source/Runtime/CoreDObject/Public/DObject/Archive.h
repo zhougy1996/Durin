@@ -420,6 +420,7 @@ namespace Durin
 		std::unordered_map<DObject*, DObject*>* CreatedObjects = nullptr;
 		// Additional flags applied to the duplicate root before construction.
 		EObjectFlags ApplyFlags = EObjectFlags::NoFlags;
+		EDuplicateMode DuplicateMode = EDuplicateMode::Normal;
 	};
 	COREDOBJECT_API auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>;
 	// Duplicates the source Outer tree; failure retires candidates and clears OutDuplicates.

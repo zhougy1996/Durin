@@ -30,6 +30,7 @@ namespace Durin
 
 	protected:
 		ENGINE_API auto OnConstruction(const FTransform& Transform) -> void override;
+		auto RequiresConstructionOnPIEDuplicate() const -> bool override { return true; }
 
 	private:
 		DPROPERTY()

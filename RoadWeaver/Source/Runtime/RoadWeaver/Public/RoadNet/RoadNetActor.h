@@ -43,6 +43,7 @@ namespace Durin::RoadNet
 
 	protected:
 		ROADWEAVER_API auto OnConstruction(const FTransform& Transform) -> void override;
+		auto RequiresConstructionOnPIEDuplicate() const -> bool override { return true; }
 
 	private:
 		friend class FRoadPartitionFragments;

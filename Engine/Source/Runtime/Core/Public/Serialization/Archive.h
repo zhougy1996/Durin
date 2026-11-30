@@ -20,6 +20,8 @@ namespace Durin
 	// Selects the direction of a bidirectional serialization operation.
 	enum class EArchiveDirection : uint8 { Load, Save };
 
+	enum class EDuplicateMode : uint8 { Normal, PIE };
+
 	// Identifies the semantic byte boundary without coupling Core to an asset family.
 	enum class EArchivePurpose : uint8
 	{
@@ -123,6 +125,7 @@ namespace Durin
 		bool bFilterEditorOnly = false;
 		EArchiveBulkDataPolicy BulkDataPolicy = EArchiveBulkDataPolicy::Inline;
 		FArchiveTarget Target;
+		EDuplicateMode DuplicateMode = EDuplicateMode::Normal;
 	};
 
 	struct FArchiveFormatVersion { FName Format; uint32 Version = 0; };
@@ -193,6 +196,7 @@ namespace Durin
 		auto IsCooking() const -> bool { return State.bCooking; }
 		auto IsFilterEditorOnly() const -> bool { return State.bFilterEditorOnly; }
 		auto IsByteSwapping() const -> bool { return std::endian::native != std::endian::little; }
+		auto GetDuplicateMode() const -> EDuplicateMode { return State.DuplicateMode; }
 		auto GetPurpose() const -> EArchivePurpose { return State.Purpose; }
 		auto IsTransacting() const -> bool { return State.Purpose == EArchivePurpose::Transaction; }
 		auto GetBulkDataPolicy() const -> EArchiveBulkDataPolicy { return State.BulkDataPolicy; }
@@ -282,6 +286,7 @@ namespace Durin
 		}
 
 	protected:
+		auto SetDuplicateMode(EDuplicateMode Mode) -> void { State.DuplicateMode = Mode; }
 		auto EnableCapabilities(EArchiveCapability Capabilities) -> void { State.Capabilities |= Capabilities; }
 		CORE_API auto PushPath(std::string Segment) -> void;
 		CORE_API auto PopPath() -> void;

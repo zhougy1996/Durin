@@ -211,14 +211,14 @@ namespace Durin
 			}
 		}
 
-		void PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots)
+		void PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots, EDuplicateMode Mode)
 		{
 			for (const auto& Item : Items)
 				if (!Item.WholeActor) Item.Fragment.Populate(Destination);
 			if (!Roots.empty())
 			{
 				std::unordered_map<DObject*, DObject*> Copies;
-				if (auto Copy = DuplicateObjectGroup(Roots, Destination, Copies); !Copy)
+				if (auto Copy = DuplicateObjectGroup(Roots, Destination, Copies, Mode); !Copy)
 					throw std::runtime_error("Cannot duplicate partition actors: " + ToString(Copy.error()));
 				for (auto* Actor : Roots)
 					if (!Destination.AddActor(Cast<AActor>(Copies.at(Actor)))) throw std::runtime_error("Cannot publish partition actor.");
@@ -247,7 +247,7 @@ namespace Durin
 			std::vector<DObject*> Roots;
 			for (const auto& Item : Items)
 				if (Item.WholeActor) Roots.push_back(Item.WholeActor);
-			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Items, Roots);
+			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Items, Roots, EDuplicateMode::PIE);
 		}
 
 		// Generated fragments have no one-to-one editor counterpart for Keep Simulation Changes.
@@ -330,7 +330,7 @@ namespace Durin
 				}
 			} Release{Package};
 			auto* Cell = NewObject<DWorld>(Package, FName(Leaf), EObjectFlags::Public);
-			PopulateCell(*Cell->GetPersistentLevel(), Items, Roots);
+			PopulateCell(*Cell->GetPersistentLevel(), Items, Roots, EDuplicateMode::Normal);
 			if (!Roots.empty())
 			{
 				// Whole actors can have arbitrary reflected and native state. Key the complete

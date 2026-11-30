@@ -9,6 +9,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "DObject/Class.h"
+#include "Serialization/Archive.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
@@ -628,12 +629,23 @@ namespace Durin
 			NotifyComponentsVisibilityChanged();
 	}
 
+	auto AActor::Serialize(FArchive& Ar) -> void
+	{
+		Super::Serialize(Ar);
+		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
+			bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+	}
+
 	auto AActor::PostLoad() -> void
 	{
 		std::string Error;
 		Super::PostLoad();
 		if (ActorLabel.empty()) ActorLabel = GetName();
 		ResetOwnedComponents();
+		if (std::exchange(bPendingPIEPostLoad, false) && !RequiresConstructionOnPIEDuplicate()
+			&& std::ranges::none_of(OwnedComponents, [](const auto& Component) {
+				return Component->GetCreationMethod() == EComponentCreationMethod::Generated;
+			})) return;
 		if (RerunConstructionScripts()) return;
 		Error = NativeConstructionError.empty()
 			? "Actor native reconstruction failed after load or duplication."

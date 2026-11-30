@@ -38,8 +38,11 @@ namespace Durin::RoadNet
 	auto DRoadSceneRoot::OnUpdateTransform() -> void
 	{
 		Super::OnUpdateTransform();
-		if (auto* Actor = Cast<ARoadNetActor>(GetOwner()); Actor && !Actor->IsBeingDestroyed())
-			Actor->RerunConstructionScripts();
+		auto* Actor = Cast<ARoadNetActor>(GetOwner());
+		if (!Actor || Actor->IsBeingDestroyed()) return;
+		// Preview intervals are in road-local space. Attached components inherit a valid placement.
+		if (Actor->GetGenerationState() == "Ready" && ValidateRoadPlacement(GetWorldTransform())) return;
+		Actor->RerunConstructionScripts();
 	}
 
 	ARoadNetActor::ARoadNetActor(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)

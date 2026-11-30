@@ -152,6 +152,17 @@ TEST(RoadSceneIntegration, RecreationFailureCleanupRecoveryAndDetach)
 	ASSERT_EQ(Actor->GetGenerationState(), "Ready") << Actor->GetDiagnostic();
 	auto Components = Actor->FindComponentsByClass<DSplineMeshComponent>();
 	ASSERT_EQ(Components.size(), 1);
+	ASSERT_TRUE(Actor->SetActorLocation({5., 2., 0.}));
+	EXPECT_EQ(Actor->FindComponentsByClass<DSplineMeshComponent>().front(), Components.front());
+	auto Placement = Actor->GetActorTransform();
+	Placement.Scale3D = FVector3(2.);
+	ASSERT_TRUE(Actor->SetActorTransform(Placement));
+	EXPECT_EQ(Actor->GetGenerationState(), "Error");
+	Placement.Scale3D = FVector3(1.);
+	ASSERT_TRUE(Actor->SetActorTransform(Placement));
+	ASSERT_EQ(Actor->GetGenerationState(), "Ready") << Actor->GetDiagnostic();
+	Components = Actor->FindComponentsByClass<DSplineMeshComponent>();
+	ASSERT_EQ(Components.size(), 1);
 	ASSERT_TRUE(Actor->RerunConstructionScripts());
 	EXPECT_NE(Actor->FindComponentsByClass<DSplineMeshComponent>()[0], Components[0]);
 	EXPECT_TRUE(Components[0]->IsPendingKill());

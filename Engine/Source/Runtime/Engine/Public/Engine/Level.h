@@ -72,6 +72,7 @@ namespace Durin
 		auto GetInstanceTransform() const -> const FTransform* { return InstanceTransform ? &*InstanceTransform : nullptr; }
 		auto GetWorld() const -> DWorld* { return OwningWorld; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 
 	private:
@@ -91,6 +92,7 @@ namespace Durin
 		DWorld* OwningWorld = nullptr;
 		uint64 WorldBindingSerial = 0;
 		std::optional<FTransform> InstanceTransform;
+		bool bPendingPIEPostLoad = false;
 		bool bStreamingInstance = false;
 		std::optional<std::vector<FObjectKey>> PreUndoActors;
 		FTickRegistry TickRegistry;

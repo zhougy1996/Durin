@@ -14,6 +14,14 @@ for Play In Editor (PIE). User-facing controls are documented in
 world. Starting Play duplicates the editor World with its PersistentLevel and authored
 actors. References to external assets remain shared. Each World initializes its own services.
 
+PIE duplication runs component, Actor and Level `PostLoad` to restore ownership,
+attachments and transforms. Actors reuse their copied construction results by
+default. An Actor with copied generated components rebuilds their construction
+keys. Actor classes whose construction also initializes native state outside
+the copied graph override `RequiresConstructionOnPIEDuplicate()`. The Actor
+performs the required rebuild during its own `PostLoad`, before the Level
+restores the final attachment hierarchy.
+
 For a partitioned World, PIE builds session-owned cell templates from the current
 editor objects before activating the play level. It uses the Cook cell grid,
 dependency groups and fragment providers, so unsaved road edits reach streamed

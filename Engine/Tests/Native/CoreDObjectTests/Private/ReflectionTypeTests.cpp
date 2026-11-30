@@ -1423,6 +1423,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		auto Serialize(Durin::FArchive& Ar) -> void override
 		{
 			SerializePurposes.push_back(Ar.GetPurpose());
+			LastDuplicateMode = Ar.GetDuplicateMode();
 			DObject::Serialize(Ar);
 			if (Ar.IsError()) return;
 
@@ -1522,6 +1523,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::vector<int32> NativeValues;
 		Durin::DObject* SerializedNativeReference = nullptr;
 		std::vector<Durin::EArchivePurpose> SerializePurposes;
+		Durin::EDuplicateMode LastDuplicateMode = Durin::EDuplicateMode::Normal;
 		bool bInjectSerializeFailure = false;
 		int32 PostLoadCallCount = 0;
 	};
@@ -4843,6 +4845,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(DuplicateInner->PostLoadCallCount, 1);
 		EXPECT_EQ(Source->SerializePurposes.back(), Durin::EArchivePurpose::Duplicate);
 		EXPECT_EQ(Duplicate->SerializePurposes.back(), Durin::EArchivePurpose::Duplicate);
+
+		EXPECT_EQ(Source->LastDuplicateMode, Durin::EDuplicateMode::Normal);
+		EXPECT_EQ(Duplicate->LastDuplicateMode, Durin::EDuplicateMode::Normal);
+		const auto PlayCopy = Durin::StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = NewOuter,
+			.DestName = Durin::FName("PlayCopy"), .CreatedObjects = &Duplicates, .DuplicateMode = Durin::EDuplicateMode::PIE});
+		ASSERT_TRUE(PlayCopy.has_value());
+		EXPECT_EQ(Inner->LastDuplicateMode, Durin::EDuplicateMode::PIE);
+		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 
 		auto* FailingSource = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
 		FailingSource->bInjectSerializeFailure = true;

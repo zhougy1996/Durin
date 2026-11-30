@@ -12,6 +12,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "DObject/Class.h"
+#include "Serialization/Archive.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
@@ -431,6 +432,13 @@ namespace Durin
 		return {};
 	}
 
+	auto DLevel::Serialize(FArchive& Ar) -> void
+	{
+		Super::Serialize(Ar);
+		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
+			bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+	}
+
 	auto DLevel::PostLoad() -> void
 	{
 		Super::PostLoad();
@@ -476,11 +484,13 @@ namespace Durin
 				}
 			}
 		}
-		for (const TObjectPtr<AActor>& Actor : Actors)
+		// During PIE duplication each Actor already completed its own post-load construction policy.
+		if (!std::exchange(bPendingPIEPostLoad, false))
 		{
-			if (Actor && !Actor->RerunConstructionScripts())
+			for (const TObjectPtr<AActor>& Actor : Actors)
 			{
-				DURIN_ERROR("PostLoad '{}': {}", Actor->GetObjectPath(), Actor->GetConstructionError());
+				if (Actor && !Actor->RerunConstructionScripts())
+					DURIN_ERROR("PostLoad '{}': {}", Actor->GetObjectPath(), Actor->GetConstructionError());
 			}
 		}
 		for (DSceneComponent* Component : SceneComponents)

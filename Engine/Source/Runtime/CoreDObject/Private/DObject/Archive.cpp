@@ -2073,11 +2073,12 @@ namespace Durin
 		public:
 			FDuplicateWriter(FByteBuffer& Bytes,
 				const std::unordered_map<DObject*, uint64>& InSourceIds,
-				std::vector<DObject*>& InExternalReferences)
+				std::vector<DObject*>& InExternalReferences, EDuplicateMode Mode)
 				: FObjectMemoryWriter(Bytes, EArchivePurpose::Duplicate)
 				, Ids(InSourceIds)
 				, Externals(InExternalReferences)
 			{
+				SetDuplicateMode(Mode);
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
 			}
 
@@ -2122,11 +2123,12 @@ namespace Durin
 		public:
 			FDuplicateReader(const FByteBuffer& Bytes,
 				const std::vector<DObject*>& InDuplicates,
-				const std::vector<DObject*>& InExternalReferences)
+				const std::vector<DObject*>& InExternalReferences, EDuplicateMode Mode)
 				: FObjectMemoryReader(Bytes, EArchivePurpose::Duplicate)
 				, DuplicateObjects(InDuplicates)
 				, Externals(InExternalReferences)
 			{
+				SetDuplicateMode(Mode);
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
 			}
 			auto SerializeObjectReference(DObject*& Object) -> void override
@@ -2177,7 +2179,7 @@ namespace Durin
 		for (DObject* Source : Sources)
 		{
 			FByteBuffer Bytes;
-			FDuplicateWriter Writer(Bytes, SourceIds, ExternalReferences);
+			FDuplicateWriter Writer(Bytes, SourceIds, ExternalReferences, Parameters.DuplicateMode);
 			{
 				auto ObjectScope = Writer.EnterObject(*Source);
 				Source->Serialize(Writer);
@@ -2187,7 +2189,7 @@ namespace Durin
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::PropertyWrite, .ObjectName = Source->GetObjectPath()}, &Writer);
 			}
-			FDuplicateReader Reader(Bytes, DuplicateById, ExternalReferences);
+			FDuplicateReader Reader(Bytes, DuplicateById, ExternalReferences, Parameters.DuplicateMode);
 			{
 				auto ObjectScope = Reader.EnterObject(*Duplicates[Source]);
 				Duplicates[Source]->Serialize(Reader);
@@ -2253,11 +2255,11 @@ namespace Durin
 	}
 
 	auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
-		std::unordered_map<DObject*, DObject*>& Copies) -> std::expected<DObject*, FObjectGraphError>
+		std::unordered_map<DObject*, DObject*>& Copies, EDuplicateMode Mode) -> std::expected<DObject*, FObjectGraphError>
 	{
 		Copies.clear();
 		if (Roots.empty()) return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
-		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies}, Roots.subspan(1));
+		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies, .DuplicateMode = Mode}, Roots.subspan(1));
 	}
 
 	auto DuplicateObject(const DObject* SourceObject, DObject* NewOuter,

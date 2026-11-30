@@ -9,6 +9,7 @@
 #include "Engine/ComponentInstanceDataCache.h"
 #include "ScopedSuspendRerunConstructionScripts.h"
 #include "Components/SplineComponent.h"
+#include "Actors/SplineMeshActor.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
 
@@ -114,6 +115,38 @@ namespace
 	{
 		return {"TestGenerated", Durin::FGuid(0x44555249, 0x4E47454E, 0, Value)};
 	}
+}
+
+TEST(FWorldActorTests, PIELevelReusesStaticActorConstructionAndRebuildsSplineOnce)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	auto* Level = World->GetCurrentLevel();
+	auto* Parent = World->SpawnActor<AStaticMeshActor>("Parent");
+	auto* Child = World->SpawnActor<ACameraActor>("Child");
+	auto* Spline = World->SpawnActor<ASplineMeshActor>("Spline");
+	ASSERT_TRUE(Parent && Child && Spline);
+	ASSERT_TRUE(Child->AttachToActor(Parent));
+	ASSERT_TRUE(Parent->SetActorLocation({12., 4., 3.}));
+	std::unordered_map<DObject*, DObject*> Copies;
+	const auto Play = StaticDuplicateObjectEx({.SourceObject = Level, .DestOuter = World,
+		.DestName = "PlayLevel", .CreatedObjects = &Copies, .DuplicateMode = EDuplicateMode::PIE});
+	ASSERT_TRUE(Play.has_value());
+	auto* PlayParent = Cast<AStaticMeshActor>(Copies.at(Parent));
+	auto* PlayChild = Cast<ACameraActor>(Copies.at(Child));
+	auto* PlaySpline = Cast<ASplineMeshActor>(Copies.at(Spline));
+	ASSERT_TRUE(PlayParent && PlayChild && PlaySpline);
+	EXPECT_EQ(PlayParent->GetConstructionGeneration(), 0u);
+	EXPECT_EQ(PlayChild->GetConstructionGeneration(), 0u);
+	EXPECT_EQ(PlaySpline->GetConstructionGeneration(), 1u);
+	EXPECT_EQ(PlayParent->GetRootComponent(), Copies.at(Parent->GetRootComponent()));
+	EXPECT_TRUE(PlayParent->OwnsComponent(PlayParent->GetRootComponent()));
+	EXPECT_EQ(PlayChild->GetRootComponent()->GetAttachParent(), PlayParent->GetRootComponent());
+	EXPECT_EQ(std::ranges::count_if(PlayParent->GetRootComponent()->GetAttachChildren(),
+		[&](const auto& Component) { return Component.Get() == PlayChild->GetRootComponent(); }), 1);
+	ExpectVectorNear(PlayChild->GetActorTransform().Translation, Child->GetActorTransform().Translation);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentLevel)

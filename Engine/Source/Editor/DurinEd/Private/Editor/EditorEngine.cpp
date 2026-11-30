@@ -678,7 +678,8 @@ namespace Durin
 		TStrongObjectPtr<DPackage> PackageGuard(PlayPackage);
 		PlayPackage->SetPlayInEditor(true);
 		EditorToPlayObjects.clear();
-		const auto Copy = DuplicateObject(EditorWorld.Get(), PlayPackage, FName("PlayWorld"), &EditorToPlayObjects);
+		const auto Copy = StaticDuplicateObjectEx({.SourceObject = EditorWorld.Get(), .DestOuter = PlayPackage,
+			.DestName = FName("PlayWorld"), .CreatedObjects = &EditorToPlayObjects, .DuplicateMode = EDuplicateMode::PIE});
 		if (!Copy)
 		{
 			if (OutError) *OutError = ToString(Copy.error());
@@ -687,7 +688,7 @@ namespace Durin
 			PlayState = EPlayState::Stopped;
 			return false;
 		}
-		DWorld* NewPlayWorld = *Copy;
+		DWorld* NewPlayWorld = static_cast<DWorld*>(*Copy);
 		TStrongObjectPtr<DWorld> ConstructionGuard(NewPlayWorld);
 		NewPlayWorld->SetWorldType(EWorldType::PIE);
 		NewPlayWorld->SetRenderScene(GetMainScene());

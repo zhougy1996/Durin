@@ -239,6 +239,7 @@ namespace
 		auto* Fragment = Cast<ARoadNetActor>(Middle->GetLoadedLevel()->FindActorByName("RoadNetPreview"));
 		ASSERT_TRUE(Fragment && Fragment->GetRoadNet());
 		EXPECT_EQ(Fragment->GetGenerationState(), "Ready") << Fragment->GetDiagnostic();
+		EXPECT_EQ(Fragment->GetConstructionGeneration(), 1u);
 		EXPECT_EQ(Fragment->GetPackage(), Play->GetPackage());
 		const auto& Section = Fragment->GetRoadNet()->GetRoads().front().LaneSections.front();
 		EXPECT_DOUBLE_EQ(Section.EndDistanceMeters, 40.);
