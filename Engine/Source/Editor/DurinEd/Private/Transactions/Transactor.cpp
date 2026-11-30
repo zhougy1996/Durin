@@ -34,17 +34,6 @@ namespace Durin
 			return Package && Package->IsPlayInEditor();
 		}
 
-		class FPieReferenceCollector final : public FReferenceCollector
-		{
-		public:
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				bContainsPieObject = bContainsPieObject || IsInPiePackage(Object);
-			}
-
-			bool bContainsPieObject = false;
-		};
-
 		[[noreturn]] void TransactionFault(FTransactionId Id, const char* Phase, std::string_view Reason)
 		{
 			Private::ReportFormattedAssertionFailure("Transaction execution fault", std::source_location::current(),
@@ -126,13 +115,8 @@ namespace Durin
 
 	auto FTransaction::FObjectRecord::ContainsPieObject() const -> bool
 	{
+		// Match UE's PIE inspection of the record target and serialized reference tables.
 		if (IsInPiePackage(GetTarget().Get())) return true;
-		if (const auto* Command = std::get_if<FCommandRecord>(&Data))
-		{
-			FPieReferenceCollector Collector;
-			if (Command->Change) Command->Change->AddReferencedObjects(Collector);
-			return Collector.bContainsPieObject;
-		}
 		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data))
 		{
 			for (const auto* Side : {&Whole->SerializedObject, &Whole->SerializedObjectFlip})
