@@ -664,10 +664,12 @@ TEST(FPhysicsWorldTests, FilterEditsKeepTheBodyAndImmediatelyChangeTraceResults)
 	EXPECT_TRUE(HitsWall());
 	Wall->SetCollisionObjectType(ECollisionChannel::Pawn);
 	EXPECT_FALSE(HitsWall());
+	ASSERT_TRUE(Wall->SetCollisionProfileName(CollisionProfile::WorldStatic));
+	EXPECT_TRUE(HitsWall());
 	EXPECT_EQ(Wall->GetPhysicsActorHandle(), Handle);
 	EXPECT_EQ(Scene.GetBodyCount(), 1u);
 	const auto After = Scene.CaptureQueryDiagnostics().Mutations;
-	EXPECT_EQ(After.FilterOnlyUpdates - Before.FilterOnlyUpdates, 3u);
+	EXPECT_EQ(After.FilterOnlyUpdates - Before.FilterOnlyUpdates, 4u);
 	EXPECT_EQ(After.BoundBuilds, Before.BoundBuilds);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);

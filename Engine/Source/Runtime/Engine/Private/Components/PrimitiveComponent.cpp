@@ -367,7 +367,10 @@ namespace Durin
 
 	auto DPrimitiveComponent::OnCollisionSettingsChanged() -> void
 	{
-		ApplyPhysicsStateCreationPolicy();
+		if (BodyInstance.ActorHandle.IsValid() && GetPhysicsStateCreationPolicy() == EPhysicsStateCreationPolicy::Eager)
+			UpdatePhysicsState();
+		else
+			ApplyPhysicsStateCreationPolicy();
 	}
 
 	auto DPrimitiveComponent::ApplyPhysicsStateCreationPolicy() -> void
