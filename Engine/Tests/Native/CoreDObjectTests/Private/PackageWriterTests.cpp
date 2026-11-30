@@ -593,7 +593,7 @@ TEST(FPackageReaderContractTests, StoredPluginReferencesSurviveAnUnavailableMoun
 	FPackagePath Dependency;
 	{
 		const std::array Mounts{
-			FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::Test, .Root = std::filesystem::current_path()},
+			FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::Test, .Root = std::filesystem::current_path() / "Game"},
 			FMountPoint{.VirtualRoot = "/Plugins/DisabledFixture/", .Owner = EMountOwner::Test,
 				.Root = std::filesystem::current_path() / "DisabledFixture"}};
 		Testing::FScopedMountRegistryFixture Mounted(Mounts);
@@ -610,7 +610,8 @@ TEST(FPackageReaderContractTests, StoredPluginReferencesSurviveAnUnavailableMoun
 	EXPECT_FALSE(FPackagePath::TryCreateSerializedReference("/Unknown/Materials/Water", Strict));
 
 	Package::FPackageRegistryData Catalog;
-	const auto Result = Package::ReadPackageRegistry(Main, Main.size(), Bulk.size(), Fixture.Summary.PackagePath, Catalog);
+	const auto FrontMatter = std::span(Main).first(static_cast<size_t>(Read<uint64>(Main, 32)));
+	const auto Result = Package::ReadPackageRegistry(FrontMatter, Main.size(), Bulk.size(), Fixture.Summary.PackagePath, Catalog);
 	ASSERT_TRUE(Result) << Package::FormatPackageError(Result);
 	EXPECT_EQ(Catalog.SoftPackageReferences, std::vector{Dependency});
 	EXPECT_EQ(Catalog.TopLevelAssets.front().RedirectDestination, Fixture.Summary.TopLevelAssets.front().RedirectDestination);
