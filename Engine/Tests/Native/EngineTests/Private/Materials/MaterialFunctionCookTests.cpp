@@ -456,7 +456,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "4931dcb1a0507d13f262b45f607e8515");
+	EXPECT_EQ(Expected.ToString(), "ac0121d46520cf7fcaa36b39a713a6d6");
 	const auto ReloadCaller = [&]() { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
 	const auto UnloadGraph = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -584,7 +584,7 @@ TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensAndCooksWithTheSameShade
 	EXPECT_EQ(Operands.front().ConstA, 0.f);
 	EXPECT_EQ(Operands.front().ConstB, 0.f);
 	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "8e65d6c1a35f64df9309b5b2f8adf0fe");
+	EXPECT_EQ(Expected.ToString(), "0165966795506cb4699aa2cea588840f");
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	Material = Load();
@@ -724,7 +724,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 	};
 	const auto InputBindings = CaptureInputs(*Calls.front());
 	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "a117d1c5e9e8100e4a79f6e180f33acf");
+	EXPECT_EQ(Expected.ToString(), "a59db3bd698a7b02b10eaf577f5999c2");
 	const auto CheckRefraction = [](const DMaterial& Mat) {
 		const auto* Link = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Refraction);
 		ASSERT_TRUE(Link);

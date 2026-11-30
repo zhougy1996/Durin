@@ -58,6 +58,30 @@ namespace Durin
 		FMaterialShaderSelection Selection;
 	};
 
+	// Indices refer to the immutable normalized module. Pixel order follows its
+	// topological numbering; vertex order follows WPO and then varying slots.
+	struct FMaterialPixelClosure
+	{
+		std::vector<uint32> Nodes;
+		FMaterialProgramRequirements Context;
+	};
+	struct FMaterialEntryAnalysis
+	{
+		std::vector<uint32> Interpolators;
+		std::array<std::array<bool, 8>, 2> CustomDataSlots{};
+		std::vector<uint32> VertexNodes;
+		FMaterialPixelClosure AllPixel;
+		bool bVertexSuppliesSceneInstanceId = false;
+		struct FEntry
+		{
+			std::vector<FGuid> AttributeIDs;
+			FMaterialPixelClosure Pixel;
+		};
+		std::map<std::string, FEntry, std::less<>> Entries;
+	};
+	auto AnalyzeMaterialEntries(const MIR::FModule& IR, const FMaterialStaticProperties& Properties,
+		const FMaterialShaderEntrySet& Selected) -> FMaterialEntryAnalysis;
+
 	// Detached CPU product. Shader binaries and publication success exist only
 	// in FMaterialShaderMap, constructed by final assembly.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
@@ -70,6 +94,7 @@ namespace Durin
 		FMaterialShaderEntrySet RequiredEntries;
 		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		MIR::FModule IR;
+		FMaterialEntryAnalysis Analysis;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		std::string GeneratedSource;
 		FMaterialShaderSelection Selection;
@@ -119,6 +144,6 @@ namespace Durin
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity,
-		const FMaterialShaderEntrySet& Selected) -> FMaterialCompilationOutput;
+		const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis) -> FMaterialCompilationOutput;
 	auto ValidateMaterialNormalizationEnvironment(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult;
 }

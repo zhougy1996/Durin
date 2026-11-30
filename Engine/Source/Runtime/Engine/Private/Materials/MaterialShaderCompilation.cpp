@@ -360,6 +360,7 @@ namespace Durin
 		Result.ActiveCollections = Map.CollectionLayouts;
 		Result.ResourceLimits = Env.ResourceLimits;
 		Result.RetainedTranslation = Map.DebugData;
+		Result.Analysis = AnalyzeMaterialEntries(Result.GetIR(), Result.StaticProperties, Result.RequiredEntries);
 		TraceTranslationStep(ETranslationStep::Reuse);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
@@ -413,10 +414,25 @@ namespace Durin
 		for (const auto& Subscriber : Subscribers) {
 			auto Output = Build.Output;
 			for (auto& Diagnostic : Output.Diagnostics) {
-				const auto Origin = std::ranges::find(ShaderMap->Sources, Diagnostic.NodeId, [](const auto& Location) { return Location.Source.NodeId; });
+				const auto Origin = std::ranges::find_if(ShaderMap->Sources, [&](const auto& Location) {
+					return MatchesDiagnosticOrigin(Location.Source, Diagnostic);
+				});
 				if (Origin == ShaderMap->Sources.end()) continue;
-				const auto Location = std::ranges::find(Subscriber->Sources, Origin->Source.ExpressionIndex, [](const auto& Location) { return Location.Source.ExpressionIndex; });
-				if (Location == Subscriber->Sources.end()) continue;
+				const auto ByValue = [](const auto& Location) { return Location.Source.ExpressionIndex; };
+				const auto Candidates = std::ranges::equal_range(Subscriber->Sources, Origin->Source.ExpressionIndex, {}, ByValue);
+				if (Candidates.empty()) continue;
+				// Equal captured inputs share source ordinals, even when several calls
+				// normalize to one value. Other graph shapes may share only the value.
+				auto Location = Candidates.begin();
+				if (ShaderMap->EncodedInput && Subscriber->EncodedInput
+					&& ShaderMap->EncodedInput->Identity == Subscriber->EncodedInput->Identity)
+				{
+					const auto Same = std::ranges::find(Candidates, Origin->Ordinal, &FMaterialTranslationSource::Ordinal);
+					if (Same != Candidates.end()) Location = Same;
+				}
+				else if (const auto Same = std::ranges::find_if(Candidates, [&](const auto& Candidate) {
+					return MatchesDiagnosticOrigin(Candidate.Source, Diagnostic);
+				}); Same != Candidates.end()) Location = Same;
 				const auto& Source = Location->Source;
 				Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;
 				Diagnostic.FunctionAssetPath = Source.FunctionAssetPath; Diagnostic.CallPath = Source.CallPath;

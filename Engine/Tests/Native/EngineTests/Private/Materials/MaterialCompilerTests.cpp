@@ -42,6 +42,7 @@ namespace
 	{
 		return *std::ranges::find(Map.CompiledShaders, Name, &Durin::FShaderCode::SourceEntryPoint);
 	}
+
 }
 
 
@@ -685,6 +686,50 @@ TEST(FMaterialShaderStageTests, VertexClosureOrderIgnoresPixelReachabilityAndNod
 		EXPECT_EQ(A[Index].Source, B[Index].Source);
 		EXPECT_EQ(A[Index].VirtualPath, B[Index].VirtualPath);
 	}
+}
+
+TEST(FMaterialShaderStageTests, SharedVertexInterfaceCoversOnlyTheConsumingPixelClosure)
+{
+	using namespace Durin;
+	auto Input = MakeSyntheticMaterialCompilerInput();
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	Input.StaticProperties.BlendMode = EMaterialBlendMode::Masked;
+	auto& Offset = Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
+	Offset.bExpression = false;
+	Offset.Literal = {.1f, .2f, .3f};
+	auto Add = [&](MIR::FNode Node) {
+		ResolveNodeSemantics(Input.IR, Node);
+		Input.IR.Nodes.push_back(std::move(Node));
+		return uint32(Input.IR.Nodes.size() - 1);
+	};
+	const auto Time = Add({.Instruction = MIR::EExternal::Time});
+	const auto Interpolator = Add({.Instruction = MIR::FVertexInterpolator{}, .Inputs = {Time}});
+	auto& Roughness = Input.IR.GetAttribute(EMaterialProperty::MP_Roughness);
+	Roughness.bExpression = true;
+	Roughness.ExpressionIndex = Interpolator;
+	const auto Translation = TranslatePreparedMaterialProgram({.Normalized = MIR::Normalize(Input),
+		.StaticProperties = Input.StaticProperties, .Environment = Input.Environment});
+	ASSERT_TRUE(Translation) << FormatMaterialProgramDiagnostics(Translation.Diagnostics);
+	const auto Jobs = MakeMaterialShaderStageRequests(Translation);
+	ASSERT_EQ(Jobs.size(), Translation.Entries.size());
+	bool SawWriter = false, SawReader = false, SawNonReader = false;
+	for (size_t Index = 0; Index < Jobs.size(); ++Index)
+	{
+		const auto& Entry = Translation.Entries[Index];
+		const auto& Source = Jobs[Index].Source;
+		EXPECT_TRUE(Source.contains("float interpolator0 : TEXCOORD7;"));
+		const bool Vertex = Entry.Shader.Frequency == EShaderFrequency::Vertex;
+		const bool Reads = std::ranges::contains(Entry.Requirements.AttributeIDs, Roughness.AttributeID);
+		EXPECT_EQ(Source.contains("input.interpolator0 = "), Vertex);
+		EXPECT_EQ(Source.contains("= input.interpolator0;"), Reads);
+		EXPECT_EQ(Entry.Requirements.Interpolators.size(), size_t(Vertex || Reads));
+		SawWriter |= Vertex;
+		SawReader |= Reads;
+		SawNonReader |= !Vertex && !Reads;
+	}
+	EXPECT_TRUE(SawWriter && SawReader && SawNonReader);
+	const auto Compiled = MIR::Compile(Input);
+	ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
 }
 
 TEST(FMaterialTranslationTests, PersistentHitsSkipTransformsAndPayloadResolution)
@@ -2596,6 +2641,137 @@ TEST(FMaterialProgramNormalizationTests,
 	ExpectEquivalent(std::move(WithDeadNode));
 }
 
+TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdentityAndKeepBothOrigins)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	using P = EMaterialProperty;
+	InitializeDObjectSystem();
+	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	Input.Parameters = {{std::string("tint"), EMaterialParameterType::Vector4}, {std::string("strength"), EMaterialParameterType::Scalar}};
+	auto Add = [&](MIR::FNode Node) {
+		ResolveNodeSemantics(Input.IR, Node);
+		Input.IR.Nodes.push_back(std::move(Node));
+		return uint32(Input.IR.Nodes.size() - 1);
+	};
+	auto Product = [&](bool Reverse) {
+		const auto RGBA = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, Reverse ? "Tint" : "tint"}, .ResultType = Type::Float4});
+		const auto Tint = Add({.Instruction = MIR::FSwizzle{3, {0, 1, 2}}, .ResultType = Type::Float3, .Inputs = {RGBA}});
+		const auto Strength = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, "strength"}});
+		const auto Splat = Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Strength}});
+		return Add({.Instruction = MIR::FOperator{MIR::EOperator::Multiply}, .ResultType = Type::Float3,
+			.ScalarBroadcastMask = uint8(Reverse ? 1 : 2), .Inputs = {Reverse ? Splat : Tint, Reverse ? Tint : Splat}});
+	};
+	auto& Color = Input.IR.GetAttribute(P::MP_BaseColor);
+	auto& Emissive = Input.IR.GetAttribute(P::MP_EmissiveColor);
+	Color.bExpression = Emissive.bExpression = true;
+	Color.ExpressionIndex = Emissive.ExpressionIndex = Product(false);
+	const auto Shared = Input;
+	Emissive.ExpressionIndex = Product(true);
+	// The same function body and output pin occur at two distinct call sites.
+	for (const auto Index : {Color.ExpressionIndex, Emissive.ExpressionIndex})
+		Input.Sources.push_back({.ExpressionIndex = Index, .NodeId = {1, 2, 3, 4}, .PortId = {2, 3, 4, 5},
+			.FunctionAssetPath = "/Game/Tint", .CallPath = {FGuid(1, 0, 0, Index)}});
+	ReorderIndependentMaterialIRNodes(Input);
+
+	const auto A = MIR::Normalize(Shared), B = MIR::Normalize(Input);
+	ASSERT_TRUE(A) << FormatMaterialProgramDiagnostics(A.Diagnostics);
+	ASSERT_TRUE(B) << FormatMaterialProgramDiagnostics(B.Diagnostics);
+	EXPECT_EQ(A.CanonicalBytes, B.CanonicalBytes);
+	EXPECT_EQ(A.Identity, B.Identity);
+	EXPECT_EQ(B.IR.Nodes.size(), 5u);
+	const auto Index = B.IR.GetAttribute(P::MP_BaseColor).ExpressionIndex;
+	EXPECT_EQ(Index, B.IR.GetAttribute(P::MP_EmissiveColor).ExpressionIndex);
+	const auto OldCache = FPaths::DerivedDataCacheDir();
+	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "SharedOrigins").generic_string());
+	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDirForTests(Path); } } Restore{OldCache};
+
+	const auto Baseline = MaterialBuildPrivate::TranslateMaterialInput(Shared);
+	ASSERT_TRUE(Baseline);
+	const auto SharedJobs = MakeMaterialShaderStageRequests(Baseline);
+	const auto CheckOrigins = [&](const FMaterialTranslatedProgram& T) {
+		ASSERT_TRUE(T);
+		ASSERT_EQ(T.Sources.size(), 2u);
+		for (const auto& Location : T.Sources)
+		{
+			ASSERT_LT(Location.Ordinal, Input.Sources.size());
+			const auto& Source = Input.Sources[Location.Ordinal];
+			EXPECT_EQ(Location.Source.ExpressionIndex, Index);
+			EXPECT_EQ(Location.Source.NodeId, Source.NodeId);
+			EXPECT_EQ(Location.Source.PortId, Source.PortId);
+			EXPECT_EQ(Location.Source.FunctionAssetPath, Source.FunctionAssetPath);
+			EXPECT_EQ(Location.Source.CallPath, Source.CallPath);
+		}
+		EXPECT_NE(T.Sources.front().Ordinal, T.Sources.back().Ordinal);
+	};
+	const auto BeforeCold = MaterialBuildPrivate::GetTranslationStats();
+	const auto Cold = MaterialBuildPrivate::TranslateMaterialInput(Input);
+	ASSERT_TRUE(Cold);
+	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Producers, BeforeCold.Producers + 1);
+	CheckOrigins(Cold);
+	const auto Left = MIR::Compile(Shared), Right = MIR::Compile(Input);
+	ASSERT_TRUE(Left); ASSERT_TRUE(Right);
+	EXPECT_EQ(Left.GetShaderMap().MaterialIdentity, Right.GetShaderMap().MaterialIdentity);
+	EXPECT_EQ(Left.GetShaderMap().ShaderMapId, Right.GetShaderMap().ShaderMapId);
+
+	const auto CopiedJobs = MakeMaterialShaderStageRequests(Cold);
+	ASSERT_EQ(SharedJobs.size(), CopiedJobs.size());
+	ASSERT_EQ(SharedJobs.size(), Left.GetShaderMap().CompiledShaders.size());
+	for (size_t I = 0; I < SharedJobs.size(); ++I)
+	{
+		EXPECT_EQ(SharedJobs[I].Source, CopiedJobs[I].Source);
+		EXPECT_EQ(Left.GetShaderMap().CompiledShaders[I].InputHash, Right.GetShaderMap().CompiledShaders[I].InputHash);
+	}
+	for (auto& Origin : Input.Sources) { Origin.NodeId = FGuid::NewGuid(); Origin.CallPath.front() = FGuid::NewGuid(); }
+	const auto Before = MaterialBuildPrivate::GetTranslationStats();
+	CheckOrigins(MaterialBuildPrivate::TranslateMaterialInput(Input));
+	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Hits, Before.Hits + 1);
+}
+
+TEST(FMaterialProgramNormalizationTests, DistinctCalculationsAndIndependentReadsKeepTheirIdentity)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	using P = EMaterialProperty;
+	InitializeDObjectSystem();
+	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	Input.Parameters = {{std::string("a"), EMaterialParameterType::Scalar}, {std::string("b"), EMaterialParameterType::Scalar},
+		{std::string("texture"), EMaterialParameterType::Texture}};
+	auto Add = [&](MIR::FNode Node) {
+		ResolveNodeSemantics(Input.IR, Node);
+		Input.IR.Nodes.push_back(std::move(Node));
+		return uint32(Input.IR.Nodes.size() - 1);
+	};
+	const auto Distinct = [&](uint32 A, uint32 B) {
+		auto& X = Input.IR.GetAttribute(P::MP_Metallic);
+		auto& Y = Input.IR.GetAttribute(P::MP_Roughness);
+		X.bExpression = Y.bExpression = true; X.ExpressionIndex = A; Y.ExpressionIndex = B;
+		const auto Result = MIR::Normalize(Input);
+		ASSERT_TRUE(Result) << FormatMaterialProgramDiagnostics(Result.Diagnostics);
+		EXPECT_NE(Result.IR.GetAttribute(P::MP_Metallic).ExpressionIndex, Result.IR.GetAttribute(P::MP_Roughness).ExpressionIndex);
+	};
+	const auto A = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, "a"}});
+	const auto B = Add({.Instruction = MIR::FParameter{MIR::EParameter::Parameter, "b"}});
+	Distinct(A, B);
+	Distinct(Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.1f}}}),
+		Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.2f}}}));
+	Distinct(Add({.Instruction = MIR::FOperator{MIR::EOperator::Subtract}, .Inputs = {A, B}}),
+		Add({.Instruction = MIR::FOperator{MIR::EOperator::Subtract}, .Inputs = {B, A}}));
+	Distinct(Add({.Instruction = MIR::FVertexInterpolator{}, .Inputs = {A}}),
+		Add({.Instruction = MIR::FVertexInterpolator{}, .Inputs = {A}}));
+	const auto Tex = Add({.Instruction = MIR::FParameter{MIR::EParameter::TextureParameter, "texture"}, .ResultType = Type::Texture2D});
+	const auto UV = Add({.Instruction = MIR::FConstant{}, .ResultType = Type::Float2});
+	const auto Read = [&] { return Add({.Instruction = MIR::FTextureRead{}, .ResultType = Type::Float4, .Inputs = {Tex, UV}}); };
+	const auto Channel = [&](uint32 Sample, uint8 Component) {
+		return Add({.Instruction = MIR::FSwizzle{1, {Component}}, .Inputs = {Sample}});
+	};
+	const auto First = Read();
+	Distinct(Channel(First, 0), Channel(First, 1));
+	Distinct(Channel(First, 0), Channel(Read(), 0));
+}
+
 TEST(FMaterialProgramNormalizationTests, MaximumExpandedGraphPreservesCanonicalOrdering)
 {
 	using namespace Durin;
@@ -2612,7 +2788,14 @@ TEST(FMaterialProgramNormalizationTests, MaximumExpandedGraphPreservesCanonicalO
 	Input.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{99.f}}}); // Unreachable.
 	const auto Baseline = MIR::Normalize(Input);
 	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline.IR.Nodes.size(), MaterialFunctionMaxExpandedNodes - 1);
+	// Each level has at most 17 unique subtrees from the repeating leaves.
+	size_t Expected = 0;
+	for (uint32 Width = MaterialFunctionMaxExpandedNodes / 2; Width; Width /= 2)
+		Expected += std::min(Width, 17u);
+	EXPECT_EQ(Baseline.IR.Nodes.size(), Expected);
+	auto Oversized = Input;
+	Oversized.IR.Nodes.push_back(Oversized.IR.Nodes.back());
+	EXPECT_FALSE(MIR::Normalize(Oversized));
 	for (auto& Node : Input.IR.Nodes)
 		if (MIR::Matches(Node.GetInstruction(), MIR::EOperator::Add)) std::swap(Node.Inputs[0], Node.Inputs[1]);
 	ReorderIndependentMaterialIRNodes(Input);
@@ -2649,7 +2832,7 @@ TEST(FMaterialProgramNormalizationTests, SharedDagKeysRemainBoundedAtMaximumDept
 	Input.IR.Nodes.push_back({.Instruction = MIR::FOperator{MIR::EOperator::Add}, .Inputs = {Roots[0], Roots[1]}});
 	const auto Baseline = MIR::Normalize(Input);
 	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline.IR.Nodes.size(), Input.IR.Nodes.size());
+	EXPECT_EQ(Baseline.IR.Nodes.size(), MaterialProgramMaxDepth);
 	EXPECT_LT(Baseline.CanonicalBytes.size(), MaterialProgramMaxCanonicalBytes);
 	std::swap(Input.IR.Nodes.back().Inputs[0], Input.IR.Nodes.back().Inputs[1]);
 	ReorderIndependentMaterialIRNodes(Input);
@@ -3763,6 +3946,53 @@ TEST(FMaterialClearCoatTests, ModelAttributesReachBothEntriesAndSurviveSourceFre
 	const auto Inactive = MIR::Compile(Input);
 	ASSERT_TRUE(Inactive) << FormatMaterialProgramDiagnostics(Inactive.Diagnostics);
 	EXPECT_TRUE(Inactive.GetShaderMap().Layout.Fields.empty());
+}
+
+TEST(FMaterialSingleLayerWaterTests, SharedVerticesSupplyPrimitiveIdForCustomOutputOnly)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	InitializeDObjectSystem();
+	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
+	Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
+	const auto Add = [&](MIR::FNode Node) {
+		ResolveNodeSemantics(Input.IR, Node);
+		Input.IR.Nodes.push_back(std::move(Node));
+		return uint32(Input.IR.Nodes.size() - 1);
+	};
+	const auto Object = Add({.Instruction = MIR::EExternal::ObjectPosition, .ResultType = Type::Float3});
+	const auto Camera = Add({.Instruction = MIR::EExternal::CameraPosition, .ResultType = Type::Float3});
+	auto& Phase = Input.IR.GetCustomOutput(SingleLayerWater::PhaseG);
+	Phase.ExpressionIndex = Add({.Instruction = MIR::FOperator{MIR::EOperator::Distance}, .Inputs = {Object, Camera}});
+	for (const bool Connected : {true, false})
+	{
+		Phase.bExpression = Connected;
+		const auto Translation = TranslatePreparedMaterialProgram({.Normalized = MIR::Normalize(Input),
+			.StaticProperties = Input.StaticProperties, .Environment = Input.Environment});
+		ASSERT_TRUE(Translation) << FormatMaterialProgramDiagnostics(Translation.Diagnostics);
+		const auto Jobs = MakeMaterialShaderStageRequests(Translation);
+		ASSERT_EQ(Jobs.size(), Translation.Entries.size());
+		bool SawVertex = false, SawColor = false, SawDepth = false;
+		for (size_t Index = 0; Index < Jobs.size(); ++Index)
+		{
+			const auto& Entry = Translation.Entries[Index];
+			SCOPED_TRACE(Entry.Shader.ShaderType);
+			const bool Vertex = Entry.Shader.Frequency == EShaderFrequency::Vertex;
+			const bool Color = Entry.Shader.EntryPoint == "SingleLayerWaterFragmentMain";
+			SawVertex |= Vertex;
+			SawColor |= Color;
+			SawDepth |= Entry.Shader.EntryPoint == "SingleLayerWaterDepthFragmentMain";
+			const auto& Source = Jobs[Index].Source;
+			EXPECT_EQ(Entry.Requirements.Context.bMaterialPrimitive, Connected && Color);
+			EXPECT_EQ(Source.contains("nointerpolation uint sceneInstanceId : TEXCOORD7;"), Connected && (Vertex || Color));
+			EXPECT_EQ(Source.contains("#define DURIN_MATERIAL_PIXEL_PRIMITIVE_DATA 1"), Connected && (Vertex || Color));
+			EXPECT_EQ(Source.contains("GetMaterialPrimitiveData(input.sceneInstanceId)"), Connected && Color);
+		}
+		EXPECT_TRUE(SawVertex && SawColor && SawDepth);
+		const auto Compiled = MIR::Compile(Input);
+		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
+	}
 }
 
 TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEntries)

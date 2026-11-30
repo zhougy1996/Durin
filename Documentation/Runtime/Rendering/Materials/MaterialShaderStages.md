@@ -99,10 +99,11 @@ remains conservative and reads no uncaptured filesystem fallback. Registered
 VF sources need not reside in the built-in VertexFactory directory. The Engine
 mount prefix bounds imports; the verified capture determines the available files.
 
-After normalization and static selection, `BuildMaterialCompilationOutput`
-analyzes demanded attribute roots per entry. Forward/GBuffer request applicable
-surface attributes; Unlit GBuffer has no surface evaluation. Shadow and HitProxy
-request only masked coverage. Vertex entries evaluate WPO and transport the union
+After normalization and static selection, `AnalyzeMaterialEntries` records the
+demanded roots and ordered MIR node indices for each selected entry. Both
+compilation requirements and Slang emission consume this analysis.
+Forward/GBuffer request applicable surface attributes. Unlit GBuffer has no
+surface evaluation. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
 compact resource indices, collection IDs, interpolator semantics, WPO/mask flags
@@ -110,10 +111,10 @@ and material evaluation context. Logical scene inputs remain empty for Surface.
 The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
 
-`MakeMaterialShaderStageRequests` projects each pixel entry's roots before
-source generation. Shadow/HitProxy therefore do not gain bindings from unrelated
-surface expressions. Shared layout/varying changes and pixel IR symbol numbering
-can still invalidate a request. Vertex symbols use dense local
+Stage generation reads the immutable module through each entry's active roots
+and uses the shared interpolator and custom-data slot layout. Shadow/HitProxy
+therefore do not gain bindings from unrelated surface expressions. Shared
+layout/varying changes and pixel IR symbol numbering can still invalidate a request. Vertex symbols use dense local
 indices, preserving reuse across pixel edits. Vertex and pixel requests retain
 the shared uniform layout and varying slot allocation; changing either can
 invalidate otherwise reusable products. Selected coverage-only programs also

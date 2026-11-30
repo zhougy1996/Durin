@@ -32,71 +32,13 @@ namespace Durin
 	}
 	namespace
 	{
-		auto UsesAuthoredSpecular(const MIR::FModule& IR) -> bool
+		auto UsesAuthoredSpecular(const MIR::FModule& IR, const MIR::FModule::FAttributeRoot& Root) -> bool
 		{
-			const auto& Root = IR.GetAttribute(EMaterialProperty::MP_Specular);
 			if (!Root.bExpression) return Root.Literal != FMaterialProgramLiteral{.5f};
 			return !MIR::Matches(IR.Nodes[Root.ExpressionIndex].GetInstruction(), MIR::FConstant{})
 				|| IR.Nodes[Root.ExpressionIndex].GetLiteral() != FMaterialProgramLiteral{.5f};
 		}
 
-		auto DeriveMaterialProgramRequirements(const MIR::FModule& IR)
-			-> FMaterialProgramRequirements
-		{
-			FMaterialProgramRequirements Result;
-			if (IR.Domain == EMaterialDomain::PostProcess) { Result.bMaterialView = true; Result.bViewport = true; }
-			for (const auto& Node : IR.Nodes)
-			{
-				if (const auto* External = std::get_if<MIR::EExternal>(&Node.Instruction))
-				{
-					switch (*External)
-					{
-					case MIR::EExternal::Time: Result.bMaterialView = true; break;
-					case MIR::EExternal::CameraPosition:
-					case MIR::EExternal::CameraVector:
-						Result.bMaterialView = true;
-						Result.bCameraPosition = true;
-						break;
-					case MIR::EExternal::ScreenPosition:
-					case MIR::EExternal::ViewSize:
-						Result.bMaterialView = true;
-						Result.bViewport = true;
-						break;
-					case MIR::EExternal::ObjectPosition:
-						Result.bMaterialPrimitive = true;
-						Result.bBoundsCenter = true;
-						break;
-					case MIR::EExternal::VertexNormal: Result.bVertexNormal = true; break;
-					default: break;
-					}
-				}
-				else if (const auto* Transform = Node.FindTransform())
-				{
-					if (Transform->Source == EMaterialCoordinateSpace::View
-						|| Transform->Destination == EMaterialCoordinateSpace::View)
-					{
-						Result.bMaterialView = true;
-						Result.bViewTransforms = true;
-					}
-					if (Transform->Source == EMaterialCoordinateSpace::Object
-						|| Transform->Destination == EMaterialCoordinateSpace::Object)
-					{
-						Result.bMaterialPrimitive = true;
-						Result.bObjectTransforms = true;
-					}
-					if (Transform->Source == EMaterialCoordinateSpace::Tangent
-						|| Transform->Destination == EMaterialCoordinateSpace::Tangent)
-					{
-						Result.bTangentFrame = true;
-					}
-				}
-			}
-			return Result;
-		}
-	}
-
-	namespace
-	{
 		auto SlangType(EMaterialProgramValueType Type) -> std::string_view
 		{
 			switch (Type)
@@ -172,7 +114,7 @@ namespace Durin
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
-		std::string& OutSource, std::optional<EMaterialEvaluationStage> StageFilter = {}, const FMaterialShaderEntryDescriptor* Entry = nullptr,
+		std::string& OutSource, const FMaterialEntryAnalysis& Analysis, const FMaterialShaderEntryDescriptor* Entry = nullptr,
 		const FMaterialShaderEntrySet* Selected = nullptr, bool ValidatedTranslation = false) -> std::expected<void, std::string>
 	{
 		OutSource.clear();
@@ -189,29 +131,21 @@ namespace Durin
 		{
 			return std::unexpected("Invalid material IR for Slang generation.");
 		}
-        std::vector<bool> PixelReachable(IR.Nodes.size());
-        std::function<void(uint32)> VisitPixel = [&](uint32 Index) {
-            if (PixelReachable[Index]) return;
-            PixelReachable[Index] = true;
-            if (MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
-            for (const auto Child : IR.Nodes[Index].Inputs) VisitPixel(Child);
-        };
-        for (const auto& Root : IR.GetRoots()) if (Root.bExpression && Root.LegalStages == EMaterialEvaluationStage::Pixel) VisitPixel(Root.ExpressionIndex);
-        bool PixelNeedsPrimitiveData = false;
-        for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-        {
-            if (!PixelReachable[Index]) continue;
-            const auto& Node = IR.Nodes[Index];
-            if (MIR::Matches(Node.GetInstruction(), MIR::EExternal::ObjectPosition)) PixelNeedsPrimitiveData = true;
-            if (MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformPosition) || MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformDirection) || MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformNormal))
-            {
-                const auto Transform = Node.GetTransform();
-                PixelNeedsPrimitiveData |= Transform.Source == EMaterialCoordinateSpace::Object || Transform.Destination == EMaterialCoordinateSpace::Object;
-            }
-        }
-		std::vector<uint32> Interpolators;
-		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-			if (MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) Interpolators.push_back(Index);
+		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
+		const auto* Closure = Entry ? &Analysis.Entries.at(std::string(Entry->ShaderType)) : nullptr;
+		const auto& Pixel = Closure && !VertexEntry ? Closure->Pixel : Analysis.AllPixel;
+		const bool PixelNeedsPrimitiveData = VertexEntry ? Analysis.bVertexSuppliesSceneInstanceId : Pixel.Context.bMaterialPrimitive;
+		const auto& Interpolators = Analysis.Interpolators;
+		const auto GetRoot = [&](EMaterialProperty Property) {
+			auto Root = IR.GetAttribute(Property);
+			if (Closure && !(VertexEntry && Root.LegalStages == EMaterialEvaluationStage::Pixel)
+				&& !std::ranges::contains(Closure->AttributeIDs, Root.AttributeID))
+			{
+				Root.bExpression = false;
+				Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
+			}
+			return Root;
+		};
 		if (Interpolators.size() > MaterialProgramMaxVertexInterpolators)
 			return std::unexpected("Invalid material IR for Slang generation.");
 		std::vector<FMaterialShaderEntryDescriptor> Descriptors;
@@ -246,18 +180,11 @@ import SceneData;
 		// representative draw's primitive uniform for another visible instance.
 		uint32 CustomLocation = 7 + static_cast<uint32>(Interpolators.size());
 		std::string CopyCustomData = "void CopyPrimitiveCustomData(inout VSOutput input, MaterialPrimitiveUniform primitive)\n{\n";
-		for (const auto [Opcode, Name, UniformName] : {
-			std::tuple{MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::PrimitiveCustomData}}, "customPrimitiveData", "CustomPrimitiveData"},
-			std::tuple{MIR::FInstruction{MIR::FCustomDataRead{0, MIR::ECustomData::InstanceCustomData}}, "customInstanceData", "CustomInstanceData"}})
+		for (const auto [Kind, Name, UniformName] : {
+			std::tuple{0u, "customPrimitiveData", "CustomPrimitiveData"},
+			std::tuple{1u, "customInstanceData", "CustomInstanceData"}})
 		{
-			std::array<bool, 8> Slots{};
-			for (const auto& Node : IR.Nodes)
-				if (MIR::Matches(Node.GetInstruction(), Opcode))
-				{
-					const uint32 First = std::get<MIR::FCustomDataRead>(Node.Instruction).Index;
-					for (uint32 Component = 0; Component <= static_cast<uint32>(Node.ResultType); ++Component)
-						Slots[(First + Component) / 4] = true;
-				}
+			const auto& Slots = Analysis.CustomDataSlots[Kind];
 			for (uint32 Slot = 0; Slot < Slots.size(); ++Slot)
 				if (Slots[Slot])
 				{
@@ -336,24 +263,10 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		{
 			const bool bVertex = Stage == EMaterialEvaluationStage::Vertex;
 			if (IR.Domain == EMaterialDomain::PostProcess && bVertex) continue;
-			if (StageFilter && *StageFilter != Stage) continue;
-			std::vector<bool> Reachable(IR.Nodes.size());
-			std::vector<uint32> EvaluationOrder;
-			std::function<void(uint32)> Visit = [&](uint32 Index) {
-				if (Reachable[Index]) return;
-				Reachable[Index] = true;
-				if (!bVertex && MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
-				for (const auto Child : IR.Nodes[Index].Inputs) Visit(Child);
-				if (bVertex) EvaluationOrder.push_back(Index);
-			};
-			if (bVertex)
-			{
-				if (IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression) Visit(IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex);
-				for (const auto Index : Interpolators) Visit(IR.Nodes[Index].Inputs[0]);
-			}
-			else for (const auto& Root : IR.GetRoots()) if (Root.bExpression && Root.LegalStages == EMaterialEvaluationStage::Pixel) Visit(Root.ExpressionIndex);
+			if (Entry && VertexEntry != bVertex) continue;
+			const auto& EvaluationOrder = bVertex ? Analysis.VertexNodes : Pixel.Nodes;
 			auto CustomOutputs = GetMaterialCustomOutputs() | std::views::filter([&](const auto& Family) {
-				return std::ranges::any_of(IR.CustomOutputRoots, [&](const auto& Root) {
+				return (!Entry || Entry->Entry == Family.Entry) && std::ranges::any_of(IR.CustomOutputRoots, [&](const auto& Root) {
 					return std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id);
 				});
 			});
@@ -388,9 +301,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			}
 			std::vector<std::string> Expressions(IR.Nodes.size());
 			uint32 LocalIndex = 0;
-			if (!bVertex)
-				for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-					if (Reachable[Index]) EvaluationOrder.push_back(Index);
 			for (const uint32 Index : EvaluationOrder)
 			{
 				const MIR::FNode& Node = IR.Nodes[Index];
@@ -703,7 +613,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				for (uint32 Slot = 0; Slot < Interpolators.size(); ++Slot)
 					OutSource += std::format("    input.interpolator{} = {};\n", Slot,
 						Expressions[IR.Nodes[Interpolators[Slot]].Inputs[0]]);
-				const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
+				const auto Offset = GetRoot(EMaterialProperty::MP_WorldPositionOffset);
 				OutSource += std::format("    offset = {};\n    input.worldPosition += offset;\n    return input;\n}}\n",
 					Offset.bExpression ? Expressions[Offset.ExpressionIndex] : LiteralExpression(Offset.Type, Offset.Literal));
 			}
@@ -722,7 +632,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				OutSource += "    FMaterialSurface result;\n";
 				for (const auto& [Property, Field] : Fields)
 				{
-					const auto& Root = IR.GetAttribute(Property);
+					const auto Root = GetRoot(Property);
 					if (Root.bExpression && Root.ExpressionIndex >= Expressions.size())
 						return std::unexpected("Per-property Surface Root expression is out of bounds.");
 					const auto Value = Root.bExpression ? Expressions[Root.ExpressionIndex] : LiteralExpression(Root.Type, Root.Literal);
@@ -745,8 +655,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		} // Stage-specific expression closures.
 		if (IR.Domain == EMaterialDomain::PostProcess) OutSource += "#define DURIN_GENERATED_MATERIAL_POSTPROCESS 1\n";
 		else OutSource += std::format("#define DURIN_MATERIAL_AUTHORED_SPECULAR {}\n#define DURIN_GENERATED_MATERIAL 1\n#define DURIN_MATERIAL_VERTEX_STAGE {}\n#define DURIN_MATERIAL_PIXEL_STAGE {}\n#define DURIN_MATERIAL_PIXEL_PRIMITIVE_DATA {}\n#include \"Material/SurfacePasses.slang\"\n",
-			UsesAuthoredSpecular(IR) ? 1 : 0, StageFilter != EMaterialEvaluationStage::Pixel ? 1 : 0,
-			StageFilter != EMaterialEvaluationStage::Vertex ? 1 : 0, PixelNeedsPrimitiveData ? 1 : 0);
+			UsesAuthoredSpecular(IR, GetRoot(EMaterialProperty::MP_Specular)) ? 1 : 0, !Entry || VertexEntry ? 1 : 0,
+			!VertexEntry ? 1 : 0, PixelNeedsPrimitiveData ? 1 : 0);
 		for (const auto Source : PassSources) OutSource += std::format("#include \"{}.slang\"\n", Source);
 		if (!VertexIncludes.empty())
 		{
@@ -785,263 +695,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return GenerateMaterialProgramSlang(IR, Layout.Layout);
 	}
 
-	auto MIR::Validate(const MIR::FModule& IR, const FMaterialRenderLayout& Layout) -> FMaterialProgramValidationResult
-	{
-		const auto Valid = ValidateCompiledMaterialLayout(Layout);
-		if (!Valid)
-		{
-			FMaterialProgramValidationResult Result;
-			Result.Diagnostics.push_back(MakeDiagnostic(std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Valid.Error), Valid.ParameterId.IsValid() ? std::format(" [parameter {}]", Valid.ParameterId.ToString()) : "", Valid.FieldIndex)));
-			return Result;
-		}
-		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		for (const auto& Field : Layout.Fields)
-		{
-			EMaterialParameterType Type;
-			switch (Field.Type)
-			{
-			case EMaterialRenderValueType::Scalar: Type = EMaterialParameterType::Scalar; break;
-			case EMaterialRenderValueType::Vector2: Type = EMaterialParameterType::Vector2; break;
-			case EMaterialRenderValueType::Vector3: Type = EMaterialParameterType::Vector; break;
-			case EMaterialRenderValueType::Vector4: Type = EMaterialParameterType::Vector4; break;
-			default: Type = EMaterialParameterType::Texture; break;
-			}
-			Parameters.push_back({Field.ParameterId, Type, Field.Type == EMaterialRenderValueType::TextureCube
-				? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D});
-		}
-		return MIR::Validate(IR, Parameters);
-	}
-
-	auto MIR::Validate(const MIR::FModule& IR, std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-		-> FMaterialProgramValidationResult
-	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ValidateIR);
-		FMaterialProgramValidationResult Result;
-		std::set<FMaterialFieldKey> ParameterIds;
-		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
-		{
-			Result.Diagnostics.push_back(MakeDiagnostic("IR parameter declaration count exceeds its bound."));
-			return Result;
-		}
-		for (const auto& Parameter : Parameters)
-			if (!Parameter.Id.GetName() || !Parameter.Id.IsValid() || !ParameterIds.insert(Parameter.Id).second
-				|| Parameter.TextureDimension > EMaterialTextureDimension::TextureCube
-				|| (Parameter.Type != EMaterialParameterType::Texture && Parameter.TextureDimension != EMaterialTextureDimension::Texture2D)
-				|| (Parameter.Type != EMaterialParameterType::Scalar && Parameter.Type != EMaterialParameterType::Vector2
-					&& Parameter.Type != EMaterialParameterType::Vector && Parameter.Type != EMaterialParameterType::Vector4
-					&& Parameter.Type != EMaterialParameterType::Texture))
-			{
-				Result.Diagnostics.push_back(MakeDiagnostic("IR parameter declaration is invalid or duplicated."));
-				return Result;
-			}
-		FByteBuffer Canonical;
-		const auto Error = MIR::EncodeCanonical(IR, Canonical);
-		if (!Error)
-		{
-			Result.Diagnostics.push_back(MakeDiagnostic(Error.error()));
-			return Result;
-		}
-		// Validate the detached IR directly before indexed source generation.
-		const auto Fail = [&](std::string Message) {
-			Result.Diagnostics.push_back(MakeDiagnostic(std::move(Message)));
-		};
-		std::vector<uint32> Depth(IR.Nodes.size(), 1);
-		uint32 LinkCount = static_cast<uint32>(std::ranges::count(IR.CustomOutputRoots, true, &MIR::FModule::FAttributeRoot::bExpression));
-		LinkCount += IR.bAggregateAttributes ? 1u : static_cast<uint32>(
-			std::ranges::count(IR.AttributeRoots, true, &MIR::FModule::FAttributeRoot::bExpression));
-		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-		{
-			const auto& Node = IR.Nodes[Index];
-			const auto Signature = GetMaterialProgramNodeSignature(Node.GetInstruction(), Node.ResultType);
-			if (MIR::Matches(Node.GetInstruction(), MIR::EAuthoring::TextureSampleParameterCube) || (MIR::InRange(Node.GetInstruction(), MIR::EAuthoring::FunctionInput, MIR::EAuthoring::AppendVector)) || !Signature || Node.Inputs.size() != Signature->InputCount)
-			{
-				Fail("Material IR opcode, result type, or input count is invalid.");
-				return Result;
-			}
-			LinkCount += static_cast<uint32>(Node.Inputs.size());
-			if (LinkCount > MaterialFunctionMaxExpandedLinks)
-			{
-				Fail("Material IR input count exceeds the expanded graph bound.");
-				return Result;
-			}
-			for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
-			{
-				const auto Input = Node.Inputs[Slot];
-				if (Input >= Index)
-				{
-					Fail("Material IR inputs must refer to an earlier expression.");
-					return Result;
-				}
-				const auto Accepted = Signature->Inputs[Slot];
-				if (!std::ranges::contains(Accepted, IR.Nodes[Input].ResultType))
-				{
-					Fail("Material IR input type does not match its opcode signature.");
-					return Result;
-				}
-				Depth[Index] = std::max(Depth[Index], Depth[Input] + 1);
-			}
-			std::vector<FMaterialValueSemantics> InputSemantics;
-			InputSemantics.reserve(Node.Inputs.size());
-			for (const auto Input : Node.Inputs)
-				InputSemantics.push_back(IR.Nodes[Input].GetSemantics());
-			if (Node.ScalarBroadcastMask >> Node.Inputs.size())
-			{
-				Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
-				return Result;
-			}
-			for (size_t Slot = 0; Slot < InputSemantics.size(); ++Slot)
-				if (Node.ScalarBroadcastMask & (1u << Slot))
-				{
-					const auto& Broadcast = IR.Nodes[Node.Inputs[Slot]];
-					if (!MIR::InRange(Broadcast.GetInstruction(), MIR::EComposite::Splat2, MIR::EComposite::Splat4)
-						|| Broadcast.Inputs.size() != 1
-						|| IR.Nodes[Broadcast.Inputs[0]].ResultType != EMaterialProgramValueType::Float)
-					{
-						Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
-						return Result;
-					}
-					InputSemantics[Slot].Type = EMaterialProgramValueType::Float;
-				}
-			auto ExpectedSemantics = ResolveMaterialProgramNodeSemantics(
-				Node.GetInstruction(), Node.ResultType, InputSemantics);
-			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-				&& Node.SpatialKind != EMaterialSpatialKind::None)
-				ExpectedSemantics = Node.GetSemantics();
-			if (ExpectedSemantics && MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
-			{
-				const auto& Input = InputSemantics.front();
-				const auto Swizzle = Node.GetSwizzle();
-				const bool bIdentity3 = Input.Type == EMaterialProgramValueType::Float3
-					&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-				const bool bIdentity2 = Input.Type == EMaterialProgramValueType::Float2
-					&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1;
-				const bool bSelectXYZ = Input.Type >= EMaterialProgramValueType::Float3
-					&& Input.Type <= EMaterialProgramValueType::Float4
-					&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-				const bool bSelectXY = Input.Type >= EMaterialProgramValueType::Float2
-					&& Input.Type <= EMaterialProgramValueType::Float4
-					&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1;
-				if ((bIdentity3 && Input.Kind != EMaterialSpatialKind::ScreenCoordinate)
-					|| (bIdentity2 && Input.Kind == EMaterialSpatialKind::ScreenCoordinate))
-					ExpectedSemantics = FMaterialValueSemantics{Node.ResultType,
-						Input.Stages, Input.Kind, Input.Space};
-				if (Node.SpatialKind != EMaterialSpatialKind::None
-					|| Node.CoordinateSpace != EMaterialCoordinateSpace::None)
-				{
-					const bool bIdentityWidth = (bSelectXYZ
-						&& Node.SpatialKind != EMaterialSpatialKind::ScreenCoordinate)
-						|| (bSelectXY
-							&& Node.SpatialKind == EMaterialSpatialKind::ScreenCoordinate);
-					if (Input.Kind == EMaterialSpatialKind::None && bIdentityWidth)
-						ExpectedSemantics = FMaterialValueSemantics{Node.ResultType,
-							Input.Stages, Node.SpatialKind, Node.CoordinateSpace};
-				}
-			}
-			if (!ExpectedSemantics || *ExpectedSemantics != Node.GetSemantics())
-			{
-				Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
-				return Result;
-			}
-			if (Depth[Index] > MaterialProgramMaxDepth)
-			{
-				Fail("Material IR expression depth exceeds the supported bound.");
-				return Result;
-			}
-			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
-			{
-				const std::array Values{Node.GetLiteral().X, Node.GetLiteral().Y, Node.GetLiteral().Z, Node.GetLiteral().W};
-				for (uint32 Component = 0; Component <= static_cast<uint32>(Node.ResultType); ++Component)
-					if (!std::isfinite(Values[Component]))
-					{
-						Fail("Material IR constant components must be finite.");
-						return Result;
-					}
-			}
-			if (MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter))
-			{
-				const auto Field = std::ranges::find(Parameters, Node.GetParameterId(), &FMaterialCompilerParameterDeclaration::Id);
-				const auto Expected = [&] {
-					switch (Node.ResultType)
-					{
-					case EMaterialProgramValueType::Float: return EMaterialParameterType::Scalar;
-					case EMaterialProgramValueType::Float2: return EMaterialParameterType::Vector2;
-					case EMaterialProgramValueType::Float3: return EMaterialParameterType::Vector;
-					case EMaterialProgramValueType::Float4: return EMaterialParameterType::Vector4;
-					default: return EMaterialParameterType::Texture;
-					}
-				}();
-				if (!Node.GetParameterId().IsValid() || Field == Parameters.end()
-					|| Field->Type != Expected || (Expected == EMaterialParameterType::Texture
-						&& Field->TextureDimension != (Node.ResultType == EMaterialProgramValueType::TextureCube
-							? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D)))
-				{
-					Fail("Material IR parameter is missing or has an incompatible binding type.");
-					return Result;
-				}
-			}
-			if (MIR::Matches(Node.GetInstruction(), MIR::ETexture::TextureSampleCube))
-			{
-				const auto& Direction = IR.Nodes[Node.Inputs[1]];
-				const auto V = Direction.GetLiteral();
-				if (MIR::Matches(Direction.GetInstruction(), MIR::FConstant{}) && V.X == 0 && V.Y == 0 && V.Z == 0)
-				{
-					Fail("TextureCube direction must be nonzero.");
-					return Result;
-				}
-			}
-			if (MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
-			{
-				const std::array Mask{Node.GetSwizzle().Components[0], Node.GetSwizzle().Components[1], Node.GetSwizzle().Components[2], Node.GetSwizzle().Components[3]};
-				if (Node.GetSwizzle().Length == 0 || Node.GetSwizzle().Length > 4
-					|| Node.GetSwizzle().Length != static_cast<uint32>(Node.ResultType) + 1)
-				{
-					Fail("Material IR swizzle length does not match its result width.");
-					return Result;
-				}
-				for (uint8 Component = 0; Component < Node.GetSwizzle().Length; ++Component)
-					if (Mask[Component] > static_cast<uint32>(IR.Nodes[Node.Inputs[0]].ResultType))
-					{
-						Fail("Material IR swizzle component exceeds its input width.");
-						return Result;
-					}
-			}
-		}
-		for (const auto& Input : IR.GetRoots())
-		{
-			const auto* Definition = FMaterialAttributeDefinitionMap::Find(Input.AttributeID);
-			if (Definition && IR.bAggregateAttributes) continue;
-			if (Input.bExpression)
-			{
-				const auto Actual = IR.Nodes[Input.ExpressionIndex].GetSemantics();
-				if (Definition && Definition->Property == EMaterialProperty::MP_WorldPositionOffset
-					? !IsMaterialWorldPositionOffsetSemantics(Actual)
-					: (Actual.Type != Input.Type || Actual.Kind != Input.SpatialKind
-					|| Actual.Space != Input.CoordinateSpace
-					|| !MaterialStagesContain(Actual.Stages, Input.LegalStages)))
-				{
-					Fail("Material IR surface root requires a Pixel value with the exact attribute semantics.");
-					return Result;
-				}
-			}
-			if (!Input.bExpression)
-			{
-				const std::array Values{Input.Literal.X, Input.Literal.Y, Input.Literal.Z, Input.Literal.W};
-				if (!std::ranges::all_of(Values | std::views::take(static_cast<uint32>(Input.Type) + 1),
-					[](float Value) { return std::isfinite(Value); }))
-				{
-					Fail("Material IR surface defaults must be finite.");
-					return Result;
-				}
-			}
-		}
-		Result.bSucceeded = true;
-		return Result;
-	}
-
 	auto GenerateMaterialProgramSlang(const MIR::FModule& IR, const FMaterialRenderLayout& Layout)
 		-> FMaterialSourceGenerationResult
 	{
@@ -1057,7 +710,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		auto Validation = MIR::Validate(IR, Layout);
 		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
 		const auto Error = GenerateMaterialProgramSlangImpl(
-			IR, Layout, Collections, Result.Source);
+			IR, Layout, Collections, Result.Source, AnalyzeMaterialEntries(IR, {}, {}));
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
 			Result.Diagnostics.push_back(MakeDiagnostic(Error.error()));
@@ -1182,9 +835,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Prepared.Environment = Input.Environment;
 		return Prepared;
 	}
-	auto BuildMaterialProgramRequirements(const MIR::FModule& IR) -> FMaterialProgramRequirements
-	{ return DeriveMaterialProgramRequirements(IR); }
-
 	auto TranslatePreparedMaterialProgram(const FMaterialPreparedProgram& Input)
 		-> FMaterialTranslatedProgram
 	{
@@ -1220,10 +870,11 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.ActiveParameters = Normalized.ActiveParameters;
 		Result.ActiveCollections = Normalized.ActiveCollections;
 		Result.Layout = Normalized.Layout;
+		Result.Analysis = AnalyzeMaterialEntries(Result.IR, Input.StaticProperties, Result.RequiredEntries);
 		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout,
-			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries);
+			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
 		auto Generated = GenerateMaterialProgramSlangImpl(Result.IR, Result.Layout, Result.ActiveCollections, Result.GeneratedSource,
-			{}, nullptr, &Result.RequiredEntries);
+			Result.Analysis, nullptr, &Result.RequiredEntries);
 		if (!Generated)
 		{
 			Result.Diagnostics.push_back(MakeDiagnostic(Generated.error()));
@@ -1283,28 +934,9 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	{
 		const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
 		if (!Descriptor) return {};
-		const bool Vertex = Descriptor->Frequency == EShaderFrequency::Vertex;
-		auto Projected = Translation.GetIR();
-		for (auto& Root : Projected.AttributeRoots)
-		{
-			// Shared vertex stages also use pixel roots to build their interpolator interface.
-			if (Vertex && Root.LegalStages == EMaterialEvaluationStage::Pixel) continue;
-			if (!std::ranges::contains(Contract.Requirements.AttributeIDs, Root.AttributeID))
-			{
-				Root.bExpression = false;
-				Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
-			}
-		}
-		std::erase_if(Projected.CustomOutputRoots, [&](const auto& Root) {
-			for (const auto& Family : GetMaterialCustomOutputs())
-				if (Family.Entry == Descriptor->Entry && std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id))
-					return false;
-			return true;
-		});
 		auto Request = MakeCommonMaterialShaderRequest(Translation, Descriptor);
-		if (!GenerateMaterialProgramSlangImpl(Projected, Translation.Layout, Translation.ActiveCollections, Request.Source,
-			Vertex ? EMaterialEvaluationStage::Vertex : EMaterialEvaluationStage::Pixel, Descriptor, nullptr,
-			bool(Translation.RetainedTranslation))) return {};
+		if (!GenerateMaterialProgramSlangImpl(Translation.GetIR(), Translation.Layout, Translation.ActiveCollections, Request.Source,
+			Translation.Analysis, Descriptor, nullptr, bool(Translation.RetainedTranslation))) return {};
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
 		Request.Macros = Translation.Selection->Entries.at(Contract.Shader.ShaderType).Macros;

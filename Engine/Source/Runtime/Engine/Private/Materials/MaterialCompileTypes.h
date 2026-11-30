@@ -44,6 +44,12 @@ namespace Durin
 
 namespace Durin::MaterialBuildPrivate
 {
+	inline auto MatchesDiagnosticOrigin(const MIR::FSource& Source, const FMaterialProgramDiagnostic& Diagnostic) -> bool
+	{
+		return Diagnostic.NodeId.IsValid() && Source.NodeId == Diagnostic.NodeId
+			&& (!Diagnostic.PortId.IsValid() || Source.PortId == Diagnostic.PortId)
+			&& Source.FunctionAssetPath == Diagnostic.FunctionAssetPath && Source.CallPath == Diagnostic.CallPath;
+	}
 
 	auto FindReusableTranslation(const FMaterialResource& Resource, const MIR::FCompilerInput& Input,
 		FXxHash128 InputIdentity, const FMaterialCompilerEnvironment& Current, const FResolvedMaterialShaders& Selection)

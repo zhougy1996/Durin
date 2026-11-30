@@ -262,7 +262,9 @@ namespace Durin
 			for (auto Diagnostic : Build.Output.Diagnostics) {
 				if (Result.Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
 				if (Diagnostic.NodeId.IsValid() && DiagnosticInput) {
-					const auto Origin = std::ranges::find(DiagnosticInput->Sources, Diagnostic.NodeId, &MIR::FSource::NodeId);
+					const auto Origin = std::ranges::find_if(DiagnosticInput->Sources, [&](const auto& Source) {
+						return MaterialBuildPrivate::MatchesDiagnosticOrigin(Source, Diagnostic);
+					});
 					if (Origin != DiagnosticInput->Sources.end()) {
 						const auto& Source = Request->CompilerInput->Sources[std::distance(DiagnosticInput->Sources.begin(), Origin)];
 						Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;

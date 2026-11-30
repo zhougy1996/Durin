@@ -1,4 +1,5 @@
 #include "VertexFactory.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialPreparedProgram.h"
 
 namespace Durin
@@ -18,9 +19,136 @@ namespace Durin
 		return Demanded;
 	}
 
+	static auto AccumulateMaterialContext(FMaterialProgramRequirements& Result, const MIR::FNode& Node) -> void
+	{
+		if (const auto* External = std::get_if<MIR::EExternal>(&Node.Instruction))
+		{
+			switch (*External)
+			{
+			case MIR::EExternal::Time: Result.bMaterialView = true; break;
+			case MIR::EExternal::CameraPosition:
+			case MIR::EExternal::CameraVector:
+				Result.bMaterialView = true;
+				Result.bCameraPosition = true;
+				break;
+			case MIR::EExternal::ScreenPosition:
+			case MIR::EExternal::ViewSize:
+				Result.bMaterialView = true;
+				Result.bViewport = true;
+				break;
+			case MIR::EExternal::ObjectPosition:
+				Result.bMaterialPrimitive = true;
+				Result.bBoundsCenter = true;
+				break;
+			case MIR::EExternal::VertexNormal: Result.bVertexNormal = true; break;
+			default: break;
+			}
+		}
+		else if (const auto* Transform = Node.FindTransform())
+		{
+			if (Transform->Source == EMaterialCoordinateSpace::View
+				|| Transform->Destination == EMaterialCoordinateSpace::View)
+			{
+				Result.bMaterialView = true;
+				Result.bViewTransforms = true;
+			}
+			if (Transform->Source == EMaterialCoordinateSpace::Object
+				|| Transform->Destination == EMaterialCoordinateSpace::Object)
+			{
+				Result.bMaterialPrimitive = true;
+				Result.bObjectTransforms = true;
+			}
+			if (Transform->Source == EMaterialCoordinateSpace::Tangent
+				|| Transform->Destination == EMaterialCoordinateSpace::Tangent)
+			{
+				Result.bTangentFrame = true;
+			}
+		}
+	}
+
+	auto BuildMaterialProgramRequirements(const MIR::FModule& IR) -> FMaterialProgramRequirements
+	{
+		FMaterialProgramRequirements Result;
+		Result.bMaterialView = Result.bViewport = IR.Domain == EMaterialDomain::PostProcess;
+		for (const auto& Node : IR.Nodes) AccumulateMaterialContext(Result, Node);
+		return Result;
+	}
+
+
+	auto AnalyzeMaterialEntries(const MIR::FModule& IR, const FMaterialStaticProperties& Properties,
+		const FMaterialShaderEntrySet& Selected) -> FMaterialEntryAnalysis
+	{
+		FMaterialEntryAnalysis Analysis;
+		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
+		{
+			const auto& Node = IR.Nodes[Index];
+			if (MIR::Matches(Node.Instruction, MIR::FVertexInterpolator{}))
+				Analysis.Interpolators.push_back(Index);
+			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
+				for (uint32 Component = 0; Component <= static_cast<uint32>(Node.ResultType); ++Component)
+					Analysis.CustomDataSlots[Read->Op == MIR::ECustomData::InstanceCustomData][(Read->Index + Component) / 4] = true;
+		}
+
+		// Vertex temporaries follow DAG postorder so unrelated pixel edits cannot
+		// renumber them. Varying slots follow normalized module order across passes.
+		std::vector<bool> Visited(IR.Nodes.size());
+		const auto VisitVertex = [&](this auto&& Visit, uint32 Index) -> void {
+			if (Visited[Index]) return;
+			Visited[Index] = true;
+			for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
+			Analysis.VertexNodes.push_back(Index);
+		};
+		const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
+		if (Offset.bExpression) VisitVertex(Offset.ExpressionIndex);
+		for (const auto Index : Analysis.Interpolators) VisitVertex(IR.Nodes[Index].Inputs[0]);
+
+		const auto AnalyzePixel = [&](const FMaterialEntryAnalysis::FEntry* Entry) {
+			std::fill(Visited.begin(), Visited.end(), false);
+			FMaterialPixelClosure Closure;
+			Closure.Context.bMaterialView = Closure.Context.bViewport = IR.Domain == EMaterialDomain::PostProcess;
+			const auto VisitPixel = [&](this auto&& Visit, uint32 Index) -> void {
+				if (Visited[Index]) return;
+				Visited[Index] = true;
+				const auto& Node = IR.Nodes[Index];
+				Closure.Nodes.push_back(Index);
+				AccumulateMaterialContext(Closure.Context, Node);
+				if (!MIR::Matches(Node.Instruction, MIR::FVertexInterpolator{}))
+					for (const auto Input : Node.Inputs) Visit(Input);
+			};
+			const auto VisitRoot = [&](const MIR::FModule::FAttributeRoot& Root) {
+				if (Root.bExpression && Root.LegalStages == EMaterialEvaluationStage::Pixel)
+					VisitPixel(Root.ExpressionIndex);
+			};
+			const auto Active = [&](const auto& Root) {
+				return !Entry || std::ranges::contains(Entry->AttributeIDs, Root.AttributeID);
+			};
+			for (const auto& Root : IR.AttributeRoots) if (Active(Root)) VisitRoot(Root);
+			for (const auto& Root : IR.CustomOutputRoots) if (Active(Root)) VisitRoot(Root);
+			std::ranges::sort(Closure.Nodes);
+			return Closure;
+		};
+		Analysis.AllPixel = AnalyzePixel(nullptr);
+		for (const auto& Name : Selected)
+		{
+			const auto* Entry = FindMaterialShaderEntry(Name);
+			auto& Contract = Analysis.Entries[Name];
+			for (const auto Property : Entry->GetRequiredProperties(Properties))
+				Contract.AttributeIDs.push_back(FMaterialAttributeDefinitionMap::GetID(Property));
+			for (const auto& Family : GetMaterialCustomOutputs())
+				if (Family.Entry == Entry->Entry)
+					for (const auto& Slot : Family.Outputs) Contract.AttributeIDs.push_back(Slot.Id);
+			if (Entry->Frequency != EShaderFrequency::Vertex)
+			{
+				Contract.Pixel = AnalyzePixel(&Contract);
+				Analysis.bVertexSuppliesSceneInstanceId |= Contract.Pixel.Context.bMaterialPrimitive;
+			}
+		}
+		return Analysis;
+	}
+
 	static auto BuildMaterialEntryRequirements(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected)
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
 		-> FMaterialCompilationOutput
 	{
 		FMaterialCompilationOutput Result;
@@ -39,61 +167,27 @@ namespace Durin
 				.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
 			auto& Requirements = Request.Requirements;
 			if (Descriptor.Entry == EMaterialShaderEntry::PostProcess) Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, true});
-			std::vector<bool> Visited(IR.Nodes.size());
-			std::function<void(uint32)> Visit = [&](uint32 Index) {
-				if (Visited[Index]) return;
-				Visited[Index] = true;
-				if (!Vertex && MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
-				for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
-			};
-			for (const auto Property : Descriptor.GetRequiredProperties(Properties))
-			{
-				const auto& Root = IR.GetAttribute(Property);
-				Requirements.AttributeIDs.push_back(Root.AttributeID);
-				if (Root.bExpression) Visit(Root.ExpressionIndex);
-				if (Property == EMaterialProperty::MP_WorldPositionOffset)
-					Requirements.bUsesWPO = Root.bExpression || Root.Literal != FMaterialProgramLiteral{};
-				if (Property == EMaterialProperty::MP_OpacityMask) Requirements.bUsesMask = true;
-			}
-			for (const auto& Family : GetMaterialCustomOutputs())
-				if (Family.Entry == Descriptor.Entry)
-					for (const auto& Slot : Family.Outputs)
-					{
-						Requirements.AttributeIDs.push_back(Slot.Id);
-						// Cooked admission reconstructs the pass contract without expression roots.
-						const auto Root = std::ranges::find(IR.CustomOutputRoots, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID);
-						if (Root != IR.CustomOutputRoots.end() && Root->bExpression) Visit(Root->ExpressionIndex);
-					}
-			// A shared geometry entry transports interpolators demanded by its selected
-			// pixel passes. Pixel closures stop at the explicit interpolation boundary.
+			const auto& Closure = Analysis.Entries.at(Entry);
+			Requirements.AttributeIDs = Closure.AttributeIDs;
+			const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
+			Requirements.bUsesWPO = std::ranges::contains(Closure.AttributeIDs, Offset.AttributeID)
+				&& (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
+			Requirements.bUsesMask = std::ranges::contains(Closure.AttributeIDs, FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
+			const auto& Nodes = Vertex ? Analysis.VertexNodes : Closure.Pixel.Nodes;
+			Requirements.Context = Closure.Pixel.Context;
 			if (Vertex)
+				for (const auto Index : Analysis.Interpolators)
+					Requirements.Interpolators.push_back(IR.Nodes[Index].GetSemantics());
+			for (const auto Index : Nodes)
 			{
-				std::vector<bool> Pixel(IR.Nodes.size());
-				std::function<void(uint32)> VisitPixel = [&](uint32 Index) {
-					if (Pixel[Index]) return; Pixel[Index] = true;
-					if (MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) return;
-					for (const auto Input : IR.Nodes[Index].Inputs) VisitPixel(Input);
-				};
-				for (const auto PixelEntry : Selected)
-					if (const auto* PixelDescriptor = FindMaterialShaderEntry(PixelEntry); PixelDescriptor->Frequency == EShaderFrequency::Fragment)
-						for (const auto Property : PixelDescriptor->GetRequiredProperties(Properties))
-							if (const auto& Root = IR.GetAttribute(Property); Root.bExpression) VisitPixel(Root.ExpressionIndex);
-				for (const auto& Root : IR.CustomOutputRoots)
-					if (Root.bExpression) VisitPixel(Root.ExpressionIndex);
-				for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-					if (Pixel[Index] && MIR::Matches(IR.Nodes[Index].GetInstruction(), MIR::FVertexInterpolator{})) Visit(Index);
-			}
-			MIR::FModule ContextIR; ContextIR.Domain = IR.Domain; ContextIR.Nodes.clear();
-			for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
-			{
-				if (!Visited[Index]) continue;
-				const auto& Node = IR.Nodes[Index]; ContextIR.Nodes.push_back(Node);
+				const auto& Node = IR.Nodes[Index];
+				if (Vertex) AccumulateMaterialContext(Requirements.Context, Node);
 				if (MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneDepth))
 				{
 					const auto Read = Node.GetSceneTextureRead();
 					Requirements.SceneTextures.push_back({Read.SceneTextureId, Read.Filter, true});
 				}
-				if (MIR::Matches(Node.GetInstruction(), MIR::FVertexInterpolator{})) Requirements.Interpolators.push_back(Node.GetSemantics());
+				if (!Vertex && MIR::Matches(Node.GetInstruction(), MIR::FVertexInterpolator{})) Requirements.Interpolators.push_back(Node.GetSemantics());
 				if (MIR::Matches(Node.GetInstruction(), MIR::FCollectionParameter{}))
 					Requirements.CollectionIDs.push_back(Node.GetCollectionParameter().CollectionId);
 				if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) && !MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) continue;
@@ -102,7 +196,6 @@ namespace Durin
 					if (Field.ParameterId == Node.GetParameterId() && Field.Storage == EMaterialRenderFieldStorage::Resource)
 						Requirements.ResourceIndices.push_back(uint16(Field.CompactIndex));
 			}
-			Requirements.Context = BuildMaterialProgramRequirements(ContextIR);
 			const auto Unique = [](auto& Values) { std::ranges::sort(Values); Values.erase(std::ranges::unique(Values).begin(), Values.end()); };
 			std::ranges::sort(Requirements.SceneTextures, [](const auto& A, const auto& B) { return std::tie(A.InputId, A.Filter) < std::tie(B.InputId, B.Filter); });
 			Requirements.SceneTextures.erase(std::ranges::unique(Requirements.SceneTextures).begin(), Requirements.SceneTextures.end());
@@ -118,15 +211,16 @@ namespace Durin
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity)
 		-> FMaterialCompilationOutput
 	{
+		const auto Selected = SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, IR.Domain, &Environment);
 		return BuildMaterialCompilationOutput(IR, Layout, Parameters, Collections, Properties, Environment, Identity,
-			SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, IR.Domain, &Environment));
+			Selected, AnalyzeMaterialEntries(IR, Properties, Selected));
 	}
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected)
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
 		-> FMaterialCompilationOutput
 	{
-		auto Result = BuildMaterialEntryRequirements(IR, Layout, Parameters, Collections, Properties, Environment, Identity, Selected);
+		auto Result = BuildMaterialEntryRequirements(IR, Layout, Parameters, Collections, Properties, Environment, Identity, Selected, Analysis);
 		for (auto& Entry : Result.Entries)
 			if (auto Schema = BuildMaterialParameterSchema(Entry.Shader.ShaderType, Layout, Collections))
 				Entry.ParameterSchemaIdentity = Schema->Identity;
@@ -146,7 +240,7 @@ namespace Durin
 		MIR::FModule ExpectedIR; ExpectedIR.Domain = Output.Domain;
 		const auto BuildExpected = [&](const FMaterialShaderEntrySet& Names) {
 			return BuildMaterialEntryRequirements(ExpectedIR, Output.Layout, Output.ActiveParameters, Output.CollectionLayouts,
-				Output.StaticProperties, Environment, Identity, Names);
+				Output.StaticProperties, Environment, Identity, Names, AnalyzeMaterialEntries(ExpectedIR, Output.StaticProperties, Names));
 		};
 		const auto Expected = Selected ? BuildExpected(*Selected) : BuildExpected(
 			SelectMaterialShaderEntries(Output.StaticProperties, Environment.bIncludeEditorPasses, Output.Domain, &Environment));

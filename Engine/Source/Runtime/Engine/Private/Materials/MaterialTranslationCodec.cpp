@@ -269,7 +269,8 @@ namespace Durin::MaterialBuildPrivate
 			if (!MIR::EncodeCanonical(Result.IR, Canonical)) return {};
 			if (SemanticIdentity(Product) != Result.Identity) return {};
 			const auto& Environment = Consumer.Environment;
-			auto Expected = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Product.StaticProperties, Environment, Result.Identity, Result.RequiredEntries);
+			Result.Analysis = AnalyzeMaterialEntries(Result.IR, Product.StaticProperties, Result.RequiredEntries);
+			auto Expected = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Product.StaticProperties, Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
 			if (Result.Domain != Expected.Domain || Result.Entries != Expected.Entries) return {};
 			Result.TranslationIdentity.Configuration = BuildMaterialConfigurationIdentity(Consumer.StaticProperties, Environment,
 				Result.ActiveCollections, Result.Layout, *Result.Selection);
@@ -293,7 +294,7 @@ namespace Durin::MaterialBuildPrivate
 			}
 			else
 			{
-				static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Consumer.StaticProperties, Environment, Result.Identity, Result.RequiredEntries);
+				static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Consumer.StaticProperties, Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
 			}
 		}
 		else if (Result.Diagnostics.empty()) return {};

@@ -11,6 +11,7 @@
 #include "MaterialBuildVersion.h"
 #include "Hash/XxHash.h"
 #include "Hash/CanonicalHash.h"
+#include "Misc/StringHelper.h"
 #include "Serialization/BinaryFormat.h"
 #include <glm/detail/setup.hpp>
 
@@ -519,6 +520,10 @@ namespace Durin
 		// Immediates outside the selected width cannot affect code identity.
 		for (auto& Node : Nodes)
 		{
+			// Detached inputs can spell the same case-insensitive binding differently.
+			if (auto* Parameter = std::get_if<MIR::FParameter>(&Node.Instruction);
+				Parameter && Parameter->Op == MIR::EParameter::Parameter)
+				Parameter->Name = StringUtils::FoldAscii(Parameter->Name);
 			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
 			{
 				auto Literal = Node.GetLiteral();
@@ -591,12 +596,25 @@ namespace Durin
 				}
 		IR.bAggregateAttributes = Input.IR.bAggregateAttributes;
 		IR.AggregateAttributesIndex = Input.IR.AggregateAttributesIndex;
+		const auto HashKey = [](const FByteBuffer& Key) { return FXxHash64::HashBuffer(Key).HashValue; };
+		std::unordered_map<FByteBuffer, uint32, decltype(HashKey)> PureValues;
 		std::function<uint32(uint32)> Emit = [&](uint32 Index) -> uint32 {
 			if (Indices[Index] != InvalidIndex) return Indices[Index];
 			auto Node = Nodes[Index];
 			Node.Inputs.clear();
 			for (const auto Child : Keys[Index].Inputs) Node.Inputs.push_back(Emit(Child));
 			const auto NewIndex = static_cast<uint32>(IR.Nodes.size());
+			if (MIR::MatchesAny(Node.Instruction, MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
+				|| std::holds_alternative<MIR::FOperator>(Node.Instruction)
+				|| std::holds_alternative<MIR::EComposite>(Node.Instruction))
+			{
+				// The header includes canonical immediates, result semantics and the
+				// permuted broadcast mask. Operands now refer to canonical values.
+				auto Key = std::move(Keys[Index].Header);
+				for (const uint32 Child : Node.Inputs) AppendLittleEndian(Key, Child);
+				const auto [Existing, Inserted] = PureValues.emplace(std::move(Key), NewIndex);
+				if (!Inserted) return Indices[Index] = Existing->second;
+			}
 			IR.Nodes.push_back(std::move(Node));
 			Indices[Index] = NewIndex;
 			return NewIndex;

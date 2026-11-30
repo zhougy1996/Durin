@@ -321,6 +321,19 @@ Build must expand or prune them before detached input publication. UVChannel and
 DecodeNormalRG remain legal internal operations with no authoring class.
 
 
+During normalization, reachable numeric literals, numeric material parameter
+references, arithmetic operators, vector constructors and swizzles share a MIR
+index when their canonical payload, result semantics, broadcast mask and ordered
+operand indices match. Numeric parameter names use the binding layout's
+case-insensitive key. Commutative operands use the existing canonical order.
+Texture samples and explicit interpolators retain their individual indices, so
+expressions using different reads or interpolation boundaries remain distinct.
+Input node, link and depth limits apply to the original detached graph.
+
+Several authored nodes or function invocations may map to one normalized index.
+The translation keeps every reachable source ordinal and rebinds its node, pin
+and call path for each requesting graph, including cache hits.
+
 Local `ValidateSurface` and `ValidateFunction` use the same node emission contract
 with private opaque function values, allowing unavailable callee bodies during
 authoring. Those values cannot become compiler snapshots. Authoring fingerprints
