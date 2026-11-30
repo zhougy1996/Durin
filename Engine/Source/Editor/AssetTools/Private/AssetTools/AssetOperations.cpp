@@ -68,9 +68,11 @@ namespace Durin
 			auto* Package = Asset->GetPackage();
 			FAssetWriteResult Result;
 			const bool Saved = (!Package->IsDirty() && !Package->IsNewlyCreated() && !IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity())) || SavePackage(Package, {}, &Result);
-			const bool Committed = Saved || Result.Effect == EAssetWriteEffect::ContentCommittedProjectionPending;
-			if (!Saved) FFeedbackContext::Get().Error(Result.Error ? Result.Error->ToString() : "Renamed package save failed; the live asset remains available for retry.");
-			if (!Committed) return false;
+			if (!Saved)
+			{
+				FFeedbackContext::Get().Error(Result.Error ? Result.Error->ToString() : "Renamed package save failed; the live asset remains available for retry.");
+				if (!IsPackageSaveCommitted(Result)) return false;
+			}
 			bool Success = Saved;
 			// A retry of an already committed identity also retries its unsaved aliases.
 			std::vector<FStrongObjectPtr> Owners;
@@ -326,7 +328,7 @@ namespace Durin
 			Package->MarkDirty();
 			FAssetWriteResult Written;
 			const bool Saved = SavePackage(Package, {}, &Written);
-			if (!Saved && Written.Effect != EAssetWriteEffect::ContentCommittedProjectionPending)
+			if (!IsPackageSaveCommitted(Written))
 			{
 				Alias->SetTransient(false);
 				Reject(Written.Error ? Written.Error->ToString() : "Could not save the remaining sibling assets.");

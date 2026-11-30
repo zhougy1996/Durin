@@ -15,7 +15,7 @@
 #include "Misc/UnifiedError.h"
 #include "Factories/Factory.h"
 #include "FileHelpers.h"
-#include "Engine/Level.h"
+#include "Engine/World.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetTools/IAssetTools.h"
 #include "Import/EditorReimportHandler.h"
@@ -1197,7 +1197,7 @@ TEST(DFactoryTests, DirtyPackageTransitionGateDistinguishesDeclineCancelAndWrite
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/GateMap", Path));
-	DLevel* Map = nullptr;
+	DWorld* Map = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
 	auto* Content = IAssetTools::Get().CreateAsset("GateContent", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
 	ASSERT_NE(Content, nullptr);

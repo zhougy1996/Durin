@@ -2336,6 +2336,38 @@ TEST(FAssetWriteResultTests, EmptyMessageIsFailureAndCopiedContextRemainsIndepen
 	EXPECT_EQ(Copy.Effect, EAssetWriteEffect::ContentUncertain);
 }
 
+TEST_F(FAsyncAssetLoadTests, ReconcileRemovesOnlyConfirmedMissingPackages)
+{
+	using namespace Durin;
+	const std::array Paths{SaveAsset("ReconcileMissing"), SaveAsset("ReconcileOccupied")};
+	const auto Root = Testing::GetTestWorkDirectory() / "Assets";
+	const auto Occupied = Root / "ReconcileOccupied.dasset";
+	ASSERT_TRUE(std::filesystem::remove(Root / "ReconcileMissing.dasset"));
+	ASSERT_TRUE(std::filesystem::remove(Occupied));
+	ASSERT_TRUE(std::filesystem::create_directory(Occupied));
+	FenceAssetRegistryProjection(Paths);
+	const auto Before = CaptureAssetRegistryPublication();
+	EXPECT_FALSE(RefreshSavedPackages(Paths));
+	const auto After = CaptureAssetRegistryPublication();
+	EXPECT_EQ(After.ExpectedRevision, Before.ExpectedRevision);
+	for (const auto& Path : Paths)
+	{
+		EXPECT_TRUE(After.Assets.contains(Path));
+		EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
+	}
+	ASSERT_TRUE(std::filesystem::remove(Occupied));
+	ASSERT_TRUE(RefreshSavedPackages(Paths));
+	const auto Removed = CaptureAssetRegistryPublication();
+	for (const auto& Path : Paths)
+	{
+		EXPECT_FALSE(Removed.Assets.contains(Path));
+		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
+	}
+	FenceAssetRegistryProjection(Paths);
+	ASSERT_TRUE(RefreshSavedPackages(Paths));
+	for (const auto& Path : Paths) EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
+}
+
 TEST_F(FAsyncAssetLoadTests, BooleanSaveReplacesOptionalCompletionReport)
 {
 	using namespace Durin;
@@ -2345,9 +2377,11 @@ TEST_F(FAsyncAssetLoadTests, BooleanSaveReplacesOptionalCompletionReport)
 	FAssetWriteResult Report{.Error = UnifiedError::FError{PackageReadErrors::IoError},
 		.Effect = EAssetWriteEffect::ContentUncertain};
 	ASSERT_TRUE(SavePackage(Package, {}, &Report));
+	EXPECT_TRUE(IsPackageSaveCommitted(Report));
 	EXPECT_FALSE(Report.Error);
 	EXPECT_EQ(Report.Effect, EAssetWriteEffect::None);
 	EXPECT_FALSE(SavePackage(nullptr, {}, &Report));
+	EXPECT_FALSE(IsPackageSaveCommitted(Report));
 	ASSERT_TRUE(Report.Error);
 	EXPECT_TRUE(Report.Error->Is(AssetWriteErrors::InvalidData));
 	EXPECT_EQ(Report.Effect, EAssetWriteEffect::None);
@@ -6836,6 +6870,7 @@ TEST(FPackageAssetTests, OrdinaryBatchRegistryFailureKeepsCurrentContentAndStops
 	DPackage* Packages[]{Existing->GetPackage(), Added->GetPackage()};
 	const auto Failed = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) { return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry; }); return Durin::SavePackages(Packages, {}); }()).Result;
 	EXPECT_FALSE(Failed);
+	EXPECT_TRUE(IsPackageSaveCommitted(Failed));
 	EXPECT_EQ(Failed.Effect, EAssetWriteEffect::ContentCommittedProjectionPending);
 	FByteBuffer AfterMain, AfterBulk;
 	auto AfterMainRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dasset");

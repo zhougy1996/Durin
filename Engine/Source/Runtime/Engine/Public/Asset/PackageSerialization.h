@@ -48,6 +48,12 @@ namespace Durin
 		EAssetPackageSaveMode Mode = EAssetPackageSaveMode::Delta;
 	};
 
+	// Applies to one ordinary package save. Catalog publication may still need reconciliation.
+	inline auto IsPackageSaveCommitted(const FAssetWriteResult& Result) -> bool
+	{
+		return Result.Succeeded() || Result.Effect == EAssetWriteEffect::ContentCommittedProjectionPending;
+	}
+
 	// Every admission outcome is returned through the task, including immediate rejection.
 	ENGINE_API auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args = {},
 		std::function<bool()> IsCancellationRequested = {}) -> Tasks::TTask<FAssetWriteResult>;

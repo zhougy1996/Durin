@@ -9,6 +9,7 @@
 #include "AssetMutationRegistryInternal.h"
 
 #include "DObject/Class.h"
+#include "Misc/FilePublication.h"
 #include "Misc/FileTime.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
@@ -294,8 +295,14 @@ namespace Durin
 			if (!Path.IsValid() || !Seen.insert(Path).second)
 				return Error(Durin::AssetLoadErrors::InvalidPath, "Projection reconcile contains an invalid or duplicate path.");
 			const std::string PhysicalPath = ResolveAuthoredPackagePath(Path);
-			std::error_code Ec;
-			if (PhysicalPath.empty() || !std::filesystem::is_regular_file(PhysicalPath, Ec))
+			if (PhysicalPath.empty())
+				return Error(AssetLoadErrors::InvalidPath, "Could not resolve authored package " + Path.ToString());
+			FFilePublicationStamp Stamp;
+			std::optional<FFileSystemError> InspectionError;
+			if (!FFilePublicationStamp::Inspect(PhysicalPath, Stamp, &InspectionError))
+				return std::unexpected(ToError(*InspectionError));
+			Delta.ReferenceInvalidations.push_back(Path);
+			if (!Stamp.Exists)
 			{
 				if (Current.Assets.contains(Path)) Delta.Removes.push_back(Path);
 				continue;
@@ -304,10 +311,6 @@ namespace Durin
 			if (FAssetRegistryResult HeaderResult = ReadAssetPackageHeader(
 				PhysicalPath, Path, Header); !HeaderResult)
 				return std::unexpected(Durin::ToError(HeaderResult));
-			const auto WriteTime = std::filesystem::last_write_time(PhysicalPath, Ec);
-			if (Ec) return Error(Durin::PackageReadErrors::IoError, "Projection reconcile could not read a package timestamp.");
-			const uintmax_t FileSize = std::filesystem::file_size(PhysicalPath, Ec);
-			if (Ec) return Error(Durin::PackageReadErrors::IoError, "Projection reconcile could not read a package size.");
 			FPackageData Data{
 				.PackagePath = Path,
 				.PhysicalPath = PhysicalPath,
@@ -320,12 +323,11 @@ namespace Durin
 				.ObjectCount = Header.ObjectCount,
 				.BulkSegmentExtent = Header.BulkSegmentExtent,
 				.BulkSegmentDigest = Header.BulkSegmentDigest,
-				.FileSize = FileSize,
-				.LastWriteTime = WriteTime,
-				.LastWriteTimeTicks = FileTime::ToStableTicks(WriteTime)};
+				.FileSize = Stamp.Size,
+				.LastWriteTime = Stamp.Time,
+				.LastWriteTimeTicks = FileTime::ToStableTicks(Stamp.Time)};
 			if (Current.Assets.contains(Path)) Delta.Replaces.push_back(std::move(Data));
 			else Delta.Adds.push_back(std::move(Data));
-			Delta.ReferenceInvalidations.push_back(Path);
 		}
 		if (auto Published = PublishAssetRegistryDelta(std::move(Delta)); !Published) return std::unexpected(Durin::ToError(Published));
 		return {};

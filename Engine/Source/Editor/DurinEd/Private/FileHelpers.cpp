@@ -123,12 +123,13 @@ namespace Durin
 			const auto Path = Package->GetPackagePathIdentity();
 			FAssetWriteResult Written;
 			const bool Saved = SavePackage(Package, {}, &Written);
-			if (Observer && Observer->Callback && (Saved || Written.Effect == EAssetWriteEffect::ContentCommittedProjectionPending)) Observer->Callback(Path);
+			const bool Committed = IsPackageSaveCommitted(Written);
+			if (Observer && Observer->Callback && Committed) Observer->Callback(Path);
 			if (!Saved)
 			{
 				Success = false;
 				FFeedbackContext::Get().Error(Path.ToString() + ": " +
-					(Written.Effect == EAssetWriteEffect::ContentCommittedProjectionPending ? "Content saved; catalog synchronization pending. " : "") +
+					(Committed ? "Content saved; catalog synchronization pending. " : "") +
 					(Written.Error ? Written.Error->ToString() : "Package save failed."));
 			}
 		}

@@ -1182,7 +1182,7 @@ auto FSceneImportState::Run() -> FSceneRoutine
 				if (!Batch.Result)
 				{
 					Batch.FailedPackage = Package->GetPackagePathIdentity();
-					const std::string_view Disposition = Batch.Result.Effect == EAssetWriteEffect::ContentCommittedProjectionPending
+					const std::string_view Disposition = IsPackageSaveCommitted(Batch.Result)
 						? "Current package content was saved; the asset catalog requires synchronization. "
 						: Batch.Result.Effect == EAssetWriteEffect::None ? ""
 						: "Current package files may have changed; inspect recovery details. ";
