@@ -28,6 +28,23 @@ namespace Durin
 	auto GetTransactionEditor() -> DEditorEngine* { return bTransactionEditorBound ? TransactionEditor.Get() : GEditor; }
 	namespace
 	{
+		auto IsInPiePackage(const DObject* Object) -> bool
+		{
+			const auto* Package = Object ? Object->GetPackage() : nullptr;
+			return Package && Package->IsPlayInEditor();
+		}
+
+		class FPieReferenceCollector final : public FReferenceCollector
+		{
+		public:
+			auto AddReferencedObject(DObject*& Object) -> void override
+			{
+				bContainsPieObject = bContainsPieObject || IsInPiePackage(Object);
+			}
+
+			bool bContainsPieObject = false;
+		};
+
 		[[noreturn]] void TransactionFault(FTransactionId Id, const char* Phase, std::string_view Reason)
 		{
 			Private::ReportFormattedAssertionFailure("Transaction execution fault", std::source_location::current(),
@@ -109,17 +126,19 @@ namespace Durin
 
 	auto FTransaction::FObjectRecord::ContainsPieObject() const -> bool
 	{
-		auto InPiePackage = [](const FPersistentObjectRef& Reference) {
-			auto* Object = Reference.Get();
-			auto* Package = Object ? Object->GetPackage() : nullptr;
-			return Package && Package->IsPlayInEditor();
-		};
-		if (InPiePackage(GetTarget())) return true;
+		if (IsInPiePackage(GetTarget().Get())) return true;
+		if (const auto* Command = std::get_if<FCommandRecord>(&Data))
+		{
+			FPieReferenceCollector Collector;
+			if (Command->Change) Command->Change->AddReferencedObjects(Collector);
+			return Collector.bContainsPieObject;
+		}
 		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data))
 		{
 			for (const auto* Side : {&Whole->SerializedObject, &Whole->SerializedObjectFlip})
 			{
-				if (*Side && std::ranges::any_of((**Side).Observation.SerializedObject->ReferencedObjects, InPiePackage))
+				if (*Side && std::ranges::any_of((**Side).Observation.SerializedObject->ReferencedObjects,
+					[](const FPersistentObjectRef& Reference) { return IsInPiePackage(Reference.Get()); }))
 					return true;
 			}
 		}
