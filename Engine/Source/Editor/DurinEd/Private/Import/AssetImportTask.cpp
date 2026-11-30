@@ -15,46 +15,45 @@ namespace Durin
 		Task.bRunning = true;
 		return true;
 	}
-	auto FAssetImportTaskAccess::Attach(DAssetImportTask& Task, std::shared_ptr<IAssetImportTaskOperation> Operation, std::function<void()> Completion) -> void
-	{ check(Task.bRunning && !Task.Operation); Task.Operation = std::move(Operation); Task.Completion = std::move(Completion); }
-	auto FAssetImportTaskAccess::CompleteSynchronous(DAssetImportTask& Task, std::span<DObject* const> Objects) -> void
+	auto FAssetImportTaskAccess::Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult, std::function<void()> Completion) -> void
+	{ check(Task.bRunning && !Task.AsyncResult); Task.AsyncResult = std::move(AsyncResult); Task.Completion = std::move(Completion); }
+	auto FAssetImportTaskAccess::CompleteSynchronous(DAssetImportTask& Task, const TStrongObjectPtr<DObject>& Object) -> void
 	{
 		check(IsInGameThread());
-		if (Task.bRunning && !Task.Operation) Complete(Task, Objects);
+		if (Task.bRunning && !Task.AsyncResult) Complete(Task, std::span{&Object, 1});
 	}
-	auto FAssetImportTaskAccess::Complete(DAssetImportTask& Task, std::span<DObject* const> Objects) -> void
+	auto FAssetImportTaskAccess::Complete(DAssetImportTask& Task, std::span<const TStrongObjectPtr<DObject>> Objects) -> void
 	{
 		check(IsInGameThread()); check(Task.bRunning);
-		for (auto* Object : Objects) if (IsValid(Object))
+		for (const auto& Owner : Objects) if (auto* Object = Owner.Get(); IsValid(Object))
 		{
 			Task.Results.emplace_back(Object);
 			Task.ImportedObjectPaths.push_back(Object->GetObjectPath());
 		}
 		Task.bRunning = false;
-		Task.Operation.reset();
+		Task.AsyncResult.reset();
 		const auto Completion = std::exchange(Task.Completion, {});
 		if (Completion) Completion();
 	}
 	auto FAssetImportTaskAccess::Tick(DAssetImportTask& Task) -> void
 	{
 		check(IsInGameThread());
-		if (!Task.bRunning || !Task.Operation || Task.bAdvancing) return;
+		if (!Task.bRunning || !Task.AsyncResult || Task.bAdvancing) return;
 		Task.bAdvancing = true;
 		struct FGuard { bool& Flag; ~FGuard() { Flag = false; } } Guard{Task.bAdvancing};
-		const auto Operation = Task.Operation;
-		Operation->Tick();
-		if (Operation->IsComplete()) Complete(Task, Operation->GetObjects());
+		const auto AsyncResult = Task.AsyncResult;
+		if (auto Objects = AsyncResult->Poll()) Complete(Task, *Objects);
 	}
 	auto FAssetImportTaskAccess::CancelAndDrain(DAssetImportTask& Task) -> void
 	{
 		checkf(!Task.bAdvancing, "Cannot retire an import provider from its own execution callback.");
-		if (Task.Operation) Task.Operation->Cancel();
+		if (Task.AsyncResult) Task.AsyncResult->Cancel();
 		(void)Task.GetObjects();
 	}
 	auto DAssetImportTask::GetObjects() const -> const std::vector<DObject*>&
 	{
 		check(IsInGameThread());
-		checkf(!bAdvancing && (!bRunning || Operation), "Cannot wait for an import task from its synchronous callback.");
+		checkf(!bAdvancing && (!bRunning || AsyncResult), "Cannot wait for an import task from its synchronous callback.");
 		auto& Mutable = const_cast<DAssetImportTask&>(*this);
 		while (bRunning)
 		{

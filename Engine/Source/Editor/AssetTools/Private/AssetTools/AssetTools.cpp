@@ -48,7 +48,7 @@ namespace Durin
 	namespace
 	{
 		struct FAdapter { uint64 Id; std::function<bool(const DAssetImportTask&, bool)> Accepts;
-			std::function<std::shared_ptr<IAssetImportTaskOperation>(const DAssetImportTask&)> Create; size_t Dispatches = 0; };
+			std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create; size_t Dispatches = 0; };
 		struct FActiveImport { uint64 Adapter; TStrongObjectPtr<DAssetImportTask> Task, Inputs; };
 		auto& Adapters = *new std::vector<std::shared_ptr<FAdapter>>;
 		auto& ActiveImports = *new std::vector<FActiveImport>;
@@ -57,7 +57,7 @@ namespace Durin
 	}
 	FAssetImportAdapterRegistration::FAssetImportAdapterRegistration(
 		std::function<bool(const DAssetImportTask&, bool)> Accepts,
-		std::function<std::shared_ptr<IAssetImportTaskOperation>(const DAssetImportTask&)> Create)
+		std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create)
 	{
 		check(IsInGameThread()); Id = ++NextAdapterId;
 		Adapters.push_back(std::make_shared<FAdapter>(FAdapter{Id, std::move(Accepts), std::move(Create)}));
@@ -154,8 +154,8 @@ namespace Durin
 				struct FCompletion
 				{
 					DAssetImportTask& Task;
-					FStrongObjectPtr Result;
-					~FCompletion() { const std::array Objects{Result.Get()}; FAssetImportTaskAccess::CompleteSynchronous(Task, Objects); }
+					TStrongObjectPtr<DObject> Result;
+					~FCompletion() { FAssetImportTaskAccess::CompleteSynchronous(Task, Result); }
 				} Completion{*Task};
 				TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 				Inputs->Filename = Task->Filename;
@@ -187,9 +187,9 @@ namespace Durin
 					if (Candidates.size() != 1) { Reject(nullptr, "Multiple adapters support this import task."); continue; }
 					++Candidates.front()->Dispatches;
 					struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Candidates.front()->Dispatches};
-					auto Operation = Candidates.front()->Create(*Inputs);
-					if (!Operation) continue;
-					FAssetImportTaskAccess::Attach(*Task, std::move(Operation), [Task] {
+					auto AsyncResult = Candidates.front()->Create(*Inputs);
+					if (!AsyncResult) continue;
+					FAssetImportTaskAccess::Attach(*Task, std::move(AsyncResult), [Task] {
 						std::erase_if(ActiveImports, [Task](const auto& Active) { return Active.Task.Get() == Task; });
 					});
 					ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs});
@@ -218,7 +218,7 @@ namespace Durin
 					EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional,
 						&FFeedbackContext::Get(), {}, Inputs->bReplaceExisting, Inputs.Get());
 				if (!Object) continue;
-				Completion.Result = FStrongObjectPtr(Object);
+				Completion.Result = Object;
 				if (Inputs->bSave)
 				{
 					auto* Package = Object->GetPackage();

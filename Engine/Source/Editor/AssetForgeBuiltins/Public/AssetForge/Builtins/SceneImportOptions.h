@@ -18,7 +18,7 @@ namespace Durin::AssetForge::Builtins
 		FSceneMaterialImportOptions Materials;
 	private:
 		friend class FSceneImportPreview;
-		friend class FSceneTaskOperation;
+		friend struct FSceneImportState;
 		std::shared_ptr<FSceneImportState> Prepared;
 	};
 }

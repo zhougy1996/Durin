@@ -5,7 +5,7 @@ namespace Durin
 {
 	class DObject;
 	class DAssetImportTask;
-	class IAssetImportTaskOperation;
+	class IAsyncAssetImportResult;
 	// Lifetime-scoped provider binding; retirement cancels and drains its accepted
 	// tasks before releasing provider callbacks/code. No public request ledger.
 	class FAssetImportAdapterRegistration
@@ -14,7 +14,7 @@ namespace Durin
 		FAssetImportAdapterRegistration() = default;
 		ASSETTOOLS_API explicit FAssetImportAdapterRegistration(
 			std::function<bool(const DAssetImportTask&, bool)> Accepts,
-			std::function<std::shared_ptr<IAssetImportTaskOperation>(const DAssetImportTask&)> Create);
+			std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create);
 		ASSETTOOLS_API ~FAssetImportAdapterRegistration();
 		FAssetImportAdapterRegistration(const FAssetImportAdapterRegistration&) = delete;
 		auto operator=(const FAssetImportAdapterRegistration&) -> FAssetImportAdapterRegistration& = delete;

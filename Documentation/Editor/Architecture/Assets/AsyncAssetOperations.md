@@ -4,7 +4,7 @@ Summary: Define completion, persistence, and UI ownership for nonblocking editor
 
 Modules: TextureCompressor, AssetForgeBuiltins, AssetTools, DurinEd, TextureEditor, StaticMeshEditor, Engine
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-11-30
 
 ## Ownership Layers
 
@@ -18,8 +18,7 @@ Asynchronous asset work crosses three independent concerns:
 Typed compilation domains retain their own workers, priorities, cancellation,
 and metrics. Direct standalone-family import performs synchronous detached
 preparation and explicit setter application or delegates only build work to its typed family
-domain. Shared asset import uses `DAssetImportTask` with registered scene operations around
-private captured values. It does not introduce a generic import job framework.
+domain. Shared asset import uses `DAssetImportTask` with an async result supplied by the scene importer.
 
 Texture2D imports commit authored Source/settings/import metadata on the
 GameThread and then start independent DDC work. Compiler completion follows
@@ -45,7 +44,7 @@ current serials alone may publish an upload.
 
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
-`IAssetTools::ImportAssetTasks`. AssetTools advances task operations each frame. The FBX form explicitly selects
+`IAssetTools::ImportAssetTasks`. AssetTools polls accepted async results each frame. The FBX form explicitly selects
 `MeshMode = EAssetImportMeshMode::Combined`; the shared session defaults to split outputs. Selecting a
 source starts detached capture, dependency discovery and scene decoding. The Ready
 phase exposes `PreviewOutputs` for all selected outputs, material configuration

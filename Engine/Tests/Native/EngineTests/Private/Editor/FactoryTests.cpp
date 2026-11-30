@@ -1,7 +1,7 @@
 #include "AssetTools/AssetImportAdapter.h"
 #include "FactoryImportTestSupport.h"
 #include "AssetImportTask.h"
-#include "Import/AssetImportTaskOperation.h"
+#include "Import/AsyncAssetImportResult.h"
 #include "Editor/EditorEngine.h"
 #include "TickableEditorObject.h"
 #include "AssetRegistry/Publication.h"
@@ -2039,15 +2039,19 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	class FOperation final : public IAssetImportTaskOperation
+	class FOperation final : public IAsyncAssetImportResult
 	{
 	public:
 		int Ticks = 0;
 		std::function<void()> Callback;
-		auto Tick() -> void override { ++Ticks; if (auto Call = std::exchange(Callback, {})) Call(); }
+		auto Poll() -> std::optional<std::vector<TStrongObjectPtr<DObject>>> override
+		{
+			++Ticks;
+			if (auto Call = std::exchange(Callback, {})) Call();
+			if (Ticks < 3) return std::nullopt;
+			return std::vector<TStrongObjectPtr<DObject>>{};
+		}
 		auto Cancel() -> void override { Ticks = 3; }
-		auto IsComplete() const -> bool override { return Ticks >= 3; }
-		auto GetObjects() const -> std::span<DObject* const> override { return {}; }
 	};
 	TStrongObjectPtr<DEditorEngine> Host;
 	if (!GEditor)
@@ -2076,7 +2080,7 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	FTickableEditorObject::TickObjects(*GEditor, 0.f);
 	EXPECT_FALSE(Peer);
 	EXPECT_EQ(Operations.front()->Ticks, 2);
-	EXPECT_TRUE(Operations.back()->IsComplete());
+	EXPECT_EQ(Operations.back()->Ticks, 3);
 	EXPECT_TRUE(First->GetObjects().empty());
 	EXPECT_TRUE(First->IsAsyncImportComplete());
 }

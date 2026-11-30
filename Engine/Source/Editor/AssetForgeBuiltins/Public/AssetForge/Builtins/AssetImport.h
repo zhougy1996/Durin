@@ -117,7 +117,6 @@ namespace Durin::AssetForge::Builtins
 	// ConfigureTask attaches its snapshot to the supported import command. Host
 	// teardown cancels and drains accepted work at the owning safe point.
 	struct FSceneImportState;
-	class FSceneTaskOperation;
 	class FSceneImportPreview final
 	{
 	public:
@@ -142,12 +141,6 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 			FSceneMaterialImportOptions Options = {}) -> bool;
 	private:
-		friend class FSceneTaskOperation;
-		explicit FSceneImportPreview(std::shared_ptr<FSceneImportState> State) : Impl(std::move(State)) {}
-		auto ResolvePreview(const FPackagePath& Destination, const FSceneMaterialImportOptions& Options,
-			bool bAllowAccepted) -> FAssetImportPreview;
-		auto BeginImport(const FPackagePath& Destination, FSceneMaterialImportOptions Options,
-			std::optional<FAssetPackageSaveArgs> SaveArgs) -> bool;
 		std::shared_ptr<FSceneImportState> Impl;
 	};
 

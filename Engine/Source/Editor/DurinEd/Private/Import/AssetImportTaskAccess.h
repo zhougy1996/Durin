@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
-#include "Import/AssetImportTaskOperation.h"
+#include "Import/AsyncAssetImportResult.h"
 
 namespace Durin
 {
@@ -10,11 +10,11 @@ namespace Durin
 	struct FAssetImportTaskAccess
 	{
 		DURINED_API static auto Begin(DAssetImportTask& Task) -> bool;
-		DURINED_API static auto Attach(DAssetImportTask& Task, std::shared_ptr<IAssetImportTaskOperation> Operation, std::function<void()> Completion) -> void;
-		DURINED_API static auto CompleteSynchronous(DAssetImportTask& Task, std::span<DObject* const> Objects) -> void;
+		DURINED_API static auto Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult, std::function<void()> Completion) -> void;
+		DURINED_API static auto CompleteSynchronous(DAssetImportTask& Task, const TStrongObjectPtr<DObject>& Object) -> void;
 		DURINED_API static auto Tick(DAssetImportTask& Task) -> void;
 		DURINED_API static auto CancelAndDrain(DAssetImportTask& Task) -> void;
 	private:
-		static auto Complete(DAssetImportTask& Task, std::span<DObject* const> Objects) -> void;
+		static auto Complete(DAssetImportTask& Task, std::span<const TStrongObjectPtr<DObject>> Objects) -> void;
 	};
 }

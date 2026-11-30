@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-11-30
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -184,8 +184,7 @@ Provider retirement removes admission, cancels and drains its tasks, then releas
 provider callbacks. The execution bridge `FAssetImportTaskAccess` is private to
 DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
 synchronous factory outputs and deferred adapter outputs; AssetTools does not
-write task result or completion fields directly. Providers implement
-`IAssetImportTaskOperation` but receive no task-control or result-release access.
+write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. Its game-thread poll transfers strong references to the completed outputs. Scene import uses the same state for preview, execution and cancellation.
 
 Internal file-list and UI owners retire their completed temporary task objects
 through the ordinary object lifecycle after handing outputs to their next owner.

@@ -9,7 +9,7 @@
 namespace Durin
 {
 	class DFactory;
-	class IAssetImportTaskOperation;
+	class IAsyncAssetImportResult;
 	struct FAssetImportTaskAccess;
 
 	// Owner-thread inputs and managed outputs for one source file. Ordinary factories
@@ -50,7 +50,7 @@ namespace Durin
 		bool bRunning = false;
 		bool bAdvancing = false;
 		std::function<void()> Completion;
-		std::shared_ptr<IAssetImportTaskOperation> Operation;
+		std::shared_ptr<IAsyncAssetImportResult> AsyncResult;
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DObject>> Results;
 		mutable std::vector<DObject*> ObjectView;
