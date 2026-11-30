@@ -10,6 +10,54 @@
 
 namespace Durin
 {
+	// Persistent channel identity is independent of the physics filter index.
+	DSTRUCT()
+	struct FResponseChannel
+	{
+		GENERATED_BODY()
+
+		DPROPERTY()
+		FName Channel;
+		DPROPERTY()
+		ECollisionResponse Response = ECollisionResponse::Block;
+	};
+
+	DSTRUCT()
+	struct FCollisionResponse
+	{
+		GENERATED_BODY()
+
+		auto GetResponse(ECollisionChannel Channel) const -> ECollisionResponse { return ResponseToChannels.GetResponse(Channel); }
+		auto GetResponseContainer() const -> const FCollisionResponseContainer& { return ResponseToChannels; }
+		auto GetResponseArray() const -> const std::vector<FResponseChannel>& { return ResponseArray; }
+
+		ENGINE_API auto SetResponse(ECollisionChannel Channel, ECollisionResponse Response) -> void;
+		ENGINE_API auto SetCollisionResponseContainer(const FCollisionResponseContainer& Container) -> void;
+
+	private:
+		friend struct FBodyInstance;
+		template<class> friend struct TDStructOpsTraits;
+
+		DPROPERTY()
+		std::vector<FResponseChannel> ResponseArray;
+
+		DPROPERTY(Edit, Transient, NonTransactional)
+		FCollisionResponseContainer ResponseToChannels;
+
+		ENGINE_API auto UpdateResponseArray() -> void;
+		ENGINE_API auto UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>;
+	};
+
+	template<>
+	struct TDStructOpsTraits<FCollisionResponse> : TDStructOpsTraitsBase<FCollisionResponse>
+	{
+		static constexpr bool bWithPostDeserialize = true;
+		static auto PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>
+		{
+			return Value.UpdateResponseContainerFromArray();
+		}
+	};
+
 	// Owns editable per-component collision settings and the transient handle for one scene body.
 	DSTRUCT()
 	struct FBodyInstance
@@ -23,10 +71,23 @@ namespace Durin
 		ECollisionChannel ObjectChannel = ECollisionChannel::WorldDynamic;
 
 		DPROPERTY(Edit, MetaData="DefaultCollapsed")
-		FCollisionResponseContainer Responses;
+		FCollisionResponse CollisionResponses;
+
+		DPROPERTY(Deprecated)
+		FCollisionResponseContainer Responses_DEPRECATED;
 
 		DPROPERTY(Edit)
 		FName CollisionProfileName = CollisionProfile::NoCollision;
+
+		auto GetResponseToChannels() const -> const FCollisionResponseContainer& { return CollisionResponses.GetResponseContainer(); }
+
+		auto SetResponseToChannel(ECollisionChannel Channel, ECollisionResponse Response) -> bool
+		{
+			if (CollisionProfileName.IsNone() && CollisionResponses.GetResponse(Channel) == Response) return false;
+			CollisionProfileName = NAME_None;
+			CollisionResponses.SetResponse(Channel, Response);
+			return true;
+		}
 
 		// Resolves named presets without dirtying an owner or publishing physics state.
 		auto LoadProfileData() -> bool
@@ -36,8 +97,16 @@ namespace Durin
 			if (!CollisionProfile::Resolve(CollisionProfileName, Profile)) return false;
 			CollisionEnabled = Profile.Enabled;
 			ObjectChannel = Profile.ObjectChannel;
-			Responses = Profile.Responses;
+			CollisionResponses.ResponseToChannels = Profile.Responses;
+			CollisionResponses.ResponseArray.clear();
 			return true;
+		}
+
+		// Capture the entire effective preset when the first per-instance edit makes it custom.
+		auto UseCustomCollision() -> void
+		{
+			CollisionProfileName = NAME_None;
+			CollisionResponses.UpdateResponseArray();
 		}
 
 		// Optional runtime override for the source identity published in collision filters.
@@ -61,12 +130,6 @@ namespace Durin
 	{
 		static constexpr bool bWithPostDeserialize = true;
 
-		static auto PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>
-		{
-			if (Value.LoadProfileData()) return {};
-			auto Cause = std::make_shared<FBodyInstanceValidationCause>();
-			Cause->CollisionProfileName = Value.CollisionProfileName.ToString();
-			return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::StructRejected, .Cause = std::move(Cause)});
-		}
+		static ENGINE_API auto PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>;
 	};
 }

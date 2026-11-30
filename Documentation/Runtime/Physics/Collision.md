@@ -395,21 +395,19 @@ render ownership.
 Built-in profiles are `NoCollision`, `BlockAll`, `WorldStatic`, `Pawn`, and
 `Trigger`. `FBodyInstance::CollisionProfileName` selects an authoritative preset;
 an empty name selects Custom. Editing an individual filter setting leaves the
-preset. The response container and every channel response participate in reflected
-serialization, including Custom settings. Struct post-deserialization resolves
-named presets before runtime publication and rejects unknown names. Setters and
-editor callbacks use the same side-effect-free profile resolver.
+preset. Named profiles rebuild their effective filter from the profile definition.
+Custom settings store the channels that differ from the default response in
+`FCollisionResponse::ResponseArray`. Each `FResponseChannel` holds a channel
+name and response. Built-in channels use their enum names. Unnamed filter slots
+use `Channel_<index>` so converting a preset to Custom preserves all 32 slots.
 
-The editor collapses `FBodyInstance::Responses` by default. The response array
-declares `ArrayIndexEnum=Durin::ECollisionChannel` metadata, so the generic property
-view displays only named channel indices, with an Ignore/Overlap/Block enum
-selector for each channel. All 32 response slots remain reflected and serialized;
-the index metadata changes presentation only.
-
-`CollisionProfileName` is the only persisted profile field. Repository packages
-were resaved before removing `ProfileName_DEPRECATED` and its load conversion.
-Named profiles still restore their complete filter data; physics handles and
-publication revisions remain transient.
+The editor collapses `FBodyInstance::CollisionResponses` by default and shows
+the named channels from its transient `ResponseToChannels` table. Editing a
+channel updates the sparse entries. Physics queries read the resolved table
+directly. Loading reconstructs the table before publication and rejects
+invalid response entries and unknown profile names. Older body instances
+load their dense `Responses` field through a deprecated-property route.
+Saving the package again writes the current representation.
 
 Responses are resolved from both the querying channel and body
 object channel. Ignore removes a candidate, Overlap participates only in

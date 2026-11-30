@@ -3,6 +3,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Profiling/Profiling.h"
+#include "Physics/BodyInstance.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 
 #include "Asset/Asset.h"
@@ -1490,8 +1491,19 @@ namespace Durin
 		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool
 	{
 		return ApplyPropertyDraft(Context, Target, bContinuous, OutChanged,
-			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft&) {
+			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft& Draft) {
 				AssignValue(const_cast<FProperty*>(Leaf.Property), Leaf.Container, Leaf.ArrayIndex);
+				// A named profile is authoritative on snapshot restore. Capture per-instance
+				// edits before taking the snapshot, including edits to transient channel rows.
+				const auto* Root = Draft.GetRootProperty();
+				if (Root->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
+					&& static_cast<const FStructProperty*>(Root)->GetStruct() == Z_Construct_DStruct_FBodyInstance()
+					&& Leaf.Property != Root)
+				{
+					auto* Body = Root->ContainerPtrToValuePtr<FBodyInstance>(Draft.GetRootContainer(), Draft.GetRootArrayIndex());
+					if (Leaf.Property->NamePrivate != FName("CollisionProfileName") || Body->CollisionProfileName.IsNone())
+						Body->UseCustomCollision();
+				}
 				return std::expected<void, std::string>{};
 			});
 	}

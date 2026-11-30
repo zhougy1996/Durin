@@ -1,6 +1,7 @@
 #include "NativePackageNotificationTestSupport.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
+#include "Components/ShapeComponent.h"
 #include "Engine/Level.h"
 #include "HAL/PlatformFile.h"
 #include "Asset/Testing/PackageSaveTesting.h"
@@ -4993,6 +4994,90 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Asset));
 		ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 	}
+}
+
+TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
+{
+	using namespace Durin;
+	using namespace Durin::ObjectPackage;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacyCollisionResponses", Path));
+	DLevel* Level = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
+	auto* Actor = Level->SpawnActor<ACameraActor>("Owner");
+	ASSERT_NE(Actor, nullptr);
+	auto* Box = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "CustomBox"));
+	ASSERT_NE(Box, nullptr);
+	const auto* BodyProperty = Box->GetClass()->FindPropertyByName("BodyInstance");
+	ASSERT_NE(BodyProperty, nullptr);
+	auto* Body = BodyProperty->ContainerPtrToValuePtr<FBodyInstance>(Box);
+	// The old body delta changed its 32-entry response table under a Custom baseline.
+	Body->UseCustomCollision();
+	const FSerializedType Enum{.Kind = EValueKind::Enum, .QualifiedName = "Durin::ECollisionResponse",
+		.Parameter = static_cast<uint64>(EValueKind::U8)};
+	const FSerializedType Channels{.Kind = EValueKind::FixedArray, .Parameter = 32, .Children = {Enum}};
+	const FSerializedType Container{.Kind = EValueKind::Struct, .QualifiedName = "Durin::FCollisionResponseContainer",
+		.Children = {Channels}};
+	const FSerializedType BodyType{.Kind = EValueKind::Struct, .QualifiedName = "Durin::FBodyInstance", .Children = {Container}};
+	FPropertyTag Field{.DeclaringType = "Durin::DPrimitiveComponent", .FieldName = "BodyInstance", .Type = BodyType};
+	Field.Value.Baseline = EArchiveStructBaseline::Parent;
+	Field.Value.FieldNames = {"Responses"};
+	auto& Table = Field.Value.Elements.emplace_back();
+	Table.FieldNames = {"Responses"};
+	auto& Slots = Table.Elements.emplace_back().Elements;
+	Slots.resize(MaximumPhysicsChannels);
+	for (auto& Slot : Slots) Slot.Unsigned = static_cast<uint64>(ECollisionResponse::Block);
+	Slots[static_cast<size_t>(ECollisionChannel::Camera)].Unsigned = static_cast<uint64>(ECollisionResponse::Ignore);
+	Slots.back().Unsigned = static_cast<uint64>(ECollisionResponse::Overlap);
+
+	FLinkerTables Linker;
+	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, BodyType}}});
+	Linker.Schemas.push_back({BodyType.QualifiedName, {{"Responses", Container}}});
+	Linker.Schemas.push_back({Container.QualifiedName, {{"Responses", Channels}}});
+	DObject* Objects[] = {Box};
+	const auto Loaded = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
+	ASSERT_TRUE(Loaded) << Loaded.error().ToString();
+	ASSERT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);
+	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().front().Channel, FName("Camera"));
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
+	AssetPrivate::FAssetPackageEncodedClosure Encoded;
+	const auto Saved = AssetPrivate::TaggedPackage::GetCodec().Write(Level->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {});
+	ASSERT_TRUE(Saved) << Saved.Message;
+	FLinkerTables Resaved;
+	ASSERT_TRUE(ReadPackage(Encoded.PackageBytes, {}, Path, Resaved));
+	const auto Export = std::ranges::find(Resaved.Exports, "CustomBox", &FPackageExport::ObjectName);
+	ASSERT_NE(Export, Resaved.Exports.end());
+	const auto SavedBody = std::ranges::find(Export->Properties, "BodyInstance", &FPropertyTag::FieldName);
+	ASSERT_NE(SavedBody, Export->Properties.end());
+	EXPECT_FALSE(std::ranges::contains(SavedBody->Value.FieldNames, "Responses"));
+	const auto Response = std::ranges::find(SavedBody->Value.FieldNames, "CollisionResponses");
+	ASSERT_NE(Response, SavedBody->Value.FieldNames.end());
+	const auto& Sparse = SavedBody->Value.Elements[Response - SavedBody->Value.FieldNames.begin()];
+	ASSERT_EQ(Sparse.FieldNames, std::vector<std::string>{"ResponseArray"});
+	ASSERT_EQ(Sparse.Elements.front().Elements.size(), 2u);
+
+	// Both generations can omit the response field when clearing a preset name.
+	// Legacy deltas inherit the effective table. Current deltas inherit the empty override list.
+	const FSerializedType NameType{.Kind = EValueKind::Name};
+	Field.Type.Children = {NameType};
+	Field.Value.FieldNames = {"CollisionProfileName"};
+	Field.Value.Elements = {{.Text = NAME_None.ToString()}};
+	Linker.Schemas[0].Fields.front().Type = Field.Type;
+	Linker.Schemas[1].Fields = {{"CollisionProfileName", NameType}};
+	for (const bool bCurrent : {false, true})
+	{
+		ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::Trigger));
+		if (bCurrent) Linker.CustomVersions = Resaved.CustomVersions;
+		const auto Cleared = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
+		ASSERT_TRUE(Cleared) << Cleared.error().ToString();
+		EXPECT_TRUE(Box->GetCollisionProfileName().IsNone());
+		EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera),
+			bCurrent ? ECollisionResponse::Block : ECollisionResponse::Overlap);
+	}
+
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
 TEST(FPackageAssetTests, RelativeLocationRoundTripsFromSparseLegacySceneTransform)

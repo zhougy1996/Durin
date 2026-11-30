@@ -51,6 +51,7 @@ namespace Durin
 		ENGINE_API auto BeginPlay() -> void override;
 		ENGINE_API auto EndPlay() -> void override;
 		ENGINE_API auto OnRegister() -> void override;
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API virtual auto PrecachePSOs() -> void;
 		ENGINE_API virtual auto CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void;
@@ -64,6 +65,7 @@ namespace Durin
 		ENGINE_API static auto GetPendingPSOPrecacheComponentCount() -> size_t;
 		ENGINE_API auto OnUnregister() -> void override;
 		ENGINE_API auto OnOwnerVisibilityChanged() -> void override;
+		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 		ENGINE_API virtual auto CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>;
@@ -94,6 +96,7 @@ namespace Durin
 		ENGINE_API auto SetCollisionObjectType(ECollisionChannel Channel) -> void;
 		ENGINE_API auto SetCollisionResponseToChannel(ECollisionChannel Channel, ECollisionResponse Response) -> void;
 		auto GetCollisionProfileName() const -> FName { return BodyInstance.CollisionProfileName; }
+		auto GetCollisionResponseToChannel(ECollisionChannel Channel) const -> ECollisionResponse { return BodyInstance.CollisionResponses.GetResponse(Channel); }
 		auto GetCollisionEnabled() const -> ECollisionEnabled { return BodyInstance.CollisionEnabled; }
 		auto GetCollisionObjectType() const -> ECollisionChannel { return BodyInstance.ObjectChannel; }
 		ENGINE_API auto SetPhysicsSourceObject(DObject* SourceObject) -> void;

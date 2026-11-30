@@ -7,12 +7,51 @@
 #include "Engine/World.h"
 #include "Physics/PhysicsObjectID.h"
 #include "Rendering/SceneInterface.h"
+#include "Serialization/Archive.h"
 
 namespace Durin
 {
 	namespace
 	{
+		constexpr FGuid CollisionResponseVersion{0xf12bd261, 0xaa5d4db3, 0xb187072c, 0xf587fccc};
+		const FCustomVersionRegistration CollisionResponseRegistration{CollisionResponseVersion, 1, "CollisionResponseArray"};
 		std::atomic<uint64> GNextPrimitiveComponentId = 1;
+	}
+
+	auto DPrimitiveComponent::Serialize(FArchive& Ar) -> void
+	{
+		const auto Purpose = Ar.GetPurpose();
+		if (Ar.IsSaving() && (Purpose == EArchivePurpose::Discovery || Purpose == EArchivePurpose::AuthoredPackage
+			|| Purpose == EArchivePurpose::CookedPackage) && !Ar.GetVersionContext().FindCustom(CollisionResponseVersion))
+			Ar.UsingCustomVersion(CollisionResponseVersion);
+		Super::Serialize(Ar);
+	}
+
+	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
+	{
+		if (Value.CollisionProfileName.IsNone())
+		{
+			if (Context.WasDeprecatedPropertyLoaded(FName("Responses_DEPRECATED")))
+			{
+				Value.CollisionResponses.SetCollisionResponseContainer(Value.Responses_DEPRECATED);
+				return {};
+			}
+			if (Context.VersionContext && !Context.VersionContext->FindCustom(CollisionResponseVersion)
+				&& (Context.Source == EDStructDeserializeSource::AuthoredAsset || Context.SourceVersion != 0))
+			{
+				// An omitted legacy table inherits the resolved parent filter, even when
+				// this delta clears the parent's preset name.
+				Value.UseCustomCollision();
+				return {};
+			}
+			// A sparse body delta can inherit its response field from a named preset.
+			// Resolve the custom cache even when the nested field was omitted.
+			return Value.CollisionResponses.UpdateResponseContainerFromArray();
+		}
+		if (Value.LoadProfileData()) return {};
+		auto Cause = std::make_shared<FBodyInstanceValidationCause>();
+		Cause->CollisionProfileName = Value.CollisionProfileName.ToString();
+		return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::StructRejected, .Cause = std::move(Cause)});
 	}
 
 	thread_local FScopedTransformOverlapUpdate* FScopedTransformOverlapUpdate::Active = nullptr;
@@ -87,7 +126,7 @@ namespace Durin
 	{
 		if (BodyInstance.CollisionEnabled == Enabled) return;
 		BodyInstance.CollisionEnabled = Enabled;
-		BodyInstance.CollisionProfileName = FName();
+		BodyInstance.UseCustomCollision();
 		MarkPackageDirty();
 		OnCollisionSettingsChanged();
 	}
@@ -96,7 +135,7 @@ namespace Durin
 	{
 		if (BodyInstance.CollisionProfileName.IsNone() && BodyInstance.ObjectChannel == Channel) return;
 		BodyInstance.ObjectChannel = Channel;
-		BodyInstance.CollisionProfileName = FName();
+		BodyInstance.UseCustomCollision();
 		MarkPackageDirty();
 		OnCollisionSettingsChanged();
 	}
@@ -105,9 +144,7 @@ namespace Durin
 		ECollisionChannel Channel, ECollisionResponse Response
 	) -> void
 	{
-		if (BodyInstance.CollisionProfileName.IsNone() && BodyInstance.Responses.GetResponse(Channel) == Response) return;
-		BodyInstance.Responses.SetResponse(Channel, Response);
-		BodyInstance.CollisionProfileName = FName();
+		if (!BodyInstance.SetResponseToChannel(Channel, Response)) return;
 		MarkPackageDirty();
 		OnCollisionSettingsChanged();
 	}
@@ -381,7 +418,7 @@ namespace Durin
 		Desc.Filter.ObjectChannel = static_cast<uint8>(BodyInstance.ObjectChannel);
 		for (uint8 Index = 0; Index < MaximumPhysicsChannels; ++Index)
 			Desc.Filter.Responses[Index] =
-				ToPhysicsResponse(BodyInstance.Responses.Responses[Index]);
+				ToPhysicsResponse(BodyInstance.GetResponseToChannels().Responses[Index]);
 		Desc.ComponentID = PhysicsPrivate::MakeObjectID(this);
 		Desc.bGenerateOverlapEvents = bGenerateOverlapEvents;
 		const DObject* SourceObject = BodyInstance.SourceObject.Get();
@@ -438,6 +475,23 @@ namespace Durin
 		Params.Participation = GetRenderParticipation();
 	}
 
+	auto DPrimitiveComponent::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
+	{
+		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
+		if (Proposal.MemberProperty && Proposal.MemberProperty->NamePrivate == FName("BodyInstance")
+			&& Proposal.DraftRootProperty == Proposal.MemberProperty && Proposal.DraftRootContainer
+			&& Proposal.LeafProperty && Proposal.LeafProperty != Proposal.MemberProperty
+			&& Proposal.LeafProperty->NamePrivate != FName("CollisionProfileName"))
+		{
+			// The editor edits the effective filter. Publish its sparse authored value with the draft
+			// so the snapshot and its undo record include the transition from a preset to Custom.
+			auto* Draft = Proposal.DraftRootProperty->ContainerPtrToValuePtr<FBodyInstance>(
+				Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
+			Draft->UseCustomCollision();
+		}
+		return {};
+	}
+
 	auto DPrimitiveComponent::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		Super::PostEditChangeProperty(Event);
@@ -470,13 +524,13 @@ namespace Durin
 		if (bProfileNameChanged || bRestoredSettings)
 		{
 			if (!BodyInstance.LoadProfileData())
-				BodyInstance.CollisionProfileName = FName();
+				BodyInstance.UseCustomCollision();
 		}
 		else
 		{
 			// Directly edited filter fields are custom settings. Keeping the old
 			// preset name would immediately overwrite the user's value.
-			BodyInstance.CollisionProfileName = FName();
+			BodyInstance.UseCustomCollision();
 		}
 		OnCollisionSettingsChanged();
 	}

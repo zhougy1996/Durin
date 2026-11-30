@@ -359,10 +359,12 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	Durin::FProperty* BodyInstance = Component->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(BodyInstance, nullptr);
 	auto* BodyStruct = static_cast<Durin::FStructProperty*>(BodyInstance)->GetStruct();
-	auto* Responses = BodyStruct->FindPropertyByName("Responses");
+	auto* Responses = BodyStruct->FindPropertyByName("CollisionResponses");
 	ASSERT_NE(Responses, nullptr);
 	auto* ResponseStruct = static_cast<Durin::FStructProperty*>(Responses)->GetStruct();
-	auto* Channels = ResponseStruct->FindPropertyByName("Responses");
+	auto* Table = ResponseStruct->FindPropertyByName("ResponseToChannels");
+	ASSERT_NE(Table, nullptr);
+	auto* Channels = static_cast<Durin::FStructProperty*>(Table)->GetStruct()->FindPropertyByName("Responses");
 	ASSERT_NE(Channels, nullptr);
 	EXPECT_EQ(Channels->GetArrayDim(), 32u);
 	EXPECT_EQ(Responses->GetMetaData(Durin::FName("DefaultCollapsed")), "true");
@@ -401,7 +403,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 			}
 			Durin::FPropertyView PropertyView;
 			EXPECT_FALSE(PropertyView.EditProperty({}, Component, BodyInstance));
-			EXPECT_EQ(ImGui::TableGetRowIndex(), bExpandResponses ? 9 : 4);
+			EXPECT_EQ(ImGui::TableGetRowIndex(), bExpandResponses ? 10 : 4);
 			Durin::MonaImGui::PropertyEdit::EndTable();
 		}
 		ImGui::End();
@@ -412,6 +414,26 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	DrawFrame(true);
 	ImGui::DestroyContext(ImContext);
 
+	using namespace Durin;
+	ASSERT_TRUE(Component->SetCollisionProfileName(CollisionProfile::Trigger));
+	FPropertyViewTestTransactorOwner Transactions;
+	FPropertyView View;
+	ASSERT_TRUE(View.HandleOwnerContext({}, Component));
+	const auto Camera = FPropertyEditTarget::ForMember(Component, BodyInstance)
+		.ForStructMember(Responses, 0).ForStructMember(Table, 0)
+		.ForStructMember(Channels, static_cast<uint32>(ECollisionChannel::Camera));
+	ASSERT_TRUE(View.SubmitPropertyValueEdit({}, Camera, [](FProperty* Leaf, void* Container, uint32 Index) {
+		*Leaf->ContainerPtrToValuePtr<ECollisionResponse>(Container, Index) = ECollisionResponse::Ignore;
+	}, false));
+	EXPECT_TRUE(Component->GetCollisionProfileName().IsNone());
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Pawn), ECollisionResponse::Overlap);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Component->GetCollisionProfileName(), CollisionProfile::Trigger);
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Overlap);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	Transactions->Reset();
 	Durin::MarkObjectHierarchyAsGarbage(Component);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

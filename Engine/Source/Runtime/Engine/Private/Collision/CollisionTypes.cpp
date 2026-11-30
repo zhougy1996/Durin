@@ -1,6 +1,8 @@
 #include "Collision/CollisionTypes.h"
 
 #include "Components/PrimitiveComponent.h"
+#include "DObject/Class.h"
+#include "Physics/BodyInstance.h"
 #include "Engine/Actor.h"
 #include "Physics/PhysicsObjectID.h"
 
@@ -37,6 +39,65 @@ namespace Durin
 		ECollisionChannel Channel, ECollisionResponse Response) -> void
 	{
 		Responses[static_cast<uint8>(Channel)] = Response;
+	}
+
+	namespace
+	{
+		auto CollisionChannelNames() -> const std::array<FName, MaximumPhysicsChannels>&
+		{
+			static const auto Names = [] {
+				std::array<FName, MaximumPhysicsChannels> Result;
+				const auto* Channels = Z_Construct_DEnum_ECollisionChannel();
+				for (size_t Index = 0; Index < Result.size(); ++Index)
+				{
+					// Profiles also affect unused filter slots. Give those slots stable identities.
+					if (!Channels->FindNameByValue(Index, Result[Index]))
+						Result[Index] = FName(std::format("Channel_{}", Index));
+				}
+				return Result;
+			}();
+			return Names;
+		}
+	}
+
+	auto FCollisionResponse::SetResponse(ECollisionChannel Channel, ECollisionResponse Response) -> void
+	{
+		ResponseToChannels.SetResponse(Channel, Response);
+		UpdateResponseArray();
+	}
+
+	auto FCollisionResponse::SetCollisionResponseContainer(const FCollisionResponseContainer& Container) -> void
+	{
+		ResponseToChannels = Container;
+		UpdateResponseArray();
+	}
+
+	auto FCollisionResponse::UpdateResponseArray() -> void
+	{
+		const FCollisionResponseContainer Defaults;
+		ResponseArray.clear();
+		for (size_t Index = 0; Index < MaximumPhysicsChannels; ++Index)
+			if (ResponseToChannels.Responses[Index] != Defaults.Responses[Index])
+				ResponseArray.push_back({CollisionChannelNames()[Index], ResponseToChannels.Responses[Index]});
+	}
+
+	auto FCollisionResponse::UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>
+	{
+		FCollisionResponseContainer Resolved;
+		std::array<bool, MaximumPhysicsChannels> Seen{};
+		for (const auto& Entry : ResponseArray)
+		{
+			const auto& Names = CollisionChannelNames();
+			const auto It = std::ranges::find(Names, Entry.Channel);
+			const size_t Index = static_cast<size_t>(It - Names.begin());
+			if (It == Names.end() || Seen[Index] || Entry.Response > ECollisionResponse::Block)
+				return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::StructRejected,
+					.Message = std::format("Invalid or duplicate collision response for channel '{}'.", Entry.Channel.ToString())});
+			Seen[Index] = true;
+			Resolved.Responses[Index] = Entry.Response;
+		}
+		ResponseToChannels = Resolved;
+		return {};
 	}
 
 	namespace

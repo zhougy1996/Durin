@@ -220,9 +220,9 @@ TEST(FPrimitiveComponentCollisionEditingTests, CollisionArchivesPreserveCustomRe
 		SerializeReflectedPropertyValue(Reader, *Property, Box);
 		ASSERT_FALSE(Reader.IsError());
 		EXPECT_TRUE(Box->GetCollisionProfileName().IsNone());
-		EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Visibility), ECollisionResponse::Ignore);
-		EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Overlap);
-		EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Pawn), ECollisionResponse::Block);
+		EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Visibility), ECollisionResponse::Ignore);
+		EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Overlap);
+		EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Pawn), ECollisionResponse::Block);
 		Box->RecreatePhysicsState();
 		FHitResult Hit;
 		EXPECT_FALSE(World->LineTraceSingleByChannel(Hit, FVector3(-2.0, 0.0, 0.0),
@@ -236,6 +236,32 @@ TEST(FPrimitiveComponentCollisionEditingTests, CollisionArchivesPreserveCustomRe
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FPrimitiveComponentCollisionEditingTests, SparseResponsesTrackOnlyCustomChannelDifferences)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	auto* Box = NewObject<DBoxComponent>();
+	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
+	ASSERT_NE(Property, nullptr);
+	const auto& Responses = Property->ContainerPtrToValuePtr<FBodyInstance>(Box)->CollisionResponses;
+	ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::BlockAll));
+	Box->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Ignore);
+	ASSERT_EQ(Responses.GetResponseArray().size(), 1u);
+	EXPECT_EQ(Responses.GetResponseArray()[0].Channel, FName("Camera"));
+	EXPECT_EQ(Responses.GetResponseArray()[0].Response, ECollisionResponse::Ignore);
+	Box->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Block);
+	EXPECT_TRUE(Responses.GetResponseArray().empty());
+
+	ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::Trigger));
+	EXPECT_TRUE(Responses.GetResponseArray().empty());
+	Box->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Block);
+	EXPECT_EQ(Responses.GetResponseArray().size(), MaximumPhysicsChannels - 1);
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Visibility), ECollisionResponse::Overlap);
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
+	MarkObjectHierarchyAsGarbage(Box);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRejectUnknownNames)
 {
 	using namespace Durin;
@@ -247,7 +273,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRe
 	for (const FName Name : {CollisionProfile::Trigger, FName("MissingProfile")})
 	{
 		Body->CollisionProfileName = Name;
-		Body->Responses = FCollisionResponseContainer(ECollisionResponse::Block);
+		Body->CollisionResponses.SetCollisionResponseContainer(FCollisionResponseContainer(ECollisionResponse::Block));
 		FByteBuffer Bytes;
 		FObjectMemoryWriter Writer(Bytes, EArchivePurpose::PropertySnapshot);
 		SerializeReflectedPropertyValue(Writer, *Property, Box);
@@ -258,7 +284,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRe
 		if (Name == CollisionProfile::Trigger)
 		{
 			EXPECT_EQ(Body->CollisionEnabled, ECollisionEnabled::QueryOnly);
-			for (const auto Response : Body->Responses.Responses)
+			for (const auto Response : Body->CollisionResponses.GetResponseContainer().Responses)
 				EXPECT_EQ(Response, ECollisionResponse::Overlap);
 		}
 		else
@@ -270,7 +296,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRe
 			const auto Cause = std::dynamic_pointer_cast<const FBodyInstanceValidationCause>(Validation->Cause);
 			ASSERT_TRUE(Cause);
 			EXPECT_EQ(Cause->CollisionProfileName, "MissingProfile");
-			for (const auto Response : Body->Responses.Responses) EXPECT_EQ(Response, ECollisionResponse::Block);
+			for (const auto Response : Body->CollisionResponses.GetResponseContainer().Responses) EXPECT_EQ(Response, ECollisionResponse::Block);
 			Body->CollisionProfileName = NAME_None;
 			EXPECT_EQ(Cause->CollisionProfileName, "MissingProfile");
 		}
@@ -330,11 +356,11 @@ TEST(FPrimitiveComponentCollisionEditingTests, LevelPackageAndDuplicatePreserveC
 			const bool bCustom = Box->GetCollisionProfileName().IsNone();
 			EXPECT_EQ(bCustom, Box->GetFName() == FName("Custom"));
 			EXPECT_EQ(Body->CollisionEnabled, ECollisionEnabled::QueryOnly);
-			EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Visibility),
+			EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Visibility),
 				bCustom ? ECollisionResponse::Ignore : ECollisionResponse::Overlap);
-			EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Pawn),
+			EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Pawn),
 				bCustom ? ECollisionResponse::Block : ECollisionResponse::Overlap);
-			EXPECT_EQ(Body->Responses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Overlap);
+			EXPECT_EQ(Body->CollisionResponses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Overlap);
 		}
 		EXPECT_EQ(BoxCount, 2u);
 	}
