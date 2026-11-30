@@ -53,10 +53,10 @@ namespace Durin
 		}
 
 		auto RestoreTargetValue(const FPropertyEditTarget& Target,
-			const FPropertyValueSnapshotPayload& Snapshot) -> std::expected<void, FPropertySnapshotError>
+			const FPropertyValueSnapshotPayload& Snapshot, bool bPreserveOmittedFields) -> std::expected<void, FPropertySnapshotError>
 		{
 			return RestorePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
-				Target.SnapshotArrayIndex, Snapshot);
+				Target.SnapshotArrayIndex, Snapshot, bPreserveOmittedFields);
 		}
 
 		auto MakeEventPath(const FPropertyEditTarget& Target) -> std::vector<FPropertyPathSegment>
@@ -469,7 +469,7 @@ namespace Durin
 			(void)Object->Modify();
 		if (!TargetObject.IsValid()) return std::unexpected(Unavailable);
 		FPropertyValueSnapshotPayload Applied;
-		if (const auto Publication = RestoreTargetValue(WriteTarget, Normalized); !Publication)
+		if (const auto Publication = RestoreTargetValue(WriteTarget, Normalized, Proposal.bPreserveOmittedFields); !Publication)
 		{
 			LiveValue = {};
 			return std::unexpected(ToString(Publication.error()));

@@ -110,6 +110,15 @@ namespace Durin
 			CollisionResponses.UpdateResponseArray();
 		}
 
+		// Apply a single editor leaf to the effective filter before capturing its authored value.
+		auto ApplyEditedProperty(FName LeafName) -> bool
+		{
+			if (LeafName.IsNone() || (LeafName == FName("CollisionProfileName") && !CollisionProfileName.IsNone()))
+				return LoadProfileData();
+			UseCustomCollision();
+			return true;
+		}
+
 		// Optional runtime override for the source identity published in collision filters.
 		TWeakObjectPtr<DObject> SourceObject;
 		FPhysicsActorHandle ActorHandle;

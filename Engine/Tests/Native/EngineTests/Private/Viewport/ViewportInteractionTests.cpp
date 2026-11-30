@@ -163,8 +163,7 @@ TEST(FTransformProxyTests, SharedFrameRotatesAndScalesAboutTheInitialPivot)
 	const FVector3 Pivot(5.0, 6.0, 7.0);
 	const FQuat Basis = Math::MakeQuaternionFromAxisAngleRadians(Math::HalfPi<FReal>(), FVectorConstants::Up);
 	const FVector3 Axis = Basis * FVectorConstants::Forward;
-	First->Owner->SetRelativeRotation(Basis);
-	First->Owner->SetRelativeLocation(Pivot + Axis);
+	First->Owner->SetRelativeLocationAndRotation(Pivot + Axis, Basis);
 	Second->Owner->SetRelativeLocation(Pivot - Axis);
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	First->Bind(*Proxy.Get());

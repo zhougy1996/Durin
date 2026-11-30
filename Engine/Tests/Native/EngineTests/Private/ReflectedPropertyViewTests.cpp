@@ -11,6 +11,12 @@
 #include "Asset/AssetCook.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/ShapeComponent.h"
+#include "Actors/CameraActor.h"
+#include "Engine/World.h"
+#include "Engine/Level.h"
+#include "Physics/PhysicsScene.h"
+#include "World/WorldServiceTestSupport.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
@@ -353,8 +359,15 @@ TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBack
 
 TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChannels)
 {
-	InitializeDObjectSystem();
-	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	RegisterWorldServicesForTests();
+	auto* World = NewObject<DWorld>();
+	World->InitializeSubsystems();
+	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "CollisionEditLevel")));
+	auto* Actor = World->SpawnActor<ACameraActor>("Owner");
+	ASSERT_NE(Actor, nullptr);
+	auto* Component = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Box"));
 	ASSERT_NE(Component, nullptr);
 	Durin::FProperty* BodyInstance = Component->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(BodyInstance, nullptr);
@@ -414,8 +427,17 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	DrawFrame(true);
 	ImGui::DestroyContext(ImContext);
 
-	using namespace Durin;
 	ASSERT_TRUE(Component->SetCollisionProfileName(CollisionProfile::Trigger));
+	const auto Handle = Component->GetPhysicsActorHandle();
+	ASSERT_TRUE(Handle.IsValid());
+	auto CheckCameraOverlap = [&](bool Expected) {
+		std::vector<FOverlapResult> Overlaps;
+		World->OverlapMultiByChannel(Overlaps, FCollisionShape::MakeSphere(1.0), {}, ECollisionChannel::Camera);
+		EXPECT_EQ(std::ranges::any_of(Overlaps, [&](const auto& Hit) { return Hit.Component == Component; }), Expected);
+		EXPECT_EQ(Component->GetPhysicsActorHandle(), Handle);
+		EXPECT_EQ(World->GetPhysicsScene().GetBodyCount(), 1u);
+	};
+	CheckCameraOverlap(true);
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	ASSERT_TRUE(View.HandleOwnerContext({}, Component));
@@ -428,13 +450,16 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	EXPECT_TRUE(Component->GetCollisionProfileName().IsNone());
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Pawn), ECollisionResponse::Overlap);
+	CheckCameraOverlap(false);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetCollisionProfileName(), CollisionProfile::Trigger);
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Overlap);
+	CheckCameraOverlap(true);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Component->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	CheckCameraOverlap(false);
 	Transactions->Reset();
-	Durin::MarkObjectHierarchyAsGarbage(Component);
+	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 

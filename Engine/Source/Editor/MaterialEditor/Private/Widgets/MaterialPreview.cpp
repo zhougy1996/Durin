@@ -437,8 +437,8 @@ namespace Durin::MaterialEditor
 				}
 				SceneStatus.clear();
 				PreviewMesh->SetStaticMesh(Mesh);
-				PreviewMesh->SetWorldScale3D(FVector3(1.0));
-				PreviewMesh->SetWorldLocation(FVector3(0.0));
+				FTransform PreviewTransform;
+				PreviewTransform.Rotation = bWater ? FQuatConstants::Identity : PreviewRotation;
 				if (!bWater && WaterBed) WaterBed->SetStaticMesh(nullptr);
 				if (const auto Bounds = Mesh->GetLOD0LocalBounds())
 				{
@@ -453,11 +453,13 @@ namespace Durin::MaterialEditor
 						const double Top = Bounds->GetCenter().z + Extent.z;
 						const double SurfaceScale = 0.005 / std::max(Extent.z, 0.001);
 						const double BedScale = 0.1 / std::max(Extent.z, 0.001);
-						PreviewMesh->SetWorldScale3D({1.0, 1.0, SurfaceScale});
-						PreviewMesh->SetWorldLocation({0.0, 0.0, -Top * SurfaceScale});
+						PreviewTransform.Scale3D = {1.0, 1.0, SurfaceScale};
+						PreviewTransform.Translation.z = -Top * SurfaceScale;
 						WaterBed->SetStaticMesh(Mesh);
-						WaterBed->SetWorldScale3D({1.5, 1.5, BedScale});
-						WaterBed->SetWorldLocation({0.0, 0.0, -0.65 - Top * BedScale});
+						FTransform BedTransform = WaterBed->GetWorldTransform();
+						BedTransform.Scale3D = {1.5, 1.5, BedScale};
+						BedTransform.Translation = {0.0, 0.0, -0.65 - Top * BedScale};
+						WaterBed->SetWorldTransform(BedTransform);
 						for (uint32 Slot = 0; Slot < WaterBed->GetNumMaterials(); ++Slot)
 							WaterBed->SetMaterial(Slot, GetDefaultMaterial());
 					}
@@ -466,7 +468,7 @@ namespace Durin::MaterialEditor
 					bPostProcess ? Material->GetRenderProxy(PreviewFeatureLevel, PreviewQuality) : FMaterialRenderProxyRef{});
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
 					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? GetDefaultMaterial() : Material);
-				PreviewMesh->SetWorldRotation(bWater ? FQuatConstants::Identity : PreviewRotation);
+				PreviewMesh->SetWorldTransform(PreviewTransform);
 				CurrentMaterial = Material;
 				bPostProcessInput = bPostProcess;
 				bWaterInput = bWater;

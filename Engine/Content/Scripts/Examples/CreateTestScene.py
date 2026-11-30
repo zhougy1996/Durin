@@ -47,12 +47,11 @@ def create_test_scene():
         root(fill).set_editor_property("Intensity", 8.0)
         root(fill).set_editor_property("Range", 12.0)
 
-        # Struct reads are detached copies; assign nested changes back explicitly.
-        pose = root(camera).get_editor_property("RelativeTransform")
-        position = pose.Translation
-        position.z = 4.0
-        pose.Translation = position
-        root(camera).set_editor_property("RelativeTransform", pose)
+        # Property reads return a copy; write the edited location back to the component.
+        camera_root = root(camera)
+        location = camera_root.get_editor_property("RelativeLocation")
+        location.z = 4.0
+        camera_root.set_editor_property("RelativeLocation", location)
 
     print("Created six Actors with Example_* labels. Ctrl+Z undoes the scene; Ctrl+Y restores it.")
 

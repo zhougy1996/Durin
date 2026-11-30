@@ -31,6 +31,10 @@ namespace Durin::PropertyEditor
 		auto SetValue(const FLinearColor& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags) -> FPropertyAccess::Result override;
 
 	private:
+		auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
+			-> std::expected<bool, EPropertyWriteFailure> override;
+		template<typename TWrite>
+		auto PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write) -> std::expected<bool, EPropertyWriteFailure>;
 		auto FinishInteractiveChange() -> void override;
 		auto WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
 			FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;

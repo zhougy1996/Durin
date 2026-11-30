@@ -197,8 +197,14 @@ namespace Durin
 
 	auto DSceneComponent::SetRelativeLocation(const FVector3& InLocation) -> void
 	{
+		SetRelativeLocationAndRotation(InLocation, RelativeRotation);
+	}
+
+	auto DSceneComponent::SetRelativeLocationAndRotation(const FVector3& InLocation, const FQuat& InRotation) -> void
+	{
 		FTransform Transform = GetRelativeTransform();
 		Transform.Translation = InLocation;
+		Transform.Rotation = InRotation;
 		SetRelativeTransform(Transform);
 	}
 
@@ -209,9 +215,7 @@ namespace Durin
 
 	auto DSceneComponent::SetRelativeRotation(const FQuat& InRotation) -> void
 	{
-		FTransform Transform = GetRelativeTransform();
-		Transform.Rotation = InRotation;
-		SetRelativeTransform(Transform);
+		SetRelativeLocationAndRotation(RelativeLocation, InRotation);
 	}
 
 	auto DSceneComponent::GetRelativeScale3D() const -> const FVector3&

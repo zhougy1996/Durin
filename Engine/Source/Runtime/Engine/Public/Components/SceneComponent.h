@@ -60,6 +60,7 @@ namespace Durin
 
 		ENGINE_API auto GetRelativeLocation() const -> const FVector3&;
 		ENGINE_API auto SetRelativeLocation(const FVector3& InLocation) -> void;
+		ENGINE_API auto SetRelativeLocationAndRotation(const FVector3& InLocation, const FQuat& InRotation) -> void;
 
 		ENGINE_API auto GetRelativeRotation() const -> const FQuat&;
 		ENGINE_API auto SetRelativeRotation(const FQuat& InRotation) -> void;

@@ -161,11 +161,9 @@ with durin.ScopedEditorTransaction('Create camera and empty Actor'):
     assert actors.GetActorInfo(level, empty).RootComponent is None
     root = actors.GetActorInfo(level, camera).RootComponent
     assert isinstance(root, durin.types.Durin.DCameraComponent)
-    transform = root.get_editor_property('RelativeTransform')
-    position = transform.Translation
-    position.x = 125.0
-    transform.Translation = position
-    root.set_editor_property('RelativeTransform', transform)
+    location = root.get_editor_property('RelativeLocation')
+    location.x = 125.0
+    root.set_editor_property('RelativeLocation', location)
 assert 'ACameraActor: _TypeAlias = ' in durin.generate_stubs()
 )PY");
         auto* Empty = EditLevel->FindActorByName("PythonEmpty"); ASSERT_NE(Empty, nullptr);
@@ -267,11 +265,9 @@ with durin.ScopedEditorTransaction('Create and move preview Actor'):
     renamed = actors.RenameActor(level, builtins.preview, 'PreviewActorRenamed')
     assert renamed is True
     root = actors.GetActorInfo(level, builtins.preview).RootComponent
-    relative = root.get_editor_property('RelativeTransform')
-    translation = relative.Translation
-    translation.x += 100
-    relative.Translation = translation
-    root.set_editor_property('RelativeTransform', relative)
+    location = root.get_editor_property('RelativeLocation')
+    location.x += 100
+    root.set_editor_property('RelativeLocation', location)
     unchanged = actors.RenameActor(level, builtins.preview, 'PreviewActorRenamed')
     assert unchanged is True
 )");
@@ -713,11 +709,9 @@ else:
         Host->GetEditorSubsystem<DReflectionService>()->EditTarget = Component;
         Pass(R"(
 component = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
-pose = component.get_editor_property('RelativeTransform')
-translation = pose.Translation
-translation.x = 42
-pose.Translation = translation
-component.set_editor_property('RelativeTransform', pose)
+location = component.get_editor_property('RelativeLocation')
+location.x = 42
+component.set_editor_property('RelativeLocation', location)
 )");
         EXPECT_DOUBLE_EQ(Component->GetRelativeTransform().Translation.x, 42);
         EXPECT_DOUBLE_EQ(Component->GetWorldTransform().Translation.x, 42);
@@ -753,15 +747,14 @@ for bad_level, bad_type in ((None, types.DCameraComponent), (level, types.AActor
     else:
         raise AssertionError('invalid component query succeeded')
 properties = camera.list_editor_properties()
-assert properties['RelativeTransform'] == {'type': 'Durin::FTransform', 'writable': True}
+for name, value_type in (('RelativeLocation', 'Durin::FVector3'), ('RelativeRotation', 'Durin::FQuat'), ('RelativeScale3D', 'Durin::FVector3')):
+    assert properties[name] == {'type': value_type, 'writable': True}, properties[name]
 assert 'WorldTransform' not in properties
-pose = camera.get_editor_property('RelativeTransform')
-translation = pose.Translation
-translation.x = 42
-pose.Translation = translation
+location = camera.get_editor_property('RelativeLocation')
+location.x = 42
 with durin.ScopedEditorTransaction('Move camera component'):
-    camera.set_editor_property('RelativeTransform', pose)
-assert camera.get_editor_property('RelativeTransform').Translation.x == 42
+    camera.set_editor_property('RelativeLocation', location)
+assert camera.get_editor_property('RelativeLocation').x == 42
 )PY");
         EXPECT_DOUBLE_EQ(Camera->GetRelativeTransform().Translation.x, 42);
         ASSERT_EQ(Host->GetTransactor()->GetQueueLength(), 1u);
@@ -773,8 +766,8 @@ assert camera.get_editor_property('RelativeTransform').Translation.x == 42
         ActorPass(R"PY(
 actor = actors.GetAllLevelActors(level)[0]
 camera, = actors.GetComponents(level, actor, durin.types.Durin.DCameraComponent)
-assert camera.list_editor_properties()['RelativeTransform']['writable'] is False
-camera.get_editor_property('RelativeTransform')
+assert camera.list_editor_properties()['RelativeLocation']['writable'] is False
+camera.get_editor_property('RelativeLocation')
 )PY");
     }
     TEST_F(PythonReflectionTests, ClosedHostRejectsCachedPropertySetter)
