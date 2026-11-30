@@ -103,8 +103,8 @@ namespace Durin
 					View.UnconstrainedViewRect.Height = TimingHeight;
 					View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 					View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
-					const FSceneViewRenderRequest Request{Scene.get(), View, Target, false, {}};
-					ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, CommandList, Request));
+					const FSceneViewFamily Family(Scene.get(), View);
+					ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, CommandList, Family, Target));
 					for (uint32 Frame = 0;
 						Frame < WarmupFrames + MeasuredFrames;
 						++Frame)
@@ -113,7 +113,7 @@ namespace Durin
 						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
 						Renderer.BeginFrame_RenderThread(CommandList);
 						EXPECT_EQ(
-							Renderer.RenderView(CommandList, Request),
+							Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target).Result,
 							ERenderViewResult::Success);
 						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
 					}

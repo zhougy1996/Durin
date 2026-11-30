@@ -210,10 +210,15 @@ namespace
 					++GRenderFrameCounterRenderThread;
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 					Renderer->BeginFrame_RenderThread(Commands);
-					const FSceneViewRenderRequest Request{Engine->GetMainScene(), View, Target, false, {}, &Statistics};
-					const auto State = Renderer->PrepareViewResources(Commands, Request, Preparation).State;
+					FSceneViewFamily Family(Engine->GetMainScene(), View);
+					Family.bCollectStatistics = true;
+					const auto State = Renderer->PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
 					if (State == ERenderResourcePreparationState::Ready)
-						Result = Renderer->RenderView(Commands, Request);
+					{
+						const auto Outcome = Renderer->RenderViewFamily_RenderThread(Commands, Family, Target);
+						Result = Outcome.Result;
+						if (!Outcome.PerViewStatistics.empty()) Statistics = Outcome.PerViewStatistics.front();
+					}
 					else
 						Result = State == ERenderResourcePreparationState::Pending
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;

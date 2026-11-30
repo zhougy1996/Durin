@@ -92,7 +92,7 @@ namespace Durin
 					View.Settings.PostProcess.bEnableBloom = Bloom;
 					View.Settings.PostProcess.BloomResolution = BloomResolution;
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-					Renderer.PrepareViewResources(Commands, {Scene.get(), View, Output, false, {}}, Preparation);
+					Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Preparation);
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				});
@@ -116,7 +116,11 @@ namespace Durin
 					View.Settings.PostProcess.bEnableFXAA = FXAA;
 					View.Settings.PostProcess.bEnableBloom = Bloom;
 					View.Settings.PostProcess.BloomResolution = BloomResolution;
-					EXPECT_EQ(Renderer.RenderView(Commands, {Scene.get(), View, Output, false, {}, nullptr, Capture}), ERenderViewResult::Success);
+					FSceneViewFamily Family(Scene.get(), View);
+					Family.bCaptureGraph = Capture != nullptr;
+					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+					if (Capture && Outcome.GraphCapture) *Capture = *Outcome.GraphCapture;
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, *Pixels));
 					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				});

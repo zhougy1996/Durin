@@ -129,7 +129,7 @@ namespace Durin
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do {
 					++GRenderFrameCounterRenderThread;
-					Renderer.PrepareViewResources(Commands, {Scene.get(), View, Output, false, {}}, Preparation);
+					Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Preparation);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					std::this_thread::yield();
 				} while (Preparation.GetProgress().State == ERenderResourcePreparationState::Pending && std::chrono::steady_clock::now() < Deadline);
@@ -139,15 +139,19 @@ namespace Durin
 				EXPECT_GT(Prepared.BinaryLoadAttempts, Initial.BinaryLoadAttempts);
 				EXPECT_GT(Prepared.ComputePipelinesCreated, Initial.ComputePipelinesCreated);
 				EXPECT_EQ(Prepared.SourceCompileAttempts, Initial.SourceCompileAttempts);
-				FSceneViewStatistics Statistics;
-				EXPECT_EQ(Renderer.RenderView(Commands, {Scene.get(), View, Output, false, {}, &Statistics}), ERenderViewResult::Success);
+				FSceneViewFamily Family(Scene.get(), View);
+				Family.bCollectStatistics = true;
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
+				ASSERT_EQ(Outcome.Result, ERenderViewResult::Success);
+				ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
+				const auto& Statistics = Outcome.PerViewStatistics.front();
 				EXPECT_GT(Statistics.Summary.DrawCalls, 0u);
 				EXPECT_GT(Statistics.StaticMesh.DrawCalls, 0u);
 				EXPECT_GT(Statistics.SplineMesh.Primitives, 0u);
-				Renderer.PrepareViewResources(Commands, {Scene.get(), View, Output, false, {}}, Peer);
+				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Peer);
 				EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Ready);
 				Preparation.RequestCancel();
-				Renderer.PrepareViewResources(Commands, {Scene.get(), View, Output, false, {}}, Peer);
+				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Peer);
 				EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Ready);
 				const auto Drawn = GetMetalShaderCreationStatistics();
 				EXPECT_EQ(Drawn.FunctionsCreated, Prepared.FunctionsCreated);
@@ -160,7 +164,7 @@ namespace Durin
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, PreparedPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
-				EXPECT_EQ(Renderer.RenderView(Commands, {Scene.get(), View, Output, false, {}}), ERenderViewResult::Success);
+				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output).Result, ERenderViewResult::Success);
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, DemandPixels);

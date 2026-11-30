@@ -565,10 +565,10 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 			View.UnconstrainedViewRect.Width = 17;
 			View.UnconstrainedViewRect.Height = 17;
 			Renderer.BeginFrame_RenderThread(CommandList);
-			Renderer.PrepareViewResources(CommandList, {&Scene, View, Color, false, {}}, Preparation);
+			Renderer.PrepareViewFamilyResources(CommandList, Durin::FSceneViewFamily(&Scene, View), Color, Preparation);
 			Pending = Preparation.GetProgress().State == Durin::ERenderResourcePreparationState::Pending;
 			if (Pending) return;
-			if (Renderer.RenderView(CommandList, {&Scene, View, Color, false, {}})
+			if (Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Color).Result
 				!= Durin::ERenderViewResult::Success)
 			{
 				UploadResult->bSucceeded = false;

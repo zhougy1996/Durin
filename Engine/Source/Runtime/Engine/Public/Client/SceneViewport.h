@@ -18,7 +18,9 @@ namespace Durin
 	struct FSceneViewRenderOptions;
 	class FViewportClient;
 	class IRendererModule;
-	struct FSceneViewRenderRequest;
+	struct FSceneViewFamily;
+	struct FSceneViewFamilyResult;
+	class FRHITexture;
 	enum class ERenderViewResult : uint8;
 	class FSceneInterface;
 	class MWindow;
@@ -72,8 +74,8 @@ namespace Durin
 		// Explicit loading barrier; later streamed combinations use demand preparation.
 		auto RequestResourcePreparation() -> void { bResourcePreparationRequested = true; }
 		ENGINE_API auto GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation;
-		ENGINE_API auto RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-			FSceneViewRenderRequest Request) -> ERenderViewResult;
+		ENGINE_API auto RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
+			FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult;
 		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparations.front(); }
 		auto GetResourcePreparationProgress_RenderThread() const -> FRenderResourcePreparationProgress
 		{ return ResourcePreparations.front().GetProgress(); }

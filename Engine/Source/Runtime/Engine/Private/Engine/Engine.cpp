@@ -456,7 +456,8 @@ namespace Durin
 			Family.bPresentOutput = Window;
 			Family.bCollectStatistics = true;
 			Family.bCaptureGraph = Viewport->ConsumeRenderGraphCaptureRequest();
-			Family.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
+			FViewFamilyOutput Output;
+			Output.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
 				if (!Window) return Texture;
 				Commands.BeginDrawingViewport(WindowTarget, nullptr);
 				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
@@ -464,13 +465,15 @@ namespace Durin
 			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
 				return Viewport->GetViewPreparation_RenderThread(Index, Count);
 			};
-			Family.FinishOutput = [Viewport, WindowTarget, Window, Capture = Family.bCaptureGraph,
+			Output.FinishOutput = [Viewport, WindowTarget, Window, Capture = Family.bCaptureGraph,
 				Generation = Viewport->GetSceneGeneration(), Receipt = Viewport->GetOutputReceipt()](
 				FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 				const bool Success = Result.Result == ERenderViewResult::Success;
-				Viewport->PublishRenderStatistics_RenderThread(Success ? Result.Statistics.front() : FSceneViewStatistics{}, Success);
+				// The viewport displays statistics for the first (primary) view in the family.
+				const bool HasPrimaryViewStatistics = Success && !Result.PerViewStatistics.empty();
+				Viewport->PublishRenderStatistics_RenderThread(HasPrimaryViewStatistics ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, HasPrimaryViewStatistics);
 				if (Capture) Viewport->PublishRenderGraphCapture_RenderThread(
-					Success ? std::move(Result.Captures.front()) : nullptr, Success);
+					Success ? std::move(Result.GraphCapture) : nullptr, Success);
 				if (!Target)
 				{
 					if (Window) Commands.EndDrawingViewport(WindowTarget, false, false);
@@ -496,7 +499,7 @@ namespace Durin
 				}
 				EndDrawingViewportWithReceipts(Commands, WindowTarget, Success, {{Receipt, Generation}});
 			};
-			RendererModule->BeginRenderingViewFamily(std::move(Family));
+			RendererModule->BeginRenderingViewFamily(std::move(Family), std::move(Output));
 		};
 		SubmitViewport(MainSceneViewport, true);
 		for (const auto& Viewport : AuxiliarySceneViewports) SubmitViewport(Viewport, false);

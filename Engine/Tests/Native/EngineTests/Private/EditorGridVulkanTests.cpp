@@ -134,21 +134,21 @@ namespace Durin
 		}
 
 		auto PrepareValidationView(FRendererModule& Renderer, FRHICommandListImmediate& Commands,
-			const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation)
+			const FSceneViewFamily& Family, FRHITexture* Target, const FRenderResourcePreparation& Preparation)
 			-> ERenderResourcePreparationState
 		{
 			Renderer.BeginFrame_RenderThread(Commands);
 			const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 			const auto TelemetryBefore = GViewTelemetryCaptureCount;
 			const auto QueriesBefore = GPostProcessTimingQueries ? GPostProcessTimingQueries->size() : 0;
-			Renderer.PrepareViewResources(Commands, Request, Preparation);
+			Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation);
 			EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 			EXPECT_EQ(GViewTelemetryCaptureCount, TelemetryBefore);
 			if (GPostProcessTimingQueries) EXPECT_EQ(GPostProcessTimingQueries->size(), QueriesBefore);
 			return Preparation.GetProgress().State;
 		}
 
-		auto RenderPreparedView(FRendererModule& Renderer, const FSceneViewRenderRequest& Request,
+		auto RenderPreparedView(FRendererModule& Renderer, const FSceneViewFamily& Family, FRHITexture* Target,
 			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
 			const FRendererQualificationPolicy& Policy = {}) -> ERenderViewResult
 		{
@@ -156,7 +156,7 @@ namespace Durin
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				FScopedRendererQualificationPolicy Qualification(Policy);
-				const auto State = PrepareValidationView(Renderer, Commands, Request, Preparation);
+				const auto State = PrepareValidationView(Renderer, Commands, Family, Target, Preparation);
 				if (State == ERenderResourcePreparationState::Pending) return false;
 				if (State != ERenderResourcePreparationState::Ready)
 				{
@@ -164,7 +164,7 @@ namespace Durin
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;
 				}
-				Result = Renderer.RenderView(Commands, Request);
+				Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 				return true;
 			});
@@ -321,7 +321,7 @@ namespace Durin
 				}
 			);
 			FlushRenderingCommands();
-			EXPECT_EQ(RenderPreparedView(Renderer, {Scene, View, Target, false, {}},
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene, View), Target,
 				[&](FRHICommandListImmediate& Commands) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
 				}), ERenderViewResult::Success);
@@ -549,7 +549,7 @@ namespace Durin
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.bEnableFXAA = false;
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
-			EXPECT_EQ(RenderPreparedView(Renderer, {Scene.get(), View, Output, false, {}},
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View), Output,
 				[&](FRHICommandListImmediate& Cmd) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
 				}), ERenderViewResult::Success);
@@ -635,7 +635,7 @@ namespace Durin
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
 			FSceneViewRenderOptions Options;
 			Options.GBufferDebugMode = bGBufferDebug ? EGBufferDebugMode::Flags : EGBufferDebugMode::Disabled;
-			EXPECT_EQ(RenderPreparedView(Renderer, {Scene.get(), View, Output, false, Options},
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options), Output,
 				[&](FRHICommandListImmediate& Cmd) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
 				}, {.bEnableDeferredDirectional = bGBufferDebug}), ERenderViewResult::Success);
@@ -1482,7 +1482,7 @@ namespace Durin
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 				FScopedRendererQualificationPolicy Qualification({.bEnableDeferredDirectional = bGBufferDebug});
 				const auto State = PrepareValidationView(Renderer, Commands,
-					{Scene.get(), View, PreparationTarget, true, Options}, Preparation);
+					Durin::FSceneViewFamily(Scene.get(), View, Options, true), PreparationTarget, Preparation);
 				if (State == ERenderResourcePreparationState::Pending) return false;
 				if (State != ERenderResourcePreparationState::Ready)
 				{
@@ -1493,8 +1493,8 @@ namespace Durin
 				Commands.BeginDrawingViewport(Viewport, nullptr);
 				FTextureRHIRef BackBuffer = GDynamicRHI->RHIGetViewportBackBuffer(Viewport);
 				EXPECT_NE(BackBuffer, nullptr);
-				Result = BackBuffer ? Renderer.RenderView(Commands,
-					{Scene.get(), View, BackBuffer, true, Options}) : ERenderViewResult::InvalidOutput;
+				Result = BackBuffer ? Renderer.RenderViewFamily_RenderThread(Commands,
+					Durin::FSceneViewFamily(Scene.get(), View, Options, true), BackBuffer).Result : ERenderViewResult::InvalidOutput;
 				Commands.EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
 				return true;
 			});

@@ -639,7 +639,7 @@ namespace
 		Durin::FMatrix RenderedClip{1.0};
 		uint32 PrepareCount = 0;
 		uint32 RenderCount = 0;
-		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture&) -> Durin::FSceneViewFamilyResult override
+		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
 		{
 			const auto& View = Family.GetViews().front();
 			if (Family.GetViewPreparation)
@@ -3546,26 +3546,25 @@ TEST(FRendererSceneContractTests, ViewportPreparationNeverBlocksInteractiveRende
     Viewport->RequestResourcePreparation();
     EnqueueRenderCommand("RecheckViewportPreparation", [&](FRHICommandListImmediate& Commands) {
         FTestViewStateRenderer Renderer;
-        FSceneViewRenderRequest Request;
+        FSceneViewInitOptions View;
         auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Viewport", 128, 64, EPixelFormat::RGBA16_FLOAT));
-        Request.OutputTarget = Output.GetReference();
-        Request.ViewInitOptions.UnconstrainedViewRect = {0, 0, 64, 64};
+        View.UnconstrainedViewRect = {0, 0, 64, 64};
         const FMatrix CaptureClip = Math::TranslationMatrix(FVector3(4.0, 2.0, 1.0));
-        Request.ViewInitOptions.ViewProjectionMatrixOverride = CaptureClip;
-        EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
-        Request.ViewInitOptions.UnconstrainedViewRect.Width = 128;
-        EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
+        View.ViewProjectionMatrixOverride = CaptureClip;
+        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
+        View.UnconstrainedViewRect.Width = 128;
+        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
         EXPECT_EQ(Renderer.PrepareCount, 1u);
         EXPECT_EQ(Renderer.RenderCount, 2u);
         EXPECT_EQ(Renderer.PreparedClip, CaptureClip);
         EXPECT_EQ(Renderer.RenderedClip, CaptureClip);
-        Request.ViewInitOptions.UnconstrainedViewRect.Width = 64;
-        EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
+        View.UnconstrainedViewRect.Width = 64;
+        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
         EXPECT_EQ(Renderer.RenderCount, 3u);
         Viewport->RequestResourcePreparation();
-        Request.ViewInitOptions.UnconstrainedViewRect.Width = 128;
-        EXPECT_EQ(Viewport->RenderView_RenderThread(Renderer, Commands, Request), ERenderViewResult::Success);
+        View.UnconstrainedViewRect.Width = 128;
+        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
         EXPECT_EQ(Renderer.PrepareCount, 2u);
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Pending);
     });

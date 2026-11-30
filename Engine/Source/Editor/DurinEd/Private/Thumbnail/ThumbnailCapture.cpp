@@ -363,10 +363,10 @@ namespace Durin
 				else if (!bPending)
 				{
 					CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-					const FSceneViewRenderRequest Request{Scene, View, RenderTarget, false, Options};
-					const auto Progress = Renderer->PrepareViewResources(CommandList, Request, Preparation);
+					const FSceneViewFamily Family(Scene, View, Options);
+					const auto Progress = Renderer->PrepareViewFamilyResources(CommandList, Family, RenderTarget, Preparation);
 					ERenderViewResult RenderResult = Progress.State == ERenderResourcePreparationState::Ready
-						? Renderer->RenderView(CommandList, Request)
+						? Renderer->RenderViewFamily_RenderThread(CommandList, Family, RenderTarget).Result
 						: Progress.State == ERenderResourcePreparationState::Pending
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
 					if (Progress.State == ERenderResourcePreparationState::Failed && Options.Environment)

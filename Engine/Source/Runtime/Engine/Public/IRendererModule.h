@@ -32,32 +32,28 @@ namespace Durin
 
 	using FViewPreparationProvider = std::function<FRenderResourcePreparation(size_t, const FSceneView&)>;
 
-	struct FSceneViewRenderRequest
-	{
-		FSceneInterface* Scene = nullptr;
-		FSceneViewInitOptions ViewInitOptions;
-		FRHITexture* OutputTarget = nullptr;
-		bool bPresentOutput = false;
-		FSceneViewRenderOptions Options;
-		FSceneViewStatistics* Statistics = nullptr;
-		FRDGCapture* Capture = nullptr;
-		FViewPreparationProvider GetViewPreparation;
-	};
-
 	struct FSceneViewFamilyResult
 	{
 		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
-		std::vector<FSceneViewStatistics> Statistics;
-		std::vector<std::shared_ptr<FRDGCapture>> Captures;
+		// Indexed in family view order when statistics are requested.
+		std::vector<FSceneViewStatistics> PerViewStatistics;
+		std::shared_ptr<const FRDGCapture> GraphCapture;
 	};
 
 	ENGINE_API auto AddSceneView(FSceneViewInitOptions InitOptions) -> void;
+
+	struct FViewFamilyOutput
+	{
+		// Output owner acquires and releases the target exactly once on the render thread.
+		std::function<FTextureRHIRef(FRHICommandListImmediate&)> AcquireOutput;
+		std::function<void(FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult)> FinishOutput;
+	};
 
 	// Moved into the render queue. Scene destruction is ordered behind submitted families.
 	struct FSceneViewFamily
 	{
 		FSceneViewFamily() = default;
-		ENGINE_API explicit FSceneViewFamily(const FSceneViewRenderRequest& Request);
+		ENGINE_API FSceneViewFamily(FSceneInterface* InScene, FSceneViewInitOptions View, FSceneViewRenderOptions InOptions = {}, bool bPresent = false);
 		FSceneInterface* Scene = nullptr;
 		// Each view submits its UnconstrainedViewRect in output pixels. A zero rectangle
 		// on a singleton selects the entire acquired output. InitViews computes ViewRect.
@@ -67,9 +63,6 @@ namespace Durin
 		bool bPresentOutput = false;
 		bool bCollectStatistics = false;
 		bool bCaptureGraph = false;
-		// Output owner acquires and releases the target exactly once on the render thread.
-		std::function<FTextureRHIRef(FRHICommandListImmediate&)> AcquireOutput;
-		std::function<void(FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult)> FinishOutput;
 		FViewPreparationProvider GetViewPreparation;
 
 	private:
@@ -82,7 +75,7 @@ namespace Durin
 	{
 	public:
 		// Game thread submission. Completion is delivered on the render thread.
-		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family) -> void;
+		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void;
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }
 		virtual auto SetPreparationSettings(const FRendererPreparationSettings&) -> bool { return false; }
@@ -104,19 +97,13 @@ namespace Durin
 		virtual auto InvalidateAllViewStates() -> void = 0;
 		// Pump on the render thread with the actual upcoming scene/view/output.
 		// Pending never joins PSOs or draws; callers retain the handle through activation.
-		ENGINE_API auto PrepareViewResources(FRHICommandListImmediate& CommandList,
-			const FSceneViewRenderRequest& Request, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress;
 		virtual auto PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
 			const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
 		{ Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed); return Preparation.GetProgress(); }
-		// Draw ready components and selected feature fallbacks. Capture owners first
-		// wait through PrepareViewResources; Capture requests a graph snapshot only.
-		ENGINE_API auto RenderView(FRHICommandListImmediate& CommandList,
-			const FSceneViewRenderRequest& Request) -> ERenderViewResult;
-	protected:
+		// Synchronous draw into the supplied target inside the current render-thread frame.
 		virtual auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
-			const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult = 0;
+			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult = 0;
 	private:
-		auto SubmitFamily_RenderThread(FRHICommandListImmediate& Commands, FSceneViewFamily& Family) -> void;
+		auto SubmitFamily_RenderThread(FRHICommandListImmediate& Commands, const FSceneViewFamily& Family, const FViewFamilyOutput& Output) -> void;
 	};
 }

@@ -163,12 +163,12 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 					std::vector<int64> Samples;
 					for (int32 Sample = -30; Sample < 120; ++Sample)
 					{
-						if (Sample == -30) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, Commands, {RedWorld.Get(), View, Target, false, {}}));
+						if (Sample == -30) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target));
 						++GRenderFrameCounterRenderThread;
 						GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 						Renderer.BeginFrame_RenderThread(Commands);
 						const auto Begin = std::chrono::steady_clock::now();
-						const auto Result = Renderer.RenderView(Commands, {RedWorld.Get(), View, Target, false, {}});
+						const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target).Result;
 						const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Begin).count();
 						EXPECT_EQ(Result, ERenderViewResult::Success);
 						GDynamicRHI->RHIEndFrame_RenderThread(Commands);

@@ -203,11 +203,11 @@ namespace Durin
 					View.UnconstrainedViewRect.Width = CaptureSize; View.UnconstrainedViewRect.Height = CaptureSize;
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, {Life.Scene->Get(), View, Life.Target, false, {}}));
+					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target));
 					++GRenderFrameCounterRenderThread;
 					GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
 					Life.Renderer.BeginFrame_RenderThread(Cmd);
-					EXPECT_EQ(Life.Renderer.RenderView(Cmd, {Life.Scene->Get(), View, Life.Target, false, {}}), ERenderViewResult::Success);
+					EXPECT_EQ(Life.Renderer.RenderViewFamily_RenderThread(Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target).Result, ERenderViewResult::Success);
 					GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
 					RenderTimes[1] = VulkanCreationTimestamp();
 					Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);

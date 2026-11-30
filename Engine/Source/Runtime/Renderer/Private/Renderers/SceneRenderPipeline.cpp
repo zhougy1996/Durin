@@ -250,7 +250,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			auto* Statistics = Family.bCollectStatistics ? &Result.Statistics[Index] : nullptr;
+			auto* Statistics = Family.bCollectStatistics ? &Result.PerViewStatistics[Index] : nullptr;
 			const auto Handle = !PreparationRequests && Family.GetViewPreparation
 				? Family.GetViewPreparation(Index, View) : FRenderResourcePreparation{};
 			std::vector<std::shared_ptr<FPipelineState>> ViewRequests;
@@ -280,7 +280,7 @@ namespace Durin
 	{
 		FPreparedShaderMapScope ShaderScope(true);
 		FSceneViewFamilyResult Result;
-		if (Family.bCollectStatistics) Result.Statistics.resize(Views.size());
+		if (Family.bCollectStatistics) Result.PerViewStatistics.resize(Views.size());
 		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
 		FHistoryCandidates Histories;
 		const auto Initialized = InitViews(Commands, Result, Histories);
@@ -292,11 +292,11 @@ namespace Durin
 		const bool Executed = ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
 		for (const auto& View : Views)
 			if (View.Resolved.GPUSceneDynamicContext) View.Resolved.GPUSceneDynamicContext->RegisterGraphUse(Graph);
-		if (Capture) Result.Captures.assign(Views.size(), Capture);
+		Result.GraphCapture = std::move(Capture);
 		if (!Executed)
 		{
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
-			Result.Statistics.clear();
+			Result.PerViewStatistics.clear();
 			return Result;
 		}
 		FinishViews(Graph, Result, Commands.GetNumRecordedDrawCommands() - DrawsBefore);
@@ -309,16 +309,16 @@ namespace Durin
 		{
 			const auto Scope = Views[Index].Logical.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
 			const auto Outcome = FinishSubmission(Views[Index], Graph,
-				Family.bCollectStatistics ? &Result.Statistics[Index] : nullptr, Scope);
+				Family.bCollectStatistics ? &Result.PerViewStatistics[Index] : nullptr, Scope);
 			if (Outcome != ERenderViewResult::Success)
 			{
 				Result.Result = Outcome;
-				Result.Statistics.clear();
+				Result.PerViewStatistics.clear();
 				return;
 			}
 		}
 		if (Family.bCollectStatistics && Views.size() == 1)
-			Result.Statistics.front().Summary.DrawCalls = RecordedDraws;
+			Result.PerViewStatistics.front().Summary.DrawCalls = RecordedDraws;
 		Result.Result = ERenderViewResult::Success;
 	}
 

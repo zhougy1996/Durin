@@ -1656,7 +1656,9 @@ namespace
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
                 const auto PreparationStart = std::chrono::steady_clock::now();
-				Renderer.PrepareViewResources(Commands, {&Scene, View, Target, false, Options}, Preparation);
+				FSceneViewFamily Family(&Scene, View, Options);
+				Family.bCollectStatistics = Statistics != nullptr;
+				Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation);
                 if (PreparationNanoseconds) *PreparationNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now() - PreparationStart).count());
 				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
@@ -1668,8 +1670,9 @@ namespace
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				const auto RecordingStart = std::chrono::steady_clock::now();
-				Result = Renderer.RenderView(Commands,
-					{&Scene, View, Target, false, Options, Statistics});
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				Result = Outcome.Result;
+				if (Statistics) *Statistics = Outcome.PerViewStatistics.empty() ? FSceneViewStatistics{} : Outcome.PerViewStatistics.front();
 				if (RecordingNanoseconds) *RecordingNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 					std::chrono::steady_clock::now() - RecordingStart).count());
 				ASSERT_NE(Result, ERenderViewResult::RendererResourcesPending)
@@ -2579,7 +2582,7 @@ TEST(FMaterialAnimationVulkanTests, CachedCommandsInvalidateResourceChangesAndRe
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
 				FGeometryQualificationFrame FrameScope(Commands);
-				const auto Result = Renderer.RenderView(Commands, {&*Owner, View, Target, false, {}});
+				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&*Owner, View), Target).Result;
 				SetViewRenderTelemetrySink(nullptr);
 				ASSERT_EQ(Result, ERenderViewResult::Success);
 				ReadGeometryTexture(Commands, Target, Pixels[Frame]);
@@ -2732,7 +2735,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 				if (Frame == 0) First = Prepared;
 				else for (size_t Draw = 0; Draw < First.Opaque.size(); ++Draw)
 					EXPECT_EQ(First.Opaque[Draw].Command, Prepared.Opaque[Draw].Command);
-				ASSERT_EQ(Renderer.RenderView(Commands, {&*Owner, View, Target, false, {}}), ERenderViewResult::Success);
+				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&*Owner, View), Target).Result, ERenderViewResult::Success);
 				ReadGeometryTexture(Commands, Target, Pixels[Frame]);
 			}
 			ASSERT_EQ(Pixels[0].size(), 192u * 108u * 4u);
@@ -3668,7 +3671,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 				Sink = &Observation;
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value; });
 				FGeometryQualificationFrame FrameScope(Commands);
-				const auto Result = Renderer.RenderView(Commands, {Scene, View, Target, false, {}});
+				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Target).Result;
 				SetViewRenderTelemetrySink(nullptr); Sink = nullptr;
 				EXPECT_EQ(Result == ERenderViewResult::Success, bExpectedSuccess);
 				if (Result == ERenderViewResult::Success) ReadGeometryTexture(Commands, Target, Pixels);
@@ -3742,7 +3745,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 								| ETextureCreateFlags::ShaderResource
 								| ETextureCreateFlags::SourceCopy));
 					FGeometryQualificationFrame FrameScope(Commands);
-					ASSERT_EQ(Renderer.RenderView(Commands, {I == 0 ? RedWorld.Get() : GreenWorld.Get(), View, Target, false, {}}), ERenderViewResult::Success);
+					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View), Target).Result, ERenderViewResult::Success);
 					ReadGeometryTexture(Commands, Target, ForwardPixels[I]);
 				}
 				size_t RedDominant = 0, GreenDominant = 0;
@@ -3787,7 +3790,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 						ReadGeometryTexture(LocalCommands, Depth, *ShadowCapture, true);
 					});
 					FGeometryQualificationFrame FrameScope(Commands);
-					ASSERT_EQ(Renderer.RenderView(Commands, {I == 0 ? RedWorld.Get() : GreenWorld.Get(), View, Target, false, {}}), ERenderViewResult::Success);
+					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View), Target).Result, ERenderViewResult::Success);
 					SetGBufferCaptureSink(nullptr);
 					SetShadowDepthCaptureSink(nullptr);
 					SetViewRenderTelemetrySink(nullptr);
@@ -3837,7 +3840,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 					ReadGeometryTexture(LocalCommands, Depth, *ShadowCapture, true);
 				});
 				FGeometryQualificationFrame FrameScope(Commands);
-				ASSERT_EQ(Renderer.RenderView(Commands, {GreenWorld.Get(), View, Target, false, {}}), ERenderViewResult::Success);
+				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(GreenWorld.Get(), View), Target).Result, ERenderViewResult::Success);
 				SetShadowDepthCaptureSink(nullptr);
 				ShadowCapture = nullptr;
 				size_t Covered = 0;
@@ -5544,7 +5547,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 				FRHITextureCreateDesc::Create2D("PreparationConfigCoverage", 64, 64, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 			ASSERT_TRUE(ConfigTarget);
-			Renderer.PrepareViewResources(Commands, {LowScene.get(), ConfigView, ConfigTarget}, ViewPreparation);
+			Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(LowScene.get(), ConfigView), ConfigTarget, ViewPreparation);
 		});
 		FlushRenderingCommands();
 		if (ViewPreparation.GetProgress().State != ERenderResourcePreparationState::Pending) break;
@@ -5615,7 +5618,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		FGeometryQualificationFrame Frame(Commands);
-		EXPECT_EQ(Renderer.RenderView(Commands, {LowScene.get(), ConfigView, ConfigTarget}), ERenderViewResult::RendererResourcesUnavailable);
+		EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(LowScene.get(), ConfigView), ConfigTarget).Result, ERenderViewResult::RendererResourcesUnavailable);
 		FHitProxyRenderRequest Picking;
 		Picking.View = MakeGeometryTestView(ConfigView);
 		EXPECT_FALSE(Renderer.RenderHitProxies(Commands, LowScene.get(), Picking));

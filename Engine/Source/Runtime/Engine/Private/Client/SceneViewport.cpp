@@ -25,13 +25,13 @@ namespace Durin
 	{
 		bRenderFailed = Result != ERenderViewResult::Success && Result != ERenderViewResult::RendererResourcesPending;
 	}
-	auto FSceneViewport::RenderView_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-		FSceneViewRenderRequest Request) -> ERenderViewResult
+	auto FSceneViewport::RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
+		FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult
 	{
-		Request.GetViewPreparation = [this](size_t Index, const FSceneView&) {
-			return GetViewPreparation_RenderThread(Index, 1);
+		Family.GetViewPreparation = [this, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
+			return GetViewPreparation_RenderThread(Index, Count);
 		};
-		return Renderer.RenderView(Commands, Request);
+		return Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 	}
 
 	auto FSceneViewport::GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation

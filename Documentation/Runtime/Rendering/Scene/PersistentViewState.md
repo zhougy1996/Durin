@@ -22,7 +22,7 @@ unchanged stateless path.
 
 One owner represents one logical stream. Main and auxiliary
 `FSceneViewport`s each own a separate token. Thumbnails, picking helpers,
-preview renderers, qualification fixtures, and other direct `RenderView`
+preview renderers, qualification fixtures, and other direct `RenderViewFamily_RenderThread`
 callers remain stateless unless they explicitly create and retain an owner.
 
 Engine shutdown releases viewport owners before the Renderer module is

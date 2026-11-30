@@ -41,9 +41,10 @@ namespace Durin
 		RENDERER_API auto PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
 			const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress override;
 
+		RENDERER_API auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
+			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult override;
+
 	private:
-		auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
-			const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult override;
 		static auto ReleaseViewState(FSceneViewStateId Id) -> void;
 
 		std::unique_ptr<FSceneRenderingService> RenderingService;

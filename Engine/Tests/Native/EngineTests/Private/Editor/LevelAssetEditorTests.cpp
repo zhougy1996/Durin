@@ -211,7 +211,7 @@ namespace
 		auto CreateViewState() -> FSceneViewStateOwner override { return {}; }
 		auto InvalidateViewState(FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
-		auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily&, FRHITexture&) -> FSceneViewFamilyResult override { return {.Result = ERenderViewResult::Success}; }
+		auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily&, FRHITexture*) -> FSceneViewFamilyResult override { return {.Result = ERenderViewResult::Success}; }
 	};
 
 	class FLevelMapLifecycleTests : public testing::Test

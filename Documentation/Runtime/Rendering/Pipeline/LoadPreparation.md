@@ -29,7 +29,7 @@ failure remains with its resource owner rather than changing asset-load success.
 ## Scene resource readiness
 
 `FRenderResourcePreparation` is a caller-owned request handle for one actual
-scene/view/output/options configuration. Pump `IRendererModule::PrepareViewResources`
+scene/view/output/options configuration. Pump `IRendererModule::PrepareViewFamilyResources`
 on the render thread while resource descriptions need resolution. Preserve that
 configuration through use; create a new request for changed coverage.
 
@@ -95,7 +95,7 @@ Screenshots, thumbnails and deterministic tests own the stricter policy: retain
 the request and postpone drawing/readback until Ready. Handle Failed, Canceled
 and Stale explicitly. Component gates use `IsReadyForProxyCreation`, not overall
 `IsPSOPrecaching`, because unrelated optional PSOs must not delay capture.
-There is no global strict mode in `FSceneViewRenderRequest`. Once an image
+There is no global strict mode in `FSceneViewFamily`. Once an image
 renderer has submitted valid drawing and readback, native PSO dependencies belong
 to that submission; a Pending observation must not restart capture. Missing CPU
 resources or an absent output can still defer submission.

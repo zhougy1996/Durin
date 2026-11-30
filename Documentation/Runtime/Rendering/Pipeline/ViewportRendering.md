@@ -28,8 +28,8 @@ The renderer's `BeginFrame_RenderThread` runs inside the active RHI frame before
 views, even when no scene requires an update. It advances shared retirement and
 preparation maintenance as well as world-driven sky work.
 
-The game thread moves a populated `FSceneViewFamily` into
-`IRendererModule::BeginRenderingViewFamily`. Its views share a scene, render
+The game thread submits a populated `FSceneViewFamily` and a separate `FViewFamilyOutput` to
+`IRendererModule::BeginRenderingViewFamily`. The submission owns the render-thread output acquisition and completion callbacks. The views share a scene, render
 options and output. `AddSceneView` constructs a view in the destination family from
 `FSceneViewInitOptions`. Supply the camera's world-space location, view and
 projection matrices, persistent view state and `UnconstrainedViewRect` in output
@@ -40,8 +40,7 @@ disjoint. Persistent view identities must be distinct.
 A viewport client can implement `CalcSceneViewFamily` to supply split views.
 For a single view, the engine binds initialization options to the destination family and viewport state. The client fills the camera through `CalcSceneViewInitOptions`, or the engine fills it from the active camera.
 
-Synchronous `RenderView` and `PrepareViewResources` take the same camera initialization options.
-Each call binds them to a single-view family. A capture can set `ViewProjectionMatrixOverride`
+Synchronous drawing and resource preparation take the same `FSceneViewFamily` and caller-supplied output texture. A single camera constructs a family from its scene and view initialization options. A capture can set `ViewProjectionMatrixOverride`
 when it supplies its own world-to-clip transform. During viewport rendering, `InitViews` asks the viewport for each view’s preparation handle after validating the full layout. It warms pending resources on that view’s `FViewInfo`, using the shared output and its assigned rectangle.
 
 The render thread acquires the output once and executes one RDG for the family.
@@ -59,12 +58,13 @@ All views must finish scene color successfully before any pass writes the shared
 output. A scene-color failure preserves the previous output pixels.
 
 The output owner receives one completion and the requested statistics in view
-order. Each capture entry references the same family graph. Split-view pass
+order in `PerViewStatistics`. The viewport publishes statistics for the first (primary) view.
+A requested `GraphCapture` describes the whole family, including all split views. Split-view pass
 names carry a view index. The viewport diagnostics panel displays the first
 view. Window presentation and its receipt follow completion. Scene lifetime must extend through queued rendering.
 
-Strict captures can pump `PrepareViewResources` until ready before calling
-`RenderView` on the render thread. Interactive viewports can pump a requested
+Strict captures can pump `PrepareViewFamilyResources` until ready before calling
+`RenderViewFamily_RenderThread` on the render thread. Interactive viewports can pump a requested
 preparation and still draw available components in that frame.
 
 ## Ownership
@@ -424,7 +424,7 @@ geometric complexity. Failed or incomplete renders do not publish partial
 statistics.
 
 Engine render commands capture the exact `FSceneViewport` whose output they
-render and publish a coherent latest-only snapshot after `RenderView` returns.
+render and publish a coherent latest-only snapshot after `RenderViewFamily_RenderThread` returns.
 The snapshot carries an availability flag and revision and is synchronized for
 render-thread publication and UI-thread reads without flushing render commands.
 Main, window-backed, and auxiliary viewports own independent snapshots; camera

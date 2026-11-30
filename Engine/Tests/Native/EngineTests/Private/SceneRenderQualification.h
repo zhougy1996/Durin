@@ -375,7 +375,7 @@ namespace Durin
 					if (Prepare)
 					{
 						const auto DrawsBefore = CommandList.GetNumRecordedDrawCommands();
-						Renderer.PrepareViewResources(CommandList, {Scene, View, Output, false, Options}, Preparation);
+						Renderer.PrepareViewFamilyResources(CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output, Preparation);
 						EXPECT_EQ(CommandList.GetNumRecordedDrawCommands(), DrawsBefore);
 						const auto State = Preparation.GetProgress().State;
 						if (bDeliberatelyPending) EXPECT_EQ(State, ERenderResourcePreparationState::Pending);
@@ -396,7 +396,7 @@ namespace Durin
 						CommandList.BlockUntilGPUIdle();
 						FrameStart = std::chrono::steady_clock::now();
 					}
-					*Result = Renderer.RenderView(CommandList, {Scene, View, Output, false, Options});
+					*Result = Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output).Result;
 					if (bOverrideDuringRecording)
 					{
 						EXPECT_NE(GRecordingQualificationOverride, nullptr);
@@ -525,11 +525,11 @@ namespace Durin
 							FScopedRendererQualificationPolicy Qualification({
 								.bForceFragmentVolumetricCloud = bForceFragment});
 							Renderer.BeginFrame_RenderThread(CommandList);
-							const FSceneViewRenderRequest Request{Scene, View, BackBuffer, true, {}};
-							Renderer.PrepareViewResources(CommandList, Request, Preparation);
+							const FSceneViewFamily Family(Scene, View, {}, true);
+							Renderer.PrepareViewFamilyResources(CommandList, Family, BackBuffer, Preparation);
 							const auto State = Preparation.GetProgress().State;
 							*Result = State == ERenderResourcePreparationState::Pending ? ERenderViewResult::RendererResourcesPending
-								: State == ERenderResourcePreparationState::Ready ? Renderer.RenderView(CommandList, Request)
+								: State == ERenderResourcePreparationState::Ready ? Renderer.RenderViewFamily_RenderThread(CommandList, Family, BackBuffer).Result
 								: ERenderViewResult::RendererResourcesUnavailable;
 						}
 						if (*Result != ERenderViewResult::Success && BackBuffer)

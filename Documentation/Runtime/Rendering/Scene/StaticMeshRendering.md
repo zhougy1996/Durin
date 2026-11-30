@@ -344,7 +344,7 @@ failed shader, pipeline, sampler, or incomplete command remains attributable to
 its rejection phase. Opaque/Masked input and final state-group counts plus
 pipeline, material, vertex-factory, and geometry transitions describe the effective
 ordering. Renderer emits one immutable `FViewRenderTelemetry` value through the
-development telemetry-snapshot sink for every `RenderView` invocation; it retains
+development telemetry-snapshot sink for every `RenderViewFamily_RenderThread` invocation; it retains
 no view, target-size, or temporal telemetry cache.
 
 Opaque and Masked execute first after deterministic value-based grouping. Their

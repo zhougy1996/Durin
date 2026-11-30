@@ -283,7 +283,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				FRHITextureCreateDesc::Create2D("DisjointViewCacheChurn", Extent, Extent, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 			for (const auto& View : Views)
-				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, {Scene.Get(), View, Target, false, Options}));
+				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(Scene.Get(), View, Options), Target));
 		});
 		FlushRenderingCommands();
 		if (HasFatalFailure()) return;
@@ -310,7 +310,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				Renderer.BeginFrame_RenderThread(Commands);
 				const auto Start = FSampleClock::now();
-				const auto Result = Renderer.RenderView(Commands, {Scene.Get(), Views[View], Target, false, Options});
+				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.Get(), Views[View], Options), Target).Result;
 				Frame.RenderView = SampleNanoseconds(FSampleClock::now() - Start);
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				Frame.RTFrame = SampleNanoseconds(FSampleClock::now() - RTStart);

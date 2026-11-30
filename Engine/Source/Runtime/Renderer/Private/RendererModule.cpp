@@ -276,6 +276,7 @@ namespace Durin
 	auto FRendererModule::PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
 		const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
 	{
+		if (!Preparation.NeedsPreparation()) return Preparation.GetProgress();
 		if (!RenderingService)
 		{
 			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
@@ -286,10 +287,11 @@ namespace Durin
 	}
 
 	auto FRendererModule::RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
-		const FSceneViewFamily& Family, FRHITexture& Output) -> FSceneViewFamilyResult
+		const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult
 	{
-		if (Family.GetViews().empty() || Output.GetNumSamples() != 1) return {};
-		return FSceneRenderer(*RenderingService, Family, Output).ExecuteFamily(Commands);
+		CheckRenderingThread();
+		if (!Output || Family.GetViews().empty() || Output->GetNumSamples() != 1) return {};
+		return FSceneRenderer(*RenderingService, Family, *Output).ExecuteFamily(Commands);
 	}
 
 	IMPLEMENT_MODULE(FRendererModule, Renderer)

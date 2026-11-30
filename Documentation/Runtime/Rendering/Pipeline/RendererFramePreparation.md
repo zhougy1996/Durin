@@ -11,14 +11,11 @@ and the allocator. `FScene` owns its mesh draw command storage and retained mesh
 preparation data through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,
-depth, GBuffer and output handles. The synchronous render-thread
-`RenderView` entry wraps its request in a one-view family. Both queued and
-synchronous submissions acquire the output and invoke the family renderer.
+depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
 `InitViews` runs each view's preparation callback, resolves its resources and
 begins its temporal transaction. The renderer then builds one graph in stages
 across those same views and executes it once. After execution, `FinishViews`
-reads each completion and collects per-view statistics. The submission passes
-the family result to the output callback. Each `FViewInfo` inherits `FSceneView`
+reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.
 Synchronous rendering, resource preparation and split-screen clients add their
 views with `FSceneViewInitOptions`. The options carry camera transforms and drawing settings along with the

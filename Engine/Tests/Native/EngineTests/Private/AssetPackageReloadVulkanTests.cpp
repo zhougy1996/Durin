@@ -204,10 +204,10 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				auto View = MakeSceneCloudView(96, 64);
-				const auto Progress = Renderer.PrepareViewResources(Commands, {Scene, View, Output, false, {}}, Preparation);
+				const auto Progress = Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene, View), Output, Preparation);
 				if (Progress.State == ERenderResourcePreparationState::Ready)
 				{
-					Result = Renderer.RenderView(Commands, {Scene, View, Output, false, {}});
+					Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Output).Result;
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					if (Result == ERenderViewResult::Success)
 						EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));

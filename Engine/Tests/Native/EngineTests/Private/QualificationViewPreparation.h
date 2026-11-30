@@ -28,12 +28,12 @@ namespace Durin::Tests
 	}
 
 	inline auto PrepareQualificationView(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-		const FSceneViewRenderRequest& Request) -> bool
+		const FSceneViewFamily& Family, FRHITexture* Target) -> bool
 	{
 		const auto Preparation = FRenderResourcePreparation::Create();
 		return WaitForQualificationResources(Commands, [&] {
 			Renderer.BeginFrame_RenderThread(Commands);
-			return Renderer.PrepareViewResources(Commands, Request, Preparation).State;
+			return Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
 		});
 	}
 }

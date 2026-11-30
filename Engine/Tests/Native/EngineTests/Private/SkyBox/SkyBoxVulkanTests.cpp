@@ -90,14 +90,18 @@ namespace
 			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
 				FSkyValidationFrame Frame(Commands);
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-				Renderer.PrepareViewResources(Commands, {&Scene, View, Color, false, Options}, Preparation);
+				FSceneViewFamily Family(&Scene, View, Options);
+				Family.bCollectStatistics = Statistics != nullptr;
+				Renderer.PrepareViewFamilyResources(Commands, Family, Color, Preparation);
 				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 				const auto State = Preparation.GetProgress().State;
 				if (State == ERenderResourcePreparationState::Pending) return;
 				if (State != ERenderResourcePreparationState::Ready)
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				if (bCaptureTelemetry) SetViewRenderTelemetrySink(CaptureHybridSkyTelemetry);
-				Result = Renderer.RenderView(Commands, {&Scene, View, Color, false, Options, Statistics});
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Color);
+				Result = Outcome.Result;
+				if (Statistics) *Statistics = Outcome.PerViewStatistics.empty() ? FSceneViewStatistics{} : Outcome.PerViewStatistics.front();
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 			});
 			FlushRenderingCommands();
@@ -350,7 +354,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		Durin::ERenderViewResult MissingEnvironmentResult =
 			Durin::ERenderViewResult::Success;
 		Durin::FSceneViewStatistics FirstViewStatistics;
-		Durin::FSceneViewStatistics InvalidViewStatistics;
 		bool bCapturedFirstViewStatistics = false;
 		bool bTypedHistoryCandidateCommitted = false;
 		bool bTypedHistoryAbortRetainedCommitted = false;
@@ -541,7 +544,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			}
 			// A queued singleton resolves its implicit rectangle and matches synchronous RenderView.
 			size_t Acquires = 0, Prepares = 0, Finishes = 0;
-			Single.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+			FViewFamilyOutput SingleOutput;
+			SingleOutput.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
 				++Acquires;
 				++GRenderFrameCounterRenderThread;
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
@@ -554,18 +558,18 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{0, 0, 17, 17}));
 				return FRenderResourcePreparation{};
 			};
-			Single.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			SingleOutput.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Finishes;
 				EXPECT_EQ(Target, Color.GetReference());
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
-				EXPECT_EQ(Outcome.Statistics.size(), 1u);
-				EXPECT_EQ(Outcome.Captures.size(), 1u);
+				EXPECT_EQ(Outcome.PerViewStatistics.size(), 1u);
+				EXPECT_TRUE(Outcome.GraphCapture);
 				FByteBuffer Pixels;
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 			};
-			Renderer.BeginRenderingViewFamily(std::move(Single));
+			Renderer.BeginRenderingViewFamily(std::move(Single), std::move(SingleOutput));
 			FlushRenderingCommands();
 			EXPECT_EQ(Acquires, 1u);
 			EXPECT_EQ(Prepares, 1u);
@@ -574,17 +578,18 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			// Reject a bad second slot before preparing the valid first view.
 			auto Invalid = Family;
 			Invalid.GetViews()[0].UnconstrainedViewRect = {0, 0, 8, 17};
-			Invalid.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
+			FViewFamilyOutput InvalidOutput;
+			InvalidOutput.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
 			uint32 InvalidPrepares = 0, InvalidFinishes = 0;
 			Invalid.GetViewPreparation = [&](size_t, const FSceneView&) { ++InvalidPrepares; return FRenderResourcePreparation{}; };
-			Invalid.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
+			InvalidOutput.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
 				++InvalidFinishes;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
 			};
 			for (const auto BadRect : {FSceneViewRect{7, 0, 9, 17}, FSceneViewRect{16, 0, 2, 17}, FSceneViewRect{}})
 			{
 				Invalid.GetViews()[1].UnconstrainedViewRect = BadRect;
-				Renderer.BeginRenderingViewFamily(Invalid);
+				Renderer.BeginRenderingViewFamily(Invalid, InvalidOutput);
 			}
 			FlushRenderingCommands();
 			EXPECT_EQ(InvalidPrepares, 0u);
@@ -602,7 +607,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			size_t Completions = 0;
 			FByteBuffer SplitPixels;
 			FTextureRHIRef SplitTarget;
-			Family.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+			FViewFamilyOutput Output;
+			Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				if (SplitTarget) return SplitTarget;
@@ -611,15 +617,14 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				return SplitTarget;
 			};
-			Family.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
-				EXPECT_EQ(Outcome.Statistics.size(), 2u);
-				for (const auto& Stats : Outcome.Statistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
-				if (Outcome.Captures.size() == 2 && Outcome.Captures.front())
+				EXPECT_EQ(Outcome.PerViewStatistics.size(), 2u);
+				for (const auto& Stats : Outcome.PerViewStatistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
+				if (Outcome.GraphCapture)
 				{
-					EXPECT_EQ(Outcome.Captures[0], Outcome.Captures[1]);
-					const auto& Capture = *Outcome.Captures.front();
+					const auto& Capture = *Outcome.GraphCapture;
 					auto ExpectUse = [&](std::string_view PassName, std::string_view TextureName, ERHIAccess Access, std::optional<bool> Discard = {}) {
 						const auto Pass = std::ranges::find(Capture.Passes, PassName, &FRDGPassCapture::Name);
 						const auto Texture = std::ranges::find(Capture.Resources, TextureName, &FRDGResourceCapture::Name);
@@ -674,7 +679,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 			};
-			Renderer.BeginRenderingViewFamily(Family);
+			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
 			EXPECT_EQ(Completions, 1u);
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
@@ -696,7 +701,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			ASSERT_TRUE(Render(GridView, WithGrid));
 			EXPECT_NE(WithGrid, Plain);
 			Family.GetViews()[1] = FSceneView(GridView);
-			Renderer.BeginRenderingViewFamily(Family);
+			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
 			EXPECT_EQ(Completions, 2u);
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
@@ -720,7 +725,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			FByteBuffer Hybrid;
 			ASSERT_TRUE(RenderWithOptions(GridView, Hybrid, Family.Options, ERenderMode::Lit));
 			Family.GetViews()[1] = FSceneView(GridView);
-			Renderer.BeginRenderingViewFamily(Family);
+			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
 			ASSERT_EQ(Completions, 3u);
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
@@ -780,7 +785,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			};
 			do
 			{
-				Renderer.BeginRenderingViewFamily(Family);
+				Renderer.BeginRenderingViewFamily(Family, Output);
 				FlushRenderingCommands();
 				ASSERT_EQ(Completions, ++ExpectedCompletions);
 				ExpectedCollections += Family.GetViews().size();
@@ -830,10 +835,10 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			};
 			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
 			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);
-			Family.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::RequiredEnvironmentUnavailable);
-				EXPECT_TRUE(Outcome.Statistics.empty());
+				EXPECT_TRUE(Outcome.PerViewStatistics.empty());
 				InjectedFailure.reset();
 				FByteBuffer AfterFailure;
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, AfterFailure));
@@ -841,7 +846,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				SplitTarget = {};
 			};
-			Renderer.BeginRenderingViewFamily(std::move(Family));
+			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
 			FlushRenderingCommands();
 			EXPECT_EQ(Completions, ExpectedCompletions + 1);
 		}
@@ -884,12 +889,14 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			)) return;
 		Durin::EnqueueRenderCommand("ValidateRejectedSkyViews", [&](Durin::FRHICommandListImmediate& CommandList) {
 			FSkyValidationFrame Frame(CommandList);
-			Result->InvalidViewStatistics.Summary.Triangles = 999;
-			Result->InvalidViewStatistics.Summary.DrawCalls = 999;
-			Result->InvalidOutputResult = Renderer.RenderView(CommandList, {&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17), nullptr, false, {}, &Result->InvalidViewStatistics});
+			Durin::FSceneViewFamily InvalidFamily(&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17));
+			InvalidFamily.bCollectStatistics = true;
+			const auto Invalid = Renderer.RenderViewFamily_RenderThread(CommandList, InvalidFamily, nullptr);
+			Result->InvalidOutputResult = Invalid.Result;
+			EXPECT_TRUE(Invalid.PerViewStatistics.empty());
 			Durin::FSceneViewRenderOptions MissingEnvironment;
 			MissingEnvironment.Environment = std::make_shared<Durin::FCubeSkyViewEnvironment>();
-			Result->MissingEnvironmentResult = Renderer.RenderView(CommandList, {&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17), Color, false, MissingEnvironment});
+			Result->MissingEnvironmentResult = Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17), MissingEnvironment), Color).Result;
 		});
 		Durin::FlushRenderingCommands();
 		for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
@@ -907,7 +914,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto View = MakePrincipalAxisView(Directions[0], {}, 17, 17);
 			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
 			auto CheckCapture = [&](const Durin::FSceneViewRenderOptions& Options, const Durin::FByteBuffer& Expected) {
-				ASSERT_EQ(Renderer.RenderView(Commands, {&Scene, View, Color, false, Options}), Durin::ERenderViewResult::Success);
+				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Color).Result, Durin::ERenderViewResult::Success);
 				Durin::FByteBuffer Pixels;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
 				EXPECT_EQ(Pixels, Expected);
@@ -917,7 +924,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			auto Mismatched = std::make_shared<Durin::FCubeSkyViewEnvironment>(*HdrOptions.Environment);
 			Mismatched->TextureReference = CubeReference;
 			const Durin::FSceneViewRenderOptions MismatchedOptions{.Environment = Mismatched};
-			EXPECT_NE(Renderer.RenderView(Commands, {&Scene, View, Color, false, MismatchedOptions}),
+			EXPECT_NE(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, MismatchedOptions), Color).Result,
 				Durin::ERenderViewResult::Success);
 		});
 		Durin::FlushRenderingCommands();
@@ -1140,7 +1147,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		EXPECT_EQ(Result->FirstViewStatistics.Visibility.VisiblePrimitives, 0u);
 		EXPECT_EQ(Result->FirstViewStatistics.Summary.Triangles, 0u);
 		EXPECT_GT(Result->FirstViewStatistics.Summary.DrawCalls, 0u);
-		EXPECT_EQ(Result->InvalidViewStatistics, Durin::FSceneViewStatistics{});
 		EXPECT_EQ(Result->ExplicitOverride, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StatefulNoConsumer, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StaleStateNoConsumer, Result->PrincipalAxes[0]);

@@ -108,7 +108,7 @@ preparation callback or shipping option that can select the qualification
 route. `VolumetricCloudSceneVulkanTests` uses real reflected actors and volume
 assets to prove exact no-cloud behavior, compute/fragment final SRGBA8 parity,
 offscreen output, window-backed Present, resize, post-process continuity, and
-clean shutdown through the same `RenderView` scheduler.
+clean shutdown through the same `RenderViewFamily_RenderThread` scheduler.
 
 Run both executor lanes explicitly:
 

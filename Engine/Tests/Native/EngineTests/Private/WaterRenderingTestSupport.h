@@ -87,7 +87,7 @@ namespace Durin::Tests::Water
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-				Renderer.PrepareViewResources(Commands, {&Scene, View, Target, false, Options}, Preparation);
+				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target, Preparation);
 				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 				const auto State = Preparation.GetProgress().State;
 				if (State == ERenderResourcePreparationState::Pending) return;
@@ -97,8 +97,8 @@ namespace Durin::Tests::Water
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				FScopedRendererQualificationPolicy Qualification(Policy);
-				Result = Renderer.RenderView(Commands,
-					{&Scene, View, Target, false, Options});
+				Result = Renderer.RenderViewFamily_RenderThread(Commands,
+					Durin::FSceneViewFamily(&Scene, View, Options), Target).Result;
 				ASSERT_NE(Result, ERenderViewResult::RendererResourcesPending)
 					<< "A ready view must finish recording even when capture exceeds the preparation time budget.";
 				if (Result == ERenderViewResult::Success)

@@ -140,10 +140,10 @@ namespace
 				else ++GRenderFrameCounterRenderThread;
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 				Renderer.BeginFrame_RenderThread(Commands);
-				Capture(Commands, [&](const FSceneViewRenderRequest& Request) {
-					const auto State = Renderer.PrepareViewResources(Commands, Request, Preparation).State;
+				Capture(Commands, [&](const FSceneViewFamily& Family, FRHITexture* Target) {
+					const auto State = Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
 					if (State == ERenderResourcePreparationState::Ready)
-						Result = Renderer.RenderView(Commands, Request);
+						Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
 					else
 						Result = State == ERenderResourcePreparationState::Pending
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
@@ -1125,7 +1125,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
 					};
 				Durin::FScopedRendererQualificationPolicy Observe(Policy);
-				if (!RenderReadyView({&Scene, View, Target, false, {}})) return;
+				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View), Target)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -1618,7 +1618,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					CasterPresent = Plan.DirectionalShadow && std::ranges::any_of(Plan.DirectionalShadow->StaticMeshes, ContainsReceiver);
 				};
 				FScopedRendererQualificationPolicy Observe(Policy);
-				if (RenderReady({Scene, View, Target, false, Options}))
+				if (RenderReady(Durin::FSceneViewFamily(Scene, View, Options), Target))
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 			}, ++FrameNumber);
 			return Pixels;
@@ -1802,7 +1802,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			auto Cut = View;
 			Cut.bDiscardHistory = true;
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
-				EXPECT_EQ(Renderer.RenderView(Commands, {Scene, Cut, nullptr, false, Options}), ERenderViewResult::InvalidOutput);
+				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, Cut, Options), nullptr).Result, ERenderViewResult::InvalidOutput);
 			});
 			FlushRenderingCommands();
 		});
@@ -2082,12 +2082,12 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					View.Settings.DirectionalShadow.FilterQuality =
 						Durin::EDirectionalShadowFilterQuality::Medium;
 					View.Settings.DirectionalShadow.bEnableContactShadows = false;
-					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, {&Scene, View, Target, false, {}}));
+					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 					++Durin::GRenderFrameCounterRenderThread;
 					Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
 					Renderer.BeginFrame_RenderThread(CommandList);
 					const auto SubmissionStart = std::chrono::steady_clock::now();
-					ASSERT_EQ(Renderer.RenderView(CommandList, {&Scene, View, Target, false, {}}),
+					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result,
 						Durin::ERenderViewResult::Success);
 					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
 					if (Frame >= WarmupFrames)
@@ -2268,7 +2268,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
 				FSceneViewRenderOptions Options;
-				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, {&Scene, View, Target, false, Options}));
+				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 				auto BeginFrame = [&] {
 					++GRenderFrameCounterRenderThread;
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
@@ -2284,7 +2284,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						View.bDiscardHistory = Frame == 0 || Frame == 5;
 						View.ViewMatrix = Frame == 5 || Frame == 6 ? MakeTransform({.RotationYDegrees = 65}) : FMatrix(1);
 						BeginFrame();
-						ASSERT_EQ(Renderer.RenderView(Commands, {&Scene, View, Target, false, Options}), ERenderViewResult::Success);
+						ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, ERenderViewResult::Success);
 						FByteBuffer Pixels;
 						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 						if (Enabled) EXPECT_TRUE(Pixels == Reference[Frame]) << Frame;
@@ -2335,7 +2335,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						};
 						FScopedRendererQualificationPolicy Observe(Policy);
 						Start = std::chrono::steady_clock::now();
-						ASSERT_EQ(Renderer.RenderView(Commands, {&Scene, View, Target, false, Options}), ERenderViewResult::Success);
+						ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, ERenderViewResult::Success);
 						if (Frame >= 0)
 						{
 							auto& Row = Rows[Frame];
@@ -2563,7 +2563,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					.bEnableDeferredDirectional = bEnableDeferredDirectional,
 					.bForceFragmentContactVisibility =
 						bForceFragmentContactVisibility});
-				if (!RenderReadyView({&Scene, View, Target, false, RenderOptions})) return;
+				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
