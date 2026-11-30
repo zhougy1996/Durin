@@ -1375,7 +1375,7 @@ TEST(FStaticMeshSourceVersionTests, AuthoredLoadRequiresFileVersionAndPreservesS
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Original, {}, Fixture.AssetPath, Saved));
 	ASSERT_EQ(Saved.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
-	for (const int32 Version : {-1, 0, FStaticMeshSourceVersion::CurrentVersion + 1})
+	for (const int32 Version : {-1, 0, 1, FStaticMeshSourceVersion::CurrentVersion + 1})
 	{
 		std::optional<Durin::UnifiedError::FError> ResultError;
 		auto Candidate = Saved;

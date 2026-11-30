@@ -232,14 +232,13 @@ namespace
 		Durin::ObjectPackage::DastV12FormatVersion);
 	static_assert(Durin::ObjectPackage::SupportedPackageReaderVersions ==
 		decltype(Durin::ObjectPackage::SupportedPackageReaderVersions){
-			Durin::ObjectPackage::DastV11FormatVersion, Durin::ObjectPackage::DastV12FormatVersion});
+			Durin::ObjectPackage::DastV12FormatVersion});
 	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(10u));
 	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
 		4));
 	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
 		5u));
-	static_assert(Durin::ObjectPackage::IsSupportedPackageReaderVersion(
-		Durin::ObjectPackage::DastV11FormatVersion));
+	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(11u));
 	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
 		7u));
 
@@ -7611,27 +7610,27 @@ TEST(FPackageAssetTests, EnvelopeDispatchUsesPermanentIdentityAndFailsBeforeCode
 	constexpr FBinaryEnvelopeLimits Limits{16ull * 1024ull * 1024ull,
 		1024ull * 1024ull * 1024ull};
 
-	std::array<std::byte, BinaryEnvelopePreambleBytes> UnsupportedV6{};
-	const FBinaryEnvelopePreamble V6Preamble{
+	std::array<std::byte, BinaryEnvelopePreambleBytes> UnsupportedV11{};
+	const FBinaryEnvelopePreamble V11Preamble{
 		.FormatId = ObjectPackage::DastFormatId,
-		.FormatVersion = 6,
-		.HeaderBytes = UnsupportedV6.size(),
-		.FileBytes = UnsupportedV6.size()};
-	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(V6Preamble, UnsupportedV6));
+		.FormatVersion = 11,
+		.HeaderBytes = UnsupportedV11.size(),
+		.FileBytes = UnsupportedV11.size()};
+	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(V11Preamble, UnsupportedV11));
 	ASSERT_TRUE(FinalizeBinaryEnvelopeHeader(
-		UnsupportedV6, UnsupportedV6.size(), Limits));
+		UnsupportedV11, UnsupportedV11.size(), Limits));
 
 	const FAssetPackageCodec* Codec = reinterpret_cast<const FAssetPackageCodec*>(1);
 	uint32 FormatVersion = 0;
 	const auto Resolved = ResolveAssetPackageReader(
-		UnsupportedV6, Codec, &FormatVersion);
+		UnsupportedV11, Codec, &FormatVersion);
 	EXPECT_FALSE(Resolved);
 	EXPECT_EQ(Codec, nullptr);
 	EXPECT_EQ(FormatVersion, 0u);
 
 	InitializeAssetTests();
 	const auto ProbeFile = Testing::GetTestWorkDirectory() / "unsupported-envelope-probe.dasset";
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnsupportedV6, ProbeFile));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnsupportedV11, ProbeFile));
 	auto ProbeHandle = IPlatformFile::GetPlatformPhysical().OpenRead(ProbeFile, IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
 	ASSERT_TRUE(ProbeHandle);
 	FPackagePath ProbePath;
@@ -7659,7 +7658,7 @@ TEST(FPackageAssetTests, EnvelopeDispatchUsesPermanentIdentityAndFailsBeforeCode
 	std::array<std::byte, BinaryEnvelopePreambleBytes> Supported{};
 	const FBinaryEnvelopePreamble SupportedPreamble{
 		.FormatId = ObjectPackage::DastFormatId,
-		.FormatVersion = ObjectPackage::DastV11FormatVersion,
+		.FormatVersion = ObjectPackage::DastV12FormatVersion,
 		.HeaderBytes = Supported.size(),
 		.FileBytes = Supported.size()};
 	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(SupportedPreamble, Supported));

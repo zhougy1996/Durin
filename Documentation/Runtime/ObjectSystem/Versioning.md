@@ -115,7 +115,7 @@ Function revisions track edits independently of package versions.
 
 `FStaticMeshSourceVersion` versions authored static mesh source metadata at
 version 2. `DStaticMesh::Serialize` declares it during authored discovery/save.
-Readers accept version 1 raw sources and version 2 sources with optional Zstd storage.
+Readers require version 2, which supports raw and Zstd storage.
 Missing and unsupported versions fail even for meshes with empty source data.
 Construct-free `FAssetPackageInspection::CustomVersions` exposes file records
 without consulting the local registry; static mesh diagnostics use those records.
@@ -141,12 +141,11 @@ versions have no legacy load fallback.
 
 ## Authored Package Policy
 
-DAST has one permanent nonzero format GUID. Readers accept v11 and v12, and
-ordinary saves, redirectors, relocation and reference fix-up write v12. Both
-versions use registry-v4. The v12 export table adds persistent object flags.
-Existing v11 packages remain readable and upgrade on their next write. Earlier
+DAST has one permanent nonzero format GUID. Readers accept v12, and ordinary
+saves, redirectors, relocation and reference fix-up write v12. It uses
+registry-v4 and export table version 2 with persistent object flags. Earlier
 versions fail explicitly. See [Asset Residency](../Assets/Packages/AssetResidency.md)
-for the v11 defaults and the v12 load mask.
+for the load mask.
 
 Every production entry requires exact package identity and, when present, the
 complete main/raw-bulk closure. Unknown format identities, unsupported DAST versions,
@@ -162,7 +161,7 @@ The Registry cache fingerprints exact source bytes/format and is invalidated by
 any relevant main/bulk change.
 
 Raw `.dbulk` has no independent DURF version; its format is owned by the
-[package BulkData contract](BulkData.md#dast-v11-authored-placement).
+[package BulkData contract](BulkData.md#dast-v12-authored-placement).
 Asset-family payload schemas and DDC/Cook keys version independently. A
 builder-version change invalidates production identity without necessarily
 changing readable family bytes; a family schema change requires a supported

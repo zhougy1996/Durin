@@ -22,9 +22,9 @@ top-level asset paths grouped by bundle name. Bundle names and paths are sorted
 and deduplicated; malformed, duplicate, or noncanonical wire entries fail reads.
 
 Discovery reads the persistent `FAssetData` projection, never constructs assets,
-and never scans live objects to infer missing IDs. DAST v11 registry-v4 records
-contain version-1 optional management metadata. Empty IDs/bundles remain valid
-in v11; older DAST versions have no reader or writer. Registry cache schema 7
+and never scans live objects to infer missing IDs. DAST v12 registry-v4 records
+contain version-1 optional management metadata. Empty IDs and bundles are valid.
+Registry cache schema 7
 rebuilds older derived caches. Management data is separate from serialized
 hard/soft dependency edges.
 The package/cache codec is declared in `DObject/AssetManagementSerialization.h`

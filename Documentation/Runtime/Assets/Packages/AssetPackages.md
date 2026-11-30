@@ -74,7 +74,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  production DAST v11/v12 reads and v12 writes, generic live graph capture, package persistence,
+  production DAST v12 reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -327,7 +327,7 @@ copy.
 
 ### Envelope And Sections
 
-DAST v11 and v12 main images contain the 64-byte DURF v1 preamble, a 32-byte DAST format
+DAST v12 main images contain the 64-byte DURF v1 preamble, a 32-byte DAST format
 header, and nine canonical 48-byte directory entries. The required contiguous
 sections, in order, are:
 
@@ -345,9 +345,9 @@ Each directory entry declares one section kind, version, absolute offset,
 extent, and XXH3-128 digest. Sections are contiguous, nonoverlapping, and
 completely consume the declared file. Duplicate, missing, reordered, gapped,
 overlapping, overflowing, trailing, or hash-mismatched sections are invalid.
-The first section begins at byte 528. In the DAST v12 export table (version 2) each record ends
-with a little-endian 32-bit object flag mask after its Outer index. DAST v11 uses export table version 1. [Asset Residency](AssetResidency.md) defines the
-loadable flags and legacy defaults.
+The first section begins at byte 528. In export table version 2, each record ends
+with a little-endian 32-bit object flag mask after its Outer index.
+[Asset Residency](AssetResidency.md) defines the loadable flags.
 
 The declared discovery header ends after Imports. Registry, Names, and Imports
 are therefore wholly front-matter resident; ordinary discovery never reads
@@ -362,13 +362,13 @@ hard/soft/searchable package facts, export count, and exact external-bulk extent
 and digest remain package-level. Registry section version 4 includes a separate sorted
 build-package dependency list from authored save events; it creates no runtime
 imports, plus versioned optional primary ID and bundle data in each top-level
-record. DAST v11 and v12 share registry-v4. New writes use v12. The rebuildable
+record. DAST v12 uses registry-v4. The rebuildable
 AssetRegistry cache schema is 7. See [Primary Asset Management](PrimaryAssetManagement.md). No package class, redirect, or
 main-export id exists at package level.
 
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v11 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes v12 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EAssetPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -452,7 +452,7 @@ adapters format explicitly while their outer result contracts remain separate.
 Bulk Directory binds each `BulkData` value to an Inline Bulk or external raw
 `.dbulk` range; Registry binds the complete external segment. Placement,
 alignment, padding, and digest rules are defined by
-[Package Bulk Data](../../ObjectSystem/BulkData.md#dast-v11-authored-placement).
+[Package Bulk Data](../../ObjectSystem/BulkData.md#dast-v12-authored-placement).
 Payload bytes remain opaque to the package format; asset families own their
 schemas, interpretation, and [data lifecycle](AssetDataLifecycle.md).
 
@@ -492,7 +492,7 @@ version validation, destination stamp capture, closure encoding,
 and writer preparation. Synchronous, protected task, and batch saves use the
 same per-package commit path. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
-v11 closure, publishes owned payloads before the main image that binds them,
+v12 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, clears Dirty, broadcasts the saved package, and publishes
 a revisioned Registry delta. An async save publishes its captured bytes even if
 the package was edited again before completion. Edits made by saved-event
@@ -869,12 +869,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v11 through ordinary saving and accepts supported-format
+Canonical resave writes v12 through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
 Apply revalidates the fingerprint, loads through the ordinary version-dispatched reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v11 closure and
+`SavePackages`. Verification rereads the exact v12 closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

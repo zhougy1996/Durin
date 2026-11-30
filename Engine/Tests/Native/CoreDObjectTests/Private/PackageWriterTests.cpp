@@ -334,32 +334,6 @@ TEST(FPackageFormatContractTests, SerializesOnlyLoadableFlagsForEachExport)
 	EXPECT_EQ(Decoded.Exports[1].ObjectFlags, EObjectFlags::Standalone | EObjectFlags::DefaultSubobject);
 }
 
-TEST(FPackageReaderContractTests, LegacyExportTableReadsWithoutStandalone)
-{
-	const auto Fixture = MakeFixture();
-	Durin::FByteBuffer Main, Bulk;
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	const auto Entry = Package::DastDirectoryOffset + 3 * Package::DastSectionEntryBytes;
-	const auto Offset = Read<uint64>(Main, Entry + 8);
-	const auto Size = Read<uint64>(Main, Entry + 16);
-	Write<uint32>(Main, 24, Package::DastV11FormatVersion);
-	Write<uint32>(Main, Offset, 1);
-	Main.erase(Main.begin() + Offset + Size - 4, Main.begin() + Offset + Size);
-	Write<uint64>(Main, 40, Main.size());
-	Write<uint64>(Main, Entry + 16, Size - 4);
-	for (uint32 Section = 4; Section < Package::DastSectionCount; ++Section)
-	{
-		const auto Field = Package::DastDirectoryOffset + Section * Package::DastSectionEntryBytes + 8;
-		Write<uint64>(Main, Field, Read<uint64>(Main, Field) - 4);
-	}
-	RehashSection(Main, 3);
-	ASSERT_EQ(Durin::FXxHash128::HashBuffer(Main).ToString(), "fdab0002ba61310cf13bf49a11f2d0c9");
-	Package::FLinkerTables Decoded;
-	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Summary.PackagePath, Decoded));
-	ASSERT_EQ(Decoded.Exports.size(), 1u);
-	EXPECT_EQ(Decoded.Exports.front().ObjectFlags, Durin::EObjectFlags::Public);
-}
-
 TEST(FPackageWriterContractTests, FrozenLayoutAndFixtureHashAreExact)
 {
 	static_assert(Package::DastFormatHeaderOffset == 64);
@@ -681,7 +655,7 @@ TEST(FPackageReaderContractTests, WrongIdentityAndTruncatedFrontMatterDoNotPubli
 
 TEST(FPackageReaderContractTests, RetiredAndFutureVersionsFailWithoutPublishing)
 {
-	for (uint32 Version : {9u, 10u, 13u})
+	for (uint32 Version : {9u, 10u, 11u, 13u})
 	{
 		auto Fixture = MakeFixture();
 		Durin::FByteBuffer Main, Bulk;

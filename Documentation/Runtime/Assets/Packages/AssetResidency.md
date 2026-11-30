@@ -28,8 +28,7 @@ object across collection must own it, including while editing unsaved data.
 Editor factory defaults include Standalone. Each DAST export records its object's
 Public, Standalone, Transactional, ClassDefaultObject and DefaultSubobject flags.
 The loader applies those flags to the corresponding export during construction.
-DAST v11 export tables imply Public for top-level exports and carry no
-Standalone flags. Saving writes DAST v12 with export table version 2. Partial loads
+DAST v12 uses export table version 2. Partial loads
 preserve the flags of surviving live objects. Editor GC supplies Standalone as
 a keep flag. Game GC uses NoFlags. Private prepared graphs are pinned by their
 owning operation.

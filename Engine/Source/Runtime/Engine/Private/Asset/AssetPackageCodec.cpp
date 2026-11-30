@@ -11,15 +11,7 @@ namespace Durin::AssetPrivate
 {
 	namespace
 	{
-		const auto Codecs = [] {
-			const auto& Current = TaggedPackage::GetCodec();
-			auto Legacy = Current;
-			Legacy.CodecId = "dast-v11";
-			Legacy.FormatVersion = ObjectPackage::DastV11FormatVersion;
-			Legacy.bCanWrite = false;
-			Legacy.Write = nullptr;
-			return std::array{Legacy, Current};
-		}();
+		const std::array Codecs{TaggedPackage::GetCodec()};
 		constexpr FBinaryEnvelopeLimits PackageEnvelopeLimits{
 			16ull * 1024ull * 1024ull,
 			1024ull * 1024ull * 1024ull};
@@ -30,7 +22,7 @@ namespace Durin::AssetPrivate
 				const std::array Descriptors{FBinaryFormatDescriptor{
 					.FormatId = ObjectPackage::DastFormatId,
 					.DebugName = std::string(ObjectPackage::DastFormatName),
-					.MinimumFormatVersion = ObjectPackage::DastV11FormatVersion,
+					.MinimumFormatVersion = ObjectPackage::DastV12FormatVersion,
 					.MaximumFormatVersion = ObjectPackage::DastV12FormatVersion,
 					.SupportedRequiredFeatures = 0,
 					.Limits = PackageEnvelopeLimits}};

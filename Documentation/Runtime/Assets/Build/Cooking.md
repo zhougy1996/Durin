@@ -199,7 +199,7 @@ fingerprints together before reflected default construction. Missing or corrupt
 index data fails bootstrap before publication. The loader checks package bytes
 against the committed digest when loading from storage. External bulk retains
 its generation check at resource registration. Legacy v1 manifests use loose
-package headers. Cook accepts DAST v11 and v12 inputs and writes v12 outputs.
+package headers. Cook reads and writes DAST v12.
 See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
 
 The Win64 Release Game measurement below times catalog initialization after

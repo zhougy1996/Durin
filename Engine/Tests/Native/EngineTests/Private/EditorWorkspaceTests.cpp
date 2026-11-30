@@ -13,6 +13,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
+#include "DObject/PackageFormat.h"
 #include "DObject/Property.h"
 #include "Asset/AssetPicker.h"
 #include "Editor/EditorEngine.h"
@@ -410,8 +411,9 @@ TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)
 	Publication.Assets.emplace(PackagePath, FPackageData{
 		.PackagePath = PackagePath,
 		.TopLevelAssets = {{.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"}},
-		.FormatVersion = 11, .ObjectCount = 1});
-	Publication.ReferenceFingerprints.emplace(PackagePath, FAssetPackageFingerprint{.ReaderVersion = 11});
+		.FormatVersion = ObjectPackage::DastV12FormatVersion, .ObjectCount = 1});
+	Publication.ReferenceFingerprints.emplace(PackagePath,
+		FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastV12FormatVersion});
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 	auto& ThumbnailManager = GetDefaultThumbnailManager();
 	auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
