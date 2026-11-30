@@ -60,6 +60,35 @@ namespace Durin
 
 	namespace
 	{
+		// Published paths are canonical replacement boundaries. The required base field walk
+		// visits persistent reflected fields on every duplicate of this exact class.
+		auto HasStableReflectedPath(DClass& Class, const FAuthoredOverridePath& Path) -> bool
+		{
+			DStructBase* Type = &Class;
+			for (size_t Index = 0; Index < Path.size(); ++Index)
+			{
+				const auto& Token = Path[Index];
+				if (Token.Kind != EAuthoredOverridePathTokenKind::Field) return false;
+				auto* Field = Type->FindPropertyByName(Token.FieldName, Index == 0);
+				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient | EPropertyFlags::Deprecated))
+					return false;
+				auto* Owner = Field->GetOwnerVariant().ToDObject();
+				if (Index == 0)
+				{
+					const auto* DeclaringClass = Cast<DClass>(Owner);
+					if (!DeclaringClass || DeclaringClass->GetQualifiedName() != Token.DeclaringType) return false;
+				}
+				else if (Owner != Type || static_cast<DStruct*>(Type)->GetQualifiedName() != Token.DeclaringType)
+					return false;
+				if (Index + 1 == Path.size()) return true;
+				if (Field->GetArrayDim() != 1 || Field->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
+				auto* Struct = static_cast<FStructProperty*>(Field)->GetStruct();
+				if (!Struct || Struct->HasSerializer() || !Struct->HasCompleteAuthoredFields()) return false;
+				Type = Struct;
+			}
+			return false;
+		}
+
 		auto ReplacementPath(const FAuthoredOverridePath& Path) -> FAuthoredOverridePath
 		{
 			const auto End = std::ranges::find_if(Path, [](const auto& Token) {
@@ -319,9 +348,19 @@ namespace Durin
 	}
 
 	auto FOverridableManager::CopyOverriddenProperties(DObject& Object, const DObject& Source,
-		FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
+		FAuthoredOverrideDiagnostic* OutDiagnostic, EDuplicateMode Mode) -> bool
 	{
 		const auto State = GetOverriddenProperties(Source);
+		if (Mode == EDuplicateMode::PIE && Object.GetClass() && Object.GetClass() == Source.GetClass()
+			&& !Object.IsTemplateObject() && (!State || std::ranges::all_of(State->GetEntries(), [&](const auto& Entry) {
+				return HasStableReflectedPath(*Object.GetClass(), Entry.Path);
+			})))
+		{
+			// The set contains no object pointers. Each object's next edit publishes its own replacement.
+			std::atomic_store_explicit(&Object.OverriddenProperties, State, std::memory_order_release);
+			if (OutDiagnostic) OutDiagnostic->Reset();
+			return true;
+		}
 		return RestoreOverriddenPropertyOperation(Object, State ? std::span(State->GetEntries()) : std::span<const FAuthoredOverrideEntry>{}, OutDiagnostic);
 	}
 

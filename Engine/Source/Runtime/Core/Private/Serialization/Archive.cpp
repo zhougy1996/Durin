@@ -170,15 +170,6 @@ namespace Durin
 			|| State.Purpose == EArchivePurpose::CookedPayload;
 	}
 
-	auto FArchive::PushPath(std::string Segment) -> void { PathSegments.push_back(std::move(Segment)); }
-	auto FArchive::PopPath() -> void { if (!PathSegments.empty()) PathSegments.pop_back(); }
-	auto FArchive::GetPathString() const -> std::string
-	{
-		std::string Path;
-		for (const std::string& Segment : PathSegments) Path += Segment;
-		return Path;
-	}
-
 	auto FArchive::Fail(EArchiveFailureCode Code, std::string_view Message) -> void
 	{
 		if (Failure) return;

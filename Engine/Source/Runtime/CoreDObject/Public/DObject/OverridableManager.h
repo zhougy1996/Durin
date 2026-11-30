@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Serialization/Archive.h"
 #include "DObject/OverriddenPropertySet.h"
 #include "DObject/OverriddenPropertyRestore.h"
 
@@ -33,7 +34,7 @@ namespace Durin
 		static COREDOBJECT_API auto ClearOverriddenPropertySubtree(DObject& Object, const FAuthoredOverridePath& Path) -> uint64;
 		static COREDOBJECT_API auto ResetOverriddenProperties(DObject& Object) -> void;
 		static COREDOBJECT_API auto CopyOverriddenProperties(DObject& Object, const DObject& Source,
-			FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr) -> bool;
+			FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr, EDuplicateMode Mode = EDuplicateMode::Normal) -> bool;
 	private:
 		static auto Publish(DObject& Object, std::vector<FAuthoredOverrideEntry> Entries) -> void;
 	};

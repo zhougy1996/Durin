@@ -430,6 +430,13 @@ to complete reflected traversal.
 
 ### Duplication and Graph Validation
 
+PIE duplicates of the same class can share an immutable authored override set
+when every replacement boundary resolves to a persistent reflected field of
+the recorded declaring type. Nested paths must traverse reflected structs
+with complete authored fields and the default field serializer. Editing either
+object publishes a separate set. If any path needs native serialization to
+resolve it, the entire set goes through destination validation before publication.
+
 For a duplicate root with no requested name, duplication preserves the source name when moving into a different Outer where that name is available. Copying under the same Outer or into an occupied name generates a new name. Nested copies preserve their source names under the new root. An explicit destination name follows the ordinary named construction contract.
 
 Duplication and asset package loading both invoke the read-only

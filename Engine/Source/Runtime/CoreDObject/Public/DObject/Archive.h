@@ -244,19 +244,39 @@ namespace Durin
 			FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition;
 
 	private:
+		struct FScopeKey
+		{
+			size_t Parent;
+			EPropertyVisitorSegmentKind Kind;
+			uint64 Index;
+			FName DeclaringType;
+			FName Name;
+			bool operator==(const FScopeKey&) const = default;
+		};
+
+		struct FScopeKeyHash
+		{
+			auto operator()(const FScopeKey& Key) const noexcept -> size_t;
+		};
+
 		struct FObjectScopeState
 		{
 			size_t PreviousChainBase = 0;
 			bool bBaseMarked = false;
 			uint32 ActiveFieldDepth = 0;
-			std::unordered_set<std::string> Fields;
+			const DObject* Object = nullptr;
+			std::unordered_map<FScopeKey, size_t, FScopeKeyHash> NodeIds;
+			std::vector<size_t> ActiveNodes;
 		};
 
+		COREDOBJECT_API auto GetPathString() const -> std::string override;
+		auto RegisterField(const FArchiveFieldDescriptor& Field) -> bool;
+		auto PopPropertySegment() -> void;
 		COREDOBJECT_API auto CloseObjectScope() -> void;
 		COREDOBJECT_API auto CloseFieldScope() -> void;
 		COREDOBJECT_API auto ClosePathScope() -> void;
 		std::vector<FObjectScopeState> ObjectScopes;
-		std::vector<bool> FieldScopes;
+		size_t OpenFieldScopes = 0;
 		FArchiveSerializedPropertyChain PropertyChain;
 		std::unique_ptr<FOverriddenPropertyRestoreContext> OverrideRestoration;
 

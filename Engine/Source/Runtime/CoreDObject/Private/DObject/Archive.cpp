@@ -1112,6 +1112,78 @@ namespace Durin
 			&& Current && Current->Revision == TraversalRevision;
 	}
 
+	auto FObjectArchive::FScopeKeyHash::operator()(const FScopeKey& Key) const noexcept -> size_t
+	{
+		size_t Hash = Key.Parent;
+		auto Combine = [&](size_t Part) { Hash ^= Part + 0x9e3779b9 + (Hash << 6) + (Hash >> 2); };
+		Combine(static_cast<size_t>(Key.Kind));
+		Combine(std::hash<uint64>{}(Key.Index));
+		Combine(std::hash<FName>{}(Key.DeclaringType));
+		Combine(std::hash<FName>{}(Key.Name));
+		return Hash;
+	}
+
+	auto FObjectArchive::RegisterField(const FArchiveFieldDescriptor& Field) -> bool
+	{
+		auto& Scope = ObjectScopes.back();
+		auto Intern = [&](EPropertyVisitorSegmentKind Kind, uint64 Index, FName Type, FName Name)
+		{
+			const size_t Parent = Scope.ActiveNodes.empty() ? 0 : Scope.ActiveNodes.back();
+			const auto [It, Inserted] = Scope.NodeIds.try_emplace(
+				FScopeKey{Parent, Kind, Index, Type, Name}, Scope.NodeIds.size() + 1);
+			Scope.ActiveNodes.push_back(It->second);
+			return Inserted;
+		};
+		// Only containers with field descendants need identities for duplicate checking.
+		for (const auto& Segment : PropertyChain.GetSegments().subspan(Scope.ActiveNodes.size()))
+			Intern(Segment.Kind, Segment.Index, {}, {});
+		return Intern(EPropertyVisitorSegmentKind::Field, 0, Field.DeclaringType, Field.Name);
+	}
+
+	auto FObjectArchive::PopPropertySegment() -> void
+	{
+		PropertyChain.Pop();
+		if (!ObjectScopes.empty())
+		{
+			auto& Nodes = ObjectScopes.back().ActiveNodes;
+			if (Nodes.size() > PropertyChain.GetSegments().size()) Nodes.pop_back();
+		}
+	}
+
+	auto FObjectArchive::GetPathString() const -> std::string
+	{
+		std::string Path;
+		const auto& Chain = *PropertyChain.State;
+		size_t Depth = 0;
+		auto AppendSegments = [&](size_t End)
+		{
+			for (; Depth < End; ++Depth)
+			{
+				const auto& Segment = Chain.Segments[Depth];
+				switch (Segment.Kind)
+				{
+				case EPropertyVisitorSegmentKind::Field:
+					Path += std::format(".Field[{}::{}]", Segment.Field.DeclaringType.ToString(), Segment.Field.Name.ToString());
+					break;
+				case EPropertyVisitorSegmentKind::FixedArrayElement: Path += std::format(".Fixed[{}]", Segment.Index); break;
+				case EPropertyVisitorSegmentKind::ArrayElement: Path += std::format(".Array[{}]", Segment.Index); break;
+				case EPropertyVisitorSegmentKind::MapKey: Path += std::format(".MapKey[{}]", Segment.Index); break;
+				case EPropertyVisitorSegmentKind::MapValue: Path += std::format(".MapValue[{}]", Segment.Index); break;
+				}
+			}
+		};
+		for (size_t Index = 0; Index < ObjectScopes.size(); ++Index)
+		{
+			const auto& Scope = ObjectScopes[Index];
+			AppendSegments(Index + 1 < ObjectScopes.size() ? ObjectScopes[Index + 1].PreviousChainBase : Chain.Base);
+			const auto& Object = *Scope.Object;
+			Path += std::format("Object[?:{}:{}]", Object.GetClass() ? Object.GetClass()->GetQualifiedName().ToString() : "?",
+				Object.GetObjectPath());
+		}
+		AppendSegments(Chain.Depth);
+		return Path;
+	}
+
 	auto FObjectArchive::EnterObject(DObject& Object) -> FArchiveObjectScope
 	{
 		if (!HasCapability(EArchiveCapability::StructuredFields))
@@ -1119,9 +1191,8 @@ namespace Durin
 			Fail(EArchiveFailureCode::UnsupportedCapability, "Object scopes require StructuredFields.");
 			return {};
 		}
-		const std::string ClassName = Object.GetClass() ? Object.GetClass()->GetQualifiedName().ToString() : "?";
-		PushPath(std::format("Object[?:{}:{}]", ClassName, Object.GetObjectPath()));
 		ObjectScopes.emplace_back();
+		ObjectScopes.back().Object = &Object;
 		if (OverrideRestoration)
 		{
 			auto& Context = *OverrideRestoration;
@@ -1144,19 +1215,14 @@ namespace Durin
 			Fail(EArchiveFailureCode::UnsupportedCapability, "Field scopes require StructuredFields.");
 			return {};
 		}
-		const std::string Identity = std::format("{}::{}", Field.DeclaringType, Field.Name);
 		if (!ObjectScopes.empty())
 		{
-			auto& Scope = ObjectScopes.back();
-			std::string NestedIdentity;
-			NestedIdentity = GetPathString();
-			NestedIdentity += Identity;
-			if (!Scope.Fields.insert(NestedIdentity).second)
-				Fail(EArchiveFailureCode::DuplicateField, std::format("Field '{}' was serialized more than once.", Identity));
-			++Scope.ActiveFieldDepth;
+			if (!RegisterField(Field))
+				Fail(EArchiveFailureCode::DuplicateField, std::format("Field '{}::{}' was serialized more than once.",
+					Field.DeclaringType.ToString(), Field.Name.ToString()));
+			++ObjectScopes.back().ActiveFieldDepth;
 		}
-		PushPath(std::format(".Field[{}]", Identity));
-		FieldScopes.push_back(true);
+		++OpenFieldScopes;
 		PropertyChain.Push(EPropertyVisitorSegmentKind::Field, 0, &Field);
 		FArchiveFieldScope Result(this);
 		OnEnterField(Field);
@@ -1164,7 +1230,6 @@ namespace Durin
 	}
 	auto FObjectArchive::EnterFixedArrayElement(uint64 Index) -> FArchivePathScope
 	{
-		PushPath(std::format(".Fixed[{}]", Index));
 		PropertyChain.Push(EPropertyVisitorSegmentKind::FixedArrayElement, Index);
 		FArchivePathScope Result(this);
 		OnEnterFixedArrayElement(Index);
@@ -1172,7 +1237,6 @@ namespace Durin
 	}
 	auto FObjectArchive::EnterArrayElement(uint64 Index) -> FArchivePathScope
 	{
-		PushPath(std::format(".Array[{}]", Index));
 		PropertyChain.Push(EPropertyVisitorSegmentKind::ArrayElement, Index);
 		FArchivePathScope Result(this);
 		OnEnterArrayElement(Index);
@@ -1180,7 +1244,6 @@ namespace Durin
 	}
 	auto FObjectArchive::EnterMapKey(uint64 Index) -> FArchivePathScope
 	{
-		PushPath(std::format(".MapKey[{}]", Index));
 		PropertyChain.Push(EPropertyVisitorSegmentKind::MapKey, Index);
 		FArchivePathScope Result(this);
 		OnEnterMapKey(Index);
@@ -1188,7 +1251,6 @@ namespace Durin
 	}
 	auto FObjectArchive::EnterMapValue(uint64 Index) -> FArchivePathScope
 	{
-		PushPath(std::format(".MapValue[{}]", Index));
 		PropertyChain.Push(EPropertyVisitorSegmentKind::MapValue, Index);
 		FArchivePathScope Result(this);
 		OnEnterMapValue(Index);
@@ -1219,18 +1281,17 @@ namespace Durin
 
 	auto FObjectArchive::CloseFieldScope() -> void
 	{
-		if (FieldScopes.empty())
+		if (OpenFieldScopes == 0)
 		{
 			Fail(EArchiveFailureCode::UnbalancedScope, "A field scope closed without a matching open scope.");
 			return;
 		}
 		OnLeaveField();
-		PropertyChain.Pop();
-		FieldScopes.pop_back();
+		PopPropertySegment();
+		--OpenFieldScopes;
 		if (!ObjectScopes.empty() && ObjectScopes.back().ActiveFieldDepth > 0) --ObjectScopes.back().ActiveFieldDepth;
-		PopPath();
 	}
-	auto FObjectArchive::ClosePathScope() -> void { OnLeavePath(); PropertyChain.Pop(); PopPath(); }
+	auto FObjectArchive::ClosePathScope() -> void { OnLeavePath(); PopPropertySegment(); }
 
 	auto FObjectArchive::CloseObjectScope() -> void
 	{
@@ -1249,7 +1310,6 @@ namespace Durin
 		PropertyChain.State->Base = Scope.PreviousChainBase;
 		++PropertyChain.State->Revision;
 		ObjectScopes.pop_back();
-		PopPath();
 	}
 
 	FArchiveObjectScope::FArchiveObjectScope(FArchiveObjectScope&& Other) noexcept : Archive(std::exchange(Other.Archive, nullptr)) {}
@@ -2205,7 +2265,7 @@ namespace Durin
 		for (DObject* Source : Sources)
 		{
 			FAuthoredOverrideDiagnostic LedgerDiagnostic;
-			if (!FOverridableManager::CopyOverriddenProperties(*Duplicates[Source], *Source, &LedgerDiagnostic))
+			if (!FOverridableManager::CopyOverriddenProperties(*Duplicates[Source], *Source, &LedgerDiagnostic, Parameters.DuplicateMode))
 			{
 				DiscardDuplicates();
 				return ObjectGraphFailure({.Code = EObjectGraphError::AuthoredOverrides, .ObjectName = Source->GetObjectPath(),

@@ -3182,9 +3182,20 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Instance->bEmitOptionalField = false;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
 			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+		auto* NewOuter = Durin::NewObject<Durin::DObject>();
+		const Durin::FObjectDuplicationParameters PlayParams{
+			.SourceObject = Instance, .DestOuter = NewOuter, .DestName = "PlayOverrideCopy", .DuplicateMode = Durin::EDuplicateMode::PIE};
+		const auto StalePlayCopy = Durin::StaticDuplicateObjectEx(PlayParams);
+		ASSERT_FALSE(StalePlayCopy);
+		ASSERT_TRUE(StalePlayCopy.error().OverrideCause);
+		EXPECT_EQ(StalePlayCopy.error().OverrideCause->Reason, Durin::EAuthoredOverrideFailureReason::FieldNotFound);
 		EXPECT_TRUE(Durin::FOverridableManager::ClearOverriddenProperty(*Instance, RemovedNativePath));
 
-		auto* NewOuter = Durin::NewObject<Durin::DObject>();
+		const auto PlayCopy = Durin::StaticDuplicateObjectEx(PlayParams);
+		ASSERT_TRUE(PlayCopy);
+		EXPECT_EQ(Durin::FOverridableManager::GetOverriddenPropertyEntries(**PlayCopy).size(), 2u);
+		EXPECT_TRUE(Durin::FOverridableManager::ClearOverriddenProperty(**PlayCopy, NestedPath));
+		EXPECT_EQ(Durin::FOverridableManager::GetOverriddenPropertyEntries(*Instance).size(), 2u);
 		const DDefaultGraphOwnerForTest* ConstInstance = Instance;
 		auto* Duplicate = Durin::DuplicateObject(ConstInstance, NewOuter).value();
 		ASSERT_NE(Duplicate, nullptr);
@@ -6198,11 +6209,60 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				.DeclaringType = Durin::FName("Tests::SemanticArchiveScopeObject"),
 				.Name = Durin::FName("Value"),
 				.LogicalType = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)};
-			{ auto First = DuplicateWriter.EnterField(Field); }
-			{ auto Second = DuplicateWriter.EnterField(Field); }
+			auto Parent = DuplicateWriter.EnterField(Field);
+			Field.Name = Durin::FName("Child_7");
+			for (uint64 Index : {0u, 1u})
+			{
+				auto Element = DuplicateWriter.EnterArrayElement(Index);
+				auto Child = DuplicateWriter.EnterField(Field);
+			}
+			{
+				auto Fixed = DuplicateWriter.EnterFixedArrayElement(0);
+				auto Child = DuplicateWriter.EnterField(Field);
+			}
+			{
+				auto Key = DuplicateWriter.EnterMapKey(0);
+				auto Element = DuplicateWriter.EnterArrayElement(0);
+				auto Child = DuplicateWriter.EnterField(Field);
+			}
+			{
+				auto Value = DuplicateWriter.EnterMapValue(0);
+				auto Element = DuplicateWriter.EnterArrayElement(0);
+				auto Child = DuplicateWriter.EnterField(Field);
+			}
+			{
+				auto Element = DuplicateWriter.EnterArrayElement(0);
+				auto OtherType = Field;
+				OtherType.DeclaringType = Durin::FName("Tests::Other");
+				auto Child = DuplicateWriter.EnterField(OtherType);
+			}
+			ASSERT_FALSE(DuplicateWriter.IsError());
+			auto Revisited = DuplicateWriter.EnterArrayElement(0);
+			auto DuplicateChild = DuplicateWriter.EnterField(Field);
 		}
 		ASSERT_NE(DuplicateWriter.GetFailure(), nullptr);
 		EXPECT_EQ(DuplicateWriter.GetFailure()->Code, Durin::EArchiveFailureCode::DuplicateField);
+		EXPECT_TRUE(DuplicateWriter.GetFailure()->Path.ends_with(".Field[Tests::SemanticArchiveScopeObject::Value].Array[0]"));
+		EXPECT_TRUE(DuplicateWriter.GetFailure()->Message.contains("Tests::SemanticArchiveScopeObject::Child_7"));
+
+		Durin::FByteBuffer NestedBytes;
+		Durin::FMemoryWriter NestedWriter(NestedBytes);
+		{
+			const Durin::FArchiveFieldDescriptor Field{.Name = Durin::FName("Nested")};
+			auto Outer = NestedWriter.EnterObject(*Object);
+			NestedWriter.MarkBaseReflectedFieldsSerialized();
+			auto OuterField = NestedWriter.EnterField(Field);
+			auto Inner = NestedWriter.EnterObject(*Object);
+			NestedWriter.MarkBaseReflectedFieldsSerialized();
+			auto InnerField = NestedWriter.EnterField(Field);
+			auto Element = NestedWriter.EnterMapValue(3);
+			ASSERT_FALSE(NestedWriter.IsError());
+			NestedWriter.Fail(Durin::EArchiveFailureCode::InvalidData, "test");
+		}
+		ASSERT_NE(NestedWriter.GetFailure(), nullptr);
+		const std::string ObjectPath = std::format("Object[?:{}:{}]", Object->GetClass()->GetQualifiedName().ToString(), Object->GetObjectPath());
+		const std::string FieldPath = ".Field[" + Durin::FName{}.ToString() + "::Nested]";
+		EXPECT_EQ(NestedWriter.GetFailure()->Path, ObjectPath + FieldPath + ObjectPath + FieldPath + ".MapValue[3]");
 
 		Durin::FByteBuffer UnbalancedBytes;
 		Durin::FMemoryWriter UnbalancedWriter(UnbalancedBytes);

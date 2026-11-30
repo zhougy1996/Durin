@@ -288,9 +288,7 @@ namespace Durin
 	protected:
 		auto SetDuplicateMode(EDuplicateMode Mode) -> void { State.DuplicateMode = Mode; }
 		auto EnableCapabilities(EArchiveCapability Capabilities) -> void { State.Capabilities |= Capabilities; }
-		CORE_API auto PushPath(std::string Segment) -> void;
-		CORE_API auto PopPath() -> void;
-		CORE_API auto GetPathString() const -> std::string;
+		virtual auto GetPathString() const -> std::string { return {}; }
 		virtual CORE_API auto TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind Kind, const void* Value) -> bool;
 		virtual CORE_API auto TryCaptureLogicalText(EArchiveLogicalTextKind Kind, std::string_view Value) -> bool;
 		// Structured readers handle logical values here; byte archives retain canonical decoding.
@@ -308,7 +306,6 @@ namespace Durin
 		std::unique_ptr<FArchiveFailure> Failure;
 		bool bCriticalError = false;
 		mutable std::string FormattedFailure;
-		std::vector<std::string> PathSegments;
 	};
 
 	// Saves persistent canonical bytes into a caller-owned buffer.
