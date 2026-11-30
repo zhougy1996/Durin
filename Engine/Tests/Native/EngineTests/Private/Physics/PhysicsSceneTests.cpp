@@ -641,6 +641,38 @@ TEST(FPhysicsWorldTests, FiltersActorAndComponentBeforeNarrowPhaseInOneSubmissio
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
+TEST(FPhysicsWorldTests, FilterEditsKeepTheBodyAndImmediatelyChangeTraceResults)
+{
+	using namespace Durin;
+	auto* World = CreatePhysicsWorld();
+	auto* Wall = AddWorldBox(*World, {}, FVector3(1));
+	const auto Handle = Wall->GetPhysicsActorHandle();
+	ASSERT_TRUE(Handle.IsValid());
+	auto& Scene = World->GetPhysicsScene();
+	const auto Before = Scene.CaptureQueryDiagnostics().Mutations;
+	FCollisionResponseParams Params;
+	Params.CollisionResponse.SetResponse(ECollisionChannel::Pawn, ECollisionResponse::Ignore);
+	auto HitsWall = [&] {
+		FHitResult Hit;
+		return World->LineTraceSingleByChannel(Hit, {-3, 0, 0}, {3, 0, 0}, ECollisionChannel::Camera, {}, Params)
+			&& Hit.Component == Wall;
+	};
+	EXPECT_TRUE(HitsWall());
+	Wall->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Ignore);
+	EXPECT_FALSE(HitsWall());
+	Wall->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Block);
+	EXPECT_TRUE(HitsWall());
+	Wall->SetCollisionObjectType(ECollisionChannel::Pawn);
+	EXPECT_FALSE(HitsWall());
+	EXPECT_EQ(Wall->GetPhysicsActorHandle(), Handle);
+	EXPECT_EQ(Scene.GetBodyCount(), 1u);
+	const auto After = Scene.CaptureQueryDiagnostics().Mutations;
+	EXPECT_EQ(After.FilterOnlyUpdates - Before.FilterOnlyUpdates, 3u);
+	EXPECT_EQ(After.BoundBuilds, Before.BoundBuilds);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndBodyRecreation)
 {
 	using namespace Durin;
@@ -672,11 +704,21 @@ TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndB
 	EXPECT_EQ(AEvents, (std::vector<bool>{true}));
 	EXPECT_EQ(BEvents, AEvents);
 
+	const auto BHandle = B->GetPhysicsActorHandle();
+	B->SetCollisionObjectType(ECollisionChannel::Pawn);
+	CheckPair(false);
+	B->SetCollisionObjectType(ECollisionChannel::WorldStatic);
+	CheckPair(true);
+	B->SetCollisionResponseToChannel(ECollisionChannel::Camera, ECollisionResponse::Ignore);
+	EXPECT_EQ(B->GetPhysicsActorHandle(), BHandle);
+	World->Tick({.DeltaSeconds = 0.01f});
+	EXPECT_EQ(AEvents, (std::vector<bool>{true, false, true}));
+	EXPECT_EQ(BEvents, AEvents);
 	A->RecreatePhysicsState();
 	B->SetBoxHalfExtent(FVector3(1.25));
 	A->SetWorldLocation({0.1, 0.0, 0.0});
 	World->Tick({.DeltaSeconds = 0.01f});
-	EXPECT_EQ(AEvents.size(), 1u);
+	EXPECT_EQ(AEvents.size(), 3u);
 	B->SetWorldLocation({5.0, 0.0, 0.0});
 	CheckPair(false);
 	B->SetWorldLocation({});
@@ -700,7 +742,7 @@ TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndB
 	A->SetCollisionProfileName(CollisionProfile::WorldStatic);
 	CheckPair(false);
 	World->Tick({.DeltaSeconds = 0.01f});
-	EXPECT_EQ(AEvents, (std::vector<bool>{true, false, true, false, true, false, true, false, true, false, true, false}));
+	EXPECT_EQ(AEvents, (std::vector<bool>{true, false, true, false, true, false, true, false, true, false, true, false, true, false}));
 	EXPECT_EQ(BEvents, AEvents);
 
 	A->SetCollisionProfileName(CollisionProfile::Trigger);
@@ -709,7 +751,7 @@ TEST(FPhysicsWorldTests, MaintainsSymmetricOverlapPairsAcrossMovementFiltersAndB
 	CheckPair(false);
 	World->BeginPlay({});
 	CheckPair(true);
-	EXPECT_EQ(AEvents.size(), 13u);
+	EXPECT_EQ(AEvents.size(), 15u);
 	EXPECT_EQ(BEvents, AEvents);
 	World->EndPlay();
 	MarkObjectHierarchyAsGarbage(World);

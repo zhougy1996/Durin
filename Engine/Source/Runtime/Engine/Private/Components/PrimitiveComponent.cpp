@@ -156,7 +156,7 @@ namespace Durin
 		BodyInstance.ObjectChannel = Channel;
 		BodyInstance.UseCustomCollision();
 		MarkPackageDirty();
-		OnCollisionSettingsChanged();
+		UpdatePhysicsState();
 	}
 
 	auto DPrimitiveComponent::SetCollisionResponseToChannel(
@@ -165,7 +165,7 @@ namespace Durin
 	{
 		if (!BodyInstance.SetResponseToChannel(Channel, Response)) return;
 		MarkPackageDirty();
-		OnCollisionSettingsChanged();
+		UpdatePhysicsState();
 	}
 
 	auto DPrimitiveComponent::SetPhysicsSourceObject(DObject* SourceObject) -> void
@@ -498,15 +498,15 @@ namespace Durin
 	{
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
 		if (Proposal.MemberProperty && Proposal.MemberProperty->NamePrivate == FName("BodyInstance")
-			&& Proposal.DraftRootProperty == Proposal.MemberProperty && Proposal.DraftRootContainer
-			&& Proposal.LeafProperty && Proposal.LeafProperty != Proposal.MemberProperty
-			&& Proposal.LeafProperty->NamePrivate != FName("CollisionProfileName"))
+			&& Proposal.DraftRootProperty == Proposal.MemberProperty && Proposal.DraftRootContainer)
 		{
 			// The editor edits the effective filter. Publish its sparse authored value with the draft
 			// so the snapshot and its undo record include the transition from a preset to Custom.
+			Proposal.bPreserveOmittedFields = true; // Keep the published physics handle and motion policy.
+			if (!Proposal.LeafProperty || Proposal.LeafProperty == Proposal.MemberProperty) return {};
 			auto* Draft = Proposal.DraftRootProperty->ContainerPtrToValuePtr<FBodyInstance>(
 				Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
-			Draft->UseCustomCollision();
+			Draft->ApplyEditedProperty(Proposal.LeafProperty->NamePrivate);
 		}
 		return {};
 	}
@@ -537,19 +537,14 @@ namespace Durin
 			return;
 		}
 		if (Event.MemberProperty->NamePrivate != FName("BodyInstance")) return;
-		const bool bProfileNameChanged = Event.LeafProperty
-										 && Event.LeafProperty->NamePrivate == FName("CollisionProfileName");
-		const bool bRestoredSettings = !Event.LeafProperty || Event.LeafProperty == Event.MemberProperty;
-		if (bProfileNameChanged || bRestoredSettings)
+		const FName Leaf = Event.LeafProperty && Event.LeafProperty != Event.MemberProperty
+			? Event.LeafProperty->NamePrivate : NAME_None;
+		// Native property notifications may arrive without a detached draft.
+		if (!BodyInstance.ApplyEditedProperty(Leaf)) BodyInstance.UseCustomCollision();
+		if (Leaf == FName("Responses") || Leaf == FName("ObjectChannel"))
 		{
-			if (!BodyInstance.LoadProfileData())
-				BodyInstance.UseCustomCollision();
-		}
-		else
-		{
-			// Directly edited filter fields are custom settings. Keeping the old
-			// preset name would immediately overwrite the user's value.
-			BodyInstance.UseCustomCollision();
+			UpdatePhysicsState();
+			return;
 		}
 		OnCollisionSettingsChanged();
 	}

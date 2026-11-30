@@ -260,6 +260,25 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
+		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) -> std::expected<bool, std::string> {
+			if (Value.GetPayload() == Before) return false;
+			FPropertyValueDraft Draft(Target, &Value.GetPayload());
+			return WriteDraft(Target, Draft, Flags, Before);
+		});
+	}
+
+	auto FPropertyHandleBase::SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
+		-> std::expected<bool, EPropertyWriteFailure>
+	{
+		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
+			return WriteDraft(Target, Draft, Flags, Before);
+		});
+	}
+
+	template<typename TWrite>
+	auto FPropertyHandleBase::PublishValue(EPropertyValueSetFlags::Type Flags, TWrite&& Write)
+		-> std::expected<bool, EPropertyWriteFailure>
+	{
 		LastError.clear();
 		auto Fail = [&](EPropertyWriteFailure Kind, std::string Message) {
 			LastError = std::move(Message);
@@ -283,14 +302,8 @@ namespace Durin::PropertyEditor
 		if (auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
 			Target.SnapshotArrayIndex, Before); !Capture)
 			return Fail(EPropertyWriteFailure::Value, ToString(Capture.error()));
-		if (Value.GetPayload() == Before)
-		{
-			NotifyValueSet(Target, Flags, false);
-			return false;
-		}
-		FPropertyValueDraft Draft(Target, &Value.GetPayload());
 		const bool bRecording = GUndo != nullptr;
-		auto Result = WriteDraft(Target, Draft, Flags, Before);
+		auto Result = Write(Target, Before);
 		if (!Result) return Fail(EPropertyWriteFailure::Value, std::move(Result.error()));
 		NotifyValueSet(Target, Flags, *Result);
 		if (bRecording && !GUndo)

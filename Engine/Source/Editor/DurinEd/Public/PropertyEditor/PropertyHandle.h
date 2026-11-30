@@ -9,7 +9,7 @@
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 
-namespace Durin { class FPropertyView; }
+namespace Durin { class FPropertyView; class FPropertyValueDraft; }
 
 namespace Durin::PropertyEditor
 {
@@ -49,6 +49,8 @@ namespace Durin::PropertyEditor
 	private:
 		friend class FPropertyControl;
 		friend class ::Durin::FPropertyView;
+		virtual auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
+			-> std::expected<bool, EPropertyWriteFailure> = 0;
 		virtual auto FinishInteractiveChange() -> void = 0;
 		virtual auto ResolveTarget() const -> FPropertyEditTarget = 0;
 		virtual auto SetStructValue(const DStruct* Type, const void* Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result = 0;

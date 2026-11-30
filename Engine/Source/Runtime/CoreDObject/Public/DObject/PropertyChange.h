@@ -81,5 +81,7 @@ namespace Durin
 		uint32 DraftRootArrayIndex = 0;
 		void* DraftLeafContainer = nullptr;
 		uint32 DraftLeafArrayIndex = 0;
+		// Publish authored fields over the live value when it owns non-authored runtime state.
+		bool bPreserveOmittedFields = false;
 	};
 } // namespace Durin

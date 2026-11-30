@@ -3,7 +3,6 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Profiling/Profiling.h"
-#include "Physics/BodyInstance.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 
 #include "Asset/Asset.h"
@@ -1002,13 +1001,16 @@ namespace Durin
 		if (auto Written = Write(Leaf, Draft); !Written) return Reject(Written.error());
 		if (auto Valid = ValidatePropertyEditValue(Draft.GetRootProperty(), Draft.GetRootContainer(), Draft.GetRootArrayIndex()); !Valid)
 			return Reject(ToString(Valid.error()));
-		FPropertyValueSnapshot Proposed;
-		if (auto Result = Draft.Capture(Proposed); !Result) return Reject(FormatPropertyValueDraftError(Result.error()));
+
+		// The detached storage is outside the object graph. Keep its authored references alive
+		// across transaction admission and synchronous validation callbacks.
+		FPropertyValueSnapshot References;
+		if (auto Result = Draft.Capture(References); !Result) return Reject(FormatPropertyValueDraftError(Result.error()));
 
 		if (!bContinuous && !Gesture.IsActive())
 		{
 			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-			const auto Result = Handle->SetValueFromSnapshot(Proposed, Context.bShouldTransact
+			const auto Result = Handle->SetValueFromDraft(Draft, Context.bShouldTransact
 				? PropertyEditor::EPropertyValueSetFlags::DefaultFlags : PropertyEditor::EPropertyValueSetFlags::NotTransactable);
 			if (OutChanged) *OutChanged = Result.value_or(false);
 			return Result.has_value() || Reject(Handle->GetLastError());
@@ -1021,7 +1023,7 @@ namespace Durin
 			PropertyEditor::FPropertyControl::FInput Input(Gesture, &Error);
 			if (Input)
 			{
-				const auto Result = Input->SetValueFromSnapshot(Proposed, PropertyEditor::FPropertyControl::InteractiveFlags);
+				const auto Result = Input->SetValueFromDraft(Draft, PropertyEditor::FPropertyControl::InteractiveFlags);
 				if (OutChanged) *OutChanged = Result.value_or(false);
 				bWritten = Result.has_value();
 				if (!bWritten) Error = Input->GetLastError();
@@ -1491,19 +1493,8 @@ namespace Durin
 		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool
 	{
 		return ApplyPropertyDraft(Context, Target, bContinuous, OutChanged,
-			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft& Draft) {
+			[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft&) {
 				AssignValue(const_cast<FProperty*>(Leaf.Property), Leaf.Container, Leaf.ArrayIndex);
-				// A named profile is authoritative on snapshot restore. Capture per-instance
-				// edits before taking the snapshot, including edits to transient channel rows.
-				const auto* Root = Draft.GetRootProperty();
-				if (Root->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
-					&& static_cast<const FStructProperty*>(Root)->GetStruct() == Z_Construct_DStruct_FBodyInstance()
-					&& Leaf.Property != Root)
-				{
-					auto* Body = Root->ContainerPtrToValuePtr<FBodyInstance>(Draft.GetRootContainer(), Draft.GetRootArrayIndex());
-					if (Leaf.Property->NamePrivate != FName("CollisionProfileName") || Body->CollisionProfileName.IsNone())
-						Body->UseCustomCollision();
-				}
 				return std::expected<void, std::string>{};
 			});
 	}
