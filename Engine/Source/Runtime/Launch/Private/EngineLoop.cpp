@@ -30,6 +30,7 @@
 #include "Project/Project.h"
 #include "Interfaces/IProjectManager.h"
 #include "Plugins/PluginResources.h"
+#include "Collision/CollisionTypes.h"
 #include "Project/ProjectHistory.h"
 #include "Misc/Time.h"
 #include "Misc/Version.h"
@@ -135,6 +136,11 @@ namespace Durin
         std::string ConfigError;
         if (!LoadAppConfigLayers(ConfigLayers, ConfigError))
         { DURIN_ERROR("Plugin application configuration failed: {}", ConfigError); return false; }
+		if (!CollisionProfile::LoadDefaultResponses(GetCurrentProject(), ConfigError))
+		{
+			DURIN_ERROR("Invalid collision configuration: {}", ConfigError);
+			return false;
+		}
 		DURIN_PROFILE_PROGRAM_IDENTITY(
 			DURIN_RUNTIME_VARIANT,
 			GetCurrentProject() ? std::string_view{GetCurrentProject()->Name} : std::string_view{},

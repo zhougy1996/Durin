@@ -1,7 +1,9 @@
 #include "Collision/CollisionTypes.h"
 
 #include "Components/PrimitiveComponent.h"
-#include "DObject/Class.h"
+#include "Engine/ProjectGameSettings.h"
+#include "Plugins/PluginResources.h"
+#include "Yaml/Yaml.h"
 #include "Physics/BodyInstance.h"
 #include "Engine/Actor.h"
 #include "Physics/PhysicsObjectID.h"
@@ -47,17 +49,64 @@ namespace Durin
 		{
 			static const auto Names = [] {
 				std::array<FName, MaximumPhysicsChannels> Result;
-				const auto* Channels = Z_Construct_DEnum_ECollisionChannel();
+				// Project configuration is loaded before reflected enum registration.
+				Result[static_cast<size_t>(ECollisionChannel::WorldStatic)] = FName("WorldStatic");
+				Result[static_cast<size_t>(ECollisionChannel::WorldDynamic)] = FName("WorldDynamic");
+				Result[static_cast<size_t>(ECollisionChannel::Pawn)] = FName("Pawn");
+				Result[static_cast<size_t>(ECollisionChannel::Visibility)] = FName("Visibility");
+				Result[static_cast<size_t>(ECollisionChannel::Camera)] = FName("Camera");
 				for (size_t Index = 0; Index < Result.size(); ++Index)
-				{
-					// Profiles also affect unused filter slots. Give those slots stable identities.
-					if (!Channels->FindNameByValue(Index, Result[Index]))
-						Result[Index] = FName(std::format("Channel_{}", Index));
-				}
+					if (Result[Index].IsNone()) Result[Index] = FName(std::format("Channel_{}", Index));
 				return Result;
 			}();
 			return Names;
 		}
+
+		auto ProjectResponseDefaults() -> FCollisionResponseContainer&
+		{
+			static FCollisionResponseContainer Defaults;
+			return Defaults;
+		}
+	}
+
+	auto FCollisionResponseContainer::GetDefaultResponseContainer() -> const FCollisionResponseContainer&
+	{
+		return ProjectResponseDefaults();
+	}
+
+	auto CollisionProfile::LoadDefaultResponses(const FProjectInfo* Project, std::string& Error) -> bool
+	{
+		FCollisionResponseContainer Defaults;
+		if (Project)
+		{
+			FYamlDocument Document;
+			const auto File = FProjectGameSettingsStore::ForProject(*Project).GetSettingsFile();
+			if (!LoadProjectConfig(File, Document, Error)) return false;
+			const auto Collision = Document.GetRootView().GetView("Collision");
+			const auto Channels = Collision.GetView("DefaultResponses");
+			if ((Collision.IsValid() && !Collision.IsMap()) || (Channels.IsValid() && !Channels.IsMap()))
+			{
+				Error = "Project.yaml Collision and Collision.DefaultResponses must be maps.";
+				return false;
+			}
+			const auto& Names = CollisionChannelNames();
+			for (size_t Index = 0; Index < Channels.Num(); ++Index)
+			{
+				const auto Node = Channels.GetView(Index);
+				const auto Key = Node.GetKey();
+				const auto Channel = std::ranges::find(Names, FName(Key));
+				const auto Value = Node.GetString();
+				if (Channel == Names.end() || (Value != "Ignore" && Value != "Overlap" && Value != "Block"))
+				{
+					Error = std::format("Invalid Collision.DefaultResponses entry '{}: {}' in '{}'.", Key, Value, File.generic_string());
+					return false;
+				}
+				Defaults.Responses[Channel - Names.begin()] = Value == "Ignore" ? ECollisionResponse::Ignore
+					: Value == "Overlap" ? ECollisionResponse::Overlap : ECollisionResponse::Block;
+			}
+		}
+		ProjectResponseDefaults() = Defaults;
+		return true;
 	}
 
 	auto FCollisionResponse::SetResponse(ECollisionChannel Channel, ECollisionResponse Response) -> void
@@ -74,16 +123,17 @@ namespace Durin
 
 	auto FCollisionResponse::UpdateResponseArray() -> void
 	{
-		const FCollisionResponseContainer Defaults;
+		const auto& Defaults = FCollisionResponseContainer::GetDefaultResponseContainer();
+		bFromNamedProfile = false;
 		ResponseArray.clear();
 		for (size_t Index = 0; Index < MaximumPhysicsChannels; ++Index)
 			if (ResponseToChannels.Responses[Index] != Defaults.Responses[Index])
 				ResponseArray.push_back({CollisionChannelNames()[Index], ResponseToChannels.Responses[Index]});
 	}
 
-	auto FCollisionResponse::UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>
+	auto FCollisionResponse::UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults) -> std::expected<void, FObjectValidationError>
 	{
-		FCollisionResponseContainer Resolved;
+		FCollisionResponseContainer Resolved = Defaults;
 		std::array<bool, MaximumPhysicsChannels> Seen{};
 		for (const auto& Entry : ResponseArray)
 		{
@@ -97,6 +147,7 @@ namespace Durin
 			Resolved.Responses[Index] = Entry.Response;
 		}
 		ResponseToChannels = Resolved;
+		bFromNamedProfile = false;
 		return {};
 	}
 

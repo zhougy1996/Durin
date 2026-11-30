@@ -396,10 +396,23 @@ Built-in profiles are `NoCollision`, `BlockAll`, `WorldStatic`, `Pawn`, and
 `Trigger`. `FBodyInstance::CollisionProfileName` selects an authoritative preset;
 an empty name selects Custom. Editing an individual filter setting leaves the
 preset. Named profiles rebuild their effective filter from the profile definition.
-Custom settings store the channels that differ from the default response in
+Custom settings store the channels that differ from their project defaults in
 `FCollisionResponse::ResponseArray`. Each `FResponseChannel` holds a channel
 name and response. Built-in channels use their enum names. Unnamed filter slots
 use `Channel_<index>` so converting a preset to Custom preserves all 32 slots.
+
+Set project defaults in `Configs/Project.yaml`. Omitted channels use `Block`.
+
+```yaml
+Collision:
+  DefaultResponses:
+    Camera: Ignore
+    Visibility: Overlap
+```
+
+Editor, game and asset tools read the merged project configuration at startup.
+An omitted custom channel inherits its current project default on load. Packages
+written before project defaults retain their effective responses when migrated.
 
 The editor collapses `FBodyInstance::CollisionResponses` by default and shows
 the named channels from its transient `ResponseToChannels` table. Editing a

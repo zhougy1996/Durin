@@ -14,7 +14,7 @@ namespace Durin
 	namespace
 	{
 		constexpr FGuid CollisionResponseVersion{0xf12bd261, 0xaa5d4db3, 0xb187072c, 0xf587fccc};
-		const FCustomVersionRegistration CollisionResponseRegistration{CollisionResponseVersion, 1, "CollisionResponseArray"};
+		const FCustomVersionRegistration CollisionResponseRegistration{CollisionResponseVersion, 2, "CollisionResponseArray"};
 		std::atomic<uint64> GNextPrimitiveComponentId = 1;
 	}
 
@@ -27,6 +27,18 @@ namespace Durin
 		Super::Serialize(Ar);
 	}
 
+	auto TDStructOpsTraits<FCollisionResponse>::PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
+	{
+		const auto* Version = Context.VersionContext ? Context.VersionContext->FindCustom(CollisionResponseVersion) : nullptr;
+		const FCollisionResponseContainer LegacyDefaults;
+		const auto& Defaults = Version && Version->Version == 1 ? LegacyDefaults
+			: FCollisionResponseContainer::GetDefaultResponseContainer();
+		auto Result = Value.UpdateResponseContainerFromArray(Defaults);
+		// Recanonicalize entries that now equal a changed project default, including v1 data.
+		if (Result) Value.UpdateResponseArray();
+		return Result;
+	}
+
 	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
 	{
 		if (Value.CollisionProfileName.IsNone())
@@ -36,7 +48,14 @@ namespace Durin
 				Value.CollisionResponses.SetCollisionResponseContainer(Value.Responses_DEPRECATED);
 				return {};
 			}
-			if (Context.VersionContext && !Context.VersionContext->FindCustom(CollisionResponseVersion)
+			const auto* Version = Context.VersionContext ? Context.VersionContext->FindCustom(CollisionResponseVersion) : nullptr;
+			if (Version && Version->Version == 1 && Value.CollisionResponses.bFromNamedProfile)
+			{
+				// An omitted v1 array inherited from a named preset represents all Block.
+				Value.CollisionResponses.SetCollisionResponseContainer(FCollisionResponseContainer{});
+				return {};
+			}
+			if (Context.VersionContext && !Version
 				&& (Context.Source == EDStructDeserializeSource::AuthoredAsset || Context.SourceVersion != 0))
 			{
 				// An omitted legacy table inherits the resolved parent filter, even when

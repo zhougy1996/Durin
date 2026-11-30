@@ -42,20 +42,18 @@ namespace Durin
 		std::vector<FResponseChannel> ResponseArray;
 
 		DPROPERTY(Edit, Transient, NonTransactional)
-		FCollisionResponseContainer ResponseToChannels;
+		FCollisionResponseContainer ResponseToChannels = FCollisionResponseContainer::GetDefaultResponseContainer();
+		bool bFromNamedProfile = false;
 
 		ENGINE_API auto UpdateResponseArray() -> void;
-		ENGINE_API auto UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>;
+		ENGINE_API auto UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults = FCollisionResponseContainer::GetDefaultResponseContainer()) -> std::expected<void, FObjectValidationError>;
 	};
 
 	template<>
 	struct TDStructOpsTraits<FCollisionResponse> : TDStructOpsTraitsBase<FCollisionResponse>
 	{
 		static constexpr bool bWithPostDeserialize = true;
-		static auto PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>
-		{
-			return Value.UpdateResponseContainerFromArray();
-		}
+		static ENGINE_API auto PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>;
 	};
 
 	// Owns editable per-component collision settings and the transient handle for one scene body.
@@ -63,6 +61,8 @@ namespace Durin
 	struct FBodyInstance
 	{
 		GENERATED_BODY()
+
+		FBodyInstance() { LoadProfileData(); }
 
 		DPROPERTY(Edit)
 		ECollisionEnabled CollisionEnabled = ECollisionEnabled::NoCollision;
@@ -99,6 +99,7 @@ namespace Durin
 			ObjectChannel = Profile.ObjectChannel;
 			CollisionResponses.ResponseToChannels = Profile.Responses;
 			CollisionResponses.ResponseArray.clear();
+			CollisionResponses.bFromNamedProfile = true;
 			return true;
 		}
 

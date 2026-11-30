@@ -11,6 +11,7 @@
 
 namespace Durin
 {
+	struct FProjectInfo;
 	class AActor;
 	class DPrimitiveComponent;
 
@@ -54,6 +55,7 @@ namespace Durin
 		static_assert(MaximumPhysicsChannels == 32);
 
 		ENGINE_API FCollisionResponseContainer();
+		ENGINE_API static auto GetDefaultResponseContainer() -> const FCollisionResponseContainer&;
 		ENGINE_API explicit FCollisionResponseContainer(ECollisionResponse DefaultResponse);
 		ENGINE_API auto SetResponse(ECollisionChannel Channel, ECollisionResponse Response) -> void;
 		auto GetResponse(ECollisionChannel Channel) const -> ECollisionResponse
@@ -142,6 +144,9 @@ namespace Durin
 
 	namespace CollisionProfile
 	{
+		// Publish once at project startup, before any assets or collision settings are constructed.
+		ENGINE_API auto LoadDefaultResponses(const FProjectInfo* Project, std::string& Error) -> bool;
+
 		inline const FName NoCollision{"NoCollision"};
 		inline const FName BlockAll{"BlockAll"};
 		inline const FName WorldStatic{"WorldStatic"};

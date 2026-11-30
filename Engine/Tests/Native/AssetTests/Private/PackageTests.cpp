@@ -3,6 +3,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/ShapeComponent.h"
 #include "Engine/Level.h"
+#include "Project/Project.h"
 #include "HAL/PlatformFile.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Misc/UnifiedError.h"
@@ -5001,6 +5002,28 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	using namespace Durin;
 	using namespace Durin::ObjectPackage;
 	InitializeAssetTests();
+	const auto ProjectDir = Testing::CreateTestWorkSubdirectory("CollisionSettings");
+	const FProjectInfo Project{.ProjectDir = ProjectDir.generic_string()};
+	const auto File = ProjectDir / "Configs" / "Project.yaml";
+	std::string Error;
+	struct FRestoreDefaults
+	{
+		~FRestoreDefaults() { std::string Error; CollisionProfile::LoadDefaultResponses(nullptr, Error); }
+	} RestoreDefaults;
+	constexpr std::string_view Config = "Collision: {DefaultResponses: {Camera: Ignore, Visibility: Overlap}}";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Config)), File));
+	ASSERT_TRUE(CollisionProfile::LoadDefaultResponses(&Project, Error)) << Error;
+	FCollisionResponse Fresh;
+	EXPECT_TRUE(Fresh.GetResponseArray().empty());
+	EXPECT_EQ(Fresh.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	Fresh.SetResponse(ECollisionChannel::Camera, ECollisionResponse::Block);
+	ASSERT_EQ(Fresh.GetResponseArray().size(), 1u);
+	Fresh.SetResponse(ECollisionChannel::Camera, ECollisionResponse::Ignore);
+	EXPECT_TRUE(Fresh.GetResponseArray().empty());
+	constexpr std::string_view Invalid = "Collision: {DefaultResponses: {Camera: Block, Visibility: Invalid}}";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Invalid)), File));
+	EXPECT_FALSE(CollisionProfile::LoadDefaultResponses(&Project, Error));
+	EXPECT_EQ(FCollisionResponseContainer::GetDefaultResponseContainer().GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacyCollisionResponses", Path));
 	DLevel* Level = nullptr;
@@ -5039,7 +5062,7 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	const auto Loaded = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
 	ASSERT_TRUE(Loaded) << Loaded.error().ToString();
 	ASSERT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);
-	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().front().Channel, FName("Camera"));
+	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().front().Channel, FName("Visibility"));
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 	AssetPrivate::FAssetPackageEncodedClosure Encoded;
@@ -5058,6 +5081,21 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	ASSERT_EQ(Sparse.FieldNames, std::vector<std::string>{"ResponseArray"});
 	ASSERT_EQ(Sparse.Elements.front().Elements.size(), 2u);
 
+	// The same populated sparse payload had an all-Block baseline in v1.
+	auto OldSparse = Resaved;
+	const FGuid ResponseVersion{0xf12bd261, 0xaa5d4db3, 0xb187072c, 0xf587fccc};
+	auto Version = std::ranges::find(OldSparse.CustomVersions, ResponseVersion, &FCustomVersion::Guid);
+	ASSERT_NE(Version, OldSparse.CustomVersions.end());
+	ASSERT_EQ(Version->Version, 2);
+	Version->Version = 1;
+	for (const auto* Generation : {&OldSparse, &Resaved})
+	{
+		const auto Restored = ReadPackageExportForTest(*Box, std::span{&*SavedBody, 1}, *Generation, Objects, {});
+		ASSERT_TRUE(Restored) << Restored.error().ToString();
+		EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera),
+			Generation == &OldSparse ? ECollisionResponse::Block : ECollisionResponse::Ignore);
+		EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
+	}
 	// Both generations can omit the response field when clearing a preset name.
 	// Legacy deltas inherit the effective table. Current deltas inherit the empty override list.
 	const FSerializedType NameType{.Kind = EValueKind::Name};
@@ -5066,16 +5104,27 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	Field.Value.Elements = {{.Text = NAME_None.ToString()}};
 	Linker.Schemas[0].Fields.front().Type = Field.Type;
 	Linker.Schemas[1].Fields = {{"CollisionProfileName", NameType}};
-	for (const bool bCurrent : {false, true})
+	for (const int Generation : {0, 1, 2})
 	{
 		ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::Trigger));
-		if (bCurrent) Linker.CustomVersions = Resaved.CustomVersions;
+		if (Generation == 1) Linker.CustomVersions = OldSparse.CustomVersions;
+		if (Generation == 2) Linker.CustomVersions = Resaved.CustomVersions;
 		const auto Cleared = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
 		ASSERT_TRUE(Cleared) << Cleared.error().ToString();
 		EXPECT_TRUE(Box->GetCollisionProfileName().IsNone());
 		EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera),
-			bCurrent ? ECollisionResponse::Block : ECollisionResponse::Overlap);
+			Generation == 0 ? ECollisionResponse::Overlap : Generation == 1 ? ECollisionResponse::Block : ECollisionResponse::Ignore);
 	}
+
+	// After a project changes defaults, omit overrides that now match on the next save.
+	constexpr std::string_view Revised = "Collision: {DefaultResponses: {Camera: Ignore, Channel_31: Overlap}}";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Revised)), File));
+	ASSERT_TRUE(CollisionProfile::LoadDefaultResponses(&Project, Error)) << Error;
+	const auto Reloaded = ReadPackageExportForTest(*Box, std::span{&*SavedBody, 1}, Resaved, Objects, {});
+	ASSERT_TRUE(Reloaded) << Reloaded.error().ToString();
+	EXPECT_TRUE(Body->CollisionResponses.GetResponseArray().empty());
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Visibility), ECollisionResponse::Block);
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

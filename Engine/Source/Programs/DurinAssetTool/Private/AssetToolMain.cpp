@@ -49,6 +49,7 @@
 #include "ProjectDescriptor.h"
 #include "Interfaces/IProjectManager.h"
 #include "Plugins/PluginResources.h"
+#include "Collision/CollisionTypes.h"
 #include "Plugins/PluginCook.h"
 #include "Plugins/PluginManagement.h"
 #include "Misc/AppConfig.h"
@@ -1128,6 +1129,10 @@ int main(int ArgC, char** ArgV)
     if (const auto* Project = Durin::GetCurrentProject()) ConfigLayers.emplace_back(std::filesystem::path(Project->ProjectDir) / "Configs" / VariantConfig);
     ConfigLayers.emplace_back(std::filesystem::path(Durin::FPaths::LaunchConfigsDir()) / VariantConfig);
     if (!Durin::LoadAppConfigLayers(ConfigLayers, Error)) { std::cerr << "Error: " << Error << '\n'; return 1; }
+	if (!Durin::CollisionProfile::LoadDefaultResponses(Durin::GetCurrentProject(), Error))
+	{
+		std::cerr << Error << '\n'; return 1;
+	}
 	if ((!Options.PluginContent.empty() && !EnablePluginContentResave(Options.PluginContent, Error))
 		|| !Durin::FMountPaths::InitDefaultMountPoints(&Error, Options.Operation != EOperation::Cook))
 	{
