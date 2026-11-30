@@ -91,7 +91,7 @@ namespace
 				FSkyValidationFrame Frame(Commands);
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 				FSceneViewFamily Family(&Scene, View, Options);
-				Family.bCollectStatistics = Statistics != nullptr;
+				Family.StatisticsScope = Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
 				Renderer.PrepareViewFamilyResources(Commands, Family, Color, Preparation);
 				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 				const auto State = Preparation.GetProgress().State;
@@ -524,7 +524,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			FSceneViewFamily Family;
 			Family.Scene = &Scene;
 			Family.Options.Environment = (*Sky)->GetEnvironment();
-			Family.bCollectStatistics = true;
+			Family.StatisticsScope = EViewStatisticsScope::AllViews;
 			Family.bCaptureGraph = true;
 			auto Single = Family;
 			FSceneViewInitOptions SingleOptions(Single);
@@ -607,6 +607,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			size_t Completions = 0;
 			FByteBuffer SplitPixels;
 			FTextureRHIRef SplitTarget;
+			size_t ExpectedStatistics = 2;
 			FViewFamilyOutput Output;
 			Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
@@ -620,7 +621,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
-				EXPECT_EQ(Outcome.PerViewStatistics.size(), 2u);
+				EXPECT_EQ(Outcome.PerViewStatistics.size(), ExpectedStatistics);
 				for (const auto& Stats : Outcome.PerViewStatistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
 				if (Outcome.GraphCapture)
 				{
@@ -700,6 +701,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			GridView.EditorGrid.bVisible = true;
 			ASSERT_TRUE(Render(GridView, WithGrid));
 			EXPECT_NE(WithGrid, Plain);
+			Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+			ExpectedStatistics = 1;
 			Family.GetViews()[1] = FSceneView(GridView);
 			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
@@ -724,6 +727,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 
 			FByteBuffer Hybrid;
 			ASSERT_TRUE(RenderWithOptions(GridView, Hybrid, Family.Options, ERenderMode::Lit));
+			Family.StatisticsScope = EViewStatisticsScope::None;
+			ExpectedStatistics = 0;
 			Family.GetViews()[1] = FSceneView(GridView);
 			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
@@ -890,7 +895,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		Durin::EnqueueRenderCommand("ValidateRejectedSkyViews", [&](Durin::FRHICommandListImmediate& CommandList) {
 			FSkyValidationFrame Frame(CommandList);
 			Durin::FSceneViewFamily InvalidFamily(&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17));
-			InvalidFamily.bCollectStatistics = true;
+			InvalidFamily.StatisticsScope = Durin::EViewStatisticsScope::PrimaryView;
 			const auto Invalid = Renderer.RenderViewFamily_RenderThread(CommandList, InvalidFamily, nullptr);
 			Result->InvalidOutputResult = Invalid.Result;
 			EXPECT_TRUE(Invalid.PerViewStatistics.empty());

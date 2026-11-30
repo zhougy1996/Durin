@@ -1338,7 +1338,7 @@ namespace Durin::LevelEditor
 	auto DrawViewportStatisticsOverlay(
 		const ImVec2& ViewportMin,
 		const ImVec2& ViewportMax,
-		const FSceneViewportStatisticsSnapshot& Snapshot,
+		FSceneViewport* Viewport,
 		bool& bExpanded,
 		bool* OutDetailsRequested) -> FViewportStatisticsOverlayLayout
 	{
@@ -1405,6 +1405,7 @@ namespace Durin::LevelEditor
 				Y += RowHeight;
 			};
 
+			const auto Snapshot = Viewport ? Viewport->RequestRenderStatisticsSnapshot() : FSceneViewportStatisticsSnapshot{};
 			if (!Snapshot.bAvailable)
 			{
 				DrawList->AddText(

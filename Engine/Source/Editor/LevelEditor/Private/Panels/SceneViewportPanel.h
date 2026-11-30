@@ -69,7 +69,7 @@ namespace Durin::LevelEditor
 		{
 			OpenRenderingDiagnostics = std::move(Callback);
 		}
-		auto GetRenderStatisticsSnapshot() const
+		auto RequestRenderStatisticsSnapshot() const
 			-> FSceneViewportStatisticsSnapshot;
 		auto GetRenderGraphSnapshot() const
 			-> FSceneViewportRenderGraphSnapshot;

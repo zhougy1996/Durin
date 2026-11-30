@@ -97,6 +97,13 @@ namespace Durin
 		ENGINE_API auto IsWindowBacked() const -> bool;
 		ENGINE_API auto GetDesiredSize() const -> FVector2f;
 		ENGINE_API auto GetRenderTargetRHI() const -> const FTextureRHIRef&;
+		// Visible consumers share a request for the next viewport submission.
+		auto RequestRenderStatisticsSnapshot() -> FSceneViewportStatisticsSnapshot
+		{
+			bPrimaryViewStatisticsRequested.store(true);
+			return GetRenderStatisticsSnapshot();
+		}
+		auto ConsumePrimaryViewStatisticsRequest() -> bool { return bPrimaryViewStatisticsRequested.exchange(false); }
 		// Publishes one render-thread result without retaining partial failure data.
 		ENGINE_API auto PublishRenderStatistics_RenderThread(
 			const FSceneViewStatistics& Statistics,
@@ -140,6 +147,7 @@ namespace Durin
 		FSceneInterface* RenderScene = nullptr;
 		FSceneViewStateOwner ViewStateOwner;
 		mutable bool bHistoryResetRequested = true;
+		std::atomic_bool bPrimaryViewStatisticsRequested = false;
 		mutable std::mutex StatisticsMutex;
 		FSceneViewportStatisticsSnapshot StatisticsSnapshot;
 		std::atomic_bool bRenderGraphCaptureRequested = false;

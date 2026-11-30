@@ -1563,6 +1563,14 @@ TEST(FRendererSceneContractTests, SceneViewportStatisticsAreCoherentAndIsolated)
 	const std::shared_ptr<Durin::FSceneViewport> Auxiliary =
 		Durin::FSceneViewport::CreateOffscreen(nullptr);
 
+	EXPECT_FALSE(Main->ConsumePrimaryViewStatisticsRequest());
+	Main->RequestRenderStatisticsSnapshot();
+	Main->RequestRenderStatisticsSnapshot();
+	EXPECT_FALSE(Auxiliary->ConsumePrimaryViewStatisticsRequest());
+	EXPECT_FALSE(Main->ConsumeRenderGraphCaptureRequest());
+	EXPECT_TRUE(Main->ConsumePrimaryViewStatisticsRequest());
+	EXPECT_FALSE(Main->ConsumePrimaryViewStatisticsRequest());
+
 	Durin::FSceneViewStatistics MainStatistics;
 	MainStatistics.Visibility.VisiblePrimitives = 4;
 	MainStatistics.Summary.Triangles = 120;

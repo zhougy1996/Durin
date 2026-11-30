@@ -211,7 +211,7 @@ namespace
 					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
 					Renderer->BeginFrame_RenderThread(Commands);
 					FSceneViewFamily Family(Engine->GetMainScene(), View);
-					Family.bCollectStatistics = true;
+					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 					const auto State = Renderer->PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
 					if (State == ERenderResourcePreparationState::Ready)
 					{

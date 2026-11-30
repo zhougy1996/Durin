@@ -32,10 +32,12 @@ namespace Durin
 
 	using FViewPreparationProvider = std::function<FRenderResourcePreparation(size_t, const FSceneView&)>;
 
+	enum class EViewStatisticsScope : uint8 { None, PrimaryView, AllViews };
+
 	struct FSceneViewFamilyResult
 	{
 		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
-		// Indexed in family view order when statistics are requested.
+		// Requested prefix of the views in family order: empty, primary only, or all views.
 		std::vector<FSceneViewStatistics> PerViewStatistics;
 		std::shared_ptr<const FRDGCapture> GraphCapture;
 	};
@@ -61,7 +63,7 @@ namespace Durin
 		auto GetViews() const -> std::span<const FSceneView> { return Views; }
 		FSceneViewRenderOptions Options;
 		bool bPresentOutput = false;
-		bool bCollectStatistics = false;
+		EViewStatisticsScope StatisticsScope = EViewStatisticsScope::None;
 		bool bCaptureGraph = false;
 		FViewPreparationProvider GetViewPreparation;
 

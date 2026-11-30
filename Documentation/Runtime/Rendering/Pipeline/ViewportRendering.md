@@ -396,8 +396,7 @@ The Level Editor prepares camera parameters and overlay submissions after all of
 
 ### Viewport Rendering Statistics
 
-Every `IRendererModule::RenderView` invocation may produce one bounded
-`FSceneViewStatistics` value. Its visibility, mesh, shadow, and light
+A family requests `None` (default), `PrimaryView`, or `AllViews` statistics. Each requested view produces one bounded `FSceneViewStatistics` value on success. Its visibility, mesh, shadow, and light
 breakdowns are feature-owned subvalues; headline triangle and draw-call totals
 still describe the complete invocation. Renderer reduces its private
 visibility, geometry, light, and shadow diagnostics only after command
@@ -423,8 +422,7 @@ a separate field so changing shadow cascade count does not redefine scene
 geometric complexity. Failed or incomplete renders do not publish partial
 statistics.
 
-Engine render commands capture the exact `FSceneViewport` whose output they
-render and publish a coherent latest-only snapshot after `RenderViewFamily_RenderThread` returns.
+The expanded statistics overlay and the visible diagnostics panel each request the primary view for the next submission and read the latest snapshot. Their requests coalesce on the owning viewport. Submissions without a UI request skip snapshot publication. Graph capture has its own request.
 The snapshot carries an availability flag and revision and is synchronized for
 render-thread publication and UI-thread reads without flushing render commands.
 Main, window-backed, and auxiliary viewports own independent snapshots; camera

@@ -67,11 +67,10 @@ namespace Durin::LevelEditor
 		RegisterViewportConsoleCommands();
 	}
 
-	auto FSceneViewportPanel::GetRenderStatisticsSnapshot() const
+	auto FSceneViewportPanel::RequestRenderStatisticsSnapshot() const
 		-> FSceneViewportStatisticsSnapshot
 	{
-		return SceneViewport ? SceneViewport->GetRenderStatisticsSnapshot()
-			: FSceneViewportStatisticsSnapshot{};
+		return SceneViewport ? SceneViewport->RequestRenderStatisticsSnapshot() : FSceneViewportStatisticsSnapshot{};
 	}
 
 	auto FSceneViewportPanel::GetRenderGraphSnapshot() const
@@ -343,9 +342,6 @@ namespace Durin::LevelEditor
 				const bool bViewportImageHovered = ImGui::IsItemHovered();
 				const bool bViewportImageHoveredAllowBlocked =
 					ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
-				const FSceneViewportStatisticsSnapshot StatisticsSnapshot = SceneViewport
-					? SceneViewport->GetRenderStatisticsSnapshot()
-					: FSceneViewportStatisticsSnapshot{};
 				const FViewportStatisticsOverlayLayout InitialStatisticsLayout =
 					CalculateViewportStatisticsOverlayLayout(
 						VpMin, VpMax, bShowStatistics);
@@ -461,7 +457,7 @@ namespace Durin::LevelEditor
 				DrawViewportCameraSpeedOverlay(ViewportClient.get(), VpMin, VpMax);
 				bool bOpenDetails = false;
 				DrawViewportStatisticsOverlay(
-					VpMin, VpMax, StatisticsSnapshot, bShowStatistics,
+					VpMin, VpMax, SceneViewport.get(), bShowStatistics,
 					&bOpenDetails);
 				if (bOpenDetails && OpenRenderingDiagnostics)
 					OpenRenderingDiagnostics();

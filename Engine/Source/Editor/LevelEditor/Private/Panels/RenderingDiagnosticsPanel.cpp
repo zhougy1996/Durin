@@ -150,7 +150,7 @@ namespace Durin::LevelEditor
 		}
 
 		const FSceneViewportStatisticsSnapshot Statistics =
-			ViewportPanel.GetRenderStatisticsSnapshot();
+			ViewportPanel.RequestRenderStatisticsSnapshot();
 		const FSceneViewportRenderGraphSnapshot Graph =
 			ViewportPanel.GetRenderGraphSnapshot();
 		if (Graph.Revision != ObservedCaptureRevision)

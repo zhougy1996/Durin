@@ -454,7 +454,9 @@ namespace Durin
 				FViewPrimitiveDrawInterface(View).Seal();
 			}
 			Family.bPresentOutput = Window;
-			Family.bCollectStatistics = true;
+			const bool bPublishStatistics = Viewport->ConsumePrimaryViewStatisticsRequest();
+			if (bPublishStatistics && Family.StatisticsScope == EViewStatisticsScope::None)
+				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 			Family.bCaptureGraph = Viewport->ConsumeRenderGraphCaptureRequest();
 			FViewFamilyOutput Output;
 			Output.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
@@ -465,13 +467,16 @@ namespace Durin
 			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
 				return Viewport->GetViewPreparation_RenderThread(Index, Count);
 			};
-			Output.FinishOutput = [Viewport, WindowTarget, Window, Capture = Family.bCaptureGraph,
+			Output.FinishOutput = [Viewport, WindowTarget, Window, bPublishStatistics, Capture = Family.bCaptureGraph,
 				Generation = Viewport->GetSceneGeneration(), Receipt = Viewport->GetOutputReceipt()](
 				FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 				const bool Success = Result.Result == ERenderViewResult::Success;
-				// The viewport displays statistics for the first (primary) view in the family.
-				const bool HasPrimaryViewStatistics = Success && !Result.PerViewStatistics.empty();
-				Viewport->PublishRenderStatistics_RenderThread(HasPrimaryViewStatistics ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, HasPrimaryViewStatistics);
+				if (bPublishStatistics)
+				{
+					const bool bAvailable = Success && !Result.PerViewStatistics.empty();
+					Viewport->PublishRenderStatistics_RenderThread(
+						bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
+				}
 				if (Capture) Viewport->PublishRenderGraphCapture_RenderThread(
 					Success ? std::move(Result.GraphCapture) : nullptr, Success);
 				if (!Target)

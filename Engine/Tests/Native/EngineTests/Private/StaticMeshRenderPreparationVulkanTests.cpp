@@ -1657,7 +1657,7 @@ namespace
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
                 const auto PreparationStart = std::chrono::steady_clock::now();
 				FSceneViewFamily Family(&Scene, View, Options);
-				Family.bCollectStatistics = Statistics != nullptr;
+				Family.StatisticsScope = Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
 				Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation);
                 if (PreparationNanoseconds) *PreparationNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now() - PreparationStart).count());

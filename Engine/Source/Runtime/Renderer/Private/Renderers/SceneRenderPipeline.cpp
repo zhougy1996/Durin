@@ -250,7 +250,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			auto* Statistics = Family.bCollectStatistics ? &Result.PerViewStatistics[Index] : nullptr;
+			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
 			const auto Handle = !PreparationRequests && Family.GetViewPreparation
 				? Family.GetViewPreparation(Index, View) : FRenderResourcePreparation{};
 			std::vector<std::shared_ptr<FPipelineState>> ViewRequests;
@@ -280,7 +280,8 @@ namespace Durin
 	{
 		FPreparedShaderMapScope ShaderScope(true);
 		FSceneViewFamilyResult Result;
-		if (Family.bCollectStatistics) Result.PerViewStatistics.resize(Views.size());
+		if (Family.StatisticsScope == EViewStatisticsScope::AllViews) Result.PerViewStatistics.resize(Views.size());
+		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
 		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
 		FHistoryCandidates Histories;
 		const auto Initialized = InitViews(Commands, Result, Histories);
@@ -309,7 +310,7 @@ namespace Durin
 		{
 			const auto Scope = Views[Index].Logical.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
 			const auto Outcome = FinishSubmission(Views[Index], Graph,
-				Family.bCollectStatistics ? &Result.PerViewStatistics[Index] : nullptr, Scope);
+				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
 			if (Outcome != ERenderViewResult::Success)
 			{
 				Result.Result = Outcome;
@@ -317,7 +318,7 @@ namespace Durin
 				return;
 			}
 		}
-		if (Family.bCollectStatistics && Views.size() == 1)
+		if (!Result.PerViewStatistics.empty() && Views.size() == 1)
 			Result.PerViewStatistics.front().Summary.DrawCalls = RecordedDraws;
 		Result.Result = ERenderViewResult::Success;
 	}

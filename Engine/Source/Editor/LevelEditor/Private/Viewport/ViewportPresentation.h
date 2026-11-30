@@ -10,7 +10,7 @@
 namespace Durin
 {
 	class FViewportClient;
-	struct FSceneViewportStatisticsSnapshot;
+	class FSceneViewport;
 }
 
 namespace Durin
@@ -202,7 +202,7 @@ namespace Durin::LevelEditor
 	auto DrawViewportStatisticsOverlay(
 		const ImVec2& ViewportMin,
 		const ImVec2& ViewportMax,
-		const FSceneViewportStatisticsSnapshot& Snapshot,
+		FSceneViewport* Viewport,
 		bool& bExpanded,
 		bool* OutDetailsRequested = nullptr
 	) -> FViewportStatisticsOverlayLayout;

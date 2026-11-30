@@ -140,7 +140,7 @@ namespace Durin
 				EXPECT_GT(Prepared.ComputePipelinesCreated, Initial.ComputePipelinesCreated);
 				EXPECT_EQ(Prepared.SourceCompileAttempts, Initial.SourceCompileAttempts);
 				FSceneViewFamily Family(Scene.get(), View);
-				Family.bCollectStatistics = true;
+				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 				ASSERT_EQ(Outcome.Result, ERenderViewResult::Success);
 				ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
