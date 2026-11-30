@@ -132,11 +132,8 @@ namespace Durin
                 if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()
                     || !Dynamic->UploadImmediate(Commands, Allocator)
                     || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved, true)) return {};
-                std::vector<RendererPrivate::FStaticMeshCommandBuildRequest> Requests;
-                RendererPrivate::FMeshDrawCommandBindingCache Bindings;
-                if (!Meshes.PrepareUniforms_RenderThread(Commands, &Scene, View, Prepared, Resolved, Requests, false, false)) return {};
-                if (!Requests.empty()) FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(Scene, Requests, Bindings);
-                if (!Meshes.BindDrawPasses_RenderThread(Commands, Bindings, Prepared, Resolved, {})
+                const auto DrawCommands = Meshes.PrepareDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, {});
+                if (!DrawCommands.IsComplete()
                     || !RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
                 Desc.Dimension = ERHITextureViewDimension::Texture2D;
