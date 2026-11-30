@@ -1,5 +1,7 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDG.h"
+#include "Renderers/SceneEnvironment.h"
+#include "Resources/DefaultTextureResources.h"
 #include "RenderResourceCreation.h"
 
 #include "Resources/RendererResourceRetirement.h"
@@ -24,6 +26,26 @@
 
 namespace Durin
 {
+	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
+		const FDefaultTextureResources& Defaults) -> FSceneEnvironmentInputs
+	{
+		const bool bUseSky = Environment && Environment->Irradiance && Environment->Prefiltered
+			&& Environment->BrdfLut && Environment->Sampler;
+		const auto Import = [&](std::string_view Name, FRHITexture* Texture) -> std::optional<FRDGTextureParameter> {
+			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			if (!Texture) return std::nullopt;
+			return FRDGTextureParameter{Handle,
+				{GetTextureAspects(Texture->GetFormat()), 0, Texture->GetNumMips(), 0, Texture->GetArraySize()}};
+		};
+		return {
+			.Irradiance = Import("Scene.Environment.Irradiance", bUseSky ? Environment->Irradiance.GetReference() : Defaults.GetCube_RenderThread()),
+			.Prefiltered = Import("Scene.Environment.Prefiltered", bUseSky ? Environment->Prefiltered.GetReference() : Defaults.GetCube_RenderThread()),
+			.BrdfLut = Import("Scene.Environment.BrdfLut", bUseSky ? Environment->BrdfLut.GetReference() : Defaults.Get_RenderThread(EDefaultTexture::Black)),
+			.Sampler = bUseSky ? Environment->Sampler.GetReference() : nullptr
+		};
+	}
+
     namespace
     {
         class FSkyLightingShader final : public FGlobalShader

@@ -1,5 +1,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/GBufferDebugRenderer.h"
+#include "Renderers/ScreenPass.h"
 
 #include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
@@ -180,9 +181,6 @@ namespace Durin
 		}
 		Uniform.Mode = static_cast<float>(Mode);
 		const auto Rect = View.ViewRect.Width && View.ViewRect.Height ? View.ViewRect : FSceneViewRect{0, 0, Width, Height};
-		Uniform.ViewMinX = float(Rect.X);
-		Uniform.ViewMinY = float(Rect.Y);
-		Uniform.InvViewSize = {1.f / Rect.Width, 1.f / Rect.Height, 0.f, 0.f};
 
 		FRHIRenderPassInfo PassInfo{};
 		PassInfo.RenderTargetLayout =
@@ -190,24 +188,22 @@ namespace Durin
 		PassInfo.ColorRenderTargets[0] = Output;
 		PassInfo.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		CommandList.BeginRenderPass(PassInfo, "GBufferDebugRenderPass");
-		SetGraphicsPipelineState(CommandList, Payload->PipelineInitializer, "GBufferDebugPipeline");
-		RendererPrivate::SetViewportAndScissor(CommandList, Rect);
-		CommandList.BindVertexBuffer(0,
-			FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		CommandList.BindIndexBuffer(
-			FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-
-		const FRHIUniformBufferRange UniformBuffer =
-			CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		FGBufferDebugFragmentShader::FParameters Parameters;
-		Parameters.GBufferMaterial = Material;
-		Parameters.GBufferNormals = Normals;
-		Parameters.GBufferSurface = Surface;
-		Parameters.BasePassColor = BasePassColor;
-		Parameters.SceneDepth = Depth;
-		Parameters.Params = UniformBuffer;
-		SetShaderParameters(CommandList, Payload->FragmentShader, Parameters);
-		CommandList.DrawIndexed(3, 0, 0);
+		RendererPrivate::DrawScreenPass(CommandList, FullscreenGeometry, Rect, Rect, Payload->PipelineInitializer,
+			[&](const FSceneViewRect& InputRect) {
+				Uniform.ViewMinX = float(InputRect.X);
+				Uniform.ViewMinY = float(InputRect.Y);
+				Uniform.InvViewSize = {1.f / InputRect.Width, 1.f / InputRect.Height, 0.f, 0.f};
+				const FRHIUniformBufferRange UniformBuffer =
+					CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+				FGBufferDebugFragmentShader::FParameters Parameters;
+				Parameters.GBufferMaterial = Material;
+				Parameters.GBufferNormals = Normals;
+				Parameters.GBufferSurface = Surface;
+				Parameters.BasePassColor = BasePassColor;
+				Parameters.SceneDepth = Depth;
+				Parameters.Params = UniformBuffer;
+				SetShaderParameters(CommandList, Payload->FragmentShader, Parameters);
+			}, "GBufferDebugPipeline");
 		CommandList.EndRenderPass();
 
 		return true;

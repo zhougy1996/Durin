@@ -5,6 +5,7 @@
 #include "Renderers/MeshPassProcessor.h"
 
 #include "Renderers/SceneRenderer.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 
 #include "Asset/Asset.h"
@@ -296,12 +297,13 @@ namespace Durin
 			return;
 		}
 		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		const auto Result = FSceneRenderer(*this, Family, *OutputTarget, &Requests).ExecuteFamily(CommandList).Result;
-		CompleteViewPreparation(Scene, Preparation, Result, std::move(Requests));
+		FViewResourcePreparation Demand{&Requests};
+		Demand.ObserveDraw(FSceneRenderer(*this, Family, *OutputTarget, &Demand).ExecuteFamily(CommandList).Result);
+		CompleteViewPreparation(Scene, Preparation, Demand.Descriptions, std::move(Requests));
 	}
 
 	auto FSceneRenderingService::CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
-		ERenderViewResult Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void
+		ERenderResourcePreparationState Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void
 	{
 		if (!Scene)
 		{
@@ -310,9 +312,7 @@ namespace Durin
 		}
 		auto& Owner = PreparationOwners[Scene];
 		if (!Owner) Owner = std::make_shared<const uint8>(0);
-		Preparation.Complete_RenderThread(Result == ERenderViewResult::Success ? ERenderResourcePreparationState::Ready
-			: Result == ERenderViewResult::RendererResourcesPending ? ERenderResourcePreparationState::Pending
-			: ERenderResourcePreparationState::Failed, std::move(Requests), Owner);
+		Preparation.Complete_RenderThread(Result, std::move(Requests), Owner);
 	}
 
 } // namespace Durin

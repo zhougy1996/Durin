@@ -1,6 +1,8 @@
 #include "Renderers/VolumetricCloudRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/BaseSceneRendering.h"
+#include "Renderers/ViewInfo.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
 
@@ -145,6 +147,46 @@ namespace Durin
 		};
 	} // namespace
 
+	void PrepareVolumetricCloudResources(FRHICommandListImmediate& Commands, FViewInfo& View,
+		FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer)
+	{
+		auto& Shadow = View.Features.CloudShadow;
+		auto& Spatial = View.Features.CloudSpatial;
+		const auto& Cloud = View.Logical.PreparedView->VolumetricCloud;
+		if (!Cloud || (!Shadow.IsEnabled() && !Spatial.IsEnabled())) return;
+
+		const auto Width = View.Logical.Width;
+		const auto Height = View.Logical.Height;
+		const auto& Qualification = View.Logical.Qualification;
+		const bool bAllowCompute = !Qualification.bForceFragmentVolumetricCloud;
+		const bool bResolved = View.Resolved.Scene.VolumetricCloud.has_value();
+		if (Shadow.IsEnabled() && bResolved)
+			Shadow.Decision = ShadowRenderer.PrepareRoute_RenderThread(Commands,
+				{.bRequested = true, .Parameters = Cloud->Parameters, .View = &View,
+					.Width = Width, .Height = Height}, true, bAllowCompute);
+
+		if (!Spatial.IsEnabled()) return;
+		const auto Quality = CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
+		const auto Policy = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Quality);
+		Spatial.Extent = FVolumetricCloudSpatialRenderer::CalculateScaledExtent(Width, Height, Policy);
+		if (bResolved)
+			Spatial.Decision = Renderer.PrepareRoute_RenderThread(Commands,
+				{.bRequested = true, .Parameters = Cloud->Parameters, .View = &View, .QualityTier = Quality,
+					.Width = Spatial.Extent.Width, .Height = Spatial.Extent.Height,
+					.OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute);
+
+		FViewResourcePreparation::FBatch Batch(Demand);
+		if (!Batch.Observe(!Qualification.ApplyPreparationPending(EScenePreparationPending::CloudComposite)
+			&& Renderer.EnsureCompositeResources_RenderThread(Commands)))
+		{
+			Spatial.Purposes = ESceneFeaturePurpose::None;
+			Spatial.Decision.Route = FVolumetricCloudRenderer::ERoute::Disabled;
+		}
+		if (!Policy.IsFullResolution())
+			Spatial.bTemporalReady = Batch.Observe(!Qualification.ApplyPreparationPending(EScenePreparationPending::CloudTemporal)
+				&& Renderer.EnsureTemporalResources_RenderThread(Commands));
+	}
+
 	auto AddVolumetricCloudShadowPasses(
 		FRDGBuilder& Graph, const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
 	{
@@ -155,8 +197,7 @@ namespace Durin
 		const auto PreparedCloudShadowRoute = Inputs.Feature.Decision.Route;
 		const auto PreparedCloudShadowDecision = Inputs.Feature.Decision;
 		auto* CloudWeatherTexture = Inputs.Resolved.VolumetricCloud ? Inputs.Resolved.VolumetricCloud->Weather : nullptr;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
+		const auto [Width, Height] = Inputs.SceneTextures.Extent;
 		std::optional<FRDGTextureHandle> VolumetricCloudShadowFragment;
 		std::optional<FRDGTextureHandle> VolumetricCloudShadowCompute;
 		const auto CloudShadowCompletion = Graph.CreateValue<
@@ -198,7 +239,7 @@ namespace Durin
 		if (PreparedCloudShadowRoute
 			!= FVolumetricCloudShadowRenderer::ERoute::FactorOne)
 		{
-			FRDGTextureParameter Depth{Inputs.SceneDepth,
+			FRDGTextureParameter Depth{Inputs.SceneTextures.Depth,
 				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			if (bCompute) Parameters->Resources.SceneDepthCompute = Depth;
 			else Parameters->Resources.SceneDepth = Depth;
@@ -284,35 +325,32 @@ namespace Durin
 	}
 
 	auto AddVolumetricCloudSpatialPasses(
-		FRDGBuilder& Graph, const FCloudSpatialFeatureInputs& Inputs) -> FCloudSpatialGraphOutput
+		FRDGBuilder& Graph, const FCloudViewInputs& CloudView,
+		const FCloudSpatialFeatureInputs& Inputs) -> FCloudSpatialGraphOutput
 	{
-		if (Inputs.Record.Cloud == nullptr)
+		if (CloudView.Record.Cloud == nullptr)
 		{
-			auto& Telemetry = Inputs.Telemetry.View.VolumetricCloud;
+			auto& Telemetry = CloudView.Telemetry.View.VolumetricCloud;
 			++Telemetry.VolumetricCloudDisabledViews;
 			++Telemetry.VolumetricCloudRouteReasons[static_cast<size_t>(
 				FVolumetricCloudRenderer::ERouteReason::DisabledOrUnneeded)];
 			return {};
 		}
-		FCloudSpatialRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
-			Inputs.Qualification, Inputs.Telemetry,
-			Inputs.Resolved, Inputs.Temporal, Inputs.ViewState};
-		const auto RecordInputs = Inputs.Record;
-		const auto PreparedCloudRoute = Inputs.Feature.Decision.Route;
-		const auto PreparedCloudDecision = Inputs.Feature.Decision;
-		auto* CloudWeatherTexture = Inputs.Resolved.VolumetricCloud ? Inputs.Resolved.VolumetricCloud->Weather : nullptr;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
+		FCloudSpatialRecorder Recorder{CloudView.Allocator, CloudView.Renderer,
+			Inputs.Qualification, CloudView.Telemetry,
+			CloudView.Resolved, CloudView.Temporal, CloudView.ViewState};
+		const auto RecordInputs = CloudView.Record;
+		const auto PreparedCloudRoute = CloudView.Feature.Decision.Route;
+		const auto PreparedCloudDecision = CloudView.Feature.Decision;
+		auto* CloudWeatherTexture = CloudView.Resolved.VolumetricCloud ? CloudView.Resolved.VolumetricCloud->Weather : nullptr;
+		const auto [Width, Height] = Inputs.Extent;
 		std::optional<FRDGTextureHandle> VolumetricCloudFragment;
 		std::optional<FRDGTextureHandle> VolumetricCloudCompute;
 		std::optional<FRDGTextureHandle> VolumetricCloudComposite;
 		const auto VolumetricCloudSpatialCompletion = Graph.CreateValue<
 			FVolumetricCloudSpatialPassResult>("Scene.VolumetricCloudSpatialValue",
 				"volumetric-cloud-spatial-result");
-		const uint32 CloudWidth = static_cast<uint32>(
-			std::max(Inputs.Feature.Extent.x, 0));
-		const uint32 CloudHeight = static_cast<uint32>(
-			std::max(Inputs.Feature.Extent.y, 0));
+		const auto [CloudWidth, CloudHeight] = CloudView.Feature.Extent;
 		if (PreparedCloudRoute == FVolumetricCloudRenderer::ERoute::Fragment)
 			VolumetricCloudFragment = Graph.CreateTexture(
 				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
@@ -366,19 +404,19 @@ namespace Durin
 			if (bCompute) Compute = Parameter;
 			else Graphics = Parameter;
 		};
-		if (Inputs.Resolved.VolumetricCloud && Inputs.Record.Cloud)
+		if (CloudView.Resolved.VolumetricCloud && CloudView.Record.Cloud)
 		{
 			AssignCloudInput(Parameters->Resources.CloudBaseDensity,
 				Parameters->Resources.CloudBaseDensityCompute,
-				Inputs.Density.BaseDensity,
-				Inputs.Record.Cloud->Textures.BaseDensity);
+				CloudView.Density.BaseDensity,
+				CloudView.Record.Cloud->Textures.BaseDensity);
 			AssignCloudInput(Parameters->Resources.CloudDetailDensity,
 				Parameters->Resources.CloudDetailDensityCompute,
-				Inputs.Density.DetailDensity,
-				Inputs.Record.Cloud->Textures.DetailDensity);
+				CloudView.Density.DetailDensity,
+				CloudView.Record.Cloud->Textures.DetailDensity);
 			AssignCloudInput(Parameters->Resources.CloudWeather,
 				Parameters->Resources.CloudWeatherCompute,
-				Inputs.Density.Weather, CloudWeatherTexture);
+				CloudView.Density.Weather, CloudWeatherTexture);
 		}
 		if (PreparedCloudRoute != FVolumetricCloudRenderer::ERoute::Disabled)
 		{
@@ -445,13 +483,14 @@ namespace Durin
 	}
 
 	auto AddVolumetricCloudCompositePasses(
-		FRDGBuilder& Graph, const FCloudCompositeFeatureInputs& Inputs) -> FSceneColorGraphOutput
+		FRDGBuilder& Graph, const FCloudViewInputs& CloudView,
+		const FCloudCompositeFeatureInputs& Inputs) -> FSceneColorGraphOutput
 	{
-		FCloudCompositeRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
-			Inputs.Telemetry, Inputs.Temporal, Inputs.ViewState, Inputs.Feature.bTemporalReady, Inputs.bFailComposite};
-		const auto RecordInputs = Inputs.Record;
-		auto* CloudWeatherTexture = Inputs.Resolved.VolumetricCloud ? Inputs.Resolved.VolumetricCloud->Weather : nullptr;
-		if (Inputs.Feature.Decision.Route
+		FCloudCompositeRecorder Recorder{CloudView.Allocator, CloudView.Renderer,
+			CloudView.Telemetry, CloudView.Temporal, CloudView.ViewState, CloudView.Feature.bTemporalReady, Inputs.bFailComposite};
+		const auto RecordInputs = CloudView.Record;
+		auto* CloudWeatherTexture = CloudView.Resolved.VolumetricCloud ? CloudView.Resolved.VolumetricCloud->Weather : nullptr;
+		if (CloudView.Feature.Decision.Route
 			== FVolumetricCloudRenderer::ERoute::Disabled) return Inputs.BaseScene;
 		const auto VolumetricCloudCompletion = Graph.CreateValue<
 			FSceneColorPassResult>("Scene.VolumetricCloudValue",
@@ -475,16 +514,16 @@ namespace Durin
 				{GetTextureAspects(Physical->GetFormat()), 0,
 					Physical->GetNumMips(), 0, Physical->GetArraySize()}};
 		};
-		if (Inputs.Resolved.VolumetricCloud && Inputs.Record.Cloud)
+		if (CloudView.Resolved.VolumetricCloud && CloudView.Record.Cloud)
 		{
 			AssignCloudInput(Parameters->Resources.CloudBaseDensity,
-				Inputs.Density.BaseDensity,
-				Inputs.Record.Cloud->Textures.BaseDensity);
+				CloudView.Density.BaseDensity,
+				CloudView.Record.Cloud->Textures.BaseDensity);
 			AssignCloudInput(Parameters->Resources.CloudDetailDensity,
-				Inputs.Density.DetailDensity,
-				Inputs.Record.Cloud->Textures.DetailDensity);
+				CloudView.Density.DetailDensity,
+				CloudView.Record.Cloud->Textures.DetailDensity);
 			AssignCloudInput(Parameters->Resources.CloudWeather,
-				Inputs.Density.Weather, CloudWeatherTexture);
+				CloudView.Density.Weather, CloudWeatherTexture);
 		}
 		if (Inputs.CloudShadow.Fragment)
 			Parameters->Resources.CloudShadowFragment = {

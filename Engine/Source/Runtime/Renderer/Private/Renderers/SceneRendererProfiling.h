@@ -59,6 +59,8 @@ namespace Durin
 		std::optional<uint64> PendingShadowPrimitive;
 		std::optional<uint32> PendingShadowCascade;
 		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;
+
+		auto ApplyPreparationPending(EScenePreparationPending Feature) const -> bool;
 	};
 
 	// Installs one render-thread qualification policy for the lexical duration

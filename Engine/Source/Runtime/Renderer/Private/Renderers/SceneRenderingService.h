@@ -89,7 +89,7 @@ namespace Durin
 		friend class FPrimitiveSceneInfo;
 		friend class FSceneRenderer;
 		auto CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
-			ERenderViewResult Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void;
+			ERenderResourcePreparationState Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void;
 		friend class FRendererModule;
 		auto ReleaseDeviceResources_RenderThread() -> void;
 		auto EnqueueResourceInvalidation(

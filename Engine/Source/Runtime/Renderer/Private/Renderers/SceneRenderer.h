@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
 
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneRenderResults.h"
@@ -10,14 +11,14 @@
 namespace Durin
 {
 	class FSceneRenderingService;
-	class FPipelineState;
+	struct FViewResourcePreparation;
 
 	// One submission owns all prepared views and their shared graph textures.
 	class FSceneRenderer final
 	{
 	public:
 		RENDERER_API FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& Family, FRHITexture& Output,
-			std::vector<std::shared_ptr<FPipelineState>>* PreparationRequests = nullptr);
+			FViewResourcePreparation* FamilyPreparation = nullptr);
 		FSceneRenderer(const FSceneRenderer&) = delete;
 		auto operator=(const FSceneRenderer&) -> FSceneRenderer& = delete;
 		FSceneRenderer(FSceneRenderer&&) = delete;
@@ -41,13 +42,7 @@ namespace Durin
 
 	private:
 		friend struct FSceneRendererTestAccess;
-		struct FSceneTextures
-		{
-			FRDGTextureHandle Color, Depth;
-			std::optional<FGBufferTextureHandles> GBuffer;
-		};
-
-		static auto CreateSceneTextures(FRDGBuilder& Graph, uint32 Width, uint32 Height) -> FSceneTextures;
+		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
 		auto ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FViewInfo& View) -> void;
@@ -58,24 +53,24 @@ namespace Durin
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FHistoryCandidates& Histories) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
-			FSceneViewStatistics* Statistics, std::vector<std::shared_ptr<FPipelineState>>* Requests, ERenderViewResult& WarmupResult) -> ERenderViewResult;
+			FSceneViewStatistics* Statistics, FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto CollectViewGPUScene(FViewInfo& View) -> ERenderViewResult;
-		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
-			std::vector<std::shared_ptr<FPipelineState>>* Requests, ERenderViewResult& WarmupResult) -> ERenderViewResult;
+		auto ResolveViewForSubmission(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+			FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void;
 		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> ERenderViewResult;
-		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult;
+		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
-		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, bool& bComplete) -> ERenderViewResult;
+		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo, bool bPrepareOnly
 		) -> std::expected<FSceneRenderPlan, ERenderViewResult>;
 		auto ResolveSceneRenderResources_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FViewInfo& ViewInfo, bool& bComplete
+			FViewInfo& ViewInfo, FViewResourcePreparation& Preparation
 		) -> ERenderViewResult;
 		auto BuildSceneFrameFeaturePlan(const FViewInfo& View) const -> FSceneFrameFeaturePlan;
 		auto ExecuteGraph_RenderThread(
@@ -84,7 +79,7 @@ namespace Durin
 			FRDGCapture* OutRenderGraphCapture
 		) -> bool;
 
-		std::vector<std::shared_ptr<FPipelineState>>* PreparationRequests = nullptr;
+		FViewResourcePreparation* FamilyPreparation = nullptr;
 		FSceneRenderingService& Service;
 		const FSceneViewFamily& Family;
 		FRHITexture& Output;

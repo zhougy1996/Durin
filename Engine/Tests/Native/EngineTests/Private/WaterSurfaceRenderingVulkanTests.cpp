@@ -1036,6 +1036,23 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	} while (std::chrono::steady_clock::now() < Deadline);
 	ASSERT_EQ(ReflectionPasses(Normal), 1);
+	const auto ExpectEnvironmentRead = [&](std::string_view PassName, std::string_view TextureName) {
+		const auto& Graph = Normal.Graph;
+		const auto Pass = std::ranges::find(Graph.Passes, PassName, &FRDGPassCapture::Name);
+		const auto Texture = std::ranges::find(Graph.Resources, TextureName, &FRDGResourceCapture::Name);
+		ASSERT_NE(Pass, Graph.Passes.end()) << PassName;
+		ASSERT_NE(Texture, Graph.Resources.end()) << TextureName;
+		const FRHITextureSubresourceRange FullRange{ERHITextureAspect::Color, 0, Texture->TextureMips, 0, Texture->TextureArraySize};
+		EXPECT_EQ(std::ranges::count_if(Graph.Parameters, [&](const FRDGParameterCapture& Parameter) {
+			return Parameter.bPresent && Parameter.PassDeclarationIndex == Pass->DeclarationIndex
+				&& Parameter.ResourceId == Texture->ResourceId && Parameter.Access == ERHIAccess::GraphicsShaderRead
+				&& Parameter.TextureRange == FullRange;
+		}), 1) << PassName << " / " << TextureName;
+	};
+	ExpectEnvironmentRead("Water.Shading", "Scene.Environment.Irradiance");
+	ExpectEnvironmentRead("Water.Shading", "Scene.Environment.BrdfLut");
+	ExpectEnvironmentRead("Water.SkyReflection", "Scene.Environment.Prefiltered");
+	ExpectEnvironmentRead("Water.SkyReflection", "Scene.Environment.BrdfLut");
 	FCapture Disabled, Rear, Rough, Grazing, Masked, MaskedDisabled;
 	const auto Perspective = View.ProjectionMatrix;
 	for (auto Depth : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})

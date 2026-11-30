@@ -4,6 +4,7 @@
 
 #include "Math/DurinMath.h"
 #include "RendererAPI.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "RHIResources.h"
 #include "SceneView.h"
 
@@ -172,9 +173,10 @@ namespace Durin
 			const FSceneView& View) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
-		// With a warmup observer, also request unused variants and report their aggregate readiness separately.
+		// Returns readiness of the selected routes. The preparation batch owns precache coverage.
 		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}, bool* OutAllVariantsReady = nullptr) -> bool;
+			FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation,
+			std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}) -> bool;
 	private:
 		auto EnsureGeometry_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 

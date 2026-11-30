@@ -1,6 +1,7 @@
 #include "Profiling/Profiling.h"
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/StaticMeshRenderer.h"
+#include "Renderers/SceneTextures.h"
 #include "GPUScene.h"
 #include "SceneInfo.h"
 #include "Scene.h"
@@ -163,10 +164,11 @@ namespace Durin
 			{
 				auto& Record = ResolvedView.Draws[Item.ResolvedIndex];
 				const auto* Primitive = PreparedView.GetPrimitive(Item);
+				Record.bGBufferRelevant = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer);
 				const bool bNeedsForwardPipeline =
 					Pass == EMeshBasePass::Translucent
 					|| bPrepareLitOpaqueForward
-					|| !FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer);
+					|| !Record.bGBufferRelevant;
 				const bool bReady = PrepareSectionResources_RenderThread(
 					Primitive, Item, Record,
 					bNeedsForwardPipeline ? EStaticMeshSectionResourcePolicy::Forward : EStaticMeshSectionResourcePolicy::SamplersOnly,
@@ -196,22 +198,23 @@ namespace Durin
 		for (uint32 Index = 0; Index < PreparedView.GetNumSections(); ++Index)
 		{
 			const auto& Draw = PreparedView.GetDraw(Index);
-			if (FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).IsMeshRelevant(Draw.Command->Material.PlanningPassIdentity, {}, Draw.Command->bSupportsGBuffer))
+			if (ResolvedView.Draws[Draw.ResolvedIndex].bGBufferRelevant)
 				continue;
+			if (!ResolvedView.IsReady(Draw)) continue;
 			const auto* Primitive = PreparedView.GetPrimitive(Draw);
 			auto& Record = ResolvedView.Draws[Draw.ResolvedIndex];
 			const auto Prepare = [&](FMeshPassKey PassKey) -> bool {
 				return EnsureSectionResources_RenderThread(*Primitive, Draw, Record.Pipelines[PassKey], FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, PassKey.Pass));
 			};
 			bool bDrawReady = false;
-			if (Primitive && ResolvedView.IsReady(Draw))
+			if (Primitive)
 			{
 				const bool bWater = Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel
 					== EMaterialShadingModel::SingleLayerWater;
 				if (bWater) bDrawReady = Prepare({EMeshPipelinePass::SingleLayerWaterDepth}) && Prepare({EMeshPipelinePass::SingleLayerWater});
 				else bDrawReady = Prepare(FState::GetPassKey(Draw, false, true));
 			}
-			Record.bReady = Record.bReady && bDrawReady;
+			Record.bReady = bDrawReady;
 			bReady = bDrawReady && bReady;
 		}
 		return bReady;
@@ -640,10 +643,26 @@ namespace Durin
 		}
 	}
 
+	auto FStaticMeshRenderer::PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
+		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FCommandPreparation& Options) -> FCommandPreparationResult
+	{
+		std::vector<FStaticMeshCommandBuildRequest> CacheRequests;
+		FMeshDrawCommandBindingCache BindingCache;
+		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved,
+			CacheRequests, Options.bProductionDeferred, Options.bGBuffer, Options.bShadow);
+		if (Uniforms == EUniformPreparation::Failed) return {Uniforms, false};
+		if (!CacheRequests.empty()) FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*Scene, CacheRequests, BindingCache);
+		const bool bBindingsReady = Options.bPrepareOnly
+			? CheckDrawResources_RenderThread(Commands, BindingCache, Prepared, Resolved)
+			: BindDrawPasses_RenderThread(Commands, BindingCache, Prepared, Resolved, Options.Lighting, Options.LocalLights);
+		return {Uniforms, bBindingsReady};
+	}
+
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 		FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
 		FResolvedStaticMeshView& ResolvedView, std::vector<FStaticMeshCommandBuildRequest>& CacheRequests, bool bProductionDeferred,
-		bool bGBuffer, bool bShadow, bool bAllowPartial) -> bool
+		bool bGBuffer, bool bShadow) -> EUniformPreparation
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshUniformGroups");
 		check(!CommandList.IsInsideRenderPass());
@@ -660,7 +679,7 @@ namespace Durin
 		ResolvedView.SelectedShadowCommands = 0;
 		ResolvedView.MaterialUniforms.clear();
 		ResolvedView.MaterialUniforms.resize(PreparedView.MaterialUniformGroups.size());
-		if (PreparedView.RenderFrame != GRenderFrameCounterRenderThread) return false;
+		if (PreparedView.RenderFrame != GRenderFrameCounterRenderThread) return EUniformPreparation::Failed;
 		ResolvedView.Observations.SurfaceMaterialPreparations = 0;
 		std::vector<std::set<ESurfaceMaterialPass>> Requests(PreparedView.MaterialUniformGroups.size());
 		std::vector<std::vector<FRHIUniformBufferRange>> GroupCollections(PreparedView.MaterialUniformGroups.size());
@@ -673,13 +692,15 @@ namespace Durin
 				if (bShadow) Required.insert(ESurfaceMaterialPass::MaskedShadow);
 				else
 				{
-					const bool bDeferredDraw = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).IsMeshRelevant(Draw.Command->Material.PlanningPassIdentity, {}, Draw.Command->bSupportsGBuffer);
+					const bool bDeferredDraw = ResolvedView.Draws[Draw.ResolvedIndex].bGBufferRelevant;
 					if (!bProductionDeferred || !bDeferredDraw) Required.insert(ESurfaceMaterialPass::Forward);
 					if (bGBuffer && bDeferredDraw) Required.insert(ESurfaceMaterialPass::GBuffer);
 				}
 			}
 		});
+		auto Result = EUniformPreparation::Complete;
 		auto RejectGroup = [&](uint32 Group) {
+			Result = EUniformPreparation::Partial;
 			Requests[Group] = {};
 			for (uint32 Index = 0; Index < PreparedView.GetNumSections(); ++Index)
 			{
@@ -697,7 +718,6 @@ namespace Durin
 			if (!PrepareCollectionUniforms(CommandList, Scene, Draw.Command->Material, CollectionUniforms, GroupCollections[Group]))
 			{
 				DURIN_ERROR("Material collection uniform preparation failed for group {}", Group);
-				if (!bAllowPartial) return false;
 				RejectGroup(Group);
 			}
 		}
@@ -709,7 +729,11 @@ namespace Durin
 			if (Material.Representation.GetUniformPayload().empty()) continue;
 			const auto& Cache = Material.UniformExpressionCache;
 			const bool Changed = !Cache->UniformBuffer || !std::ranges::equal(Cache->UniformBuffer->GetData(), Material.Representation.GetUniformPayload());
-			if (!IsPreparedMaterialReady(Material, "StaticMeshUniform") || !SurfaceMaterials.UpdateUniformExpressionCache_RenderThread(CommandList, Material, GroupCollections[Group])) { if (!bAllowPartial) return false; RejectGroup(Group); continue; }
+			if (!IsPreparedMaterialReady(Material, "StaticMeshUniform") || !SurfaceMaterials.UpdateUniformExpressionCache_RenderThread(CommandList, Material, GroupCollections[Group]))
+			{
+				RejectGroup(Group);
+				continue;
+			}
 			if (Changed) ++ResolvedView.Observations.MaterialUniformUploads;
 			GroupUniforms[Group] = Cache->GetRetainedUniformRange();
 		}
@@ -751,7 +775,6 @@ namespace Durin
 					if (!SurfaceMaterials.RefreshPassResources_RenderThread(Pass,
 						ResolvedView.Environment, ResolvedView.DirectionalShadowTexture, ResolvedView.DirectionalShadowSampler, Material->Surface))
 					{
-						if (!bAllowPartial) return false;
 						RejectGroup(Draw.MaterialUniformIndex); AllHit = false; break;
 					}
 				}
@@ -791,7 +814,7 @@ namespace Durin
 			if (!Range.Buffer)
 			{
 				DURIN_ERROR("Primitive uniform allocation failed for component {}", Primitive.PrimitiveId.Value);
-				if (!bAllowPartial) return false;
+				Result = EUniformPreparation::Partial;
 				for (uint32 DrawIndex = 0; DrawIndex < PreparedView.GetNumSections(); ++DrawIndex)
 				{
 					const auto& Draw = PreparedView.GetDraw(DrawIndex);
@@ -806,7 +829,7 @@ namespace Durin
 			if (!std::ranges::any_of(Requests, [Pass](const auto& Required) { return Required.contains(Pass); })) continue;
 			ResolvedView.ViewUniforms[Pass] = PrepareMeshViewUniform(CommandList, View,
 				Pass == ESurfaceMaterialPass::GBuffer || (Pass == ESurfaceMaterialPass::Forward && View.Settings.Mode.RenderMode == ERenderMode::Lit));
-			if (!ResolvedView.ViewUniforms[Pass].Buffer) return false;
+			if (!ResolvedView.ViewUniforms[Pass].Buffer) return EUniformPreparation::Failed;
 		}
 		for (uint32 Group = 0; Group < Requests.size(); ++Group)
 		{
@@ -827,7 +850,6 @@ namespace Durin
 				if (!SurfaceMaterials.Prepare_RenderThread(CommandList, Draw.Command->Material, Pass, ResolvedView.Environment,
 						Pass == ESurfaceMaterialPass::Forward ? ResolvedView.DirectionalShadowTexture : nullptr,
 						Pass == ESurfaceMaterialPass::Forward ? ResolvedView.DirectionalShadowSampler : nullptr, Material, SharedMaterialUniform)) {
-						if (!bAllowPartial) return false;
 						RejectGroup(Group);
 						break;
 					}
@@ -860,7 +882,7 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("primitives={} material_groups={} primitive_uploads={} material_uploads={}",
 			PreparedView.Primitives.size(), PreparedView.MaterialUniformGroups.size(),
 			ResolvedView.Observations.PrimitiveUniformUploads, ResolvedView.Observations.MaterialUniformUploads));
-		return true;
+		return Result;
 	}
 
 	auto FStaticMeshRenderer::FState::VisitDrawPasses(FRHICommandListImmediate& Commands, FMeshDrawCommandBindingCache& BindingCache,
@@ -1064,32 +1086,30 @@ namespace Durin
 		return {Result.bComplete, Result.bRenderedGeometry, O.GBufferAttemptedDraws, O.GBufferSuccessfulDraws, O.GBufferRejectedDraws, O.GBufferSkippedDraws};
 	}
 
-	auto FStaticMeshRenderer::NeedsGBufferModelData(const FPreparedStaticMeshView& View) -> bool
+	auto FStaticMeshRenderer::SelectGBufferLayout(const FPreparedStaticMeshView& View) -> EGBufferLayout
 	{
 		for (uint32 Index = 0; Index < View.GetNumSections(); ++Index)
 		{
 			const auto& Draw = View.GetDraw(Index);
 			if (Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat
-				&& Draw.Command->bSupportsGBuffer) return true;
+				&& Draw.Command->bSupportsGBuffer) return EGBufferLayout::WithModelData;
 		}
-		return false;
+		return EGBufferLayout::Default;
 	}
 
 	auto FStaticMeshRenderer::PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,
-		FResolvedStaticMeshView& ResolvedView, std::optional<bool> ModelData) -> bool
+		FResolvedStaticMeshView& ResolvedView, EGBufferLayout Layout) -> bool
 	{
 		for (auto& Record : ResolvedView.Draws)
 		{
 			Record.Pipelines.erase({EMeshPipelinePass::GBuffer});
 		}
-		const bool bModelData = ModelData ? *ModelData : NeedsGBufferModelData(PreparedView);
-		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		if (bModelData && (!Caps || Caps->MaxColorAttachments < 5)) return false;
+		const bool bModelData = Layout == EGBufferLayout::WithModelData;
 		bool Ready = true;
 		ForEachShadowBucket(PreparedView, [&](const auto& Bucket) {
 			for (const auto& Item : Bucket)
 			{
-				if (!FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer)) continue;
+				if (!ResolvedView.Draws[Item.ResolvedIndex].bGBufferRelevant) continue;
 				const auto* Primitive = PreparedView.GetPrimitive(Item);
 				if (!Primitive) { ResolvedView.Draws[Item.ResolvedIndex].bReady = false; Ready = false; continue; }
 				auto Pipeline = GetGBufferPipeline(GBuffer, *Primitive, Item, bModelData);

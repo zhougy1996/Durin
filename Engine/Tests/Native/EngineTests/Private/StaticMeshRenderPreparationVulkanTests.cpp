@@ -34,6 +34,7 @@
 #include "Materials/MaterialCookedProgram.h"
 
 #include "GeometrySubmissionTestSupport.h"
+#include "QualificationViewPreparation.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
 #include "PBRLighting.h"
@@ -6501,6 +6502,88 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		Render(Materials[2]->GetRenderProxy(), Materials[2]->GetRenderProxy(), DefaultOnly);
 		ASSERT_EQ(DefaultOnly.HDR.size(), 96u * 96u * 8u);
 		EXPECT_EQ(DefaultOnly.Telemetry.GBuffer.GBufferAttachmentBytes, 96u * 96u * 12u);
+		const auto DefaultProxy = Materials[2]->GetRenderProxy();
+		const auto CoatProxy = Instances[0]->GetRenderProxy();
+		EnqueueRenderCommand("CheckPerViewGBufferLayouts", [&](FRHICommandListImmediate& Commands) {
+			const FPrimitiveComponentId CoatId(8099);
+			constexpr double CoatX = 8.0;
+			auto Proxy = std::make_unique<FProceduralProxy>();
+			Proxy->Geometry = Geometry;
+			Proxy->Materials = {DefaultProxy->GetMaterialWithFallback(), CoatProxy->GetMaterialWithFallback()};
+			ASSERT_TRUE(Proxy->PublishGeometry());
+			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, CoatId, std::move(Proxy),
+				Math::TranslationMatrix(FVector3(CoatX, 0, 0))));
+
+			const auto CheckLayouts = [&](std::initializer_list<double> CameraPositions, bool bWithholdCoat) {
+				FSceneViewFamily Family;
+				Family.Scene = &*Scene;
+				Family.bCaptureGraph = true;
+				uint32 Width = 0;
+				for (const double X : CameraPositions)
+				{
+					auto Eye = View;
+					Eye.ViewFamily = &Family;
+					Eye.UnconstrainedViewRect.X = Width;
+					Width += Eye.UnconstrainedViewRect.Width;
+					Eye.ViewLocation.x = X;
+					Eye.ViewMatrix = Math::TranslationMatrix(FVector3(-X, 0, 0));
+					if (!bWithholdCoat) Eye.Settings.Mode.VisibilityMode = EViewVisibilityMode::Normal;
+					AddSceneView(std::move(Eye));
+				}
+				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
+					FRHITextureCreateDesc::Create2D("GBufferLayoutOutput", Width, 96, EPixelFormat::SRGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+				ASSERT_TRUE(Target);
+				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Family, Target));
+				FGeometryQualificationFrame Frame(Commands);
+				Renderer.BeginFrame_RenderThread(Commands);
+				auto Policy = GetRendererQualificationPolicy();
+				if (bWithholdCoat) Policy.PendingPrimitive = CoatId.Value;
+				FScopedRendererQualificationPolicy Qualification(Policy);
+				static std::vector<FViewRenderTelemetry> Observed;
+				Observed.clear();
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Observed.push_back(Value); });
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				ASSERT_EQ(Outcome.Result, ERenderViewResult::Success);
+				ASSERT_TRUE(Outcome.GraphCapture);
+				const auto& Graph = *Outcome.GraphCapture;
+				ASSERT_EQ(Observed.size(), CameraPositions.size());
+				size_t Index = 0;
+				for (const double X : CameraPositions)
+				{
+					const bool bModelData = bWithholdCoat || X == CoatX;
+					const auto Name = CameraPositions.size() == 1 ? "Scene.GBuffer" : std::format("View[{}]/Scene.GBuffer", Index);
+					SCOPED_TRACE(Name);
+					EXPECT_EQ(Observed[Index].StaticMesh.WithheldPrimitives, bWithholdCoat ? 1u : 0u);
+					EXPECT_GT(Observed[Index].GBuffer.GBufferSuccessfulDraws, 0u);
+					EXPECT_EQ(Observed[Index].GBuffer.GBufferRejectedDraws, 0u);
+					const auto Pass = std::ranges::find(Graph.Passes, Name, &FRDGPassCapture::Name);
+					ASSERT_NE(Pass, Graph.Passes.end());
+					uint32 ColorCount = 0;
+					bool bBoundModelData = false;
+					for (const auto& Use : Graph.Uses)
+					{
+						if (Use.PassDeclarationIndex != Pass->DeclarationIndex || Use.Access != ERHIAccess::ColorAttachmentReadWrite) continue;
+						++ColorCount;
+						const auto Resource = std::ranges::find(Graph.Resources, Use.ResourceId, &FRDGResourceCapture::ResourceId);
+						ASSERT_NE(Resource, Graph.Resources.end());
+						if (Resource->Name.ends_with("Scene.GBuffer.ModelData"))
+						{
+							bBoundModelData = true;
+							EXPECT_TRUE(Use.bDiscard);
+						}
+					}
+					EXPECT_EQ(ColorCount, bModelData ? 5u : 4u);
+					EXPECT_EQ(bBoundModelData, bModelData);
+					++Index;
+				}
+			};
+			CheckLayouts({0.0}, true);
+			CheckLayouts({0.0, CoatX}, false);
+			CheckLayouts({CoatX, 0.0}, false);
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, CoatId);
+		});
+		FlushRenderingCommands();
 		FObservation DefaultForward;
 		Render(Materials[2]->GetRenderProxy(), Materials[2]->GetRenderProxy(), DefaultForward, true);
 		FObservation Mixed;

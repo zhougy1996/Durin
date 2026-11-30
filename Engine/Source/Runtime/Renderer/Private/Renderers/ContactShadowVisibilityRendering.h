@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
 
 #include "Renderers/SceneRenderResults.h"
 
@@ -65,8 +66,7 @@ namespace Durin
 		const FDirectionalShadowGraphOutput& DirectionalShadow;
 		const FGBufferGraphOutput& GBuffer;
 		const FSceneFrameFeaturePlan::FContactVisibility& Feature;
-		uint32 Width;
-		uint32 Height;
+		FSceneTextureExtent Extent;
 	};
 
 	inline constexpr std::string_view ContactShadowVisibilityPassName = "Scene.ContactShadowVisibility";

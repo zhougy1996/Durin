@@ -4,6 +4,7 @@
 
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRenderer.h"
+#include "Renderers/SceneEnvironment.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 
 namespace Durin::SceneTextureGroups
@@ -14,12 +15,26 @@ namespace Durin::SceneTextureGroups
 	public:
 		auto Assign(std::optional<FRDGTextureParameter>& Parameter, const std::optional<FRDGTextureHandle>& Handle, FRHITexture* Physical) -> void
 		{
-			if (!Handle || !Physical || std::ranges::contains(Declared, *Handle)) return;
-			Declared.push_back(*Handle);
-			Parameter = FRDGTextureParameter{*Handle, {GetTextureAspects(Physical->GetFormat()), 0, Physical->GetNumMips(), 0, Physical->GetArraySize()}};
+			if (Handle && Physical)
+				Assign(Parameter, FRDGTextureParameter{*Handle, {GetTextureAspects(Physical->GetFormat()), 0, Physical->GetNumMips(), 0, Physical->GetArraySize()}});
+		}
+
+		template<typename Resources>
+		auto AssignEnvironment(Resources& Parameters, const FSceneEnvironmentInputs& Environment) -> void
+		{
+			Assign(Parameters.EnvironmentIrradiance, Environment.Irradiance);
+			Assign(Parameters.EnvironmentPrefiltered, Environment.Prefiltered);
+			Assign(Parameters.EnvironmentBrdfLut, Environment.BrdfLut);
 		}
 
 	private:
+		auto Assign(std::optional<FRDGTextureParameter>& Parameter, const std::optional<FRDGTextureParameter>& Read) -> void
+		{
+			if (!Read || std::ranges::contains(Declared, Read->Texture)) return;
+			Declared.push_back(Read->Texture);
+			Parameter = Read;
+		}
+
 		std::vector<FRDGTextureHandle> Declared;
 	};
 

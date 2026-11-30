@@ -1,7 +1,6 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/SceneViewPreparation.h"
 
-#include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
@@ -174,36 +173,32 @@ namespace Durin
 	}
 
 	auto FGroundTruthAmbientOcclusionRenderer::EnsureResources_RenderThread(
-		FRHICommandListImmediate& CommandList, std::optional<EGroundTruthAmbientOcclusionQuality> Quality, bool* OutAllVariantsReady) -> bool
+		FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation, std::optional<EGroundTruthAmbientOcclusionQuality> Quality) -> bool
 	{
-		if (OutAllVariantsReady) *OutAllVariantsReady = false;
-		if (!EnsureGeometry_RenderThread(CommandList)) return false;
+		if (!Preparation.Observe(EnsureGeometry_RenderThread(CommandList))) return false;
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
-		if (!Vertex.GetRHIShader(false)) return false;
+		if (!Preparation.Observe(Vertex.GetRHIShader(false) != nullptr)) return false;
 		const auto Check = [&](const auto& Pixel, const char* Name) {
-			if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines()) return Pixel.GetRHIShader(false) != nullptr;
+			if (!Preparation.IsPrecaching()) return Pixel.GetRHIShader(false) != nullptr;
 			FGraphicsPipelineStateInitializer Pipeline;
 			if (!MakeGTAOPipeline(Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(), Rasterizer, Pipeline))
 				return false;
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Pipeline, Name);
-			if (!Request) return false;
-			FRenderPipelinePreparationBatch::Add(Request);
-			const auto Status = Request->GetState();
-			return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
 		};
 		const bool bFull = Quality != EGroundTruthAmbientOcclusionQuality::HalfResolution;
 		const bool bHalf = Quality != EGroundTruthAmbientOcclusionQuality::FullResolution;
-		const bool bFullReady = (!bFull && !OutAllVariantsReady)
-			|| (Check(Map.GetShader<FGTAORawFragmentShader>(), "GroundTruthAmbientOcclusionRawPipeline")
-				&& Check(Map.GetShader<FGTAOFilterFragmentShader>(), "GroundTruthAmbientOcclusionFilterPipeline"));
-		const bool bHalfReady = (!bHalf && !OutAllVariantsReady)
-			|| (Check(Map.GetShader<FGTAOSelectorFragmentShader>(), "GroundTruthAmbientOcclusionSelectorPipeline")
+		const bool bFullReady = Preparation.PrepareVariant(bFull, [&] {
+			return Check(Map.GetShader<FGTAORawFragmentShader>(), "GroundTruthAmbientOcclusionRawPipeline")
+				&& Check(Map.GetShader<FGTAOFilterFragmentShader>(), "GroundTruthAmbientOcclusionFilterPipeline");
+		});
+		const bool bHalfReady = Preparation.PrepareVariant(bHalf, [&] {
+			return Check(Map.GetShader<FGTAOSelectorFragmentShader>(), "GroundTruthAmbientOcclusionSelectorPipeline")
 				&& Check(Map.GetShader<FGTAOHalfRawFragmentShader>(), "GroundTruthAmbientOcclusionHalfRawPipeline")
 				&& Check(Map.GetShader<FGTAOHalfFilterFragmentShader>(), "GroundTruthAmbientOcclusionHalfFilterPipeline")
-				&& Check(Map.GetShader<FGTAOResolveFragmentShader>(), "GroundTruthAmbientOcclusionResolvePipeline"));
-		if (OutAllVariantsReady) *OutAllVariantsReady = bFullReady && bHalfReady;
-		return (!bFull || bFullReady) && (!bHalf || bHalfReady);
+				&& Check(Map.GetShader<FGTAOResolveFragmentShader>(), "GroundTruthAmbientOcclusionResolvePipeline");
+		});
+		return bFullReady && bHalfReady;
 	}
 
 	auto FGroundTruthAmbientOcclusionRenderer::DescribeTargets(

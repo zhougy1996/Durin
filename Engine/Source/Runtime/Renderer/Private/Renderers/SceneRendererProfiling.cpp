@@ -1,5 +1,6 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "RDG/RDG.h"
+#include "RenderPipelineCreation.h"
 
 namespace Durin
 {
@@ -25,6 +26,13 @@ namespace Durin
 		std::atomic<FGroundTruthAmbientOcclusionCaptureSink> GGroundTruthAmbientOcclusionCaptureSink = nullptr;
 		std::atomic<FSceneRenderGraphCaptureSink> GSceneRenderGraphCaptureSink = nullptr;
 		std::atomic<FSceneGraphAuthoringTimingSink> GSceneGraphAuthoringTimingSink = nullptr;
+	}
+
+	auto FRendererQualificationPolicy::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
+	{
+		if (PendingFeature != Feature) return false;
+		FRenderPipelinePreparationBatch::MarkResourcePending();
+		return true;
 	}
 
 	FScopedRendererQualificationPolicy::FScopedRendererQualificationPolicy(

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
 #include "Renderers/ScreenPassTexture.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 
@@ -79,8 +80,7 @@ namespace Durin
 	{
 		FSceneGeometryRecordInputs Record;
 		const FDeferredLightingGraphOutput& Deferred;
-		FRDGTextureHandle SceneColor;
-		FRDGTextureHandle SceneDepth;
+		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		const FDirectionalShadowGraphOutput& DirectionalShadow;
 		FDefaultTextureResources& DefaultTextures;

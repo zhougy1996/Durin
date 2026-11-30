@@ -1,0 +1,58 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PipelineStateCache.h"
+#include "Shader/GlobalShader.h"
+#include "RHI.h"
+#include "Renderers/SceneViewPreparation.h"
+#include "Resources/FullscreenGeometryResources.h"
+#include "RHICommandList.h"
+#include "SceneView.h"
+
+namespace Durin
+{
+	class FPostProcessVertexShader : public FGlobalShader
+	{
+	public:
+		DURIN_DECLARE_GLOBAL_SHADER(
+			FPostProcessVertexShader,
+			FGlobalShader,
+			"/Engine/PostProcess",
+			EShaderFrequency::Vertex,
+			"VertexMain");
+	};
+}
+
+namespace Durin::RendererPrivate
+{
+	inline auto CreateScreenPassPipeline(
+		FRHIShader* VertexShader,
+		FRHIShader* FragmentShader,
+		const FVertexDeclarationRHIRef& VertexDeclaration,
+		const FPipelineLayoutDesc& PipelineLayout,
+		const FRHIRenderTargetLayout& RenderTargetLayout)
+		-> FGraphicsPipelineStateInitializer
+	{
+		FGraphicsPipelineStateInitializer Initializer;
+		Initializer.RenderTargetLayout = RenderTargetLayout;
+		Initializer.BoundShaders.VertexShader = VertexShader;
+		Initializer.BoundShaders.FragmentShader = FragmentShader;
+		Initializer.VertexDeclaration = VertexDeclaration;
+		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+		Initializer.PipelineLayout = PipelineLayout;
+		return Initializer;
+	}
+
+	// Record inside the caller's raster pass. The shader samples InputRect and rasterizes into OutputRect.
+	inline void DrawScreenPass(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
+		const FSceneViewRect& InputRect, const FSceneViewRect& OutputRect, const FGraphicsPipelineStateInitializer& Pipeline,
+		auto&& SetParameters, FName PipelineName = {})
+	{
+		SetGraphicsPipelineState(Commands, Pipeline, PipelineName);
+		SetViewportAndScissor(Commands, OutputRect);
+		Commands.BindVertexBuffer(0, Geometry.GetVertexBuffer_RenderThread(), 0);
+		Commands.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(), 0);
+		SetParameters(InputRect);
+		Commands.DrawIndexed(3, 0, 0);
+	}
+}

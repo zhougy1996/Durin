@@ -4,7 +4,9 @@
 
 #include "Renderers/ContactShadowRenderer.h"
 #include "Renderers/PostProcessRenderer.h"
+#include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/SceneTextures.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "SceneView.h"
@@ -62,6 +64,8 @@ namespace Durin
 	{
 		struct FGBuffer final : FSceneFeatureDecision
 		{
+			// Select before PSO preparation and retain through draw admission and graph binding.
+			EGBufferLayout Layout = EGBufferLayout::Default;
 			EInstanceCullingMode InstanceCullingMode = EInstanceCullingMode::Disabled;
 		};
 
@@ -85,7 +89,7 @@ namespace Durin
 		{
 			FVolumetricCloudSpatialRenderer::FRouteDecision Decision;
 			bool bTemporalReady = true;
-			FIntPoint Extent{0, 0};
+			FVolumetricCloudSpatialRenderer::FExtent Extent;
 		};
 
 		FSceneFeatureDecision Deferred;

@@ -98,9 +98,11 @@ namespace Durin
 		}
 	};
 
-	auto AcquireGBufferTextures(FRDGBuilder& Graph, std::optional<FGBufferTextureHandles>& Storage,
-		uint32 Width, uint32 Height, bool bNeedsModelData) -> FGBufferViewBindings
+	auto AcquireGBufferTextures(FRDGBuilder& Graph, FSceneTextures& SceneTextures, EGBufferLayout Layout) -> FGBufferViewBindings
 	{
+		const bool bNeedsModelData = Layout == EGBufferLayout::WithModelData;
+		auto& Storage = SceneTextures.GBuffer;
+		const auto [Width, Height] = SceneTextures.Extent;
 		const auto Create = [&](const char* Name) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Width, Height, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
@@ -121,9 +123,8 @@ namespace Durin
 		FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{
 		const auto& Options = Inputs.Options;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
-		if (!Inputs.Feature.IsEnabled()) return {.Depth = Inputs.Depth, .BasePassColor = Inputs.SceneColor};
+		const auto [Width, Height] = Inputs.SceneTextures.Extent;
+		if (!Inputs.Feature.IsEnabled()) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		// Factory classification belongs to the consuming feature, after final draw admission.
 		auto& Meshes = Inputs.Resolved.Receiver.StaticMeshes;
 		const auto& Prepared = Inputs.Receiver.StaticMeshes;
@@ -196,9 +197,9 @@ namespace Durin
 		};
 		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
 			Parameters->Colors[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
-		Parameters->Colors[3] = ColorBinding(Inputs.SceneColor, Inputs.bLoadSceneTextures);
+		Parameters->Colors[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
 		if (GBuffer.ModelData) Parameters->Colors[4] = ColorBinding(*GBuffer.ModelData, Bindings.bLoadModelData);
-		Parameters->Depth = {Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+		Parameters->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
 		const auto GBufferPass = Graph.AddPass(GBufferPassName, ERDGPassType::Graphics,
@@ -253,8 +254,8 @@ namespace Durin
 			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 			for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
 				Reads->Colors[Index] = {GBuffer.Colors[Index], ColorRange};
-			Reads->SceneColor = {Inputs.SceneColor, ColorRange};
-			Reads->Depth = {Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			Reads->SceneColor = {Inputs.SceneTextures.Color, ColorRange};
+			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			if (GBuffer.ModelData) Reads->ModelData = {*GBuffer.ModelData, ColorRange};
 			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, std::move(Reads),
 				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P,
@@ -267,7 +268,7 @@ namespace Durin
 		}
 		if (GetGBufferTimingQuerySink())
 			Graph.MarkPassRoot(GBufferPass, "GBuffer qualification observation");
-		FGBufferGraphOutput Output{.Completion = GBufferCompletion, .Textures = GBuffer, .Depth = Inputs.Depth, .BasePassColor = Inputs.SceneColor};
+		FGBufferGraphOutput Output{.Completion = GBufferCompletion, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		if (Inputs.Options.GBufferDebugMode == EGBufferDebugMode::Emissive
 			|| Inputs.Options.GBufferDebugMode == EGBufferDebugMode::MaterialInputs)
 		{
@@ -277,8 +278,8 @@ namespace Durin
 			Debug->GBuffer = {GBufferCompletion};
 			Debug->Completion = {*Output.BasePassDebugCompletion};
 			SceneTextureGroups::FillGBuffer(GBuffer, Debug->Textures);
-			Debug->Seed = FRDGTextureParameter{Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-			Debug->Depth = FRDGTextureParameter{Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			Debug->Seed = FRDGTextureParameter{Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+			Debug->Depth = FRDGTextureParameter{Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			Debug->Output = FRDGColorAttachmentParameter{*Output.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 			(void)Graph.AddPass("Scene.BasePassDebug", ERDGPassType::Graphics, std::move(Debug), [&Renderer = Inputs.DebugRenderer, &View = Inputs.View, Width, Height, Mode = Inputs.Options.GBufferDebugMode](FRHICommandListImmediate& Commands, const FBasePassDebugPassParameters& P, const FRDGParameterResolver& Resolver) {
 				auto& Result = Resolver.WriteValue(P.Completion);

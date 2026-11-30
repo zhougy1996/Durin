@@ -108,8 +108,7 @@ namespace Durin
 	{
 		if (!Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Production)) return {};
 		const auto PreparedContactRoute = Inputs.Feature.Decision;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
+		const auto [Width, Height] = Inputs.Extent;
 		std::optional<FRDGTextureHandle> ContactShadowVisibilityFragment;
 		std::optional<FRDGTextureHandle> ContactShadowVisibilityCompute;
 		const auto ContactShadowVisibilityCompletion = Graph.CreateValue<

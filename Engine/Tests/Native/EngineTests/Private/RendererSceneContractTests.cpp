@@ -11,6 +11,8 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialBindingSchema.h"
 #include "RHICapabilities.h"
+#include "PipelineStateCache.h"
+#include "Threading/ThreadEvent.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/MeshBatch.h"
@@ -3253,6 +3255,85 @@ namespace Durin
 			}});
 		}
 	};
+
+	TEST(FRendererSceneContractTests, AcceptedPipelineDoesNotRetryDescriptionsOrHideRequiredFailure)
+	{
+		FRenderingThreadScope RenderingThread;
+		FThreadEvent Release;
+		FRHICapabilities Caps;
+		Caps.MaxComputeWorkGroupCount = {65535, 65535, 65535};
+		FRHIPipelineStateCache Cache(Caps, {
+			.FindGraphics = [](const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
+			.FindCompute = [](const auto&) -> FComputePipelineStateRHIRef { return {}; },
+			.CreateGraphics = [](const auto&, const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
+			.CreateCompute = [&](const auto&, const auto&) {
+				Release.Wait();
+				return MakeRefCount<FRHIComputePipelineState>();
+			}
+		});
+		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
+		FComputePipelineStateInitializer Initializer;
+		Initializer.ComputeShader = Shader;
+		Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+			EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
+		auto Pipeline = Cache.GetCompute(Initializer, "ViewPreparationTest");
+		std::vector<std::shared_ptr<FPipelineState>> Requests;
+		FViewResourcePreparation Preparation{&Requests};
+		if (Pipeline)
+		{
+			{
+				FViewResourcePreparation::FBatch Batch(Preparation);
+				Batch.Add(Pipeline);
+			}
+			EXPECT_EQ(Pipeline->GetState(), ERHIPipelineState::Pending);
+			EXPECT_EQ(Requests.size(), 1u);
+			EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Ready);
+			Preparation.ObserveDraw(ERenderViewResult::RendererResourcesUnavailable);
+			EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
+		}
+		Release.Trigger();
+		ASSERT_TRUE(Pipeline);
+	}
+
+	TEST(FRendererSceneContractTests, ExtraPipelineVariantsAffectOnlyPrecacheCoverage)
+	{
+		bool bAttempted = false;
+		auto MissingVariant = [&] { bAttempted = true; return false; };
+		FViewResourcePreparation Draw;
+		{
+			FViewResourcePreparation::FBatch Batch(Draw);
+			EXPECT_TRUE(Batch.PrepareVariant(false, MissingVariant));
+			EXPECT_FALSE(bAttempted);
+			EXPECT_FALSE(Batch.PrepareVariant(true, MissingVariant));
+			EXPECT_TRUE(bAttempted);
+		}
+		std::vector<std::shared_ptr<FPipelineState>> Requests;
+		FViewResourcePreparation Warmup{&Requests};
+		{
+			FViewResourcePreparation::FBatch Batch(Warmup);
+			EXPECT_TRUE(Batch.PrepareVariant(false, MissingVariant));
+			EXPECT_TRUE(Batch.PrepareVariant(true, [] { return true; }));
+		}
+		EXPECT_EQ(Warmup.Descriptions, ERenderResourcePreparationState::Failed);
+	}
+
+	TEST(FRendererSceneContractTests, RequiredFailureSurvivesIndependentPendingPreparation)
+	{
+		FViewResourcePreparation Preparation;
+		{
+			FViewResourcePreparation::FBatch Material(Preparation);
+			Material.MarkResourcePending();
+			Material.Observe(false);
+		}
+		Preparation.ObserveDraw(ERenderViewResult::Success);
+		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Pending);
+		Preparation.ObserveDraw(ERenderViewResult::RequiredEnvironmentUnavailable);
+		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
+
+		// A later view in the same preparation request can also be waiting on a shader.
+		Preparation.ObserveDraw(ERenderViewResult::RendererResourcesPending);
+		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
+	}
 
 	TEST(FRendererSceneContractTests, ResourcePreparationReadsSamplingSequenceWithoutBeginningHistory)
 	{

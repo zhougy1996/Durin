@@ -373,7 +373,7 @@ namespace Durin
 			for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
 				FinishShadowCascade(ViewInfo, Cascade);
 		}
-		if (!PreparationRequests)
+		if (!FamilyPreparation)
 		{
 			auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(ViewInfo.Logical.Scene ? ViewInfo.Logical.Scene->GPUScene : nullptr);
 			ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, Dynamic);
@@ -399,10 +399,10 @@ namespace Durin
 
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo, bool& bComplete
+		FViewInfo& ViewInfo, FViewResourcePreparation& Demand
 	) -> ERenderViewResult
 	{
-		const bool bPrepareOnly = PreparationRequests != nullptr;
+		const bool bPrepareOnly = FamilyPreparation != nullptr;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveSceneResources");
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
@@ -410,26 +410,32 @@ namespace Durin
 		Timings.Next("StaticMeshResources");
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const FSceneView& View = ViewInfo;
-		bComplete = !PreparedView.Receiver.StaticMeshes.bResourceFailure;
-		if (PreparedView.Receiver.StaticMeshes.bResourceFailure
-			&& (bPrepareOnly || PreparedView.Receiver.StaticMeshes.ResourceFailurePrimitives.empty()))
-			return ERenderViewResult::RendererResourcesUnavailable;
+		if (PreparedView.Receiver.StaticMeshes.bResourceFailure)
+		{
+			Demand.Fail();
+			if (bPrepareOnly || PreparedView.Receiver.StaticMeshes.ResourceFailurePrimitives.empty())
+				return ERenderViewResult::RendererResourcesUnavailable;
+		}
 		const bool bRequiresDeferredOpaque =
 			ViewInfo.Logical.Requirements.Deferred.HasPurpose(ESceneFeaturePurpose::Production);
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(ViewInfo.Logical.Scene);
 		FStaticMeshSectionResourceContext SectionResources;
-		const FGeometryResolutionResult GeometryResolution =
-			Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, PreparedView.Receiver.StaticMeshes,
-				ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
+		{
+			FViewResourcePreparation::FBatch GeometryBatch(Demand);
+			const FGeometryResolutionResult GeometryResolution =
+				Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, PreparedView.Receiver.StaticMeshes,
+					ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
+			GeometryBatch.Observe(bool(GeometryResolution));
+		}
 		Timings.Next("DirectionalShadowResources");
 		// Preparation callers wait for complete geometry; interactive views admit ready components.
-		bComplete &= bool(GeometryResolution);
 		if (PreparedView.DirectionalShadow)
 		{
+			FViewResourcePreparation::FBatch ShadowBatch(Demand);
 			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, ViewInfo.Logical.Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
 				Telemetry.View, &SectionResources, bPrepareOnly);
-			if (PreparedView.DirectionalShadow->View.bEnabled) bComplete &= bShadowReady;
+			if (PreparedView.DirectionalShadow->View.bEnabled) ShadowBatch.Observe(bShadowReady);
 		}
 
 		Timings.Next("LocalLightResources");
@@ -541,6 +547,8 @@ namespace Durin
 			Options.GBufferDebugMode != EGBufferDebugMode::Disabled);
 		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Dependency,
 			Plan.RequiresDeferredInputs());
+		if (Plan.GBuffer.IsEnabled())
+			Plan.GBuffer.Layout = FStaticMeshRenderer::SelectGBufferLayout(PreparedView.Receiver.StaticMeshes);
 		AddPurpose(Plan.GBufferDebug, ESceneFeaturePurpose::Debug,
 			Options.GBufferDebugMode != EGBufferDebugMode::Disabled);
 		const bool bContact = bProductionDeferred
@@ -560,16 +568,6 @@ namespace Durin
 			&& PreparedView.VolumetricCloud->Textures.DetailDensity;
 		AddPurpose(Plan.CloudSpatial, ESceneFeaturePurpose::Production,
 			bCloudInputs);
-		const auto CloudQuality = CanonicalizeVolumetricCloudQuality(
-			View.Settings.VolumetricCloud.Quality);
-		const auto CloudPolicy =
-			FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(CloudQuality);
-		const auto CloudExtent =
-			FVolumetricCloudSpatialRenderer::CalculateScaledExtent(
-				View.Logical.Width, View.Logical.Height, CloudPolicy);
-		Plan.CloudSpatial.Extent = {
-			static_cast<int32>(CloudExtent.Width),
-			static_cast<int32>(CloudExtent.Height)};
 		return Plan;
 	}
 

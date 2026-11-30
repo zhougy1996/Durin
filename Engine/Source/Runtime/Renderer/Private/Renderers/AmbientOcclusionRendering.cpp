@@ -83,8 +83,7 @@ namespace Durin
 		auto* Telemetry = &Inputs.Telemetry;
 		const auto& RecordView = Inputs.View;
 		const auto& Options = Inputs.Options;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
+		const auto [Width, Height] = Inputs.Extent;
 		const auto Quality = Inputs.Feature.Quality;
 		const bool bHalfResolution = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution;
 		const uint32 NativeWidth = bHalfResolution

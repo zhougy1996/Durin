@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
@@ -33,13 +34,6 @@ namespace Durin
 			-> const FRDGParametersMetadata*;
 	};
 
-	// The three GBuffer color attachments are declared and consumed as one set.
-	struct FGBufferTextureHandles final
-	{
-		std::array<FRDGTextureHandle, 3> Colors;
-		std::optional<FRDGTextureHandle> ModelData;
-	};
-
 	// The first writer clears each attachment. Later writers preserve sibling rectangles.
 	struct FGBufferViewBindings final
 	{
@@ -48,8 +42,7 @@ namespace Durin
 		bool bLoadModelData;
 	};
 
-	auto AcquireGBufferTextures(FRDGBuilder& Graph, std::optional<FGBufferTextureHandles>& Storage,
-		uint32 Width, uint32 Height, bool bNeedsModelData) -> FGBufferViewBindings;
+	auto AcquireGBufferTextures(FRDGBuilder& Graph, FSceneTextures& SceneTextures, EGBufferLayout Layout) -> FGBufferViewBindings;
 
 	struct FGBufferGraphOutput final
 	{
@@ -70,15 +63,12 @@ namespace Durin
 		FInstanceCullingManager& CullingManager;
 		FStaticMeshRenderer& StaticMeshes;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;
-		FRDGTextureHandle Depth;
-		FRDGTextureHandle SceneColor;
+		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		const std::optional<FGBufferViewBindings>& GBuffer;
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
 		EGPUCullingFailure Failure = EGPUCullingFailure::None;
-		uint32 Width;
-		uint32 Height;
 		const FSceneFrameFeaturePlan::FGBuffer& Feature;
 		const FSceneFeatureDecision& DeferredFeature;
 	};

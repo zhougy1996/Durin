@@ -93,8 +93,8 @@ namespace Durin
 			auto Parameters = Graph.AllocParameters<FBaseScenePassParameters>();
 			Parameters->Completion = {.Value = Result};
 			Parameters->Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
-			Parameters->Resources.SceneColorOutput = {Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClearColor ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-			Parameters->Resources.SceneDepthOutput = {Inputs.SceneDepth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClearDepth ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+			Parameters->Resources.SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClearColor ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+			Parameters->Resources.SceneDepthOutput = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClearDepth ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			if (!bHybrid || !bClearColor)
 			{
 				Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
@@ -102,9 +102,7 @@ namespace Durin
 				Reads.Assign(Parameters->Resources.DirectionalShadow, Inputs.DirectionalShadow.Shadow, Inputs.DirectionalShadowRenderer.GetTexture_RenderThread());
 				Reads.Assign(Parameters->Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
 				Reads.Assign(Parameters->Resources.DefaultShadowArray, Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread());
-				Reads.Assign(Parameters->Resources.EnvironmentIrradiance, Inputs.Environment.Irradiance, Inputs.Environment.SelectedIrradiance);
-				Reads.Assign(Parameters->Resources.EnvironmentPrefiltered, Inputs.Environment.Prefiltered, Inputs.Environment.SelectedPrefiltered);
-				Reads.Assign(Parameters->Resources.EnvironmentBrdfLut, Inputs.Environment.BrdfLut, Inputs.Environment.SelectedBrdfLut);
+				Reads.AssignEnvironment(Parameters->Resources, Inputs.Environment);
 			}
 			return Parameters;
 		};
@@ -155,7 +153,7 @@ namespace Durin
 			Lighting->Inputs = Inputs.Deferred.Inputs;
 			Lighting->Predecessor = {.Value = Bootstrap};
 			Lighting->Completion = {.Value = Deferred};
-			Lighting->SceneColorOutput = {Inputs.SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+			Lighting->SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 			(void)Graph.AddPass(ProductionDeferredPassName, ERDGPassType::Graphics, std::move(Lighting), [Recorder, RecordInputs, Failure, Policy = Inputs.Deferred.Policy](FRHICommandListImmediate& Commands, const FProductionDeferredPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 				auto& Result = Resolver.WriteValue(Pass.Completion);
 				Result = Resolver.ReadValue(Pass.Predecessor);
@@ -191,7 +189,7 @@ namespace Durin
 			});
 		}
 		const auto& Rect = Inputs.Record.View.ViewRect;
-		return {.Completion = Completion, .Color = {Inputs.SceneColor, {Rect.X, Rect.Y}, {Rect.Width, Rect.Height}}, .Depth = Inputs.SceneDepth};
+		return {.Completion = Completion, .Color = {Inputs.SceneTextures.Color, {Rect.X, Rect.Y}, {Rect.Width, Rect.Height}}, .Depth = Inputs.SceneTextures.Depth};
 	}
 
 	auto FBaseSceneRecorder::RenderBootstrap(FRHICommandListImmediate& CommandList, const FSceneGeometryRecordInputs& Inputs) -> FSceneColorPassResult

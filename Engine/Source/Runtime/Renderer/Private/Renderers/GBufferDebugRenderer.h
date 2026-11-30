@@ -14,7 +14,6 @@ namespace Durin
 	class FGBufferDebugRenderer final
 	{
 	public:
-		struct FTargets { FTextureRHIRef Color; };
 		FGBufferDebugRenderer(
 			FFullscreenGeometryResources& InFullscreenGeometry);
 		~FGBufferDebugRenderer();

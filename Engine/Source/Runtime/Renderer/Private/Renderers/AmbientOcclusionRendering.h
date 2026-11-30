@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
 
 #include "Renderers/SceneRenderResults.h"
 
@@ -67,8 +68,7 @@ namespace Durin
 		FRendererRDGAllocator& Allocator;
 		FGroundTruthAmbientOcclusionRenderer& Renderer;
 		FSceneRenderTelemetry& Telemetry;
-		uint32 Width;
-		uint32 Height;
+		FSceneTextureExtent Extent;
 		const FSceneFrameFeaturePlan::FAmbientOcclusion& Feature;
 	};
 

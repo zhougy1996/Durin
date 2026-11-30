@@ -1,6 +1,7 @@
 #include "Shader/MaterialShader.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessRenderer.h"
+#include "Renderers/ScreenPass.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ViewInfo.h"
 
@@ -28,17 +29,6 @@
 
 namespace Durin
 {
-	class FPostProcessVertexShader : public FGlobalShader
-	{
-	public:
-		DURIN_DECLARE_GLOBAL_SHADER(
-			FPostProcessVertexShader,
-			FGlobalShader,
-			"/Engine/PostProcess",
-			EShaderFrequency::Vertex,
-			"VertexMain");
-	};
-
 	class FPostProcessInputParameters
 	{
 	public:
@@ -107,37 +97,6 @@ namespace Durin
 	};
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FSceneRectClearShader);
 
-	class FWaterSnapshotFragmentShader final : public FGlobalShader
-	{
-	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FWaterSnapshotFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(SceneColor);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterSnapshotDepth);
-		DURIN_END_SHADER_PARAMETERS();
-		DURIN_DECLARE_GLOBAL_SHADER(FWaterSnapshotFragmentShader, FGlobalShader, "/Engine/PostProcess",
-			EShaderFrequency::Fragment, "WaterSnapshotFragmentMain");
-	};
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FWaterSnapshotFragmentShader);
-
-	class FWaterReflectionFragmentShader final : public FGlobalShader
-	{
-	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FWaterReflectionFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionCoverage);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionDepth);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionNormalRoughness);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionSpecularF0);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionEnvironment);
-			DURIN_SHADER_PARAMETER_TEXTURE(WaterReflectionBrdfLut);
-			DURIN_SHADER_PARAMETER_SAMPLER(WaterReflectionSampler);
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionView);
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionLighting);
-		DURIN_END_SHADER_PARAMETERS();
-		DURIN_DECLARE_GLOBAL_SHADER(FWaterReflectionFragmentShader, FGlobalShader, "/Engine/PostProcess",
-			EShaderFrequency::Fragment, "WaterReflectionFragmentMain");
-	};
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FWaterReflectionFragmentShader);
-
 	namespace
 	{
 		class FPostProcessMaterialShader final : public FMaterialShader
@@ -173,13 +132,6 @@ namespace Durin
 			"Renderer", "PostProcess.Bloom",
 			EShaderRequestEligibility::GameAndEditor,
 			{&FPostProcessVertexShader::StaticType(), &FBloomFragmentShader::StaticType()});
-		const FGlobalShaderSetRegistration GWaterSnapshotShaderSet("Renderer", "Water.Snapshot",
-			EShaderRequestEligibility::GameAndEditor,
-			{&FPostProcessVertexShader::StaticType(), &FWaterSnapshotFragmentShader::StaticType()});
-		const FGlobalShaderSetRegistration GWaterReflectionShaderSet("Renderer", "Water.SkyReflection",
-			EShaderRequestEligibility::GameAndEditor,
-			{&FPostProcessVertexShader::StaticType(), &FWaterReflectionFragmentShader::StaticType()});
-
 		struct FPostProcessViewUniform
 		{
 			FVector2f InvRenderTargetSize{1.0f, 1.0f};
@@ -200,10 +152,9 @@ namespace Durin
 		};
 		static_assert(sizeof(FBloomPassUniform) == 32);
 
-		auto GetViewRectUV(const FSceneView& View, const FVector2f& InvSize) -> FVector4f
+		auto GetViewRectUV(const FSceneViewRect& Rect, const FVector2f& InvSize) -> FVector4f
 		{
-			return {View.ViewRect.X * InvSize.x, View.ViewRect.Y * InvSize.y,
-				View.ViewRect.Width * InvSize.x, View.ViewRect.Height * InvSize.y};
+			return {Rect.X * InvSize.x, Rect.Y * InvSize.y, Rect.Width * InvSize.x, Rect.Height * InvSize.y};
 		}
 
 		auto HasPostProcessDiagnostic(const FSceneView& View, const FSceneViewRenderOptions& Options) -> bool
@@ -216,23 +167,6 @@ namespace Durin
 				|| View.Settings.VolumetricCloud.DebugMode != EVolumetricCloudDebugMode::Lit;
 		}
 
-		auto CreatePostProcessPipeline(
-			FRHIShader* VertexShader,
-			FRHIShader* FragmentShader,
-			const FVertexDeclarationRHIRef& VertexDeclaration,
-			const FPipelineLayoutDesc& PipelineLayout,
-			const FRHIRenderTargetLayout& RenderTargetLayout)
-			-> FGraphicsPipelineStateInitializer
-		{
-			FGraphicsPipelineStateInitializer Initializer;
-			Initializer.RenderTargetLayout = RenderTargetLayout;
-			Initializer.BoundShaders.VertexShader = VertexShader;
-			Initializer.BoundShaders.FragmentShader = FragmentShader;
-			Initializer.VertexDeclaration = VertexDeclaration;
-			Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-			Initializer.PipelineLayout = PipelineLayout;
-			return Initializer;
-		}
 	} // namespace
 
 	struct FPostProcessRenderer::FState
@@ -281,7 +215,7 @@ namespace Durin
 			const auto Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>();
 			Fragment = GetGlobalShaderMap().GetShader<FSceneRectClearShader>();
 			if (!Vertex.GetRHIShader(false) || !Fragment.GetRHIShader(false)) return false;
-			Pipeline = CreatePostProcessPipeline(Vertex.GetRHIShader(false), Fragment.GetRHIShader(false),
+			Pipeline = RendererPrivate::CreateScreenPassPipeline(Vertex.GetRHIShader(false), Fragment.GetRHIShader(false),
 				FullscreenGeometry.GetVertexDeclaration_RenderThread(), Fragment.GetPipelineLayout(), RenderTargetLayouts::MakeGraphSceneTargets());
 			Pipeline.DepthStencilState = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true,
 				.CompareOp = ERHIDepthCompareOp::Always});
@@ -333,7 +267,7 @@ namespace Durin
 
 		Draw.SceneColorSampler = State->SceneColorSampler;
 		Draw.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Draw.PipelineInitializer = CreatePostProcessPipeline(Vertex, Fragment, Draw.VertexDeclaration,
+		Draw.PipelineInitializer = RendererPrivate::CreateScreenPassPipeline(Vertex, Fragment, Draw.VertexDeclaration,
 			bEnableFXAA ? Draw.FXAAFragmentShader.GetPipelineLayout() : Draw.CopyFragmentShader.GetPipelineLayout(), Targets);
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
@@ -360,7 +294,7 @@ namespace Durin
 		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
 			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite,
 			ERHIRenderTargetLoadAction::Clear);
-		auto Pipeline = CreatePostProcessPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
+		auto Pipeline = RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
 			Draw.VertexDeclaration, Shader.GetPipelineLayout(), Targets);
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
@@ -377,125 +311,21 @@ namespace Durin
 		const FPreparedBloom& Draw, EBloomStage Stage, FRHITexture* Source,
 		FRHITexture* Detail, FRHITexture* Output, const FSceneView& View) -> void
 	{
-		const float Width = static_cast<float>(Output->GetSizeX());
-		const float Height = static_cast<float>(Output->GetSizeY());
-		SetGraphicsPipelineState(Commands, Draw.PipelineInitializer);
-		Commands.SetViewport(0, 0, 0, Width, Height, 1);
-		Commands.SetScissor(0, 0, Width, Height);
-		Commands.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		Commands.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-
-		const FVector2f InvSourceSize(1.0f / Source->GetSizeX(), 1.0f / Source->GetSizeY());
-		const FBloomPassUniform Uniform{
-			IsBloomExtractStage(Stage) ? GetViewRectUV(View, InvSourceSize) : FVector4f{0, 0, 1, 1},
-			InvSourceSize, DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV),
-			static_cast<uint32>(Stage)};
-		FBloomFragmentShader::FParameters Parameters;
-		Parameters.BloomSource = Source;
-		Parameters.BloomDetail = Detail ? Detail : Source;
-		Parameters.SceneColorSampler = Draw.Sampler;
-		Parameters.BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		SetShaderParameters(Commands, Draw.FragmentShader, Parameters);
-		Commands.DrawIndexed(3, 0, 0);
-	}
-
-	auto FPostProcessRenderer::PrepareWaterSnapshot_RenderThread(FRHICommandListImmediate& Commands,
-		FPreparedWaterSnapshot& Out) -> bool
-	{
-		if (!FullscreenGeometry.EnsureResources_RenderThread(Commands)) return false;
-		const auto& Map = GetGlobalShaderMap();
-		Out.VertexShader = Map.GetShader<FPostProcessVertexShader>();
-		Out.FragmentShader = Map.GetShader<FWaterSnapshotFragmentShader>();
-		auto* Vertex = Out.VertexShader.GetRHIShader(false);
-		auto* Fragment = Out.FragmentShader.GetRHIShader(false);
-		if (!Vertex || !Fragment) return false;
-		FRHIRenderTargetLayout Targets;
-		Targets.NumColorRenderTargets = 2;
-		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
-			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::DontCare);
-		Targets.ColorAttachments[1].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::R32_FLOAT,
-			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::DontCare);
-		Out.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Out.Pipeline = CreatePostProcessPipeline(Vertex, Fragment, Out.VertexDeclaration,
-			Out.FragmentShader.GetPipelineLayout(), Targets);
-		if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines()) return true;
-		auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Out.Pipeline);
-		if (!Request) return false;
-		FRenderPipelinePreparationBatch::Add(Request);
-		return Request->GetState() != ERHIPipelineState::Failed && Request->GetState() != ERHIPipelineState::Canceled;
-	}
-
-	auto FPostProcessRenderer::DrawWaterSnapshot_RenderThread(FRHICommandListImmediate& Commands, const FSceneView& View,
-		const FPreparedWaterSnapshot& Draw, FRHITexture* Color, FRHITexture* Depth) -> void
-	{
-		SetGraphicsPipelineState(Commands, Draw.Pipeline);
-		RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
-		Commands.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		Commands.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-		FWaterSnapshotFragmentShader::FParameters Parameters;
-		Parameters.SceneColor = Color;
-		Parameters.WaterSnapshotDepth = Depth;
-		SetShaderParameters(Commands, Draw.FragmentShader, Parameters);
-		Commands.DrawIndexed(3, 0, 0);
-	}
-
-	auto FPostProcessRenderer::PrepareWaterReflection_RenderThread(FPreparedWaterReflection& Out) -> bool
-	{
-		const auto& Map = GetGlobalShaderMap();
-		Out.VertexShader = Map.GetShader<FPostProcessVertexShader>();
-		Out.FragmentShader = Map.GetShader<FWaterReflectionFragmentShader>();
-		auto* Vertex = Out.VertexShader.GetRHIShader(false);
-		auto* Fragment = Out.FragmentShader.GetRHIShader(false);
-		if (!Vertex || !Fragment) return false;
-		Out.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Out.Pipeline = CreatePostProcessPipeline(Vertex, Fragment, Out.VertexDeclaration,
-			Out.FragmentShader.GetPipelineLayout(), RenderTargetLayouts::MakeGraphHybridDeferredOutput());
-		Out.Pipeline.BlendState = RHICreateBlendState({FRHIColorBlendState{
-			.bEnable = true, .SrcColorFactor = ERHIBlendFactor::One, .DstColorFactor = ERHIBlendFactor::One,
-			.ColorWriteMask = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue}});
-		if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines()) return true;
-		auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Out.Pipeline);
-		if (!Request) return false;
-		FRenderPipelinePreparationBatch::Add(Request);
-		return Request->GetState() != ERHIPipelineState::Failed && Request->GetState() != ERHIPipelineState::Canceled;
-	}
-
-	auto FPostProcessRenderer::DrawWaterReflection_RenderThread(FRHICommandListImmediate& Commands, const FSceneView& View,
-		const FPreparedWaterReflection& Draw, const FWaterReflectionInputs& Inputs) -> bool
-	{
-		FMatrix ViewToWorld;
-		if (!Math::TryInverse(View.GetTranslatedWorldToView(), ViewToWorld, 1.0e-12)) return false;
-		struct alignas(16) FViewUniform
-		{
-			FMatrix4f ViewToWorld;
-			std::array<FVector4f, 4> Projection;
-			FVector4f DepthParameters;
-			FVector4f Viewport;
-		};
-		const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
-		const FViewUniform Data{Math::TransposeToFloat(ViewToWorld),
-			{Projection[0], Projection[1], Projection[2], Projection[3]},
-			{View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0.f, 0.f, 0.f},
-			{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}};
-		const auto Uniform = Commands.CreateUniformBufferRange(&Data, sizeof(Data));
-		if (!Uniform.Buffer) return false;
-		SetGraphicsPipelineState(Commands, Draw.Pipeline);
-		RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
-		Commands.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		Commands.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-		FWaterReflectionFragmentShader::FParameters Parameters;
-		Parameters.WaterReflectionCoverage = Inputs.Coverage;
-		Parameters.WaterReflectionDepth = Inputs.Depth;
-		Parameters.WaterReflectionNormalRoughness = Inputs.NormalRoughness;
-		Parameters.WaterReflectionSpecularF0 = Inputs.SpecularF0;
-		Parameters.WaterReflectionEnvironment = Inputs.Environment;
-		Parameters.WaterReflectionBrdfLut = Inputs.BrdfLut;
-		Parameters.WaterReflectionSampler = Inputs.Sampler;
-		Parameters.WaterReflectionView = Uniform;
-		Parameters.WaterReflectionLighting = Inputs.Lighting;
-		SetShaderParameters(Commands, Draw.FragmentShader, Parameters);
-		Commands.DrawIndexed(3, 0, 0);
-		return true;
+		const auto SourceRect = IsBloomExtractStage(Stage) ? View.ViewRect : FSceneViewRect{0, 0, Source->GetSizeX(), Source->GetSizeY()};
+		RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, SourceRect, {0, 0, Output->GetSizeX(), Output->GetSizeY()},
+			Draw.PipelineInitializer, [&](const FSceneViewRect& InputRect) {
+				const FVector2f InvSourceSize(1.0f / Source->GetSizeX(), 1.0f / Source->GetSizeY());
+				const FBloomPassUniform Uniform{
+					GetViewRectUV(InputRect, InvSourceSize),
+					InvSourceSize, DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV),
+					static_cast<uint32>(Stage)};
+				FBloomFragmentShader::FParameters Parameters;
+				Parameters.BloomSource = Source;
+				Parameters.BloomDetail = Detail ? Detail : Source;
+				Parameters.SceneColorSampler = Draw.Sampler;
+				Parameters.BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+				SetShaderParameters(Commands, Draw.FragmentShader, Parameters);
+			});
 	}
 
 	auto FPostProcessRenderer::DescribeSceneTargets(uint32 Width, uint32 Height)
@@ -533,45 +363,35 @@ namespace Durin
 		Pass.ColorRenderTargets[0] = Output;
 		Pass.ColorClearValues[0] = Draw.bClearFamilyOutput ? FClearValueBinding(0.f, 0.f, 0.f, 1.f) : ClearColor;
 		CommandList.BeginRenderPass(Pass, bPresentOutput ? "PostProcessPresentRenderPass" : "PostProcessOffscreenRenderPass");
-		SetGraphicsPipelineState(CommandList, Draw.PipelineInitializer);
 		const auto OutputRect = View.UnconstrainedViewRect.Width ? View.UnconstrainedViewRect
 			: FSceneViewRect{0, 0, Output->GetSizeX(), Output->GetSizeY()};
-		RendererPrivate::SetViewportAndScissor(CommandList, OutputRect);
-		CommandList.BindVertexBuffer(
-			0,
-			FullscreenGeometry.GetVertexBuffer_RenderThread(),
-			0);
-		CommandList.BindIndexBuffer(
-			FullscreenGeometry.GetIndexBuffer_RenderThread(),
-			0);
+		RendererPrivate::DrawScreenPass(CommandList, FullscreenGeometry, OutputRect, OutputRect, Draw.PipelineInitializer,
+			[&](const FSceneViewRect& InputRect) {
+				FPostProcessViewUniform ViewUniform;
+				ViewUniform.InvRenderTargetSize = FVector2f(
+					1.0f / static_cast<float>(Width),
+					1.0f / static_cast<float>(Height));
+				ViewUniform.SourceRect = GetViewRectUV(InputRect, ViewUniform.InvRenderTargetSize);
+				ViewUniform.ExposureScale =
+					DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
+				if (Bloom)
+				{
+					ViewUniform.BloomIntensity = 0.15f;
+					ViewUniform.BloomRect = GetViewRectUV(View.ViewRect, ViewUniform.InvRenderTargetSize);
+				}
+				const FRHIUniformBufferRange ViewUniformBuffer =
+					CommandList.CreateUniformBufferRange(
+						&ViewUniform,
+						sizeof(ViewUniform));
 
-		FPostProcessViewUniform ViewUniform;
-		ViewUniform.InvRenderTargetSize = FVector2f(
-			1.0f / static_cast<float>(Width),
-			1.0f / static_cast<float>(Height));
-		ViewUniform.SourceRect = {OutputRect.X * ViewUniform.InvRenderTargetSize.x, OutputRect.Y * ViewUniform.InvRenderTargetSize.y,
-			OutputRect.Width * ViewUniform.InvRenderTargetSize.x, OutputRect.Height * ViewUniform.InvRenderTargetSize.y};
-		ViewUniform.ExposureScale =
-			DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
-		if (Bloom)
-		{
-			ViewUniform.BloomIntensity = 0.15f;
-			ViewUniform.BloomRect = GetViewRectUV(View, ViewUniform.InvRenderTargetSize);
-		}
-		const FRHIUniformBufferRange ViewUniformBuffer =
-			CommandList.CreateUniformBufferRange(
-				&ViewUniform,
-				sizeof(ViewUniform));
-
-		FPostProcessInputParameters::FParameters Parameters;
-		Parameters.SceneColor = SceneColor;
-		Parameters.Bloom = Bloom ? Bloom : SceneColor;
-		Parameters.SceneColorSampler = Draw.SceneColorSampler;
-		Parameters.View = ViewUniformBuffer;
-		if (Draw.FXAAFragmentShader) SetShaderParameters(CommandList, Draw.FXAAFragmentShader, Parameters);
-		else SetShaderParameters(CommandList, Draw.CopyFragmentShader, Parameters);
-
-		CommandList.DrawIndexed(3, 0, 0);
+				FPostProcessInputParameters::FParameters Parameters;
+				Parameters.SceneColor = SceneColor;
+				Parameters.Bloom = Bloom ? Bloom : SceneColor;
+				Parameters.SceneColorSampler = Draw.SceneColorSampler;
+				Parameters.View = ViewUniformBuffer;
+				if (Draw.FXAAFragmentShader) SetShaderParameters(CommandList, Draw.FXAAFragmentShader, Parameters);
+				else SetShaderParameters(CommandList, Draw.CopyFragmentShader, Parameters);
+			});
 		CommandList.EndRenderPass();
 	}
 
@@ -635,7 +455,7 @@ namespace Durin
 				Targets.NumColorRenderTargets = 1;
 				Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
 					ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
-				Candidate.PipelineInitializer = CreatePostProcessPipeline(Candidate.Vertex, Candidate.Fragment,
+				Candidate.PipelineInitializer = RendererPrivate::CreateScreenPassPipeline(Candidate.Vertex, Candidate.Fragment,
 					Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread(), Layout, Targets);
 			}
 			else return FResult::Failure(MakeRendererResourceCreateError(

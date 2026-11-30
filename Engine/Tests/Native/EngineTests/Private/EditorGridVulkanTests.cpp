@@ -617,7 +617,7 @@ namespace Durin
 			FViewRouteCase{"CameraPreview", 80, 45, 1.0f, false},
 			FViewRouteCase{"AssetThumbnail", 96, 96, 0.0f, true}
 		};
-		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, bool bGBufferDebug = false) {
+		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, EGBufferDebugMode Mode = EGBufferDebugMode::Disabled) {
 			FTextureRHIRef Output;
 			FByteBuffer Pixels;
 			EnqueueRenderCommand("CreateViewRouteOutput", [&](FRHICommandListImmediate& Cmd) {
@@ -634,11 +634,11 @@ namespace Durin
 			View.Settings.PostProcess.ExposureEV = Route.ExposureEV;
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
 			FSceneViewRenderOptions Options;
-			Options.GBufferDebugMode = bGBufferDebug ? EGBufferDebugMode::Flags : EGBufferDebugMode::Disabled;
+			Options.GBufferDebugMode = Mode;
 			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options), Output,
 				[&](FRHICommandListImmediate& Cmd) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-				}, {.bEnableDeferredDirectional = bGBufferDebug}), ERenderViewResult::Success);
+				}, {.bEnableDeferredDirectional = Mode != EGBufferDebugMode::Disabled}), ERenderViewResult::Success);
 			return Pixels;
 		};
 		SetViewRenderTelemetrySink(CaptureViewTelemetry);
@@ -668,7 +668,7 @@ namespace Durin
 			const FViewRouteCase& Route =
 				ViewRouteCases[GBufferRouteOrder[OrderIndex]];
 			const Durin::FByteBuffer DebugPixels =
-				CaptureViewRoute(Route, true);
+				CaptureViewRoute(Route, EGBufferDebugMode::Flags);
 			EXPECT_EQ(DebugPixels.size(), static_cast<size_t>(Route.Width) * Route.Height * 4u);
 			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferEnabledViews, 1u);
 			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugViews, 1u);
@@ -689,6 +689,12 @@ namespace Durin
 			if (OrderIndex + 1u == GBufferRouteOrder.size())
 				EXPECT_EQ(DebugPixels, FirstThumbnailDebug);
 		}
+		// Count requests debug resources but is rejected by the debug draw. Keep scene color
+		// even though the isolated deferred pass also produced a texture.
+		EXPECT_EQ(CaptureViewRoute(ViewRouteCases.front(), EGBufferDebugMode::Count), RoutePixels.front());
+		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugViews, 0u);
+		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugFailures, 1u);
+		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 		SetViewRenderTelemetrySink(nullptr);
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
@@ -1114,7 +1120,13 @@ namespace Durin
 			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				if (bFirstFrame) Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
 				bFirstFrame = false;
-				return AmbientOcclusion.EnsureResources_RenderThread(Commands);
+				std::vector<std::shared_ptr<FPipelineState>> Requests;
+				FViewResourcePreparation Demand{ResultIndex == 8 ? &Requests : nullptr};
+				FViewResourcePreparation::FBatch Batch(Demand);
+				const bool bReady = AmbientOcclusion.EnsureResources_RenderThread(Commands, Batch,
+					ResultIndex == 8 ? std::optional{EGroundTruthAmbientOcclusionQuality::FullResolution} : std::nullopt);
+				if (bReady) EXPECT_EQ(Batch.GetPipelineCount(), ResultIndex == 8 ? 6u : 0u);
+				return bReady;
 			});
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				(*Results)[ResultIndex] = bPrepared && ReleasedTargets && AmbientOcclusion.RenderRaw_RenderThread(
@@ -1329,6 +1341,14 @@ namespace Durin
 			if (Alternate) *AlternateTarget = *Alternate;
 			return true;
 		});
+		auto PrepareDeferred = [&](FRHICommandListImmediate& Commands, bool bPrecache = false) {
+			std::vector<std::shared_ptr<FPipelineState>> Requests;
+			FViewResourcePreparation Demand{bPrecache ? &Requests : nullptr};
+			FViewResourcePreparation::FBatch Batch(Demand);
+			const bool bReady = Deferred.EnsureResources_RenderThread(Commands, Batch, true, !bPrecache);
+			if (bReady) EXPECT_EQ(Batch.GetPipelineCount(), bPrecache ? 3u : 0u);
+			return bReady;
+		};
 		auto InvalidateAndPrepare = [&](ERendererResourceInvalidationCause Cause, size_t Index) {
 			bool FirstFrame = true;
 			(*Results)[Index] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
@@ -1337,7 +1357,7 @@ namespace Durin
 					Coordinator.Apply_RenderThread(Cause, {});
 					FirstFrame = false;
 				}
-				return Deferred.EnsureResources_RenderThread(Commands);
+				return PrepareDeferred(Commands, Index == 4);
 			});
 		};
 		InvalidateAndPrepare(ERendererResourceInvalidationCause::ManualRetry, 3);
@@ -1351,7 +1371,7 @@ namespace Durin
 			return true;
 		});
 		(*Results)[7] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			return Deferred.EnsureResources_RenderThread(Commands);
+			return PrepareDeferred(Commands);
 		});
 		PumpValidationFrames([&](FRHICommandListImmediate&) {
 			FRHITexture* BeforeRelease = DeviceTarget ? DeviceTarget->Color.GetReference() : nullptr;
@@ -1364,7 +1384,7 @@ namespace Durin
 			return true;
 		});
 		(*Results)[9] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			return Deferred.EnsureResources_RenderThread(Commands);
+			return PrepareDeferred(Commands);
 		});
 		PumpValidationFrames([&](FRHICommandListImmediate&) {
 			DeviceTarget.reset();

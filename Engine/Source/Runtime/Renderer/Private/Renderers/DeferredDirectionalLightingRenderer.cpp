@@ -1,7 +1,6 @@
 #include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/SceneViewPreparation.h"
 
-#include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
@@ -149,39 +148,31 @@ namespace Durin
 	}
 
 	auto FDeferredDirectionalLightingRenderer::EnsureResources_RenderThread(
-		FRHICommandListImmediate& CommandList, bool bProduction, bool bIsolated, bool* OutAllVariantsReady) -> bool
+		FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation, bool bProduction, bool bIsolated) -> bool
 	{
-		if (OutAllVariantsReady) *OutAllVariantsReady = false;
-		if (!EnsureCommonResources_RenderThread(CommandList)) return false;
+		if (!Preparation.Observe(EnsureCommonResources_RenderThread(CommandList))) return false;
 		const auto& Map = GetGlobalShaderMap();
 		const auto Check = [&](const auto& Vertex, const auto& Pixel, bool bProductionPass, bool bAdditive, const char* Name) {
-			if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
+			if (!Preparation.IsPrecaching())
 				return Vertex.GetRHIShader(false) && Pixel.GetRHIShader(false);
 			FGraphicsPipelineStateInitializer Pipeline;
 			if (!State->MakePipeline(Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(),
 				bProductionPass, bAdditive, Pipeline)) return false;
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Pipeline, Name);
-			if (!Request) return false;
-			FRenderPipelinePreparationBatch::Add(Request);
-			const auto Status = Request->GetState();
-			return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
 		};
-		const bool bIsolatedReady = (!bIsolated && !OutAllVariantsReady)
-			|| Check(Map.GetShader<FDeferredDirectionalVertexShader>(), Map.GetShader<FDeferredDirectionalFragmentShader>(),
+		const bool bIsolatedReady = Preparation.PrepareVariant(bIsolated, [&] {
+			return Check(Map.GetShader<FDeferredDirectionalVertexShader>(), Map.GetShader<FDeferredDirectionalFragmentShader>(),
 				false, false, "DeferredDirectionalLightingPipeline");
-		bool bProductionReady = true;
-		bool bDiagnosticReady = true;
-		if (bProduction || OutAllVariantsReady)
-		{
-			const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
-			const auto Pixel = Map.GetShader<FDeferredProductionFragmentShader>();
-			bProductionReady = Check(Vertex, Pixel, true, true, "DeferredProductionLightingPipeline");
-			if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-				bDiagnosticReady = Check(Vertex, Pixel, true, false, "DeferredProductionDiagnosticPipeline");
-		}
-		if (OutAllVariantsReady) *OutAllVariantsReady = bIsolatedReady && bProductionReady && bDiagnosticReady;
-		else bProductionReady &= bDiagnosticReady;
-		return (!bIsolated || bIsolatedReady) && (!bProduction || bProductionReady);
+		});
+		const auto Production = [&](bool bAdditive, const char* Name) {
+			return Check(Map.GetShader<FDeferredProductionVertexShader>(), Map.GetShader<FDeferredProductionFragmentShader>(),
+				true, bAdditive, Name);
+		};
+		const bool bProductionReady = Preparation.PrepareVariant(bProduction, [&] {
+			return Production(true, "DeferredProductionLightingPipeline");
+		});
+		Preparation.PrepareVariant(false, [&] { return Production(false, "DeferredProductionDiagnosticPipeline"); });
+		return bIsolatedReady && bProductionReady;
 	}
 
 	auto FDeferredDirectionalLightingRenderer::DescribeTarget(

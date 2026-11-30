@@ -4,6 +4,7 @@
 
 #include "Math/DurinMath.h"
 #include "RendererAPI.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "RHIResources.h"
 
 namespace Durin
@@ -86,9 +87,10 @@ namespace Durin
 		auto operator=(const FDeferredDirectionalLightingRenderer&)
 			-> FDeferredDirectionalLightingRenderer& = delete;
 
-		// With a warmup observer, also request unused variants and report their aggregate readiness separately.
+		// Returns readiness of the selected routes. The preparation batch owns precache coverage.
 		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList, bool bProduction = true, bool bIsolated = true, bool* OutAllVariantsReady = nullptr
+			FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation,
+			bool bProduction = true, bool bIsolated = true
 		) -> bool;
 		static auto DescribeTarget(uint32 Width, uint32 Height)
 			-> FRHITextureCreateDesc;

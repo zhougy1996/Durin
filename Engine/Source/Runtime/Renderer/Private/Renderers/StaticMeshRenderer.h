@@ -14,6 +14,7 @@ namespace Durin
 	class FStaticMeshSectionResourceContext;
 	enum class EStaticMeshSectionResourcePolicy : uint8;
 	class FGBufferRenderer;
+	enum class EGBufferLayout : uint8;
 	class FInstanceCullingContext;
 	class FScene;
 	class FRendererResourceCoordinator;
@@ -39,14 +40,9 @@ namespace Durin
 	{
 	public:
 		auto SupportsPersistentDraws() const -> bool;
-		static auto NeedsGBufferModelData(const FPreparedStaticMeshView& View) -> bool;
+		static auto SelectGBufferLayout(const FPreparedStaticMeshView& View) -> EGBufferLayout;
 		auto PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::optional<bool> ModelData = {}) -> bool;
-		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
-		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
+			FResolvedStaticMeshView& ResolvedView, EGBufferLayout Layout) -> bool;
 		FStaticMeshRenderer(
 			FRendererResourceCoordinator& InCoordinator,
 			RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials
@@ -87,12 +83,37 @@ namespace Durin
 		) -> FGeometryExecutionResult;
 		auto ReleaseResources_RenderThread() -> void;
 
+		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
+		struct FCommandPreparation
+		{
+			bool bProductionDeferred = false;
+			bool bGBuffer = false;
+			bool bShadow = false;
+			bool bPrepareOnly = false;
+			FRHIUniformBufferRange Lighting{};
+			FRHIStorageBufferRange LocalLights{};
+		};
+		struct FCommandPreparationResult
+		{
+			EUniformPreparation Uniforms;
+			bool bBindingsReady;
+			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
+		};
+		auto PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FCommandPreparation& Options)
+			-> FCommandPreparationResult;
+
+	private:
+		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
+		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
+			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView, std::vector<RendererPrivate::FStaticMeshCommandBuildRequest>& CacheRequests, bool bProductionDeferred,
-			bool bGBuffer, bool bShadow = false, bool bAllowPartial = false) -> bool;
+			bool bGBuffer, bool bShadow = false) -> EUniformPreparation;
 
-	private:
 		friend class FPrimitiveSceneInfo;
 		friend class RendererPrivate::FMeshPassProcessor;
 		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshPrimitive* Primitive,

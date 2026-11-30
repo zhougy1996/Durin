@@ -741,6 +741,27 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					std::span(Hybrid).subspan(Row * 17 * 4, 17 * 4)));
 			}
 
+			{
+				auto WarmupFamily = Family;
+				// Only the lit view requests AO. Its retry must survive the following unlit view.
+				std::swap(WarmupFamily.GetViews()[0], WarmupFamily.GetViews()[1]);
+				WarmupFamily.GetViewPreparation = [](size_t, const FSceneView&) {
+					ADD_FAILURE() << "Family warmup requested a per-draw preparation handle";
+					return FRenderResourcePreparation{};
+				};
+				const auto Preparation = FRenderResourcePreparation::Create();
+				EnqueueRenderCommand("WarmupSplitViews", [&](FRHICommandListImmediate& Commands) {
+					FSkyValidationFrame Frame(Commands);
+					FScopedRendererQualificationPolicy PendingAO({.PendingFeature = EScenePreparationPending::AmbientOcclusion});
+					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
+					const auto Progress = Renderer.PrepareViewFamilyResources(Commands, WarmupFamily, SplitTarget, Preparation);
+					EXPECT_EQ(Progress.State, ERenderResourcePreparationState::Pending);
+					EXPECT_TRUE(Preparation.NeedsPreparation());
+					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+				});
+				FlushRenderingCommands();
+			}
+
 			// Both cameras see the same opaque triangle at different positions in their rectangles.
 			const auto OriginalLeft = Family.GetViews()[0];
 			const FPrimitiveComponentId SplitTriangle(4);

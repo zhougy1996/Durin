@@ -74,8 +74,7 @@ namespace Durin
 		auto* DirectionalShadowTexture =
 			Inputs.DirectionalShadowRenderer.GetTexture_RenderThread();
 		auto* EnvironmentSampler = Inputs.Environment.Sampler;
-		const uint32 Width = Inputs.Width;
-		const uint32 Height = Inputs.Height;
+		const auto [Width, Height] = Inputs.Extent;
 		const bool bWantsIsolatedDeferred =
 			Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Debug)
 			|| Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Qualification);
@@ -151,17 +150,18 @@ namespace Durin
 			};
 		PersistentReads.Assign(Parameters->Inputs.Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
 		PersistentReads.Assign(Parameters->Inputs.Resources.DefaultShadowArray, Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread());
-		PersistentReads.Assign(Parameters->Inputs.Resources.EnvironmentIrradiance, Inputs.Environment.Irradiance, Inputs.Environment.SelectedIrradiance);
-		PersistentReads.Assign(Parameters->Inputs.Resources.EnvironmentPrefiltered, Inputs.Environment.Prefiltered, Inputs.Environment.SelectedPrefiltered);
-		PersistentReads.Assign(Parameters->Inputs.Resources.EnvironmentBrdfLut, Inputs.Environment.BrdfLut, Inputs.Environment.SelectedBrdfLut);
+		PersistentReads.AssignEnvironment(Parameters->Inputs.Resources, Inputs.Environment);
 		if (IsolatedDeferred)
 			Parameters->IsolatedDeferredOutput = {
 				*IsolatedDeferred,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}
 			};
 
+		const auto TextureHandle = [](const FRDGTextureParameter& Read) { return Read.Texture; };
 		FDeferredLightingPolicy Policy{
-			.PersistentAliases = {Inputs.DirectionalShadow.Shadow, Inputs.DefaultWhite, Inputs.DefaultShadowArray, Inputs.Environment.Irradiance, Inputs.Environment.Prefiltered, Inputs.Environment.BrdfLut},
+			.PersistentAliases = {Inputs.DirectionalShadow.Shadow, Inputs.DefaultWhite, Inputs.DefaultShadowArray,
+				Inputs.Environment.Irradiance.transform(TextureHandle), Inputs.Environment.Prefiltered.transform(TextureHandle),
+				Inputs.Environment.BrdfLut.transform(TextureHandle)},
 			.EnvironmentSampler = EnvironmentSampler,
 			.DirectionalShadowSampler = Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(),
 			.AmbientOcclusionQuality = AmbientOcclusionQuality,

@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, exa
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-11-30
 
 ## Object and program readiness
 
@@ -60,7 +60,10 @@ general frame quota or render-thread compile wait. See
 Preparation batches collect shared PSO handles, including ready cache hits,
 without waiting or an artificial handle-count admission cap. Completed resource
 descriptions are not rerun just because a
-native PSO is Pending. CPU/resource prerequisites can still require another pump.
+native PSO is Pending. A view reports description readiness separately from its draw
+outcome. A missing CPU prerequisite can require another pump while the viewport
+draws admitted content. A required resource failure fails the request even when
+another resource or an accepted native compilation is pending.
 
 The request retains PSO handles only. ShaderMaps, renderer slots and recorded RHI
 commands own their respective code, payloads and native resources. Copies alias

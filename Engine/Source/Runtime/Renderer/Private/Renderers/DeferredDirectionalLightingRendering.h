@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SceneTextures.h"
+#include "Renderers/SceneEnvironment.h"
 
 #include "Renderers/SceneRenderResults.h"
 
@@ -106,18 +108,6 @@ namespace Durin
 		std::optional<FRDGTextureHandle> Isolated;
 	};
 
-	// Selected physical textures are setup metadata; callbacks use declared graph fields.
-	struct FSceneEnvironmentInputs final
-	{
-		std::optional<FRDGTextureHandle> Irradiance;
-		std::optional<FRDGTextureHandle> Prefiltered;
-		std::optional<FRDGTextureHandle> BrdfLut;
-		FRHITexture* SelectedIrradiance = nullptr;
-		FRHITexture* SelectedPrefiltered = nullptr;
-		FRHITexture* SelectedBrdfLut = nullptr;
-		FRHISampler* Sampler = nullptr;
-	};
-
 	struct FDeferredLightingFeatureInputs final
 	{
 		const FSceneView& View;
@@ -135,8 +125,7 @@ namespace Durin
 		std::optional<FRDGTextureHandle> DefaultWhite;
 		std::optional<FRDGTextureHandle> DefaultShadowArray;
 		FSceneEnvironmentInputs Environment;
-		uint32 Width;
-		uint32 Height;
+		FSceneTextureExtent Extent;
 		const FSceneFeatureDecision& Feature;
 		const FSceneFrameFeaturePlan::FAmbientOcclusion& AmbientOcclusionFeature;
 	};

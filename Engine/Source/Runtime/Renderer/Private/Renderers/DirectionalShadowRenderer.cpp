@@ -163,23 +163,13 @@ namespace Durin
 			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, Prepared, Resolved, ResourceContext);
 			bComplete = !Prepared.bResourceFailure && bool(Geometry) && bComplete;
 			if (Prepared.bResourceFailure && Prepared.ResourceFailurePrimitives.empty()) bReady = false;
-			std::vector<RendererPrivate::FStaticMeshCommandBuildRequest> CacheRequests;
-			RendererPrivate::FMeshDrawCommandBindingCache BindingCache;
-			Timings.Next("CascadeUniforms");
-			if (bReady) bReady = StaticMeshes.PrepareUniforms_RenderThread(CommandList, Scene,
-				Shadow.View.Cascades[Cascade].CasterView, Prepared, Resolved, CacheRequests, false, false, true, !bPrepareOnly);
-			if (bReady && !CacheRequests.empty())
-				FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*Scene, CacheRequests, BindingCache);
-			Timings.Next("CascadeBindings");
+			Timings.Next("CascadeCommands");
 			if (bReady)
 			{
-				const bool bPassesReady = bPrepareOnly
-					? StaticMeshes.CheckDrawResources_RenderThread(CommandList, BindingCache, Prepared, Resolved)
-					: StaticMeshes.BindDrawPasses_RenderThread(CommandList, BindingCache, Prepared, Resolved, {});
-				bComplete = bPassesReady && bComplete;
-				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-					bComplete &= std::ranges::all_of(Resolved.Draws, &FResolvedMeshDrawRecord::bReady);
-				bReady = bPassesReady || !bPrepareOnly;
+				const auto Result = StaticMeshes.PrepareDrawCommands_RenderThread(CommandList, Scene,
+					Shadow.View.Cascades[Cascade].CasterView, Prepared, Resolved, {.bShadow = true, .bPrepareOnly = bPrepareOnly});
+				bComplete &= Result.IsComplete();
+				bReady = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed && (Result.bBindingsReady || !bPrepareOnly);
 			}
 		}
 		bReady = bReady && (!bPrepareOnly || bComplete);
