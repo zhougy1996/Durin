@@ -50,7 +50,8 @@ namespace Durin
 		ENGINE_API auto PostEditUndo() -> void override;
 		using Super::PostEditUndo;
 
-		ENGINE_API auto GetRelativeTransform() const -> const FTransform&;
+		ENGINE_API static auto IsRelativeTransformProperty(FName Name) -> bool;
+		ENGINE_API auto GetRelativeTransform() const -> FTransform;
 		// Runtime transform setters leave package dirtying to the authoring operation.
 		ENGINE_API auto SetRelativeTransform(const FTransform& InTransform) -> void;
 
@@ -99,7 +100,13 @@ protected:
 private:
 		// Authored transform relative to AttachParent, or world-relative when unattached.
 		DPROPERTY(Category = "Transform", Edit)
-		FTransform RelativeTransform;
+		FVector3 RelativeLocation = FVector3(0.0);
+		DPROPERTY(Category = "Transform", Edit)
+		FQuat RelativeRotation = FQuatConstants::Identity;
+		DPROPERTY(Category = "Transform", Edit)
+		FVector3 RelativeScale3D = FVector3(1.0);
+
+		auto StoreRelativeTransform(const FTransform& Transform) -> void;
 
 		// Derived world transform rebuilt from RelativeTransform and the attachment chain.
 		DPROPERTY(ReadOnly, Transient, NonTransactional)

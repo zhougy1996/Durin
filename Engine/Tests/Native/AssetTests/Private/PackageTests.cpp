@@ -1,4 +1,7 @@
 #include "NativePackageNotificationTestSupport.h"
+#include "Actors/CameraActor.h"
+#include "Components/SceneComponent.h"
+#include "Engine/Level.h"
 #include "HAL/PlatformFile.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Misc/UnifiedError.h"
@@ -4956,6 +4959,148 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Asset));
 		ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 	}
+}
+
+TEST(FPackageAssetTests, RelativeLocationRoundTripsFromSparseLegacySceneTransform)
+{
+	using namespace Durin;
+	using namespace Durin::ObjectPackage;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacySceneTransform", Path));
+	DLevel* Level = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
+	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_NE(Camera, nullptr);
+	auto* Root = Camera->GetRootComponent();
+	ASSERT_NE(Root, nullptr);
+	Root->SetRelativeLocation({17.0, 0.0, 0.0});
+	const FAuthoredOverridePath LocationPath{FAuthoredOverridePathToken::Field(
+		DSceneComponent::StaticClass()->GetQualifiedName(), FName("RelativeLocation"))};
+	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Root, LocationPath, EAuthoredOverrideProvenance::Forced));
+	ASSERT_TRUE(SavePackage(Level->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](FLinkerTables& Linker) {
+		const std::string Owner = "Durin::DSceneComponent";
+		auto Scene = std::ranges::find(Linker.Schemas, Owner, &FSerializedSchema::QualifiedName);
+		ASSERT_NE(Scene, Linker.Schemas.end());
+		FSerializedSchema Transform{.QualifiedName = "Durin::FTransform"};
+		FSerializedType Legacy{.Kind = EValueKind::Struct, .QualifiedName = Transform.QualifiedName};
+		for (const auto& [Current, Old] : {std::pair{"RelativeRotation", "Rotation"},
+			std::pair{"RelativeScale3D", "Scale3D"}, std::pair{"RelativeLocation", "Translation"}})
+		{
+			const auto Field = std::ranges::find(Scene->Fields, Current, &FSerializedField::Name);
+			ASSERT_NE(Field, Scene->Fields.end());
+			Transform.Fields.push_back({Old, Field->Type, Field->AuthoredFlags});
+			Legacy.Children.push_back(Field->Type);
+			Scene->Fields.erase(Field);
+		}
+		Scene->Fields.push_back({"RelativeTransform", Legacy});
+		if (!std::ranges::contains(Linker.Schemas, Transform.QualifiedName, &FSerializedSchema::QualifiedName))
+			Linker.Schemas.push_back(std::move(Transform));
+		bool FoundLocation = false;
+		for (auto& Export : Linker.Exports)
+			for (auto& Property : Export.Properties)
+			{
+				if (Property.DeclaringType != Owner) continue;
+				ASSERT_NE(Property.FieldName, "RelativeRotation");
+				ASSERT_NE(Property.FieldName, "RelativeScale3D");
+				ASSERT_NE(Property.FieldName, "RelativeTransform");
+				if (Property.FieldName != "RelativeLocation") continue;
+				FoundLocation = true;
+				FSerializedValue Value;
+				Value.Baseline = EArchiveStructBaseline::Parent;
+				Value.FieldNames = {"Translation"};
+				Value.FieldTypes.emplace().push_back(Property.Type);
+				Value.Provenances.push_back(Property.Provenance);
+				Value.Elements.push_back(std::move(Property.Value));
+				Property = {.DeclaringType = Owner, .FieldName = "RelativeTransform", .Type = Legacy,
+					.Provenance = EPropertyProvenance::Explicit, .Value = std::move(Value)};
+			}
+		ASSERT_TRUE(FoundLocation);
+	}));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Level = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Level, nullptr);
+	auto* LoadedCamera = Level->FindActorByName("Camera");
+	ASSERT_NE(LoadedCamera, nullptr);
+	auto* LoadedRoot = LoadedCamera->GetRootComponent();
+	ASSERT_NE(LoadedRoot, nullptr);
+	EXPECT_EQ(LoadedRoot->GetRelativeLocation(), FVector3(17.0, 0.0, 0.0));
+	EXPECT_EQ(LoadedRoot->GetRelativeScale3D(), FVector3(1.0));
+	const auto Entries = FOverridableManager::GetOverriddenPropertyEntries(*LoadedRoot);
+	ASSERT_EQ(Entries.size(), 1u);
+	EXPECT_EQ(CompareAuthoredOverridePaths(Entries[0].Path, LocationPath), std::strong_ordering::equal);
+	AssetPrivate::FAssetPackageEncodedClosure Encoded;
+	const auto Saved = AssetPrivate::TaggedPackage::GetCodec().Write(Level->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {});
+	ASSERT_TRUE(Saved) << Saved.Message;
+	FLinkerTables Resaved;
+	const auto Read = ReadPackage(Encoded.PackageBytes, {}, Path, Resaved);
+	ASSERT_TRUE(Read) << FormatPackageError(Read);
+	const auto Schema = std::ranges::find(Resaved.Schemas, "Durin::DSceneComponent", &FSerializedSchema::QualifiedName);
+	ASSERT_NE(Schema, Resaved.Schemas.end());
+	EXPECT_FALSE(std::ranges::contains(Schema->Fields, "RelativeTransform", &FSerializedField::Name));
+	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
+}
+
+TEST(FPackageAssetTests, LegacyWholeTransformPreservesAllThreeForcedOverrides)
+{
+	using namespace Durin;
+	using namespace Durin::ObjectPackage;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacyWholeTransform", Path));
+	DLevel* Level = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
+	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_NE(Camera, nullptr);
+	Camera->GetRootComponent()->SetRelativeLocation({1.0, 2.0, 3.0});
+	ASSERT_TRUE(SavePackage(Level->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](FLinkerTables& Linker) {
+		const std::string Owner = "Durin::DSceneComponent";
+		auto Scene = std::ranges::find(Linker.Schemas, Owner, &FSerializedSchema::QualifiedName);
+		ASSERT_NE(Scene, Linker.Schemas.end());
+		const FSerializedType Legacy{.Kind = EValueKind::Intrinsic, .Parameter = 5};
+		std::erase_if(Scene->Fields, [](const auto& Field) { return DSceneComponent::IsRelativeTransformProperty(FName(Field.Name)); });
+		Scene->Fields.push_back({"RelativeTransform", Legacy});
+		bool FoundLocation = false;
+		for (auto& Export : Linker.Exports)
+			for (auto& Property : Export.Properties)
+			{
+				if (Property.DeclaringType != Owner || Property.FieldName != "RelativeLocation") continue;
+				FoundLocation = true;
+				Property = {.DeclaringType = Owner, .FieldName = "RelativeTransform", .Type = Legacy,
+					.Provenance = EPropertyProvenance::Forced};
+				// Legacy layout stores quaternion WXYZ, translation, then scale.
+				for (double Value : {0.0, 0.0, 1.0, 0.0, 4.0, 5.0, 6.0, 2.0, 3.0, 4.0})
+					Property.Value.ComponentBits.push_back(std::bit_cast<uint64>(Value));
+			}
+		ASSERT_TRUE(FoundLocation);
+	}));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Level = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Level, nullptr);
+	auto* LoadedCamera = Level->FindActorByName("Camera");
+	ASSERT_NE(LoadedCamera, nullptr);
+	auto* Root = LoadedCamera->GetRootComponent();
+	ASSERT_NE(Root, nullptr);
+	const auto Transform = Root->GetRelativeTransform();
+	EXPECT_EQ(Transform.Translation, FVector3(4.0, 5.0, 6.0));
+	EXPECT_EQ(Transform.Rotation, FQuat(0.0, 0.0, 1.0, 0.0));
+	EXPECT_EQ(Transform.Scale3D, FVector3(2.0, 3.0, 4.0));
+	const auto Entries = FOverridableManager::GetOverriddenPropertyEntries(*Root);
+	ASSERT_EQ(Entries.size(), 3u);
+	for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})
+	{
+		const FAuthoredOverridePath Expected{FAuthoredOverridePathToken::Field(
+			DSceneComponent::StaticClass()->GetQualifiedName(), FName(Name))};
+		EXPECT_TRUE(std::ranges::any_of(Entries, [&](const auto& Entry) {
+			return CompareAuthoredOverridePaths(Entry.Path, Expected) == std::strong_ordering::equal;
+		}));
+	}
+	ASSERT_TRUE(SavePackage(Level->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const auto Removed = Testing::RemoveAssetPackageForTests(Path);
+	ASSERT_TRUE(Removed) << Removed.Error->GetMessage();
 }
 
 TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParents)

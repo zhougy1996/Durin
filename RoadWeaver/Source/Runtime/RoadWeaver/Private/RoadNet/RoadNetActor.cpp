@@ -13,11 +13,20 @@ namespace Durin::RoadNet
 	auto DRoadSceneRoot::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
-		if (Proposal.MemberProperty && Proposal.MemberProperty->NamePrivate == FName("RelativeTransform")
+		if (Proposal.MemberProperty && IsRelativeTransformProperty(Proposal.MemberProperty->NamePrivate)
 			&& Proposal.DraftRootProperty == Proposal.MemberProperty && Proposal.DraftRootContainer)
 		{
-			const auto Validation = ValidateRoadPlacement(*Proposal.DraftRootProperty->ContainerPtrToValuePtr<FTransform>(
-				Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex));
+			FTransform Placement = GetRelativeTransform();
+			const auto* Property = Proposal.DraftRootProperty;
+			if (Property->NamePrivate == FName("RelativeRotation"))
+				Placement.Rotation = *Property->ContainerPtrToValuePtr<FQuat>(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
+			else
+			{
+				const auto& Value = *Property->ContainerPtrToValuePtr<FVector3>(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
+				if (Property->NamePrivate == FName("RelativeLocation")) Placement.Translation = Value;
+				else Placement.Scale3D = Value;
+			}
+			const auto Validation = ValidateRoadPlacement(Placement);
 			if (!Validation)
 			{
 				return RejectRoadPropertyEdit(*this, Proposal, Validation.Error);

@@ -148,10 +148,10 @@ TEST(FTransactionTemplateTests, ResurrectionUsesTheOwningClassDefaultSubobject)
 	auto Owner = ChangesFromTemplate(*Actor); ASSERT_TRUE(Owner) << Owner.error();
 	EXPECT_FALSE(std::ranges::contains(Owner->ChangedProperties, FName("RootComponent")));
 	auto Same = ChangesFromTemplate(*Component); ASSERT_TRUE(Same) << Same.error();
-	EXPECT_FALSE(std::ranges::contains(Same->ChangedProperties, FName("RelativeTransform")));
+	EXPECT_FALSE(std::ranges::contains(Same->ChangedProperties, FName("RelativeLocation")));
 	Component->SetRelativeTransform(Original);
 	auto Changed = ChangesFromTemplate(*Component); ASSERT_TRUE(Changed) << Changed.error();
-	EXPECT_TRUE(std::ranges::contains(Changed->ChangedProperties, FName("RelativeTransform")));
+	EXPECT_TRUE(std::ranges::contains(Changed->ChangedProperties, FName("RelativeLocation")));
 }
 
 namespace

@@ -301,6 +301,95 @@ namespace Durin::AssetPrivate::LinkerSchema
 		};
 	}
 
+	// Expand legacy component properties before schema binding so ordinary archive
+	// loading and override restoration see exactly the same three property paths.
+	static auto SplitLegacySceneTransforms(ObjectPackage::FLinkerTables& Linker)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		using namespace ObjectPackage;
+		constexpr std::string_view Owner = "Durin::DSceneComponent";
+		auto Scene = std::ranges::find(Linker.Schemas, Owner, &FSerializedSchema::QualifiedName);
+		if (Scene == Linker.Schemas.end()) return {};
+		auto Legacy = std::ranges::find(Scene->Fields, "RelativeTransform", &FSerializedField::Name);
+		if (Legacy == Scene->Fields.end()) return {};
+		const auto Invalid = [] {
+			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
+				"Incompatible legacy DSceneComponent::RelativeTransform schema or value."});
+		};
+		const bool Intrinsic = Legacy->Type.Kind == EValueKind::Intrinsic && Legacy->Type.Parameter == 5;
+		const auto* Struct = FindSchema(Linker, "Durin::FTransform");
+		if (!Intrinsic && (Legacy->Type.Kind != EValueKind::Struct || Legacy->Type.QualifiedName != "Durin::FTransform" || !Struct))
+			return Invalid();
+
+		struct FPart { const char* OldName; const char* Name; uint64 Layout; size_t Offset; size_t Count; };
+		constexpr std::array Parts{
+			FPart{"Rotation", "RelativeRotation", 4, 0, 4},
+			FPart{"Translation", "RelativeLocation", 2, 4, 3},
+			FPart{"Scale3D", "RelativeScale3D", 2, 7, 3}};
+		const auto LegacyType = Legacy->Type;
+		const auto Flags = Legacy->AuthoredFlags;
+		Scene->Fields.erase(Legacy);
+		std::array<FSerializedType, 3> Types;
+		for (size_t I = 0; I < Parts.size(); ++I)
+		{
+			const auto& Part = Parts[I];
+			if (std::ranges::contains(Scene->Fields, Part.Name, &FSerializedField::Name)) return Invalid();
+			if (Intrinsic) Types[I] = {.Kind = EValueKind::Intrinsic, .Parameter = Part.Layout};
+			else
+			{
+				const auto Field = std::ranges::find(Struct->Fields, Part.OldName, &FSerializedField::Name);
+				if (Field == Struct->Fields.end()) return Invalid();
+				Types[I] = Field->Type;
+			}
+			Scene->Fields.push_back({Part.Name, Types[I], Flags});
+		}
+
+		for (auto& Export : Linker.Exports)
+		{
+			auto& Properties = Export.Properties;
+			const auto Old = std::ranges::find_if(Properties, [&](const FPropertyTag& Tag) {
+				return Tag.DeclaringType == Owner && Tag.FieldName == "RelativeTransform";
+			});
+			if (Old == Properties.end()) continue;
+			if (Old->Type != LegacyType) return Invalid();
+			auto Tag = std::move(*Old);
+			Properties.erase(Old);
+			auto& Value = Tag.Value;
+			if (Intrinsic && Value.ComponentBits.size() != 10) return Invalid();
+			if (!Intrinsic && (Value.FieldNames.size() != Value.Provenances.size()
+				|| Value.FieldNames.size() > Parts.size())) return Invalid();
+			const auto& ChildTypes = StructFieldTypes(Tag.Type, Value);
+			size_t Migrated = 0;
+			for (size_t I = 0; I < Parts.size(); ++I)
+			{
+				const auto& Part = Parts[I];
+				FPropertyTag Child{.DeclaringType = Tag.DeclaringType, .FieldName = Part.Name,
+					.Type = Types[I], .Provenance = Tag.Provenance};
+				if (Intrinsic)
+					Child.Value.ComponentBits.assign(Value.ComponentBits.begin() + Part.Offset,
+						Value.ComponentBits.begin() + Part.Offset + Part.Count);
+				else
+				{
+					const auto It = std::ranges::find(Value.FieldNames, Part.OldName);
+					if (It == Value.FieldNames.end())
+					{
+						if (Value.Baseline != EArchiveStructBaseline::Parent || Tag.Provenance == EPropertyProvenance::Forced)
+							return Invalid();
+						continue;
+					}
+					const size_t Index = static_cast<size_t>(It - Value.FieldNames.begin());
+					if (ChildTypes[Index] != Types[I]) return Invalid();
+					Child.Value = std::move(Value.Elements[Index]);
+					if (Tag.Provenance != EPropertyProvenance::Forced) Child.Provenance = Value.Provenances[Index];
+				}
+				Properties.push_back(std::move(Child));
+				++Migrated;
+			}
+			if (!Intrinsic && Migrated != Value.FieldNames.size()) return Invalid();
+		}
+		return {};
+	}
+
 	auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
 		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence) -> std::expected<void, Durin::UnifiedError::FError>
 	{
@@ -378,6 +467,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 			return std::tie(Left.Location, Left.LogicalPath, Left.Kind, Left.StoredIdentity, Left.CurrentIdentity)
 				< std::tie(Right.Location, Right.LogicalPath, Right.Kind, Right.StoredIdentity, Right.CurrentIdentity);
 		});
+		if (auto Result = SplitLegacySceneTransforms(Linker); !Result) return Result;
 		OutCount = Count;
 		if (OutEvidence) *OutEvidence = std::move(Evidence);
 		return {};

@@ -1097,7 +1097,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 	ASSERT_NE(Actor->GetStaticMeshComponent(), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	for (const auto& [Search, Expected] : std::array{
-		std::pair{"", 5u}, std::pair{"Transform", 1u}, std::pair{"Location", 1u},
+		std::pair{"", 7u}, std::pair{"Transform", 3u}, std::pair{"Location", 1u},
 		std::pair{"Static Mesh", 2u}, std::pair{"Materials", 1u}, std::pair{"Rendering", 1u},
 		std::pair{"Visible", 1u}, std::pair{"Collision", 1u}, std::pair{"Body Instance", 1u},
 		std::pair{"DStaticMeshComponent", 4u}, std::pair{"OverrideMaterials", 0u},
@@ -1128,12 +1128,12 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 	Durin::FPropertyView View;
 	const Durin::FPropertyViewContext ViewContext{};
 	ASSERT_TRUE(View.HandleOwnerContext(ViewContext, Actor));
-	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeTransform");
+	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Transform, nullptr);
 	const auto Before = Component->GetRelativeTransform();
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(ViewContext, Durin::FPropertyEditTarget::ForMember(Component, Transform),
 		[](Durin::FProperty* Property, void* Container, uint32 Index) {
-			Property->ContainerPtrToValuePtr<Durin::FTransform>(Container, Index)->Translation = Durin::FVector3(1.0, 2.0, 3.0);
+			*Property->ContainerPtrToValuePtr<Durin::FVector3>(Container, Index) = Durin::FVector3(1.0, 2.0, 3.0);
 		}, false));
 	EXPECT_EQ(Component->GetRelativeTransform().Translation, Durin::FVector3(1.0, 2.0, 3.0));
 	ASSERT_TRUE(Transactions->Undo());
@@ -1169,7 +1169,7 @@ TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSi
 	Durin::LevelEditor::FLevelEditorContext Context;
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"Static Mesh", 2u}, std::pair{"PrimaryMesh", 1u},
-		std::pair{"RelativeTransform", 3u}, std::pair{"ComponentToWorld", 0u},
+		std::pair{"RelativeLocation", 3u}, std::pair{"ComponentToWorld", 0u},
 		std::pair{"no-such-property", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
@@ -1219,7 +1219,7 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 		Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, {});
 		Durin::FPropertyView View;
 		ASSERT_TRUE(View.HandleOwnerContext({}, Actor));
-		EXPECT_EQ(Builder.DrawRows(View, {}).VisibleRowCount, 3u);
+		EXPECT_EQ(Builder.DrawRows(View, {}).VisibleRowCount, 5u);
 		EXPECT_GE(ImGui::TableGetRowIndex(), 10);
 		Durin::MonaImGui::PropertyEdit::EndTable();
 	}
@@ -1290,7 +1290,7 @@ TEST(FDetailLayoutBuilderTests, ComposesPropertiesHidingReplacementAndSearch)
 	InitializeDObjectSystem();
 	auto* RootComponent = Durin::NewObject<Durin::DSceneComponent>();
 	ASSERT_NE(RootComponent, nullptr);
-	Durin::FProperty* TransformProperty = RootComponent->GetClass()->FindPropertyByName("RelativeTransform");
+	Durin::FProperty* TransformProperty = RootComponent->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(TransformProperty, nullptr);
 
 	Durin::FDetailLayoutBuilder Builder("rotation");
@@ -1310,7 +1310,7 @@ TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDef
 {
 	InitializeDObjectSystem();
 	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
-	auto* Property = Component->GetClass()->FindPropertyByName("RelativeTransform");
+	auto* Property = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Property, nullptr);
 	Durin::FDetailLayoutBuilder Layout("Spatial Controls");
 	Durin::IDetailLayoutBuilder& Interface = Layout;
@@ -1408,7 +1408,7 @@ TEST(FObjectPropertyViewCustomizationTests, CameraDetailsOnlyCustomizeTheCameraC
 	ComponentBuilder.ApplyCustomization(Component, *Customization);
 	EXPECT_EQ(ComponentBuilder.GetVisibleRowCount(), 2u);
 	EXPECT_FALSE(ComponentBuilder.IsReplacingDefaultProperties());
-	Durin::FProperty* TransformProperty = Component->GetClass()->FindPropertyByName("RelativeTransform");
+	Durin::FProperty* TransformProperty = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	Durin::FProperty* ProjectionProperty = Component->GetClass()->FindPropertyByName("ProjectionSettings");
 	ASSERT_NE(TransformProperty, nullptr);
 	ASSERT_NE(ProjectionProperty, nullptr);

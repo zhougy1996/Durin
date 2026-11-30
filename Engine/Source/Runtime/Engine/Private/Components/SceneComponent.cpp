@@ -22,9 +22,11 @@ namespace Durin
 		if (const auto* Default = GetClass()->GetDefaultObject())
 		{
 			FDefaultObjectGraphMap Graph;
-			const auto* Property = GetClass()->FindPropertyByName("RelativeTransform");
-			if (Property && Graph.Build(Default, this)
-				&& CompareObjectPropertyToClassDefault(Property, this, 0, Graph) == EPropertyIdentityResult::Identical) return {};
+			if (Graph.Build(Default, this) && std::ranges::all_of(
+				std::array{"RelativeLocation", "RelativeRotation", "RelativeScale3D"}, [&](const char* Name) {
+					const auto* Property = GetClass()->FindPropertyByName(Name);
+					return Property && CompareObjectPropertyToClassDefault(Property, this, 0, Graph) == EPropertyIdentityResult::Identical;
+				})) return {};
 		}
 		return std::make_shared<FSceneComponentInstanceData>(*this);
 	}
@@ -69,12 +71,12 @@ namespace Durin
 	auto DSceneComponent::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
-		if (Proposal.MemberProperty && Proposal.MemberProperty->NamePrivate == FName("RelativeTransform")
+		if (Proposal.MemberProperty && Proposal.MemberProperty->NamePrivate == FName("RelativeRotation")
 			&& Proposal.DraftRootProperty == Proposal.MemberProperty && Proposal.DraftRootContainer)
 		{
-			auto* Transform = Proposal.DraftRootProperty->ContainerPtrToValuePtr<FTransform>(
+			auto* Rotation = Proposal.DraftRootProperty->ContainerPtrToValuePtr<FQuat>(
 				Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
-			Transform->Rotation = Math::Normalize(Transform->Rotation);
+			*Rotation = Math::Normalize(*Rotation);
 		}
 		return {};
 	}
@@ -83,7 +85,7 @@ namespace Durin
 	{
 		Super::PostEditChangeProperty(Event);
 		if (Event.Origin == EPropertyChangeOrigin::Edit && Event.MemberProperty
-			&& Event.MemberProperty->NamePrivate == FName("RelativeTransform")) UpdateComponentToWorld();
+			&& IsRelativeTransformProperty(Event.MemberProperty->NamePrivate)) UpdateComponentToWorld();
 	}
 
 	auto DSceneComponent::Serialize(FArchive& Ar) -> void
@@ -129,9 +131,25 @@ namespace Durin
 		Super::OnComponentPendingKill();
 	}
 
-	auto DSceneComponent::GetRelativeTransform() const -> const FTransform&
+	auto DSceneComponent::GetRelativeTransform() const -> FTransform
 	{
-		return RelativeTransform;
+		FTransform Transform;
+		Transform.Translation = RelativeLocation;
+		Transform.Rotation = RelativeRotation;
+		Transform.Scale3D = RelativeScale3D;
+		return Transform;
+	}
+
+	auto DSceneComponent::StoreRelativeTransform(const FTransform& Transform) -> void
+	{
+		RelativeLocation = Transform.Translation;
+		RelativeRotation = Transform.Rotation;
+		RelativeScale3D = Transform.Scale3D;
+	}
+
+	auto DSceneComponent::IsRelativeTransformProperty(FName Name) -> bool
+	{
+		return Name == FName("RelativeLocation") || Name == FName("RelativeRotation") || Name == FName("RelativeScale3D");
 	}
 
 	auto DSceneComponent::SetRelativeTransform(const FTransform& InTransform) -> void
@@ -139,8 +157,8 @@ namespace Durin
 		if (IsOwnedByActor() && GetOwner() && GetOwner()->IsRunningConstructionScript()) bConstructionTransformModified = true;
 		FTransform NewRelativeTransform = InTransform;
 		NewRelativeTransform.Rotation = Math::Normalize(NewRelativeTransform.Rotation);
-		if (AreTransformsEqual(RelativeTransform, NewRelativeTransform)) return;
-		RelativeTransform = NewRelativeTransform;
+		if (AreTransformsEqual(GetRelativeTransform(), NewRelativeTransform)) return;
+		StoreRelativeTransform(NewRelativeTransform);
 		UpdateComponentToWorld();
 	}
 
@@ -167,43 +185,43 @@ namespace Durin
 			NewRelativeTransform = Placement ? FTransform::MakeRelative(InTransform, *Placement) : InTransform;
 		}
 		NewRelativeTransform.Rotation = Math::Normalize(NewRelativeTransform.Rotation);
-		if (AreTransformsEqual(RelativeTransform, NewRelativeTransform)) return;
-		RelativeTransform = NewRelativeTransform;
+		if (AreTransformsEqual(GetRelativeTransform(), NewRelativeTransform)) return;
+		StoreRelativeTransform(NewRelativeTransform);
 		UpdateComponentToWorld();
 	}
 
 	auto DSceneComponent::GetRelativeLocation() const -> const FVector3&
 	{
-		return RelativeTransform.Translation;
+		return RelativeLocation;
 	}
 
 	auto DSceneComponent::SetRelativeLocation(const FVector3& InLocation) -> void
 	{
-		FTransform Transform = RelativeTransform;
+		FTransform Transform = GetRelativeTransform();
 		Transform.Translation = InLocation;
 		SetRelativeTransform(Transform);
 	}
 
 	auto DSceneComponent::GetRelativeRotation() const -> const FQuat&
 	{
-		return RelativeTransform.Rotation;
+		return RelativeRotation;
 	}
 
 	auto DSceneComponent::SetRelativeRotation(const FQuat& InRotation) -> void
 	{
-		FTransform Transform = RelativeTransform;
+		FTransform Transform = GetRelativeTransform();
 		Transform.Rotation = InRotation;
 		SetRelativeTransform(Transform);
 	}
 
 	auto DSceneComponent::GetRelativeScale3D() const -> const FVector3&
 	{
-		return RelativeTransform.Scale3D;
+		return RelativeScale3D;
 	}
 
 	auto DSceneComponent::SetRelativeScale3D(const FVector3& InScale) -> void
 	{
-		FTransform Transform = RelativeTransform;
+		FTransform Transform = GetRelativeTransform();
 		Transform.Scale3D = InScale;
 		SetRelativeTransform(Transform);
 	}
@@ -301,12 +319,12 @@ namespace Durin
 		switch (Rule)
 		{
 		case EAttachmentTransformRule::KeepWorld:
-			RelativeTransform = FTransform::MakeRelative(PreviousWorld, Parent->GetWorldTransform());
+			StoreRelativeTransform(FTransform::MakeRelative(PreviousWorld, Parent->GetWorldTransform()));
 			break;
 		case EAttachmentTransformRule::KeepRelative:
 			break;
 		case EAttachmentTransformRule::SnapToTarget:
-			RelativeTransform = FTransform();
+			StoreRelativeTransform(FTransform());
 			break;
 		}
 
@@ -339,7 +357,7 @@ namespace Durin
 		if (Rule == EDetachmentTransformRule::KeepWorld)
 		{
 			const auto* Placement = LevelTransform(*this);
-			RelativeTransform = Placement ? FTransform::MakeRelative(PreviousWorld, *Placement) : PreviousWorld;
+			StoreRelativeTransform(Placement ? FTransform::MakeRelative(PreviousWorld, *Placement) : PreviousWorld);
 		}
 		UpdateComponentToWorld();
 #if DURIN_WITH_EDITOR
@@ -383,12 +401,13 @@ namespace Durin
 	{
 		if (DSceneComponent* Parent = AttachParent.Get())
 		{
-			ComponentToWorld = FTransform::Combine(Parent->GetWorldTransform(), RelativeTransform);
+			ComponentToWorld = FTransform::Combine(Parent->GetWorldTransform(), GetRelativeTransform());
 		}
 		else
 		{
 			const auto* Placement = LevelTransform(*this);
-			ComponentToWorld = Placement ? FTransform::Combine(*Placement, RelativeTransform) : RelativeTransform;
+			const FTransform Relative = GetRelativeTransform();
+			ComponentToWorld = Placement ? FTransform::Combine(*Placement, Relative) : Relative;
 		}
 
 		OnUpdateTransform();

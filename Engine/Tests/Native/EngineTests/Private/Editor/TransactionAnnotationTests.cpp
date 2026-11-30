@@ -15,7 +15,7 @@ TEST(FEngineTransactionAnnotationTests, ActorRecordRestoresGeneratedOverrideAndN
 	Actor->TransactionObserver = [&](const auto& Event) {
 		EXPECT_TRUE(Event.Annotation);
 		EXPECT_NE(Event.TransactionId, 0u); EXPECT_NE(Event.OperationId, 0u);
-		EXPECT_FALSE(std::ranges::contains(Event.Change.ChangedProperties, FName("RelativeTransform")));
+		EXPECT_FALSE(std::ranges::contains(Event.Change.ChangedProperties, FName("RelativeLocation")));
 		Events.push_back(Event.Type);
 	};
 	Actor->GeneratedTransactionObserver = [](auto&, const auto&) { ADD_FAILURE() << "Actor record notified a generated component"; };
@@ -129,7 +129,7 @@ TEST(FEngineTransactionAnnotationTests, StandaloneComponentRecordsAuthoredFields
 	std::vector<ETransactionObjectEventType> Events;
 	Component->TransactionObserver = [&](auto& Target, const FTransactionObjectEvent& Event) {
 		EXPECT_EQ(&Target, Component.Get()); EXPECT_FALSE(Event.Annotation);
-		EXPECT_EQ(Event.Change.ChangedProperties, std::vector<FName>{"RelativeTransform"});
+		EXPECT_EQ(Event.Change.ChangedProperties, std::vector<FName>{"RelativeLocation"});
 		Events.push_back(Event.Type);
 	};
 	const auto Before = Component->GetRelativeLocation();

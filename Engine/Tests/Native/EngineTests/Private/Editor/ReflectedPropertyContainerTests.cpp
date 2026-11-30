@@ -99,11 +99,9 @@ TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefre
 	Parent->SetRelativeTransform(ParentTransform);
 	ASSERT_TRUE(Child->SetupAttachment(Parent));
 
-	auto* Property = Child->GetClass()->FindPropertyByName(Durin::FName("RelativeTransform"));
+	auto* Property = Child->GetClass()->FindPropertyByName(Durin::FName("RelativeRotation"));
 	ASSERT_NE(Property, nullptr);
-	auto* ProposedTransform = Property->ContainerPtrToValuePtr<Durin::FTransform>(ProposalObject);
-	ProposedTransform->Translation = {3.0, 0.0, 0.0};
-	ProposedTransform->Rotation *= 2.0;
+	*Property->ContainerPtrToValuePtr<Durin::FQuat>(ProposalObject) = Durin::FQuat(0.0, 0.0, 0.0, 2.0);
 	Durin::FPropertyValueSnapshot Proposed;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, ProposalObject, 0, Proposed));
 
@@ -111,9 +109,9 @@ TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefre
 	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Child, Property)), false));
 	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
 	EXPECT_NEAR(Durin::Math::Length(Child->GetRelativeRotation()), 1.0, 1.e-8);
-	EXPECT_DOUBLE_EQ(Child->GetWorldLocation().x, 13.0);
+	EXPECT_DOUBLE_EQ(Child->GetWorldRotation().z, 1.0);
 	ASSERT_TRUE(Session.Finish(true));
-	EXPECT_DOUBLE_EQ(Child->GetWorldLocation().x, 13.0);
+	EXPECT_DOUBLE_EQ(Child->GetWorldRotation().z, 1.0);
 
 	Child->DetachFromComponent(Durin::EDetachmentTransformRule::KeepWorld);
 	Durin::MarkAsGarbage(ProposalObject);

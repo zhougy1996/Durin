@@ -107,8 +107,9 @@ namespace Durin::LevelEditor
 		{
 			auto& TransformCategory = Builder.EditCategory("Transform");
 			TransformCategory.SetSortOrder(-100);
-			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeTransform"),
-				0, {.Label = "Transform", .bShowTransformHeader = false}, "Location Rotation Scale");
+			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeLocation"), 0, {.Label = "Location"});
+			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeRotation"), 0, {.Label = "Rotation"});
+			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeScale3D"), 0, {.Label = "Scale"});
 		}
 
 		std::vector<DActorComponent*> Components;
@@ -137,7 +138,9 @@ namespace Durin::LevelEditor
 			const bool bMatchesComponent = !SearchText.empty() && StringUtils::ContainsInsensitive(Label + " " + TypeName, SearchText);
 			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Context, bMatchesComponent ? std::string_view{} : SearchText);
 			ComponentBuilder->ApplyRegisteredCustomizations(Component);
-			if (Component == Root) ComponentBuilder->HideProperty(Component->GetClass()->FindPropertyByName("RelativeTransform"));
+			if (Component == Root)
+				for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})
+					ComponentBuilder->HideProperty(Component->GetClass()->FindPropertyByName(Name));
 			ComponentBuilder->AddDefaultProperties(Component, false);
 			if (ComponentBuilder->GetVisibleRowCount() == 0) continue;
 			Builder.AddCustomRow(SearchText, [ComponentBuilder, Component, Label, bShowComponentGroup, bSearching = !SearchText.empty()](

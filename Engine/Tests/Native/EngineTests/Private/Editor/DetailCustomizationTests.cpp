@@ -122,7 +122,7 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Second = Durin::NewObject<Durin::DSceneComponent>();
-	auto* Transform = First->GetClass()->FindPropertyByName("RelativeTransform");
+	auto* Transform = First->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Transform, nullptr);
 	ImGuiContext* ImContext = ImGui::CreateContext();
 	ASSERT_NE(ImContext, nullptr);
@@ -135,20 +135,20 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 	ImGui::Begin("Shared Details Panel Test");
 	Durin::FPropertyView View;
 	const auto Baseline = Durin::DrawDetailPanel(View, {}, First,
-		{.SearchText = "RelativeTransform", .PropertyTableId = "Baseline"});
+		{.SearchText = "RelativeLocation", .PropertyTableId = "Baseline"});
 	EXPECT_TRUE(Baseline.bOwnerReady);
 	EXPECT_TRUE(Baseline.bTableDrawn);
 	EXPECT_EQ(Baseline.VisibleRowCount, 1u);
 	const auto Placed = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeTransform", .PropertyTableId = "Placed",
+		.SearchText = "RelativeLocation", .PropertyTableId = "Placed",
 		.ExtendLayout = [&](auto& Layout) { Layout.EditCategory("Curated").AddProperty(First, Transform); }});
 	EXPECT_EQ(Placed.VisibleRowCount, 1u);
 	const auto External = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeTransform", .PropertyTableId = "External",
+		.SearchText = "RelativeLocation", .PropertyTableId = "External",
 		.ExtendLayout = [&](auto& Layout) { Layout.AddProperty(Second, Transform); }});
 	EXPECT_EQ(External.VisibleRowCount, 2u);
 	const auto Hidden = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeTransform", .PropertyTableId = "Hidden",
+		.SearchText = "RelativeLocation", .PropertyTableId = "Hidden",
 		.ExtendLayout = [&](auto& Layout) { Layout.HideProperty(Transform); }});
 	EXPECT_EQ(Hidden.VisibleRowCount, 0u);
 	ImGui::End();
@@ -163,28 +163,28 @@ TEST(FSharedDetailCustomizationTests, DefaultsShareCategoriesAndRemainIdempotent
 {
 	InitializeDObjectSystem();
 	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
-	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeTransform");
+	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	auto* World = Component->GetClass()->FindPropertyByName("ComponentToWorld");
 	ASSERT_NE(Transform, nullptr);
 	ASSERT_NE(World, nullptr);
 	Durin::FDetailLayoutBuilder Layout("Transform");
 	Layout.EditCategory("Transform").AddCustomRow("Status", [](auto&, const auto&) { return false; });
 	Layout.AddDefaultProperties(Component);
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 2u);
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 4u);
 	EXPECT_TRUE(Layout.IsDefaultPropertyPlaced(Component, *Transform, 0));
 	EXPECT_FALSE(World->HasAnyPropertyFlags(Durin::EPropertyFlags::Edit));
 	EXPECT_FALSE(Layout.IsDefaultPropertyPlaced(Component, *World, 0));
 	Layout.AddDefaultProperties(Component);
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 2u);
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 4u);
 	Layout.HideCategory("Transform");
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
 	Durin::FDetailLayoutBuilder Authored;
 	Authored.AddDefaultProperties(Component, false);
-	EXPECT_EQ(Authored.GetVisibleRowCount(), 1u);
+	EXPECT_EQ(Authored.GetVisibleRowCount(), 3u);
 	Durin::FDetailLayoutBuilder Hidden;
 	Hidden.HideProperty(Transform);
 	Hidden.AddDefaultProperties(Component, false);
-	EXPECT_EQ(Hidden.GetVisibleRowCount(), 0u);
+	EXPECT_EQ(Hidden.GetVisibleRowCount(), 2u);
 	Durin::FDetailLayoutBuilder WorldSearch("ComponentToWorld");
 	WorldSearch.AddDefaultProperties(Component);
 	EXPECT_EQ(WorldSearch.GetVisibleRowCount(), 0u);
