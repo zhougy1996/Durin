@@ -116,6 +116,7 @@ namespace
 		RecompressTextures = 1 << 11,
         TargetReceipt = 1 << 12,
 		PluginContent = 1 << 13,
+		ExplainPackage = 1 << 14,
 	};
 
 	constexpr auto OptionBit(EOption Option) -> uint16
@@ -155,6 +156,7 @@ namespace
         case EOption::TargetReceipt: return "--target-receipt";
 		case EOption::Profile: return "--profile";
 		case EOption::Root: return "--root";
+		case EOption::ExplainPackage: return "--explain-package";
 		case EOption::NoIncremental: return "--no-incremental";
 		case EOption::DryRun: return "--dry-run";
 		case EOption::RecompressTextures: return "--recompress-texture-sources";
@@ -180,6 +182,7 @@ namespace
 		std::string Target;
 		std::string TargetProfile;
 		std::vector<std::string> CookRoots;
+		std::optional<std::string> ExplainPackage;
 		std::vector<std::string> Scopes;
 		uint16 SpecifiedOptions = 0;
 	};
@@ -200,7 +203,7 @@ namespace
 			<< "  DurinAssetTool material-foundation --project=<project.dproject> [--apply]\n"
 			<< "  DurinAssetTool material-rust --project=<Sandbox.dproject> [--apply]\n"
 			<< "  DurinAssetTool cook --project=<project.dproject> --output=<absolute-path> "
-			<< "--target=win64|macos --profile=game --target-receipt=<absolute-Game-receipt> [--root=/Game/Path]... "
+			<< "--target=win64|macos --profile=game --target-receipt=<absolute-Game-receipt> [--root=/Game/Path]... [--explain-package=/Game/Path] "
 			<< "[--no-incremental] [--dry-run] [--json]\n";
 	}
 
@@ -233,7 +236,7 @@ namespace
 		constexpr uint16 Cook = Check | OptionBit(EOption::Output)
 								| OptionBit(EOption::Target) | OptionBit(EOption::Profile)
 								| OptionBit(EOption::Root) | OptionBit(EOption::NoIncremental)
-								| OptionBit(EOption::DryRun) | OptionBit(EOption::TargetReceipt);
+								| OptionBit(EOption::DryRun) | OptionBit(EOption::TargetReceipt) | OptionBit(EOption::ExplainPackage);
 		const uint16 Allowed = Options.Operation == EOperation::MaterialTemplate
 			? Storage | OptionBit(EOption::Apply) | OptionBit(EOption::Scope)
 			: (Options.Operation == EOperation::MaterialFunctions || Options.Operation == EOperation::MaterialFoundation || Options.Operation == EOperation::MaterialRust) ? Storage | OptionBit(EOption::Apply) : Options.Operation == EOperation::Resave ? Resave : Options.Operation == EOperation::Check ? Check :
@@ -242,7 +245,7 @@ namespace
 		constexpr EOption OrderedOptions[] = {
 			EOption::Json, EOption::All, EOption::Apply, EOption::Scope,
 			EOption::Output, EOption::Target, EOption::Profile, EOption::Root,
-			EOption::NoIncremental, EOption::DryRun, EOption::RecompressTextures
+			EOption::NoIncremental, EOption::DryRun, EOption::RecompressTextures, EOption::ExplainPackage
 		};
 		for (const EOption Option : OrderedOptions)
 			if ((Unexpected & OptionBit(Option)) != 0)
@@ -410,6 +413,11 @@ namespace
 			{
 				if (!MarkOptionOnce(OutOptions, EOption::Profile, OutError)) return false;
 				OutOptions.TargetProfile = Argument.substr(std::string_view("--profile=").size());
+			}
+			else if (Argument.starts_with("--explain-package="))
+			{
+				if (!MarkOptionOnce(OutOptions, EOption::ExplainPackage, OutError)) return false;
+				OutOptions.ExplainPackage = Argument.substr(std::string_view("--explain-package=").size());
 			}
 			else if (Argument.starts_with("--root="))
 			{
@@ -874,6 +882,24 @@ namespace
 		Root.SetChildValue("wallTimeNanoseconds", Result.WallTimeNanoseconds);
 		Root.SetChildValue("commitTimeNanoseconds", Result.CommitTimeNanoseconds);
 		Root.SetChildValue("rollbackTimeNanoseconds", Result.RollbackTimeNanoseconds);
+		if (Result.Explanation)
+		{
+			const auto& Why = *Result.Explanation;
+			auto Node = Root.AddObject("explanation");
+			Node.SetChildValue("package", Why.Package.ToString());
+			Node.SetChildValue("selection", Why.Selection);
+			Node.SetChildValue("policyRule", Why.PolicyRule);
+			Node.SetChildValue("reuseDecision", Why.ReuseDecision);
+			auto Chain = Node.AddArray("chain");
+			for (const auto& Step : Why.Chain)
+			{
+				auto Row = Chain.AppendObject();
+				Row.SetChildValue("package", Step.Package.ToString());
+				Row.SetChildValue("via", Step.Via);
+			}
+			auto Changes = Node.AddArray("changedInputs");
+			for (const auto& Input : Why.ChangedInputs) Changes.AppendValue(Input);
+		}
 		FJsonNodeRef PackageArray = Root.AddArray("packages");
 		for (const FCookPackageResult& Package : Result.Packages)
 		{
@@ -895,6 +921,21 @@ namespace
 		using namespace Durin;
 		using namespace Durin;
 		std::vector<FPackagePath> Roots;
+		FPackagePath ExplainPackage;
+		if (Options.ExplainPackage)
+		{
+			if (const auto Valid = FPackagePath::TryCreateWithDiagnostic(*Options.ExplainPackage, ExplainPackage); !Valid)
+			{
+				FCookRunResult Invalid;
+				Invalid.TargetPlatform = ParseTargetPlatform(Options.Target).value();
+				Invalid.TargetProfile = ECookTargetProfile::Game;
+				Invalid.Error = ECookRunError::InputFailed;
+				Invalid.InputFailure = {ECookInputStatus::InvalidDependency, "Invalid --explain-package: " + Durin::ToString(Valid.error())};
+				if (Options.Format == EOutputFormat::Json) std::cout << SerializeCookRunResult(Invalid) << '\n';
+				else std::cerr << FormatCookRunError(Invalid) << '\n';
+				return 2;
+			}
+		}
 		for (const std::string& Value : Options.CookRoots)
 		{
 			FPackagePath Path;
@@ -967,7 +1008,8 @@ namespace
 			.bDryRun = Options.bDryRun,
 			.IsCancelled = [] { return GCancelled.load(std::memory_order_relaxed); },
             .bCapturePluginSnapshot = true,
-            .TargetGame = std::move(GameTarget)
+            .TargetGame = std::move(GameTarget),
+			.ExplainPackage = ExplainPackage
 		};
 		(void)Coordinator.Run(Request, Result);
 		if (Options.Format == EOutputFormat::Json)
@@ -981,6 +1023,15 @@ namespace
 					  << Result.ReusedBytes << " reused byte(s).\n";
 			if (!Durin::FormatCookRunError(Result).empty())
 				std::cout << "  " << Durin::CookRunCodeName(Result) << ": " << Durin::FormatCookRunError(Result) << '\n';
+			if (Result.Explanation)
+			{
+				const auto& Why = *Result.Explanation;
+				std::cout << Why.Package.ToString() << "  " << Why.Selection << '\n';
+				if (!Why.PolicyRule.empty()) std::cout << "  " << Why.PolicyRule << '\n';
+				for (const auto& Step : Why.Chain) std::cout << "  " << Step.Via << "  " << Step.Package.ToString() << '\n';
+				if (!Why.ReuseDecision.empty()) std::cout << "  " << Why.ReuseDecision << '\n';
+				for (const auto& Input : Why.ChangedInputs) std::cout << "  " << Input << '\n';
+			}
 		}
 		if (Result.Status == ECookRunStatus::Cancelled) return 130;
 		return Result.Status == ECookRunStatus::Succeeded ? 0 : 1;

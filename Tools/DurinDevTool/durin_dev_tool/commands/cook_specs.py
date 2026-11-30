@@ -32,6 +32,7 @@ COMMAND_SPEC = CommandSpec(
         ),
         argument("--configuration", choices=("Debug", "Release"), default=None, help="target Game configuration, independent of Cook host"),
         argument("--target-receipt", type=Path, default=None, help="explicit completed Game receipt"),
+        argument("--explain-package", metavar="PACKAGE", help="report this package's selection chain and incremental inputs"),
         argument("--target", choices=("win64", "macos"), default=None, help="Cook platform (default: selected build profile's platform)"),
         argument(
             "--root",

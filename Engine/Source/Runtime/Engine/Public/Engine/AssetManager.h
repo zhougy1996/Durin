@@ -32,6 +32,9 @@ namespace Durin
 		// Cook policy uses persisted management metadata, independently of loaded state.
 		ENGINE_API virtual auto ModifyCook(std::vector<FPackagePath>& PackagesToCook,
 			std::vector<FPackagePath>& PackagesToNeverCook) -> std::expected<void, std::string>;
+		// Runs the same virtual policy once and observes native rule assignments during that call.
+		ENGINE_API auto ExplainCookRules(std::vector<FPackagePath>& PackagesToCook,
+			std::vector<FPackagePath>& PackagesToNeverCook, std::map<FPackagePath, std::string>& OutRuleSources) -> std::expected<void, std::string>;
 		ENGINE_API virtual auto ModifyCookReferences(const FPackagePath& Package,
 			std::vector<FPackagePath>& PackagesToCook) -> void;
 		ENGINE_API auto LoadPrimaryAsset(FPrimaryAssetId Id, std::span<const FName> Bundles = {}, FAssetManagerLoadParams Params = {}) -> std::shared_ptr<FStreamableHandle>;

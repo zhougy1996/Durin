@@ -243,6 +243,22 @@ Sandbox's Game.DefaultData asset references GrayboxPawn; normal Cook follows thi
 reference and needs no caller-supplied pawn root. `--dry-run` performs
 discovery and preparation without opening a store transaction.
 
+To inspect the current inputs against a previous generation, point the query at
+that generation's output directory:
+
+```powershell
+.\DevTool.bat cook --project Sandbox/Sandbox.dproject --output-dir Saved/Cooked --dry-run --explain-package /Game/Models/GrayboxPawn
+```
+
+The query observes one package without adding a root. Its optional JSON
+`explanation` records one root-to-package witness, the field or management
+edge at each step, an observed exclusion or required-rule conflict, and the
+incremental decision. Changed inputs identify added, removed, or modified
+kind/name pairs from the prior CookState. A first run has no baseline.
+Unreachable packages have no witness; early failures can leave selection or
+reuse unevaluated. Request the explanation during the publishing run to capture
+the reasons for that generation; a later dry run compares against the new baseline.
+
 Cook reports use JSON schema version 2 and `packages[].serializer` to identify
 the package writer; the retired contributor field/report version has no fallback.
 Reports distinguish `captured`, `cook-hit` and `omitted` package outcomes.

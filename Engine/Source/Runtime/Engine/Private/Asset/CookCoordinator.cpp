@@ -100,6 +100,32 @@ namespace Durin
 			return true;
 		}
 
+		auto ExplainInputChanges(const std::vector<FCookBuildDependency>& Previous,
+			const std::vector<FCookBuildDependency>& Current, FCookPackageExplanation& Out) -> void
+		{
+			using FKey = std::pair<ECookBuildDependencyKind, std::string_view>;
+			std::map<FKey, std::pair<const FByteBuffer*, const FByteBuffer*>> Inputs;
+			for (const auto& Input : Previous) Inputs[{Input.Kind, Input.LogicalName}].first = &Input.Value;
+			for (const auto& Input : Current) Inputs[{Input.Kind, Input.LogicalName}].second = &Input.Value;
+			for (const auto& [Key, Values] : Inputs)
+			{
+				const auto [Before, After] = Values;
+				if (Before && After && *Before == *After) continue;
+				std::string_view Kind;
+				switch (Key.first)
+				{
+				case ECookBuildDependencyKind::SourcePackage: Kind = "source-package"; break;
+				case ECookBuildDependencyKind::OwnedBulk: Kind = "owned-bulk"; break;
+				case ECookBuildDependencyKind::DirectPackage: Kind = "direct-package"; break;
+				case ECookBuildDependencyKind::TransitivePackage: Kind = "transitive-package"; break;
+				case ECookBuildDependencyKind::ExternalFile: Kind = "external-file"; break;
+				case ECookBuildDependencyKind::ConfigurationValue: Kind = "configuration"; break;
+				case ECookBuildDependencyKind::SchemaProducerVersion: Kind = "schema/producer"; break;
+				}
+				Out.ChangedInputs.push_back(std::format("{} {} {}", !Before ? "added" : !After ? "removed" : "changed", Kind, Key.second));
+			}
+		}
+
 		auto MakeTopLevelObjectPath(
 			const FTopLevelAssetPath& AssetPath, FSoftObjectPath& OutPath) -> bool
 		{
@@ -314,6 +340,13 @@ namespace Durin
 		FCookRequest Request = InRequest;
 		const auto Start = std::chrono::steady_clock::now();
 		OutResult = {};
+		std::optional<FCookDiscoveryTrace> Trace;
+		if (Request.ExplainPackage.IsValid())
+		{
+			auto& Explanation = OutResult.Explanation.emplace();
+			Explanation.Package = Request.ExplainPackage;
+			Trace.emplace(FCookDiscoveryTrace{{}, Explanation});
+		}
 		OutResult.bDryRun = Request.bDryRun;
 		OutResult.OutputRoot = Request.OutputRoot;
 		OutResult.TargetPlatform = Request.TargetPlatform;
@@ -364,6 +397,8 @@ namespace Durin
 			return Finish(ECookRunStatus::Cancelled, ECookRunError::Cancelled);
 
 		std::vector<FPackagePath> Roots = Request.ExplicitRoots;
+		if (Trace)
+			for (const auto& Root : Roots) Trace->Parents.try_emplace(Root, FPackagePath{}, "request root");
 		FAssetManagerSettings Management;
 		auto PolicyFailure = [&](std::string Message) -> bool {
 			OutResult.InputFailure = {ECookInputStatus::InvalidDependency, std::move(Message)};
@@ -393,6 +428,7 @@ namespace Durin
 					|| !LoadObject<DPrimaryDataAsset>(DefaultData))
 					return PolicyFailure("Game.DefaultData must resolve to a primary data asset: " + Settings.DefaultData);
 				Roots.push_back(DefaultData.GetPackagePath());
+				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultData");
 			}
 			if (!Settings.DefaultLevel.empty())
 			{
@@ -404,6 +440,7 @@ namespace Durin
 					return Finish(ECookRunStatus::Failed, ECookRunError::InvalidDefaultLevel);
 				}
 				Roots.push_back(std::move(DefaultLevel));
+				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultLevel");
 			}
 		}
 		DClass* ManagerClass = Management.AssetManagerClass.empty() ? DAssetManager::StaticClass()
@@ -415,11 +452,22 @@ namespace Durin
 			return PolicyFailure(Initialized.error());
 		struct FStopManager { DAssetManager& Manager; ~FStopManager() { Manager.Shutdown(); } } StopManager{*AssetManager};
 		std::vector<FPackagePath> NeverCook;
-		if (const auto Modified = AssetManager->ModifyCook(Roots, NeverCook); !Modified) return PolicyFailure(Modified.error());
+		std::map<FPackagePath, std::string> RuleSources;
+		const auto Modified = Trace ? AssetManager->ExplainCookRules(Roots, NeverCook, RuleSources) : AssetManager->ModifyCook(Roots, NeverCook);
+		if (!Modified) return PolicyFailure(Modified.error());
 		std::ranges::sort(Roots, [](const FPackagePath& Left, const FPackagePath& Right) {
 			return Left.GetView() < Right.GetView();
 		});
 		Roots.erase(std::unique(Roots.begin(), Roots.end()), Roots.end());
+		if (Trace)
+		{
+			std::erase_if(Trace->Parents, [&](const auto& Item) { return !std::ranges::binary_search(Roots, Item.first.GetView(), {}, &FPackagePath::GetView); });
+			for (const auto& Root : Roots)
+			{
+				const auto Rule = RuleSources.find(Root);
+				Trace->Parents.try_emplace(Root, FPackagePath{}, Rule == RuleSources.end() ? "AssetManager.ModifyCook root" : Rule->second);
+			}
+		}
 		FCookState PreviousState;
 		FCookManifest PreviousManifest;
 		bool bHasPreviousState = false;
@@ -502,7 +550,17 @@ namespace Durin
 				bPrepared = [&]() -> bool {
 					FAssetReferenceStoreCapture ExternalRoots;
 					if (auto Result = CaptureAssetReferenceStores(ExternalRoots); !Result) return InputFailure(ToCookInputResult(Result));
-					if (auto Result = Inputs.Acquire(Roots, ExternalRoots, *AssetManager, NeverCook); !Result) return InputFailure(Result);
+					const auto Acquired = Inputs.Acquire(Roots, ExternalRoots, *AssetManager, NeverCook, Trace ? &*Trace : nullptr);
+					if (Trace)
+					{
+						if (Acquired && Trace->Result.Selection == "not-evaluated")
+							Trace->Result.Selection = std::ranges::contains(NeverCook, Request.ExplainPackage) ? "NeverCook"
+								: Inputs.GetRegistry().Catalog.FindExact(Request.ExplainPackage) ? "not reached from retained roots" : "not in authored catalog";
+						const auto Rule = RuleSources.find(Request.ExplainPackage);
+						if (Rule != RuleSources.end() && std::ranges::contains(NeverCook, Request.ExplainPackage))
+							Trace->Result.PolicyRule = Rule->second;
+					}
+					if (!Acquired) return InputFailure(Acquired);
 					for (const auto& Path : Inputs.GetOmittedPackages())
 						OutResult.Packages.push_back({{}, Path, std::string(CookPackageSerializer), ECookPackageStatus::Omitted, ECookOperationStage::Discovery});
 					const auto& Packages = Inputs.GetPackages();
@@ -532,21 +590,33 @@ namespace Durin
 							OutResult.FingerprintCause = Fingerprinted;
 							return Finish(ECookRunStatus::Failed, ECookRunError::FingerprintFailed);
 						}
-						const auto Prior = PriorEntries.find(Path.ToString());
-						bool bCookHit = Inputs.CanReuseOutput(Path)
-										&& Prior != PriorEntries.end()
-										&& Prior->second->Serializer == CookPackageSerializer
-										&& Prior->second->InputFingerprint == Fingerprint
-										&& Prior->second->SerializerVersion == CookPackageSerializerVersion
-										&& Prior->second->BuildDependencies == Dependencies;
+						const bool Complete = Inputs.CanReuseOutput(Path);
+						auto TryReuse = [&](const FPackagePath& Output, std::string_view Serializer,
+							const std::vector<FCookBuildDependency>& Current, const FXxHash128* ExpectedFingerprint, FCookSavePlan& Cached) {
+							const auto Found = PriorEntries.find(Output.ToString());
+							const auto* Prior = Found == PriorEntries.end() ? nullptr : Found->second;
+							auto* Why = Trace && Request.ExplainPackage == Output ? &Trace->Result : nullptr;
+							if (Why && Prior) ExplainInputChanges(Prior->BuildDependencies, Current, *Why);
+							std::string_view Reason;
+							if (Request.IncrementalPolicy == ECookIncrementalPolicy::Disabled) Reason = "incremental disabled";
+							else if (!bHasPreviousState) Reason = "no compatible prior state and manifest";
+							else if (!Prior) Reason = "no previous output for package";
+							else if (!Complete) Reason = "incomplete build dependency declarations";
+							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != CookPackageSerializerVersion) Reason = "serializer changed or requires capture";
+							else if (Prior->BuildDependencies != Current) Reason = "build inputs changed";
+							else if (ExpectedFingerprint && Prior->InputFingerprint != *ExpectedFingerprint) Reason = "input fingerprint mismatch";
+							else if (!ReadCachedCookPlan(Request, *Prior, PreviousManifest, [&] { return CheckInputs().Succeeded(); }, Cached))
+								Reason = "prior output failed manifest or file validation";
+							else Reason = "cook-hit";
+							if (Why) Why->ReuseDecision = Reason;
+							return Reason == "cook-hit";
+						};
 						FCookSavePlan CachedPlan;
-						if (bCookHit)
-							bCookHit = ReadCachedCookPlan(Request, *Prior->second, PreviousManifest,
-								[&] { return CheckInputs().Succeeded(); }, CachedPlan);
+						const bool bCookHit = TryReuse(Path, CookPackageSerializer, Dependencies, &Fingerprint, CachedPlan);
 						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 						if (bCookHit)
 						{
-							const FCookStateEntry& Hit = *Prior->second;
+							const FCookStateEntry& Hit = *PriorEntries.at(Path.ToString());
 							Plans.push_back(std::move(CachedPlan));
 							NewState.Entries.push_back(Hit);
 							OutResult.ReusedBytes += Hit.PackageSize + Hit.SegmentSize;
@@ -591,14 +661,13 @@ namespace Durin
 							FBinaryWriter Writer;
 							Writer.WriteHash128(Key);
 							Source->Value = Writer.TakeBytes();
-							const auto Previous = PriorEntries.find(CellPath.ToString());
-							if (!Inputs.CanReuseOutput(Path) || Previous == PriorEntries.end()) return false;
-							const auto& Hit = *Previous->second;
-							if (Hit.Serializer != "partition-cell" || Hit.SerializerVersion != CookPackageSerializerVersion
-								|| Hit.BuildDependencies != Local) return false;
+							if (Trace && Request.ExplainPackage == CellPath)
+							{
+								Trace->Select(Path, "included");
+								Trace->Result.Chain.push_back({CellPath, "generated partition cell"});
+							}
 							FCookSavePlan Cached;
-							if (!ReadCachedCookPlan(Request, Hit, PreviousManifest,
-								[&] { return CheckInputs().Succeeded(); }, Cached)) return false;
+							if (!TryReuse(CellPath, "partition-cell", Local, nullptr, Cached)) return false;
 							Cached.SourcePackagePath = CellPath;
 							ReusedCells.push_back(std::move(Cached));
 							return true;

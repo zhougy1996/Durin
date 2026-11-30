@@ -17,6 +17,7 @@ namespace Durin
 			std::shared_ptr<FStreamableHandle> Current, Pending;
 		};
 		FStreamableManager Streamable;
+		std::map<FPackagePath, std::string>* CookRuleSources = nullptr;
 		bool bActive = false;
 		FDelegateHandle RenameHandle;
 		FAssetManagerSettings Settings;
@@ -218,6 +219,19 @@ namespace Durin
 		std::ranges::sort(PackagesToCook);
 		PackagesToCook.erase(std::unique(PackagesToCook.begin(), PackagesToCook.end()), PackagesToCook.end());
 	}
+	auto DAssetManager::ExplainCookRules(std::vector<FPackagePath>& PackagesToCook,
+		std::vector<FPackagePath>& PackagesToNeverCook, std::map<FPackagePath, std::string>& OutRuleSources) -> std::expected<void, std::string>
+	{
+		OutRuleSources.clear();
+		auto& Slot = State->CookRuleSources;
+		struct FRestore
+		{
+			decltype(State->CookRuleSources)& Slot;
+			decltype(State->CookRuleSources) Previous;
+			~FRestore() { Slot = Previous; }
+		} Restore{Slot, std::exchange(Slot, &OutRuleSources)};
+		return ModifyCook(PackagesToCook, PackagesToNeverCook);
+	}
 	auto DAssetManager::ModifyCook(std::vector<FPackagePath>& PackagesToCook,
 		std::vector<FPackagePath>& PackagesToNeverCook) -> std::expected<void, std::string>
 	{
@@ -283,6 +297,10 @@ namespace Durin
 				Selected = &Assignment;
 			}
 			if (!Selected) continue;
+			if (State->CookRuleSources)
+				State->CookRuleSources->emplace(Path, std::format("{} from {} (priority {})",
+					Selected->Rules.CookRule == EPrimaryAssetCookRule::AlwaysCook ? "AlwaysCook" : "NeverCook",
+					Selected->Id.ToString(), Priority));
 			(Selected->Rules.CookRule == EPrimaryAssetCookRule::AlwaysCook ? Always : Never).push_back(Path);
 		}
 		PackagesToCook.insert(PackagesToCook.end(), Always.begin(), Always.end());

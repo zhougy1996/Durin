@@ -608,7 +608,7 @@ namespace Durin::AssetPrivate
 
 	auto FCookDependencyDiscovery::Acquire(std::span<const FPackagePath> Roots,
 		const FAssetReferenceStoreCapture& ExternalRoots, DAssetManager& AssetManager,
-		std::span<const FPackagePath> PackagesToNeverCook) -> FCookInputResult
+		std::span<const FPackagePath> PackagesToNeverCook, FCookDiscoveryTrace* Trace) -> FCookInputResult
 	{
 		const std::unordered_set<FPackagePath> NeverCook(PackagesToNeverCook.begin(), PackagesToNeverCook.end());
 		if (Roots.size() > MaximumCookDependencyRecords)
@@ -628,6 +628,8 @@ namespace Durin::AssetPrivate
 					if (Pending.size() >= MaximumCookDependencyRecords)
 						return Fail(FCookInputFailure{.Error = ECookInputError::RootLimit, .Package = Root.TargetPath, .Actual = Pending.size() + 1, .Maximum = MaximumCookDependencyRecords});
 					Pending.push_back(Root.TargetPath);
+					if (Trace) Trace->Parents.try_emplace(Root.TargetPath, FPackagePath{},
+						"external root " + Store.ProviderId + " " + Root.StableId);
 				}
 		std::unordered_set<FPackagePath> Runtime;
 		const auto IsEditorReference = [&](const FAssetReferenceEdge& Reference) {
@@ -651,8 +653,17 @@ namespace Durin::AssetPrivate
 			const auto Requested = Pending.back(); Pending.pop_back();
 			FPackagePath Path;
 			if (auto Result = Resolve(Requested, Path); !Result) return Result;
-			if (NeverCook.contains(Path)) return Fail({ECookInputStatus::InvalidDependency,
-				"NeverCook package is required by a Cook root or hard dependency: " + Path.ToString()});
+			if (Trace && Path != Requested)
+			{
+				Trace->Parents.try_emplace(Path, Requested, "redirect");
+				if (Requested == Trace->Result.Package) Trace->Select(Requested, "redirect to " + Path.ToString());
+			}
+			if (NeverCook.contains(Path))
+			{
+				if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "required package conflicts with NeverCook");
+				return Fail({ECookInputStatus::InvalidDependency,
+					"NeverCook package is required by a Cook root or hard dependency: " + Path.ToString()});
+			}
 			if (Runtime.contains(Path)) continue;
 			const auto& Input = Inputs.at(Path);
 			const bool HasRuntime = std::ranges::any_of(Input.Inspection.Objects, [&](const auto& Object) {
@@ -660,31 +671,64 @@ namespace Durin::AssetPrivate
 			});
 			if (!Failure) return Failure;
 			if (!HasRuntime) {
+				if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "no included top-level object for target");
 				OmittedPackages.push_back(Path);
 				continue;
 			}
 			Runtime.insert(Path);
+			if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "included");
 			std::vector<FPackagePath> BundlePackages;
 			AssetManager.ModifyCookReferences(Path, BundlePackages);
 			RuntimeEdges += Input.Inspection.Header.Dependencies.size() + Input.References.size() + BundlePackages.size();
 			if (RuntimeEdges > MaximumCookDependencyRecords)
 				return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path, .Actual = RuntimeEdges, .Maximum = MaximumCookDependencyRecords});
+			std::unordered_map<FPackagePath, std::string> BundleRoutes;
+			if (Trace && !BundlePackages.empty())
+				for (const auto& Asset : Input.Inspection.Header.TopLevelAssets)
+					for (const auto& Bundle : Asset.AssetBundleData.Bundles)
+						for (const auto& Object : Bundle.BundleAssets)
+							BundleRoutes.try_emplace(Object.GetPackagePath(), std::format("bundle {} on {} -> {}",
+								Bundle.BundleName.ToString(), Asset.AssetPath.ToString(), Object.ToString()));
 			for (const auto& BundlePackage : BundlePackages)
 			{
 				const auto Resolution = Registry.ResolvePackagePath(BundlePackage);
-				if (!NeverCook.contains(Resolution ? Resolution.FinalPath : BundlePackage)) Pending.push_back(BundlePackage);
+				const auto& Final = Resolution ? Resolution.FinalPath : BundlePackage;
+				auto DescribeManagedEdge = [&]() -> std::string {
+					if (auto It = BundleRoutes.find(BundlePackage); It != BundleRoutes.end()) return It->second;
+					return "AssetManager.ModifyCookReferences: " + BundlePackage.ToString();
+				};
+				if (NeverCook.contains(Final))
+				{
+					if (Trace && Trace->Result.Package == Final) Trace->Exclude(Final, Path, "NeverCook", DescribeManagedEdge());
+					continue;
+				}
+				if (Trace && !Trace->Parents.contains(BundlePackage))
+					Trace->Parents.try_emplace(BundlePackage, Path, DescribeManagedEdge());
+				Pending.push_back(BundlePackage);
 			}
 			std::unordered_set<FPackagePath> ReferencedPackages;
 			for (const auto& Reference : Input.References)
 				ReferencedPackages.insert(Reference.TargetPath.GetPackagePath());
 			for (const auto& Dependency : Input.Inspection.Header.Dependencies)
-				if (!ReferencedPackages.contains(Dependency)) Pending.push_back(Dependency);
+				if (!ReferencedPackages.contains(Dependency))
+				{
+					if (Trace) Trace->Parents.try_emplace(Dependency, Path, "hard package import");
+					Pending.push_back(Dependency);
+				}
 			for (const auto& Reference : Input.References)
 			{
 				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;
 				const auto Resolution = Registry.ResolveAssetObjectPath(Reference.TargetPath);
-				if (Reference.Kind == EAssetReferenceKind::SoftObject
-					&& NeverCook.contains(Resolution ? Resolution.FinalPath.GetPackagePath() : Reference.TargetPath.GetPackagePath())) continue;
+				auto DescribeReference = [&] {
+					return std::format("{} export #{} {} -> {}", Reference.Kind == EAssetReferenceKind::SoftObject ? "soft" : "hard",
+						Reference.SourceObjectId, Reference.DisplayRoute, Reference.TargetPath.ToString());
+				};
+				const auto& Final = Resolution ? Resolution.FinalPath.GetPackagePath() : Reference.TargetPath.GetPackagePath();
+				if (Reference.Kind == EAssetReferenceKind::SoftObject && NeverCook.contains(Final))
+				{
+					if (Trace && Trace->Result.Package == Final) Trace->Exclude(Final, Path, "NeverCook", DescribeReference());
+					continue;
+				}
 				const DClass* Expected = Reference.ExpectedClass.empty() ? nullptr : FindClassByQualifiedName(FName(Reference.ExpectedClass));
 				if (!Reference.ExpectedClass.empty() && !Expected) return Fail(FCookInputFailure{.Error = ECookInputError::ReferenceClass, .Package = Path, .Name = Reference.ExpectedClass, .Member = Reference.FieldName});
 				if (Resolution.State == EAssetPathResolveState::ProjectionPending)
@@ -702,7 +746,13 @@ namespace Durin::AssetPrivate
 				const bool ExcludedSource = IsExcluded(Input, Reference.SourceObjectId);
 				if (!Failure) return Failure;
 				if (!ExcludedTarget && !ExcludedSource && (Request.bRetainEditorOnlyData || !IsEditorReference(Reference)))
-					Pending.push_back(Resolution.FinalPath.GetPackagePath());
+				{
+					if (Trace && !Trace->Parents.contains(Final)) Trace->Parents.try_emplace(Final, Path, DescribeReference());
+					Pending.push_back(Final);
+				}
+				else if (Trace && Trace->Result.Package == Final)
+					Trace->Exclude(Final, Path, ExcludedTarget ? "target object excluded for platform"
+						: ExcludedSource ? "source object excluded for platform" : "EditorOnly field", DescribeReference());
 			}
 		}
 		RuntimePackages.assign(Runtime.begin(), Runtime.end());
@@ -856,6 +906,10 @@ namespace Durin::AssetPrivate
 				return Fail(Expanded.ToInputResult());
 			for (const auto& Record : Inputs.at(Path).Dependencies)
 			{
+				if (Trace && Trace->Result.Selection == "not-evaluated" && !NeverCook.contains(Trace->Result.Package)
+					&& (Record.Kind == ECookBuildDependencyKind::DirectPackage || Record.Kind == ECookBuildDependencyKind::TransitivePackage)
+					&& Record.LogicalName == Trace->Result.Package.GetView())
+					Trace->Exclude(Trace->Result.Package, Path, "build input only", "expanded build dependency");
 				const uint64 Size = Record.LogicalName.size() + Record.Value.size() + 9;
 				if (!TryRetainCookBytes(Size, RetainedBytes, MaximumDiscoveryBytes)) return Fail(FCookInputFailure{.Error = ECookInputError::DependencyStorage, .Package = Path, .Kind = Record.Kind, .Name = Record.LogicalName, .Actual = Size, .Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes});
 			}

@@ -66,6 +66,16 @@ def _render_human(report: Mapping[str, Any], stdout: TextIO) -> None:
     )
     if report["diagnostic"]:
         print(f"  {report['code']}: {report['diagnostic']}", file=stdout)
+    if why := report.get("explanation"):
+        print(f"{why['package']}  {why['selection']}", file=stdout)
+        if why["policyRule"]:
+            print(f"  {why['policyRule']}", file=stdout)
+        for step in why["chain"]:
+            print(f"  {step['via']}  {step['package']}", file=stdout)
+        if why["reuseDecision"]:
+            print(f"  {why['reuseDecision']}", file=stdout)
+        for change in why["changedInputs"]:
+            print(f"  {change}", file=stdout)
     for package in packages:
         if package["status"] not in {"failed", "unsupported", "cancelled"}:
             continue
@@ -128,6 +138,8 @@ def run(
         "--json",
     ]
     arguments.extend(f"--root={root}" for root in namespace.roots)
+    if package := getattr(namespace, "explain_package", None):
+        arguments.append(f"--explain-package={package}")
     if namespace.no_incremental:
         arguments.append("--no-incremental")
     if namespace.dry_run:

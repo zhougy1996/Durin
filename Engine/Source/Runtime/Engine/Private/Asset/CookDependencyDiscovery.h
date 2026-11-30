@@ -19,6 +19,36 @@ namespace Durin { class DAssetManager; }
 
 namespace Durin::AssetPrivate
 {
+	// Only allocated for a query. First admission retains one acyclic witness per package.
+	struct FCookDiscoveryTrace
+	{
+		struct FParent { FPackagePath Source; std::string Via; };
+		std::unordered_map<FPackagePath, FParent> Parents;
+		FCookPackageExplanation& Result;
+
+		auto Select(const FPackagePath& Path, std::string_view Reason) -> void
+		{
+			Result.Selection = Reason;
+			Result.Chain.clear();
+			auto Current = Path;
+			while (Current.IsValid())
+			{
+				const auto It = Parents.find(Current);
+				if (It == Parents.end()) break;
+				Result.Chain.push_back({Current, It->second.Via});
+				Current = It->second.Source;
+			}
+			std::ranges::reverse(Result.Chain);
+		}
+
+		auto Exclude(const FPackagePath& Target, const FPackagePath& Source,
+			std::string_view Rule, std::string Via) -> void
+		{
+			if (Result.Package != Target || Result.Selection == "included" || !Result.Chain.empty()) return;
+			Select(Source, Rule);
+			Result.Chain.push_back({Target, std::move(Via)});
+		}
+	};
 
 	// Evaluates bounded dependency identities from the workflow-stable source tree.
 	// Owns metadata and small values; ordinary loading owns objects and lazy resources.
@@ -30,7 +60,8 @@ namespace Durin::AssetPrivate
 		FCookDependencyDiscovery(const FCookDependencyDiscovery&) = delete;
 		auto operator=(const FCookDependencyDiscovery&) -> FCookDependencyDiscovery& = delete;
 		ENGINE_API auto Acquire(std::span<const FPackagePath> Roots, const FAssetReferenceStoreCapture& ExternalRoots,
-			DAssetManager& AssetManager, std::span<const FPackagePath> PackagesToNeverCook = {}) -> FCookInputResult;
+			DAssetManager& AssetManager, std::span<const FPackagePath> PackagesToNeverCook = {},
+			FCookDiscoveryTrace* Trace = nullptr) -> FCookInputResult;
 		ENGINE_API auto CheckCancellation() -> FCookInputResult;
 		auto ReadInput(const FPackagePath& Path, ECookBuildDependencyKind Kind, std::string_view Name, FByteBuffer& Out) -> FCookInputResult;
 		auto GetPackages() const -> const std::vector<FPackagePath>& { return RuntimePackages; }

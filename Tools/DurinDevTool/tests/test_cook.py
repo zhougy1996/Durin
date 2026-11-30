@@ -74,6 +74,20 @@ def test_cook_command_grammar_is_top_level_and_explicit() -> None:
     assert namespace.output_format == "json"
 
 
+def test_explanation_survives_schema_validation_and_human_rendering() -> None:
+    value = json.loads(report())
+    value["explanation"] = {
+        "package": "/Game/Mesh", "selection": "included", "policyRule": "",
+        "chain": [{"package": "/Game/Root", "via": "Game.DefaultData"},
+                  {"package": "/Game/Mesh", "via": "hard export #1 Mesh -> /Game/Mesh.Mesh"}],
+        "reuseDecision": "build inputs changed", "changedInputs": ["changed owned-bulk /Game/Mesh"],
+    }
+    output = io.StringIO()
+    cook._render_human(cook._read_report(json.dumps(value)), output)
+    for expected in ("Game.DefaultData", "Mesh -> /Game/Mesh.Mesh", "build inputs changed", "changed owned-bulk /Game/Mesh"):
+        assert expected in output.getvalue()
+
+
 def test_macos_cook_target_is_selected_and_reported() -> None:
     _, namespace = CommandRegistry().parse(
         ["cook", "--output-dir", "Saved/MacCook", "--target", "macos"]
@@ -96,7 +110,7 @@ def test_cook_defaults_use_selected_profile_and_forward_game(
     project.write_text("{}", encoding="utf-8")
     arguments = ["cook", "--project", str(project), "--output-dir", "Build/Cook", "--format", "json"]
     if dry_run:
-        arguments.append("--dry-run")
+        arguments.extend(["--dry-run", "--explain-package", "/Game/Inspected"])
     if explicit_target:
         arguments.extend(["--target", explicit_target])
     _, namespace = CommandRegistry().parse(arguments)
@@ -121,6 +135,8 @@ def test_cook_defaults_use_selected_profile_and_forward_game(
             assert f"--target={expected}" in forwarded
             assert "--profile=game" in forwarded
             assert ("--dry-run" in forwarded) == dry_run
+            assert ("--explain-package=/Game/Inspected" in forwarded) == dry_run
+            assert "--root=/Game/Inspected" not in forwarded
 
 
 def test_cook_rejects_removed_target_profile_option() -> None:

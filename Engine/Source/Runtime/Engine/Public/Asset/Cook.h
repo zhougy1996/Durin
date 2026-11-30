@@ -204,6 +204,8 @@ namespace Durin
         // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
         bool bCapturePluginSnapshot = false;
         std::optional<FGameCookTarget> TargetGame;
+		// Observe this package during the normal run, without adding a root.
+		FPackagePath ExplainPackage;
 	};
 
 
@@ -273,6 +275,22 @@ namespace Durin
 		std::string ExternalDiagnostic;
 	};
 
+	struct FCookExplanationStep
+	{
+		FPackagePath Package;
+		std::string Via;
+	};
+
+	struct FCookPackageExplanation
+	{
+		FPackagePath Package;
+		std::string Selection = "not-evaluated";
+		std::string PolicyRule;
+		std::vector<FCookExplanationStep> Chain;
+		std::string ReuseDecision;
+		std::vector<std::string> ChangedInputs;
+	};
+
 	struct FCookRunResult
 	{
 		ECookRunStatus Status = ECookRunStatus::Failed;
@@ -292,6 +310,7 @@ namespace Durin
 		std::optional<FCookDependencyCodecResult> FingerprintCause;
 		std::optional<FCookRunInjectionCause> InjectionCause;
 		std::vector<FCookPackageResult> Packages;
+		std::optional<FCookPackageExplanation> Explanation;
 		uint64 ChangedBytes = 0;
 		uint64 ReusedBytes = 0;
 		// Accounted retained dependency values plus detached outputs; excludes process RSS,

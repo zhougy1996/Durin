@@ -370,15 +370,33 @@ TEST_F(FCookFunctionalTests, ProjectDefaultDataTracksReferencesAndRejectsInvalid
     ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
     FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
     FCookRunResult Result;
+    Request.ExplainPackage = Path("Mesh");
     ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
     ASSERT_EQ(Result.Packages.size(), 2u);
+    ASSERT_TRUE(Result.Explanation);
+    ASSERT_EQ(Result.Explanation->Chain.size(), 2u);
+    EXPECT_EQ(Result.Explanation->Chain[0].Package, Path("Defaults"));
+    EXPECT_EQ(Result.Explanation->Chain[0].Via, "Game.DefaultData");
+    EXPECT_EQ(Result.Explanation->Chain[1].Package, Path("Mesh"));
+    EXPECT_NE(Result.Explanation->Chain[1].Via.find("RuntimeReference"), std::string::npos);
     Data->RuntimeReference = Alternative; ASSERT_TRUE(SavePackage(DataPackage));
     ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
     EXPECT_TRUE(std::ranges::any_of(Result.Packages, [&](const auto& P) { return P.PackagePath == Path("Optional"); }));
     EXPECT_FALSE(std::ranges::any_of(Result.Packages, [&](const auto& P) { return P.PackagePath == Path("Mesh"); }));
+    EXPECT_EQ(Result.Explanation->Selection, "not reached from retained roots");
+    EXPECT_TRUE(Result.Explanation->Chain.empty());
+    Request.ExplainPackage = Path("Defaults");
     Data->RuntimeReference = Mesh; ASSERT_TRUE(SavePackage(DataPackage));
     ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
     const auto Published = Inventory(Request.OutputRoot);
+    EXPECT_TRUE(std::ranges::contains(Result.Explanation->ChangedInputs, "changed source-package /CookPrimary/Defaults"));
+    EXPECT_EQ(Result.Explanation->ReuseDecision, "build inputs changed");
+    Request.bDryRun = true;
+    ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+    EXPECT_EQ(Result.Explanation->ReuseDecision, "cook-hit");
+    EXPECT_TRUE(Result.Explanation->ChangedInputs.empty());
+    EXPECT_EQ(Inventory(Request.OutputRoot), Published);
+    Request.bDryRun = false;
     for (const auto Bad : {"/CookPrimary/Missing.Missing", "/CookPrimary/Defaults.Absent", "/CookPrimary/Optional.Optional", "/CookPrimary/Defaults.Defaults:Child", "not-an-object-path"})
     {
         Project.Open(Fixture, "Game:\n  DefaultData: " + std::string(Bad) + "\n");
@@ -408,13 +426,21 @@ TEST_F(FCookFunctionalTests, NeverCookFiltersOptionalBundlesAndRejectsRequiredRo
 	ASSERT_TRUE(Primary->BundleReference.TrySetObject(Target)); ASSERT_TRUE(SavePackage(RootPackage));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Root}};
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Root}, .ExplainPackage = Blocked};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 1u); EXPECT_EQ(Result.Packages.front().PackagePath, Root);
+	ASSERT_TRUE(Result.Explanation);
+	EXPECT_EQ(Result.Explanation->Selection, "NeverCook");
+	EXPECT_NE(Result.Explanation->PolicyRule.find("DPrimaryDataAsset:Blocked"), std::string::npos);
+	ASSERT_EQ(Result.Explanation->Chain.size(), 2u);
+	EXPECT_EQ(Result.Explanation->Chain.front().Package, Root);
+	EXPECT_EQ(Result.Explanation->Chain.back().Package, Blocked);
 	const auto Published = Inventory(Request.OutputRoot);
 	Request.ExplicitRoots = {Blocked};
 	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
+	EXPECT_EQ(Result.Explanation->Selection, "required package conflicts with NeverCook");
+	ASSERT_EQ(Result.Explanation->Chain.size(), 1u);
 	EXPECT_NE(FormatCookRunError(Result).find("NeverCook"), std::string::npos);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Published);
 	Project.Open(Fixture, "Game:\n  DefaultLevel: /CookPrimary/Blocked\n" + Settings);

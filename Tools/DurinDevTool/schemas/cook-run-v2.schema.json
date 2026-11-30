@@ -21,6 +21,21 @@
     "wallTimeNanoseconds": {"type": "integer", "minimum": 0},
     "commitTimeNanoseconds": {"type": "integer", "minimum": 0},
     "rollbackTimeNanoseconds": {"type": "integer", "minimum": 0},
+    "explanation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["package", "selection", "policyRule", "chain", "reuseDecision", "changedInputs"],
+      "properties": {
+        "package": {"type": "string"},
+        "selection": {"type": "string"},
+        "policyRule": {"type": "string"},
+        "chain": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["package", "via"],
+          "properties": {"package": {"type": "string"}, "via": {"type": "string"}}
+        }},
+        "reuseDecision": {"type": "string"},
+        "changedInputs": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "packages": {
       "type": "array",
       "items": {
