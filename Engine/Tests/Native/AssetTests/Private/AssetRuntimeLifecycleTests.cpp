@@ -107,8 +107,8 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	EXPECT_TRUE(BeforeInitError->Is(AssetLoadErrors::NotInitialized));
 	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size(), InitialObjectCount);
 	{
-		FAssetWriteResult Report;
-		EXPECT_FALSE(SavePackage(nullptr, {}, &Report));
+		const auto Report = SavePackageDetailed(nullptr);
+		EXPECT_FALSE(Report);
 		EXPECT_TRUE(Report.Error && Report.Error->Is(AssetLoadErrors::NotInitialized));
 	}
 	bool bCallback = false;

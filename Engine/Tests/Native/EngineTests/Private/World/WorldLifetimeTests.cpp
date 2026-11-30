@@ -1053,8 +1053,7 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	DWorld* Map = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
 	auto* Level = Map->GetPersistentLevel();
-	FAssetWriteResult Saved;
-	SavePackage(Level->GetPackage(), {}, &Saved);
+	auto Saved = SavePackageDetailed(Level->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(RefreshAssetRegistry());
 	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());

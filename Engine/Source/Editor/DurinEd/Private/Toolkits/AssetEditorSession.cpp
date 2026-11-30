@@ -45,8 +45,8 @@ namespace Durin
 		const std::function<void(std::string)>& ReportError) -> bool
 	{
 		if (!CanSave(Object) || (BeforeSave && !BeforeSave())) return false;
-		FAssetWriteResult Result;
-		if (SavePackage(Object->GetPackage(), {}, &Result)) return true;
+		const auto Result = SavePackageDetailed(Object->GetPackage());
+		if (Result) return true;
 		if (ReportError) ReportError((Result.Error ? Result.Error->ToString() : std::string{}));
 		return false;
 	}

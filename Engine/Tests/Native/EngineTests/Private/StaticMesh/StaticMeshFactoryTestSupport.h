@@ -42,8 +42,7 @@ namespace Durin::AssetForge::Builtins
 		if (!Imported || !Mesh)
 			return {false, ImportedError, Mesh};
 		Mesh->FinishCompilation();
-		FAssetWriteResult Saved;
-		SavePackage(Imported->GetPackage(), {}, &Saved);
+		auto Saved = SavePackageDetailed(Imported->GetPackage());
 		return Saved
 			? Durin::Testing::TFactoryImportResult<Durin::DStaticMesh>{true, {}, Mesh}
 			: Durin::Testing::TFactoryImportResult<Durin::DStaticMesh>{false, (Saved.Error ? Saved.Error->ToString() : std::string{}), Mesh};

@@ -440,8 +440,8 @@ namespace Durin
 		check(Saved);
 		Saved->ClearFlags(EObjectFlags::Transient);
 		Saved->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional);
-		FAssetWriteResult Write;
-		if (!SavePackage(Package.Get(), {}, &Write))
+		const auto Write = SavePackageDetailed(Package.Get());
+		if (!Write)
 		{
 			Error = Write.Error ? Write.Error->ToString() : "The new level package could not be saved.";
 			if (Write.Effect == EAssetWriteEffect::None) MarkObjectHierarchyAsGarbage(Package.Get());

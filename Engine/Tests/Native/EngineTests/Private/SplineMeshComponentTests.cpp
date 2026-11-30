@@ -1135,8 +1135,7 @@ TEST(FSplineMeshActorTests, RebuildsIndexedSegmentsFromSplineMutations)
 	for (DActorComponent* Segment : DuplicateSegments)
 		EXPECT_EQ(Segment->GetCreationMethod(), EComponentCreationMethod::Generated);
 	Level->GetPackage()->MarkDirty();
-	FAssetWriteResult SaveResult;
-	SavePackage(Level->GetPackage(), {}, &SaveResult);
+	auto SaveResult = SavePackageDetailed(Level->GetPackage());
 	EXPECT_TRUE(SaveResult) << (SaveResult.Error ? SaveResult.Error->ToString() : std::string{});
 	LevelOwner.Reset();
 	EXPECT_TRUE(UnloadPackage(Path));

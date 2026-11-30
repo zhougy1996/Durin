@@ -188,8 +188,8 @@ namespace Durin
 		bool bClearDirty = true;
 		auto Stage() -> void
 		{
-			if (!Write->Stage(&StagingError) && !StagingError)
-				StagingError.emplace(PackageSaveErrors::IoError, "Writer rejected staging.");
+			if (auto Staged = Write->Stage(); !Staged)
+				StagingError = std::move(Staged.error());
 		}
 		auto Cleanup() -> void { Write.reset(); }
 	};

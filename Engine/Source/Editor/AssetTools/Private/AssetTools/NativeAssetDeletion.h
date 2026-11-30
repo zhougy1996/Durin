@@ -113,9 +113,8 @@ namespace Durin
 		ASSETTOOLS_API auto Validate(std::optional<UnifiedError::FError>* OutError = nullptr) const -> bool;
 		// Rejects empty, moved-from, blocked, stale, and completed operations before I/O.
 		// The destructive callback runs once; failure reports partial effects with fenced paths.
-		ASSETTOOLS_API auto Delete(const FAssetDeletionCommit& Commit, FFeedbackContext* Warn = nullptr) -> bool;
-		// Rejected repeated execution preserves the destructive result and file ledger.
-		ASSETTOOLS_API auto GetWriteResult() const -> const FAssetWriteResult&;
+		ASSETTOOLS_API auto Delete(const FAssetDeletionCommit& Commit) -> FAssetWriteResult;
+		// Rejected repeated execution preserves the file ledger.
 		ASSETTOOLS_API auto GetAffectedFiles() const -> std::span<const std::filesystem::path>;
 		ASSETTOOLS_API auto GetFileIdentities() const -> const FAssetDeletionFileIdentities&;
 

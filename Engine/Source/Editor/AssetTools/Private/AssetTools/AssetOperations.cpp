@@ -85,13 +85,14 @@ namespace Durin
 	{
 		auto* Package = Asset->GetPackage();
 		FAssetWriteResult Result;
-		const bool Saved = (!Package->IsDirty() && !Package->IsNewlyCreated() && !IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity())) || SavePackage(Package, {}, &Result);
-		if (!Saved)
+		if (Package->IsDirty() || Package->IsNewlyCreated() || IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity()))
+			Result = SavePackageDetailed(Package);
+		if (!Result)
 		{
 			FFeedbackContext::Get().Error(Package->GetPackagePath() + (IsPackageSaveCommitted(Result) ? " saved; catalog synchronization pending. " : " save failed. ") + (Result.Error ? Result.Error->ToString() : ""));
 			if (!IsPackageSaveCommitted(Result)) return false;
 		}
-		bool Success = Saved;
+		bool Success = Result.Succeeded();
 		// A retry of an already committed identity also retries its unsaved aliases.
 		std::vector<FStrongObjectPtr> Owners;
 		std::vector<DPackage*> Aliases;
@@ -405,8 +406,8 @@ namespace Durin
 			if (HasPersistentAliasReferences(Old, Facts)) { Reject("Persistent references still require the selected redirector; it is retained."); continue; }
 			Alias->SetTransient(true);
 			Package->MarkDirty();
-			FAssetWriteResult Written;
-			const bool Saved = SavePackage(Package, {}, &Written);
+			const auto Written = SavePackageDetailed(Package);
+			const bool Saved = Written.Succeeded();
 			if (!IsPackageSaveCommitted(Written))
 			{
 				Alias->SetTransient(false);

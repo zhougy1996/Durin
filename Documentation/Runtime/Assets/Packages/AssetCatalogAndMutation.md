@@ -158,8 +158,7 @@ actual/expected bounds or revisions, filesystem code, envelope code and complete
 package Reader cause. `FormatAssetRegistryError` is the presentation boundary.
 Nonfatal cache-warning contracts remain separate.
 Engine status-only reads return `std::expected<void, UnifiedError::FError>`;
-synchronous saving returns `bool` with an optional `FAssetWriteResult` completion
-report; effectful mutation and asynchronous completion retain `FAssetWriteResult`.
+`SavePackageDetailed` returns `FAssetWriteResult` by value; effectful mutation and asynchronous completion retain `FAssetWriteResult`.
 Read diagnostics retain domain/code identity, optional text and ordered context.
 Request cancellation and pending Registry projection remain states of their owning
 request and Registry contracts, with matching diagnostic identity on propagation.

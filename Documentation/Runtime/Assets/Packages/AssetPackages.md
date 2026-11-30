@@ -564,8 +564,7 @@ Indexed containers retain child visitation masks because the Archive API permits
 indexed traversal rather than requiring a sequential formatter cursor.
 
 Synchronous `SavePackage` returns `bool`. Callers that need diagnostics or commit
-effects pass an optional `FAssetWriteResult* OutReport`; every call replaces that
-report, including successful saves. There is no separate detailed-save entry point.
+effects use `SavePackageDetailed`, which returns `FAssetWriteResult` by value.
 `FAssetWriteResult` remains the completion report for asynchronous persistence and
 mutations; `FAssetBatchSaveResult` additionally owns batch progress. The report
 stores only optional owning `Error` and independent `Effect`. Absence of an error

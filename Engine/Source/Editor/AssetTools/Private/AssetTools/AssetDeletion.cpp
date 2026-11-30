@@ -63,7 +63,6 @@ namespace Durin
 		FAssetRegistrySnapshot PreparedSnapshot;
 		FAssetDeletionFileIdentities ConfirmedBytes;
 		std::unordered_set<std::string> RemovedFiles;
-		FAssetWriteResult LastResult;
 		std::vector<std::filesystem::path> AffectedFiles;
 		std::unordered_map<FPackagePath, std::vector<std::filesystem::path>> OutsideCompanions;
 
@@ -109,11 +108,6 @@ namespace Durin
 			: std::span<const FAssetDeletionBlocker>{};
 	}
 
-	auto FAssetDeletionOperation::GetWriteResult() const -> const FAssetWriteResult&
-	{
-		static const FAssetWriteResult Unavailable{.Error = UnifiedError::FError{AssetWriteErrors::InvalidData, "No deletion operation is prepared."}};
-		return State ? State->LastResult : Unavailable;
-	}
 	auto FAssetDeletionOperation::GetAffectedFiles() const -> std::span<const std::filesystem::path>
 	{
 		return State ? std::span<const std::filesystem::path>(State->AffectedFiles) : std::span<const std::filesystem::path>{};
@@ -123,20 +117,16 @@ namespace Durin
 		static const FAssetDeletionFileIdentities Empty;
 		return State ? State->ConfirmedBytes : Empty;
 	}
-	auto FAssetDeletionOperation::Delete(const FAssetDeletionCommit& Commit, FFeedbackContext* Warn) -> bool
+	auto FAssetDeletionOperation::Delete(const FAssetDeletionCommit& Commit) -> FAssetWriteResult
 	{
-		if (!State) { (Warn ? *Warn : FFeedbackContext::Get()).Error((GetWriteResult().Error ? GetWriteResult().Error->ToString() : std::string{})); return false; }
+		if (!State)
+			return WriteFailure(AssetWriteErrors::InvalidData, "No deletion operation is prepared.");
 		if (State->bExecuted || State->bExecuting)
-		{
-			(Warn ? *Warn : FFeedbackContext::Get()).Error("The deletion operation has already executed.");
-			return false;
-		}
+			return WriteFailure(AssetWriteErrors::StaleData, "The deletion operation has already executed.");
 		State->bExecuting = true;
 		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{State->bExecuting};
 		State->AffectedFiles.clear();
-		State->LastResult = State->Delete(Commit, State->AffectedFiles);
-		if (!State->LastResult) (Warn ? *Warn : FFeedbackContext::Get()).Error((State->LastResult.Error ? State->LastResult.Error->ToString() : std::string{}));
-		return static_cast<bool>(State->LastResult);
+		return State->Delete(Commit, State->AffectedFiles);
 	}
 
 	auto FAssetDeletionOperation::FState::Delete(

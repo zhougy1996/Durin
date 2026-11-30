@@ -44,21 +44,18 @@ namespace Durin
 				if (bCommitted && !bTerminal) (void)Rollback();
 				Cleanup();
 			}
-			auto Stage(std::optional<UnifiedError::FError>* OutError) -> bool override
+			auto Stage() -> std::expected<void, UnifiedError::FError> override
 			{
-				if (OutError) OutError->reset();
 				if (bTerminal || bStaged || bCommitted)
 				{
-					if (OutError) *OutError = Result.Error ? Result.Error
-						: std::optional{UnifiedError::FError{PackageWriteErrors::InvalidState, "Writer is no longer available for staging."}};
-					return false;
+					if (Result.Error) return std::unexpected(*Result.Error);
+					return std::unexpected(UnifiedError::FError{PackageWriteErrors::InvalidState, "Writer is no longer available for staging."});
 				}
 				auto Reject = [&](UnifiedError::FError Error) {
 					bTerminal = true;
 					Cleanup();
 					Result.Error = std::move(Error);
-					if (OutError) *OutError = Result.Error;
-					return false;
+					return std::unexpected(*Result.Error);
 				};
 				std::unordered_set<std::filesystem::path> Paths;
 				for (const auto& File : Files)
@@ -110,7 +107,7 @@ namespace Durin
 					FByteBuffer{}.swap(File.Bytes);
 				}
 				bStaged = true;
-				return true;
+				return {};
 			}
 			auto Commit() -> FPackageWriteResult override
 			{

@@ -508,8 +508,8 @@ namespace Durin
 					return Options.ShouldFail(EAssetCanonicalResaveApplyPhase::PublishRegistry, Index);
 				return false;
 			});
-			FAssetWriteResult Save;
-			if (!SavePackage(Package, {}, &Save))
+			const auto Save = SavePackageDetailed(Package);
+			if (!Save)
 			{
 				(void)ReleaseLoaded();
 				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;

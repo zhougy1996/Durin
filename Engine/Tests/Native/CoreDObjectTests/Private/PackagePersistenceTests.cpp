@@ -741,11 +741,10 @@ TEST_F(FPackagePersistenceTests, SharedWriterIsolatesOperationsAndRetainsOccupie
 		std::vector<FPackageWriteFile> Files;
 		Files.push_back({{Destination, Stage, Backup}, {}, Bytes});
 		auto Write = Writer->Begin(std::move(Files));
-		std::optional<UnifiedError::FError> Error;
-		EXPECT_FALSE(Write->Stage(&Error));
-		ASSERT_TRUE(Error);
-		EXPECT_TRUE(Error->Is({"File", "IoError"}));
-		EXPECT_NE(Error->GetMessage().find(Stage.generic_string()), std::string::npos);
+		const auto Result = Write->Stage();
+		ASSERT_FALSE(Result);
+		EXPECT_TRUE(Result.error().Is({"File", "IoError"}));
+		EXPECT_NE(Result.error().GetMessage().find(Stage.generic_string()), std::string::npos);
 	}
 	EXPECT_TRUE(std::filesystem::exists(Stage));
 	std::filesystem::remove(Stage);
@@ -1137,8 +1136,8 @@ TEST_F(FPackagePersistenceTests, CustomWriterFailureRetainsIdentityThroughAsyncC
 		{
 			struct FRejectedOperation final : IPackageWriteOperation
 			{
-				auto Stage(std::optional<UnifiedError::FError>* OutError) -> bool override
-				{ if (OutError) OutError->emplace(UnifiedError::FErrorId{"TestWriter", "Rejected"}, "Backend refused staging."); return false; }
+				auto Stage() -> std::expected<void, UnifiedError::FError> override
+				{ return std::unexpected(UnifiedError::FError{{"TestWriter", "Rejected"}, "Backend refused staging."}); }
 				auto Commit() -> FPackageWriteResult override { return {.Error = UnifiedError::FError{{"TestWriter", "UnexpectedCommit"}}}; }
 				auto Rollback() -> FPackageWriteResult override { return {}; }
 				auto Finalize() -> FPackageWriteResult override { return {}; }
@@ -1157,7 +1156,7 @@ TEST_F(FPackagePersistenceTests, CustomWriterFailureRetainsIdentityThroughAsyncC
 	EXPECT_TRUE(Package->IsDirty());
 }
 
-TEST_F(FPackagePersistenceTests, RejectedStageWithoutDiagnosticNeverPublishes)
+TEST_F(FPackagePersistenceTests, RejectedStageNeverCommits)
 {
 	struct FRejectedWriter final : IPackageWriter
 	{
@@ -1168,7 +1167,8 @@ TEST_F(FPackagePersistenceTests, RejectedStageWithoutDiagnosticNeverPublishes)
 			{
 				bool& bCommitted;
 				explicit FOperation(bool& Committed) : bCommitted(Committed) {}
-				auto Stage(std::optional<UnifiedError::FError>*) -> bool override { return false; }
+				auto Stage() -> std::expected<void, UnifiedError::FError> override
+				{ return std::unexpected(UnifiedError::FError{PackageWriteErrors::IoError}); }
 				auto Commit() -> FPackageWriteResult override { bCommitted = true; return {}; }
 				auto Rollback() -> FPackageWriteResult override { return {}; }
 				auto Finalize() -> FPackageWriteResult override { return {}; }
@@ -1183,7 +1183,7 @@ TEST_F(FPackagePersistenceTests, RejectedStageWithoutDiagnosticNeverPublishes)
 	const auto& Result = Save.GetResult();
 	EXPECT_FALSE(Result);
 	ASSERT_TRUE(Result.Error);
-	EXPECT_TRUE(Result.Error->Is(PackageSaveErrors::IoError));
+	EXPECT_TRUE(Result.Error->Is(PackageWriteErrors::IoError));
 	EXPECT_FALSE(Writer->bCommitted);
 	EXPECT_EQ(Result.State, EPackageWriteState::NotCommitted);
 	EXPECT_FALSE(std::filesystem::exists(Options.Destination));

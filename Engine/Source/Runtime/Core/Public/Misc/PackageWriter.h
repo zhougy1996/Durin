@@ -58,8 +58,8 @@ namespace Durin
 	{
 	public:
 		virtual ~IPackageWriteOperation() = default;
-		// Staging publishes no content. False rejects; diagnostics are optional.
-		virtual auto Stage(std::optional<UnifiedError::FError>* OutError = nullptr) -> bool = 0;
+		// Staging publishes no content.
+		virtual auto Stage() -> std::expected<void, UnifiedError::FError> = 0;
 		virtual auto Commit() -> FPackageWriteResult = 0;
 		virtual auto Finalize() -> FPackageWriteResult = 0;
 		virtual auto Rollback() -> FPackageWriteResult = 0;

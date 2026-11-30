@@ -121,8 +121,8 @@ namespace Durin
 		for (auto* Package : Packages)
 		{
 			const auto Path = Package->GetPackagePathIdentity();
-			FAssetWriteResult Written;
-			const bool Saved = SavePackage(Package, {}, &Written);
+			const auto Written = SavePackageDetailed(Package);
+			const bool Saved = Written.Succeeded();
 			const bool Committed = IsPackageSaveCommitted(Written);
 			if (Observer && Observer->Callback && Committed) Observer->Callback(Path);
 			if (!Saved)

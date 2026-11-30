@@ -71,8 +71,8 @@ namespace Durin
 				OutError = CreatedError;
 				return false;
 			}
-			FAssetWriteResult Result;
-			if (!SavePackage(Created->GetPackage(), {}, &Result))
+			const auto Result = SavePackageDetailed(Created->GetPackage());
+			if (!Result)
 			{
 				OutError = (Result.Error ? Result.Error->ToString() : std::string{});
 				if (!([&] { std::string Error; return Durin::DPackageTools::UnloadPackages(std::array{Created->GetPackage()}, Error, true) && Error.empty(); }()))

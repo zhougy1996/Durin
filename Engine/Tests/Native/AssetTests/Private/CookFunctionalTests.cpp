@@ -1977,8 +1977,7 @@ TEST_F(FCookFunctionalTests, CookedOnlyPreparationSelectsAvailableVariantsWithou
 	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/ResaveMaterial", Path));
 	auto* Material = NewObject<DMaterial>(CreatePackage(Path), "ResaveMaterial");
 	ASSERT_NE(Material, nullptr);
-	FAssetWriteResult Saved;
-	SavePackage(Material->GetPackage(), {}, &Saved);
+	auto Saved = SavePackageDetailed(Material->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(UnloadPackage(Material->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

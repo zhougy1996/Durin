@@ -262,8 +262,8 @@ TEST(FCookedPathTests, ImmutableRuntimeConfigurationRejectsReplacementAndPackage
 	EXPECT_TRUE(GetAssetRuntimeConfiguration().RequiresCookedPayload());
 	EXPECT_FALSE(InitializeAssetRuntime(FAssetRuntimeConfiguration::Authored()));
 	{
-		FAssetWriteResult Report;
-		EXPECT_FALSE(SavePackage(nullptr, {}, &Report));
+		const auto Report = SavePackageDetailed(nullptr);
+		EXPECT_FALSE(Report);
 		EXPECT_TRUE(Report.Error && Report.Error->Is(AssetWriteErrors::ReadOnlyMode));
 	}
 	ShutdownAssetRuntime();

@@ -312,8 +312,7 @@ namespace Durin::ContentBrowser
 				const auto Created = ([&] { Durin::FScopedFeedbackContext Scope(*(&CreatedFeedback)); const auto& PackagePath = (Path).GetPackagePath(); const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetAssetName(), Text.substr(0, Text.find_last_of('/')), DWorld::StaticClass(), nullptr); }());
 				if (!Created) { Error = CreatedError; return false; }
 				CreatedPackage = Created->GetPackage();
-				FAssetWriteResult Saved;
-				SavePackage(Created->GetPackage(), {}, &Saved);
+				auto Saved = SavePackageDetailed(Created->GetPackage());
 				Error = (Saved.Error ? Saved.Error->ToString() : std::string{});
 				return Saved.Succeeded();
 			},

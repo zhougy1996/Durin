@@ -897,7 +897,7 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 		FAssetWriteResult Saved;
 		{
 			Testing::FScopedPackageSaveFault Fault([Phase](auto Current, size_t) { return Current == Phase; });
-			SavePackage(Copy->GetPackage(), {}, &Saved);
+			Saved = SavePackageDetailed(Copy->GetPackage());
 		}
 		EXPECT_FALSE(Saved);
 		EXPECT_EQ(Saved.Effect, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
@@ -906,8 +906,7 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 		EXPECT_EQ(FindResidentPackage(Path), Copy->GetPackage());
 		EXPECT_EQ(Copy->GetPackage()->IsDirty(), Phase != Testing::EPackageSaveFaultPoint::PublishRegistry);
 		EXPECT_EQ(FindResidentPackage(SourcePath), Created->GetPackage());
-		FAssetWriteResult Retry;
-		SavePackage(Copy->GetPackage(), {}, &Retry);
+		auto Retry = SavePackageDetailed(Copy->GetPackage());
 		ASSERT_TRUE(Retry) << (Retry.Error ? Retry.Error->ToString() : std::string{});
 		EXPECT_FALSE(Copy->GetPackage()->IsDirty());
 		EXPECT_TRUE(UnloadPackage(Path));

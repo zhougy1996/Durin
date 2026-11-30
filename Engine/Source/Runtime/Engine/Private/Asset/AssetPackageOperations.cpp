@@ -248,8 +248,8 @@ namespace Durin
 
 	auto FProtectedAssetSave::Stage() -> void
 	{
-		if (!Prepared.Write->Stage(&StagingError) && !StagingError)
-			StagingError.emplace(AssetWriteErrors::IoError, "Writer rejected staging.");
+		if (auto Staged = Prepared.Write->Stage(); !Staged)
+			StagingError = std::move(Staged.error());
 	}
 	auto FProtectedAssetSave::GetDetachedBytes() const -> uint64 { return Prepared.DetachedBytes; }
 	auto FProtectedAssetSave::Complete() -> FAssetWriteResult
@@ -335,9 +335,8 @@ namespace Durin
 
 			FPreparedPackageSave Staged;
 			if (auto Result = PreparePackageSave(Package, Path, Args.Mode, Staged); !Result) return Fail(FAssetWriteResult{Result.error()}, Path);
-			std::optional<UnifiedError::FError> StageError;
-			if (!Staged.Write->Stage(&StageError))
-			{ if (!StageError) StageError.emplace(AssetWriteErrors::IoError, "Writer rejected staging."); return Fail(FAssetWriteResult{.Error = std::move(StageError)}, Path); }
+			if (auto Stage = Staged.Write->Stage(); !Stage)
+				return Fail(FAssetWriteResult{.Error = std::move(Stage.error())}, Path);
 			if (auto Result = CommitPreparedPackageSave(Staged, {.Fault = Fault, .PackageIndex = Index}, Expected); !Result)
 				return Fail(Result, Path);
 			Batch.SavedPackages.push_back(Path);
@@ -409,9 +408,8 @@ namespace Durin
 		const auto Expected = CaptureAssetRegistryPublication();
 		FPreparedPackageSave Prepared;
 		if (auto Result = PreparePackageSave(Package, Package->GetPackagePathIdentity(), Mode, Prepared); !Result) return FAssetWriteResult{Result.error()};
-		std::optional<UnifiedError::FError> StageError;
-		if (!Prepared.Write->Stage(&StageError))
-		{ if (!StageError) StageError.emplace(AssetWriteErrors::IoError, "Writer rejected staging."); return {.Error = std::move(StageError)}; }
+		if (auto Stage = Prepared.Write->Stage(); !Stage)
+			return {.Error = std::move(Stage.error())};
 		return CommitPreparedPackageSave(Prepared, {.Fault = Testing::CapturePackageSaveFault()}, Expected);
 	}
 

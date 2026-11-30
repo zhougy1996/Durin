@@ -348,8 +348,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*First)).Roughness, Original);
 	EXPECT_FALSE(Base->GetPackage()->IsDirty());
 	// Transient children do not enter the saved asset's object graph.
-	FAssetWriteResult Saved;
-	SavePackage(Base->GetPackage(), {}, &Saved);
+	auto Saved = SavePackageDetailed(Base->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	MarkAsGarbage(First);
 	MarkAsGarbage(Second);

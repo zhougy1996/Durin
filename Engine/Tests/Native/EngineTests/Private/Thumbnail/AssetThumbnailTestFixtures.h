@@ -460,8 +460,7 @@ namespace Durin::Tests
 		{
 			return Fail("Could not assign the deterministic material fixture values.");
 		}
-		FAssetWriteResult Result;
-		SavePackage(OutFixtures.Material->GetPackage(), {}, &Result);
+		auto Result = SavePackageDetailed(OutFixtures.Material->GetPackage());
 		if (!Result) return Fail((Result.Error ? Result.Error->ToString() : std::string{}));
 
 		Created = CreatePackageLeafAssetForTesting(MaterialInstancePath, OutFixtures.MaterialInstance);
@@ -476,7 +475,7 @@ namespace Durin::Tests
 		{
 			return Fail("Could not assign the deterministic material-instance fixture values.");
 		}
-		SavePackage(OutFixtures.MaterialInstance->GetPackage(), {}, &Result);
+		Result = SavePackageDetailed(OutFixtures.MaterialInstance->GetPackage());
 		if (!Result) return Fail((Result.Error ? Result.Error->ToString() : std::string{}));
 
 		Created = CreatePackageLeafAssetForTesting(StaticMeshPath, OutFixtures.StaticMesh);
@@ -505,12 +504,12 @@ namespace Durin::Tests
 			return false;
 		}
 		OutFixtures.StaticMesh->SetMaterialSlotDefaultMaterial(0, OutFixtures.Material);
-		SavePackage(OutFixtures.StaticMesh->GetPackage(), {}, &Result);
+		Result = SavePackageDetailed(OutFixtures.StaticMesh->GetPackage());
 		if (!Result) return Fail((Result.Error ? Result.Error->ToString() : std::string{}));
 
 		Created = CreatePackageLeafAssetForTesting(InvalidMaterialInstancePath, OutFixtures.InvalidMaterialInstance);
 		if (!Created) return Fail(Created.Message);
-		SavePackage(OutFixtures.InvalidMaterialInstance->GetPackage(), {}, &Result);
+		Result = SavePackageDetailed(OutFixtures.InvalidMaterialInstance->GetPackage());
 		if (!Result) return Fail((Result.Error ? Result.Error->ToString() : std::string{}));
 
 		const Durin::Testing::TFactoryImportResult<Durin::DTextureCube> CubeResult = AssetForge::Builtins::ImportTextureCubeFacesForTest(

@@ -1867,8 +1867,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	ASSERT_NE(Texture->GetPlatformData(), nullptr);
 	EXPECT_TRUE(std::ranges::equal(Texture->GetPlatformData()->Mips.front().Voxels,
 		Expected.Mips.front().Voxels));
-	Durin::FAssetWriteResult Saved;
-	Durin::SavePackage(Texture->GetPackage(), {}, &Saved);
+	auto Saved = Durin::SavePackageDetailed(Texture->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
@@ -1995,8 +1994,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		<< "reason=" << static_cast<int>(Diagnostic.Reason)
 		<< " path=" << Diagnostic.LogicalPath;
 	EXPECT_LT(NoDeltaPlan.FieldCount, 100u);
-	Durin::FAssetWriteResult Saved;
-	Durin::SavePackage(Texture->GetPackage(), {}, &Saved);
+	auto Saved = Durin::SavePackageDetailed(Texture->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const Durin::FPackageCatalogEntry SavedData = Durin::FindPackageExact(AssetPath);
 	ASSERT_TRUE(SavedData);

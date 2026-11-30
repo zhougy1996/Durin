@@ -55,8 +55,8 @@ namespace Durin
 					return false;
 				}
 			}
-			FAssetWriteResult Result;
-			if (!SavePackage(Created->GetPackage(), {}, &Result))
+			const auto Result = SavePackageDetailed(Created->GetPackage());
+			if (!Result)
 			{
 				OutError = (Result.Error ? Result.Error->ToString() : std::string{});
 				Discard();

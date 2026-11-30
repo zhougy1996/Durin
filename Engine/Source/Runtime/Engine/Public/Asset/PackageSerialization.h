@@ -83,9 +83,8 @@ namespace Durin
 		std::span<DPackage* const> Packages,
 		const FAssetPackageSaveArgs& Args = {}
 	) -> FAssetBatchSaveResult;
-	// Returns completion success. Optional report is replaced on every call, including success.
-	ENGINE_API auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args = {},
-		FAssetWriteResult* OutReport = nullptr) -> bool;
+	ENGINE_API auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> FAssetWriteResult;
+	ENGINE_API auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> bool;
 	ENGINE_API auto AdmitAssetPackageToCatalog(
 		const FPackagePath& Path
 	) -> std::expected<void, UnifiedError::FError>;

@@ -392,8 +392,8 @@ TEST_F(FTextureImportQueueTests, SavePathsRejectUnsupportedVersionBeforeStaging)
 	const auto Backup = std::filesystem::path(Bulk.string() + std::string(".durin-backup"));
 	std::filesystem::rename(Bulk, Backup);
 	{
-		FAssetWriteResult Report;
-		EXPECT_FALSE(SavePackage(Package, {}, &Report));
+		const auto Report = SavePackageDetailed(Package);
+		EXPECT_FALSE(Report);
 		EXPECT_TRUE(Report.Error && Report.Error->Is(PackageReadErrors::UnsupportedVersion));
 	}
 	DPackage* Packages[] = {Package};
@@ -437,7 +437,7 @@ TEST_F(FTextureImportQueueTests, SaveTransactionsIgnoreUnownedStagingAndBackups)
 		for (const auto& File : Leftovers) ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnownedBytes, File));
 		Package->MarkDirty();
 		FAssetWriteResult Result;
-		if (Mode == 0) SavePackage(Package, {}, &Result);
+		if (Mode == 0) Result = SavePackageDetailed(Package);
 		else if (Mode == 1)
 		{
 			DPackage* Packages[] = {Package};

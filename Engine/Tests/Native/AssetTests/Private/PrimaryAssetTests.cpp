@@ -227,8 +227,7 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	TStrongObjectPtr<DPackage> Owner(Package);
 	auto* Data = NewObject<DPrimaryDataAsset>(Package, FName("Data"), EObjectFlags::Public);
 	ASSERT_EQ(Package->FindTopLevelAsset(FName("Data")), Data);
-	FAssetWriteResult Saved;
-	SavePackage(Package, {}, &Saved);
+	auto Saved = SavePackageDetailed(Package);
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const auto Entry = FindAssetExact(Path("Data"));
 	ASSERT_TRUE(Entry);
@@ -238,8 +237,7 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	TStrongObjectPtr<DPackage> MapOwner(MapPackage);
 	auto* Map = NewObject<DWorld>(MapPackage, FName("Map"), EObjectFlags::Public);
 	ASSERT_EQ(MapPackage->FindTopLevelAsset(FName("Map")), Map);
-	FAssetWriteResult MapSaved;
-	SavePackage(MapPackage, {}, &MapSaved);
+	auto MapSaved = SavePackageDetailed(MapPackage);
 	ASSERT_TRUE(MapSaved) << (MapSaved.Error ? MapSaved.Error->ToString() : std::string{});
 	EXPECT_EQ(FindAssetExact(Path("Map"))->PrimaryAssetId, Id("Map:Map"));
 }

@@ -1301,8 +1301,8 @@ int main(int ArgC, char** ArgV)
 			([&] { std::string Error; return Durin::DPackageTools::UnloadPackages(std::array{Material->GetPackage()}, Error, true) && Error.empty(); }());
 			return 1;
 		}
-		Durin::FAssetWriteResult Saved;
-		if (!Durin::SavePackage(Material->GetPackage(), {}, &Saved))
+		const auto Saved = Durin::SavePackageDetailed(Material->GetPackage());
+		if (!Saved)
 		{
 			std::cerr << (Saved.Error ? Saved.Error->ToString() : std::string{}) << '\n';
 			([&] { std::string Error; return Durin::DPackageTools::UnloadPackages(std::array{Material->GetPackage()}, Error, true) && Error.empty(); }());
@@ -1545,8 +1545,8 @@ int main(int ArgC, char** ArgV)
 			const auto Created = Durin::IAssetTools::Get().CreateAsset((AssetPath).GetAssetName(), (AssetPath).GetPackagePath().ToString().substr(0, (AssetPath).GetPackagePath().ToString().find_last_of('/')), Durin::DMaterial::StaticClass(), nullptr);
 			auto* Material = Durin::Cast<Durin::DMaterial>(Created);
 			if (!Created || !Material) { std::cerr << CreatedError << '\n'; return 1; }
-			Durin::FAssetWriteResult Saved;
-			if (!Durin::SavePackage(Material->GetPackage(), {}, &Saved)) { std::cerr << (Saved.Error ? Saved.Error->ToString() : std::string{}) << '\n'; return 1; }
+			const auto Saved = Durin::SavePackageDetailed(Material->GetPackage());
+			if (!Saved) { std::cerr << (Saved.Error ? Saved.Error->ToString() : std::string{}) << '\n'; return 1; }
 		}
 		std::cout << "Standard material functions and DefaultMaterial are current.\n";
 		return 0;

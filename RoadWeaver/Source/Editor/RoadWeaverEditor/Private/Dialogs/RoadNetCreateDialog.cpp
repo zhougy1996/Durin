@@ -184,8 +184,8 @@ namespace Durin::RoadNet::Editor
 			SetError(Error);
 			return false;
 		}
-		FAssetWriteResult Saved;
-		if (!SavePackage(RoadNet->GetPackage(), {}, &Saved))
+		const auto Saved = SavePackageDetailed(RoadNet->GetPackage());
+		if (!Saved)
 		{
 			([&] { std::string Error; return Durin::DPackageTools::UnloadPackages(std::array{RoadNet->GetPackage()}, Error, true) && Error.empty(); }());
 			SetError((Saved.Error ? Saved.Error->ToString() : std::string{}).empty()

@@ -85,7 +85,7 @@ only failures carry an owning identity and context. Package capture keeps `std::
 closure unchanged. Live capture and linker mutation share one encode-and-read-back
 validation path; relocation consumers do not repeat that validation.
 
-Ordinary saves return `bool` with an optional `FAssetWriteResult` report;
+`SavePackage` returns `bool` and `SavePackageDetailed` returns `FAssetWriteResult`;
 asynchronous completion and batch operations retain their completion reports.
 A write report owns one optional structured `Error` and the observed write
 `Effect`. There is no separate message, error classification or cause; presentation

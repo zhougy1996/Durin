@@ -309,7 +309,7 @@ namespace Durin
 			for (const auto& Path : Entry.CompanionFiles) if (!SafeFile(Path)) return false;
 		}
 		bool Accepted = false;
-		S.WholePackages.Delete({.Delete = [&](auto& Removed) -> FAssetWriteResult {
+		const auto Deleted = S.WholePackages.Delete({.Delete = [&](auto& Removed) -> FAssetWriteResult {
 			Accepted = true;
 			for (const auto& Entry : S.WholePackages.GetEntries())
 			{
@@ -331,6 +331,7 @@ namespace Durin
 			}
 			return {};
 		}});
+		if (Deleted.Error) FFeedbackContext::Get().Error(Deleted.Error->ToString());
 		if (!Accepted) return false;
 		for (const auto& Partial : S.Partial)
 		{
@@ -369,8 +370,8 @@ namespace Durin
 			Package->MarkDirty();
 			if (FindPackageExact(Package->GetPackagePathIdentity()))
 			{
-				FAssetWriteResult Report;
-				if (!SavePackage(Package, {}, &Report))
+				const auto Report = SavePackageDetailed(Package);
+				if (!Report)
 				{
 					const std::array Paths{Package->GetPackagePathIdentity()};
 					FenceAssetRegistryProjection(Paths);

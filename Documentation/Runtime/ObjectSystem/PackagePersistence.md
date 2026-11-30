@@ -178,8 +178,8 @@ Core's reusable `IPackageWriter` creates isolated `IPackageWriteOperation`
 instances. The file implementation uses `FFileHelper::SaveArrayToNewFile`,
 `FFilePublicationStamp` and `FFileReplacement` for all package/bulk staging and
 switching. Each input owns its bytes, expected destination stamp and distinct
-staging/backup paths; an empty stage denotes removal. `Stage` returns bool with an
-optional owning diagnostic and never returns a publication report. It exclusively
+staging/backup paths; an empty stage denotes removal. `Stage` returns
+`std::expected<void, UnifiedError::FError>`. It exclusively
 creates each staging file and writes, flushes and closes it without an intermediate
 replacement. Failed creation never grants ownership of an occupied path; failed
 writes clean up only newly created files. After a successful write, `Stage`
@@ -234,9 +234,8 @@ no cached message or duplicate typed cause in the completion report.
 | Rollback cannot restore a member | `RecoveryRequired`, error and retained `RecoveryFiles` | Manual recovery may be necessary; failure does not imply unchanged files. |
 | Finalize fails to release a backup | `Committed`, error and retained `RecoveryFiles` | Content was committed even though cleanup failed. |
 
-Keep these payloads on both completion branches. Staging has no content-publication
-effect; its bool remains authoritative even when a backend omits a diagnostic.
-Completion owners supply a rejection diagnostic in that case. Commit, rollback
+Keep these payloads on both completion branches. Each staging failure carries the writer’s error to completion.
+Commit, rollback
 and finalization retain their observed physical state and recovery paths.
 
 ## Physical File Admission

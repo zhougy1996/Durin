@@ -78,8 +78,7 @@ namespace Durin
 					DPackage* Package = Object.GetPackage();
 					if (Package && Package->IsAssetPackage())
 					{
-						Result.SaveResult.emplace();
-						SavePackage(Package, {}, &*Result.SaveResult);
+						Result.SaveResult = SavePackageDetailed(Package);
 					}
 					else Result.SaveResult = FAssetWriteResult{.Error = UnifiedError::FError{AssetWriteErrors::InvalidPath, "Only packaged assets can be persisted after reimport."}};
 				}

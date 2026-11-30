@@ -221,12 +221,13 @@ TEST(FAssetPlacementTests, RedirectorDispatchesWithDestinationMetadata)
 	ASSERT_TRUE(FPackagePath::TryCreate("/PlacementRedirect/Alias", Alias));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Target, Material));
-	FAssetWriteResult Write;
-	ASSERT_TRUE(SavePackage(Material->GetPackage(), {}, &Write)) << Write.Error->ToString();
+	const auto Write = SavePackageDetailed(Material->GetPackage());
+	ASSERT_TRUE(Write) << Write.Error->ToString();
 	DAssetRedirector* Redirector = nullptr;
 	const auto Created = Testing::CreateAssetRedirectorForTests(Alias, Target, Redirector);
 	ASSERT_TRUE(Created) << Created.Error->ToString();
-	ASSERT_TRUE(SavePackage(Redirector->GetPackage(), {}, &Write)) << Write.Error->ToString();
+	const auto RedirectorWrite = SavePackageDetailed(Redirector->GetPackage());
+	ASSERT_TRUE(RedirectorWrite) << RedirectorWrite.Error->ToString();
 	const auto AliasData = FindAssetExact(Testing::MakePackageLeafAssetObjectPathForTests(Alias).GetAssetPath());
 	ASSERT_TRUE(AliasData);
 	ASSERT_TRUE(AliasData->IsRedirector());

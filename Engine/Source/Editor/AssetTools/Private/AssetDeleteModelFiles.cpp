@@ -820,13 +820,12 @@ namespace Durin::AssetToolsPrivate
 			Result = DeletePhysicalRoots(Removed);
 			return bool(Result);
 		}
-		const bool bSucceeded = AssetOperation.Delete({
+		Result = AssetOperation.Delete({
 			.Delete = [this](auto& RemovedPaths) { return DeletePhysicalRoots(RemovedPaths); },
 			.ValidateFiles = [this](FAssetDeletionFileIdentities& Identities, std::optional<UnifiedError::FError>* OutError) {
 				return ValidatePhysicalState(Identities, false, OutError);
 			}});
-		Result = AssetOperation.GetWriteResult();
-		return bSucceeded;
+		return Result.Succeeded();
 	}
 	auto FFileDeletionState::DoDelete() -> bool
 	{

@@ -289,8 +289,8 @@ namespace Durin::LevelEditor
 		const TStrongObjectPtr<DPackage> Package(Level->GetPackage());
 		WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
 		WorkspaceSettings.Save(&SceneViewportPanel);
-		FAssetWriteResult Result;
-		const bool Saved = SavePackage(Package.Get(), {}, &Result);
+		const auto Result = SavePackageDetailed(Package.Get());
+		const bool Saved = Result.Succeeded();
 		if (!Saved)
 		{
 			SetError((Result.Error ? Result.Error->ToString() : std::string{}));

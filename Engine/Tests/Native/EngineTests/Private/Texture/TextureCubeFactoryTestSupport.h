@@ -17,8 +17,7 @@ namespace Durin::AssetForge::Builtins
 		auto* Texture = Cast<DTextureCube>(Imported);
 		if (!Imported || !Texture)
 			return {false, std::string(Error), Texture};
-		FAssetWriteResult Saved;
-		SavePackage(Imported->GetPackage(), {}, &Saved);
+		auto Saved = SavePackageDetailed(Imported->GetPackage());
 		return Saved
 			? Durin::Testing::TFactoryImportResult<Durin::DTextureCube>{true, {}, Texture}
 			: Durin::Testing::TFactoryImportResult<Durin::DTextureCube>{false, (Saved.Error ? Saved.Error->ToString() : std::string{}), Texture};

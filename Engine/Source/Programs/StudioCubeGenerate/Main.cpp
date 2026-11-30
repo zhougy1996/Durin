@@ -122,8 +122,8 @@ auto main(int Count, char** Args) -> int
 		std::cerr << FormatTextureBuildOperationError(Built.error());
 		return 1;
 	}
-	FAssetWriteResult Saved;
-	if (!SavePackage(Package, {}, &Saved))
+	const auto Saved = SavePackageDetailed(Package);
+	if (!Saved)
 	{
 		std::cerr << (Saved.Error ? Saved.Error->ToString() : std::string{});
 		return 1;

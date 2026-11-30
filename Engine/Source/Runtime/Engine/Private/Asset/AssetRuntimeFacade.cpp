@@ -62,12 +62,14 @@ namespace Durin
 		return LoadObject(ObjectPath, ExpectedClass, OutReport, OutError);
 	}
 
-	auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args, FAssetWriteResult* OutReport) -> bool
+	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FAssetWriteResult
 	{
-		auto Report = FAssetRuntimeState::Get().GetMutationCoordinator().SavePackage(Package, Args.Mode);
-		const bool Succeeded = Report.Succeeded();
-		if (OutReport) *OutReport = std::move(Report);
-		return Succeeded;
+		return FAssetRuntimeState::Get().GetMutationCoordinator().SavePackage(Package, Args.Mode);
+	}
+
+	auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> bool
+	{
+		return SavePackageDetailed(Package, Args).Succeeded();
 	}
 
 	auto IsPackageLoading(const FPackagePath& Path) -> bool

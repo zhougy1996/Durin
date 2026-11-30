@@ -37,8 +37,7 @@ namespace Durin::AssetForge::Builtins
 		auto* Texture = Cast<DVolumeTexture>(Imported);
 		if (!Imported || !Texture)
 			return {false, ImportedError, Texture};
-		FAssetWriteResult Saved;
-		SavePackage(Imported->GetPackage(), {}, &Saved);
+		auto Saved = SavePackageDetailed(Imported->GetPackage());
 		return Saved
 			? Durin::Testing::TFactoryImportResult<Durin::DVolumeTexture>{true, {}, Texture}
 			: Durin::Testing::TFactoryImportResult<Durin::DVolumeTexture>{false, (Saved.Error ? Saved.Error->ToString() : std::string{}), Texture};

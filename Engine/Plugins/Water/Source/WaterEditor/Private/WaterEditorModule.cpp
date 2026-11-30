@@ -31,8 +31,8 @@ namespace Durin
 				return false;
 			}
 
-			FAssetWriteResult Result;
-			if (SavePackage(Asset->GetPackage(), {}, &Result)) return true;
+			const auto Result = SavePackageDetailed(Asset->GetPackage());
+			if (Result) return true;
 			Error = Result.Error ? Result.Error->ToString() : "Could not save the Water Waves asset.";
 			std::string UnloadError;
 			if (!DPackageTools::UnloadPackages(std::array{Asset->GetPackage()}, UnloadError, true) || !UnloadError.empty())

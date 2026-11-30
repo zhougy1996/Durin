@@ -761,8 +761,8 @@ namespace
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto* Original = Asset("RegistryTypedAsset");
-		FAssetWriteResult Saved;
-		ASSERT_TRUE(SavePackage(Package.Get(), {}, &Saved)) << (Saved.Error ? Saved.Error->ToString() : "");
+		const auto Saved = SavePackageDetailed(Package.Get());
+		ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : "");
 		FSoftObjectPath Path;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(Original->GetObjectPath(), Path));
 		const auto ClassName = Original->GetClass()->GetQualifiedName().ToString();
