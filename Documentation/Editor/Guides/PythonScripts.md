@@ -147,11 +147,9 @@ with durin.ScopedEditorTransaction('Create empty Actor and camera'):
         raise RuntimeError('Actor creation failed')
 
     root = actors.GetActorInfo(level, camera).RootComponent
-    pose = root.get_editor_property('RelativeTransform')
-    position = pose.Translation
-    position.x += 100.0
-    pose.Translation = position
-    root.set_editor_property('RelativeTransform', pose)
+    location = root.get_editor_property('RelativeLocation')
+    location.x += 100.0
+    root.set_editor_property('RelativeLocation', location)
 ```
 
 This works in an empty writable Level: the Actor and ActorComponent bases expose
@@ -199,12 +197,10 @@ under the current editor policy. Use the helpers to read and replace a value.
 
 ```python
 def move_component(component):
-    pose = component.get_editor_property('RelativeTransform')
-    translation = pose.Translation
-    translation.x += 10
-    pose.Translation = translation
+    location = component.get_editor_property('RelativeLocation')
+    location.x += 10
     with durin.ScopedEditorTransaction('Move component'):
-        component.set_editor_property('RelativeTransform', pose)
+        component.set_editor_property('RelativeLocation', location)
 ```
 
 Values are copies, so assign modified nested values back before replacing the
