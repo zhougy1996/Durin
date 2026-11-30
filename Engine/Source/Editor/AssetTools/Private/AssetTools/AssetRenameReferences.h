@@ -24,6 +24,7 @@ namespace Durin::AssetToolsPrivate
 		TStrongObjectPtr<DObject> Object;
 		std::vector<FPackagePath> ReferencingPackageNames;
 		std::vector<FSoftObjectPathFixup> SoftReferences;
+		std::vector<FPackagePath> FailedReferencingPackages;
 		bool bRenameFailed = true, bIdentityChanged = false, bCreateRedirector = false;
 	};
 
@@ -35,7 +36,6 @@ namespace Durin::AssetToolsPrivate
 		auto GetRegistry() -> const FAssetRegistrySnapshot&;
 		auto GetPackageReferences(const FPackageData&) -> std::expected<const std::vector<FAssetReferenceEdge>*, UnifiedError::FError>;
 		auto GetStores() -> std::expected<const FAssetReferenceStoreCapture*, UnifiedError::FError>;
-		auto GetStoreRegistrations() const -> const FAssetReferenceStoreRegistrations& { return StoreRegistrations; }
 	private:
 		struct FPackageReferences
 		{
@@ -46,7 +46,6 @@ namespace Durin::AssetToolsPrivate
 		std::optional<FAssetRegistrySnapshot> Registry;
 		std::unordered_map<FPackagePath, FPackageReferences> Packages;
 		std::optional<FAssetReferenceStoreCapture> Stores;
-		FAssetReferenceStoreRegistrations StoreRegistrations;
 	};
 
 	auto CollectSoftObjectPathFixups(DPackage*, std::span<const FAssetRenameData>,

@@ -112,8 +112,6 @@ namespace Durin
 
 		struct FFixupStoreState
 		{
-			FAssetReferenceStoreHandle Handle = 0;
-			IAssetReferenceStore* Store = nullptr;
 			FAssetReferenceStoreSnapshot Snapshot;
 			FAssetReferenceStoreRewriteContribution Contribution;
 		};
@@ -343,23 +341,11 @@ namespace Durin
 
 		const auto CapturedStores = Facts.GetStores();
 		if (!CapturedStores) return RejectPreparation(CapturedStores.error());
-		const auto& StoreRegistry = Facts.GetStoreRegistrations();
-		State->ExpectedStoreRevision = StoreRegistry.Revision;
-		size_t StoreIndex = 0;
-		for (const auto [Handle, Store] : StoreRegistry.Stores)
+		State->ExpectedStoreRevision = (*CapturedStores)->RegistryRevision;
+		for (const auto& Snapshot : (*CapturedStores)->Stores)
 		{
-			if (GetAssetReferenceStoreRevision() != State->ExpectedStoreRevision) return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registrations changed before rewrite preparation."});
-			if (!Store)
-				return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData,
-					"A registered asset reference store is unavailable."});
-
-			FFixupStoreState StoreState{
-				.Handle = Handle,
-				.Store = Store};
+			FFixupStoreState StoreState{.Snapshot = Snapshot};
 			bool Result = true;
-			StoreState.Snapshot = (*CapturedStores)->Stores[StoreIndex++];
-			if (GetAssetReferenceStoreRevision() != State->ExpectedStoreRevision)
-				return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData, "Asset reference store registration changed during capture."});
 			if (StoreState.Snapshot.ProviderId.empty()
 				|| StoreState.Snapshot.ProviderVersion == 0
 				|| StoreState.Snapshot.Fingerprint.empty())
@@ -394,18 +380,14 @@ namespace Durin
 				if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::PrepareStore))
 					return RejectPreparation(UnifiedError::FError{AssetWriteErrors::IoError,
 						"Injected Fix Up store-preparation failure."});
-				if (auto Checked = Store->PrepareRewrite(
-					Rewrites, StoreState.Snapshot.Fingerprint,
+				if (auto Checked = PrepareAssetReferenceStoreRewrite(
+					StoreState.Snapshot, State->ExpectedStoreRevision, Rewrites,
 					StoreState.Contribution); !Checked)
 					return RejectPreparation(std::move(Checked.error()));
-				if (GetAssetReferenceStoreRevision() != State->ExpectedStoreRevision)
-					return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData, "Asset reference store registration changed during preparation."});
 				if (StoreState.Contribution.Fingerprint
 						!= StoreState.Snapshot.Fingerprint
 					|| StoreState.Contribution.Rewrites != Rewrites
-					|| !StoreState.Contribution.Revalidate
-					|| !StoreState.Contribution.Apply
-					|| !StoreState.Contribution.Verify)
+					|| StoreState.Contribution.PostFingerprint.empty())
 					return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData,
 						"An asset reference store returned an incomplete rewrite contribution."});
 				for (FAssetReferenceStorePackageRewrite& PackageRewrite :
@@ -439,7 +421,7 @@ namespace Durin
 					Result = AddStagingEntry(
 						Data->PhysicalPath, PackageRewrite.PackagePath,
 						EAssetMutationPublicationRole::RealAsset,
-						std::move(PackageRewrite.PreBytes),
+						std::move(CurrentBytes),
 						PackageRewrite.PostBytes, StagingEntry);
 					if (!Result) return {};
 					State->Packages.push_back({
@@ -479,7 +461,7 @@ namespace Durin
 	static auto FixUpRedirectorsImpl(
 		std::span<const FPackagePath> Redirectors,
 		EPackageAliasFixupMode Mode,
-		const std::function<void()>& BeforeCommit, FAssetReferenceFixup* SharedFacts = nullptr) -> FAssetMutationResultDetails
+		const std::function<void()>& BeforeCommit, FAssetReferenceFixup* SharedFacts = nullptr, bool bDiscardAfterPrepare = false) -> FAssetMutationResultDetails
 	{
 		FAssetMutationResultDetails Details;
 		FAssetReferenceFixup LocalFacts;
@@ -487,6 +469,7 @@ namespace Durin
 		auto Fixup = PrepareRedirectorFixupState(Redirectors, Mode, Facts, &Details.Result.Error);
 		if (!Fixup) return Details;
 		if (BeforeCommit) BeforeCommit();
+		if (bDiscardAfterPrepare) return Details;
 		Details.Result = CommitRedirectorFixup(Fixup);
 		Details.AffectedFiles = Fixup->Staging.PublishedFiles;
 		if (Fixup->Staging.bRetainBackups)
@@ -506,21 +489,13 @@ namespace Durin
 		if (GetAssetCatalogRevision() != State.ExpectedRegistryRevision)
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 				"The asset registry changed after redirector Fix Up analysis."});
-		const auto Stores = CaptureAssetReferenceStoreRegistrations();
-		if (Stores.Revision != State.ExpectedStoreRevision
-			|| Stores.Stores.size() != State.Stores.size())
+		if (GetAssetReferenceStoreRevision() != State.ExpectedStoreRevision)
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 				"Asset reference store registration changed after Fix Up analysis."});
 		for (const FFixupStoreState& StoreState : State.Stores)
 		{
-			const auto Current = Stores.Stores.find(StoreState.Handle);
-			if (Current == Stores.Stores.end()
-				|| Current->second != StoreState.Store)
-				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
-					"An asset reference store became unavailable."});
-
 			FAssetReferenceStoreSnapshot Snapshot;
-			if (auto Prepared = StoreState.Store->CaptureSnapshot(Snapshot); !Prepared)
+			if (auto Prepared = CaptureAssetReferenceStore(StoreState.Snapshot.Handle, State.ExpectedStoreRevision, Snapshot); !Prepared)
 				return Reject(OutError, std::move(Prepared.error()));
 			std::ranges::sort(Snapshot.Occurrences,
 				[](const FAssetReferenceStoreOccurrence& Left,
@@ -535,11 +510,7 @@ namespace Durin
 				|| Snapshot.Occurrences != StoreState.Snapshot.Occurrences)
 				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 					"An asset reference store changed after Fix Up analysis."});
-			if (StoreState.Contribution.Revalidate)
-			{
-				if (auto Checked = StoreState.Contribution.Revalidate(); !Checked)
-					return Reject(OutError, std::move(Checked.error()));
-			}
+
 		}
 		for (const FFixupPackageState& PackageState : State.Packages)
 		{
@@ -628,11 +599,8 @@ namespace Durin
 			if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::ApplyStore))
 				return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError, "Injected Fix Up store-publication failure."});
 			bStoreWriteAttempted = true;
-			if (!Store.Contribution.Apply(&Result.Error))
-			{
-				if (!Result.Error) Result.Error.emplace(AssetWriteErrors::IoError, "Reference store rejected its prepared rewrite.");
-				return PublicationFailed(*Result.Error);
-			}
+			if (auto Applied = ApplyAssetReferenceStoreRewrite(Store.Snapshot.Handle, State.ExpectedStoreRevision, Store.Contribution); !Applied)
+				return PublicationFailed(std::move(Applied.error()));
 		}
 		for (auto& Live : State.SoftReferences) *Live.Value = Live.After;
 
@@ -664,20 +632,26 @@ namespace Durin
 					Edge.SourcePackage.ToString(), Edge.DisplayRoute)});
 		for (FFixupStoreState& Store : State.Stores)
 		{
-			if (Store.Contribution.Verify)
-			{
-				if (auto Verified = Store.Contribution.Verify(); !Verified)
-					return PublicationFailed(std::move(Verified.error()));
-			}
 			FAssetReferenceStoreSnapshot Snapshot;
-			if (auto Prepared = Store.Store->CaptureSnapshot(Snapshot); !Prepared)
+			if (auto Prepared = CaptureAssetReferenceStore(Store.Snapshot.Handle, State.ExpectedStoreRevision, Snapshot); !Prepared)
 				return PublicationFailed(std::move(Prepared.error()));
+			if (!Store.Contribution.Rewrites.empty() && Snapshot.Fingerprint != Store.Contribution.PostFingerprint)
+				return PublicationFailed(UnifiedError::FError{AssetWriteErrors::StaleData, "External store did not retain the prepared rewrite."});
+			for (const auto& Rewrite : Store.Contribution.Rewrites)
+				if (std::ranges::none_of(Snapshot.Occurrences, [&](const auto& Occurrence) {
+					return Occurrence.StableId == Rewrite.StableId && Occurrence.TargetPath == Rewrite.DestinationPath;
+				}))
+					return PublicationFailed(UnifiedError::FError{AssetWriteErrors::StaleData,
+						"External store did not retain the destination of a rewritten reference."});
 			for (const FAssetReferenceStoreOccurrence& Occurrence : Snapshot.Occurrences)
 				if (FindFixupDestination(Occurrence.TargetPath, State.Mappings))
 					return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError,
 						"Fix Up verification found a remaining external occurrence."});
 		}
 
+		if (GetAssetReferenceStoreRevision() != State.ExpectedStoreRevision)
+			return PublicationFailed(UnifiedError::FError{AssetWriteErrors::StaleData,
+				"External reference registrations changed before redirector retirement."});
 		if (State.Mode == EPackageAliasFixupMode::RewriteAndDelete)
 		{
 			for (size_t Index = 0; Index < State.Staging.Entries.size(); ++Index)
@@ -710,8 +684,8 @@ namespace Durin
 
 	auto FixupPackageFilesWithBeforeCommitForTesting(
 		std::span<const FPackagePath> Redirectors, EPackageAliasFixupTestMode Mode,
-		const std::function<void()>& BeforeCommit) -> FPackageMutationTestResult
-	{ auto Details = FixUpRedirectorsImpl(Redirectors, static_cast<EPackageAliasFixupMode>(Mode), BeforeCommit); return {std::move(Details.Result), std::move(Details.AffectedFiles), std::move(Details.BackupLocations)}; }
+		const std::function<void()>& BeforeCommit, bool bDiscardAfterPrepare) -> FPackageMutationTestResult
+	{ auto Details = FixUpRedirectorsImpl(Redirectors, static_cast<EPackageAliasFixupMode>(Mode), BeforeCommit, nullptr, bDiscardAfterPrepare); return {std::move(Details.Result), std::move(Details.AffectedFiles), std::move(Details.BackupLocations)}; }
 	auto FixupPackageFilesForTesting(std::span<const FPackagePath> Paths, EPackageAliasFixupTestMode Mode) -> FPackageMutationTestResult
 	{ return FixupPackageFilesWithBeforeCommitForTesting(Paths, Mode, {}); }
 }

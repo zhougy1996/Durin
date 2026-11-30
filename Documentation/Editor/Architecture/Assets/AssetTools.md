@@ -108,7 +108,9 @@ referencers remain resolvable. Rename saves the new destination before old alias
 a save failure leaves the live new identity and authored values available for retry.
 An already applied identity does not produce another rename event on retry.
 Private per-item `FAssetRenameDataWithReferencers` records extend the public UE-style
-request with referencer package names, redirector policy and identity outcome.
+request with referencer package names, failed or skipped referencers, redirector policy and identity outcome.
+Known unwritable referencers keep their authored soft paths and Dirty state. Feedback identifies
+both the referencer and the old object path. A failed write after a live repair remains retryable.
 Rename and file fix-up share one operation-local reference collection: Registry
 candidates, exact persisted occurrences and owned external-store snapshots.
 Catalog changes after saves refresh candidates; exact occurrences are reused only
@@ -148,7 +150,9 @@ Individual redirector removal retains sibling exports and checks exact persisten
 incoming references, including read-only referencers. Native owners and live hard
 references can veto deletion. Whole selected alias packages with one destination
 package use private staging, external-store revalidation/application/verification,
-reference closure checks and native retirement before deletion. Browser selections
+reference closure checks and native retirement before deletion. Selected packages connected by
+redirector chains or common persisted referencers share file publication. An unload failure
+reports the retained package and independent groups continue. Browser selections
 carry exact object paths through the provider. Required aliases survive failures.
 
 Object-based `RenameAssets` is the editor rename/move path, including test scenario

@@ -2626,21 +2626,26 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 		{
 			return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::InUse, "Deletion must not rewrite references."});
 		}
-	} Store;
+		auto ApplyRewrite(const FAssetReferenceStoreRewriteContribution&) -> std::expected<void, UnifiedError::FError> override
+		{
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Unexpected reference rewrite."});
+		}
+	};
+	auto Store = std::make_shared<FStore>();
 	struct FStoreReset
 	{
 		FAssetReferenceStoreHandle Handle;
 		~FStoreReset() { UnregisterAssetReferenceStore(Handle); }
-	} Reset{RegisterAssetReferenceStore(&Store)};
+	} Reset{RegisterAssetReferenceStore(Store)};
 	ASSERT_NE(Reset.Handle, 0);
 	FAssetDeletionOperation Operation;
 	EXPECT_FALSE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
 	EXPECT_TRUE(std::ranges::any_of(Operation.GetBlockers(), [](const auto& Blocker) {
 		return TestKind(Blocker) == EAssetDeletionBlocker::ReferenceStoreInspectionFailed;
 	}));
-	Store.bFail = false;
+	Store->bFail = false;
 	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	Store.Fingerprint = "second";
+	Store->Fingerprint = "second";
 	bool bCalled = false;
 	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> FAssetWriteResult {
 		bCalled = true;
@@ -2657,12 +2662,12 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 	auto ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
 	ASSERT_TRUE(ConfirmedModel->CanDelete());
 	auto Original = ConfirmedModel;
-	Store.bFail = true;
+	Store->bFail = true;
 	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
 	EXPECT_EQ(ConfirmedModel, Original);
 	EXPECT_NE(OperationError.find("Injected provider inspection failure"), std::string::npos);
-	Store.bFail = false;
-	Store.Fingerprint = "third";
+	Store->bFail = false;
+	Store->Fingerprint = "third";
 	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
 	ASSERT_TRUE(ConfirmedModel);
 	EXPECT_EQ(ConfirmedModel, Original);

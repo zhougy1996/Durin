@@ -187,50 +187,26 @@ namespace Durin::LevelEditor
 			return StoreError(
 				AssetWriteErrors::InvalidData,
 				UpdateResult.Message);
-		auto PostBytes = std::make_shared<FByteBuffer>(
-			std::move(UpdatedBytes));
-		const FPackagePath PrePath = PreState.Path;
-		const FPackagePath PostPath = Rewrites.front().DestinationPath;
-		const std::filesystem::path SettingsFile = PreState.SettingsFile;
-		const std::string PreFingerprint = PreState.Fingerprint;
-		const std::string PostFingerprint = MakeFingerprint(
-			SettingsFile, true, *PostBytes);
-		const FPathChanged NotifyPathChanged = PathChanged;
-		const FProjectResolver ResolveProject = ProjectResolver;
-
 		OutContribution = {
-			.Fingerprint = PreFingerprint,
+			.Fingerprint = PreState.Fingerprint,
 			.Rewrites = {Rewrites.front()},
-			.Revalidate = [SettingsFile, PreFingerprint, PrePath, ResolveProject]() -> std::expected<void, UnifiedError::FError> {
-				FCapturedProjectDefaultLevel Current;
-				const auto CurrentResult = CaptureProjectDefaultLevel(ResolveProject, Current);
-				if (!CurrentResult) return std::unexpected(CurrentResult.error());
-				return Current.SettingsFile == SettingsFile
-					&& Current.Fingerprint == PreFingerprint
-					&& Current.Path == PrePath
-					? std::expected<void, UnifiedError::FError>{}
-					: StoreError(
-						AssetWriteErrors::StaleData,
-						"Project settings changed after Fix Up analysis.");
-			},
-			.Apply = [SettingsFile, PostBytes, PostPath, NotifyPathChanged](std::optional<UnifiedError::FError>* OutError) {
-				const bool SaveResult = SaveSettingsBytes(
-					SettingsFile, *PostBytes, OutError);
-				if (SaveResult && NotifyPathChanged) NotifyPathChanged(PostPath);
-				return SaveResult;
-			},
-			.Verify = [SettingsFile, PostFingerprint, PostPath, ResolveProject]() -> std::expected<void, UnifiedError::FError> {
-				FCapturedProjectDefaultLevel Current;
-				const auto CurrentResult = CaptureProjectDefaultLevel(ResolveProject, Current);
-				if (!CurrentResult) return std::unexpected(CurrentResult.error());
-				return Current.SettingsFile == SettingsFile
-					&& Current.Fingerprint == PostFingerprint
-					&& Current.Path == PostPath
-					? std::expected<void, UnifiedError::FError>{}
-					: StoreError(
-						AssetWriteErrors::StaleData,
-						"Project settings did not retain the Fix Up rewrite.");
-			}};
+			.PostFingerprint = MakeFingerprint(PreState.SettingsFile, true, UpdatedBytes),
+			.Payload = std::move(UpdatedBytes)};
+		return {};
+	}
+
+	auto FProjectDefaultLevelReferenceStore::ApplyRewrite(const FAssetReferenceStoreRewriteContribution& Prepared)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		FCapturedProjectDefaultLevel Current;
+		if (auto Read = CaptureProjectDefaultLevel(ProjectResolver, Current); !Read) return Read;
+		if (Current.Fingerprint != Prepared.Fingerprint || Prepared.Rewrites.size() != 1
+			|| Current.Path != Prepared.Rewrites.front().SourcePath)
+			return StoreError(AssetWriteErrors::StaleData, "Project settings changed before Fix Up publication.");
+		std::optional<UnifiedError::FError> Error;
+		if (!SaveSettingsBytes(Current.SettingsFile, Prepared.Payload, &Error))
+			return std::unexpected(std::move(*Error));
+		if (PathChanged) PathChanged(Prepared.Rewrites.front().DestinationPath);
 		return {};
 	}
 }

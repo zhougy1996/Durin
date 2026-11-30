@@ -1,4 +1,5 @@
 #include "AssetMutationRegistryInternal.h"
+#include "Modules/ModularFeature.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
@@ -19,10 +20,24 @@ namespace Durin
 
 	}
 
-	auto CaptureAssetReferenceStoreRegistrations() -> FAssetReferenceStoreRegistrations
+	namespace
 	{
-		const auto& Registry = AssetPrivate::GetAssetReferenceStoreRegistry();
-		return {.Revision = Registry.Revision, .Stores = Registry.Stores};
+		template<typename F>
+		auto Dispatch(FAssetReferenceStoreHandle Handle, uint64 Revision, F&& Call)
+			-> std::expected<void, UnifiedError::FError>
+		{
+			const auto& Registry = AssetPrivate::GetAssetReferenceStoreRegistry();
+			const auto It = Registry.Stores.find(Handle);
+			if (Revision != Registry.Revision || It == Registry.Stores.end())
+				return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registration changed."});
+			FScopedModularFeatureAccess ModuleAccess;
+			auto Store = It->second;
+			auto Result = Call(*Store);
+			Store.reset(); // Release self-retired providers while the module gate is held.
+			if (Revision != Registry.Revision)
+				return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registration changed during dispatch."});
+			return Result;
+		}
 	}
 
 	auto GetAssetReferenceStoreRevision() -> uint64
@@ -30,59 +45,71 @@ namespace Durin
 		return AssetPrivate::GetAssetReferenceStoreRevision();
 	}
 
-	auto CaptureAssetReferenceStores(FAssetReferenceStoreCapture& OutCapture)
-		-> std::expected<void, Durin::UnifiedError::FError>
+	auto CaptureAssetReferenceStore(FAssetReferenceStoreHandle Handle, uint64 Revision,
+		FAssetReferenceStoreSnapshot& OutSnapshot) -> std::expected<void, UnifiedError::FError>
+	{
+		OutSnapshot = {};
+		FAssetReferenceStoreSnapshot Snapshot;
+		auto Result = Dispatch(Handle, Revision, [&](auto& Store) { return Store.CaptureSnapshot(Snapshot); });
+		if (!Result) return Result;
+		Snapshot.Handle = Handle;
+		OutSnapshot = std::move(Snapshot);
+		return {};
+	}
+
+	auto CaptureAssetReferenceStores(FAssetReferenceStoreCapture& OutCapture) -> std::expected<void, UnifiedError::FError>
 	{
 		OutCapture = {};
 		const auto& Registry = AssetPrivate::GetAssetReferenceStoreRegistry();
 		FAssetReferenceStoreCapture Capture{.RegistryRevision = Registry.Revision};
-		// Callbacks may retire registrations. Never keep a live map iterator across
-		// one, and stop before dereferencing another borrowed provider after a change.
-		const auto Owners = Registry.CaptureOwners;
-		const auto Stores = Registry.Stores;
-		for (const auto& [Handle, Store] : Stores)
+		for (const auto& [Handle, Store] : Registry.Stores)
 		{
-			(void)Handle;
-
-			if (!Store)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "An asset reference store is unavailable."});
-			FAssetReferenceStoreSnapshot Snapshot;
-			const auto Result = Store->CaptureSnapshot(Snapshot);
-			if (!Result) return Result;
+			// Dispatch rejects reentrant registry changes before the iterator advances.
+			auto Result = CaptureAssetReferenceStore(Handle, Capture.RegistryRevision, Capture.Stores.emplace_back());
 			if (Registry.Revision != Capture.RegistryRevision)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Asset reference store registrations changed during capture."});
-			Capture.Stores.push_back(std::move(Snapshot));
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::StaleData,
+					"Reference store registrations changed during capture."});
+			if (!Result) return Result;
 		}
 		OutCapture = std::move(Capture);
 		return {};
 	}
 
-	auto RegisterAssetReferenceStore(
-		IAssetReferenceStore* Store)
-		-> FAssetReferenceStoreHandle
+	auto PrepareAssetReferenceStoreRewrite(const FAssetReferenceStoreSnapshot& Snapshot, uint64 Revision,
+		std::span<const FAssetReferenceRewrite> Rewrites, FAssetReferenceStoreRewriteContribution& Out)
+		-> std::expected<void, UnifiedError::FError>
 	{
-		return RegisterAssetReferenceStore(Store, {});
+		Out = {};
+		FAssetReferenceStoreRewriteContribution Prepared;
+		auto Result = Dispatch(Snapshot.Handle, Revision, [&](auto& Store) {
+			return Store.PrepareRewrite(Rewrites, Snapshot.Fingerprint, Prepared);
+		});
+		if (!Result) return Result;
+		Out = std::move(Prepared);
+		return {};
 	}
 
-	auto RegisterAssetReferenceStore(
-		IAssetReferenceStore* Store, std::shared_ptr<void> CaptureOwner)
-		-> FAssetReferenceStoreHandle
+	auto ApplyAssetReferenceStoreRewrite(FAssetReferenceStoreHandle Handle, uint64 Revision,
+		const FAssetReferenceStoreRewriteContribution& Prepared) -> std::expected<void, UnifiedError::FError>
+	{
+		return Dispatch(Handle, Revision, [&](auto& Store) { return Store.ApplyRewrite(Prepared); });
+	}
+
+	auto RegisterAssetReferenceStore(std::shared_ptr<IAssetReferenceStore> Store) -> FAssetReferenceStoreHandle
 	{
 		if (!Store) return 0;
 		auto& Registry = AssetPrivate::GetAssetReferenceStoreRegistry();
-		const FAssetReferenceStoreHandle Handle = Registry.NextHandle++;
-		Registry.Stores.emplace(Handle, Store);
-		Registry.CaptureOwners.emplace(Handle, std::move(CaptureOwner));
+		const auto Handle = Registry.NextHandle++;
+		Registry.Stores.emplace(Handle, std::move(Store));
 		++Registry.Revision;
 		return Handle;
 	}
 
 	auto UnregisterAssetReferenceStore(FAssetReferenceStoreHandle Handle) -> void
 	{
-		if (Handle == 0) return;
 		auto& Registry = AssetPrivate::GetAssetReferenceStoreRegistry();
-		if (Registry.Stores.erase(Handle) != 0) ++Registry.Revision;
-		// Detach before destruction: a provider destructor may register or retire.
-		auto Retired = Registry.CaptureOwners.extract(Handle);
+		FScopedModularFeatureAccess ModuleAccess;
+		auto Retired = Registry.Stores.extract(Handle);
+		if (!Retired.empty()) ++Registry.Revision;
 	}
 }

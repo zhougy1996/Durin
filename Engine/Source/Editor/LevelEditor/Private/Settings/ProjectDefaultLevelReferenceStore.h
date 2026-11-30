@@ -35,6 +35,9 @@ namespace Durin::LevelEditor
 			FAssetReferenceStoreRewriteContribution& OutContribution)
 			-> std::expected<void, UnifiedError::FError> override;
 
+		auto ApplyRewrite(const FAssetReferenceStoreRewriteContribution& Prepared)
+			-> std::expected<void, UnifiedError::FError> override;
+
 	private:
 		FPathChanged PathChanged;
 		FProjectResolver ProjectResolver;

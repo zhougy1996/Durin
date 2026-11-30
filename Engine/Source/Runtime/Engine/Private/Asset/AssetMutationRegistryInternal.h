@@ -12,8 +12,7 @@ namespace Durin::AssetPrivate
 	// whenever provider availability changes.
 	struct FAssetReferenceStoreRegistry
 	{
-		std::map<FAssetReferenceStoreHandle, IAssetReferenceStore*> Stores;
-		std::map<FAssetReferenceStoreHandle, std::shared_ptr<void>> CaptureOwners;
+		std::map<FAssetReferenceStoreHandle, std::shared_ptr<IAssetReferenceStore>> Stores;
 		FAssetReferenceStoreHandle NextHandle = 1;
 		uint64 Revision = 1;
 	};

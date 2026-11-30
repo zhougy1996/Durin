@@ -399,18 +399,15 @@ filter packages by whether their fixed `.dbulk` sibling intersects the selected
 physical roots or confirmed companion paths before opening the package. A
 candidate with a cached zero bulk extent still needs inspection because an
 external edit may add a segment. External reference-store registration stays
-in Engine for shared Cook/fix-up use. Fix Up reads a value copy of provider
-registrations through `CaptureAssetReferenceStoreRegistrations` and checks its
-revision after preparation callbacks and before commit; it never receives the
-mutable Engine registry. `CaptureAssetReferenceStores` returns owned
-snapshots under provider gates; AssetTools interprets them as deletion warnings
-and revalidates their fingerprints and registration revision before execution.
-Capture and registration run on the object owner thread. Capture copies the
-registration list before invoking providers and fails with `StaleData` and empty
-output if a callback changes that list, before calling another provider. Owners
-must keep their store and native code alive until active callbacks return.
-Successful snapshots retain owned values and remain usable after unregistration;
-the registration revision is an availability check, not a provider lifetime pin.
+in Engine for shared Cook/fix-up use. Rename and Fix Up use the same owner-thread registry
+to capture snapshots and prepare and apply rewrites. Each dispatch checks the
+registration revision and holds the provider and the module dispatch gate for
+the call. A registration change during capture invalidates the whole capture.
+Prepared plans own the handle, fingerprints, rewrite records and payload bytes.
+Fix Up recaptures before publishing, applies through the registry, and checks
+the resulting fingerprint and references before retiring redirectors. Removing
+a registration invalidates pending plans. Discarding a plan releases its data
+without invoking provider code.
 
 Deletion never rewrites persistent paths. ObjectTools and the native asset delete
 model own exact selected exports, reference analysis and confirmation. The model
@@ -463,9 +460,7 @@ participants before mutation. The editor facade first repairs/saves loaded Dirty
 referencers with their current authored values. Later participant failures retain verified rewrites and valid
 redirectors; a subsequent call prepares a new operation from current content.
 
-External reference stores register through exact handles. Providers unregister
-and finish active capture, mutation and fix-up callbacks before unloading their
-code.
+External reference stores register with shared ownership and unregister their handle during module shutdown.
 
 ## Related Documentation
 

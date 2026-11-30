@@ -24,7 +24,7 @@ namespace Durin
 	ASSETTOOLS_API auto FixupPackageFilesWithBeforeCommitForTesting(
 		std::span<const FPackagePath> Redirectors,
 		EPackageAliasFixupTestMode Mode,
-		const std::function<void()>& BeforeCommit) -> FPackageMutationTestResult;
+		const std::function<void()>& BeforeCommit, bool bDiscardAfterPrepare = false) -> FPackageMutationTestResult;
 
 	enum class EAssetRedirectorFixupFailurePoint : uint8
 	{

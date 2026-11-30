@@ -110,16 +110,13 @@ namespace Durin
 	{
 		Integration->Provider = FModuleStartup::GetModuleName();
 		Integration->StaticMeshPlacement = RegisterStaticMeshActorFactory();
-		ProjectDefaultLevelReferenceStore =
-			std::make_unique<FProjectDefaultLevelReferenceStore>(
-				[this](const FPackagePath& Path) {
+		ProjectDefaultLevelReferenceStoreHandle = RegisterAssetReferenceStore(
+			std::make_shared<FProjectDefaultLevelReferenceStore>(
+				[](const FPackagePath& Path) {
 					for (const auto& Toolkit : FToolkitManager::Get().GetToolkits())
 						if (!Toolkit->IsClosed())
 							if (auto Workspace = std::dynamic_pointer_cast<FLevelEditorToolkit>(Toolkit)) Workspace->ApplyFixedUpDefaultLevelPath(Path);
-				});
-		ProjectDefaultLevelReferenceStoreHandle =
-			RegisterAssetReferenceStore(
-				ProjectDefaultLevelReferenceStore.get());
+				}));
 
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(AStaticMeshActor::StaticClass(),
@@ -187,7 +184,6 @@ namespace Durin
 		UnregisterAssetReferenceStore(
 			ProjectDefaultLevelReferenceStoreHandle);
 		ProjectDefaultLevelReferenceStoreHandle = 0;
-		ProjectDefaultLevelReferenceStore.reset();
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
 		if (SplineEditModeHandle) FLevelViewportEditModeRegistry::Get().Unregister(SplineEditModeHandle);
 		SplineEditModeHandle = {};

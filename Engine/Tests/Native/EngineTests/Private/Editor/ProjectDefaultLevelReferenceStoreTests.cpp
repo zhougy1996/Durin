@@ -43,8 +43,8 @@ namespace
 	{
 	public:
 		explicit FScopedStoreRegistration(
-			Durin::IAssetReferenceStore& Store)
-			: Handle(Durin::RegisterAssetReferenceStore(&Store))
+			std::shared_ptr<Durin::IAssetReferenceStore> Store)
+			: Handle(Durin::RegisterAssetReferenceStore(Store))
 		{
 		}
 
@@ -139,7 +139,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, FixUpRewritesYamlAndPreservesOther
 	FDefaultLevelScenario Scenario = BuildScenario("Rewrite");
 	auto MountFixture = ConfigureAssets(Scenario);
 	Durin::FPackagePath NotifiedPath;
-	Durin::LevelEditor::FProjectDefaultLevelReferenceStore Store(
+	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
 		[&](const Durin::FPackagePath& Path) { NotifiedPath = Path; },
 		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
@@ -162,7 +162,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, VerificationFailureRetainsPublishe
 	FDefaultLevelScenario Scenario = BuildScenario("Restore");
 	auto MountFixture = ConfigureAssets(Scenario);
 	Durin::FPackagePath NotifiedPath;
-	Durin::LevelEditor::FProjectDefaultLevelReferenceStore Store(
+	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
 		[&](const Durin::FPackagePath& Path) { NotifiedPath = Path; },
 		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
@@ -189,12 +189,12 @@ TEST(FProjectDefaultLevelReferenceStoreTests, CookContributesCanonicalRootWithou
 {
 	FDefaultLevelScenario Scenario = BuildScenario("CookRoot");
 	auto MountFixture = ConfigureAssets(Scenario);
-	Durin::LevelEditor::FProjectDefaultLevelReferenceStore Store(
-		{}, [&] { return &Scenario.Project; });
+	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
+		Durin::LevelEditor::FProjectDefaultLevelReferenceStore::FPathChanged{}, [&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
 
 	Durin::FAssetReferenceStoreSnapshot Snapshot;
-	ASSERT_TRUE(Store.CaptureSnapshot(Snapshot));
+	ASSERT_TRUE(Store->CaptureSnapshot(Snapshot));
 	ASSERT_EQ(Snapshot.Occurrences.size(), 1u);
 	EXPECT_TRUE(Snapshot.Occurrences.front().bCookRoot);
 	EXPECT_EQ(

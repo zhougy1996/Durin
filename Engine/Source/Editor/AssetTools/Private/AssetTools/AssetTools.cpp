@@ -1,4 +1,5 @@
 #include "AssetTools/AssetToolsModule.h"
+#include "AssetTools/AssetRenameManager.h"
 #include "ObjectTools.h"
 #include "DObject/Archive.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -27,9 +28,7 @@ namespace Durin
 
 	auto DuplicateAssetWithEditorPolicy(std::string_view, std::string_view, DObject*) -> DObject*;
 	auto MakeUniqueAssetName(std::string_view, std::string_view, std::string&, std::string&) -> void;
-	auto RenameAssetsWithEditorPolicy(std::span<const FAssetRenameData>, TMulticastDelegate<void(std::span<const FAssetRenameData>)>&) -> bool;
-	auto FixupReferencersWithEditorPolicy(std::span<DAssetRedirector* const>, ERedirectFixupMode) -> void;
-	auto IsEditorFixupInProgress() -> bool;
+
 
 	namespace
 	{
@@ -228,14 +227,14 @@ namespace Durin
 			}
 		}
 		auto RenameAssets(std::span<const FAssetRenameData> Requests) -> bool override
-		{ return RenameAssetsWithEditorPolicy(Requests, PostRename); }
-		auto OnAssetPostRename() -> TMulticastDelegate<void(std::span<const FAssetRenameData>)>& override { return PostRename; }
+		{ return RenameManager.RenameAssets(Requests); }
+		auto OnAssetPostRename() -> TMulticastDelegate<void(std::span<const FAssetRenameData>)>& override { return RenameManager.OnAssetPostRename(); }
 		auto FixupReferencers(std::span<DAssetRedirector* const> Objects, bool, ERedirectFixupMode Mode) const -> void override
-		{ FixupReferencersWithEditorPolicy(Objects, Mode); }
-		auto IsFixupReferencersInProgress() const -> bool override { return IsEditorFixupInProgress(); }
+		{ RenameManager.FixupReferencers(Objects, Mode); }
+		auto IsFixupReferencersInProgress() const -> bool override { check(IsInGameThread()); return RenameManager.IsFixing(); }
 
 	private:
-		TMulticastDelegate<void(std::span<const FAssetRenameData>)> PostRename;
+		AssetToolsPrivate::FAssetRenameManager RenameManager;
 		mutable std::unordered_set<DFactory*> ActiveFactories;
 		auto CreateWithFactory(const FTopLevelAssetPath& Path, DClass* Class, DFactory* RequestedFactory,
 			std::string_view Filename, DObject* Context, EObjectFlags Flags, FFeedbackContext* Warn,

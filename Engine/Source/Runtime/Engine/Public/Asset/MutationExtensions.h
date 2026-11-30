@@ -32,12 +32,15 @@ namespace Durin
 		auto operator==(const FAssetReferenceRewrite&) const -> bool = default;
 	};
 
+	using FAssetReferenceStoreHandle = uint64;
+
 	struct FAssetReferenceStoreSnapshot
 	{
 		std::string ProviderId;
 		uint64 ProviderVersion = 0;
 		std::string Fingerprint;
 		std::vector<FAssetReferenceStoreOccurrence> Occurrences;
+		FAssetReferenceStoreHandle Handle = 0; // Assigned by the registry on capture.
 
 		auto operator==(const FAssetReferenceStoreSnapshot&) const -> bool = default;
 	};
@@ -51,10 +54,8 @@ namespace Durin
 		auto operator==(const FAssetReferenceStoreCapture&) const -> bool = default;
 	};
 
-	// Owner-thread operation. Providers and their code must survive their capture
-	// callbacks. Registration changes during callbacks fail with StaleData and
-	// empty output; successful output owns its values and retains no providers.
-	// Stores follow ascending registration-handle order.
+	// Owner-thread dispatch. Reentrant registration changes invalidate the capture.
+	// The result owns its values in ascending registration-handle order.
 	ENGINE_API auto CaptureAssetReferenceStores(FAssetReferenceStoreCapture& OutCapture)
 		-> std::expected<void, Durin::UnifiedError::FError>;
 
@@ -70,9 +71,8 @@ namespace Durin
 		std::string Fingerprint;
 		std::vector<FAssetReferenceRewrite> Rewrites;
 		std::vector<FAssetReferenceStorePackageRewrite> PackageRewrites;
-		std::function<std::expected<void, UnifiedError::FError>()> Revalidate;
-		std::function<bool(std::optional<UnifiedError::FError>*)> Apply;
-		std::function<std::expected<void, UnifiedError::FError>()> Verify;
+		std::string PostFingerprint;
+		FByteBuffer Payload; // Provider-owned format, stored by value until commit.
 	};
 
 	class IAssetReferenceStore
@@ -86,29 +86,24 @@ namespace Durin
 			std::string_view ExpectedFingerprint,
 			FAssetReferenceStoreRewriteContribution& OutContribution
 		) -> std::expected<void, UnifiedError::FError> = 0;
+		virtual auto ApplyRewrite(const FAssetReferenceStoreRewriteContribution& Prepared)
+			-> std::expected<void, UnifiedError::FError> = 0;
 	};
 
-	using FAssetReferenceStoreHandle = uint64;
-	struct FAssetReferenceStoreRegistrations
-	{
-		uint64 Revision = 0;
-		std::map<FAssetReferenceStoreHandle, IAssetReferenceStore*> Stores;
-	};
-	// Borrowed providers: verify the revision after callbacks and before reuse.
-	// The caller must keep provider objects/code alive for the operation.
-	ENGINE_API auto CaptureAssetReferenceStoreRegistrations() -> FAssetReferenceStoreRegistrations;
+	// Each call checks the registration generation and holds the provider and the
+	// module dispatch gate only for the duration of the virtual call.
+	ENGINE_API auto CaptureAssetReferenceStore(FAssetReferenceStoreHandle Handle, uint64 Revision,
+		FAssetReferenceStoreSnapshot& OutSnapshot) -> std::expected<void, UnifiedError::FError>;
+	ENGINE_API auto PrepareAssetReferenceStoreRewrite(const FAssetReferenceStoreSnapshot& Snapshot, uint64 Revision,
+		std::span<const FAssetReferenceRewrite> Rewrites, FAssetReferenceStoreRewriteContribution& Out)
+		-> std::expected<void, UnifiedError::FError>;
+	ENGINE_API auto ApplyAssetReferenceStoreRewrite(FAssetReferenceStoreHandle Handle, uint64 Revision,
+		const FAssetReferenceStoreRewriteContribution& Prepared) -> std::expected<void, UnifiedError::FError>;
 	ENGINE_API auto GetAssetReferenceStoreRevision() -> uint64;
 
-	// Owner-thread registration. Unregister and finish active capture/mutation/
-	// fix-up callbacks before destroying the store or unloading provider code.
-	ENGINE_API auto RegisterAssetReferenceStore(
-		IAssetReferenceStore* Store) -> FAssetReferenceStoreHandle;
-	// Pins the store and its provider code while collecting owned root snapshots.
-	// Mutation/fix-up callbacks retain their existing caller lifetime contract.
-	ENGINE_API auto RegisterAssetReferenceStore(
-		IAssetReferenceStore* Store, std::shared_ptr<void> CaptureOwner)
+	// Register on the owner thread and unregister before module shutdown completes.
+	ENGINE_API auto RegisterAssetReferenceStore(std::shared_ptr<IAssetReferenceStore> Store)
 		-> FAssetReferenceStoreHandle;
-
 	ENGINE_API auto UnregisterAssetReferenceStore(
 		FAssetReferenceStoreHandle Handle
 	) -> void;

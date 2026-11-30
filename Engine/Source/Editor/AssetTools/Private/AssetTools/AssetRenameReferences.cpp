@@ -53,12 +53,8 @@ namespace Durin::AssetToolsPrivate
 	{
 		if (!Stores)
 		{
-			auto Registrations = CaptureAssetReferenceStoreRegistrations();
 			FAssetReferenceStoreCapture Captured;
 			if (auto Read = CaptureAssetReferenceStores(Captured); !Read) return std::unexpected(Read.error());
-			if (Captured.RegistryRevision != Registrations.Revision || Captured.Stores.size() != Registrations.Stores.size())
-				return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registrations changed during collection."});
-			StoreRegistrations = std::move(Registrations);
 			Stores = std::move(Captured);
 		}
 		if (GetAssetReferenceStoreRevision() != Stores->RegistryRevision)

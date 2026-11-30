@@ -51,8 +51,6 @@ namespace Durin
 		std::vector<LevelEditor::FLevelEditorCustomizationHandle> CustomizationHandles;
 		std::vector<FDetailCustomizationHandle> DetailCustomizationHandles;
 		LevelEditor::FLevelViewportEditModeHandle SplineEditModeHandle;
-		std::unique_ptr<IAssetReferenceStore>
-			ProjectDefaultLevelReferenceStore;
 		uint64 ProjectDefaultLevelReferenceStoreHandle = 0;
 		struct FIntegrationState;
 		std::unique_ptr<FIntegrationState> Integration;
