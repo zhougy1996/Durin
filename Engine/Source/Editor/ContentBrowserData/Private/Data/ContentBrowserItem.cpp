@@ -1,4 +1,5 @@
 #include "ContentBrowserItem.h"
+#include "Misc/EnumClassFlags.h"
 #include "ContentBrowserDataSource.h"
 #include "Data/ContentBrowserSaveDispatch.h"
 #include "Data/ContentBrowserDeleteDispatch.h"
@@ -108,6 +109,13 @@ namespace Durin::ContentBrowser
 			if (Found == Partitions.end()) Partitions.push_back({TStrongObjectPtr<DContentBrowserDataSource>(Source), {Item}});
 			else if (std::ranges::none_of(Found->Items, [&](const auto& Value) { return Value.GetContributionKey() == Item.GetContributionKey(); })) Found->Items.push_back(Item);
 		}
+		// A merged folder can become empty after its asset source removes the packages.
+		std::stable_partition(Partitions.begin(), Partitions.end(), [](const FPartition& Part) {
+			return std::ranges::any_of(Part.Items, [](const auto& Item) {
+				return Item.GetItemType() == EContentBrowserItemFlags::Type_Folder
+					&& EnumHasAnyFlags(Item.GetItemFlags(), EContentBrowserItemFlags::Category_Asset);
+			});
+		});
 		bool Success = false;
 		for (auto& Part : Partitions)
 			if (Admitted(Part.Source.Get()) && std::ranges::all_of(Part.Items, [&](const auto& Item) { return Item.GetOwnerDataSource() == Part.Source.Get(); }))

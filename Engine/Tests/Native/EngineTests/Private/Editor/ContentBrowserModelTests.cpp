@@ -6,6 +6,7 @@
 #include "Asset/LoadErrors.h"
 #include "Editor/ContentBrowserModelFixture.h"
 #include "Editor/ContentBrowserOperationFixtures.h"
+#include "AssetDeleteModelPrivate.h"
 #include "Editor/EditorEngine.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/ThumbnailManager.h"
@@ -1933,7 +1934,7 @@ TEST_F(FContentBrowserModelTests, RejectedMixedMoveDoesNotPublishPlannedChanges)
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/B/First"));
 }
 
-TEST_F(FContentBrowserModelTests, OperationsRenameDirtyAssetsAndUseRecursiveDeletionPreflight)
+TEST_F(FContentBrowserModelTests, OperationsRenameDirtyAssets)
 {
 	InitializeDObjectSystem();
 	FPackagePath SourcePath;
@@ -1962,34 +1963,6 @@ TEST_F(FContentBrowserModelTests, OperationsRenameDirtyAssetsAndUseRecursiveDele
 	EXPECT_TRUE(std::filesystem::exists(TestPhysicalPath(AssetItem)));
 	EXPECT_TRUE(std::filesystem::exists(Root / "Content/New.dasset"));
 	EXPECT_EQ(Material->GetObjectPath(), "/ContentBrowserTests/New.New");
-
-	const std::filesystem::path Folder = Root / "Content/NonEmpty";
-	std::filesystem::create_directories(Folder);
-	{
-		std::ofstream Child(Folder / "child.txt");
-		Child << "blocked";
-	}
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "NonEmpty",
-		.PhysicalPath = Folder.generic_string()};
-	const std::array Items{FolderItem};
-	FDeletionFixture Deletion;
-	FDeletionModelPtr DeletionModel =
-		Deletion.CreateModel(Items);
-	ASSERT_TRUE(DeletionModel->CanDelete());
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Entries,
-		[&](const FFileDeletionFingerprint& Entry) {
-			return TestKind(Entry) == EFileDeletionEntryKind::OrdinaryFile
-				&& TestPhysicalPath(Entry)
-					== std::filesystem::absolute(Folder / "child.txt")
-						.lexically_normal()
-						.generic_string();
-		}));
-	EXPECT_TRUE(std::filesystem::exists(Folder));
-	EXPECT_TRUE(std::filesystem::exists(Folder / "child.txt"));
-
 }
 
 TEST_F(FContentBrowserModelTests, AssetRenameReturnsTheNewPackageAndObjectIdentity)
@@ -2054,71 +2027,6 @@ TEST_F(FContentBrowserModelTests, RefreshesSnapshotAfterFolderMutation)
 		}));
 }
 
-TEST_F(FContentBrowserModelTests, BuildsRecursiveFilterIndependentDeletionModel)
-{
-	const std::filesystem::path Tree = Root / "Content/Tree";
-	const std::filesystem::path Nested = Tree / "Nested";
-	const std::filesystem::path Hidden = Tree / ".hidden";
-	std::filesystem::create_directories(Nested);
-	std::filesystem::create_directories(Hidden);
-	{
-		std::ofstream Visible(Tree / "visible.txt");
-		Visible << "visible";
-		std::ofstream HiddenFile(Hidden / "secret.txt");
-		HiddenFile << "secret";
-	}
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem RootItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Tree",
-		.PhysicalPath = Tree.generic_string()};
-	const FContentBrowserItem NestedItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Nested",
-		.PhysicalPath = Nested.generic_string()};
-	const std::array Items{RootItem, NestedItem};
-
-	FDeletionModelPtr DeletionModel =
-		Operations.CreateModel(Items);
-	ASSERT_NE(DeletionModel, nullptr);
-	EXPECT_TRUE(DeletionModel->CanDelete());
-	ASSERT_EQ(DeletionModel->MaximalRoots.size(), 1);
-	EXPECT_EQ(DeletionModel->Summary.FolderCount, 3);
-	EXPECT_EQ(DeletionModel->Summary.FileCount, 2);
-	EXPECT_EQ(DeletionModel->Summary.AssetCount, 0);
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Entries,
-		[&](const FFileDeletionFingerprint& Entry) {
-			return TestPhysicalPath(Entry).ends_with("/.hidden/secret.txt");
-		}));
-	EXPECT_TRUE(std::filesystem::exists(Hidden / "secret.txt"));
-	{
-		std::ofstream HiddenFile(Hidden / "secret.txt", std::ios::app);
-		HiddenFile << " changed";
-	}
-	auto ConfirmedModel = DeletionModel;
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(Hidden / "secret.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Tree / "visible.txt"));
-	ASSERT_NE(ConfirmedModel, nullptr);
-	EXPECT_EQ(ConfirmedModel, DeletionModel);
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	ConfirmedModel = Operations.CreateModel(Items);
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	ASSERT_EQ(ConfirmedModel->MaximalRoots.size(), 1);
-	auto RetiredConfirmation = DeletionModel;
-	EXPECT_FALSE(RetiredConfirmation->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(Tree));
-	EXPECT_TRUE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(Tree));
-}
-
 TEST_F(FContentBrowserModelTests, BlocksUnknownPackagesWithoutOmittingThem)
 {
 	const std::filesystem::path Folder = Root / "Content/UnknownPackage";
@@ -2127,32 +2035,14 @@ TEST_F(FContentBrowserModelTests, BlocksUnknownPackagesWithoutOmittingThem)
 		std::ofstream Package(Folder / "Unregistered.dasset");
 		Package << "not a registered package";
 	}
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "UnknownPackage",
-		.PhysicalPath = Folder.generic_string()};
-	FDeletionModelPtr DeletionModel = Operations.CreateModel(
-		std::span{&FolderItem, 1});
-
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Blockers,
-		[](const FFileDeletionBlocker& Blocker) {
-			return TestKind(Blocker) == EFileDeletionBlocker::UnknownPackage;
-		}));
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Entries,
-		[](const FFileDeletionFingerprint& Entry) {
-			return TestKind(Entry) == EFileDeletionEntryKind::UnknownPackage;
-		}));
+	std::filesystem::create_directory(Folder / "Empty");
+	const auto Result = ObjectTools::DeleteItems({.FoldersToDelete = {Folder.generic_string()}, .bShowConfirmation = false});
+	EXPECT_EQ(Result.ObjectsDeleted, 0);
+	EXPECT_EQ(Result.FoldersDeleted, 0);
+	EXPECT_TRUE(std::filesystem::exists(Folder / "Empty"));
 }
 
-TEST(FFileDeletionAnalysisTests, RejectsReadOnlyMountBeforeMutation)
+TEST(FObjectToolsFolderTests, RejectsReadOnlyMountBeforeMutation)
 {
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "ContentDeletionReadOnly";
@@ -2168,34 +2058,9 @@ TEST(FFileDeletionAnalysisTests, RejectsReadOnlyMountBeforeMutation)
 			.bContentWritable = false}};
 	Testing::FScopedMountRegistryFixture Registry(Definitions);
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations;
-	const FContentBrowserItem Folder{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Folder",
-		.PhysicalPath = (Root / "Content/Folder").generic_string()};
-	FDeletionModelPtr DeletionModel = Operations.CreateModel(
-		std::span{&Folder, 1});
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Blockers,
-		[](const FFileDeletionBlocker& Blocker) {
-			return TestKind(Blocker) == EFileDeletionBlocker::ReadOnlyMount;
-		}));
+	const auto Result = ObjectTools::DeleteItems({.FoldersToDelete = {"/ContentDeletionReadOnly/Folder"}, .bShowConfirmation = false});
+	EXPECT_EQ(Result.FoldersDeleted, 0);
 	EXPECT_TRUE(std::filesystem::is_directory(Root / "Content/Folder"));
-
-	const FContentBrowserItem MountRoot{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Content",
-		.PhysicalPath = (Root / "Content").generic_string()};
-	FDeletionModelPtr MountRootPlan = Operations.CreateModel(
-		std::span{&MountRoot, 1});
-	EXPECT_TRUE(std::ranges::any_of(
-		MountRootPlan->Blockers,
-		[](const FFileDeletionBlocker& Blocker) {
-			return TestKind(Blocker) == EFileDeletionBlocker::MountRoot;
-		}));
 }
 
 TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
@@ -2219,22 +2084,21 @@ TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
 	ASSERT_TRUE(SavePackage(Internal->GetPackage()));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
 
-	FAssetDeletionOperation Job;
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
 	const std::array PartialPaths{BasePath, InternalPath};
-	EXPECT_FALSE(PrepareAssetDeletionWithEditorPolicy(
-		{.AssetPaths = {PartialPaths.begin(), PartialPaths.end()}}, Job));
+	EXPECT_FALSE(Packages.PreparePackages({.AssetPaths = {PartialPaths.begin(), PartialPaths.end()}}));
 	EXPECT_TRUE(std::ranges::any_of(
-		Job.GetBlockers(),
+		Packages.Blockers,
 		[&](const FAssetDeletionBlocker& Blocker) {
 			return Blocker.AssetPath == BasePath
 				&& Blocker.RelatedAssetPath == ExternalPath;
 		}));
 
 	const std::array CompletePaths{BasePath, InternalPath, ExternalPath};
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy(
-		{.AssetPaths = {CompletePaths.begin(), CompletePaths.end()}}, Job));
-	EXPECT_TRUE(Job.GetBlockers().empty());
-	EXPECT_EQ(Job.GetEntries().size(), 3);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {CompletePaths.begin(), CompletePaths.end()}}));
+	EXPECT_TRUE(Packages.Blockers.empty());
+	EXPECT_EQ(Packages.Entries.size(), 3);
 
 	// Unloading runs GC and can also collect the other unreferenced saved packages.
 	if (FindResidentPackage(ExternalPath)) ASSERT_TRUE(UnloadPackage(ExternalPath));
@@ -2261,15 +2125,16 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 
-	FAssetDeletionOperation Job;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {BasePath}}, Job));
-	ASSERT_TRUE(Job.GetBlockers().empty());
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {BasePath}}));
+	ASSERT_TRUE(Packages.Blockers.empty());
 
 	DMaterialInstanceConstant* External = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExternalPath, External));
 	ASSERT_TRUE(External->SetParentEditorOnly(Base));
 	ASSERT_TRUE(SavePackage(External->GetPackage()));
-	const auto Commit = Job.Delete({
+	const auto Commit = Packages.DeletePackages({
 		.Delete = [](auto&) { return std::expected<void, UnifiedError::FError>{}; },
 	});
 	EXPECT_FALSE(Commit);
@@ -2283,7 +2148,7 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BasePath));
 }
 
-TEST_F(FContentBrowserModelTests, DeletionOperationExecutesOnlyThePreparedOwnerOnce)
+TEST_F(FContentBrowserModelTests, PackageDeletionRequiresPreparationAndExecutesOnce)
 {
 	InitializeDObjectSystem();
 	FPackagePath Path;
@@ -2302,19 +2167,18 @@ TEST_F(FContentBrowserModelTests, DeletionOperationExecutesOnlyThePreparedOwnerO
 			if (Ec) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Ec.message()});
 			return {};
 		}};
-	FAssetDeletionOperation Original;
-	EXPECT_FALSE(Original.Delete(Commit));
+	static_assert(!std::is_move_constructible_v<FAssetDeleteModel>);
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	EXPECT_FALSE(Packages.DeletePackages(Commit));
 	EXPECT_EQ(Calls, 0);
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Original));
-	FAssetDeletionOperation Owner = std::move(Original);
-	EXPECT_FALSE(Original.Delete(Commit));
-	EXPECT_EQ(Calls, 0);
-	ASSERT_TRUE(Owner.Delete(Commit));
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	ASSERT_TRUE(Packages.DeletePackages(Commit));
 	EXPECT_EQ(Calls, 1);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(FindPackageExact(Path), nullptr);
 	EXPECT_FALSE(std::filesystem::exists(File));
-	EXPECT_FALSE(Owner.Delete(Commit));
+	EXPECT_FALSE(Packages.DeletePackages(Commit));
 	EXPECT_EQ(Calls, 1);
 }
 
@@ -2332,13 +2196,14 @@ TEST_F(FContentBrowserModelTests, DeletionBlocksFailedCompanionInspectionBeforeC
 		std::ofstream Corrupt(File, std::ios::binary | std::ios::trunc);
 		Corrupt << "invalid package";
 	}
-	FAssetDeletionOperation Operation;
-	EXPECT_FALSE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	EXPECT_TRUE(std::ranges::any_of(Operation.GetBlockers(), [](const auto& Blocker) {
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	EXPECT_FALSE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	EXPECT_TRUE(std::ranges::any_of(Packages.Blockers, [](const auto& Blocker) {
 		return TestKind(Blocker) == EAssetDeletionBlocker::CompanionInspectionFailed;
 	}));
 	bool bCalled = false;
-	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
+	EXPECT_FALSE(Packages.DeletePackages({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}}));
@@ -2392,18 +2257,19 @@ TEST_F(FContentBrowserModelTests, StandardCompanionOwnershipUsesMetadataWithoutV
 	EXPECT_EQ(Ownership.State, EAssetCompanionOwnershipState::Owned);
 	ASSERT_EQ(Ownership.Owners.size(), 1u);
 	EXPECT_EQ(Ownership.Owners.front(), Path);
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	ASSERT_EQ(Operation.GetEntries().size(), 1u);
-	ASSERT_EQ(Operation.GetEntries().front().CompanionFiles.size(), 1u);
-	EXPECT_EQ(Operation.GetEntries().front().CompanionFiles.front(), BulkPath);
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	ASSERT_EQ(Packages.Entries.size(), 1u);
+	ASSERT_EQ(Packages.Entries.front().CompanionFiles.size(), 1u);
+	EXPECT_EQ(Packages.Entries.front().CompanionFiles.front(), BulkPath);
 
 	// Fresh metadata inspection must still reject a missing/truncated segment,
 	// even though the catalog has not been refreshed.
 	std::filesystem::resize_file(BulkPath, Data->BulkSegmentExtent - 1);
 	EXPECT_FALSE(QueryAssetCompanionOwnership(BulkPath, Ownership));
 	bool bCalled = false;
-	EXPECT_FALSE(Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
+	EXPECT_FALSE(Packages.DeletePackages({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}}));
@@ -2431,10 +2297,11 @@ TEST_F(FContentBrowserModelTests, DeletionPreparationDoesNotLoadPackageDependenc
 	ASSERT_EQ(FindResidentPackage(OwnerPath), nullptr);
 	if (FindResidentPackage(BasePath)) ASSERT_TRUE(UnloadPackage(BasePath));
 	ASSERT_EQ(FindResidentPackage(BasePath), nullptr);
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {OwnerPath}}, Operation));
-	ASSERT_EQ(Operation.GetEntries().size(), 1);
-	EXPECT_TRUE(Operation.GetEntries().front().CompanionFiles.empty());
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {OwnerPath}}));
+	ASSERT_EQ(Packages.Entries.size(), 1);
+	EXPECT_TRUE(Packages.Entries.front().CompanionFiles.empty());
 	EXPECT_EQ(FindResidentPackage(BasePath), nullptr);
 	EXPECT_EQ(FindResidentPackage(OwnerPath), nullptr);
 
@@ -2455,17 +2322,18 @@ TEST_F(FContentBrowserModelTests, UnrelatedStandardPackageDamageDoesNotInvalidat
 	ASSERT_TRUE(UnloadPackage(OutsidePath));
 	const auto SelectedFile = TestPhysicalPath(*(FindPackageExact(SelectedPath)));
 	const auto OutsideFile = TestPhysicalPath(*(FindPackageExact(OutsidePath)));
-	FDeletionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::File,
-		.Name = "ScopedDelete", .PhysicalPath = SelectedFile};
-	auto DeletionModel = Service.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
+	auto* Package = LoadPackage(SelectedPath);
+	ASSERT_NE(Package, nullptr);
+	auto* Object = Package->FindTopLevelAsset(FName("ScopedDelete"));
+	ASSERT_NE(Object, nullptr);
+	FAssetDeleteModel Model(std::array{Object});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
 	std::ofstream(OutsideFile, std::ios::binary | std::ios::trunc) << "unrelated corrupt package";
 	FAssetCompanionOwnership Ownership;
 	ASSERT_TRUE(QueryAssetCompanionOwnership(Root / "Content/unclaimed.txt", Ownership));
 	EXPECT_EQ(Ownership.State, EAssetCompanionOwnershipState::Unclaimed);
-	ASSERT_TRUE(DeletionModel->Delete().IsComplete());
+	ASSERT_TRUE(Model.DoDelete());
 	EXPECT_FALSE(std::filesystem::exists(SelectedFile));
 	EXPECT_TRUE(std::filesystem::exists(OutsideFile));
 	ASSERT_TRUE(std::filesystem::remove(OutsideFile));
@@ -2483,9 +2351,10 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
-	FAssetDeletionOperation Operation;
-	EXPECT_FALSE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	EXPECT_TRUE(std::ranges::any_of(Operation.GetBlockers(), [&](const auto& Blocker) {
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	EXPECT_FALSE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	EXPECT_TRUE(std::ranges::any_of(Packages.Blockers, [&](const auto& Blocker) {
 		return TestKind(Blocker) == EAssetDeletionBlocker::ExternalLoadedReference
 			&& Blocker.AssetPath == Path && Blocker.Details.find("Close the level") != std::string::npos;
 	}));
@@ -2494,8 +2363,8 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	EXPECT_TRUE(std::filesystem::exists(File));
 	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
 	World->CleanupWorld();
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	ASSERT_TRUE(Operation.Delete({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	ASSERT_TRUE(Packages.DeletePackages({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
 		std::error_code Error;
 		if (!std::filesystem::remove(File, Error)) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::IoError, Error.message()});
 		Removed.push_back(File);
@@ -2517,17 +2386,18 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
-	{ std::optional<UnifiedError::FError> Error; EXPECT_FALSE(Operation.Validate(&Error)); EXPECT_TRUE(Error && Error->Is(AssetWriteErrors::InUse)); }
+	{ std::optional<UnifiedError::FError> Error; EXPECT_FALSE(Packages.ValidatePackages(&Error)); EXPECT_TRUE(Error && Error->Is(AssetWriteErrors::InUse)); }
 	uint32 Deletes = 0;
 	const auto Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> { ++Deletes; return {}; };
-	EXPECT_FALSE(Operation.Delete({.Delete = Delete}));
+	EXPECT_FALSE(Packages.DeletePackages({.Delete = Delete}));
 	EXPECT_EQ(Deletes, 0u);
 	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
-	EXPECT_TRUE(Operation.Validate());
-	EXPECT_FALSE(Operation.Delete({
+	EXPECT_TRUE(Packages.ValidatePackages());
+	EXPECT_FALSE(Packages.DeletePackages({
 		.Delete = Delete,
 		.ValidateFiles = [&](FAssetDeletionFileIdentities& Identities, std::optional<UnifiedError::FError>* OutError) -> bool { if (OutError) OutError->reset();
 			if (!World->SetCurrentLevel(Level)) { if (OutError) *OutError = Durin::UnifiedError::FError{AssetWriteErrors::InUse, "Could not open level."}; return false; }
@@ -2555,8 +2425,9 @@ TEST_F(FContentBrowserModelTests, DeletionSharesFreshHostHashesAndRequiresComple
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path));
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	uint32 Deletes = 0;
 	uint32 Hashes = 0;
 	bool bOmitIdentity = true;
@@ -2595,10 +2466,10 @@ TEST_F(FContentBrowserModelTests, DeletionSharesFreshHostHashesAndRequiresComple
 #endif
 			return true;
 		}};
-	EXPECT_FALSE(Operation.Delete(Commit));
+	EXPECT_FALSE(Packages.DeletePackages(Commit));
 	EXPECT_EQ(Deletes, 0u);
 	bOmitIdentity = false;
-	ASSERT_TRUE(Operation.Delete(Commit));
+	ASSERT_TRUE(Packages.DeletePackages(Commit));
 	EXPECT_EQ(Deletes, 1u);
 	EXPECT_EQ(Hashes, 1u);
 	EXPECT_FALSE(std::filesystem::exists(File));
@@ -2639,16 +2510,17 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 		~FStoreReset() { UnregisterAssetReferenceStore(Handle); }
 	} Reset{RegisterAssetReferenceStore(Store)};
 	ASSERT_NE(Reset.Handle, 0);
-	FAssetDeletionOperation Operation;
-	EXPECT_FALSE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-	EXPECT_TRUE(std::ranges::any_of(Operation.GetBlockers(), [](const auto& Blocker) {
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	EXPECT_FALSE(Packages.PreparePackages({.AssetPaths = {Path}}));
+	EXPECT_TRUE(std::ranges::any_of(Packages.Blockers, [](const auto& Blocker) {
 		return TestKind(Blocker) == EAssetDeletionBlocker::ReferenceStoreInspectionFailed;
 	}));
 	Store->bFail = false;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	Store->Fingerprint = "second";
 	bool bCalled = false;
-	const auto Deletion = Operation.Delete({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
+	const auto Deletion = Packages.DeletePackages({.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		bCalled = true;
 		return {};
 	}});
@@ -2656,31 +2528,6 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 	EXPECT_TRUE(Deletion.Error && Deletion.Error->Is(AssetWriteErrors::StaleData));
 	EXPECT_NE(FindResidentPackage(Path), nullptr);
 	EXPECT_TRUE(std::filesystem::exists(TestPhysicalPath(*(FindPackageExact(Path)))));
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset,
-		.Name = "ProviderDeletion", .PhysicalPath = TestPhysicalPath(*(FindPackageExact(Path)))};
-	FDeletionFixture Service;
-	Observe(Service);
-	auto ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	auto Original = ConfirmedModel;
-	Store->bFail = true;
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_EQ(ConfirmedModel, Original);
-	EXPECT_NE(OperationError.find("Injected provider inspection failure"), std::string::npos);
-	Store->bFail = false;
-	Store->Fingerprint = "third";
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	ASSERT_TRUE(ConfirmedModel);
-	EXPECT_EQ(ConfirmedModel, Original);
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	Original.reset();
-	ConfirmedModel.reset();
-	ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	EXPECT_TRUE(std::filesystem::exists(TestPhysicalPath(Item)));
-	EXPECT_TRUE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(TestPhysicalPath(Item)));
-
 }
 
 TEST_F(FContentBrowserModelTests, BlocksDirectoryReparseTraversal)
@@ -2694,43 +2541,11 @@ TEST_F(FContentBrowserModelTests, BlocksDirectoryReparseTraversal)
 	std::filesystem::create_directory_symlink(Target, Link, Ec);
 	if (Ec) GTEST_SKIP() << "Directory symlinks are unavailable: " << Ec.message();
 
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem FolderItem{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "ReparseRoot",
-		.PhysicalPath = Folder.generic_string()};
-	FDeletionModelPtr DeletionModel = Operations.CreateModel(
-		std::span{&FolderItem, 1});
-	EXPECT_TRUE(std::ranges::any_of(
-		DeletionModel->Blockers,
-		[](const FFileDeletionBlocker& Blocker) {
-			return TestKind(Blocker) == EFileDeletionBlocker::ReparsePoint;
-		}));
-}
-
-TEST_F(FContentBrowserModelTests, EmptyFolderDeletionIsPermanent)
-{
-	const std::filesystem::path Folder = Root / "Content/EmptyFolder";
-	std::filesystem::create_directories(Folder);
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "EmptyFolder",
-		.PhysicalPath = Folder.generic_string()};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
-	EXPECT_EQ(DeletionModel->Summary.FolderCount, 1);
-	EXPECT_EQ(DeletionModel->Summary.AssetCount, 0);
-	EXPECT_EQ(DeletionModel->Summary.FileCount, 0);
-
-	ASSERT_TRUE(DeletionModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(Folder));
+	std::filesystem::create_directory(Folder / "Empty");
+	const auto Result = ObjectTools::DeleteItems({.FoldersToDelete = {Folder.generic_string()}, .bShowConfirmation = false});
+	EXPECT_EQ(Result.ObjectsDeleted, 0);
+	EXPECT_EQ(Result.FoldersDeleted, 0);
+	EXPECT_TRUE(std::filesystem::exists(Folder / "Empty"));
 }
 
 TEST_F(FContentBrowserModelTests, RejectsBulkCompanionReparsePoint)
@@ -2753,22 +2568,14 @@ TEST_F(FContentBrowserModelTests, RejectsBulkCompanionReparsePoint)
 		GTEST_SKIP() << "File symlinks are unavailable: " << Ec.message();
 	}
 
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "ReparseCompanion",
-		.PhysicalPath = Folder.generic_string()};
-	const auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	EXPECT_TRUE(std::ranges::any_of(DeletionModel->Blockers, [&](const FFileDeletionBlocker& Blocker) {
-		return TestKind(Blocker) == EFileDeletionBlocker::ReparsePoint
-			&& TestPhysicalPath(Blocker) == Companion.generic_string();
-	}));
-	EXPECT_TRUE(std::filesystem::is_regular_file(Target));
+	std::filesystem::create_directory(Folder / "Empty");
+	const auto Result = ObjectTools::DeleteItems({.FoldersToDelete = {Folder.generic_string()}, .bShowConfirmation = false});
+	EXPECT_EQ(Result.ObjectsDeleted, 0);
+	EXPECT_EQ(Result.FoldersDeleted, 0);
+	EXPECT_TRUE(std::filesystem::exists(Folder / "Empty"));
 }
 
-TEST_F(FContentBrowserModelTests, MixedFolderRevalidatesAndDeletesBulkCompanion)
+TEST_F(FContentBrowserModelTests, AssetDeleteModelRevalidatesAndDeletesBulkCompanion)
 {
 	InitializeDObjectSystem();
 	const std::filesystem::path Folder = Root / "Content/Mixed";
@@ -2782,43 +2589,28 @@ TEST_F(FContentBrowserModelTests, MixedFolderRevalidatesAndDeletesBulkCompanion)
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Mixed/Nested/Texture", AssetPath));
 	ASSERT_TRUE(SaveTextureWithExternalBulk(AssetPath));
 
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "Mixed",
-		.PhysicalPath = Folder.generic_string()};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
-	EXPECT_EQ(DeletionModel->Summary.AssetCount, 1);
-	EXPECT_EQ(DeletionModel->Summary.FileCount, 1);
-	EXPECT_EQ(DeletionModel->Summary.CompanionCount, 1);
-	EXPECT_EQ(DeletionModel->Summary.FolderCount, 2);
-	ASSERT_EQ(DeletionModel->MaximalRoots.size(), 1u);
-
-	const auto Data = FindPackageExact(AssetPath);
-	ASSERT_NE(Data, nullptr);
-	const auto PackageFile = TestPhysicalPath(*Data);
-	const auto ConfirmedTime = std::filesystem::last_write_time(Companion);
-	auto Bytes = FFileHelper::LoadFileToArray(Companion);
-	ASSERT_TRUE(Bytes);
-	ASSERT_FALSE(Bytes->empty());
-	Bytes->front() ^= std::byte{1};
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Companion));
-	std::filesystem::last_write_time(Companion, ConfirmedTime);
-	EXPECT_FALSE(DeletionModel->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(PackageFile));
-	EXPECT_TRUE(std::filesystem::exists(OrdinaryFile));
-	EXPECT_TRUE(std::filesystem::exists(Companion));
-
-	DeletionModel.reset();
-	Bytes->front() ^= std::byte{1};
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Companion));
-	DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
-	ASSERT_TRUE(DeletionModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(Folder));
+	const std::array Selection{FindResidentPackage(AssetPath)->FindTopLevelAsset(FName("Texture"))};
+	ASSERT_NE(Selection.front(), nullptr);
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		const auto Time = std::filesystem::last_write_time(Companion);
+		auto Bytes = FFileHelper::LoadFileToArray(Companion);
+		ASSERT_TRUE(Bytes && !Bytes->empty());
+		Bytes->front() ^= std::byte{1};
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Companion));
+		std::filesystem::last_write_time(Companion, Time);
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_TRUE(std::filesystem::exists(Companion));
+		Bytes->front() ^= std::byte{1};
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Companion));
+	}
+	FAssetDeleteModel Retry(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Retry));
+	ASSERT_TRUE(Retry.DoDelete());
 	EXPECT_FALSE(std::filesystem::exists(Companion));
+	EXPECT_TRUE(std::filesystem::exists(OrdinaryFile));
 	EXPECT_EQ(FindPackageExact(AssetPath), nullptr);
 }
 
@@ -2834,22 +2626,10 @@ TEST_F(FContentBrowserModelTests, DestructiveDeletionRemovesRegistryAndResidency
 	const std::filesystem::path PackagePath =
 		TestPhysicalPath(*(FindPackageExact(AssetPath)));
 
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Asset,
-		.Name = "DestructiveMaterial",
-		.VirtualPath = AssetPath.ToString(),
-		.PhysicalPath = PackagePath.generic_string(),
-		.AssetClassName = DMaterial::StaticClass()->GetQualifiedName().ToString()};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
-
-	ASSERT_TRUE(DeletionModel->Delete().IsComplete());
+	FAssetDeleteModel Model(std::array<DObject*, 1>{Material});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
+	ASSERT_TRUE(Model.DoDelete());
 	EXPECT_FALSE(std::filesystem::exists(PackagePath));
 	EXPECT_EQ(FindPackageExact(AssetPath), nullptr);
 	EXPECT_EQ(FindResidentPackage(AssetPath), nullptr);
@@ -2875,145 +2655,29 @@ TEST_F(FContentBrowserModelTests, UnusedRedirectorCanBeSelectedAloneAndTargetReq
 		FindPackageExact(FinalPath);
 	ASSERT_NE(AliasData, nullptr);
 	ASSERT_NE(FinalData, nullptr);
-	const FContentBrowserItem AliasItem{
-		.Kind = EContentBrowserItemKind::Redirector,
-		.Name = "DeleteRedirectOld",
-		.VirtualPath = Testing::MakePackageLeafTopLevelAssetPathForTests(OldPath).ToString(),
-		.PackagePath = OldPath,
-		.PhysicalPath = TestPhysicalPath(*(AliasData)),
-		.AssetClassName = TestAssetClassName(AliasData->TopLevelAssets.front()),
-		.RedirectDestination = TestRedirectDestination(AliasData->TopLevelAssets.front())};
-	const FContentBrowserItem FinalItem{
-		.Kind = EContentBrowserItemKind::Asset,
-		.Name = "DeleteRedirectFinal",
-		.VirtualPath = Testing::MakePackageLeafTopLevelAssetPathForTests(FinalPath).ToString(),
-		.PackagePath = FinalPath,
-		.PhysicalPath = TestPhysicalPath(*(FinalData)),
-		.AssetClassName = TestAssetClassName(FinalData->TopLevelAssets.front())};
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	Model.RefreshMountSnapshot();
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	EXPECT_TRUE(Operations.CreateModel(std::span{&AliasItem, 1})->CanDelete());
-	EXPECT_FALSE(Operations.CreateModel(std::span{&FinalItem, 1})->CanDelete());
-	const std::array Items{AliasItem, FinalItem};
-	auto Complete = Operations.CreateModel(Items);
-	ASSERT_TRUE(Complete->CanDelete()) << [&] { std::string Text; for (const auto& Blocker : Complete->Blockers) Text += Blocker.Details + "\n"; return Text; }();
-	ASSERT_TRUE(Complete->Delete().IsComplete());
+	auto* AliasPackage = LoadPackage(OldPath);
+	auto* TargetPackage = LoadPackage(FinalPath);
+	ASSERT_NE(AliasPackage, nullptr);
+	ASSERT_NE(TargetPackage, nullptr);
+	auto* Alias = AliasPackage->FindTopLevelAsset(FName("DeleteRedirectOld"));
+	auto* Target = TargetPackage->FindTopLevelAsset(FName("DeleteRedirectFinal"));
+	ASSERT_NE(Alias, nullptr);
+	ASSERT_NE(Target, nullptr);
+	{
+		FAssetDeleteModel AliasOnly(std::array{Alias});
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(AliasOnly));
+		EXPECT_TRUE(AliasOnly.CanDelete());
+	}
+	{
+		FAssetDeleteModel TargetOnly(std::array{Target});
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(TargetOnly));
+		EXPECT_FALSE(TargetOnly.CanDelete());
+	}
+	FAssetDeleteModel Both(std::array{Alias, Target});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Both));
+	ASSERT_TRUE(Both.DoDelete());
 	EXPECT_EQ(FindPackageExact(OldPath), nullptr);
 	EXPECT_EQ(FindPackageExact(FinalPath), nullptr);
-}
-
-TEST_F(FContentBrowserModelTests, DestructiveDeletionRevalidatesConfirmedBytes)
-{
-	const std::filesystem::path Folder = Root / "Content/ConflictFolder";
-	const std::filesystem::path SourceFile = Folder / "source.txt";
-	std::filesystem::create_directories(Folder);
-	{
-		std::ofstream File(SourceFile);
-		File << "source";
-	}
-	const auto ConfirmedWriteTime = std::filesystem::last_write_time(SourceFile);
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "ConflictFolder",
-		.PhysicalPath = Folder.generic_string()};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	{
-		std::ofstream File(SourceFile, std::ios::trunc);
-		File << "change";
-	}
-	std::filesystem::last_write_time(SourceFile, ConfirmedWriteTime);
-	EXPECT_FALSE(DeletionModel->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(SourceFile));
-}
-
-TEST_F(FContentBrowserModelTests, DeletionModelRejectsSameSizeTimestampPreservingRewrite)
-{
-	const std::filesystem::path FilePath = Root / "Content/rewrite.txt";
-	{
-		std::ofstream File(FilePath);
-		File << "source";
-	}
-	const auto ConfirmedWriteTime = std::filesystem::last_write_time(FilePath);
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "rewrite.txt",
-		.PhysicalPath = FilePath.generic_string(),
-		.Extension = ".txt"};
-	FDeletionModelPtr DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->CanDelete());
-	{
-		std::ofstream File(FilePath, std::ios::trunc);
-		File << "change";
-	}
-	std::filesystem::last_write_time(FilePath, ConfirmedWriteTime);
-	auto ConfirmedModel = DeletionModel;
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(FilePath));
-	ASSERT_NE(ConfirmedModel, nullptr);
-	EXPECT_EQ(ConfirmedModel, DeletionModel);
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	ConfirmedModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	auto RetiredConfirmation = DeletionModel;
-	EXPECT_FALSE(RetiredConfirmation->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(FilePath));
-	EXPECT_TRUE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(FilePath));
-}
-
-TEST_F(FContentBrowserModelTests, DeletionRejectsNewUnconfirmedDescendant)
-{
-	const std::filesystem::path Folder = Root / "Content/StagedRewrite";
-	const std::filesystem::path SourceFile = Folder / "source.txt";
-	std::filesystem::create_directories(Folder);
-	{
-		std::ofstream File(SourceFile);
-		File << "source";
-	}
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::Folder,
-		.Name = "StagedRewrite",
-		.PhysicalPath = Folder.generic_string()};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	const std::filesystem::path Unexpected = Folder / "unexpected.txt";
-	{
-		std::ofstream File(Unexpected);
-		File << "new";
-	}
-	EXPECT_FALSE(DeletionModel->Delete().IsComplete());
-	EXPECT_TRUE(std::filesystem::exists(SourceFile));
-	EXPECT_TRUE(std::filesystem::exists(Unexpected));
-}
-
-TEST_F(FContentBrowserModelTests, CompletedDeletionLeavesNoRecoveryArtifact)
-{
-	const std::filesystem::path FilePath = Root / "Content/evicted.txt";
-	{
-		std::ofstream File(FilePath);
-		File << "evict me";
-	}
-	FDeletionFixture Operations({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Operations);
-	const FContentBrowserItem Item{
-		.Kind = EContentBrowserItemKind::File,
-		.Name = "evicted.txt",
-		.PhysicalPath = FilePath.generic_string(),
-		.Extension = ".txt"};
-	auto DeletionModel = Operations.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(FilePath));
-	EXPECT_FALSE(std::filesystem::exists(Root / "Undo"));
 }
 
 TEST_F(FContentBrowserModelTests, DeletionProjectionFailureRetainsStructuredCommittedState)
@@ -3025,8 +2689,9 @@ TEST_F(FContentBrowserModelTests, DeletionProjectionFailureRetainsStructuredComm
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	const auto Physical = TestPhysicalPath(*(FindPackageExact(Path)));
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	int Calls = 0;
 	const FAssetDeletionCommit Commit{.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> {
 		++Calls;
@@ -3036,15 +2701,15 @@ TEST_F(FContentBrowserModelTests, DeletionProjectionFailureRetainsStructuredComm
 		EXPECT_TRUE(Refresh);
 		return {};
 	}};
-	const auto Result = Operation.Delete(Commit);
+	const auto Result = Packages.DeletePackages(Commit);
 	EXPECT_FALSE(Result);
 	EXPECT_TRUE(Result.bRegistryUpdatePending);
-	EXPECT_NE(std::ranges::find(Operation.GetAffectedFiles(), std::filesystem::path(Physical)), Operation.GetAffectedFiles().end());
-	const auto Retry = Operation.Delete(Commit);
+	EXPECT_NE(std::ranges::find(Packages.AffectedFiles, std::filesystem::path(Physical)), Packages.AffectedFiles.end());
+	const auto Retry = Packages.DeletePackages(Commit);
 	ASSERT_TRUE(Retry.Error);
 	EXPECT_TRUE(Retry.Error->Is(AssetWriteErrors::StaleData));
 	EXPECT_FALSE(Retry.bRegistryUpdatePending);
-	EXPECT_FALSE(Operation.GetAffectedFiles().empty());
+	EXPECT_FALSE(Packages.AffectedFiles.empty());
 	EXPECT_EQ(Calls, 1);
 }
 
@@ -3104,171 +2769,18 @@ TEST_F(FContentBrowserModelTests, DeletionReconfirmsChangedDirtySelectionThenAll
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset,
-		.Name = "DirtyConfirmation", .PhysicalPath = TestPhysicalPath(*(FindPackageExact(Path)))};
-	FDeletionFixture Service;
-	Observe(Service);
-	auto ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	auto Original = ConfirmedModel;
-	Material->GetPackage()->MarkDirty();
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_EQ(ConfirmedModel, Original);
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	Original.reset();
-	ConfirmedModel.reset();
-	ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	EXPECT_TRUE(std::filesystem::exists(TestPhysicalPath(Item)));
-	// A fresh confirmation permits explicit loss of selected unsaved changes.
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	EXPECT_TRUE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	EXPECT_FALSE(std::filesystem::exists(TestPhysicalPath(Item)));
-}
-
-#ifdef _WIN32
-TEST_F(FContentBrowserModelTests, DeletionReadFailureRequiresFreshModelAndRevalidatesRetry)
-{
-	const auto File = Root / "Content/locked-confirmation.txt";
-	std::ofstream(File) << "before";
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::File,
-		.Name = "locked-confirmation.txt", .PhysicalPath = File.generic_string()};
-	FDeletionFixture Service;
-	Observe(Service);
-	auto ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	const auto Original = ConfirmedModel;
+	const std::array<DObject*, 1> Selection{Material};
 	{
-		struct FReadGuard
-		{
-			HANDLE Handle;
-			~FReadGuard() { if (Handle != INVALID_HANDLE_VALUE) CloseHandle(Handle); }
-		} Guard{CreateFileW(File.c_str(), GENERIC_READ, FILE_SHARE_DELETE,
-			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-		ASSERT_NE(Guard.Handle, INVALID_HANDLE_VALUE);
-		EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-		EXPECT_EQ(ConfirmedModel, Original);
-		EXPECT_FALSE(OperationError.empty());
-		EXPECT_TRUE(OperationWarning.empty());
-		EXPECT_TRUE(std::filesystem::exists(File));
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		Material->GetPackage()->MarkDirty();
+		EXPECT_FALSE(Model.DoDelete());
 	}
-	// A retained confirmation is not permission to skip validation on retry.
-	std::ofstream(File, std::ios::trunc) << "changed";
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	ASSERT_TRUE(ConfirmedModel);
-	EXPECT_EQ(ConfirmedModel, Original);
-	EXPECT_FALSE(ConfirmedModel->CanDelete());
-	ConfirmedModel = Service.CreateModel(std::span{&Item, 1});
-	EXPECT_TRUE(std::filesystem::exists(File));
-	EXPECT_TRUE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(File));
-}
-#endif
-
-TEST_F(FContentBrowserModelTests, AssetDeletionModelRetainsPartialFactsAndRequiresFreshAnalysis)
-{
-	InitializeDObjectSystem();
-	std::vector<FContentBrowserItem> Items;
-	std::vector<FPackagePath> Packages;
-	for (const auto* Name : {"FirstRecovery", "SecondRecovery"})
-	{
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/ContentBrowserTests/") + Name, Path));
-		DMaterial* Material = nullptr;
-		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-		ASSERT_TRUE(SavePackage(Material->GetPackage()));
-		Packages.push_back(Path);
-		Items.push_back({.Kind = EContentBrowserItemKind::Asset, .Name = Name,
-			.PhysicalPath = TestPhysicalPath(*(FindPackageExact(Path)))});
-	}
-	int Publications = 0;
-	FDeletionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = Batch; ++Publications; }});
-	Observe(Service);
-	auto ConfirmedModel = Service.CreateModel(Items);
-	ASSERT_TRUE(ConfirmedModel->CanDelete());
-	int Calls = 0;
-	const auto First = ConfirmedModel->Delete({.RemoveEntry = [&](const auto& Path) {
-		if (++Calls == 2) return std::make_error_code(std::errc::io_error);
-		std::error_code Error;
-		Durin::Testing::RemoveTestWorkDirectory(Path, Error);
-		return Error;
-	}});
-	EXPECT_FALSE(First.IsComplete());
-
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_EQ(Publications, 1);
-	EXPECT_FALSE(ConfirmedModel->Delete().IsComplete());
-	EXPECT_EQ(Calls, 2);
-	EXPECT_FALSE(std::filesystem::exists(TestPhysicalPath(Items.front())));
-	EXPECT_TRUE(std::filesystem::exists(TestPhysicalPath(Items.back())));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::Incremental));
-	auto Fresh = Service.CreateModel(std::span{&Items.back(), 1});
-	ASSERT_TRUE(Fresh->CanDelete());
-	ASSERT_TRUE(Fresh->Delete().IsComplete());
-	EXPECT_EQ(Publications, 2);
-	for (const auto& Item : Items) EXPECT_FALSE(std::filesystem::exists(TestPhysicalPath(Item)));
-}
-
-TEST_F(FContentBrowserModelTests, StaleDeletionModelRequiresFreshAnalysis)
-{
-	const auto Folder = Root / "Content/confirmation";
-	std::filesystem::create_directories(Folder);
-	std::ofstream(Folder / "before.txt") << "before";
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Folder,
-		.Name = "confirmation", .PhysicalPath = Folder.generic_string()};
-	FDeletionFixture Service;
-	Observe(Service);
-	auto Original = Service.CreateModel(std::span{&Item, 1});
-	EXPECT_EQ(Original->Summary.FileCount, 1u);
-	std::ofstream(Folder / "after.txt") << "after";
-	EXPECT_FALSE(Original->GetModel().DoDelete());
-	EXPECT_TRUE(Original->GetEffects().bStopped);
-	EXPECT_EQ(Original->GetModel().GetDeletedObjectCount(), 0);
-	EXPECT_FALSE(Original->CanDelete());
-	EXPECT_EQ(Original->Summary.FileCount, 1u);
-	EXPECT_TRUE(std::filesystem::exists(Folder));
-	auto Fresh = Service.CreateModel(std::span{&Item, 1});
-	EXPECT_EQ(Fresh->Summary.FileCount, 2u);
-	EXPECT_FALSE(Original->GetModel().DoDelete());
-	EXPECT_TRUE(Fresh->GetModel().DoDelete());
-	EXPECT_TRUE(Fresh->GetEffects().IsComplete());
-	EXPECT_FALSE(Fresh->CanDelete());
-	EXPECT_FALSE(Fresh->GetModel().DoDelete());
-	EXPECT_TRUE(Fresh->GetEffects().IsComplete());
-}
-
-TEST_F(FContentBrowserModelTests, ServicePublishesProjectionPendingWithoutRepeatingPhysicalDelete)
-{
-	InitializeDObjectSystem();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ServiceProjection", Path));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::Asset,
-		.Name = "ServiceProjection", .PhysicalPath = TestPhysicalPath(*(FindPackageExact(Path)))};
-	int Publications = 0;
-	FDeletionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = Batch; ++Publications; }});
-	Observe(Service);
-	auto DeletionModel = Service.CreateModel(std::span{&Item, 1});
-	int Calls = 0;
-	const auto Result = DeletionModel->Delete({.RemoveEntry = [&](const auto& Physical) {
-		++Calls;
-		std::error_code Error;
-		Durin::Testing::RemoveTestWorkDirectory(Physical, Error);
-		EXPECT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::Incremental));
-		return Error;
-	}});
-
-	EXPECT_TRUE(Result.HasCommittedEffects());
-	EXPECT_TRUE(ObservedChanges.bFullRefresh);
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	EXPECT_TRUE(OperationError.empty());
-	EXPECT_NE(OperationWarning.find("Registry reconcile is required."), std::string::npos);
-	EXPECT_EQ(Publications, 1);
-	EXPECT_FALSE(DeletionModel->Delete().IsComplete());
-	EXPECT_EQ(Calls, 1);
-	EXPECT_EQ(Publications, 1);
+	FAssetDeleteModel Retry(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Retry));
+	ASSERT_TRUE(Retry.DoDelete());
+	EXPECT_EQ(FindPackageExact(Path), nullptr);
 }
 
 TEST_F(FContentBrowserModelTests, ServiceDoesNotPublishOrChangeIdentityMoves)
@@ -4719,31 +4231,6 @@ TEST_F(FContentBrowserModelTests, SourceImagePreviewUsesProviderAttributesRather
 	EXPECT_EQ(References.Find(Item.GetItemKey()).State, EAssetThumbnailState::Pending);
 }
 
-TEST_F(FContentBrowserModelTests, DeleteRetainsIndependentCommitsAndRetriesOnlySurvivors)
-{
-	const std::array Paths{Root / "Content/delete-a.txt", Root / "Content/delete-b.txt", Root / "Content/delete-c.txt"};
-	std::vector<FContentBrowserItem> Items;
-	for (const auto& Path : Paths) { std::ofstream(Path) << "confirmed bytes"; Items.push_back({.Kind = EContentBrowserItemKind::File, .PhysicalPath = Path.generic_string()}); }
-	FDeletionFixture Operation;
-	auto DeletionModel = Operation.CreateModel(Items);
-	ASSERT_TRUE(DeletionModel && DeletionModel->CanDelete());
-	const auto Result = DeletionModel->Delete({.RemoveEntry = [&](const auto& Path) {
-		if (Path == Paths[1]) return std::make_error_code(std::errc::permission_denied);
-		std::error_code Error; std::filesystem::remove(Path, Error); return Error;
-	}});
-	EXPECT_EQ(ContentStorage::EFileDeletionStatus::Partial, Result.GetStatus());
-	EXPECT_FALSE(Result.bStopped);
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	EXPECT_FALSE(std::filesystem::exists(Paths[0]));
-	EXPECT_TRUE(std::filesystem::exists(Paths[1]));
-	EXPECT_FALSE(std::filesystem::exists(Paths[2]));
-	EXPECT_FALSE(DeletionModel->Delete().IsComplete());
-	auto Retry = Operation.CreateModel(std::span{&Items[1], 1});
-	EXPECT_TRUE(Retry->Delete().IsComplete());
-	EXPECT_FALSE(std::filesystem::exists(Paths[1]));
-}
-
-
 TEST_F(FContentBrowserModelTests, DeletionPreservesObservedEffectsAndRejectsFalseCompletion)
 {
 	InitializeDObjectSystem();
@@ -4755,10 +4242,11 @@ TEST_F(FContentBrowserModelTests, DeletionPreservesObservedEffectsAndRejectsFals
 		DMaterial* Material = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 		ASSERT_TRUE(SavePackage(Material->GetPackage()));
-		FAssetDeletionOperation Operation;
-		ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
-		const auto File = TestPhysicalPath(Operation.GetEntries().front().RegistryEntry);
-		const auto Report = Operation.Delete({.Delete = [&](auto& Affected) -> std::expected<void, UnifiedError::FError> {
+		FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+		auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+		ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
+		const auto File = TestPhysicalPath(Packages.Entries.front().RegistryEntry);
+		const auto Report = Packages.DeletePackages({.Delete = [&](auto& Affected) -> std::expected<void, UnifiedError::FError> {
 			if (Case == 1) return {};
 			if (bUncertain) Affected.push_back(File);
 			return std::unexpected(Durin::UnifiedError::FError{{"TestDeletion", "Rejected"}});
@@ -4767,74 +4255,10 @@ TEST_F(FContentBrowserModelTests, DeletionPreservesObservedEffectsAndRejectsFals
 		ASSERT_TRUE(Report.Error);
 		EXPECT_TRUE(Case == 1 ? Report.Error->Is(AssetWriteErrors::StaleData) : Report.Error->Is({"TestDeletion", "Rejected"}));
 		EXPECT_FALSE(Report.bRegistryUpdatePending);
-		EXPECT_EQ(Operation.GetAffectedFiles().empty(), !bUncertain);
+		EXPECT_EQ(Packages.AffectedFiles.empty(), !bUncertain);
 		EXPECT_TRUE(std::filesystem::exists(File));
 		EXPECT_EQ(IsAssetRegistryProjectionFenced(Path), bUncertain);
 	}
-}
-
-TEST_F(FContentBrowserModelTests, StoppedDeletionRetainsFirstNativeFailureAndUnattemptedFiles)
-{
-	const std::array Paths{Root / "Content/failure-a.txt", Root / "Content/failure-b.txt", Root / "Content/failure-c.txt"};
-	std::vector<FContentBrowserItem> Items;
-	for (const auto& Path : Paths) { std::ofstream(Path) << "confirmed"; Items.push_back({.Kind = EContentBrowserItemKind::File, .PhysicalPath = Path.generic_string()}); }
-	FDeletionFixture Operation;
-	std::vector<std::string> Diagnostics;
-	Operation.SetDiagnosticSink([&](ELogLevel, std::string_view Message) { Diagnostics.emplace_back(Message); });
-	auto DeletionModel = Operation.CreateModel(Items);
-	ASSERT_TRUE(DeletionModel && DeletionModel->CanDelete());
-	bool Attempted = false;
-	const auto Result = DeletionModel->Delete({.RemoveEntry = [&](const auto&) {
-		Attempted = true;
-		return std::make_error_code(std::errc::permission_denied);
-	}, .CanExecuteEffect = [&] { return !Attempted; }});
-	EXPECT_TRUE(Result.bStopped);
-	EXPECT_FALSE(Result.bCancelled);
-	EXPECT_FALSE(Result.HasCommittedEffects());
-	ASSERT_EQ(Result.Effects.size(), 3u);
-	EXPECT_EQ(Result.Effects[0].Status, ContentStorage::EFileDeletionEffectStatus::Failed);
-	EXPECT_EQ(Result.Effects[1].Status, ContentStorage::EFileDeletionEffectStatus::Unattempted);
-	EXPECT_EQ(Result.Effects[2].Status, ContentStorage::EFileDeletionEffectStatus::Unattempted);
-	EXPECT_TRUE(std::ranges::any_of(Diagnostics, [&](const auto& Text) { return Text.contains("File::IoError") && Text.contains(Paths[0].generic_string()) && Text.contains("remove"); }));
-	EXPECT_FALSE(std::ranges::any_of(Diagnostics, [](const auto& Text) { return Text.contains("AssetWrite::Cancelled"); }));
-	for (const auto& Path : Paths) EXPECT_TRUE(std::filesystem::exists(Path));
-}
-
-TEST_F(FContentBrowserModelTests, CancellationBeforeFirstDeletionLeavesEveryFileUnattempted)
-{
-	const auto Path = Root / "Content/cancel-before.txt";
-	std::ofstream(Path) << "confirmed";
-	const FContentBrowserItem Item{.Kind = EContentBrowserItemKind::File, .PhysicalPath = Path.generic_string()};
-	FDeletionFixture Operation;
-	auto DeletionModel = Operation.CreateModel(std::span{&Item, 1});
-	ASSERT_TRUE(DeletionModel && DeletionModel->CanDelete());
-	int Removes = 0;
-	const auto Result = DeletionModel->Delete({.RemoveEntry = [&](const auto&) { ++Removes; return std::error_code{}; }, .ShouldCancel = [] { return true; }});
-	EXPECT_TRUE(Result.bCancelled);
-	EXPECT_FALSE(Result.HasCommittedEffects());
-	EXPECT_EQ(Removes, 0);
-	EXPECT_TRUE(std::filesystem::exists(Path));
-	ASSERT_EQ(Result.Effects.size(), 1u);
-	EXPECT_EQ(Result.Effects[0].Status, ContentStorage::EFileDeletionEffectStatus::Unattempted);
-}
-TEST_F(FContentBrowserModelTests, DeleteCancellationRetainsCommitAndMarksRemainderUnattempted)
-{
-	const std::array Paths{Root / "Content/cancel-a.txt", Root / "Content/cancel-b.txt", Root / "Content/cancel-c.txt"};
-	std::vector<FContentBrowserItem> Items;
-	for (const auto& Path : Paths) { std::ofstream(Path) << "confirmed bytes"; Items.push_back({.Kind = EContentBrowserItemKind::File, .PhysicalPath = Path.generic_string()}); }
-	FDeletionFixture Operation;
-	auto DeletionModel = Operation.CreateModel(Items);
-	bool Cancelled = false;
-	const auto Result = DeletionModel->Delete({.RemoveEntry = [&](const auto& Path) {
-		std::error_code Error; std::filesystem::remove(Path, Error); Cancelled = true; return Error;
-	}, .ShouldCancel = [&] { return Cancelled; }});
-	EXPECT_TRUE(Result.bCancelled);
-	EXPECT_TRUE(Result.HasCommittedEffects());
-	EXPECT_EQ(ContentStorage::EFileDeletionStatus::Cancelled, Result.GetStatus());
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	EXPECT_FALSE(std::filesystem::exists(Paths[0]));
-	EXPECT_TRUE(std::filesystem::exists(Paths[1]));
-	EXPECT_TRUE(std::filesystem::exists(Paths[2]));
 }
 
 TEST_F(FContentBrowserModelTests, RejectedFileValidationNeedsNoDiagnosticAndNeverDeletes)
@@ -4846,56 +4270,16 @@ TEST_F(FContentBrowserModelTests, RejectedFileValidationNeedsNoDiagnosticAndNeve
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	const auto File = TestPhysicalPath(*FindPackageExact(Path));
-	FAssetDeletionOperation Operation;
-	ASSERT_TRUE(PrepareAssetDeletionWithEditorPolicy({.AssetPaths = {Path}}, Operation));
+	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
+	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	uint32 Deletes = 0;
-	const auto Deletion = Operation.Delete({
+	const auto Deletion = Packages.DeletePackages({
 		.Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> { ++Deletes; return {}; },
 		.ValidateFiles = [](FAssetDeletionFileIdentities&, std::optional<UnifiedError::FError>*) { return false; }});
 	EXPECT_EQ(Deletes, 0u);
 	EXPECT_TRUE(std::filesystem::exists(File));
 	EXPECT_TRUE(Deletion.Error.has_value());
-}
-
-TEST_F(FContentBrowserModelTests, DeletionReportsEachFailureAndAllowsModelCreationFromFeedback)
-{
-	const std::array Paths{Root / "Content/delete-a.txt", Root / "Content/delete-b.txt", Root / "Content/delete-c.txt"};
-	std::vector<FContentBrowserItem> Items;
-	for (const auto& Path : Paths) { std::ofstream(Path) << "bytes"; Items.push_back({.Kind = EContentBrowserItemKind::File, .PhysicalPath = Path.generic_string()}); }
-	std::vector<std::string> Errors;
-	int Notifications = 0;
-	FDeletionFixture Operation({.NotifyContentMutation = [&](FContentChangeBatch Batch) {
-		++Notifications;
-		EXPECT_EQ(1u, Batch.Changes.size());
-	}});
-	FDeletionModelPtr Next;
-	Operation.SetDiagnosticSink([&](ELogLevel Level, std::string_view Text) {
-		if (Level < ELogLevel::Error) return;
-		Errors.emplace_back(Text);
-		if (!Next) Next = Operation.CreateModel(std::span{Items.data(), 1});
-	});
-	auto DeletionModel = Operation.CreateModel(Items);
-	ASSERT_TRUE(DeletionModel && DeletionModel->CanDelete());
-	EXPECT_TRUE(DeletionModel->Delete({.RemoveEntry = [&](const auto& Path) {
-		if (Path != Paths[2]) return std::make_error_code(std::errc::permission_denied);
-		std::error_code Error; std::filesystem::remove(Path, Error); return Error;
-	}}).HasCommittedEffects());
-	EXPECT_FALSE(DeletionModel->CanDelete());
-	ASSERT_EQ(3u, Errors.size());
-	EXPECT_NE(std::string::npos, Errors[0].find(Paths[0].generic_string()));
-	EXPECT_NE(std::string::npos, Errors[1].find(Paths[1].generic_string()));
-	EXPECT_TRUE(Errors[2].contains("File::IoError"));
-	EXPECT_TRUE(Errors[2].contains(Paths[0].generic_string()));
-	EXPECT_TRUE(Errors[2].contains(Paths[1].generic_string()));
-	EXPECT_EQ(1, Notifications);
-	EXPECT_TRUE(std::filesystem::exists(Paths[0]));
-	EXPECT_TRUE(std::filesystem::exists(Paths[1]));
-	EXPECT_FALSE(std::filesystem::exists(Paths[2]));
-	ASSERT_TRUE(Next && Next->CanDelete());
-	EXPECT_TRUE(Next->Delete().HasCommittedEffects());
-	EXPECT_FALSE(Next->CanDelete());
-	EXPECT_FALSE(std::filesystem::exists(Paths[0]));
-	EXPECT_EQ(2, Notifications);
 }
 
 TEST_F(FContentBrowserModelTests, DuplicateDoesNotSaveAndPublishesDirtyOutput)
@@ -5401,10 +4785,10 @@ TEST_F(FContentBrowserModelTests, ObjectToolsCancellationAndPromptReentryCannotE
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
 	struct FReset { ~FReset() { ObjectTools::SetDeletePrompt({}); } } Reset;
-	ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return false; });
+	ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return false; });
 	EXPECT_EQ(ObjectTools::DeleteObjects(Selection), 0);
 	EXPECT_TRUE(IsValid(Object));
-	ObjectTools::SetDeletePrompt([&](auto&, auto, auto) {
+	ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
 		EXPECT_EQ(ObjectTools::DeleteObjects(Selection, false), 0);
 		return true;
 	});
@@ -5425,11 +4809,11 @@ TEST_F(FContentBrowserModelTests, DeleteAssetsSharesObjectOrchestrationAndRetain
 	std::vector<FAssetData> Selection{*Entry.Asset};
 	struct FReset { ~FReset() { ObjectTools::SetDeletePrompt({}); } } Reset;
 	int Prompts = 0;
-	ObjectTools::SetDeletePrompt([&](auto& Model, auto, auto) {
+	ObjectTools::SetDeletePrompt([&](auto* Model, auto, auto) {
 		++Prompts;
-		EXPECT_EQ(Model.GetState(), FAssetDeleteModel::EState::Finished);
-		EXPECT_EQ(Model.GetPendingDeletedAssets().size(), 1u);
-		EXPECT_EQ(Model.GetPendingDeletedAssets().front()->GetObject(), Object);
+		EXPECT_EQ(Model->GetState(), FAssetDeleteModel::EState::Finished);
+		EXPECT_EQ(Model->GetPendingDeletedAssets().size(), 1u);
+		EXPECT_EQ(Model->GetPendingDeletedAssets().front()->GetObject(), Object);
 		Selection.clear();
 		EXPECT_EQ(ObjectTools::DeleteItems({.ObjectsToDelete = {Sibling}, .bShowConfirmation = false}).ObjectsDeleted, 0);
 		return true;
@@ -5454,8 +4838,9 @@ TEST_F(FContentBrowserModelTests, DeleteItemsReportsObjectsAndFoldersSeparatelyF
 	std::ofstream(Root / "Content/MixedDelete/note.txt") << "ordinary";
 	const auto Result = ObjectTools::DeleteItems({.FoldersToDelete = {"/ContentBrowserTests/MixedDelete"}, .bShowConfirmation = false});
 	EXPECT_EQ(Result.ObjectsDeleted, 2);
-	EXPECT_EQ(Result.FoldersDeleted, 1);
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/MixedDelete"));
+	EXPECT_EQ(Result.FoldersDeleted, 0);
+	EXPECT_TRUE(std::filesystem::exists(Root / "Content/MixedDelete/note.txt"));
+	EXPECT_FALSE(std::filesystem::exists(Root / "Content/MixedDelete/Empty"));
 }
 
 TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnselectedSiblings)

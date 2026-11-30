@@ -88,9 +88,10 @@ namespace Durin::MainFrame
 				for (auto* Package : Packages) Message += "\n" + Package->GetPackagePath();
 				return ShowMessageDialog("Reload Packages", Message, false, GEditor && GEditor->GetCapabilities().bPresentWorkspace) == EMessageDialogResult::Yes;
 			});
-			ObjectTools::SetDeletePrompt([](FAssetDeleteModel& Model, std::span<const std::string> Files, ObjectTools::EAllowCancelDuringDelete AllowCancel) {
-				std::string Message = "Permanently delete the selected content? This cannot be undone.\n" + Model.GetProgressText();
-				for (const auto& Pending : Model.GetPendingDeletedAssets()) if (auto* Object = Pending->GetObject()) Message += "\n" + Object->GetObjectPath();
+			ObjectTools::SetDeletePrompt([](FAssetDeleteModel* Model, std::span<const std::string> Files, ObjectTools::EAllowCancelDuringDelete AllowCancel) {
+				std::string Message = "Permanently delete the selected content? This cannot be undone.";
+				if (Model) Message += "\n" + Model->GetProgressText();
+				if (Model) for (const auto& Pending : Model->GetPendingDeletedAssets()) if (auto* Object = Pending->GetObject()) Message += "\n" + Object->GetObjectPath();
 				for (const auto& File : Files) Message += "\n" + File;
 				return ShowMessageDialog("Delete Content", Message, AllowCancel == ObjectTools::EAllowCancelDuringDelete::AllowCancel,
 					GEditor && GEditor->GetCapabilities().bPresentWorkspace) == EMessageDialogResult::Yes;

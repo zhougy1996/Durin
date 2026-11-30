@@ -3,6 +3,10 @@
 #include "CoreMinimal.h"
 
 #include "Asset/AssetWriteErrors.h"
+#include "Asset/MutationExtensions.h"
+#include "AssetRegistry/References.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
 
 #include "AssetToolsAPI.h"
 #include "Misc/FeedbackContext.h"
@@ -95,44 +99,5 @@ namespace Durin
 		std::vector<std::filesystem::path> PhysicalRoots;
 		std::vector<const FStrongObjectPtr*> RetainedOwners;
 	};
-
-	class FAssetDeletionOperation;
-	ASSETTOOLS_API auto PrepareAssetDeletionWithEditorPolicy(const FAssetDeletionRequest&,
-		FAssetDeletionOperation&, FFeedbackContext* = nullptr) -> bool;
-
-	// Owns one confirmed irreversible editor deletion, including policy and execution state.
-	class FAssetDeletionOperation
-	{
-	public:
-		ASSETTOOLS_API FAssetDeletionOperation();
-		ASSETTOOLS_API ~FAssetDeletionOperation();
-		FAssetDeletionOperation(const FAssetDeletionOperation&) = delete;
-		auto operator=(const FAssetDeletionOperation&) -> FAssetDeletionOperation& = delete;
-		ASSETTOOLS_API FAssetDeletionOperation(FAssetDeletionOperation&&) noexcept;
-		ASSETTOOLS_API auto operator=(FAssetDeletionOperation&&) noexcept -> FAssetDeletionOperation&;
-		ASSETTOOLS_API auto GetRegistryRevision() const -> uint64;
-		ASSETTOOLS_API auto GetEntries() const -> std::span<const FAssetDeletionEntry>;
-		ASSETTOOLS_API auto GetWarnings() const -> std::span<const FAssetDeletionWarning>;
-		ASSETTOOLS_API auto GetBlockers() const -> std::span<const FAssetDeletionBlocker>;
-		// Checks the retained confirmation without preparing another plan or authorizing I/O.
-		// Optional diagnostics describe rejection, never write effects.
-		// Delete repeats this check at execution; a successful query is not a lease.
-		ASSETTOOLS_API auto Validate(std::optional<UnifiedError::FError>* OutError = nullptr) const -> bool;
-		// Rejects empty, moved-from, blocked, stale, and completed operations before I/O.
-		// The destructive callback runs once; failure reports partial effects with fenced paths.
-		ASSETTOOLS_API auto Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult;
-		// Rejected repeated execution preserves the file ledger.
-		ASSETTOOLS_API auto GetAffectedFiles() const -> std::span<const std::filesystem::path>;
-		ASSETTOOLS_API auto GetFileIdentities() const -> const FAssetDeletionFileIdentities&;
-
-	private:
-		struct FState;
-		std::unique_ptr<FState> State;
-
-		friend ASSETTOOLS_API auto PrepareAssetDeletionWithEditorPolicy(
-			const FAssetDeletionRequest& Request,
-			FAssetDeletionOperation& OutOperation, FFeedbackContext* Warn) -> bool;
-	};
-
 
 }

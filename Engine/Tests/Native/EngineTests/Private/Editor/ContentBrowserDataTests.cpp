@@ -207,7 +207,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
-			ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
+			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 			OwnScheduler = !IsTaskSchedulerRunning();
 			if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 			if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
@@ -517,6 +517,9 @@ namespace
 			EXPECT_FALSE(Source->CanCopyItem(Item, "/ProviderTests/Target", &Error)); EXPECT_FALSE(Error.empty());
 			EXPECT_FALSE(Source->CanMoveItem(Item, "/ProviderTests/Target", &Error)); EXPECT_FALSE(Error.empty());
 			EXPECT_FALSE(Source->CanRenameItem(Item, std::nullopt, &Error)); EXPECT_FALSE(Error.empty());
+			EXPECT_FALSE(Source->CanDeleteItem(Item, &Error)); EXPECT_FALSE(Error.empty());
+			EXPECT_FALSE(Source->DeleteItem(Item));
+			EXPECT_TRUE(std::filesystem::exists(Root / Name));
 		}
 		EXPECT_TRUE(Source->CanCopyItem(File(), "/ProviderTests/Target"));
 	}
@@ -694,13 +697,67 @@ namespace
 		ASSERT_NE(nullptr, Owner);
 		const std::array Items{Item};
 		EXPECT_FALSE(Data->BulkDeleteItems({}));
-		ObjectTools::SetDeletePrompt([&](auto&, auto, auto) { std::ofstream(Root / "source.txt", std::ios::app) << "changed"; return true; });
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return false; });
+		EXPECT_FALSE(Owner->BulkDeleteItems(Items));
+		ASSERT_TRUE(std::filesystem::exists(Root / "source.txt"));
+		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
+			const auto Path = Root / "source.txt";
+			const auto Time = std::filesystem::last_write_time(Path);
+			std::ofstream(Path, std::ios::trunc) << "modified";
+			std::filesystem::last_write_time(Path, Time);
+			return true;
+		});
 		EXPECT_FALSE(Data->BulkDeleteItems(Items));
 		EXPECT_TRUE(std::filesystem::exists(Root / "source.txt"));
-		ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 		EXPECT_TRUE(Data->BulkDeleteItems(Items));
 		EXPECT_FALSE(std::filesystem::exists(Root / "source.txt"));
 	}
+#ifdef _WIN32
+	TEST_F(FContentBrowserDataTests, FileDeleteRechecksReadAccessAfterConfirmation)
+	{
+		const auto Item = File();
+		auto* Source = Item.GetOwnerDataSource();
+		ASSERT_NE(Source, nullptr);
+		const auto Path = Root / "source.txt";
+		HANDLE Lock = INVALID_HANDLE_VALUE;
+		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
+			Lock = CreateFileW(Path.c_str(), GENERIC_READ, FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			return Lock != INVALID_HANDLE_VALUE;
+		});
+		EXPECT_FALSE(Source->DeleteItem(Item));
+		ASSERT_NE(Lock, INVALID_HANDLE_VALUE);
+		CloseHandle(Lock);
+		ASSERT_TRUE(std::filesystem::exists(Path));
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
+		EXPECT_TRUE(Source->DeleteItem(Item));
+		EXPECT_FALSE(std::filesystem::exists(Path));
+	}
+#endif
+
+	TEST_F(FContentBrowserDataTests, FileDeleteCommitsUnchangedPeersAndRetriesTheSurvivor)
+	{
+		std::ofstream(Root / "unchanged.txt") << "peer";
+		const auto Rows = Enumerate();
+		const auto Peer = std::ranges::find(Rows, "/ProviderTests/unchanged.txt", &FContentBrowserItem::GetVirtualPath);
+		ASSERT_NE(Peer, Rows.end());
+		const auto Survivor = File();
+		const std::array Selection{Survivor, Peer->InternalItems.front()};
+		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
+			std::ofstream(Root / "source.txt", std::ios::app) << "changed";
+			return true;
+		});
+		auto* Source = Survivor.GetOwnerDataSource();
+		ASSERT_NE(Source, nullptr);
+		EXPECT_TRUE(Source->BulkDeleteItems(Selection));
+		EXPECT_FALSE(std::filesystem::exists(Root / "unchanged.txt"));
+		ASSERT_TRUE(std::filesystem::exists(Root / "source.txt"));
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
+		EXPECT_TRUE(Source->DeleteItem(Survivor));
+		EXPECT_FALSE(std::filesystem::exists(Root / "source.txt"));
+	}
+
 	TEST_F(FContentBrowserDataTests, ShutdownRejectsDirectProviderOperations)
 	{
 		auto Item = File();
@@ -1118,27 +1175,40 @@ namespace
 		EXPECT_FALSE(std::filesystem::exists(Root / "a.txt"));
 		EXPECT_TRUE(std::filesystem::exists(Root / "b.txt"));
 	}
-	TEST_F(FContentBrowserDataTests, FileFolderDeletionRetainsPackagesForTheirAssetOwner)
+	TEST_F(FContentBrowserDataTests, FileSourceLeavesNonemptyFolderAndItsContentsIntact)
 	{
 		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Sub/Owned", Path));
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/FileOwnerFolder/Owned", Path));
 		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
 		ASSERT_NE(nullptr, Asset);
 		auto* AssetSource = Data->GetActiveDataSource(FName("Asset"));
 		FContentBrowserItem Description = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
 		const auto AssetData = AssetSource->BindItemData(*Description.GetPrimaryInternalItem());
 		ASSERT_TRUE(Data->BulkSaveItems(std::span{&AssetData, 1}, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
-		std::ofstream(Root / "Sub/note.txt") << "ordinary";
+		std::ofstream(Root / "FileOwnerFolder/note.txt") << "ordinary";
 		const auto Rows = Enumerate();
-		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/Sub"; });
+		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/FileOwnerFolder"; });
 		ASSERT_NE(Rows.end(), Folder);
 		const auto FileOwner = std::ranges::find_if(Folder->InternalItems, [](const auto& Item) { return Item.GetOwnerDataSource()->GetDataSourceName() == FName("File"); });
 		ASSERT_NE(Folder->InternalItems.end(), FileOwner);
 		auto* FileSource = FileOwner->GetOwnerDataSource();
 		const auto Result = FileSource->BulkDeleteItems(std::span{&*FileOwner, 1});
-		EXPECT_TRUE(Result);
-		EXPECT_FALSE(std::filesystem::exists(Root / "Sub/note.txt"));
-		EXPECT_FALSE(std::filesystem::exists(Root / "Sub/Owned.dasset"));
+		EXPECT_FALSE(Result);
+		EXPECT_TRUE(std::filesystem::exists(Root / "FileOwnerFolder/note.txt"));
+		EXPECT_TRUE(std::filesystem::exists(Root / "FileOwnerFolder/Owned.dasset"));
+	}
+	TEST_F(FContentBrowserDataTests, FileSourceDeletesSelectedEmptyFolderWithoutAssetModel)
+	{
+		std::filesystem::create_directory(Root / "EmptyDelete");
+		const auto Rows = Enumerate();
+		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/EmptyDelete"; });
+		ASSERT_NE(Folder, Rows.end());
+		const auto Items = Folder->GetInternalItems();
+		const auto FileItem = std::ranges::find_if(Items, [](const auto& Item) { return Item.GetOwnerDataSource()->GetDataSourceName() == FName("File"); });
+		ASSERT_NE(FileItem, Items.end());
+		ObjectTools::SetDeletePrompt([](auto* Model, auto Paths, auto) { return !Model && Paths.size() == 1; });
+		ASSERT_TRUE(FileItem->GetOwnerDataSource()->DeleteItem(*FileItem));
+		EXPECT_FALSE(std::filesystem::exists(Root / "EmptyDelete"));
 	}
 	TEST_F(FContentBrowserDataTests, NativeAssetAndFileBatchSharesOneCopyAndConfirmedDelete)
 	{
@@ -1452,7 +1522,7 @@ namespace
 		bool Allowed = true, Withdraw = true;
 		const auto Item = Source->BindItemData(*Description.GetPrimaryInternalItem(), {.CanMutateContent = [&] { return Allowed; }});
 		int Prompts = 0;
-		ObjectTools::SetDeletePrompt([&](auto&, auto, auto) {
+		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
 			++Prompts;
 			EXPECT_EQ(ObjectTools::DeleteObjects(std::array<DObject*, 1>{Peer}, false), 0);
 			if (Withdraw) Allowed = false;
@@ -1465,28 +1535,36 @@ namespace
 		EXPECT_EQ(Prompts, 2);
 		EXPECT_FALSE(IsValid(Object));
 		EXPECT_TRUE(IsValid(Peer));
-		ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 	}
 
-	TEST_F(FContentBrowserDataTests, MixedFolderDeleteCommitsPackagesFilesAndDirectoriesThroughTheirOwners)
+	TEST_F(FContentBrowserDataTests, MixedFolderDeletePreservesUnselectedFilesUntilExplicitlyDeleted)
 	{
 		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Sub/MixedDelete", Path));
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/MixedFolder/MixedDelete", Path));
 		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
 		ASSERT_NE(nullptr, Asset);
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		FContentBrowserItem Item = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
 		auto Handle = Source->BindItemData(*Item.GetPrimaryInternalItem());
 		ASSERT_TRUE(Data->BulkSaveItems(std::array{Handle}, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
-		std::ofstream(Root / "Sub/delete.txt") << "ordinary bytes";
+		std::ofstream(Root / "MixedFolder/delete.txt") << "ordinary bytes";
 		const auto Rows = Enumerate();
-		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/Sub"; });
+		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/MixedFolder"; });
 		ASSERT_NE(Folder, Rows.end());
 		ASSERT_EQ(2u, Folder->GetInternalItems().size());
 		const auto Result = Data->BulkDeleteItems(Folder->GetInternalItems());
 		ASSERT_TRUE(Result);
-		EXPECT_TRUE(Result);
-		EXPECT_FALSE(std::filesystem::exists(Root / "Sub"));
+		EXPECT_FALSE(std::filesystem::exists(Root / "MixedFolder/MixedDelete.dasset"));
+		ASSERT_TRUE(std::filesystem::exists(Root / "MixedFolder/delete.txt"));
+		FContentBrowserItem File;
+		Data->EnumerateItemsAtPath("/ProviderTests/MixedFolder/delete.txt", [&](FContentBrowserItem&& Row) { File = std::move(Row); return false; });
+		ASSERT_NE(File.GetPrimaryInternalItem(), nullptr);
+		const auto Items = Folder->GetInternalItems();
+		std::vector<FContentBrowserItemData> Selection(Items.begin(), Items.end());
+		Selection.push_back(*File.GetPrimaryInternalItem());
+		EXPECT_TRUE(Data->BulkDeleteItems(Selection));
+		EXPECT_FALSE(std::filesystem::exists(Root / "MixedFolder"));
 	}
 
 	TEST_F(FContentBrowserDataTests, EditorTicksServiceWithoutViewsAndQueriesNeverTickProviders)

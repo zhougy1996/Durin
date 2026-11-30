@@ -7,7 +7,9 @@
 #include "Data/ContentBrowserNativeTransfer.h"
 #include "ContentBrowserTransferHelpers.h"
 #include "Misc/StringHelper.h"
-#include "AssetTools/ContentDeletion.h"
+#include "AssetTools/DeleteItemsHost.h"
+#include "Misc/ContentPathInspection.h"
+#include "Misc/FileHelper.h"
 #include "AssetTools/AssetCompanionOwnership.h"
 
 #include "AssetRegistry/Catalog.h"
@@ -121,30 +123,28 @@ namespace Durin
 			if (!QueryAssetCompanionOwnership(Item.PhysicalPath, Ownership, &Failure))
 			{ if (Error) *Error = Failure ? Failure->ToString() : "Could not inspect file ownership."; return false; }
 			if (Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
-			{ if (Error) *Error = "Transfer or rename the owning package instead of its managed companion."; return false; }
+			{ if (Error) *Error = "This file belongs to an asset package. Select its owning asset."; return false; }
 			return true;
 		}
-		struct FDeletionSelection { ContentStorage::FContentMutationPolicy Policy; bool Assets, Files; };
-		auto GatherDeletion(const DContentBrowserDataSource& Source, std::span<const FContentBrowserItemData> Data, std::vector<FContentBrowserNativeItem>& Items) -> std::optional<FDeletionSelection>
+		auto CanDeleteNativeItem(const FContentBrowserNativeItem& Item, std::string* Error) -> bool
 		{
-			std::vector<std::shared_ptr<const FContentBrowserOperationContext>> Policies;
-			bool Assets = false, Files = false;
-			for (const auto& Entry : Data)
+			const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(Item.PhysicalPath);
+			std::filesystem::path Reparse;
+			std::error_code Ec;
+			if (!Mount || !Mount.Mount->bContentWritable || ContentStorage::AreSamePath(Item.PhysicalPath, Mount.Mount->GetContentDir().generic_string())
+				|| ContentStorage::FindReparsePointInPath(Mount.Mount->GetContentDir(), Item.PhysicalPath, Reparse, Ec) || Ec)
 			{
-				auto* Owner = Entry.GetOwnerDataSource();
-				const auto P = Owner == &Source ? Payload(*Owner, Entry) : std::optional<FNativePayloadView>{};
-				if (!P) return {};
-				Assets |= P->Item.Kind == EContentBrowserItemKind::Folder;
-				Files |= true;
-				Policies.push_back(P->Host);
-				if (std::ranges::none_of(Items, [&](const auto& Item) { return std::filesystem::path(Item.PhysicalPath).lexically_normal() == std::filesystem::path(P->Item.PhysicalPath).lexically_normal(); })) Items.push_back(P->Item);
+				if (Error) *Error = "Deletion requires a path inside a writable content mount without reparse points.";
+				return false;
 			}
-			if (Policies.empty()) return {};
-			auto Host = *Policies.front();
-			Host.CanMutateContent = [Policies] { for (const auto& Policy : Policies) if (Policy->CanMutateContent && !Policy->CanMutateContent()) return false; return true; };
-			return FDeletionSelection{{.CanMutateContent=Host.CanMutateContent, .ReportDiagnostic=Host.ReportDiagnostic, .NotifyContentMutation=Host.NotifyContentMutation}, Assets, Files};
+			const auto Status = std::filesystem::symlink_status(Item.PhysicalPath, Ec);
+			if (Ec || (Item.Kind == EContentBrowserItemKind::Folder ? !std::filesystem::is_directory(Status) : !std::filesystem::is_regular_file(Status)))
+			{
+				if (Error) *Error = "The selected file or folder is no longer available.";
+				return false;
+			}
+			return CanOperateSelectedFile(Item, Error);
 		}
-
 		auto Destination(std::string_view Path) -> std::string
 		{
 			return ContentStorage::FContentMountPaths::VirtualToPhysical(std::string(Path));
@@ -430,12 +430,7 @@ namespace Durin
 		auto P = Payload(Source, Item);
 		if (!P) return false;
 		if (!ContentStorage::CanModifyContent(NativePolicy(*P->Host), Error)) return false;
-		const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(P->Item.PhysicalPath);
-		const bool Allowed = Mount && Mount.Mount->bContentWritable
-							 && !P->Item.PhysicalPath.empty()
-							 && std::filesystem::path(P->Item.PhysicalPath).lexically_normal() != Mount.Mount->GetContentDir().lexically_normal();
-		if (!Allowed && Error) *Error = "Deletion requires an item inside a writable content mount.";
-		return Allowed;
+		return CanDeleteNativeItem(P->Item, Error);
 	}
 
 	auto DContentBrowserFileDataSource::DeleteItem(const FContentBrowserItemData& Item) -> bool
@@ -445,12 +440,71 @@ namespace Durin
 	{
 		TStrongObjectPtr<DContentBrowserDataSource> Lifetime(this);
 		const std::vector<FContentBrowserItemData> Snapshot(Data.begin(), Data.end());
-		std::vector<FContentBrowserNativeItem> Items;
-		auto Operations = GatherDeletion(*this, Snapshot, Items);
-		if (!Operations) return false;
-		std::vector<ContentStorage::FFileDeletionInput> Inputs;
-		for (const auto& Item : Items) Inputs.push_back({Item.Name, Item.PhysicalPath});
-		return ContentStorage::DeleteFiles(Inputs, Operations->Policy, Operations->Assets, Operations->Files).HasCommittedEffects();
+		struct FSelectedFile
+		{
+			FNativePayloadView View;
+			std::optional<FXxHash128> Identity;
+		};
+		std::vector<FSelectedFile> Selection;
+		std::vector<std::string> Paths;
+		for (const auto& Entry : Snapshot)
+		{
+			auto View = Payload(*this, Entry);
+			if (!View || !CanDeleteItem(Entry)) return false;
+			const auto& Path = View->Item.PhysicalPath;
+			if (std::ranges::find(Paths, Path) != Paths.end()) continue;
+			std::optional<FXxHash128> Identity;
+			if (View->Item.Kind == EContentBrowserItemKind::File)
+			{
+				const auto Hash = FFileHelper::HashFileXx128(Path);
+				if (!Hash) return false;
+				Identity = *Hash;
+			}
+			Paths.push_back(Path);
+			Selection.push_back({std::move(*View), Identity});
+		}
+		if (Selection.empty() || !ObjectTools::Private::ConfirmDelete(nullptr, Paths)) return false;
+		const auto Admitted = [&] {
+			return std::ranges::all_of(Selection, [](const auto& Entry) {
+				const auto& Check = Entry.View.Host->CanMutateContent;
+				return !Check || Check();
+			});
+		};
+		const auto Policy = NativePolicy(*Selection.front().View.Host);
+		auto Feedback = ContentStorage::MakeContentMutationFeedback(Policy);
+		// Children precede parents so explicitly selected directories can become empty.
+		std::ranges::stable_sort(Selection, std::greater{}, [](const auto& Entry) { return Entry.View.Item.PhysicalPath.size(); });
+		FContentChangeBatch Changes;
+		for (const auto& Entry : Selection)
+		{
+			if (!Admitted()) break;
+			const auto& Item = Entry.View.Item;
+			std::string Error;
+			if (!CanDeleteNativeItem(Item, &Error))
+			{
+				Feedback.Error(Error);
+				continue;
+			}
+			if (Entry.Identity)
+			{
+				const auto Current = FFileHelper::HashFileXx128(Item.PhysicalPath);
+				if (!Current || *Current != *Entry.Identity)
+				{
+					Feedback.Error("File changed or could not be read after confirmation: " + Item.PhysicalPath);
+					continue;
+				}
+			}
+			std::error_code Ec;
+			if (!std::filesystem::remove(Item.PhysicalPath, Ec))
+			{
+				if (Ec && Ec != std::errc::directory_not_empty) Feedback.Error(Item.PhysicalPath + ": " + Ec.message());
+				continue;
+			}
+			Changes.Changes.push_back({EContentChangeKind::Removed, Item.PhysicalPath, {}, {}, {}, !Entry.Identity});
+		}
+		const bool Removed = !Changes.Changes.empty();
+		ContentStorage::NotifyContentMutation(Policy, std::move(Changes));
+		return Removed;
 	}
 } // namespace Durin
 

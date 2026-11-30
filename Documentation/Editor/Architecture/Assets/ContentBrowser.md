@@ -444,75 +444,23 @@ pointer or reads mutable last-error state. A failed refresh may display the
 explicitly retained prior snapshot, but it is not presented as a newly complete
 catalog.
 
-## Recursive Deletion
+## Deleting assets, files and folders
 
-Folder and mixed-item deletion is one recursive, irreversible command.
-Preflight reads the physical filesystem beneath normalized selected roots rather
-than the filtered Content Browser projection. It deduplicates selected
-descendants beneath selected ancestors and classifies every entry as a folder,
-registered package, ordinary file, or asset-managed companion. An unregistered
-`.dasset` is an explicit unknown-package blocker and is never treated as an
-ordinary file or silently omitted.
+The panel submits the selected item contributions to the data service. A mixed
+selection can produce separate confirmations for the asset and file batches.
+For example, deleting a folder containing a texture and a text file selects
+the texture through the asset provider. The text file stays on disk unless it
+was also selected. Once a selected directory is empty, the file provider can
+remove it. Each provider reports the changes it committed.
 
-AssetTools constructs an `FAssetDeleteModel` for the captured selection. Its
-private state owns the confirmation snapshot, registry admission, sorted physical
-fingerprints and maximal roots. Browser providers hold no independent Plan,
-Operation or versioned confirmation handle. File fingerprints include a streamed
-128-bit byte identity; final validation also checks directory membership. A
-changed filesystem, registry or reference scope rejects execution on that model.
-A later user attempt constructs a fresh model and confirms its newly analyzed
-scope; no mutable handle is replaced or automatically retried.
+Asset deletion uses the selected export identity, including for redirectors.
+The delete model checks references, package state and companion ownership
+before execution. The file provider checks the identities of selected ordinary
+files after confirmation. Both paths permanently remove content. Recovery of
+removed bytes requires an external copy such as version control.
 
-The complete operation is blocked before mutation when any target is outside a
-single writable authoring mount, is the mount root, traverses a reparse point,
-violates source-control policy, or cannot be
-inspected. AssetTools deletion preflight over Engine safety mechanisms also
-blocks loading packages and unselected dirty content that cannot be preserved,
-references from outside the deletion set, and ambiguous or externally owned
-companions. References between assets inside the same deletion set are allowed.
-Engine assigns each companion to one owner and includes an owned companion
-outside a selected folder once as a standalone root.
-
-Deletion never rewrites soft or external-store paths, but it reports them as
-explicit dangling-reference warnings and revalidates the warning snapshot.
-Redirectors are selected by exact export, without resolving the selection to its
-destination. Target deletion requires the necessary incoming alias closure;
-external references remain blockers. Selected unsaved changes remain subject to
-explicit loss policy and the model's final checks.
-
-### Permanent deletion boundary
-
-The confirmation dialog states that Delete permanently removes local content,
-cannot be undone, and must be restored through version control. ContentBrowser
-revalidates every confirmed byte identity and rejects new descendants through
-the file-validation callback invoked by AssetTools before destructive work. AssetTools revalidates the confirmed selection, companion
-ownership, warnings, and external-reference snapshots, asks Engine to release
-the eligible resident package batch, and invokes the host deletion phase, which removes confirmed provider-owned files and then empty directories individually. Engine then publishes the checked catalog removals. The model owns confirmation and execution state; no separate deletion job
-is wrapped or exposed to ContentBrowser.
-No quarantine directory, pre-image, Restore/Purge API, editor history entry, or
-automatic retention policy exists.
-
-`BulkDeleteItems` captures exact provider item scope and invokes one model-backed
-command. Stale content before destruction records unattempted entries and rejects
-execution. The Panel neither retries automatically nor expands the selection;
-a new command analyzes and confirms a fresh model.
-
-`StaleData` means confirmed content or dependency snapshots changed, including
-companion ownership and external reference-store snapshots. Read failures retain
-`IoError`; loading and live-reference blockers retain their original errors.
-Failed validation performs no destructive I/O. A retry constructs a new model;
-neither a previous confirmation nor a completed model bypasses final checks.
-
-A model cannot execute again once attempted. Partial deletion never recreates
-removed content; it publishes the committed removals, requests conservative
-reconciliation when needed, and retains failed/unattempted facts for diagnostics.
-Registry fences and recovery obligations remain at their owning boundaries.
-There is no Browser last-result cache or executable confirmation handle.
-
-If physical removal completes but Registry publication fails, the data source
-reports a warning and committed removals plus failed projection in partial-result
-facts. The File source reconciles mounted packages during background discovery.
-Explicit Refresh also retries catalog discovery. The Panel refreshes from content-change notifications.
+See [Content Browser Data](ContentBrowserData.md) for provider dispatch,
+execution ownership and the direct ObjectTools folder API.
 
 ## Related Documentation
 

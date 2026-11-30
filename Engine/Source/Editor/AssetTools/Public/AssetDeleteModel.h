@@ -5,8 +5,7 @@
 
 namespace Durin
 {
-	class FAssetDeletionOperation;
-	namespace AssetToolsPrivate { struct FFileDeletionState; struct FAssetDeleteModelAccess; }
+	namespace AssetToolsPrivate { struct FAssetDeleteModelAccess; }
 	class ASSETTOOLS_API FAssetDeleteModel
 	{
 	public:
@@ -26,9 +25,7 @@ namespace Durin
 		auto GetState() const -> EState;
 		auto OnStateChanged() -> TMulticastDelegate<void(EState)>& { return StateChanged; }
 	private:
-		friend struct AssetToolsPrivate::FFileDeletionState;
 		friend struct AssetToolsPrivate::FAssetDeleteModelAccess;
-		auto TakeWholePackageOperation() -> FAssetDeletionOperation;
 		struct FImpl;
 		std::unique_ptr<FImpl> Impl;
 		TMulticastDelegate<void(EState)> StateChanged;

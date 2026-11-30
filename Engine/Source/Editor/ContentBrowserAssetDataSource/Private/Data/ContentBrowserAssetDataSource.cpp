@@ -5,7 +5,12 @@
 #include "ContentBrowserAssetDataSource.h"
 #include "ContentBrowserAssetDataPayload.h"
 #include "Data/ContentBrowserNativeDescription.h"
-#include "Data/ContentBrowserAssetActions.h"
+#include "Asset/AssetWriteErrors.h"
+#include "Asset/Redirector.h"
+#include "AssetRegistry/ContentChangeScopes.h"
+#include "AssetRegistry/Publication.h"
+#include "AssetTools/IAssetTools.h"
+#include "DObject/Class.h"
 #include "AssetTools/ContentMutation.h"
 #include "Data/ContentBrowserAssetSave.h"
 #include "Misc/EnumClassFlags.h"
@@ -32,7 +37,6 @@ namespace Durin
 	namespace
 	{
 		using ContentBrowser::AssetDataSource::Private::FContentBrowserNativeItem;
-		using FAssetActions = ContentBrowser::AssetDataSource::Private::FContentBrowserAssetActions;
 		auto ResolveOpenTarget(const FSoftObjectPath& Path) -> std::optional<FAssetOpenTarget>
 		{
 			const auto Resolved = ResolveAssetObjectPathForOperation(Path);
@@ -335,22 +339,75 @@ namespace Durin
 		return Opened;
 	}
 
+	namespace
+	{
+		auto GetDuplicateSource(const FContentBrowserNativeItem& Item) -> std::expected<FTopLevelAssetPath, UnifiedError::FError>
+		{
+			FTopLevelAssetPath Path;
+			if (Item.Kind != EContentBrowserItemKind::Asset || !FTopLevelAssetPath::TryCreate(Item.VirtualPath, Path))
+				return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, "Duplication requires a real asset item."});
+			const auto Entry = FindAssetExact(Path);
+			if (!Entry || Entry->IsRedirector())
+				return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, "The copied source is no longer an available real asset."});
+			return Path;
+		}
+	}
+
 	auto DContentBrowserAssetDataSource::CanDuplicateItem(const FContentBrowserItemData& Data, std::string* Error) const -> bool
 	{
-		auto P = Payload(*this, Data);
-		return P && FAssetActions(*P->Host).CanDuplicateItem(P->Item, Error);
+		const auto P = Payload(*this, Data);
+		if (!P || !ContentStorage::CanModifyContent(NativePolicy(*P->Host), Error)) return false;
+		const auto Source = GetDuplicateSource(P->Item);
+		if (!Source && Error) *Error = Source.error().GetMessage();
+		return Source.has_value();
 	}
+
 	auto DContentBrowserAssetDataSource::DuplicateItem(const FContentBrowserItemData& Data, FContentBrowserItemData& Out) -> bool
 	{
 		TStrongObjectPtr<DContentBrowserDataSource> Lifetime(this);
 		const auto Item = Data;
 		Out = {};
-		auto P = Payload(*this, Item);
+		const auto P = Payload(*this, Item);
 		if (!P) return false;
-		FContentBrowserNativeItem Native;
-		const bool Result = FAssetActions(*P->Host).DuplicateItem(P->Item, Native);
-		if (!Native.PhysicalPath.empty() && Item.GetOwnerDataSource() == this) Out = BindNative(*this, Native, P->Context);
-		return Result;
+		const auto Policy = NativePolicy(*P->Host);
+		std::string Error;
+		if (!ContentStorage::CanModifyContent(Policy, &Error))
+			return ContentStorage::ReportContentMutationFailure(Policy, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, Error});
+		const auto Path = GetDuplicateSource(P->Item);
+		if (!Path) return ContentStorage::ReportContentMutationFailure(Policy, Path.error());
+		const auto Location = FMountPaths::ResolveAssetPath(Path->GetPackagePath().GetView());
+		if (!Location || !Location->Mount->bAutoScan)
+			return ContentStorage::ReportContentMutationFailure(Policy, UnifiedError::FError{AssetWriteErrors::InvalidPath, "The source is outside an automatically scanned content mount."});
+		if (!Location->Mount->bContentWritable)
+			return ContentStorage::ReportContentMutationFailure(Policy, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "The source mount is not content-writable."});
+
+		auto Context = ContentStorage::MakeContentMutationFeedback(Policy);
+		FScopedFeedbackContext FeedbackScope(Context);
+		std::optional<UnifiedError::FError> LoadError;
+		auto* Source = LoadObject(*Path, nullptr, nullptr, &LoadError);
+		if (!Source) return ContentStorage::ReportContentMutationFailure(Policy, LoadError.value_or(
+			UnifiedError::FError{AssetWriteErrors::NotFound, "The duplicate source is unavailable."}));
+		const TStrongObjectPtr<DObject> SourceOwner(Source);
+		if (!ContentStorage::CanModifyContent(Policy, &Error))
+			return ContentStorage::ReportContentMutationFailure(Policy, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, Error});
+		std::vector<DObject*> Copies;
+		ObjectTools::DuplicateObjects(std::span{&Source, 1}, {}, {}, false, &Copies);
+		if (Copies.empty()) return false;
+
+		auto* Copy = Copies.front();
+		const auto PackagePath = Copy->GetPackage()->GetPackagePathIdentity();
+		const auto Resolved = FMountPaths::ResolveAssetPath(PackagePath.GetView());
+		const FContentBrowserNativeItem Native{
+			.Kind = EContentBrowserItemKind::Asset,
+			.Name = std::string(PackagePath.GetPackageName()),
+			.VirtualPath = Copy->GetObjectPath(),
+			.PackagePath = PackagePath,
+			.PhysicalPath = Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{},
+			.AssetClassName = Copy->GetClass()->GetQualifiedName().ToString(),
+			.Extension = ".dasset"};
+		ContentStorage::NotifyContentMutation(Policy, {.Changes = {{EContentChangeKind::Added, {}, Native.PhysicalPath, {}, Native.VirtualPath}}});
+		if (Resolved && Item.GetOwnerDataSource() == this) Out = BindNative(*this, Native, P->Context);
+		return true;
 	}
 
 	auto DContentBrowserAssetDataSource::CanCreateFolder(std::string_view Path, std::string* Error) const -> bool
@@ -390,18 +447,54 @@ namespace Durin
 
 	auto DContentBrowserAssetDataSource::FixUpRedirectors(std::span<const FTopLevelAssetPath> Paths, const FContentBrowserOperationContext& Host) -> bool
 	{
-		FAssetActions Operations(ScopedHost(*this, Host));
-		return IsActive() && Operations.FixUpRedirectors(Paths);
+		if (!IsActive()) return false;
+		const auto Policy = NativePolicy(ScopedHost(*this, Host));
+		std::string AdmissionError;
+		if (!ContentStorage::CanModifyContent(Policy, &AdmissionError)) return ContentStorage::ReportContentMutationFailure(Policy, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, AdmissionError});
+		if (Paths.empty()) return true;
+		auto Context = ContentStorage::MakeContentMutationFeedback(Policy);
+		FScopedFeedbackContext Scope(Context);
+		std::vector<DAssetRedirector*> Objects;
+		std::vector<FStrongObjectPtr> Owners;
+		for (const auto& Path : Paths)
+			if (auto* Package = LoadPackage(Path.GetPackagePath()))
+				if (auto* Alias = Cast<DAssetRedirector>(Package->FindTopLevelAsset(FName(Path.GetAssetName()))))
+				{
+					Objects.push_back(Alias);
+					Owners.emplace_back(Alias);
+				}
+		if (!ContentStorage::CanModifyContent(Policy, &AdmissionError)) return false;
+		// The synchronous backend retains selection itself, then releases it for checked retirement.
+		Owners.clear();
+		const auto Revision = GetAssetCatalogRevision();
+		const auto Fences = CaptureAssetRegistryProjectionFences();
+		IAssetTools::Get().FixupReferencers(Objects);
+		auto Changes = CaptureAssetCatalogChanges(Revision);
+		// Failed publication can leave committed files outside the catalog projection.
+		// Keep the conservative fallback for that uncertainty, not for every fix-up.
+		for (const auto& Path : CaptureAssetRegistryProjectionFences())
+			if (std::ranges::find(Fences, Path) == Fences.end()) { Changes.bFullRefresh = true; break; }
+		ContentStorage::NotifyContentMutation(Policy, std::move(Changes));
+		return true;
 	}
 	auto DContentBrowserAssetDataSource::FixUpRedirectorsInFolder(std::string_view Path, const FContentBrowserOperationContext& Host) -> bool
 	{
-		FAssetActions Operations(ScopedHost(*this, Host));
-		return IsActive() && Operations.FixUpRedirectorsInFolder(Path);
+		if (!IsActive()) return false;
+		if (Path.empty()) return ContentStorage::ReportContentMutationFailure(NativePolicy(ScopedHost(*this, Host)),
+			UnifiedError::FError{AssetWriteErrors::InvalidPath, "Fix Up in Folder requires a mounted virtual directory."});
+
+		std::string Prefix(Path);
+		if (!Prefix.ends_with('/')) Prefix.push_back('/');
+		std::vector<FTopLevelAssetPath> Redirectors;
+		for (const auto& [Identity, Asset] : CaptureAssetQuerySnapshot().Assets)
+			if (Asset.IsRedirector() && Identity.GetPackagePath().GetView().starts_with(Prefix))
+				Redirectors.push_back(Identity);
+		std::ranges::sort(Redirectors);
+		return FixUpRedirectors(Redirectors, Host);
 	}
 	auto DContentBrowserAssetDataSource::FixUpAllRedirectors(const FContentBrowserOperationContext& Host) -> bool
 	{
-		FAssetActions Operations(ScopedHost(*this, Host));
-		return IsActive() && Operations.FixUpAllRedirectors();
+		return FixUpRedirectorsInFolder("/", Host);
 	}
 
 	auto DContentBrowserAssetDataSource::CanSaveItem(const FContentBrowserItemData& Item, EContentBrowserItemSaveFlags Flags, std::string* Error) const -> bool
@@ -618,7 +711,8 @@ namespace Durin
 			else
 			{
 				const auto Root = std::filesystem::path(View->Item.PhysicalPath).lexically_normal();
-				for (const auto& [Identity, Asset] : CaptureAssetQuerySnapshot().Assets)
+				const auto Query = CaptureAssetQuerySnapshot();
+				for (const auto& [Identity, Asset] : Query.Assets)
 				{
 					const auto Resolved = FMountPaths::ResolveAssetPath(Identity.GetPackagePath().GetView());
 					if (!Resolved) continue;

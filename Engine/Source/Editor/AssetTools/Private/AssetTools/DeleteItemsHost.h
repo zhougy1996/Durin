@@ -8,7 +8,7 @@ namespace Durin::ObjectTools::Private
 	auto DeleteObjectsAndFolders(const FDeleteItemsParameters&) -> FDeleteItemsResult;
 	ASSETTOOLS_API auto ScanDeleteModel(FAssetDeleteModel& Model,
 		EAllowCancelDuringDelete AllowCancel = EAllowCancelDuringDelete::CancelNotAllowed) -> bool;
-	ASSETTOOLS_API auto ConfirmDelete(FAssetDeleteModel& Model, std::span<const std::string> Files,
+	ASSETTOOLS_API auto ConfirmDelete(FAssetDeleteModel* Model, std::span<const std::string> Files,
 		EAllowCancelDuringDelete AllowCancel = EAllowCancelDuringDelete::AllowCancel) -> bool;
 	ASSETTOOLS_API auto DeleteObjects(FAssetDeleteModel& Model, const FDeleteAdmission& CanExecute) -> int32;
 }

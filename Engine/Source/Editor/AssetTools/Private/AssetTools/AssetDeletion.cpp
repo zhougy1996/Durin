@@ -1,6 +1,7 @@
 #include "Asset/RegistryOperations.h"
 #include "AssetTools/IAssetTools.h"
 #include "AssetDeletionInternal.h"
+#include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
 #include "Asset/MutationExtensions.h"
 #include "Asset/PackageRemoval.h"
@@ -10,6 +11,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
@@ -45,103 +47,21 @@ namespace Durin
 		}
 	}
 
-	struct FAssetDeletionOperation::FState
-	{
-		std::vector<const FStrongObjectPtr*> RetainedOwners;
-		uint64 RegistryRevision = 0;
-		FAssetReferenceStoreCapture ReferenceStores;
-		std::vector<FAssetDeletionEntry> Entries;
-		std::vector<FAssetDeletionWarning> Warnings;
-		std::vector<FAssetDeletionBlocker> Blockers;
-		std::vector<std::filesystem::path> PhysicalRoots;
-		std::vector<std::filesystem::path> CompanionScope;
-		bool bPrepared = false;
-		bool bExecuted = false;
-		bool bExecuting = false;
-		struct FResident { FWeakObjectPtr Package; bool bWasDirty; std::vector<FObjectKey> Exports; };
-		std::vector<FResident> Residents;
-		FAssetRegistrySnapshot PreparedSnapshot;
-		FAssetDeletionFileIdentities ConfirmedBytes;
-		std::unordered_set<std::string> RemovedFiles;
-		std::vector<std::filesystem::path> AffectedFiles;
-		std::unordered_map<FPackagePath, std::vector<std::filesystem::path>> OutsideCompanions;
-
-		auto ValidateFiles(const FAssetDeletionCommit& Commit, std::optional<UnifiedError::FError>* OutError) -> bool;
-		auto RecordRemovedFiles() -> void;
-
-		auto Prepare(std::span<const FPackagePath> Paths,
-			std::span<const std::filesystem::path> Roots,
-			std::vector<FAssetDeletionBlocker>& OutBlockers, std::optional<UnifiedError::FError>* OutError) -> bool;
-		auto Validate(std::optional<UnifiedError::FError>* OutError) const -> bool;
-		auto ValidateResidents(std::optional<UnifiedError::FError>* OutError) const -> bool;
-		auto Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult;
-	};
-
-	FAssetDeletionOperation::FAssetDeletionOperation() = default;
-	FAssetDeletionOperation::~FAssetDeletionOperation() = default;
-	FAssetDeletionOperation::FAssetDeletionOperation(FAssetDeletionOperation&&) noexcept = default;
-	auto FAssetDeletionOperation::operator=(FAssetDeletionOperation&&) noexcept
-		-> FAssetDeletionOperation& = default;
-
-	auto FAssetDeletionOperation::GetRegistryRevision() const -> uint64
-	{
-		return State ? State->RegistryRevision : 0;
-	}
-
-	auto FAssetDeletionOperation::GetEntries() const
-		-> std::span<const FAssetDeletionEntry>
-	{
-		return State ? std::span<const FAssetDeletionEntry>(State->Entries)
-			: std::span<const FAssetDeletionEntry>{};
-	}
-
-	auto FAssetDeletionOperation::GetWarnings() const
-		-> std::span<const FAssetDeletionWarning>
-	{
-		return State ? std::span<const FAssetDeletionWarning>(State->Warnings)
-			: std::span<const FAssetDeletionWarning>{};
-	}
-
-	auto FAssetDeletionOperation::GetBlockers() const -> std::span<const FAssetDeletionBlocker>
-	{
-		return State ? std::span<const FAssetDeletionBlocker>(State->Blockers)
-			: std::span<const FAssetDeletionBlocker>{};
-	}
-
-	auto FAssetDeletionOperation::GetAffectedFiles() const -> std::span<const std::filesystem::path>
-	{
-		return State ? std::span<const std::filesystem::path>(State->AffectedFiles) : std::span<const std::filesystem::path>{};
-	}
-	auto FAssetDeletionOperation::GetFileIdentities() const -> const FAssetDeletionFileIdentities&
-	{
-		static const FAssetDeletionFileIdentities Empty;
-		return State ? State->ConfirmedBytes : Empty;
-	}
-	auto FAssetDeletionOperation::Delete(const FAssetDeletionCommit& Commit) -> FAssetDeletionResult
-	{
-		if (!State)
-			return DeletionFailure(AssetWriteErrors::InvalidData, "No deletion operation is prepared.");
-		if (State->bExecuted || State->bExecuting)
-			return DeletionFailure(AssetWriteErrors::StaleData, "The deletion operation has already executed.");
-		State->bExecuting = true;
-		struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{State->bExecuting};
-		State->AffectedFiles.clear();
-		return State->Delete(Commit);
-	}
-
-	auto FAssetDeletionOperation::FState::Delete(
+	auto FAssetDeleteModel::FImpl::DeletePackages(
 		const FAssetDeletionCommit& Commit) -> FAssetDeletionResult
 	{
-		if (!bPrepared || bExecuted)
+		if (!bPrepared || bExecuted || bBusy)
 			return DeletionFailure(AssetWriteErrors::StaleData,
 				"Only a prepared asset deletion job can execute.");
+		TGuardValue Busy(bBusy, true);
+		AffectedFiles.clear();
 		if (!Commit.Delete)
 			return DeletionFailure(AssetWriteErrors::StaleData,
 				"The asset deletion job has no destructive callback.");
 
 		FAssetDeletionResult Result;
-		if (!Validate(&Result.Error)) return Result;
-		if (GetAssetCatalogRevision() != RegistryRevision)
+		if (!ValidatePackages(&Result.Error)) return Result;
+		if (GetAssetCatalogRevision() != PreparedSnapshot.Revision)
 			return DeletionFailure(AssetWriteErrors::StaleData,
 				"The asset Registry changed after deletion confirmation.");
 		if (!ValidateFiles(Commit, &Result.Error)) return Result;
@@ -156,13 +76,13 @@ namespace Durin
 				return DeletionFailure(AssetWriteErrors::StaleData, "External reference owners changed during file validation.");
 		}
 		if (!ValidateResidents(&Result.Error)) return Result;
-		if (GetAssetCatalogRevision() != RegistryRevision)
+		if (GetAssetCatalogRevision() != PreparedSnapshot.Revision)
 			return DeletionFailure(AssetWriteErrors::StaleData, "Deletion metadata changed during file validation.");
 		std::vector<FPackageData> Packages;
 		for (const FAssetDeletionEntry& Entry : Entries)
 			if (FindPackageExact(Entry.RegistryEntry.PackagePath))
 				Packages.push_back(Entry.RegistryEntry);
-		if (auto Released = ReleasePackagesForRemoval(Packages, RegistryRevision, RetainedOwners, true); !Released)
+		if (auto Released = ReleasePackagesForRemoval(Packages, PreparedSnapshot.Revision, RetainedOwners, true); !Released)
 			return {.Error = std::move(Released.error())};
 		bExecuted = true;
 		auto DeleteResult = Commit.Delete(AffectedFiles);
@@ -183,7 +103,7 @@ namespace Durin
 			return {.Error = std::move(DeleteResult.error())};
 		}
 		if (Packages.empty()) return {};
-		if (auto Published = PublishPackageRemoval(Packages, RegistryRevision); !Published)
+		if (auto Published = PublishPackageRemoval(Packages, PreparedSnapshot.Revision); !Published)
 		{
 			auto Error = std::move(Published.error());
 			const bool bInspectionFailed = Error.Is({"File", "IoError"});
@@ -204,7 +124,7 @@ namespace Durin
 	}
 
 	// Validate the confirmed file identities before the single destructive attempt.
-	auto FAssetDeletionOperation::FState::ValidateFiles(const FAssetDeletionCommit& Commit, std::optional<UnifiedError::FError>* OutError) -> bool
+	auto FAssetDeleteModel::FImpl::ValidateFiles(const FAssetDeletionCommit& Commit, std::optional<UnifiedError::FError>* OutError) -> bool
 	{
 		if (OutError) OutError->reset();
 		ConfirmedBytes.clear();
@@ -243,7 +163,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FAssetDeletionOperation::FState::RecordRemovedFiles() -> void
+	auto FAssetDeleteModel::FImpl::RecordRemovedFiles() -> void
 	{
 		for (const auto& [File, Identity] : ConfirmedBytes)
 		{
@@ -254,14 +174,12 @@ namespace Durin
 		}
 	}
 
-	auto FAssetDeletionOperation::FState::Prepare(
+	auto FAssetDeleteModel::FImpl::ScanPackages(
 		std::span<const FPackagePath> Paths,
 		std::span<const std::filesystem::path> PhysicalRoots,
-		std::vector<FAssetDeletionBlocker>& OutBlockers, std::optional<UnifiedError::FError>* OutError) -> bool
+		std::optional<UnifiedError::FError>* OutError) -> bool
 	{
 		if (OutError) OutError->reset();
-		auto& OutToken = *this;
-		OutBlockers.clear();
 		if (GetAssetRuntimeConfiguration().IsCooked())
 			return Reject(OutError, UnifiedError::FError{
 				AssetWriteErrors::ReadOnlyMode,
@@ -279,11 +197,10 @@ namespace Durin
 		const std::unordered_set<FPackagePath> DeletionSet(
 			SortedPaths.begin(), SortedPaths.end());
 		PreparedSnapshot = CaptureAssetRegistrySnapshot();
-		OutToken.RegistryRevision = PreparedSnapshot.Revision;
 
-		OutToken.PhysicalRoots.reserve(PhysicalRoots.size());
+		CompanionScope.reserve(PhysicalRoots.size());
 		for (const std::filesystem::path& Root : PhysicalRoots)
-			OutToken.PhysicalRoots.push_back(
+			CompanionScope.push_back(
 				std::filesystem::absolute(Root).lexically_normal());
 
 		auto AddBlocker = [&](EAssetDeletionBlocker Kind,
@@ -291,7 +208,7 @@ namespace Durin
 			const FPackagePath& RelatedAssetPath,
 			std::filesystem::path PhysicalPath,
 			std::string Details) {
-			OutBlockers.push_back({
+			Blockers.push_back({
 				.Kind = Kind,
 				.AssetPath = AssetPath,
 				.RelatedAssetPath = RelatedAssetPath,
@@ -341,12 +258,11 @@ namespace Durin
 					{},
 					Data->PhysicalPath,
 					(CompanionError ? CompanionError->ToString() : std::string{}));
-			OutToken.Entries.push_back(std::move(Entry));
+			Entries.push_back(std::move(Entry));
 		}
 		FPackagePath BlockedPackage;
 		if (const auto References = ValidatePackageRemovalReferences(SortedPaths, &BlockedPackage, RetainedOwners); !References)
 			AddBlocker(EAssetDeletionBlocker::ExternalLoadedReference, BlockedPackage, {}, {}, References.error().ToString());
-		CompanionScope = OutToken.PhysicalRoots;
 		for (const auto& Entry : Entries)
 			CompanionScope.insert(CompanionScope.end(), Entry.CompanionFiles.begin(), Entry.CompanionFiles.end());
 
@@ -374,7 +290,7 @@ namespace Durin
 			if (!SoftReferencers.empty())
 			{
 				const size_t SoftReferencerCount = SoftReferencers.size();
-				OutToken.Warnings.push_back({
+				Warnings.push_back({
 					.AssetPath = Path,
 					.SoftReferencerPaths = std::move(SoftReferencers),
 					.Details = std::format(
@@ -384,7 +300,7 @@ namespace Durin
 			}
 		}
 		if (!SortedPaths.empty() && !ReferenceIndex.IsComplete())
-			OutToken.Warnings.push_back({
+			Warnings.push_back({
 				.AssetPath = SortedPaths.front(),
 				.Details = std::format(
 					"The package reference index is incomplete ({} error{}), so soft-reference warning counts may be incomplete.",
@@ -401,7 +317,7 @@ namespace Durin
 				AppendReferenceStoreWarnings(SortedPaths, ReferenceStores, Warnings);
 		}
 		std::ranges::sort(
-			OutToken.Warnings,
+			Warnings,
 			[](const FAssetDeletionWarning& A,
 				const FAssetDeletionWarning& B) {
 				if (A.AssetPath.GetView() != B.AssetPath.GetView())
@@ -438,7 +354,7 @@ namespace Durin
 				CompanionOwners[File.generic_string()].push_back(OwnerPath);
 			OutsideCompanions.emplace(OwnerPath, std::move(Files));
 		}
-		for (const FAssetDeletionEntry& Entry : OutToken.Entries)
+		for (const FAssetDeletionEntry& Entry : Entries)
 		{
 			for (const std::filesystem::path& File : Entry.CompanionFiles)
 			{
@@ -493,7 +409,7 @@ namespace Durin
 		}
 
 		std::ranges::sort(
-			OutBlockers,
+			Blockers,
 			[](const FAssetDeletionBlocker& A,
 				const FAssetDeletionBlocker& B) {
 				if (A.AssetPath.GetView() != B.AssetPath.GetView())
@@ -509,23 +425,17 @@ namespace Durin
 		return true;
 	}
 
-	auto FAssetDeletionOperation::Validate(std::optional<UnifiedError::FError>* OutError) const -> bool
+	auto FAssetDeleteModel::FImpl::ValidatePackages(std::optional<UnifiedError::FError>* OutError) const -> bool
 	{
 		if (OutError) OutError->reset();
-		if (!State || !State->bPrepared || State->bExecuted)
+		if (!bPrepared || bExecuted)
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData, "The deletion confirmation is not available."});
-		return State->Validate(OutError);
-	}
-
-	auto FAssetDeletionOperation::FState::Validate(std::optional<UnifiedError::FError>* OutError) const -> bool
-	{
-		if (OutError) OutError->reset();
 		if (GetAssetRuntimeConfiguration().IsCooked())
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked content cannot be deleted."});
 		// Catalog publications include reference facts. An unchanged revision keeps
 		// the confirmed alias closure and warnings valid; files and providers have
 		// independent lifetimes and must still be checked below.
-		if (GetAssetCatalogRevision() != RegistryRevision)
+		if (GetAssetCatalogRevision() != PreparedSnapshot.Revision)
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData, "The asset Registry changed after deletion confirmation."});
 		for (const auto& Entry : Entries)
 		{
@@ -566,12 +476,12 @@ namespace Durin
 			if (Stores != ReferenceStores)
 				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData, "External reference owners changed after confirmation."});
 		}
-		if (GetAssetCatalogRevision() != RegistryRevision)
+		if (GetAssetCatalogRevision() != PreparedSnapshot.Revision)
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion metadata changed during validation."});
 		return ValidateResidents(OutError);
 	}
 
-	auto FAssetDeletionOperation::FState::ValidateResidents(std::optional<UnifiedError::FError>* OutError) const -> bool
+	auto FAssetDeleteModel::FImpl::ValidateResidents(std::optional<UnifiedError::FError>* OutError) const -> bool
 	{
 		for (const auto& Resident : Residents)
 		{
@@ -584,20 +494,31 @@ namespace Durin
 		return true;
 	}
 
-	auto PrepareAssetDeletionWithEditorPolicy(const FAssetDeletionRequest& Request,
-		FAssetDeletionOperation& OutOperation, FFeedbackContext* Warn) -> bool
+	auto FAssetDeleteModel::FImpl::PreparePackages(const FAssetDeletionRequest& Request, FFeedbackContext* Warn) -> bool
 	{
-		OutOperation = FAssetDeletionOperation{};
-		OutOperation.State = std::make_unique<FAssetDeletionOperation::FState>();
-		auto& State = *OutOperation.State;
-		State.RetainedOwners = Request.RetainedOwners;
+		if (bBusy) return false;
+		bPrepared = false;
+		bExecuted = false;
+		Entries.clear();
+		Warnings.clear();
+		Blockers.clear();
+		CompanionScope.clear();
+		Residents.clear();
+		PreparedSnapshot = {};
+		ReferenceStores = {};
+		ConfirmedBytes.clear();
+		RemovedFiles.clear();
+		AffectedFiles.clear();
+		OutsideCompanions.clear();
+		TGuardValue Busy(bBusy, true);
+		RetainedOwners = Request.RetainedOwners;
 		std::optional<UnifiedError::FError> Error;
-		const bool Prepared = State.Prepare(Request.AssetPaths, Request.PhysicalRoots, State.Blockers, &Error);
-		State.bPrepared = Prepared && State.Blockers.empty();
+		const bool Prepared = ScanPackages(Request.AssetPaths, Request.PhysicalRoots, &Error);
+		bPrepared = Prepared && Blockers.empty();
 		auto& Feedback = Warn ? *Warn : FFeedbackContext::Get();
 		if (!Prepared && Error) Feedback.Error(Error->ToString());
-		for (const auto& Blocker : State.Blockers) Feedback.Error(Blocker.Details);
-		for (const auto& Warning : State.Warnings) Feedback.Warning(Warning.Details);
-		return State.bPrepared;
+		for (const auto& Blocker : Blockers) Feedback.Error(Blocker.Details);
+		for (const auto& Warning : Warnings) Feedback.Warning(Warning.Details);
+		return bPrepared;
 	}
 }

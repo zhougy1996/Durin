@@ -4,7 +4,7 @@ Summary: Define UE-shaped browser provider registration, opaque item ownership, 
 
 Modules: ContentBrowserData, ContentBrowserAssetDataSource, ContentBrowserFileDataSource, ContentBrowser, DurinEd, AssetTools, Engine, AssetRegistry
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-11-30
 
 ## Ownership And Registration
 
@@ -24,8 +24,8 @@ Core. The shared `FContentChange`/`FContentChangeBatch` value contract lives in
 Core's `Misc/ContentChanges.h`; AssetRegistry retains its scoped projection and
 bounded journal. This lets Data implement generic operation fencing without a
 registry or native-provider dependency. AssetTools owns ObjectTools and the native
-asset delete model; File owns private ordinary-file/mixed-folder selection,
-fingerprints and partial I/O execution. Providers publish actual changes and
+asset delete model. File owns deletion of selected ordinary files and empty
+directories, including its own confirmation and file identity checks. Providers publish actual changes and
 report native diagnostics independently of bool results. Test-only value construction
 and snapshot fixtures use public provider contracts or owner-module friend access;
 production queries require a live data service and have no standalone-source or
@@ -257,22 +257,25 @@ source and invoke admitted peers independently; a rejected provider does not
 veto another provider. The data-source feature version is 18. There is no public
 prepare, preview, request, validation, confirmation-context or lease protocol.
 
-Native providers retain their own execution scope. Asset resolves its exact
-selection and delegates model scanning, confirmation and object execution to
-ObjectTools, with provider admission rechecked after the prompt. File captures its
-physical selection and invokes AssetTools' private model-backed deletion command. The
-panel passes its captured selection directly to the service.
-Asset uses exact selected exports; File handles ordinary-file and mixed-folder
-contributions. AssetTools owns recursive scope planning, execution and empty-directory
-cleanup for both File and direct `ObjectTools::DeleteItems` callers. The model owns
-confirmation snapshots and execution facts; providers hold no executable Plan or
-Operation handles. Confirmation
-never permits newly discovered entries to join an executing selection. Final
-checks cover policy, mount/reparse/read-only state, live owners, providers and
-fresh bytes. Partial removals retain private committed/failed/unattempted facts
-for publication and diagnostics; a destructive attempt is consumed before
-feedback can prepare another selection. No provider-wide preflight or rollback
-is implied by the aggregate bool result.
+The panel passes its captured selection to the data service. For merged folders,
+the service dispatches asset-folder contributions first so the file provider can
+remove a selected directory that became empty during asset deletion. Each
+provider confirms its own batch. The aggregate result reports whether any
+provider committed a removal.
+
+Asset resolves exact selected exports and the assets under selected folders.
+ObjectTools and `FAssetDeleteModel` own reference checks, confirmation and
+package removal, including managed companions. File captures the physical paths
+of its selected contributions. It confirms those paths without an asset model,
+checks writable mount boundaries, reparse points and companion ownership, and
+rechecks ordinary-file bytes before removal. It removes children before selected
+parents and publishes the paths actually removed. Unselected ordinary files
+keep their directory on disk.
+
+Direct `ObjectTools::DeleteItems` callers may supply objects and folders without
+loading browser modules. AssetTools checks the captured folder scope before
+deleting assets and counts selected folders that it can remove once empty.
+Ordinary files in those folders remain on disk.
 
 ## Incremental Updates
 

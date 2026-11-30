@@ -425,7 +425,7 @@ TEST(DObjectToolsTests, FolderDeletionWithoutBrowserModulesRevalidatesAndCountsA
 	ObjectTools::FDeleteItemsParameters Parameters{
 		.ObjectsToDelete = {Explicit}, .FoldersToDelete = {"/AssetToolsTests/HeadlessDelete"}};
 	int Prompts = 0;
-	ObjectTools::SetDeletePrompt([&](auto&, auto, auto) {
+	ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
 		++Prompts;
 		std::ofstream(Folder / "new.txt") << "unconfirmed";
 		return true;
@@ -438,12 +438,25 @@ TEST(DObjectToolsTests, FolderDeletionWithoutBrowserModulesRevalidatesAndCountsA
 	EXPECT_TRUE(std::filesystem::exists(Folder / "Asset.dasset"));
 	EXPECT_TRUE(std::filesystem::exists(Folder / "new.txt"));
 	EXPECT_FALSE(Explicit->IsGarbage());
+	ObjectTools::SetDeletePrompt([&](auto*, auto, auto) {
+		const auto File = Folder / "note.txt";
+		const auto Time = std::filesystem::last_write_time(File);
+		std::ofstream(File, std::ios::trunc) << "modified";
+		std::filesystem::last_write_time(File, Time);
+		return true;
+	});
+	EXPECT_EQ(ObjectTools::DeleteItems(Parameters).ObjectsDeleted, 0);
+	EXPECT_FALSE(Explicit->IsGarbage());
+	Parameters.FoldersToDelete.push_back("/AssetToolsTests/HeadlessDelete/Empty");
+	Parameters.FoldersToDelete.push_back("/AssetToolsTests/HeadlessDelete/Empty");
 	Parameters.bShowConfirmation = false;
 	const auto Deleted = ObjectTools::DeleteItems(Parameters);
 	EXPECT_EQ(Deleted.ObjectsDeleted, 3);
 	EXPECT_EQ(Deleted.FoldersDeleted, 1);
 	EXPECT_EQ(Prompts, 1);
-	EXPECT_FALSE(std::filesystem::exists(Folder));
+	EXPECT_TRUE(std::filesystem::exists(Folder / "note.txt"));
+	EXPECT_TRUE(std::filesystem::exists(Folder / "new.txt"));
+	EXPECT_FALSE(std::filesystem::exists(Folder / "Empty"));
 	const auto Root = ObjectTools::DeleteItems({.FoldersToDelete = {"/AssetToolsTests/"}, .bShowConfirmation = false});
 	EXPECT_EQ(Root.ObjectsDeleted, 0);
 	EXPECT_EQ(Root.FoldersDeleted, 0);

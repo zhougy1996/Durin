@@ -2,7 +2,7 @@
 #include "AssetTools/AssetCompanionOwnership.h"
 #include "AssetTools/NativeAssetDeletion.h"
 #include "AssetTools/AssetDeletionInternal.h"
-#include "AssetTools/FileDeletionState.h"
+#include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
 #include "Asset/MutationExtensions.h"
 #include "Asset/PackageEditing.h"
@@ -102,51 +102,12 @@ namespace Durin
 		RemainingDiskReferences = static_cast<int32>(DiskReferences.size());
 	}
 
-	struct FAssetDeleteModel::FImpl
-	{
-		EState State = EState::Waiting;
-		std::vector<std::unique_ptr<FPendingDelete>> Pending;
-		std::vector<DObject*> Roots;
-		std::vector<const FStrongObjectPtr*> Owners;
-		FAssetDeletionOperation WholePackages;
-		struct FPartial { FWeakObjectPtr Package; std::vector<FWeakObjectPtr> Objects; bool bDirty; std::vector<std::filesystem::path> Files; };
-		std::vector<FPartial> Partial;
-		struct FShape { FWeakObjectPtr Package; bool bWasDirty; std::vector<DObject*> Exports; };
-		std::vector<FShape> Shapes;
-		std::unordered_map<std::string, FXxHash128> Bytes;
-		FAssetReferenceStoreCapture Stores;
-		uint64 RegistryRevision = 0;
-		size_t Scanned = 0;
-		int32 Deleted = 0;
-		bool bAllowed = false, bAttempted = false, bDispatching = false, bNativeTransferred = false;
-		std::string Diagnostic;
-		std::unique_ptr<AssetToolsPrivate::FFileDeletionState> FileDeletion;
-	};
 	FAssetDeleteModel::FAssetDeleteModel(std::span<DObject* const> Objects) : Impl(std::make_unique<FImpl>())
 	{ for (auto* Object : Objects) AddObjectToDelete(Object); }
 	FAssetDeleteModel::~FAssetDeleteModel() = default;
-	auto AssetToolsPrivate::FAssetDeleteModelAccess::Create(std::span<const ContentStorage::FFileDeletionInput> Inputs, const ContentStorage::FContentMutationPolicy& Policy, bool Assets, bool Files, ObjectTools::EAllowCancelDuringDelete AllowCancel) -> std::unique_ptr<FAssetDeleteModel>
-	{
-		const std::vector<ContentStorage::FFileDeletionInput> Selection(Inputs.begin(), Inputs.end());
-		auto Model = std::make_unique<FAssetDeleteModel>(std::span<DObject* const>{});
-		auto State = std::make_unique<FFileDeletionState>(Policy, Assets, Files);
-		State->Analyze(Selection, *Model, AllowCancel);
-		Model->Impl->FileDeletion = std::move(State);
-		Model->SetState(FAssetDeleteModel::EState::Finished);
-		return Model;
-	}
-	auto AssetToolsPrivate::FAssetDeleteModelAccess::GetState(FAssetDeleteModel& Model) -> FFileDeletionState& { return *Model.Impl->FileDeletion; }
-	auto FAssetDeleteModel::TakeWholePackageOperation() -> FAssetDeletionOperation
-	{
-		check(Impl->Partial.empty());
-		Impl->bAttempted = true;
-		Impl->bNativeTransferred = true;
-		return std::move(Impl->WholePackages);
-	}
 	auto FAssetDeleteModel::AddObjectToDelete(DObject* Object) -> void
 	{
 		CheckGameThread();
-		if (Impl->FileDeletion) return;
 		if (Impl->bAttempted || Impl->bDispatching || !IsValid(Object) || !Object->GetPackage()
 			|| Object->GetOuter() != Object->GetPackage()) return;
 		if (std::ranges::any_of(Impl->Pending, [Object](const auto& P) { return P->GetObject() == Object; })) return;
@@ -166,7 +127,6 @@ namespace Durin
 	auto FAssetDeleteModel::Tick(float) -> void
 	{
 		CheckGameThread();
-		if (Impl->FileDeletion) return;
 		if (Impl->bDispatching || Impl->bAttempted) return;
 		if (Impl->State != EState::Waiting && Impl->State != EState::StartScanning)
 		{
@@ -251,8 +211,8 @@ namespace Durin
 				}
 			}
 			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) S.Diagnostic += std::string(Message) + "\n"; });
-			S.bAllowed &= PrepareAssetDeletionWithEditorPolicy(Request, S.WholePackages, &Feedback);
-			for (const auto& Entry : S.WholePackages.GetEntries())
+			S.bAllowed &= S.PreparePackages(Request, &Feedback);
+			for (const auto& Entry : S.Entries)
 			{
 				S.bAllowed &= SafeFile(Entry.RegistryEntry.PhysicalPath);
 				for (const auto& File : Entry.CompanionFiles) S.bAllowed &= SafeFile(File);
@@ -262,11 +222,10 @@ namespace Durin
 		}
 	}
 	auto FAssetDeleteModel::CanDelete() const -> bool
-	{ return Impl->FileDeletion ? Impl->FileDeletion->CanDelete() : Impl->State == EState::Finished && Impl->bAllowed && !Impl->bAttempted; }
+	{ return Impl->State == EState::Finished && Impl->bAllowed && !Impl->bAttempted; }
 	auto FAssetDeleteModel::DoDelete() -> bool
 	{
 		CheckGameThread();
-		if (Impl->FileDeletion) return Impl->FileDeletion->DoDelete();
 		if (!CanDelete() || Impl->bDispatching) return false;
 		auto& S = *Impl;
 		// Freeze the attempt before invoking extensible admission callbacks.
@@ -303,23 +262,23 @@ namespace Durin
 			if (std::ranges::any_of(S.Roots, [&](auto* Root) { return IsWithin(Object, Root); })
 				&& (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
 					|| (Cast<DLevel>(Object) && Cast<DLevel>(Object)->GetWorld()))) return false;
-		for (const auto& Entry : S.WholePackages.GetEntries())
+		for (const auto& Entry : S.Entries)
 		{
 			if (!SafeFile(Entry.RegistryEntry.PhysicalPath)) return false;
 			for (const auto& Path : Entry.CompanionFiles) if (!SafeFile(Path)) return false;
 		}
 		bool Accepted = false;
-		const auto Deleted = S.WholePackages.Delete({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
+		const auto Deleted = S.DeletePackages({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
 			Accepted = true;
-			for (const auto& Entry : S.WholePackages.GetEntries())
+			for (const auto& Entry : S.Entries)
 			{
 				std::vector<std::filesystem::path> Files{Entry.RegistryEntry.PhysicalPath};
 				Files.insert(Files.end(), Entry.CompanionFiles.begin(), Entry.CompanionFiles.end());
 				for (const auto& File : Files)
 				{
-					const auto Expected = S.WholePackages.GetFileIdentities().find(std::filesystem::absolute(File).lexically_normal().generic_string());
+					const auto Expected = S.ConfirmedBytes.find(std::filesystem::absolute(File).lexically_normal().generic_string());
 					const auto Actual = FFileHelper::HashFileXx128(File);
-					if (!SafeFile(File) || !Actual || Expected == S.WholePackages.GetFileIdentities().end() || *Actual != Expected->second)
+					if (!SafeFile(File) || !Actual || Expected == S.ConfirmedBytes.end() || *Actual != Expected->second)
 						return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion file changed immediately before destruction."});
 					std::error_code Error;
 					if (!std::filesystem::remove(File, Error) || Error)
@@ -386,23 +345,14 @@ namespace Durin
 	auto FAssetDeleteModel::GetPendingDeletedAssets() const -> std::span<const std::unique_ptr<FPendingDelete>> { return Impl->Pending; }
 	auto FAssetDeleteModel::GetDeletedObjectCount() const -> int32
 	{
-		if (Impl->FileDeletion && !Impl->FileDeletion->Started) return 0;
-		return Impl->bNativeTransferred ? static_cast<int32>(std::ranges::count_if(Impl->Pending, [](const auto& Pending) { return !Pending->Object.Get(); })) : Impl->Deleted;
+		return Impl->Deleted;
 	}
 	auto FAssetDeleteModel::GetProgress() const -> float
 	{ return Impl->State == EState::Finished ? 1.f : Impl->Pending.empty() ? 0.f : float(Impl->Scanned) / float(Impl->Pending.size() + 1); }
 	auto FAssetDeleteModel::GetProgressText() const -> std::string
 	{
-		if (Impl->FileDeletion)
-		{
-			const auto& Snapshot = Impl->FileDeletion->Snapshot;
-			std::string Text = Snapshot.DisplayName;
-			for (const auto& Blocker : Snapshot.Blockers) Text += "\n" + Blocker.Details;
-			for (const auto& Warning : Snapshot.Warnings) Text += "\n" + Warning.Details;
-			return Text;
-		}
 		std::string Text = Impl->Diagnostic.empty() ? std::format("{} of {} objects analyzed. Selected unsaved changes will be discarded.", Impl->Scanned, Impl->Pending.size()) : Impl->Diagnostic;
-		for (const auto& Warning : Impl->WholePackages.GetWarnings()) Text += "\n" + Warning.Details;
+		for (const auto& Warning : Impl->Warnings) Text += "\n" + Warning.Details;
 		return Text;
 	}
 	auto FAssetDeleteModel::GetState() const -> EState { return Impl->State; }

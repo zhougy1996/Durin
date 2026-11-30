@@ -16,7 +16,8 @@ namespace Durin::ObjectTools
 	};
 	// Counts retired selected objects and removed selected folders.
 	struct FDeleteItemsResult { int32 ObjectsDeleted = 0, FoldersDeleted = 0; };
-	using FDeletePrompt = std::function<bool(FAssetDeleteModel&, std::span<const std::string>, EAllowCancelDuringDelete)>;
+	// File-only selections pass a null model and the physical paths to confirm.
+	using FDeletePrompt = std::function<bool(FAssetDeleteModel*, std::span<const std::string>, EAllowCancelDuringDelete)>;
 	ASSETTOOLS_API auto SetDeletePrompt(FDeletePrompt Prompt) -> void;
 	ASSETTOOLS_API auto DeleteObjects(std::span<DObject* const> ObjectsToDelete, bool bShowConfirmation = true,
 		EAllowCancelDuringDelete AllowCancel = EAllowCancelDuringDelete::AllowCancel) -> int32;

@@ -319,7 +319,7 @@ namespace Durin::ContentBrowser::Private
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
-			ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
+			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser"}) FModuleManager::Get().LoadModuleChecked(Name);
 			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
@@ -959,10 +959,10 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		auto Item = FContentBrowserPanelTestAccess::Select(Panel, "/PanelDeletion/notes.txt");
 		ASSERT_FALSE(Item.InternalItems.empty());
-		ObjectTools::SetDeletePrompt([&](auto&, auto, auto) { std::ofstream(Root / "notes.txt", std::ios::app) << "changed"; return true; });
+		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) { std::ofstream(Root / "notes.txt", std::ios::app) << "changed"; return true; });
 		FContentBrowserPanelTestAccess::ExecuteDelete(Panel);
 		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
-		ObjectTools::SetDeletePrompt([](auto&, auto, auto) { return true; });
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 		FContentBrowserPanelTestAccess::ExecuteDelete(Panel);
 		EXPECT_FALSE(std::filesystem::exists(Root / "notes.txt"));
 	}

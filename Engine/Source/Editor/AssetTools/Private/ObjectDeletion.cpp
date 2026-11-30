@@ -27,7 +27,7 @@ namespace Durin::ObjectTools
 			if (!Private::ScanDeleteModel(Model, Selection.AllowCancelDuringDelete)) return {};
 			if (!Model.CanDelete()) { FFeedbackContext::Get().Error(Model.GetProgressText()); return {}; }
 			if (CanExecute && !CanExecute()) return {};
-			if (Selection.bShowConfirmation && !Private::ConfirmDelete(Model, {}, Selection.AllowCancelDuringDelete)) return {};
+			if (Selection.bShowConfirmation && !Private::ConfirmDelete(&Model, {}, Selection.AllowCancelDuringDelete)) return {};
 			if (CanExecute && !CanExecute()) return {};
 			Model.DoDelete();
 			return {.ObjectsDeleted = Model.GetDeletedObjectCount()};
@@ -50,7 +50,7 @@ namespace Durin::ObjectTools
 		if (CanCancel && Progress.ShouldCancel()) { Progress.Cancel(); return false; }
 		return true;
 	}
-	auto Private::ConfirmDelete(FAssetDeleteModel& Model, std::span<const std::string> Files, EAllowCancelDuringDelete AllowCancel) -> bool
+	auto Private::ConfirmDelete(FAssetDeleteModel* Model, std::span<const std::string> Files, EAllowCancelDuringDelete AllowCancel) -> bool
 	{
 		CheckGameThread();
 		const auto Prompt = DeletePrompt;

@@ -3,7 +3,7 @@
 #include "Editor/ContentBrowserQueryTestSupport.h"
 #include "ContentBrowserItemAttributeHelpers.h"
 #include "FileHelpers.h"
-#include "AssetTools/FileDeletionState.h"
+#include "Misc/FeedbackContext.h"
 #include "AssetRegistry/Catalog.h"
 namespace Durin::ContentBrowser::Private
 {
@@ -92,48 +92,5 @@ namespace Durin::ContentBrowser::Private
 			FContentBrowserItem Batch; for (const auto& Item : Items) { auto Bound=Bind(Item); Batch.InternalItems.insert(Batch.InternalItems.end(),Bound.InternalItems.begin(),Bound.InternalItems.end()); }
 			return Batch.Save(Mode==true ? EContentBrowserItemSaveFlags::None : EContentBrowserItemSaveFlags::SaveOnlyIfDirty);
 		}
-	};
-	// Read-only native inspection around a real UE-style model; no executable snapshot handles.
-	class FDeletionModelFixture
-	{
-		std::unique_ptr<FAssetDeleteModel> Model;
-	public:
-		explicit FDeletionModelFixture(std::unique_ptr<FAssetDeleteModel> InModel)
-			: Model(std::move(InModel)), Snapshot(AssetToolsPrivate::FAssetDeleteModelAccess::GetState(*Model).Snapshot),
-			Summary(Snapshot.Summary), Entries(Snapshot.Entries), Blockers(Snapshot.Blockers), Warnings(Snapshot.Warnings), MaximalRoots(Snapshot.MaximalRoots) {}
-		const FFileDeletionSnapshot& Snapshot;
-		const FFileDeletionSummary& Summary;
-		const std::vector<FFileDeletionFingerprint>& Entries;
-		const std::vector<FFileDeletionBlocker>& Blockers;
-		const std::vector<FFileDeletionWarning>& Warnings;
-		const std::vector<FFileDeletionRoot>& MaximalRoots;
-		auto CanDelete() const -> bool { return Model->CanDelete(); }
-		auto GetModel() -> FAssetDeleteModel& { return *Model; }
-		auto GetEffects() const -> const FFileDeletionResult& { return AssetToolsPrivate::FAssetDeleteModelAccess::GetState(*Model).Effects; }
-		auto Delete(FFileDeletionHooks Hooks = {}) -> FFileDeletionResult
-		{
-			auto& State = AssetToolsPrivate::FAssetDeleteModelAccess::GetState(*Model);
-			if (State.Attempted) return {.bStopped = true};
-			State.Hooks = std::move(Hooks);
-			Model->DoDelete();
-			return State.Attempted ? State.Effects : FFileDeletionResult{.bStopped = true};
-		}
-	};
-	using FDeletionModelPtr = std::shared_ptr<FDeletionModelFixture>;
-	class FDeletionFixture
-	{
-	public:
-		explicit FDeletionFixture(FContentBrowserOperationContext Host = {}, bool InAssets = true, bool InFiles = true)
-			: Policy{Host.CanMutateContent, Host.ReportDiagnostic, Host.NotifyContentMutation}, Assets(InAssets), Files(InFiles) {}
-		auto SetDiagnosticSink(FFeedbackContext::FMessageSink Sink) -> void { Policy.ReportDiagnostic = std::move(Sink); }
-		template<typename T> auto CreateModel(const T& Items) -> FDeletionModelPtr
-		{
-			std::vector<FFileDeletionInput> Inputs;
-			for (const auto& Item : Items) Inputs.push_back({Item.Name, Item.PhysicalPath});
-			return std::make_shared<FDeletionModelFixture>(AssetToolsPrivate::FAssetDeleteModelAccess::Create(Inputs, Policy, Assets, Files));
-		}
-	private:
-		FContentMutationPolicy Policy;
-		bool Assets, Files;
 	};
 }
