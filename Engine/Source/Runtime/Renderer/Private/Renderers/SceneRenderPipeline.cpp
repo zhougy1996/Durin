@@ -477,13 +477,9 @@ namespace Durin
 					CommandList, ViewInfo, EditorAssistanceRequest);
 			const bool bHasEditorAssistance =
 				PreparedEditorAssistance.HasDrawableOperation();
-			auto Targets = bHasEditorAssistance
-				? RenderTargetLayouts::MakeScenePostProcessOutput(OutputTarget->GetFormat())
-				: RenderTargetLayouts::MakeFinalScenePostProcessOutput(ViewportOutput, OutputTarget->GetFormat());
-			if (ViewInfo.Logical.bFamilyOutput)
-				Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(OutputTarget->GetFormat(),
-					ERHIAccess::ColorAttachmentReadWrite, ViewInfo.Logical.bFirstFamilyView
-						? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load);
+			const auto LoadAction = ViewInfo.Logical.bFamilyOutput && !ViewInfo.Logical.bFirstFamilyView
+				? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
+			auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(OutputTarget->GetFormat(), LoadAction);
 			if (!Service.PostProcessRenderer.Prepare_RenderThread(CommandList,
 				ViewInfo.Settings.PostProcess.bEnableFXAA, Targets, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;

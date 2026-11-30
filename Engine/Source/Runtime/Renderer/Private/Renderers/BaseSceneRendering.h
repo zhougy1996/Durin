@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/ScreenPassTexture.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 
 #include "Renderers/SceneRendererProfiling.h"
@@ -67,10 +68,10 @@ namespace Durin
 		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
 
-	struct FBaseSceneGraphOutput final
+	struct FSceneColorGraphOutput final
 	{
 		TRDGValueHandle<FSceneColorPassResult> Completion;
-		FRDGTextureHandle Color;
+		FScreenPassTexture Color;
 		FRDGTextureHandle Depth;
 	};
 
@@ -101,5 +102,5 @@ namespace Durin
 	inline constexpr std::string_view ProductionDeferredPassName = "Scene.ProductionDeferred";
 	inline constexpr std::string_view RetainedForwardPassName = "Scene.RetainedForward";
 	auto AddBaseScenePasses(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs)
-		-> FBaseSceneGraphOutput;
+		-> FSceneColorGraphOutput;
 } // namespace Durin

@@ -18,12 +18,8 @@ namespace Durin
 
 	struct FPostProcessPassResources final
 	{
-		std::optional<FRDGColorAttachmentParameter> OutputLoad;
-		std::optional<FRDGColorAttachmentParameter> OutputPresent;
-		std::optional<FRDGColorAttachmentParameter> OutputOffscreen;
-		std::optional<FRDGColorAttachmentParameter> OutputForEditor;
+		FRDGColorAttachmentBinding Output;
 		std::optional<FRDGTextureParameter> SceneColor;
-		std::optional<FRDGTextureParameter> CloudComposite;
 		std::optional<FRDGTextureParameter> SceneDepth;
 		std::optional<FRDGColorAttachmentParameter> GBufferDebugOutput;
 		std::array<std::optional<FRDGTextureParameter>, 3> GBuffer;
@@ -67,12 +63,10 @@ namespace Durin
 		FPostProcessRenderer& Renderer;
 		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureHandle Output;
-		FRHITexture* OutputTarget;
 		uint32 Width;
 		uint32 Height;
 		const FSceneFeatureDecision& GBufferDebugFeature;
 		const FSceneFeatureDecision& EditorAssistanceFeature;
-		bool bFamilyOutput = false;
 		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;

@@ -23,7 +23,8 @@ namespace Durin::RenderTargetLayouts
 	// published for fragment-shader comparison sampling when the pass ends.
 	RENDERER_API auto MakeDirectionalShadowDepth() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeScenePostProcessOutput(
-		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM)
+		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM,
+		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Clear)
 		-> FRHIRenderTargetLayout;
 	// One cleared R8_UNORM contact-visibility target published for sampling.
 	RENDERER_API auto MakeContactVisibilityOutput() -> FRHIRenderTargetLayout;
@@ -50,9 +51,6 @@ namespace Durin::RenderTargetLayouts
 	RENDERER_API auto MakeGraphSortedTranslucency() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWater() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWaterDepth() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeFinalScenePostProcessOutput(EViewportOutput Output,
-		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM)
-		-> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeEditorAssistanceOutput(EViewportOutput Output,
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM)
 		-> FRHIRenderTargetLayout;

@@ -669,7 +669,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 						ExpectUse(GeometryPass, "Scene.Color", ERHIAccess::ColorAttachmentReadWrite);
 						ExpectUse(GeometryPass, "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
 						ExpectUse(Scope + "Scene.PostProcess", "Scene.Color", ERHIAccess::GraphicsShaderRead);
-						ExpectUse(Scope + "Scene.PostProcess", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite);
+						ExpectUse(Scope + "Scene.PostProcess", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite, Index == 0);
 					}
 					EXPECT_TRUE(std::ranges::none_of(Capture.Passes, [](const auto& P) { return P.Name.ends_with("EditorAssistance.CopyDepth"); }));
 					if (Family.GetViews()[1].EditorGrid.bVisible)

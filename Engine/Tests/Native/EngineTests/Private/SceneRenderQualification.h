@@ -469,6 +469,7 @@ namespace Durin
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudComputeViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudDispatches, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
+		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudFallbackCopies, 0u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowEnabledViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowComputeViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowDispatches, 1u);
@@ -484,6 +485,7 @@ namespace Durin
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudFragmentViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudDraws, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
+		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudFallbackCopies, 0u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowEnabledViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowFragmentViews, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowDraws, 1u);
@@ -570,14 +572,14 @@ namespace Durin
 		// Three visible Base Scene stages replace the callback plus its old
 		// production-binding preparation pass: one net pass and one net edge.
 		const std::array<uint32, 6> ExpectedPasses{11, 11, 14, 14, 14, 14};
-		const std::array<uint32, 6> ExpectedDependencies{23, 23, 33, 33, 33, 33};
+		const std::array<uint32, 6> ExpectedDependencies{23, 23, 32, 32, 32, 32};
 		// RDG also emits entry handoffs for discarded render-pass attachments and
 		// same-state writes; render-pass-owned final transitions do not replace them.
 		// Logical handoffs preserve each of the three directional-shadow layers.
 		// Former native-pass transitions now appear as graph barriers. Fragment
 		// cloud visibility also needs two explicit depth handoffs around raster work.
 		// RDG transitions the three GBuffer records and scene depth from base-pass writes to sampling.
-		const std::array<uint32, 6> ExpectedTextureTransitions{26, 26, 43, 31, 43, 31};
+		const std::array<uint32, 6> ExpectedTextureTransitions{27, 27, 44, 32, 44, 32};
 		for (size_t Index = 0; Index < GSceneCloudGraphCaptures.size(); ++Index)
 		{
 			const auto& Statistics = GSceneCloudGraphCaptures[Index].Statistics;
@@ -752,6 +754,14 @@ namespace Durin
 		}));
 		EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferEnabledViews, 0u);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudDisabledViews, 1u);
+
+		Component->SetEnabled(true);
+		ExtraPolicy.bFailCloudComposite = true;
+		EXPECT_EQ(*Disabled, *RenderOffscreen(false));
+		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 0u);
+		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudFallbackCopies, 1u);
+		ExtraPolicy.bFailCloudComposite = false;
+		Component->SetEnabled(false);
 
 		// Give the extended routes real opaque and retained geometry, rather than
 		// mistaking an empty-scene fallback for native shading coverage.

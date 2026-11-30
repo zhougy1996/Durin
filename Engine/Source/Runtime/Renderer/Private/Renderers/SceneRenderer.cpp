@@ -305,19 +305,18 @@ namespace Durin
 				.Temporal = View.Transaction.Temporal,
 				.ViewState = View.Transaction.ViewState,
 				.Density = CloudDensity,
-				.Feature = Features.CloudSpatial});
-		const auto WaterCompletion = AddSingleLayerWaterPasses(Graph, View,
-			BaseSceneOutput, CloudCompositeOutput, Resolved.Scene, Service.PostProcessRenderer,
+				.Feature = Features.CloudSpatial,
+				.bFailComposite = Logical.Qualification.bFailCloudComposite});
+		const auto WaterOutput = AddSingleLayerWaterPasses(Graph, View,
+			CloudCompositeOutput, Resolved.Scene, Service.PostProcessRenderer,
 			GraphResources.Environment, GraphResources.DirectionalShadow, Width, Height,
 			Logical.Qualification);
 		View.SceneColorOutput = AddSceneColorPasses(Graph, { .Record = GeometryInputs,
-			.BaseScene = BaseSceneOutput, .VolumetricCloud = CloudCompositeOutput,
-			.WaterCompletion = WaterCompletion,
+			.BaseScene = WaterOutput,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 			.DeferredFeature = Features.Deferred,
-			.Failure = Logical.Qualification.RasterFailure,
-			.CloudFeature = Features.CloudSpatial});
+			.Failure = Logical.Qualification.RasterFailure});
 	}
 
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View,
@@ -328,11 +327,11 @@ namespace Durin
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
-			.Output = GetOutputTexture(), .OutputTarget = Logical.OutputTarget,
+			.Output = GetOutputTexture(),
 			.Width = Logical.Width, .Height = Logical.Height,
 			.GBufferDebugFeature = View.Features.GBufferDebug,
 			.EditorAssistanceFeature = View.Features.EditorAssistance,
-			.bFamilyOutput = Logical.bFamilyOutput, .FamilyReady = FamilyReady,
+			.FamilyReady = FamilyReady,
 			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess), .Material = View.Resolved.Scene.PostProcessMaterial});
 		View.Completion = PostProcessOutput.Completion;
 		AddEditorAssistancePasses(Graph, { .View = View,

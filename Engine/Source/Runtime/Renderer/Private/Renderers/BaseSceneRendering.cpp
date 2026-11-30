@@ -77,7 +77,7 @@ namespace Durin
 		};
 	} // namespace
 
-	auto AddBaseScenePasses(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> FBaseSceneGraphOutput
+	auto AddBaseScenePasses(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> FSceneColorGraphOutput
 	{
 		FBaseSceneRecorder Recorder{Inputs.DeferredRenderer, Inputs.StaticMeshes, Inputs.SkyBox, Inputs.Telemetry, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
@@ -190,7 +190,8 @@ namespace Durin
 				Timing->End(Commands);
 			});
 		}
-		return {.Completion = Completion, .Color = Inputs.SceneColor, .Depth = Inputs.SceneDepth};
+		const auto& Rect = Inputs.Record.View.ViewRect;
+		return {.Completion = Completion, .Color = {Inputs.SceneColor, {Rect.X, Rect.Y}, {Rect.Width, Rect.Height}}, .Depth = Inputs.SceneDepth};
 	}
 
 	auto FBaseSceneRecorder::RenderBootstrap(FRHICommandListImmediate& CommandList, const FSceneGeometryRecordInputs& Inputs) -> FSceneColorPassResult

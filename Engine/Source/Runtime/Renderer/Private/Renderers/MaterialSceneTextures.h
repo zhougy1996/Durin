@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
+#include "Renderers/ScreenPassTexture.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "RDG/RDG.h"
 #include "RHIShaderParameters.h"
@@ -17,13 +18,6 @@ namespace Durin
 		DURIN_END_SHADER_PARAMETERS();
 		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
 		{ return GetShaderParametersMetadataOrNull<FMaterialSceneTextureParameterOwner>(); }
-	};
-	// ScreenPass-style ownership: graph identity and active rectangle travel together.
-	struct FScreenPassTexture
-	{
-		FRDGTextureHandle Texture;
-		FIntPoint ViewMin{0, 0};
-		FIntPoint ViewSize{0, 0};
 	};
 	struct alignas(16) FMaterialSceneTextureUniform
 	{

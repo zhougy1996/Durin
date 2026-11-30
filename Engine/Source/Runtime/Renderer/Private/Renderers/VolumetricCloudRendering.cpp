@@ -75,7 +75,7 @@ namespace Durin
 		DURIN_VALUE(BaseScene, FSceneColorPassResult),
 		DURIN_VALUE(Spatial, FVolumetricCloudSpatialPassResult),
 		DURIN_VALUE(CloudShadow, FVolumetricCloudShadowPassResult),
-		DURIN_VALUE(Completion, FVolumetricCloudPassResult),
+		DURIN_VALUE(Completion, FSceneColorPassResult),
 		DURIN_NESTED(FVolumetricCloudCompositePassResources));
 
 	#undef DURIN_NESTED
@@ -133,6 +133,7 @@ namespace Durin
 			FSceneViewState*& ViewState;
 
 			bool bTemporalReady = true;
+			bool bFailComposite = false;
 
 			auto RenderVolumetricCloudComposite_RenderThread(
 				FRHICommandListImmediate&, const FVolumetricCloudRecordInputs&,
@@ -140,7 +141,7 @@ namespace Durin
 				const FVolumetricCloudRenderer::FTargets*,
 				const FVolumetricCloudRenderer::FComputeTargets*,
 				const FVolumetricCloudRenderer::FTargets*, FRHITexture*, FRHITexture*,
-				FRHITexture*) -> FVolumetricCloudPassResult;
+				FRHITexture*) -> FSceneColorPassResult;
 		};
 	} // namespace
 
@@ -444,17 +445,17 @@ namespace Durin
 	}
 
 	auto AddVolumetricCloudCompositePasses(
-		FRDGBuilder& Graph, const FCloudCompositeFeatureInputs& Inputs) -> FCloudCompositeGraphOutput
+		FRDGBuilder& Graph, const FCloudCompositeFeatureInputs& Inputs) -> FSceneColorGraphOutput
 	{
 		FCloudCompositeRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
-			Inputs.Telemetry, Inputs.Temporal, Inputs.ViewState, Inputs.Feature.bTemporalReady};
+			Inputs.Telemetry, Inputs.Temporal, Inputs.ViewState, Inputs.Feature.bTemporalReady, Inputs.bFailComposite};
 		const auto RecordInputs = Inputs.Record;
 		auto* CloudWeatherTexture = Inputs.Resolved.VolumetricCloud ? Inputs.Resolved.VolumetricCloud->Weather : nullptr;
 		if (Inputs.Feature.Decision.Route
-			== FVolumetricCloudRenderer::ERoute::Disabled) return {};
+			== FVolumetricCloudRenderer::ERoute::Disabled) return Inputs.BaseScene;
 		const auto VolumetricCloudCompletion = Graph.CreateValue<
-			FVolumetricCloudPassResult>("Scene.VolumetricCloudValue",
-				"volumetric-cloud-result");
+			FSceneColorPassResult>("Scene.VolumetricCloudValue",
+				"scene-color-result");
 		auto Parameters = Graph.AllocParameters<
 			FVolumetricCloudCompositePassParameters>();
 		Parameters->BaseScene = {.Value = Inputs.BaseScene.Completion};
@@ -463,7 +464,7 @@ namespace Durin
 			Parameters->CloudShadow = TRDGValueRead<FVolumetricCloudShadowPassResult>{
 				.Value = *Inputs.CloudShadow.Completion};
 		Parameters->Completion = {.Value = VolumetricCloudCompletion};
-		Parameters->Resources.SceneColor = {Inputs.BaseScene.Color,
+		Parameters->Resources.SceneColor = {Inputs.BaseScene.Color.Texture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		Parameters->Resources.SceneDepth = {Inputs.BaseScene.Depth,
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}};
@@ -536,8 +537,10 @@ namespace Durin
 					&& PassParameters.Resources.CloudShadowFragment)
 					ShadowVisibility = Resolver.GetTexture(
 						PassParameters.Resources.CloudShadowFragment);
-				Resolver.WriteValue(PassParameters.Completion) =
-					Recorder.RenderVolumetricCloudComposite_RenderThread(
+				auto& Result = Resolver.WriteValue(PassParameters.Completion);
+				Result = Resolver.ReadValue(PassParameters.BaseScene);
+				if (!Result.IsSuccess()) return;
+				Result = Recorder.RenderVolumetricCloudComposite_RenderThread(
 						Commands,
 						RecordInputs,
 						Resolver.ReadValue(PassParameters.Spatial),
@@ -548,8 +551,10 @@ namespace Durin
 						Resolver.GetTexture(PassParameters.Resources.SceneDepth),
 						ShadowVisibility);
 			});
-		return {.Completion = VolumetricCloudCompletion,
-			.Composite = Inputs.Spatial.Composite};
+		auto Output = Inputs.BaseScene;
+		Output.Color.Texture = *Inputs.Spatial.Composite;
+		Output.Completion = VolumetricCloudCompletion;
+		return Output;
 	}
 
 	auto FCloudShadowRecorder::RenderVolumetricCloudShadows_RenderThread(
@@ -730,7 +735,7 @@ namespace Durin
 		FRHITexture* SceneColor,
 		FRHITexture* Depth,
 		FRHITexture* VolumetricCloudShadowVisibility
-	) -> FVolumetricCloudPassResult
+	) -> FSceneColorPassResult
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -756,7 +761,7 @@ namespace Durin
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudHistoryAccepted;
 		else if (Temporal.bCandidatePublished)
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudHistoryRejected;
-		FRHITexture* Composite = Temporal.Cloud != nullptr
+		FRHITexture* Composite = !bFailComposite && Temporal.Cloud != nullptr
 			&& CompositeTargets != nullptr
 			? VolumetricCloudRenderer.Composite_RenderThread(
 				CommandList,
@@ -777,7 +782,12 @@ namespace Durin
 		{
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudEnabledViews;
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws;
-			return {.bCompositeOutputValid = true};
+			return {.Result = ERenderViewResult::Success};
+		}
+		if (CompositeTargets && VolumetricCloudRenderer.CopySceneColor_RenderThread(CommandList, *CompositeTargets, SceneColor))
+		{
+			++ViewTelemetry.VolumetricCloud.VolumetricCloudFallbackCopies;
+			return {.Result = ERenderViewResult::Success};
 		}
 		return {};
 	}

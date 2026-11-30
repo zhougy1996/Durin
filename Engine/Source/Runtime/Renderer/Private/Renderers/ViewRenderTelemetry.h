@@ -305,6 +305,7 @@ namespace Durin
 		size_t VolumetricCloudDispatches = 0;
 		size_t VolumetricCloudDraws = 0;
 		size_t VolumetricCloudCompositeDraws = 0;
+		size_t VolumetricCloudFallbackCopies = 0;
 		uint64 VolumetricCloudPrimarySamples = 0;
 		uint64 VolumetricCloudLightSamples = 0;
 		EVolumetricCloudQuality VolumetricCloudQuality =

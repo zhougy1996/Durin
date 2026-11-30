@@ -135,6 +135,8 @@ namespace Durin
 			return Composite_RenderThread(CommandList, CompositeTargets, SceneColor,
 				Cloud, SceneDepth, nullptr, false, false, View);
 		}
+		auto CopySceneColor_RenderThread(FRHICommandListImmediate& Commands,
+			const FTargets& Targets, FRHITexture* SceneColor) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:

@@ -29,12 +29,8 @@ namespace Durin
 	{
 		using FParameters = FPostProcessPassResources;
 		static const std::array Members = {
-			MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::OutputLoad)>("OutputLoad", offsetof(FParameters, OutputLoad),
-				ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store, ERHIAccess::ColorAttachmentReadWrite),
-			DURIN_COLOR(OutputPresent, ERHIAccess::Present),
-			DURIN_COLOR(OutputOffscreen, ERHIAccess::GraphicsShaderRead),
-			DURIN_COLOR(OutputForEditor, ERHIAccess::ColorAttachmentReadWrite),
-			DURIN_TEXTURE(SceneColor), DURIN_TEXTURE(CloudComposite),
+			MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::Output)>("Output", offsetof(FParameters, Output)),
+			DURIN_TEXTURE(SceneColor),
 			DURIN_TEXTURE(SceneDepth),
 			DURIN_COLOR(GBufferDebugOutput, ERHIAccess::GraphicsShaderRead),
 			DURIN_TEXTURE(GBuffer), DURIN_TEXTURE(IsolatedDeferred), DURIN_TEXTURE(BasePassDebug), DURIN_TEXTURE(MaterialOutput),
@@ -75,7 +71,6 @@ namespace Durin
 		struct FMaterialEffectParameters
 		{
 			FMaterialSceneTexturePassParameters Scene;
-			std::optional<FRDGTextureParameter> Cloud;
 			TRDGValueRead<FSceneColorPassResult> Input;
 			TRDGValueWrite<bool> Applied;
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
@@ -83,7 +78,6 @@ namespace Durin
 				using P = FMaterialEffectParameters;
 				static const std::array Members{
 					MakeRDGNestedParameterMemberMetadata<P, decltype(P::Scene)>("Scene", offsetof(P, Scene), FMaterialSceneTexturePassParameters::GetRDGParametersMetadata()),
-					MakeRDGTextureReadMetadata<P, decltype(P::Cloud)>("Cloud", offsetof(P, Cloud)),
 					MakeRDGValueParameterMemberMetadata<P, decltype(P::Input), FSceneColorPassResult>("Input", offsetof(P, Input)),
 					MakeRDGValueParameterMemberMetadata<P, decltype(P::Applied), bool>("Applied", offsetof(P, Applied))};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialEffectParameters", Members);
@@ -109,7 +103,6 @@ namespace Durin
 		{
 			FRDGTextureParameter Source;
 			std::optional<FRDGTextureParameter> Detail;
-			std::optional<FRDGTextureParameter> CloudComposite;
 			std::optional<FRDGTextureParameter> MaterialOutput;
 			std::optional<TRDGValueRead<FSceneColorPassResult>> SceneColor;
 			std::optional<TRDGValueRead<bool>> MaterialApplied;
@@ -120,7 +113,7 @@ namespace Durin
 				using FParameters = FBloomPassParameters;
 				static const std::array Members{
 					DURIN_TEXTURE(Source), DURIN_TEXTURE(Detail),
-					DURIN_TEXTURE(CloudComposite), DURIN_TEXTURE(MaterialOutput),
+					DURIN_TEXTURE(MaterialOutput),
 					MakeRDGValueParameterMemberMetadata<FParameters, decltype(SceneColor), FSceneColorPassResult>(
 						"SceneColor", offsetof(FParameters, SceneColor)),
 					MakeRDGValueParameterMemberMetadata<FParameters, decltype(MaterialApplied), bool>(
@@ -155,7 +148,6 @@ namespace Durin
 				if (IsBloomExtractStage(Stage))
 				{
 					Parameters->SceneColor = PostProcess.SceneColor;
-					Parameters->CloudComposite = PostProcess.Resources.CloudComposite;
 					Parameters->MaterialApplied = PostProcess.MaterialCompletion;
 					Parameters->MaterialOutput = PostProcess.Resources.MaterialOutput;
 				}
@@ -167,8 +159,6 @@ namespace Durin
 						auto* Input = Resolver.GetTexture(Pass.Source);
 						if (const auto* Applied = Resolver.ReadValue(Pass.MaterialApplied); Applied && *Applied)
 							Input = Resolver.GetTexture(Pass.MaterialOutput);
-						else if (SceneColor && SceneColor->bUsesVolumetricCloudComposite && Pass.CloudComposite)
-							Input = Resolver.GetTexture(Pass.CloudComposite);
 						Renderer.DrawBloom_RenderThread(Commands, *Draw, Stage, Input,
 							Resolver.GetTexture(Pass.Detail), Resolver.GetColorAttachment(Pass.Output).Texture, View);
 					});
@@ -212,7 +202,6 @@ namespace Durin
 		FPostProcessRecorder Recorder{
 			Inputs.GBufferDebug, Inputs.Renderer, std::move(Inputs.Draw), Inputs.Telemetry};
 		const auto& View = Inputs.View;
-		auto* OutputTarget = Inputs.OutputTarget;
 		const auto& Options = Inputs.Options;
 		const uint32 Width = Inputs.Width;
 		const uint32 Height = Inputs.Height;
@@ -243,8 +232,7 @@ namespace Durin
 			const auto Output = Graph.RegisterExternalTexture(Prepared->Output, "Material.PostProcessOutput",
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			FMaterialSceneTextureInputs Textures;
-			Textures.PostProcessInput0 = FScreenPassTexture{Inputs.SceneColor.Color,
-				{View.ViewRect.X, View.ViewRect.Y}, {View.ViewRect.Width, View.ViewRect.Height}};
+			Textures.PostProcessInput0 = Inputs.SceneColor.Color;
 			Textures.SceneDepth = FScreenPassTexture{Inputs.SceneColor.Depth, Textures.PostProcessInput0->ViewMin, Textures.PostProcessInput0->ViewSize};
 			const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 			for (uint32 Row = 0; Row < 4; ++Row) Textures.ProjectionRows[Row] = Projection[Row];
@@ -259,13 +247,11 @@ namespace Durin
 				Effect->Scene.Output = Plan->Parameters->Output;
 				Effect->Scene.Output.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Effect->Input = {Inputs.SceneColor.Completion}; Effect->Applied = {Applied};
-				if (Inputs.SceneColor.CloudComposite) Effect->Cloud = {*Inputs.SceneColor.CloudComposite, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 				Graph.AddPass("Scene.PostProcessMaterial", ERDGPassType::Graphics, std::move(Effect),
 					[Prepared, &View, Uniform = Plan->Uniform, Renderer = &Inputs.Renderer](FRHICommandListImmediate& Commands,
 						const FMaterialEffectParameters& P, const FRDGParameterResolver& Resolver) {
 						const auto& Result = Resolver.ReadValue(P.Input);
 						auto* Input = Resolver.GetTexture(P.Scene.PostProcessInput0);
-						if (Result.bUsesVolumetricCloudComposite && P.Cloud) Input = Resolver.GetTexture(P.Cloud);
 						Resolver.WriteValue(P.Applied) = Result.IsSuccess() && Renderer->DrawMaterial_RenderThread(
 							Commands, *Prepared, View, Input, Resolver.GetTexture(P.Scene.SceneDepth), Uniform);
 					});
@@ -278,31 +264,18 @@ namespace Durin
 		Parameters->Completion = {.Value = PostProcessCompletion};
 		if (Inputs.GBuffer.BasePassDebug) Parameters->Resources.BasePassDebug = FRDGTextureParameter{*Inputs.GBuffer.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Inputs.GBuffer.BasePassDebugCompletion) Parameters->BasePassDebugCompletion = TRDGValueRead<FGBufferPassResult>{*Inputs.GBuffer.BasePassDebugCompletion};
-		Parameters->Resources.SceneColor = {Inputs.SceneColor.Color,
+		Parameters->Resources.SceneColor = {Inputs.SceneColor.Color.Texture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Inputs.SceneColor.CloudComposite)
-			Parameters->Resources.CloudComposite = {
-				*Inputs.SceneColor.CloudComposite,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Recorder.Draw.Bloom)
 			Parameters->Resources.Bloom = AddBloomPasses(Graph, Recorder.PostProcessRenderer,
 				Recorder.Draw.Bloom, View, Parameters.Get());
 		if (bGBufferDebug)
 			Parameters->Resources.SceneDepth = {Inputs.SceneColor.Depth,
 				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		const FRDGColorAttachmentParameter Output{
-			Inputs.Output,
-			{GetTextureAspects(OutputTarget->GetFormat()), 0,
-				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
+		const auto& Attachment = Recorder.Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+		Parameters->Resources.Output = {Inputs.Output,
+			{ERHITextureAspect::Color, 0, 1, 0, 1}, Attachment.LoadAction, Attachment.StoreAction};
 		if (Inputs.FamilyReady) Parameters->FamilyReady = {*Inputs.FamilyReady};
-		if (Inputs.bFamilyOutput)
-			Parameters->Resources.OutputLoad = Output;
-		else if (bHasEditorAssistance)
-			Parameters->Resources.OutputForEditor = Output;
-		else if (bPresentOutput)
-			Parameters->Resources.OutputPresent = Output;
-		else
-			Parameters->Resources.OutputOffscreen = Output;
 		if (GBufferDebug)
 			Parameters->Resources.GBufferDebugOutput = {
 				*GBufferDebug,
@@ -342,10 +315,6 @@ namespace Durin
 						? Resolver.GetTexture(PassParameters.Resources.SceneDepth)
 						: nullptr};
 				FRHITexture* SceneColorInput = SceneTargets.Color;
-				if (SceneColorResult.bUsesVolumetricCloudComposite
-					&& PassParameters.Resources.CloudComposite)
-					SceneColorInput = Resolver.GetTexture(
-						PassParameters.Resources.CloudComposite);
 				FRHITexture* MaterialColorInput = nullptr;
 				if (const auto* Applied = Resolver.ReadValue(PassParameters.MaterialCompletion); Applied && *Applied)
 					MaterialColorInput = Resolver.GetTexture(PassParameters.Resources.MaterialOutput);
@@ -361,15 +330,7 @@ namespace Durin
 					&& Resolver.ReadValue(PassParameters.DeferredLighting)->bOutputValid)
 					IsolatedDeferredOutput = Resolver.GetTexture(
 						PassParameters.Resources.IsolatedDeferred);
-				FRHITexture* Output = Resolver.GetColorAttachment(
-					PassParameters.Resources.OutputForEditor).Texture;
-				if (Output == nullptr) Output = Resolver.GetColorAttachment(PassParameters.Resources.OutputLoad).Texture;
-				if (Output == nullptr)
-					Output = Resolver.GetColorAttachment(
-						PassParameters.Resources.OutputPresent).Texture;
-				if (Output == nullptr)
-					Output = Resolver.GetColorAttachment(
-						PassParameters.Resources.OutputOffscreen).Texture;
+				FRHITexture* Output = Resolver.GetColorAttachment(PassParameters.Resources.Output).Texture;
 				auto LocalOptions = Options;
 				if (Options.GBufferDebugMode == EGBufferDebugMode::Emissive
 					|| Options.GBufferDebugMode == EGBufferDebugMode::MaterialInputs)

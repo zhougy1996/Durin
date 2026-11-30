@@ -63,9 +63,12 @@ graphics sampling before composition.
 
 If compute payload, target, or extent eligibility fails, an equivalent
 fullscreen fragment pass is selected when its payload and target are complete.
-If neither producer is complete, no cloud pass or composite occurs. No route
-uses an intermediate copy, device-idle wait, backend handle, or Vulkan-specific
-command.
+When composition is disabled at graph construction, water, translucency and
+post-processing receive the incoming scene color and its fitted rectangle.
+An enabled composite publishes its output texture with the same rectangle.
+The successful draw writes that texture directly. If recording cannot produce
+the composite, a fallback draw copies the incoming linear RGBA into the
+declared output. An upstream scene failure propagates through completion.
 
 ## Lifetime, diagnostics, and recovery
 

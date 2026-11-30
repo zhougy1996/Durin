@@ -580,24 +580,19 @@ namespace Durin
 		EXPECT_EQ(Depth.FinalAccess, ERHIAccess::GraphicsShaderRead);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, FinalScenePostProcessOwnsOutputTransition)
+	TEST(FRendererRenderTargetLayoutTests, PostProcessLoadsPreviouslyRenderedViews)
 	{
-		const FRHIRenderTargetLayout Offscreen =
-			MakeFinalScenePostProcessOutput(EViewportOutput::Offscreen);
-		const FRHIRenderTargetLayout Present =
-			MakeFinalScenePostProcessOutput(EViewportOutput::Present);
-
-		EXPECT_EQ(Offscreen.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_EQ(Offscreen.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(Present.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::Present);
-		EXPECT_EQ(Present.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::Present);
+		const auto Layout = MakeScenePostProcessOutput(EPixelFormat::SRGBA8_UNORM, ERHIRenderTargetLoadAction::Load);
+		const auto& Attachment = Layout.ColorAttachments[0].RenderTarget;
+		EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Load);
+		EXPECT_EQ(Attachment.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
+		EXPECT_EQ(Attachment.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ViewportOutputLayoutsUseTheActualBackBufferFormat)
 	{
 		const FRHIRenderTargetLayout PostProcess =
-			MakeFinalScenePostProcessOutput(
-				EViewportOutput::Present, EPixelFormat::SBGRA8_UNORM);
+			MakeScenePostProcessOutput(EPixelFormat::SBGRA8_UNORM);
 		const FRHIRenderTargetLayout EditorAssistance =
 			MakeEditorAssistanceOutput(
 				EViewportOutput::Present, EPixelFormat::SBGRA8_UNORM);

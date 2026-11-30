@@ -94,6 +94,15 @@ namespace Durin
 			DURIN_END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudCompositeFragmentShader, FGlobalShader, "/Engine/VolumetricCloudComposite", EShaderFrequency::Fragment, "FragmentMain");
 		};
+		class FCloudSceneColorCopyShader final : public FGlobalShader
+		{
+		public:
+			DURIN_BEGIN_SHADER_PARAMETERS(FCloudSceneColorCopyShader)
+				DURIN_SHADER_PARAMETER_TEXTURE(SceneColorTexture);
+			DURIN_END_SHADER_PARAMETERS();
+			DURIN_DECLARE_GLOBAL_SHADER(FCloudSceneColorCopyShader, FGlobalShader, "/Engine/CloudSceneColorCopy", EShaderFrequency::Fragment, "FragmentMain");
+		};
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudSceneColorCopyShader);
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudVertexShader);
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudFragmentShader);
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudComputeShader);
@@ -120,6 +129,9 @@ namespace Durin
 			EShaderRequestEligibility::GameAndEditor,
 			{&FCloudCompositeVertexShader::StaticType(),
 			 &FCloudCompositeFragmentShader::StaticType()});
+		const FGlobalShaderSetRegistration GCloudSceneColorCopyShaderSet(
+			"Renderer", "VolumetricCloud.SceneColorCopy",
+			EShaderRequestEligibility::GameAndEditor, {&FCloudSceneColorCopyShader::StaticType()});
 
 		struct alignas(16) FCloudUniform
 		{
@@ -182,6 +194,8 @@ namespace Durin
 		{
 			TShaderMapRef<FCloudCompositeVertexShader> VertexShader;
 			TShaderMapRef<FCloudCompositeFragmentShader> FragmentShader;
+			TShaderMapRef<FCloudSceneColorCopyShader> CopyShader;
+			FGraphicsPipelineStateInitializer CopyPipeline;
 			FVertexDeclarationRHIRef PipelineVertexDeclaration;
 			FGraphicsPipelineStateInitializer PipelineInitializer;
 		};
@@ -274,7 +288,8 @@ namespace Durin
 		FPayload Candidate;
 		Candidate.VertexShader = GetGlobalShaderMap().GetShader<FCloudCompositeVertexShader>();
 		Candidate.FragmentShader = GetGlobalShaderMap().GetShader<FCloudCompositeFragmentShader>();
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
+		Candidate.CopyShader = GetGlobalShaderMap().GetShader<FCloudSceneColorCopyShader>();
+		if (!Candidate.CopyShader.GetRHIShader(false) || !FullscreenGeometry.EnsureResources_RenderThread(CommandList))
 			return false;
 		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
@@ -289,13 +304,19 @@ namespace Durin
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
+		Candidate.CopyPipeline = Initializer;
+		Candidate.CopyPipeline.BoundShaders.FragmentShader = Candidate.CopyShader.GetRHIShader(false);
+		Candidate.CopyPipeline.PipelineLayout = Candidate.CopyShader.GetPipelineLayout();
 		const auto& Payload = State->CompositeResources.emplace(std::move(Candidate));
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
-			auto PipelineState = PipelineStateCache::PrecacheGraphicsPipelineState(Payload.PipelineInitializer, "VolumetricCloudCompositePipeline");
-			if (!PipelineState) return false;
-			FRenderPipelinePreparationBatch::Add(PipelineState);
-			if (PipelineState->GetState() == ERHIPipelineState::Failed || PipelineState->GetState() == ERHIPipelineState::Canceled) return false;
+			for (const auto* Pipeline : {&Payload.PipelineInitializer, &Payload.CopyPipeline})
+			{
+				auto PipelineState = PipelineStateCache::PrecacheGraphicsPipelineState(*Pipeline, "VolumetricCloudCompositePipeline");
+				if (!PipelineState) return false;
+				FRenderPipelinePreparationBatch::Add(PipelineState);
+				if (PipelineState->GetState() == ERHIPipelineState::Failed || PipelineState->GetState() == ERHIPipelineState::Canceled) return false;
+			}
 		}
 		return true;
 	}
@@ -890,6 +911,36 @@ namespace Durin
 		return Result;
 	}
 
+	static auto BeginCloudComposite(FRHICommandListImmediate& CommandList, FRHITexture* Target,
+		const FGraphicsPipelineStateInitializer& Pipeline, FFullscreenGeometryResources& Geometry) -> void
+	{
+		FRHIRenderPassInfo PassInfo{};
+		PassInfo.RenderTargetLayout =
+			RenderTargetLayouts::MakeVolumetricCloudComposite();
+		PassInfo.ColorRenderTargets[0] = Target;
+		PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
+		CommandList.BeginRenderPass(PassInfo, "VolumetricCloudCompositeRenderPass");
+		SetGraphicsPipelineState(CommandList, Pipeline);
+		CommandList.SetViewport(0.0f, 0.0f, 0.0f, static_cast<float>(Target->GetSizeX()), static_cast<float>(Target->GetSizeY()), 1.0f);
+		CommandList.SetScissor(0.0f, 0.0f, static_cast<float>(Target->GetSizeX()), static_cast<float>(Target->GetSizeY()));
+		CommandList.BindVertexBuffer(0, Geometry.GetVertexBuffer_RenderThread(), 0);
+		CommandList.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(), 0);
+	}
+
+	auto FVolumetricCloudRenderer::CopySceneColor_RenderThread(FRHICommandListImmediate& Commands,
+		const FTargets& Targets, FRHITexture* SceneColor) -> bool
+	{
+		const auto& Payload = State->CompositeResources;
+		if (!Payload || !Targets.Cloud || !SceneColor) return false;
+		BeginCloudComposite(Commands, Targets.Cloud, Payload->CopyPipeline, FullscreenGeometry);
+		FCloudSceneColorCopyShader::FParameters Params;
+		Params.SceneColorTexture = SceneColor;
+		SetShaderParameters(Commands, Payload->CopyShader, Params);
+		Commands.DrawIndexed(3, 0, 0);
+		Commands.EndRenderPass();
+		return true;
+	}
+
 	auto FVolumetricCloudRenderer::Composite_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FTargets& CompositeTargets, FRHITexture* SceneColor,
@@ -927,17 +978,7 @@ namespace Durin
 			CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		if (UniformBuffer.Buffer == nullptr || UniformBuffer.Size != sizeof(Uniform))
 			return nullptr;
-		FRHIRenderPassInfo PassInfo{};
-		PassInfo.RenderTargetLayout =
-			RenderTargetLayouts::MakeVolumetricCloudComposite();
-		PassInfo.ColorRenderTargets[0] = CompositeTargets.Cloud;
-		PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
-		CommandList.BeginRenderPass(PassInfo, "VolumetricCloudCompositeRenderPass");
-		SetGraphicsPipelineState(CommandList, Payload->PipelineInitializer);
-		CommandList.SetViewport(0.0f, 0.0f, 0.0f, static_cast<float>(CompositeTargets.Cloud->GetSizeX()), static_cast<float>(CompositeTargets.Cloud->GetSizeY()), 1.0f);
-		CommandList.SetScissor(0.0f, 0.0f, static_cast<float>(CompositeTargets.Cloud->GetSizeX()), static_cast<float>(CompositeTargets.Cloud->GetSizeY()));
-		CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		CommandList.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
+		BeginCloudComposite(CommandList, CompositeTargets.Cloud, Payload->PipelineInitializer, FullscreenGeometry);
 		FCloudCompositeFragmentShader::FParameters Params;
 		Params.SceneColorTexture = SceneColor;
 		Params.CloudTexture = Cloud;

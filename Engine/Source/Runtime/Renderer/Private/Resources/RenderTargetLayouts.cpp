@@ -271,37 +271,13 @@ namespace Durin::RenderTargetLayouts
 	auto MakeGraphSceneTargets() -> FRHIRenderTargetLayout { return MakeGraphBoundary(MakeSceneTargets()); }
 	auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout { return MakeGraphBoundary(MakeGBufferTargets()); }
 
-	auto MakeScenePostProcessOutput(EPixelFormat OutputFormat)
+	auto MakeScenePostProcessOutput(EPixelFormat OutputFormat, ERHIRenderTargetLoadAction LoadAction)
 		-> FRHIRenderTargetLayout
 	{
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
-		Layout.ColorAttachments[0].RenderTarget = MakeColorAttachment(
-			OutputFormat,
-			ERHIRenderTargetLoadAction::Clear,
-			ERHITextureLayout::Undefined,
-			ERHIAccess::None,
-			ERHITextureLayout::ColorAttachment,
-			ERHIAccess::ColorAttachmentReadWrite
-		);
-		return Layout;
-	}
-
-	auto MakeFinalScenePostProcessOutput(EViewportOutput Output,
-		EPixelFormat OutputFormat)
-		-> FRHIRenderTargetLayout
-	{
-		const bool bPresent = Output == EViewportOutput::Present;
-		FRHIRenderTargetLayout Layout;
-		Layout.NumColorRenderTargets = 1;
-		Layout.ColorAttachments[0].RenderTarget = MakeColorAttachment(
-			OutputFormat,
-			ERHIRenderTargetLoadAction::Clear,
-			ERHITextureLayout::Undefined,
-			ERHIAccess::None,
-			bPresent ? ERHITextureLayout::Present : ERHITextureLayout::ShaderReadOnly,
-			bPresent ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead
-		);
+		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
+			OutputFormat, ERHIAccess::ColorAttachmentReadWrite, LoadAction);
 		return Layout;
 	}
 

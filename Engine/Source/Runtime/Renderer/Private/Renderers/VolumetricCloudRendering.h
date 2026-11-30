@@ -15,7 +15,7 @@ namespace Durin
 	struct FPreparedLighting;
 	struct FPreparedVolumetricCloud;
 	struct FRendererQualificationPolicy;
-	struct FBaseSceneGraphOutput;
+	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
 
 	struct FVolumetricCloudShadowRecordInputs final
@@ -107,7 +107,7 @@ namespace Durin
 		TRDGValueRead<FSceneColorPassResult> BaseScene;
 		TRDGValueRead<FVolumetricCloudSpatialPassResult> Spatial;
 		std::optional<TRDGValueRead<FVolumetricCloudShadowPassResult>> CloudShadow;
-		TRDGValueWrite<FVolumetricCloudPassResult> Completion;
+		TRDGValueWrite<FSceneColorPassResult> Completion;
 		FVolumetricCloudCompositePassResources Resources;
 
 		static RENDERER_API auto GetRDGParametersMetadata()
@@ -130,11 +130,6 @@ namespace Durin
 		std::optional<FRDGTextureHandle> Composite;
 	};
 
-	struct FCloudCompositeGraphOutput final
-	{
-		std::optional<TRDGValueHandle<FVolumetricCloudPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Composite;
-	};
 
 	// Authoring handles and physical range metadata shared by cloud stages.
 	struct FCloudDensityInputs final
@@ -163,7 +158,7 @@ namespace Durin
 	struct FCloudSpatialFeatureInputs final
 	{
 		FVolumetricCloudRecordInputs Record;
-		const FBaseSceneGraphOutput& BaseScene;
+		const FSceneColorGraphOutput& BaseScene;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
@@ -180,7 +175,7 @@ namespace Durin
 	struct FCloudCompositeFeatureInputs final
 	{
 		FVolumetricCloudRecordInputs Record;
-		const FBaseSceneGraphOutput& BaseScene;
+		const FSceneColorGraphOutput& BaseScene;
 		const FCloudSpatialGraphOutput& Spatial;
 		const FCloudShadowGraphOutput& CloudShadow;
 		FRendererRDGAllocator& Allocator;
@@ -191,6 +186,7 @@ namespace Durin
 		FSceneViewState*& ViewState;
 		FCloudDensityInputs Density;
 		const FSceneFrameFeaturePlan::FCloudSpatial& Feature;
+		bool bFailComposite = false;
 	};
 
 	inline constexpr std::string_view VolumetricCloudShadowPassName = "Scene.VolumetricCloudShadow";
@@ -203,5 +199,5 @@ namespace Durin
 
 	inline constexpr std::string_view VolumetricCloudCompositePassName = "Scene.VolumetricCloud";
 	auto AddVolumetricCloudCompositePasses(FRDGBuilder& Graph, const FCloudCompositeFeatureInputs& Inputs)
-		-> FCloudCompositeGraphOutput;
+		-> FSceneColorGraphOutput;
 } // namespace Durin

@@ -49,6 +49,7 @@ namespace Durin
 		bool bEnableGroundTruthAmbientOcclusion = false;
 		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
+		bool bFailCloudComposite = false;
 		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		bool bDisableWaterReflections = false;
 		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;

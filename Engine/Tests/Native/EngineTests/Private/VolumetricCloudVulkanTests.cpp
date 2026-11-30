@@ -688,7 +688,7 @@ namespace Durin
 				return Pipelines;
 			};
 			const auto Original = PreparePipelines();
-			ASSERT_EQ(Original.size(), 3u);
+			ASSERT_EQ(Original.size(), 4u); // Compute, fragment, composite and scene-color fallback.
 			EXPECT_EQ(PreparePipelines(), Original);
 
 			const auto ShaderPath = Source / "VolumetricCloud.slang";
@@ -714,6 +714,7 @@ namespace Durin
 			EXPECT_NE(Updated[0], Original[0]);
 			EXPECT_NE(Updated[1], Original[1]);
 			EXPECT_EQ(Updated[2], Original[2]);
+			EXPECT_EQ(Updated[3], Original[3]);
 			Reload(Code + "\n#error intentional cloud reload failure\n");
 			EXPECT_EQ(PreparePipelines(), Updated);
 		};

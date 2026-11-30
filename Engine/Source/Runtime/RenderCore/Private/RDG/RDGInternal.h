@@ -377,7 +377,8 @@ namespace Durin::RDGPrivate
 					};
 					if (Use.Kind != ERDGResourceKind::Token && (NeedsRangeBarrier(Cell, Use) || Cell.Queue != Queue))
 						if (auto Error = Emit(Cell.Access, Use.Access,
-							ERDGTransitionKind::RHIBarrier, Use.bDiscard
+							// Preserve tracked imports until the pass actually records its clear.
+							ERDGTransitionKind::RHIBarrier, Use.bDiscard && Cell.Access != ERHIAccess::Tracked
 								&& (Use.Kind != ERDGResourceKind::Buffer
 									|| (Use.BufferOffset == 0
 										&& Use.BufferSize == Resources[

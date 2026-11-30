@@ -94,10 +94,6 @@ namespace Durin
 		bool bOutputValid = false;
 	};
 
-	struct FVolumetricCloudPassResult
-	{
-		bool bCompositeOutputValid = false;
-	};
 
 	struct FVolumetricCloudSpatialPassResult
 	{
@@ -109,7 +105,6 @@ namespace Durin
 	struct FSceneColorPassResult
 	{
 		ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
-		bool bUsesVolumetricCloudComposite = false;
 
 		[[nodiscard]] auto IsSuccess() const -> bool
 		{

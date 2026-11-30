@@ -31,9 +31,7 @@ namespace Durin
 		struct FSnapshotParameters
 		{
 			TRDGValueRead<FSceneColorPassResult> Base;
-			std::optional<TRDGValueRead<FVolumetricCloudPassResult>> Cloud;
 			FRDGTextureAccess Color;
-			std::optional<FRDGTextureAccess> CloudColor;
 			FRDGTextureAccess Depth;
 			FRDGColorAttachmentBinding ColorOutput, DepthOutput;
 			TRDGValueWrite<FSceneColorPassResult> Completion;
@@ -42,7 +40,7 @@ namespace Durin
 			{
 				using FParameters = FSnapshotParameters;
 				static const std::array Members{WATER_VALUE(Base, FSceneColorPassResult),
-					WATER_VALUE(Cloud, FVolumetricCloudPassResult), WATER_READ(Color), WATER_READ(CloudColor),
+					WATER_READ(Color),
 					WATER_READ(Depth), WATER_COLOR(ColorOutput), WATER_COLOR(DepthOutput), WATER_VALUE(Completion, FSceneColorPassResult)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterSnapshotParameters", Members);
 				return &Metadata;
@@ -73,7 +71,6 @@ namespace Durin
 			std::optional<FRDGTextureAccess> Irradiance, BrdfLut, DirectionalShadow;
 			FRDGDepthStencilAttachmentBinding SceneDepth;
 			FRDGColorAttachmentBinding Color, NormalRoughness, SpecularF0;
-			std::optional<FRDGColorAttachmentBinding> CloudColor;
 			TRDGValueWrite<FSceneColorPassResult> Completion;
 
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
@@ -82,7 +79,7 @@ namespace Durin
 				static const std::array Members{WATER_VALUE(Nearest, FSceneColorPassResult), WATER_READ(BackgroundColor),
 					WATER_READ(BackgroundDepth), WATER_READ(Coverage), WATER_READ(Irradiance), WATER_READ(BrdfLut),
 					WATER_READ(DirectionalShadow), WATER_DEPTH(SceneDepth), WATER_COLOR(Color),
-					WATER_COLOR(NormalRoughness), WATER_COLOR(SpecularF0), WATER_COLOR(CloudColor), WATER_VALUE(Completion, FSceneColorPassResult)};
+					WATER_COLOR(NormalRoughness), WATER_COLOR(SpecularF0), WATER_VALUE(Completion, FSceneColorPassResult)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterShadingParameters", Members);
 				return &Metadata;
 			}
@@ -93,7 +90,6 @@ namespace Durin
 			TRDGValueRead<FSceneColorPassResult> Shading;
 			FRDGTextureAccess Coverage, Depth, NormalRoughness, SpecularF0, Environment, BrdfLut;
 			FRDGColorAttachmentBinding Color;
-			std::optional<FRDGColorAttachmentBinding> CloudColor;
 			TRDGValueWrite<FSceneColorPassResult> Completion;
 
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
@@ -101,7 +97,7 @@ namespace Durin
 				using FParameters = FReflectionParameters;
 				static const std::array Members{WATER_VALUE(Shading, FSceneColorPassResult),
 					WATER_READ(Coverage), WATER_READ(Depth), WATER_READ(NormalRoughness), WATER_READ(SpecularF0),
-					WATER_READ(Environment), WATER_READ(BrdfLut), WATER_COLOR(Color), WATER_COLOR(CloudColor),
+					WATER_READ(Environment), WATER_READ(BrdfLut), WATER_COLOR(Color),
 					WATER_VALUE(Completion, FSceneColorPassResult)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterReflectionParameters", Members);
 				return &Metadata;
@@ -160,15 +156,15 @@ namespace Durin
 	}
 
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, const FSceneView& View,
-		const FBaseSceneGraphOutput& Base, const FCloudCompositeGraphOutput& Cloud,
+		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, FPostProcessRenderer& Fullscreen,
 		const FSceneEnvironmentInputs& Environment, std::optional<FRDGTextureHandle> DirectionalShadow,
-		uint32 Width, uint32 Height, const FRendererQualificationPolicy& Qualification) -> std::optional<TRDGValueHandle<FSceneColorPassResult>>
+		uint32 Width, uint32 Height, const FRendererQualificationPolicy& Qualification) -> FSceneColorGraphOutput
 	{
 		using namespace RendererPrivate;
 		const auto& Meshes = Resolved.Receiver.StaticMeshes;
 		const auto& Draws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWater});
-		if (!Resolved.WaterSnapshot || Draws.GetMeshDrawCommands().empty()) return std::nullopt;
+		if (!Resolved.WaterSnapshot || Draws.GetMeshDrawCommands().empty()) return Base;
 		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWaterDepth});
 		const auto Readback = Qualification.WaterVolumeReadback;
 
@@ -190,12 +186,7 @@ namespace Durin
 		const auto ShadingDone = Graph.CreateValue<FSceneColorPassResult>("Water.ShadingResult", "scene-color-result");
 		auto Snapshot = Graph.AllocParameters<FSnapshotParameters>();
 		Snapshot->Base = {Base.Completion};
-		if (Cloud.Completion && Cloud.Composite)
-		{
-			Snapshot->Cloud = TRDGValueRead<FVolumetricCloudPassResult>{*Cloud.Completion};
-			Snapshot->CloudColor = Read(*Cloud.Composite);
-		}
-		Snapshot->Color = Read(Base.Color);
+		Snapshot->Color = Read(Base.Color.Texture);
 		Snapshot->Depth = Read(Base.Depth, DepthRange);
 		Snapshot->ColorOutput = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		Snapshot->DepthOutput = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
@@ -206,9 +197,7 @@ namespace Durin
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Base);
 				if (!Result.IsSuccess()) return;
-				const auto* CloudResult = R.ReadValue(P.Cloud);
-				Result.bUsesVolumetricCloudComposite = CloudResult && CloudResult->bCompositeOutputValid;
-				auto* SceneColor = Result.bUsesVolumetricCloudComposite ? R.GetTexture(P.CloudColor) : R.GetTexture(P.Color);
+				auto* SceneColor = R.GetTexture(P.Color);
 				Fullscreen.DrawWaterSnapshot_RenderThread(Commands, View, Draw, SceneColor, R.GetTexture(P.Depth));
 			});
 
@@ -243,8 +232,7 @@ namespace Durin
 		Shading->BrdfLut = ReadLighting(Environment.BrdfLut, Environment.SelectedBrdfLut);
 		Shading->DirectionalShadow = ReadLighting(DirectionalShadow, Meshes.DirectionalShadowTexture);
 		Shading->SceneDepth = {Base.Depth, DepthRange};
-		Shading->Color = {Base.Color, ColorRange};
-		if (Cloud.Completion && Cloud.Composite) Shading->CloudColor = FRDGColorAttachmentBinding{*Cloud.Composite, ColorRange};
+		Shading->Color = {Base.Color.Texture, ColorRange};
 		Shading->NormalRoughness = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->SpecularF0 = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->Completion = {ShadingDone};
@@ -253,8 +241,7 @@ namespace Durin
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Nearest);
 				if (!Result.IsSuccess()) return;
-				const auto Color = MakeRDGNativeAttachmentBinding(Result.bUsesVolumetricCloudComposite
-					? R.GetColorAttachment(P.CloudColor) : R.GetColorAttachment(P.Color));
+				const auto Color = MakeRDGNativeAttachmentBinding(R.GetColorAttachment(P.Color));
 				const auto Normal = MakeRDGNativeAttachmentBinding(R.GetColorAttachment(P.NormalRoughness));
 				const auto Specular = MakeRDGNativeAttachmentBinding(R.GetColorAttachment(P.SpecularF0));
 				const auto Depth = MakeRDGNativeAttachmentBinding(R.GetDepthStencilAttachment(P.SceneDepth));
@@ -278,11 +265,11 @@ namespace Durin
 			});
 		if (!Resolved.WaterReflection || !Environment.Sampler || Qualification.bDisableWaterReflections
 			|| Readback != EWaterVolumeReadback::None)
-			return ShadingDone;
+			return {.Completion = ShadingDone, .Color = Base.Color, .Depth = Base.Depth};
 
 		const auto Prefiltered = ReadLighting(Environment.Prefiltered, Environment.SelectedPrefiltered);
 		const auto Brdf = ReadLighting(Environment.BrdfLut, Environment.SelectedBrdfLut);
-		if (!Prefiltered || !Brdf) return ShadingDone;
+		if (!Prefiltered || !Brdf) return {.Completion = ShadingDone, .Color = Base.Color, .Depth = Base.Depth};
 		const auto ReflectionDone = Graph.CreateValue<FSceneColorPassResult>("Water.ReflectionResult", "scene-color-result");
 		auto Reflection = Graph.AllocParameters<FReflectionParameters>();
 		Reflection->Shading = {ShadingDone};
@@ -292,8 +279,7 @@ namespace Durin
 		Reflection->SpecularF0 = Read(SpecularF0);
 		Reflection->Environment = *Prefiltered;
 		Reflection->BrdfLut = *Brdf;
-		Reflection->Color = {Base.Color, ColorRange};
-		if (Cloud.Completion && Cloud.Composite) Reflection->CloudColor = FRDGColorAttachmentBinding{*Cloud.Composite, ColorRange};
+		Reflection->Color = {Base.Color.Texture, ColorRange};
 		Reflection->Completion = {ReflectionDone};
 		(void)Graph.AddPass("Water.SkyReflection", ERDGPassType::Graphics, std::move(Reflection),
 			[&View, &Fullscreen, &Draw = *Resolved.WaterReflection, Lighting = Resolved.Lighting.UniformBuffer,
@@ -301,8 +287,7 @@ namespace Durin
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Shading);
 				if (!Result.IsSuccess()) return;
-				const auto Color = MakeRDGNativeAttachmentBinding(Result.bUsesVolumetricCloudComposite
-					? R.GetColorAttachment(P.CloudColor) : R.GetColorAttachment(P.Color));
+				const auto Color = MakeRDGNativeAttachmentBinding(R.GetColorAttachment(P.Color));
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget = Color.Layout;
@@ -316,6 +301,6 @@ namespace Durin
 					Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 				Commands.EndRenderPass();
 			});
-		return ReflectionDone;
+		return {.Completion = ReflectionDone, .Color = Base.Color, .Depth = Base.Depth};
 	}
 }
