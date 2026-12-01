@@ -30,6 +30,7 @@ namespace Durin
 	DECLARE_MULTICAST_DELEGATE(FMaterialParameterChangedEvent)
 
 	class DMaterialInstance;
+	class DAssetImportData;
 	class DTexture;
 	inline constexpr uint32 MaterialMaximumParentDepth = 64;
 
@@ -184,9 +185,10 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		virtual auto GetEditorOnlyData() -> DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		virtual auto GetEditorOnlyData() const -> const DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
-		virtual auto GetImportProvenance() const -> const FMaterialImportProvenance& { return ImportProvenance; }
+		auto GetAssetImportData() const -> DAssetImportData* { return AssetImportData.Get(); }
+		ENGINE_API auto PostLoad() -> void override;
 		// Changes only persisted editor metadata, without invalidating compiled material state.
-		ENGINE_API auto SetImportProvenance(FMaterialImportProvenance InProvenance) -> bool;
+		ENGINE_API auto SetAssetImportData(DAssetImportData& Data) -> bool;
 #endif
 
 		ENGINE_API virtual auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>;
@@ -328,6 +330,10 @@ namespace Durin
 		ENGINE_API auto MarkRenderDataDirty(EMaterialRenderDirtyFlags DirtyFlags,
 			bool bNotifyParameterChanges = false, FObjectCacheContext* Context = nullptr, std::span<const FMaterialParameterInfo> ChangedParameters = {}) -> void;
 
+#if DURIN_WITH_EDITORONLY_DATA
+	protected:
+		ENGINE_API auto MigrateImportData(const FMaterialImportProvenance& Legacy) -> void;
+#endif
 	private:
 		auto ResolveResourceProperties(const FMaterialResource& Resource) const -> FMaterialStaticProperties;
 		auto BindMaterialDefaultParameters(std::shared_ptr<const FMaterialProgram> Program) const -> std::shared_ptr<const FMaterialProgram>;
@@ -356,9 +362,10 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly, AlwaysSerialize)
 		TObjectPtr<DMaterialInterfaceEditorOnlyData> EditorOnlyData;
-		virtual auto GetWritableImportProvenance() -> FMaterialImportProvenance* { return &ImportProvenance; }
 		DPROPERTY(EditorOnly)
-		FMaterialImportProvenance ImportProvenance;
+		TObjectPtr<DAssetImportData> AssetImportData;
+		DPROPERTY(EditorOnly, Deprecated)
+		FMaterialImportProvenance ImportProvenance_DEPRECATED;
 #endif
 		// Retires the failed owner's complete renderable generation and publishes ErrorMaterial.
 		auto RetireFailedMaterialGeneration(FObjectCacheContext* Context = nullptr) -> void;

@@ -15,6 +15,7 @@
 #include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
+#include "Asset/SceneAssetImportData.h"
 #include "Asset/OfflinePreparation.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetCompilingManager.h"
@@ -36,17 +37,31 @@
 namespace Durin
 {
 #if DURIN_WITH_EDITORONLY_DATA
-	auto DMaterialInterface::SetImportProvenance(FMaterialImportProvenance InProvenance) -> bool
+	auto DMaterialInterface::SetAssetImportData(DAssetImportData& Data) -> bool
 	{
-		if (IsDynamicInstance()) return false;
-		if (InProvenance.RecipeId.size() > 128 || InProvenance.StructuralKey.size() > 16384 ||
-			InProvenance.SourceIdentity.size() > 4096 || InProvenance.OutputIdentity.size() > 4096) return false;
-		auto* Storage = GetWritableImportProvenance();
-		if (!Storage) return false;
-		if (*Storage == InProvenance) return true;
-		*Storage = std::move(InProvenance);
-		MarkPackageDirty();
+		CheckGameThread();
+		if (IsDynamicInstance() || Data.GetOuter() != this) return false;
+		if (AssetImportData.Get() != &Data)
+		{
+			AssetImportData = &Data;
+			MarkPackageDirty();
+		}
 		return true;
+	}
+
+	auto DMaterialInterface::PostLoad() -> void
+	{
+		Super::PostLoad();
+		MigrateImportData(ImportProvenance_DEPRECATED);
+	}
+
+	auto DMaterialInterface::MigrateImportData(const FMaterialImportProvenance& Legacy) -> void
+	{
+		if (AssetImportData || (Legacy.SourceIdentity.empty() && Legacy.OutputIdentity.empty())) return;
+		auto* Data = NewObject<DSceneAssetImportData>(this, "AssetImportData");
+		Data->SourceIdentity = Legacy.SourceIdentity;
+		Data->OutputIdentity = Legacy.OutputIdentity;
+		AssetImportData = Data;
 	}
 #endif
 

@@ -410,8 +410,10 @@ scene-root provenance (including embedded/external image products) or standalone
 family source hint. StaticMesh replacement-file reimport also rejects glTF/GLB/FBX
 sources for otherwise supported assets. Other source formats retain their existing
 reimport behavior. Class-only menu queries are candidates; loaded-object capability
-checks determine availability. Legacy reflected receipts remain readable, and saved
-assets remain loadable and editable without the original source files.
+checks determine availability. Imported materials and material instances own a
+`DSceneAssetImportData` through the editor-only `DMaterialInterface::AssetImportData`
+field. Loading an older material maps its recorded source and output identities
+into this subobject. Saved assets remain editable without the original source files.
 
 Base-material parameter schemas contain native texture references in addition
 to reflected graph defaults. Scene publication and package reload include

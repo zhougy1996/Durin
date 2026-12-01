@@ -82,6 +82,7 @@
         "Public/StaticMesh/StaticMeshImportSettings.h",
         "Public/StaticMesh/StaticMeshSource.h",
         "Public/Asset/AssetImportData.h",
+        "Public/Asset/SceneAssetImportData.h",
         "Public/Texture/TextureSource.h",
         "Public/Texture/TextureSourceFormat.h",
         "Public/Texture/Texture.h",

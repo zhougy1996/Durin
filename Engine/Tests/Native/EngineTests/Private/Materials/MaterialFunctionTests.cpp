@@ -1,5 +1,7 @@
+#include "Asset/SceneAssetImportData.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "DObject/Package.h"
+#include "DObject/Property.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "AssetDeleteModel.h"
@@ -166,7 +168,6 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[0].Sample->ResourceIdentity = "second";
 	Roles[0].Sample->Sampler.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
 	const auto Renamed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Plain.CanonicalKey, Renamed.CanonicalKey);
 	EXPECT_TRUE(Plain.Graph.MatchesGraph(Renamed.Graph));
 	Roles[0].Value = {.2f, .3f, .4f};
 	Roles[0].Sample->UVOffset = {.25f, .5f};
@@ -176,7 +177,6 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[0].Value = {.6f, .7f, .8f};
 	Roles[0].Sample->UVOffset = {.75f, .25f};
 	const auto OtherValues = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Transformed.CanonicalKey, OtherValues.CanonicalKey);
 	EXPECT_TRUE(Transformed.Graph.MatchesGraph(OtherValues.Graph));
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -186,21 +186,16 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[2].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 4};
 	Roles[3].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 3};
 	const auto Packed = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Packed.CanonicalKey, "Durin.ImportedSurface:4;s0,1,0,4,c,f;d;s1,4,2,0,c,i;s1,3,2,0,c,i;d;d;d;d");
-	EXPECT_EQ(MakeImportedSurfaceKey(Roles), Packed.CanonicalKey);
 	EXPECT_EQ(Packed.Graph.Expressions.size(), 8u);
 	EXPECT_EQ(Packed.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Packed.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
 	ASSERT_TRUE(Packed.Graph.Apply(*Material));
 	Roles[3].Sample->UVChannel = {1};
 	const auto Split = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_NE(Packed.CanonicalKey, Split.CanonicalKey);
 	EXPECT_NE(Split.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Split.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
 	ASSERT_TRUE(Split.Graph.Apply(*Material));
 	Roles[1].Sample = FImportedSurfaceSample{.ResourceIdentity = "normal", .Usage = ETextureUsage::Normal,
 		.OutputIndex = 1};
 	const auto Normal = MakeImportedSurfaceRecipe(Roles);
-	EXPECT_EQ(Normal.CanonicalKey, "Durin.ImportedSurface:4;s0,1,0,4,c,f;s1,1,1,0,normal,i;s2,4,2,0,c,i;s3,3,2,1,c,i;d;d;d;d");
-	EXPECT_EQ(MakeImportedSurfaceKey(Roles), Normal.CanonicalKey);
 	EXPECT_EQ(Normal.Graph.Expressions.size(), Split.Graph.Expressions.size() + 1);
 	ASSERT_TRUE(Normal.Graph.Apply(*Material));
 	Roles[1].Sample.reset();
@@ -1264,21 +1259,28 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	const auto Outputs = Parent->CaptureRootInputs();
 	const auto ExpressionCount = Parent->GetExpressionCollection().Expressions.size();
 	const auto Revision = Parent->GetMaterialCompileDebugInfo().AuthoredRevision;
-	const FMaterialImportProvenance ParentReceipt{.RecipeId = "Durin.ImportedSurface", .RecipeVersion = 1,
-		.StructuralKey = "Durin.ImportedSurface:1;d;d;d;d;d;d;d;d"};
-	auto InstanceReceipt = ParentReceipt;
-	InstanceReceipt.SourceIdentity = "source.gltf";
-	InstanceReceipt.OutputIdentity = "scene:material:stable";
-	ASSERT_TRUE(Parent->SetImportProvenance(ParentReceipt));
-	ASSERT_TRUE(Instance->SetImportProvenance(InstanceReceipt));
+	auto* ParentData = NewObject<DSceneAssetImportData>(Parent, "AssetImportData");
+	ParentData->SourceIdentity = "source.gltf";
+	ParentData->OutputIdentity = Parent->GetFName().ToString();
+	ASSERT_TRUE(Parent->SetAssetImportData(*ParentData));
+
+	// Populate the old serialized field as the package reader would before PostLoad.
+	auto* EditorData = Instance->GetEditorOnlyData();
+	ASSERT_TRUE(EditorData);
+	auto* Property = EditorData->GetClass()->FindPropertyByName("ImportProvenance_DEPRECATED");
+	ASSERT_TRUE(Property);
+	ASSERT_TRUE(Property->GetDeprecation());
+	EXPECT_EQ(Property->GetDeprecation()->HistoricalName, FName("ImportProvenance"));
+	auto* Legacy = Property->ContainerPtrToValuePtr<FMaterialImportProvenance>(EditorData);
+	Legacy->SourceIdentity = "source.gltf";
+	Legacy->OutputIdentity = Instance->GetFName().ToString();
+	ASSERT_FALSE(Instance->GetAssetImportData());
+	Instance->PostLoad();
+	ASSERT_TRUE(Instance->GetAssetImportData());
 	EXPECT_EQ(Parent->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);
 	EXPECT_TRUE(Parent->GetParameterDefinitions().empty());
-	auto Invalid = InstanceReceipt;
-	Invalid.SourceIdentity.assign(4097, 'x');
-	EXPECT_FALSE(Instance->SetImportProvenance(Invalid));
-	EXPECT_EQ(Instance->GetImportProvenance(), InstanceReceipt);
 	ASSERT_TRUE(SavePackage(Parent->GetPackage()));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
@@ -1292,8 +1294,14 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	}
 	Parent = Cast<DMaterial>(Instance->GetParent());
 	ASSERT_NE(Parent, nullptr);
-	EXPECT_EQ(Parent->GetImportProvenance(), ParentReceipt);
-	EXPECT_EQ(Instance->GetImportProvenance(), InstanceReceipt);
+	for (DMaterialInterface* Asset : std::array<DMaterialInterface*, 2>{Parent, Instance})
+	{
+		const auto* Data = Cast<DSceneAssetImportData>(Asset->GetAssetImportData());
+		ASSERT_TRUE(Data);
+		EXPECT_EQ(Data->GetOuter(), Asset);
+		EXPECT_EQ(Data->SourceIdentity, "source.gltf");
+		EXPECT_EQ(Data->OutputIdentity, Asset->GetFName().ToString());
+	}
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));

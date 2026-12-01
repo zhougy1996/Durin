@@ -1,3 +1,4 @@
+#include "Asset/AssetImportData.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialResourceTestSupport.h"
@@ -336,7 +337,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_EQ(First->GetParent(), Base);
 	EXPECT_FALSE(First->SetPropertyOverrides({}));
-	EXPECT_FALSE(First->SetImportProvenance({}));
+	EXPECT_FALSE(First->SetAssetImportData(*NewObject<DAssetImportData>(First)));
 	EXPECT_EQ(DMaterialInstance::CreateDynamic(First), nullptr);
 	EXPECT_EQ(DMaterialInstance::CreateDynamic(nullptr), nullptr);
 	auto* AssetInstance = NewObject<DMaterialInstanceConstant>();

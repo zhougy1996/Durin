@@ -34,12 +34,10 @@ namespace Durin::AssetForge::Builtins
 	};
 	struct FImportedSurfaceRecipe
 	{
-		std::string CanonicalKey;
 		FMaterialExpressionRecipe Graph;
 		// Logical roles may share an owner. Consumers publish one override per ID.
 		std::vector<FImportedSurfaceOwner> Owners;
 	};
-	ASSETFORGEBUILTINS_API auto MakeImportedSurfaceKey(const std::array<FImportedSurfaceRole, 8>& Roles) -> std::string;
 	ASSETFORGEBUILTINS_API auto MakeImportedSurfaceRecipe(
 		const std::array<FImportedSurfaceRole, 8>& Roles) -> FImportedSurfaceRecipe;
 }

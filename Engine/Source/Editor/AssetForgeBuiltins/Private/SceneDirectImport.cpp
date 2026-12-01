@@ -12,6 +12,7 @@
 #include "AssetForge/Builtins/SceneImportOptions.h"
 #include "DObject/WeakObjectPtr.h"
 #include "AssetForge/Builtins/SceneImportData.h"
+#include "Asset/SceneAssetImportData.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "Hash/XxHash.h"
 #include "Threading/Task.h"
@@ -673,7 +674,7 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 		     .ContentHashLow = SourceHash.HashLow,
 		     .ContentHashHigh = SourceHash.HashHigh,
 		     .ByteCount = Output.Texture.SourceFileSize});
-		auto *ImportData = NewObject<DSceneImportData>(Output.Candidate, "AssetImportData");
+		auto *ImportData = NewObject<DSceneAssetImportData>(Output.Candidate, "AssetImportData");
 		ImportState.SourceData.Normalize();
 		const auto Validation = ImportState.Validate();
 		if (!ImportData || !Validation)
@@ -693,7 +694,7 @@ auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
 	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
 	{
 		auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
-		auto *ImportData = NewObject<DSceneImportData>(Mesh, "AssetImportData");
+		auto *ImportData = NewObject<DSceneAssetImportData>(Mesh, "AssetImportData");
 		if (!ImportData)
 		{
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
@@ -734,12 +735,10 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
 		                     ? Cast<DMaterial>(Output.Candidate)
 		                     : Parent;
-		std::string StructuralKey;
 		std::vector<FImportedSurfaceOwner> Owners;
 		if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
 		{
 			auto Recipe = MakeImportedSurfaceRecipe(Roles);
-			StructuralKey = std::move(Recipe.CanonicalKey);
 			Owners = std::move(Recipe.Owners);
 			std::unordered_map<FGuid, FGuid> ParameterIds;
 			for (const auto& Expression : Recipe.Graph.Expressions)
@@ -765,7 +764,6 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		}
 		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
 		auto *Instance = Cast<DMaterialInstanceConstant>(Material);
-		if (Instance) StructuralKey = MakeImportedSurfaceKey(Roles);
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;
@@ -783,11 +781,6 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
 			    "Scene material parent could not be applied.", Descriptor.StableIdentity);
 		}
-		FMaterialImportProvenance Receipt{.RecipeId = "Durin.ImportedSurface",
-		                                  .RecipeVersion = 1,
-		                                  .StructuralKey = std::move(StructuralKey),
-		                                  .SourceIdentity = RootFilename,
-		                                  .OutputIdentity = Descriptor.StableIdentity};
 		const auto Reachability = Instance ? Instance->GetParameterReachability() : nullptr;
 		const size_t ParameterCount = Instance ? StandardDefinitions.size() : Owners.size();
 		for (size_t Index = 0; Index < ParameterCount; ++Index)
@@ -861,11 +854,26 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 				                   Descriptor.StableIdentity);
 			}
 		}
-		if (!Material->SetImportProvenance(std::move(Receipt)))
+		const auto* Source = Snapshot->FindSource("root");
+		check(Source);
+		FAssetImportDataState ImportState;
+		ImportState.SourceData.Sources.push_back({.Role = "source",
+			.DisplayLabel = std::filesystem::path(RootFilename).filename().generic_string(),
+			.Hint = RootFilename, .HintBase = ESourceHintBase::Absolute,
+			.ContentHashLow = Source->ContentHash.HashLow, .ContentHashHigh = Source->ContentHash.HashHigh,
+			.ByteCount = Source->ByteCount});
+		if (const auto Validation = ImportState.Validate(); !Validation)
+			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
+				FormatAssetImportDataError(Validation.error()), Descriptor.StableIdentity);
+		auto* ImportData = NewObject<DSceneAssetImportData>(Material, "AssetImportData");
+		if (!ImportData || !Material->SetAssetImportData(*ImportData))
 		{
 			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-			    "Scene material import receipt is invalid.", Descriptor.StableIdentity);
+			    "Scene material import data could not be attached.", Descriptor.StableIdentity);
 		}
+		ImportData->SourceIdentity = RootFilename;
+		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		ImportData->SetState(std::move(ImportState));
 	}
 	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
 	{

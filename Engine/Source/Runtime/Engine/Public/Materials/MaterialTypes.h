@@ -394,20 +394,11 @@ namespace Durin
 		auto operator==(const FMaterialParameterDefinition&) const -> bool = default;
 	};
 
-	// Editor-only generated recipe and source/output identity; contains no value history.
+	// Load-only source and output fields from older material import records.
 	DSTRUCT()
 	struct FMaterialImportProvenance
 	{
 		GENERATED_BODY()
-
-		DPROPERTY()
-		std::string RecipeId;
-
-		DPROPERTY()
-		uint32 RecipeVersion = 0;
-
-		DPROPERTY()
-		std::string StructuralKey;
 
 		DPROPERTY()
 		std::string SourceIdentity;
@@ -415,7 +406,6 @@ namespace Durin
 		DPROPERTY()
 		std::string OutputIdentity;
 
-		auto operator==(const FMaterialImportProvenance&) const -> bool = default;
 	};
 
 	// Resolution results are transient views and intentionally are not reflected or serialized.

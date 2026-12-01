@@ -398,7 +398,8 @@ its old parameter identities are replaced by the named builtin texture identitie
 Import/template roles use an explicit property map; global attribute enumeration
 uses the definition map rather than assuming dense property ordinals.
 Authored and cooked instances require material-instance package version 7. Each authored instance owns a
-`DMaterialInstanceEditorOnlyData` subobject for its import provenance.
+`DMaterialInstanceEditorOnlyData` subobject. Imported materials and instances
+share the editor-only `AssetImportData` field on `DMaterialInterface`.
 Game Cook strips the editor data and retains the instance's runtime static parameter set.
 `MIR::FGraphBuilder::ValidateSurface` and `ValidateFunction` check
 concrete expressions directly before publication: identifiers, typed links,
@@ -669,13 +670,10 @@ recipes are not shipped; authors can connect properties directly or create a
 project-specific function when shared processing is needed. Scene import does not
 depend on the shipped function library.
 
-New scene imports select a structural parent under the destination mount's
-`Materials/ImportedParents/Surface_v1_<digest>` directory. The key records sample
-groups, channel outputs and required value/UV operations, excluding resource paths
-and ordinary parameter values. Parents carry editor-only recipe provenance and
-must exactly match the generated program before reuse; authored changes are
-preserved and reported as conflicts. Instances publish only declared owners and
-retain recipe, source and output identity without parameter-value history. Equal linear ORM resources, UVs and
+Scene import builds editable material graphs from the source surface roles.
+Instance import uses the selected parent and overrides its matching reachable
+parameters. Both asset types retain the scene source and output identities in
+their import data. Equal linear ORM resources, UVs and
 samplers share one sample; different sampling requirements remain separate.
 Identity UVs stay local. Source samplers, transforms and alpha factors are retained;
 normal strength, emissive color and nonidentity occlusion strength are baked once.

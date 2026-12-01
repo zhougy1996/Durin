@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionParameter.h"
+#include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "Materials/MaterialExpressionInputs.h"
@@ -35,6 +36,7 @@ using Durin::Testing::ImportSceneForTest;
 #include "RenderingThread.h"
 #include "AssetForge/Builtins/AssetImport.h"
 #include "AssetForge/Builtins/SceneImportData.h"
+#include "Asset/SceneAssetImportData.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
@@ -912,8 +914,13 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 			auto* Parent = Material;
 			ASSERT_NE(Parent, nullptr);
 			EXPECT_TRUE(Parent->GetPackage()->GetPackagePath().starts_with(Fixture.DestinationDirectory.ToString() + "/Materials/M_"));
-			EXPECT_EQ(Parent->GetImportProvenance().StructuralKey, Material->GetImportProvenance().StructuralKey);
-			EXPECT_EQ(Material->GetImportProvenance().OutputIdentity, Output.StableIdentity);
+			const auto* ImportData = Durin::Cast<Durin::DSceneAssetImportData>(Material->GetAssetImportData());
+			ASSERT_TRUE(ImportData);
+			EXPECT_EQ(ImportData->OutputIdentity, Output.StableIdentity);
+			const auto* Source = ImportData->GetSourceData().FindByRole("source");
+			ASSERT_TRUE(Source);
+			EXPECT_EQ(Source->Hint, ImportData->SourceIdentity);
+			EXPECT_GT(Source->ByteCount, 0u);
 			EXPECT_LT(Parent->GetParameterDefinitions().size(), 48u);
 			EXPECT_EQ(std::ranges::count_if(Parent->GetExpressionCollection().Expressions,
 				[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionTextureSampleParameter2D>(Expression.Get()) != nullptr; }), 1);
@@ -1006,6 +1013,14 @@ TEST(FSceneImportTests, SavedGltfOutputsReloadWithoutSourcesAndRejectEveryReimpo
 		}
 		if (auto* Texture = Cast<DTexture2D>(Object))
 		{
+			const auto* Data = Cast<DSceneAssetImportData>(Texture->GetAssetImportData());
+			ASSERT_TRUE(Data);
+			EXPECT_EQ(FindClassBySerializedName(FName("Durin::AssetForge::Builtins::DSceneImportData")), Data->GetClass());
+			EXPECT_EQ(Data->GetOuter(), Texture);
+			EXPECT_EQ(std::filesystem::path(Data->SourceIdentity).filename(), "OneTimeReload.gltf");
+			EXPECT_EQ(Data->OutputIdentity, Output.StableIdentity);
+			ASSERT_EQ(Data->GetSourceData().Sources.size(), 1u);
+			EXPECT_GT(Data->GetSourceData().Sources.front().ByteCount, 0u);
 			EXPECT_TRUE(Texture->GetSource().IsValid());
 			EXPECT_FALSE(TextureFactory->GetReimportCapabilities(*Texture).bCanReimportFromFile);
 			TextureFactory->Reimport(*Texture, [&](auto Result) { Reimported = std::move(Result); });
@@ -1283,7 +1298,9 @@ TEST(FSceneImportTests, PackedSourceChannelsPublishOneLinearSampleOwner)
 	EXPECT_EQ(Outputs.Get(EMaterialProperty::MP_Roughness).Connection.OutputIndex, 3);
 	EXPECT_EQ(Outputs.Get(EMaterialProperty::MP_AmbientOcclusion).Connection.OutputIndex, 2);
 	EXPECT_EQ(Instance->GetParameterDefinitions().size(), 2u);
-	EXPECT_FALSE(Instance->GetImportProvenance().OutputIdentity.empty());
+	const auto* ImportData = Cast<DSceneAssetImportData>(Instance->GetAssetImportData());
+	ASSERT_TRUE(ImportData);
+	EXPECT_FALSE(ImportData->OutputIdentity.empty());
 	DTexture* Texture = nullptr;
 	ASSERT_TRUE(Instance->GetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicTextureName(), Texture));
 	ASSERT_NE(Texture, nullptr);

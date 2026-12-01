@@ -68,8 +68,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 	private:
 		friend class DMaterialInstance;
-		DPROPERTY(EditorOnly)
-		FMaterialImportProvenance ImportProvenance;
+		DPROPERTY(EditorOnly, Deprecated)
+		FMaterialImportProvenance ImportProvenance_DEPRECATED;
 #endif
 	};
 
@@ -84,7 +84,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyData() -> DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetEditorOnlyData() const -> const DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
-		ENGINE_API auto GetImportProvenance() const -> const FMaterialImportProvenance& override;
 #endif
 		// GameThread only. Parent must be a valid non-dynamic material. Outer does
 		// not retain this object: callers must keep an ordinary strong reference.
@@ -189,10 +188,6 @@ namespace Durin
 
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialInstanceEditorOnlyData::StaticClass(); }
-		auto GetWritableImportProvenance() -> FMaterialImportProvenance* override
-		{
-			return GetEditorOnlyData() ? &GetEditorOnlyData()->ImportProvenance : nullptr;
-		}
 #endif
 
 		mutable FMaterialStaticProperties ResolvedStaticProperties;

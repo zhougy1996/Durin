@@ -76,7 +76,7 @@ TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 		"Output", "OriginalSourceWidth", "OriginalSourceHeight"});
 	ExpectEditorFields(DVolumeTexture::StaticClass(), {"BuildSettings"});
 	ExpectEditorFields(DStaticMesh::StaticClass(), {"Source", "AssetImportData"});
-	ExpectEditorFields(DMaterialInterface::StaticClass(), {"ImportProvenance", "EditorOnlyData"});
+	ExpectEditorFields(DMaterialInterface::StaticClass(), {"AssetImportData", "EditorOnlyData"});
 	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
 	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
 	ExpectEditorFields(DMaterial::StaticClass(), {"EditorX", "bUseMaterialAttributes"});

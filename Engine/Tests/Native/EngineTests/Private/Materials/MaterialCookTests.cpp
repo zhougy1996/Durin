@@ -1,3 +1,4 @@
+#include "Asset/AssetImportData.h"
 #include "MaterialResourceTestSupport.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
@@ -62,7 +63,7 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Instance));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	ASSERT_TRUE(Instance->SetImportProvenance({.RecipeId = "ConstantFixture"}));
+	ASSERT_TRUE(Instance->SetAssetImportData(*NewObject<DAssetImportData>(Instance, "AssetImportData")));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(AssetForge::Builtins::MaterialParameters::RoughnessName(), 0.375f));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
@@ -93,7 +94,8 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	ASSERT_TRUE(Instance->GetEditorOnlyData());
 	EXPECT_EQ(Base->GetEditorOnlyData()->GetOuter(), Base);
 	EXPECT_EQ(Instance->GetEditorOnlyData()->GetOuter(), Instance);
-	EXPECT_EQ(Instance->GetImportProvenance().RecipeId, "ConstantFixture");
+	ASSERT_TRUE(Instance->GetAssetImportData());
+	EXPECT_EQ(Instance->GetAssetImportData()->GetOuter(), Instance);
 	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
 	const auto Switch = Instance->GetStaticBoolOverrides().front();
 	EXPECT_EQ(Switch.ParameterInfo.Name, FName("UsePackageDetail"));
@@ -106,7 +108,7 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 		EXPECT_FLOAT_EQ(Roughness, 0.375f);
 	};
 	CheckParameters(Instance);
-	const auto Provenance = Instance->GetImportProvenance();
+	const auto SourceData = Instance->GetAssetImportData()->GetSourceData();
 	const auto GameVariant = Testing::ExpectedGameMaterialIdentity(*Instance);
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
@@ -119,7 +121,8 @@ TEST(FMaterialInstanceCookTests, ConstantInstanceReopensAndCooksWithItsStaticOve
 	ASSERT_TRUE(Instance);
 	ASSERT_TRUE(Instance->GetParent());
 	CheckParameters(Instance);
-	EXPECT_EQ(Instance->GetImportProvenance(), Provenance);
+	ASSERT_TRUE(Instance->GetAssetImportData());
+	EXPECT_EQ(Instance->GetAssetImportData()->GetSourceData(), SourceData);
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
 	EXPECT_EQ(Instance->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, EditorVariant);
@@ -541,7 +544,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Source->GetPackage(), "CookedOverrides");
 	ASSERT_TRUE(AuthoredInstance->SetParentEditorOnly(Source));
 	ASSERT_TRUE(AuthoredInstance->GetEditorOnlyData());
-	ASSERT_TRUE(AuthoredInstance->SetImportProvenance({.RecipeId = "CookFixture"}));
+	ASSERT_TRUE(AuthoredInstance->SetAssetImportData(*Durin::NewObject<Durin::DAssetImportData>(AuthoredInstance, "AssetImportData")));
 	ASSERT_TRUE(AuthoredInstance->SetStaticBoolOverrideByInfo({.Name = "CookDetail"}, true));
 	ASSERT_TRUE(AuthoredInstance->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.3, 0.1)));
@@ -613,7 +616,7 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Inspection));
 	EXPECT_TRUE(std::ranges::none_of(Inspection.Objects, [](const auto& Object) {
 		return Object.ClassName == "Durin::DMaterialInstanceEditorOnlyData"
-			|| Object.FindField("EditorOnlyData") || Object.FindField("ImportProvenance");
+			|| Object.FindField("EditorOnlyData") || Object.FindField("AssetImportData");
 	}));
 	EXPECT_TRUE(std::ranges::any_of(Inspection.Objects, [](const auto& Object) {
 		return Object.FindField("ProgramData") != nullptr;
