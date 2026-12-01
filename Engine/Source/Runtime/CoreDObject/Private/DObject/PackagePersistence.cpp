@@ -176,7 +176,6 @@ namespace Durin
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 MainDigest{};
 		FPackagePath Identity;
-		uint64 EditRevision = 0;
 		uint64 DetachedBytes = 0;
 		FSavePackageContext Context;
 		std::unique_ptr<IPackageWriteOperation> Write;
@@ -185,7 +184,7 @@ namespace Durin
 		std::optional<FPackageWriteResult> Result;
 		bool bCommitted = false;
 		bool bCommitting = false;
-		bool bClearDirty = true;
+		bool bAuthoredSave = true;
 		auto Stage() -> void
 		{
 			if (auto Staged = Write->Stage(); !Staged)
@@ -232,7 +231,7 @@ namespace Durin
 		FFilePublicationStamp MainStamp, BulkStamp;
 		FByteBuffer Bytes, Bulk;
 		Data.Identity = Package->GetPackagePathIdentity();
-		Data.bClearDirty = !Options.Capture.bCooking && !Options.Capture.PropertyFilter
+		Data.bAuthoredSave = !Options.Capture.bCooking && !Options.Capture.PropertyFilter
 			&& (!Options.Capture.SaveOverrides || Options.Capture.SaveOverrides->IsEmpty());
 		auto Resolver = DestinationResolver;
 		MainFile.Destination = Options.Destination.empty() && Resolver ? Resolver(*Package) : Options.Destination;
@@ -250,7 +249,6 @@ namespace Durin
 			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError))
 		{ if (OutError) *OutError = ToError(*InspectionError); return {}; }
 		ObjectPackage::FLinkerTables Linker;
-		Data.EditRevision = Package->GetEditRevision();
 		const auto CaptureResult = Data.Context.Capture(Package, Linker, ObjectPackage::DastV12FormatVersion, &Data.DiskExports);
 		if (!CaptureResult)
 		{
@@ -327,10 +325,10 @@ namespace Durin
 		if (!Data.bCommitted) return Fail(PackageSaveErrors::Busy, "No committed package to finalize.");
 		Data.Result = Data.Write->Finalize();
 		Data.bCommitted = false;
-		if (Data.bClearDirty && Data.Package->GetPackagePathIdentity() == Data.Identity)
+		if (Data.bAuthoredSave && Data.Package->GetPackagePathIdentity() == Data.Identity)
 		{
 			Data.Package->RecordDiskExports(std::move(Data.DiskExports), Data.MainDigest);
-			Data.Package->ClearDirtyIfRevisionMatches(Data.EditRevision);
+			if (!Data.Context.Options.bKeepDirty) Data.Package->ClearDirty();
 			OnPackageSaved().Broadcast(*Data.Package);
 		}
 		Data.Cleanup();

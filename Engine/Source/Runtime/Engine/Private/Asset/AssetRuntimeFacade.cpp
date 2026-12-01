@@ -64,7 +64,7 @@ namespace Durin
 
 	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
 	{
-		return FAssetRuntimeState::Get().GetMutationCoordinator().SavePackage(Package, Args.Mode);
+		return FAssetRuntimeState::Get().GetMutationCoordinator().SavePackage(Package, Args);
 	}
 
 	auto SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> bool

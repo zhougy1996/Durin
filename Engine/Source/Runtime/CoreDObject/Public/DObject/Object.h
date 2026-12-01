@@ -265,7 +265,7 @@ namespace Durin
 		COREDOBJECT_API auto GetCachedCookedPlatformData(const ITargetPlatform* Target) const -> std::shared_ptr<ICookedPlatformData>;
 	private:
 		std::unordered_map<const ITargetPlatform*, std::shared_ptr<ICookedPlatformData>> CookedPlatformDataCache;
-		auto UpdateTopLevelAssetRegistration() -> void;
+		auto UpdateTopLevelAssetRegistration(bool bNotifyRegistration = true) -> void;
 		friend class FSerializedObjectDataReader;
 		// The reader has resolved the historical Outer and checked for cycles before displacement.
 		COREDOBJECT_API auto RestoreTransactionMetadata(FName Name, DObject* Outer, bool bWasTransient) -> void;

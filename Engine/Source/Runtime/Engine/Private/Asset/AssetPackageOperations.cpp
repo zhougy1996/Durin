@@ -134,7 +134,7 @@ namespace Durin
 		}
 		// Snapshot by value: callers may pass the package's mutable identity member.
 		auto PreparePackageSave(DPackage* Package, const FPackagePath Path,
-			EAssetPackageSaveMode Mode, FPreparedPackageSave& Out) -> std::expected<void, UnifiedError::FError>
+			const FAssetPackageSaveArgs& Args, FPreparedPackageSave& Out) -> std::expected<void, UnifiedError::FError>
 		{
 			if (auto Result = AssetPrivate::ValidatePackageSaveAdmission(Path); !Result) return Result;
 			if (!Package->IsFullyLoaded())
@@ -153,8 +153,8 @@ namespace Durin
 				|| !FFilePublicationStamp::Inspect(Companion, BulkStamp, &InspectionError))
 				return std::unexpected(ToError(*InspectionError));
 			AssetPrivate::FAssetPackageEncodedClosure Closure;
-			FAssetPackageSerializationOptions Serialization; Serialization.Mode = Mode;
-			Prepared.EditRevision = Package->GetEditRevision();
+			FAssetPackageSerializationOptions Serialization; Serialization.Mode = Args.Mode;
+			Prepared.bKeepDirty = Args.bKeepDirty;
 			if (auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {.Serialization = Serialization, .OutExports = &Prepared.DiskExports}); !Result)
 				return std::unexpected(ObjectPackage::ToError(Result));
 			// The codec validates the closure. Capture its canonical header once;
@@ -237,7 +237,7 @@ namespace Durin
 		{ if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::InvalidPath, "Invalid package path."}; return {}; }
 		if (FindResidentPackage(Path) != Package)
 		{ if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::StaleData, "Package destination is unavailable."}; return {}; }
-		if (auto Prepared = PreparePackageSave(Package, Path, Args.Mode, Data.Prepared); !Prepared)
+		if (auto Prepared = PreparePackageSave(Package, Path, Args, Data.Prepared); !Prepared)
 		{ if (OutError) *OutError = std::move(Prepared.error()); return {}; }
 
 		Data.Participants.emplace(Path, FindPackageExact(Path).Data);
@@ -334,7 +334,7 @@ namespace Durin
 			const auto Expected = CaptureAssetRegistryPublication();
 
 			FPreparedPackageSave Staged;
-			if (auto Result = PreparePackageSave(Package, Path, Args.Mode, Staged); !Result) return Fail(FSavePackageResult{Result.error()}, Path);
+			if (auto Result = PreparePackageSave(Package, Path, Args, Staged); !Result) return Fail(FSavePackageResult{Result.error()}, Path);
 			if (auto Stage = Staged.Write->Stage(); !Stage)
 				return Fail(FSavePackageResult{.Error = std::move(Stage.error())}, Path);
 			if (auto Result = CommitPreparedPackageSave(Staged, {.Fault = Fault, .PackageIndex = Index}, Expected); !Result)
@@ -397,7 +397,7 @@ namespace Durin
 	}
 
 
-	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, EAssetPackageSaveMode Mode) -> FSavePackageResult
+	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
 	{
 		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("mutation", ""); !Guard) return {.Error = Guard.error()};
 		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
@@ -407,7 +407,7 @@ namespace Durin
 			return WriteFailure(AssetWriteErrors::InvalidData, "A live persistent package is required.");
 		const auto Expected = CaptureAssetRegistryPublication();
 		FPreparedPackageSave Prepared;
-		if (auto Result = PreparePackageSave(Package, Package->GetPackagePathIdentity(), Mode, Prepared); !Result) return FSavePackageResult{Result.error()};
+		if (auto Result = PreparePackageSave(Package, Package->GetPackagePathIdentity(), Args, Prepared); !Result) return FSavePackageResult{Result.error()};
 		if (auto Stage = Prepared.Write->Stage(); !Stage)
 			return {.Error = std::move(Stage.error())};
 		return CommitPreparedPackageSave(Prepared, {.Fault = Testing::CapturePackageSaveFault()}, Expected);

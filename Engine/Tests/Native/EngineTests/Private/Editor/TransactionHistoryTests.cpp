@@ -794,7 +794,6 @@ TEST(FTransBufferTests, TransientPackageEditsReplayWithoutPackageDirtyHistory)
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	auto* Package = Target->GetPackage();
 	ASSERT_EQ(Package, GetTransientPackage());
-	const auto Revision = Package->GetEditRevision();
 	const auto Before = Target->Value;
 	{
 		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit transient object"});
@@ -809,7 +808,6 @@ TEST(FTransBufferTests, TransientPackageEditsReplayWithoutPackageDirtyHistory)
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, Before + 1);
 	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_EQ(Package->GetEditRevision(), Revision);
 }
 
 TEST(FTransBufferTests, CompositeCommandsReceiveTheirRetainedParticipants)
@@ -1944,7 +1942,7 @@ TEST(FTransBufferTests, DirtyTransitionRecordsPackageBeforeObjectAndPreservesSav
 	bool bObservedPackageFirst = false;
 	{
 		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Default Modify"});
-		const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+		const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 			bObservedPackageFirst = GUndo->ContainsObject(Package.Get()) && !GUndo->ContainsObject(Target.Get());
 		});
 		const bool bRecorded = Target->Modify();
@@ -2003,10 +2001,8 @@ TEST(FTransBufferTests, UndoRestoresPackageMarkedBeforeAnEditInAnotherPackage)
 		Package->MarkDirty();
 		Target->Value = 8;
 	}
-	const auto PendingSaveRevision = Package->GetEditRevision();
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Target->Value, 7);
-	Package->ClearDirtyIfRevisionMatches(PendingSaveRevision);
 	EXPECT_TRUE(Package->IsDirty());
 }
 

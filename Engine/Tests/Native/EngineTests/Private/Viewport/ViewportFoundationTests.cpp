@@ -777,7 +777,7 @@ TEST(FEditorTransactionManagerTests, RedoExchangesPackageStateBeforeApplyingComm
 		EXPECT_FALSE(First->IsDirty());
 		EXPECT_FALSE(Second->IsDirty());
 		Control.bFailRedo = true;
-		const auto Listener = Durin::OnAssetPackagesChanged().AddLambda([] {
+		const auto Listener = Durin::OnAssetPackagesChanged().AddLambda([](const Durin::FPackagePath*) {
 			throw std::runtime_error("Injected dirty notification failure.");
 		});
 		Manager->Redo();

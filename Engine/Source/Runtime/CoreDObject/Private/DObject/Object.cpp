@@ -179,7 +179,7 @@ namespace Durin
 		UpdateTopLevelAssetRegistration();
 	}
 
-	auto DObject::UpdateTopLevelAssetRegistration() -> void
+	auto DObject::UpdateTopLevelAssetRegistration(bool bNotifyRegistration) -> void
 	{
 		auto* Package = Cast<DPackage>(GetOuter());
 		const bool bExport = Package && Package->IsAssetPackage() && !IsTemplateObject()
@@ -190,7 +190,7 @@ namespace Durin
 			if (bExport) SetInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
 			else ClearInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
 		}
-		else if (bExport) require(Package->RegisterTopLevelAsset(this));
+		else if (bExport) require(Package->RegisterTopLevelAsset(this, bNotifyRegistration));
 		else if (Package && Package->IsAssetPackage()) Package->UnregisterTopLevelAsset(this);
 	}
 
@@ -230,12 +230,19 @@ namespace Durin
 		if (!Outer) Outer = OuterPrivate;
 		if (!Outer)
 			if (auto* Root = Cast<DPackage>(this)) return Root->RenameRoot(Name);
+		auto* PreviousPackage = GetPackage();
 		if (auto* Previous = Cast<DPackage>(OuterPrivate); Previous && Previous->IsAssetPackage())
 			Previous->UnregisterTopLevelAsset(this);
 		NamePrivate = Name;
 		if (OuterPrivate != Outer) GDObjectArray.ReparentObject(this, Outer);
-		UpdateTopLevelAssetRegistration();
+		// Publish the completed rename after registration, including dependent redirectors.
+		UpdateTopLevelAssetRegistration(false);
 		Private::InvalidateSoftObjectCaches();
+		const auto IsPublicAssetPackage = [](const DPackage* Package) {
+			return Package && Package->IsAssetPackage() && !Package->IsGraphPrivate();
+		};
+		if (IsPublicAssetPackage(PreviousPackage) || IsPublicAssetPackage(GetPackage()))
+			Private::NotifyAssetPackageChanged();
 		return true;
 	}
 

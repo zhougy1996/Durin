@@ -340,7 +340,7 @@ effective edit, including an edit to another package.
 `Modify(false)` requests object capture without marking the package dirty.
 `SetDirtyFlag` records either direction of a dirty-bit transition.
 `ClearDirty` directly clears the bit after saving. Repeated `MarkDirty` calls
-still advance the edit revision for save-conflict detection.
+continue to notify observers when the package is already dirty.
 
 During buffer Undo/Redo, `GIsTransacting` suppresses `DObject::MarkPackageDirty()`
 through expiry checks, object callbacks and successful completion notifications.

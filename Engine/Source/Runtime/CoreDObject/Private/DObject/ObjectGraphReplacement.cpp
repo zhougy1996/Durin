@@ -836,7 +836,10 @@ namespace Durin
 		Durin::Private::InvalidateSoftObjectCaches();
 		Impl->State = FImpl::EState::Committed;
 		for (const auto& Participant : Impl->Participants) Participant->PostCommit();
-		if (!Impl->Packages.empty()) Private::NotifyAssetPackageChanged();
+		if (Impl->Packages.size() == 1 && !Impl->Packages.front().Current && Impl->Participants.empty())
+			OnAssetPackagesChanged().Broadcast(&Impl->Packages.front().Prepared->GetPackagePathIdentity());
+		else if (!Impl->Packages.empty())
+			Private::NotifyAssetPackageChanged();
 	}
 
 	auto FObjectGraphReplacement::Abort() noexcept -> void

@@ -418,7 +418,7 @@ TEST_F(FPackagePersistenceTests, ExternalBulkRoundTripsAndObsoleteCompanionIsRem
 	ASSERT_TRUE(Package->Save(Options));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Package.dbulk"));
 }
-TEST_F(FPackagePersistenceTests, AsyncSavePublishesCapturedBytesAndPreservesLaterEdits)
+TEST_F(FPackagePersistenceTests, AsyncSavePublishesCapturedBytesAndClearsDirtyAfterLaterEdits)
 {
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	Asset->Value = 33;
@@ -427,12 +427,13 @@ TEST_F(FPackagePersistenceTests, AsyncSavePublishesCapturedBytesAndPreservesLate
 	Asset->Value = 55;
 	Package->MarkDirty();
 	ASSERT_TRUE(FinishSave(Operation));
-	ASSERT_TRUE(Package->IsDirty());
+	ASSERT_FALSE(Package->IsDirty());
 	EXPECT_EQ(Saved.Count, 1);
 	auto Linker = Read();
 	ASSERT_FALSE(Linker.Exports.empty());
 	EXPECT_TRUE(std::ranges::any_of(Linker.Exports.front().Properties, [](const auto& Tag) { return Tag.Value.Signed == 33; }));
 	EXPECT_EQ(Asset->Value, 55);
+	Package->MarkDirty();
 	Options.IsCancellationRequested = [this] { return Cancellation.IsCanceled(); };
 	Operation = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Operation.IsValid());
@@ -700,6 +701,20 @@ TEST_F(FPackagePersistenceTests, FailedRollbackRetainsBackupAndReportsRecoveryRe
 		HasBackup |= Entry.path().filename().string().ends_with(".backup.tmp");
 	EXPECT_TRUE(HasBackup);
 }
+TEST_F(FPackagePersistenceTests, KeepDirtyPreservesTheCurrentFlagAndBroadcastsOnSuccess)
+{
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
+	Options.bKeepDirty = true;
+	ASSERT_TRUE(Package->Save(Options));
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty();
+	auto Operation = FSavePackageContext{Options}.SaveAsync(Package);
+	ASSERT_TRUE(Operation.IsValid());
+	ASSERT_TRUE(FinishSave(Operation));
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_EQ(Saved.Count, 2);
+}
+
 TEST_F(FPackagePersistenceTests, FilteredSnapshotsPreserveAuthoredDirtyState)
 {
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);

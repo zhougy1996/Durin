@@ -116,10 +116,9 @@ TEST(FEditorActorAttachmentTests, CanceledBatchStillChangesAndDirtiesEachChildWi
 	for (const bool bAttach : {true, false})
 	{
 		Package->ClearDirty();
-		const auto Revision = Package->GetEditRevision();
 		AActor* ExpectedParent = bAttach ? Parent : nullptr;
 		int Cancellations = 0;
-		const auto Handle = OnAssetPackagesChanged().AddLambda([&] {
+		const auto Handle = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 			if (!Transactions->IsActive() || !Package->IsDirty()) return;
 			EXPECT_EQ(Children[0]->GetAttachParentActor(), ExpectedParent);
 			EXPECT_NE(Children[1]->GetAttachParentActor(), ExpectedParent);
@@ -134,7 +133,6 @@ TEST(FEditorActorAttachmentTests, CanceledBatchStillChangesAndDirtiesEachChildWi
 		EXPECT_EQ(Cancellations, 1);
 		for (auto* Child : Children) EXPECT_EQ(Child->GetAttachParentActor(), ExpectedParent);
 		EXPECT_TRUE(Package->IsDirty());
-		EXPECT_EQ(Package->GetEditRevision(), Revision + Children.size());
 		EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	}
 }

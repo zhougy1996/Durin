@@ -21,6 +21,9 @@
 #include "AssetRegistry/Catalog.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Redirector.h"
+#include "Asset/Load.h"
+#include "PackageTools.h"
 #include <gtest/gtest.h>
 
 using Durin::ContentBrowser::Private::TestKind;
@@ -51,6 +54,13 @@ namespace Durin
 		explicit FProbeContentSource(const FObjectInitializer& I = FObjectInitializer::Get())
 			: Super(I)
 		{
+		}
+		mutable int MetadataReads = 0;
+		FPrimaryAssetId PrimaryId;
+		auto GetPrimaryAssetId() const -> FPrimaryAssetId override
+		{
+			++MetadataReads;
+			return PrimaryId;
 		}
 		int Copies = 0;
 		int CreatedFolders = 0;
@@ -265,6 +275,9 @@ namespace
 		auto* Existing = NewObject<DObject>(Package, "Existing");
 		Package->ClearDirty();
 		ASSERT_FALSE(Package->IsDirty());
+		FPackagePath Background;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Unrelated", Background));
+		auto* Unrelated = NewObject<FProbeContentSource>(CreatePackage(Background), "Unrelated");
 		auto OpenDirectory = [&] {
 			std::vector<std::string> Names;
 			for (const auto& Item : Enumerate())
@@ -278,6 +291,8 @@ namespace
 		EXPECT_EQ(OpenDirectory(), Initial);
 		const auto WarmCatalog = FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source);
 		ASSERT_TRUE(WarmCatalog);
+		ASSERT_GT(Unrelated->MetadataReads, 0);
+		Unrelated->MetadataReads = 0;
 		EXPECT_EQ(OpenDirectory(), Initial);
 		Existing->MarkPackageDirty();
 		EXPECT_TRUE(Package->IsDirty());
@@ -290,7 +305,176 @@ namespace
 		MarkObjectHierarchyAsGarbage(Added);
 		EXPECT_EQ(OpenDirectory(), Initial);
 		EXPECT_NE(FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source), CreatedCatalog);
+		MarkObjectHierarchyAsGarbage(Existing);
+		EXPECT_TRUE(OpenDirectory().empty());
+		EXPECT_EQ(Unrelated->MetadataReads, 0);
 	}
+	TEST_F(FContentBrowserDataTests, SinglePackageSaveRefreshesDiskMetadataAndKeepsResidentDirectoryRow)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/SaveProjection", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Target = NewObject<DObject>(Package, "Target");
+		auto* Alias = NewObject<DAssetRedirector>(Package, "Alias");
+		auto* FirstTarget = NewObject<DObject>(Package, "FirstTarget");
+		Alias->SetDestinationObject(FirstTarget);
+		FTopLevelAssetPath Export;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Alias", Export));
+		auto DirectoryDestinations = [&] {
+			std::vector<std::string> Rows;
+			for (const auto& Item : Enumerate())
+				if (TestVirtualPath(Item) == Export.ToString()) Rows.push_back(TestRedirectDestination(Item).ToString());
+			return Rows;
+		};
+		FPackagePath BackgroundPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/SaveProbe", BackgroundPath));
+		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
+		const std::vector<std::string> EmptyTarget{""};
+		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{FirstTarget->GetObjectPath()});
+		ASSERT_GT(Background->MetadataReads, 0);
+		Background->MetadataReads = 0;
+		ASSERT_TRUE(SavePackage(Package));
+		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{FirstTarget->GetObjectPath()});
+		Alias->SetDestinationObject(Target);
+		const std::vector<std::string> Saved{Target->GetObjectPath()};
+		EXPECT_EQ(DirectoryDestinations(), Saved);
+		ASSERT_TRUE(SavePackage(Package));
+		EXPECT_EQ(DirectoryDestinations(), Saved);
+		Alias->SetDestinationObject(FirstTarget);
+		ASSERT_TRUE(SavePackage(Package));
+		Alias->SetDestinationObject(nullptr);
+		EXPECT_EQ(DirectoryDestinations(), EmptyTarget);
+		const auto Merged = FindAssetExact(Export);
+		ASSERT_TRUE(Merged);
+		ASSERT_TRUE(Merged.Package);
+		EXPECT_TRUE(Merged->RedirectDestination.ToString().empty());
+		const auto SavedAlias = std::ranges::find(Merged.Package->TopLevelAssets, Export, &FAssetData::AssetPath);
+		ASSERT_NE(SavedAlias, Merged.Package->TopLevelAssets.end());
+		EXPECT_EQ(SavedAlias->RedirectDestination.ToString(), FirstTarget->GetObjectPath());
+		const auto Disk = FindAssetExact(Export, EAssetQuerySource::OnDisk);
+		ASSERT_TRUE(Disk);
+		EXPECT_EQ(Disk->RedirectDestination.ToString(), FirstTarget->GetObjectPath());
+		EXPECT_EQ(Background->MetadataReads, 0);
+	}
+
+	TEST_F(FContentBrowserDataTests, SamePathExportTracksPackageLoadAndUnloadInDirectory)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Residency", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Target = NewObject<DObject>(Package, "Target");
+		auto* Alias = NewObject<DAssetRedirector>(Package, "Alias");
+		Alias->SetDestinationObject(Target);
+		ASSERT_TRUE(SavePackage(Package));
+		const auto SavedDestination = Target->GetObjectPath();
+		FTopLevelAssetPath Export;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Alias", Export));
+		ASSERT_TRUE(DPackageTools::UnloadPackages(std::array{Package}));
+
+		auto DirectoryDestinations = [&] {
+			std::vector<std::string> Rows;
+			for (const auto& Item : Enumerate())
+				if (TestVirtualPath(Item) == Export.ToString()) Rows.push_back(TestRedirectDestination(Item).ToString());
+			return Rows;
+		};
+		FPackagePath BackgroundPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/ResidencyProbe", BackgroundPath));
+		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
+		const std::vector<std::string> Saved{SavedDestination};
+		EXPECT_EQ(DirectoryDestinations(), Saved);
+		ASSERT_GT(Background->MetadataReads, 0);
+		Background->MetadataReads = 0;
+		ASSERT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
+		Package = LoadPackage(Path);
+		ASSERT_NE(Package, nullptr);
+		EXPECT_EQ(DirectoryDestinations(), Saved);
+		ASSERT_TRUE(FindAssetExact(Export, EAssetQuerySource::InMemory));
+		Alias = Cast<DAssetRedirector>(Package->FindTopLevelAsset("Alias"));
+		ASSERT_NE(Alias, nullptr);
+		Alias->SetDestinationObject(nullptr);
+		EXPECT_EQ(DirectoryDestinations(), std::vector<std::string>{""});
+		const auto Disk = FindAssetExact(Export, EAssetQuerySource::OnDisk);
+		ASSERT_TRUE(Disk);
+		EXPECT_EQ(Disk->RedirectDestination.ToString(), SavedDestination);
+		std::string Errors;
+		ASSERT_TRUE(DPackageTools::UnloadPackages(std::array{Package}, Errors, true)) << Errors;
+		EXPECT_EQ(DirectoryDestinations(), Saved);
+		ASSERT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
+		EXPECT_EQ(Background->MetadataReads, 0);
+	}
+	TEST_F(FContentBrowserDataTests, EmptyResidentPackageHidesSavedExportUntilPackageUnloads)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/SavedExport", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Asset = NewObject<DObject>(Package, "SavedExport");
+		ASSERT_TRUE(SavePackage(Package));
+		FTopLevelAssetPath Export;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "SavedExport", Export));
+		auto VisibleInDirectory = [&] {
+			return std::ranges::any_of(Enumerate(), [&](const auto& Item) { return TestVirtualPath(Item) == Export.ToString(); });
+		};
+		ASSERT_TRUE(VisibleInDirectory());
+		ASSERT_TRUE(FindAssetExact(Export, EAssetQuerySource::OnDisk));
+
+		MarkObjectHierarchyAsGarbage(Asset);
+		EXPECT_FALSE(VisibleInDirectory());
+		EXPECT_FALSE(FindAssetExact(Export));
+		EXPECT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
+		EXPECT_TRUE(FindAssetExact(Export, EAssetQuerySource::OnDisk));
+
+		MarkObjectHierarchyAsGarbage(Package);
+		EXPECT_TRUE(VisibleInDirectory());
+		EXPECT_TRUE(FindAssetExact(Export));
+		EXPECT_FALSE(FindAssetExact(Export, EAssetQuerySource::InMemory));
+		EXPECT_TRUE(FindAssetExact(Export, EAssetQuerySource::OnDisk));
+	}
+	TEST_F(FContentBrowserDataTests, DirectoryReadCoalescesDirtyEditsAndReadsOnlyEditedPackageMetadata)
+	{
+		FPackagePath EditedPath, OtherPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Edited", EditedPath));
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Other", OtherPath));
+		auto* Edited = NewObject<FProbeContentSource>(CreatePackage(EditedPath), "Edited");
+		auto* Other = NewObject<FProbeContentSource>(CreatePackage(OtherPath), "Other");
+		(void)Enumerate();
+		ASSERT_GT(Edited->MetadataReads, 0);
+		ASSERT_GT(Other->MetadataReads, 0);
+		Edited->MetadataReads = Other->MetadataReads = 0;
+
+		Edited->PrimaryId = {FPrimaryAssetType(FName("Probe")), FName("Updated")};
+		Edited->MarkPackageDirty();
+		Edited->MarkPackageDirty();
+		(void)Enumerate();
+		FTopLevelAssetPath AssetPath;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(EditedPath, "Edited", AssetPath));
+		const auto Row = FindAssetExact(AssetPath);
+		ASSERT_TRUE(Row);
+		EXPECT_EQ(Row->PrimaryAssetId, Edited->PrimaryId);
+		EXPECT_EQ(Edited->MetadataReads, 1);
+		EXPECT_EQ(Other->MetadataReads, 0);
+	}
+
+	TEST_F(FContentBrowserDataTests, RenamingNestedDestinationUpdatesRedirectorInOtherPackage)
+	{
+		FPackagePath AliasPath, TargetPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Alias", AliasPath));
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Target", TargetPath));
+		auto* Alias = NewObject<DAssetRedirector>(CreatePackage(AliasPath), "Alias");
+		auto* Target = NewObject<DObject>(CreatePackage(TargetPath), "Target");
+		auto* Nested = NewObject<DObject>(Target, "Nested");
+		Alias->SetDestinationObject(Nested);
+		FTopLevelAssetPath AliasAssetPath;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(AliasPath, "Alias", AliasAssetPath));
+		const auto Before = FindAssetExact(AliasAssetPath);
+		ASSERT_TRUE(Before);
+		EXPECT_EQ(Before->RedirectDestination.ToString(), Nested->GetObjectPath());
+		ASSERT_TRUE(Nested->Rename(FName("Renamed")));
+		(void)Enumerate();
+		const auto After = FindAssetExact(AliasAssetPath);
+		ASSERT_TRUE(After);
+		EXPECT_EQ(After->RedirectDestination.ToString(), Nested->GetObjectPath());
+	}
+
 	TEST_F(FContentBrowserDataTests, RenamedNativeProvidersPublishOnlyTheirOwnDirectoryContributions)
 	{
 		Editor->RemoveEditorSubsystem(DContentBrowserAssetProviderSubsystem::StaticClass());

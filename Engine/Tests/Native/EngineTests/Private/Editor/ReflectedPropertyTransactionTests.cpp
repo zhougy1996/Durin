@@ -323,7 +323,7 @@ TEST(FReflectedPropertyEditSessionTests, DirtyStartsAtValidatedWriteAndSurvivesG
 	EXPECT_FALSE(Package->IsDirty());
 	Object->PreChange = {};
 	std::optional<int32> ValueAtFirstDirty;
-	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Package->IsDirty() && !ValueAtFirstDirty) ValueAtFirstDirty = Object->Value;
 	});
 	const auto Result = Handle->SetValue(19, EPropertyValueSetFlags::InteractiveChange);
@@ -388,7 +388,7 @@ TEST(FReflectedPropertyEditSessionTests, CancellingRecordingDuringModifyPublishe
 	FTestTransactorOwner Transactions;
 	const auto Handle = MakePropertyHandle(*Object, "Value");
 	Package->ClearDirty();
-	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Package->IsDirty() && Transactions.Get()->IsActive()) Transactions.Get()->Cancel();
 	});
 	const auto Result = Handle->SetValue(19);
@@ -430,7 +430,7 @@ TEST(FReflectedPropertyEditSessionTests, RetiringTargetDuringDirtyNotificationRe
 	Object->Value = 7;
 	const auto Handle = MakePropertyHandle(*Object, "Value");
 	Package->ClearDirty();
-	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Package->IsDirty() && IsValid(Object)) MarkAsGarbage(Object);
 	});
 	const auto Result = Handle->SetValue(19, EPropertyValueSetFlags::NotTransactable);
@@ -479,7 +479,7 @@ TEST(FReflectedPropertyEditSessionTests, EndingGestureDuringModifyFinishesAfterP
 	ASSERT_EQ(Object->Changes.size(), 1u);
 	EXPECT_EQ(Object->Changes.front().ChangeType, EPropertyChangeType::Interactive);
 
-	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Package->IsDirty() && Edit.IsActive()) EXPECT_TRUE(Edit.Finish(false));
 	});
 	const bool bWritten = Durin::Testing::ApplyControlInput(Edit, int32{19});

@@ -86,7 +86,8 @@ namespace Durin
 				Object->SetInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
 				Package->UnregisterTopLevelAsset(Object);
 			}
-			if (Cast<DPackage>(Object)) Private::NotifyAssetPackageChanged();
+			if (const auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate())
+				OnAssetPackagesChanged().Broadcast(&Package->GetPackagePathIdentity());
 			GDObjectArray.NotifyObjectMarkedGarbage();
 			NotifyObjectReferencesInvalidated(*Object);
 		}
@@ -229,15 +230,19 @@ namespace Durin
 		CheckObjectThread();
 		if (!IsGarbage() || IsGarbageCollecting() || IsTemplateObject()
 			|| HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed)) return;
+		DPackage* RestoredPackage = nullptr;
 		if (HasAnyInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset))
 		{
-			auto* Package = Cast<DPackage>(GetOuter());
-			if (!Package || !Package->RegisterTopLevelAsset(this)) return;
+			RestoredPackage = Cast<DPackage>(GetOuter());
+			if (!RestoredPackage || !RestoredPackage->RegisterTopLevelAsset(this, false)) return;
 		}
 		ClearInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::WasRegisteredTopLevelAsset);
 		check(GDObjectArray.GarbageObjectCount > 0);
 		--GDObjectArray.GarbageObjectCount;
-		if (Cast<DPackage>(this)) Private::NotifyAssetPackageChanged();
+		if (RestoredPackage && !RestoredPackage->IsGraphPrivate())
+			OnAssetPackagesChanged().Broadcast(&RestoredPackage->GetPackagePathIdentity());
+		if (const auto* Package = Cast<DPackage>(this); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate())
+			OnAssetPackagesChanged().Broadcast(&Package->GetPackagePathIdentity());
 	}
 
 	auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void

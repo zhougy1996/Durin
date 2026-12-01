@@ -16,8 +16,8 @@ namespace Durin
 		return Event;
 	}
 
-	auto OnAssetPackagesChanged() -> TMulticastDelegate<void()>& { static TMulticastDelegate<void()> Event; return Event; }
-	auto Private::NotifyAssetPackageChanged() -> void { OnAssetPackagesChanged().Broadcast(); }
+	auto OnAssetPackagesChanged() -> TMulticastDelegate<void(const FPackagePath*)>& { static TMulticastDelegate<void(const FPackagePath*)> Event; return Event; }
+	auto Private::NotifyAssetPackageChanged() -> void { OnAssetPackagesChanged().Broadcast(nullptr); }
 
 	struct FPackageRegistryHash
 	{
@@ -91,7 +91,7 @@ namespace Durin
 			if (It != GetPackageRegistry().end() && It->second == this)
 			{
 				GetPackageRegistry().erase(It);
-				if (!bGraphPrivate && IsAssetPackage()) Private::NotifyAssetPackageChanged();
+				if (!bGraphPrivate && IsAssetPackage()) OnAssetPackagesChanged().Broadcast(&PackagePath);
 			}
 		}
 	}
@@ -108,7 +108,7 @@ namespace Durin
 		RegisteredPath = InPath.ToString();
 		PackageFlags = EPackageFlags::Asset;
 		RegisterPackage(this, RegisteredPath);
-		if (IsAssetPackage()) Private::NotifyAssetPackageChanged();
+		if (IsAssetPackage()) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
 	auto DPackage::RetireGarbageRegistration() -> void
@@ -118,7 +118,7 @@ namespace Durin
 		auto It = GetPackageRegistry().find(RegisteredPath);
 		if (It != GetPackageRegistry().end() && It->second == this) GetPackageRegistry().erase(It);
 		bGraphPrivate = true;
-		Private::NotifyAssetPackageChanged();
+		OnAssetPackagesChanged().Broadcast(&PackagePath);
 		Durin::Private::InvalidateSoftObjectCaches();
 	}
 
@@ -137,8 +137,8 @@ namespace Durin
 		PackagePath = InPath;
 		RegisteredPath = std::move(NewPath);
 		Durin::Private::InvalidateSoftObjectCaches();
-		if (!EnumHasAnyFlags(Flags, ERenameFlags::DoNotDirty)) MarkDirty();
-		else Private::NotifyAssetPackageChanged();
+		if (!EnumHasAnyFlags(Flags, ERenameFlags::DoNotDirty)) UpdateDirtyState(true);
+		Private::NotifyAssetPackageChanged();
 		return true;
 	}
 
@@ -238,26 +238,25 @@ namespace Durin
 	auto DPackage::MarkDirty() -> void
 	{
 		if (!IsAssetPackage()) return;
-		if (!bDirty)
-		{
-			SetDirtyFlag(true);
-			return;
-		}
-		++EditRevision;
-		if (!bGraphPrivate) Private::NotifyAssetPackageChanged();
+		UpdateDirtyState(true);
+		if (!bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
 	auto DPackage::SetDirtyFlag(bool bNewDirty) -> void
 	{
 		if (!IsAssetPackage() || bDirty == bNewDirty) return;
-		if (GUndo && !GIsTransacting && !bGraphPrivate && !IsPlayInEditor() && !HasAnyObjectFlags(EObjectFlags::Transient))
+		UpdateDirtyState(bNewDirty);
+		if (!bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
+	}
+
+	auto DPackage::UpdateDirtyState(bool bNewDirty) -> void
+	{
+		if (bDirty != bNewDirty && GUndo && !GIsTransacting && !bGraphPrivate && !IsPlayInEditor() && !HasAnyObjectFlags(EObjectFlags::Transient))
 		{
 			SetFlags(EObjectFlags::Transactional);
 			GUndo->SaveObject(this);
 		}
 		bDirty = bNewDirty;
-		if (bDirty) ++EditRevision;
-		if (!bGraphPrivate) Private::NotifyAssetPackageChanged();
 	}
 
 	auto DPackage::ClearDirty() -> void
@@ -271,7 +270,7 @@ namespace Durin
 		return It == TopLevelAssets.end() ? nullptr : *It;
 	}
 
-	auto DPackage::RegisterTopLevelAsset(DObject* InAsset) -> bool
+	auto DPackage::RegisterTopLevelAsset(DObject* InAsset, bool bNotifyRegistration) -> bool
 	{
 		if (!IsAssetPackage() || !InAsset || InAsset->GetOuter() != this
 			|| InAsset->IsTemplateObject()
@@ -282,13 +281,13 @@ namespace Durin
 		std::ranges::sort(TopLevelAssets, [](const DObject* Left, const DObject* Right) {
 			return Left->GetName() < Right->GetName();
 		});
-		if (!bGraphPrivate) Private::NotifyAssetPackageChanged();
+		if (bNotifyRegistration && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 		return true;
 	}
 
 	auto DPackage::UnregisterTopLevelAsset(DObject* InAsset) -> void
 	{
-		if (std::erase(TopLevelAssets, InAsset) && !bGraphPrivate) Private::NotifyAssetPackageChanged();
+		if (std::erase(TopLevelAssets, InAsset) && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
 	auto GetLiveAssetPackages() -> std::vector<DPackage*>

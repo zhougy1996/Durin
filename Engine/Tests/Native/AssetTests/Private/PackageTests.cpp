@@ -6736,7 +6736,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	EXPECT_TRUE(std::ranges::equal(SavedPayload->GetBytes(), Payload));
 }
 
-TEST(FPackageAssetTests, AsyncSaveKeepsEditsMadeAfterSnapshotDirtyUntilResaved)
+TEST(FPackageAssetTests, AsyncSaveClearsDirtyAfterSnapshotUnlessKeepDirtyIsRequested)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6756,14 +6756,19 @@ TEST(FPackageAssetTests, AsyncSaveKeepsEditsMadeAfterSnapshotDirtyUntilResaved)
 	auto* Package = Asset->GetPackage();
 	Asset->Label = "Captured";
 	Package->MarkDirty();
-	auto Save = SavePackageAsync(Package);
+	auto Save = SavePackageAsync(Package, {.bKeepDirty = true});
 	ASSERT_TRUE(Save.IsValid());
 	Asset->Label = "Edited";
 	Package->MarkDirty();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.GetResult());
 	EXPECT_TRUE(Package->IsDirty());
-	ASSERT_TRUE(SavePackage(Package));
+	Save = SavePackageAsync(Package);
+	ASSERT_TRUE(Save.IsValid());
+	Asset->Label = "Later edit";
+	Package->MarkDirty();
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	ASSERT_TRUE(Save.GetResult());
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(UnloadPackage(Path));
 	Asset = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));

@@ -1728,7 +1728,7 @@ TEST(FTransformGizmoTests, UndoRestoresPackageCheckpointFromFirstWrite)
 	}
 }
 
-TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachWrite)
+TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachMove)
 {
 	InitializeDObjectSystem();
 	for (const bool bCancel : {false, true})
@@ -1740,15 +1740,13 @@ TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachWrite)
 		Probe.Objects[1]->Owner = Probe.Objects[0]->Owner;
 		const auto Initial = Probe.Objects[0]->GetTransform();
 		Package->ClearDirty();
-		const auto Revision = Package->GetEditRevision();
 		Probe.Begin(nullptr);
 		EXPECT_FALSE(Package->IsDirty());
 		Probe.Move(nullptr);
 		EXPECT_TRUE(Package->IsDirty());
-		EXPECT_EQ(Package->GetEditRevision(), Revision + 2);
+		Package->ClearDirty();
 		Probe.Move(nullptr);
-		const auto PreviewRevision = Package->GetEditRevision();
-		EXPECT_EQ(PreviewRevision, Revision + 4);
+		EXPECT_TRUE(Package->IsDirty());
 		const auto Preview = Probe.Objects[0]->GetTransform();
 		ASSERT_NE(Preview.Translation, Initial.Translation);
 		if (bCancel) Probe.Gizmo.CancelUpdate();
@@ -1756,7 +1754,6 @@ TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachWrite)
 		EXPECT_FALSE(Probe.Gizmo.IsDragging());
 		ExpectVectorNear(Probe.Objects[0]->GetTransform().Translation, bCancel ? Initial.Translation : Preview.Translation);
 		EXPECT_TRUE(Package->IsDirty());
-		EXPECT_EQ(Package->GetEditRevision(), PreviewRevision);
 	}
 }
 
@@ -1776,13 +1773,11 @@ TEST(FTransformGizmoTests, DiscardedHistoryLeavesReleasedTransformAppliedAndDirt
 	const auto Preview = Probe.Objects.front()->GetTransform();
 	ASSERT_NE(Initial.Translation, Preview.Translation);
 	ASSERT_TRUE(Package->IsDirty());
-	const auto DirtyRevision = Package->GetEditRevision();
 	Probe.Input.bLeftMouseDown = false;
 	EXPECT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
 	EXPECT_FALSE(Probe.Gizmo.IsDragging());
 	EXPECT_FALSE(Buffer->CanUndo());
 	EXPECT_TRUE(Package->IsDirty());
-	EXPECT_EQ(Package->GetEditRevision(), DirtyRevision);
 	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, Preview.Translation);
 }
 

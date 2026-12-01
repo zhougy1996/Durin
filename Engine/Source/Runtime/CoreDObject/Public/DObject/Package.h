@@ -33,8 +33,8 @@ namespace Durin
 	COREDOBJECT_API auto GetLiveAssetPackages() -> std::vector<DPackage*>;
 	// Broadcast on the game thread after a persistent save, including saves of an older edit revision.
 	COREDOBJECT_API auto OnPackageSaved() -> TMulticastDelegate<void(DPackage&)>&;
-	// Invalidates owner-thread asset metadata queries after package changes.
-	COREDOBJECT_API auto OnAssetPackagesChanged() -> TMulticastDelegate<void()>&;
+	// Single-package residency, dirty edits and export membership changes supply their package path. Cross-package invalidations pass nullptr.
+	COREDOBJECT_API auto OnAssetPackagesChanged() -> TMulticastDelegate<void(const FPackagePath*)>&;
 	namespace Private
 	{
 		COREDOBJECT_API auto NotifyAssetPackageChanged() -> void;
@@ -68,11 +68,6 @@ namespace Durin
 		auto HasDiskExport(const DObject* Object) const -> bool { return std::ranges::binary_search(DiskExports, FObjectKey(Object)); }
 		auto MarkPartiallyLoaded() -> void { bFullyLoaded = false; }
 		auto IsDirty() const -> bool { return bDirty; }
-		auto GetEditRevision() const -> uint64 { return EditRevision; }
-		auto ClearDirtyIfRevisionMatches(uint64 SavedRevision) -> void
-		{
-			if (EditRevision == SavedRevision) ClearDirty();
-		}
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
 		auto GetPackageFlags() const -> EPackageFlags { return PackageFlags; }
 		auto IsAssetPackage() const -> bool { return EnumHasAnyFlags(PackageFlags, EPackageFlags::Asset); }
@@ -114,6 +109,7 @@ namespace Durin
 		}
 
 	private:
+		auto UpdateDirtyState(bool bNewDirty) -> void;
 		auto RenameRoot(FName Name) -> bool;
 		auto CanPublishRootName(const DPackage* Previous) const -> bool;
 		FName PreparedPublicName;
@@ -141,13 +137,12 @@ namespace Durin
 		// Tracks unsaved asset-package changes; compiled-in packages never become dirty.
 		DPROPERTY(Transient, NonTransactional)
 		bool bDirty = false;
-		uint64 EditRevision = 0;
 
 		// Maintenance state is deliberately independent from authored Dirty state.
 		DPROPERTY(Transient)
 		bool bCanonicalResaveRecommended = false;
 
-		COREDOBJECT_API auto RegisterTopLevelAsset(DObject* Asset) -> bool;
+		COREDOBJECT_API auto RegisterTopLevelAsset(DObject* Asset, bool bNotifyRegistration = true) -> bool;
 
 
 		friend class DObject;

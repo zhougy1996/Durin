@@ -1172,13 +1172,13 @@ TEST(FComponentMutationTests, AllComponentStructureCommandsShareOneHistoryAcross
 	EXPECT_TRUE(F.Scene.Lights.contains(static_cast<DLightComponent*>(Copy)));
 }
 
-TEST(FActorMutationTests, NameAndLabelEditsMarkOnceBeforeTransactionCommit)
+TEST(FActorMutationTests, NameAndLabelEditsMarkDirtyBeforeTransactionCommit)
 {
 	FComponentFixture F;
-	const auto Directory = Testing::CreateTestFixtureDirectory("NameEditRevision");
-	Testing::RegisterMountPointForTests("/NameEditRevision/", Directory.generic_string() + "/");
+	const auto Directory = Testing::CreateTestFixtureDirectory("NameEditDirty");
+	Testing::RegisterMountPointForTests("/NameEditDirty/", Directory.generic_string() + "/");
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/NameEditRevision/Level", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/NameEditDirty/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	ASSERT_TRUE(Package);
 	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
@@ -1189,15 +1189,18 @@ TEST(FActorMutationTests, NameAndLabelEditsMarkOnceBeforeTransactionCommit)
 	ASSERT_TRUE(Child);
 	auto* Editor = F.Editor.GetActorEditor();
 	FScopedTransaction Scope("Name and label edits");
-	auto Revision = Package->GetEditRevision();
+	Package->ClearDirty();
 	ASSERT_TRUE(Editor->SetActorLabel(*Level, Actor, "Display", {false}));
-	EXPECT_EQ(Package->GetEditRevision(), ++Revision);
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty();
 	ASSERT_TRUE(Editor->RenameActor(*Level, Actor, "Internal", {false}));
-	EXPECT_EQ(Package->GetEditRevision(), ++Revision);
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty();
 	ASSERT_TRUE(Editor->RenameComponent(*Actor, Child, "RenamedChild", {false}));
-	EXPECT_EQ(Package->GetEditRevision(), ++Revision);
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty();
 	ASSERT_TRUE(Level->SetPrimaryCameraActor(nullptr));
-	EXPECT_EQ(Package->GetEditRevision(), Revision);
+	EXPECT_FALSE(Package->IsDirty());
 }
 
 TEST(FComponentMutationTests, DirtyNotificationCancellationAllowsLabelRenameAndReparentWithoutUndoHistory)
@@ -1218,7 +1221,7 @@ TEST(FComponentMutationTests, DirtyNotificationCancellationAllowsLabelRenameAndR
 	ASSERT_NE(Child->GetAttachParent(), Parent);
 	auto* Editor = F.Editor.GetActorEditor();
 	int Cancellations = 0;
-	const auto Handle = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (F.Transactions->IsActive())
 		{
 			++Cancellations;

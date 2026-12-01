@@ -43,10 +43,11 @@ namespace Durin
 		EAssetPackageSaveMode Mode = EAssetPackageSaveMode::Delta;
 	};
 
-	// Content parameters shared by synchronous, asynchronous and batch saves.
+	// Options shared by synchronous, asynchronous and batch saves.
 	struct FAssetPackageSaveArgs
 	{
 		EAssetPackageSaveMode Mode = EAssetPackageSaveMode::Delta;
+		bool bKeepDirty = false;
 	};
 
 	// Applies to one ordinary package save. Catalog publication may still need reconciliation.

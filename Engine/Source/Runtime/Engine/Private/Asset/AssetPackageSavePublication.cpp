@@ -137,7 +137,7 @@ namespace Durin::AssetPrivate
 			return RollbackAssetWrite(Write, FSavePackageResult{.Error = ToError(*InspectionError)});
 		if (!Stamp.Exists)
 			return RollbackAssetWrite(Write, FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::StaleData, "Committed package disappeared."}});
-		Package->ClearDirtyIfRevisionMatches(Prepared.EditRevision);
+		if (!Prepared.bKeepDirty) Package->ClearDirty();
 		OnPackageSaved().Broadcast(*Package);
 		const bool Inject = Context.Fault && Context.Fault(Testing::EPackageSaveFaultPoint::PublishRegistry, Context.PackageIndex);
 		FSavePackageResult RegistryResult;

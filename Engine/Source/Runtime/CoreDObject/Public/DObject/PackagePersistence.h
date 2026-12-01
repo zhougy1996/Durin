@@ -64,6 +64,7 @@ namespace Durin
 		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 		FPackageCaptureOptions Capture;
 		std::function<bool()> IsCancellationRequested;
+		bool bKeepDirty = false;
 	};
 	struct FSavePackageContext
 	{

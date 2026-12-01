@@ -426,7 +426,7 @@ TEST_F(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHist
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "CanceledAction"));
 	FPropertyView View;
 	int Cancellations = 0;
-	const auto Handle = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Buffer->IsActive())
 		{
 			++Cancellations;
@@ -450,7 +450,7 @@ TEST_F(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 	TStrongObjectPtr<DFunctionTarget> Other(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
 	FPropertyView View;
-	const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (!Buffer->IsActive()) return;
 		Other->Modify(false);
 		Other->Value = 19;

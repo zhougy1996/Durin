@@ -481,7 +481,7 @@ See [editor behavior and data](../../../Development/Build/RuntimeVariants.md#edi
 for the build and HeaderTool contract. Diagnostic retention cannot restore
 fields that were compiled out of a variant.
 
-`FAssetPackageSaveArgs` contains content parameters shared by synchronous,
+`FAssetPackageSaveArgs` contains options shared by synchronous,
 asynchronous and batch saves. `SavePackages` follows input order; callers such as
 Scene import supply dependency order. There is no root-selection or rollback-policy
 parameter in ordinary saves. Clean resident packages may be saved; Dirty controls
@@ -495,7 +495,9 @@ back earlier successful packages. Saving validates the complete new
 v12 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, clears Dirty, broadcasts the saved package, and publishes
 a revisioned Registry delta. An async save publishes its captured bytes even if
-the package was edited again before completion. Edits made by saved-event
+the package was edited again before completion. Set `bKeepDirty` to preserve the
+current dirty flag at commit. Ordinary editor asset saves complete synchronously.
+Edits made by saved-event
 listeners after dirty clearing remain dirty. Failure before authored commit
 restores the prior closure and leaves the package retryably Dirty. Registry
 failure after authored commit keeps valid bytes, fences the affected path, and

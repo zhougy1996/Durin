@@ -25,7 +25,7 @@ namespace Durin::AssetPrivate
 		std::vector<FStrongObjectPtr> Exports;
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 MainDigest{};
-		uint64 EditRevision = 0;
+		bool bKeepDirty = false;
 		uint64 DetachedBytes = 0;
 		FAssetPackageHeader Header;
 		std::filesystem::path Destination;
@@ -40,7 +40,7 @@ namespace Durin::AssetPrivate
 	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
 
 	// Called after staging. Revalidates live-state admission before physical commit,
-	// then owns Registry publication, compensation, revision acknowledgement and finalization.
+	// then owns Registry publication, compensation and finalization.
 	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,
 		const FPackageSaveCommitContext& Context,
 		const FAssetRegistryPublication& Expected) -> FSavePackageResult;

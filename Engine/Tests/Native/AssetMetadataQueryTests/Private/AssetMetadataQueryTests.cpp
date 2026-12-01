@@ -4,6 +4,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
+#include "DObject/Class.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/PackageTypes.h"
@@ -349,6 +350,94 @@ namespace
 		ASSERT_TRUE(FindAssetExact(AssetPath));
 		EXPECT_EQ(FindAssetExact(AssetPath)->AssetClassName, DiskClass);
 		EXPECT_FALSE(FindAssetExact(AssetPath, EAssetQuerySource::InMemory));
+	}
+
+	TEST(FAssetMetadataQueryTests, SingleDiskPackageDeltaAddsModifiesAndRemovesMergedRows)
+	{
+		Testing::InitializeDObjectSystemForTests();
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/QueryDiskDelta/", "QueryDiskDelta/");
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/QueryDiskDelta/Package", Path));
+		auto Data = MakeAssetData(Path);
+		const auto Asset = Data.TopLevelAssets.front().AssetPath;
+		FQueryEvents Events;
+		auto ExpectChange = [&](EContentChangeKind Kind) {
+			const auto Batch = Events.Take();
+			EXPECT_FALSE(Batch.bFullRefresh);
+			ASSERT_EQ(Batch.Changes.size(), 1u);
+			EXPECT_EQ(Batch.Changes.front().Kind, Kind);
+		};
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Adds = {Data}}));
+		ExpectChange(EContentChangeKind::Added);
+		EXPECT_TRUE(FindAssetExact(Asset));
+		EXPECT_FALSE(FindAssetExact(Asset, EAssetQuerySource::InMemory));
+		++Data.FileSize;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Data}}));
+		ExpectChange(EContentChangeKind::Modified);
+		auto Row = FindAssetExact(Asset);
+		ASSERT_TRUE(Row.Package);
+		EXPECT_EQ(Row.Package->FileSize, Data.FileSize);
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Path}}));
+		ExpectChange(EContentChangeKind::Removed);
+		const auto Snapshot = CaptureAssetQuerySnapshot();
+		EXPECT_EQ(Snapshot.FindPackageExact(Path), nullptr);
+		EXPECT_EQ(Snapshot.FindAssetExact(Asset), nullptr);
+	}
+
+	TEST(FAssetMetadataQueryTests, SwitchingSourceForSamePathPublishesOneModifiedEvent)
+	{
+		Testing::InitializeDObjectSystemForTests();
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/QueryResidency/", "QueryResidency/");
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/QueryResidency/Package", Path));
+		auto Publication = CaptureAssetRegistryPublication();
+		auto Disk = MakeAssetData(Path);
+		const auto AssetPath = Disk.TopLevelAssets.front().AssetPath;
+		Disk.TopLevelAssets.front().AssetClassName = DObject::StaticClass()->GetQualifiedName().ToString();
+		Publication.Assets.insert_or_assign(Path, std::move(Disk));
+		RebuildPackageProjection(Publication);
+		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
+		FQueryEvents Events;
+		auto ExpectModified = [&] {
+			const auto Batch = Events.Take();
+			EXPECT_FALSE(Batch.bFullRefresh);
+			ASSERT_EQ(Batch.Changes.size(), 1u);
+			EXPECT_EQ(Batch.Changes.front().Kind, EContentChangeKind::Modified);
+			EXPECT_EQ(Batch.Changes.front().OldAssetPath, AssetPath.ToString());
+			EXPECT_EQ(Batch.Changes.front().NewAssetPath, AssetPath.ToString());
+		};
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		NewObject<DObject>(Package.Get(), "Asset");
+		ExpectModified();
+		MarkObjectHierarchyAsGarbage(Package.Get());
+		ExpectModified();
+	}
+
+	TEST(FAssetMetadataQueryTests, RestoredExportIsVisibleDuringPackageNotification)
+	{
+		Testing::InitializeDObjectSystemForTests();
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/QueryRestore/", "QueryRestore/");
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/QueryRestore/Package", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		auto* Asset = NewObject<DObject>(Package.Get(), "Asset");
+		FTopLevelAssetPath Export;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Asset", Export));
+		ASSERT_TRUE(FindAssetExact(Export));
+		Asset->MarkAsGarbage();
+		ASSERT_FALSE(FindAssetExact(Export));
+
+		bool bObserved = false;
+		const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Edited) {
+			if (Edited && *Edited == Path) bObserved = static_cast<bool>(FindAssetExact(Export));
+		});
+		Asset->ClearGarbage();
+		OnAssetPackagesChanged().Remove(Handle);
+		EXPECT_TRUE(bObserved);
+		EXPECT_TRUE(FindAssetExact(Export));
 	}
 
 	TEST(FAssetMetadataQueryTests, PrivateCandidatesAppearOnlyAfterGraphApplication)

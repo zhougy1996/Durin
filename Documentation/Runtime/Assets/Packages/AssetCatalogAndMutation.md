@@ -25,9 +25,17 @@ redirect destination, including when they contain exactly one asset.
 exact asset and its owning package from the same revision. Package-wide policies
 inspect all asset records; class-specific operations select an exact asset.
 
-Merged live/on-disk queries publish `OnAssetQueryChanged` events. Package changes
-invalidate query metadata; catalog publications provide committed deltas after
-unlocking on the publishing thread; listeners defer owner-thread work. Deferred
+Merged live/on-disk queries publish `OnAssetQueryChanged` events. Dirty edits and top-level export registration or removal coalesce by package path.
+Synchronization compares each affected resident package with its previous exports.
+An empty resident package still hides its saved exports from the merged query.
+Loading or unloading a single package compares its live exports with its cached
+disk records. A path present in both sources publishes a modification when its
+source changes, even if its metadata matches. Unloading restores the disk rows.
+A catalog publication for one package updates its cached disk metadata by exact path.
+Resident exports keep precedence and receive modification events for changed package
+metadata. Multi-package publications, gaps in catalog revisions, renames, cross-package
+replacements and mount changes trigger a full comparison. Catalog publications
+provide committed deltas after unlocking on the publishing thread. Listeners defer owner-thread work. Deferred
 work coalesces publication, and query reads synchronize before returning.
 Asset pickers enumerate the merged query on opening. While open, they update
 candidates for the asset paths in each batch. A full refresh enumerates the

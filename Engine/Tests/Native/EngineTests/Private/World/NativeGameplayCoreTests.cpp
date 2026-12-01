@@ -1283,7 +1283,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	ASSERT_TRUE(Engine->GetPlayWorld()->RestartPlayer());
 	ASSERT_TRUE(PlayCamera->SetActorLocation({10.0, 11.0, 12.0}));
 	bool bRequestedStop = false;
-	const auto DirtyHandle = Durin::OnAssetPackagesChanged().AddLambda([&] {
+	const auto DirtyHandle = Durin::OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (std::exchange(bRequestedStop, true)) return;
 		EXPECT_FALSE(KeepSimulationChanges(*Engine, EKeepSimulationScope::SelectedActors, Selection));
 		Engine->StopPlaySession();

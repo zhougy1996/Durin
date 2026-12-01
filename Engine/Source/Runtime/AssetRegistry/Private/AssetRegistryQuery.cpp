@@ -18,18 +18,38 @@ namespace Durin
 			return Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{};
 		}
 
+		auto ReadLiveAsset(DObject& Asset) -> FAssetData
+		{
+			FAssetData Data;
+			require(FTopLevelAssetPath::TryCreate(Asset.GetObjectPath(), Data.AssetPath));
+			Data.AssetClassName = Asset.GetClass()->GetQualifiedName().ToString();
+			Data.PrimaryAssetId = Asset.GetPrimaryAssetId();
+			Data.AssetBundleData = Asset.GetAssetBundleData();
+			if (Data.AssetClassName == "Durin::DAssetRedirector")
+			{
+				const auto* Property = static_cast<FObjectProperty*>(Asset.GetClass()->FindPropertyByName("DestinationObject"));
+				if (auto* Target = Property->GetObjectPropertyValue(&Asset))
+					require(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Data.RedirectDestination));
+			}
+			return Data;
+		}
+
 		// Value metadata and stable, non-owning identities only. Residency stays in CoreDObject.
 		struct FAssetQueryState
 		{
-			bool bMountsChanged = true;
-			FContentChangeBatch PendingCatalogChanges;
+			struct FPendingChanges
+			{
+				bool bScanAllPackages = false;
+				FContentChangeBatch Catalog;
+				std::unordered_set<FPackagePath> EditedPackages;
+			};
+			FPendingChanges Pending{.bScanAllPackages = true, .Catalog = {.bFullRefresh = true}};
 			std::atomic_bool Dirty = true;
 			std::mutex PublicationMutex;
 			std::weak_ptr<void> PendingPublication;
-			auto Invalidate() -> void
+			auto SchedulePublicationLocked() -> void
 			{
 				Dirty = true;
-				std::lock_guard Lock(PublicationMutex);
 				if (IsTaskSchedulerRunning() && GetGameThreadDeferredWorkQueueDiagnostics().bAccepting && PendingPublication.expired())
 				{
 					auto Ticket = std::make_shared<int>(0);
@@ -41,12 +61,26 @@ namespace Durin
 			FDelegateHandle PackagesChanged, CatalogChanged, MountsChanged;
 			FAssetQueryState()
 			{
-				MountsChanged = FMountPaths::OnMountPointsChanged().AddLambda([this] { bMountsChanged = true; Invalidate(); });
-				PackagesChanged = OnAssetPackagesChanged().AddLambda([this] { Invalidate(); });
+				MountsChanged = FMountPaths::OnMountPointsChanged().AddLambda([this] {
+					std::lock_guard Lock(PublicationMutex);
+					Pending.Catalog.bFullRefresh = true;
+					Pending.bScanAllPackages = true;
+					SchedulePublicationLocked();
+				});
+				PackagesChanged = OnAssetPackagesChanged().AddLambda([this](const FPackagePath* Path) {
+					std::lock_guard Lock(PublicationMutex);
+					if (Path) Pending.EditedPackages.insert(*Path);
+					else Pending.bScanAllPackages = true;
+					SchedulePublicationLocked();
+				});
 				CatalogChanged = OnAssetCatalogChanged().AddLambda([this](const FContentChangeBatch& Batch) {
-					{ std::lock_guard Lock(PublicationMutex); PendingCatalogChanges.bFullRefresh |= Batch.bFullRefresh;
-					  PendingCatalogChanges.Changes.insert(PendingCatalogChanges.Changes.end(), Batch.Changes.begin(), Batch.Changes.end()); }
-					Invalidate();
+					std::lock_guard Lock(PublicationMutex);
+					if (!Pending.Catalog.ToRevision) Pending.Catalog.FromRevision = Batch.FromRevision;
+					else if (Pending.Catalog.ToRevision != Batch.FromRevision) Pending.bScanAllPackages = true;
+					Pending.Catalog.ToRevision = Batch.ToRevision;
+					Pending.Catalog.bFullRefresh |= Batch.bFullRefresh;
+					Pending.Catalog.Changes.insert(Pending.Catalog.Changes.end(), Batch.Changes.begin(), Batch.Changes.end());
+					SchedulePublicationLocked();
 				});
 			}
 			~FAssetQueryState()
@@ -56,51 +90,144 @@ namespace Durin
 				OnAssetCatalogChanged().Remove(CatalogChanged);
 			}
 			FAssetQuerySnapshot Snapshot;
+			uint64 DiskRevision = 0;
 			std::unordered_map<FObjectKey, FAssetData> Live;
-			std::unordered_set<FPackagePath> LivePackages;
+			using FPackageExports = std::unordered_map<FTopLevelAssetPath, FObjectKey>;
+			std::unordered_map<FPackagePath, FPackageExports> LivePackages;
 			std::vector<FContentChangeBatch> PendingEvents;
 			bool Publishing = false;
+
+			auto Publish(FContentChangeBatch Batch) -> void
+			{
+				if (Batch.Changes.empty() && !Batch.bFullRefresh) return;
+				PendingEvents.push_back(std::move(Batch));
+				if (!Publishing)
+				{
+					Publishing = true;
+					struct FGuard { bool& Flag; ~FGuard() { Flag = false; } } Guard{Publishing};
+					while (!PendingEvents.empty())
+					{
+						auto Event = std::move(PendingEvents.front()); PendingEvents.erase(PendingEvents.begin());
+						OnAssetQueryChanged().Broadcast(Event);
+					}
+				}
+			}
+
+			auto RefreshPackage(const FPackagePath& Path, FContentChangeBatch& Batch, FPackageCatalogEntry* DiskUpdate = nullptr) -> void
+			{
+				auto OldPackage = LivePackages.extract(Path);
+				auto* Package = FindPackage(Path.GetView());
+				const bool bResident = Package && Package->IsAssetPackage() && !Package->IsGarbage()
+					&& !Package->IsPlayInEditor() && (OldPackage || FMountPaths::FindMountForVirtualPath(Path.GetView()));
+				if (!OldPackage && !bResident && !DiskUpdate) return;
+				const auto* Disk = Snapshot.FindPackageExact(Path);
+				FPackageExports Previous;
+				if (OldPackage)
+					Previous = std::move(OldPackage.mapped());
+				else if (Disk)
+					for (const auto& Asset : Disk->TopLevelAssets) Previous.emplace(Asset.AssetPath, FObjectKey{});
+
+				if (DiskUpdate)
+				{
+					if (DiskUpdate->Data) Snapshot.Packages.insert_or_assign(Path, std::move(*DiskUpdate->Data));
+					else Snapshot.Packages.erase(Path);
+					Disk = Snapshot.FindPackageExact(Path);
+				}
+
+				// A null key identifies a disk row. Switching sources modifies an existing path
+				// even when both sources report identical metadata.
+				auto Update = [&](const FAssetData& Data, FObjectKey Key) {
+					const auto& AssetPath = Data.AssetPath;
+					auto Old = Previous.extract(AssetPath);
+					if (!DiskUpdate && Old && Old.mapped() == Key && Snapshot.Assets.at(AssetPath) == Data) return;
+					if (Old && !Old.mapped().IsNull()) Live.erase(Old.mapped());
+					if (!Key.IsNull()) Live.insert_or_assign(Key, Data);
+					Snapshot.Assets.insert_or_assign(AssetPath, Data);
+					const auto File = PackageFilename(Path);
+					const auto Name = AssetPath.ToString();
+					if (Old) Batch.Changes.push_back({EContentChangeKind::Modified, File, File, Name, Name});
+					else Batch.Changes.push_back({EContentChangeKind::Added, {}, File, {}, Name});
+				};
+				if (bResident)
+				{
+					auto& Exports = LivePackages[Path];
+					for (auto* Asset : Package->GetTopLevelAssets())
+					{
+						if (Asset->IsGarbage() || Asset->IsTemplateObject() || Asset->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
+						auto Data = ReadLiveAsset(*Asset);
+						const FObjectKey Key(Asset);
+						Exports.emplace(Data.AssetPath, Key);
+						Update(Data, Key);
+					}
+				}
+				else if (Disk)
+				{
+					for (const auto& Asset : Disk->TopLevelAssets) Update(Asset, {});
+				}
+				for (const auto& [AssetPath, Key] : Previous)
+				{
+					if (!Key.IsNull()) Live.erase(Key);
+					Snapshot.Assets.erase(AssetPath);
+					Batch.Changes.push_back({EContentChangeKind::Removed, PackageFilename(Path), {}, AssetPath.ToString(), {}});
+				}
+			}
 
 			auto Synchronize() -> void
 			{
 				if (GIsGameThreadIdInitialized) CheckGameThread();
-				const bool MountsChanged = std::exchange(bMountsChanged, false);
-				if (!Dirty.exchange(false) && !MountsChanged) return;
-				FContentChangeBatch CatalogChanges;
-				{ std::lock_guard Lock(PublicationMutex); CatalogChanges = std::exchange(PendingCatalogChanges, {}); }
-
-				std::unordered_map<FObjectKey, FAssetData> Current;
-				std::unordered_set<FPackagePath> CurrentPackages;
-				for (auto* Package : GetLiveAssetPackages())
+				if (!Dirty.load()) return;
+				FPendingChanges Changes;
 				{
-					if (Package->IsPlayInEditor()) continue;
-					if (!FMountPaths::FindMountForVirtualPath(Package->GetPackagePath())) continue;
-					CurrentPackages.insert(Package->GetPackagePathIdentity());
-					for (auto* Asset : Package->GetTopLevelAssets())
-					{
-						if (Asset->IsGarbage() || Asset->IsTemplateObject() || Asset->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
-						FAssetData Data;
-						require(FTopLevelAssetPath::TryCreate(Asset->GetObjectPath(), Data.AssetPath));
-						Data.AssetClassName = Asset->GetClass()->GetQualifiedName().ToString();
-						Data.PrimaryAssetId = Asset->GetPrimaryAssetId();
-						Data.AssetBundleData = Asset->GetAssetBundleData();
-						if (Data.AssetClassName == "Durin::DAssetRedirector")
-						{
-							const auto* Property = static_cast<FObjectProperty*>(Asset->GetClass()->FindPropertyByName("DestinationObject"));
-							if (auto* Target = Property->GetObjectPropertyValue(Asset))
-								require(FSoftObjectPath::TryCreate(Target->GetObjectPath(), Data.RedirectDestination));
-						}
-						Current.emplace(FObjectKey(Asset), std::move(Data));
-					}
+					std::lock_guard Lock(PublicationMutex);
+					Dirty = false;
+					Changes = std::exchange(Pending, {});
 				}
-
-				FContentChangeBatch Batch{.bFullRefresh = CatalogChanges.bFullRefresh || MountsChanged};
 				std::unordered_set<FPackagePath> DiskPackages;
-				for (const auto& Change : CatalogChanges.Changes)
+				for (const auto& Change : Changes.Catalog.Changes)
 					for (const auto* Path : {&Change.OldAssetPath, &Change.NewAssetPath})
 					{
 						FPackagePath Package; if (FPackagePath::TryCreate(*Path, Package)) DiskPackages.insert(Package);
 					}
+				// An exact lookup may race another publication after its event was queued.
+				// Only merge a delta contiguous with our disk snapshot and the row we read.
+				std::optional<FPackageCatalogEntry> DiskUpdate;
+				if (Changes.Catalog.ToRevision && !Changes.bScanAllPackages && !Changes.Catalog.bFullRefresh)
+				{
+					if (DiskPackages.size() == 1 && Changes.Catalog.FromRevision == DiskRevision)
+					{
+						DiskUpdate = FindPackageExact(*DiskPackages.begin());
+						Changes.EditedPackages.insert(*DiskPackages.begin());
+					}
+					if (!DiskUpdate || DiskUpdate->Revision != Changes.Catalog.ToRevision)
+						Changes.bScanAllPackages = true;
+				}
+				if (!Changes.bScanAllPackages && !Changes.Catalog.bFullRefresh)
+				{
+					FContentChangeBatch Batch;
+					for (const auto& Path : Changes.EditedPackages)
+						RefreshPackage(Path, Batch, DiskUpdate && DiskPackages.contains(Path) ? &*DiskUpdate : nullptr);
+					if (DiskUpdate) DiskRevision = DiskUpdate->Revision;
+					Publish(std::move(Batch));
+					return;
+				}
+				std::unordered_map<FObjectKey, FAssetData> Current;
+				decltype(LivePackages) CurrentPackages;
+				for (auto* Package : GetLiveAssetPackages())
+				{
+					if (Package->IsPlayInEditor()) continue;
+					if (!FMountPaths::FindMountForVirtualPath(Package->GetPackagePath())) continue;
+					auto& Exports = CurrentPackages[Package->GetPackagePathIdentity()];
+					for (auto* Asset : Package->GetTopLevelAssets())
+					{
+						if (Asset->IsGarbage() || Asset->IsTemplateObject() || Asset->HasAnyObjectFlags(EObjectFlags::Transient)) continue;
+						auto Data = ReadLiveAsset(*Asset);
+						const FObjectKey Key(Asset);
+						Exports.emplace(Data.AssetPath, Key);
+						Current.emplace(Key, std::move(Data));
+					}
+				}
+
+				FContentChangeBatch Batch{.bFullRefresh = Changes.Catalog.bFullRefresh};
 				const auto Disk = CaptureAssetCatalogSnapshot();
 				FAssetQuerySnapshot Next{.Packages = Disk.Assets};
 				for (const auto& [Path, Package] : Next.Packages)
@@ -135,19 +262,9 @@ namespace Durin
 				for (const auto& [Path, After] : Next.Assets)
 					if (!RenamedTo.contains(Path) && !Snapshot.Assets.contains(Path)) Append(EContentChangeKind::Added, nullptr, &After);
 				Live = std::move(Current); LivePackages = std::move(CurrentPackages);
+				DiskRevision = Disk.Revision;
 				Snapshot = std::move(Next);
-				if (Batch.Changes.empty() && !Batch.bFullRefresh) return;
-				PendingEvents.push_back(std::move(Batch));
-				if (!Publishing)
-				{
-					Publishing = true;
-					struct FGuard { bool& Flag; ~FGuard() { Flag = false; } } Guard{Publishing};
-					while (!PendingEvents.empty())
-					{
-						auto Event = std::move(PendingEvents.front()); PendingEvents.erase(PendingEvents.begin());
-						OnAssetQueryChanged().Broadcast(Event);
-					}
-				}
+				Publish(std::move(Batch));
 			}
 		};
 
@@ -188,7 +305,7 @@ namespace Durin
 		if (Source == EAssetQuerySource::OnDisk) return AssetPrivate::GetAssetRegistryState().FindAssetExact(Path);
 		auto& State = QueryState();
 		const auto* Asset = State.Snapshot.FindAssetExact(Path);
-		if (Source == EAssetQuerySource::InMemory && std::ranges::none_of(State.Live, [&](const auto& Entry) { return Entry.second.AssetPath == Path; })) Asset = nullptr;
+		if (Source == EAssetQuerySource::InMemory && !State.LivePackages.contains(Path.GetPackagePath())) Asset = nullptr;
 		FAssetCatalogEntry Result{.Revision = GetAssetCatalogRevision()};
 		if (Asset) Result.Asset = *Asset;
 		if (const auto* Package = State.Snapshot.FindPackageExact(Path.GetPackagePath())) Result.Package = *Package;

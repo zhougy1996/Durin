@@ -100,8 +100,8 @@ validates identities, revisions, destination and staged stamps, commits, publish
 when applicable, and finalizes or rolls back before completing the returned task.
 Normal host ticks advance publication without caller completion calls. Inspect
 both task execution state and the typed save result: a successfully executed task
-can contain a save-domain failure. Only the saved revision can clear Dirty;
-filtered, cooked or overridden snapshots preserve authored Dirty. File-only
+can contain a save-domain failure. A successful authored save clears Dirty unless the caller sets
+`bKeepDirty`, including when the package was edited after capture. Filtered, cooked or overridden snapshots preserve authored Dirty. File-only
 saving does not mark an asset as catalog-published.
 
 Dropping the handle does not cancel the save. Cancellation is advisory before
