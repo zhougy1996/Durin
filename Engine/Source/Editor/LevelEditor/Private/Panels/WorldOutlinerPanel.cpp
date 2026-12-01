@@ -97,7 +97,8 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FWorldOutlinerPanel::FWorldOutlinerPanel()
+	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context)
+		: RangeSelection(Context)
 	{
 		HierarchyChangedHandle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this](DLevel& Level) {
 			if (DisplayedLevel.Get() == &Level) bHierarchyDirty = true;
@@ -325,7 +326,7 @@ namespace Durin::LevelEditor
 			bLevelSelected = false;
 			const ImGuiIO& IO = ImGui::GetIO();
 			if (IO.KeyShift)
-				Context.SelectActorRange(Actor, LastVisibleActors.empty() ? VisibleActors : LastVisibleActors);
+				RangeSelection.SelectRange(Actor, LastVisibleActors.empty() ? VisibleActors : LastVisibleActors);
 			else if (IO.KeyCtrl)
 				Context.ToggleActorSelection(Actor);
 			else
@@ -532,6 +533,7 @@ namespace Durin::LevelEditor
 	auto FWorldOutlinerPanel::Draw(FLevelEditorContext& Context) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.WorldOutliner");
+		RangeSelection.PruneAnchor();
 		if (!TabLayout::BeginDockablePanel(Workspace::Type, "World Outliner", "WorldOutliner", GetOpenPtr()))
 		{
 			ImGui::End();

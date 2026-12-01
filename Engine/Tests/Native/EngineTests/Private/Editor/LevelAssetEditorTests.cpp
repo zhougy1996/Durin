@@ -544,8 +544,13 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, ClosingDirtyWindowPreservesMapAndCanReopen)
 	{
+		const auto Editor = Module->FindLevelEditor(*Editors);
+		ASSERT_TRUE(Editor);
+		ASSERT_NE(Editor->GetSelectionSet(), nullptr);
 		EXPECT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_TRUE(Toolkit->IsClosed());
+		EXPECT_EQ(Editor->GetSelectionSet(), nullptr);
+		EXPECT_FALSE(Module->FindLevelEditor(*Editors));
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_EQ(World->GetCurrentLevel(), Level);

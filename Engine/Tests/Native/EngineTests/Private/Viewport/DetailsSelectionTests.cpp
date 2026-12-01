@@ -1,4 +1,5 @@
 #include "Panels/DetailsPanelTargeting.h"
+#include "Panels/WorldOutlinerRangeSelection.h"
 #include "DObject/Package.h"
 
 #include "Components/ActorComponent.h"
@@ -116,11 +117,40 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 	Context.Synchronize(World);
 	Context.SelectActor(Actor);
 	const Durin::LevelEditor::FEditorSubElementSelection Element{Durin::LevelEditor::EEditorSubElementKind::Point, 3};
-	Context.SelectSubElement(Component, Element);
+	Context.ElementSelection.Select(Component, Element);
 	EXPECT_EQ(Context.GetSelectedComponent(), Component);
-	EXPECT_EQ(Context.GetSelectedSubElement(), Element);
+	EXPECT_EQ(Context.ElementSelection.GetPrimary(), Element);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Component));
 	Context.Synchronize(World);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	EXPECT_FALSE(Context.GetSelectedSubElement().IsValid());
+	EXPECT_FALSE(Context.ElementSelection.GetPrimary().IsValid());
+}
+
+TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDeselection)
+{
+	InitializeDObjectSystem();
+	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
+	World->InitializeSubsystems();
+	auto* Level = Durin::NewObject<Durin::DLevel>(World, "RangeSelectionLevel");
+	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	auto* A = Level->SpawnActor<Durin::AActor>("A");
+	auto* B = Level->SpawnActor<Durin::AActor>("B");
+	auto* C = Level->SpawnActor<Durin::AActor>("C");
+	ASSERT_TRUE(A && B && C);
+	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::LevelEditor::FWorldOutlinerRangeSelection Outliner(Context);
+	const auto& Selection = Context.GetSelectionSet();
+	Context.Synchronize(World);
+	Context.SelectActor(A);
+	Context.ToggleActorSelection(B);
+	Context.ToggleActorSelection(B);
+	ASSERT_EQ(Selection.GetPrimarySelectedActor(), A);
+	Outliner.SelectRange(C, {A, B, C});
+	ASSERT_EQ(Selection.GetSelectedActors().size(), 2u);
+	EXPECT_EQ(Selection.GetSelectedActors()[0].Get(), B);
+	EXPECT_EQ(Selection.GetSelectedActors()[1].Get(), C);
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
+	Context.Synchronize(nullptr);
+	EXPECT_TRUE(Selection.GetSelectedActors().empty());
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);
 }

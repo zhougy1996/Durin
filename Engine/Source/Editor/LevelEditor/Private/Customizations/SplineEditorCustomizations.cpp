@@ -1,6 +1,7 @@
 #include "LevelDetailCustomization.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "Customizations/SplineEditorCustomizations.h"
+#include "Customizations/SplineEditorSelection.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 
 #include "Components/SplineComponent.h"
@@ -63,25 +64,15 @@ namespace Durin::LevelEditor
 			return {Kind, static_cast<int32>(Index)};
 		}
 
-		auto GetSelectedPointIndices(const FLevelEditorContext& Context, const DSplineComponent& Spline) -> std::vector<uint32>
-		{
-			std::vector<uint32> Result;
-			if (Context.GetSelectedComponent() != &Spline) return Result;
-			for (const FEditorSubElementSelection& Element : Context.GetSelectedSubElements())
-				if (Element.Kind == EEditorSubElementKind::Point)
-					Result.push_back(static_cast<uint32>(Element.Index));
-			return Result;
-		}
-
 		template<typename F>
 		auto EditAndSelectPoint(FLevelEditorContext& Context, DSplineComponent& Spline, bool bShouldTransact,
 			std::string Description, F&& Edit) -> bool
 		{
 			return CommitSplineEdit(Spline, bShouldTransact, std::move(Description), [&] {
-				Context.ModifySubElementSelection();
+				Context.ElementSelection.Modify();
 				const std::optional<uint32> Index = Edit();
 				if (!Index) return false;
-				Context.SelectSubElement(&Spline, SplineElement(EEditorSubElementKind::Point, *Index));
+				Context.ElementSelection.Select(&Spline, SplineElement(EEditorSubElementKind::Point, *Index));
 				return true;
 			});
 		}
@@ -97,7 +88,7 @@ namespace Durin::LevelEditor
 
 		auto DuplicateSelected(FLevelEditorContext& Context, DSplineComponent& Spline, bool bShouldTransact) -> bool
 		{
-			const auto Selected = GetSelectedPointIndices(Context, Spline);
+			const auto Selected = SplineEditorSelection::GetSelectedPointIndices(Context, Spline);
 			if (Selected.empty()) return false;
 			return CommitSplineEdit(Spline, bShouldTransact, "Duplicate Spline Points", [&] {
 				auto Sorted = Selected;
@@ -105,13 +96,13 @@ namespace Durin::LevelEditor
 				auto Curve = Spline.GetSplineCurve();
 				for (uint32 Index : Sorted | std::views::reverse)
 					if (!Curve.DuplicatePoint(Index)) return false;
-				Context.ModifySubElementSelection();
+				Context.ElementSelection.Modify();
 				if (!Spline.SetSplinePoints(Curve.GetPoints())) return false;
-				Context.ClearSubElementSelection();
+				Context.ElementSelection.Clear();
 				for (uint32 Index : Selected)
 				{
 					const auto Offset = std::ranges::upper_bound(Sorted, Index) - Sorted.begin();
-					Context.ToggleSubElement(&Spline, SplineElement(EEditorSubElementKind::Point, Index + static_cast<uint32>(Offset)));
+					Context.ElementSelection.Toggle(&Spline, SplineElement(EEditorSubElementKind::Point, Index + static_cast<uint32>(Offset)));
 				}
 				return true;
 			});
@@ -119,7 +110,7 @@ namespace Durin::LevelEditor
 
 		auto DeleteSelectedSplinePoints(FLevelEditorContext& Context, DSplineComponent& Spline, bool bShouldTransact) -> bool
 		{
-			auto Indices = GetSelectedPointIndices(Context, Spline);
+			auto Indices = SplineEditorSelection::GetSelectedPointIndices(Context, Spline);
 			if (Indices.empty() || Indices.size() == Spline.GetNumSplinePoints()) return false;
 			return EditAndSelectPoint(Context, Spline, bShouldTransact, "Delete Spline Points", [&]() -> std::optional<uint32> {
 				const uint32 First = std::ranges::min(Indices);
@@ -158,7 +149,7 @@ namespace Durin::LevelEditor
 		auto EditSelectedPoints(FLevelEditorContext& Context, DSplineComponent& Spline, bool bShouldTransact,
 			std::string Description, F&& Edit) -> bool
 		{
-			return EditSplinePoints(GetSelectedPointIndices(Context, Spline), Spline, bShouldTransact,
+			return EditSplinePoints(SplineEditorSelection::GetSelectedPointIndices(Context, Spline), Spline, bShouldTransact,
 				std::move(Description), std::forward<F>(Edit));
 		}
 
@@ -468,15 +459,15 @@ namespace Durin::LevelEditor
 				bExitRequested = false;
 				auto* Spline = Cast<DSplineComponent>(Context.GetSelectedComponent());
 				LastSpline = Spline;
-				if (Spline && Context.GetSelectedSubElements().empty() && Spline->GetNumSplinePoints() > 0)
-					Context.SelectSubElement(Spline, SplineElement(EEditorSubElementKind::Point, 0));
+				if (Spline && Context.ElementSelection.GetElements().empty() && Spline->GetNumSplinePoints() > 0)
+					Context.ElementSelection.Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
 			}
 			auto Exit(FLevelEditorContext& Context, bool) -> void override
 			{
 				if (LastClient) LastClient->GetTransformGizmo().CancelUpdate();
 				if (LastClient && LastClient->GetTransformGizmo().IsDragging())
 					throw std::runtime_error("Unable to restore the transform gesture.");
-				if (Context.GetSelectedComponent() == LastSpline.Get()) Context.ClearSubElementSelection();
+				if (Context.GetSelectedComponent() == LastSpline.Get()) Context.ElementSelection.Clear();
 				LastClient = nullptr;
 				LastSpline = nullptr;
 				bExitRequested = false;
@@ -498,10 +489,10 @@ namespace Durin::LevelEditor
 				if (Input.bCancel)
 				{
 					if (bWasDragging) return true;
-					if (!Context.GetSelectedSubElements().empty())
+					if (!Context.ElementSelection.GetElements().empty())
 					{
 						FScopedTransaction Transaction("Clear Spline Selection");
-						Context.ClearSubElementSelection();
+						Context.ElementSelection.Clear();
 					}
 					else bExitRequested = true;
 					return true;
@@ -525,7 +516,7 @@ namespace Durin::LevelEditor
 				if (!Hit || Hit->Component.Get() != Spline || !Hit->Element.IsValid())
 				{
 					FScopedTransaction Transaction("Clear Spline Selection");
-					Context.ClearSubElementSelection();
+					Context.ElementSelection.Clear();
 					return true;
 				}
 				if (Input.bLeftMouseDoubleClicked && Hit->Element.Kind == EEditorSubElementKind::Segment)
@@ -536,8 +527,8 @@ namespace Durin::LevelEditor
 					return true;
 				}
 				FScopedTransaction SelectionTransaction("Select Spline Element");
-				if (Input.bCtrl && Hit->Element.Kind == EEditorSubElementKind::Point) Context.ToggleSubElement(Spline, Hit->Element);
-				else Context.SelectSubElement(Spline, Hit->Element);
+				if (Input.bCtrl && Hit->Element.Kind == EEditorSubElementKind::Point) Context.ElementSelection.Toggle(Spline, Hit->Element);
+				else Context.ElementSelection.Select(Spline, Hit->Element);
 				return true;
 			}
 
@@ -549,8 +540,8 @@ namespace Durin::LevelEditor
 				Result.CollectionLabel = "Spline Points";
 				auto* Spline = Cast<DSplineComponent>(Context.GetSelectedComponent());
 				if (!Spline) return Result;
-				const auto& Elements = Context.GetSelectedSubElements();
-				const FEditorSubElementSelection& Primary = Context.GetSelectedSubElement();
+				const auto& Elements = Context.ElementSelection.GetElements();
+				const FEditorSubElementSelection& Primary = Context.ElementSelection.GetPrimary();
 				const auto AddElement = [&](FEditorSubElementSelection Element)
 				{
 					const auto* Point = Spline->GetSplinePoint(static_cast<uint32>(Element.Index));
@@ -679,7 +670,7 @@ namespace Durin::LevelEditor
 						MonaImGui::PropertyEdit::EndRow(ViewContext.bReadOnly);
 					}
 
-					const std::vector<uint32> Selected = GetSelectedPointIndices(Context, *Spline);
+					const std::vector<uint32> Selected = SplineEditorSelection::GetSelectedPointIndices(Context, *Spline);
 					const std::string SelectionLabel = Selected.empty() ? "Selected Point"
 						: Selected.size() == 1 ? std::format("Selected Point ({}/{})", Selected.front() + 1, Spline->GetNumSplinePoints())
 						: std::format("Selected Points ({})", Selected.size());
@@ -695,7 +686,7 @@ namespace Durin::LevelEditor
 							return Changed;
 						}
 
-						const auto Primary = Context.GetSelectedSubElement();
+						const auto Primary = Context.ElementSelection.GetPrimary();
 						const auto PrimaryIndex = Primary.Kind == EEditorSubElementKind::Point
 							? std::optional(static_cast<uint32>(Primary.Index)) : std::nullopt;
 
@@ -895,17 +886,17 @@ namespace Durin::LevelEditor
 	auto SetSelectedSplineTangentMode(FLevelEditorContext& Context, DSplineComponent& Spline,
 		bool bShouldTransact, ESplineTangentMode Mode) -> bool
 	{
-		const auto Indices = GetSelectedPointIndices(Context, Spline);
+		const auto Indices = SplineEditorSelection::GetSelectedPointIndices(Context, Spline);
 		if (std::ranges::none_of(Indices, [&](uint32 Index) {
 			const auto* Point = Spline.GetSplinePoint(Index);
 			return Point && NeedsTangentModeEdit(*Point, Mode);
 		})) return false;
 		if ((Context.CancelViewportTransform && !Context.CancelViewportTransform()) || GUndo
 			|| Context.GetSelectedComponent() != &Spline) return false;
-		if (Context.GetSelectedSubElements().empty())
+		if (Context.ElementSelection.GetElements().empty())
 		{
 			for (uint32 Index : Indices)
-				Context.ToggleSubElement(&Spline, SplineElement(EEditorSubElementKind::Point, Index));
+				Context.ElementSelection.Toggle(&Spline, SplineElement(EEditorSubElementKind::Point, Index));
 		}
 		return EditSplinePoints(Indices, Spline, bShouldTransact, "Set Spline Tangent Mode",
 			[&Spline, Mode](uint32 Index, FSplinePoint& Point) { return SetTangentMode(Spline, Index, Point, Mode); });

@@ -7,6 +7,7 @@
 #include "DObject/ObjectPtr.h"
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/WorldOutlinerHierarchyModel.h"
+#include "Panels/WorldOutlinerRangeSelection.h"
 #include "Widgets/EditorRenameDialog.h"
 
 namespace Durin
@@ -22,9 +23,10 @@ namespace Durin::LevelEditor
 	class FWorldOutlinerPanel final : public ILevelEditorPanel
 	{
 	public:
-		FWorldOutlinerPanel();
+		explicit FWorldOutlinerPanel(FLevelEditorContext& Context);
 		~FWorldOutlinerPanel() override;
 		auto GetWindowName() const -> const char* override { return "World Outliner"; }
+		auto TickWhenHidden() -> void override { RangeSelection.PruneAnchor(); }
 		auto Draw(FLevelEditorContext& Context) -> void override;
 
 	private:
@@ -60,6 +62,7 @@ namespace Durin::LevelEditor
 		std::vector<AActor*> LastVisibleActors;
 		std::unordered_map<AActor*, bool> ExpandedActors;
 		FWorldOutlinerHierarchyModel HierarchyModel;
+		FWorldOutlinerRangeSelection RangeSelection;
 		FDelegateHandle HierarchyChangedHandle;
 		bool bHierarchyDirty = true;
 		bool bWasSearching = false;

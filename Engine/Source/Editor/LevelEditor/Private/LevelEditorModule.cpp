@@ -263,6 +263,14 @@ namespace Durin
 		return true;
 	}
 
+	auto FLevelEditorModule::FindLevelEditor(DAssetEditorSubsystem& AssetEditors) const -> std::shared_ptr<LevelEditor::ILevelEditor>
+	{
+		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
+			if (!Toolkit->IsClosed())
+				if (auto Editor = std::dynamic_pointer_cast<LevelEditor::ILevelEditor>(Toolkit)) return Editor;
+		return nullptr;
+	}
+
 	auto FLevelEditorModule::GetOrCreateLevelEditor(DAssetEditorSubsystem& AssetEditors) -> DAssetEditor*
 	{
 		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))

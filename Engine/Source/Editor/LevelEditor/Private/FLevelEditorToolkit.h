@@ -4,6 +4,7 @@
 #include "Engine/HostStartup.h"
 
 #include "LevelEditorAPI.h"
+#include "ILevelEditor.h"
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "DObject/SoftObjectPtr.h"
 #include "Toolkits/AssetEditorToolkit.h"
@@ -39,7 +40,7 @@ namespace Durin::LevelEditor
 	struct FLevelEditorContext;
 
 	// Hosts level documents, panels, play controls, and project settings.
-	class FLevelEditorToolkit final : public FBaseAssetToolkit
+	class FLevelEditorToolkit final : public FBaseAssetToolkit, public ILevelEditor
 	{
 	public:
 		FLevelEditorToolkit(std::shared_ptr<FLevelEditorWorkspaceSettings> InWorkspaceSettings,
@@ -47,6 +48,7 @@ namespace Durin::LevelEditor
 			std::function<void()> InOpenProjectBrowser, DEditorEngine& EditorHost);
 		LEVELEDITOR_API auto OnClose() -> void override;
 		LEVELEDITOR_API ~FLevelEditorToolkit() override;
+		auto GetSelectionSet() const -> const FLevelEditorSelectionSet* override;
 		LEVELEDITOR_API auto Construct() -> void;
 		LEVELEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		LEVELEDITOR_API auto GetEditorDisplayName() const -> std::string override;

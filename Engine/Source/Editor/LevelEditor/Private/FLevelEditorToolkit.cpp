@@ -87,6 +87,11 @@ namespace Durin::LevelEditor
 		OpenProjectBrowser = {};
 	}
 
+	auto FLevelEditorToolkit::GetSelectionSet() const -> const FLevelEditorSelectionSet*
+	{
+		return Context ? &Context->GetSelectionSet() : nullptr;
+	}
+
 	auto FLevelEditorToolkit::Construct() -> void
 	{
 		InitializeContext();
@@ -169,7 +174,7 @@ namespace Durin::LevelEditor
 				RenderingDiagnosticsPanel->SetOpen(true);
 		});
 		Panels.emplace_back(std::move(RenderingDiagnostics));
-		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>());
+		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context));
 		auto Details = std::make_unique<FDetailsPanel>(WorkspaceSettings);
 		DetailsPanel = Details.get();
 		Panels.emplace_back(std::move(Details));

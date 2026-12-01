@@ -17,7 +17,9 @@ durin_add_native_test(SplineTests
 		${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
 		${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
 		${_durin_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
+		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
+		${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
 	LIBRARIES
 		LevelEditor
 		Core
@@ -592,7 +594,9 @@ durin_add_native_test(EditorShellTests
 		Private/ViewportClosePolicyTests.cpp
 		Private/UIStyleTests.cpp
 	PRIVATE_SOURCES
+		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
+		${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
 	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor
 	INCLUDE_DIRECTORIES
 		${_durin_level_editor_private}

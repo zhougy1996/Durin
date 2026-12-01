@@ -614,7 +614,7 @@ namespace Durin::LevelEditor
 			Input.MouseWheel = 0.0f;
 		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
-		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.GetSelectedSubElements());
+		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.ElementSelection.GetElements());
 	}
 
 	auto FSceneViewportPanel::UpdateViewportSize() -> void

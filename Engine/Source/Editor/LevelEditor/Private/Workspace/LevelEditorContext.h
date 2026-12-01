@@ -2,9 +2,9 @@
 
 #include "CoreMinimal.h"
 
-#include "DObject/ObjectPtr.h"
-#include "DObject/StrongObjectPtr.h"
-#include "LevelEditorSelection.h"
+#include "Delegates/Delegate.h"
+#include "LevelEditorSelectionSet.h"
+#include "Customizations/ComponentElementSelection.h"
 #include "Tools/EditorScriptCall.h"
 
 namespace Durin
@@ -17,7 +17,6 @@ namespace Durin
 {
 	class AActor;
 	class DActorComponent;
-	class DLevelEditorSelectionState;
 	class DWorld;
 	class DLevel;
 	class DPackage;
@@ -50,29 +49,21 @@ namespace Durin::LevelEditor
 		auto Synchronize(DWorld* CurrentWorld) -> void;
 		auto SelectActor(AActor* Actor) -> void;
 		auto ToggleActorSelection(AActor* Actor) -> void;
-		auto SelectActorRange(AActor* Actor, const std::vector<AActor*>& VisibleActors) -> void;
+		// Reports the actor acted on, including a toggled-off actor. Clear reports nullptr.
+		TMulticastDelegate<void(AActor*)> OnActorSelectionApplied;
 		auto SetSelectedActors(const std::vector<AActor*>& Actors, AActor* PrimaryActor = nullptr) -> void;
 		auto ClearSelection() -> void;
-		auto IsActorSelected(const AActor* Actor) const -> bool;
-		auto GetPrimarySelectedActor() const -> AActor* { return PrimarySelectedActor.Get(); }
-		auto GetSelectedActors() const -> const std::vector<TObjectPtr<AActor>>& { return SelectedActors; }
+		auto GetSelectionSet() const -> const FLevelEditorSelectionSet& { return SelectionSet; }
+		auto IsActorSelected(const AActor* Actor) const -> bool { return SelectionSet.IsActorSelected(Actor); }
+		auto GetPrimarySelectedActor() const -> AActor* { return SelectionSet.GetPrimarySelectedActor(); }
+		auto GetSelectedActors() const -> const std::vector<TObjectPtr<AActor>>& { return SelectionSet.GetSelectedActors(); }
 		auto SelectComponent(DActorComponent* Component) -> void;
-		auto GetSelectedComponent() const -> DActorComponent* { return SelectedComponent.Get(); }
-		auto SelectSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
-		auto ToggleSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
-		auto ModifySubElementSelection() -> void;
-		auto ClearSubElementSelection() -> void;
-		auto GetSelectedSubElement() const -> const FEditorSubElementSelection&;
-		auto GetSelectedSubElements() const -> const std::vector<FEditorSubElementSelection>&;
-		auto IsSubElementSelected(const FEditorSubElementSelection& Element) const -> bool;
+		auto GetSelectedComponent() const -> DActorComponent* { return SelectionSet.GetSelectedComponent(); }
+		FComponentElementSelection ElementSelection{*this};
 		auto SetError(std::string Message) const -> void { if (ReportError) ReportError(std::move(Message)); }
 
 	private:
         std::unique_ptr<FEditorScriptTargetPolicyRegistration> ScriptEditPolicy;
-		std::vector<TObjectPtr<AActor>> SelectedActors;
-		TObjectPtr<AActor> PrimarySelectedActor;
-		TObjectPtr<AActor> SelectionAnchor;
-		TObjectPtr<DActorComponent> SelectedComponent;
-		TStrongObjectPtr<DLevelEditorSelectionState> SelectionState;
+		FLevelEditorSelectionSet SelectionSet;
 	};
 } // namespace Durin::LevelEditor

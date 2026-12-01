@@ -85,7 +85,7 @@ namespace Durin::LevelEditor
 					return true;
 				}
 				if (!Context.IsActorSelected(Actor)) Context.SelectActor(Actor);
-				if (Result.Hit->Element.IsValid()) Context.SelectSubElement(Component, Result.Hit->Element);
+				if (Result.Hit->Element.IsValid()) Context.ElementSelection.Select(Component, Result.Hit->Element);
 				else Context.SelectComponent(Component);
 				return true;
 			}
