@@ -71,13 +71,23 @@ namespace Durin
 		FAssetThumbnailPool& operator=(const FAssetThumbnailPool&) = delete;
 
 		// Keeps background generation alive independently of UI referencers.
-		DURINED_API auto Prefetch(const FAssetData& Asset) -> void;
+		DURINED_API auto Prefetch(const FAssetData& Asset,
+			uint32 Width = FAssetThumbnailOutputSettings::DefaultSize,
+			uint32 Height = FAssetThumbnailOutputSettings::DefaultSize) -> void;
 		DURINED_API auto AccessTexture(
 			const FAssetData& Asset,
-			EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Visible) -> FAssetThumbnailView;
-		DURINED_API auto Find(const FTopLevelAssetPath& AssetPath) const -> FAssetThumbnailView;
-		DURINED_API auto AddReferencer(const FTopLevelAssetPath& AssetPath) -> void;
-		DURINED_API auto RemoveReferencer(const FTopLevelAssetPath& AssetPath) -> void;
+			EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Visible,
+			uint32 Width = FAssetThumbnailOutputSettings::DefaultSize,
+			uint32 Height = FAssetThumbnailOutputSettings::DefaultSize) -> FAssetThumbnailView;
+		DURINED_API auto Find(const FTopLevelAssetPath& AssetPath,
+			uint32 Width = FAssetThumbnailOutputSettings::DefaultSize,
+			uint32 Height = FAssetThumbnailOutputSettings::DefaultSize) const -> FAssetThumbnailView;
+		DURINED_API auto AddReferencer(const FTopLevelAssetPath& AssetPath,
+			uint32 Width = FAssetThumbnailOutputSettings::DefaultSize,
+			uint32 Height = FAssetThumbnailOutputSettings::DefaultSize) -> void;
+		DURINED_API auto RemoveReferencer(const FTopLevelAssetPath& AssetPath,
+			uint32 Width = FAssetThumbnailOutputSettings::DefaultSize,
+			uint32 Height = FAssetThumbnailOutputSettings::DefaultSize) -> void;
 		DURINED_API auto RefreshThumbnail(const FAssetThumbnail& Thumbnail) -> void;
 		// Requeue tracked previews for this asset, keeping accepted pixels until replacement.
 		DURINED_API auto RefreshThumbnailsFor(const FTopLevelAssetPath& AssetPath) -> void;

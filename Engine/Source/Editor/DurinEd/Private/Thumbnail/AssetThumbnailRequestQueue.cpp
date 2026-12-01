@@ -4,8 +4,7 @@ namespace Durin
 {
 	auto FAssetThumbnailRequestQueue::Request(const FAssetThumbnailRequest& Request) -> bool
 	{
-		const auto Existing = std::ranges::find(Requests, Request.Asset.AssetPath,
-			[](const auto& Item) { return Item.Asset.AssetPath; });
+		const auto Existing = std::ranges::find(Requests, Request.GetId(), &FAssetThumbnailRequest::GetId);
 		if (Existing != Requests.end())
 		{
 			Existing->Asset = Request.Asset;
@@ -18,10 +17,9 @@ namespace Durin
 		return true;
 	}
 
-	auto FAssetThumbnailRequestQueue::Prioritize(const FTopLevelAssetPath& AssetPath) -> void
+	auto FAssetThumbnailRequestQueue::Prioritize(const FThumbId& Id) -> void
 	{
-		const auto Existing = std::ranges::find(Requests, AssetPath,
-			[](const auto& Item) { return Item.Asset.AssetPath; });
+		const auto Existing = std::ranges::find(Requests, Id, &FAssetThumbnailRequest::GetId);
 		if (Existing != Requests.end()) Existing->Priority = EAssetThumbnailPriority::Visible;
 	}
 
@@ -41,8 +39,8 @@ namespace Durin
 		return Request;
 	}
 
-	auto FAssetThumbnailRequestQueue::Remove(const FTopLevelAssetPath& AssetPath) -> void
+	auto FAssetThumbnailRequestQueue::Remove(const FThumbId& Id) -> void
 	{
-		std::erase_if(Requests, [&](const auto& Request) { return Request.Asset.AssetPath == AssetPath; });
+		std::erase_if(Requests, [&](const auto& Request) { return Request.GetId() == Id; });
 	}
 }

@@ -22,7 +22,7 @@ content.
   move-only `FThumbnailRendererRegistrationHandle` values. Material/MaterialInstance,
   Texture2D/TextureCube, and StaticMesh logic
   remains in the corresponding feature module.
-- `FAssetThumbnail` is the UI-facing reference for one canonical asset identity
+- `FAssetThumbnail` is the UI-facing reference for one asset path, requested width and height,
   and pool. It owns no asset, task, preview world,
   render target, or RHI resource.
 - `FAssetThumbnailPool` owns coalescing, priority, state, generation, preview
@@ -73,8 +73,11 @@ The object drawing boundary is `CanVisualizeAsset(DObject*)` and
 polymorphic generation input or caller-managed session lifetime.
 `AssetThumbnailPool.h` exposes resource management without including the concrete
 preview scene. The private queue coalesces pending demand and selects the next
-asset without loading or drawing it. Cache admission and all admitted work
-belong to the pool.
+asset without loading or drawing it. The admission budget counts requests taken
+from this queue. On ticks with new admissions paused, completed cache hits can
+still upload and display. Already-admitted misses can load and draw within the
+preparation-slot, frame-time and draw budgets; a deferred miss leaves other
+completed cache hits free to upload.
 
 The process manager lazily creates one shared pool. Tests and isolated editor
 tools may inject a local manager into a local pool. Manager and renderer public
@@ -83,13 +86,15 @@ extension hierarchy.
 
 ## Identity And Output Size
 
-Production output is fixed at 256 by 256 pixels. Content Browser scales the shared
-output to its card layout. `FAssetThumbnail` has no requested-size parameters;
-presentation dimensions never enter the cache key, CPU/GPU budget accounting, or
-persistent object identity.
+The default request is 256 by 256 pixels. Content Browser scales that output to
+its card layout. Callers can request other widths and heights. The pool and
+scheduler use a private `FThumbId` containing the asset path and requested
+pixel dimensions. Each size owns its references, queued work, readback, upload,
+and GPU budget entry. `RefreshThumbnail` targets one size and
+`RefreshThumbnailsFor` refreshes every tracked size for the path.
 
 Persistent keys use a canonical little-endian encoding of canonical asset path,
-exact asset class, reflected renderer class name, fixed output settings and
+exact asset class, reflected renderer class name, requested output settings and
 sorted package metadata for the root and dependencies. Private cache version 4
 covers both key encoding and preview implementation changes; bump it when fixture,
 shader or rendering behavior changes. This deliberately invalidates the shared
@@ -219,10 +224,11 @@ removes that exact registered object, so an old handle cannot unregister a later
 replacement. Withdrawal removes admission first, then notifies attached pools
 to remove pending demand and retire draw jobs and upload futures.
 There is no weak cancellation-ticket registry or per-request renderer identity.
-Refresh, last-reference release, withdrawal, eviction and global cancellation
-use one per-asset retirement operation. It cancels queue work, drops the job-owned asynchronous result along with its draw state, removes parked work and
-discards the upload future immediately. Texture retention remains a separate
-caller policy: reference release keeps cached pixels, while refresh discards them.
+A per-size refresh discards admitted work and requests one replacement through
+the scheduler. Repeat requests keep the queued position. Cancellation removes
+queued demand, deferred retries, and admitted work for the size. A retained
+texture stays visible. If its replacement was cancelled, the next access
+requests a fresh draw.
 The manager owns no draw state, input or session. Cache work contains immutable
 inputs; workers cannot retain renderer callbacks or destroy preview state.
 Pools retire old demand before replacement and admit new work against the
@@ -242,7 +248,9 @@ then clear the asset bindings after each submission attempt. They neither own no
 the world or actor. Different renderer registrations have independent scenes.
 There is no named fixture map or create/destroy fallback.
 
-The asset pool reuses one `FThumbnailRenderTarget` for matching output settings.
+The asset pool retains an `FThumbnailRenderTarget` for each of the two most
+recently drawn output settings. A draw at a third size replaces the least
+recently drawn target. Accessing a ready UI texture leaves both targets alone.
 Each successful `SubmitImage` or `SubmitViewFamily` returns a move-only
 `FAsyncObjectThumbnail` owned by the submitting job. Scene draws use
 `BeginRenderingViewFamily` and enqueue a GPU copy in its finish callback.
@@ -275,7 +283,7 @@ tick. Interactive edits wait for commit. Base-material editor drafts reach the
 source thumbnail when Apply publishes the working copy. A request whose asset
 or dependency package has unsaved edits uses the in-memory rendering path and
 skips persistence under the saved package fingerprint.
-Repeated refresh notifications for one asset share its queued replacement until
+Repeated refresh notifications for one asset and size share its queued replacement until
 admission captures the cache inputs. A change after admission retires that work
 and schedules a fresh draw, even when the persistent key is unchanged. The pool
 retries capacity-limited refresh requests on subsequent ticks. On global shader
@@ -443,7 +451,7 @@ when Content Browser is closed. Individual consumers do not advance that pool.
 AssetPicker requests only visible candidate rows and the hovered selection;
 rows show a small preview with the asset name and package path, while tooltips
 show a larger preview, exact identity, and class. These requests use the same
-fixed-size cached output as Content Browser and stay pinned by visible priority
+default 256-pixel cached output as Content Browser and stay pinned by visible priority
 for the host frame. Pending, failed, and unsupported picker entries show a file
 icon without changing selection or synchronously loading candidates.
 

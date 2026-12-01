@@ -8,13 +8,14 @@
 
 namespace Durin
 {
-	// Lightweight UI reference to one canonical asset entry in a shared pool.
+	// Lightweight UI reference to one asset and requested pixel size in a shared pool.
 	class FAssetThumbnail
 	{
 	public:
 		DURINED_API FAssetThumbnail(
 			FAssetData Asset,
 			FAssetThumbnailPool* Pool = nullptr);
+		DURINED_API FAssetThumbnail(FAssetData Asset, uint32 Width, uint32 Height, FAssetThumbnailPool* Pool = nullptr);
 		DURINED_API ~FAssetThumbnail();
 		FAssetThumbnail(const FAssetThumbnail&) = delete;
 		auto operator=(const FAssetThumbnail&) -> FAssetThumbnail& = delete;
@@ -27,10 +28,15 @@ namespace Durin
 		DURINED_API auto GetView() const -> FAssetThumbnailView;
 		auto GetAssetData() const -> const FAssetData& { return Asset; }
 
+		auto GetWidth() const -> uint32 { return Width; }
+		auto GetHeight() const -> uint32 { return Height; }
+
 	private:
 		auto Release() -> void;
 
 		FAssetData Asset;
+		uint32 Width;
+		uint32 Height;
 		FAssetThumbnailPool* Pool = nullptr;
 	};
 }

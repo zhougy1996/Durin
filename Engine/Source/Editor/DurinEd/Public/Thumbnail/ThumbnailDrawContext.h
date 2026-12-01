@@ -23,6 +23,8 @@ namespace Durin
 		FThumbnailDrawContext& operator=(const FThumbnailDrawContext&) = delete;
 		DURINED_API auto Fail(std::string Diagnostic) -> void;
 		DURINED_API auto SetValidation(std::function<bool()> Validator) -> void;
+		// Available during Draw.
+		DURINED_API auto GetOutputSettings() const -> const FAssetThumbnailOutputSettings&;
 		DURINED_API auto SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) -> void;
 		DURINED_API auto SubmitImage(FThumbnailImageRenderer Renderer) -> void;
 	private:

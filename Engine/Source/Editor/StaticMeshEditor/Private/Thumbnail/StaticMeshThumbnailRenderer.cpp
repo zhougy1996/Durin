@@ -128,8 +128,8 @@ namespace Durin::StaticMeshEditor
 		auto ViewResult = CalculateStaticMeshThumbnailRendererView({
 				.LocalBounds = *Bounds,
 				.OutputAspectRatio =
-					static_cast<double>(VisualContract.Output.Width)
-					/ static_cast<double>(VisualContract.Output.Height),
+					static_cast<double>(Context.GetOutputSettings().Width)
+					/ static_cast<double>(Context.GetOutputSettings().Height),
 				.VerticalFieldOfViewDegrees =
 					VisualContract.VerticalFieldOfViewDegrees,
 				.CameraDirection = FVector3(

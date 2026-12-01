@@ -268,21 +268,6 @@ namespace Durin
 	auto SelectThumbnailBudgetEvictions(
 		std::span<const FThumbnailBudgetEntry> Entries, uint64 BudgetBytes) -> std::vector<std::string>
 	{
-		uint64 ResidentBytes = 0;
-		for (const FThumbnailBudgetEntry& Entry : Entries) ResidentBytes += Entry.Bytes;
-		std::vector<const FThumbnailBudgetEntry*> Candidates;
-		for (const FThumbnailBudgetEntry& Entry : Entries)
-			if (Entry.Bytes > 0 && !Entry.bPinned) Candidates.push_back(&Entry);
-		std::ranges::sort(Candidates, [](const FThumbnailBudgetEntry* A, const FThumbnailBudgetEntry* B) {
-			return std::pair(A->LastUsed, A->Key) < std::pair(B->LastUsed, B->Key);
-		});
-		std::vector<std::string> Evictions;
-		for (const FThumbnailBudgetEntry* Candidate : Candidates)
-		{
-			if (ResidentBytes <= BudgetBytes) break;
-			ResidentBytes -= Candidate->Bytes;
-			Evictions.push_back(Candidate->Key);
-		}
-		return Evictions;
+		return SelectThumbnailBudgetEvictions<std::string>(Entries, BudgetBytes);
 	}
 } // namespace Durin

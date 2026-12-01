@@ -903,7 +903,7 @@ namespace Durin
 		ASSERT_TRUE(Next);
 		EXPECT_EQ(Next->Asset, Second.Asset);
 		EXPECT_EQ(Queue.Num(), 1u);
-		Queue.Remove(First.Asset.AssetPath);
+		Queue.Remove(First.GetId());
 		EXPECT_FALSE(Queue.TakeNext());
 	}
 
@@ -926,6 +926,32 @@ namespace Durin
 		Pool.AccessTexture(Invalid);
 		Pool.Tick();
 		EXPECT_EQ(Pool.GetStats().Generation.Failures, 1u);
+	}
+
+	TEST(FAssetThumbnailContractTests, FullQueueRetriesCoalescedRefreshWithoutAnotherAccess)
+	{
+		DThumbnailManager Manager;
+		auto State = std::make_shared<FFakeThumbnailRendererState>();
+		State->ResourcePollsBeforeReady = 10000;
+		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager,
+			MakeThumbnailRenderer<FFakeThumbnailRenderer>(State), "DFakeRenderedAsset");
+		ASSERT_TRUE(Registration);
+		FAssetThumbnailBudgets Budgets;
+		Budgets.MaximumQueuedJobs = 1;
+		Budgets.MaximumAdmissionsPerFrame = 1;
+		FAssetThumbnailPool Pool(Manager, Budgets, {.CacheRoot = MakeObjectStoreRoot("FullRefreshQueue")});
+		const auto Asset = MakeThumbnailRequest("/ThumbnailTests/FullRefreshQueue/Asset", "DFakeRenderedAsset").Asset;
+		FAssetThumbnail Small(Asset, 64, 64, &Pool), Large(Asset, 256, 256, &Pool);
+		Small.AccessTexture();
+		ASSERT_TRUE(PumpThumbnailPoolUntil(Pool, [&] { return Pool.GetStats().ParkedResourceWaits == 1; }));
+		Large.AccessTexture();
+		for (int Repeat = 0; Repeat < 8; ++Repeat) Small.RefreshThumbnail();
+		EXPECT_EQ(Pool.GetStats().QueuedJobs, 1u);
+		EXPECT_EQ(Pool.GetStats().ParkedResourceWaits, 0u);
+		EXPECT_EQ(Pool.GetStats().Generation.Cancellations, 1u);
+		ASSERT_TRUE(PumpThumbnailPoolUntil(Pool, [&] { return Pool.GetStats().ParkedResourceWaits == 2; }));
+		EXPECT_EQ(Pool.GetStats().Generation.Jobs, 3u);
+		EXPECT_EQ(Pool.GetStats().QueuedJobs, 0u);
 	}
 
 	TEST(FAssetThumbnailContractTests, CancelledDemandCanReuseTheSamePathWithoutAdoptingOldWork)
@@ -1097,7 +1123,7 @@ namespace Durin
 		ASSERT_TRUE(Queue.Request(First));
 		ASSERT_TRUE(Queue.Request(Second));
 		Queue.BeginFrame();
-		Queue.Prioritize(Second.Asset.AssetPath);
+		Queue.Prioritize(Second.GetId());
 		const auto Next = Queue.TakeNext();
 		ASSERT_TRUE(Next);
 		EXPECT_EQ(Next->Asset.AssetPath, Second.Asset.AssetPath);

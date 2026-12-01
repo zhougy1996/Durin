@@ -50,8 +50,9 @@ namespace Durin
 	// Defines output settings that participate directly in persistent cache identity.
 	struct FAssetThumbnailOutputSettings
 	{
-		uint32 Width = 256;
-		uint32 Height = 256;
+		static constexpr uint32 DefaultSize = 256;
+		uint32 Width = DefaultSize;
+		uint32 Height = DefaultSize;
 		uint32 ColorSpaceVersion = 1;
 		uint32 EncodingVersion = 1;
 

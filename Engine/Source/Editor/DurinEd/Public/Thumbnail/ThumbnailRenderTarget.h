@@ -28,6 +28,7 @@ namespace Durin
 	{
 	public:
 		DURINED_API explicit FThumbnailRenderTarget(FAssetThumbnailOutputSettings Output = {});
+		auto GetOutputSettings() const -> const FAssetThumbnailOutputSettings& { return Settings; }
 		auto IsAvailable() const -> bool { return Target != nullptr; }
 		auto GetDiagnostic() const -> const std::string& { return Error; }
 		DURINED_API auto SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) const -> std::expected<FAsyncObjectThumbnail, std::string>;

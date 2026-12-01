@@ -56,15 +56,40 @@ namespace Durin
 	};
 
 	// Describes one CPU or GPU thumbnail allocation for a budget pass.
-	struct FThumbnailBudgetEntry
+	template<typename KeyType>
+	struct TThumbnailBudgetEntry
 	{
-		std::string Key;
+		KeyType Key;
 		uint64 Bytes = 0;
 		uint64 LastUsed = 0;
 		bool bPinned = false;
 	};
 
+	using FThumbnailBudgetEntry = TThumbnailBudgetEntry<std::string>;
+
 	// Selects least-recently-used, unpinned allocations until the requested budget is met.
+	template<typename KeyType>
+	auto SelectThumbnailBudgetEvictions(
+		std::span<const TThumbnailBudgetEntry<KeyType>> Entries, uint64 BudgetBytes) -> std::vector<KeyType>
+	{
+		uint64 ResidentBytes = 0;
+		for (const TThumbnailBudgetEntry<KeyType>& Entry : Entries) ResidentBytes += Entry.Bytes;
+		std::vector<const TThumbnailBudgetEntry<KeyType>*> Candidates;
+		for (const TThumbnailBudgetEntry<KeyType>& Entry : Entries)
+			if (Entry.Bytes > 0 && !Entry.bPinned) Candidates.push_back(&Entry);
+		std::ranges::sort(Candidates, [](const TThumbnailBudgetEntry<KeyType>* A, const TThumbnailBudgetEntry<KeyType>* B) {
+			return std::tie(A->LastUsed, A->Key) < std::tie(B->LastUsed, B->Key);
+		});
+		std::vector<KeyType> Evictions;
+		for (const TThumbnailBudgetEntry<KeyType>* Candidate : Candidates)
+		{
+			if (ResidentBytes <= BudgetBytes) break;
+			ResidentBytes -= Candidate->Bytes;
+			Evictions.push_back(Candidate->Key);
+		}
+		return Evictions;
+	}
+
 	DURINED_API auto SelectThumbnailBudgetEvictions(
 		std::span<const FThumbnailBudgetEntry> Entries, uint64 BudgetBytes) -> std::vector<std::string>;
 } // namespace Durin

@@ -44,6 +44,11 @@ namespace Durin
 			return std::unexpected("The thumbnail resources changed while rendering.");
 		return {};
 	}
+	auto FThumbnailDrawContext::GetOutputSettings() const -> const FAssetThumbnailOutputSettings&
+	{
+		check(Impl->DrawOutput);
+		return Impl->DrawOutput->GetOutputSettings();
+	}
 	auto FThumbnailDrawContext::SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) -> void
 	{
 		if (!Impl->DrawOutput) return Fail("The thumbnail draw has no output.");
