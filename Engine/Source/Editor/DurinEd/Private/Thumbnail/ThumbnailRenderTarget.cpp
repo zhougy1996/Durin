@@ -102,10 +102,33 @@ namespace Durin
 	struct FAsyncObjectThumbnail::FState
 	{
 		using FResult = std::expected<FByteBuffer, std::string>;
-		TPromise<FResult> Promise;
-		TFuture<FResult> Future = Promise.GetFuture();
+		std::optional<TPromise<FResult>> Promise;
+		TFuture<FResult> Future;
+		std::expected<FTextureRHIRef, std::string> RenderedTexture;
+		std::atomic<bool> DrawFinished = false;
 		std::atomic<bool> PollInFlight = false;
 		std::shared_ptr<FRHITextureReadback> Readback;
+
+		explicit FState(const FTextureRHIRef& Target)
+		{
+			if (EnumHasAnyFlags(Target->GetFlags(), ETextureCreateFlags::CPUReadback))
+				Future = Promise.emplace().GetFuture();
+		}
+
+		auto FinishDraw(FRHICommandListImmediate& Commands, FTextureRHIRef Output) -> void
+		{
+			if (Promise) Readback = Commands.EnqueueTextureReadback(Output);
+			RenderedTexture = std::move(Output);
+			DrawFinished.store(true);
+			if (Promise && !Readback) Promise->SetValue(std::unexpected("Unable to enqueue thumbnail readback."));
+		}
+
+		auto FailDraw(std::string Error) -> void
+		{
+			RenderedTexture = std::unexpected(Error);
+			DrawFinished.store(true);
+			if (Promise) Promise->SetValue(std::unexpected(std::move(Error)));
+		}
 
 		auto PollOnRenderThread() -> void
 		{
@@ -117,15 +140,15 @@ namespace Durin
 				case ERHITextureReadbackState::Ready:
 				{
 					FByteBuffer Pixels;
-					if (Readback->TakePixels(Pixels)) Promise.SetValue(std::move(Pixels));
-					else Promise.SetValue(std::unexpected("The thumbnail readback completed without pixels."));
+					if (Readback->TakePixels(Pixels)) Promise->SetValue(std::move(Pixels));
+					else Promise->SetValue(std::unexpected("The thumbnail readback completed without pixels."));
 					Readback.reset();
 					break;
 				}
 				case ERHITextureReadbackState::Pending:
 					break;
 				default:
-					Promise.SetValue(std::unexpected("Failed to read back the rendered-thumbnail output."));
+					Promise->SetValue(std::unexpected("Failed to read back the rendered-thumbnail output."));
 					Readback.reset();
 					break;
 				}
@@ -136,7 +159,7 @@ namespace Durin
 		~FState() { if (Readback) Readback->Cancel(); }
 	};
 
-	FThumbnailRenderTarget::FThumbnailRenderTarget(FAssetThumbnailOutputSettings Output) : Settings(Output)
+	FThumbnailRenderTarget::FThumbnailRenderTarget(FAssetThumbnailOutputSettings Output, EThumbnailOutput Usage) : Settings(Output)
 	{
 		checkf(IsInGameThread(), "Thumbnail render targets belong to the game thread.");
 		if (!Output.Width || !Output.Height || !GDynamicRHI)
@@ -145,7 +168,8 @@ namespace Durin
 			return;
 		}
 		auto Desc = FRHITextureCreateDesc::Create2D("RenderedAssetThumbnailOutput", Output.Width, Output.Height, EPixelFormat::SRGBA8_UNORM);
-		Desc.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback);
+		Desc.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		if (Usage == EThumbnailOutput::DisplayAndReadback) Desc.AddFlags(ETextureCreateFlags::CPUReadback);
 		Target = RHICreateTexture(Desc);
 		if (!Target) Error = "Failed to create the thumbnail render target.";
 	}
@@ -158,17 +182,16 @@ namespace Durin
 			return std::unexpected("The thumbnail view family has no renderer, scene or output.");
 		auto FamilyView = BuildView(Settings, View);
 		if (!FamilyView) return std::unexpected("The rendered-thumbnail preview view is invalid.");
-		auto Capture = std::make_shared<FAsyncObjectThumbnail::FState>();
+		auto Capture = std::make_shared<FAsyncObjectThumbnail::FState>(Target);
 		FViewFamilyOutput Output;
 		Output.AcquireOutput = [Target = Target](FRHICommandListImmediate&) { return Target; };
 		Output.FinishOutput = [Weak = std::weak_ptr(Capture)](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			auto Capture = Weak.lock();
 			if (!Capture) return;
 			if (Result.Result == ERenderViewResult::Success)
-				Capture->Readback = Commands.EnqueueTextureReadback(Target);
-			if (!Capture->Readback)
-				Capture->Promise.SetValue(std::unexpected(Result.Result == ERenderViewResult::Success
-					? "Unable to enqueue thumbnail readback." : GetRenderFailureDiagnostic(Result.Result)));
+				Capture->FinishDraw(Commands, FTextureRHIRef(Target));
+			else
+				Capture->FailDraw(GetRenderFailureDiagnostic(Result.Result));
 		};
 		Renderer->BeginRenderingViewFamily(FSceneViewFamily(Scene.GetRenderScene(), std::move(*FamilyView)), std::move(Output));
 		return FAsyncObjectThumbnail(std::move(Capture));
@@ -183,7 +206,7 @@ namespace Durin
 		}
 
 		if (!ImageRenderer) return std::unexpected("The thumbnail capture has no image renderer.");
-		auto Capture = std::make_shared<FAsyncObjectThumbnail::FState>();
+		auto Capture = std::make_shared<FAsyncObjectThumbnail::FState>(Target);
 		ENQUEUE_RENDER_COMMAND(RenderAssetThumbnailPreview)(
 			[Weak = std::weak_ptr(Capture), ImageRenderer = std::move(ImageRenderer), Output = Target](
 				FRHICommandListImmediate& CommandList
@@ -194,20 +217,27 @@ namespace Durin
 				CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 				if (!ImageRenderer(CommandList, Output))
 				{
-					Capture->Promise.SetValue(std::unexpected("The thumbnail image renderer did not produce an output."));
+					Capture->FailDraw("The thumbnail image renderer did not produce an output.");
 					return;
 				}
-				Capture->Readback = CommandList.EnqueueTextureReadback(Output);
-				if (!Capture->Readback) Capture->Promise.SetValue(std::unexpected("Unable to enqueue thumbnail readback."));
+				Capture->FinishDraw(CommandList, Output);
 			}
 		);
 		return FAsyncObjectThumbnail(std::move(Capture));
 	}
 
+	auto FAsyncObjectThumbnail::GetRenderedTexture() const -> std::expected<FTextureRHIRef, std::string>
+	{
+		if (!State || !State->DrawFinished.load()) return FTextureRHIRef{};
+		return State->RenderedTexture;
+	}
+
 	auto FAsyncObjectThumbnail::PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>
 	{
 		checkf(IsInGameThread(), "Thumbnail readback polling belongs to the game thread.");
-		if (!State || !State->Future.IsValid()) return std::nullopt;
+		if (!State) return std::nullopt;
+		if (!State->Promise) return std::unexpected("Pixel readback was not requested for this thumbnail.");
+		if (!State->Future.IsValid()) return std::nullopt;
 		if (State->Future.IsReady())
 		{
 			const auto& Result = State->Future.Get();

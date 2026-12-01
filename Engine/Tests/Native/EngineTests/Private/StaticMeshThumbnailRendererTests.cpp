@@ -337,14 +337,12 @@ TEST(FStaticMeshThumbnailRendererTests,
 		ASSERT_TRUE(AdvanceCacheUntil(Cache, [&] { return Cache.GetStats().UploadsQueued == 1; }));
 		const Durin::FAssetThumbnailPoolStats Stats = Cache.GetStats();
 		EXPECT_EQ(Stats.Generation.DiskHits, 1u);
-		EXPECT_TRUE(Cache.Find(AssetData.AssetPath).bHasTransparency);
 		EXPECT_EQ(Stats.Generation.Loads, 0u);
 		EXPECT_EQ(Stats.Generation.Renders, 0u);
 		EXPECT_EQ(Stats.Generation.Readbacks, 0u);
 		EXPECT_EQ(Stats.CaptureOutputCreations, 0u);
 		EXPECT_EQ(Stats.CapturesStarted, 0u);
 		EXPECT_EQ(Stats.UploadsQueued, 1u);
-		EXPECT_FALSE(Stats.bHasCaptureOutput);
 		EXPECT_EQ(Durin::FindResidentPackage(StaticMeshPath), nullptr);
 		Cache.CancelPendingRequests();
 		Durin::FlushRenderingCommands();
@@ -353,7 +351,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 		EXPECT_EQ(
 			Cache.Find(MakeAssetPath(StaticMeshPath)).State,
 			Durin::EAssetThumbnailState::None);
-		EXPECT_EQ(Cache.GetStats().UploadsCompleted, 0u);
+		EXPECT_EQ(Cache.GetStats().TexturesPublished, 0u);
 		EXPECT_EQ(Cache.GetStats().LiveGpuTextures, 0u);
 		Cache.Tick();
 		Cache.Clear();

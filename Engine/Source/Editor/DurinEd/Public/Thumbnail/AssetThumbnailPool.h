@@ -39,7 +39,7 @@ namespace Durin
 		uint64 CaptureOutputCreations = 0;
 		uint64 CapturesStarted = 0;
 		uint64 UploadsQueued = 0;
-		uint64 UploadsCompleted = 0;
+		uint64 TexturesPublished = 0;
 		uint64 UploadFailures = 0;
 		uint64 GpuEvictions = 0;
 		uint64 LiveGpuTextures = 0;
@@ -50,8 +50,7 @@ namespace Durin
 		uint64 RetainedEntries = 0;
 		uint64 PinnedEntries = 0;
 		uint64 Referencers = 0;
-		bool bHasActiveJob = false;
-		bool bHasCaptureOutput = false;
+		uint64 SubmittedDraws = 0;
 	};
 
 	// Owns renderer-neutral rendered generation, persistence, capture, upload, and UI texture lifetime.

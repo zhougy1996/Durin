@@ -420,6 +420,8 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Cache.GetStats().CacheHits, 1u);
 		EXPECT_EQ(Cache.GetStats().SourceDecodes, 0u);
 		EXPECT_EQ(Warm.Pixels, First.Pixels);
+		EXPECT_TRUE(First.bHasTransparency);
+		EXPECT_TRUE(Warm.bHasTransparency);
 	}
 
 	TEST(FSourceImageThumbnailTests, InvalidatesSettingsAndRegeneratesCorruptOrMissingObjects)

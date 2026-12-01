@@ -73,12 +73,13 @@ namespace Durin::ContentBrowser::Private
 	}
 
 	auto FContentBrowserThumbnailReferences::Find(const FContentBrowserItemKey& Identity) const
-		-> FAssetThumbnailView
+		-> FContentBrowserThumbnailView
 	{
 		const auto It = AssetThumbnails.find(Identity);
-		return It == AssetThumbnails.end()
-			? (SourcePaths.contains(Identity) ? SourceImages->Find(SourcePaths.at(Identity)) : FAssetThumbnailView{})
-			: It->second->GetView();
+		if (It != AssetThumbnails.end()) return {It->second->GetView()};
+		const auto Source = SourcePaths.find(Identity);
+		if (Source != SourcePaths.end()) return SourceImages->Find(Source->second);
+		return {};
 	}
 
 	auto FContentBrowserThumbnailReferences::EndFrame() -> void

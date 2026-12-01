@@ -758,7 +758,7 @@ namespace Durin
 		EXPECT_EQ(Cache.Find(Waiting.Asset.AssetPath).State,
 			EAssetThumbnailState::Pending);
 		EXPECT_EQ(Cache.GetStats().ParkedResourceWaits, 1u);
-		EXPECT_FALSE(Cache.GetStats().bHasActiveJob);
+		EXPECT_EQ(Cache.GetStats().SubmittedDraws, 0u);
 
 		Cache.AccessTexture(Ready.Asset, Ready.Priority);
 		Cache.Tick();
@@ -884,7 +884,7 @@ namespace Durin
 			return Pool.Find(Request.Asset.AssetPath).State == EAssetThumbnailState::Failed;
 		}));
 		EXPECT_FALSE(Pool.Find(Request.Asset.AssetPath).Diagnostic.empty());
-		EXPECT_FALSE(Pool.GetStats().bHasActiveJob);
+		EXPECT_EQ(Pool.GetStats().SubmittedDraws, 0u);
 	}
 
 	TEST(FAssetThumbnailContractTests, QueueCoalescesPromotesAndBoundsPendingDemand)

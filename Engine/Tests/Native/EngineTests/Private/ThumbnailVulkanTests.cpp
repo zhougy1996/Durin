@@ -364,7 +364,7 @@ TEST_F(FThumbnailVulkanTests, DefaultWaterCaptureCompletesOnPreviewSphere)
 	const auto Result = Pool.Find(Fingerprint.AssetPath);
 	ASSERT_EQ(Result.State, EAssetThumbnailState::Ready) << Result.Diagnostic;
 	EXPECT_NE(Result.Texture, nullptr);
-	EXPECT_EQ(Pool.GetStats().Generation.Readbacks, 1u);
+	EXPECT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
 
 	Tests::FAssetThumbnailTestPool Capture(Contract);
 	ASSERT_TRUE(Capture.IsAvailable()) << Capture.GetDiagnostic();
@@ -544,7 +544,7 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	};
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Pump();
-		return Pool.GetStats().UploadsCompleted == 2 && Pool.GetStats().Generation.CacheWrites == 2;
+		return Pool.GetStats().TexturesPublished == 2 && Pool.GetStats().Generation.CacheWrites == 2;
 	}));
 	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, 2u);
 	std::vector<uint32> CachedSizes;
@@ -585,32 +585,39 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	Small->RefreshThumbnail();
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Pump();
-		return Pool.GetStats().UploadsCompleted == 3 && Pool.GetStats().Generation.CacheWrites == 3;
+		return Pool.GetStats().TexturesPublished == 3 && Pool.GetStats().Generation.CacheWrites == 3;
 	}));
 	EXPECT_NE(Small->GetView().Texture, InitialSmall.GetReference());
 	EXPECT_EQ(Large.GetView().Texture, InitialLarge.GetReference());
 	Material->PostEditChangeProperty({.ChangeType = EPropertyChangeType::Interactive});
 	Pool.Tick(false);
 	EXPECT_EQ(Pool.GetStats().QueuedJobs, 0u);
+	const auto SavedStats = Pool.GetStats().Generation;
 	ASSERT_TRUE(Material->SetParameterValueEditorOnly(Color, FMaterialParameterMetadata(
 		FMaterialParameterValue::MakeVector4(FVector4(0.01, 1, 0.01, 0)))));
 	ASSERT_TRUE(Material->GetPackage()->IsDirty());
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == 5; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == 5; }));
 	EXPECT_NE(Large.GetView().Texture, InitialLarge.GetReference());
+	EXPECT_FALSE(EnumHasAnyFlags(Small->GetView().Texture->GetFlags(), ETextureCreateFlags::CPUReadback));
+	EXPECT_FALSE(EnumHasAnyFlags(Large.GetView().Texture->GetFlags(), ETextureCreateFlags::CPUReadback));
+	EXPECT_EQ(Pool.GetStats().SubmittedDraws, 0u);
+	EXPECT_EQ(Pool.GetStats().Generation.Readbacks, SavedStats.Readbacks);
+	EXPECT_EQ(Pool.GetStats().Generation.CacheWrites, SavedStats.CacheWrites);
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(*Small, false));
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(Large, false));
 	ASSERT_TRUE(Material->SetVectorParameterValue(Color, FVector3(1, 0.01, 0.01)));
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == 7; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == 7; }));
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(*Small, true));
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(Large, true));
+	EXPECT_EQ(Pool.GetStats().SubmittedDraws, 0u);
 	const auto Before = Pool.GetStats();
 	Large.RefreshThumbnail();
 	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().CapturesStarted > Before.CapturesStarted; }));
-	ASSERT_TRUE(Pool.GetStats().bHasActiveJob);
+	ASSERT_EQ(Pool.GetStats().SubmittedDraws, 1u);
 	ASSERT_EQ(Pool.GetStats().Generation.Readbacks, Before.Generation.Readbacks);
 	Small.reset();
 	EXPECT_EQ(Pool.GetStats().Referencers, 1u);
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == Before.UploadsCompleted + 1; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == Before.TexturesPublished + 1; }));
 	EXPECT_EQ(Pool.GetStats().CapturesStarted, Before.CapturesStarted + 1);
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(Large, true));
 	EXPECT_EQ(Pool.GetStats().Generation.CacheWrites, 3u);
@@ -632,28 +639,28 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	{
 		for (auto* Thumbnail : {&*Small, &Large})
 		{
-			const auto Uploads = Pool.GetStats().UploadsCompleted;
+			const auto Uploads = Pool.GetStats().TexturesPublished;
 			Thumbnail->RefreshThumbnail();
-			ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == Uploads + 1; }));
+			ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == Uploads + 1; }));
 		}
 	}
 	const auto After = Pool.GetStats();
 	EXPECT_EQ(After.CapturesStarted - Warm.CapturesStarted, 8u);
-	EXPECT_EQ(After.CaptureOutputCreations, Warm.CaptureOutputCreations);
+	EXPECT_EQ(After.CaptureOutputCreations, Warm.CaptureOutputCreations + 8);
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(*Small, true));
 	ASSERT_NO_FATAL_FAILURE(ReadCenter(Large, true));
 
-	// The last draw used 256. A third size replaces 64, then 256 still hits.
+	// Every redraw owns a distinct display candidate, including repeated sizes.
 	FAssetThumbnail Medium(*Asset.Asset, 128, 128, &Pool);
 	Medium.AccessTexture();
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == After.UploadsCompleted + 1; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == After.TexturesPublished + 1; }));
 	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, After.CaptureOutputCreations + 1);
 	Large.RefreshThumbnail();
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == After.UploadsCompleted + 2; }));
-	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, After.CaptureOutputCreations + 1);
-	Small->RefreshThumbnail();
-	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().UploadsCompleted == After.UploadsCompleted + 3; }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == After.TexturesPublished + 2; }));
 	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, After.CaptureOutputCreations + 2);
+	Small->RefreshThumbnail();
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == After.TexturesPublished + 3; }));
+	EXPECT_EQ(Pool.GetStats().CaptureOutputCreations, After.CaptureOutputCreations + 3);
 }
 
 TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiveDraws)
@@ -954,14 +961,60 @@ TEST_F(FThumbnailVulkanTests, PausedAdmissionsDeliverCacheHitsAndBudgetColdDraws
 	EXPECT_EQ(Pool.GetStats().CapturesStarted, 2u);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Pool.Tick(false);
-		return Pool.GetStats().UploadsCompleted == 3;
+		return Pool.GetStats().TexturesPublished == 3;
 	}));
 	EXPECT_EQ(Pool.GetStats().QueuedJobs, 1u);
 	EXPECT_EQ(Pool.GetStats().Generation.Jobs, 3u);
 	EXPECT_EQ(Pool.Find(Asset.AssetPath, 96, 96).Texture, nullptr);
-	Pool.Tick();
-	EXPECT_EQ(Pool.GetStats().QueuedJobs, 0u);
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pool.Tick(); return Pool.GetStats().QueuedJobs == 0; }));
 	EXPECT_EQ(Pool.GetStats().Generation.Jobs, 4u);
+}
+
+TEST_F(FThumbnailVulkanTests, SameSizeDrawsPublishIndependentUITexturesBeforePixelConsumption)
+{
+	using namespace Durin;
+	DThumbnailManager Manager;
+	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
+	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Probe.Get(), "DDisplayProbe");
+	ASSERT_TRUE(Registration);
+	FAssetRegistryDelta Delta{.ExpectedRevision = GetAssetCatalogRevision()};
+	auto Add = [&](const char* Name) {
+		FPackagePath Path;
+		EXPECT_TRUE(FPackagePath::TryCreate(std::string("/ThumbnailVulkan/") + Name, Path));
+		FAssetData Asset{.AssetPath = Testing::MakePackageLeafTopLevelAssetPathForTests(Path), .AssetClassName = "DDisplayProbe"};
+		Delta.Adds.push_back({.PackagePath = Path, .TopLevelAssets = {Asset}, .FormatVersion = 1,
+			.ObjectCount = 1, .FileSize = 1, .LastWriteTimeTicks = 1});
+		return Asset;
+	};
+	const auto A = Add("DisplayA"), B = Add("DisplayB");
+	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
+	Tests::FThumbnailTestUIBackend Backend;
+	Tests::FScopedActiveUIBackend Scope(Backend);
+	const auto Root = Testing::GetTestWorkDirectory() / "IndependentDisplay";
+	Testing::RemoveTestWorkDirectory(Root);
+	FAssetThumbnailPool Pool(Manager, {}, {.CacheRoot = Root});
+	auto Draw = [&](const FAssetData& Asset, std::byte Value) {
+		Probe->Value = Value;
+		Pool.AccessTexture(Asset, EAssetThumbnailPriority::Visible, 64, 64);
+		ASSERT_TRUE(WaitForResourcePublication([&] { Pool.Tick(); return Pool.Find(Asset.AssetPath, 64, 64).Texture != nullptr; }));
+	};
+	ASSERT_NO_FATAL_FAILURE(Draw(A, std::byte{32}));
+	ASSERT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
+	ASSERT_EQ(Backend.NumRegistered(), 1u);
+	ASSERT_NO_FATAL_FAILURE(Draw(B, std::byte{191}));
+	const FTextureRHIRef First = Pool.Find(A.AssetPath, 64, 64).Texture;
+	const FTextureRHIRef Second = Pool.Find(B.AssetPath, 64, 64).Texture;
+	ASSERT_NE(First, Second.GetReference());
+	ASSERT_EQ(Backend.NumRegistered(), 2u);
+	EXPECT_EQ(Pool.GetStats().UploadsQueued, 0u);
+	ENQUEUE_RENDER_COMMAND(CheckPublishedThumbnails)([First, Second](FRHICommandListImmediate& Commands) {
+		FByteBuffer Pixels;
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Second, 0, 0, Pixels));
+		EXPECT_EQ(Pixels, FByteBuffer(64 * 64 * 4, std::byte{191}));
+		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, First, 0, 0, Pixels));
+		EXPECT_EQ(Pixels, FByteBuffer(64 * 64 * 4, std::byte{32}));
+	});
+	FlushRenderingCommands();
 }
 
 TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
@@ -980,7 +1033,7 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
 	Tests::FThumbnailTestUIBackend Backend;
 	Tests::FScopedActiveUIBackend Scope(Backend);
-	for (const std::string Cause : {"Catalog", "RendererValidation", "ShaderReload"})
+	for (const std::string Cause : {"Catalog", "RendererValidation", "ShaderReload", "AfterDisplay"})
 	{
 		SCOPED_TRACE(Cause);
 		const auto Root = Testing::GetTestWorkDirectory() / "SupersededReadback" / Cause;
@@ -992,10 +1045,18 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 		FlushRenderingCommands();
 		ASSERT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
 		Probe->Value = std::byte{255};
-		if (Cause == "Catalog")
+		if (Cause == "Catalog" || Cause == "AfterDisplay")
 		{
+			if (Cause == "AfterDisplay")
+			{
+				ASSERT_TRUE(WaitForResourcePublication([&] { Pool.Tick(false); return Pool.Find(Asset.AssetPath).Texture != nullptr; }));
+				ASSERT_EQ(Pool.GetStats().SubmittedDraws, 1u);
+				ASSERT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
+				ASSERT_EQ(Pool.GetStats().Generation.CacheWrites, 0u);
+			}
 			for (int Notification = 0; Notification < 8; ++Notification)
 				Pool.ApplyContentChanges({.Changes = {{.Kind = EContentChangeKind::Modified, .NewAssetPath = Path.ToString()}}});
+			EXPECT_EQ(Pool.GetStats().SubmittedDraws, 0u);
 			EXPECT_EQ(Pool.GetStats().QueuedJobs, 1u);
 			EXPECT_EQ(Pool.GetStats().Generation.Cancellations, 1u);
 		}
@@ -1009,14 +1070,15 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			Pool.Tick();
 			const auto Stats = Pool.GetStats();
-			return Stats.UploadsCompleted && Stats.Generation.CacheWrites;
+			return Stats.TexturesPublished && Stats.Generation.CacheWrites;
 		}));
 		const auto Stats = Pool.GetStats();
+		EXPECT_EQ(Stats.SubmittedDraws, 0u);
 		EXPECT_EQ(Stats.CapturesStarted, 2u);
 		EXPECT_EQ(Stats.Generation.Readbacks, 1u);
-		EXPECT_EQ(Stats.UploadsQueued, 1u);
+		EXPECT_EQ(Stats.UploadsQueued, 0u);
+		EXPECT_EQ(Stats.TexturesPublished, Cause == "AfterDisplay" ? 2u : 1u);
 		EXPECT_EQ(Stats.Generation.CacheWrites, 1u);
-		EXPECT_FALSE(Pool.Find(Asset.AssetPath).bHasTransparency);
 		size_t Objects = 0;
 		for (const auto& Entry : std::filesystem::recursive_directory_iterator(Root))
 			if (Entry.path().extension() == ".png")
@@ -1171,26 +1233,19 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		const Durin::FAssetThumbnailPoolStats Stats = Cache.GetStats();
 		EXPECT_EQ(Stats.Generation.Loads, 2u);
 		EXPECT_EQ(Stats.Generation.Renders, 1u);
-		EXPECT_EQ(Stats.Generation.Readbacks, 1u);
+		EXPECT_EQ(Stats.UploadsQueued, 0u);
 		EXPECT_EQ(Stats.Generation.DiskHits, 0u);
 		EXPECT_EQ(Stats.CaptureOutputCreations, 1u);
 		EXPECT_EQ(Stats.CapturesStarted, 1u);
-		EXPECT_EQ(Stats.UploadsCompleted, 1u);
+		EXPECT_EQ(Stats.TexturesPublished, 1u);
 		EXPECT_EQ(Stats.LiveGpuTextures, 1u);
 		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 1u);
 		// Display readiness no longer implies persistent publication. Let the
 		// optional save finish before clearing requests and testing a warm reopen.
-		const auto SaveDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (Cache.GetStats().Generation.CacheWrites == 0
-			   && std::chrono::steady_clock::now() < SaveDeadline)
-		{
-			Durin::ProcessAsyncLoading();
-			Durin::Tests::BeginThumbnailTestFrame();
-
+		ASSERT_TRUE(WaitForResourcePublication([&] {
 			Cache.Tick();
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-		ASSERT_EQ(Cache.GetStats().Generation.CacheWrites, 1u);
+			return Cache.GetStats().Generation.CacheWrites == 1;
+		}));
 		Cache.Clear();
 		EXPECT_EQ(Cache.GetStats().LiveGpuTextures, 0u);
 		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
@@ -1207,7 +1262,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		EXPECT_EQ(Stats.Generation.Readbacks, 0u);
 		EXPECT_EQ(Stats.CaptureOutputCreations, 0u);
 		EXPECT_EQ(Stats.CapturesStarted, 0u);
-		EXPECT_EQ(Stats.UploadsCompleted, 1u);
+		EXPECT_EQ(Stats.TexturesPublished, 1u);
 
 		WarmCache.CancelPendingRequests();
 		const Durin::FAssetThumbnailView Retained =
@@ -1253,16 +1308,16 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 			WarmCache.Tick();
 			return WarmCache.GetStats().CapturesStarted > RevisitedStats.CapturesStarted;
 		}));
-		ASSERT_TRUE(WarmCache.GetStats().bHasActiveJob);
+		ASSERT_EQ(WarmCache.GetStats().SubmittedDraws, 1u);
 		WarmCache.CancelPendingRequests();
 		Durin::FlushRenderingCommands();
 		WarmCache.Tick();
-		EXPECT_EQ(WarmCache.GetStats().UploadsCompleted, RevisitedStats.UploadsCompleted);
+		EXPECT_EQ(WarmCache.GetStats().TexturesPublished, RevisitedStats.TexturesPublished);
 		EXPECT_EQ(WarmCache.Find(Metadata.AssetPath).Texture, Ready.Texture);
 		EXPECT_EQ(WarmCache.GetStats().QueuedJobs, 0u);
 		WarmCache.AccessTexture(Metadata);
 		const auto ReplacementDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (WarmCache.GetStats().UploadsCompleted == RevisitedStats.UploadsCompleted
+		while (WarmCache.GetStats().TexturesPublished == RevisitedStats.TexturesPublished
 			&& std::chrono::steady_clock::now() < ReplacementDeadline)
 		{
 			Durin::PumpGameThreadDeferredWork();
@@ -1276,11 +1331,12 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 			EXPECT_NE(Visible.Texture, nullptr);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
-		EXPECT_EQ(WarmCache.GetStats().UploadsCompleted, RevisitedStats.UploadsCompleted + 1) << WarmCache.Find(Metadata.AssetPath).Diagnostic << " parked=" << WarmCache.GetStats().ParkedResourceWaits << " renders=" << WarmCache.GetStats().Generation.Renders;
+		EXPECT_EQ(WarmCache.GetStats().TexturesPublished, RevisitedStats.TexturesPublished + 1) << WarmCache.Find(Metadata.AssetPath).Diagnostic << " parked=" << WarmCache.GetStats().ParkedResourceWaits << " renders=" << WarmCache.GetStats().Generation.Renders;
 		EXPECT_EQ(WarmCache.GetStats().Generation.Jobs, RevisitedStats.Generation.Jobs + 2);
 		EXPECT_EQ(WarmCache.GetStats().Generation.Renders, RevisitedStats.Generation.Renders + 2);
 		EXPECT_EQ(WarmCache.GetStats().Generation.DiskHits, RevisitedStats.Generation.DiskHits);
 		EXPECT_NE(WarmCache.Find(Metadata.AssetPath).Texture, Ready.Texture);
+		ASSERT_TRUE(WaitForResourcePublication([&] { WarmCache.Tick(); return WarmCache.GetStats().Generation.CacheWrites == 1; }));
 		WarmCache.ApplyContentChanges({.Changes = {{.Kind = Durin::EContentChangeKind::Removed,
 			.OldAssetPath = Metadata.AssetPath.ToString()}}});
 		EXPECT_EQ(WarmCache.Find(Metadata.AssetPath).Texture, nullptr);
@@ -1301,7 +1357,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		ASSERT_EQ(Pending.GetStats().UploadsQueued, 1u);
-		ASSERT_EQ(Pending.GetStats().UploadsCompleted, 0u);
+		ASSERT_EQ(Pending.GetStats().TexturesPublished, 0u);
 		if (Action == 0) Pending.RefreshThumbnailsFor(StaticMeshFingerprint.AssetPath);
 		else if (Action == 1) Pending.Clear();
 		else if (Action == 2) Pending.CancelPendingRequests();
@@ -1314,17 +1370,19 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		}
 		Durin::FlushRenderingCommands();
 		Pending.Tick(false);
-		EXPECT_EQ(Pending.GetStats().UploadsCompleted, 0u);
+		EXPECT_EQ(Pending.GetStats().TexturesPublished, 0u);
 		EXPECT_EQ(Pending.Find(StaticMeshFingerprint.AssetPath).Texture, nullptr);
 		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
 		const auto Ready = PumpCacheToReady(Pending, false);
 		ASSERT_EQ(Ready.State, Durin::EAssetThumbnailState::Ready) << Ready.Diagnostic;
-		EXPECT_EQ(Pending.GetStats().UploadsCompleted, 1u);
+		EXPECT_EQ(Pending.GetStats().TexturesPublished, 1u);
+		if (Pending.GetStats().CapturesStarted)
+			ASSERT_TRUE(WaitForResourcePublication([&] { Pending.Tick(); return Pending.GetStats().Generation.CacheWrites == 1; }));
 		Pending.Clear();
 		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
 	}
 	// Once readback has accepted valid pixels, withdrawing display demand must
-	// discard its upload consumer while allowing the independent save to finish.
+	// keep the published texture while allowing the independent save to finish.
 	const auto DetachedRoot = ThumbnailCacheRoot / "DetachedAfterReadback";
 	Durin::FAssetThumbnailPool Detached({.MaximumResourceWaitFrames = 0},
 		{.CacheRoot = DetachedRoot, .ObjectExtension = ".png"});
@@ -1341,7 +1399,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	ASSERT_EQ(Detached.GetStats().Generation.Readbacks, 1u) << Detached.Find(StaticMeshFingerprint.AssetPath).Diagnostic;
-	ASSERT_EQ(Detached.GetStats().UploadsCompleted, 0u);
+	ASSERT_EQ(Detached.GetStats().TexturesPublished, 1u);
 	Detached.CancelPendingRequests();
 	const auto SaveDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (Detached.GetStats().Generation.CacheWrites == 0 && std::chrono::steady_clock::now() < SaveDeadline)
@@ -1350,12 +1408,12 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	ASSERT_EQ(Detached.GetStats().Generation.CacheWrites, 1u);
-	EXPECT_EQ(Detached.Find(StaticMeshFingerprint.AssetPath).State, Durin::EAssetThumbnailState::None);
-	EXPECT_EQ(Detached.GetStats().UploadsCompleted, 0u);
+	EXPECT_EQ(Detached.Find(StaticMeshFingerprint.AssetPath).State, Durin::EAssetThumbnailState::Ready);
+	EXPECT_EQ(Detached.GetStats().TexturesPublished, 1u);
 	const auto DetachedReady = PumpCacheToReady(Detached, false);
 	ASSERT_EQ(DetachedReady.State, Durin::EAssetThumbnailState::Ready) << DetachedReady.Diagnostic;
 	EXPECT_EQ(Detached.GetStats().Generation.Renders, 1u);
-	EXPECT_EQ(Detached.GetStats().Generation.DiskHits, 1u);
+	EXPECT_EQ(Detached.GetStats().Generation.DiskHits, 0u);
 	Detached.Clear();
 }
 
@@ -1490,11 +1548,10 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 		}));
 		ASSERT_EQ(View.State, EAssetThumbnailState::Ready) << View.Diagnostic;
 		ASSERT_NE(View.Texture, nullptr);
-		EXPECT_FALSE(View.bHasTransparency);
 		const auto Stats = Cache.GetStats().Generation;
 		EXPECT_EQ(Stats.DrawCalls, Warm ? 0u : 1u);
 		EXPECT_EQ(Stats.Renders, Warm ? 0u : 1u);
-		EXPECT_EQ(Stats.Readbacks, Warm ? 0u : 1u);
+		EXPECT_EQ(Cache.GetStats().UploadsQueued, Warm ? 1u : 0u);
 		EXPECT_EQ(Stats.Loads, Warm ? 0u : 1u);
 		EXPECT_EQ(Stats.DiskHits, Warm ? 1u : 0u);
 		if (!Warm)
@@ -1942,12 +1999,12 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstRea
 		return First.Find(Fingerprint.AssetPath).State == EAssetThumbnailState::Ready
 			&& Second.Find(FingerprintB.AssetPath).State == EAssetThumbnailState::Ready;
 	}));
-	EXPECT_EQ(First.GetStats().Generation.Readbacks, 1u);
-	EXPECT_EQ(Second.GetStats().Generation.Readbacks, 1u);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Pump(First); Pump(Second);
 		return First.GetStats().Generation.CacheWrites && Second.GetStats().Generation.CacheWrites;
 	}));
+	EXPECT_EQ(First.GetStats().Generation.Readbacks, 1u);
+	EXPECT_EQ(Second.GetStats().Generation.Readbacks, 1u);
 	auto ReadReference = [&](const std::filesystem::path& Directory, FByteBuffer& Pixels) {
 		for (const auto& Entry : std::filesystem::recursive_directory_iterator(Directory))
 		{

@@ -352,22 +352,22 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	auto FSourceImageThumbnailCache::Find(std::string_view Identity) const -> FAssetThumbnailView
+	auto FSourceImageThumbnailCache::Find(std::string_view Identity) const -> FContentBrowserThumbnailView
 	{
 		const auto IdentityIt = Impl->IdentityToSource.find(std::string(Identity));
 		if (IdentityIt == Impl->IdentityToSource.end()) return {};
 		const auto It = Impl->Entries.find(IdentityIt->second);
 		if (It == Impl->Entries.end()) return {};
 		const FImpl::FEntry& Entry = It->second;
-		return {
+		FAssetThumbnailView View{
 			.State = Entry.State == ESourceImageThumbnailState::Ready ? EAssetThumbnailState::Ready
 				: Entry.State == ESourceImageThumbnailState::Failed ? EAssetThumbnailState::Failed
 				: Entry.State == ESourceImageThumbnailState::NotRequested ? EAssetThumbnailState::None : EAssetThumbnailState::Pending,
 			.Texture = Entry.Texture,
 			.Width = Entry.Width,
 			.Height = Entry.Height,
-			.bHasTransparency = Entry.bHasTransparency,
 			.Diagnostic = Entry.Error};
+		return {std::move(View), Entry.bHasTransparency};
 	}
 
 	auto FSourceImageThumbnailCache::EndFrame() -> void

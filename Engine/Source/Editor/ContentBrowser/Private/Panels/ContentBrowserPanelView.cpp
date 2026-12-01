@@ -701,7 +701,7 @@ namespace Durin::ContentBrowser::Private
 								MonaImGui::ScaleUI(1.0f));
 					}
 
-					const FAssetThumbnailView Thumbnail = ThumbnailReferences->Find(Item.GetItemKey());
+					const auto Thumbnail = ThumbnailReferences->Find(Item.GetItemKey());
 					const ContentBrowserItemView::EThumbnailPresentation ThumbnailPresentation =
 						ContentBrowserItemView::ResolveThumbnailPresentation(Thumbnail);
 					const bool bDrewThumbnail = ContentBrowserItemView::DrawThumbnail(

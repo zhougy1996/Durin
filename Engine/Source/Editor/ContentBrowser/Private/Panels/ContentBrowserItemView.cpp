@@ -202,7 +202,7 @@ namespace Durin::ContentBrowser::Private::ContentBrowserItemView
 
 	auto DrawThumbnail(
 		const FContentBrowserItem& Item,
-		const FAssetThumbnailView& Thumbnail,
+		const FContentBrowserThumbnailView& Thumbnail,
 		const FGridMetrics& Metrics,
 		const ImVec2& PreviewMin,
 		const ImVec2& PreviewMax,
@@ -223,7 +223,7 @@ namespace Durin::ContentBrowser::Private::ContentBrowserItemView
 			PreviewMin.y + (Metrics.PreviewExtent - ImageSize.y) * 0.5f);
 		ImDrawList* DrawList = ImGui::GetWindowDrawList();
 		DrawList->PushClipRect(PreviewMin, PreviewMax, true);
-		if (Thumbnail.bHasTransparency && Thumbnail.bShowTransparencyGrid)
+		if (Thumbnail.bShowTransparencyGrid)
 			DrawTransparencyGrid(*DrawList, ImagePosition, ImageSize);
 		ImGui::SetCursorScreenPos(ImagePosition);
 		const bool bDrewThumbnail = Mona::GetActiveUIBackend()->DrawImage(

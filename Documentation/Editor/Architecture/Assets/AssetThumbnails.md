@@ -135,7 +135,7 @@ Source/Built selection, build settings and volume slicing remain in TextureEdito
 The resource-creation slot exclusively owns the shared pipeline payload; draw
 calls borrow its resolved resources without a second persistent reference set.
 Interactive preview outputs use render-target and shader-resource flags only.
-Thumbnail captures explicitly opt into CPU readback. Uploads remain synchronous.
+Thumbnails with a pixel consumer opt into CPU readback. Uploads remain synchronous.
 
 Fixed preview mesh paths are shared constants in `PreviewMeshPaths`. Material
 thumbnail renderers lazily request the sphere through a retained async-load
@@ -185,7 +185,7 @@ jobs continue root loading while another capture is active, and drawing is
 resumed when the slot is free. At most one prepared draw is selected per pass,
 so two jobs using one renderer cannot overwrite each other's scene. A ready
 job keeps its exact snapshots through submission and readback. Validation runs
-at capture submission and pixel acceptance rather than on every ready poll.
+when publishing the rendered texture and again when accepting readback pixels.
 
 Material draws validate the material before requesting the shared sphere.
 Scene previews submit an ordinary view family once the preview assets are ready.
@@ -248,23 +248,19 @@ then clear the asset bindings after each submission attempt. They neither own no
 the world or actor. Different renderer registrations have independent scenes.
 There is no named fixture map or create/destroy fallback.
 
-The asset pool retains an `FThumbnailRenderTarget` for each of the two most
-recently drawn output settings. A draw at a third size replaces the least
-recently drawn target. Accessing a ready UI texture leaves both targets alone.
-Each successful `SubmitImage` or `SubmitViewFamily` returns a move-only
-`FAsyncObjectThumbnail` owned by the submitting job. Scene draws use
-`BeginRenderingViewFamily` and enqueue a GPU copy in its finish callback.
-Image callbacks draw into the same target and enqueue their copy in the same
-render command. Each copy therefore precedes the next draw to that target.
-Jobs may consume their results in any order. Dropping a result discards only
-its own readback. Queued rendering retains the target through execution.
+Each pool draw allocates a separate target. On render-thread success the job
+exposes the target through its move-only `FAsyncObjectThumbnail`. The pool
+validates the job and registers this texture for its asset and size. Later
+draws cannot overwrite it. When pixels are requested, scene draws enqueue the copy in the view
+family finish callback; image draws enqueue it after the image callback
+succeeds. Jobs consume pixels independently of UI publication.
 Scene destruction drains queued render commands.
 
 `SubmitViewFamily` validates the projection before queuing work. The thumbnail
 family uses the preview scene lighting and supplies no explicit cube-sky view
 environment. The renderer's skydome material preparation for an explicit
 environment is outside this path. Texture renderers call `SubmitImage` during
-`Draw`. The command retains its input allocation and queues readback only after
+`Draw`. The command retains its input allocation and queues a requested readback after
 the callback records a complete output. A failed draw publishes an error.
 Polling checks the same submission until its pixels can be consumed. The pool
 validates them before scheduling cache encoding.
@@ -273,8 +269,7 @@ assets use `None` and retain the ordinary asset icon. All accepted work without 
 usable texture is `Pending`; `Ready` requires a usable GPU texture. Withdrawing
 demand preserves ready textures. Scoped refresh retires obsolete work but retains
 accepted pixels while a replacement is queued or rendering. The public view stays
-Ready when that usable texture exists; replacement upload swaps the accepted
-texture. Root/dependency removal or movement and conservative full invalidation
+Ready when that usable texture exists; publication swaps in the validated target or completed cache upload. Root/dependency removal or movement and conservative full invalidation
 revoke old pixels immediately. Metadata-only FAssetData changes within the same
 class update the description without cancelling generation or invalidating pixels.
 The thumbnail manager forwards committed property edits on top-level assets to
@@ -282,14 +277,14 @@ attached pools. A tracked entry consumes the dirty notification on the next pool
 tick. Interactive edits wait for commit. Base-material editor drafts reach the
 source thumbnail when Apply publishes the working copy. A request whose asset
 or dependency package has unsaved edits uses the in-memory rendering path and
-skips persistence under the saved package fingerprint.
+publishes a display-only texture. It requests no readback and publishes no cache entry under the saved package fingerprint.
 Repeated refresh notifications for one asset and size share its queued replacement until
 admission captures the cache inputs. A change after admission retires that work
 and schedules a fresh draw, even when the persistent key is unchanged. The pool
 retries capacity-limited refresh requests on subsequent ticks. On global shader
 map replacement the pool drops outstanding consumers and waits for publication
 before drawing again. Renderer input validation also runs before accepting
-completed pixels. A stale readback reaches neither UI upload nor PNG encoding.
+completed pixels. A stale readback cannot reach PNG encoding.
 Cache invalidation removes obsolete queued saves and runs on the serial store
 worker before subsequent reads and writes for the replacement.
 No request serial is exposed or propagated internally.
@@ -358,7 +353,7 @@ create no scene. The default pool limits remain:
 | --- | ---: |
 | Queued jobs | 512 |
 | Render captures per frame | 1 |
-| Parked jobs and outstanding readbacks per pool (admission limit) | 64 |
+| Parked jobs and submitted draws per pool (admission limit) | 64 |
 | Retained pool entries | 4096 |
 | Resource poll interval | 4 frames |
 | Resource wait timeout | 600 frames |
@@ -370,12 +365,14 @@ create no scene. The default pool limits remain:
 | One encoded object | 16 MiB |
 | Persistent objects | 256 MiB |
 
-Queue entries exist only until admission or removal. Cache futures, parked jobs, pending readbacks and upload futures represent actual pending work
+Queue entries exist only until admission or removal. Cache futures, parked jobs, submitted draws and upload futures represent actual pending work
 in the pool; they do not mirror a queue state machine. GPU readback remains
 internal to capture; encoding and saving are independent background tasks. Preparation and capture are independent.
 Only unsubmitted jobs wait in the parked queue. Each successful draw uses a frame slot
-and transfers its job directly to pending readbacks. Submitted jobs keep their own results through
-readback and validation while the target remains available to other draws.
+and transfers its job to the submitted draws. A display-only job ends when the
+pool processes its texture for publication. A cacheable job remains tracked
+until its readback is consumed and validated for persistence. Refresh retires
+the submitted job in either phase. The cache owns any subsequent PNG write.
 Preparation capacity applies backpressure instead of failing queued assets.
 The pool consumes multiple cache results and admits more work within the
 per-frame step and elapsed-time limits. The time allowance is cooperative: an
@@ -386,7 +383,7 @@ refreshes. Unreferenced inactive metadata entries use a
 separate count-bounded LRU so failed or unsupported assets cannot grow the pool
 without bound.
 
-Rendered captures enqueue an RHI texture readback and remain `ReadbackPending`
+Captures requesting CPU pixels enqueue an RHI texture readback and remain `ReadbackPending`
 until later polling publishes tightly packed pixels. `PollCapture` returns
 `std::expected<std::optional<FByteBuffer>, std::string>`: an empty optional while
 idle or pending, owned pixels once on completion, or a terminal error. After consumption, further polls of the same result return an empty optional. Neither submission nor
@@ -394,7 +391,7 @@ polling waits for GPU completion. Vulkan retains the mapped range with its GPU
 submission ticket, invalidates host memory only after completion, and retires
 the range on the RHI owner. Cancellation discards pixel publication but preserves
 GPU retirement prerequisites. Unsupported backends and exhausted readback
-capacity fail the request rather than falling back to synchronous readback.
+capacity can prevent pixel delivery while the rendered texture remains available.
 The Vulkan context admits at most eight pending requests and 64 MiB of pending
 readback ranges.
 
@@ -420,9 +417,8 @@ A crash before a batch flush can lose recent cache entries, requiring safe
 regeneration; authored content is unaffected. Disk-budget accounting maintains
 an incremental byte total, including replacements and removals.
 
-New pixels are validated against the current request and resource revisions on
-the game thread and submitted for UI upload without waiting for PNG encoding or
-cache publication. Cache failures do not change a display-ready request to failed.
+Freshly rendered textures are validated on the game thread before UI publication.
+CPU pixels are independently validated when consumed for cache persistence. Cache failures do not change a display-ready request to failed.
 Workers retain only cache state and immutable inputs; renderer draws and pool
 state updates stay on the game thread. Cache write
 success, failure, and skipped admission are reported separately in generation
@@ -468,9 +464,9 @@ disk reuse, upload, and view remain in the Content Browser-private
 asset pool, or asset DDC key. Texture2D assets use built GPU allocations in
 `DTextureThumbnailRenderer`; source art and external source hints are never used.
 
-Pending and failed assets retain the asset icon. Ready output preserves its
-transparency information and diagnostic. Transparency is determined from accepted
-RGBA8 pixels on both cold and warm upload paths. Unsupported exact classes create no pool
+Pending and failed assets retain the asset icon. Rendered asset thumbnails preserve texture alpha and draw directly.
+Only source images track transparent pixels for the Content Browser checkerboard.
+Unsupported exact classes create no pool
 job and remain icon-only.
 
 ## Persistence, Corruption, And Shutdown

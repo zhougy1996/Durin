@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Panels/ContentBrowserModel.h"
+#include "Assets/ContentBrowserThumbnailView.h"
 #include "Thumbnail/ThumbnailManager.h"
 
 #include "MonaImGui.h"
@@ -57,7 +58,7 @@ namespace Durin::ContentBrowser::Private::ContentBrowserItemView
 		const ImVec2& PreviewMax, const char* BadgeIcon) -> void;
 	auto DrawThumbnail(
 		const FContentBrowserItem& Item,
-		const FAssetThumbnailView& Thumbnail,
+		const FContentBrowserThumbnailView& Thumbnail,
 		const FGridMetrics& Metrics,
 		const ImVec2& PreviewMin,
 		const ImVec2& PreviewMax,

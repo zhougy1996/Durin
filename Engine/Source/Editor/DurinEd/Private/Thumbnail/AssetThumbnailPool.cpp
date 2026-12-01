@@ -34,7 +34,6 @@ namespace Durin
 			uint32 Height = 0;
 			std::string Error;
 		};
-
 	} // namespace
 
 	struct FAssetThumbnailPool::FImpl
@@ -51,6 +50,7 @@ namespace Durin
 		{
 			FThumbnailRenderRequest Work;
 			uint64 FirstWaitFrame = 0;
+			bool bWaitingForCachePixels = false;
 			TStrongObjectPtr<DThumbnailRenderer> Renderer;
 			TStrongObjectPtr<DObject> LoadedOverride;
 			std::shared_ptr<FStreamableHandle> Load;
@@ -65,6 +65,7 @@ namespace Durin
 				if (Load) Load->CancelHandle();
 				Work = std::move(Other.Work);
 				FirstWaitFrame = Other.FirstWaitFrame;
+				bWaitingForCachePixels = Other.bWaitingForCachePixels;
 				Renderer = std::move(Other.Renderer);
 				LoadedOverride = std::move(Other.LoadedOverride);
 				Load = std::move(Other.Load);
@@ -90,7 +91,6 @@ namespace Durin
 			bool bVisible = false;
 
 			EAssetThumbnailState State = EAssetThumbnailState::None;
-			bool bHasTransparency = true;
 			bool bBackgroundRequested = false;
 			bool bNeedsRefresh = false;
 			// Consume property notifications outside callbacks and retry a full scheduler next tick.
@@ -114,18 +114,15 @@ namespace Durin
 			uint64 Bytes = 0;
 		};
 		std::deque<FCacheJob> CacheJobs;
-		std::unique_ptr<FThumbnailRenderTarget> CaptureOutput;
-		std::unique_ptr<FThumbnailRenderTarget> PreviousCaptureOutput;
 		std::map<FThumbId, FThumbnailInfo> Entries;
-		// The scene can be reused after submission. The pool retains its job through
-		// readback and validation while other root assets continue loading.
-		std::vector<FRenderedJob> PendingReadbacks;
+		// Each submitted draw owns its result until display publication and any requested pixel readback.
+		std::vector<FRenderedJob> SubmittedDraws;
 		std::vector<FParkedJob> ParkedJobs;
 		uint64 FrameNumber = 0;
 		uint64 CaptureOutputCreations = 0;
 		uint64 CapturesStarted = 0;
 		uint64 UploadsQueued = 0;
-		uint64 UploadsCompleted = 0;
+		uint64 TexturesPublished = 0;
 		uint64 UploadFailures = 0;
 		uint64 GpuEvictions = 0;
 		uint64 PeakParkedResourceWaits = 0;
@@ -183,21 +180,6 @@ namespace Durin
 			}
 		}
 
-		auto EnsureCapture(const FAssetThumbnailOutputSettings& Output) -> FThumbnailRenderTarget&
-		{
-			if (CaptureOutput && CaptureOutput->GetOutputSettings() == Output)
-				return *CaptureOutput;
-			if (PreviousCaptureOutput && PreviousCaptureOutput->GetOutputSettings() == Output)
-			{
-				CaptureOutput.swap(PreviousCaptureOutput);
-				return *CaptureOutput;
-			}
-			PreviousCaptureOutput = std::move(CaptureOutput);
-			CaptureOutput = std::make_unique<FThumbnailRenderTarget>(Output);
-			++CaptureOutputCreations;
-			return *CaptureOutput;
-		}
-
 		auto FailThumbnail(const FThumbId& Id, std::string_view Error) -> void
 		{
 			const auto It = Entries.find(Id);
@@ -206,28 +188,26 @@ namespace Durin
 			It->second.Diagnostic = Error.empty() ? "The thumbnail renderer could not produce a preview." : std::string(Error);
 			++Stats.Failures;
 		}
-		auto AcceptPixels(const FThumbnailRenderRequest& Work, FByteView Pixels, uint32 Width, uint32 Height, std::string_view Error) -> bool
+		auto AcceptPixels(const FThumbnailRenderRequest& Work, FByteView Pixels, uint32 Width, uint32 Height) -> void
 		{
 			const uint64 PixelCount = uint64(Width) * Height;
 			const uint64 Bytes = PixelCount <= Budgets.CpuPixelBudgetBytes / 4 ? PixelCount * 4 : 0;
-			if (Error.empty() && (!Bytes || Bytes > Budgets.CpuPixelBudgetBytes || Pixels.size() != Bytes)) Error = "Rendered-thumbnail pixels violate the RGBA8 output or CPU budget.";
-			if (!Error.empty())
+			if (!Bytes || Pixels.size() != Bytes)
 			{
-				FailThumbnail(Work.GetId(), Error);
-				return false;
+				++Stats.Failures;
+				return;
 			}
 			++Stats.Readbacks;
 			uint64 PendingBytes = 0;
 			for (const auto& Job : CacheJobs)
 				PendingBytes += Job.Bytes;
-			if (Work.bCacheable && PendingBytes <= Budgets.CpuPixelBudgetBytes - Bytes
+			if (PendingBytes <= Budgets.CpuPixelBudgetBytes - Bytes
 				&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - PendingBytes)
 				Cache.Save(Work.CacheKey, Pixels, Width, Height);
-			return true;
 		}
 		auto DiscardAdmittedWork(const FThumbId& Id, FThumbnailInfo& Entry) -> bool
 		{
-			const auto Captures = std::erase_if(PendingReadbacks, [&](const FRenderedJob& Job) { return Job.Work.GetId() == Id; });
+			const auto SubmittedCount = std::erase_if(SubmittedDraws, [&](const FRenderedJob& Job) { return Job.Work.GetId() == Id; });
 			const auto ParkedCount = std::erase_if(ParkedJobs, [&](const FParkedJob& Parked) {
 				return Parked.Job.Work.GetId() == Id;
 			});
@@ -236,7 +216,7 @@ namespace Durin
 			});
 			const bool bHadUpload = Entry.Upload.IsValid();
 			Entry.Upload.Reset();
-			return Captures || ParkedCount || Reads || bHadUpload;
+			return SubmittedCount || ParkedCount || Reads || bHadUpload;
 		}
 
 		auto CancelThumbnail(const FThumbId& Id) -> void
@@ -273,7 +253,7 @@ namespace Durin
 			auto& Entry = It->second;
 			if (!Entry.bNeedsRefresh)
 			{
-				if (Entry.State == EAssetThumbnailState::Pending && DiscardAdmittedWork(Id, Entry))
+				if (DiscardAdmittedWork(Id, Entry))
 					++Stats.Cancellations;
 				if (!Entry.CacheKey.empty()) Cache.Invalidate(Entry.CacheKey);
 				Entry.bNeedsRefresh = true;
@@ -302,13 +282,6 @@ namespace Durin
 			if (It == Entries.end()) return;
 
 			It->second.State = EAssetThumbnailState::Pending;
-			It->second.bHasTransparency = false;
-			for (size_t Offset = 3; Offset < Pixels.size(); Offset += 4)
-				if (Pixels[Offset] != std::byte{255})
-				{
-					It->second.bHasTransparency = true;
-					break;
-				}
 			++UploadsQueued;
 			auto Promise = std::make_shared<TPromise<FAssetThumbnailUploadResult>>();
 			It->second.Upload = Promise->GetFuture();
@@ -348,6 +321,18 @@ namespace Durin
 				});
 		}
 
+		auto PublishTexture(FThumbnailInfo& Entry, FTextureRHIRef Texture, uint32 Width, uint32 Height) -> void
+		{
+			UnregisterTexture(Entry);
+			Mona::GetActiveUIBackend()->RegisterTexture(Texture);
+			Entry.Texture = std::move(Texture);
+			Entry.Width = Width;
+			Entry.Height = Height;
+			Entry.Diagnostic.clear();
+			Entry.State = EAssetThumbnailState::Ready;
+			++TexturesPublished;
+		}
+
 		auto DrainUploads() -> void
 		{
 			for (auto& [Path, Entry] : Entries)
@@ -370,36 +355,47 @@ namespace Durin
 					++UploadFailures;
 					continue;
 				}
-				UnregisterTexture(Entry);
-				Mona::GetActiveUIBackend()->RegisterTexture(Result.Texture);
-				Entry.Texture = std::move(Result.Texture);
-				Entry.Width = Result.Width;
-				Entry.Height = Result.Height;
-				Entry.Diagnostic.clear();
-				Entry.State = EAssetThumbnailState::Ready;
-				++UploadsCompleted;
+				PublishTexture(Entry, std::move(Result.Texture), Result.Width, Result.Height);
 			}
 		}
 
-		auto FinishCapture(FRenderedJob& Job) -> bool
+		auto FinishSubmittedDraw(FRenderedJob& Job) -> bool
 		{
-			auto Capture = Job.Draw->Result.PollCapture();
-			if (Capture && !Capture->has_value()) return false;
-			if (GetGlobalShaderMap().GetPublicationRevision() != ShaderRevision || !Job.Draw->Validate())
+			const auto& Work = Job.Work;
+			auto& Entry = Entries.at(Work.GetId());
+			auto IsCurrent = [&] {
+				if (GetGlobalShaderMap().GetPublicationRevision() == ShaderRevision && Job.Draw->Validate())
+					return true;
+				Entry.bRefreshOnTick = true;
+				return false;
+			};
+			if (!Job.bWaitingForCachePixels)
 			{
-				// Finish removing this readback before the refresh retires work for its ID.
-				Entries.at(Job.Work.GetId()).bRefreshOnTick = true;
-				return true;
+				auto Texture = Job.Draw->Result.GetRenderedTexture();
+				if (Texture && !*Texture) return false;
+				if (!IsCurrent()) return true;
+				if (!Texture)
+				{
+					FailThumbnail(Work.GetId(), Texture.error());
+					return true;
+				}
+				if (Mona::GetActiveUIBackend())
+				{
+					PublishTexture(Entry, std::move(*Texture), Work.Output.Width, Work.Output.Height);
+				}
+				else FailThumbnail(Work.GetId(), "The UI backend is unavailable for rendered-asset thumbnails.");
+				if (!Work.bCacheable) return true;
+				Job.bWaitingForCachePixels = true;
+				return false;
 			}
-			const auto& Request = Job.Work;
-			std::string Error;
-			if (!Capture) Error = Capture.error();
 
-			if (AcceptPixels(Job.Work, Capture ? FByteView(**Capture) : FByteView{},
-				Request.Output.Width, Request.Output.Height, Error))
-			{
-				QueueUpload(Request, std::move(**Capture), Request.Output.Width, Request.Output.Height);
-			}
+			auto Capture = Job.Draw->Result.PollCapture();
+			if (Capture && !*Capture) return false;
+			if (!IsCurrent()) return true;
+			if (Capture)
+				AcceptPixels(Work, **Capture, Work.Output.Width, Work.Output.Height);
+			else
+				++Stats.Failures;
 			return true;
 		}
 
@@ -422,7 +418,7 @@ namespace Durin
 				PeakParkedResourceWaits, ParkedJobs.size());
 		}
 
-		// A completed preparation attempt either transfers the job to readback or reports a failure.
+		// A completed preparation attempt either transfers the job to SubmittedDraws or reports a failure.
 		// Return false while loading, resource publication or the frame budget defers submission.
 		auto FinishPreparation(FRenderedJob& Job) -> bool
 		{
@@ -453,11 +449,14 @@ namespace Durin
 
 			++RendersStartedThisFrame;
 			++Stats.DrawCalls;
-			Job.Draw->DrawPrepared(*Job.Renderer, Object, EnsureCapture(Job.Work.Output));
+			FThumbnailRenderTarget Output(Job.Work.Output, Job.Work.bCacheable
+				? EThumbnailOutput::DisplayAndReadback : EThumbnailOutput::DisplayOnly);
+			++CaptureOutputCreations;
+			Job.Draw->DrawPrepared(*Job.Renderer, Object, Output);
 			if (Job.Draw->Status == FThumbnailDrawContext::EState::Failed) return Fail(Job.Draw->Diagnostic);
 			++Stats.Renders;
 			++CapturesStarted;
-			PendingReadbacks.push_back(std::move(Job));
+			SubmittedDraws.push_back(std::move(Job));
 			return true;
 		}
 
@@ -563,7 +562,7 @@ namespace Durin
 
 		auto HasPreparationSlot() const -> bool
 		{
-			return ParkedJobs.size() + PendingReadbacks.size() < Budgets.MaximumParkedRenderedJobs;
+			return ParkedJobs.size() + SubmittedDraws.size() < Budgets.MaximumParkedRenderedJobs;
 		}
 
 		auto HasFrameTime(std::chrono::steady_clock::time_point Start) const -> bool
@@ -739,8 +738,6 @@ namespace Durin
 		View.Texture = Entry.Texture;
 		View.Width = Entry.Width;
 		View.Height = Entry.Height;
-		View.bHasTransparency = Entry.bHasTransparency;
-		View.bShowTransparencyGrid = false;
 		if (Entry.State == EAssetThumbnailState::Failed) View.Diagnostic = Entry.Diagnostic;
 		return View;
 	}
@@ -844,7 +841,7 @@ namespace Durin
 					Impl->Cache.Invalidate(Entry.CacheKey);
 		}
 		Impl->DrainUploads();
-		std::erase_if(Impl->PendingReadbacks, [&](FImpl::FRenderedJob& Job) { return Impl->FinishCapture(Job); });
+		std::erase_if(Impl->SubmittedDraws, [&](FImpl::FRenderedJob& Job) { return Impl->FinishSubmittedDraw(Job); });
 		Impl->RendersStartedThisFrame = 0;
 		Impl->Cache.Tick();
 
@@ -907,7 +904,7 @@ namespace Durin
 			.CaptureOutputCreations = Impl->CaptureOutputCreations,
 			.CapturesStarted = Impl->CapturesStarted,
 			.UploadsQueued = Impl->UploadsQueued,
-			.UploadsCompleted = Impl->UploadsCompleted,
+			.TexturesPublished = Impl->TexturesPublished,
 			.UploadFailures = Impl->UploadFailures,
 			.GpuEvictions = Impl->GpuEvictions,
 			.LiveGpuTextures = LiveGpuTextures,
@@ -918,7 +915,6 @@ namespace Durin
 			.RetainedEntries = Impl->Entries.size(),
 			.PinnedEntries = PinnedEntries,
 			.Referencers = Referencers,
-			.bHasActiveJob = !Impl->PendingReadbacks.empty(),
-			.bHasCaptureOutput = Impl->CaptureOutput != nullptr};
+			.SubmittedDraws = Impl->SubmittedDraws.size()};
 	}
 } // namespace Durin

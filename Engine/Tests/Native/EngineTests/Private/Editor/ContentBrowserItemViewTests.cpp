@@ -5,6 +5,8 @@
 #include "Icons/FontAwesomeIcons.h"
 #include "Editor/BrowserDefinitionTestSupport.h"
 #include "NativeDObjectTestSupport.h"
+#include "MonaTestFixtures.h"
+#include "RHIResources.h"
 
 #include <gtest/gtest.h>
 
@@ -51,6 +53,39 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(
 			ContentBrowserItemView::ResolveThumbnailPresentation(Thumbnail),
 			ContentBrowserItemView::EThumbnailPresentation::Icon);
+	}
+
+	TEST(FContentBrowserItemViewTests, DrawsAlternatingChecksOnlyForTransparentSourceImages)
+	{
+		const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+		auto& IO = ImGui::GetIO();
+		IO.IniFilename = nullptr;
+		IO.DisplaySize = {400, 300};
+		unsigned char* Pixels;
+		int Width, Height;
+		IO.Fonts->GetTexDataAsRGBA32(&Pixels, &Width, &Height);
+		Tests::FThumbnailTestUIBackend Backend;
+		Tests::FScopedActiveUIBackend Scope(Backend);
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("SourceImage", 2, 1, EPixelFormat::SRGBA8_UNORM));
+		Backend.RegisterTexture(Texture);
+		FContentBrowserItem File = FStorageItemFixture{.Kind = EContentBrowserItemKind::File, .Name = "preview.png", .Extension = ".png"};
+		FContentBrowserThumbnailView Thumbnail{{.State = EAssetThumbnailState::Ready, .Texture = Texture, .Width = 2, .Height = 1}};
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({300, 240});
+		ImGui::Begin("Thumbnail checkerboard");
+		const auto Min = ImGui::GetCursorScreenPos();
+		const ImVec2 Max(Min.x + 64, Min.y + 64);
+		const auto Metrics = ContentBrowserItemView::FGridMetrics::FromPreviewExtent(64);
+		const auto& Vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+		const int Start = Vertices.Size;
+		EXPECT_TRUE(ContentBrowserItemView::DrawThumbnail(File, Thumbnail, Metrics, Min, Max, Min));
+		EXPECT_EQ(Vertices.Size, Start);
+		Thumbnail.bShowTransparencyGrid = true;
+		EXPECT_TRUE(ContentBrowserItemView::DrawThumbnail(File, Thumbnail, Metrics, Min, Max, Min));
+		EXPECT_GE(Vertices.Size - Start, 8);
+		if (Vertices.Size - Start >= 8) EXPECT_NE(Vertices[Start].col, Vertices[Start + 4].col);
+		ImGui::End();
+		ImGui::EndFrame();
 	}
 
 	TEST(FContentBrowserItemViewTests, PreservesMixedItemLabelsAndFormatting)

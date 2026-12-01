@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Thumbnail/AssetThumbnail.h"
+#include "Assets/ContentBrowserThumbnailView.h"
 #include "AssetRegistry/Catalog.h"
 #include "ContentBrowserItem.h"
 
@@ -25,7 +26,7 @@ namespace Durin::ContentBrowser::Private
 
 		auto BeginFrame() -> void;
 		auto Request(const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void;
-		auto Find(const FContentBrowserItemKey& Identity) const -> FAssetThumbnailView;
+		auto Find(const FContentBrowserItemKey& Identity) const -> FContentBrowserThumbnailView;
 		auto EndFrame() -> void;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
