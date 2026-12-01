@@ -184,6 +184,7 @@ namespace Durin::LevelEditor
 				Context.SetError("Unable to restore the transform gesture before changing levels.");
 				return false;
 			}
+			ViewportClient->GetTransformGizmo().SetActiveTarget(nullptr);
 			ViewportClient->SetSelectedActors({}, nullptr);
 			ViewportClient->SetSelectedComponent(nullptr, {});
 		}
