@@ -446,10 +446,11 @@ namespace Durin::AssetForge::Builtins
 		if (SelectedMeshes.empty()) { OutError = "The selection has no mesh resources."; return false; }
 		std::ranges::sort(SelectedMeshes);
 		OutPlan.SelectedMeshes = SelectedMeshes;
+		std::vector<std::string> Warnings;
 		if (!Options.bCreateTextures)
 			for (auto& Material : ProjectedScene->Materials)
 			{
-				if (!Material.TextureBindings.empty()) OutPlan.Warnings.push_back("Texture outputs disabled; material factors use untextured fallbacks: " + Material.SourceName);
+				if (!Material.TextureBindings.empty()) Warnings.push_back("Texture outputs disabled; material factors use untextured fallbacks: " + Material.SourceName);
 				Material.TextureBindings.clear();
 			}
 		std::unordered_map<std::string, uint32> MeshNameCounts;
@@ -464,7 +465,7 @@ namespace Durin::AssetForge::Builtins
 		}
 		if (bCombined && SelectedGeometry.Meshes.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
 		if (bCombined && Options.bIncludeUnusedResources)
-			OutPlan.Warnings.push_back("Combined geometry expands source scene instances; uninstanced mesh resources require split outputs.");
+			Warnings.push_back("Combined geometry expands source scene instances; uninstanced mesh resources require split outputs.");
 		for (size_t Index = 0; Index < (bCombined ? size_t(1) : SelectedMeshes.size()); ++Index)
 		{
 			const auto MeshIndex = SelectedMeshes[Index];
@@ -500,7 +501,7 @@ namespace Durin::AssetForge::Builtins
 			for (const auto& Material : ProjectedScene->Materials)
 				if (UsedMaterialIndices.insert(Material.SourceMaterialIndex).second) MaterialIndices.push_back(Material.SourceMaterialIndex);
 		if (!Options.bCreateMaterials)
-			OutPlan.Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
+			Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
 
 		std::unordered_map<std::string, uint32> MaterialNameCounts;
 		for (const FImportedMaterial& Material : ProjectedScene->Materials)
@@ -650,7 +651,7 @@ namespace Durin::AssetForge::Builtins
 			std::ranges::sort(Output.Dependencies);
 			Output.Dependencies.erase(std::unique(Output.Dependencies.begin(), Output.Dependencies.end()), Output.Dependencies.end());
 		}
-		for (const auto& Warning : OutPlan.Warnings)
+		for (const auto& Warning : Warnings)
 			OutDiagnostics.push_back({.Severity = EImportDiagnosticSeverity::Warning,
 				.Category = EImportDiagnosticCategory::TranslationFailure, .Phase = "asset-plan",
 				.SourceIdentity = "root", .Message = Warning});
@@ -658,7 +659,6 @@ namespace Durin::AssetForge::Builtins
 		for (const FSceneImportDiagnostic& Diagnostic : ProjectedScene->Diagnostics)
 		{
 			if (Diagnostic.Severity != EImportDiagnosticSeverity::Warning) continue;
-			OutPlan.Warnings.push_back(Diagnostic.Message);
 			EImportDiagnosticCategory Category = EImportDiagnosticCategory::TranslationFailure;
 			if (Diagnostic.Category == ESceneImportDiagnosticCategory::MissingDependency)
 				Category = EImportDiagnosticCategory::MissingDependency;

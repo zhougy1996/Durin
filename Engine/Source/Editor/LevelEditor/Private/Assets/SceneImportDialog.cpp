@@ -132,9 +132,8 @@ namespace Durin::LevelEditor
 			BrowseDestinationDirectory();
 		if (PreviousDirectory != DestinationDirectory.GetPath()) bPreviewDirty = true;
 		const FContentDirectoryValidation DestinationValidation = DestinationDirectory.Inspect();
-		const auto SettingsValidation = Coordinates.GetSettings().Validate();
-		const bool bImportSettingsValid = SettingsValidation.has_value();
-		const std::string ImportSettingsError = SettingsValidation ? std::string{} : FormatStaticMeshImportSettingsError(SettingsValidation.error());
+		std::optional<std::string> ImportSettingsError;
+		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
 		if (!Session && !Execution && bSupportedSource && bImportSettingsValid && DestinationValidation)
 		{
 			Session = std::make_unique<AssetForge::Builtins::FSceneImportPreview>(
@@ -161,7 +160,7 @@ namespace Durin::LevelEditor
 		std::string ValidationMessage;
 		if (!bHasSource) ValidationMessage = "Select a source model to continue.";
 		else if (!bSupportedSource) ValidationMessage = "Scene import supports FBX files. Use glTF / GLB Assets for glTF sources.";
-		else if (!bImportSettingsValid) ValidationMessage = ImportSettingsError;
+		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
 		else if (!DestinationValidation) ValidationMessage = FormatContentDirectoryValidation(DestinationValidation);
 		else if (!Session || Session->GetProgress().Phase != EAssetImportPhase::Ready) ValidationMessage = "Scene preparation is not ready.";
 		else if (bPreviewDirty) ValidationMessage = "Validating import outputs...";
@@ -172,7 +171,7 @@ namespace Durin::LevelEditor
 		ImGui::Spacing();
 		ImGui::Separator();
 		if (!bAllowAssetMutation) DrawImportDialogWarning("Asset imports are unavailable during Play.");
-		ImGui::BeginDisabled(!bAllowAssetMutation || !ValidationMessage.empty());
+		ImGui::BeginDisabled(!bAllowAssetMutation || !OutputPreview.bSucceeded || !ValidationMessage.empty());
 		if (ImGui::Button("Import Scene", ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f))) (void)Import();
 		ImGui::EndDisabled();
 		ImGui::SameLine();

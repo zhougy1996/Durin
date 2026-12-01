@@ -110,6 +110,7 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 			FSceneMaterialImportOptions Options = {}) -> bool;
 	private:
+		auto IsReady() const -> bool;
 		std::unique_ptr<FScenePreviewState> Impl;
 	};
 

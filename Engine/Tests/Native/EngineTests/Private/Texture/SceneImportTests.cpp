@@ -411,11 +411,16 @@ TEST(FSceneImportTests, PreviewAndExecutionRejectDestinationChanges)
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("PreviewRace");
 	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
-		FStaticMeshImportSettings::MakeYUpNegativeZForward(), {});
+		FStaticMeshImportSettings::MakeYUpNegativeZForward(), {.bCreateMaterials = false});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	ASSERT_FALSE(Preview.Outputs.empty());
+	const auto IsMaterialWarning = [](const FImportDiagnostic& Diagnostic) {
+		return Diagnostic.Severity == EImportDiagnosticSeverity::Warning && Diagnostic.Phase == "asset-plan"
+			&& Diagnostic.Message.contains("Material outputs disabled");
+	};
+	EXPECT_EQ(std::ranges::count_if(Preview.Diagnostics, IsMaterialWarning), 1);
 	// Another completed import occupies the previewed outputs before this session executes.
 	const auto Other = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
 	ASSERT_TRUE(Other) << Other.Message;
@@ -423,9 +428,12 @@ TEST(FSceneImportTests, PreviewAndExecutionRejectDestinationChanges)
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	EXPECT_FALSE(Session.GetReport());
 	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
-	EXPECT_TRUE(std::ranges::any_of(Session.GetReport().Diagnostics, [](const auto& Diagnostic) {
-		return Diagnostic.Category == EImportDiagnosticCategory::Collision;
-	}));
+	const auto& Report = Session.GetReport();
+	EXPECT_EQ(std::ranges::count_if(Report.Diagnostics, IsMaterialWarning), 1);
+	const auto Collision = std::ranges::find(Report.Diagnostics, EImportDiagnosticCategory::Collision,
+		&FImportDiagnostic::Category);
+	ASSERT_NE(Collision, Report.Diagnostics.end());
+	EXPECT_EQ(Report.Message, Collision->Message);
 }
 
 TEST(FSceneImportTests, CombinedPreviewRejectsOccupiedMeshOutputAndRebasesFromCapturedSource)
@@ -1356,6 +1364,57 @@ TEST(FSceneImportTests, RepeatedGltfImportRejectsOccupiedOutputsAndPreservesEdit
 	EXPECT_TRUE(Material->GetStaticProperties().bTwoSided);
 }
 
+TEST(FSceneImportTests, MaterialPreviewShowsPlanningConflictForOutputWithSourceDiagnostic)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("CrossPhaseMaterialConflict");
+	const auto Settings = FStaticMeshImportSettings::MakeDurin();
+	std::string MaterialId;
+	{
+		FSceneImportPreview Original(Fixture.Source, Fixture.DestinationDirectory, Settings);
+		ASSERT_TRUE(AdvanceSceneSession(Original, EAssetImportPhase::Ready));
+		const auto Preview = Original.PreviewOutputs(Fixture.DestinationDirectory);
+		ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+		ASSERT_EQ(Preview.Materials.size(), 1u);
+		MaterialId = Preview.Materials.front().StableIdentity;
+	}
+
+	// The glTF reader uses an unsupported optional extension's name as the diagnostic subject.
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Root = Source.find('{');
+	ASSERT_NE(Root, std::string::npos);
+	Source.insert(Root + 1, std::format(R"("extensionsUsed":["{}"],)", MaterialId));
+	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+
+	FSceneImportPreview Session(Fixture.Source, Fixture.DestinationDirectory, Settings);
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto& SourceDiagnostics = Session.GetReport().Diagnostics;
+	const auto Warning = std::ranges::find(SourceDiagnostics, MaterialId, &FImportDiagnostic::OutputIdentity);
+	ASSERT_NE(Warning, SourceDiagnostics.end());
+	ASSERT_EQ(Warning->Severity, EImportDiagnosticSeverity::Warning);
+
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory,
+		{.Default = {.Mode = ESceneMaterialImportMode::CreateInstances}});
+	ASSERT_FALSE(Preview.bSucceeded);
+	ASSERT_EQ(Preview.Materials.size(), 1u);
+	ASSERT_GT(Preview.Diagnostics.size(), SourceDiagnostics.size());
+	const auto All = std::span(Preview.Diagnostics);
+	EXPECT_TRUE(std::ranges::equal(All.first(SourceDiagnostics.size()), SourceDiagnostics));
+	const auto Planning = All.subspan(SourceDiagnostics.size());
+	const auto Conflict = std::ranges::find(Planning, MaterialId, &FImportDiagnostic::OutputIdentity);
+	ASSERT_NE(Conflict, Planning.end());
+	ASSERT_EQ(Conflict->Severity, EImportDiagnosticSeverity::Error);
+	EXPECT_EQ(Conflict->Category, EImportDiagnosticCategory::InvalidPlan);
+	const auto& Row = Preview.Materials.front();
+	EXPECT_EQ(Row.StableIdentity, MaterialId);
+	EXPECT_FALSE(Row.bCompatible);
+	EXPECT_NE(Row.Message, Warning->Message);
+	EXPECT_EQ(Row.Message, Conflict->Message);
+}
+
 TEST(FSceneImportTests, PerMaterialOverridesMissingParentsAndTypeChangesAreExplicit)
 {
 	using namespace Durin;
@@ -1375,12 +1434,31 @@ TEST(FSceneImportTests, PerMaterialOverridesMissingParentsAndTypeChangesAreExpli
 	ASSERT_EQ(Preview.Materials.size(), 2u);
 	FSceneMaterialImportOptions Options;
 	Options.Default.Mode = ESceneMaterialImportMode::CreateInstances;
+	auto InvalidOptions = Options;
+	InvalidOptions.Overrides.push_back({Preview.Materials[1].StableIdentity, {ESceneMaterialImportMode::UseExisting}});
 	auto Rejected = ImportSceneForTest(Fixture.Source, Destination,
 		FStaticMeshImportSettings::MakeDurin(),
-		{.MeshMode = EAssetImportMeshMode::Combined}, Options, {}, {});
+		{.MeshMode = EAssetImportMeshMode::Combined}, InvalidOptions, {}, {});
 	EXPECT_FALSE(Rejected);
 	EXPECT_TRUE(Rejected.ImportedPackages.empty());
 	for (const auto& Output : Rejected.Outputs) EXPECT_FALSE(FindPackageExact(Output.AssetPath));
+	const auto InvalidPreview = Session.PreviewOutputs(Destination, InvalidOptions);
+	ASSERT_FALSE(InvalidPreview.bSucceeded);
+	ASSERT_EQ(InvalidPreview.Materials.size(), 2u);
+	EXPECT_NE(InvalidPreview.Materials[0].Message, InvalidPreview.Materials[1].Message);
+	EXPECT_EQ(InvalidPreview.Message, InvalidPreview.Materials[0].Message);
+	EXPECT_EQ(Rejected.Message, InvalidPreview.Message);
+	EXPECT_EQ(InvalidPreview.Diagnostics, Rejected.Diagnostics);
+	for (const auto& Row : InvalidPreview.Materials)
+	{
+		EXPECT_FALSE(Row.bCompatible);
+		const auto Error = std::ranges::find_if(Rejected.Diagnostics, [&](const FImportDiagnostic& Diagnostic) {
+			return Diagnostic.Category == EImportDiagnosticCategory::InvalidPlan && Diagnostic.OutputIdentity == Row.StableIdentity;
+		});
+		ASSERT_NE(Error, Rejected.Diagnostics.end());
+		EXPECT_FALSE(Error->Message.empty());
+		EXPECT_EQ(Row.Message, Error->Message);
+	}
 	Options.Default.ParentMaterialPath = Parent->GetObjectPath();
 	Options.Overrides.push_back({Preview.Materials[0].StableIdentity, {ESceneMaterialImportMode::CreateMaterials}});
 	Preview = Session.PreviewOutputs(Destination, Options);

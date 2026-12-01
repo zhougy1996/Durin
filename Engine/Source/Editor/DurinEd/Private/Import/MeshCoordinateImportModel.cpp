@@ -19,6 +19,18 @@ namespace Durin
 			Settings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 	}
 
+	auto FMeshCoordinateImportModel::IsSettingsAreValid(std::optional<std::string>& OutInvalidReason) const -> bool
+	{
+		const auto Validation = Settings.Validate();
+		if (!Validation)
+		{
+			OutInvalidReason = FormatStaticMeshImportSettingsError(Validation.error());
+			return false;
+		}
+		OutInvalidReason.reset();
+		return true;
+	}
+
 	auto FMeshCoordinateImportModel::Draw() -> void
 	{
 		static constexpr const char* PresetNames[] = {

@@ -9,6 +9,13 @@ namespace Durin::AssetForge::Builtins
 {
 	namespace
 	{
+		auto GetConflictInfos(std::span<const FImportDiagnostic> PlanningDiagnostics)
+		{
+			return PlanningDiagnostics | std::views::filter([](const FImportDiagnostic& Diagnostic) {
+				return Diagnostic.Severity == EImportDiagnosticSeverity::Error && !Diagnostic.OutputIdentity.empty();
+			});
+		}
+
 		auto CheckParent(DMaterial& Parent, FMaterialExpressionRecipe& Graph) -> std::string
 		{
 			if (Parent.GetDomain() != EMaterialDomain::Surface)
@@ -34,12 +41,65 @@ namespace Durin::AssetForge::Builtins
 				return "Parent sampling, channels or UV graph does not match this source. Select a material created from a compatible source, or choose Create Materials.";
 			return {};
 		}
+
+		auto SelectMaterial(const FSceneMaterialImportOptions& Options, const std::string& Identity)
+			-> const FSceneMaterialSelection&
+		{
+			const auto It = std::ranges::find(Options.Overrides, Identity, &FSceneMaterialOverride::StableIdentity);
+			return It == Options.Overrides.end() ? Options.Default : It->Selection;
+		}
+
+		auto ConfigureMaterial(const FAssetImportPlan& Plan, FSceneOutputData& Output, FImportOutputSummary& Summary,
+			const FPackagePath& Destination, const FSceneMaterialSelection& Selection,
+			const std::vector<FImportOutputSummary>& Outputs) -> std::string
+		{
+			Output.bExistingMaterialMapping = false;
+			Output.bStandardPBRParent = false;
+			if (Selection.Mode == ESceneMaterialImportMode::UseExisting)
+			{
+				FSoftObjectPath Path;
+				auto* Material = FSoftObjectPath::TryCreate(Selection.ExistingMaterialPath, Path)
+					? LoadObject<DMaterialInterface>(Path) : nullptr;
+				if (!Material || !Material->GetPackage())
+					return "Select a packaged existing material or material instance.";
+				Output.bExistingMaterialMapping = true;
+				Output.PreservedMaterial = TStrongObjectPtr<DMaterialInterface>(Material);
+				Output.Kind = Cast<DMaterialInstance>(Material) ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
+				Output.TextureBindings.clear();
+				Output.Dependencies.clear();
+				Summary.AssetPath = Material->GetPackage()->GetPackagePathIdentity();
+				Summary.Role = Output.Kind == ESceneOutputKind::Material ? "Material" : "MaterialInstance";
+				Summary.AssetClassName = Material->GetClass()->GetQualifiedName().ToString();
+				Summary.Disposition = EImportOutputDisposition::Preserve;
+				return {};
+			}
+			const bool bInstance = Selection.Mode == ESceneMaterialImportMode::CreateInstances;
+			if (!bInstance && Selection.Mode != ESceneMaterialImportMode::CreateMaterials)
+				return "Unknown scene material import mode.";
+			Output.Kind = bInstance ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
+			Summary.Role = bInstance ? "MaterialInstance" : "Material";
+			Summary.AssetClassName = bInstance ? "Durin::DMaterialInstanceConstant" : "Durin::DMaterial";
+			if (!FPackagePath::TryCreate(Destination.ToString() + "/Materials/" + (bInstance ? "MI_" : "M_")
+				+ std::string(Summary.AssetPath.GetPackageName()), Summary.AssetPath))
+				return "The generated material path is invalid.";
+			if (!bInstance) return {};
+
+			FSoftObjectPath ParentPath;
+			if (FSoftObjectPath::TryCreate(Selection.ParentMaterialPath, ParentPath))
+				Output.Parent = TStrongObjectPtr<DMaterial>(LoadObject<DMaterial>(ParentPath));
+			if (!Output.Parent.Get()) return "Select an existing parent Material to create instances.";
+			if (std::ranges::contains(Outputs, Output.Parent->GetPackage()->GetPackagePathIdentity(), &FImportOutputSummary::AssetPath))
+				return "The selected parent is an output of this import. Select a parent outside the output set.";
+			auto Standard = MakePBRSurfaceMaterialMRExpressions();
+			Output.bStandardPBRParent = CheckParent(*Output.Parent, Standard).empty();
+			if (Output.bStandardPBRParent) return {};
+			auto Recipe = MakeImportedSurfaceRecipe(MakeSceneSurfaceRoles(Plan, Output));
+			return CheckParent(*Output.Parent, Recipe.Graph);
+		}
 	}
 
-	auto ConfigureSceneMaterials(FAssetImportPlan& Plan,
-		std::vector<FImportOutputSummary>& Outputs,
-		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options,
-		std::vector<FSceneMaterialPreview>& Preview, std::string& Error) -> bool
+	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
+		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options) -> bool
 	{
 		std::unordered_set<std::string> OverrideIds;
 		for (const auto& Override : Options.Overrides)
@@ -48,99 +108,55 @@ namespace Durin::AssetForge::Builtins
 					return IsSceneMaterial(Output.Kind) && Output.StableIdentity == Override.StableIdentity;
 				}))
 			{
-				Error = "Material override has a duplicate or unknown source identity.";
+				Report.Message = "Material override has a duplicate or unknown source identity.";
+				Report.Diagnostics.push_back({.Category = EImportDiagnosticCategory::InvalidPlan, .Phase = "asset-preflight",
+					.OutputIdentity = Override.StableIdentity, .Message = Report.Message});
 				return false;
 			}
 		bool bValid = true;
 		for (auto& Output : Plan.Outputs)
 		{
 			if (!IsSceneMaterial(Output.Kind)) continue;
-			auto& Row = Preview.emplace_back();
+			auto& Summary = *std::ranges::find(Report.Outputs, Output.StableIdentity, &FImportOutputSummary::StableIdentity);
+			auto Error = ConfigureMaterial(Plan, Output, Summary, Destination,
+				SelectMaterial(Options, Output.StableIdentity), Report.Outputs);
+			if (Error.empty()) continue;
+			bValid = false;
+			RecordOutputConflict(Report, Summary, EImportDiagnosticCategory::InvalidPlan, std::move(Error));
+		}
+		return bValid;
+	}
+
+	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan, std::span<const FImportOutputSummary> Outputs,
+		std::span<const FImportDiagnostic> PlanningDiagnostics,
+		const FSceneMaterialImportOptions& Options) -> std::vector<FSceneMaterialPreview>
+	{
+		auto Conflicts = GetConflictInfos(PlanningDiagnostics);
+		std::vector<FSceneMaterialPreview> Rows;
+		for (const auto& Output : Plan.Outputs)
+		{
+			if (!IsSceneMaterial(Output.Kind)) continue;
+			const auto& Summary = *std::ranges::find(Outputs, Output.StableIdentity, &FImportOutputSummary::StableIdentity);
+			auto& Row = Rows.emplace_back();
 			Row.StableIdentity = Output.StableIdentity;
 			Row.SourceName = std::ranges::find(Plan.Scene->Materials, Output.SourceIndex,
 				&FImportedMaterial::SourceMaterialIndex)->SourceName;
-			Row.Selection = Options.Default;
-			if (const auto Override = std::ranges::find(Options.Overrides, Output.StableIdentity,
-				&FSceneMaterialOverride::StableIdentity); Override != Options.Overrides.end()) Row.Selection = Override->Selection;
-			if (Row.Selection.Mode != ESceneMaterialImportMode::CreateMaterials &&
-				Row.Selection.Mode != ESceneMaterialImportMode::CreateInstances &&
-				Row.Selection.Mode != ESceneMaterialImportMode::UseExisting)
-			{
-				Error = "Unknown scene material import mode.";
-				return false;
-			}
-			auto Summary = std::ranges::find(Outputs, Output.StableIdentity, &FImportOutputSummary::StableIdentity);
-			Output.bExistingMaterialMapping = false;
-			Output.bStandardPBRParent = false;
-			if (Row.Selection.Mode == ESceneMaterialImportMode::UseExisting)
-			{
-				FSoftObjectPath Path;
-				auto* Material = FSoftObjectPath::TryCreate(Row.Selection.ExistingMaterialPath, Path)
-					? LoadObject<DMaterialInterface>(Path) : nullptr;
-				if (!Material || !Material->GetPackage())
-				{
-					Row.Message = "Select a packaged existing material or material instance.";
-					bValid = false;
-				}
-				else
-				{
-					Output.bExistingMaterialMapping = true;
-					Output.PreservedMaterial = TStrongObjectPtr<DMaterialInterface>(Material);
-					Output.Kind = Cast<DMaterialInstance>(Material) ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
-					Output.TextureBindings.clear();
-					Output.Dependencies.clear();
-					Summary->AssetPath = Material->GetPackage()->GetPackagePathIdentity();
-					Summary->Role = Output.Kind == ESceneOutputKind::Material ? "Material" : "MaterialInstance";
-					Summary->AssetClassName = Material->GetClass()->GetQualifiedName().ToString();
-					Row.AssetPath = Summary->AssetPath;
-					Row.bPreserved = Row.bCompatible = true;
-					Row.Message = "Use existing material without modifying it";
-				}
-				continue;
-			}
-
-			const bool bInstance = Row.Selection.Mode == ESceneMaterialImportMode::CreateInstances;
-			Output.Kind = bInstance ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
-			Summary->Role = bInstance ? "MaterialInstance" : "Material";
-			Summary->AssetClassName = bInstance ? "Durin::DMaterialInstanceConstant" : "Durin::DMaterial";
-			if (!FPackagePath::TryCreate(Destination.ToString() + "/Materials/" + (bInstance ? "MI_" : "M_")
-				+ std::string(Summary->AssetPath.GetPackageName()), Summary->AssetPath))
-				Row.Message = "The generated material path is invalid.";
-			Row.AssetPath = Summary->AssetPath;
-			Row.bCompatible = Row.bPreserved || Row.Message.empty();
-			if (bInstance && !Row.bPreserved && Row.bCompatible)
-			{
-				FSoftObjectPath ParentPath;
-				if (FSoftObjectPath::TryCreate(Row.Selection.ParentMaterialPath, ParentPath))
-					Output.Parent = TStrongObjectPtr<DMaterial>(LoadObject<DMaterial>(ParentPath));
-				if (!Output.Parent.Get()) Row.Message = "Select an existing parent Material to create instances.";
-				else if (std::ranges::any_of(Outputs, [&](const auto& Other) {
-					return Other.AssetPath == Output.Parent->GetPackage()->GetPackagePathIdentity();
-				})) Row.Message = "The selected parent is an output of this import. Select a parent outside the output set.";
-				else
-				{
-					auto Standard = MakePBRSurfaceMaterialMRExpressions();
-					Output.bStandardPBRParent = CheckParent(*Output.Parent, Standard).empty();
-					if (!Output.bStandardPBRParent)
-					{
-						auto Recipe = MakeImportedSurfaceRecipe(MakeSceneSurfaceRoles(Plan, Output));
-						Row.Message = CheckParent(*Output.Parent, Recipe.Graph);
-					}
-				}
-				Row.bCompatible = Row.Message.empty();
-			}
+			Row.Selection = SelectMaterial(Options, Output.StableIdentity);
+			Row.bPreserved = Output.bExistingMaterialMapping;
+			if (Row.bPreserved || Row.Selection.Mode != ESceneMaterialImportMode::UseExisting)
+				Row.AssetPath = Summary.AssetPath;
+			Row.bCompatible = Summary.Disposition != EImportOutputDisposition::Conflict;
 			if (!Row.bCompatible)
 			{
-				bValid = false;
-				if (Error.empty()) Error = Row.SourceName + ": " + Row.Message;
+				const auto Error = std::ranges::find(Conflicts, Row.StableIdentity, &FImportDiagnostic::OutputIdentity);
+				require(Error != Conflicts.end());
+				Row.Message = Error->Message;
 			}
-			else if (Row.Message.empty()) Row.Message = bInstance
-				? (Output.bStandardPBRParent ? "Compatible standard PBR mapping" : "Compatible imported PBR mapping")
-				: "Create editable local material";
+			else if (Row.bPreserved) Row.Message = "Use existing material without modifying it";
+			else if (Output.Kind == ESceneOutputKind::MaterialInstance)
+				Row.Message = Output.bStandardPBRParent ? "Compatible standard PBR mapping" : "Compatible imported PBR mapping";
+			else Row.Message = "Create editable local material";
 		}
-		if (!bValid)
-			if (const auto Row = std::ranges::find(Preview, false, &FSceneMaterialPreview::bCompatible); Row != Preview.end()) Error = Row->Message;
-
-		return bValid;
+		return Rows;
 	}
 }

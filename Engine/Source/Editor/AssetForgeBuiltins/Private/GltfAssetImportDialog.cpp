@@ -151,9 +151,8 @@ namespace Durin
 			BrowseDestinationDirectory();
 		if (PreviousDirectory != DestinationDirectory.GetPath()) bPreviewDirty = true;
 		const FContentDirectoryValidation DestinationValidation = DestinationDirectory.Inspect();
-		const auto SettingsValidation = Coordinates.GetSettings().Validate();
-		const bool bImportSettingsValid = SettingsValidation.has_value();
-		const std::string ImportSettingsError = SettingsValidation ? std::string{} : FormatStaticMeshImportSettingsError(SettingsValidation.error());
+		std::optional<std::string> ImportSettingsError;
+		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
 		if (!Session && bSupportedSource && bImportSettingsValid && DestinationValidation)
 		{
 			Session = std::make_unique<AssetForge::Builtins::FSceneImportPreview>(
@@ -178,7 +177,7 @@ namespace Durin
 		std::string ValidationMessage;
 		if (!bHasSource) ValidationMessage = "Select a source model to continue.";
 		else if (!bSupportedSource) ValidationMessage = "This importer supports glTF and GLB files.";
-		else if (!bImportSettingsValid) ValidationMessage = ImportSettingsError;
+		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
 		else if (!DestinationValidation) ValidationMessage = FormatContentDirectoryValidation(DestinationValidation);
 		else if (!Session || Session->GetProgress().Phase != EAssetImportPhase::Ready) ValidationMessage = "Source preparation is not ready.";
 		else if (bPreviewDirty) ValidationMessage = "Validating output selections...";
@@ -189,7 +188,7 @@ namespace Durin
 		ImGui::Spacing();
 		ImGui::Separator();
 		if (!bAllowAssetMutation) DrawImportDialogWarning("Asset imports are unavailable during Play.");
-		ImGui::BeginDisabled(!bAllowAssetMutation || !ValidationMessage.empty());
+		ImGui::BeginDisabled(!bAllowAssetMutation || !OutputPreview.bSucceeded || !ValidationMessage.empty());
 		if (ImGui::Button("Import glTF Assets", ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f))) (void)Import();
 		ImGui::EndDisabled();
 		ImGui::SameLine();

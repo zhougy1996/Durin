@@ -131,9 +131,8 @@ namespace Durin::StaticMeshEditor
 			"/Project/StaticMeshes/AssetName", "Choose...", BrowseButtonWidth))
 			BrowseDestination();
 		const FAssetDestinationValidation DestinationValidation = Destination.Inspect();
-		const auto SettingsValidation = Coordinates.GetSettings().Validate();
-		const bool bImportSettingsValid = SettingsValidation.has_value();
-		const std::string ImportSettingsError = SettingsValidation ? std::string{} : FormatStaticMeshImportSettingsError(SettingsValidation.error());
+		std::optional<std::string> ImportSettingsError;
+		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
 
 		if (DestinationValidation.bAssetPathValid
 			&& DestinationValidation.bMountedDestination && bSourceExists
@@ -153,7 +152,7 @@ namespace Durin::StaticMeshEditor
 		else if (!bSourceExists) ValidationMessage = "The selected source file no longer exists.";
 		else if (!bSupportedSource)
 			ValidationMessage = "Supported model formats are OBJ, FBX, glTF, COLLADA, 3DS, PLY, and STL.";
-		else if (!bImportSettingsValid) ValidationMessage = ImportSettingsError;
+		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
 		else if (!DestinationValidation) ValidationMessage = FormatAssetDestinationValidation(DestinationValidation);
 
 		DrawImportDialogWarning(ValidationMessage);

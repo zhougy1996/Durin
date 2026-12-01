@@ -58,7 +58,6 @@ namespace Durin::AssetForge::Builtins
 		FStaticMeshImportSettings MeshSettings;
 		std::vector<uint32> SelectedMeshes;
 		std::vector<FSceneOutputData> Outputs;
-		std::vector<std::string> Warnings;
 	};
 	struct FSceneTextureBuildProduct
 	{
@@ -70,10 +69,20 @@ namespace Durin::AssetForge::Builtins
 		FByteBuffer GeneratedSourceBytes;
 		uint64 SourceFileSize = 0;
 	};
-	auto ConfigureSceneMaterials(FAssetImportPlan& Plan,
-		std::vector<FImportOutputSummary>& Outputs,
-		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options,
-		std::vector<FSceneMaterialPreview>& Preview, std::string& Error) -> bool;
+	inline auto RecordOutputConflict(FAssetImportReport& Report, FImportOutputSummary& Output,
+		EImportDiagnosticCategory Category, std::string Message, std::string SourceIdentity = {}) -> void
+	{
+		Output.Disposition = EImportOutputDisposition::Conflict;
+		if (Report.Message.empty()) Report.Message = Message;
+		Report.Diagnostics.push_back({.Category = Category, .Phase = "asset-preflight",
+			.SourceIdentity = std::move(SourceIdentity), .OutputIdentity = Output.StableIdentity, .Message = std::move(Message)});
+	}
+
+	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
+		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options) -> bool;
+	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan, std::span<const FImportOutputSummary> Outputs,
+		std::span<const FImportDiagnostic> PlanningDiagnostics,
+		const FSceneMaterialImportOptions& Options) -> std::vector<FSceneMaterialPreview>;
 	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>;
 

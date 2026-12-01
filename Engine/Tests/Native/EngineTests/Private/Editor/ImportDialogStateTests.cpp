@@ -170,6 +170,19 @@ TEST(FMeshCoordinateImportModelTests, AppliesSharedPresets)
 		Durin::FStaticMeshImportSettings::MakeDurin().ForwardAxis);
 }
 
+TEST(FMeshCoordinateImportModelTests, InvalidReasonClearsAfterSettingsAreCorrected)
+{
+	Durin::FMeshCoordinateImportModel Model;
+	Model.GetSettings().UpAxis = Model.GetSettings().ForwardAxis;
+	std::optional<std::string> Reason;
+	EXPECT_FALSE(Model.IsSettingsAreValid(Reason));
+	ASSERT_TRUE(Reason);
+	EXPECT_FALSE(Reason->empty());
+	Model.Reset();
+	EXPECT_TRUE(Model.IsSettingsAreValid(Reason));
+	EXPECT_FALSE(Reason);
+}
+
 TEST(FAssetImportFeedbackTests, ProjectsPhaseCountsAndActivityWithoutOwningATask)
 {
 	using namespace Durin::AssetForge::Builtins;
