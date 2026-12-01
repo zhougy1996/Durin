@@ -4,7 +4,7 @@ Summary: Stabilize wait inputs during reentrant execution, diagnose same-stack a
 
 Last reviewed: 2026-11-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-28
 
 ## Current Status
@@ -30,7 +30,7 @@ Final Stage 2 validation rebuilt Core without instrumentation. CoreConcurrencyTe
 
 ## Goal
 
-Preserve the [CPU task wait contract](../Runtime/Core/TaskSystem.md) when waiting executes caller code, and keep the GameThread queue cost proportional to the work it services. Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows for validation.
+Preserve the [CPU task wait contract](../../../Runtime/Core/TaskSystem.md) when waiting executes caller code, and keep the GameThread queue cost proportional to the work it services. Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows for validation.
 
 ## Implementation Stages
 

@@ -4,7 +4,7 @@ Summary: Align editor ownership and principal interfaces with UE, give each mate
 
 Last reviewed: 2026-11-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-19
 
 ## Current Status
@@ -254,15 +254,15 @@ implementation uses different mechanics.
 - No production or test compatibility path still creates or queries
   `FEditorDocumentManager`.
 
-Use the repository [build](../Agents/BuildAndRun.md) and
-[testing](../Agents/Testing.md) workflows. The starting test targets are
+Use the repository [build](../../../Agents/BuildAndRun.md) and
+[testing](../../../Agents/Testing.md) workflows. The starting test targets are
 `AssetEditorFamilyTests`, `MaterialGraphEditingTests`,
 `MaterialEditorInteractionTests`, `MaterialEditingPersistenceTests`,
 `EditorOperationTests`, `AssetPackageReloadTests`, `EditorShellTests`, and
 `EditorHostToolTests`. Select cases by stage and add coverage for a specific
 behavior gap when the existing cases do not exercise it.
 
-The existing [asset editor contract](../Editor/Architecture/Framework/AssetEditors.md)
-and [material editor lifecycle](../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
+The existing [asset editor contract](../../../Editor/Architecture/Framework/AssetEditors.md)
+and [material editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
 remain authoritative until their implementations migrate. Coordinate shared
-public header removals with the [DurinEditor SDK packaging plan](DurinEditorSdkPackaging.md).
+public header removals with the [DurinEditor SDK packaging plan](../../DurinEditorSdkPackaging.md).

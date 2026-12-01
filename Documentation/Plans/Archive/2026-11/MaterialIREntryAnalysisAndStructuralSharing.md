@@ -4,7 +4,7 @@ Summary: Derive shader entry requirements and Slang emission from one analysis, 
 
 Last reviewed: 2026-11-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-30
 
 ## Current Status
@@ -49,4 +49,4 @@ Begin after Stage 1 passes. Implement sharing during reachable-node emission in 
 - [x] Update the exact node-count expectations in `MaximumExpandedGraphPreservesCanonicalOrdering` and `SharedDagKeysRemainBoundedAtMaximumDepth` for sharing. Keep their maximum-size/depth inputs, reorder and identity checks. Verify inputs exceeding existing limits still fail before deduplication and canonical encoding stays bounded for legal inputs.
 - [x] Rerun affected normalization, stage sharing, translation round-trip and cooked replay cases on the final implementation. Verify a pre-change cached translation is rebuilt and subsequent identical requests reuse the new artifact. Record tested revision, selections and outcomes, and update the owning material contracts before closing the plan.
 
-Use the [build workflow](../Agents/BuildAndRun.md) and [native test workflow](../Agents/Testing.md) for target selection and evidence. Existing fixtures are in [MaterialCompilerTests.cpp](../../Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp). The relevant runtime contracts are [shader stage selection and sharing](../Runtime/Rendering/Materials/MaterialShaderStages.md) and [material expression building](../Runtime/Rendering/Materials/MaterialExpressionBuilding.md).
+Use the [build workflow](../../../Agents/BuildAndRun.md) and [native test workflow](../../../Agents/Testing.md) for target selection and evidence. Existing fixtures are in [MaterialCompilerTests.cpp](../../../../Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp). The relevant runtime contracts are [shader stage selection and sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md) and [material expression building](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md).

@@ -4,7 +4,7 @@ Summary: Keep explicit Level Instances for reusable maps and qualify World Parti
 
 Last reviewed: 2026-11-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-30
 
 ## Current Status
@@ -19,8 +19,8 @@ Root replacement still resets World timers. Streaming detaches one instance at a
 time. Play routing and tick groups now visit the visible levels so a streamed
 sibling continues playing during unload. Actor iteration, name lookup and player
 start selection now traverse the active Levels in World order. The current
-contracts are documented in [Level System](../Runtime/World/LevelSystem.md),
-[Tick Scheduling](../Runtime/World/TickScheduling.md) and [PIE](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md).
+contracts are documented in [Level System](../../../Runtime/World/LevelSystem.md),
+[Tick Scheduling](../../../Runtime/World/TickScheduling.md) and [PIE](../../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md).
 
 ### Single-level assumption inventory
 

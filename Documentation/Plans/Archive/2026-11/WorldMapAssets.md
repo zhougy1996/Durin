@@ -4,7 +4,7 @@ Summary: Make DWorld the map asset, persist its primary DLevel, rebuild existing
 
 Last reviewed: 2026-11-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-29
 
 ## Current Status
@@ -14,8 +14,8 @@ Stage 0 inventory completed against cf56cc6c5 and was recorded in 034eaaffb. At 
 `DLevel` owns the map identity and actors. `FMapChangeHandler` loads it by class,
 creates a candidate `DWorld`, and registers the level before publishing the world.
 The editor saves a level tree and duplicates a level into a new world for PIE.
-The existing contracts are in [Level System](../Runtime/World/LevelSystem.md) and
-[Play In Editor Architecture](../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md).
+The existing contracts are in [Level System](../../../Runtime/World/LevelSystem.md) and
+[Play In Editor Architecture](../../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md).
 
 The old identity-audit reader inspected all 14 RoadWeaver and 28 Sandbox
 mounted packages, including shared mounts. Both reference scans completed.
@@ -142,7 +142,7 @@ Streaming requests, multiple concurrent levels and World Partition are follow-up
   register components, initialize services and enter play in the existing
   lifecycle order. Transfer load residency at commit and release it at retirement.
   Preserve the commit/cancel boundary in the
-  [startup plan](RuntimeStartupAndSceneActivation.md).
+  [startup plan](../../RuntimeStartupAndSceneActivation.md).
 - [x] Gate: test initial launch, A → B → A, same-map restart, malformed map,
   cancellation and initialization failure. A failed candidate leaves the old
   world playable and releases candidate registrations, services and handles.
@@ -176,6 +176,6 @@ Streaming requests, multiple concurrent levels and World Partition are follow-up
   scene checks, cook the maps and launch a cooked default. Verify all rebuilt
   maps resolve through the asset registry with zero dangling authored references.
 - [x] Build affected owners and consumers across the three workspace projects
-  using the [build](../Agents/BuildAndRun.md) and [test workflows](../Agents/Testing.md).
+  using the [build](../../../Agents/BuildAndRun.md) and [test workflows](../../../Agents/Testing.md).
   Record tested revision, coverage and remaining gates here. Update Level System,
   PIE, map settings and primary asset documentation to the implemented contract.

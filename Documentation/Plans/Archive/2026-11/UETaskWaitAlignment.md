@@ -4,12 +4,12 @@ Summary: Align CPU task waiting with UE 5.8 through per-node execution affinity,
 
 Last reviewed: 2026-11-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-28
 
 ## Current Status
 
-Stage 0 inventoried Engine, Sandbox and RoadWeaver at `e0ad65d37`. The implementation gates below apply to the [current wait contract](../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy).
+Stage 0 inventoried Engine, Sandbox and RoadWeaver at `e0ad65d37`. The implementation gates below apply to the [current wait contract](../../../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy).
 
 Stage 1 added physical-thread back-wait detection in `60bed1a2a`. The subsequent change allows GameThread to take a ready affinity-only node, leaving unrelated entries queued, while `GameThreadDeferred` retains host-pump delivery for metadata and UI callbacks. Against that revision plus these changes, Win64-Debug-DurinEditor CoreConcurrencyTests passed 245 cases, including owner-thread execution, nested prerequisites, queue depth and reentrant pump rejection. Stage 3 completed the corresponding render-local path and named-thread boundaries.
 
@@ -79,5 +79,5 @@ Task construction still rejects graph cycles. Runtime checks catch same-thread e
 
 - [x] After caller migration, switch ordinary waits to the selected contract. Implement collection wait through an inline join that can observe events and settle safely across timeout and scheduler shutdown. Verify empty handles, duplicate inputs, already-closed and failed inputs, and later inputs that release earlier ones.
 - [x] Qualify observation-only `WaitAny` for timeout, concurrent completion and released input handles. Remove transitive wait-authority walks, event producer flags and subscriptions used solely for rejection. Retain the notifications needed to retry eligible work, close nested tasks and avoid lost wakeups.
-- [x] Remove superseded overloads and rejection branches after a workspace-wide symbol check. Record any remaining `WaitDetailed` use and its required observable outcome. Update the [CPU task contract](../Runtime/Core/TaskSystem.md) and affected owner documentation.
-- [x] Validate Core and each affected consumer target via the [build workflow](../Agents/BuildAndRun.md) and [test workflow](../Agents/Testing.md). Cover single-thread pools, cross-thread events, render ordering, collection deadlines, cancellation and drain/cancel shutdown. Record tested revisions, selections and results here. Expand to an all-target build if shared-header impact prevents bounded consumer coverage.
+- [x] Remove superseded overloads and rejection branches after a workspace-wide symbol check. Record any remaining `WaitDetailed` use and its required observable outcome. Update the [CPU task contract](../../../Runtime/Core/TaskSystem.md) and affected owner documentation.
+- [x] Validate Core and each affected consumer target via the [build workflow](../../../Agents/BuildAndRun.md) and [test workflow](../../../Agents/Testing.md). Cover single-thread pools, cross-thread events, render ordering, collection deadlines, cancellation and drain/cancel shutdown. Record tested revisions, selections and results here. Expand to an all-target build if shared-header impact prevents bounded consumer coverage.

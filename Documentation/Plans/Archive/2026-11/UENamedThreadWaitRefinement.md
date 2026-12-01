@@ -4,7 +4,7 @@ Summary: Refine aggregate waits, named queue selection, wait subscription lifeti
 
 Last reviewed: 2026-11-28
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-28
 
 ## Current Status
@@ -23,14 +23,14 @@ The comparison probe used 512 pending events, added one prerequisite each to the
 
 ## Goal
 
-Use execution ownership to decide when an aggregate can make progress. Give named waits a single queue-selection path and notifications scoped to the interested wait. Preserve the [CPU task contract](../Runtime/Core/TaskSystem.md), host-phase delivery, render command order and package-read deadlines. Compare UE Core's `Private/Tasks/Pipe.cpp`, `TaskConcurrencyLimiter.cpp`, `TaskPrivate.cpp`, `Private/Async/TaskGraph.cpp` and `Public/Tasks/Task.h`.
+Use execution ownership to decide when an aggregate can make progress. Give named waits a single queue-selection path and notifications scoped to the interested wait. Preserve the [CPU task contract](../../../Runtime/Core/TaskSystem.md), host-phase delivery, render command order and package-read deadlines. Compare UE Core's `Private/Tasks/Pipe.cpp`, `TaskConcurrencyLimiter.cpp`, `TaskPrivate.cpp`, `Private/Async/TaskGraph.cpp` and `Public/Tasks/Task.h`.
 
 ## Implementation Stages
 
 ### Stage 0: Allow render-thread pipe and limiter waits
 
 - [x] Audit callers in all workspace projects. Permit RenderThread to drain independently progressing pipe work and help the limiter's scheduled bodies. Preserve own-context rejection, deadlines and non-pumping waits.
-- [x] Exercise completion, timeout with pending render-local work, and own-context waits using Core concurrency coverage and the render-thread fixture. Record the selected configuration and results following the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
+- [x] Exercise completion, timeout with pending render-local work, and own-context waits using Core concurrency coverage and the render-thread fixture. Record the selected configuration and results following the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows.
 
 ### Stage 1: Centralize named queue selection and reentry
 

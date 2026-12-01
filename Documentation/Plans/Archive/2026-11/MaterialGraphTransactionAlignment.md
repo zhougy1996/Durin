@@ -4,7 +4,7 @@ Summary: Align material and function editing with UE 5.8 by recording authored o
 
 Last reviewed: 2026-11-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-23
 
 ## Current Status
@@ -86,5 +86,5 @@ UE paths below are relative to `Engine/Source/Editor` in the local UE 5.8 source
 ### Stage 4: Remove generic graph replay and verify editor consumers
 
 - [x] Migrate remaining preview, creation, clipboard and tool callers. Remove `FGraphEditSession`, its per-member snapshots and `FGraphObjectChange` after the preceding gates pass. Search all workspace projects for both retired builders, equivalent write queues and generic material replay. Record the final disposition of any specialized commands from stage 3.
-- [x] Verify material and function working copies, Apply, Save, reopen, undo/redo, external replacement and preview cancellation through their normal editor entry points. Refresh the implemented [graph operations](../Editor/Architecture/Materials/MaterialGraphOperations.md) and [editor lifecycle](../Editor/Architecture/Materials/MaterialEditorLifecycle.md) contracts.
-- [x] Build the owning and affected consumer targets. Run MaterialGraphEditingTests, MaterialEditorInteractionTests and MaterialEditingPersistenceTests, plus the affected property, transaction and tool cases selected through the [test workflow](../Agents/Testing.md). Record revision, configuration, results and remaining UE differences before closing the plan.
+- [x] Verify material and function working copies, Apply, Save, reopen, undo/redo, external replacement and preview cancellation through their normal editor entry points. Refresh the implemented [graph operations](../../../Editor/Architecture/Materials/MaterialGraphOperations.md) and [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md) contracts.
+- [x] Build the owning and affected consumer targets. Run MaterialGraphEditingTests, MaterialEditorInteractionTests and MaterialEditingPersistenceTests, plus the affected property, transaction and tool cases selected through the [test workflow](../../../Agents/Testing.md). Record revision, configuration, results and remaining UE differences before closing the plan.

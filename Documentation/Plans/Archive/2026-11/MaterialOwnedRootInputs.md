@@ -4,14 +4,14 @@ Summary: Move authored root inputs and placement onto the base material and proj
 
 Last reviewed: 2026-11-23
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-22
 
 ## Current Status
 
 Base materials own their individual root properties, packed input, mode and root coordinates. MaterialEditor projects that state onto the graph root and records edits on the material. The subsequent [v6 cutover](UEMaterialAttributeInputsV6.md) supersedes this plan's package format.
 
-Use the [material system](../Runtime/Rendering/Materials/MaterialSystem.md) and [graph operations](../Editor/Architecture/Materials/MaterialGraphOperations.md) for current contracts. Coordinate changes to gesture replay and layout with [Material Graph Transaction Alignment](MaterialGraphTransactionAlignment.md).
+Use the [material system](../../../Runtime/Rendering/Materials/MaterialSystem.md) and [graph operations](../../../Editor/Architecture/Materials/MaterialGraphOperations.md) for current contracts. Coordinate changes to gesture replay and layout with [Material Graph Transaction Alignment](MaterialGraphTransactionAlignment.md).
 
 Win64 Debug acceptance at the cutover based on `332df5c1c` included the workspace build, reopening all 15 staged packages and comparing 558 graph and compiler records. The cutover reports are under `Build/MaterialOwnedRootInputs/Stage4/`.
 

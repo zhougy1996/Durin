@@ -4,7 +4,7 @@ Summary: Align recording and scope semantics with UE 5.8, isolate fallible comma
 
 Last reviewed: 2026-11-22
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-21
 
 ## Current Status
@@ -124,7 +124,7 @@ On 2026-11-20 the stage 3 capture migration on base `d570aff80` passed 825 cases
 
 ## Goal
 
-Keep ordinary edits expressible through a scope, Modify and ordered records. Use the local UE 5.8 UnrealEd sources as the reference, particularly `Classes/Editor/Transactor.h`, `Private/EditorTransaction.cpp` and `Public/ScopedTransaction.h`. Runtime object capture remains independent of DurinEd. The owning contracts are [transactors](../Editor/Architecture/Transactions/Transactors.md) and [records](../Editor/Architecture/Transactions/TransactionRecords.md).
+Keep ordinary edits expressible through a scope, Modify and ordered records. Use the local UE 5.8 UnrealEd sources as the reference, particularly `Classes/Editor/Transactor.h`, `Private/EditorTransaction.cpp` and `Public/ScopedTransaction.h`. Runtime object capture remains independent of DurinEd. The owning contracts are [transactors](../../../Editor/Architecture/Transactions/Transactors.md) and [records](../../../Editor/Architecture/Transactions/TransactionRecords.md).
 
 | Surface | UE 5.8 baseline | Durin decision |
 | --- | --- | --- |
@@ -207,4 +207,4 @@ Depends on stage 3. Keep package checkpoints synchronized with successful histor
 - [x] Verify revision and batch contents for execute, undo, redo, external change, no-op, cancel and failure. Verify dirty checkpoints across save, undo and redo, including notification failure behavior.
 - [x] Audit Engine, Sandbox and RoadWeaver source and tests for retired APIs. Build affected owners and consumers, run relevant history, property, material and content tests, and update implemented contracts.
 
-Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows for bounded selections and evidence reuse.
+Use the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows for bounded selections and evidence reuse.

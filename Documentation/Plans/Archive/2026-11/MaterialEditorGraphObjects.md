@@ -4,12 +4,12 @@ Summary: Introduce editor-owned material graph and node objects and map the exis
 
 Last reviewed: 2026-11-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-11-19
 
 ## Current Status
 
-Stages 0 through 3 are complete. Each material or function canvas uses its session graph for pin views, schema operations and access to asset commands. The graph owns its command object, which holds a weak asset reference. Same-class constants and ordinary connections use expression object transactions. Compound edits retain grouped graph commands. The existing behavior is documented in [graph operations](../Editor/Architecture/Materials/MaterialGraphOperations.md), [canvas interaction](../Editor/Architecture/Materials/MaterialGraphCanvas.md), and [editor lifecycle](../Editor/Architecture/Materials/MaterialEditorLifecycle.md).
+Stages 0 through 3 are complete. Each material or function canvas uses its session graph for pin views, schema operations and access to asset commands. The graph owns its command object, which holds a weak asset reference. Same-class constants and ordinary connections use expression object transactions. Compound edits retain grouped graph commands. The existing behavior is documented in [graph operations](../../../Editor/Architecture/Materials/MaterialGraphOperations.md), [canvas interaction](../../../Editor/Architecture/Materials/MaterialGraphCanvas.md), and [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md).
 
 ## Goal
 
@@ -81,7 +81,7 @@ These are interface designs for Stages 1 and 2. Parameter names in the table den
 | `TryCreateConnection`, `BreakPinLinks` | `TryCreateConnection(DMaterialGraph&, FMaterialGraphPinAddress a, FMaterialGraphPinAddress b, bool replaceExisting, ETransactionMode) -> FMaterialGraphCommandResult` and `BreakPinLinks(DMaterialGraph&, FMaterialGraphPinAddress, ETransactionMode) -> FMaterialGraphCommandResult`. | Adapt current target-first `Connect` and input-only `Disconnect`. Breaking an output resolves all consumers and commits once. Preserve explicit replacement admission, no-change and stale-owner results. |
 | `GetGraphContextActions` | `GetGraphContextActions(const DMaterialGraph&, optional<FMaterialGraphPinAddress>) const -> vector<FMaterialGraphCreationAction>` | Move action enumeration behind the schema. Reuse catalog, function and collection discovery, and current creation policy. Search ranking and popup state stay in the canvas. |
 
-Source entry points for parity checks are the [pin address and result types](../../Engine/Source/Editor/MaterialEditor/Public/MaterialGraphOperations.h), connection command (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphDocument.cpp` at the baseline revision), edit commit (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphEditSession.cpp` at the baseline revision), [pin projection](../../Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphCatalog.cpp), and read model refresh (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphReadModel.cpp` at the baseline revision).
+Source entry points for parity checks are the [pin address and result types](../../../../Engine/Source/Editor/MaterialEditor/Public/MaterialGraphOperations.h), connection command (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphDocument.cpp` at the baseline revision), edit commit (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphEditSession.cpp` at the baseline revision), [pin projection](../../../../Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphCatalog.cpp), and read model refresh (`Engine/Source/Editor/MaterialEditor/Private/Graph/MaterialGraphReadModel.cpp` at the baseline revision).
 
 ### Compatibility fixtures
 
@@ -151,7 +151,7 @@ Verification on 2026-11-19 used the Stage 3 changes based on `85566ee9a` and the
 
 - [x] After the canvas path passes, migrate creation, deletion, movement, clipboard, details edits, and function-signature refresh. Preserve existing transaction grouping and preview invalidation. Exercise a function port rename and removal with a material call site open.
 - [x] Search every workspace project's source and tests for the previous inspection API. Remove duplicate graph construction after migrating consumers. Keep any document transaction helpers internal. Verify the canvas and graph context actions use the public graph, node, and schema entry points for topology edits. Exercise the material root and a function call with reconstructed pins through the same canvas code, and confirm specialization requires no node-type branch in connection handling. Record the final ownership split in the editor architecture documents linked above.
-- [x] Gate: build MaterialEditor and affected consumers using the [build workflow](../Agents/BuildAndRun.md). Select graph interaction, persistence, editing-session, and function tests using the [test workflow](../Agents/Testing.md). Verify older assets open, edit, compile, and round-trip with stable IDs and equivalent links.
+- [x] Gate: build MaterialEditor and affected consumers using the [build workflow](../../../Agents/BuildAndRun.md). Select graph interaction, persistence, editing-session, and function tests using the [test workflow](../../../Agents/Testing.md). Verify older assets open, edit, compile, and round-trip with stable IDs and equivalent links.
 - [x] Record tested revision, selections, results, and the canvas code review here. Complete the plan when evidence covers the final implementation for both asset types.
 
 Stage 3 review on 2026-11-19 covered the implementation based on `32050fb8d`. Material and function editors use the same schema calls for drag, reconnect and disconnect. A move carries the session command object through release. Clipboard and Details resolve the same working asset. Function interface changes invalidate the caller's pin projection, and the function inspector defers disconnection until it finishes iterating those pins. Engine, Sandbox and RoadWeaver source and tests were searched for the retired document inspection methods.
