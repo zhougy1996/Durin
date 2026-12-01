@@ -4,7 +4,7 @@
 
 #include "DObject/AssetPath.h"
 
-namespace Durin::AssetForge
+namespace Durin
 {
 	// Classifies the presentation severity of a asset import diagnostic.
 	enum class EImportDiagnosticSeverity : uint8

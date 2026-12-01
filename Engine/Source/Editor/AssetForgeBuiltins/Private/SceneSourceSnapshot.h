@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "AssetForge/Builtins/AssetImportTypes.h"
+#include "Import/AssetImportTypes.h"
 
 namespace Durin::AssetForge
 {

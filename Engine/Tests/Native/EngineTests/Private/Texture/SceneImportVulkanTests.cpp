@@ -217,9 +217,10 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			/ "StaticModelMaterials/RenderedOpaqueDataUri.gltf",
 		MountedScene,
 		std::filesystem::copy_options::overwrite_existing);
-	Durin::AssetForge::Builtins::FAssetImportResult Executed;
+	Durin::FAssetImportReport Executed;
 	{
 		using namespace Durin::AssetForge::Builtins;
+		using Durin::EAssetImportPhase;
 		FSceneTaskHarness Session(MountedScene.generic_string(), DestinationDirectory,
 			Durin::FStaticMeshImportSettings::MakeDurin(),
 			{.MeshMode = EAssetImportMeshMode::Combined});
@@ -236,11 +237,11 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			}
 			return false;
 		};
-		ASSERT_TRUE(AdvanceTo(EAssetImportPhase::Ready)) << Session.GetResult().Message;
+		ASSERT_TRUE(AdvanceTo(EAssetImportPhase::Ready)) << Session.GetReport().Message;
 		ASSERT_TRUE(Session.PreviewOutputs(DestinationDirectory, {}).bSucceeded);
 		ASSERT_TRUE(Session.BeginImport(DestinationDirectory, {}, Durin::FAssetPackageSaveArgs{}));
-		ASSERT_TRUE(AdvanceTo(EAssetImportPhase::Completed)) << Session.GetResult().Message;
-		Executed = Session.GetResult();
+		ASSERT_TRUE(AdvanceTo(EAssetImportPhase::Completed)) << Session.GetReport().Message;
+		Executed = Session.GetReport();
 	}
 	ASSERT_TRUE(Executed)
 		<< Executed.Message;
@@ -248,7 +249,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::FPackagePath MeshPath;
 	Durin::FPackagePath TexturePath;
 	Durin::FPackagePath MaterialPath;
-	for (const Durin::AssetForge::FImportOutputSummary& Output
+	for (const Durin::FImportOutputSummary& Output
 		: Executed.Outputs)
 	{
 		if (Output.AssetClassName

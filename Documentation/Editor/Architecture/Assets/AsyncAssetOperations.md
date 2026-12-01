@@ -4,7 +4,7 @@ Summary: Define completion, persistence, and UI ownership for nonblocking editor
 
 Modules: TextureCompressor, AssetForgeBuiltins, AssetTools, DurinEd, TextureEditor, StaticMeshEditor, Engine
 
-Last reviewed: 2026-12-01
+Last reviewed: 2026-12-02
 
 ## Ownership Layers
 
@@ -76,7 +76,7 @@ Progress reports the active phase, activity and available work counts. Cancellat
 keeps ticking through worker completion and unpublished candidate cleanup. The explicit cancel action targets the observed operation. Closing the progress
 view detaches observation and lets an accepted task finish in the background. Worker captures never
 refer to widgets. Headless callers use the same task entrypoint; `GetObjects`
-waits by driving the actual operation to completion. Polling never advances work.
+delegates a blocking wait to the import manager. The manager advances only the requested submission. Polling never advances work.
 The file-list entrypoint waits for concrete successful outputs even when async
 preparation is permitted. Provider retirement stops admission, cancels/drains its
 accepted tasks and clears callbacks before module code retires. Task data and
@@ -85,8 +85,7 @@ AssetTools, with no reverse dependency on concrete format modules.
 
 Configuration attaches an immutable preparation to task options. Selection changes
 create a new plan from the shared decoded document. Preview destruction joins only
-its own pending preparation. Each accepted task owns execution and exposes progress,
-cancellation and its final report through a separate `FSceneImportStatus`. Only the
+its own pending preparation. Each accepted adapter submission exposes progress, cancellation, completion notification and its final report through `DAssetImportTask::GetImportResult()`. The `FImportResult` handle identifies one run. Its `WaitUntilDone()` delegates to the manager while pending and returns immediately once complete, including after task reuse. `GetReport()` exposes the `FAssetImportReport` for that run. DurinEd publishes the final report and imported objects before notifying either observer. `GetImportedObjects()` is nonblocking and returns an empty list until publication. Retaining the handle keeps these objects alive across task reuse and retirement. Shared options retain the captured inputs for each submission. Only the
 AssetTools editor tick or an explicit `GetObjects` wait advances execution.
 `DAssetImportTask::OnDone` accepts one owner-thread observer per run, including failed
 and canceled runs. A new registration replaces the pending observer, and an empty

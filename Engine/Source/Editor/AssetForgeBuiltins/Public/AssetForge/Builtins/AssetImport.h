@@ -1,9 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Asset/PackageSerialization.h"
+#include "Import/AssetImportResults.h"
 
-#include "AssetForge/Builtins/AssetImportTypes.h"
 #include "AssetForgeBuiltinsAPI.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 
@@ -78,18 +77,6 @@ namespace Durin::AssetForge::Builtins
 		bool bCompatible = false;
 		std::string Message;
 	};
-	struct FAssetImportResult
-	{
-		bool bSucceeded = false;
-		// Import success describes the live graph, independently of optional persistence.
-		std::vector<FPackagePath> ImportedPackages;
-		std::optional<FAssetBatchSaveResult> SaveResult;
-		std::vector<FImportOutputSummary> Outputs;
-		std::vector<FImportDiagnostic> Diagnostics;
-		std::string Message;
-
-		explicit operator bool() const { return bSucceeded; }
-	};
 	struct FAssetImportPreview
 	{
 		bool bSucceeded = false;
@@ -100,37 +87,9 @@ namespace Durin::AssetForge::Builtins
 	};
 
 
-	enum class EAssetImportPhase : uint8
-	{
-		Reading, Ready, Building, Preparing, Compiling, Applying, Saving, Finishing, Completed
-	};
-	struct FAssetImportProgress
-	{
-		EAssetImportPhase Phase = EAssetImportPhase::Reading;
-		std::string Activity;
-		size_t Completed = 0;
-		size_t Total = 0;
-		bool bCancellationRequested = false;
-	};
-
-	// Owner-thread progress and cancellation. An observer never drives the operation.
-	class FSceneImportStatus
-	{
-	public:
-		auto GetProgress() const -> const FAssetImportProgress& { return Progress; }
-		auto GetResult() const -> const FAssetImportResult& { return Result; }
-		auto Cancel() -> void { bCanceled.store(true); Progress.bCancellationRequested = true; }
-		auto IsCanceled() const -> bool { return bCanceled.load(); }
-	protected:
-		friend struct FSceneImportState;
-		std::atomic<bool> bCanceled = false;
-		FAssetImportProgress Progress;
-		FAssetImportResult Result;
-	};
-
 	struct FPreparedSceneImport;
 	struct FScenePreviewState;
-	class FSceneImportPreview final : public FSceneImportStatus
+	class FSceneImportPreview final : public FAssetImportStatus
 	{
 	public:
 		ASSETFORGEBUILTINS_API FSceneImportPreview(std::string SourceFile,

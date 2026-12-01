@@ -30,6 +30,7 @@ namespace Durin::AssetToolsPrivate
 		auto Shutdown() -> void;
 
 	private:
+		static auto WaitForCompletion(DAssetImportTask& Task, const FImportResult& Run) -> void;
 		struct FAdapter
 		{
 			uint64 Id;

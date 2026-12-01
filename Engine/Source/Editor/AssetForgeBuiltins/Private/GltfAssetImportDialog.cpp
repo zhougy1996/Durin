@@ -1,5 +1,5 @@
-#include "AssetForge/Builtins/SceneImportOptions.h"
-#include "DObject/ObjectLifecycle.h"
+#include "AssetImportTask.h"
+#include "DObject/StrongObjectPtr.h"
 #include "DObject/Package.h"
 #include "AssetTools/IAssetTools.h"
 #include "DObject/DObjectGlobals.h"
@@ -25,19 +25,17 @@ namespace Durin
 	FGltfAssetImportDialog::~FGltfAssetImportDialog() { ResetSession(); }
 	auto FGltfAssetImportDialog::ResetSession() -> void
 	{
-		if (Task) Task->OnDone({});
+		if (Execution) Execution->OnDone({});
 		bCompletionPending = false;
 		Session.reset();
 		Execution.reset();
-		if (Task && Task->IsAsyncImportComplete()) MarkAsGarbage(Task.Get());
-		Task.Reset();
 	}
 
 	auto FGltfAssetImportDialog::Open(std::string_view InDestinationDirectory) -> void
 	{
-		if (Execution && (!Task->IsAsyncImportComplete() || bCompletionPending)) return;
-		if (Session && Session->GetProgress().Phase != AssetForge::Builtins::EAssetImportPhase::Ready
-			&& Session->GetProgress().Phase != AssetForge::Builtins::EAssetImportPhase::Completed) return;
+		if (Execution && (!Execution->IsDone() || bCompletionPending)) return;
+		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Ready
+			&& Session->GetProgress().Phase != EAssetImportPhase::Completed) return;
 		ResetSession();
 
 		SourcePathBuffer.fill(0);
@@ -55,13 +53,12 @@ namespace Durin
 
 	auto FGltfAssetImportDialog::Draw(bool bAllowAssetMutation) -> void
 	{
-		using AssetForge::Builtins::EAssetImportPhase;
 		if (Session && Session->GetProgress().Phase != EAssetImportPhase::Completed)
 		{
 			Session->Tick();
 			if (Session->GetProgress().Phase == EAssetImportPhase::Completed) bCompletionPending = true;
 		}
-		auto* Status = Execution ? Execution.get() : static_cast<AssetForge::Builtins::FSceneImportStatus*>(Session.get());
+		auto* Status = Execution ? Execution.get() : static_cast<FAssetImportStatus*>(Session.get());
 		ModalState.OpenPopupIfRequested("Import glTF Assets");
 		const MonaImGui::FUIStyleMetrics Metrics = MonaImGui::GetUIStyleMetrics();
 		ImGui::SetNextWindowSize(ImVec2(Metrics.WidePopupWidth, std::min(MonaImGui::ScaleUI(780), ImGui::GetMainViewport()->WorkSize.y * 0.85f)), ImGuiCond_Appearing);
@@ -72,7 +69,7 @@ namespace Durin
 		if (std::exchange(bCompletionPending, false))
 		{
 
-			const auto& Result = Status->GetResult();
+			const auto& Result = Status->GetReport();
 			if (!Result.ImportedPackages.empty()) Callbacks.NotifyImportedDirectory(DestinationDirectory.GetPath());
 			if (!Result)
 				SetError(Result.ImportedPackages.empty() ? Result.Message
@@ -80,7 +77,7 @@ namespace Durin
 		}
 		if (bCompleted)
 		{
-			const auto& Result = Status->GetResult();
+			const auto& Result = Status->GetReport();
 			ImGui::SeparatorText(Result ? "Import completed" : "Import stopped");
 			ImGui::TextWrapped("%s", Result.Message.c_str());
 			for (const auto& Diagnostic : Result.Diagnostics) ImGui::TextWrapped("%s", Diagnostic.Message.c_str());
@@ -88,7 +85,7 @@ namespace Durin
 			for (const auto& Output : Result.Outputs)
 			{
 				ImGui::TextWrapped("%s: %s", States[static_cast<size_t>(Output.State)], Output.AssetPath.ToString().c_str());
-				if (Output.State == AssetForge::EImportOutputState::Imported || Output.State == AssetForge::EImportOutputState::Preserved)
+				if (Output.State == EImportOutputState::Imported || Output.State == EImportOutputState::Preserved)
 				{
 					ImGui::PushID(Output.StableIdentity.c_str());
 					if (ImGui::SmallButton("Show asset")) Callbacks.NotifyAssetCreated(Output.AssetPath.ToString());
@@ -260,18 +257,18 @@ namespace Durin
 			return false;
 		}
 		const FPackagePath& OutputDirectory = DestinationValidation.DirectoryPath;
-		Task = NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 		Task->bAsync = true;
 		if (!Session || !Session->ConfigureTask(*Task, OutputDirectory, MaterialOptions)) return false;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-		Execution = Cast<AssetForge::Builtins::DSceneImportOptions>(Task->Options.Get())->GetExecution();
+		Execution = Task->GetImportResult();
 		if (!Execution)
 		{
 			SetError("The scene import task was not accepted.");
 			return false;
 		}
 		Session.reset();
-		Task->OnDone([this](const DAssetImportTask&) { bCompletionPending = true; });
+		Execution->OnDone([this](const FImportResult&) { bCompletionPending = true; });
 		return true;
 	}
 

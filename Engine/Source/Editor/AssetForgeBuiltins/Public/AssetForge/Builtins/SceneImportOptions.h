@@ -16,11 +16,9 @@ namespace Durin::AssetForge::Builtins
 		FStaticMeshImportSettings MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 		FAssetImportOptions Assets;
 		FSceneMaterialImportOptions Materials;
-		auto GetExecution() const -> std::shared_ptr<FSceneImportStatus> { return Execution; }
 	private:
 		friend class FSceneImportPreview;
 		friend struct FSceneImportState;
 		std::shared_ptr<const FPreparedSceneImport> Prepared;
-		std::shared_ptr<FSceneImportStatus> Execution;
 	};
 }

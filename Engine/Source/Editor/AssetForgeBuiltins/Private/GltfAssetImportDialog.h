@@ -1,8 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AssetImportTask.h"
-#include "DObject/StrongObjectPtr.h"
 
 #include "Import/ImportDialogSupport.h"
 #include "Import/MeshCoordinateImportModel.h"
@@ -45,8 +43,7 @@ namespace Durin
 		std::array<char, 128> ParentSearch{};
 		bool bPreviewDirty = true;
 		std::unique_ptr<AssetForge::Builtins::FSceneImportPreview> Session;
-		std::shared_ptr<AssetForge::Builtins::FSceneImportStatus> Execution;
-		TStrongObjectPtr<DAssetImportTask> Task;
+		std::shared_ptr<FImportResult> Execution;
 		bool bCompletionPending = false;
 	};
 } // namespace Durin

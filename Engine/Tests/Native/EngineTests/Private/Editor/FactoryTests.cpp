@@ -2073,14 +2073,13 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	public:
 		int Ticks = 0;
 		std::function<void()> Callback;
-		auto Advance() -> bool override
+		auto Advance(const FOnComplete& OnComplete) -> void override
 		{
 			++Ticks;
 			if (auto Call = std::exchange(Callback, {})) Call();
-			return Ticks >= 3;
+			if (Status->IsCanceled() || Ticks >= 3)
+				OnComplete(FAssetImportReport{.bSucceeded = !Status->IsCanceled(), .Message = "Test adapter finished"}, {});
 		}
-		auto TakeImportedObjects() -> std::vector<TStrongObjectPtr<DObject>> override { return {}; }
-		auto Cancel() -> void override { Ticks = 3; }
 	};
 	TStrongObjectPtr<DEditorEngine> Host;
 	if (!GEditor)
@@ -2098,20 +2097,38 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	ASSERT_NE(First.Get(), Peer.Get());
 	EXPECT_NE(First->GetFName(), Peer->GetFName());
 	First->Filename = "first.tasklanetest"; Peer->Filename = "peer.tasklanetest";
-	First->bAsync = Peer->bAsync = true;
-	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Peer.Get()});
-	ASSERT_EQ(Operations.size(), 2u);
+	TStrongObjectPtr<DAssetImportTask> Unrelated(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	Unrelated->Filename = "unrelated.tasklanetest";
+	First->bAsync = Peer->bAsync = Unrelated->bAsync = true;
+	IAssetTools::Get().ImportAssetTasks(std::array{First.Get(), Peer.Get(), Unrelated.Get()});
+	ASSERT_EQ(Operations.size(), 3u);
+	int UnrelatedNotifications = 0;
+	Unrelated->OnDone([&](const DAssetImportTask& Done) {
+		const auto Run = Done.GetImportResult();
+		EXPECT_TRUE(Run->IsDone());
+		EXPECT_TRUE(Run->GetReport());
+		EXPECT_EQ(Run->GetReport().Message, "Test adapter finished");
+		EXPECT_TRUE(Run->GetImportedObjects().empty());
+		++UnrelatedNotifications;
+	});
 	Operations.front()->Callback = [&] {
 		(void)Peer->GetObjects();
 		EXPECT_TRUE(Peer->IsAsyncImportComplete());
+		EXPECT_EQ(Operations[2]->Ticks, 1);
+		EXPECT_EQ(UnrelatedNotifications, 0);
 		MarkAsGarbage(Peer.Get()); Peer.Reset();
 	};
 	FTickableEditorObject::TickObjects(*GEditor, 0.f);
 	EXPECT_FALSE(Peer);
 	EXPECT_EQ(Operations.front()->Ticks, 2);
-	EXPECT_EQ(Operations.back()->Ticks, 3);
+	EXPECT_EQ(Operations[1]->Ticks, 3);
 	EXPECT_TRUE(First->GetObjects().empty());
 	EXPECT_TRUE(First->IsAsyncImportComplete());
+	EXPECT_EQ(Operations[2]->Ticks, 2);
+	EXPECT_FALSE(Unrelated->IsAsyncImportComplete());
+	EXPECT_EQ(UnrelatedNotifications, 0);
+	(void)Unrelated->GetObjects();
+	EXPECT_EQ(UnrelatedNotifications, 1);
 }
 
 TEST(DAssetImportTaskTests, SkipsNullContinuesFailuresAndClearsCompletedResultsOnResubmission)

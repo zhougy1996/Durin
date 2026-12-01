@@ -48,6 +48,17 @@ namespace Durin::AssetToolsPrivate
 		BrowserSync = {};
 	}
 
+	auto FAssetImportManager::WaitForCompletion(DAssetImportTask& Task, const FImportResult& Run) -> void
+	{
+		check(IsInGameThread());
+		const TStrongObjectPtr<DAssetImportTask> Owner(&Task);
+		while (!Run.IsDone())
+		{
+			FAssetImportTaskAccess::Tick(Task, true);
+			if (!Run.IsDone()) std::this_thread::yield();
+		}
+	}
+
 	auto FAssetImportManager::Tick() -> void
 	{
 		const auto Snapshot = ActiveImports;
@@ -135,9 +146,11 @@ namespace Durin::AssetToolsPrivate
 				struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Candidates.front()->Dispatches};
 				auto AsyncResult = Candidates.front()->Create(*Inputs);
 				if (!AsyncResult) continue;
-				FAssetImportTaskAccess::Attach(*Task, std::move(AsyncResult), [this, Task] {
-					std::erase_if(ActiveImports, [Task](const auto& Active) { return Active.Task.Get() == Task; });
-				});
+				FAssetImportTaskAccess::Attach(*Task, std::move(AsyncResult),
+					[Task](const FImportResult& Run) { WaitForCompletion(*Task, Run); },
+					[this, Task] {
+						std::erase_if(ActiveImports, [Task](const auto& Active) { return Active.Task.Get() == Task; });
+					});
 				ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs});
 				FAssetImportTaskAccess::Tick(*Task);
 				if (!Inputs->bAsync) (void)Task->GetObjects();

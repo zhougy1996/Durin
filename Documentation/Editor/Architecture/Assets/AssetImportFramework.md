@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-12-01
+Last reviewed: 2026-12-02
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -160,8 +160,7 @@ Standalone factory execution is synchronous, including when `bAsync` is true;
 completion describes authored object publication, independently of family DDC
 compilation. Registered scene adapters may defer capture, build, publication and
 optional saving. `IsAsyncImportComplete` only reads completion; it neither waits
-nor advances work. Editor ticks advance accepted tasks. `GetObjects` drives the
-same operation to completion on the owner thread and waits for real outputs.
+nor advances work. Editor ticks advance accepted tasks. A pending `GetObjects` delegates to the import manager, which advances that submission alone on the owner thread until its outputs are ready.
 Reading results from the same task's execution callback is a reentrant wait error.
 A completed task retains successful live objects and their exact object paths,
 including outputs surviving partial save failure. `bSave` selects ordinary saving
@@ -184,13 +183,12 @@ Provider retirement removes admission, cancels and drains its tasks, then releas
 provider callbacks. The execution bridge `FAssetImportTaskAccess` is private to
 DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
 synchronous factory outputs and deferred adapter outputs; AssetTools does not
-write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. Once it reports completion, `TakeImportedObjects()` transfers strong references to the outputs. Scene task execution exposes its own progress, cancellation and result through the accepted options.
+write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. On its final step the adapter calls the supplied completion callback once with the report and strong references to its published objects. DurinEd notifies observers after the adapter returns, when both values are available on the per-run handle. Scene callers use `GetImportResult()` for progress, cancellation, objects and the final report.
 
 Internal file-list and UI owners retire their completed temporary task objects
 through the ordinary object lifecycle after handing outputs to their next owner.
 Those tasks no longer act as live referencers while awaiting GC, so they do not
-block later unload or deletion. A user-held task continues to retain its results
-until reuse or collection. A departing scene host releases its observation. AssetTools retains a running task through completion. There is no public
+block later unload or deletion. A user-held task retains its results until reuse or retirement. An external run handle independently retains its imported objects until released. A departing scene host releases its observation. AssetTools retains a running task through completion. There is no public
 result-release method or separate scoped task type.
 Task completion storage and managed references belong to
 DurinEd, which has no dependency on AssetTools or AssetForgeBuiltins. A task's
@@ -343,7 +341,7 @@ material-only views read `Materials` from that same result. `ConfigureTask` atta
 the prepared snapshot to task options; it does not execute an import. Contradictory
 mesh/selection settings on an attached snapshot reject and require refreshed
 preview configuration rather than silently ignoring the new settings. Each configured task retains its source selection independently of later preview edits or destruction. Submission captures its destination and material options. The registered
-adapter consumes the snapshot and revalidates output policy before building.
+adapter reads the snapshot and revalidates output policy before building.
 Product construction uses the captured bytes and hashes. Preparing a fresh preview captures later source edits. Publication rejects destination occupancy and mapped-material revision changes
 rather than accepting a different occupant. Existing standalone ownership,
 compilation and ordinary package save boundaries remain in force.
@@ -356,8 +354,7 @@ peer graph before optional saving. Saving does not change output import states.
 Both preview configuration and task scene dispatch default to split outputs.
 Combined imports explicitly pass `FAssetImportOptions` with
 `MeshMode = EAssetImportMeshMode::Combined` and use the `scene:mesh:combined`
-output identity. Public declarations live in `AssetImport.h` and
-`AssetImportTypes.h`; there are no alternate scene import entrypoints or aliases.
+output identity. Scene configuration lives in `AssetImport.h`. DurinEd owns the shared output types and per-submission results in `Import/AssetImportTypes.h` and `Import/AssetImportResults.h`.
 
 ## Scene Import
 
@@ -434,7 +431,7 @@ texture preparation still reuse their family build adapters below that
 publication boundary. Engine exposes no generic `CreateAsset` materialization
 seam.
 
-The feature progress view exposes `FAssetImportResult` diagnostics and output
+The feature progress view exposes `FAssetImportReport` diagnostics and output
 summaries; these planned identities do not prove saving. Task `GetObjects` and
 `ImportedObjectPaths` contain actual published outputs, excluding existing material
 mappings that were used without modification. `bSave` is false by default: ordinary

@@ -42,8 +42,8 @@ namespace Durin::Testing
 		~FSceneTaskHarness() { Preview.reset(); ReleaseTask(); }
 		auto Tick() -> void { TickHost.Tick(); if (Preview) Preview->Tick(); }
 		auto Cancel() -> void { Status().Cancel(); }
-		auto GetProgress() const -> const AssetForge::Builtins::FAssetImportProgress& { return Status().GetProgress(); }
-		auto GetResult() const -> const AssetForge::Builtins::FAssetImportResult& { return Status().GetResult(); }
+		auto GetProgress() const -> const FAssetImportProgress& { return Status().GetProgress(); }
+		auto GetReport() const -> const FAssetImportReport& { return Status().GetReport(); }
 		auto GetSourceMeshes() const { return Preview->GetSourceMeshes(); }
 		auto GetSourceScenes() const { return Preview->GetSourceScenes(); }
 		auto SetOptions(AssetForge::Builtins::FAssetImportOptions Options) -> bool { bLastPreviewValid = false; return Preview->SetOptions(std::move(Options)); }
@@ -58,19 +58,19 @@ namespace Durin::Testing
 			if (!Preview->ConfigureTask(*Task, Path, std::move(Options))) return false;
 			Task->bAsync = true; Task->bSave = Save.has_value(); Task->bAutomated = true;
 			IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-			Execution = Cast<AssetForge::Builtins::DSceneImportOptions>(Task->Options.Get())->GetExecution();
+			Execution = Task->GetImportResult();
 			if (Execution) Preview.reset();
 			return Execution != nullptr;
 		}
 		auto ReleaseTask() -> void { if (Task && Task->IsAsyncImportComplete()) MarkAsGarbage(Task.Get()); Task.Reset(); }
 		auto GetTask() const -> DAssetImportTask* { return Task.Get(); }
 	private:
-		auto Status() const -> AssetForge::Builtins::FSceneImportStatus&
+		auto Status() const -> FAssetImportStatus&
 		{
 			if (Execution) return *Execution;
 			return *Preview;
 		}
-		std::shared_ptr<AssetForge::Builtins::FSceneImportStatus> Execution;
+		std::shared_ptr<FImportResult> Execution;
 		FSceneImportTickHost TickHost;
 		bool bLastPreviewValid = false;
 		TStrongObjectPtr<DAssetImportTask> Task;
@@ -81,19 +81,19 @@ namespace Durin::Testing
 		const AssetForge::Builtins::FAssetImportOptions& Options = {},
 		const AssetForge::Builtins::FSceneMaterialImportOptions& Materials = {},
 		const std::function<bool()>& Cancellation = {}, const std::optional<FAssetPackageSaveArgs>& Save = std::nullopt)
-		-> AssetForge::Builtins::FAssetImportResult
+		-> FAssetImportReport
 	{
 		FSceneTaskHarness Host(std::string(Source), Destination, Settings, Options);
 		bool Submitted = false, Canceled = false;
-		while (Host.GetProgress().Phase != AssetForge::Builtins::EAssetImportPhase::Completed)
+		while (Host.GetProgress().Phase != EAssetImportPhase::Completed)
 		{
 			PumpGameThreadDeferredWork(); FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 			if (!Canceled && Cancellation && Cancellation()) { Canceled = true; Host.Cancel(); }
 			Host.Tick();
-			if (!Submitted && Host.GetProgress().Phase == AssetForge::Builtins::EAssetImportPhase::Ready)
+			if (!Submitted && Host.GetProgress().Phase == EAssetImportPhase::Ready)
 			{ Submitted = Host.BeginImport(Destination, Materials, Save, false); if (!Submitted) Host.Cancel(); }
 			std::this_thread::yield();
 		}
-		return Host.GetResult();
+		return Host.GetReport();
 	}
 }
