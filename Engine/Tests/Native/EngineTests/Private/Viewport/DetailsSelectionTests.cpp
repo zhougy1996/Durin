@@ -1,4 +1,5 @@
 #include "Panels/DetailsPanelTargeting.h"
+#include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "DObject/Package.h"
 
@@ -78,27 +79,28 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 		Actor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
 	ASSERT_NE(RootComponent, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	Context.SelectComponent(RootComponent);
-	Context.SetSelectedActors({Actor}, Actor);
+	Context.GetMutableSelectionSet().SelectComponent(RootComponent);
+	Context.GetMutableSelectionSet().SetSelectedActors({Actor}, Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	Context.SelectComponent(RootComponent);
-	Context.ToggleActorSelection(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(RootComponent);
+	Context.GetMutableSelectionSet().ToggleActorSelection(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	Context.ToggleActorSelection(Actor);
+	Context.GetMutableSelectionSet().ToggleActorSelection(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	Context.SelectComponent(RootComponent);
+	Context.GetMutableSelectionSet().SelectComponent(RootComponent);
 	EXPECT_EQ(Context.GetSelectedComponent(), RootComponent);
-	Context.SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
-	Context.SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
 
 	auto* RootlessActor = Level->SpawnActor<Durin::AActor>("RootlessSelectedActor");
 	ASSERT_NE(RootlessActor, nullptr);
-	Context.SelectActor(RootlessActor);
+	Context.GetMutableSelectionSet().SelectActor(RootlessActor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
 }
 
@@ -114,14 +116,15 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 	auto* Component = Actor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "SelectedComponent");
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	const Durin::LevelEditor::FEditorSubElementSelection Element{Durin::LevelEditor::EEditorSubElementKind::Point, 3};
 	Context.ElementSelection.Select(Component, Element);
 	EXPECT_EQ(Context.GetSelectedComponent(), Component);
 	EXPECT_EQ(Context.ElementSelection.GetPrimary(), Element);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Component));
-	Context.Synchronize(World);
+	Document.Synchronize(World);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
 	EXPECT_FALSE(Context.ElementSelection.GetPrimary().IsValid());
 }
@@ -138,19 +141,58 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	auto* C = Level->SpawnActor<Durin::AActor>("C");
 	ASSERT_TRUE(A && B && C);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FWorldOutlinerRangeSelection Outliner(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Durin::LevelEditor::FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
 	const auto& Selection = Context.GetSelectionSet();
-	Context.Synchronize(World);
-	Context.SelectActor(A);
-	Context.ToggleActorSelection(B);
-	Context.ToggleActorSelection(B);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(A);
+	Context.GetMutableSelectionSet().ToggleActorSelection(B);
+	Context.GetMutableSelectionSet().ToggleActorSelection(B);
 	ASSERT_EQ(Selection.GetPrimarySelectedActor(), A);
 	Outliner.SelectRange(C, {A, B, C});
 	ASSERT_EQ(Selection.GetSelectedActors().size(), 2u);
 	EXPECT_EQ(Selection.GetSelectedActors()[0].Get(), B);
 	EXPECT_EQ(Selection.GetSelectedActors()[1].Get(), C);
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
-	Context.Synchronize(nullptr);
+	Document.Synchronize(nullptr);
 	EXPECT_TRUE(Selection.GetSelectedActors().empty());
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);
+}
+
+TEST(FLevelDocumentStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBothDirections)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	FLevelDocumentState Document(Context);
+	auto* Level = Editor.GetWorld()->InitializePersistentLevel();
+	ASSERT_NE(Level, nullptr);
+	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	Document.SynchronizeActiveWorld();
+	ASSERT_EQ(Context.GetLevel(), Level);
+	EXPECT_FALSE(Context.IsReadOnly());
+	auto* Actor = Level->SpawnActor<AActor>("DocumentSelectionActor");
+	ASSERT_NE(Actor, nullptr);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	std::string Error;
+	ASSERT_TRUE(Context.EditorHost->StartPlaySession(Level, &Error)) << Error;
+	Document.SynchronizeActiveWorld();
+	auto* PlayWorld = Context.EditorHost->GetPlayWorld();
+	ASSERT_NE(PlayWorld, nullptr);
+	EXPECT_EQ(Context.GetWorld(), PlayWorld);
+	EXPECT_EQ(Context.GetLevel(), PlayWorld->GetCurrentLevel());
+	EXPECT_TRUE(Context.IsReadOnly());
+	EXPECT_TRUE(Context.GetSelectedActors().empty());
+	auto* PlayActor = PlayWorld->FindActorByName(Actor->GetFName());
+	ASSERT_NE(PlayActor, nullptr);
+	Context.GetMutableSelectionSet().SelectActor(PlayActor);
+	ASSERT_EQ(Context.GetPrimarySelectedActor(), PlayActor);
+	Context.EditorHost->StopPlaySession();
+	Document.SynchronizeActiveWorld();
+	EXPECT_EQ(Context.GetWorld(), Editor.GetWorld());
+	EXPECT_EQ(Context.GetLevel(), Level);
+	EXPECT_FALSE(Context.IsReadOnly());
+	EXPECT_TRUE(Context.GetSelectedActors().empty());
 }

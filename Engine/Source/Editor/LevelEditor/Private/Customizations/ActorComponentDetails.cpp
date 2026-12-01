@@ -98,7 +98,7 @@ namespace Durin::LevelEditor
 		return std::make_shared<FStaticMeshActorDetailsCustomization>();
 	}
 
-	auto BuildActorComponentDetails(FLevelEditorContext& Context, AActor* Actor,
+	auto BuildActorComponentDetails(ILevelEditor& Editor, AActor* Actor,
 		FDetailLayoutBuilder& Builder, std::string_view SearchText) -> void
 	{
 		if (!Actor) return;
@@ -136,7 +136,7 @@ namespace Durin::LevelEditor
 			const std::string Label = Component->GetName();
 			const std::string TypeName = Component->GetClass()->GetQualifiedName().ToString();
 			const bool bMatchesComponent = !SearchText.empty() && StringUtils::ContainsInsensitive(Label + " " + TypeName, SearchText);
-			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Context, bMatchesComponent ? std::string_view{} : SearchText);
+			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Editor, bMatchesComponent ? std::string_view{} : SearchText);
 			ComponentBuilder->ApplyRegisteredCustomizations(Component);
 			if (Component == Root)
 				for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})

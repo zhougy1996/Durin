@@ -32,9 +32,9 @@ namespace Durin::LevelEditor
 	{
 		if (OutError) OutError->clear();
 		if (Moves.empty()) return true;
-		if (Context.Level && Context.Level->GetPackage())
+		if (Context.GetLevel() && Context.GetLevel()->GetPackage())
 		{
-			if (std::ranges::any_of(Moves, [this](const FEditorAssetMove& Move) { return Move.Asset.Get() == Context.Level->GetWorld(); }))
+			if (std::ranges::any_of(Moves, [this](const FEditorAssetMove& Move) { return Move.Asset.Get() == Context.GetLevel()->GetWorld(); }))
 				WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
 		}
 
@@ -56,7 +56,7 @@ namespace Durin::LevelEditor
 
 	auto FEditorAssetMoveCoordinator::OnAssetRenamed(const FAssetData& Asset, const FSoftObjectPath& Old) -> void
 	{
-		if (!Context.Level || !Context.Level->GetWorld() || Asset.AssetPath.ToString() != Context.Level->GetWorld()->GetObjectPath()) return;
+		if (!Context.GetLevel() || !Context.GetLevel()->GetWorld() || Asset.AssetPath.ToString() != Context.GetLevel()->GetWorld()->GetObjectPath()) return;
 		WorkspaceSettings.MoveViewportState(Old.GetPackagePath().ToString(), Asset.AssetPath.GetPackagePath().ToString());
 		if (!WorkspaceSettings.Save(&SceneViewportPanel)) DURIN_WARN_CATEGORY("LevelEditor", "Could not persist viewport state after asset rename.");
 	}

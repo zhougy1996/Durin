@@ -34,12 +34,12 @@ namespace Durin::LevelEditor
 		return It == Entries.end() ? nullptr : &It->Descriptor;
 	}
 
-	auto FLevelViewportEditModeRegistry::GetAvailable(const FLevelEditorContext& Context) const -> std::vector<const FLevelViewportEditModeDescriptor*>
+	auto FLevelViewportEditModeRegistry::GetAvailable(const ILevelEditor& Editor) const -> std::vector<const FLevelViewportEditModeDescriptor*>
 	{
 		std::vector<const FLevelViewportEditModeDescriptor*> Result;
 		for (const FEntry& Entry : Entries)
 		{
-			if (!Entry.Descriptor.CanActivate || Entry.Descriptor.CanActivate(Context))
+			if (!Entry.Descriptor.CanActivate || Entry.Descriptor.CanActivate(Editor))
 				Result.push_back(&Entry.Descriptor);
 		}
 		std::ranges::sort(Result, [](const auto* A, const auto* B) { return A->Priority > B->Priority; });
@@ -56,57 +56,57 @@ namespace Durin::LevelEditor
 		catch (const std::exception& Error) { DURIN_ERROR("Editor mode shutdown failed: {}", Error.what()); }
 	}
 
-	auto FEditorModeTools::Activate(std::string_view Id, FLevelEditorContext& Context) -> bool
+	auto FEditorModeTools::Activate(std::string_view Id, ILevelEditor& Editor) -> bool
 	{
 		const FLevelViewportEditModeDescriptor* Descriptor =
 			FLevelViewportEditModeRegistry::Get().Find(Id);
 		if (!Descriptor) return false;
-		if (Descriptor->CanActivate && !Descriptor->CanActivate(Context)) return false;
+		if (Descriptor->CanActivate && !Descriptor->CanActivate(Editor)) return false;
 		if (ActiveId == Id && ActiveMode) return true;
 		if (ActiveMode)
 		{
-			ActiveMode->Exit(Context, false);
+			ActiveMode->Exit(Editor, false);
 		}
 		ActiveMode = Descriptor->Factory();
 		if (!ActiveMode) { ActiveId.clear(); return false; }
 		ActiveId = Descriptor->Id;
-		LastContext = &Context;
-		ActiveMode->Enter(Context);
+		LastEditor = &Editor;
+		ActiveMode->Enter(Editor);
 		return true;
 	}
 
-	auto FEditorModeTools::Synchronize(FLevelEditorContext& Context) -> void
+	auto FEditorModeTools::Synchronize(ILevelEditor& Editor) -> void
 	{
-		LastContext = &Context;
+		LastEditor = &Editor;
 		const FLevelViewportEditModeDescriptor* Active =
 			FLevelViewportEditModeRegistry::Get().Find(ActiveId);
 
 		if (ActiveMode && (!Active
-			|| (Active->CanActivate && !Active->CanActivate(Context))))
+			|| (Active->CanActivate && !Active->CanActivate(Editor))))
 		{
-			ActiveMode->Exit(Context, true);
+			ActiveMode->Exit(Editor, true);
 			ActiveMode.reset();
 			ActiveId.clear();
 		}
-		if (!ActiveMode) Activate("Select", Context);
+		if (!ActiveMode) Activate("Select", Editor);
 	}
 
-	auto FEditorModeTools::Tick(FLevelEditorContext& Context, FLevelEditorViewportClient& Client, const FSceneView& View,
+	auto FEditorModeTools::Tick(ILevelEditor& Editor, FLevelEditorViewportClient& Client, const FSceneView& View,
 		FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
 	{
-		Synchronize(Context);
+		Synchronize(Editor);
 		if (!ActiveMode) return false;
-		const bool bHandled = ActiveMode->Tick(Context, Client, View, Input, Transactions);
-		if (ActiveMode && ActiveMode->ShouldExit()) Activate("Select", Context);
+		const bool bHandled = ActiveMode->Tick(Editor, Client, View, Input, Transactions);
+		if (ActiveMode && ActiveMode->ShouldExit()) Activate("Select", Editor);
 		return bHandled;
 	}
 
-	auto FEditorModeTools::DeactivateAllModes(FLevelEditorContext* Context) -> void
+	auto FEditorModeTools::DeactivateAllModes(ILevelEditor* Editor) -> void
 	{
-		if (ActiveMode && (Context || LastContext)) ActiveMode->Exit(Context ? *Context : *LastContext, true);
+		if (ActiveMode && (Editor || LastEditor)) ActiveMode->Exit(Editor ? *Editor : *LastEditor, true);
 		ActiveMode.reset();
 		ActiveId.clear();
-		LastContext = nullptr;
+		LastEditor = nullptr;
 	}
 } // namespace Durin::LevelEditor
 

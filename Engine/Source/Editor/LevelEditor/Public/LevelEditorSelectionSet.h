@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "DObject/ObjectPtr.h"
+#include "Delegates/Delegate.h"
+#include "LevelEditorAPI.h"
 
 namespace Durin
 {
@@ -23,15 +25,26 @@ namespace Durin::LevelEditor
 			return Actor && std::ranges::contains(SelectedActors, Actor, [](const auto& Entry) { return Entry.Get(); });
 		}
 
+		LEVELEDITOR_API auto CanSelectActor(const AActor* Actor) const -> bool;
+		LEVELEDITOR_API auto SelectActor(AActor* Actor) -> void;
+		LEVELEDITOR_API auto ToggleActorSelection(AActor* Actor) -> void;
+		LEVELEDITOR_API auto SetSelectedActors(const std::vector<AActor*>& Actors, AActor* PrimaryActor = nullptr) -> void;
+		LEVELEDITOR_API auto ClearSelection() -> void;
+		LEVELEDITOR_API auto SelectComponent(DActorComponent* Component) -> void;
+
+		// Reports the actor acted on, including a toggled-off actor. Clear reports nullptr.
+		TMulticastDelegate<void(AActor*)> OnActorSelectionApplied;
+
+		FLevelEditorSelectionSet(const FLevelEditorSelectionSet&) = delete;
+		auto operator=(const FLevelEditorSelectionSet&) -> FLevelEditorSelectionSet& = delete;
+
 	private:
 		friend struct FLevelEditorContext;
-		auto Synchronize(DWorld* World) -> void;
-		auto SetSelectedActors(DWorld* World, const std::vector<AActor*>& Actors, AActor* Primary) -> void;
-		auto SelectActor(DWorld* World, AActor* Actor) -> void;
-		auto ToggleActorSelection(AActor* Actor) -> void;
-		auto SelectComponent(DActorComponent* Component) -> void;
-		auto Clear() -> void;
-
+		FLevelEditorSelectionSet(std::function<DWorld*()> InResolveWorld, std::function<void()> InClearElements)
+			: ResolveWorld(std::move(InResolveWorld)), ClearElements(std::move(InClearElements)) {}
+		auto Synchronize() -> void;
+		std::function<DWorld*()> ResolveWorld;
+		std::function<void()> ClearElements;
 		std::vector<TObjectPtr<AActor>> SelectedActors;
 		TObjectPtr<AActor> PrimarySelectedActor;
 		TObjectPtr<DActorComponent> SelectedComponent;

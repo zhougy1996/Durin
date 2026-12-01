@@ -17,7 +17,6 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	struct FLevelEditorContext;
 
 	enum class ETransformGizmoCapability : uint8
 	{

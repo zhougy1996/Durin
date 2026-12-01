@@ -31,6 +31,7 @@ namespace Durin::LevelEditor
 		std::function<void(std::string)> InReportError
 	)
 		: Context(InContext)
+		, Document(InContext)
 		, WorkspaceSettings(InWorkspaceSettings)
 		, SceneViewportPanel(InSceneViewportPanel)
 		, AssetMoveCoordinator(InAssetMoveCoordinator)
@@ -45,7 +46,7 @@ namespace Durin::LevelEditor
 				WorkspaceSettings.Save(&SceneViewportPanel);
 				if (!SceneViewportPanel.PrepareForLevelChange(Context))
 					throw std::runtime_error("Unable to release viewport edits before world teardown.");
-				Context.Synchronize(nullptr);
+				Document.Synchronize(nullptr);
 				SceneViewportPanel.RestoreCameraState(nullptr, nullptr);
 			}
 			else ActivateCurrentLevel();
@@ -245,7 +246,7 @@ namespace Durin::LevelEditor
 		auto* Level = World ? World->GetCurrentLevel() : nullptr;
 		auto* Package = Level ? Level->GetPackage() : nullptr;
 		if (Package && DocumentPackage.Get() != Package) FAssetEditorSession::Activate(Package);
-		Context.Synchronize(World);
+		Document.Synchronize(World);
 		WorkspaceSettings.RestoreViewportState(Level, SceneViewportPanel);
 		DocumentPackage = Package;
 		SceneViewportPanel.RequestInitialPresentation();
@@ -307,12 +308,12 @@ namespace Durin::LevelEditor
 			SetError("Renaming requires an idle document with no unfinished edit or recovery.");
 			return false;
 		}
-		if (!Context.Level)
+		if (!Context.GetLevel())
 		{
 			SetError("No level is open.");
 			return false;
 		}
-		DPackage* Package = Context.Level->GetPackage();
+		DPackage* Package = Context.GetLevel()->GetPackage();
 		if (!Package || !Package->IsAssetPackage())
 		{
 			SetError("Transient levels cannot be renamed as assets.");
@@ -362,7 +363,7 @@ namespace Durin::LevelEditor
 		WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
 		WorkspaceSettings.Save(&SceneViewportPanel);
 		if (!SceneViewportPanel.PrepareForLevelChange(Context)) return false;
-		Context.Synchronize(nullptr);
+		Document.Synchronize(nullptr);
 		SceneViewportPanel.RestoreCameraState(nullptr, nullptr);
 		DocumentPackage.Reset();
 		return true;

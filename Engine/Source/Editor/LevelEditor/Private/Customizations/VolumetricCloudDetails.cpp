@@ -8,7 +8,7 @@
 #include "Engine/Level.h"
 #include "LevelEditorCustomizations.h"
 #include "MonaImGui.h"
-#include "Workspace/LevelEditorContext.h"
+#include "ILevelEditor.h"
 
 namespace Durin::LevelEditor
 {
@@ -71,7 +71,7 @@ namespace Durin::LevelEditor
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				DObject* Object = Builder.GetObject();
-				auto& EditorContext = GetLevelDetailHostContext(Builder).Context;
+				auto& Editor = GetLevelDetailHostContext(Builder).Editor;
 				auto* Component = Cast<DVolumetricCloudComponent>(Object);
 				if (!Component) return;
 				if (FProperty* Eligibility = Component->GetClass()->FindPropertyByName(
@@ -79,7 +79,7 @@ namespace Durin::LevelEditor
 
 				Builder.EditCategory("Diagnostics").AddCustomRow(
 					"Volumetric Cloud Active Ignored Ineligible Eligibility Status",
-					[Component, Level = EditorContext.Level](
+					[Component, Level = Editor.GetLevel()](
 						FPropertyView&,
 						const FPropertyViewContext&) {
 						Component->RefreshEligibilityDiagnostic();

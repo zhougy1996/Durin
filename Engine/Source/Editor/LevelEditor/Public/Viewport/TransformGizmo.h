@@ -20,7 +20,7 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	class FLevelEditorContext;
+	class ILevelEditor;
 
 	// Selects translation, rotation, or scale manipulation.
 	enum class ETransformGizmoMode : uint8 { Translate, Rotate, Scale };
@@ -57,7 +57,7 @@ namespace Durin
 		explicit DTransformGizmo(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		LEVELEDITOR_API void SetActiveTarget(DTransformProxy* Target, DTransactor* Transactions = nullptr);
 		LEVELEDITOR_API bool Update(const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input);
-		LEVELEDITOR_API auto Update(LevelEditor::FLevelEditorContext& Context, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
+		LEVELEDITOR_API auto Update(LevelEditor::ILevelEditor& Editor, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
 		LEVELEDITOR_API auto Update(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
 		LEVELEDITOR_API auto AppendOverlayPrimitives(FSceneView& View) const -> void;
 		// Cancellation stays pending while another edit owns the recording.

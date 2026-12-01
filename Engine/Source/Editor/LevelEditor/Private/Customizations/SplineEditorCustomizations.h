@@ -20,9 +20,10 @@ namespace Durin::LevelEditor
 	auto RegisterSplineViewportEditMode() -> FLevelViewportEditModeHandle;
 
 	auto CalculateSplineAppendPosition(const DSplineComponent& Spline) -> FVector3;
-	auto InsertSplinePointOnSegment(FLevelEditorContext& Context, DSplineComponent& Spline, uint32 SegmentIndex,
+	class FComponentElementSelection;
+	auto InsertSplinePointOnSegment(FComponentElementSelection& Selection, DSplineComponent& Spline, uint32 SegmentIndex,
 		double T, bool bShouldTransact) -> bool;
 	auto SplitSplineSegment(DSplineComponent& Spline, uint32 SegmentIndex, double T) -> bool;
-	auto SetSelectedSplineTangentMode(FLevelEditorContext& Context, DSplineComponent& Spline,
+	auto SetSelectedSplineTangentMode(ILevelEditor& Editor, DSplineComponent& Spline,
 		bool bShouldTransact, ESplineTangentMode Mode) -> bool;
 } // namespace Durin::LevelEditor

@@ -14,13 +14,13 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	struct FLevelEditorContext;
+	class ILevelEditor;
 
 	// Owns component-tree selection, mutation workflows, and immediate-mode component presentation.
 	class FDetailsComponentTree final
 	{
 	public:
-		auto Draw(FLevelEditorContext& Context, AActor* Actor) -> void;
+		auto Draw(ILevelEditor& Editor, AActor* Actor) -> void;
 		auto ResetRenameState() -> void;
 
 	private:

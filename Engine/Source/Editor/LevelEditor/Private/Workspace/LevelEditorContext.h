@@ -2,16 +2,10 @@
 
 #include "CoreMinimal.h"
 
-#include "Delegates/Delegate.h"
 #include "LevelEditorSelectionSet.h"
-#include "Customizations/ComponentElementSelection.h"
-#include "Tools/EditorScriptCall.h"
-
-namespace Durin
-{
-	enum class EPlayStartLocation : uint8;
-	enum class EPlayDestination : uint8;
-}
+#include "ComponentElementSelection.h"
+#include "Documents/LevelDocumentState.h"
+#include "Viewport/LevelViewportActions.h"
 
 namespace Durin
 {
@@ -27,43 +21,32 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	// Shares active world, selection, play, and viewport state across editor panels.
+	// Coordinates shared selection for editor modes and panels observing the active document.
 	struct FLevelEditorContext
 	{
 		DEditorEngine* EditorHost = nullptr;
 		auto GetActorEditor() const -> DEditorActorSubsystem*;
-		DWorld* World = nullptr;
-		DLevel* Level = nullptr;
-		bool bReadOnly = false;
-		bool bSimulatePhysics = true;
+		auto GetWorld() const -> DWorld* { return Document ? Document->GetWorld() : nullptr; }
+		auto GetLevel() const -> DLevel* { return Document ? Document->GetLevel() : nullptr; }
+		auto IsReadOnly() const -> bool { return Document && Document->IsReadOnly(); }
+		const FLevelViewportActions* Viewport = nullptr;
 		std::function<void(std::string)> ReportError;
-		std::function<bool(std::string_view)> RenameLevel;
-		std::function<void(AActor*)> FocusActor;
-		std::function<void(EPlayStartLocation, EPlayDestination)> StartPlay;
-		std::function<void(bool)> ApplyPlayChanges;
-		std::function<bool(std::string_view)> ActivateViewportEditMode;
-		std::function<bool()> CancelViewportTransform;
-		std::function<bool(const FPackagePath&, std::string&)> RevealAsset;
-		std::function<bool(const FPackagePath&, std::string&)> OpenAsset;
 
-		auto Synchronize(DWorld* CurrentWorld) -> void;
-		auto SelectActor(AActor* Actor) -> void;
-		auto ToggleActorSelection(AActor* Actor) -> void;
-		// Reports the actor acted on, including a toggled-off actor. Clear reports nullptr.
-		TMulticastDelegate<void(AActor*)> OnActorSelectionApplied;
-		auto SetSelectedActors(const std::vector<AActor*>& Actors, AActor* PrimaryActor = nullptr) -> void;
-		auto ClearSelection() -> void;
+		auto GetMutableSelectionSet() -> FLevelEditorSelectionSet& { return SelectionSet; }
 		auto GetSelectionSet() const -> const FLevelEditorSelectionSet& { return SelectionSet; }
 		auto IsActorSelected(const AActor* Actor) const -> bool { return SelectionSet.IsActorSelected(Actor); }
 		auto GetPrimarySelectedActor() const -> AActor* { return SelectionSet.GetPrimarySelectedActor(); }
 		auto GetSelectedActors() const -> const std::vector<TObjectPtr<AActor>>& { return SelectionSet.GetSelectedActors(); }
-		auto SelectComponent(DActorComponent* Component) -> void;
 		auto GetSelectedComponent() const -> DActorComponent* { return SelectionSet.GetSelectedComponent(); }
-		FComponentElementSelection ElementSelection{*this};
 		auto SetError(std::string Message) const -> void { if (ReportError) ReportError(std::move(Message)); }
 
 	private:
-        std::unique_ptr<FEditorScriptTargetPolicyRegistration> ScriptEditPolicy;
-		FLevelEditorSelectionSet SelectionSet;
+		friend class FLevelDocumentState;
+		const FLevelDocumentState* Document = nullptr;
+		auto SynchronizeSelection(bool bDocumentChanged) -> void;
+		FLevelEditorSelectionSet SelectionSet{[this] { return GetWorld(); }, [this] { ElementSelection.Clear(); }};
+
+	public:
+		FComponentElementSelection ElementSelection{SelectionSet};
 	};
 } // namespace Durin::LevelEditor

@@ -26,8 +26,6 @@ namespace Durin::LevelEditor
 		PlayerStart,
 	};
 
-	struct FLevelEditorContext;
-
 	// Supplies scene and selection state to component visualization extensions.
 	struct FEditorVisualizationContext
 	{

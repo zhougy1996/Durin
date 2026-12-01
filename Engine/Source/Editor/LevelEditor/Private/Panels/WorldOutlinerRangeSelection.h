@@ -2,8 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/ObjectPtr.h"
-#include "Engine/World.h"
-#include "Workspace/LevelEditorContext.h"
+#include "LevelEditorSelectionSet.h"
 
 namespace Durin::LevelEditor
 {
@@ -11,38 +10,38 @@ namespace Durin::LevelEditor
 	class FWorldOutlinerRangeSelection
 	{
 	public:
-		explicit FWorldOutlinerRangeSelection(FLevelEditorContext& InContext)
-			: Context(InContext), Anchor(Context.GetPrimarySelectedActor())
+		explicit FWorldOutlinerRangeSelection(FLevelEditorSelectionSet& InSelection)
+			: Selection(InSelection), Anchor(Selection.GetPrimarySelectedActor())
 		{
-			SelectionHandle = Context.OnActorSelectionApplied.AddLambda([this](AActor* Actor) { Anchor = Actor; });
+			SelectionHandle = Selection.OnActorSelectionApplied.AddLambda([this](AActor* Actor) { Anchor = Actor; });
 		}
 
-		~FWorldOutlinerRangeSelection() { Context.OnActorSelectionApplied.Remove(SelectionHandle); }
+		~FWorldOutlinerRangeSelection() { Selection.OnActorSelectionApplied.Remove(SelectionHandle); }
 		FWorldOutlinerRangeSelection(const FWorldOutlinerRangeSelection&) = delete;
 		auto operator=(const FWorldOutlinerRangeSelection&) -> FWorldOutlinerRangeSelection& = delete;
 
 		auto PruneAnchor() -> void
 		{
-			if (Anchor && (!Context.World || !Context.World->ContainsActor(Anchor.Get()))) Anchor = nullptr;
+			if (Anchor && !Selection.CanSelectActor(Anchor.Get())) Anchor = nullptr;
 		}
 
 		auto SelectRange(AActor* Actor, const std::vector<AActor*>& VisibleActors) -> void
 		{
-			if (!Context.World || !Context.World->ContainsActor(Actor)) return;
+			if (!Selection.CanSelectActor(Actor)) return;
 			PruneAnchor();
 			auto First = std::ranges::find(VisibleActors, Anchor.Get());
 			auto Last = std::ranges::find(VisibleActors, Actor);
 			if (!Anchor || First == VisibleActors.end() || Last == VisibleActors.end())
 			{
-				Context.SelectActor(Actor);
+				Selection.SelectActor(Actor);
 				return;
 			}
 			if (First > Last) std::swap(First, Last);
-			Context.SetSelectedActors(std::vector<AActor*>(First, Last + 1), Actor);
+			Selection.SetSelectedActors(std::vector<AActor*>(First, Last + 1), Actor);
 		}
 
 	private:
-		FLevelEditorContext& Context;
+		FLevelEditorSelectionSet& Selection;
 		TObjectPtr<AActor> Anchor;
 		FDelegateHandle SelectionHandle;
 	};

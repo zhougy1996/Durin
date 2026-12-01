@@ -4,6 +4,7 @@
 
 #include "Engine/EngineGlobals.h"
 #include "SceneView.h"
+#include "Viewport/LevelViewportActions.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui.h"
 
@@ -24,6 +25,7 @@ namespace Durin::LevelEditor
 	class FLevelEditorViewportClient;
 	class FEditorModeTools;
 	struct FLevelEditorContext;
+	class ILevelEditor;
 
 	// Retains responsive toolbar group placement for the current viewport size.
 	struct FViewportToolbarLayout
@@ -187,9 +189,11 @@ namespace Durin::LevelEditor
 			const ImVec2& ViewportMax) const -> FViewportToolbarLayout;
 		auto Draw(
 			FLevelEditorContext& Context,
+			ILevelEditor& LevelEditor,
 			FLevelEditorViewportClient* EditorViewportClient,
 			FViewportClient* RenderSettingsClient,
 			FEditorModeTools* EditModeManager,
+			FViewportPlayControls& PlayControls,
 			EPlayStartLocation& PreferredPlayStartLocation,
 			EPlayDestination& PreferredPlayDestination,
 			const FViewportToolbarLayout& Layout

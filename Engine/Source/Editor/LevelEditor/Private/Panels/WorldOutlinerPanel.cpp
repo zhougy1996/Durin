@@ -97,8 +97,8 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context)
-		: RangeSelection(Context)
+	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<bool(std::string_view)> InRenameLevel)
+		: RangeSelection(Context.GetMutableSelectionSet()), RenameLevel(std::move(InRenameLevel))
 	{
 		HierarchyChangedHandle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this](DLevel& Level) {
 			if (DisplayedLevel.Get() == &Level) bHierarchyDirty = true;
@@ -165,11 +165,11 @@ namespace Durin::LevelEditor
 	{
 		std::vector<AActor*> Actors;
 		for (const auto& Actor : Context.GetSelectedActors()) Actors.push_back(Actor.Get());
-		const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DuplicateActors(*Context.Level, Actors, {Context.bReadOnly}) : std::vector<TObjectPtr<AActor>>{});
+		const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DuplicateActors(*Context.GetLevel(), Actors, {Context.IsReadOnly()}) : std::vector<TObjectPtr<AActor>>{});
 		if (Result.empty()) { Context.SetError("Actor duplication failed."); return; }
 		Actors.clear();
 		for (const auto& Actor : Result) Actors.push_back(Actor.Get());
-		Context.SetSelectedActors(Actors);
+		Context.GetMutableSelectionSet().SetSelectedActors(Actors);
 	}
 
 	auto FWorldOutlinerPanel::SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void
@@ -223,9 +223,9 @@ namespace Durin::LevelEditor
 	{
 		if (!ImGui::BeginPopupContextItem("ActorContext")) return;
 		bLevelSelected = false;
-		if (!Context.IsActorSelected(Actor)) Context.SelectActor(Actor);
-		if (ImGui::MenuItem("Focus", "F") && Context.FocusActor) Context.FocusActor(Actor);
-		if (Context.bReadOnly)
+		if (!Context.IsActorSelected(Actor)) Context.GetMutableSelectionSet().SelectActor(Actor);
+		if (ImGui::MenuItem("Focus", "F") && Context.Viewport && Context.Viewport->FocusActor) Context.Viewport->FocusActor(Actor);
+		if (Context.IsReadOnly())
 		{
 			ImGui::Separator();
 			ImGui::TextDisabled("Runtime actor");
@@ -248,8 +248,8 @@ namespace Durin::LevelEditor
 				else if (ImGui::MenuItem("Set as Primary Camera"))
 				{
 					FScopedTransaction Transaction("Set primary camera");
-					(void)Context.Level->Modify(false);
-					if (!Context.Level->SetPrimaryCameraActor(Camera))
+					(void)Context.GetLevel()->Modify(false);
+					if (!Context.GetLevel()->SetPrimaryCameraActor(Camera))
 						Context.SetError("Failed to set the primary camera.");
 				}
 			}
@@ -262,15 +262,15 @@ namespace Durin::LevelEditor
 
 	auto FWorldOutlinerPanel::DrawActorDragDrop(FLevelEditorContext& Context, AActor* Actor) -> void
 	{
-		if (!Context.bReadOnly && ImGui::BeginDragDropSource())
+		if (!Context.IsReadOnly() && ImGui::BeginDragDropSource())
 		{
-			if (!Context.IsActorSelected(Actor)) Context.SelectActor(Actor);
+			if (!Context.IsActorSelected(Actor)) Context.GetMutableSelectionSet().SelectActor(Actor);
 			AActor* PayloadActor = Actor;
 			ImGui::SetDragDropPayload(ActorPayloadType, &PayloadActor, sizeof(PayloadActor));
 			ImGui::Text("Move %zu actor(s)", Context.GetSelectedActors().size());
 			ImGui::EndDragDropSource();
 		}
-		if (!Context.bReadOnly && ImGui::BeginDragDropTarget())
+		if (!Context.IsReadOnly() && ImGui::BeginDragDropTarget())
 		{
 			if (ImGui::AcceptDragDropPayload(ActorPayloadType))
 			{
@@ -285,7 +285,7 @@ namespace Durin::LevelEditor
 				if (!MoveActors.empty())
 				{
 					const auto Result = Context.GetActorEditor()
-						? Context.GetActorEditor()->AttachActors(*Context.Level, MoveActors, Actor, AttachmentRule, {Context.bReadOnly})
+						? Context.GetActorEditor()->AttachActors(*Context.GetLevel(), MoveActors, Actor, AttachmentRule, {Context.IsReadOnly()})
 						: false;
 					if (!Result) Context.SetError("Actor or component edit failed.");
 				}
@@ -312,7 +312,7 @@ namespace Durin::LevelEditor
 			if (const auto It = ExpandedActors.find(Actor); It != ExpandedActors.end()) ImGui::SetNextItemOpen(It->second, ImGuiCond_Always);
 		}
 		ImGui::PushID(Actor);
-		const bool bPrimaryCamera = Context.Level->GetPrimaryCameraActor() == Actor;
+		const bool bPrimaryCamera = Context.GetLevel()->GetPrimaryCameraActor() == Actor;
 		const std::string VisibilityIcon = Actor->IsHidden() ? std::format("{}  ", Icons::EyeSlash) : std::string();
 		const char* ActorIcon = IconGlyph(ClassifyWorldOutlinerActorIcon(Actor));
 		const std::string Label = bPrimaryCamera ? std::format("{}{}  {}  [Primary]", VisibilityIcon, ActorIcon, Actor->GetActorLabel()) : std::format("{}{}  {}", VisibilityIcon, ActorIcon, Actor->GetActorLabel());
@@ -328,9 +328,9 @@ namespace Durin::LevelEditor
 			if (IO.KeyShift)
 				RangeSelection.SelectRange(Actor, LastVisibleActors.empty() ? VisibleActors : LastVisibleActors);
 			else if (IO.KeyCtrl)
-				Context.ToggleActorSelection(Actor);
+				Context.GetMutableSelectionSet().ToggleActorSelection(Actor);
 			else
-				Context.SelectActor(Actor);
+				Context.GetMutableSelectionSet().SelectActor(Actor);
 		}
 		DrawActorContextMenu(Context, Actor, bPrimaryCamera, bRequestDelete);
 		DrawActorDragDrop(Context, Actor);
@@ -344,7 +344,7 @@ namespace Durin::LevelEditor
 
 	auto FWorldOutlinerPanel::DrawLevelDragDrop(FLevelEditorContext& Context) -> void
 	{
-		if (Context.bReadOnly || !ImGui::BeginDragDropTarget()) return;
+		if (Context.IsReadOnly() || !ImGui::BeginDragDropTarget()) return;
 		if (ImGui::AcceptDragDropPayload(ActorPayloadType))
 		{
 			std::vector<AActor*> Actors;
@@ -357,7 +357,7 @@ namespace Durin::LevelEditor
 			if (!Actors.empty())
 			{
 				const auto Result = Context.GetActorEditor()
-					? Context.GetActorEditor()->DetachActors(*Context.Level, Actors, DetachmentRule, {Context.bReadOnly})
+					? Context.GetActorEditor()->DetachActors(*Context.GetLevel(), Actors, DetachmentRule, {Context.IsReadOnly()})
 					: false;
 				if (!Result) Context.SetError("Actor or component edit failed.");
 			}
@@ -371,22 +371,22 @@ namespace Durin::LevelEditor
 			ImGui::SetNextItemOpen(!Filter.empty() || ExpandRequest > 0, ImGuiCond_Always);
 		else
 			ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-		ImGui::PushID(Context.Level);
+		ImGui::PushID(Context.GetLevel());
 		const std::string LevelLabel = std::format("{}  {}", IconGlyph(EWorldOutlinerIcon::Level), LevelName);
 		ImGuiTreeNodeFlags LevelFlags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
 		if (bLevelSelected) LevelFlags |= ImGuiTreeNodeFlags_Selected;
 		const bool bLevelOpen = MonaImGui::CompactTreeNode("LevelNode", LevelFlags, "%s", LevelLabel.c_str());
-		if (ImGui::IsItemHovered() && Context.Level->GetPackage()) ImGui::SetTooltip("%s", Context.Level->GetPackage()->GetPackagePath().c_str());
+		if (ImGui::IsItemHovered() && Context.GetLevel()->GetPackage()) ImGui::SetTooltip("%s", Context.GetLevel()->GetPackage()->GetPackagePath().c_str());
 		if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 		{
-			Context.ClearSelection();
+			Context.GetMutableSelectionSet().ClearSelection();
 			bLevelSelected = true;
 		}
 		if (ImGui::BeginPopupContextItem("LevelContext"))
 		{
-			Context.ClearSelection();
+			Context.GetMutableSelectionSet().ClearSelection();
 			bLevelSelected = true;
-			if (Context.bReadOnly) ImGui::BeginDisabled();
+			if (Context.IsReadOnly()) ImGui::BeginDisabled();
 			if (ImGui::IsWindowAppearing()) ActorTypeSearchText.fill(0);
 			if (ImGui::BeginMenu("Add Actors"))
 			{
@@ -399,10 +399,10 @@ namespace Durin::LevelEditor
 					if (!ContainsInsensitive(DisplayName, ActorTypeSearchText.data())) continue;
 					if (ImGui::MenuItem(DisplayName.c_str()))
 					{
-						const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->SpawnActor(*Context.Level, Class, FName(), FTransform{}, {Context.bReadOnly}) : nullptr);
+						const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->SpawnActor(*Context.GetLevel(), Class, FName(), FTransform{}, {Context.IsReadOnly()}) : nullptr);
 						if (Result)
 						{
-							Context.SelectActor(Result);
+							Context.GetMutableSelectionSet().SelectActor(Result);
 							bLevelSelected = false;
 						}
 						else
@@ -414,7 +414,7 @@ namespace Durin::LevelEditor
 			if (ImGui::MenuItem("Show All Actors", "Ctrl+H")) ShowAllActors(Context);
 			ImGui::Separator();
 			if (ImGui::MenuItem("Rename", "F2")) BeginLevelRename(LevelName);
-			if (Context.bReadOnly) ImGui::EndDisabled();
+			if (Context.IsReadOnly()) ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
 		DrawLevelDragDrop(Context);
@@ -431,28 +431,28 @@ namespace Durin::LevelEditor
 	{
 		const ImGuiIO& IO = ImGui::GetIO();
 		const bool bOutlinerFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-		if (bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) Context.SetSelectedActors(VisibleActors);
+		if (bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) Context.GetMutableSelectionSet().SetSelectedActors(VisibleActors);
 		if (bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
 		{
-			if (AActor* Actor = Context.GetPrimarySelectedActor(); Actor && Context.FocusActor) Context.FocusActor(Actor);
+			if (AActor* Actor = Context.GetPrimarySelectedActor(); Actor && Context.Viewport && Context.Viewport->FocusActor) Context.Viewport->FocusActor(Actor);
 		}
-		if (!Context.bReadOnly && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F2, false))
+		if (!Context.IsReadOnly() && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F2, false))
 		{
 			if (AActor* Actor = Context.GetPrimarySelectedActor())
 				BeginActorRename(Actor);
 			else if (bLevelSelected)
 				BeginLevelRename(LevelName);
 		}
-		if (!Context.bReadOnly && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_H, false))
+		if (!Context.IsReadOnly() && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_H, false))
 		{
 			if (IO.KeyCtrl)
 				ShowAllActors(Context);
 			else if (!Context.GetSelectedActors().empty())
 				SetActorVisibility(Context, Context.GetSelectedActors(), !AreAllActorsHidden(Context.GetSelectedActors()));
 		}
-		if (!Context.bReadOnly && !Context.GetSelectedActors().empty() && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+		if (!Context.IsReadOnly() && !Context.GetSelectedActors().empty() && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
 			bRequestDelete = true;
-		if (!Context.bReadOnly && !Context.GetSelectedActors().empty() && bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
+		if (!Context.IsReadOnly() && !Context.GetSelectedActors().empty() && bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
 			DuplicateSelectedActors(Context);
 	}
 
@@ -464,9 +464,9 @@ namespace Durin::LevelEditor
 		const EEditorRenameDialogResult RenameResult = RenameDialog.Draw(RenamePopupTitle, CurrentRenameName, [&](std::string_view NewName) -> std::string {
 			if (bRenameActor)
 			{
-				return (Context.GetActorEditor() ? Context.GetActorEditor()->SetActorLabel(*Context.Level, RenamingActor.Get(), std::string(NewName), {Context.bReadOnly}) : false) ? std::string{} : "Rename failed.";
+				return (Context.GetActorEditor() ? Context.GetActorEditor()->SetActorLabel(*Context.GetLevel(), RenamingActor.Get(), std::string(NewName), {Context.IsReadOnly()}) : false) ? std::string{} : "Rename failed.";
 			}
-			return Context.RenameLevel && Context.RenameLevel(NewName) ? std::string() : "Failed to rename level.";
+			return RenameLevel(NewName) ? std::string() : "Failed to rename level.";
 		});
 		if (RenameResult != EEditorRenameDialogResult::None)
 		{
@@ -488,9 +488,9 @@ namespace Durin::LevelEditor
 			{
 				std::vector<AActor*> Actors;
 				for (const auto& Actor : PendingDeleteActors) Actors.push_back(Actor.Get());
-				const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DestroyActors(*Context.Level, Actors, {Context.bReadOnly}) : false);
+				const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DestroyActors(*Context.GetLevel(), Actors, {Context.IsReadOnly()}) : false);
 				if (!Result) Context.SetError("Actor or component edit failed.");
-				else Context.ClearSelection();
+				else Context.GetMutableSelectionSet().ClearSelection();
 				PendingDeleteActors.clear();
 				ImGui::CloseCurrentPopup();
 			}
@@ -539,12 +539,12 @@ namespace Durin::LevelEditor
 			ImGui::End();
 			return;
 		}
-		if (Context.bReadOnly)
+		if (Context.IsReadOnly())
 		{
 			ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning), "Runtime World (read-only)");
 			ImGui::Separator();
 		}
-		if (Context.Level == nullptr)
+		if (Context.GetLevel() == nullptr)
 		{
 			DisplayedLevel = nullptr;
 			ResetHierarchyCache();
@@ -555,9 +555,9 @@ namespace Durin::LevelEditor
 		}
 		else
 		{
-			if (DisplayedLevel.Get() != Context.Level)
+			if (DisplayedLevel.Get() != Context.GetLevel())
 			{
-				DisplayedLevel = Context.Level;
+				DisplayedLevel = Context.GetLevel();
 				bHierarchyDirty = true;
 				bLevelSelected = false;
 				bRenamingLevel = false;
@@ -565,7 +565,7 @@ namespace Durin::LevelEditor
 				RenameDialog.Cancel();
 			}
 			if (std::exchange(bHierarchyDirty, false))
-				RebuildHierarchyCache(Context.Level);
+				RebuildHierarchyCache(Context.GetLevel());
 		}
 
 		if (ImGui::Button(Icons::Expand)) ExpandRequest = 1;
@@ -581,7 +581,7 @@ namespace Durin::LevelEditor
 		ImGui::InputTextWithHint("###OutlinerSearch", "Search actors or types...", SearchText.data(), SearchText.size());
 		ImGui::Separator();
 
-		if (Context.Level == nullptr)
+		if (Context.GetLevel() == nullptr)
 		{
 			if (ImGui::BeginChild("OutlinerHierarchy", ImVec2(0.0f, 0.0f)))
 				ImGui::TextDisabled("No level is open.");
@@ -597,7 +597,7 @@ namespace Durin::LevelEditor
 		VisibleActors.clear();
 		bool bRequestDelete = false;
 
-		const std::string LevelName = LevelDisplayName(Context.Level);
+		const std::string LevelName = LevelDisplayName(Context.GetLevel());
 		bool bHierarchyBlankClicked = false;
 		if (ImGui::BeginChild("OutlinerHierarchy", ImVec2(0.0f, 0.0f)))
 		{
@@ -620,7 +620,7 @@ namespace Durin::LevelEditor
 
 		if (bHierarchyBlankClicked)
 		{
-			Context.ClearSelection();
+			Context.GetMutableSelectionSet().ClearSelection();
 			bLevelSelected = false;
 		}
 		LastVisibleActors.swap(VisibleActors);

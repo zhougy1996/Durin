@@ -8,13 +8,13 @@ namespace Durin { class AActor; class DActorComponent; }
 
 namespace Durin::LevelEditor
 {
-	struct FLevelEditorContext;
+	class ILevelEditor;
 	auto CreateSkyLightDetailsCustomization() -> std::shared_ptr<IDetailCustomization>;
 	auto CreateStaticMeshActorDetailsCustomization() -> std::shared_ptr<IDetailCustomization>;
 
 	auto CreateActorComponentDetailsCustomization(
 		std::function<DActorComponent*(AActor*)> ResolveComponent) -> std::shared_ptr<IDetailCustomization>;
 
-	auto BuildActorComponentDetails(FLevelEditorContext& Context, AActor* Actor,
+	auto BuildActorComponentDetails(ILevelEditor& Editor, AActor* Actor,
 		FDetailLayoutBuilder& Builder, std::string_view SearchText) -> void;
 }

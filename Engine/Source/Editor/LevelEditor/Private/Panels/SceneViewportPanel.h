@@ -5,6 +5,7 @@
 namespace Durin { class DEditorEngine; }
 
 #include "Panels/LevelEditorPanel.h"
+#include "Viewport/LevelViewportActions.h"
 #include "Viewport/TransformGizmo.h"
 #include "EditorModeManager.h"
 #include "Widgets/MWidget.h"
@@ -40,7 +41,9 @@ namespace Durin::LevelEditor
 	class FSceneViewportPanel final : public ILevelEditorPanel
 	{
 	public:
-		explicit FSceneViewportPanel(DEditorEngine& Editor);
+		FSceneViewportPanel(ILevelEditor& InLevelEditor, DEditorEngine& Editor, FViewportPlayControls InPlayControls);
+		auto GetViewportActions() const -> const FLevelViewportActions& { return ViewportActions; }
+		auto ShouldSimulatePhysics() const -> bool { return PlayControls.bSimulatePhysics; }
 		~FSceneViewportPanel() override;
 
 		auto GetWindowName() const -> const char* override { return "Scene Viewport"; }
@@ -83,6 +86,7 @@ namespace Durin::LevelEditor
 		auto UpdateViewportInput(FLevelEditorContext& Context, const FViewportToolbarLayout& ToolbarLayout) -> void;
 		auto RegisterViewportConsoleCommands() -> void;
 
+		ILevelEditor& LevelEditor;
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorViewportClient> ViewportClient;
 		std::shared_ptr<MViewport> ViewportWidget;
@@ -92,6 +96,8 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FSceneViewport> CameraPreviewSceneViewport;
 		std::unique_ptr<FViewportToolbar> ViewportToolbar;
 		FEditorModeTools& EditModeManager;
+		FLevelViewportActions ViewportActions;
+		FViewportPlayControls PlayControls;
 		bool bViewportHovered = false;
 		bool bInitialPresentationRequested = false;
 		bool bViewportFocused = false;

@@ -1,3 +1,4 @@
+#include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
 #include "IRendererModule.h"
 #include "DObject/Package.h"
@@ -44,7 +45,8 @@ TEST(FVolumetricCloudDetailsCustomizationTests,
 	auto* Component = Actor->GetVolumetricCloudComponent();
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Component, *Durin::LevelEditor::CreateVolumetricCloudDetailsCustomization());
 	Durin::FProperty* Eligibility = Component->GetClass()->FindPropertyByName(
 		"EligibilityStatus");
@@ -148,9 +150,10 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 	ASSERT_NE(SplineCurve, nullptr);
 
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.SelectActor(Actor);
-	Context.SelectComponent(Spline);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Spline);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
 	EXPECT_FALSE(Builder.IsReplacingDefaultProperties());
@@ -174,13 +177,15 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
-	Context.SelectComponent(Spline);
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(3.0));
 	Context.ElementSelection.Select(Spline, {Durin::LevelEditor::EEditorSubElementKind::Point, 0});
 	ASSERT_EQ(Context.ElementSelection.GetElements().size(), 1u);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
 	ImGuiContext* ImContext = ImGui::CreateContext();
@@ -352,19 +357,59 @@ TEST(FSplineViewportAuthoringTests, OpeningLoopDropsClosingSegmentButKeepsLastPo
 	const FEditorSubElementSelection Segment{EEditorSubElementKind::Segment, Last};
 	const FEditorSubElementSelection Tangent{EEditorSubElementKind::LeaveTangent, Last};
 	FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	auto& Selection = Context.ElementSelection;
 	Selection.Select(Spline, Point);
 	Selection.Toggle(Spline, Segment);
 	Selection.Toggle(Spline, Tangent);
 	ASSERT_EQ(Selection.GetElements(), (std::vector{Point, Segment, Tangent}));
 	Spline->SetClosedLoop(false);
-	Context.Synchronize(World);
+	Document.Synchronize(World);
 	EXPECT_EQ(Selection.GetElements(), (std::vector{Point, Tangent}));
 	Selection.Select(Spline, Segment);
 	EXPECT_EQ(Selection.GetPrimary(), Tangent);
 	EXPECT_EQ(Selection.GetElements(), (std::vector{Point, Tangent}));
+}
+
+TEST(FSplineViewportAuthoringTests, SwitchingComponentsRecordsOrderedElementSelectionForUndo)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	InitializeDObjectSystem();
+	auto* World = NewObject<DWorld>();
+	World->SetWorldType(EWorldType::Editor);
+	World->InitializeSubsystems();
+	auto* Level = NewObject<DLevel>(World, "ComponentSwitchLevel");
+	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
+	ASSERT_NE(Actor, nullptr);
+	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
+	auto* Other = Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Other");
+	ASSERT_TRUE(Spline && Other);
+	FLevelEditorContext Context;
+	FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	const FEditorSubElementSelection Point{EEditorSubElementKind::Point, 1};
+	const FEditorSubElementSelection Segment{EEditorSubElementKind::Segment, 0};
+	Context.ElementSelection.Select(Spline, Point);
+	Context.ElementSelection.Toggle(Spline, Segment);
+	Tests::FTestEditorTransactorOwner History;
+	{
+		FScopedTransaction Transaction("Switch selected spline component");
+		Selection.SelectComponent(Other);
+		EXPECT_TRUE(Context.ElementSelection.GetElements().empty());
+	}
+	Selection.SelectComponent(Spline);
+	EXPECT_TRUE(Context.ElementSelection.GetElements().empty());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Context.ElementSelection.GetElements(), (std::vector{Point, Segment}));
+	EXPECT_EQ(Context.ElementSelection.GetPrimary(), Segment);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_TRUE(Context.ElementSelection.GetElements().empty());
 }
 
 TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRedo)
@@ -385,9 +430,11 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 			Durin::LevelEditor::EEditorSubElementKind::Point, Index};
 	};
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
-	Context.SelectComponent(Spline);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	Context.ElementSelection.Select(Spline, PointElement(0));
 	Context.ElementSelection.Toggle(Spline, PointElement(1));
 	ASSERT_EQ(Context.ElementSelection.GetElements().size(), 2u);
@@ -407,8 +454,8 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	ASSERT_TRUE(Handle);
 	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
-	ASSERT_TRUE(Manager.Activate("Spline", Context));
-	const Durin::LevelEditor::FTransformGizmoTargetSet Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
+	const Durin::LevelEditor::FTransformGizmoTargetSet Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(Targets.Targets.size(), 2u);
 	EXPECT_EQ(Targets.Targets[0]->GetCapabilities(), Durin::LevelEditor::ETransformGizmoCapability::All);
 
@@ -417,7 +464,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.bDelete = true;
-	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Client, View, Input, Transactions.Get()));
 	EXPECT_EQ(Spline->GetNumSplinePoints(), 2u);
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	const auto* Delete = Transactions->GetTransaction(0);
@@ -427,7 +474,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	EXPECT_EQ(Context.ElementSelection.GetElements(), std::vector{PointElement(1)});
 	const auto DeletedPoints = Spline->GetSplinePoints();
 	Context.ElementSelection.Toggle(Spline, PointElement(0));
-	Manager.Tick(Context, Client, View, Input, Transactions.Get());
+	Manager.Tick(ModeHost, Client, View, Input, Transactions.Get());
 	EXPECT_EQ(Spline->GetSplinePoints(), DeletedPoints);
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	Context.ElementSelection.Toggle(Spline, PointElement(0));
@@ -441,7 +488,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	EXPECT_EQ(Context.ElementSelection.GetElements(), std::vector{PointElement(1)});
 	ASSERT_TRUE(Transactions->Undo());
 
-	ASSERT_TRUE(Durin::LevelEditor::InsertSplinePointOnSegment(Context, *Spline, 0, 0.5, true));
+	ASSERT_TRUE(Durin::LevelEditor::InsertSplinePointOnSegment(Context.ElementSelection, *Spline, 0, 0.5, true));
 	EXPECT_EQ(Context.ElementSelection.GetElements(), std::vector{PointElement(1)});
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Spline->GetSplinePoints(), OrderedPoints);
@@ -452,7 +499,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 
 	Input = {};
 	Input.bAppend = true;
-	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Client, View, Input, Transactions.Get()));
 	EXPECT_EQ(Context.ElementSelection.GetElements(), std::vector{PointElement(4)});
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Context.ElementSelection.GetElements(), BeforeSelection);
@@ -462,7 +509,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	ASSERT_TRUE(Transactions->Undo());
 	Input = {};
 	Input.bDuplicate = true;
-	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Client, View, Input, Transactions.Get()));
 	const std::vector Duplicates{PointElement(5), PointElement(3)};
 	EXPECT_EQ(Context.ElementSelection.GetElements(), Duplicates);
 	ASSERT_TRUE(Transactions->Undo());
@@ -473,13 +520,13 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	Context.ElementSelection.Select(Spline, PointElement(0));
 	Input = {};
 	Input.bCancel = true;
-	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Client, View, Input, Transactions.Get()));
 	EXPECT_TRUE(Context.ElementSelection.GetElements().empty());
 	EXPECT_EQ(Manager.GetActiveModeId(), "Spline");
-	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Client, View, Input, Transactions.Get()));
 	EXPECT_EQ(Manager.GetActiveModeId(), "Select");
 	EXPECT_EQ(Context.GetSelectedComponent(), Spline);
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 	EXPECT_TRUE(Durin::LevelEditor::FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -511,14 +558,16 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	const FVector3 SecondStart = Start + FVectorConstants::Right * 0.5;
 	ASSERT_TRUE(Second->SetSplinePoints({FSplinePoint(SecondStart), FSplinePoint(SecondStart + FVectorConstants::Right)}));
 	FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	const auto Handle = RegisterSplineViewportEditMode();
 	ASSERT_TRUE(Handle);
 	FScopedSelectModeRegistration SelectRegistration;
 	FEditorModeTools Manager;
-	ASSERT_TRUE(Manager.Activate("Spline", Context));
+	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	auto InitialPoint = *Spline->GetSplinePoint(0);
 	InitialPoint.TangentMode = ESplineTangentMode::ManualAligned;
 	InitialPoint.ArriveTangent = FVectorConstants::Right;
@@ -526,7 +575,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	ASSERT_TRUE(Spline->SetSplinePoint(0, InitialPoint));
 	EXPECT_EQ(Spline->GetSplinePoint(0)->ArriveTangent, InitialPoint.ArriveTangent);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::LeaveTangent, 0});
-	const auto Handles = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	const auto Handles = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(Handles.Targets.size(), 1u);
 	const auto InitialHandle = Handles.Targets.front()->GetTransform();
 	auto MovedHandle = InitialHandle;
@@ -585,9 +634,9 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	}
 
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
-	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	Context.ElementSelection.Select(Second, {EEditorSubElementKind::Point, 0});
-	const auto SecondTargets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	const auto SecondTargets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(SecondTargets.Targets.size(), 1u);
 	Targets.Targets.push_back(SecondTargets.Targets.front());
 	ASSERT_EQ(Targets.Targets.size(), 2u);
@@ -666,7 +715,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	EXPECT_EQ(Spline->GetSplinePoints(), ExternallyReordered);
 	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondDragged);
 
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 	EXPECT_TRUE(FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
@@ -695,12 +744,14 @@ TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
 	ASSERT_TRUE(SavePackage(Package));
 	Tests::FTestEditorTransactorOwner History;
 	FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	auto IsPendingSave = [&] { return std::ranges::contains(FEditorFileUtils::GetDirtyPackages(true, false), Package); };
 	EXPECT_FALSE(IsPendingSave());
-	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualBroken));
+	ASSERT_TRUE(SetSelectedSplineTangentMode(Editor, *Spline, true, ESplineTangentMode::ManualBroken));
 	EXPECT_TRUE(IsPendingSave());
 	ASSERT_TRUE(History->Undo());
 	EXPECT_FALSE(IsPendingSave());
@@ -735,8 +786,10 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	const auto Before = Spline->GetSplinePoints();
 
 	FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	Context.ElementSelection.Toggle(Spline, {EEditorSubElementKind::Point, 1});
 	Tests::FTestEditorTransactorOwner History;
@@ -752,8 +805,8 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	} UnregisterMode{ModeHandle};
 	FScopedSelectModeRegistration SelectRegistration;
 	FEditorModeTools Manager;
-	ASSERT_TRUE(Manager.Activate("Spline", Context));
-	const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
+	const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_TRUE(Client.GetTransformGizmo().Update(Targets, View, {}, History.Get()));
 	auto* Proxy = Client.GetTransformGizmo().GetActiveTarget();
 	ASSERT_NE(Proxy, nullptr);
@@ -764,13 +817,15 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	Frame.Translation.y += 1.0;
 	Proxy->SetTransform(Frame);
 	ASSERT_NE(Spline->GetSplinePoints(), Before);
-	Context.CancelViewportTransform = [&] {
+	Durin::LevelEditor::FLevelViewportActions ViewportActions;
+	Context.Viewport = &ViewportActions;
+	ViewportActions.CancelTransform = [&] {
 		State->CancelUpdate();
 		return !State->IsCancelPending();
 	};
-	EXPECT_FALSE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualBroken));
+	EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualBroken));
 	ASSERT_TRUE(History->IsActive());
-	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualAligned));
+	ASSERT_TRUE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
 	EXPECT_FALSE(State->IsCancelPending());
 	const auto Aligned = Spline->GetSplinePoints();
 	for (size_t Index = 0; Index < Before.size(); ++Index)
@@ -787,19 +842,19 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
 
-	Context.CancelViewportTransform = {};
+	Context.Viewport = nullptr;
 	auto LegacyAligned = *Spline->GetSplinePoint(1);
 	LegacyAligned.ArriveTangent = FVector3(0.0, 3.0, 0.0);
 	ASSERT_TRUE(Spline->SetSplinePoint(1, LegacyAligned));
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 1});
-	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualAligned));
+	ASSERT_TRUE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
 	ASSERT_EQ(History->GetQueueLength(), 2u);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(*Spline->GetSplinePoint(1), LegacyAligned);
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -819,9 +874,11 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	ASSERT_NE(Spline, nullptr);
 
 	FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
-	Context.SelectComponent(Spline);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	const auto Handle = RegisterSplineViewportEditMode();
 	ASSERT_TRUE(Handle);
 	struct FUnregisterMode
@@ -832,7 +889,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	FScopedSelectModeRegistration SelectRegistration;
 	FLevelEditorViewportClient Client;
 	FEditorModeTools Manager;
-	ASSERT_TRUE(Manager.Activate("Spline", Context));
+	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	struct FDragCase
 	{
 		EEditorSubElementKind Kind;
@@ -902,7 +959,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				Context.ElementSelection.Select(Spline, {Kind, static_cast<int32>(First)});
 				for (uint32 Index = 1; Index < EditedPoints; ++Index)
 					Context.ElementSelection.Toggle(Spline, {Kind, static_cast<int32>(First + Index)});
-				const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+				const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 				ASSERT_EQ(Targets.Targets.size(), EditedPoints);
 				const auto ActiveIndex = Transactions->GetQueueLength() - Transactions->GetUndoCount();
 				ObservedPoints.clear();
@@ -962,7 +1019,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			}
 			EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 			Input.bLeftMouseDown = false;
-			ASSERT_TRUE(Gizmo.Update(Manager.GetActiveMode()->GetGizmoTargets(Context), View, Input, Transactions.Get()));
+			ASSERT_TRUE(Gizmo.Update(Manager.GetActiveMode()->GetGizmoTargets(ModeHost), View, Input, Transactions.Get()));
 			ASSERT_FALSE(Gizmo.IsDragging());
 			EXPECT_EQ(ObservedPoints.size(), 3u);
 			ASSERT_EQ(Transactions->GetQueueLength(), 1u);
@@ -985,7 +1042,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			ASSERT_EQ(ObservedPoints.size(), 3u);
 			ASSERT_NE(ReadEditedPoints(), Before);
 			Input.bCancel = true;
-			ASSERT_TRUE(Manager.GetActiveMode()->Tick(Context, Client, View, Input, Transactions.Get()));
+			ASSERT_TRUE(Manager.GetActiveMode()->Tick(ModeHost, Client, View, Input, Transactions.Get()));
 			EXPECT_FALSE(Gizmo.IsDragging());
 			EXPECT_EQ(Context.ElementSelection.GetElements().size(), EditedPoints);
 			EXPECT_EQ(Context.ElementSelection.GetPrimary().Kind, Kind);
@@ -1051,9 +1108,11 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 				if (bMoveComponent)
 				{
-					Context.CancelViewportTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
-					EXPECT_FALSE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualAligned));
-					Context.CancelViewportTransform = {};
+					Durin::LevelEditor::FLevelViewportActions ViewportActions;
+					Context.Viewport = &ViewportActions;
+					ViewportActions.CancelTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
+					EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
+					Context.Viewport = nullptr;
 				}
 				Gizmo.CancelUpdate();
 				EXPECT_TRUE(Gizmo.IsDragging());
@@ -1080,14 +1139,14 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				std::swap(ExternalCurve[0].Position, ExternalCurve[1].Position);
 				ASSERT_TRUE(Spline->SetSplinePoints(ExternalCurve));
 				Input.bCancel = true;
-				ASSERT_TRUE(Manager.GetActiveMode()->Tick(Context, Client, View, Input, Transactions.Get()));
+				ASSERT_TRUE(Manager.GetActiveMode()->Tick(ModeHost, Client, View, Input, Transactions.Get()));
 				EXPECT_FALSE(Gizmo.IsDragging());
 				EXPECT_EQ(Context.ElementSelection.GetElements(), SelectionBeforeCancel);
 				EXPECT_EQ(Spline->GetSplinePoints(), CurveBeforeDrag);
 			}
 		}
 	}
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -1116,17 +1175,19 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	Durin::DSplineComponent* Spline = Actor->GetSplineComponent();
 
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
-	Context.SelectComponent(Spline);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	Context.ElementSelection.Select(Spline,
 		{Durin::LevelEditor::EEditorSubElementKind::Point, 1});
 	const auto Handle = Durin::LevelEditor::RegisterSplineViewportEditMode();
 	ASSERT_TRUE(Handle);
 	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
-	ASSERT_TRUE(Manager.Activate("Spline", Context));
-	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
+	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
+	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(Targets.Targets.size(), 1u);
 	const Durin::FTransform Before = Targets.Targets[0]->GetTransform();
 	Durin::FTransform Dragged = Before;
@@ -1158,7 +1219,7 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	EXPECT_NE(std::ranges::find(Segments, RestoredSecond), Segments.end());
 	EXPECT_EQ(RestoredFirst->GetSplineMeshParams().EndPosition, Spline->GetSplinePoint(1)->Position);
 
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 	EXPECT_TRUE(Durin::LevelEditor::FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::MarkAsGarbage(Mesh);
@@ -1203,6 +1264,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
 	ASSERT_NE(Actor->GetStaticMeshComponent(), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"", 7u}, std::pair{"Transform", 3u}, std::pair{"Location", 1u},
 		std::pair{"Static Mesh", 2u}, std::pair{"Materials", 1u}, std::pair{"Rendering", 1u},
@@ -1210,9 +1272,9 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 		std::pair{"DStaticMeshComponent", 4u}, std::pair{"OverrideMaterials", 0u},
 		std::pair{"ComponentToWorld", 0u}})
 	{
-		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context, Search);
+		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, Search);
 		Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization());
-		Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, Search);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 		EXPECT_TRUE(Builder.ShouldDrawDefaultProperty(Actor, *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 		EXPECT_FALSE(Builder.ShouldDrawDefaultProperty(Actor->GetStaticMeshComponent(), *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
@@ -1228,9 +1290,10 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 	auto* Component = Actor->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization());
-	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, {});
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, {});
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FPropertyView View;
 	const Durin::FPropertyViewContext ViewContext{};
@@ -1274,13 +1337,14 @@ TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSi
 	ASSERT_NE(First, nullptr);
 	ASSERT_NE(Second, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"Static Mesh", 2u}, std::pair{"PrimaryMesh", 1u},
 		std::pair{"RelativeLocation", 3u}, std::pair{"ComponentToWorld", 0u},
 		std::pair{"no-such-property", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
-		Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, Search);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 		EXPECT_FALSE(Builder.IsReplacingDefaultProperties());
 	}
@@ -1302,12 +1366,13 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DCameraComponent::StaticClass(), "ViewCamera"), nullptr);
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Mesh"), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
 		std::pair{"Field Of View", 1u}, std::pair{"Materials", 1u},
 		std::pair{"ProjectionSettings", 0u}, std::pair{"OverrideMaterials", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
-		Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, Search);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 	}
 	ImGuiContext* ImContext = ImGui::CreateContext();
@@ -1322,8 +1387,8 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 	const bool bTableOpen = Durin::MonaImGui::PropertyEdit::BeginTable("AggregatedRows");
 	if (bTableOpen)
 	{
-		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
-		Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, {});
+		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, {});
 		Durin::FPropertyView View;
 		ASSERT_TRUE(View.HandleOwnerContext({}, Actor));
 		EXPECT_EQ(Builder.DrawRows(View, {}).VisibleRowCount, 5u);
@@ -1349,18 +1414,19 @@ TEST(FActorComponentDetailsTests, ActorCustomizationSelectsOnlyOwnedPrimaryCompo
 	auto* Foreign = Other->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Foreign");
 	ASSERT_NE(Foreign, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context, "Static Mesh");
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, "Static Mesh");
 	Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateActorComponentDetailsCustomization([Primary](Durin::AActor*) { return Primary; }));
-	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, Builder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, "Static Mesh");
 	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder FilteredBuilder(Context, "Static Mesh");
+	Durin::LevelEditor::FLevelDetailLayoutBuilder FilteredBuilder(Editor, "Static Mesh");
 	const std::array Targets{Primary, Primary, Foreign};
 	FilteredBuilder.SetComponentDetailsTargets(Targets);
-	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, FilteredBuilder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, FilteredBuilder, "Static Mesh");
 	EXPECT_EQ(FilteredBuilder.GetVisibleRowCount(), 1u);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder EmptyBuilder(Context, "Static Mesh");
+	Durin::LevelEditor::FLevelDetailLayoutBuilder EmptyBuilder(Editor, "Static Mesh");
 	EmptyBuilder.SetComponentDetailsTargets({});
-	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, EmptyBuilder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder, "Static Mesh");
 	EXPECT_EQ(EmptyBuilder.GetVisibleRowCount(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::MarkObjectHierarchyAsGarbage(Other);
@@ -1371,9 +1437,10 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 {
 	InitializeDObjectSystem();
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::FDetailLayoutBuilder EmptyBuilder;
-	Durin::LevelEditor::BuildActorComponentDetails(Context, Actor, EmptyBuilder, {});
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder, {});
 	EXPECT_EQ(EmptyBuilder.GetVisibleRowCount(), 0u);
 	EXPECT_EQ(Actor->GetRootComponent(), nullptr);
 	auto* Level = Durin::NewObject<Durin::DLevel>();
@@ -1384,7 +1451,7 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 		Durin::FSplinePoint({0.0, 0.0, 0.0}), Durin::FSplinePoint({100.0, 0.0, 0.0})});
 	ASSERT_FALSE(SplineActor->FindComponentsByClass<Durin::DSplineMeshComponent>().empty());
 	Durin::FDetailLayoutBuilder GeneratedBuilder("SplineMeshComponent");
-	Durin::LevelEditor::BuildActorComponentDetails(Context, SplineActor, GeneratedBuilder, "SplineMeshComponent");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, SplineActor, GeneratedBuilder, "SplineMeshComponent");
 	EXPECT_EQ(GeneratedBuilder.GetVisibleRowCount(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::MarkObjectHierarchyAsGarbage(Level);
@@ -1439,6 +1506,7 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	std::vector<int> Order;
 	// Exercises the public interface without depending on the concrete builder.
 	class FCategoryCustomization final : public Durin::IDetailCustomization
@@ -1448,7 +1516,7 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 		auto CustomizeDetails(Durin::IDetailLayoutBuilder& Layout) -> void override
 		{
 			Object = Layout.GetObject();
-			Context = &Durin::LevelEditor::GetLevelDetailHostContext(Layout).Context;
+			Host = &Durin::LevelEditor::GetLevelDetailHostContext(Layout).Editor;
 			auto& Later = Layout.EditCategory("Later");
 			Later.SetSortOrder(10);
 			Later.AddCustomRow("shared", [this](auto&, const auto&) { Order.push_back(2); return false; });
@@ -1460,13 +1528,13 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 		}
 		std::vector<int>& Order;
 		Durin::DObject* Object = nullptr;
-		Durin::LevelEditor::FLevelEditorContext* Context = nullptr;
+		Durin::LevelEditor::ILevelEditor* Host = nullptr;
 	};
 	FCategoryCustomization Customization(Order);
-	Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Context, "shared");
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Editor, "shared");
 	Layout.ApplyCustomization(Actor, Customization);
 	EXPECT_EQ(Customization.Object, Actor);
-	EXPECT_EQ(Customization.Context, &Context);
+	EXPECT_EQ(Customization.Host, &Editor);
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 2u);
 	ImGuiContext* ImContext = ImGui::CreateContext();
 	ASSERT_NE(ImContext, nullptr);
@@ -1505,13 +1573,14 @@ TEST(FObjectPropertyViewCustomizationTests, CameraDetailsOnlyCustomizeTheCameraC
 	ASSERT_NE(Component, nullptr);
 
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	const std::shared_ptr<Durin::IDetailCustomization> Customization = Durin::LevelEditor::CreateCameraDetailsCustomization();
-	Durin::LevelEditor::FLevelDetailLayoutBuilder ActorBuilder(Context, "camera");
+	Durin::LevelEditor::FLevelDetailLayoutBuilder ActorBuilder(Editor, "camera");
 	ActorBuilder.ApplyCustomization(Actor, *Customization);
 	EXPECT_EQ(ActorBuilder.GetVisibleRowCount(), 0u);
 	EXPECT_FALSE(ActorBuilder.IsReplacingDefaultProperties());
 
-	Durin::LevelEditor::FLevelDetailLayoutBuilder ComponentBuilder(Context, "camera");
+	Durin::LevelEditor::FLevelDetailLayoutBuilder ComponentBuilder(Editor, "camera");
 	ComponentBuilder.ApplyCustomization(Component, *Customization);
 	EXPECT_EQ(ComponentBuilder.GetVisibleRowCount(), 2u);
 	EXPECT_FALSE(ComponentBuilder.IsReplacingDefaultProperties());
@@ -1946,9 +2015,10 @@ TEST(FObjectPropertyViewCustomizationTests, CameraViewDistanceSearchAndUndoUseOr
 	InitializeDObjectSystem();
 	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto Search : {"Projection", "Fade Start", "Render Distance", "View Distance"})
 	{
-		Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Context, Search);
+		Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Editor, Search);
 		Layout.ApplyCustomization(Camera, *Durin::LevelEditor::CreateCameraDetailsCustomization());
 		Layout.AddDefaultProperties(Camera);
 		EXPECT_EQ(Layout.GetVisibleRowCount(), 1u) << Search;

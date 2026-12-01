@@ -1,3 +1,4 @@
+#include "LevelEditorModeTestHost.h"
 #include "Modules/ModuleManager.h"
 #include "LevelEditorModule.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -279,7 +280,9 @@ namespace
 		FVector2f Position;
 		ASSERT_TRUE(Client.ProjectWorldToViewport(Midpoint, {256, 192}, Position));
 		FLevelEditorContext Context;
-		Context.Synchronize(World);
+		Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+		FLevelDocumentState Document(Context);
+		Document.Synchronize(World);
 		Durin::FModuleManager::LoadModuleChecked<Durin::FLevelEditorModule>("LevelEditor");
 		FSceneView PickingView(View);
 		PickingView.SetViewRectangle({0, 0, 256, 192});
@@ -294,7 +297,7 @@ namespace
 			Click.bRequestSelection = true;
 			Click.bCtrl = Ctrl;
 			Click.MousePosition = Pixel;
-			Modes.Tick(Context, Client, PickingView, Click, nullptr);
+			Modes.Tick(ModeHost, Client, PickingView, Click, nullptr);
 			ENQUEUE_RENDER_COMMAND(EndRoadPickFrame)([](FRHICommandListImmediate& Commands) {
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 			});
@@ -304,7 +307,7 @@ namespace
 				ENQUEUE_RENDER_COMMAND(PollRoadPick)([](FRHICommandListImmediate& Commands) { Commands.PollTextureReadbacks(); });
 				FlushRenderingCommands();
 				FLevelEditorViewportInput Poll;
-				Modes.Tick(Context, Client, PickingView, Poll, nullptr);
+				Modes.Tick(ModeHost, Client, PickingView, Poll, nullptr);
 				if (Context.IsActorSelected(Actor) == Selected) break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			} while (std::chrono::steady_clock::now() < Deadline);
@@ -314,7 +317,7 @@ namespace
 		ClickAndWait(Position, true, false);
 		ClickAndWait(Position, false, true);
 		ClickAndWait({0, 0}, false, false);
-		Modes.DeactivateAllModes(&Context);
+		Modes.DeactivateAllModes(&ModeHost);
 
 		auto* Green = MakeMaterial({0, 1, 0}, "GreenRoad");
 		for (auto* Component : Actor->FindComponentsByClass<DSplineMeshComponent>()) Component->SetMaterial(0, Green);

@@ -22,7 +22,6 @@
 #include "StaticMesh/StaticMeshResources.h"
 #include "StaticMeshTestAccess.h"
 #include "Texture/Texture2D.h"
-#include "Workspace/LevelEditorContext.h"
 
 #include <gtest/gtest.h>
 
@@ -201,7 +200,6 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 	Component->SetStaticMesh(Mesh);
 	Component->GetPackage()->ClearDirty();
 
-	Durin::LevelEditor::FLevelEditorContext LevelContext;
 	Durin::FDetailLayoutBuilder Builder("material");
 	Builder.ApplyCustomization(Component, *Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization());
 	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);

@@ -80,6 +80,7 @@ namespace Durin::LevelEditor
 		DocumentController.reset();
 		AssetMoveCoordinator.reset();
 		SceneImportDialog.reset();
+		if (Context) Context->Viewport = nullptr;
 		Panels.clear();
 		SceneViewportPanel = nullptr; RenderingDiagnosticsPanel = nullptr; DetailsPanel = nullptr;
 		Context.reset();
@@ -92,6 +93,36 @@ namespace Durin::LevelEditor
 		return Context ? &Context->GetSelectionSet() : nullptr;
 	}
 
+	auto FLevelEditorToolkit::GetMutableSelectionSet() -> FLevelEditorSelectionSet*
+	{
+		return Context ? &Context->GetMutableSelectionSet() : nullptr;
+	}
+
+	auto FLevelEditorToolkit::GetElementSelection() const -> const FComponentElementSelection*
+	{
+		return Context ? &Context->ElementSelection : nullptr;
+	}
+
+	auto FLevelEditorToolkit::GetMutableElementSelection() -> FComponentElementSelection*
+	{
+		return Context ? &Context->ElementSelection : nullptr;
+	}
+
+	auto FLevelEditorToolkit::GetLevel() const -> DLevel*
+	{
+		return Context ? Context->GetLevel() : nullptr;
+	}
+
+	auto FLevelEditorToolkit::IsReadOnly() const -> bool
+	{
+		return !Context || Context->IsReadOnly();
+	}
+
+	auto FLevelEditorToolkit::GetActorEditor() const -> DEditorActorSubsystem*
+	{
+		return Context ? Context->GetActorEditor() : nullptr;
+	}
+
 	auto FLevelEditorToolkit::Construct() -> void
 	{
 		InitializeContext();
@@ -99,8 +130,8 @@ namespace Durin::LevelEditor
 		CreatePanels();
 		CreateDocumentControllers();
 		CreateImportDialogs();
-		Context->Synchronize(Context->EditorHost->GetEditorWorld());
-		SceneViewportPanel->GetEditModeManager().Synchronize(*Context);
+		DocumentController->SynchronizeActiveWorld();
+		SceneViewportPanel->GetEditModeManager().Synchronize(*this);
 		ViewportSettingsPage = FEditorSettingsPageRegistration({
 			.Id = "editor.viewport.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))), .Label = "Viewport and Controls",
 			.Keywords = "camera movement speed occlusion culling grid statistics snap translation rotation scale gizmo",
@@ -123,21 +154,44 @@ namespace Durin::LevelEditor
 		Context = std::make_unique<FLevelEditorContext>();
 		Context->EditorHost = EditorOwner.Get();
 		Context->ReportError = [this](std::string Message) { SetError(std::move(Message)); };
-		Context->RenameLevel = [this](std::string_view NewName) {
+	}
+
+	auto FLevelEditorToolkit::PruneAndSaveWorkspaceSettings() -> void
+	{
+		WorkspaceSettings.PruneInvalidViewportStates();
+		WorkspaceSettings.Save(nullptr);
+	}
+
+	auto FLevelEditorToolkit::CreatePanels() -> void
+	{
+		FViewportPlayControls PlayControls;
+		PlayControls.StartPlay = [this](EPlayStartLocation Start, EPlayDestination Destination) { StartPlay(Start, Destination); };
+		PlayControls.ApplyPlayChanges = [this](bool bSelectedOnly) { ApplyPlayChanges(bSelectedOnly); };
+		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context->EditorHost, std::move(PlayControls));
+		SceneViewportPanel = SceneViewport.get();
+		Context->Viewport = &SceneViewportPanel->GetViewportActions();
+		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
+		Panels.emplace_back(std::move(SceneViewport));
+		auto RenderingDiagnostics =
+			std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
+		RenderingDiagnosticsPanel = RenderingDiagnostics.get();
+		SceneViewportPanel->SetOpenRenderingDiagnostics([this] {
+			if (RenderingDiagnosticsPanel)
+				RenderingDiagnosticsPanel->SetOpen(true);
+		});
+		Panels.emplace_back(std::move(RenderingDiagnostics));
+		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, [this](std::string_view NewName) {
 			return DocumentController && DocumentController->RenameCurrentLevel(NewName);
-		};
-		Context->StartPlay = [this](EPlayStartLocation StartLocation, EPlayDestination Destination) {
-			StartPlay(StartLocation, Destination);
-		};
-		Context->ApplyPlayChanges = [this](bool bSelectedOnly) { ApplyPlayChanges(bSelectedOnly); };
-		Context->RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
+		}));
+		FDetailsAssetActions AssetActions;
+		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
 			if (ContentBrowserCallbacks.RevealAsset
 				&& ContentBrowserCallbacks.RevealAsset(Path.ToString()))
 				return true;
 			Error = "The asset could not be revealed in the Content Browser.";
 			return false;
 		};
-		Context->OpenAsset = [this](const FPackagePath& Path, std::string& Error) {
+		AssetActions.OpenAsset = [this](const FPackagePath& Path, std::string& Error) {
 			const FPackagePathResolveResult Resolution =
 				ResolvePackagePathForOperation(Path);
 			if (auto* Editors = GetAssetEditorSubsystem(); Editors && Resolution && Resolution.FinalPackageData
@@ -149,33 +203,7 @@ namespace Durin::LevelEditor
 			Error = "The loaded asset could not be opened.";
 			return false;
 		};
-	}
-
-	auto FLevelEditorToolkit::PruneAndSaveWorkspaceSettings() -> void
-	{
-		WorkspaceSettings.PruneInvalidViewportStates();
-		WorkspaceSettings.Save(nullptr);
-	}
-
-	auto FLevelEditorToolkit::CreatePanels() -> void
-	{
-		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*Context->EditorHost);
-		SceneViewportPanel = SceneViewport.get();
-		Context->FocusActor = [this](AActor* Actor) {
-			if (SceneViewportPanel) SceneViewportPanel->FocusActor(Actor);
-		};
-		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
-		Panels.emplace_back(std::move(SceneViewport));
-		auto RenderingDiagnostics =
-			std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
-		RenderingDiagnosticsPanel = RenderingDiagnostics.get();
-		SceneViewportPanel->SetOpenRenderingDiagnostics([this] {
-			if (RenderingDiagnosticsPanel)
-				RenderingDiagnosticsPanel->SetOpen(true);
-		});
-		Panels.emplace_back(std::move(RenderingDiagnostics));
-		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context));
-		auto Details = std::make_unique<FDetailsPanel>(WorkspaceSettings);
+		auto Details = std::make_unique<FDetailsPanel>(*this, WorkspaceSettings, std::move(AssetActions));
 		DetailsPanel = Details.get();
 		Panels.emplace_back(std::move(Details));
 	}
@@ -325,9 +353,19 @@ namespace Durin::LevelEditor
 		RootWindow.RequestFocus();
 	}
 
+	auto FLevelEditorToolkit::ActivateViewportEditMode(std::string_view Id) -> bool
+	{
+		return SceneViewportPanel && SceneViewportPanel->GetViewportActions().ActivateEditMode(Id);
+	}
+
+	auto FLevelEditorToolkit::CancelViewportTransform() -> bool
+	{
+		return !SceneViewportPanel || SceneViewportPanel->GetViewportActions().CancelTransform();
+	}
+
 	auto FLevelEditorToolkit::RequestDeactivate() -> bool
 	{
-		return !Context || !DetailsPanel || DetailsPanel->RequestDeactivate(*Context);
+		return !Context || !DetailsPanel || DetailsPanel->RequestDeactivate();
 	}
 
 	auto FLevelEditorToolkit::OnRequestClose(EAssetEditorCloseReason) -> bool
@@ -429,11 +467,8 @@ namespace Durin::LevelEditor
 			return RootWindowState.bActivated;
 		}
 
-		bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		Context->bReadOnly = (Context->EditorHost && !Context->EditorHost->GetCapabilities().bEditWorld);
-		Context->Synchronize(Context->EditorHost != nullptr
-			? (bPlaying ? Context->EditorHost->GetPlayWorld() : Context->EditorHost->GetEditorWorld())
-			: (GEngine != nullptr ? GEngine->GetWorld() : nullptr));
+		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
+		DocumentController->SynchronizeActiveWorld();
 		const ImGuiIO& IO = ImGui::GetIO();
 		if (bActive || RootWindowState.bFocused)
 		{
@@ -450,9 +485,7 @@ namespace Durin::LevelEditor
 		}
 		if (Context->EditorHost && bPlaying != Context->EditorHost->IsPlaying())
 		{
-			bPlaying = Context->EditorHost->IsPlaying();
-			Context->bReadOnly = !Context->EditorHost->GetCapabilities().bEditWorld;
-			Context->Synchronize(bPlaying ? Context->EditorHost->GetPlayWorld() : Context->EditorHost->GetEditorWorld());
+			DocumentController->SynchronizeActiveWorld();
 		}
 		ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
 		const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
@@ -695,18 +728,18 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::StartPlay(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void
 	{
-		if (!Context || !Context->EditorHost || !Context->Level || !Context->EditorHost->GetCapabilities().bEditWorld) return;
+		if (!Context || !Context->EditorHost || !Context->GetLevel() || !Context->EditorHost->GetCapabilities().bEditWorld) return;
 		if (!RequestDeactivate()) return;
 		if (SceneViewportPanel) SceneViewportPanel->SetPreferredPlayMode(StartLocation, Destination);
 		FPlayRequest Request;
-		Request.SourceLevel = Context->Level;
+		Request.SourceLevel = Context->GetLevel();
 		Request.StartLocation = StartLocation;
 		Request.Destination = Destination;
-		Request.bSimulatePhysics = Context->bSimulatePhysics;
+		Request.bSimulatePhysics = SceneViewportPanel->ShouldSimulatePhysics();
 		if (StartLocation == EPlayStartLocation::EditorCamera && SceneViewportPanel)
 		{
 			FLevelViewportCameraState CameraState;
-			if (!SceneViewportPanel->CaptureCameraState(Context->Level, CameraState))
+			if (!SceneViewportPanel->CaptureCameraState(Context->GetLevel(), CameraState))
 			{
 				SetError("The editor camera is unavailable.");
 				return;

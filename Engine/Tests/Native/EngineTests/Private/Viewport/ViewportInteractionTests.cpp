@@ -1,3 +1,4 @@
+#include "LevelEditorModeTestHost.h"
 #include "Viewport/TransformProxy.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -37,9 +38,9 @@ namespace
 	{
 	public:
 		explicit FProbeEditMode(std::shared_ptr<FEditModeProbe> InProbe) : Probe(std::move(InProbe)) {}
-		auto Enter(Durin::LevelEditor::FLevelEditorContext&) -> void override { ++Probe->EnterCount; }
-		auto Exit(Durin::LevelEditor::FLevelEditorContext&, bool bForced) -> void override { ++Probe->ExitCount; Probe->ForcedExitCount += bForced; }
-		auto Tick(Durin::LevelEditor::FLevelEditorContext&, Durin::LevelEditor::FLevelEditorViewportClient&, const Durin::FSceneView&,
+		auto Enter(Durin::LevelEditor::ILevelEditor&) -> void override { ++Probe->EnterCount; }
+		auto Exit(Durin::LevelEditor::ILevelEditor&, bool bForced) -> void override { ++Probe->ExitCount; Probe->ForcedExitCount += bForced; }
+		auto Tick(Durin::LevelEditor::ILevelEditor&, Durin::LevelEditor::FLevelEditorViewportClient&, const Durin::FSceneView&,
 			Durin::LevelEditor::FLevelEditorViewportInput&, Durin::DTransactor*) -> bool override { ++Probe->TickCount; return true; }
 	private:
 		std::shared_ptr<FEditModeProbe> Probe;
@@ -124,32 +125,34 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 		.Id = "Probe",
 		.DisplayName = "Probe",
 		.Priority = 10,
-		.CanActivate = [&bAvailable](const Durin::LevelEditor::FLevelEditorContext&) { return bAvailable; },
+		.CanActivate = [&bAvailable](const Durin::LevelEditor::ILevelEditor&) { return bAvailable; },
 		.Factory = [&] { return std::make_unique<FProbeEditMode>(FactoryCount++ == 0 ? ProbeA : ProbeB); },
 	});
 	ASSERT_TRUE(Handle);
 	Durin::LevelEditor::FLevelEditorContext ContextA;
+	Durin::Tests::FLevelEditorModeTestHost ModeHostA(ContextA);
 	Durin::LevelEditor::FLevelEditorContext ContextB;
+	Durin::Tests::FLevelEditorModeTestHost ModeHostB(ContextB);
 	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools ManagerA;
 	Durin::LevelEditor::FEditorModeTools ManagerB;
-	ASSERT_TRUE(ManagerA.Activate("Probe", ContextA));
-	ASSERT_TRUE(ManagerB.Activate("Probe", ContextB));
+	ASSERT_TRUE(ManagerA.Activate("Probe", ModeHostA));
+	ASSERT_TRUE(ManagerB.Activate("Probe", ModeHostB));
 	EXPECT_EQ(FactoryCount, 2);
 	EXPECT_NE(ManagerA.GetActiveMode(), ManagerB.GetActiveMode());
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
-	EXPECT_TRUE(ManagerA.Tick(ContextA, Client, View, Input, nullptr));
+	EXPECT_TRUE(ManagerA.Tick(ModeHostA, Client, View, Input, nullptr));
 	EXPECT_EQ(ProbeA->TickCount, 1);
 	bAvailable = false;
-	ManagerA.Synchronize(ContextA);
+	ManagerA.Synchronize(ModeHostA);
 	EXPECT_EQ(ManagerA.GetActiveModeId(), "Select");
 	EXPECT_EQ(ProbeA->ExitCount, 1);
 	EXPECT_EQ(ProbeA->ForcedExitCount, 1);
 	EXPECT_TRUE(Registry.Unregister(Handle));
-	ManagerB.Synchronize(ContextB);
+	ManagerB.Synchronize(ModeHostB);
 	EXPECT_EQ(ManagerB.GetActiveModeId(), "Select");
 	EXPECT_EQ(ProbeB->ForcedExitCount, 1);
 }
@@ -647,14 +650,16 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Selected");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(World);
-	Context.SelectActor(Actor);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(World);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.ViewportSize = {800.0f, 600.0f};
-	Client.GetTransformGizmo().Update(Context, View, Input, nullptr);
+	Client.GetTransformGizmo().Update(ModeHost, View, Input, nullptr);
 
 	Durin::FSceneView TranslateView;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, TranslateView));
@@ -677,7 +682,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	DragInput.ViewportSize = {800.0f, 600.0f};
 	DragInput.MousePosition = HandleScreen;
 	Durin::LevelEditor::FEditorModeTools Modes;
-	Modes.Tick(Context, Client, TranslateView, DragInput, TransformTransactions.Get());
+	Modes.Tick(ModeHost, Client, TranslateView, DragInput, TransformTransactions.Get());
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 	DragInput.bLeftMousePressed = false;
 	const auto PreviousCamera = Client.GetCameraTransform().GetLocation();
@@ -687,7 +692,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	ASSERT_TRUE(Client.BuildViewMatrices(960, 400, InputView));
 	const Durin::FVector3 Delta = Durin::FVectorConstants::Forward * 0.5;
 	ASSERT_TRUE(Durin::SceneViewProjection::ProjectWorldToViewport(InputView, XHandlePoint + Delta, DragInput.MousePosition));
-	Client.GetTransformGizmo().Update(Context, InputView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, InputView, DragInput, TransformTransactions.Get());
 	ExpectVectorNear(Actor->GetActorTransform().Translation, InitialLocation + Delta, 0.001);
 	Durin::FSceneView DraggedView;
 	ASSERT_TRUE(Client.CalcSceneView(960, 400, DraggedView));
@@ -707,11 +712,11 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	DragInput.bLeftMousePressed = true;
 	DragInput.bLeftMouseDown = true;
 	DragInput.MousePosition = HandleScreen;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, TranslateView, DragInput, TransformTransactions.Get());
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 	DragInput.bLeftMousePressed = false;
 	DragInput.bLeftMouseDown = false;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, TranslateView, DragInput, TransformTransactions.Get());
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(TransformTransactions->CanUndo());
 	ASSERT_EQ(TransformTransactions->GetTransaction(0)->GetRecordCount(), 1u);
@@ -724,19 +729,19 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	ASSERT_NE(Third, nullptr);
 	const Durin::FVector3 ThirdLocation(7.0, 3.0, 5.0);
 	ASSERT_TRUE(Third->SetActorLocation(ThirdLocation));
-	Context.SetSelectedActors({Actor, Peer}, Actor);
+	Context.GetMutableSelectionSet().SetSelectedActors({Actor, Peer}, Actor);
 	Package->ClearDirty();
 	DragInput.bCancel = false;
 	DragInput.bLeftMousePressed = true;
 	DragInput.bLeftMouseDown = true;
 	DragInput.MousePosition = HandleScreen;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, TranslateView, DragInput, TransformTransactions.Get());
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 	DragInput.bLeftMousePressed = false;
 	DragInput.MousePosition += Durin::Math::Normalize(HandleScreen - CenterScreen) * 30.0f;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, TranslateView, DragInput, TransformTransactions.Get());
 	DragInput.bLeftMouseDown = false;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
+	Client.GetTransformGizmo().Update(ModeHost, TranslateView, DragInput, TransformTransactions.Get());
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_EQ(TransformTransactions->GetUndoContext().Description, "Translate 2 Actors");
 	const auto* Edit = TransformTransactions->GetTransaction(0);
@@ -760,8 +765,8 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	const auto Dragged = Actor->GetActorTransform().Translation;
 	EXPECT_GT(Durin::Math::Length(Dragged - InitialLocation), 0.001);
 	ExpectVectorNear(Peer->GetActorTransform().Translation, Dragged);
-	Context.SelectActor(Third);
-	ASSERT_TRUE(Client.GetTransformGizmo().Update(Context, TranslateView, Input, TransformTransactions.Get()));
+	Context.GetMutableSelectionSet().SelectActor(Third);
+	ASSERT_TRUE(Client.GetTransformGizmo().Update(ModeHost, TranslateView, Input, TransformTransactions.Get()));
 	const auto FinalFrame = RecordedProxy->GetTransform();
 	ASSERT_TRUE(TransformTransactions->Undo());
 	EXPECT_FALSE(Package->IsDirty());
@@ -774,7 +779,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	ExpectVectorNear(Actor->GetActorTransform().Translation, Dragged);
 	ExpectVectorNear(Peer->GetActorTransform().Translation, Dragged);
 	ExpectVectorNear(Third->GetActorTransform().Translation, ThirdLocation);
-	Context.SelectActor(Actor);
+	Context.GetMutableSelectionSet().SelectActor(Actor);
 	EXPECT_TRUE(Package->IsDirty());
 
 	Client.GetTransformGizmo().SetMode(Durin::LevelEditor::ETransformGizmoMode::Rotate);
@@ -789,7 +794,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	EXPECT_EQ(Client.GetTransformGizmo().GetEffectiveSpace(), Durin::LevelEditor::ETransformGizmoSpace::Local);
 	Actor->GetRootComponent()->SetWorldRotation(Durin::Math::MakeQuaternionFromAxisAngleRadians(
 		Durin::Math::HalfPi<Durin::FReal>(), Durin::FVectorConstants::Up));
-	Client.GetTransformGizmo().Update(Context, RotateView, Input, nullptr);
+	Client.GetTransformGizmo().Update(ModeHost, RotateView, Input, nullptr);
 	Durin::FSceneView ScaleView;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, ScaleView));
 	EXPECT_EQ(ScaleView.OverlayPrimitives.size(), 7u);
@@ -806,7 +811,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	Parent->GetRootComponent()->SetWorldRotation(Durin::Math::MakeQuaternionFromAxisAngleRadians(
 		Durin::Math::HalfPi<Durin::FReal>(), Durin::FVectorConstants::Up));
 	ASSERT_TRUE(Actor->AttachToActor(Parent, Durin::EAttachmentTransformRule::KeepWorld));
-	Client.GetTransformGizmo().Update(Context, ScaleView, Input, nullptr);
+	Client.GetTransformGizmo().Update(ModeHost, ScaleView, Input, nullptr);
 	Durin::FSceneView ParentView;
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, ParentView));
 	ASSERT_FALSE(ParentView.OverlayPrimitives.empty());

@@ -13,7 +13,6 @@
 #include "Misc/AssertionMacros.h"
 #include "MonaImGui.h"
 #include "StaticMesh/StaticMesh.h"
-#include "Workspace/LevelEditorContext.h"
 
 namespace Durin::LevelEditor
 {

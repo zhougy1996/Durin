@@ -23,7 +23,7 @@ namespace Durin::LevelEditor
 	class FWorldOutlinerPanel final : public ILevelEditorPanel
 	{
 	public:
-		explicit FWorldOutlinerPanel(FLevelEditorContext& Context);
+		FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<bool(std::string_view)> InRenameLevel);
 		~FWorldOutlinerPanel() override;
 		auto GetWindowName() const -> const char* override { return "World Outliner"; }
 		auto TickWhenHidden() -> void override { RangeSelection.PruneAnchor(); }
@@ -63,6 +63,7 @@ namespace Durin::LevelEditor
 		std::unordered_map<AActor*, bool> ExpandedActors;
 		FWorldOutlinerHierarchyModel HierarchyModel;
 		FWorldOutlinerRangeSelection RangeSelection;
+		std::function<bool(std::string_view)> RenameLevel;
 		FDelegateHandle HierarchyChangedHandle;
 		bool bHierarchyDirty = true;
 		bool bWasSearching = false;

@@ -7,13 +7,13 @@ namespace Durin { class DActorComponent; }
 
 namespace Durin::LevelEditor
 {
-	struct FLevelEditorContext;
+	class ILevelEditor;
 
 	// Provides Level Editor services and per-layout Actor aggregation policy.
 	struct FLevelDetailHostContext final : IDetailHostContext
 	{
-		explicit FLevelDetailHostContext(FLevelEditorContext& InContext) : Context(InContext) {}
-		FLevelEditorContext& Context;
+		explicit FLevelDetailHostContext(ILevelEditor& InEditor) : Editor(InEditor) {}
+		ILevelEditor& Editor;
 		std::optional<std::vector<DActorComponent*>> ComponentDetailsTargets;
 	};
 
@@ -21,8 +21,8 @@ namespace Durin::LevelEditor
 	class FLevelDetailLayoutBuilder final : public FDetailLayoutBuilder
 	{
 	public:
-		explicit FLevelDetailLayoutBuilder(FLevelEditorContext& Context, std::string_view SearchText = {})
-			: FDetailLayoutBuilder(SearchText, &Host), Host(Context) {}
+		explicit FLevelDetailLayoutBuilder(ILevelEditor& Editor, std::string_view SearchText = {})
+			: FDetailLayoutBuilder(SearchText, &Host), Host(Editor) {}
 		auto SetComponentDetailsTargets(std::span<DActorComponent* const> Components) -> void
 		{
 			Host.ComponentDetailsTargets = std::vector<DActorComponent*>(Components.begin(), Components.end());

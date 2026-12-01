@@ -7,7 +7,8 @@
 #include "DObject/DObjectGlobals.h"
 #include "Engine/Actor.h"
 #include "Editor/EditorEngine.h"
-#include "Workspace/LevelEditorContext.h"
+#include "ILevelEditor.h"
+#include "LevelEditorSelectionSet.h"
 #include "Workspace/LevelEditorHelpers.h"
 #include "Misc/StringHelper.h"
 #include "MonaImGui.h"
@@ -29,13 +30,15 @@ namespace Durin::LevelEditor
 		RenameDialog.Cancel();
 	}
 
-	auto FDetailsComponentTree::Draw(FLevelEditorContext& Context, AActor* Actor) -> void
+	auto FDetailsComponentTree::Draw(ILevelEditor& Editor, AActor* Actor) -> void
 	{
+		auto* Selection = Editor.GetMutableSelectionSet();
+		if (!Selection) return;
 		ImGui::TextDisabled("Components");
 		ImGui::SameLine();
 		bool bOpenAddPopup = false;
 		bool bOpenDeletePopup = false;
-		if (Context.bReadOnly) ImGui::BeginDisabled();
+		if (Editor.IsReadOnly()) ImGui::BeginDisabled();
 		if (ImGui::SmallButton("+ Add"))
 		{
 			AddComponentParent = nullptr;
@@ -43,7 +46,7 @@ namespace Durin::LevelEditor
 			ComponentTypeSearchText.fill(0);
 			bOpenAddPopup = true;
 		}
-		if (Context.bReadOnly) ImGui::EndDisabled();
+		if (Editor.IsReadOnly()) ImGui::EndDisabled();
 
 		std::unordered_set<DActorComponent*> OwnedComponents;
 		std::vector<DActorComponent*> OwnedComponentOrder;
@@ -70,19 +73,19 @@ namespace Durin::LevelEditor
 		};
 		auto BeginRenameComponent = [&](DActorComponent* Component) {
 			if (!Component) return;
-			Context.SelectComponent(Component);
+			Selection->SelectComponent(Component);
 			RenamingComponent = Component;
 			RenameDialog.Open(Component->GetName());
 		};
 		auto DuplicateComponent = [&](DActorComponent* Source) {
-			const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DuplicateComponent(*Actor, Source, {Context.bReadOnly}) : nullptr);
-			if (!Result) { Context.SetError("Actor or component edit failed."); return; }
-			Context.SelectComponent(Result);
+			const auto Result = (Editor.GetActorEditor() ? Editor.GetActorEditor()->DuplicateComponent(*Actor, Source, {Editor.IsReadOnly()}) : nullptr);
+			if (!Result) { Editor.ReportEditError("Actor or component edit failed."); return; }
+			Selection->SelectComponent(Result);
 			if (auto* Scene = Cast<DSceneComponent>(Result)) PendingExpandComponent = Scene->GetAttachParent();
 		};
 		auto ReparentComponent = [&](DSceneComponent* Moving, DSceneComponent* Parent) {
-			const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->ReparentComponent(*Actor, Moving, Parent, {Context.bReadOnly}) : false);
-			if (!Result) { Context.SetError("Actor or component edit failed."); return; }
+			const auto Result = (Editor.GetActorEditor() ? Editor.GetActorEditor()->ReparentComponent(*Actor, Moving, Parent, {Editor.IsReadOnly()}) : false);
+			if (!Result) { Editor.ReportEditError("Actor or component edit failed."); return; }
 			PendingExpandComponent = Parent;
 		};
 
@@ -98,7 +101,7 @@ namespace Durin::LevelEditor
 			const bool bIsGenerated = Component->GetCreationMethod() == EComponentCreationMethod::Generated;
 			ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
 			if (!bHasChildren) Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-			if (Context.GetSelectedComponent() == Component) Flags |= ImGuiTreeNodeFlags_Selected;
+			if (Selection->GetSelectedComponent() == Component) Flags |= ImGuiTreeNodeFlags_Selected;
 
 			ImGui::PushID(Component);
 			if (PendingExpandComponent.Get() == Component)
@@ -116,11 +119,11 @@ namespace Durin::LevelEditor
 				? std::format("{}  [{}]", TypeName, Status)
 				: std::format("{}  ({})  [{}]", Component->GetName(), TypeName, Status);
 			const bool bOpen = MonaImGui::CompactTreeNode("##Component", Flags, "%s", Label.c_str());
-			if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) Context.SelectComponent(Component);
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) Selection->SelectComponent(Component);
 			if (ImGui::BeginPopupContextItem("ComponentContext"))
 			{
-				Context.SelectComponent(Component);
-				if (Context.bReadOnly || bIsGenerated) ImGui::BeginDisabled();
+				Selection->SelectComponent(Component);
+				if (Editor.IsReadOnly() || bIsGenerated) ImGui::BeginDisabled();
 				if (ImGui::MenuItem("Add Component")) QueueAddComponent(nullptr, false);
 				if (SceneComponent && ImGui::MenuItem("Add Child Component")) QueueAddComponent(SceneComponent, true);
 				ImGui::Separator();
@@ -150,12 +153,12 @@ namespace Durin::LevelEditor
 					ImGui::MenuItem("Default component cannot be deleted");
 					ImGui::EndDisabled();
 				}
-				if (Context.bReadOnly || bIsGenerated) ImGui::EndDisabled();
+				if (Editor.IsReadOnly() || bIsGenerated) ImGui::EndDisabled();
 				if (bIsGenerated)
 				{
 					ImGui::Separator();
 					if (ImGui::MenuItem("Edit Owning Spline"))
-						Context.SelectComponent(SceneComponent && SceneComponent->GetAttachParent()
+						Selection->SelectComponent(SceneComponent && SceneComponent->GetAttachParent()
 							? SceneComponent->GetAttachParent() : Actor->GetRootComponent());
 				}
 				ImGui::Separator();
@@ -164,14 +167,14 @@ namespace Durin::LevelEditor
 				ImGui::EndPopup();
 			}
 
-			if (!Context.bReadOnly && !bIsGenerated && SceneComponent && !bIsRoot && ImGui::BeginDragDropSource())
+			if (!Editor.IsReadOnly() && !bIsGenerated && SceneComponent && !bIsRoot && ImGui::BeginDragDropSource())
 			{
 				DSceneComponent* PayloadComponent = SceneComponent;
 				ImGui::SetDragDropPayload(ComponentDragPayload, &PayloadComponent, sizeof(PayloadComponent));
 				ImGui::Text("Move %s", Component->GetName().c_str());
 				ImGui::EndDragDropSource();
 			}
-			if (!Context.bReadOnly && !bIsGenerated && SceneComponent && ImGui::BeginDragDropTarget())
+			if (!Editor.IsReadOnly() && !bIsGenerated && SceneComponent && ImGui::BeginDragDropTarget())
 			{
 				if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(ComponentDragPayload))
 				{
@@ -193,19 +196,19 @@ namespace Durin::LevelEditor
 		};
 
 		ImGuiTreeNodeFlags ActorFlags = ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
-		if (!Context.GetSelectedComponent()) ActorFlags |= ImGuiTreeNodeFlags_Selected;
+		if (!Selection->GetSelectedComponent()) ActorFlags |= ImGuiTreeNodeFlags_Selected;
 		if (OwnedComponents.empty()) ActorFlags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
 		ImGui::PushID(Actor);
 		const bool bActorOpen = MonaImGui::CompactTreeNode("##Actor", ActorFlags, "%s  (%s)", Actor->GetActorLabel().c_str(), ClassDisplayName(Actor->GetClass()).c_str());
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) Context.SelectComponent(nullptr);
+		if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) Selection->SelectComponent(nullptr);
 		if (ImGui::BeginPopupContextItem("ActorContext"))
 		{
-			if (Context.bReadOnly) ImGui::BeginDisabled();
+			if (Editor.IsReadOnly()) ImGui::BeginDisabled();
 			if (ImGui::MenuItem("Add Component")) QueueAddComponent(nullptr, false);
-			if (Context.bReadOnly) ImGui::EndDisabled();
+			if (Editor.IsReadOnly()) ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
-		if (!Context.bReadOnly && ImGui::BeginDragDropTarget())
+		if (!Editor.IsReadOnly() && ImGui::BeginDragDropTarget())
 		{
 			if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(ComponentDragPayload))
 			{
@@ -238,13 +241,13 @@ namespace Durin::LevelEditor
 
 		if (ImGui::BeginPopupContextWindow("ComponentsContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			if (Context.bReadOnly) ImGui::BeginDisabled();
+			if (Editor.IsReadOnly()) ImGui::BeginDisabled();
 			if (ImGui::MenuItem("Add Component")) QueueAddComponent(nullptr, false);
-			if (Context.bReadOnly) ImGui::EndDisabled();
+			if (Editor.IsReadOnly()) ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
 
-		if (Context.bReadOnly)
+		if (Editor.IsReadOnly())
 		{
 			bOpenAddPopup = false;
 			bOpenDeletePopup = false;
@@ -255,22 +258,22 @@ namespace Durin::LevelEditor
 
 		const ImGuiIO& IO = ImGui::GetIO();
 		const bool bComponentsFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-		if (!Context.bReadOnly && bComponentsFocused && !IO.WantTextInput && Context.GetSelectedComponent())
+		if (!Editor.IsReadOnly() && bComponentsFocused && !IO.WantTextInput && Selection->GetSelectedComponent())
 		{
 			if (ImGui::IsKeyPressed(ImGuiKey_F2, false)
-				&& !Context.GetSelectedComponent()->IsTemplateObject()
-				&& Context.GetSelectedComponent()->GetCreationMethod() != EComponentCreationMethod::Generated)
-				BeginRenameComponent(Context.GetSelectedComponent());
-			if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && Actor->IsInstanceComponent(Context.GetSelectedComponent()) && Context.GetSelectedComponent() != Actor->GetRootComponent()) DuplicateComponent(Context.GetSelectedComponent());
-			if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && Actor->IsInstanceComponent(Context.GetSelectedComponent()))
+				&& !Selection->GetSelectedComponent()->IsTemplateObject()
+				&& Selection->GetSelectedComponent()->GetCreationMethod() != EComponentCreationMethod::Generated)
+				BeginRenameComponent(Selection->GetSelectedComponent());
+			if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && Actor->IsInstanceComponent(Selection->GetSelectedComponent()) && Selection->GetSelectedComponent() != Actor->GetRootComponent()) DuplicateComponent(Selection->GetSelectedComponent());
+			if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && Actor->IsInstanceComponent(Selection->GetSelectedComponent()))
 			{
-				PendingDeleteComponent = Context.GetSelectedComponent();
+				PendingDeleteComponent = Selection->GetSelectedComponent();
 				bOpenDeletePopup = true;
 			}
 		}
 		DActorComponent* RenameTarget = RenamingComponent.Get();
 		const EEditorRenameDialogResult RenameResult = RenameDialog.Draw("Rename Component", RenameTarget ? RenameTarget->GetName() : std::string_view(), [&](std::string_view NewName) -> std::string {
-			return (Context.GetActorEditor() ? Context.GetActorEditor()->RenameComponent(*Actor, RenameTarget, FName(NewName), {Context.bReadOnly}) : false) ? std::string{} : "Rename failed.";
+			return (Editor.GetActorEditor() ? Editor.GetActorEditor()->RenameComponent(*Actor, RenameTarget, FName(NewName), {Editor.IsReadOnly()}) : false) ? std::string{} : "Rename failed.";
 		});
 		if (RenameResult != EEditorRenameDialogResult::None) RenamingComponent = nullptr;
 		if (bOpenAddPopup) ImGui::OpenPopup("Add Component");
@@ -292,11 +295,11 @@ namespace Durin::LevelEditor
 				{
 					const auto Result = bAddComponentAsChild && !AddComponentParent
 						? nullptr
-						: (Context.GetActorEditor() ? Context.GetActorEditor()->AddComponent(*Actor, Class, bAddComponentAsChild ? AddComponentParent.Get() : nullptr, {Context.bReadOnly}) : nullptr);
-					if (!Result) Context.SetError("Actor or component edit failed.");
+						: (Editor.GetActorEditor() ? Editor.GetActorEditor()->AddComponent(*Actor, Class, bAddComponentAsChild ? AddComponentParent.Get() : nullptr, {Editor.IsReadOnly()}) : nullptr);
+					if (!Result) Editor.ReportEditError("Actor or component edit failed.");
 					else
 					{
-						Context.SelectComponent(Result);
+						Selection->SelectComponent(Result);
 						if (auto* Scene = Cast<DSceneComponent>(Result)) PendingExpandComponent = Scene->GetAttachParent();
 					}
 					ImGui::CloseCurrentPopup();
@@ -316,9 +319,9 @@ namespace Durin::LevelEditor
 			if (ImGui::Button("Delete"))
 			{
 				DActorComponent* Component = PendingDeleteComponent.Get();
-				const auto Result = (Context.GetActorEditor() ? Context.GetActorEditor()->DeleteComponent(*Actor, Component, {Context.bReadOnly}) : false);
-				if (!Result) Context.SetError("Actor or component edit failed.");
-				else if (Context.GetSelectedComponent() == Component) Context.SelectComponent(nullptr);
+				const auto Result = (Editor.GetActorEditor() ? Editor.GetActorEditor()->DeleteComponent(*Actor, Component, {Editor.IsReadOnly()}) : false);
+				if (!Result) Editor.ReportEditError("Actor or component edit failed.");
+				else if (Selection->GetSelectedComponent() == Component) Selection->SelectComponent(nullptr);
 				PendingDeleteComponent = nullptr;
 				ImGui::CloseCurrentPopup();
 			}

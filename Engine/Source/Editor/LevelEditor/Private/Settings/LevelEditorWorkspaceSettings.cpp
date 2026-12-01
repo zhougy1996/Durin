@@ -152,11 +152,11 @@ namespace Durin::LevelEditor
 	auto FLevelEditorWorkspaceSettings::CaptureViewportState(const FLevelEditorContext& Context, const FSceneViewportPanel& SceneViewportPanel) -> void
 	{
 		const FProjectInfo* Project = GetCurrentProject();
-		if (!Project || !Context.Level) return;
-		DPackage* Package = Context.Level->GetPackage();
+		if (!Project || !Context.GetLevel()) return;
+		DPackage* Package = Context.GetLevel()->GetPackage();
 		if (!Package) return;
 		FLevelViewportCameraState State;
-		if (SceneViewportPanel.CaptureCameraState(Context.Level, State))
+		if (SceneViewportPanel.CaptureCameraState(Context.GetLevel(), State))
 			ViewportStates[Project->ProjectFile][Package->GetPackagePath()] = State;
 	}
 

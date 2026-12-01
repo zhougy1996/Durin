@@ -1,7 +1,7 @@
-#include "Customizations/ComponentElementSelection.h"
+#include "ComponentElementSelection.h"
 
 #include "Customizations/SplineEditorSelection.h"
-#include "Workspace/LevelEditorContext.h"
+#include "LevelEditorSelectionSet.h"
 #include "Workspace/LevelEditorSelectionState.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
@@ -38,8 +38,8 @@ namespace Durin::LevelEditor
 
 	auto FComponentElementSelection::Select(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void
 	{
-		Context.SelectComponent(Component);
-		if (!IsCurrentElement(Context.GetSelectedComponent(), Element)) return;
+		Selection.SelectComponent(Component);
+		if (!IsCurrentElement(Selection.GetSelectedComponent(), Element)) return;
 		Modify();
 		SelectionState->Component = Component;
 		SelectionState->Elements = {Element};
@@ -47,8 +47,8 @@ namespace Durin::LevelEditor
 
 	auto FComponentElementSelection::Toggle(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void
 	{
-		Context.SelectComponent(Component);
-		if (!IsCurrentElement(Context.GetSelectedComponent(), Element)) return;
+		Selection.SelectComponent(Component);
+		if (!IsCurrentElement(Selection.GetSelectedComponent(), Element)) return;
 		Modify();
 		if (SelectionState->Component.Get() != Component) SelectionState->Elements.clear();
 		SelectionState->Component = Component;
@@ -68,7 +68,7 @@ namespace Durin::LevelEditor
 	auto FComponentElementSelection::GetElements() const -> const std::vector<FEditorSubElementSelection>&
 	{
 		static const std::vector<FEditorSubElementSelection> Empty;
-		auto* Component = Context.GetSelectedComponent();
+		auto* Component = Selection.GetSelectedComponent();
 		if (!SelectionState || SelectionState->Component.Get() != Component) return Empty;
 		auto& Elements = SelectionState->Elements;
 		std::erase_if(Elements, [Component](const auto& Element) { return !IsCurrentElement(Component, Element); });
@@ -77,7 +77,7 @@ namespace Durin::LevelEditor
 
 	auto FComponentElementSelection::Synchronize() -> void
 	{
-		if (!Context.GetSelectedComponent()) Clear();
+		if (!Selection.GetSelectedComponent()) Clear();
 		else (void)GetElements();
 	}
 }

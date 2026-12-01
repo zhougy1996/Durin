@@ -49,6 +49,15 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto OnClose() -> void override;
 		LEVELEDITOR_API ~FLevelEditorToolkit() override;
 		auto GetSelectionSet() const -> const FLevelEditorSelectionSet* override;
+		auto GetMutableSelectionSet() -> FLevelEditorSelectionSet* override;
+		auto GetElementSelection() const -> const FComponentElementSelection* override;
+		auto GetMutableElementSelection() -> FComponentElementSelection* override;
+		auto GetLevel() const -> DLevel* override;
+		auto IsReadOnly() const -> bool override;
+		auto GetActorEditor() const -> DEditorActorSubsystem* override;
+		auto ActivateViewportEditMode(std::string_view Id) -> bool override;
+		auto CancelViewportTransform() -> bool override;
+		auto ReportEditError(std::string Message) -> void override { SetError(std::move(Message)); }
 		LEVELEDITOR_API auto Construct() -> void;
 		LEVELEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
 		LEVELEDITOR_API auto GetEditorDisplayName() const -> std::string override;

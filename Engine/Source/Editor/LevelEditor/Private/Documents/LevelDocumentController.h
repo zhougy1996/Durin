@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Documents/DocumentDialogPresenters.h"
+#include "Documents/LevelDocumentState.h"
 #include "Asset/Load.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
@@ -35,6 +36,7 @@ namespace Durin::LevelEditor
 		);
 
 		~FLevelDocumentController();
+		auto SynchronizeActiveWorld() -> void { Document.SynchronizeActiveWorld(); }
 		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto DrawDialogs() -> void;
 		auto GetCurrentLevel() const -> DLevel*;
@@ -68,6 +70,7 @@ namespace Durin::LevelEditor
 
 		FDelegateHandle MapChangedHandle;
 		FLevelEditorContext& Context;
+		FLevelDocumentState Document;
 		FLevelEditorWorkspaceSettings& WorkspaceSettings;
 		FSceneViewportPanel& SceneViewportPanel;
 		FEditorAssetMoveCoordinator& AssetMoveCoordinator;

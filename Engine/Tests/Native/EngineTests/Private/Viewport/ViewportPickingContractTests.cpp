@@ -1,3 +1,4 @@
+#include "LevelEditorModeTestHost.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
@@ -210,14 +211,16 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	FPickingFixture Fixture;
 	auto* Transactions = Fixture.Editor.GetTransactions();
 	Durin::LevelEditor::FLevelEditorContext Context;
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Context.EditorHost = Fixture.Editor.GetEditor();
-	Context.Synchronize(Fixture.World);
-	Context.SelectActor(Fixture.Actor);
+	Document.Synchronize(Fixture.World);
+	Context.GetMutableSelectionSet().SelectActor(Fixture.Actor);
 	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.bDuplicate = true;
-	ASSERT_TRUE(Manager.Tick(Context, Fixture.Client, Fixture.View, Input, Transactions));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	auto* Copy = Context.GetPrimarySelectedActor();
 	ASSERT_NE(Copy, nullptr);
 	EXPECT_NE(Copy, Fixture.Actor);
@@ -226,14 +229,14 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
-	Context.SelectActor(Copy);
+	Context.GetMutableSelectionSet().SelectActor(Copy);
 	Input.bDelete = true;
-	ASSERT_TRUE(Manager.Tick(Context, Fixture.Client, Fixture.View, Input, Transactions));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
 	EXPECT_TRUE(Context.GetSelectedActors().empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 }
 
 TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
@@ -246,21 +249,23 @@ TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
 	ExistingTransform.Translation = {1000.0, 1000.0, 1000.0};
 	Existing->SetActorTransform(ExistingTransform);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Context.Synchronize(Fixture.World);
-	Context.SelectActor(Existing);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Document.Synchronize(Fixture.World);
+	Context.GetMutableSelectionSet().SelectActor(Existing);
 	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.bRequestSelection = true;
 	Input.bCtrl = true;
 	Input.MousePosition = {400.0f, 300.0f};
-	ASSERT_TRUE(Manager.Tick(Context, Fixture.Client, Fixture.View, Input, nullptr));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	EXPECT_TRUE(Context.IsActorSelected(Existing));
 	EXPECT_TRUE(Context.IsActorSelected(Fixture.Actor));
 	Input = {};
-	EXPECT_FALSE(Manager.Tick(Context, Fixture.Client, Fixture.View, Input, nullptr));
+	EXPECT_FALSE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	EXPECT_EQ(State->Requests.size(), 1u);
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 }
 
 TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
@@ -273,14 +278,16 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	auto* Middle = Fixture.Level->SpawnActor<Durin::AActor>("MiddleRow");
 	ASSERT_TRUE(First && Middle);
 	FLevelEditorContext Context;
-	FWorldOutlinerRangeSelection Outliner(Context);
-	Context.Synchronize(Fixture.World);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
+	Document.Synchronize(Fixture.World);
 	FScopedSelectModeRegistration SelectRegistration;
 	FEditorModeTools Manager;
 	FLevelEditorViewportInput Input;
 	Input.bRequestSelection = true;
 	Input.MousePosition = {400.0f, 300.0f};
-	ASSERT_TRUE(Manager.Tick(Context, Fixture.Client, Fixture.View, Input, nullptr));
+	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
 	Outliner.SelectRange(First, {First, Middle, Fixture.Actor});
 	ASSERT_EQ(Context.GetSelectedActors().size(), 3u);
@@ -288,7 +295,7 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	EXPECT_EQ(Context.GetSelectedActors()[1].Get(), Middle);
 	EXPECT_EQ(Context.GetSelectedActors()[2].Get(), Fixture.Actor);
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
-	Manager.DeactivateAllModes(&Context);
+	Manager.DeactivateAllModes(&ModeHost);
 }
 
 TEST(FViewportPickingContractTests, KeepsViewportQueriesAndCacheInvalidationIndependent)

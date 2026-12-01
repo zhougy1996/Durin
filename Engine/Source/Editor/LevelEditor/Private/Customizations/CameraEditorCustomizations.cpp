@@ -10,7 +10,7 @@
 #include "PropertyEditor/PropertyView.h"
 #include "Engine/Level.h"
 #include "Math/Operations.h"
-#include "Workspace/LevelEditorContext.h"
+#include "ILevelEditor.h"
 #include "MonaImGui.h"
 #include "SceneViewProjection.h"
 
@@ -105,15 +105,15 @@ namespace Durin::LevelEditor
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
 				DObject* Object = Builder.GetObject();
-				auto& Context = GetLevelDetailHostContext(Builder).Context;
+				auto& Editor = GetLevelDetailHostContext(Builder).Editor;
 				auto* Camera = Cast<DCameraComponent>(Object);
 				if (!Camera) return;
 				Builder.HideProperty(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
 				Builder.HideProperty(Camera->GetClass()->FindPropertyByName("ViewDistance"));
 				Builder.EditCategory("Projection").AddCustomRow(
 					"Camera Projection Field Of View Near Clip Far Clip Aspect Ratio Custom Ratio",
-					[&Context, Camera](FPropertyView& PropertyView, const FPropertyViewContext& ViewContext) {
-						return DrawCameraDetails(Context, *Camera, PropertyView, ViewContext);
+					[&Editor, Camera](FPropertyView& PropertyView, const FPropertyViewContext& ViewContext) {
+						return DrawCameraDetails(Editor, *Camera, PropertyView, ViewContext);
 					});
 				Builder.EditCategory("View Distance").AddCustomRow(
 					"Camera View Distance Fade Start Render Distance",
@@ -129,13 +129,13 @@ namespace Durin::LevelEditor
 			}
 
 		private:
-			static auto DrawCameraDetails(FLevelEditorContext& Context, DCameraComponent& Camera,
+			static auto DrawCameraDetails(ILevelEditor& Editor, DCameraComponent& Camera,
 				FPropertyView& PropertyView, const FPropertyViewContext& ViewContext) -> bool
 			{
 				const FReflection Reflection = ResolveReflection(Camera);
 				if (!Reflection.IsValid())
 				{
-					Context.SetError("Camera projection reflection metadata is unavailable.");
+					Editor.ReportEditError("Camera projection reflection metadata is unavailable.");
 					return false;
 				}
 

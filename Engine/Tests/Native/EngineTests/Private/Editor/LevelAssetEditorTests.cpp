@@ -2,9 +2,15 @@
 #include "CoreMinimal.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
+#include "LevelEditorSelectionSet.h"
+#include "ComponentElementSelection.h"
+#include "Components/SplineComponent.h"
 #include "Viewport/TransformProxy.h"
 #include "EditorModeManager.h"
 #include "FileHelpers.h"
+#include "Tools/EditorScriptCall.h"
+#include "Tools/EditorToolService.h"
+#include "Tools/EditorToolSubsystem.h"
 #include "Transactions/Transactor.h"
 #include "Misc/FeedbackContext.h"
 #include "ContentBrowserAssetDataSource.h"
@@ -546,10 +552,19 @@ namespace
 	{
 		const auto Editor = Module->FindLevelEditor(*Editors);
 		ASSERT_TRUE(Editor);
-		ASSERT_NE(Editor->GetSelectionSet(), nullptr);
+		auto* Selection = Editor->GetMutableSelectionSet();
+		ASSERT_NE(Selection, nullptr);
+		ASSERT_EQ(Selection, Editor->GetSelectionSet());
+		Selection->SelectActor(Actor);
+		Selection->SelectComponent(Component);
+		EXPECT_EQ(Editor->GetSelectionSet()->GetSelectedComponent(), Component);
 		EXPECT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_EQ(Editor->GetSelectionSet(), nullptr);
+		EXPECT_EQ(Editor->GetMutableSelectionSet(), nullptr);
+		EXPECT_EQ(Editor->GetElementSelection(), nullptr);
+		EXPECT_EQ(Editor->GetLevel(), nullptr);
+		EXPECT_TRUE(Editor->IsReadOnly());
 		EXPECT_FALSE(Module->FindLevelEditor(*Editors));
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 		EXPECT_EQ(Host->GetEditorWorld(), World);
@@ -562,6 +577,29 @@ namespace
 		EXPECT_EQ(CurrentResource(), Target.AssetPath.ToString());
 		EXPECT_EQ(Toolkit->GetEditingObjects(), (std::vector<DObject*>{World}));
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, SplineModeUsesTheOpenEditorsSelectionAndGizmoTargets)
+	{
+		using namespace Durin::LevelEditor;
+		auto Editor = Module->FindLevelEditor(*Editors);
+		ASSERT_TRUE(Editor);
+		ASSERT_EQ(Editor->GetLevel(), Level);
+		ASSERT_FALSE(Editor->IsReadOnly());
+		auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "ModeSpline"));
+		ASSERT_NE(Spline, nullptr);
+		auto* Selection = Editor->GetMutableSelectionSet();
+		ASSERT_NE(Selection, nullptr);
+		Selection->SelectActor(Actor);
+		Selection->SelectComponent(Spline);
+		auto& Modes = GLevelEditorModeTools(*Host);
+		ASSERT_TRUE(Editor->ActivateViewportEditMode("Spline"));
+		const auto* Elements = Editor->GetElementSelection();
+		ASSERT_NE(Elements, nullptr);
+		EXPECT_EQ(Elements->GetPrimary(), (FEditorSubElementSelection{EEditorSubElementKind::Point, 0}));
+		EXPECT_EQ(Modes.GetActiveMode()->GetGizmoTargets(*Editor).Targets.size(), 1u);
+		ASSERT_TRUE(Modes.Activate("Select", *Editor));
+		EXPECT_TRUE(Elements->GetElements().empty());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, CloseLevelCancellationKeepsTheWorldAndDiscardKeepsTheWindow)
@@ -729,9 +767,14 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, ClosingToolkitReleasesViewsWithoutUnloadingWorld)
 	{
+		auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
+		ASSERT_TRUE(Tools && Tools->GetService());
+		FScopedEditorScriptCall Script({Host.Get(), Tools->GetService()->GetSessionId()});
+		ASSERT_EQ(Script.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Writable);
 		const auto WorldGeneration = Host->GetSceneGeneration();
 		auto* Modes = &GLevelEditorModeTools(*Host);
 		Module->ReleaseLevelEditor(*Editors);
+		EXPECT_EQ(Script.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Unavailable);
 		EXPECT_TRUE(FToolkitManager::Get().GetToolkits(Editors).empty());
 		EXPECT_EQ(Modes->GetActiveMode(), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld(), World);
@@ -744,6 +787,7 @@ namespace
 		EXPECT_EQ(Host->GetSceneGeneration(), WorldGeneration);
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 		ASSERT_TRUE(Module->InitializeLevelEditor(*Editors, {}, [] {}));
+		EXPECT_EQ(Script.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Writable);
 		const auto Reopened = Module->GetOrCreateLevelEditor(*Editors)->GetToolkit();
 		EXPECT_EQ(&GLevelEditorModeTools(*Host), Modes);
 		EXPECT_EQ(Reopened->GetEditingObjects(), (std::vector<DObject*>{World}));

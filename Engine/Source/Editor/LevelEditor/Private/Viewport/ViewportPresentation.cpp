@@ -296,7 +296,7 @@ namespace Durin::LevelEditor
 				EndGroup();
 			}
 
-			if ((EditorClient || Context.World) && BeginGroup("Overlays", "Overlays", ImGuiTreeNodeFlags_None))
+			if ((EditorClient || Context.GetWorld()) && BeginGroup("Overlays", "Overlays", ImGuiTreeNodeFlags_None))
 			{
 				if (EditorClient)
 				{
@@ -309,11 +309,11 @@ namespace Durin::LevelEditor
 						DrawToggleRow("World Partition Cells", Partition->bShowPlayCellBounds, true,
 							"Dashed gray: unloaded | Orange: loading | Blue: loaded, hidden | Yellow: activating | "
 							"Green: visible | Purple: hiding | Red: load failed");
-				if (Context.World)
+				if (Context.GetWorld())
 				{
-					bool bShowCollision = Context.World->IsCollisionDebugDrawEnabled();
+					bool bShowCollision = Context.GetWorld()->IsCollisionDebugDrawEnabled();
 					if (DrawToggleRow("Collision", bShowCollision, Capabilities.bCanToggleCollision))
-						Context.World->SetCollisionDebugDrawEnabled(bShowCollision);
+						Context.GetWorld()->SetCollisionDebugDrawEnabled(bShowCollision);
 				}
 				EndGroup();
 			}
@@ -950,9 +950,11 @@ namespace Durin::LevelEditor
 
 	auto FViewportToolbar::Draw(
 		FLevelEditorContext& Context,
+		ILevelEditor& LevelEditor,
 		FLevelEditorViewportClient* EditorViewportClient,
 		FViewportClient* RenderSettingsClient,
 		FEditorModeTools* EditModeManager,
+		FViewportPlayControls& PlayControls,
 		EPlayStartLocation& PreferredPlayStartLocation,
 		EPlayDestination& PreferredPlayDestination,
 		const FViewportToolbarLayout& Layout
@@ -962,7 +964,7 @@ namespace Durin::LevelEditor
 		const bool bPlaying = Context.EditorHost && Context.EditorHost->IsPlaying();
 		const bool bPlayingInNewWindow = Context.EditorHost && Context.EditorHost->IsPlayingInNewWindow();
 		const FViewportToolbarCapabilities Capabilities = ResolveViewportToolbarCapabilities(
-			Context.bReadOnly, bPlaying, bPlayingInNewWindow);
+			Context.IsReadOnly(), bPlaying, bPlayingInNewWindow);
 		const ImVec2& ViewportMin = Layout.ViewportMin;
 		const ImVec2& ViewportMax = Layout.ViewportMax;
 
@@ -1151,8 +1153,8 @@ namespace Durin::LevelEditor
 		{
 			if (EditModeManager)
 			{
-				for (const FLevelViewportEditModeDescriptor* Descriptor : FLevelViewportEditModeRegistry::Get().GetAvailable(Context))
-					if (ImGui::RadioButton(Descriptor->DisplayName.c_str(), EditModeManager->GetActiveModeId() == Descriptor->Id)) EditModeManager->Activate(Descriptor->Id, Context);
+				for (const FLevelViewportEditModeDescriptor* Descriptor : FLevelViewportEditModeRegistry::Get().GetAvailable(LevelEditor))
+					if (ImGui::RadioButton(Descriptor->DisplayName.c_str(), EditModeManager->GetActiveModeId() == Descriptor->Id)) EditModeManager->Activate(Descriptor->Id, LevelEditor);
 			}
 			ImGui::EndPopup();
 		}
@@ -1222,8 +1224,8 @@ namespace Durin::LevelEditor
 			const char* DestinationLabel = PreferredPlayDestination == EPlayDestination::NewWindow ? "New Window" : "Viewport";
 			const std::string PlayTooltip = std::format("Play from {} in {} (F5)", StartLabel, DestinationLabel);
 			const FSplitButtonResult PlayResult = DrawPlaySplitButton(ImVec2(PlayX, PlayY), Layout.PlayButtonWidth, Layout.DropDownWidth, Layout.Height, "Play", PlayTooltip.c_str());
-			if (PlayResult.bPrimaryPressed && Context.StartPlay)
-				Context.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
+			if (PlayResult.bPrimaryPressed && PlayControls.StartPlay)
+				PlayControls.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
 			if (PlayResult.bSecondaryPressed)
 				ImGui::OpenPopup("ViewportPlayOptionsPopup");
 			SetNextToolbarPopupPosition(ImVec2(PlayX, PlayY), ImVec2(Layout.PlayButtonWidth + Layout.DropDownWidth, Layout.Height));
@@ -1237,12 +1239,12 @@ namespace Durin::LevelEditor
 				if (ImGui::RadioButton("Embedded Viewport", PreferredPlayDestination == EPlayDestination::EmbeddedViewport)) PreferredPlayDestination = EPlayDestination::EmbeddedViewport;
 				if (ImGui::RadioButton("New Window", PreferredPlayDestination == EPlayDestination::NewWindow)) PreferredPlayDestination = EPlayDestination::NewWindow;
 				ImGui::Separator();
-				ImGui::Checkbox("Simulate Physics", &Context.bSimulatePhysics);
+				ImGui::Checkbox("Simulate Physics", &PlayControls.bSimulatePhysics);
 				ImGui::Spacing();
 				if (ImGui::Button("Play Now", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
 				{
 					ImGui::CloseCurrentPopup();
-					if (Context.StartPlay) Context.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
+					if (PlayControls.StartPlay) PlayControls.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
 				}
 				ImGui::EndPopup();
 			}
@@ -1262,8 +1264,8 @@ namespace Durin::LevelEditor
 			if (ImGui::BeginPopup("ViewportRuntimeOptionsPopup"))
 			{
 				const bool bHasSelection = !Context.GetSelectedActors().empty();
-				if (ImGui::MenuItem("Apply Selected Runtime Changes", nullptr, false, bHasSelection) && Context.ApplyPlayChanges) Context.ApplyPlayChanges(true);
-				if (ImGui::MenuItem("Apply All Runtime Changes") && Context.ApplyPlayChanges) Context.ApplyPlayChanges(false);
+				if (ImGui::MenuItem("Apply Selected Runtime Changes", nullptr, false, bHasSelection) && PlayControls.ApplyPlayChanges) PlayControls.ApplyPlayChanges(true);
+				if (ImGui::MenuItem("Apply All Runtime Changes") && PlayControls.ApplyPlayChanges) PlayControls.ApplyPlayChanges(false);
 				ImGui::Separator();
 				bool bPhysicsEnabled = Context.EditorHost->GetPlayWorld()
 					&& Context.EditorHost->GetPlayWorld()->IsPhysicsSimulationEnabled();

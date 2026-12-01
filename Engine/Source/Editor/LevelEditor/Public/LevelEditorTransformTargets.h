@@ -6,5 +6,6 @@
 
 namespace Durin::LevelEditor
 {
-	LEVELEDITOR_API auto MakeActorTransformGizmoTargets(const FLevelEditorContext& Context) -> FTransformGizmoTargetSet;
+	class FLevelEditorSelectionSet;
+	LEVELEDITOR_API auto MakeActorTransformGizmoTargets(const FLevelEditorSelectionSet& Selection) -> FTransformGizmoTargetSet;
 } // namespace Durin::LevelEditor

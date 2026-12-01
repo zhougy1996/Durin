@@ -7,7 +7,8 @@
 #include "Transactions/Transactor.h"
 #include "Templates/GuardValue.h"
 #include "Engine/Actor.h"
-#include "Workspace/LevelEditorContext.h"
+#include "ILevelEditor.h"
+#include "LevelEditorSelectionSet.h"
 #include "Math/Operations.h"
 #include "DObject/Package.h"
 #include "DObject/Object.h"
@@ -112,17 +113,17 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	auto MakeActorTransformGizmoTargets(const FLevelEditorContext& Context) -> FTransformGizmoTargetSet
+	auto MakeActorTransformGizmoTargets(const FLevelEditorSelectionSet& Selection) -> FTransformGizmoTargetSet
 	{
 		FTransformGizmoTargetSet Result;
 		Result.CollectionLabel = "Actors";
-		for (const TObjectPtr<AActor>& ActorPtr : Context.GetSelectedActors())
+		for (const TObjectPtr<AActor>& ActorPtr : Selection.GetSelectedActors())
 		{
 			AActor* Actor = ActorPtr.Get();
 			if (!Actor || Actor->IsHidden() || !Actor->GetRootComponent()) continue;
 			bool bSelectedAncestor = false;
 			for (AActor* Parent = Actor->GetAttachParentActor(); Parent; Parent = Parent->GetAttachParentActor())
-				if (Context.IsActorSelected(Parent)) { bSelectedAncestor = true; break; }
+				if (Selection.IsActorSelected(Parent)) { bSelectedAncestor = true; break; }
 			if (!bSelectedAncestor) Result.AddComponent(Actor->GetRootComponent());
 		}
 		return Result;
@@ -416,10 +417,12 @@ namespace Durin
 		ClearDrag();
 	}
 
-	auto DTransformGizmo::Update(FLevelEditorContext& Context, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
+	auto DTransformGizmo::Update(ILevelEditor& Editor, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
 	{
-		const bool bSucceeded = Update(MakeActorTransformGizmoTargets(Context), View, Input, Transactions);
-		if (!bSucceeded) Context.SetError("Unable to apply or restore the transform gesture.");
+		const auto* Selection = Editor.GetSelectionSet();
+		if (!Selection) return false;
+		const bool bSucceeded = Update(MakeActorTransformGizmoTargets(*Selection), View, Input, Transactions);
+		if (!bSucceeded) Editor.ReportEditError("Unable to apply or restore the transform gesture.");
 		return bSucceeded;
 	}
 
