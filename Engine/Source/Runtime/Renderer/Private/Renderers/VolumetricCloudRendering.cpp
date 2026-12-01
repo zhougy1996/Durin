@@ -153,19 +153,19 @@ namespace Durin
 		auto& Shadow = View.Features.CloudShadow;
 		auto& Spatial = View.Features.CloudSpatial;
 		const auto& Cloud = View.Logical.PreparedView->VolumetricCloud;
-		if (!Cloud || (!Shadow.IsEnabled() && !Spatial.IsEnabled())) return;
+		if (!Cloud || (!Shadow.bEnabled && !Spatial.bEnabled)) return;
 
 		const auto Width = View.Logical.Width;
 		const auto Height = View.Logical.Height;
 		const auto& Qualification = View.Logical.Qualification;
 		const bool bAllowCompute = !Qualification.bForceFragmentVolumetricCloud;
 		const bool bResolved = View.Resolved.Scene.VolumetricCloud.has_value();
-		if (Shadow.IsEnabled() && bResolved)
+		if (Shadow.bEnabled && bResolved)
 			Shadow.Decision = ShadowRenderer.PrepareRoute_RenderThread(Commands,
 				{.bRequested = true, .Parameters = Cloud->Parameters, .View = &View,
 					.Width = Width, .Height = Height}, true, bAllowCompute);
 
-		if (!Spatial.IsEnabled()) return;
+		if (!Spatial.bEnabled) return;
 		const auto Quality = CanonicalizeVolumetricCloudQuality(View.Settings.VolumetricCloud.Quality);
 		const auto Policy = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Quality);
 		Spatial.Extent = FVolumetricCloudSpatialRenderer::CalculateScaledExtent(Width, Height, Policy);
@@ -179,7 +179,7 @@ namespace Durin
 		if (!Batch.Observe(!Qualification.ApplyPreparationPending(EScenePreparationPending::CloudComposite)
 			&& Renderer.EnsureCompositeResources_RenderThread(Commands)))
 		{
-			Spatial.Purposes = ESceneFeaturePurpose::None;
+			Spatial.bEnabled = false;
 			Spatial.Decision.Route = FVolumetricCloudRenderer::ERoute::Disabled;
 		}
 		if (!Policy.IsFullResolution())
@@ -190,7 +190,7 @@ namespace Durin
 	auto AddVolumetricCloudShadowPasses(
 		FRDGBuilder& Graph, const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
 	{
-		if (!Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Production)) return {};
+		if (!Inputs.Feature.bEnabled) return {};
 		FCloudShadowRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
 			Inputs.Qualification, Inputs.Telemetry, Inputs.Resolved};
 		const auto RecordInputs = Inputs.Record;

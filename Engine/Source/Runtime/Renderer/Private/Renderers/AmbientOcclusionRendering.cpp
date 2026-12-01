@@ -77,7 +77,7 @@ namespace Durin
 		FRDGBuilder& Graph, const FAmbientOcclusionFeatureInputs& Inputs)
 		-> FAmbientOcclusionGraphOutput
 	{
-		if (!Inputs.Feature.IsEnabled()) return {};
+		if (!Inputs.Feature.bEnabled) return {};
 		auto* Allocator = &Inputs.Allocator;
 		auto* Renderer = &Inputs.Renderer;
 		auto* Telemetry = &Inputs.Telemetry;

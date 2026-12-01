@@ -111,7 +111,7 @@ namespace Durin
 			auto& View = Views[Index];
 			check(View.Logical.PreparedView.has_value());
 			std::optional<FGBufferViewBindings> Bindings;
-			if (View.Features.GBuffer.IsEnabled())
+			if (View.Features.GBuffer.bEnabled)
 			{
 				if (Logical.bFamilyOutput) Graph.SetNameScope({});
 				Bindings = AcquireGBufferTextures(Graph, SceneTextures, View.Features.GBuffer.Layout);

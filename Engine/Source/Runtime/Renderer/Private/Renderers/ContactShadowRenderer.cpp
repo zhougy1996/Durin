@@ -442,33 +442,31 @@ namespace Durin
 
 	auto FContactShadowVisibilityRenderer::PrepareRoute_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		bool bRequested,
-		bool bInputsExpected,
-		bool bFragmentTargetExpected,
-		bool bComputeTargetExpected,
 		const FSceneView& View,
 		const FVector3& LightDirection,
 		uint32 Width,
-		uint32 Height) -> FRouteDecision
+		uint32 Height, bool bForceFragment) -> FRouteDecision
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
+		const auto Preference = bForceFragment ? EContactShadowRoutePreference::Fragment
+			: View.Settings.DirectionalShadow.ContactRoutePreference;
 		const double LightLengthSquared = Math::Dot(LightDirection, LightDirection);
 		const bool bViewFits = View.ViewRect.X <= Width && View.ViewRect.Y <= Height
 			&& View.ViewRect.Width <= Width - View.ViewRect.X
 			&& View.ViewRect.Height <= Height - View.ViewRect.Y;
-		const bool bInputsValid = bInputsExpected && View.ViewRect.Width != 0
+		const bool bInputsValid = View.ViewRect.Width != 0
 			&& View.ViewRect.Height != 0 && bViewFits
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
-		if (bRequested && bInputsValid && Width != 0 && Height != 0)
+		if (bInputsValid)
 			EnsureComputeResources_RenderThread();
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		FRouteInputs Inputs{
-			.bRequested = bRequested,
+			.bRequested = true,
 			.bInputsValid = bInputsValid,
 			.bComputePayloadReady = State->ComputeResources.has_value(),
-			.bComputeTargetReady = bComputeTargetExpected,
+			.bComputeTargetReady = Preference != EContactShadowRoutePreference::Fragment,
 			.bFragmentReady = false,
 			.Width = Width,
 			.Height = Height,
@@ -477,10 +475,10 @@ namespace Durin
 			.MaxGroupCountY = Capabilities != nullptr
 				? Capabilities->MaxComputeWorkGroupCount[1] : 0};
 		FRouteDecision Decision = SelectRoute(Inputs);
-		if (Decision.Route != ERoute::Compute && bRequested && bInputsValid
-			&& Width != 0 && Height != 0 && bFragmentTargetExpected)
+		if (Decision.Route != ERoute::Compute && bInputsValid
+			&& Preference != EContactShadowRoutePreference::Compute)
 			EnsureFragmentResources_RenderThread(CommandList);
-		Inputs.bFragmentReady = bFragmentTargetExpected
+		Inputs.bFragmentReady = Preference != EContactShadowRoutePreference::Compute
 			&& State->FragmentResources.has_value()
 			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
 			&& FullscreenGeometry.GetIndexBuffer_RenderThread() != nullptr;

@@ -124,7 +124,7 @@ namespace Durin
 	{
 		const auto& Options = Inputs.Options;
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		if (!Inputs.Feature.IsEnabled()) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
+		if (!Inputs.Feature.bEnabled) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		// Factory classification belongs to the consuming feature, after final draw admission.
 		auto& Meshes = Inputs.Resolved.Receiver.StaticMeshes;
 		const auto& Prepared = Inputs.Receiver.StaticMeshes;

@@ -1278,13 +1278,19 @@ namespace Durin
 					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33);
 			});
 		FlushRenderingCommands();
+		ASSERT_TRUE(FragmentTargets && DispatchTargets);
+		View.Settings.DirectionalShadow.ContactRoutePreference = EContactShadowRoutePreference::Compute;
+		const FVector3 LightDirection(0.0, 0.0, -1.0);
+		const bool bFragmentPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
+			return ContactVisibility.PrepareRoute_RenderThread(Commands, View, LightDirection, 65, 33, true).Route
+				== FContactShadowVisibilityRenderer::ERoute::Fragment;
+		});
+		EXPECT_TRUE(bFragmentPrepared);
 		bool bFirstFrame = true;
 		const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 			if (bFirstFrame) Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
 			bFirstFrame = false;
-			return ContactVisibility.PrepareRoute_RenderThread(Commands, true, true,
-				FragmentTargets.has_value(), DispatchTargets.has_value(), View,
-				FVector3(0.0, 0.0, -1.0), 65, 33).Route == FContactShadowVisibilityRenderer::ERoute::Compute;
+			return ContactVisibility.PrepareRoute_RenderThread(Commands, View, LightDirection, 65, 33, false).Route == FContactShadowVisibilityRenderer::ERoute::Compute;
 		});
 		PumpValidationFrames([&](FRHICommandListImmediate& CommandList) {
 			const auto ComputeOutput = ContactVisibility.Render_RenderThread(

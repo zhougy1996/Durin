@@ -91,14 +91,10 @@ namespace Durin
 		static auto SelectRoute(const FRouteInputs& Inputs) -> FRouteDecision;
 		auto PrepareRoute_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			bool bRequested,
-			bool bInputsExpected,
-			bool bFragmentTargetExpected,
-			bool bComputeTargetExpected,
 			const FSceneView& View,
 			const FVector3& LightDirection,
 			uint32 Width,
-			uint32 Height) -> FRouteDecision;
+			uint32 Height, bool bForceFragment) -> FRouteDecision;
 
 		// Owns the render-targetable fragment fallback for one extent.
 		struct FTargets { FTextureRHIRef Visibility; };

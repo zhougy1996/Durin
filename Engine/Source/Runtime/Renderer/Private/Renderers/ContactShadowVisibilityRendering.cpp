@@ -106,7 +106,7 @@ namespace Durin
 	auto AddContactShadowVisibilityPasses(
 		FRDGBuilder& Graph, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
-		if (!Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Production)) return {};
+		if (!Inputs.Feature.bEnabled) return {};
 		const auto PreparedContactRoute = Inputs.Feature.Decision;
 		const auto [Width, Height] = Inputs.Extent;
 		std::optional<FRDGTextureHandle> ContactShadowVisibilityFragment;

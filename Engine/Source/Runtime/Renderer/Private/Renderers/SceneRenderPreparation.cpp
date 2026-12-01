@@ -522,45 +522,27 @@ namespace Durin
 		const auto& Options = View.Logical.Options;
 		const auto& Qualification = View.Logical.Qualification;
 		FSceneFrameFeaturePlan Plan;
-		auto AddPurpose = [](FSceneFeatureDecision& Feature,
-			ESceneFeaturePurpose Purpose, bool bEnabled) {
-			if (bEnabled) Feature.Purposes = Feature.Purposes | Purpose;
-		};
 		Plan.Deferred = View.Logical.Requirements.Deferred;
 		const bool bProductionDeferred = Plan.Deferred.bSceneColor;
-		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Production,
-			bProductionDeferred && View.Settings.AmbientOcclusion.bEnabled);
-		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Qualification,
-			Qualification.bEnableGroundTruthAmbientOcclusion);
-		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Debug,
-			Options.GroundTruthAmbientOcclusionDebugMode
-				!= EGroundTruthAmbientOcclusionDebugMode::Disabled);
+		Plan.AmbientOcclusion.bEnabled = (bProductionDeferred && View.Settings.AmbientOcclusion.bEnabled)
+			|| Qualification.bEnableGroundTruthAmbientOcclusion
+			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled;
 		Plan.AmbientOcclusion.Quality = View.Settings.AmbientOcclusion.Quality;
-		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Qualification,
-			Qualification.bEnableGBuffer);
 		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
-		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Debug, Plan.bGBufferDebug);
-		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Dependency,
-			Plan.RequiresDeferredInputs());
-		if (Plan.GBuffer.IsEnabled())
+		Plan.GBuffer.bEnabled = Qualification.bEnableGBuffer || Plan.bGBufferDebug || Plan.RequiresDeferredInputs();
+		if (Plan.GBuffer.bEnabled)
 			Plan.GBuffer.Layout = FStaticMeshRenderer::SelectGBufferLayout(PreparedView.Receiver.StaticMeshes);
-		const bool bContact = bProductionDeferred
+		Plan.ContactVisibility.bEnabled = bProductionDeferred
 			&& View.Settings.DirectionalShadow.bEnableContactShadows
 			&& PreparedView.DirectionalShadow
 			&& PreparedView.DirectionalShadow->View.bEnabled;
-		AddPurpose(Plan.ContactVisibility, ESceneFeaturePurpose::Production,
-			bContact);
-		const bool bCloudShadow = bProductionDeferred
+		Plan.CloudShadow.bEnabled = bProductionDeferred
 			&& PreparedView.VolumetricCloud
 			&& !PreparedView.Lighting.Lights.Directional.empty();
-		AddPurpose(Plan.CloudShadow, ESceneFeaturePurpose::Production,
-			bCloudShadow);
-		const bool bCloudInputs = bProductionDeferred
+		Plan.CloudSpatial.bEnabled = bProductionDeferred
 			&& PreparedView.VolumetricCloud
 			&& PreparedView.VolumetricCloud->Textures.BaseDensity
 			&& PreparedView.VolumetricCloud->Textures.DetailDensity;
-		AddPurpose(Plan.CloudSpatial, ESceneFeaturePurpose::Production,
-			bCloudInputs);
 		return Plan;
 	}
 

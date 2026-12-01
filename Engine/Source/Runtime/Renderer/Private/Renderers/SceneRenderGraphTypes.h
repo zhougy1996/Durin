@@ -14,38 +14,6 @@
 
 namespace Durin
 {
-	enum class ESceneFeaturePurpose : uint8
-	{
-		None = 0,
-		Production = 1 << 0,
-		Debug = 1 << 1,
-		Qualification = 1 << 2,
-		Dependency = 1 << 3,
-	};
-
-	constexpr auto operator|(
-		ESceneFeaturePurpose Left,
-		ESceneFeaturePurpose Right) -> ESceneFeaturePurpose
-	{
-		return static_cast<ESceneFeaturePurpose>(
-			static_cast<uint8>(Left) | static_cast<uint8>(Right));
-	}
-
-	struct FSceneFeatureDecision
-	{
-		ESceneFeaturePurpose Purposes = ESceneFeaturePurpose::None;
-
-		[[nodiscard]] auto IsEnabled() const -> bool
-		{
-			return Purposes != ESceneFeaturePurpose::None;
-		}
-
-		[[nodiscard]] auto HasPurpose(ESceneFeaturePurpose Purpose) const -> bool
-		{
-			return (static_cast<uint8>(Purposes) & static_cast<uint8>(Purpose)) != 0;
-		}
-	};
-
 	struct FDeferredLightingOutputs
 	{
 		bool bSceneColor = false;
@@ -67,34 +35,39 @@ namespace Durin
 	// Frozen during resource preparation, before any culling groups or graph buffers exist.
 	enum class EInstanceCullingMode : uint8 { Disabled, Unsupported, ResourcesUnavailable, Enabled };
 
-	// Publishes the complete immutable feature policy for one scene submission.
+	// Per-view feature choices finalized during preparation and consumed by the graph.
 	struct FSceneFrameFeaturePlan final
 	{
-		struct FGBuffer final : FSceneFeatureDecision
+		struct FGBuffer final
 		{
+			bool bEnabled = false;
 			// Select before PSO preparation and retain through draw admission and graph binding.
 			EGBufferLayout Layout = EGBufferLayout::Default;
 			EInstanceCullingMode InstanceCullingMode = EInstanceCullingMode::Disabled;
 		};
 
-		struct FAmbientOcclusion final : FSceneFeatureDecision
+		struct FAmbientOcclusion final
 		{
+			bool bEnabled = false;
 			EGroundTruthAmbientOcclusionQuality Quality =
 				EGroundTruthAmbientOcclusionQuality::FullResolution;
 		};
 
-		struct FContactVisibility final : FSceneFeatureDecision
+		struct FContactVisibility final
 		{
+			bool bEnabled = false;
 			FContactShadowVisibilityRenderer::FRouteDecision Decision;
 		};
 
-		struct FCloudShadow final : FSceneFeatureDecision
+		struct FCloudShadow final
 		{
+			bool bEnabled = false;
 			FVolumetricCloudShadowRenderer::FRouteDecision Decision;
 		};
 
-		struct FCloudSpatial final : FSceneFeatureDecision
+		struct FCloudSpatial final
 		{
+			bool bEnabled = false;
 			FVolumetricCloudSpatialRenderer::FRouteDecision Decision;
 			bool bTemporalReady = true;
 			FVolumetricCloudSpatialRenderer::FExtent Extent;
@@ -110,7 +83,7 @@ namespace Durin
 
 		[[nodiscard]] auto RequiresDeferredInputs() const -> bool
 		{
-			return Deferred.IsEnabled() || AmbientOcclusion.IsEnabled();
+			return Deferred.IsEnabled() || AmbientOcclusion.bEnabled;
 		}
 	};
 

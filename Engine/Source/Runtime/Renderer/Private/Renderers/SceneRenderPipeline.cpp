@@ -89,7 +89,7 @@ namespace Durin
 		ViewInfo.Features = BuildSceneFrameFeaturePlan(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
 		if ((ViewInfo.Features.Deferred.bSceneColor ? !Settings.bHybrid : !Settings.bForward)
-			|| ((ViewInfo.Features.RequiresDeferredInputs() || ViewInfo.Features.GBuffer.IsEnabled()) && !Settings.bHybrid))
+			|| ((ViewInfo.Features.RequiresDeferredInputs() || ViewInfo.Features.GBuffer.bEnabled) && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		return CollectViewGPUScene(ViewInfo);
 	}
@@ -349,7 +349,7 @@ namespace Durin
 			// at frame start; extra views must not move their refresh deadline.
 			// Failure is non-fatal: StaticMeshRenderer binds the complete black
 			// environment fallback set instead.
-			if (Scene && Scene->SkyLighting->WorldUpdateFrame!=GRenderFrameCounterRenderThread)
+			if (!FamilyPreparation && Scene && Scene->SkyLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
 			{
 				FRenderPipelinePreparationBatch OptionalBatch(false);
 				Service.UpdateSkyLighting_RenderThread(CommandList, *Scene);
@@ -440,7 +440,6 @@ namespace Durin
 		auto& ResolvedSceneResources = ViewInfo.Resolved.Scene;
 		const bool bPresentOutput = ViewInfo.Logical.bPresentOutput;
 		auto& StaticMeshRenderer = Service.StaticMeshRenderer;
-		auto& ContactShadowRenderer = Service.ContactShadowRenderer;
 		auto& EditorAssistanceRenderer = Service.EditorAssistanceRenderer;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
@@ -477,24 +476,12 @@ namespace Durin
 			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, Service.FullscreenGeometry,
 				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources, Qualification))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			const bool bNeedsGBuffer = FeaturePlan.GBuffer.IsEnabled();
-			auto& PreparedContactRoute = FeaturePlan.ContactVisibility.Decision;
-			const bool bForceContactShadowVisibilityFragment =
-				Qualification.bForceFragmentContactVisibility
-				|| ViewInfo.Settings.DirectionalShadow.ContactRoutePreference
-					== EContactShadowRoutePreference::Fragment;
-			const bool bForceContactShadowVisibilityCompute =
-				!Qualification.bForceFragmentContactVisibility
-				&& ViewInfo.Settings.DirectionalShadow.ContactRoutePreference
-					== EContactShadowRoutePreference::Compute;
-			if (FeaturePlan.ContactVisibility.IsEnabled()
-				&& PreparedView.DirectionalShadow)
+			const bool bNeedsGBuffer = FeaturePlan.GBuffer.bEnabled;
+			if (FeaturePlan.ContactVisibility.bEnabled)
 			{
-				PreparedContactRoute = ContactShadowRenderer.PrepareRoute_RenderThread(
-					CommandList, true, bNeedsGBuffer,
-					!bForceContactShadowVisibilityCompute,
-					!bForceContactShadowVisibilityFragment, ViewInfo,
-					PreparedView.DirectionalShadow->View.LightDirection, Width, Height);
+				FeaturePlan.ContactVisibility.Decision = Service.ContactShadowRenderer.PrepareRoute_RenderThread(
+					CommandList, ViewInfo, PreparedView.DirectionalShadow->View.LightDirection,
+					Width, Height, Qualification.bForceFragmentContactVisibility);
 			}
 			PrepareVolumetricCloudResources(CommandList, ViewInfo, Demand,
 				Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
@@ -504,14 +491,14 @@ namespace Durin
 				&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			FeaturePlan.GBuffer.InstanceCullingMode = EInstanceCullingMode::Disabled;
-			if (FeaturePlan.GBuffer.IsEnabled() && ViewInfo.Logical.Options.bEnableGPUCulling)
+			if (FeaturePlan.GBuffer.bEnabled && ViewInfo.Logical.Options.bEnableGPUCulling)
 			{
 				FeaturePlan.GBuffer.InstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
 					? EInstanceCullingMode::Unsupported
 					: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrecache)
 						? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
 			}
-			if (FeaturePlan.GBuffer.IsEnabled())
+			if (FeaturePlan.GBuffer.bEnabled)
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
 					Service.GBufferRenderer, PreparedView.Receiver.StaticMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes, FeaturePlan.GBuffer.Layout));
@@ -529,14 +516,14 @@ namespace Durin
 					DeferredBatch, bWantsProductionDeferred, FeaturePlan.Deferred.bIsolated))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
-			if (FeaturePlan.AmbientOcclusion.IsEnabled())
+			if (FeaturePlan.AmbientOcclusion.bEnabled)
 			{
 				FViewResourcePreparation::FBatch AOBatch(Demand);
 				if (Qualification.ApplyPreparationPending(EScenePreparationPending::AmbientOcclusion)
 					|| !Service.GroundTruthAmbientOcclusionRenderer.EnsureResources_RenderThread(CommandList,
 						AOBatch, FeaturePlan.AmbientOcclusion.Quality))
 				{
-					FeaturePlan.AmbientOcclusion.Purposes = ESceneFeaturePurpose::None;
+					FeaturePlan.AmbientOcclusion.bEnabled = false;
 				}
 			}
 			if (FeaturePlan.bGBufferDebug
