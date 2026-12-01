@@ -1291,7 +1291,7 @@ TEST(FSceneImportTests, PackedSourceChannelsPublishOneLinearSampleOwner)
 	EXPECT_EQ(Cast<DTexture2D>(Texture)->GetUsage(), ETextureUsage::DataMask);
 }
 
-TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndRejectIncompatibleGraphs)
+TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdits)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -1355,17 +1355,8 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndRejectIncompati
 	ASSERT_TRUE(ApplyOutputs(Changed));
 	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Completed));
 	const auto& PendingReport = Pending.GetReport();
-	EXPECT_FALSE(PendingReport);
-	EXPECT_TRUE(PendingReport.Message.contains("graph")) << PendingReport.Message;
-	EXPECT_TRUE(PendingReport.ImportedPackages.empty());
-	for (const auto& Output : PendingReport.Outputs) EXPECT_FALSE(FindResidentPackage(Output.AssetPath));
-	auto Rejected = ImportSceneForTest(Fixture.Source, MakeAssetPath("/SceneImportTests/Rejected"),
-		FStaticMeshImportSettings::MakeDurin(),
-		{.MeshMode = EAssetImportMeshMode::Combined}, Options, {}, {});
-	EXPECT_FALSE(Rejected);
-	EXPECT_NE(Rejected.Message.find("graph"), std::string::npos);
+	ASSERT_TRUE(PendingReport) << PendingReport.Message;
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), ExpectedBindings);
-	for (const auto& Output : Rejected.Outputs) EXPECT_FALSE(FindPackageExact(Output.AssetPath));
 	auto Restored = Parent->CaptureRootInputs();
 	auto& AO = Restored.Get(EMaterialProperty::MP_AmbientOcclusion);
 	AO.Constant = Original.Get(EMaterialProperty::MP_AmbientOcclusion).Constant;
@@ -1592,6 +1583,49 @@ TEST(FSceneImportTests, DuplicateSourceNamesDoNotPermitImplicitGltfUpdates)
 	EXPECT_EQ(Mesh->GetMaterialSlots()[1].DefaultMaterial.Get(), FirstMaterial);
 }
 
+TEST(FSceneImportTests, InstanceParentsAcceptPartialAndEmptyParameterMatches)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("PartialParent");
+	for (const bool bMatchRoughness : {true, false})
+	{
+		const auto Name = bMatchRoughness ? "PartialParent" : "UnmatchedParent";
+		auto* Package = CreatePackage(MakeAssetPath(std::string("/SceneImportTests/Shared/") + Name));
+		ASSERT_NE(Package, nullptr);
+		auto* Parent = NewObject<DMaterial>(Package, FName(Name), EObjectFlags::Public | EObjectFlags::Standalone);
+		ASSERT_NE(Parent, nullptr);
+		Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		auto Graph = MakePBRSurfaceMaterialMRExpressions();
+		for (const auto& Expression : Graph.Expressions)
+		{
+			auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get());
+			if (!Parameter) continue;
+			auto& ParameterName = Parameter->Metadata.Name;
+			if (bMatchRoughness && ParameterName == MaterialParameters::RoughnessName()) continue;
+			// Give a vector the name of an imported scalar to exercise a type mismatch.
+			ParameterName = ParameterName == MaterialParameters::BaseColorName()
+				? MaterialParameters::MetallicName() : FName("Custom" + ParameterName.ToString());
+		}
+		ASSERT_TRUE(Graph.Apply(*Parent));
+		ASSERT_TRUE(Parent->CompileEdits());
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		ASSERT_TRUE(SavePackage(Package));
+		const FSceneMaterialImportOptions Options{.Default = {ESceneMaterialImportMode::CreateInstances, Parent->GetObjectPath()}};
+		const auto Result = ImportSceneForTest(Fixture.Source, MakeAssetPath(std::string("/SceneImportTests/Instances/") + Name),
+			FStaticMeshImportSettings::MakeDurin(), {.MeshMode = EAssetImportMeshMode::Combined}, Options, {}, {});
+		ASSERT_TRUE(Result) << Result.Message;
+		const auto Row = std::ranges::find(Result.Outputs, "MaterialInstance", &FImportOutputSummary::Role);
+		ASSERT_NE(Row, Result.Outputs.end());
+		auto* Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
+		ASSERT_NE(Instance, nullptr);
+		EXPECT_EQ(Instance->GetParent(), Parent);
+		EXPECT_EQ(Instance->GetLocalParameterValueCount(), bMatchRoughness ? 1u : 0u);
+		EXPECT_EQ(Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::RoughnessName()}), bMatchRoughness);
+		EXPECT_FALSE(Package->IsDirty());
+	}
+}
+
 TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity)
 {
 	using namespace Durin;
@@ -1629,7 +1663,7 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 	ASSERT_TRUE(AdvanceSceneSession(PreviewSession, EAssetImportPhase::Ready));
 	const auto Preview = PreviewSession.PreviewOutputs(Fixture.DestinationDirectory, Options);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
-	EXPECT_EQ(Preview.Materials[0].Message, "Compatible standard PBR mapping");
+	EXPECT_EQ(Preview.Materials[0].Message, "Create instance with matching parent parameters");
 	using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
 	for (const bool bTranslucent : {false, true})
 	{

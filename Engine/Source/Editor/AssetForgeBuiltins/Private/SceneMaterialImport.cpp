@@ -1,6 +1,5 @@
 #include "SceneImportInternal.h"
-#include "Materials/MaterialExpressionParameter.h"
-#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "Materials/Material.h"
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialInstance.h"
@@ -16,32 +15,6 @@ namespace Durin::AssetForge::Builtins
 			});
 		}
 
-		auto CheckParent(DMaterial& Parent, FMaterialExpressionRecipe& Graph) -> std::string
-		{
-			if (Parent.GetDomain() != EMaterialDomain::Surface)
-				return "The selected parent must be a Surface material.";
-			// Compare actual wiring, including UVs, shared samples and channel selection.
-			// Defaults and presentation metadata may differ; instance overrides replace values.
-			std::unordered_map<FGuid, FName> BoundParameters;
-			for (auto& Expression : Graph.Expressions)
-				if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
-				{
-					const auto Expected = Parameter->GetParameterDefinition();
-					const auto* Definition = Parent.FindParameterDefinitionByInfo(Expected.GetParameterInfo());
-					if (!Definition || Definition->Type != Expected.Type ||
-						(Expected.Type == EMaterialParameterType::Texture && Definition->TextureUsage != Expected.TextureUsage))
-						return "Parent is missing a compatible PBR parameter: " + Expected.DisplayName;
-					const auto [Binding, Inserted] = BoundParameters.emplace(Definition->Id, Expected.Name);
-					if (!Inserted && Binding->second != Expected.Name)
-						return "Parent shares incompatible PBR parameter roles: " + Expected.DisplayName;
-					if (!Parameter->SetParameterDefinition(*Definition))
-						return "Parent has an incompatible PBR parameter: " + Expected.DisplayName;
-				}
-			if (!Graph.MatchesGraph(Parent))
-				return "Parent sampling, channels or UV graph does not match this source. Select a material created from a compatible source, or choose Create Materials.";
-			return {};
-		}
-
 		auto SelectMaterial(const FSceneMaterialImportOptions& Options, const std::string& Identity)
 			-> const FSceneMaterialSelection&
 		{
@@ -49,12 +22,11 @@ namespace Durin::AssetForge::Builtins
 			return It == Options.Overrides.end() ? Options.Default : It->Selection;
 		}
 
-		auto ConfigureMaterial(const FAssetImportPlan& Plan, FSceneOutputData& Output, FImportOutputSummary& Summary,
+		auto ConfigureMaterial(FSceneOutputData& Output, FImportOutputSummary& Summary,
 			const FPackagePath& Destination, const FSceneMaterialSelection& Selection,
 			const std::vector<FImportOutputSummary>& Outputs) -> std::string
 		{
 			Output.bExistingMaterialMapping = false;
-			Output.bStandardPBRParent = false;
 			if (Selection.Mode == ESceneMaterialImportMode::UseExisting)
 			{
 				FSoftObjectPath Path;
@@ -91,17 +63,8 @@ namespace Durin::AssetForge::Builtins
 			if (!Output.Parent.Get()) return "Select an existing parent Material to create instances.";
 			if (std::ranges::contains(Outputs, Output.Parent->GetPackage()->GetPackagePathIdentity(), &FImportOutputSummary::AssetPath))
 				return "The selected parent is an output of this import. Select a parent outside the output set.";
-			auto Recipe = MakeImportedSurfaceRecipe(MakeSceneSurfaceRoles(Plan, Output));
-			return ValidateSceneInstanceParent(*Output.Parent, Recipe.Graph, Output.bStandardPBRParent);
+			return {};
 		}
-	}
-
-	auto ValidateSceneInstanceParent(DMaterial& Parent, FMaterialExpressionRecipe& ImportedGraph, bool& bStandardPBRParent) -> std::string
-	{
-		auto Standard = MakePBRSurfaceMaterialMRExpressions();
-		bStandardPBRParent = CheckParent(Parent, Standard).empty();
-		if (bStandardPBRParent) return {};
-		return CheckParent(Parent, ImportedGraph);
 	}
 
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
@@ -124,7 +87,7 @@ namespace Durin::AssetForge::Builtins
 		{
 			if (!IsSceneMaterial(Output.Kind)) continue;
 			auto& Summary = *std::ranges::find(Report.Outputs, Output.StableIdentity, &FImportOutputSummary::StableIdentity);
-			auto Error = ConfigureMaterial(Plan, Output, Summary, Destination,
+			auto Error = ConfigureMaterial(Output, Summary, Destination,
 				SelectMaterial(Options, Output.StableIdentity), Report.Outputs);
 			if (Error.empty()) continue;
 			bValid = false;
@@ -160,7 +123,7 @@ namespace Durin::AssetForge::Builtins
 			}
 			else if (Row.bPreserved) Row.Message = "Use existing material without modifying it";
 			else if (Output.Kind == ESceneOutputKind::MaterialInstance)
-				Row.Message = Output.bStandardPBRParent ? "Compatible standard PBR mapping" : "Compatible imported PBR mapping";
+				Row.Message = "Create instance with matching parent parameters";
 			else Row.Message = "Create editable local material";
 		}
 		return Rows;

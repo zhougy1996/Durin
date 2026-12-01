@@ -276,7 +276,7 @@ namespace Durin::LevelEditor
 						return true;
 					}});
 				if (!Picker.Error.empty()) SetError(Picker.Error);
-				ImGui::TextDisabled("Mapping: standard PBR or compatible imported PBR (automatic)");
+				ImGui::TextDisabled("Instance overrides use matching parameter names and types.");
 			}
 		};
 		DrawSelection(MaterialOptions.Default);

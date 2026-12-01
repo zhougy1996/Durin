@@ -44,7 +44,6 @@ namespace Durin::AssetForge::Builtins
 		FVector3f TextureDerivationColorScale{1.0f};
 		std::vector<FSceneMaterialTextureBinding> TextureBindings;
 		TStrongObjectPtr<DMaterial> Parent;
-		bool bStandardPBRParent = false;
 		bool bExistingMaterialMapping = false;
 		TStrongObjectPtr<DMaterialInterface> PreservedMaterial;
 		std::string MappedName;
@@ -77,7 +76,6 @@ namespace Durin::AssetForge::Builtins
 			.SourceIdentity = std::move(SourceIdentity), .OutputIdentity = Output.StableIdentity, .Message = std::move(Message)});
 	}
 
-	auto ValidateSceneInstanceParent(DMaterial& Parent, FMaterialExpressionRecipe& ImportedGraph, bool& bStandardPBRParent) -> std::string;
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
 		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options) -> bool;
 	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan, std::span<const FImportOutputSummary> Outputs,

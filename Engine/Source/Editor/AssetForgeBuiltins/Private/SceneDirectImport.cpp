@@ -729,37 +729,18 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		const auto Imported = std::ranges::find(Data.Scene->Materials, Descriptor.SourceIndex,
 		                                        &FImportedMaterial::SourceMaterialIndex);
 		const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
-		auto Recipe = MakeImportedSurfaceRecipe(Roles);
 		auto* Parent = Descriptor.Parent.Get();
-		bool bStandardPBRParent = false;
-		if (Descriptor.Kind == ESceneOutputKind::MaterialInstance && Parent)
-		{
-			Error = ValidateSceneInstanceParent(*Parent, Recipe.Graph, bStandardPBRParent);
-			if (!Error.empty())
-				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-dependency-binding",
-					std::move(Error), Descriptor.StableIdentity);
-		}
 		const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
-		if (bStandardPBRParent)
-		{
-			Recipe.Owners.clear();
-			for (uint32 Role = 0; Role < Roles.size(); ++Role)
-				for (uint32 Kind = 0; Kind < MaterialParameters::BuiltinParameterKindCount; ++Kind)
-				{
-					const auto Surface = MaterialParameters::PBRMaterialProperties.at(Role);
-					const auto ParameterKind =
-					    static_cast<MaterialParameters::EMaterialBuiltinParameterKind>(Kind);
-					const auto Id = GetMaterialSurfaceParameterId(Surface, ParameterKind);
-					const auto It = std::ranges::find(StandardDefinitions, Id, &FMaterialParameterDefinition::Id);
-					require(It != StandardDefinitions.end());
-					Recipe.Owners.push_back({Surface, ParameterKind, It->GetParameterInfo()});
-				}
-		}
 		auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
 		                     ? Cast<DMaterial>(Output.Candidate)
 		                     : Parent;
+		std::string StructuralKey;
+		std::vector<FImportedSurfaceOwner> Owners;
 		if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
 		{
+			auto Recipe = MakeImportedSurfaceRecipe(Roles);
+			StructuralKey = std::move(Recipe.CanonicalKey);
+			Owners = std::move(Recipe.Owners);
 			std::unordered_map<FGuid, FGuid> ParameterIds;
 			for (const auto& Expression : Recipe.Graph.Expressions)
 				if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
@@ -784,6 +765,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		}
 		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
 		auto *Instance = Cast<DMaterialInstanceConstant>(Material);
+		if (Instance) StructuralKey = MakeImportedSurfaceKey(Roles);
 		FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
 		Overrides.bOverrideOpacityMaskThreshold = true;
@@ -803,28 +785,47 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		}
 		FMaterialImportProvenance Receipt{.RecipeId = "Durin.ImportedSurface",
 		                                  .RecipeVersion = 1,
-		                                  .StructuralKey = Recipe.CanonicalKey,
+		                                  .StructuralKey = std::move(StructuralKey),
 		                                  .SourceIdentity = RootFilename,
 		                                  .OutputIdentity = Descriptor.StableIdentity};
-		for (const auto &Owner : Recipe.Owners)
+		const auto Reachability = Instance ? Instance->GetParameterReachability() : nullptr;
+		const size_t ParameterCount = Instance ? StandardDefinitions.size() : Owners.size();
+		for (size_t Index = 0; Index < ParameterCount; ++Index)
 		{
 			using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
-			const auto StandardDefinition = std::ranges::find(StandardDefinitions, Owner.ParameterInfo.Name,
-			                                                  &FMaterialParameterDefinition::Name);
-			require(StandardDefinition != StandardDefinitions.end());
+			FImportedSurfaceOwner Owner;
+			const FMaterialParameterDefinition* StandardDefinition;
+			if (Instance)
+			{
+				StandardDefinition = &StandardDefinitions[Index];
+				// The standard table groups all parameter kinds for each surface role.
+				constexpr auto KindsPerRole = MaterialParameters::BuiltinParameterKindCount;
+				Owner = {MaterialParameters::PBRMaterialProperties.at(Index / KindsPerRole),
+					static_cast<Kind>(Index % KindsPerRole), StandardDefinition->GetParameterInfo()};
+			}
+			else
+			{
+				Owner = Owners[Index];
+				const auto It = std::ranges::find(StandardDefinitions, Owner.ParameterInfo.Name, &FMaterialParameterDefinition::Name);
+				require(It != StandardDefinitions.end());
+				StandardDefinition = &*It;
+			}
 			const auto* Definition = Standard->FindParameterDefinitionByInfo(Owner.ParameterInfo);
+			if (Instance && (!Definition || !Definition->Value.HasSameType(StandardDefinition->Value) ||
+			    !Reachability->ParameterNames.contains(Definition->Name)))
+				continue;
 			if (!Definition || Definition->Type != StandardDefinition->Type)
 				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
 				                   "The material no longer exposes the expected PBR parameter.", Descriptor.StableIdentity);
 			const auto &Role = Roles[static_cast<uint32>(Owner.Role)];
 			const auto *Sample = Role.Sample ? &*Role.Sample : nullptr;
-			// The full template reads opacity from alpha, while compact imports use
+			// Instance opacity uses base-color alpha, while editable imports use
 			// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
-			if (bStandardPBRParent && Owner.Role == EMaterialProperty::MP_Opacity &&
+			if (Instance && Owner.Role == EMaterialProperty::MP_Opacity &&
 			    Sample)
 				Sample = &*Roles[0].Sample;
 			FMaterialParameterValue Value;
-			if (bStandardPBRParent && Owner.Kind != Kind::Value && !Sample)
+			if (Instance && Owner.Kind != Kind::Value && !Sample)
 				Value = StandardDefinition->Value;
 			else if (Owner.Kind == Kind::Texture)
 			{
@@ -838,7 +839,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			{
 				const auto Literal =
 				    Owner.Kind == Kind::Value
-				        ? (bStandardPBRParent &&
+				        ? (Instance &&
 				                   Owner.Role == EMaterialProperty::MP_EmissiveColor && Sample
 				               ? FMaterialProgramLiteral{}
 				               : Role.Value)

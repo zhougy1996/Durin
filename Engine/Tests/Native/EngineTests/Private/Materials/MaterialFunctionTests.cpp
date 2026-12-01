@@ -186,6 +186,8 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[2].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 4};
 	Roles[3].Sample = FImportedSurfaceSample{.ResourceIdentity = "packed", .Usage = ETextureUsage::DataMask, .OutputIndex = 3};
 	const auto Packed = MakeImportedSurfaceRecipe(Roles);
+	EXPECT_EQ(Packed.CanonicalKey, "Durin.ImportedSurface:4;s0,1,0,4,c,f;d;s1,4,2,0,c,i;s1,3,2,0,c,i;d;d;d;d");
+	EXPECT_EQ(MakeImportedSurfaceKey(Roles), Packed.CanonicalKey);
 	EXPECT_EQ(Packed.Graph.Expressions.size(), 8u);
 	EXPECT_EQ(Packed.Graph.Outputs.Get(EMaterialProperty::MP_Metallic).Connection.GetExpressionId(), Packed.Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection.GetExpressionId());
 	ASSERT_TRUE(Packed.Graph.Apply(*Material));
@@ -197,6 +199,8 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 	Roles[1].Sample = FImportedSurfaceSample{.ResourceIdentity = "normal", .Usage = ETextureUsage::Normal,
 		.OutputIndex = 1};
 	const auto Normal = MakeImportedSurfaceRecipe(Roles);
+	EXPECT_EQ(Normal.CanonicalKey, "Durin.ImportedSurface:4;s0,1,0,4,c,f;s1,1,1,0,normal,i;s2,4,2,0,c,i;s3,3,2,1,c,i;d;d;d;d");
+	EXPECT_EQ(MakeImportedSurfaceKey(Roles), Normal.CanonicalKey);
 	EXPECT_EQ(Normal.Graph.Expressions.size(), Split.Graph.Expressions.size() + 1);
 	ASSERT_TRUE(Normal.Graph.Apply(*Material));
 	Roles[1].Sample.reset();

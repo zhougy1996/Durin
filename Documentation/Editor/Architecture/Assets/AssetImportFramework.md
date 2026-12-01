@@ -384,18 +384,14 @@ No new shared `Materials/ImportedParents` assets are generated.
 `FAssetImportPreview.Materials` lists resolved material paths, modes and parents,
 and reports compatibility per material. Both import forms consume `PreviewOutputs`;
 there is no independent material preview capture or execution path.
-The mapping contract accepts the built-in full PBR Metallic/Roughness template
-and compatible imported PBR graphs. CreateMaterials assigns fresh parameter IDs
-to each new material. CreateInstances looks up each expected name in the selected
-parent, checks its type and writes overrides using its resolved parameter info.
-Shared texture fetches retain a single parameter owner. The full template
-receives all factors, textures and UV parameters, resetting absent maps to their
-canonical fallbacks. Its additive emissive input receives zero when source
-emissive factors were already baked into the image. Its opacity input reads the
-original base-color alpha; compact imported graphs use the derived red mask. It validates parameter types, the Surface domain, and actual
-sampling, channel and UV graph structure, allowing different parameter defaults
-and presentation metadata. Arbitrary custom graphs are rejected rather than
-silently losing source properties. Selected parents are not edited or saved.
+CreateMaterials assigns fresh parameter IDs to each new material and can share
+texture fetches. CreateInstances writes the PBR factors, textures and UV values
+that the selected parent exposes as reachable parameters with matching names
+and types, including texture dimension. Partial and empty matches are valid.
+The parent controls sampling, channel selection and UV wiring. Instance inputs
+follow the full PBR convention: opacity uses base-color alpha and textured
+emissive uses a baked image with a zero additive factor. Selected parents are
+never edited or saved.
 Instances override source blend mode, cutoff and two-sided properties; shading
 and depth policy remain inherited. Every parameter application is checked.
 Prepared material candidates must finish compilation before publication.

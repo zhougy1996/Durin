@@ -84,9 +84,9 @@ Under **Materials**, choose **Create Materials** (default) for editable local
 local `MI_` assets. The importer does not create shared `ImportedParents`.
 Use **Preview / refresh materials** to inspect each source material's path and
 compatibility. **Override default** lets individual materials use another mode
-or parent. Mapping automatically recognizes the standard PBR Metallic/Roughness template
-and compatible imported PBR graphs. A parent with unsupported sampling, channel or UV wiring must be replaced or the row
-changed to Create Materials. Names alone do not establish compatibility.
+or parent. Instances override matching PBR parameters by name and type. You can
+select a parent with any subset of these parameters, including none. The parent
+determines how textures, channels and UVs affect the result.
 
 To import a revised scene, select the same source and destination. Geometry and
 textures update; existing materials, parent choices, edits and mesh bindings are
