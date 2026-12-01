@@ -312,7 +312,7 @@ namespace Durin
 			.bGBufferDebug = View.Features.bGBufferDebug,
 			.bHasEditorAssistance = Logical.EditorAssistance.HasDrawableOperation(),
 			.FamilyReady = FamilyReady,
-			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess), .Material = View.Resolved.Scene.PostProcessMaterial});
+			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
 		View.Completion = PostProcessOutput.Completion;
 		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = Logical.EditorAssistance, .PostProcess = PostProcessOutput,

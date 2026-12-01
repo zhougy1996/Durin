@@ -40,23 +40,13 @@ namespace Durin
 	{
 		std::optional<FRDGTextureParameter> PostProcessInput0;
 		std::optional<FRDGTextureParameter> SceneDepth;
-		FRDGColorAttachmentBinding Output;
+		FMaterialSceneTextureUniform Uniform;
 		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
-	struct FMaterialSceneTexturePlan
-	{
-		FScreenPassTexture Output;
-		FMaterialSceneTextureUniform Uniform;
-		uint32 TextureCount = 0;
-		bool bPointSampler = false;
-		bool bLinearSampler = false;
-		TRDGParametersRef<FMaterialSceneTexturePassParameters> Parameters;
-	};
-	// Validation precedes allocation. On failure the caller keeps its composed input.
-	RENDERER_API auto PlanMaterialSceneTextures(FRDGBuilder& Graph,
+	// Validates the declared scene reads and prepares their shader parameters.
+	RENDERER_API auto TryFillMaterialSceneTextureParameters(const FRDGBuilder& Graph,
 		const FMaterialShaderEntryRequest& Entry, const FMaterialSceneTextureInputs& Inputs,
-		std::optional<FRDGTextureHandle> Output = {})
-		-> std::expected<FMaterialSceneTexturePlan, std::string>;
+		FMaterialSceneTexturePassParameters& OutParameters) -> bool;
 	RENDERER_API auto MaterialSceneTextureUV(FVector2f ViewportUV, FIntPoint TextureExtent,
 		FIntPoint ViewMin, FIntPoint ViewSize) -> FVector2f;
 	struct FMaterialSceneTextureBindings

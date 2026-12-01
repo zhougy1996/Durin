@@ -14,11 +14,9 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
-	class FScene;
 	struct FSceneView;
 	struct FViewInfo;
 	class FRDGBuilder;
-	struct FSceneViewRenderOptions;
 	struct FMaterialSceneTextureUniform;
 	class FPostProcessVertexShader;
 	class FCopySceneColorFragmentShader;
@@ -37,6 +35,18 @@ namespace Durin
 		FSamplerRHIRef Sampler;
 	};
 
+	struct FPreparedPostProcessMaterial
+	{
+		FMaterialRenderData Material;
+		FShaderRHIRef Fragment;
+		FShaderRHIRef Vertex;
+		FVertexDeclarationRHIRef PipelineVertexDeclaration;
+		FGraphicsPipelineStateInitializer PipelineInitializer;
+		std::vector<FRHIShaderParameterResource> Bindings;
+		std::vector<TRefCountPtr<FRHIResource>> Resources;
+		bool bRejectBindings = false;
+	};
+
 	struct FPreparedPostProcess
 	{
 		bool bClearFamilyOutput = false;
@@ -47,19 +57,7 @@ namespace Durin
 		FGraphicsPipelineStateInitializer PipelineInitializer;
 		FSamplerRHIRef SceneColorSampler;
 		std::shared_ptr<const FPreparedBloom> Bloom;
-	};
-
-	struct FPreparedPostProcessMaterial
-	{
-		FMaterialRenderData Material;
-		FShaderRHIRef Fragment;
-		FShaderRHIRef Vertex;
-		FVertexDeclarationRHIRef PipelineVertexDeclaration;
-		FGraphicsPipelineStateInitializer PipelineInitializer;
-		FTextureRHIRef Output;
-		std::vector<FRHIShaderParameterResource> Bindings;
-		std::vector<TRefCountPtr<FRHIResource>> Resources;
-		bool bRejectBindings = false;
+		std::shared_ptr<const FPreparedPostProcessMaterial> Material;
 	};
 
 	// Owns post-process shaders and output pipelines while recording into
@@ -92,11 +90,7 @@ namespace Durin
 
 		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			std::span<const FViewInfo> Views, FRDGTextureHandle Color, FRDGTextureHandle Depth) -> bool;
-		auto Prepare_RenderThread(
-			FRHICommandListImmediate& CommandList, bool bEnableFXAA, const FRHIRenderTargetLayout& Targets, FPreparedPostProcess& Draw)
-			-> bool;
-		auto PrepareBloom_RenderThread(const FSceneView& View, const FSceneViewRenderOptions& Options,
-			FPreparedPostProcess& Draw) -> void;
+		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, FPreparedPostProcess& Draw) -> bool;
 		auto DrawBloom_RenderThread(FRHICommandListImmediate& Commands, const FPreparedBloom& Draw,
 			EBloomStage Stage, FRHITexture* Source, FRHITexture* Detail, FRHITexture* Output,
 			const FSceneView& View) -> void;
@@ -107,16 +101,15 @@ namespace Durin
 			FRHITexture* SceneColor, FRHITexture* Output,
 			const FPreparedPostProcess& Draw, const FClearValueBinding& ClearColor,
 			bool bPresentOutput, const FSceneView& View, FRHITexture* Bloom) -> void;
-		auto PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands,
-			const FSceneView& View, const FSceneViewRenderOptions& Options, FScene* Scene, uint32 Width, uint32 Height,
-			bool bRejectPreparation = false, bool bRejectBindings = false)
-			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
 			const FPreparedPostProcessMaterial& Prepared, const FSceneView& View, FRHITexture* Input0,
 			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
+		auto PrepareBloom_RenderThread(const FSceneView& View, FPreparedPostProcess& Draw) -> void;
+		auto PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View)
+			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		struct FState;
 
 		FRendererResourceCoordinator& Coordinator;

@@ -15,8 +15,13 @@ namespace Durin
 	enum class EGBufferDebugMode : uint8;
 	class FPostProcessRenderer;
 	struct FPreparedPostProcess;
-	struct FPreparedPostProcessMaterial;
 	struct FSceneRenderTelemetry;
+
+	#define DURIN_POST_PROCESS_MATERIAL_OUTPUT(Field) \
+		Field(Color, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(Applied, (std::optional<TRDGValueRead<bool>>), MakeRDGValueFieldMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessMaterialOutput, RENDERER_API, DURIN_POST_PROCESS_MATERIAL_OUTPUT);
+	#undef DURIN_POST_PROCESS_MATERIAL_OUTPUT
 
 	#define DURIN_POST_PROCESS_RESOURCES(Field) \
 		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
@@ -27,7 +32,6 @@ namespace Durin
 		Field(GBuffer, (std::array<std::optional<FRDGTextureParameter>, 3>), MakeRDGTextureReadMetadata) \
 		Field(IsolatedDeferred, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(BasePassDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(MaterialOutput, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(Bloom, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
 	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API, DURIN_POST_PROCESS_RESOURCES);
 	#undef DURIN_POST_PROCESS_RESOURCES
@@ -37,7 +41,7 @@ namespace Durin
 		Field(SceneColor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
 		Field(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(MaterialCompletion, (std::optional<TRDGValueRead<bool>>), MakeRDGValueFieldMetadata) \
+		Field(Material, (FPostProcessMaterialOutput), MakeRDGNestedFieldMetadata) \
 		Field(Completion, (TRDGValueWrite<FPostProcessPassResult>), MakeRDGValueFieldMetadata) \
 		Field(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
 	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API, DURIN_POST_PROCESS_PARAMETERS);
@@ -66,7 +70,6 @@ namespace Durin
 		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;
-		std::shared_ptr<const FPreparedPostProcessMaterial> Material;
 	};
 
 	inline constexpr std::string_view PostProcessPassName = "Scene.PostProcess";

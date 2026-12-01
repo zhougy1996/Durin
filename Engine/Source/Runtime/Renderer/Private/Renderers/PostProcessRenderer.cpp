@@ -182,7 +182,6 @@ namespace Durin
 		};
 		std::vector<std::unique_ptr<FMaterialEntry>> MaterialSlots;
 		std::unique_ptr<RendererPrivate::FSurfaceMaterialResources> MaterialResources;
-		FTextureRHIRef MaterialOutput;
 		std::string MaterialDiagnostic;
 	};
 
@@ -248,7 +247,7 @@ namespace Durin
 	}
 
 	auto FPostProcessRenderer::Prepare_RenderThread(
-		FRHICommandListImmediate& CommandList, bool bEnableFXAA, const FRHIRenderTargetLayout& Targets, FPreparedPostProcess& OutDraw)
+		FRHICommandListImmediate& CommandList, const FViewInfo& View, FPreparedPostProcess& OutDraw)
 		-> bool
 	{
 		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList)) return false;
@@ -258,6 +257,11 @@ namespace Durin
 
 		const auto& Map = GetGlobalShaderMap();
 		FPreparedPostProcess Draw;
+		const bool bEnableFXAA = View.Settings.PostProcess.bEnableFXAA;
+		Draw.bClearFamilyOutput = View.Logical.bFirstFamilyView;
+		const auto LoadAction = View.Logical.bFamilyOutput && !View.Logical.bFirstFamilyView
+			? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
+		const auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(View.Logical.OutputTarget->GetFormat(), LoadAction);
 		Draw.VertexShader = Map.GetShader<FPostProcessVertexShader>();
 		if (bEnableFXAA) Draw.FXAAFragmentShader = Map.GetShader<FFXAAFragmentShader>();
 		else Draw.CopyFragmentShader = Map.GetShader<FCopySceneColorFragmentShader>();
@@ -276,14 +280,18 @@ namespace Durin
 			FRenderPipelinePreparationBatch::Add(Request);
 			if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return false;
 		}
+		if (!HasPostProcessDiagnostic(View, View.Logical.Options))
+		{
+			PrepareBloom_RenderThread(View, Draw);
+			Draw.Material = PrepareMaterial_RenderThread(CommandList, View);
+		}
 		OutDraw = std::move(Draw);
 		return true;
 	}
 
-	auto FPostProcessRenderer::PrepareBloom_RenderThread(const FSceneView& View,
-		const FSceneViewRenderOptions& Options, FPreparedPostProcess& Draw) -> void
+	auto FPostProcessRenderer::PrepareBloom_RenderThread(const FSceneView& View, FPreparedPostProcess& Draw) -> void
 	{
-		if (!View.Settings.PostProcess.bEnableBloom || HasPostProcessDiagnostic(View, Options))
+		if (!View.Settings.PostProcess.bEnableBloom)
 			return;
 
 		auto Shader = GetGlobalShaderMap().GetShader<FBloomFragmentShader>();
@@ -396,18 +404,13 @@ namespace Durin
 	}
 
 	auto FPostProcessRenderer::PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands,
-		const FSceneView& View, const FSceneViewRenderOptions& Options, FScene* Scene, uint32 Width, uint32 Height,
-		bool bRejectPreparation, bool bRejectBindings)
+		const FViewInfo& View)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
 		const auto& Proxy = View.Settings.PostProcess.Material;
-		if (!Proxy || HasPostProcessDiagnostic(View, Options))
-		{
-			State->MaterialOutput = nullptr;
-			return {};
-		}
-		if (bRejectPreparation) return {};
+		if (!Proxy) return {};
+		if (View.Logical.Qualification.bFailPostProcessMaterialPreparation) return {};
 		const auto* Data = &Proxy->QueryMaterial_RenderThread();
 		if (!Data->CompiledProgram)
 		{
@@ -416,7 +419,6 @@ namespace Durin
 			if (State->MaterialDiagnostic != Diagnostic)
 				DURIN_WARN("PostProcess material bypassed: {}. Material compiler diagnostics remain on the material.", Diagnostic);
 			State->MaterialDiagnostic = Diagnostic;
-			State->MaterialOutput = nullptr;
 			return {};
 		}
 		State->MaterialDiagnostic.clear();
@@ -475,7 +477,7 @@ namespace Durin
 		auto Prepared = std::make_shared<FPreparedPostProcessMaterial>();
 		if (!IsPreparedMaterialReady(*Data, "FPostProcessMaterialShader")) return {};
 		Prepared->Material = *Data;
-		Prepared->bRejectBindings = bRejectBindings;
+		Prepared->bRejectBindings = View.Logical.Qualification.bFailPostProcessMaterialBindings;
 		Prepared->PipelineVertexDeclaration = Pipeline->PipelineVertexDeclaration;
 		Prepared->Vertex = Pipeline->Vertex; Prepared->Fragment = Pipeline->Fragment; Prepared->PipelineInitializer = Pipeline->PipelineInitializer;
 		if (!State->MaterialResources) State->MaterialResources = std::make_unique<FSurfaceMaterialResources>(Coordinator, GetDefaultTextureResources());
@@ -497,6 +499,7 @@ namespace Durin
 		std::vector<FRHIUniformBufferRange> Collections;
 		for (const auto& Required : Program->ActiveCollections)
 		{
+			const auto* Scene = View.Logical.Scene;
 			const auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
 			if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return {};
 			const FByteView Payload = Snapshot ? FByteView(Snapshot->Payload) : FByteView(Required.DefaultPayload);
@@ -511,16 +514,6 @@ namespace Durin
 		{
 			if (Binding.Resource) Prepared->Resources.emplace_back(Binding.Resource);
 		}
-		if (!State->MaterialOutput || State->MaterialOutput->GetSizeX() != Width || State->MaterialOutput->GetSizeY() != Height)
-		{
-			State->MaterialOutput = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
-				"PostProcessMaterialOutput", Width, Height, EPixelFormat::RGBA16_FLOAT)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
-			if (State->MaterialOutput) Commands.TransitionTextures(std::array{FRHITextureTransition{State->MaterialOutput,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead}});
-		}
-		if (!State->MaterialOutput) return {};
-		Prepared->Output = State->MaterialOutput;
 		return Prepared;
 	}
 
@@ -528,25 +521,13 @@ namespace Durin
 		const FPreparedPostProcessMaterial& Prepared, const FSceneView& View, FRHITexture* Input0, FRHITexture* Depth,
 		const FMaterialSceneTextureUniform& Uniform) -> bool
 	{
-		if (Prepared.bRejectBindings || !Input0 || Input0 == Prepared.Output.GetReference() || !Prepared.Output) return false;
+		if (Prepared.bRejectBindings || !Input0) return false;
 		auto Scene = ResolveMaterialSceneTextureBindings(Commands, std::span<const FMaterialShaderBinding>(Prepared.Material.CompiledProgram->GetShaderMap().Entries[0].Bindings), Input0, Depth, Uniform);
 		if (!Scene) return false;
 		auto Bindings = Prepared.Bindings;
 		Bindings.insert(Bindings.end(), Scene->Parameters.begin(), Scene->Parameters.end());
-		FRHIRenderPassInfo Pass;
-		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
-			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
-		Pass.ColorRenderTargets[0] = Prepared.Output;
-		Pass.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
-		Commands.BeginRenderPass(Pass, "Scene.PostProcessMaterial");
-		SetGraphicsPipelineState(Commands, Prepared.PipelineInitializer);
-		RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
-		Commands.SetShaderParameters(Prepared.Fragment, Bindings);
-		Commands.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		Commands.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-		Commands.DrawIndexed(3, 0, 0);
-		Commands.EndRenderPass();
+		RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, View.ViewRect, View.ViewRect, Prepared.PipelineInitializer,
+			[&](const FSceneViewRect&) { Commands.SetShaderParameters(Prepared.Fragment, Bindings); });
 		return true;
 	}
 
@@ -554,7 +535,6 @@ namespace Durin
 	{
 		State->SceneColorSampler = nullptr;
 		State->MaterialSlots.clear();
-		State->MaterialOutput = nullptr;
 		if (State->MaterialResources) State->MaterialResources->ReleaseResources_RenderThread();
 	}
 } // namespace Durin

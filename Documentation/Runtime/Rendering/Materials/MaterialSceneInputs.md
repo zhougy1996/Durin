@@ -63,25 +63,21 @@ is 0 or 1. Clear depth within `1e-7`, nonfinite depth or failed reconstruction
 produces view depth 0 and validity 0. Positive view depth is the magnitude of
 the reconstructed view Z. Projection rows must be finite and nonsingular.
 
-## RDG Planning and Binding
+## RDG Inputs and Binding
 
-`PlanMaterialSceneTextures` consumes one PostProcess entry and the current
-frame's inputs. Input0 is a read-only RGBA16F image; depth is the completed
-geometry depth and excludes depthless translucency. The caller supplies the
-composed Input0 snapshot. The plan creates a distinct RGBA16F output, sized to
-the active Input0 viewport, with an origin of zero. Production may instead
-supply a validated, separate full-input-extent output prepared before graph
-authoring. The fullscreen entry copies pixels outside the active rectangle.
-It never writes an input.
+`TryFillMaterialSceneTextureParameters` validates the material's PostProcess entry
+against the current view. On success it fills `FMaterialSceneTexturePassParameters`
+with the Input0 read, any required depth read and the scene texture uniform.
+Input0 is the composed RGBA16F scene color. Depth comes from
+completed geometry and excludes depthless translucency. Both reads use the base
+mip, one layer and the corresponding color or depth aspect.
 
-`FMaterialSceneTexturePassParameters` declares optional typed Input0/depth reads
-and an ordinary `FRDGColorAttachmentBinding` output. Standalone callers use
-`AddRasterPass`; production nests these declarations with its completion values
-and records the native fullscreen pass explicitly. RDG owns attachment
-transitions, ordering, allocation and retirement. The output is fully overwritten. Input0 and depth use base mip,
-one layer, and their exact color/depth aspect. Sampling views match these
-declared ranges. Scene input lifetime follows the graph and counted RHI
-references, without a persistent raw texture cache across frames or resizing.
+After validation, `AddPostProcessMaterialPass` creates a distinct RGBA16F
+target with the full extent of Input0. It declares the color attachment and
+clear action alongside the scene reads, then registers a raster pass that draws
+into the current view rectangle. RDG manages ordering, transitions and resource
+lifetime. Bloom extraction and final display use the material output only when
+the draw succeeds.
 
 `ResolveMaterialSceneTextureBindings` runs inside the pass callback with that
 pass's resolver authority. It atomically builds counted views, samplers and an
@@ -89,13 +85,10 @@ owned uniform range from reflected scene bindings. Set 0 reserves binding 40
 for scene uniforms, 41 for Input0, 42 for depth, and 43/44 for Point/Linear.
 The existing MaterialView and set-1 material/collection bindings stay separate.
 
-Invalid requirements, missing input, incompatible viewport or binding allocation
-returns a local error; the caller retains Input0 and bypasses the effect. A
-failed RDG allocation records no callback and publishes no extracted output.
-Retry uses a newly planned graph/frame. No incomplete output or previous
-frame's scene binding is substituted. Production prepares its optional external
-output before graph allocation, so a local effect-target failure leaves the
-normal display graph executable.
+Invalid requirements, missing inputs or incompatible viewports cause parameter
+setup to return false. A binding failure during execution also bypasses the
+effect. Both paths retain Input0. An RDG allocation failure aborts graph
+execution before pass callbacks run. A retry builds a new graph for the frame.
 
 See [Render Graph](../Pipeline/RenderGraph.md) for resolver authority and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.

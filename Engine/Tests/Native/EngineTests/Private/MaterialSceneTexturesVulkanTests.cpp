@@ -1,5 +1,6 @@
 #include "Materials/MaterialCookedProgram.h"
 #include "Renderers/MaterialSceneTextures.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -26,6 +27,23 @@
 
 namespace Durin
 {
+	#define DURIN_MATERIAL_TEST_PARAMETERS(Field) \
+		Field(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata) \
+		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FMaterialTestParameters, , DURIN_MATERIAL_TEST_PARAMETERS);
+	DURIN_DEFINE_RDG_PARAMETERS(FMaterialTestParameters)
+	#undef DURIN_MATERIAL_TEST_PARAMETERS
+
+	auto MakeMaterialTestParameters(FRDGBuilder& Graph)
+	{
+		const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+			"MaterialTestOutput", 4, 4, EPixelFormat::RGBA16_FLOAT)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, "MaterialTestOutput");
+		auto Parameters = Graph.AllocParameters<FMaterialTestParameters>();
+		Parameters->Output = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::DontCare};
+		return Parameters;
+	}
+
 	class FMaterialSceneInputVertexShader final : public FGlobalShader
 	{
 	public:
@@ -122,14 +140,18 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Inputs.ClearDepth = Reversed ? 0.f : 1.f;
 			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,Reversed ? .1f : -1.1f,Reversed ? 1.1f : -1.1f),FVector4f(0,0,-1,0)};
 			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetShaderMap().Entries[0];
-			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(PlanMaterialSceneTextures(Graph,Entry,Missing));
-			Missing = Inputs; Missing.SceneDepth.reset(); if (Depth) EXPECT_FALSE(PlanMaterialSceneTextures(Graph,Entry,Missing));
-			Missing = Inputs; Missing.PostProcessInput0->ViewSize = {0,4}; EXPECT_FALSE(PlanMaterialSceneTextures(Graph,Entry,Missing));
+			auto Parameters = MakeMaterialTestParameters(Graph);
+			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			Missing = Inputs; Missing.SceneDepth.reset(); if (Depth) EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			Missing = Inputs; Missing.PostProcessInput0->ViewSize = {0,4}; EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
 			FRDGBuilder Other; Missing = Inputs; Missing.PostProcessInput0->Texture = Other.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Foreign",8,8,EPixelFormat::RGBA16_FLOAT)},"Foreign");
-			EXPECT_FALSE(PlanMaterialSceneTextures(Graph,Entry,Missing));
-			auto Planned = PlanMaterialSceneTextures(Graph,Entry,Inputs); ASSERT_TRUE(Planned) << Planned.error();
-			auto Plan = std::move(*Planned); EXPECT_EQ(Plan.TextureCount,Depth ? 2u : 1u); EXPECT_TRUE(Plan.bLinearSampler); EXPECT_EQ(Plan.bPointSampler,Depth || MaterialMode == 2);
-			EXPECT_NE(Plan.Output.Texture,ColorHandle); EXPECT_NE(Plan.Output.Texture,DepthHandle);
+			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Entry, Inputs, Parameters->Scene));
+			ASSERT_TRUE(Parameters->Scene.PostProcessInput0);
+			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
+			ASSERT_EQ(Parameters->Scene.SceneDepth.has_value(), Depth);
+			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
+			const auto OutputHandle = Parameters->Output.Texture;
             if (Extent == 8 && Depth && !Reversed && !Clear)
             {
                 FRejectSceneAllocation Reject;
@@ -137,11 +159,13 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
                 auto FailedInputs = Inputs;
                 FailedInputs.PostProcessInput0->Texture = FailedGraph.RegisterExternalTexture(Input0,"Input0",ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
                 FailedInputs.SceneDepth->Texture = FailedGraph.RegisterExternalTexture(DepthTexture,"Depth",ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
-                auto FailedPlan = PlanMaterialSceneTextures(FailedGraph,Entry,FailedInputs); ASSERT_TRUE(FailedPlan);
+                auto FailedParameters = MakeMaterialTestParameters(FailedGraph);
+                ASSERT_TRUE(TryFillMaterialSceneTextureParameters(FailedGraph, Entry, FailedInputs, FailedParameters->Scene));
+                const auto FailedHandle = FailedParameters->Output.Texture;
                 bool Recorded = false;
-                const auto FailedPass = FailedGraph.AddRasterPass("FailSceneAllocation",std::move(FailedPlan->Parameters),[&](FRHICommandListImmediate&,const FMaterialSceneTexturePassParameters&,const FRDGParameterResolver&) { Recorded = true; });
+                const auto FailedPass = FailedGraph.AddRasterPass("FailSceneAllocation",std::move(FailedParameters),[&](FRHICommandListImmediate&,const FMaterialTestParameters&,const FRDGParameterResolver&) { Recorded = true; });
                 FailedGraph.MarkPassRoot(FailedPass,"failure-proof");
-                FTextureRHIRef FailedOutput; FailedGraph.QueueTextureExtraction(FailedPlan->Output.Texture,&FailedOutput,ERHIAccess::GraphicsShaderRead);
+                FTextureRHIRef FailedOutput; FailedGraph.QueueTextureExtraction(FailedHandle,&FailedOutput,ERHIAccess::GraphicsShaderRead);
                 const auto Failed = FailedGraph.Execute(Commands,&Reject);
                 EXPECT_EQ(GetRDGExecutionStatus(Failed),ERDGExecutionStatus::PreparationFailed);
                 EXPECT_FALSE(Recorded); EXPECT_FALSE(FailedOutput);
@@ -156,19 +180,18 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
 			const std::array Codes{VertexCode,PixelCode}; ASSERT_TRUE(BuildPipelineLayoutFromShaders(Codes,Init.PipelineLayout));
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
-			const auto Uniform=Plan.Uniform;
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",std::move(Plan.Parameters),[&](FRHICommandListImmediate& Cmd,const FMaterialSceneTexturePassParameters& P,const FRDGParameterResolver& Resolver) {
+			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",std::move(Parameters),[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver& Resolver) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				const auto& Accepted = Program.GetShaderMap().Entries[0].Bindings;
-				auto SceneBindings=ResolveMaterialSceneTextureBindings(Cmd,Accepted,Resolver.GetTexture(P.PostProcessInput0),Resolver.GetTexture(P.SceneDepth),Uniform); ASSERT_TRUE(SceneBindings) << SceneBindings.error();
+				auto SceneBindings=ResolveMaterialSceneTextureBindings(Cmd,Accepted,Resolver.GetTexture(P.Scene.PostProcessInput0),Resolver.GetTexture(P.Scene.SceneDepth),P.Scene.Uniform); ASSERT_TRUE(SceneBindings) << SceneBindings.error();
 				auto Bindings=SceneBindings->Parameters;
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->RuntimeType,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
 				Cmd.SetGraphicsPipelineState(*Pipeline); Cmd.SetViewport(0,0,0,4,4,1); Cmd.SetScissor(0,0,4,4); Cmd.SetShaderParameters(Fragment,Bindings); Cmd.BindVertexBuffer(0,Geometry.GetVertexBuffer_RenderThread(),0); Cmd.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(),0); Cmd.DrawIndexed(3,0,0);
 			}); Graph.MarkPassRoot(Pass,"pixel-proof");
-			FTextureRHIRef Output; Graph.QueueTextureExtraction(Plan.Output.Texture,&Output,ERHIAccess::TransferRead);
+			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
 			const auto Executed=Graph.Execute(Commands,&Allocator); ASSERT_TRUE(Executed) << ToString(Executed.error()); ASSERT_TRUE(Output);
 			const auto Readback=GDynamicRHI->RHICreateTexture(Commands,FRHITextureCreateDesc::Create2D("SceneInputReadback",4,4,EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::CPUReadback|ETextureCreateFlags::DestinationCopy));
 			Commands.TransitionTextures(std::array{FRHITextureTransition{Readback,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite}});

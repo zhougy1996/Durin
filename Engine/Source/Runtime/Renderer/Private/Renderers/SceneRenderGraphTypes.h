@@ -92,7 +92,6 @@ namespace Durin
 		FPreparedPostProcess PostProcess;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;
-		std::shared_ptr<const FPreparedPostProcessMaterial> PostProcessMaterial;
 		FResolvedLighting Lighting;
 		FResolvedReceiverGeometry Receiver;
 		std::optional<FResolvedDirectionalShadow> DirectionalShadow;

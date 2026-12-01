@@ -6912,7 +6912,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 				EXPECT_LT(Effect,Display);
 				ASSERT_EQ(std::ranges::count(Out.Graph.Resources,"Material.PostProcessOutput",&FRDGResourceCapture::Name),1);
 				const auto Target=std::ranges::find(Out.Graph.Resources,"Material.PostProcessOutput",&FRDGResourceCapture::Name);
-				EXPECT_TRUE(Target->bExternal); EXPECT_EQ(Target->TextureFormat,EPixelFormat::RGBA16_FLOAT);
+				EXPECT_FALSE(Target->bExternal); EXPECT_EQ(Target->TextureFormat,EPixelFormat::RGBA16_FLOAT);
 				EXPECT_EQ(Target->TextureExtent,FIntPoint(Extent,Extent));
 				EXPECT_EQ(Out.HDR,Baseline.HDR); // The composed input remains read-only.
 				ASSERT_EQ(Out.Input.size(),Baseline.HDR.size()); ASSERT_EQ(Out.Final.size(),Baseline.Final.size());
@@ -6943,6 +6943,60 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			for (uint32 Failure=1;Failure<=2;++Failure) { FCapture Rejected; Render(Extent,EV,FXAA,Reverse,Rejected,false,Failure); EXPECT_EQ(EffectPass(Rejected),Failure==2); EXPECT_EQ(Rejected.Final,Baseline.Final); }
 		}
 		Publish(Programs[1]);
+		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs", [&](FRHICommandListImmediate& Commands) {
+			constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
+			const auto RenderSplit = [&](bool bRightMaterial, FByteBuffer& Pixels) {
+				FSceneViewFamily Family;
+				Family.Scene = &*Scene;
+				Family.bCaptureGraph = true;
+				for (uint32 Eye = 0; Eye < 2; ++Eye)
+				{
+					FSceneViewInitOptions View;
+					View.ViewFamily = &Family;
+					View.UnconstrainedViewRect = {Eye * EyeWidth, 0, EyeWidth, Height};
+					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+					if (Eye == 0 || bRightMaterial) View.Settings.PostProcess.Material = Slot;
+					AddSceneView(std::move(View));
+				}
+				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
+					FRHITextureCreateDesc::Create2D("SplitPostProcessOutput", Width, Height, EPixelFormat::SRGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+				ASSERT_TRUE(Target);
+				ASSERT_TRUE(PrepareQualificationView(Renderer, Commands, Family, Target));
+				FGeometryQualificationFrame Frame(Commands);
+				Renderer.BeginFrame_RenderThread(Commands);
+				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+				ASSERT_TRUE(Result.GraphCapture);
+				const auto& Resources = Result.GraphCapture->Resources;
+				for (uint32 Eye = 0; Eye < 2; ++Eye)
+				{
+					const auto Output = std::ranges::find(Resources, std::format("View[{}]/Material.PostProcessOutput", Eye),
+						&FRDGResourceCapture::Name);
+					if (Eye == 1 && !bRightMaterial) { EXPECT_EQ(Output, Resources.end()); continue; }
+					ASSERT_NE(Output, Resources.end());
+					EXPECT_FALSE(Output->bExternal);
+					EXPECT_EQ(Output->TextureExtent, FIntPoint(Width, Height));
+				}
+				ReadGeometryTexture(Commands, Target, Pixels);
+			};
+			FByteBuffer LeftOnly, Both;
+			RenderSplit(false, LeftOnly);
+			RenderSplit(true, Both);
+			ASSERT_EQ(LeftOnly.size(), Width * Height * 4u);
+			ASSERT_EQ(Both.size(), LeftOnly.size());
+			bool bRightChanged = false;
+			for (uint32 Y = 0; Y < Height; ++Y)
+			{
+				const auto Row = size_t(Y) * Width * 4;
+				const auto Left = std::span(LeftOnly).subspan(Row, Width * 4);
+				const auto Pair = std::span(Both).subspan(Row, Width * 4);
+				EXPECT_TRUE(std::ranges::equal(Left.first(EyeWidth * 4), Pair.first(EyeWidth * 4)));
+				bRightChanged |= !std::ranges::equal(Left.last(EyeWidth * 4), Pair.last(EyeWidth * 4));
+			}
+			EXPECT_TRUE(bRightChanged);
+		});
+		FlushRenderingCommands();
 		FCapture WithoutBloom, WithBloom, DebugWithoutBloom, DebugWithBloom;
 		Render(64, 2, false, false, WithoutBloom);
 		Render(64, 2, false, false, WithBloom, false, 0, true);
@@ -6963,8 +7017,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
+		FCapture RejectedBloom, BaselineBloom;
+		Render(64, 2, false, false, RejectedBloom, false, 2, true);
+		Slot.reset();
+		Render(64, 2, false, false, BaselineBloom, false, 0, true);
+		EXPECT_TRUE(EffectPass(RejectedBloom));
+		EXPECT_FALSE(EffectPass(BaselineBloom));
+		EXPECT_EQ(RejectedBloom.Input, BaselineBloom.Input);
+		EXPECT_EQ(RejectedBloom.Final, BaselineBloom.Final);
 		if (const auto* Directory=std::getenv("DURIN_MATERIAL_POSTPROCESS_EVIDENCE_DIR")) ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Measurements)),std::filesystem::path(Directory)/"postprocess.csv"));
-		Slot.reset(); FlushRenderingCommands();
+		FlushRenderingCommands();
 		EnqueueRenderCommand("PostProcessRemoveInput",[&](FRHICommandListImmediate&) { FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene,FPrimitiveComponentId(8040)); FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene,FPrimitiveComponentId(8041)); }); FlushRenderingCommands();
 	}
 	CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();

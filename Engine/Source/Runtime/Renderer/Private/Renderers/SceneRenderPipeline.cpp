@@ -453,18 +453,8 @@ namespace Durin
 			if (!EditorAssistanceRequest.IsEmpty())
 				PreparedEditorAssistance = EditorAssistanceRenderer.Prepare_RenderThread(
 					CommandList, ViewInfo, EditorAssistanceRequest);
-			const auto LoadAction = ViewInfo.Logical.bFamilyOutput && !ViewInfo.Logical.bFirstFamilyView
-				? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
-			auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(OutputTarget->GetFormat(), LoadAction);
-			if (!Service.PostProcessRenderer.Prepare_RenderThread(CommandList,
-				ViewInfo.Settings.PostProcess.bEnableFXAA, Targets, ResolvedSceneResources.PostProcess))
+			if (!Service.PostProcessRenderer.Prepare_RenderThread(CommandList, ViewInfo, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			ResolvedSceneResources.PostProcess.bClearFamilyOutput = ViewInfo.Logical.bFirstFamilyView;
-			Service.PostProcessRenderer.PrepareBloom_RenderThread(
-				ViewInfo, ViewInfo.Logical.Options, ResolvedSceneResources.PostProcess);
-			ResolvedSceneResources.PostProcessMaterial = Service.PostProcessRenderer.PrepareMaterial_RenderThread(
-				CommandList, ViewInfo, ViewInfo.Logical.Options, ViewInfo.Logical.Scene, Width, Height,
-				Qualification.bFailPostProcessMaterialPreparation, Qualification.bFailPostProcessMaterialBindings);
 			const bool bWantsProductionDeferred =
 				FeaturePlan.Deferred.bSceneColor;
 			if (bWantsProductionDeferred
