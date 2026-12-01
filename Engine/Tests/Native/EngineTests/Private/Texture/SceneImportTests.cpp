@@ -1599,6 +1599,8 @@ TEST(FSceneImportTests, PreparedTaskOptionsRejectContradictionsAndReuseTheCaptur
 	ASSERT_TRUE(AdvanceSceneSession(Preview, EAssetImportPhase::Ready));
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	ASSERT_TRUE(Preview.ConfigureTask(*Task, Fixture.DestinationDirectory));
+	for (int Index = 0; Index < 3; ++Index) Preview.Tick();
+	EXPECT_EQ(Preview.GetProgress().Phase, EAssetImportPhase::Ready);
 	auto* Options = Cast<DSceneImportOptions>(Task->Options.Get()); ASSERT_NE(Options, nullptr);
 	Options->MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 	std::string Error;
@@ -1612,7 +1614,14 @@ TEST(FSceneImportTests, PreparedTaskOptionsRejectContradictionsAndReuseTheCaptur
 	EXPECT_FALSE(Task->IsAsyncImportComplete());
 	EXPECT_FALSE(Preview.SetOptions({}));
 	EXPECT_FALSE(Preview.PreviewOutputs(Fixture.DestinationDirectory).bSucceeded);
-	for (int Index = 0; Index < 100; ++Index) Preview.Tick();
+	const auto AcceptedPhase = Preview.GetProgress().Phase;
+	EXPECT_EQ(AcceptedPhase, EAssetImportPhase::Building);
+	for (int Index = 0; Index < 100; ++Index)
+	{
+		Preview.Tick();
+		EXPECT_FALSE(Task->IsAsyncImportComplete());
+	}
+	EXPECT_EQ(Preview.GetProgress().Phase, AcceptedPhase);
 	EXPECT_FALSE(Task->IsAsyncImportComplete());
 	EXPECT_TRUE(Task->ImportedObjectPaths.empty());
 	ASSERT_EQ(Task->GetObjects().size(), 1u); EXPECT_NE(Cast<DStaticMesh>(Task->GetObjects().front()), nullptr);

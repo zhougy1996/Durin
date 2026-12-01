@@ -357,14 +357,12 @@ struct FSceneImportState final : IAsyncAssetImportResult
 	FAssetImportOptions ImportOptions;
 	std::optional<FAssetPackageSaveArgs> SaveArgs;
 	Testing::FPackageSaveFault SaveFault;
-	bool bImportRequested = false;
 	bool bTaskAccepted = false;
 	bool bReplanRequested = false;
 	Tasks::FCancellationToken Cancellation;
 	const std::function<bool()> IsCancellationRequested = [this] { return Cancellation.IsCanceled(); };
 	FAssetImportProgress Progress;
 	FAssetImportResult Result;
-	std::optional<FAssetImportResult> Rejection;
 	std::shared_ptr<const FSourceSnapshot> Snapshot;
 	FAssetImportPlan Data;
 	std::vector<FImportOutputSummary> BaseOutputs;
@@ -375,7 +373,12 @@ struct FSceneImportState final : IAsyncAssetImportResult
 	std::atomic<size_t> BuiltCount = 0;
 
 	static auto Accept(const DAssetImportTask& Inputs) -> std::shared_ptr<FSceneImportState>;
-	auto Poll() -> std::optional<std::vector<TStrongObjectPtr<DObject>>> override;
+	auto Advance() -> bool override;
+	auto TakeImportedObjects() -> std::vector<TStrongObjectPtr<DObject>> override
+	{
+		check(Progress.Phase == EAssetImportPhase::Completed);
+		return std::move(OutputOwners);
+	}
 	auto Cancel() -> void override
 	{
 		Cancellation.Cancel();
@@ -701,10 +704,10 @@ auto FSceneImportState::Run() -> FSceneRoutine
 		if (!Result.Message.empty() || !Snapshot)
 			co_return std::move(Result);
 		BaseOutputs = Result.Outputs;
-		while (!bImportRequested)
+		do
 		{
 			Progress = {EAssetImportPhase::Ready, "Configure asset outputs"};
-			co_await WaitUntil([this] { return bImportRequested || bReplanRequested || Cancellation.IsCanceled(); });
+			co_await WaitUntil([this] { return bTaskAccepted || bReplanRequested || Cancellation.IsCanceled(); });
 			if (Cancellation.IsCanceled())
 				co_return AddError(Result, EImportDiagnosticCategory::Canceled, "asset-preview", "Asset import canceled.");
 			if (std::exchange(bReplanRequested, false))
@@ -720,8 +723,33 @@ auto FSceneImportState::Run() -> FSceneRoutine
 				if (!Result.Message.empty()) co_return std::move(Result);
 				BaseOutputs = Result.Outputs;
 			}
+		} while (!bTaskAccepted);
+
+		if (!Rebase(TaskDestination))
+			co_return AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview",
+				"The scene outputs could not be mapped to the requested destination.");
+		if (!DestinationName.empty())
+		{
+			std::vector<FImportOutputSummary*> Meshes;
+			for (auto& Output : BaseOutputs) if (Output.Role == "StaticMesh") Meshes.push_back(&Output);
+			FPackagePath Path;
+			FTopLevelAssetPath Identity;
+			if (Meshes.size() != 1 || !FPackagePath::TryCreate(TaskDestination.ToString() + "/Meshes/" + DestinationName, Path)
+				|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
+				co_return AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview",
+					"An explicit scene destination name requires one mesh and a valid name.");
+			Meshes.front()->AssetPath = Path;
 		}
-		Result.Outputs = BaseOutputs;
+		{
+			auto Plan = ResolvePreview();
+			Result.Outputs = std::move(Plan.Outputs);
+			if (!Plan.bSucceeded)
+			{
+				Result.Diagnostics = std::move(Plan.Diagnostics);
+				Result.Message = std::move(Plan.Message);
+				co_return Result;
+			}
+		}
 		Progress = {EAssetImportPhase::Building, "Building textures and mesh", 0, Data.Outputs.size()};
 		co_await Work([&] { BuildProducts(Result); });
 		if (Cancellation.IsCanceled())
@@ -1228,7 +1256,6 @@ auto FSceneImportState::Tick() -> void
 	if (!bCleaning)
 	{
 		Result = std::move(Routine->Handle.promise().Result);
-		if (Rejection) { Result = std::move(*Rejection); Rejection.reset(); }
 		bCleaning = true;
 		Progress = {EAssetImportPhase::Finishing, "Releasing import resources"};
 		std::vector<DObject *> Objects;
@@ -1275,7 +1302,7 @@ FSceneImportPreview::~FSceneImportPreview()
 }
 auto FSceneImportPreview::Tick() -> void
 {
-	if (!Impl->bTaskAccepted && !Impl->bImportRequested) Impl->Tick();
+	if (!Impl->bTaskAccepted) Impl->Tick();
 	// Phase transitions can replace Progress; publish the cancellation fact afterwards.
 	Impl->Progress.bCancellationRequested = Impl->Cancellation.IsCanceled();
 }
@@ -1314,7 +1341,7 @@ auto FSceneImportPreview::GetSourceScenes() const -> std::vector<FAssetImportSou
 }
 auto FSceneImportPreview::SetOptions(FAssetImportOptions Options) -> bool
 {
-	if (Impl->Progress.Phase != EAssetImportPhase::Ready || Impl->bImportRequested || Impl->bTaskAccepted || Impl->bReplanRequested) return false;
+	if (Impl->Progress.Phase != EAssetImportPhase::Ready || Impl->bTaskAccepted || Impl->bReplanRequested) return false;
 	Impl->ImportOptions = std::move(Options);
 	Impl->bReplanRequested = true;
 	Impl->Progress = {EAssetImportPhase::Reading, "Resolving selected resources"};
@@ -1352,7 +1379,7 @@ auto FSceneImportState::ResolvePreview() -> FAssetImportPreview
 auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 	FSceneMaterialImportOptions Options) -> bool
 {
-	if (!Task.IsAsyncImportComplete() || Impl->bTaskAccepted || Impl->Progress.Phase != EAssetImportPhase::Ready || Impl->bImportRequested || !Destination.IsValid()) return false;
+	if (!Task.IsAsyncImportComplete() || Impl->bTaskAccepted || Impl->Progress.Phase != EAssetImportPhase::Ready || !Destination.IsValid()) return false;
 	auto* Inputs = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	Inputs->Prepared = Impl; Inputs->MeshSettings = Impl->Settings; Inputs->Assets = Impl->ImportOptions;
 	Inputs->Materials = std::move(Options);
@@ -1373,7 +1400,7 @@ auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::shared_pt
 	if (Options && Options->Prepared)
 	{
 		const auto& Prepared = Options->Prepared;
-		if (Prepared->bTaskAccepted || Prepared->bImportRequested || Prepared->SourceFile != Inputs.Filename)
+		if (Prepared->bTaskAccepted || Prepared->SourceFile != Inputs.Filename)
 		{ FFeedbackContext::Get().Error("The scene preview is already submitted or belongs to another source."); return {}; }
 		if (Options->MeshSettings != Prepared->Settings || Options->Assets != Prepared->ImportOptions)
 		{ FFeedbackContext::Get().Error("Prepared scene settings changed; refresh the preview before importing."); return {}; }
@@ -1391,51 +1418,14 @@ auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::shared_pt
 	return State;
 }
 
-auto FSceneImportState::Poll() -> std::optional<std::vector<TStrongObjectPtr<DObject>>>
+auto FSceneImportState::Advance() -> bool
 {
 	PumpGameThreadDeferredWork();
 	FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 	Tick();
-	if (Progress.Phase == EAssetImportPhase::Ready && !bImportRequested && !Cancellation.IsCanceled())
-	{
-		if (!Rebase(TaskDestination)) Cancel();
-		if (!DestinationName.empty())
-		{
-			std::vector<FImportOutputSummary*> Meshes;
-			for (auto& Output : BaseOutputs) if (Output.Role == "StaticMesh") Meshes.push_back(&Output);
-			FPackagePath Path;
-			FTopLevelAssetPath Identity;
-			if (Meshes.size() != 1 || !FPackagePath::TryCreate(TaskDestination.ToString() + "/Meshes/" + DestinationName, Path)
-				|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
-			{
-				auto& Failure = Rejection.emplace();
-				Failure.Message = "An explicit scene destination name requires one mesh and a valid name.";
-				Failure.Diagnostics.push_back({.Category = EImportDiagnosticCategory::InvalidRequest, .Message = Failure.Message});
-				Cancel();
-			}
-			else Meshes.front()->AssetPath = Path;
-		}
-		if (!Cancellation.IsCanceled())
-		{
-			auto Plan = ResolvePreview();
-			if (!Plan.bSucceeded)
-			{
-				auto& Failure = Rejection.emplace();
-				Failure.Outputs = std::move(Plan.Outputs);
-				Failure.Diagnostics = std::move(Plan.Diagnostics);
-				Failure.Message = std::move(Plan.Message);
-				Cancel();
-			}
-			else
-			{
-				BaseOutputs = std::move(Plan.Outputs);
-				bImportRequested = true;
-			}
-		}
-	}
-	if (Progress.Phase != EAssetImportPhase::Completed) return std::nullopt;
+	if (Progress.Phase != EAssetImportPhase::Completed) return false;
 	if (!Result.Message.empty()) FFeedbackContext::Get().Error(Result.Message);
-	return std::move(OutputOwners);
+	return true;
 }
 
 auto MakeSceneImportAdapter() -> std::unique_ptr<FAssetImportAdapterRegistration>

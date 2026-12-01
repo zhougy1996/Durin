@@ -8,8 +8,9 @@ namespace Durin
 	{
 	public:
 		virtual ~IAsyncAssetImportResult() = default;
-		// Advance on the game thread. A ready result transfers ownership, including an empty result.
-		virtual auto Poll() -> std::optional<std::vector<TStrongObjectPtr<DObject>>> = 0;
+		// Called by the task driver on the game thread. True means outputs are ready to transfer.
+		virtual auto Advance() -> bool = 0;
+		virtual auto TakeImportedObjects() -> std::vector<TStrongObjectPtr<DObject>> = 0;
 		virtual auto Cancel() -> void = 0;
 	};
 }

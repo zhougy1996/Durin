@@ -42,7 +42,7 @@ namespace Durin
 		Task.bAdvancing = true;
 		struct FGuard { bool& Flag; ~FGuard() { Flag = false; } } Guard{Task.bAdvancing};
 		const auto AsyncResult = Task.AsyncResult;
-		if (auto Objects = AsyncResult->Poll()) Complete(Task, *Objects);
+		if (AsyncResult->Advance()) Complete(Task, AsyncResult->TakeImportedObjects());
 	}
 	auto FAssetImportTaskAccess::CancelAndDrain(DAssetImportTask& Task) -> void
 	{

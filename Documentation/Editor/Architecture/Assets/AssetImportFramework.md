@@ -184,7 +184,7 @@ Provider retirement removes admission, cancels and drains its tasks, then releas
 provider callbacks. The execution bridge `FAssetImportTaskAccess` is private to
 DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
 synchronous factory outputs and deferred adapter outputs; AssetTools does not
-write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. Its game-thread poll transfers strong references to the completed outputs. Scene import uses the same state for preview, execution and cancellation.
+write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. Once it reports completion, `TakeImportedObjects()` transfers strong references to the outputs. Scene import uses the same state for preview, execution and cancellation.
 
 Internal file-list and UI owners retire their completed temporary task objects
 through the ordinary object lifecycle after handing outputs to their next owner.

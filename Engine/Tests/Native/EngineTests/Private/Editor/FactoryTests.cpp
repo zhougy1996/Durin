@@ -2044,13 +2044,13 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 	public:
 		int Ticks = 0;
 		std::function<void()> Callback;
-		auto Poll() -> std::optional<std::vector<TStrongObjectPtr<DObject>>> override
+		auto Advance() -> bool override
 		{
 			++Ticks;
 			if (auto Call = std::exchange(Callback, {})) Call();
-			if (Ticks < 3) return std::nullopt;
-			return std::vector<TStrongObjectPtr<DObject>>{};
+			return Ticks >= 3;
 		}
+		auto TakeImportedObjects() -> std::vector<TStrongObjectPtr<DObject>> override { return {}; }
 		auto Cancel() -> void override { Ticks = 3; }
 	};
 	TStrongObjectPtr<DEditorEngine> Host;

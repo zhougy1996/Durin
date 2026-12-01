@@ -44,7 +44,7 @@ current serials alone may publish an upload.
 
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
-`IAssetTools::ImportAssetTasks`. AssetTools polls accepted async results each frame. The FBX form explicitly selects
+`IAssetTools::ImportAssetTasks`. AssetTools advances accepted imports each frame. Submission authorizes the scene coroutine to resolve the output plan and start building once source preparation is ready. The FBX form explicitly selects
 `MeshMode = EAssetImportMeshMode::Combined`; the shared session defaults to split outputs. Selecting a
 source starts detached capture, dependency discovery and scene decoding. The Ready
 phase exposes `PreviewOutputs` for all selected outputs, material configuration
