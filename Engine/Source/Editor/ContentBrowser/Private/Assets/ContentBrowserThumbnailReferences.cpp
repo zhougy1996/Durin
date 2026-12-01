@@ -11,18 +11,30 @@ namespace Durin::ContentBrowser::Private
 	FContentBrowserThumbnailReferences::FContentBrowserThumbnailReferences()
 		: SourceImages(std::make_unique<FSourceImageThumbnailCache>())
 	{
+		AssetQueryChanged = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch& Changes) {
+			for (auto& [Key, Entry] : AssetThumbnails)
+			{
+				const auto Path = Entry.Thumbnail->GetAssetData().AssetPath.ToString();
+				if (Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const FContentChange& Change) {
+					return Path == Change.OldAssetPath || Path == Change.NewAssetPath;
+				}))
+					Entry.AssetPath.clear();
+			}
+		});
 	}
 
 
 
 	FContentBrowserThumbnailReferences::~FContentBrowserThumbnailReferences()
 	{
+		OnAssetQueryChanged().Remove(AssetQueryChanged);
 		Clear();
 	}
 
 	auto FContentBrowserThumbnailReferences::BeginFrame() -> void
 	{
 		RequestedItems.clear();
+		FlushAssetQueryChanges();
 		SourceImages->BeginFrame();
 	}
 
@@ -53,12 +65,27 @@ namespace Durin::ContentBrowser::Private
 				.Priority = Priority});
 			return;
 		}
-		FTopLevelAssetPath Path;
 		FContentBrowserItemDataAttributeValue Resource;
-		if (!Item.GetItemAttribute(ContentBrowserItemAttributes::AssetPath, Resource) || !Resource.GetValue<std::string>()
-			|| !FTopLevelAssetPath::TryCreate(*Resource.GetValue<std::string>(), Path))
+		if (!Item.GetItemAttribute(ContentBrowserItemAttributes::AssetPath, Resource) || !Resource.GetValue<std::string>())
 		{
 			AssetThumbnails.erase(Identity); return;
+		}
+		const auto& AssetPath = *Resource.GetValue<std::string>();
+		const auto Cached = AssetThumbnails.find(Identity);
+		if (!AssetPath.empty() && Cached != AssetThumbnails.end() && Cached->second.AssetPath == AssetPath)
+		{
+			auto& Thumbnail = *Cached->second.Thumbnail;
+			if (GetDefaultThumbnailManager().Find(Thumbnail.GetAssetData().AssetClassName))
+				Thumbnail.AccessTexture(Priority);
+			else
+				AssetThumbnails.erase(Cached);
+			return;
+		}
+		FTopLevelAssetPath Path;
+		if (!FTopLevelAssetPath::TryCreate(AssetPath, Path))
+		{
+			AssetThumbnails.erase(Identity);
+			return;
 		}
 		const auto Asset = FindAssetExact(Path);
 		if (!Asset || !GetDefaultThumbnailManager().Find(Asset->AssetClassName))
@@ -66,7 +93,9 @@ namespace Durin::ContentBrowser::Private
 			AssetThumbnails.erase(Identity);
 			return;
 		}
-		auto& Thumbnail = AssetThumbnails[Identity];
+		auto& Entry = AssetThumbnails[Identity];
+		auto& Thumbnail = Entry.Thumbnail;
+		Entry.AssetPath = AssetPath;
 		if (!Thumbnail) Thumbnail = std::make_unique<FAssetThumbnail>(*Asset.Asset);
 		else Thumbnail->SetAsset(*Asset.Asset);
 		Thumbnail->AccessTexture(Priority);
@@ -76,7 +105,7 @@ namespace Durin::ContentBrowser::Private
 		-> FContentBrowserThumbnailView
 	{
 		const auto It = AssetThumbnails.find(Identity);
-		if (It != AssetThumbnails.end()) return {It->second->GetView()};
+		if (It != AssetThumbnails.end()) return {It->second.Thumbnail->GetView()};
 		const auto Source = SourcePaths.find(Identity);
 		if (Source != SourcePaths.end()) return SourceImages->Find(Source->second);
 		return {};

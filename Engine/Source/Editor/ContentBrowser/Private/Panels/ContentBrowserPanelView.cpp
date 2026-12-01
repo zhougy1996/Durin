@@ -369,7 +369,6 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::DrawDirectoryTree() -> void
 	{
-		if (!Model.HasDirectoryChildrenSnapshot("/")) Model.RequestDirectoryChildrenSnapshot("/");
 		if (const auto Roots=Model.GetDirectorySnapshot("/"))
 			for (const auto& Root : Roots->Children)
 			{
@@ -379,6 +378,7 @@ namespace Durin::ContentBrowser::Private
 				if (Label.ends_with('/')) Label.pop_back();
 				DrawDirectoryNode(Root, Label, true);
 			}
+		else Model.RequestDirectoryChildrenSnapshot("/");
 		if (ImGui::BeginPopupContextWindow("ContentBrowserTreeBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
 			const bool bCurrentIsMountRoot = std::ranges::any_of(Model.GetMounts(), [&](const FContentBrowserModel::FMountSnapshot& Mount) {
@@ -392,15 +392,13 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::DrawDirectoryNode(const std::filesystem::path& Path, std::string_view Label, bool bMountRoot) -> void
 	{
 		const std::string Physical = Path.lexically_normal().generic_string();
-		const bool bHasChildrenSnapshot =
-			Model.HasDirectoryChildrenSnapshot(Physical);
-		if (!bHasChildrenSnapshot)
-			Model.RequestDirectoryChildrenSnapshot(Physical);
 		const auto ChildrenSnapshot = Model.GetDirectorySnapshot(Physical);
+		if (!ChildrenSnapshot)
+			Model.RequestDirectoryChildrenSnapshot(Physical);
 		const std::span<const std::filesystem::path> Children = ChildrenSnapshot
 			? std::span<const std::filesystem::path>(ChildrenSnapshot->Children)
 			: std::span<const std::filesystem::path>{};
-		const bool bHasChildren = !bHasChildrenSnapshot
+		const bool bHasChildren = !ChildrenSnapshot
 			|| std::ranges::any_of(Children, [&](const std::filesystem::path& Child) { return Model.IsShowingHiddenFiles() || !Child.filename().generic_string().starts_with('.'); });
 		ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
 		if (!bHasChildren) Flags |= ImGuiTreeNodeFlags_Leaf;

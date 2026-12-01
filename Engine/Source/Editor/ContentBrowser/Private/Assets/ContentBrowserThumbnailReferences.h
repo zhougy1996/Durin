@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Delegates/Delegate.h"
 
 #include "Thumbnail/AssetThumbnail.h"
 #include "Assets/ContentBrowserThumbnailView.h"
@@ -37,6 +38,12 @@ namespace Durin::ContentBrowser::Private
 		std::unique_ptr<FSourceImageThumbnailCache> SourceImages;
 		std::unordered_set<FContentBrowserItemKey, FContentBrowserItemKeyHash> RequestedItems;
 		std::unordered_map<FContentBrowserItemKey, std::string, FContentBrowserItemKeyHash> SourcePaths;
-		std::unordered_map<FContentBrowserItemKey, std::unique_ptr<FAssetThumbnail>, FContentBrowserItemKeyHash> AssetThumbnails;
+		struct FCachedAssetThumbnail
+		{
+			std::unique_ptr<FAssetThumbnail> Thumbnail;
+			std::string AssetPath;
+		};
+		FDelegateHandle AssetQueryChanged;
+		std::unordered_map<FContentBrowserItemKey, FCachedAssetThumbnail, FContentBrowserItemKeyHash> AssetThumbnails;
 	};
 } // namespace Durin::ContentBrowser::Private
