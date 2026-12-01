@@ -44,6 +44,7 @@ namespace Durin
 		uint32 SourceVersion = 0;
 		const FArchiveVersionContext* VersionContext = nullptr;
 		std::span<const FName> LoadedDeprecatedProperties;
+		std::span<const FName> OmittedProperties;
 
 		auto WasDeprecatedPropertyLoaded(FName PropertyName) const -> bool
 		{

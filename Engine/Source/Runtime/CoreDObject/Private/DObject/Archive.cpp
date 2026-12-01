@@ -564,7 +564,7 @@ namespace Durin
 					Ar.SetError("Struct property has no reflected type.");
 					break;
 				}
-				auto SerializeStructValue = [&](void* StructValue) {
+				auto SerializeStructValue = [&](void* StructValue, std::vector<FName>* OmittedProperties = nullptr) {
 					if (Struct->HasSerializer())
 					{
 						if (Ar.IsFilterEditorOnly())
@@ -599,6 +599,11 @@ namespace Durin
 						if (Disposition == EArchivePropertySaveDisposition::Omit) return;
 						auto FieldScope = EnterArchiveField(Ar, MakeFieldDescriptor(
 							Field, Struct->GetQualifiedName()));
+						if (OmittedProperties && !Ar.IsCurrentFieldAvailable())
+						{
+							OmittedProperties->push_back(Field->NamePrivate);
+							return;
+						}
 						for (uint32 Index = 0; Index < Field->GetArrayDim() && !Ar.IsError(); ++Index)
 						{
 							EffectiveValue = {StructValue, Index};
@@ -664,7 +669,8 @@ namespace Durin
 				{
 					break;
 				}
-				SerializeStructValue(Storage.GetValue());
+				std::vector<FName> OmittedProperties;
+				SerializeStructValue(Storage.GetValue(), Struct->HasPostDeserialize() ? &OmittedProperties : nullptr);
 				if (Ar.IsError()) break;
 				if (Struct->HasPostDeserialize())
 				{
@@ -677,7 +683,8 @@ namespace Durin
 						.SourceVersion = DastVersion ? DastVersion->Version : 0,
 						.VersionContext = &Ar.GetVersionContext(),
 						.LoadedDeprecatedProperties = Ar.GetLoadedDeprecatedProperties(
-							Struct->GetQualifiedName())};
+							Struct->GetQualifiedName()),
+						.OmittedProperties = OmittedProperties};
 					auto Validation = Struct->GetOps().PostDeserialize(Storage.GetValue(), Context);
 					if (!Validation)
 					{

@@ -49,13 +49,6 @@ namespace Durin
 		ENGINE_API auto UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults = FCollisionResponseContainer::GetDefaultResponseContainer()) -> std::expected<void, FObjectValidationError>;
 	};
 
-	template<>
-	struct TDStructOpsTraits<FCollisionResponse> : TDStructOpsTraitsBase<FCollisionResponse>
-	{
-		static constexpr bool bWithPostDeserialize = true;
-		static ENGINE_API auto PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>;
-	};
-
 	// Owns editable per-component collision settings and the transient handle for one scene body.
 	DSTRUCT()
 	struct FBodyInstance

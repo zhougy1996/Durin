@@ -134,18 +134,17 @@ namespace Durin
 	auto FCollisionResponse::UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults) -> std::expected<void, FObjectValidationError>
 	{
 		FCollisionResponseContainer Resolved = Defaults;
-		std::array<bool, MaximumPhysicsChannels> Seen{};
+		const auto& Names = CollisionChannelNames();
 		for (const auto& Entry : ResponseArray)
 		{
-			const auto& Names = CollisionChannelNames();
 			const auto It = std::ranges::find(Names, Entry.Channel);
-			const size_t Index = static_cast<size_t>(It - Names.begin());
-			if (It == Names.end() || Seen[Index] || Entry.Response > ECollisionResponse::Block)
+			if (It == Names.end()) continue;
+			if (Entry.Response > ECollisionResponse::Block)
 				return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::StructRejected,
-					.Message = std::format("Invalid or duplicate collision response for channel '{}'.", Entry.Channel.ToString())});
-			Seen[Index] = true;
-			Resolved.Responses[Index] = Entry.Response;
+					.Message = std::format("Invalid collision response for channel '{}'.", Entry.Channel.ToString())});
+			Resolved.Responses[static_cast<size_t>(It - Names.begin())] = Entry.Response;
 		}
+		std::erase_if(ResponseArray, [&](const FResponseChannel& Entry) { return !std::ranges::contains(Names, Entry.Channel); });
 		ResponseToChannels = Resolved;
 		bFromNamedProfile = false;
 		return {};

@@ -27,18 +27,6 @@ namespace Durin
 		Super::Serialize(Ar);
 	}
 
-	auto TDStructOpsTraits<FCollisionResponse>::PostDeserialize(FCollisionResponse& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
-	{
-		const auto* Version = Context.VersionContext ? Context.VersionContext->FindCustom(CollisionResponseVersion) : nullptr;
-		const FCollisionResponseContainer LegacyDefaults;
-		const auto& Defaults = Version && Version->Version == 1 ? LegacyDefaults
-			: FCollisionResponseContainer::GetDefaultResponseContainer();
-		auto Result = Value.UpdateResponseContainerFromArray(Defaults);
-		// Recanonicalize entries that now equal a changed project default, including v1 data.
-		if (Result) Value.UpdateResponseArray();
-		return Result;
-	}
-
 	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
 	{
 		if (Value.CollisionProfileName.IsNone())
@@ -49,13 +37,16 @@ namespace Durin
 				return {};
 			}
 			const auto* Version = Context.VersionContext ? Context.VersionContext->FindCustom(CollisionResponseVersion) : nullptr;
-			if (Version && Version->Version == 1 && Value.CollisionResponses.bFromNamedProfile)
+			const bool bInherited = std::ranges::contains(Context.OmittedProperties, FName("CollisionResponses"));
+			if (Version && Version->Version == 1)
 			{
-				// An omitted v1 array inherited from a named preset represents all Block.
-				Value.CollisionResponses.SetCollisionResponseContainer(FCollisionResponseContainer{});
-				return {};
+				// An inherited custom body already migrated its response array to project defaults.
+				if (bInherited && !Value.CollisionResponses.bFromNamedProfile) return {};
+				auto Result = Value.CollisionResponses.UpdateResponseContainerFromArray(FCollisionResponseContainer{});
+				if (Result) Value.CollisionResponses.UpdateResponseArray();
+				return Result;
 			}
-			if (Context.VersionContext && !Version
+			if (bInherited && Context.VersionContext && !Version
 				&& (Context.Source == EDStructDeserializeSource::AuthoredAsset || Context.SourceVersion != 0))
 			{
 				// An omitted legacy table inherits the resolved parent filter, even when

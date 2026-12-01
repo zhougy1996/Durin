@@ -417,8 +417,10 @@ written before project defaults retain their effective responses when migrated.
 The editor collapses `FBodyInstance::CollisionResponses` by default and shows
 the named channels from its transient `ResponseToChannels` table. Editing a
 channel updates the sparse entries. Physics queries read the resolved table
-directly. Loading reconstructs the table before publication and rejects
-invalid response entries and unknown profile names. Older body instances
+directly. On load, the body resolves its preset or rebuilds the custom table.
+Custom responses retain recognized entries in order, even when they match the
+current default. The last entry for a channel wins. Loading discards unknown
+channels and rejects invalid response values on known channels and unknown profile names. Older body instances
 load their dense `Responses` field through a deprecated-property route.
 Saving the package again writes the current representation.
 

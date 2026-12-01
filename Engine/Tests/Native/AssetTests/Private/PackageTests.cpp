@@ -5090,6 +5090,25 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 			Generation == &OldSparse ? ECollisionResponse::Block : ECollisionResponse::Ignore);
 		EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 	}
+	// A removed channel drops out; repeated recognized channels apply in stored order.
+	auto EditedBody = *SavedBody;
+	auto& Entries = EditedBody.Value.Elements[Response - SavedBody->Value.FieldNames.begin()].Elements.front().Elements;
+	auto RenameChannel = [](FSerializedValue& Entry, std::string Name) {
+		const auto Field = std::ranges::find(Entry.FieldNames, "Channel");
+		ASSERT_NE(Field, Entry.FieldNames.end());
+		Entry.Elements[Field - Entry.FieldNames.begin()].Text = std::move(Name);
+	};
+	auto RemovedChannel = Entries.front();
+	RenameChannel(RemovedChannel, "RemovedChannel");
+	RenameChannel(Entries.back(), "Visibility");
+	Entries.insert(Entries.begin(), std::move(RemovedChannel));
+	const auto Edited = ReadPackageExportForTest(*Box, std::span{&EditedBody, 1}, Resaved, Objects, {});
+	ASSERT_TRUE(Edited) << Edited.error().ToString();
+	ASSERT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);
+	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().front().Channel, FName("Visibility"));
+	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().back().Channel, FName("Visibility"));
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Visibility), ECollisionResponse::Overlap);
+
 	// Both generations can omit the response field when clearing a preset name.
 	// Legacy deltas inherit the effective table. Current deltas inherit the empty override list.
 	const FSerializedType NameType{.Kind = EValueKind::Name};
@@ -5110,13 +5129,20 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 			Generation == 0 ? ECollisionResponse::Overlap : Generation == 1 ? ECollisionResponse::Block : ECollisionResponse::Ignore);
 	}
 
-	// After a project changes defaults, omit overrides that now match on the next save.
+	// An omitted v1 response under a migrated custom parent inherits its effective table.
+	Body->CollisionResponses.SetCollisionResponseContainer(FCollisionResponseContainer::GetDefaultResponseContainer());
+	Linker.CustomVersions = OldSparse.CustomVersions;
+	const auto Inherited = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
+	ASSERT_TRUE(Inherited) << Inherited.error().ToString();
+	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+
+	// Authored overrides survive a change to matching project defaults.
 	constexpr std::string_view Revised = "Collision: {DefaultResponses: {Camera: Ignore, Channel_31: Overlap}}";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Revised)), File));
 	ASSERT_TRUE(CollisionProfile::LoadDefaultResponses(&Project, Error)) << Error;
 	const auto Reloaded = ReadPackageExportForTest(*Box, std::span{&*SavedBody, 1}, Resaved, Objects, {});
 	ASSERT_TRUE(Reloaded) << Reloaded.error().ToString();
-	EXPECT_TRUE(Body->CollisionResponses.GetResponseArray().empty());
+	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Visibility), ECollisionResponse::Block);
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 
