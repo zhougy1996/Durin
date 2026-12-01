@@ -51,7 +51,6 @@ namespace Durin::LevelEditor
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
 		ViewportWidget = std::make_shared<MViewport>();
 		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get());
-		SceneViewport->RequestResourcePreparation();
 		ViewportWidget->SetDisplaySource(SceneViewport);
 		if (EditorOwner.Get() != nullptr)
 		{
@@ -195,13 +194,7 @@ namespace Durin::LevelEditor
 	auto FSceneViewportPanel::RestoreCameraState(DLevel* Level, const FLevelViewportCameraState* State) -> void
 	{
 		if (ViewportClient != nullptr) ViewportClient->InitializeForLevel(Level, State);
-		if (SceneViewport)
-		{
-			SceneViewport->RequestHistoryReset();
-			// Admit the new level's shaders and PSOs before drawing, without
-			// joining pipeline compilation on the rendering thread.
-			SceneViewport->RequestResourcePreparation();
-		}
+		if (SceneViewport) SceneViewport->RequestHistoryReset();
 		if (CameraPreviewSceneViewport) CameraPreviewSceneViewport->RequestResourcePreparation();
 	}
 

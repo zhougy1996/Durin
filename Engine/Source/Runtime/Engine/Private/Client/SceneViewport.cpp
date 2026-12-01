@@ -12,7 +12,7 @@ namespace Durin
 	auto FSceneViewport::QueryPresentation(uint64 Generation, const MWindow* CompositionWindow) const -> EScenePresentationState
 	{
 		if (!Generation || Generation != SceneGeneration) return EScenePresentationState::Pending;
-		if (bRenderFailed.load()) return EScenePresentationState::Failed;
+		if (FailedSceneGeneration.load() == Generation) return EScenePresentationState::Failed;
 		const auto OwnedWindow = Window.lock();
 		const auto* PresentingWindow = IsWindowBacked() ? OwnedWindow.get() : CompositionWindow;
 		if (!PresentingWindow || !Mona::FMonaApplication::IsInitialized()) return EScenePresentationState::Pending;
@@ -21,9 +21,9 @@ namespace Durin
 			? EScenePresentationState::Presented : EScenePresentationState::Pending;
 	}
 
-	auto FSceneViewport::PublishRenderOutcome_RenderThread(ERenderViewResult Result) -> void
+	auto FSceneViewport::PublishRenderOutcome_RenderThread(uint64 Generation, ERenderViewResult Result) -> void
 	{
-		bRenderFailed = Result != ERenderViewResult::Success && Result != ERenderViewResult::RendererResourcesPending;
+		FailedSceneGeneration = Result != ERenderViewResult::Success && Result != ERenderViewResult::RendererResourcesPending ? Generation : 0;
 	}
 	auto FSceneViewport::RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 		FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult

@@ -28,8 +28,12 @@ The renderer's `BeginFrame_RenderThread` runs inside the active RHI frame before
 views, even when no scene requires an update. It advances shared retirement and
 preparation maintenance as well as world-driven sky work.
 
-The game thread submits a populated `FSceneViewFamily` and a separate `FViewFamilyOutput` to
-`IRendererModule::BeginRenderingViewFamily`. The submission owns the render-thread output acquisition and completion callbacks. The views share a scene, render
+The editor's main offscreen viewport submits an owning texture reference in
+`FSceneViewFamily::RenderTarget` to `BeginRenderingViewFamily`. One queued draw
+writes to the allocation selected for that UI frame. Its result observer publishes
+requested diagnostics and records the produced scene generation before composition.
+Window-backed viewports, auxiliary viewports and captures use `FViewFamilyOutput`
+for render-thread output acquisition and completion. The views share a scene, render
 options and output. `AddSceneView` constructs a view in the destination family from
 `FSceneViewInitOptions`. Supply the camera's world-space location, view and
 projection matrices, persistent view state and `UnconstrainedViewRect` in output
@@ -41,7 +45,7 @@ A viewport client can implement `CalcSceneViewFamily` to supply split views.
 For a single view, the engine binds initialization options to the destination family and viewport state. The client fills the camera through `CalcSceneViewInitOptions`, or the engine fills it from the active camera.
 
 Synchronous drawing and resource preparation take the same `FSceneViewFamily` and caller-supplied output texture. A single camera constructs a family from its scene and view initialization options. A capture can set `ViewProjectionMatrixOverride`
-when it supplies its own world-to-clip transform. During viewport rendering, `InitViews` asks the viewport for each view’s preparation handle after validating the full layout. It warms pending resources on that view’s `FViewInfo`, using the shared output and its assigned rectangle.
+when it supplies its own world-to-clip transform. The editor's main offscreen viewport uses ordinary draw-time resource resolution. The renderer and RHI reuse material resources and pipeline states across frames; the persistent view state carries temporal history. For viewport paths with an explicit preparation provider, `InitViews` obtains each handle after validating the full layout.
 
 The render thread acquires the output once and executes one RDG for the family.
 The family allocates one HDR scene-color texture and one depth texture at the

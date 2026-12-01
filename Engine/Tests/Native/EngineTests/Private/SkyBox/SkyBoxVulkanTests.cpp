@@ -542,36 +542,25 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				AddSceneView(std::move(Options));
 			}
 			// A queued singleton resolves its implicit rectangle and matches synchronous RenderView.
-			size_t Acquires = 0, Prepares = 0, Finishes = 0;
-			FViewFamilyOutput SingleOutput;
-			SingleOutput.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
-				++Acquires;
+			size_t Finishes = 0;
+			Single.RenderTarget = Color;
+			ENQUEUE_RENDER_COMMAND(BeginSingleViewTestFrame)([](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
 				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
-				return Color;
-			};
-			Single.GetViewPreparation = [&](size_t Index, const FSceneView& View) {
-				++Prepares;
-				EXPECT_EQ(Index, 0u);
-				EXPECT_EQ(View.ViewStateId, ViewStateId);
-				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{0, 0, 17, 17}));
-				return FRenderResourcePreparation{};
-			};
-			SingleOutput.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			});
+			Renderer.BeginRenderingViewFamily(std::move(Single), [&](FSceneViewFamilyResult Outcome) {
 				++Finishes;
-				EXPECT_EQ(Target, Color.GetReference());
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 				EXPECT_EQ(Outcome.PerViewStatistics.size(), 1u);
 				EXPECT_TRUE(Outcome.GraphCapture);
+			});
+			ENQUEUE_RENDER_COMMAND(ReadSingleViewOutput)([&](FRHICommandListImmediate& Commands) {
 				FByteBuffer Pixels;
-				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
 				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
-			};
-			Renderer.BeginRenderingViewFamily(std::move(Single), std::move(SingleOutput));
+			});
 			FlushRenderingCommands();
-			EXPECT_EQ(Acquires, 1u);
-			EXPECT_EQ(Prepares, 1u);
 			EXPECT_EQ(Finishes, 1u);
 
 			// Reject a bad second slot before preparing the valid first view.

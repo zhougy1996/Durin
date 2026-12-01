@@ -84,6 +84,33 @@ namespace Durin
 		}
 #endif
 
+		struct FViewportDrawObserver
+		{
+			std::shared_ptr<FSceneViewport> Viewport;
+			bool bPublishStatistics;
+			bool bCaptureGraph;
+			uint64 Generation;
+			std::shared_ptr<FViewportOutputReceipt> Receipt;
+
+			void operator()(FSceneViewFamilyResult Result, bool bHasTarget = true) const
+			{
+				const bool Success = Result.Result == ERenderViewResult::Success;
+				if (bPublishStatistics)
+				{
+					const bool bAvailable = Success && !Result.PerViewStatistics.empty();
+					Viewport->PublishRenderStatistics_RenderThread(
+						bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
+				}
+				if (bCaptureGraph) Viewport->PublishRenderGraphCapture_RenderThread(
+					Success ? std::move(Result.GraphCapture) : nullptr, Success);
+				if (bHasTarget)
+				{
+					Viewport->PublishRenderOutcome_RenderThread(Generation, Result.Result);
+					Receipt->RecordProduced(Success ? Generation : 0);
+				}
+			}
+		};
+
 		auto SetCameraViewOptions(const DCameraComponent& Camera, uint32 Width, uint32 Height, FSceneViewInitOptions& Options) -> void
 		{
 			const float AspectRatio = Camera.ResolveAspectRatio(Height ? static_cast<float>(Width) / Height : 1.0f);
@@ -458,36 +485,35 @@ namespace Durin
 			if (bPublishStatistics && Family.StatisticsScope == EViewStatisticsScope::None)
 				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 			Family.bCaptureGraph = Viewport->ConsumeRenderGraphCaptureRequest();
+			FViewportDrawObserver Observer{Viewport, bPublishStatistics, Family.bCaptureGraph,
+				Viewport->GetSceneGeneration(), Viewport->GetOutputReceipt()};
+			if (bMain && !Window)
+			{
+				Family.RenderTarget = Texture;
+				RendererModule->BeginRenderingViewFamily(std::move(Family), std::move(Observer));
+				return;
+			}
+
 			FViewFamilyOutput Output;
+			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
+				return Viewport->GetViewPreparation_RenderThread(Index, Count);
+			};
 			Output.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
 				if (!Window) return Texture;
 				Commands.BeginDrawingViewport(WindowTarget, nullptr);
 				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
 			};
-			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
-				return Viewport->GetViewPreparation_RenderThread(Index, Count);
-			};
-			Output.FinishOutput = [Viewport, WindowTarget, Window, bPublishStatistics, Capture = Family.bCaptureGraph,
-				Generation = Viewport->GetSceneGeneration(), Receipt = Viewport->GetOutputReceipt()](
+			Output.FinishOutput = [WindowTarget, Window, Observer = std::move(Observer)](
 				FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
-				const bool Success = Result.Result == ERenderViewResult::Success;
-				if (bPublishStatistics)
-				{
-					const bool bAvailable = Success && !Result.PerViewStatistics.empty();
-					Viewport->PublishRenderStatistics_RenderThread(
-						bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
-				}
-				if (Capture) Viewport->PublishRenderGraphCapture_RenderThread(
-					Success ? std::move(Result.GraphCapture) : nullptr, Success);
+				const auto Outcome = Result.Result;
+				Observer(std::move(Result), Target != nullptr);
+				if (!Window) return;
 				if (!Target)
 				{
-					if (Window) Commands.EndDrawingViewport(WindowTarget, false, false);
+					Commands.EndDrawingViewport(WindowTarget, false, false);
 					return;
 				}
-				Viewport->PublishRenderOutcome_RenderThread(Result.Result);
-				Receipt->RecordProduced(Success ? Generation : 0);
-				if (!Window) return;
-				if (Result.Result == ERenderViewResult::RendererResourcesPending)
+				if (Outcome == ERenderViewResult::RendererResourcesPending)
 				{
 					FRHIRenderPassInfo Clear;
 					Clear.RenderTargetLayout.NumColorRenderTargets = 1;
@@ -502,7 +528,8 @@ namespace Durin
 					Commands.EndDrawingViewport(WindowTarget, true, false);
 					return;
 				}
-				EndDrawingViewportWithReceipts(Commands, WindowTarget, Success, {{Receipt, Generation}});
+				EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success,
+					{{Observer.Receipt, Observer.Generation}});
 			};
 			RendererModule->BeginRenderingViewFamily(std::move(Family), std::move(Output));
 		};
@@ -591,7 +618,7 @@ namespace Durin
 		if (MainSceneViewport)
 		{
 			MainSceneViewport->SetSceneGeneration(Generation);
-			MainSceneViewport->RequestResourcePreparation();
+			if (MainSceneViewport->IsWindowBacked()) MainSceneViewport->RequestResourcePreparation();
 		}
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);

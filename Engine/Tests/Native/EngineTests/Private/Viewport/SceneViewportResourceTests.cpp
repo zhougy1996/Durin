@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
 #include "Client/SceneViewport.h"
+#include "Engine/Engine.h"
+#include "EngineTestSupport.h"
+#include "MonaTestFixtures.h"
+#include "Widgets/MViewport.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -11,6 +15,7 @@
 #include "IRendererModule.h"
 #include "Threading/TaskRuntime.h"
 #include "Rendering/MonaRHIRenderer.h"
+#include "Rendering/ViewportPresentation.h"
 #include "Widgets/MWindow.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiRHIViewportData.h"
 
@@ -78,7 +83,11 @@ namespace Durin
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override {}
 			auto RHIEndRenderPass() -> void override {}
 			auto RHIBeginDrawingViewport(FRHIViewport*, FRHITexture*) -> void override {}
-			auto RHIEndDrawingViewport(FRHIViewport*, bool, bool) -> void override {}
+			auto RHIEndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool) -> void override
+			{
+				if (bPresent && bPresentSucceeds) Viewport->RecordSuccessfulPresentation();
+			}
+			bool bPresentSucceeds = true;
 			auto RHISetViewport(float, float, float, float, float, float) -> void override {}
 			auto RHISetScissor(float, float, float, float) -> void override {}
 			auto RHISetDepthBias(float, float, float) -> void override {}
@@ -226,7 +235,7 @@ namespace Durin
 		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
 		Viewport->SetSceneGeneration(17);
 		ENQUEUE_RENDER_COMMAND(FailSceneForPresentation)([Viewport](FRHICommandListImmediate&) {
-			Viewport->PublishRenderOutcome_RenderThread(ERenderViewResult::RendererResourcesUnavailable);
+			Viewport->PublishRenderOutcome_RenderThread(17, ERenderViewResult::RendererResourcesUnavailable);
 		});
 		FlushRenderingCommands();
 		EXPECT_EQ(Viewport->QueryPresentation(17), EScenePresentationState::Failed);
@@ -234,8 +243,13 @@ namespace Durin
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		Viewport->SetSceneGeneration(18);
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
+		ENQUEUE_RENDER_COMMAND(LateOldSceneFailure)([Viewport](FRHICommandListImmediate&) {
+			Viewport->PublishRenderOutcome_RenderThread(17, ERenderViewResult::RendererResourcesUnavailable);
+		});
+		FlushRenderingCommands();
+		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
 		ENQUEUE_RENDER_COMMAND(WaitForSceneResources)([Viewport](FRHICommandListImmediate&) {
-			Viewport->PublishRenderOutcome_RenderThread(ERenderViewResult::RendererResourcesPending);
+			Viewport->PublishRenderOutcome_RenderThread(18, ERenderViewResult::RendererResourcesPending);
 		});
 		FlushRenderingCommands();
 		EXPECT_EQ(Viewport->QueryPresentation(18), EScenePresentationState::Pending);
@@ -268,6 +282,93 @@ namespace Durin
 		EXPECT_EQ(RHI.UploadCount, 1u);
 		EXPECT_EQ(RHI.TransitionCount, 2u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
+	}
+
+	TEST_F(FSceneViewportResourceTests, MainOffscreenRedrawUsesTheWidgetsTargetOncePerVisibleFrame)
+	{
+		class FRecordingRenderer final : public IRendererModule
+		{
+		public:
+			auto CreateScene() -> FScenePtr override { return {}; }
+			auto CreateViewState() -> FSceneViewStateOwner override { return {}; }
+			auto InvalidateViewState(FSceneViewStateId) -> void override {}
+			auto InvalidateAllViewStates() -> void override {}
+			auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily& Family, FRHITexture* Target)
+				-> FSceneViewFamilyResult override
+			{
+				EXPECT_EQ(Family.RenderTarget.GetReference(), Target);
+				EXPECT_FALSE(Family.bPresentOutput);
+				EXPECT_FALSE(Family.GetViewPreparation);
+				EXPECT_EQ(Family.GetViews().size(), 1u);
+				Targets.emplace_back(Target);
+				FSceneViewFamilyResult Result{.Result = ERenderViewResult::Success};
+				if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
+				if (Family.bCaptureGraph) Result.GraphCapture = std::make_shared<FRDGCapture>();
+				return Result;
+			}
+			std::vector<FTextureRHIRef> Targets;
+		} Renderer;
+		class FViewportEngine final : public DEngine
+		{
+		public:
+			explicit FViewportEngine(IRendererModule& Renderer) : DEngine(FObjectInitializer::Get()) { RendererModule = &Renderer; }
+		};
+		InitializeDObjectSystem();
+		FViewportEngine Engine(Renderer);
+		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
+		Engine.SetMainSceneViewport(Viewport);
+		Viewport->SetSceneGeneration(17);
+		Tests::FThumbnailTestUIBackend Backend;
+		Tests::FScopedActiveUIBackend Scope(Backend);
+		MViewport Widget;
+		Widget.SetDisplaySource(Viewport);
+		auto Draw = [&](FVector2f Size) {
+			Widget.SetDesiredSize(Size);
+			Widget.Draw();
+			ASSERT_TRUE(Widget.WasTextureDrawn());
+			const auto UITexture = Viewport->GetDisplayTexture();
+			ASSERT_TRUE(Backend.IsTextureRegistered(UITexture));
+			const auto Before = Renderer.Targets.size();
+			Engine.RedrawViewports();
+			Engine.RedrawViewports(); // The first redraw consumed this UI frame's demand.
+			FlushRenderingCommands();
+			ASSERT_EQ(Renderer.Targets.size(), Before + 1);
+			EXPECT_EQ(Renderer.Targets.back(), UITexture);
+			EXPECT_EQ(UITexture->GetSizeX(), static_cast<uint32>(Size.x));
+			EXPECT_EQ(UITexture->GetSizeY(), static_cast<uint32>(Size.y));
+			EXPECT_EQ(Viewport->GetOutputReceipt()->GetProduced(), Viewport->GetSceneGeneration());
+		};
+		Viewport->RequestRenderStatisticsSnapshot();
+		Viewport->RequestRenderGraphCapture();
+		ASSERT_NO_FATAL_FAILURE(Draw({64, 48}));
+		EXPECT_TRUE(Viewport->GetRenderStatisticsSnapshot().bAvailable);
+		EXPECT_TRUE(Viewport->GetRenderGraphSnapshot().bAvailable);
+		const auto OldReceipt = Viewport->GetOutputReceipt();
+		Viewport->SetSceneGeneration(18);
+		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
+		EXPECT_NE(Renderer.Targets[0], Renderer.Targets[1]);
+		EXPECT_FALSE(Backend.IsTextureRegistered(Renderer.Targets[0]));
+		EXPECT_EQ(OldReceipt->GetProduced(), 17u);
+		EXPECT_EQ(Viewport->GetOutputReceipt()->GetPresentation().first, 0u);
+		const auto Window = MakeRefCount<FPresentationTestViewport>();
+		const auto CurrentReceipt = Viewport->GetOutputReceipt();
+		auto Present = [&](const std::shared_ptr<FViewportOutputReceipt>& SampledReceipt) {
+			ENQUEUE_RENDER_COMMAND(PresentComposedViewport)([Window, SampledReceipt](FRHICommandListImmediate& Commands) {
+				Commands.BeginDrawingViewport(Window, nullptr);
+				EndDrawingViewportWithReceipts(Commands, Window, true, {{SampledReceipt, SampledReceipt->GetProduced()}});
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			});
+			FlushRenderingCommands();
+		};
+		Present(OldReceipt);
+		EXPECT_TRUE(OldReceipt->IsPresented(17, Window));
+		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window));
+		RHI.bPresentSucceeds = false;
+		Present(CurrentReceipt);
+		EXPECT_FALSE(CurrentReceipt->IsPresented(18, Window));
+		RHI.bPresentSucceeds = true;
+		Present(CurrentReceipt);
+		EXPECT_TRUE(CurrentReceipt->IsPresented(18, Window));
 	}
 
 	TEST_F(FSceneViewportResourceTests, FailedCreationCanRetryAndRenderThreadCallerDoesNotWaitOnItself)

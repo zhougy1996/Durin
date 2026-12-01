@@ -12,6 +12,7 @@
 
 #include "LevelEditorSubsystem.h"
 #include "EditorEngineTestSupport.h"
+#include "Client/SceneViewport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorToolkit.h"
@@ -414,8 +415,17 @@ namespace
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Cancel));
 		ASSERT_EQ(Host->GetEditorWorld(), World);
+		const auto PreviousGeneration = Host->GetSceneGeneration();
+		ASSERT_TRUE(Host->GetMainSceneViewport());
+		const auto PreviousReceipt = Host->GetMainSceneViewport()->GetOutputReceipt();
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_GT(Host->GetSceneGeneration(), PreviousGeneration);
+		const auto& NewViewport = Host->GetMainSceneViewport();
+		ASSERT_TRUE(NewViewport);
+		EXPECT_EQ(NewViewport->GetSceneGeneration(), Host->GetSceneGeneration());
+		EXPECT_NE(NewViewport->GetOutputReceipt(), PreviousReceipt);
+		EXPECT_EQ(NewViewport->GetOutputReceipt()->GetPresentation().first, 0u);
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_FALSE(Departing.IsValid());
 		EXPECT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("OtherActor"), nullptr);

@@ -12,9 +12,22 @@ namespace Durin
 		InitOptions.ViewFamily->Views.emplace_back(std::move(InitOptions));
 	}
 
+	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, std::function<void(FSceneViewFamilyResult)> OnRendered) -> void
+	{
+		CheckGameThread();
+		ENQUEUE_RENDER_COMMAND(RenderViewFamilyToTarget)(
+			[this, Family = std::move(Family), OnRendered = std::move(OnRendered)](FRHICommandListImmediate& Commands) {
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				FSceneViewFamilyResult Result;
+				if (Family.RenderTarget) Result = RenderViewFamily_RenderThread(Commands, Family, Family.RenderTarget);
+				if (OnRendered) OnRendered(std::move(Result));
+			});
+	}
+
 	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void
 	{
 		CheckGameThread();
+		checkf(!Family.RenderTarget, "A view family must have a single output owner.");
 		ENQUEUE_RENDER_COMMAND(RenderViewFamily)(
 			[this, Family = std::move(Family), Output = std::move(Output)](FRHICommandListImmediate& Commands) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);

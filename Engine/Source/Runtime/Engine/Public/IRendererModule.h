@@ -56,6 +56,8 @@ namespace Durin
 		FSceneViewFamily() = default;
 		ENGINE_API FSceneViewFamily(FSceneInterface* InScene, FSceneViewInitOptions View, FSceneViewRenderOptions InOptions = {}, bool bPresent = false);
 		FSceneInterface* Scene = nullptr;
+		// Direct submissions retain the exact output allocation selected on the game thread.
+		FTextureRHIRef RenderTarget;
 		// Each view submits its UnconstrainedViewRect in output pixels. A zero rectangle
 		// on a singleton selects the entire acquired output. InitViews computes ViewRect.
 		auto GetViews() -> std::span<FSceneView> { return Views; }
@@ -75,7 +77,10 @@ namespace Durin
 	class IRendererModule : public IModuleInterface
 	{
 	public:
-		// Game thread submission. Completion is delivered on the render thread.
+		// Draw to Family.RenderTarget. The optional render-thread observer sees the draw result before UI composition.
+		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family,
+			std::function<void(FSceneViewFamilyResult)> OnRendered = {}) -> void;
+		// For outputs acquired on the render thread, including window back buffers.
 		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void;
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }
