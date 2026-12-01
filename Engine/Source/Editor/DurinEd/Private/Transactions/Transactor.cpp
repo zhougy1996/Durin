@@ -215,12 +215,12 @@ namespace Durin
 	}
 	auto FTransaction::SetPrimaryObject(DObject* Object) -> void
 	{
-		if (bBusy || bFinalized) return;
+		if (IsBusy() || bFinalized) return;
 		if (PrimaryObject.IsNull()) PrimaryObject = FPersistentObjectRef(Object);
 	}
 	auto FTransaction::BeginOperation() -> FTransactionCaptureResult
 	{
-		if (bBusy || (RecordingOwner && !RecordingOwner->CanTransact()))
+		if (IsBusy() || (RecordingOwner && !RecordingOwner->CanTransact()))
 			return std::unexpected("A transaction callback or capture is in progress.");
 		if (OperationId != 0) return std::unexpected("A transaction operation is already active.");
 		OperationId = AllocateTransactionOperationId();
@@ -229,7 +229,7 @@ namespace Durin
 	}
 	auto FTransaction::EndOperation() -> FTransactionCaptureResult
 	{
-		if (bBusy)
+		if (IsBusy())
 			return std::unexpected("A transaction callback or capture is in progress.");
 		if (OperationId == 0) return std::unexpected("No transaction operation is active.");
 		OperationId = 0;
@@ -238,7 +238,7 @@ namespace Durin
 	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (bBusy || bFinalized || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
+		if (IsBusy() || bFinalized || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
 			throw std::runtime_error("Transaction records are closed to command submission.");
 		if (!IsValid(Target)) throw std::invalid_argument("The custom transaction target is unavailable.");
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
@@ -287,7 +287,7 @@ namespace Durin
 
 	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void
 	{
-		const TGuardValue BusyScope(bBusy, true);
+		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		const auto PackageCount = PackageRecords.size();
 		SavePackage(Target.GetPackage());
 		try { AppendRecord(FObjectRecord(Target, std::move(Change))); }
@@ -318,23 +318,25 @@ namespace Durin
 	auto FTransaction::SaveObject(DObject* Object) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (bBusy || bFinalized || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
+		if (Activity == EActivity::Busy || bFinalized || (RecordingOwner && (!RecordingOwner->CanWriteHistory()
+			|| !RecordingOwner->IsActive() || RecordingOwner->GetRecordingTransaction() != this)))
 			return;
 		if (FailureReason) return;
 		if (!IsValid(Object)) { FailureReason = "Transaction object is unavailable for capture."; return; }
 		auto* Package = Object->GetPackage();
-		const TGuardValue BusyScope(bBusy, true);
+		const TGuardValue CaptureScope(Activity, EActivity::CapturingObject);
 		SavePackage(Package);
 		if (ContainsObject(Object)) return;
 		auto Record = FTransaction::FWholeObjectData::CaptureWhole(*Object);
 		if (!Record) { FailureReason = Record.error(); return; }
+		// Nested captures may have appended records. Assign the index only after serialization.
 		AppendRecord(FTransaction::FObjectRecord(std::move(*Record)));
 	}
 
 	auto FTransaction::SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties) -> void try
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (bBusy || bFinalized || FailureReason || !OperationId || !IsValid(Object)
+		if (IsBusy() || bFinalized || FailureReason || !OperationId || !IsValid(Object)
 			|| (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact()))) return;
 		auto& Index = GetCaptureIndex();
 		auto It = Index.find(FPersistentObjectRef(Object));
@@ -353,7 +355,7 @@ namespace Durin
 					Capture.SnapshotProperties->push_back(Property->NamePrivate);
 		}
 
-		const TGuardValue BusyScope(bBusy, true);
+		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		auto& Whole = std::get<FWholeObjectData>(Records[*Capture.WholeRecord].Data);
 		if (auto Result = Whole.Snapshot(Id, OperationId, *Capture.SnapshotProperties); !Result)
 			TransactionRecordFault(Id, "Snapshot", *Capture.WholeRecord, Result.error());
@@ -364,29 +366,44 @@ namespace Durin
 	auto FTransaction::Finalize() -> void try
 	{
 		if (FailureReason) TransactionFault(Id, "Finalize", *FailureReason);
-		if (bBusy && !bFinalized) return;
+		if (IsBusy() && !bFinalized) return;
 		bFinalized = true;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const TGuardValue BusyScope(bBusy, true);
+		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		std::vector<FChangedObject> ChangedObjects;
 		std::unordered_set<DObject*> Seen;
 		for (size_t Index = 0; Index < Records.size(); ++Index)
 		{
 			auto& Record = Records[Index];
-			std::shared_ptr<ITransactionObjectAnnotation> Annotation, SnapshotAnnotation;
+			FChangedObject Entry{Record.GetTarget(), &Record};
 			if (auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
 			{
-				if (auto Last = std::exchange(Whole->LastSnapshot, {})) SnapshotAnnotation = Last->Annotation;
+				auto Last = std::exchange(Whole->LastSnapshot, {});
+				std::vector<FName> Filter;
+				if (Last)
+				{
+					Entry.SnapshotAnnotation = Last->Annotation;
+					Filter = std::move(*GetCaptureIndex().at(Whole->GetTarget()).SnapshotProperties);
+				}
 				const bool bCapture = !Whole->bFinalized;
-				try { Whole->CaptureAfter(); }
+				try
+				{
+					Whole->CaptureAfter();
+					if (Last)
+					{
+						auto Changes = FWholeObjectData::GetSnapshotChangedProperties(*Last, *Whole->SerializedObjectFlip, Filter);
+						if (!Changes) throw std::runtime_error(Changes.error());
+						Entry.SnapshotChanges = std::move(*Changes);
+					}
+				}
 				catch (const std::exception& Error) { TransactionRecordFault(Id, "Finalize", Index, Error.what()); }
 				catch (...) { TransactionRecordFault(Id, "Finalize", Index, "Final capture threw an unknown exception."); }
-				if (bCapture) Annotation = Whole->SerializedObjectFlip->Annotation;
+				if (bCapture) Entry.Annotation = Whole->SerializedObjectFlip->Annotation;
 			}
 			if (auto* Object = Record.GetTarget().Get())
 			{
 				if (Seen.insert(Object).second)
-					ChangedObjects.push_back({FPersistentObjectRef(Object), &Record, std::move(Annotation), std::move(SnapshotAnnotation)});
+					ChangedObjects.push_back(std::move(Entry));
 			}
 		}
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::Finalized);
@@ -400,7 +417,7 @@ namespace Durin
 		std::stable_partition(ChangedObjects.begin(), ChangedObjects.end(), [](const auto& Entry) {
 			return Cast<DActorComponent>(Entry.Target.Get()) != nullptr;
 		});
-		for (const auto& [Target, Record, Annotation, SnapshotAnnotation] : ChangedObjects)
+		for (const auto& [Target, Record, Annotation, SnapshotAnnotation, SnapshotChanges] : ChangedObjects)
 		{
 			auto* Object = Target.Get();
 			if (!Object) continue;
@@ -411,7 +428,7 @@ namespace Durin
 				else Object->PostEditUndo();
 			}
 			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record->Data))
-				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation, SnapshotAnnotation.get()); !Sent)
+				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation, SnapshotAnnotation.get(), SnapshotChanges); !Sent)
 					throw std::runtime_error(Sent.error());
 		}
 	}
@@ -430,6 +447,7 @@ namespace Durin
 
 	auto FTransaction::HasExpired() const noexcept -> bool
 	{
+		const TGuardValue Inspect(Activity, EActivity::Busy);
 		return !Records.empty() && std::ranges::all_of(Records, &FObjectRecord::HasExpired);
 	}
 
@@ -438,10 +456,10 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const bool bUndo = bUndoNext;
 		const char* Phase = bUndo ? "Undo" : "Redo";
-		if (bBusy || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
+		if (IsBusy() || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
 			TransactionFault(Id, Phase, "Transaction replay is unavailable.");
 		if (FailureReason) TransactionFault(Id, Phase, *FailureReason);
-		const TGuardValue BusyScope(bBusy, true);
+		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		const bool bWasTransacting = GIsTransacting.exchange(true);
 		for (auto& Record : PackageRecords)
 		{
@@ -510,6 +528,7 @@ namespace Durin
 
 	auto FTransaction::GetDescription() const -> std::string
 	{
+		const TGuardValue Inspect(Activity, EActivity::Busy);
 		std::string Description;
 		for (const auto& Record : Records)
 		{
@@ -550,6 +569,7 @@ namespace Durin
 
 	auto FTransaction::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
+		const TGuardValue Inspect(Activity, EActivity::Busy);
 		PrimaryObject.AddReferencedObjects(Collector);
 		for (auto& Record : Records)
 			Record.AddReferencedObjects(Collector);
@@ -559,6 +579,7 @@ namespace Durin
 
 	auto FTransaction::TryGetOwnedSize(size_t& OutBytes) const -> bool
 	{
+		const TGuardValue Inspect(Activity, EActivity::Busy);
 		size_t Total = sizeof(FTransaction);
 		if (!AddSize(Total, PrimaryObject.GetAllocatedSize()) || !AddSize(Total, Context.Name.capacity())
 			|| (FailureReason && !AddSize(Total, FailureReason->capacity()))
@@ -825,7 +846,7 @@ namespace Durin
 
 	auto DTransBuffer::RestorePreviousHistory() -> void
 	{
-		History.back()->bBusy = true;
+		History.back()->Activity = FTransaction::EActivity::Busy;
 		ReleaseRecording();
 		auto Discarded = std::move(History.back());
 		History.pop_back();
@@ -963,8 +984,8 @@ namespace Durin
 		std::vector<std::unique_ptr<FTransaction>> Displaced) -> void
 	{
 		const TGuardValue Releasing(bHistoryReadOnly, true);
-		for (auto& Entry : Retired) Entry->bBusy = true;
-		for (auto& Entry : Displaced) Entry->bBusy = true;
+		for (auto& Entry : Retired) Entry->Activity = FTransaction::EActivity::Busy;
+		for (auto& Entry : Displaced) Entry->Activity = FTransaction::EActivity::Busy;
 		Displaced.clear();
 		Retired.clear();
 	}
@@ -1068,8 +1089,8 @@ namespace Durin
 		if (bTraversingHistory || (CurrentTransaction && CurrentTransaction->IsBusy()) || (Recording && Recording->IsBusy()))
 			return std::numeric_limits<size_t>::max();
 		const TGuardValue Inspect(bTraversingHistory, true);
-		std::optional<TGuardValue<bool>> Busy;
-		if (Recording) Busy.emplace(Recording->bBusy, true);
+		std::optional<TGuardValue<FTransaction::EActivity>> Busy;
+		if (Recording) Busy.emplace(Recording->Activity, FTransaction::EActivity::Busy);
 		size_t Total = 0;
 		for (const auto& Transaction : History)
 		{

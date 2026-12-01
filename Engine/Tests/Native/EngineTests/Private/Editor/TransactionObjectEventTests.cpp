@@ -2,6 +2,38 @@
 
 using namespace Durin::Tests::ObjectState;
 
+TEST(FTransactionObjectEventTests, ModifyDuringInitialCaptureRecordsTheNestedObjectFirst)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> A(NewObject<DTransactionRecordParticipant>());
+	TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>());
+	A->Value = 1;
+	B->Value = 2;
+	A->OnTransactionSave = [&] {
+		EXPECT_EQ(Buffer->End(), 0);
+		EXPECT_TRUE(B->Modify(false));
+		B->Value = 20;
+	};
+	ASSERT_EQ(Buffer->Begin("test", "Nested object capture"), 0);
+	ASSERT_TRUE(A->Modify(false));
+	A->OnTransactionSave = {};
+	A->Value = 10;
+	ASSERT_TRUE(B->Modify(false));
+	EXPECT_EQ(A->SerializationSaves, 1);
+	EXPECT_EQ(B->SerializationSaves, 1);
+	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetTransactionObjects(), (std::vector<DObject*>{B.Get(), A.Get()}));
+	ASSERT_EQ(Buffer->End(), 1);
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(A->Value, 1);
+	EXPECT_EQ(B->Value, 2);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(A->Value, 10);
+	EXPECT_EQ(B->Value, 20);
+}
+
 TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifications)
 {
 	using namespace Durin; using namespace Durin;
@@ -155,6 +187,7 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	GUndo->SnapshotObject(Target.Get(), std::array{Numbers});
 	ASSERT_EQ(Events.size(), 3u);
 	EXPECT_EQ(Events.back().Change.ChangedProperties, std::vector<FName>{"Value"});
+	Target->Value = OriginalValue;
 	EXPECT_EQ(Buffer->End(), 1);
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
 	ASSERT_EQ(Events.size(), 4u);
@@ -165,8 +198,54 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	EXPECT_EQ(Target->Value, OriginalValue);
 	EXPECT_EQ(Target->Numbers, OriginalNumbers);
 	ASSERT_TRUE(Buffer->Redo());
-	EXPECT_EQ(Target->Value, 8);
+	EXPECT_EQ(Target->Value, OriginalValue);
+	EXPECT_EQ(Events.back().Change.ChangedProperties, std::vector<FName>{"Numbers"});
 	EXPECT_EQ(Target->Numbers, std::vector<int32>{2});
+}
+
+TEST(FTransactionObjectEventTests, FinalizedReportsRevertedSnapshotFieldsAndPreservesRedo)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
+	ASSERT_EQ(Buffer->Begin("test", "Original edit"), 0);
+	ASSERT_TRUE(Target->Modify(false));
+	Target->Value = 9;
+	ASSERT_EQ(Buffer->End(), 1);
+	ASSERT_TRUE(Buffer->Undo());
+	ASSERT_EQ(Target->Value, 0);
+	const auto OriginalRedo = Buffer->GetRedoContext().TransactionId;
+
+	std::vector<FTransactionObjectEvent> Events;
+	std::vector<int32> ObservedValues;
+	Target->TransactionObserver = [&](const FTransactionObjectEvent& Event) {
+		Events.push_back(Event);
+		ObservedValues.push_back(Target->Value);
+	};
+	ASSERT_EQ(Buffer->Begin("test", "Interactive edit"), 0);
+	ASSERT_TRUE(Target->Modify(false));
+	const auto OriginalNumbers = Target->Numbers;
+	Target->Value = 1;
+	Target->Numbers = {42};
+	const auto* Value = Target->GetClass()->FindPropertyByName("Value");
+	ASSERT_NE(Value, nullptr);
+	GUndo->SnapshotObject(Target.Get(), std::array{Value});
+	Target->Value = 0;
+	Target->Numbers = OriginalNumbers;
+	ASSERT_EQ(Buffer->End(), 1);
+
+	ASSERT_EQ(Events.size(), 2u);
+	EXPECT_EQ(Events[0].Type, ETransactionObjectEventType::Snapshot);
+	EXPECT_EQ(Events[1].Type, ETransactionObjectEventType::Finalized);
+	EXPECT_EQ(Events[1].Change.ChangedProperties, std::vector<FName>{"Value"});
+	EXPECT_EQ(Events[0].OperationId, Events[1].OperationId);
+	EXPECT_EQ(ObservedValues, (std::vector<int32>{1, 0}));
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_FALSE(Buffer->CanUndo());
+	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, OriginalRedo);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Target->Value, 9);
 }
 
 TEST(FTransactionObjectEventTests, RepeatedFinalizeDispatchesRecordedDeltaWithoutRecapturing)

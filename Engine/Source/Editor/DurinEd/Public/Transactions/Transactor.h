@@ -67,7 +67,7 @@ namespace Durin
 			// Notify after native completion; replay's opposite side owns the live inverse.
 			DURINED_API auto NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 				ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& Annotation,
-				const ITransactionObjectAnnotation* SnapshotAnnotation) const
+				const ITransactionObjectAnnotation* SnapshotAnnotation, std::span<const FName> SnapshotChanges) const
 				-> FTransactionCaptureResult;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
@@ -90,6 +90,8 @@ namespace Durin
 					&& Observation.SerializationContext && Other.Observation.SerializationContext
 					&& Observation.SerializationContext->IsCompatibleWith(*Other.Observation.SerializationContext); }
 			};
+			static auto GetSnapshotChangedProperties(const FSerializedObject& Before, const FSerializedObject& After,
+				std::span<const FName> Filter) -> std::expected<std::vector<FName>, std::string>;
 			static auto Capture(DObject& Object, const FSerializedObject* Policy = nullptr,
 				const FSerializedObject* PreviousSnapshot = nullptr)
 				-> std::expected<FSerializedObject, std::string>;
@@ -147,7 +149,7 @@ namespace Durin
 		DURINED_API auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void override;
 		DURINED_API auto ContainsObject(const DObject* Object) const -> bool override;
 		DURINED_API auto Finalize() -> void override;
-		auto IsBusy() const -> bool { return bBusy; }
+		auto IsBusy() const -> bool { return Activity != EActivity::Idle; }
 		DURINED_API auto HasExpired() const noexcept -> bool;
 		DURINED_API auto Apply() -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
@@ -165,9 +167,11 @@ namespace Durin
 			const FObjectRecord* Record;
 			std::shared_ptr<ITransactionObjectAnnotation> Annotation;
 			std::shared_ptr<ITransactionObjectAnnotation> SnapshotAnnotation;
+			std::vector<FName> SnapshotChanges;
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
-		mutable bool bBusy = false;
+		enum class EActivity : uint8 { Idle, CapturingObject, Busy };
+		mutable EActivity Activity = EActivity::Idle;
 		bool bFinalized = false;
 		bool bNotifyingPreFinalize = false;
 		std::optional<std::string> FailureReason;
@@ -278,7 +282,7 @@ namespace Durin
 		auto CanTransact() const -> bool override
 		{
 			const auto* Recording = GetRecordingTransaction();
-			return !GIsTransacting && !AreHistoryWritesBlocked()
+			return CanWriteHistory()
 				&& (!GUndo || (IsActive() && Recording && !Recording->IsBusy()));
 		}
 		DURINED_API auto SetPrimaryUndoObject(DObject* Object) -> void override;
@@ -308,6 +312,7 @@ namespace Durin
 		friend class FTransaction;
 		friend class FTransactionReloadGuard;
 
+		auto CanWriteHistory() const -> bool { return !GIsTransacting && !AreHistoryWritesBlocked(); }
 		auto AreHistoryWritesBlocked() const -> bool
 		{
 			return bHistoryReadOnly || bTraversingHistory || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);

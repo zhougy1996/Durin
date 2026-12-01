@@ -153,14 +153,16 @@ namespace Durin
 
 	auto FTransaction::FWholeObjectData::NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 		ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& CurrentAnnotation,
-		const ITransactionObjectAnnotation* SnapshotAnnotation) const
+		const ITransactionObjectAnnotation* SnapshotAnnotation, std::span<const FName> SnapshotChanges) const
 		-> FTransactionCaptureResult
 	{
-		if (!FinalizedChange && !CurrentAnnotation) return {};
+		if (!FinalizedChange && !CurrentAnnotation && SnapshotChanges.empty()) return {};
 		auto* Object = Target.Get();
 		if (!Object || !SerializedObject) return {};
 		const auto& Baseline = SerializedObject;
 		FTransactionObjectChange Change = FinalizedChange.value_or(FTransactionObjectChange{});
+		for (FName Name : SnapshotChanges)
+			if (!std::ranges::contains(Change.ChangedProperties, Name)) Change.ChangedProperties.push_back(Name);
 		static_cast<FTransactionObjectId&>(Change) = Baseline->Observation.ObjectInfo.Identity;
 		Change.OriginalFlags = Baseline->Observation.ObjectInfo.OriginalFlags;
 		if (Type == ETransactionObjectEventType::UndoRedo && Change.bHasPendingKillChange && !Object->IsGarbage())
@@ -180,6 +182,16 @@ namespace Durin
 		return {};
 	}
 
+	auto FTransaction::FWholeObjectData::GetSnapshotChangedProperties(const FSerializedObject& Before,
+		const FSerializedObject& After, std::span<const FName> Filter) -> std::expected<std::vector<FName>, std::string>
+	{
+		auto Diff = DiffUtil::GenerateObjectDiff(Before.Observation, After.Observation);
+		if (!Diff) return std::unexpected(Diff.error());
+		if (!Filter.empty())
+			std::erase_if(Diff->ChangedProperties, [&](FName Name) { return !std::ranges::contains(Filter, Name); });
+		return std::move(Diff->ChangedProperties);
+	}
+
 	auto FTransaction::FWholeObjectData::Snapshot(FTransactionId TransactionId, uint64 OperationId,
 		std::span<const FName> Properties) -> FTransactionCaptureResult
 	{
@@ -188,13 +200,11 @@ namespace Durin
 		auto Current = Capture(*Object, &*SerializedObject, LastSnapshot.get());
 		if (!Current) return std::unexpected(Current.error());
 		const auto& Previous = LastSnapshot ? *LastSnapshot : *SerializedObject;
-		auto Diff = DiffUtil::GenerateObjectDiff(Previous.Observation, Current->Observation);
-		if (!Diff) return std::unexpected(Diff.error());
+		auto Changes = GetSnapshotChangedProperties(Previous, *Current, Properties);
+		if (!Changes) return std::unexpected(Changes.error());
 		const auto& Original = Previous.Observation.ObjectInfo;
 		FTransactionObjectChange Change(Original.Identity, Original.OriginalFlags);
-		Change.ChangedProperties = std::move(Diff->ChangedProperties);
-		if (!Properties.empty())
-			std::erase_if(Change.ChangedProperties, [&](FName Name) { return !std::ranges::contains(Properties, Name); });
+		Change.ChangedProperties = std::move(*Changes);
 		auto Annotation = Current->Annotation;
 		auto OriginalAnnotation = Previous.Annotation;
 		LastSnapshot = std::make_shared<FSerializedObject>(std::move(*Current));

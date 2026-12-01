@@ -234,16 +234,21 @@ can report changes for additional objects at Snapshot, Finalized and UndoRedo.
 Those recipients receive `TransactionAnnotation` events after the primary event,
 with the same operation and transaction IDs and an empty annotation. Finalization
 merges supplemental changes since the initial capture and the last snapshot.
-Finalize
-computes its field changes from the initial and final state.
+The primary Finalized event includes the net field changes and any observed
+fields that changed again after the last snapshot. The snapshot filter applies
+to that incremental comparison. A snapshot-only difference can produce a final
+notification while the buffer discards the no-op edit and restores its redo branch.
 During a multi-frame edit, the property editor delivers interactive updates and its
 terminal property notification. An explicit `SnapshotObject` also delivers interim transaction events.
 
-No-op records without annotations, canceled recordings and custom-only commands
+No-op records without annotations or outstanding snapshot differences, canceled recordings and custom-only commands
 produce no serialized object event. A failed record stops further record application. Synchronous notifications already delivered remain observable.
-During capture and object-event dispatch, Begin, End, Cancel, capture, record changes
-and operation closure cannot invalidate the in-flight records. Modify still reports
-existing membership and may mark a package dirty; it is not an edit veto.
+During initial baseline capture, a serializer or annotation factory can call
+`Modify()` on another object. Each completed capture appends its record, so the
+nested object's record precedes the caller's. Later saves reuse the recorded
+baseline. Capture callbacks must avoid cyclic requests for unfinished baselines.
+Scope changes remain blocked during capture. Snapshot, finalization and replay
+callbacks cannot append whole-object records.
 
 For a [mixed snapshot and command](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership),
 Undo reverts the command before loading the snapshot. Redo loads the snapshot
