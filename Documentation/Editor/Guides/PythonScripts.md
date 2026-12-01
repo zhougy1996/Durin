@@ -45,8 +45,8 @@ documents. Missing files and unavailable Python are reported in the panel.
 
 For a ready-to-run example, open Engine content at
 `Scripts/Examples/CreateTestScene.py` and choose **Run Python Script** with an
-empty writable Level open. It creates six `Example_*` Actors: an empty origin,
-camera, directional light, procedural sky, point light and player start. It also
+empty writable Level open. It creates five `Example_*` Actors including an empty origin,
+camera, directional light, point light and player start. It also
 edits camera position and light properties. Ctrl+Z removes the whole example;
 Ctrl+Y restores it. It loads no geometry assets and does not save the Level.
 The example identifies its Actors through a persistent `Tags` marker. Running it

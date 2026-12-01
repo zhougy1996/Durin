@@ -39,7 +39,6 @@ def create_test_scene():
         spawn(durin.types.Durin.AActor, "Example_Origin")
         camera = spawn(durin.types.Durin.ACameraActor, "Example_Camera", (-8.0, 0.0, 3.0))
         sun = spawn(durin.types.Durin.ADirectionalLightActor, "Example_Sun", (0.0, 0.0, 6.0))
-        spawn(durin.types.Durin.AProceduralSkyActor, "Example_Sky")
         fill = spawn(durin.types.Durin.APointLightActor, "Example_FillLight", (2.0, -2.0, 3.0))
         spawn(durin.types.Durin.APlayerStart, "Example_PlayerStart", (0.0, 0.0, 1.0))
 
@@ -53,7 +52,7 @@ def create_test_scene():
         location.z = 4.0
         camera_root.set_editor_property("RelativeLocation", location)
 
-    print("Created six Actors with Example_* labels. Ctrl+Z undoes the scene; Ctrl+Y restores it.")
+    print("Created five Actors with Example_* labels. Ctrl+Z undoes the scene; Ctrl+Y restores it.")
 
 
 create_test_scene()

@@ -207,7 +207,8 @@ namespace
         Pump();
         const auto& Result = FPythonScriptPanelTestAccess::Result(*Panel); ASSERT_TRUE(Result);
         ASSERT_EQ(Result->State, EPythonJobState::Succeeded) << Result->Error;
-        ASSERT_EQ(Level->GetActors().size(), 6u);
+        constexpr size_t ExpectedActorCount = 5;
+        ASSERT_EQ(Level->GetActors().size(), ExpectedActorCount);
         const auto FindCamera = [&]() -> AActor* {
             for (const auto& Actor : Level->GetActors())
                 if (Actor->GetActorLabel() == "Example_Camera") return Actor.Get();
@@ -218,19 +219,19 @@ namespace
         EXPECT_DOUBLE_EQ(Camera->GetActorTransform().Translation.z, 4.0);
         EXPECT_EQ(Cast<DTransBuffer>(Host->GetTransactor())->GetQueueLength(), 1u);
         ASSERT_TRUE(Host->GetTransactor()->Undo()); EXPECT_TRUE(Level->GetActors().empty());
-        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(Level->GetActors().size(), 6u);
+        ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
         EXPECT_EQ(FindCamera(), Camera);
         ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         EXPECT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Failed);
-        EXPECT_EQ(Level->GetActors().size(), 6u);
+        EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
         EXPECT_EQ(Cast<DTransBuffer>(Host->GetTransactor())->GetQueueLength(), 1u);
         // Undo + rerun reuses visible labels, while retained object names stay unique.
         ASSERT_TRUE(Host->GetTransactor()->Undo());
         ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         ASSERT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Succeeded);
-        ASSERT_EQ(Level->GetActors().size(), 6u);
+        ASSERT_EQ(Level->GetActors().size(), ExpectedActorCount);
         auto* Recreated = FindCamera(); ASSERT_NE(Recreated, nullptr);
         EXPECT_NE(Recreated, Camera);
         EXPECT_NE(Recreated->GetFName(), OriginalCameraName);
@@ -241,10 +242,10 @@ namespace
         ASSERT_TRUE(Panel->RunFile(std::filesystem::u8path(DURIN_PYTHON_EXAMPLE_PATH)));
         Pump();
         EXPECT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Failed);
-        EXPECT_EQ(Level->GetActors().size(), 6u);
+        EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
         ASSERT_TRUE(Host->GetTransactor()->Undo());
         ASSERT_TRUE(Host->GetTransactor()->Redo());
-        EXPECT_EQ(Level->GetActors().size(), 6u);
+        EXPECT_EQ(Level->GetActors().size(), ExpectedActorCount);
     }
 }
 
