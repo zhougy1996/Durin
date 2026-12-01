@@ -139,7 +139,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return ValidateProposedGraph(Owner, Collection, Links, nullptr, nullptr);
 	}
 
-	auto RecordGraphObjects(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string_view Description,
+	auto RecordGraphObjects(DObject& Owner, bool bShouldTransact, std::string_view Description,
 		std::span<DObject* const> Objects, bool bBatchGraphChanges,
 		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult
 	{
@@ -147,10 +147,11 @@ namespace Durin::MaterialEditor::GraphEditInternals
 			return RejectCommand("An edited graph object is unavailable.");
 		std::optional<FScopedMaterialGraphChange> Batch;
 		if (bBatchGraphChanges) Batch.emplace(Owner);
-		std::optional<FScopedTransaction> Scope;
-		const auto Started = Recording.Start(Scope, "MaterialGraph", Description, &Owner);
-		if (!Started) return RejectCommand(Started.error());
-		if (*Started)
+		FScopedTransaction Scope("MaterialGraph", Description, &Owner, bShouldTransact);
+		if (!CanApplyEditorEdit() || !IsValid(&Owner)
+			|| std::ranges::any_of(Objects, [](const auto* Object) { return !IsValid(Object); }))
+			return RejectCommand("An edited graph object is unavailable.");
+		if (GUndo)
 		{
 			std::unordered_set<DObject*> Recorded;
 			for (auto* Object : Objects)
@@ -163,20 +164,20 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return Apply();
 	}
 
-	auto RecordGraphEdit(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
+	auto RecordGraphEdit(DObject& Owner, bool bShouldTransact, std::string Description,
 		std::span<DObject* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult
 	{
-		return RecordGraphObjects(Owner, Recording, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
+		return RecordGraphObjects(Owner, bShouldTransact, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
 			Apply();
 			FMaterialExpressionEditing::Publish(Owner);
 			return {};
 		});
 	}
 
-	auto EditExpressions(DObject& Owner, const FEditorTransactionAdmission& Recording, std::string Description,
+	auto EditExpressions(DObject& Owner, bool bShouldTransact, std::string Description,
 		std::span<DMaterialExpression* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult
 	{
 		const std::vector<DObject*> Participants(Objects.begin(), Objects.end());
-		return RecordGraphEdit(Owner, Recording, std::move(Description), Participants, Apply);
+		return RecordGraphEdit(Owner, bShouldTransact, std::move(Description), Participants, Apply);
 	}
 }

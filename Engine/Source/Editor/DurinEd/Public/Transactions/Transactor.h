@@ -38,6 +38,7 @@ namespace Durin
 
 
 
+	DURINED_API auto CanApplyEditorEdit() -> bool;
 	DURINED_API auto ResolveEditorTransactor(bool bShouldTransact) -> std::expected<DTransactor*, std::string>;
 
 	struct FTransactionPackageRecord
@@ -376,17 +377,4 @@ namespace Durin
 		int32 StartIndex = -1;
 	};
 
-	// Check editor command admission before preparation and again before recording a write.
-	class FEditorTransactionAdmission
-	{
-	public:
-		FEditorTransactionAdmission() = default;
-		explicit FEditorTransactionAdmission(DTransactor& Owner) : Transactor(&Owner) {}
-		DURINED_API static auto Resolve(bool bShouldTransact) -> std::expected<FEditorTransactionAdmission, std::string>;
-		DURINED_API auto Start(std::optional<FScopedTransaction>& Scope, std::string_view Context,
-			std::string_view Description, DObject* PrimaryObject) const -> std::expected<bool, std::string>;
-
-	private:
-		FObjectKey Transactor;
-	};
 }

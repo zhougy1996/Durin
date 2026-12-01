@@ -29,8 +29,7 @@ Cancel or Reset reports the original capture error and terminates the process.
 Commands use `bShouldTransact` to request a transaction when needed.
 `ResolveEditorTransactor(false)` returns the active editor recorder during an
 enclosing transaction and null outside one. Objects modified by a nested
-command participate in the enclosing history entry. Recorded commands require
-an available editor. Long-lived edit sessions retain their original host.
+command participate in the enclosing history entry. Ordinary property and material commands also apply valid edits when a recording is unavailable. Long-lived edit sessions retain their original host.
 
 Recording and replay run synchronously on GameThread. `Begin(Context,
 Description)` returns the previous active-action count: zero for the outermost
@@ -61,10 +60,10 @@ a replacement recording. `IsRecording()` reports whether the scoped operation
 is still active. Scopes are noncopyable and nonmovable. Gesture owners remain
 responsible for restoring any preview values.
 
-`FEditorTransactionAdmission` checks the editor before command preparation.
-At the write boundary it revalidates the same transactor and opens a scope only
-when the command needs a new recording. An edit can join an existing recording
-even when the caller disables creation of a new scope.
+Ordinary commands open a local scope and call `Modify()` before writing.
+A disabled or unavailable scope leaves the command result to the edit itself.
+Editor commands reject writes during history replay and editor shutdown.
+Interactive sessions can additionally require their original transactor at commit.
 
 ### Everyday Object Editing
 

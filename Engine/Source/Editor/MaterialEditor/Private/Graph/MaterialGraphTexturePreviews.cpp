@@ -1,4 +1,5 @@
 #include "MaterialGraphCanvas.h"
+#include "Editor/EditorEngine.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "RenderResource.h"
@@ -85,6 +86,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::AcceptTextureDrop(DMaterial& Material, DTransactor& Transactions,
 		const ImVec2& CanvasMinimum) -> void
 	{
+		if (GetTransactionEditor() != GEditor || (GEditor && GEditor->GetTransactor() != &Transactions)) return;
 		if (!ImGui::BeginDragDropTarget()) return;
 		if (const auto* Payload = ImGui::AcceptDragDropPayload(AssetDragDropPayloadType))
 			if (Payload->DataSize == sizeof(FAssetDragDropPayload))
@@ -114,7 +116,7 @@ namespace Durin::MaterialEditor
 						const auto Mouse = ImGui::GetMousePos();
 						GraphEditInternals::SetNodeLayout(*Expression, static_cast<int32>((Mouse.x - CanvasMinimum.x - Pan.x) / Zoom),
 							static_cast<int32>((Mouse.y - CanvasMinimum.y - Pan.y) / Zoom));
-						const auto Result = GraphEditInternals::CommitGraphEdit(Material, FEditorTransactionAdmission(Transactions), "Add Texture Sample Parameter", Candidate);
+						const auto Result = GraphEditInternals::CommitGraphEdit(Material, true, "Add Texture Sample Parameter", Candidate);
 						if (CheckCommand(Result)) SelectedNodes = {Id};
 					}
 				}

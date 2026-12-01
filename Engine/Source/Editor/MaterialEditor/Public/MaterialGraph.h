@@ -12,7 +12,6 @@
 
 namespace Durin
 {
-	class FEditorTransactionAdmission;
 }
 
 namespace Durin::MaterialEditor
@@ -197,14 +196,14 @@ namespace Durin::MaterialEditor
 		auto GetCreatedNode(const FGuid& Id) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		auto GetCreatedNodes(std::span<const FGuid> Ids) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
 		auto CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
-			const FMaterialGraphPin* Source, const FEditorTransactionAdmission& Recording, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		auto CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
 			std::vector<FMaterialGraphNodePresentation>& Positions, std::string* OutError) const -> bool;
 		friend class FMaterialGraphMoveSession;
 		auto CommitPositions(std::span<const FMaterialGraphNodePresentation> Positions,
-			const FEditorTransactionAdmission& Recording, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool;
+			bool bShouldTransact, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool;
 		auto MoveNodesInternal(std::span<const FMaterialGraphNodePresentation> Positions,
-			const FEditorTransactionAdmission& Recording, std::string* OutError) const -> bool;
+			bool bShouldTransact, std::string* OutError) const -> bool;
 		friend class FMaterialGraphCanvas;
 		auto HasExpressionConsumer(const DMaterialExpression& Source) const -> bool;
 		auto RestorePinLinks() -> void;

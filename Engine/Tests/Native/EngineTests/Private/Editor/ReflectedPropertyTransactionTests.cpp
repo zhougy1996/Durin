@@ -349,6 +349,35 @@ TEST(FReflectedPropertyEditSessionTests, StandaloneWriteReleasesReplacedReferenc
 	EXPECT_FALSE(Previous.IsValid());
 }
 
+TEST(FReflectedPropertyEditSessionTests, OrdinaryWritesAllowMissingHistoryAndRejectReplayCallbacks)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	auto* Package = MakeReflectedRevisionTestPackage();
+	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>(Package, "OptionalHistory"));
+	const auto Handle = MakePropertyHandle(*Object, "Value");
+	ASSERT_EQ(Handle->SetValue(7), FPropertyAccess::Success);
+	ASSERT_EQ(Object->Value, 7);
+
+	FTestTransactorOwner History;
+	ASSERT_EQ(Handle->SetValue(19), FPropertyAccess::Success);
+	int ReplayCallbacks = 0;
+	const auto Listener = History.Get()->OnTransactionStateChanged().AddLambda(
+		[&](const FTransactionContext&, ETransactionStateEventType Event) {
+			if (Event == ETransactionStateEventType::UndoRedoStarted)
+			{
+				++ReplayCallbacks;
+				EXPECT_EQ(Handle->SetValue(23), FPropertyAccess::Fail);
+			}
+		});
+	EXPECT_TRUE(History.Get()->Undo());
+	EXPECT_EQ(Object->Value, 7);
+	EXPECT_TRUE(History.Get()->Redo());
+	EXPECT_EQ(Object->Value, 19);
+	EXPECT_EQ(ReplayCallbacks, 2);
+	History.Get()->OnTransactionStateChanged().Remove(Listener);
+}
+
 TEST(FReflectedPropertyEditSessionTests, CancellingRecordingDuringModifyPublishesWithoutUndo)
 {
 	using namespace Durin;

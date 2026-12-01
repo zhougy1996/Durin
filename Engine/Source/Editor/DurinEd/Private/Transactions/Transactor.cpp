@@ -583,6 +583,14 @@ namespace Durin
 		return true;
 	}
 
+	auto CanApplyEditorEdit() -> bool
+	{
+		if (!IsInGameThread() || GIsTransacting) return false;
+		if (bTransactionEditorBound && (!GEditor || GetTransactionEditor() != GEditor)) return false;
+		if (GEditor && !GEditor->GetCapabilities().bRunTools) return false;
+		return !GUndo || (GEditor && GEditor->CanTransact());
+	}
+
 	auto ResolveEditorTransactor(bool bShouldTransact) -> std::expected<DTransactor*, std::string>
 	{
 		if (!IsInGameThread()) return std::unexpected("Editor edits require the game thread.");
@@ -632,30 +640,6 @@ namespace Durin
 		StartIndex = -1;
 	}
 
-	auto FEditorTransactionAdmission::Resolve(bool bShouldTransact) -> std::expected<FEditorTransactionAdmission, std::string>
-	{
-		const auto Owner = ResolveEditorTransactor(bShouldTransact);
-		if (!Owner) return std::unexpected(Owner.error());
-		FEditorTransactionAdmission Admission;
-		Admission.Transactor = FObjectKey(*Owner);
-		return Admission;
-	}
-
-	auto FEditorTransactionAdmission::Start(std::optional<FScopedTransaction>& Scope, std::string_view Context,
-		std::string_view Description, DObject* PrimaryObject) const -> std::expected<bool, std::string>
-	{
-		if (Transactor == FObjectKey{}) return false;
-		const auto Owner = ResolveEditorTransactor(true);
-		if (!Owner) return std::unexpected(Owner.error());
-		if (FObjectKey(*Owner) != Transactor)
-			return std::unexpected("The active editor transaction service changed during edit preparation.");
-		if (!(*Owner)->IsActive())
-		{
-			Scope.emplace(Context, Description, PrimaryObject);
-			if (!Scope->IsRecording()) return std::unexpected("Unable to start the edit transaction.");
-		}
-		return true;
-	}
 
 }
 

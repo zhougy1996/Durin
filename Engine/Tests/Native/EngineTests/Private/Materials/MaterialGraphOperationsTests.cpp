@@ -4638,7 +4638,7 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 	{
 		const FMaterialExpressionInput Next{Vector.Get()};
-		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, FEditorTransactionAdmission(*Transactions.Get()), "Connect vector", {Add.Get()},
+		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, true, "Connect vector", {Add.Get()},
 			[&] { Add->A = Next; }, {{&Add->A, Next}}));
 		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_EQ(Add->GetOutputValueType(0), EMaterialProgramValueType::Float3);
@@ -4651,7 +4651,7 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 	EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float3);
 	{
 		const FMaterialExpressionInput Next{OtherVector.Get()};
-		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, FEditorTransactionAdmission(*Transactions.Get()), "Reconnect same width", {Add.Get()},
+		ASSERT_TRUE(GraphEditInternals::EditExpressionInputs(*Material, true, "Reconnect same width", {Add.Get()},
 			[&] { Add->A = Next; }, {{&Add->A, Next}}));
 		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
 		EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float3);
@@ -5054,7 +5054,7 @@ TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreserve
 	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 }
 
-TEST(FMaterialGraphOperationsTests, GraphSessionRetainsHistoryFailureAcrossRollbackAndRetry)
+TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -5067,20 +5067,15 @@ TEST(FMaterialGraphOperationsTests, GraphSessionRetainsHistoryFailureAcrossRollb
 	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
-	const auto Rejected = AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f));
-	ASSERT_FALSE(Rejected);
-	EXPECT_EQ(Rejected.GetStatus(), EMaterialGraphCommandStatus::Rejected);
-	EXPECT_NE(Rejected.Message.find("The active editor transaction service is unavailable or busy."), std::string::npos);
-	EXPECT_FALSE(Rejected.Message.empty());
-	EXPECT_EQ(CaptureExpressions(*Material.Get()), Before);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
-	EXPECT_FALSE(Transactions->CanUndo());
-	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f)));
+	const auto Unrecorded = CaptureExpressions(*Material);
+	EXPECT_NE(Unrecorded, Before);
+	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
+	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
+	ASSERT_TRUE(AuthoringGraph->FindNode(NodeId)->SetConstantValue(FMaterialParameterValue::MakeScalar(.5f)));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material.Get()), Before);
-
-	EXPECT_NE(Rejected.Message.find("The active editor transaction service is unavailable or busy."), std::string::npos);
+	EXPECT_EQ(CaptureExpressions(*Material), Unrecorded);
 }
 
 TEST(FMaterialGraphOperationsTests, RejectedExpressionReplacementLeavesTheOriginalAndHistoryIntact)
@@ -5237,7 +5232,7 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
 }
 
-TEST(FMaterialGraphOperationsTests, PreviewWriteRejectsBusyHistoryAndKeepsPublishedValueWhenObserverCancels)
+TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHistory)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -5258,15 +5253,14 @@ TEST(FMaterialGraphOperationsTests, PreviewWriteRejectsBusyHistoryAndKeepsPublis
 	ASSERT_TRUE(Preview);
 	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
-	ASSERT_EQ(Handle->SetValue(.75f), PropertyEditor::FPropertyAccess::Fail);
-	EXPECT_FALSE(Handle->GetLastError().empty());
+	ASSERT_EQ(Handle->SetValue(.5f), PropertyEditor::FPropertyAccess::Success);
 	EXPECT_FALSE(Transactions->CanUndo());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
+	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .5f);
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	ASSERT_EQ(Handle->SetValue(.75f), PropertyEditor::FPropertyAccess::Success);
 
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
+	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .5f);
 
 	Parameters.RegenerateArrays();
 	Preview = Parameters.Find(ParameterId);
@@ -5769,16 +5763,15 @@ TEST(FMaterialGraphOperationsTests, DirectCreationRejectsUnavailableClassesAndUn
 	EXPECT_EQ(CaptureExpressions(*Material), Created);
 }
 
-TEST(FMaterialGraphOperationsTests, CommandAdmissionRequiresEditorOrExplicitUnrecordedMode)
+TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvailableHistory)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	auto First = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	const auto Original = CaptureExpressions(*Material);
-	EXPECT_FALSE(AuthoringGraph->CreateExpression(*First));
-	EXPECT_EQ(CaptureExpressions(*Material), Original);
-	ASSERT_TRUE(AuthoringGraph->CreateExpression(*First, 0, 0, false));
+	ASSERT_TRUE(AuthoringGraph->CreateExpression(*First));
+	EXPECT_NE(CaptureExpressions(*Material), Original);
 	Tests::FTestEditorTransactorOwner History;
 	auto Second = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	const auto BeforeRecorded = CaptureExpressions(*Material);
@@ -5799,7 +5792,7 @@ TEST(FMaterialGraphOperationsTests, CommandAdmissionRequiresEditorOrExplicitUnre
 	EXPECT_EQ(CaptureExpressions(*Material), BeforeJoined);
 }
 
-TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartLeavesThePreparedGraphEditUnpublished)
+TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartPublishesWithoutUndo)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -5813,13 +5806,10 @@ TEST(FMaterialGraphOperationsTests, CancelingRecordingOnStartLeavesThePreparedGr
 		});
 	const auto Canceled = Graph->CreateExpression(*Expression);
 	History->OnTransactionStateChanged().Remove(Listener);
-	EXPECT_FALSE(Canceled);
-	EXPECT_EQ(CaptureExpressions(*Material), Before);
+	EXPECT_TRUE(Canceled);
+	EXPECT_NE(CaptureExpressions(*Material), Before);
 	EXPECT_FALSE(History->IsActive());
 	EXPECT_EQ(History->GetQueueLength(), 0u);
-	ASSERT_TRUE(Graph->CreateExpression(*Expression));
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(CaptureExpressions(*Material), Before);
 }
 
 TEST(FMaterialGraphOperationsTests, MoveNodesPublishesWhenOneExpressionCannotBeRecorded)

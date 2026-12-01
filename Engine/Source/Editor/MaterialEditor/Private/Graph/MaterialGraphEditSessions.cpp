@@ -23,7 +23,7 @@ namespace Durin::MaterialEditor
 		TWeakObjectPtr<DMaterialGraph> Graph;
 		std::unordered_set<FGuid> NodeIds;
 		std::vector<FMaterialGraphNodePresentation> Draft;
-		FEditorTransactionAdmission Recording;
+		FObjectKey History;
 		uint64 AuthoredRevision = 0;
 		bool bActive = false;
 	};
@@ -49,7 +49,7 @@ namespace Durin::MaterialEditor
 		}
 		Impl->Graph = &Graph;
 		Impl->Draft.clear();
-		Impl->Recording = Transactions ? FEditorTransactionAdmission(*Transactions) : FEditorTransactionAdmission{};
+		Impl->History = FObjectKey(Transactions);
 		Impl->AuthoredRevision = GraphSemanticRevision(*Owner);
 		Impl->bActive = true;
 		return {};
@@ -95,7 +95,14 @@ namespace Durin::MaterialEditor
 		const auto Validated = Apply({});
 		if (!Validated) return std::unexpected(Validated.error());
 		std::string Error;
-		if (!Impl->Graph.Get()->MoveNodesInternal(Impl->Draft, Impl->Recording, &Error)) return std::unexpected(std::move(Error));
+		const bool bShouldTransact = Impl->History != FObjectKey{};
+		if (bShouldTransact)
+		{
+			const auto Owner = ResolveEditorTransactor(true);
+			if (!Owner) return std::unexpected(Owner.error());
+			if (FObjectKey(*Owner) != Impl->History) return std::unexpected("The graph move transaction owner changed.");
+		}
+		if (!Impl->Graph.Get()->MoveNodesInternal(Impl->Draft, bShouldTransact, &Error)) return std::unexpected(std::move(Error));
 		Cancel();
 		return {};
 	}
