@@ -394,20 +394,6 @@ namespace Durin
 		auto operator==(const FMaterialParameterDefinition&) const -> bool = default;
 	};
 
-	// Load-only source and output fields from older material import records.
-	DSTRUCT()
-	struct FMaterialImportProvenance
-	{
-		GENERATED_BODY()
-
-		DPROPERTY()
-		std::string SourceIdentity;
-
-		DPROPERTY()
-		std::string OutputIdentity;
-
-	};
-
 	// Resolution results are transient views and intentionally are not reflected or serialized.
 	struct FResolvedMaterialParameter
 	{

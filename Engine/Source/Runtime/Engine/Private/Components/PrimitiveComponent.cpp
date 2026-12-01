@@ -14,7 +14,9 @@ namespace Durin
 	namespace
 	{
 		constexpr FGuid CollisionResponseVersion{0xf12bd261, 0xaa5d4db3, 0xb187072c, 0xf587fccc};
-		const FCustomVersionRegistration CollisionResponseRegistration{CollisionResponseVersion, 2, "CollisionResponseArray"};
+		constexpr int32 CollisionResponseArrayVersion = 2;
+		const FCustomVersionRegistration CollisionResponseRegistration{CollisionResponseVersion, CollisionResponseArrayVersion,
+			"CollisionResponseArray", CollisionResponseArrayVersion, {"Durin::DPrimitiveComponent"}};
 		std::atomic<uint64> GNextPrimitiveComponentId = 1;
 	}
 
@@ -27,33 +29,10 @@ namespace Durin
 		Super::Serialize(Ar);
 	}
 
-	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
+	auto TDStructOpsTraits<FBodyInstance>::PostDeserialize(FBodyInstance& Value, FDStructPostDeserializeContext&) -> std::expected<void, FObjectValidationError>
 	{
 		if (Value.CollisionProfileName.IsNone())
 		{
-			if (Context.WasDeprecatedPropertyLoaded(FName("Responses_DEPRECATED")))
-			{
-				Value.CollisionResponses.SetCollisionResponseContainer(Value.Responses_DEPRECATED);
-				return {};
-			}
-			const auto* Version = Context.VersionContext ? Context.VersionContext->FindCustom(CollisionResponseVersion) : nullptr;
-			const bool bInherited = std::ranges::contains(Context.OmittedProperties, FName("CollisionResponses"));
-			if (Version && Version->Version == 1)
-			{
-				// An inherited custom body already migrated its response array to project defaults.
-				if (bInherited && !Value.CollisionResponses.bFromNamedProfile) return {};
-				auto Result = Value.CollisionResponses.UpdateResponseContainerFromArray(FCollisionResponseContainer{});
-				if (Result) Value.CollisionResponses.UpdateResponseArray();
-				return Result;
-			}
-			if (bInherited && Context.VersionContext && !Version
-				&& (Context.Source == EDStructDeserializeSource::AuthoredAsset || Context.SourceVersion != 0))
-			{
-				// An omitted legacy table inherits the resolved parent filter, even when
-				// this delta clears the parent's preset name.
-				Value.UseCustomCollision();
-				return {};
-			}
 			// A sparse body delta can inherit its response field from a named preset.
 			// Resolve the custom cache even when the nested field was omitted.
 			return Value.CollisionResponses.UpdateResponseContainerFromArray();

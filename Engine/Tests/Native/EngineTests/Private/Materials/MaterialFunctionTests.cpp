@@ -1264,19 +1264,10 @@ TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	ParentData->OutputIdentity = Parent->GetFName().ToString();
 	ASSERT_TRUE(Parent->SetAssetImportData(*ParentData));
 
-	// Populate the old serialized field as the package reader would before PostLoad.
-	auto* EditorData = Instance->GetEditorOnlyData();
-	ASSERT_TRUE(EditorData);
-	auto* Property = EditorData->GetClass()->FindPropertyByName("ImportProvenance_DEPRECATED");
-	ASSERT_TRUE(Property);
-	ASSERT_TRUE(Property->GetDeprecation());
-	EXPECT_EQ(Property->GetDeprecation()->HistoricalName, FName("ImportProvenance"));
-	auto* Legacy = Property->ContainerPtrToValuePtr<FMaterialImportProvenance>(EditorData);
-	Legacy->SourceIdentity = "source.gltf";
-	Legacy->OutputIdentity = Instance->GetFName().ToString();
-	ASSERT_FALSE(Instance->GetAssetImportData());
-	Instance->PostLoad();
-	ASSERT_TRUE(Instance->GetAssetImportData());
+	auto* InstanceData = NewObject<DSceneAssetImportData>(Instance, "AssetImportData");
+	InstanceData->SourceIdentity = "source.gltf";
+	InstanceData->OutputIdentity = Instance->GetFName().ToString();
+	ASSERT_TRUE(Instance->SetAssetImportData(*InstanceData));
 	EXPECT_EQ(Parent->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Parent), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_EQ(Parent->GetExpressionCollection().Expressions.size(), ExpressionCount);

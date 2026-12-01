@@ -124,16 +124,15 @@ namespace Durin
 	auto FCollisionResponse::UpdateResponseArray() -> void
 	{
 		const auto& Defaults = FCollisionResponseContainer::GetDefaultResponseContainer();
-		bFromNamedProfile = false;
 		ResponseArray.clear();
 		for (size_t Index = 0; Index < MaximumPhysicsChannels; ++Index)
 			if (ResponseToChannels.Responses[Index] != Defaults.Responses[Index])
 				ResponseArray.push_back({CollisionChannelNames()[Index], ResponseToChannels.Responses[Index]});
 	}
 
-	auto FCollisionResponse::UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults) -> std::expected<void, FObjectValidationError>
+	auto FCollisionResponse::UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>
 	{
-		FCollisionResponseContainer Resolved = Defaults;
+		auto Resolved = FCollisionResponseContainer::GetDefaultResponseContainer();
 		const auto& Names = CollisionChannelNames();
 		for (const auto& Entry : ResponseArray)
 		{
@@ -146,7 +145,6 @@ namespace Durin
 		}
 		std::erase_if(ResponseArray, [&](const FResponseChannel& Entry) { return !std::ranges::contains(Names, Entry.Channel); });
 		ResponseToChannels = Resolved;
-		bFromNamedProfile = false;
 		return {};
 	}
 

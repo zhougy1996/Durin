@@ -43,10 +43,9 @@ namespace Durin
 
 		DPROPERTY(Edit, Transient, NonTransactional)
 		FCollisionResponseContainer ResponseToChannels = FCollisionResponseContainer::GetDefaultResponseContainer();
-		bool bFromNamedProfile = false;
 
 		ENGINE_API auto UpdateResponseArray() -> void;
-		ENGINE_API auto UpdateResponseContainerFromArray(const FCollisionResponseContainer& Defaults = FCollisionResponseContainer::GetDefaultResponseContainer()) -> std::expected<void, FObjectValidationError>;
+		ENGINE_API auto UpdateResponseContainerFromArray() -> std::expected<void, FObjectValidationError>;
 	};
 
 	// Owns editable per-component collision settings and the transient handle for one scene body.
@@ -65,9 +64,6 @@ namespace Durin
 
 		DPROPERTY(Edit, MetaData="DefaultCollapsed")
 		FCollisionResponse CollisionResponses;
-
-		DPROPERTY(Deprecated)
-		FCollisionResponseContainer Responses_DEPRECATED;
 
 		DPROPERTY(Edit)
 		FName CollisionProfileName = CollisionProfile::NoCollision;
@@ -92,7 +88,6 @@ namespace Durin
 			ObjectChannel = Profile.ObjectChannel;
 			CollisionResponses.ResponseToChannels = Profile.Responses;
 			CollisionResponses.ResponseArray.clear();
-			CollisionResponses.bFromNamedProfile = true;
 			return true;
 		}
 

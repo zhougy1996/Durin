@@ -15,7 +15,7 @@
 #include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
-#include "Asset/SceneAssetImportData.h"
+#include "Asset/AssetImportData.h"
 #include "Asset/OfflinePreparation.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetCompilingManager.h"
@@ -47,21 +47,6 @@ namespace Durin
 			MarkPackageDirty();
 		}
 		return true;
-	}
-
-	auto DMaterialInterface::PostLoad() -> void
-	{
-		Super::PostLoad();
-		MigrateImportData(ImportProvenance_DEPRECATED);
-	}
-
-	auto DMaterialInterface::MigrateImportData(const FMaterialImportProvenance& Legacy) -> void
-	{
-		if (AssetImportData || (Legacy.SourceIdentity.empty() && Legacy.OutputIdentity.empty())) return;
-		auto* Data = NewObject<DSceneAssetImportData>(this, "AssetImportData");
-		Data->SourceIdentity = Legacy.SourceIdentity;
-		Data->OutputIdentity = Legacy.OutputIdentity;
-		AssetImportData = Data;
 	}
 #endif
 

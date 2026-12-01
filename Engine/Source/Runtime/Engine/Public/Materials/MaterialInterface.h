@@ -186,7 +186,6 @@ namespace Durin
 		virtual auto GetEditorOnlyData() -> DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		virtual auto GetEditorOnlyData() const -> const DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		auto GetAssetImportData() const -> DAssetImportData* { return AssetImportData.Get(); }
-		ENGINE_API auto PostLoad() -> void override;
 		// Changes only persisted editor metadata, without invalidating compiled material state.
 		ENGINE_API auto SetAssetImportData(DAssetImportData& Data) -> bool;
 #endif
@@ -330,10 +329,6 @@ namespace Durin
 		ENGINE_API auto MarkRenderDataDirty(EMaterialRenderDirtyFlags DirtyFlags,
 			bool bNotifyParameterChanges = false, FObjectCacheContext* Context = nullptr, std::span<const FMaterialParameterInfo> ChangedParameters = {}) -> void;
 
-#if DURIN_WITH_EDITORONLY_DATA
-	protected:
-		ENGINE_API auto MigrateImportData(const FMaterialImportProvenance& Legacy) -> void;
-#endif
 	private:
 		auto ResolveResourceProperties(const FMaterialResource& Resource) const -> FMaterialStaticProperties;
 		auto BindMaterialDefaultParameters(std::shared_ptr<const FMaterialProgram> Program) const -> std::shared_ptr<const FMaterialProgram>;
@@ -364,8 +359,6 @@ namespace Durin
 		TObjectPtr<DMaterialInterfaceEditorOnlyData> EditorOnlyData;
 		DPROPERTY(EditorOnly)
 		TObjectPtr<DAssetImportData> AssetImportData;
-		DPROPERTY(EditorOnly, Deprecated)
-		FMaterialImportProvenance ImportProvenance_DEPRECATED;
 #endif
 		// Retires the failed owner's complete renderable generation and publishes ErrorMaterial.
 		auto RetireFailedMaterialGeneration(FObjectCacheContext* Context = nullptr) -> void;

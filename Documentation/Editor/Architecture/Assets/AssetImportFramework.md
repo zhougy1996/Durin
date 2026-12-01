@@ -412,8 +412,8 @@ sources for otherwise supported assets. Other source formats retain their existi
 reimport behavior. Class-only menu queries are candidates; loaded-object capability
 checks determine availability. Imported materials and material instances own a
 `DSceneAssetImportData` through the editor-only `DMaterialInterface::AssetImportData`
-field. Loading an older material maps its recorded source and output identities
-into this subobject. Saved assets remain editable without the original source files.
+field. The subobject stores the source and output identities. Saved assets remain
+editable without the original source files.
 
 Base-material parameter schemas contain native texture references in addition
 to reflected graph defaults. Scene publication and package reload include

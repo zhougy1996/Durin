@@ -65,12 +65,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DMaterialInstanceEditorOnlyData(const FObjectInitializer& Initializer);
-#if DURIN_WITH_EDITORONLY_DATA
-	private:
-		friend class DMaterialInstance;
-		DPROPERTY(EditorOnly, Deprecated)
-		FMaterialImportProvenance ImportProvenance_DEPRECATED;
-#endif
 	};
 
 	// Resolves named overrides through the parent chain and retains declaration IDs for rename tracking.

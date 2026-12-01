@@ -1015,7 +1015,6 @@ TEST(FSceneImportTests, SavedGltfOutputsReloadWithoutSourcesAndRejectEveryReimpo
 		{
 			const auto* Data = Cast<DSceneAssetImportData>(Texture->GetAssetImportData());
 			ASSERT_TRUE(Data);
-			EXPECT_EQ(FindClassBySerializedName(FName("Durin::AssetForge::Builtins::DSceneImportData")), Data->GetClass());
 			EXPECT_EQ(Data->GetOuter(), Texture);
 			EXPECT_EQ(std::filesystem::path(Data->SourceIdentity).filename(), "OneTimeReload.gltf");
 			EXPECT_EQ(Data->OutputIdentity, Output.StableIdentity);

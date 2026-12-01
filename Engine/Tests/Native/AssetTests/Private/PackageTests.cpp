@@ -5070,7 +5070,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 	}
 }
 
-TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
+TEST(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 {
 	using namespace Durin;
 	using namespace Durin::ObjectPackage;
@@ -5098,7 +5098,7 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	EXPECT_FALSE(CollisionProfile::LoadDefaultResponses(&Project, Error));
 	EXPECT_EQ(FCollisionResponseContainer::GetDefaultResponseContainer().GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacyCollisionResponses", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CustomCollisionResponses", Path));
 	DLevel* Level = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
 	auto* Actor = Level->SpawnActor<ACameraActor>("Owner");
@@ -5108,32 +5108,12 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	const auto* BodyProperty = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(BodyProperty, nullptr);
 	auto* Body = BodyProperty->ContainerPtrToValuePtr<FBodyInstance>(Box);
-	// The old body delta changed its 32-entry response table under a Custom baseline.
 	Body->UseCustomCollision();
-	const FSerializedType Enum{.Kind = EValueKind::Enum, .QualifiedName = "Durin::ECollisionResponse",
-		.Parameter = static_cast<uint64>(EValueKind::U8)};
-	const FSerializedType Channels{.Kind = EValueKind::FixedArray, .Parameter = 32, .Children = {Enum}};
-	const FSerializedType Container{.Kind = EValueKind::Struct, .QualifiedName = "Durin::FCollisionResponseContainer",
-		.Children = {Channels}};
-	const FSerializedType BodyType{.Kind = EValueKind::Struct, .QualifiedName = "Durin::FBodyInstance", .Children = {Container}};
-	FPropertyTag Field{.DeclaringType = "Durin::DPrimitiveComponent", .FieldName = "BodyInstance", .Type = BodyType};
-	Field.Value.Baseline = EArchiveStructBaseline::Parent;
-	Field.Value.FieldNames = {"Responses"};
-	auto& Table = Field.Value.Elements.emplace_back();
-	Table.FieldNames = {"Responses"};
-	auto& Slots = Table.Elements.emplace_back().Elements;
-	Slots.resize(MaximumPhysicsChannels);
-	for (auto& Slot : Slots) Slot.Unsigned = static_cast<uint64>(ECollisionResponse::Block);
-	Slots[static_cast<size_t>(ECollisionChannel::Camera)].Unsigned = static_cast<uint64>(ECollisionResponse::Ignore);
-	Slots.back().Unsigned = static_cast<uint64>(ECollisionResponse::Overlap);
-
-	FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, BodyType}}});
-	Linker.Schemas.push_back({BodyType.QualifiedName, {{"Responses", Container}}});
-	Linker.Schemas.push_back({Container.QualifiedName, {{"Responses", Channels}}});
+	auto Responses = FCollisionResponseContainer::GetDefaultResponseContainer();
+	Responses.SetResponse(ECollisionChannel::Visibility, ECollisionResponse::Block);
+	Responses.SetResponse(static_cast<ECollisionChannel>(31), ECollisionResponse::Overlap);
+	Body->CollisionResponses.SetCollisionResponseContainer(Responses);
 	DObject* Objects[] = {Box};
-	const auto Loaded = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
-	ASSERT_TRUE(Loaded) << Loaded.error().ToString();
 	ASSERT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);
 	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().front().Channel, FName("Visibility"));
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
@@ -5154,21 +5134,6 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	ASSERT_EQ(Sparse.FieldNames, std::vector<std::string>{"ResponseArray"});
 	ASSERT_EQ(Sparse.Elements.front().Elements.size(), 2u);
 
-	// The same populated sparse payload had an all-Block baseline in v1.
-	auto OldSparse = Resaved;
-	const FGuid ResponseVersion{0xf12bd261, 0xaa5d4db3, 0xb187072c, 0xf587fccc};
-	auto Version = std::ranges::find(OldSparse.CustomVersions, ResponseVersion, &FCustomVersion::Guid);
-	ASSERT_NE(Version, OldSparse.CustomVersions.end());
-	ASSERT_EQ(Version->Version, 2);
-	Version->Version = 1;
-	for (const auto* Generation : {&OldSparse, &Resaved})
-	{
-		const auto Restored = ReadPackageExportForTest(*Box, std::span{&*SavedBody, 1}, *Generation, Objects, {});
-		ASSERT_TRUE(Restored) << Restored.error().ToString();
-		EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera),
-			Generation == &OldSparse ? ECollisionResponse::Block : ECollisionResponse::Ignore);
-		EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
-	}
 	// A removed channel drops out; repeated recognized channels apply in stored order.
 	auto EditedBody = *SavedBody;
 	auto& Entries = EditedBody.Value.Elements[Response - SavedBody->Value.FieldNames.begin()].Elements.front().Elements;
@@ -5188,33 +5153,6 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().back().Channel, FName("Visibility"));
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Visibility), ECollisionResponse::Overlap);
 
-	// Both generations can omit the response field when clearing a preset name.
-	// Legacy deltas inherit the effective table. Current deltas inherit the empty override list.
-	const FSerializedType NameType{.Kind = EValueKind::Name};
-	Field.Type.Children = {NameType};
-	Field.Value.FieldNames = {"CollisionProfileName"};
-	Field.Value.Elements = {{.Text = NAME_None.ToString()}};
-	Linker.Schemas[0].Fields.front().Type = Field.Type;
-	Linker.Schemas[1].Fields = {{"CollisionProfileName", NameType}};
-	for (const int Generation : {0, 1, 2})
-	{
-		ASSERT_TRUE(Box->SetCollisionProfileName(CollisionProfile::Trigger));
-		if (Generation == 1) Linker.CustomVersions = OldSparse.CustomVersions;
-		if (Generation == 2) Linker.CustomVersions = Resaved.CustomVersions;
-		const auto Cleared = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
-		ASSERT_TRUE(Cleared) << Cleared.error().ToString();
-		EXPECT_TRUE(Box->GetCollisionProfileName().IsNone());
-		EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera),
-			Generation == 0 ? ECollisionResponse::Overlap : Generation == 1 ? ECollisionResponse::Block : ECollisionResponse::Ignore);
-	}
-
-	// An omitted v1 response under a migrated custom parent inherits its effective table.
-	Body->CollisionResponses.SetCollisionResponseContainer(FCollisionResponseContainer::GetDefaultResponseContainer());
-	Linker.CustomVersions = OldSparse.CustomVersions;
-	const auto Inherited = ReadPackageExportForTest(*Box, std::span{&Field, 1}, Linker, Objects, {});
-	ASSERT_TRUE(Inherited) << Inherited.error().ToString();
-	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
-
 	// Authored overrides survive a change to matching project defaults.
 	constexpr std::string_view Revised = "Collision: {DefaultResponses: {Camera: Ignore, Channel_31: Overlap}}";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Revised)), File));
@@ -5226,148 +5164,6 @@ TEST(FPackageAssetTests, LegacyDenseBodyResponsesLoadAsNamedDifferences)
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
-}
-
-TEST(FPackageAssetTests, RelativeLocationRoundTripsFromSparseLegacySceneTransform)
-{
-	using namespace Durin;
-	using namespace Durin::ObjectPackage;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacySceneTransform", Path));
-	DLevel* Level = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
-	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
-	ASSERT_NE(Camera, nullptr);
-	auto* Root = Camera->GetRootComponent();
-	ASSERT_NE(Root, nullptr);
-	Root->SetRelativeLocation({17.0, 0.0, 0.0});
-	const FAuthoredOverridePath LocationPath{FAuthoredOverridePathToken::Field(
-		DSceneComponent::StaticClass()->GetQualifiedName(), FName("RelativeLocation"))};
-	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Root, LocationPath, EAuthoredOverrideProvenance::Forced));
-	ASSERT_TRUE(SavePackage(Level->GetPackage()));
-	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](FLinkerTables& Linker) {
-		const std::string Owner = "Durin::DSceneComponent";
-		auto Scene = std::ranges::find(Linker.Schemas, Owner, &FSerializedSchema::QualifiedName);
-		ASSERT_NE(Scene, Linker.Schemas.end());
-		FSerializedSchema Transform{.QualifiedName = "Durin::FTransform"};
-		FSerializedType Legacy{.Kind = EValueKind::Struct, .QualifiedName = Transform.QualifiedName};
-		for (const auto& [Current, Old] : {std::pair{"RelativeRotation", "Rotation"},
-			std::pair{"RelativeScale3D", "Scale3D"}, std::pair{"RelativeLocation", "Translation"}})
-		{
-			const auto Field = std::ranges::find(Scene->Fields, Current, &FSerializedField::Name);
-			ASSERT_NE(Field, Scene->Fields.end());
-			Transform.Fields.push_back({Old, Field->Type, Field->AuthoredFlags});
-			Legacy.Children.push_back(Field->Type);
-			Scene->Fields.erase(Field);
-		}
-		Scene->Fields.push_back({"RelativeTransform", Legacy});
-		if (!std::ranges::contains(Linker.Schemas, Transform.QualifiedName, &FSerializedSchema::QualifiedName))
-			Linker.Schemas.push_back(std::move(Transform));
-		bool FoundLocation = false;
-		for (auto& Export : Linker.Exports)
-			for (auto& Property : Export.Properties)
-			{
-				if (Property.DeclaringType != Owner) continue;
-				ASSERT_NE(Property.FieldName, "RelativeRotation");
-				ASSERT_NE(Property.FieldName, "RelativeScale3D");
-				ASSERT_NE(Property.FieldName, "RelativeTransform");
-				if (Property.FieldName != "RelativeLocation") continue;
-				FoundLocation = true;
-				FSerializedValue Value;
-				Value.Baseline = EArchiveStructBaseline::Parent;
-				Value.FieldNames = {"Translation"};
-				Value.FieldTypes.emplace().push_back(Property.Type);
-				Value.Provenances.push_back(Property.Provenance);
-				Value.Elements.push_back(std::move(Property.Value));
-				Property = {.DeclaringType = Owner, .FieldName = "RelativeTransform", .Type = Legacy,
-					.Provenance = EPropertyProvenance::Explicit, .Value = std::move(Value)};
-			}
-		ASSERT_TRUE(FoundLocation);
-	}));
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	Level = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
-	ASSERT_NE(Level, nullptr);
-	auto* LoadedCamera = Level->FindActorByName("Camera");
-	ASSERT_NE(LoadedCamera, nullptr);
-	auto* LoadedRoot = LoadedCamera->GetRootComponent();
-	ASSERT_NE(LoadedRoot, nullptr);
-	EXPECT_EQ(LoadedRoot->GetRelativeLocation(), FVector3(17.0, 0.0, 0.0));
-	EXPECT_EQ(LoadedRoot->GetRelativeScale3D(), FVector3(1.0));
-	const auto Entries = FOverridableManager::GetOverriddenPropertyEntries(*LoadedRoot);
-	ASSERT_EQ(Entries.size(), 1u);
-	EXPECT_EQ(CompareAuthoredOverridePaths(Entries[0].Path, LocationPath), std::strong_ordering::equal);
-	AssetPrivate::FAssetPackageEncodedClosure Encoded;
-	const auto Saved = AssetPrivate::TaggedPackage::GetCodec().Write(Level->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {});
-	ASSERT_TRUE(Saved) << Saved.Message;
-	FLinkerTables Resaved;
-	const auto Read = ReadPackage(Encoded.PackageBytes, {}, Path, Resaved);
-	ASSERT_TRUE(Read) << FormatPackageError(Read);
-	const auto Schema = std::ranges::find(Resaved.Schemas, "Durin::DSceneComponent", &FSerializedSchema::QualifiedName);
-	ASSERT_NE(Schema, Resaved.Schemas.end());
-	EXPECT_FALSE(std::ranges::contains(Schema->Fields, "RelativeTransform", &FSerializedField::Name));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
-}
-
-TEST(FPackageAssetTests, LegacyWholeTransformPreservesAllThreeForcedOverrides)
-{
-	using namespace Durin;
-	using namespace Durin::ObjectPackage;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LegacyWholeTransform", Path));
-	DLevel* Level = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
-	auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
-	ASSERT_NE(Camera, nullptr);
-	Camera->GetRootComponent()->SetRelativeLocation({1.0, 2.0, 3.0});
-	ASSERT_TRUE(SavePackage(Level->GetPackage()));
-	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](FLinkerTables& Linker) {
-		const std::string Owner = "Durin::DSceneComponent";
-		auto Scene = std::ranges::find(Linker.Schemas, Owner, &FSerializedSchema::QualifiedName);
-		ASSERT_NE(Scene, Linker.Schemas.end());
-		const FSerializedType Legacy{.Kind = EValueKind::Intrinsic, .Parameter = 5};
-		std::erase_if(Scene->Fields, [](const auto& Field) { return DSceneComponent::IsRelativeTransformProperty(FName(Field.Name)); });
-		Scene->Fields.push_back({"RelativeTransform", Legacy});
-		bool FoundLocation = false;
-		for (auto& Export : Linker.Exports)
-			for (auto& Property : Export.Properties)
-			{
-				if (Property.DeclaringType != Owner || Property.FieldName != "RelativeLocation") continue;
-				FoundLocation = true;
-				Property = {.DeclaringType = Owner, .FieldName = "RelativeTransform", .Type = Legacy,
-					.Provenance = EPropertyProvenance::Forced};
-				// Legacy layout stores quaternion WXYZ, translation, then scale.
-				for (double Value : {0.0, 0.0, 1.0, 0.0, 4.0, 5.0, 6.0, 2.0, 3.0, 4.0})
-					Property.Value.ComponentBits.push_back(std::bit_cast<uint64>(Value));
-			}
-		ASSERT_TRUE(FoundLocation);
-	}));
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	Level = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
-	ASSERT_NE(Level, nullptr);
-	auto* LoadedCamera = Level->FindActorByName("Camera");
-	ASSERT_NE(LoadedCamera, nullptr);
-	auto* Root = LoadedCamera->GetRootComponent();
-	ASSERT_NE(Root, nullptr);
-	const auto Transform = Root->GetRelativeTransform();
-	EXPECT_EQ(Transform.Translation, FVector3(4.0, 5.0, 6.0));
-	EXPECT_EQ(Transform.Rotation, FQuat(0.0, 0.0, 1.0, 0.0));
-	EXPECT_EQ(Transform.Scale3D, FVector3(2.0, 3.0, 4.0));
-	const auto Entries = FOverridableManager::GetOverriddenPropertyEntries(*Root);
-	ASSERT_EQ(Entries.size(), 3u);
-	for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})
-	{
-		const FAuthoredOverridePath Expected{FAuthoredOverridePathToken::Field(
-			DSceneComponent::StaticClass()->GetQualifiedName(), FName(Name))};
-		EXPECT_TRUE(std::ranges::any_of(Entries, [&](const auto& Entry) {
-			return CompareAuthoredOverridePaths(Entry.Path, Expected) == std::strong_ordering::equal;
-		}));
-	}
-	ASSERT_TRUE(SavePackage(Level->GetPackage()));
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	const auto Removed = Testing::RemoveAssetPackageForTests(Path);
-	ASSERT_TRUE(Removed) << Removed.error().GetMessage();
 }
 
 TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParents)

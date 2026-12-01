@@ -855,9 +855,6 @@ namespace Durin
 	auto DMaterialInstance::PostLoad() -> void
 	{
 		Super::PostLoad();
-#if DURIN_WITH_EDITORONLY_DATA
-		if (const auto* Editor = GetEditorOnlyData()) MigrateImportData(Editor->ImportProvenance_DEPRECATED);
-#endif
 		// Break corrupt parent chains before any parameter lookup can recurse.
 		if (WouldCreateParentCycle(this, Parent.Get()))
 		{
