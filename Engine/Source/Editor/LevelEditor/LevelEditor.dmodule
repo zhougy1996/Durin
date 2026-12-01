@@ -8,6 +8,7 @@
     ],
     "ReflectHeaders": [
         "Public/LevelEditorSubsystem.h",
+        "Private/Workspace/LevelEditorSelectionState.h",
         "Private/LevelAssetEditor.h",
         "Private/Viewport/TransformGizmoStateTarget.h",
         "Public/Viewport/TransformProxy.h",

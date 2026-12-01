@@ -1,4 +1,6 @@
 #include "Workspace/LevelEditorContext.h"
+#include "Workspace/LevelEditorSelectionState.h"
+#include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 
 #include "Engine/World.h"
@@ -20,7 +22,7 @@ namespace Durin::LevelEditor
 			if (!Spline) return true;
 			const uint32 Count = Element.Kind == EEditorSubElementKind::Segment
 				? Spline->GetNumSplineSegments() : Spline->GetNumSplinePoints();
-			return Element.TopologyRevision == Spline->GetSplineTopologyRevision() && static_cast<uint32>(Element.Index) < Count;
+			return static_cast<uint32>(Element.Index) < Count;
 		}
 	}
 
@@ -58,7 +60,8 @@ namespace Durin::LevelEditor
 		{
 			SelectedComponent = nullptr;
 		}
-		if (!IsCurrentElement(SelectedComponent.Get(), SelectedSubElement)) ClearSubElementSelection();
+		if (!SelectedComponent) ClearSubElementSelection();
+		else (void)GetSelectedSubElements();
 	}
 
 	auto FLevelEditorContext::SelectActor(AActor* Actor) -> void
@@ -124,55 +127,69 @@ namespace Durin::LevelEditor
 		PrimarySelectedActor = nullptr;
 		SelectionAnchor = nullptr;
 		SelectedComponent = nullptr;
-		SelectedSubElement = {};
-		SelectedSubElements.clear();
+		ClearSubElementSelection();
 	}
 
 	auto FLevelEditorContext::SelectComponent(DActorComponent* Component) -> void
 	{
 		AActor* Primary = PrimarySelectedActor.Get();
 		DActorComponent* Resolved = Primary && Component && Primary->OwnsComponent(Component) ? Component : nullptr;
-		if (SelectedComponent.Get() != Resolved || !IsCurrentElement(Resolved, SelectedSubElement)) ClearSubElementSelection();
+		if (SelectedComponent.Get() != Resolved) ClearSubElementSelection();
 		SelectedComponent = Resolved;
+	}
+
+	auto FLevelEditorContext::ModifySubElementSelection() -> void
+	{
+		if (!SelectionState)
+			SelectionState = NewObject<DLevelEditorSelectionState>(GetTransientPackage(), NAME_None,
+				EObjectFlags::Transactional | EObjectFlags::Transient);
+		if (GUndo) SelectionState->Modify(false);
+	}
+
+	auto FLevelEditorContext::ClearSubElementSelection() -> void
+	{
+		if (!SelectionState || SelectionState->Elements.empty()) return;
+		ModifySubElementSelection();
+		SelectionState->Elements.clear();
+		SelectionState->Component = nullptr;
 	}
 
 	auto FLevelEditorContext::SelectSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void
 	{
 		SelectComponent(Component);
-		if (IsCurrentElement(SelectedComponent.Get(), Element))
-		{
-			SelectedSubElement = Element;
-			SelectedSubElements = {Element};
-		}
+		if (!IsCurrentElement(SelectedComponent.Get(), Element)) return;
+		ModifySubElementSelection();
+		SelectionState->Component = Component;
+		SelectionState->Elements = {Element};
 	}
 
 	auto FLevelEditorContext::ToggleSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void
 	{
 		SelectComponent(Component);
 		if (!IsCurrentElement(SelectedComponent.Get(), Element)) return;
-		const auto It = std::ranges::find(SelectedSubElements, Element);
-		if (It == SelectedSubElements.end())
-		{
-			SelectedSubElements.push_back(Element);
-			SelectedSubElement = Element;
-		}
-		else
-		{
-			SelectedSubElements.erase(It);
-			SelectedSubElement = SelectedSubElements.empty() ? FEditorSubElementSelection{} : SelectedSubElements.back();
-		}
+		ModifySubElementSelection();
+		if (SelectionState->Component.Get() != Component) SelectionState->Elements.clear();
+		SelectionState->Component = Component;
+		auto& Elements = SelectionState->Elements;
+		const auto It = std::ranges::find(Elements, Element);
+		if (It == Elements.end()) Elements.push_back(Element);
+		else Elements.erase(It);
 	}
 
 	auto FLevelEditorContext::GetSelectedSubElement() const -> const FEditorSubElementSelection&
 	{
 		static const FEditorSubElementSelection Empty;
-		return IsCurrentElement(SelectedComponent.Get(), SelectedSubElement) ? SelectedSubElement : Empty;
+		const auto& Elements = GetSelectedSubElements();
+		return Elements.empty() ? Empty : Elements.back();
 	}
 
 	auto FLevelEditorContext::GetSelectedSubElements() const -> const std::vector<FEditorSubElementSelection>&
 	{
 		static const std::vector<FEditorSubElementSelection> Empty;
-		return GetSelectedSubElement().IsValid() ? SelectedSubElements : Empty;
+		if (!SelectionState || SelectionState->Component.Get() != SelectedComponent.Get()) return Empty;
+		auto& Elements = SelectionState->Elements;
+		std::erase_if(Elements, [this](const auto& Element) { return !IsCurrentElement(SelectedComponent.Get(), Element); });
+		return Elements;
 	}
 
 	auto FLevelEditorContext::IsSubElementSelected(const FEditorSubElementSelection& Element) const -> bool

@@ -115,7 +115,7 @@ TEST(FSplineComponentVisualizerTests, PreviewsRuntimeAttributeCurvesAcrossTheClo
 	Spline->SetSplinePoints({First, Middle, Last});
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(11.0));
 
-	const std::array Selection{FEditorSubElementSelection{EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()}};
+	const std::array Selection{FEditorSubElementSelection{EEditorSubElementKind::Point, 0}};
 	FSceneView View;
 	FEditorVisualizationCollector Collector;
 	CreateSplineComponentVisualizer()->DrawVisualization(Spline, {
@@ -178,7 +178,7 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	Context.SelectActor(Actor);
 	Context.SelectComponent(Spline);
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(3.0));
-	Context.SelectSubElement(Spline, {Durin::LevelEditor::EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {Durin::LevelEditor::EEditorSubElementKind::Point, 0});
 	ASSERT_EQ(Context.GetSelectedSubElements().size(), 1u);
 	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Context);
 	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
@@ -331,7 +331,7 @@ TEST(FSplineViewportAuthoringTests, AppendContinuesTheTailWithoutAFullLengthJump
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemainsTransactional)
+TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRedo)
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
@@ -343,9 +343,10 @@ TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemains
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
 	Spline->AddSplinePoint(Durin::FSplinePoint({200.0, 0.0, 0.0}));
-	auto PointElement = [Spline](int32 Index) {
+	Spline->AddSplinePoint(Durin::FSplinePoint({300.0, 0.0, 0.0}));
+	auto PointElement = [](int32 Index) {
 		return Durin::LevelEditor::FEditorSubElementSelection{
-			Durin::LevelEditor::EEditorSubElementKind::Point, Index, Spline->GetSplineTopologyRevision()};
+			Durin::LevelEditor::EEditorSubElementKind::Point, Index};
 	};
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Context.Synchronize(World);
@@ -358,13 +359,11 @@ TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemains
 	Point.Position.y = 6.0;
 	ASSERT_TRUE(Spline->SetSplinePoint(0, Point));
 	EXPECT_EQ(Context.GetSelectedSubElements().size(), 2u);
-	const auto Stale = PointElement(0);
 	ASSERT_TRUE(Spline->MoveSplinePoint(0, 2));
-	EXPECT_TRUE(Context.GetSelectedSubElements().empty());
-	Context.SelectSubElement(Spline, Stale);
-	EXPECT_TRUE(Context.GetSelectedSubElements().empty());
-	Context.SelectSubElement(Spline, PointElement(0));
-	Context.ToggleSubElement(Spline, PointElement(1));
+	EXPECT_EQ(Context.GetSelectedSubElements().size(), 2u);
+	Context.SelectSubElement(Spline, PointElement(3));
+	Context.ToggleSubElement(Spline, PointElement(2));
+	const auto BeforeSelection = Context.GetSelectedSubElements();
 	const auto OrderedPoints = Spline->GetSplinePoints();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
@@ -382,24 +381,58 @@ TEST(FSplineViewportAuthoringTests, TopologyClearsIndexSelectionAndDeleteRemains
 	ASSERT_TRUE(Client.CalcSceneView(800, 600, View));
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
 	Input.bDelete = true;
-	const auto BeforeRevision = Spline->GetSplineTopologyRevision();
 	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
-	EXPECT_EQ(Spline->GetNumSplinePoints(), 1u);
+	EXPECT_EQ(Spline->GetNumSplinePoints(), 2u);
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	const auto* Delete = Transactions->GetTransaction(0);
 	ASSERT_NE(Delete, nullptr);
-	EXPECT_EQ(Delete->GetRecordCount(), 1u);
+	EXPECT_EQ(Delete->GetRecordCount(), 2u);
 	EXPECT_TRUE(Delete->ContainsObject(Spline));
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(1)});
 	const auto DeletedPoints = Spline->GetSplinePoints();
+	Context.ToggleSubElement(Spline, PointElement(0));
+	Manager.Tick(Context, Client, View, Input, Transactions.Get());
+	EXPECT_EQ(Spline->GetSplinePoints(), DeletedPoints);
+	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
+	Context.ToggleSubElement(Spline, PointElement(0));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Spline->GetNumSplinePoints(), 3u);
+	EXPECT_EQ(Spline->GetNumSplinePoints(), 4u);
 	EXPECT_EQ(Spline->GetSplinePoints(), OrderedPoints);
-	EXPECT_TRUE(Context.GetSelectedSubElements().empty());
-	EXPECT_FALSE(Targets.Targets[0]->IsValid());
-	EXPECT_GT(Spline->GetSplineTopologyRevision(), BeforeRevision);
+	EXPECT_EQ(Context.GetSelectedSubElements(), BeforeSelection);
+	EXPECT_EQ(Context.GetSelectedSubElement(), BeforeSelection.back());
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), DeletedPoints);
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(1)});
 	ASSERT_TRUE(Transactions->Undo());
+
+	ASSERT_TRUE(Durin::LevelEditor::InsertSplinePointOnSegment(Context, *Spline, 0, 0.5, true));
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(1)});
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Spline->GetSplinePoints(), OrderedPoints);
+	EXPECT_EQ(Context.GetSelectedSubElements(), BeforeSelection);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(1)});
+	ASSERT_TRUE(Transactions->Undo());
+
+	Input = {};
+	Input.bAppend = true;
+	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(4)});
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Context.GetSelectedSubElements(), BeforeSelection);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Context.GetSelectedSubElements(), std::vector{PointElement(4)});
+
+	ASSERT_TRUE(Transactions->Undo());
+	Input = {};
+	Input.bDuplicate = true;
+	ASSERT_TRUE(Manager.Tick(Context, Client, View, Input, Transactions.Get()));
+	const std::vector Duplicates{PointElement(5), PointElement(3)};
+	EXPECT_EQ(Context.GetSelectedSubElements(), Duplicates);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Context.GetSelectedSubElements(), BeforeSelection);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Context.GetSelectedSubElements(), Duplicates);
 
 	Context.SelectSubElement(Spline, PointElement(0));
 	Input = {};
@@ -444,7 +477,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	FLevelEditorContext Context;
 	Context.Synchronize(World);
 	Context.SelectActor(Actor);
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0});
 	const auto Handle = RegisterSplineViewportEditMode();
 	ASSERT_TRUE(Handle);
 	FScopedSelectModeRegistration SelectRegistration;
@@ -456,7 +489,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	InitialPoint.LeaveTangent = FVectorConstants::Right * 2.0;
 	ASSERT_TRUE(Spline->SetSplinePoint(0, InitialPoint));
 	EXPECT_EQ(Spline->GetSplinePoint(0)->ArriveTangent, InitialPoint.ArriveTangent);
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::LeaveTangent, 0, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::LeaveTangent, 0});
 	const auto Handles = Manager.GetActiveMode()->GetGizmoTargets(Context);
 	ASSERT_EQ(Handles.Targets.size(), 1u);
 	const auto InitialHandle = Handles.Targets.front()->GetTransform();
@@ -515,9 +548,9 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		Spline->SetFlags(EObjectFlags::Transactional);
 	}
 
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0});
 	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
-	Context.SelectSubElement(Second, {EEditorSubElementKind::Point, 0, Second->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Second, {EEditorSubElementKind::Point, 0});
 	const auto SecondTargets = Manager.GetActiveMode()->GetGizmoTargets(Context);
 	ASSERT_EQ(SecondTargets.Targets.size(), 1u);
 	Targets.Targets.push_back(SecondTargets.Targets.front());
@@ -547,8 +580,8 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		EXPECT_NE(Second->GetSplinePoint(0)->Position, SecondStart);
 	};
 	uint32 Notifications = 0;
-	const auto FirstListener = Spline->AddSplineMutationListener([&](uint64, ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
-	const auto SecondListener = Second->AddSplineMutationListener([&](uint64, ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
+	const auto FirstListener = Spline->AddSplineMutationListener([&](ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
+	const auto SecondListener = Second->AddSplineMutationListener([&](ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
 	const bool bMoved = Gizmo.Update(Targets, View, Input, Transactions.Get());
 	Spline->RemoveSplineMutationListener(FirstListener);
 	Second->RemoveSplineMutationListener(SecondListener);
@@ -628,7 +661,7 @@ TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
 	FLevelEditorContext Context;
 	Context.Synchronize(World);
 	Context.SelectActor(Actor);
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0});
 	auto IsPendingSave = [&] { return std::ranges::contains(FEditorFileUtils::GetDirtyPackages(true, false), Package); };
 	EXPECT_FALSE(IsPendingSave());
 	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualBroken));
@@ -668,9 +701,8 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	FLevelEditorContext Context;
 	Context.Synchronize(World);
 	Context.SelectActor(Actor);
-	const auto Topology = Spline->GetSplineTopologyRevision();
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0, Topology});
-	Context.ToggleSubElement(Spline, {EEditorSubElementKind::Point, 1, Topology});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0});
+	Context.ToggleSubElement(Spline, {EEditorSubElementKind::Point, 1});
 	Tests::FTestEditorTransactorOwner History;
 	FLevelEditorViewportClient Client;
 	FSceneView View;
@@ -723,7 +755,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	auto LegacyAligned = *Spline->GetSplinePoint(1);
 	LegacyAligned.ArriveTangent = FVector3(0.0, 3.0, 0.0);
 	ASSERT_TRUE(Spline->SetSplinePoint(1, LegacyAligned));
-	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 1, Spline->GetSplineTopologyRevision()});
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 1});
 	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualAligned));
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
 	ASSERT_EQ(History->GetQueueLength(), 2u);
@@ -810,7 +842,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			const auto Before = ReadEditedPoints();
 			const auto BeforeCurve = Spline->GetSplinePoints();
 			const auto Unselected = *Spline->GetSplinePoint(static_cast<uint32>(Count - 1));
-			const auto Topology = Spline->GetSplineTopologyRevision();
 			auto& Gizmo = Client.GetTransformGizmo();
 			Tests::FTestEditorTransactorOwner Transactions;
 			FLevelEditorViewportInput Input;
@@ -822,8 +853,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				DSplineComponent& Spline;
 				uint64 Id;
 				~FMutationSubscription() { Spline.RemoveSplineMutationListener(Id); }
-			} Subscription{*Spline, Spline->AddSplineMutationListener([&](uint64 Revision, ESplineChangeFlags Flags, auto Evaluation) {
-				EXPECT_EQ(Revision, Spline->GetSplineRevision());
+			} Subscription{*Spline, Spline->AddSplineMutationListener([&](ESplineChangeFlags Flags, auto Evaluation) {
 				EXPECT_EQ(Evaluation, Spline->GetEvaluationData());
 				EXPECT_TRUE(EnumHasAnyFlags(Flags, ESplineChangeFlags::Geometry));
 				bRecordingAtLastMutation = GUndo && GUndo->GetContext().OperationId != 0;
@@ -833,10 +863,9 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 					EXPECT_EQ(Spline->GetLocationAtSplineInputKey(Point.InputKey), Point.Position);
 			})};
 			auto Drag = [&] {
-				const auto CurrentTopology = Spline->GetSplineTopologyRevision();
-				Context.SelectSubElement(Spline, {Kind, static_cast<int32>(First), CurrentTopology});
+				Context.SelectSubElement(Spline, {Kind, static_cast<int32>(First)});
 				for (uint32 Index = 1; Index < EditedPoints; ++Index)
-					Context.ToggleSubElement(Spline, {Kind, static_cast<int32>(First + Index), CurrentTopology});
+					Context.ToggleSubElement(Spline, {Kind, static_cast<int32>(First + Index)});
 				const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(Context);
 				ASSERT_EQ(Targets.Targets.size(), EditedPoints);
 				const auto ActiveIndex = Transactions->GetQueueLength() - Transactions->GetUndoCount();
@@ -953,7 +982,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			EXPECT_EQ(Spline->GetSplinePoints(), ReleasedCurve);
 			EXPECT_EQ(ReadEditedPoints(), Released);
 			EXPECT_EQ(*Spline->GetSplinePoint(static_cast<uint32>(Count - 1)), Unselected);
-			EXPECT_GT(Spline->GetSplineTopologyRevision(), Topology);
 			if (Count == 8 && EditedPoints == 1)
 			{
 				const auto OriginalComponentLocation = Spline->GetRelativeLocation();
@@ -1008,16 +1036,18 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			}
 			if (CaseIndex == 0 && Count == 8)
 			{
+				const auto CurveBeforeDrag = Spline->GetSplinePoints();
 				Drag();
 				ASSERT_TRUE(Gizmo.IsDragging());
+				const auto SelectionBeforeCancel = Context.GetSelectedSubElements();
 				auto ExternalCurve = Spline->GetSplinePoints();
 				std::swap(ExternalCurve[0].Position, ExternalCurve[1].Position);
 				ASSERT_TRUE(Spline->SetSplinePoints(ExternalCurve));
 				Input.bCancel = true;
 				ASSERT_TRUE(Manager.GetActiveMode()->Tick(Context, Client, View, Input, Transactions.Get()));
 				EXPECT_FALSE(Gizmo.IsDragging());
-				EXPECT_TRUE(Context.GetSelectedSubElements().empty());
-				EXPECT_EQ(Spline->GetSplinePoints(), ExternalCurve);
+				EXPECT_EQ(Context.GetSelectedSubElements(), SelectionBeforeCancel);
+				EXPECT_EQ(Spline->GetSplinePoints(), CurveBeforeDrag);
 			}
 		}
 	}
@@ -1054,7 +1084,7 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	Context.SelectActor(Actor);
 	Context.SelectComponent(Spline);
 	Context.SelectSubElement(Spline,
-		{Durin::LevelEditor::EEditorSubElementKind::Point, 1, Spline->GetSplineTopologyRevision()});
+		{Durin::LevelEditor::EEditorSubElementKind::Point, 1});
 	const auto Handle = Durin::LevelEditor::RegisterSplineViewportEditMode();
 	ASSERT_TRUE(Handle);
 	FScopedSelectModeRegistration SelectRegistration;

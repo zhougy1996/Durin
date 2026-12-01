@@ -18,7 +18,6 @@ namespace Durin::LevelEditor
 	{
 		EEditorSubElementKind Kind = EEditorSubElementKind::None;
 		int32 Index = INDEX_NONE;
-		uint64 TopologyRevision = 0;
 
 		auto IsValid() const -> bool { return Kind != EEditorSubElementKind::None && Index >= 0; }
 		auto operator==(const FEditorSubElementSelection&) const -> bool = default;

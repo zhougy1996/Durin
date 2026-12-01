@@ -54,13 +54,14 @@ modes read and update the same state.
 
 A selected component must belong to the primary selected Actor. A sub-element
 must belong to that component and is identified by a typed handle containing an
-element kind, index, and topology revision. Current kinds are point, segment,
+element kind and index. Current kinds are point, segment,
 arrive tangent, and leave tangent.
 
 Changing world or level clears the entire selection. Actor changes and
 component invalidation clear descendants. Component changes clear sub-elements.
-Spline topology changes invalidate the selected indices and cached hit
-targets. Panels share the context's selection.
+Spline selection uses the current point or segment indices. Out-of-range
+entries are discarded. Point insertion and deletion record the ordered selection
+in the same transaction as the spline. Panels share the context's selection.
 
 Native-construction `Generated` components remain visible in the Details
 component tree for diagnostics, but the tree labels them read-only and disables
@@ -292,14 +293,12 @@ whose values remain unrestored after replay. Bindings compare the current author
 Aligned spline tangent handles include the opposite tangent in that comparison.
 The gesture also restores history-free previews and surviving targets when its
 recording was lost or its bindings became invalid. The fallback waits for
-any other recorder to release `GUndo` before writing initial values. The Spline mode rebinds the
-current selection after Escape when component replay refreshes its topology
-revision.
+any other recorder to release `GUndo` before writing initial values.
 
 The Actor adapter preserves translation, rotation, scale, shared-pivot,
 hierarchy filtering, local/world axes, snapping, Undo/Redo, and dirty-state
 behavior. Spline adapters convert between component-local and world coordinates
-and resolve live edits by index in the current topology. An external topology edit expires the spline command. Other live records in the same gesture still replay. A tangent selection exposes one
+and resolve live edits by index in the current topology. A tangent selection exposes one
 translation target. A point multi-selection exposes one translation, rotation,
 and scale target per selected point. The selected-point overlay samples the
 runtime transform on incident segments and draws Up and Right lines outside the

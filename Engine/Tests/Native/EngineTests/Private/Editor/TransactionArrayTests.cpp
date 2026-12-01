@@ -41,7 +41,6 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 		const auto Before = *Spline->GetSplinePoint(Index);
 		auto After = Before;
 		After.Position.y = 4;
-		const auto TopologyRevision = Spline->GetSplineTopologyRevision();
 		{
 			Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Move a spline point"});
 			ASSERT_TRUE(Spline->Modify(false));
@@ -64,7 +63,6 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 			EXPECT_EQ(Spline->GetLocationAtSplineInputKey(After.InputKey, ESplineCoordinateSpace::Local), After.Position);
 		}
 		EXPECT_EQ(Spline->GetNumSplinePoints(), Count);
-		EXPECT_GT(Spline->GetSplineTopologyRevision(), TopologyRevision);
 	}
 }
 
@@ -107,10 +105,8 @@ TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOr
 			EXPECT_EQ(Entry->GetRecordCount(), 1u);
 			EXPECT_TRUE(Entry->ContainsObject(Spline.Get()));
 			const auto UndoSize = Buffer->GetUndoSize();
-			const auto Topology = Spline->GetSplineTopologyRevision();
 			ASSERT_TRUE(Buffer->Undo());
 			EXPECT_EQ(Spline->GetSplinePoints(), Before);
-			EXPECT_GT(Spline->GetSplineTopologyRevision(), Topology);
 			EXPECT_EQ(Spline->GetEvaluationData()->GetNumSegments(), Spline->GetNumSplineSegments());
 			EXPECT_FALSE(Buffer->CanUndo());
 			const auto RedoSize = Buffer->GetUndoSize();

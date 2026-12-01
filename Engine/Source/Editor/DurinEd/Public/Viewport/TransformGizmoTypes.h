@@ -41,7 +41,6 @@ namespace Durin::LevelEditor
 		const void* Object;
 		int32 ElementIndex = INDEX_NONE;
 		uint8 ElementKind = 0;
-		uint64 TopologyRevision = 0;
 		uint8 ElementMode = 0;
 		auto operator==(const FTransformGizmoTargetIdentity&) const -> bool = default;
 	};

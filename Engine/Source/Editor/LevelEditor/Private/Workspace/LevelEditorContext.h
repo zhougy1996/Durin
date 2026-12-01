@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DObject/ObjectPtr.h"
+#include "DObject/StrongObjectPtr.h"
 #include "LevelEditorSelection.h"
 #include "Tools/EditorScriptCall.h"
 
@@ -16,6 +17,7 @@ namespace Durin
 {
 	class AActor;
 	class DActorComponent;
+	class DLevelEditorSelectionState;
 	class DWorld;
 	class DLevel;
 	class DPackage;
@@ -58,7 +60,8 @@ namespace Durin::LevelEditor
 		auto GetSelectedComponent() const -> DActorComponent* { return SelectedComponent.Get(); }
 		auto SelectSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
 		auto ToggleSubElement(DActorComponent* Component, const FEditorSubElementSelection& Element) -> void;
-		auto ClearSubElementSelection() -> void { SelectedSubElement = {}; SelectedSubElements.clear(); }
+		auto ModifySubElementSelection() -> void;
+		auto ClearSubElementSelection() -> void;
 		auto GetSelectedSubElement() const -> const FEditorSubElementSelection&;
 		auto GetSelectedSubElements() const -> const std::vector<FEditorSubElementSelection>&;
 		auto IsSubElementSelected(const FEditorSubElementSelection& Element) const -> bool;
@@ -70,7 +73,6 @@ namespace Durin::LevelEditor
 		TObjectPtr<AActor> PrimarySelectedActor;
 		TObjectPtr<AActor> SelectionAnchor;
 		TObjectPtr<DActorComponent> SelectedComponent;
-		FEditorSubElementSelection SelectedSubElement;
-		std::vector<FEditorSubElementSelection> SelectedSubElements;
+		TStrongObjectPtr<DLevelEditorSelectionState> SelectionState;
 	};
 } // namespace Durin::LevelEditor

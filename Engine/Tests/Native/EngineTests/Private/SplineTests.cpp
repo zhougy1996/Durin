@@ -361,18 +361,20 @@ TEST(FSplineCurveTests, ImmutableSnapshotSupportsConcurrentReads)
 	for (size_t Index = 1; Index < Readers.size(); ++Index) EXPECT_DOUBLE_EQ(Readers[Index].get(), Expected);
 }
 
-TEST(FSplineComponentTests, PublishesWorldSpaceSamplesAndRevisionFlags)
+TEST(FSplineComponentTests, PublishesWorldSpaceSamplesAndChangeFlags)
 {
 	InitializeDObjectSystem();
 	auto* Spline = Durin::NewObject<Durin::DSplineComponent>(Durin::GetTransientPackage(), "Spline");
-	const uint64 InitialRevision = Spline->GetSplineRevision();
+	int Notifications = 0;
+	const auto Listener = Spline->AddSplineMutationListener([&](auto, auto) { ++Notifications; });
 	Spline->SetSplinePoints({
 		MakePoint({0.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear),
 		MakePoint({10.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear),
 	});
-	EXPECT_EQ(Spline->GetSplineRevision(), InitialRevision + 1);
+	EXPECT_EQ(Notifications, 1);
 	Spline->SetSplinePoints(Spline->GetSplinePoints());
-	EXPECT_EQ(Spline->GetSplineRevision(), InitialRevision + 1);
+	EXPECT_EQ(Notifications, 1);
+	Spline->RemoveSplineMutationListener(Listener);
 	EXPECT_TRUE(Durin::EnumHasAllFlags(Spline->GetLastSplineChangeFlags(),
 		Durin::ESplineChangeFlags::Topology | Durin::ESplineChangeFlags::Geometry | Durin::ESplineChangeFlags::Build));
 
@@ -416,10 +418,8 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 	ASSERT_FALSE(Package->IsDirty());
 	const auto Before = Spline->GetSplinePoints();
 	const auto Evaluation = Spline->GetEvaluationData();
-	const uint64 Revision = Spline->GetSplineRevision();
-	const uint64 Topology = Spline->GetSplineTopologyRevision();
 	int Notifications = 0;
-	const auto Listener = Spline->AddSplineMutationListener([&](auto, auto, auto) { ++Notifications; });
+	const auto Listener = Spline->AddSplineMutationListener([&](auto, auto) { ++Notifications; });
 
 	Tests::FTestEditorTransactorOwner Transactions;
 	{
@@ -444,8 +444,6 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 	EXPECT_TRUE(Spline->IsClosedLoop());
 	EXPECT_DOUBLE_EQ(Spline->GetSplineCurve().GetLoopKey(), 9.0);
 	EXPECT_EQ(Spline->GetEvaluationData(), Evaluation);
-	EXPECT_EQ(Spline->GetSplineRevision(), Revision);
-	EXPECT_EQ(Spline->GetSplineTopologyRevision(), Topology);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_EQ(Notifications, 0);
 
@@ -455,7 +453,6 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 		ASSERT_TRUE(Spline->SetSplinePoints({Start, FSplinePoint({6.0, 0.0, 0.0}), End}, 11.0));
 	}
 	EXPECT_TRUE(Package->IsDirty());
-	EXPECT_EQ(Spline->GetSplineRevision(), Revision + 1);
 	EXPECT_EQ(Notifications, 1);
 	EXPECT_DOUBLE_EQ(Spline->GetSplinePoint(1)->InputKey, 3.5);
 	EXPECT_DOUBLE_EQ(Spline->GetSplineCurve().GetLoopKey(), 11.0);
@@ -526,8 +523,8 @@ TEST(FSplineEditingTests, ReplayPublishesEachSplineOnceAfterBothCurvesAreRestore
 		ExpectVectorNear(Published.GetLocationAtDistanceAlongSpline(0), Expected);
 	};
 	int FirstCount = 0, SecondCount = 0;
-	const auto FirstListener = First->AddSplineMutationListener([&](auto, auto, auto) { ++FirstCount; Observe(*First); });
-	const auto SecondListener = Second->AddSplineMutationListener([&](auto, auto, auto) { ++SecondCount; Observe(*Second); });
+	const auto FirstListener = First->AddSplineMutationListener([&](auto, auto) { ++FirstCount; Observe(*First); });
+	const auto SecondListener = Second->AddSplineMutationListener([&](auto, auto) { ++SecondCount; Observe(*Second); });
 	EXPECT_TRUE(History->Undo());
 	EXPECT_EQ(FirstCount, 1);
 	EXPECT_EQ(SecondCount, 1);
@@ -615,13 +612,11 @@ TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePat
 			}, bContinuous);
 	};
 
-	const uint64 TopologyRevision = Spline->GetSplineTopologyRevision();
 	ASSERT_TRUE(SubmitPosition({20.0, 0.0, 0.0}, true));
 	ASSERT_TRUE(SubmitPosition({30.0, 0.0, 0.0}, true));
 	View.FinishActiveEdit(&Context, false);
 	EXPECT_TRUE(Error.empty());
 	EXPECT_NEAR(Spline->GetLocalSplineLength(), 30.0, 1.e-8);
-	EXPECT_EQ(Spline->GetSplineTopologyRevision(), TopologyRevision);
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Spline->GetSplinePoint(1)->Position, {10.0, 0.0, 0.0});
 	EXPECT_NEAR(Spline->GetLocalSplineLength(), 10.0, 1.e-8);
@@ -648,10 +643,8 @@ TEST(FSplineEditingTests, StructuralUndoAndRedoRestoreOrderAndInvalidateOldIndic
 		ASSERT_TRUE(Spline->MoveSplinePoint(0, 1));
 	}
 	const auto After = Spline->GetSplinePoints();
-	const uint64 Topology = Spline->GetSplineTopologyRevision();
 	EXPECT_EQ(Buffer->GetTransaction(0)->GetRecordCount(), 1u);
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Spline->GetSplinePoints(), Before);
-	EXPECT_GT(Spline->GetSplineTopologyRevision(), Topology);
 	EXPECT_EQ(Spline->GetEvaluationData()->GetNumSegments(), Spline->GetNumSplineSegments());
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Spline->GetSplinePoints(), After);
 	EXPECT_EQ(Spline->GetEvaluationData()->GetNumSegments(), Spline->GetNumSplineSegments());

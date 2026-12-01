@@ -49,7 +49,7 @@ Modules: Engine, LevelEditor
 - `DSplineComponent` publishes immutable `FSplineEvaluationData` on the
   owning game/editor thread. Readers take one shared snapshot. Batch edits
   publish once. Mutations, load, duplication, and history replay rebuild
-  derived state and advance the revision. Listeners receive the published
+  derived state. Listeners receive the published
   snapshot and change flags. Callbacks may unsubscribe during publication and
   must avoid reentrant spline mutation.
 
@@ -57,8 +57,10 @@ Modules: Engine, LevelEditor
 
 The viewport and Details edit persistent points through the component mutation
 API and transactions. Selection and live transform targets address points by
-index and are invalidated by topology revisions. Insert and duplicate may
-select the newly created point, and undo and redo restore authored point order.
+index. Insert and append select the new point. Duplicate selects the copies.
+Delete selects the point before the lowest deleted index, or the new first point,
+and requires at least one point to survive. Undo and redo restore the curve and
+its ordered selection together, including the last selected element.
 The viewport and Details call `Modify()` before editing the spline. A drag or
 structural command records one component state per affected spline in one
 transaction. The state includes the point values, order, and loop settings.

@@ -379,8 +379,6 @@ namespace Durin
 		std::shared_ptr<const FSplineEvaluationData> PublishedEvaluation) -> void
 	{
 		std::atomic_store_explicit(&EvaluationData, PublishedEvaluation, std::memory_order_release);
-		++SplineRevision;
-		if (EnumHasAnyFlags(ChangeFlags, ESplineChangeFlags::Topology)) ++SplineTopologyRevision;
 		LastSplineChangeFlags = ChangeFlags;
 		bPublishingMutation = true;
 		std::vector<uint64> ListenerIds;
@@ -391,7 +389,7 @@ namespace Durin
 			const auto Found = std::ranges::find(MutationListeners, ListenerId,
 				[](const auto& Entry) { return Entry.first; });
 			if (Found != MutationListeners.end() && Found->second)
-				Found->second(SplineRevision, ChangeFlags, PublishedEvaluation);
+				Found->second(ChangeFlags, PublishedEvaluation);
 		}
 		bPublishingMutation = false;
 	}

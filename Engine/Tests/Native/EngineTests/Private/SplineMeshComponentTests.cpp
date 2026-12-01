@@ -1210,12 +1210,12 @@ TEST(FSplineComponentMutationTests, ListenerRemovalDuringPublicationIsSafe)
 	uint32 FirstCalls = 0;
 	uint32 RemovedCalls = 0;
 	uint64 RemovedId = 0;
-	Spline->AddSplineMutationListener([&](uint64, ESplineChangeFlags,
+	Spline->AddSplineMutationListener([&](ESplineChangeFlags,
 		std::shared_ptr<const FSplineEvaluationData>) {
 		++FirstCalls;
 		Spline->RemoveSplineMutationListener(RemovedId);
 	});
-	RemovedId = Spline->AddSplineMutationListener([&](uint64, ESplineChangeFlags,
+	RemovedId = Spline->AddSplineMutationListener([&](ESplineChangeFlags,
 		std::shared_ptr<const FSplineEvaluationData>) { ++RemovedCalls; });
 	Spline->AddSplinePoint(FSplinePoint({0.0, 0.0, 0.0}));
 	EXPECT_EQ(FirstCalls, 1u);
