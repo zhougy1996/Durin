@@ -547,6 +547,7 @@ namespace
 		ASSERT_TRUE(SavePackage(Target));
 		const auto FirstSave = Compile(false);
 		Check(FirstSave, DirectRows);
+
 		const auto Extra = NewObject<DObject>(Target, "Extra")->GetObjectPath();
 		ASSERT_TRUE(SavePackage(Target));
 		const auto NewDirect = Compile(false);
@@ -573,6 +574,23 @@ namespace
 			EXPECT_EQ(Actual, Expected);
 		}
 
+		// The same logical child now also has a physical directory from the File source.
+		std::filesystem::create_directories(Root / "SameDirectory" / "Child");
+		auto* FileSource = Data->GetActiveDataSource("File");
+		ASSERT_NE(FileSource, nullptr);
+		std::vector<FContentBrowserItem> Children;
+		Data->EnumerateItemsUnderPath(Directory, {}, [&](FContentBrowserItem&& Item) {
+			if (Item.GetVirtualPath() == Directory + "/Child") Children.push_back(std::move(Item));
+			return true;
+		});
+		ASSERT_EQ(Children.size(), 1u);
+		const auto& Contributions = Children.front().GetInternalItems();
+		ASSERT_EQ(Contributions.size(), 2u);
+		EXPECT_EQ(Contributions.front().GetItemKey(), Contributions.back().GetItemKey());
+		EXPECT_NE(Contributions.front().GetContributionKey(), Contributions.back().GetContributionKey());
+		for (auto* Owner : std::array<DContentBrowserDataSource*, 2>{Source, FileSource})
+			EXPECT_EQ(std::ranges::count_if(Contributions, [&](const auto& Item) { return Item.GetOwnerDataSource() == Owner; }), 1);
+
 		// Removing and restoring the target package preserves its siblings and retained filters.
 		const auto Exports = Target->GetTopLevelAssets();
 		const std::vector<DObject*> ToRemove(Exports.begin(), Exports.end());
@@ -585,6 +603,55 @@ namespace
 		DirectRows.push_back(NewObject<DObject>(Target, "Replacement")->GetObjectPath());
 		Check(Compile(false), DirectRows);
 		Check(NewDirect, NewRows);
+	}
+
+	TEST_F(FContentBrowserDataTests, CapturedAssetMetadataIsSharedByDefaultBinding)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/Bindings/Package", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Target = NewObject<DObject>(Package, "Target");
+		auto* Alias = NewObject<DAssetRedirector>(Package, "Alias");
+		Alias->SetDestinationObject(Target);
+		ASSERT_TRUE(SavePackage(Package));
+		auto* Source = Data->GetActiveDataSource("Asset");
+		ASSERT_NE(Source, nullptr);
+		FContentBrowserDataCompiledFilter Filter;
+		Source->CompileFilter("/ProviderTests/Bindings", {}, Filter);
+		const auto Items = Filter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		ASSERT_EQ(Items.size(), 2u);
+		std::vector<FContentBrowserItemData> Bound;
+		Source->EnumerateItemsUnderPath("/ProviderTests/Bindings", {}, [&](FContentBrowserItemData&& Item) {
+			Bound.push_back(std::move(Item));
+			return true;
+		});
+		ASSERT_EQ(Bound.size(), Items.size());
+		for (const auto& Description : Items)
+		{
+			const auto Found = std::ranges::find(Bound, Description.GetVirtualPath(), &FContentBrowserItemData::GetVirtualPath);
+			ASSERT_NE(Found, Bound.end());
+			EXPECT_EQ(Description.GetOwnerKey(), FObjectKey{});
+			EXPECT_EQ(Found->GetOwnerDataSource(), Source);
+			EXPECT_EQ(Found->GetPayload(), Description.GetPayload());
+			EXPECT_EQ(Found->GetItemName(), Description.GetItemName());
+			EXPECT_EQ(Found->GetDisplayName(), Description.GetDisplayName());
+			FTopLevelAssetPath Export;
+			ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Description.GetVirtualPath(), Export));
+			const auto Asset = FindAssetExact(Export);
+			ASSERT_TRUE(Asset);
+			ASSERT_TRUE(Asset.Package);
+			const FContentBrowserItem Item{.InternalItems = {*Found}};
+			EXPECT_EQ(TestPackagePath(Item), Path);
+			EXPECT_EQ(TestAssetClassName(Item), Asset->AssetClassName);
+			EXPECT_EQ(TestExtension(Item), ".dasset");
+			EXPECT_EQ(std::filesystem::path(TestPhysicalPath(Item)), std::filesystem::path(Asset.Package->PhysicalPath));
+			EXPECT_EQ(TestPackageFileSize(Item), Asset.Package->FileSize);
+			EXPECT_EQ(TestBulkFileSize(Item), Asset.Package->BulkSegmentExtent);
+			EXPECT_EQ(TestFileSize(Item), Asset.Package->FileSize + Asset.Package->BulkSegmentExtent);
+			EXPECT_EQ(TestLastWriteTime(Item), Asset.Package->LastWriteTime);
+			EXPECT_EQ(Item.IsRedirector(), Asset->IsRedirector());
+			EXPECT_EQ(TestRedirectDestination(Item).ToString(), Asset->RedirectDestination.ToString());
+		}
 	}
 
 	TEST_F(FContentBrowserDataTests, SamePathExportTracksPackageLoadAndUnloadInDirectory)
@@ -1245,6 +1312,63 @@ namespace
 		EXPECT_EQ(2, Probe->Copies);
 		Probe->Shutdown();
 	}
+	TEST_F(FContentBrowserDataTests, SingleItemScopeMatchesVirtualDirectoryBoundaries)
+	{
+		auto* Source = Data->GetActiveDataSource("Asset");
+		ASSERT_NE(Source, nullptr);
+		struct FCase { const char* Scope; const char* Path; bool Direct; bool Recursive; };
+		for (const FCase Case : {
+			FCase{"/", "/Root", true, true}, {"/", "/Root/Child", false, true}, {"/", "/", false, false},
+			{"/Game/", "/Game/Child/", true, true}, {"/Game", "/Game", false, false},
+			{"/Game", "/Game/Sub/A.A", false, true}, {"/Game", "/GameOther/A.A", false, false},
+			{"/Game", "/game/A.A", false, false}, {"/Game", "/Game/Sub/../A.A", true, true},
+			{"/Game", "/Game/../Else/A.A", false, false}, {"/Game/./", "/Game//A.A", true, true}})
+		{
+			SCOPED_TRACE(std::string(Case.Scope) + " -> " + Case.Path);
+			FContentBrowserItemData Item(*Source, EContentBrowserItemFlags::Type_File, Case.Path, "test", {}, {});
+			FContentBrowserDataCompiledFilter Filter;
+			Source->CompileFilter(Case.Scope, {}, Filter);
+			EXPECT_EQ(Source->DoesItemPassFilter(Item, Filter), Case.Direct);
+			Filter.Filter.bRecursive = true;
+			EXPECT_EQ(Source->DoesItemPassFilter(Item, Filter), Case.Recursive);
+		}
+	}
+
+	TEST_F(FContentBrowserDataTests, AssetDirectoryEnumerationUsesVirtualScopeAcrossNestedMounts)
+	{
+		const std::string Scope = "/ProviderTests/ScopeAliases";
+		const auto Nested = Root / "ScopeAliases" / "Nested";
+		std::filesystem::create_directories(Nested);
+		Testing::RegisterMountPointForTests("/ScopeAlias/", Nested.generic_string() + "/");
+		auto MakeAsset = [](const std::string& Name) {
+			FPackagePath Path;
+			EXPECT_TRUE(FPackagePath::TryCreate(Name, Path));
+			return NewObject<DObject>(CreatePackage(Path), "Asset")->GetObjectPath();
+		};
+		const auto Direct = MakeAsset(Scope + "/Direct");
+		const auto Child = MakeAsset(Scope + "/Child/Inside");
+		const auto Foreign = MakeAsset("/ScopeAlias/Outside");
+		auto* Source = Data->GetActiveDataSource("Asset");
+		ASSERT_NE(Source, nullptr);
+		FContentBrowserDataCompiledFilter Filter;
+		Source->CompileFilter(Scope, {.bRecursive = true}, Filter);
+		const auto PhysicalRows = Filter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		ASSERT_TRUE(std::ranges::any_of(PhysicalRows, [&](const auto& Row) { return Row.GetVirtualPath() == Foreign; }));
+		for (bool Recursive : {false, true})
+		{
+			std::vector<std::string> Rows;
+			Source->EnumerateItemsUnderPath(Scope, {.bRecursive = Recursive}, [&](FContentBrowserItemData&& Item) {
+				if (Item.GetItemType() == EContentBrowserItemFlags::Type_File) Rows.push_back(Item.GetVirtualPath());
+				return true;
+			});
+			std::vector<std::string> Expected{Direct};
+			if (Recursive) Expected.push_back(Child);
+			std::ranges::sort(Expected);
+			std::ranges::sort(Rows);
+			EXPECT_EQ(Rows, Expected);
+		}
+	}
+
 	TEST_F(FContentBrowserDataTests, RetainedNativeFiltersDistinguishCaptureFromLiveEnumeration)
 	{
 		const std::string Scope = "/ProviderTests/Visibility";

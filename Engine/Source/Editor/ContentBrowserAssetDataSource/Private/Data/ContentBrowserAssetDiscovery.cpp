@@ -11,7 +11,8 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 {
 	struct FContentBrowserPackageItems
 	{
-		std::vector<FContentBrowserNativeItem> Items;
+		std::filesystem::path PhysicalDirectory;
+		std::vector<FContentBrowserItemData> Items;
 	};
 	using ContentStorage::Filesystem::NormalizePath;
 	// Match the platform's lexical path comparison while retaining the display spelling.
@@ -70,19 +71,18 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 	}
 	auto FContentBrowserAssetCatalog::SetPackage(const FPackagePath& Path, FContentBrowserPackageItems Items) -> void
 	{
-		const auto Physical = std::filesystem::path(Items.Items.front().PhysicalPath).parent_path();
 		const auto Previous = Packages.find(Path);
-		if (Previous != Packages.end() && std::filesystem::path(Previous->second->Items.front().PhysicalPath).parent_path() != Physical)
+		if (Previous != Packages.end() && Previous->second->PhysicalDirectory != Items.PhysicalDirectory)
 			RemovePackage(Path);
 		auto Rows = std::make_shared<const FContentBrowserPackageItems>(std::move(Items));
-		UpdateDirectory(Roots, Physical, Physical.begin(), {}, Path, Rows);
+		UpdateDirectory(Roots, Rows->PhysicalDirectory, Rows->PhysicalDirectory.begin(), {}, Path, Rows);
 		Packages.insert_or_assign(Path, std::move(Rows));
 	}
 	auto FContentBrowserAssetCatalog::RemovePackage(const FPackagePath& Path) -> void
 	{
 		const auto Package = Packages.find(Path);
 		if (Package == Packages.end()) return;
-		const auto Physical = std::filesystem::path(Package->second->Items.front().PhysicalPath).parent_path();
+		const auto& Physical = Package->second->PhysicalDirectory;
 		UpdateDirectory(Roots, Physical, Physical.begin(), {}, Path, {});
 		Packages.erase(Package);
 	}
@@ -100,23 +100,26 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			const auto Resolved = FMountPaths::ResolveAssetPath(PackagePath.GetView());
 			if (!Disk && !Resolved)
 				continue;
-			FContentBrowserNativeItem Item{
-				.Kind = Asset.IsRedirector() ? EContentBrowserItemKind::Redirector : EContentBrowserItemKind::Asset,
-				.Name = Source ? Source->GetAssetDisplayName(Path) : std::string(PackageAssetCounts.at(PackagePath) > 1 ? Path.GetAssetName() : PackagePath.GetPackageName()),
-				.VirtualPath = Path.ToString(),
-				.PackagePath = PackagePath,
-				.PhysicalPath = NormalizePath(Disk ? Disk->PhysicalPath : Resolved->PhysicalPath.generic_string() + ".dasset"),
-				.AssetClassName = Asset.AssetClassName,
-				.Extension = ".dasset",
-				.RedirectDestination = Asset.RedirectDestination};
+			auto Payload = std::make_shared<FContentBrowserAssetFileItemDataPayload>();
+			Payload->Location.PhysicalPath = NormalizePath(Disk ? Disk->PhysicalPath : Resolved->PhysicalPath.generic_string() + ".dasset");
+			Payload->AssetPath = Path;
+			Payload->PackagePath = PackagePath;
+			Payload->AssetClassName = Asset.AssetClassName;
+			Payload->Extension = ".dasset";
+			Payload->RedirectDestination = Asset.RedirectDestination;
+			Payload->bRedirector = Asset.IsRedirector();
 			if (Disk)
 			{
-				Item.PackageFileSize = Disk->FileSize;
-				Item.BulkFileSize = Disk->BulkSegmentExtent;
-				Item.FileSize = Item.PackageFileSize + Item.BulkFileSize;
-				Item.LastWriteTime = Disk->LastWriteTime;
+				Payload->PackageFileSize = Disk->FileSize;
+				Payload->BulkFileSize = Disk->BulkSegmentExtent;
+				Payload->FileSize = Payload->PackageFileSize + Payload->BulkFileSize;
+				Payload->LastWriteTime = Disk->LastWriteTime;
 			}
-			Groups[PackagePath].Items.push_back(std::move(Item));
+			auto& Group = Groups[PackagePath];
+			if (Group.Items.empty()) Group.PhysicalDirectory = std::filesystem::path(Payload->Location.PhysicalPath).parent_path();
+			auto Name = Source ? Source->GetAssetDisplayName(Path) : std::string(PackageAssetCounts.at(PackagePath) > 1 ? Path.GetAssetName() : PackagePath.GetPackageName());
+			Group.Items.emplace_back(EContentBrowserItemFlags::Type_File | EContentBrowserItemFlags::Category_Asset,
+									 Path.ToString(), std::move(Name), std::string{}, std::move(Payload));
 		}
 		for (const auto& Path : Changed)
 			if (!Groups.contains(Path)) Result.RemovePackage(Path);
@@ -163,7 +166,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 					for (const auto& Item : Package->Items)
 					{
 						if (Cancellation.IsCanceled()) return Result;
-						Result.Items.push_back(MakeNativeItemDescription(Item));
+						Result.Items.push_back(Item);
 					}
 				}
 				for (const auto& [Name, Child] : Node->Children)

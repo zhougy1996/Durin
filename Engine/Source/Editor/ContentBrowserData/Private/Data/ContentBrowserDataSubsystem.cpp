@@ -1,4 +1,5 @@
 #include "ContentBrowserDataSubsystem.h"
+#include "Data/ContentBrowserItemMerger.h"
 #include "Data/ContentBrowserSaveDispatch.h"
 #include "Data/ContentBrowserTransferDispatch.h"
 #include "Data/ContentBrowserDeleteDispatch.h"
@@ -122,25 +123,6 @@ namespace Durin
 		if (!OwnsSource(Update.GetItemData().GetOwnerDataSource())) return;
 		PendingUpdates.push_back(std::move(Update));
 	}
-	auto DContentBrowserDataSubsystem::MergeItem(std::vector<FContentBrowserItem>& Items, FContentBrowserItem Item) -> void
-	{
-		auto Folder = Item.IsFolder()
-						  ? std::ranges::find_if(Items,
-												 [&](const auto& Existing)
-												 {
-													 return Item.GetItemKey().IsValid() && Existing.GetItemKey() == Item.GetItemKey();
-												 })
-						  : Items.end();
-		if (Folder == Items.end())
-			Items.push_back(std::move(Item));
-		else
-		{
-			for (auto& Data : Item.InternalItems)
-				if (std::ranges::none_of(Folder->InternalItems, [&](const auto& Existing) { return Existing.GetContributionKey() == Data.GetContributionKey(); }))
-					Folder->InternalItems.push_back(std::move(Data));
-		}
-	}
-
 	auto DContentBrowserDataSubsystem::CompileFilter(std::string_view Path, const FContentBrowserDataFilter& Filter,
 													 FContentBrowserDataCompiledFilter& Out) -> void
 	{
@@ -176,6 +158,7 @@ namespace Durin
 		RefreshSources();
 		const auto Sources = Active;
 		std::vector<FContentBrowserItem> Items;
+		ContentBrowser::Private::FContentBrowserItemMerger Merger(Items);
 		for (const auto& Source : Sources)
 		{
 			if (!OwnsSource(Source.Get()))
@@ -186,7 +169,7 @@ namespace Durin
 				if (Item.GetOwnerDataSource() != Source.Get()) return true;
 				auto Data = Source->BindItemData(Item, Host);
 				if (Data.GetOwnerDataSource() == Source.Get() && OwnsSource(Source.Get()))
-					MergeItem(Items, FContentBrowserItem{.InternalItems = {std::move(Data)}});
+					Merger.MergeItem(FContentBrowserItem{.InternalItems = {std::move(Data)}});
 				return true;
 			});
 		}

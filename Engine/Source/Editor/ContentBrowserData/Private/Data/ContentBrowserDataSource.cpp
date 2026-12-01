@@ -82,13 +82,42 @@ namespace Durin
 	}
 	auto DContentBrowserDataSource::CompileFilter(std::string_view Path, const FContentBrowserDataFilter& Filter, FContentBrowserDataCompiledFilter& Out) const -> void { Out.Path = std::string(Path); Out.Filter = Filter; Out.CompiledFilters[this] = {}; }
 	auto DContentBrowserDataSource::EnumerateItemsMatchingFilter(const FContentBrowserDataCompiledFilter&, const std::function<bool(FContentBrowserItemData&&)>&) -> void {}
+	namespace
+	{
+		// Ordinary slash-delimited virtual paths need no filesystem normalization.
+		auto IsSimpleVirtualPath(std::string_view Path) -> bool
+		{
+			return Path.starts_with('/') && Path.find("//") == std::string_view::npos && Path.find("/.") == std::string_view::npos
+				&& Path.find('\\') == std::string_view::npos;
+		}
+
+		auto MatchesVirtualScope(std::string_view Scope, std::string_view Path, bool Recursive) -> bool
+		{
+			if (IsSimpleVirtualPath(Scope) && IsSimpleVirtualPath(Path))
+			{
+				if (Scope.size() > 1 && Scope.ends_with('/')) Scope.remove_suffix(1);
+				if (Path.size() > 1 && Path.ends_with('/')) Path.remove_suffix(1);
+				if (!Path.starts_with(Scope)) return false;
+				Path.remove_prefix(Scope.size());
+				if (Scope != "/")
+				{
+					if (!Path.starts_with('/')) return false;
+					Path.remove_prefix(1);
+				}
+				return !Path.empty() && (Recursive || Path.find('/') == std::string_view::npos);
+			}
+
+			const auto NormalizedScope = FContentBrowserItemDataKey(EContentBrowserItemFlags::Type_Folder, Scope).GetVirtualPath();
+			const auto NormalizedPath = FContentBrowserItemDataKey(EContentBrowserItemFlags::Type_File, Path).GetVirtualPath();
+			if (NormalizedScope.empty() || NormalizedPath == NormalizedScope ||
+				!NormalizedPath.starts_with(NormalizedScope == "/" ? NormalizedScope : NormalizedScope + "/")) return false;
+			return Recursive || std::filesystem::path(NormalizedPath).parent_path().generic_string() == NormalizedScope;
+		}
+	}
 	auto DContentBrowserDataSource::DoesItemPassFilter(const FContentBrowserItemData& Item, const FContentBrowserDataCompiledFilter& Filter) const -> bool
 	{
 		if (!IsActive() || Item.GetOwnerDataSource() != this || !Filter.CompiledFilters.contains(this)) return false;
-		const auto Scope = FContentBrowserItemDataKey(EContentBrowserItemFlags::Type_Folder, Filter.Path).GetVirtualPath();
-		const auto Path = Item.GetItemDataKey().GetVirtualPath();
-		if (Scope.empty() || Path == Scope || !Path.starts_with(Scope == "/" ? Scope : Scope + "/")) return false;
-		if (!Filter.Filter.bRecursive && std::filesystem::path(Path).parent_path().generic_string() != Scope) return false;
+		if (!MatchesVirtualScope(Filter.Path, Item.GetVirtualPath(), Filter.Filter.bRecursive)) return false;
 		if (!Filter.Filter.Kind) return true;
 		const bool Folder = Item.GetItemType() == EContentBrowserItemFlags::Type_Folder;
 		const bool Asset = (static_cast<uint16>(Item.GetItemFlags()) & static_cast<uint16>(EContentBrowserItemFlags::Category_Asset)) != 0;

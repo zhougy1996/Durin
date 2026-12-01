@@ -51,7 +51,6 @@ namespace Durin
 		template<typename FEnumerate>
 		auto EnumerateSourceItems(FEnumerate&& Enumerate, const std::function<bool(ContentBrowser::FContentBrowserItem&&)>& Callback,
 								  const ContentBrowser::FContentBrowserOperationContext& Host) -> void;
-		CONTENTBROWSERDATA_API static auto MergeItem(std::vector<ContentBrowser::FContentBrowserItem>&, ContentBrowser::FContentBrowserItem) -> void;
 		friend class ContentBrowser::Private::FContentBrowserDataQuery;
 		FDelegateHandle SourceMembershipChanged, MountsChanged;
 		auto RefreshSources() -> void;

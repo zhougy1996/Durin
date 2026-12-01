@@ -1,4 +1,5 @@
 #include "ContentBrowserDataQuery.h"
+#include "Data/ContentBrowserItemMerger.h"
 #include "CoreGlobals.h"
 namespace Durin::ContentBrowser::Private
 {
@@ -140,6 +141,7 @@ namespace Durin::ContentBrowser::Private
 		if (Snapshot.Cancellation && Snapshot.Cancellation->IsCanceled()) { Result.bStale = true; return Result; }
 		Result.Diagnostics = std::move(Snapshot.Diagnostics);
 		Result.SuppressedDiagnosticCount = Snapshot.SuppressedDiagnosticCount;
+		FContentBrowserItemMerger Merger(Result.Items);
 		for (const auto& Contribution : Snapshot.Contributions)
 		{
 			auto* Source = Contribution.Source.Get();
@@ -157,7 +159,7 @@ namespace Durin::ContentBrowser::Private
 				}
 				if (Data.GetOwnerDataSource() != Source)
 					continue;
-				DContentBrowserDataSubsystem::MergeItem(Result.Items, FContentBrowserItem{.InternalItems = {std::move(Data)}});
+				Merger.MergeItem(FContentBrowserItem{.InternalItems = {std::move(Data)}});
 			}
 		}
 

@@ -159,30 +159,28 @@ namespace Durin
 		{
 			return ContentStorage::FContentMountPaths::VirtualToPhysical(std::string(Path));
 		}
-		auto Bind(DContentBrowserDataSource& Source, const FContentBrowserItemData& Item, std::shared_ptr<const FContentBrowserOperationContext> Host) -> FContentBrowserItemData
+		auto Bind(DContentBrowserDataSource& Source, const FContentBrowserItemData& Item, const FContentBrowserOperationContext& Host) -> FContentBrowserItemData
 		{
 			using namespace ContentBrowser::AssetDataSource::Private;
 			std::shared_ptr<const IContentBrowserItemDataPayload> Payload;
-			std::string Physical;
-			auto Clone = [&]<typename T>(std::shared_ptr<const T> Existing) {
-				if (!Existing) return false;
+			std::string_view Physical;
+			auto WithHost = [&]<typename T>(std::shared_ptr<const T> Existing) -> std::shared_ptr<const T> {
 				Physical = Existing->Location.PhysicalPath;
+				if (Host.IsEmpty()) return Existing;
 				auto Copy = std::make_shared<T>(*Existing);
-				Copy->Host = Existing->Host && !Host->IsEmpty() ? std::make_shared<const FContentBrowserOperationContext>(ComposeOperationContext(*Existing->Host, *Host)) : Existing->Host ? Existing->Host : Host;
-				Payload = std::move(Copy); return true;
+				Copy->Host = std::make_shared<const FContentBrowserOperationContext>(Existing->Host ? ComposeOperationContext(*Existing->Host, Host) : Host);
+				return Copy;
 			};
-
-				if (const auto File = std::dynamic_pointer_cast<const FContentBrowserAssetFileItemDataPayload>(Item.GetPayload()))
-				{
-					Clone(File);
-				}
-				else Clone(std::dynamic_pointer_cast<const FContentBrowserAssetFolderItemDataPayload>(Item.GetPayload()));
-
-			if (!Payload && Item.GetItemType() == EContentBrowserItemFlags::Type_Folder)
+			if (auto File = std::dynamic_pointer_cast<const FContentBrowserAssetFileItemDataPayload>(Item.GetPayload()))
+				Payload = WithHost(std::move(File));
+			else if (auto Folder = std::dynamic_pointer_cast<const FContentBrowserAssetFolderItemDataPayload>(Item.GetPayload()))
+				Payload = WithHost(std::move(Folder));
+			else if (Item.GetItemType() == EContentBrowserItemFlags::Type_Folder)
 			{
-				auto Folder = std::make_shared<FContentBrowserAssetFolderItemDataPayload>();
-				Folder->Location.PhysicalPath = ContentStorage::FContentMountPaths::VirtualToPhysical(Item.GetVirtualPath()); Folder->Host = Host;
-				Payload = std::move(Folder);
+				auto FolderPayload = std::make_shared<FContentBrowserAssetFolderItemDataPayload>();
+				FolderPayload->Location.PhysicalPath = ContentStorage::FContentMountPaths::VirtualToPhysical(Item.GetVirtualPath());
+				if (!Host.IsEmpty()) FolderPayload->Host = std::make_shared<const FContentBrowserOperationContext>(Host);
+				Payload = std::move(FolderPayload);
 			}
 			if (!Payload) return {};
 			auto Virtual = Item.GetVirtualPath();
@@ -208,7 +206,7 @@ namespace Durin
 		DContentBrowserDataSource& Source = *this;
 		if (!Source.IsActive() || (Item.GetOwnerKey() != FObjectKey{} && Item.GetOwnerDataSource() != this)) return {};
 		if (Host.IsEmpty() && Item.GetOwnerDataSource() == this) return Item;
-		return Bind(Source, Item, std::make_shared<const FContentBrowserOperationContext>(Host));
+		return Bind(Source, Item, Host);
 	}
 
 	auto DContentBrowserAssetDataSource::EnumerateItemsMatchingFilter(const FContentBrowserDataCompiledFilter& Filter, const std::function<bool(FContentBrowserItemData&&)>& Callback) -> void
@@ -226,9 +224,9 @@ namespace Durin
 		CompileFilter(Path, RawFilter, Filter);
 		const auto Found = Filter.CompiledFilters.find(this);
 		if (!IsActive() || Found == Filter.CompiledFilters.end() || !Found->second) return;
-		auto Policy = std::make_shared<const FContentBrowserOperationContext>();
+		const FContentBrowserOperationContext Policy;
 		const auto Snapshot = Found->second->Capture({}, {});
-		for (auto Item : Snapshot.Items)
+		for (const auto& Item : Snapshot.Items)
 		{
 			if (!IsActive()) return;
 			auto Bound = Bind(*this, Item, Policy);
