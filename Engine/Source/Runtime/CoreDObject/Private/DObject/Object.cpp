@@ -513,14 +513,12 @@ namespace Durin
 	auto DObject::Modify(bool bAlwaysMarkDirty) -> bool
 	{
 		CheckGameThread();
-		bool bRecorded = false;
-		if (CanTransactObject(*this) && HasAnyObjectFlags(EObjectFlags::Transactional) && GUndo)
-		{
-			GUndo->SaveObject(this);
-			bRecorded = true;
-		}
+		auto* Recording = GUndo;
+		const bool bCanRecord = Recording && HasAnyObjectFlags(EObjectFlags::Transactional) && CanTransactObject(*this);
 		if (bAlwaysMarkDirty) MarkPackageDirty();
-		return bRecorded;
+		if (!bCanRecord || GUndo != Recording || !IsValid(this)) return false;
+		Recording->SaveObject(this);
+		return true;
 	}
 
 	auto DObject::MarkPackageDirty() -> void

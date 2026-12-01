@@ -217,7 +217,7 @@ deliver the stored primary delta again in the current operation. Only the first
 capture supplies the terminal annotation.
 Listeners that call Finalize must bound their own recursion.
 
-Required capture, synchronous lifecycle or dirty-notification faults
+Required capture or synchronous lifecycle faults
 during finalization terminate with the transaction ID, phase and original cause.
 
 ### Synchronous Object Events
@@ -327,11 +327,20 @@ The transaction records each affected asset package's dirty bit and save count
 at first capture. `StoreUndo` registers the target object's package before
 appending the record. For a cross-package command, record each affected owner
 in the same scope. Whole-object records also track the packages in historical
-snapshots. The outermost commit marks the affected packages dirty.
+snapshots. Commit preserves each package's live dirty bit. Persistent edit commands
+mark the package dirty when they change its contents.
 
-`Modify(false)` requests capture without directly marking the package dirty.
-`Modify()` also requests dirtiness outside a recording. An unchanged or
-canceled edit can therefore leave a dirty package without a history entry.
+`Modify()` marks the package dirty before recording the target object. During
+recording, a change to an eligible asset package's dirty bit first records the
+package itself. Dirty-state listeners therefore see the package checkpoint
+before the first capture of the edited object. A change to the dirty bit alone
+creates no undo step. The checkpoint participates when the transaction has an
+effective edit, including an edit to another package.
+
+`Modify(false)` requests object capture without marking the package dirty.
+`SetDirtyFlag` records either direction of a dirty-bit transition.
+`ClearDirty` directly clears the bit after saving. Repeated `MarkDirty` calls
+still advance the edit revision for save-conflict detection.
 
 During buffer Undo/Redo, `GIsTransacting` suppresses `DObject::MarkPackageDirty()`
 through expiry checks, object callbacks and successful completion notifications.

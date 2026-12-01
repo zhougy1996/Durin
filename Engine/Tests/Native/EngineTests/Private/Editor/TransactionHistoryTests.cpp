@@ -552,49 +552,6 @@ TEST(FTransBufferTests, FinalizedPropertyObserverFaultIsTerminal)
 	EXPECT_DEATH(Run(), "Finalization observer failed");
 }
 
-TEST(FTransBufferTests, PublishedDirtyNotificationFaultIsTerminal)
-{
-	auto Run = [&] {
-		using namespace Durin;
-		InitializeDObjectSystem();
-		Tests::FTestTransactorOwner Buffer;
-		int Value = 0;
-		ASSERT_TRUE(Tests::RecordTestEdit(*Buffer, std::make_unique<FTestCustomChange>(Value, 0, 1)));
-		ASSERT_TRUE(Tests::RecordTestEdit(*Buffer, std::make_unique<FTestCustomChange>(Value, 1, 2)));
-		ASSERT_TRUE(Buffer->Undo());
-		ASSERT_TRUE(Buffer->CanUndo());
-		ASSERT_TRUE(Buffer->CanRedo());
-
-		(void)MakeSoftPath();
-		TStrongObjectPtr<DPackage> First(NewObject<DPackage>(nullptr, "/Temp/Tests/PublicationFirst"));
-		TStrongObjectPtr<DPackage> Second(NewObject<DPackage>(nullptr, "/Temp/Tests/PublicationSecond"));
-		for (auto* Package : {First.Get(), Second.Get()})
-		{
-			FPackagePath Path;
-			ASSERT_TRUE(FPackagePath::TryCreate(Package == First.Get() ? "/TransactionTests/PublicationFirst" : "/TransactionTests/PublicationSecond", Path));
-			Package->InitializeAssetPackage(Path);
-		}
-		TStrongObjectPtr<DTransactionRecordParticipant> A(NewObject<DTransactionRecordParticipant>(First.Get(), "FirstOwner"));
-		TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>(Second.Get(), "SecondOwner"));
-		ASSERT_EQ(Buffer->Begin("test", "Published edit"), 0);
-		ASSERT_TRUE(A->Modify(false));
-		ASSERT_TRUE(B->Modify(false));
-		A->Value = 11;
-		B->Value = 22;
-		First->ClearDirty();
-		Second->ClearDirty();
-		const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
-			EXPECT_EQ(Buffer->GetQueueLength(), 2u);
-			EXPECT_EQ(Buffer->GetUndoCount(), 0u);
-			EXPECT_EQ(GUndo, nullptr);
-			EXPECT_FALSE(Buffer->CanTransact());
-			throw std::runtime_error("Injected post-insertion dirty notification failure.");
-		});
-		Buffer->End();
-	};
-	EXPECT_DEATH(Run(), "Injected post-insertion dirty notification failure");
-}
-
 TEST(FTransBufferTests, UndoWithoutRedoRetiresCommandsUnderGuard)
 {
 	using namespace Durin;
@@ -1964,7 +1921,96 @@ TEST(FTransBufferTests, ModifyMarksDirtyWithoutRequiringAnActiveRecording)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u); EXPECT_TRUE(Package->IsDirty());
 }
 
-TEST(FTransBufferTests, ModifyFalseRecordsWithoutDirtyingUntilCommit)
+TEST(FTransBufferTests, DirtyTransitionRecordsPackageBeforeObjectAndPreservesSavedBaseline)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	(void)MakeSoftPath();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TransactionTests/DirtyTransition", Path));
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(Package.Get(), "Target"));
+	Package->ClearDirty();
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Change dirty bit only"});
+		Target->MarkPackageDirty();
+		EXPECT_TRUE(GUndo->ContainsObject(Package.Get()));
+		EXPECT_FALSE(GUndo->ContainsObject(Target.Get()));
+	}
+	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(Buffer->CanUndo());
+	Package->ClearDirty();
+	bool bObservedPackageFirst = false;
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Default Modify"});
+		const auto Listener = OnAssetPackagesChanged().AddLambda([&] {
+			bObservedPackageFirst = GUndo->ContainsObject(Package.Get()) && !GUndo->ContainsObject(Target.Get());
+		});
+		const bool bRecorded = Target->Modify();
+		OnAssetPackagesChanged().Remove(Listener);
+		ASSERT_TRUE(bRecorded);
+		EXPECT_TRUE(bObservedPackageFirst);
+		Target->Value = 1;
+	}
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_EQ(Target->Value, 0);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_EQ(Target->Value, 1);
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Clear before object capture"});
+		Package->SetDirtyFlag(false);
+		ASSERT_TRUE(Target->Modify(false));
+		Target->Value = 2;
+	}
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_TRUE(Package->IsDirty());
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_FALSE(Package->IsDirty());
+}
+
+TEST(FTransBufferTests, UndoRestoresPackageMarkedBeforeAnEditInAnotherPackage)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	(void)MakeSoftPath();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TransactionTests/DirtyOnlyParticipant", Path));
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
+	Package->ClearDirty();
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Mark separate package"});
+		Package->MarkDirty();
+		Package->MarkDirty();
+		ASSERT_TRUE(Target->Modify(false));
+		Target->Value = 7;
+	}
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Target->Value, 0);
+	EXPECT_FALSE(Package->IsDirty());
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Target->Value, 7);
+	EXPECT_TRUE(Package->IsDirty());
+
+	{
+		Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Edit while dirty"});
+		ASSERT_TRUE(Target->Modify(false));
+		Package->SetDirtyFlag(false);
+		Package->MarkDirty();
+		Target->Value = 8;
+	}
+	const auto PendingSaveRevision = Package->GetEditRevision();
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Target->Value, 7);
+	Package->ClearDirtyIfRevisionMatches(PendingSaveRevision);
+	EXPECT_TRUE(Package->IsDirty());
+}
+
+TEST(FTransBufferTests, ModifyFalsePreservesCleanPackageThroughCommitUndoAndRedo)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -1990,13 +2036,13 @@ TEST(FTransBufferTests, ModifyFalseRecordsWithoutDirtyingUntilCommit)
 		EXPECT_FALSE(Package->IsDirty());
 
 	}
-	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Target->Value, 0);
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, 17);
-	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(Package->IsDirty());
 }
 
 TEST(FTransBufferTests, ReplayDelegatesReportDirectionAndAppliedContextSynchronously)
@@ -2893,8 +2939,9 @@ TEST(FTransBufferTests, ReviewSaveDuringRecordingCannotMakeAnOldStateClean)
 		ASSERT_TRUE(Target->Modify()); Target->Value = 7;
 		SimulatePackageSave(*Package);
 	}
+	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_EQ(Target->Value, 0); EXPECT_TRUE(Package->IsDirty());
-	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 7); EXPECT_TRUE(Package->IsDirty());
+	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Target->Value, 7); EXPECT_FALSE(Package->IsDirty());
 	SimulatePackageSave(*Package);
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Buffer->Undo()); EXPECT_TRUE(Package->IsDirty());

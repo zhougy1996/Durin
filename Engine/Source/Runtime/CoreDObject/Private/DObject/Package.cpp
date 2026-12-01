@@ -6,6 +6,7 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Misc/StringHelper.h"
+#include "Misc/ITransaction.h"
 
 namespace Durin
 {
@@ -237,8 +238,25 @@ namespace Durin
 	auto DPackage::MarkDirty() -> void
 	{
 		if (!IsAssetPackage()) return;
-		bDirty = true;
+		if (!bDirty)
+		{
+			SetDirtyFlag(true);
+			return;
+		}
 		++EditRevision;
+		if (!bGraphPrivate) Private::NotifyAssetPackageChanged();
+	}
+
+	auto DPackage::SetDirtyFlag(bool bNewDirty) -> void
+	{
+		if (!IsAssetPackage() || bDirty == bNewDirty) return;
+		if (GUndo && !GIsTransacting && !bGraphPrivate && !IsPlayInEditor() && !HasAnyObjectFlags(EObjectFlags::Transient))
+		{
+			SetFlags(EObjectFlags::Transactional);
+			GUndo->SaveObject(this);
+		}
+		bDirty = bNewDirty;
+		if (bDirty) ++EditRevision;
 		if (!bGraphPrivate) Private::NotifyAssetPackageChanged();
 	}
 

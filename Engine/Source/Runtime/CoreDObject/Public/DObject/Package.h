@@ -105,6 +105,8 @@ namespace Durin
 		COREDOBJECT_API auto MarkAsNewlyCreated() -> void;
 		COREDOBJECT_API auto MarkAsPublished() -> void;
 		COREDOBJECT_API auto MarkDirty() -> void;
+		COREDOBJECT_API auto SetDirtyFlag(bool bNewDirty) -> void;
+		// Clear after saving without enrolling the package in an active transaction.
 		COREDOBJECT_API auto ClearDirty() -> void;
 		auto SetCanonicalResaveRecommended(bool bRecommended) -> void
 		{
@@ -137,7 +139,7 @@ namespace Durin
 		EPackageFlags PackageFlags = EPackageFlags::None;
 
 		// Tracks unsaved asset-package changes; compiled-in packages never become dirty.
-		DPROPERTY(Transient)
+		DPROPERTY(Transient, NonTransactional)
 		bool bDirty = false;
 		uint64 EditRevision = 0;
 

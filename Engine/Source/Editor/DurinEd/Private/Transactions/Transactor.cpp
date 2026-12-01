@@ -470,7 +470,7 @@ namespace Durin
 				Record.bWasDirty = Package->IsDirty();
 				Record.SaveCount = SaveCount;
 				if (bDirty) Package->MarkDirty();
-				else Package->ClearDirty();
+				else Package->SetDirtyFlag(false);
 			}
 		}
 
@@ -810,8 +810,6 @@ namespace Durin
 			else
 			{
 				Recording->PreparePackageRecords();
-				for (const auto& Record : Recording->PackageRecords)
-					if (auto* Package = Cast<DPackage>(Record.Package.Resolve())) Package->MarkDirty();
 				Recording->RecordingOwner = nullptr;
 				ReleaseRecording();
 				PreviousUndoBarriers.clear();

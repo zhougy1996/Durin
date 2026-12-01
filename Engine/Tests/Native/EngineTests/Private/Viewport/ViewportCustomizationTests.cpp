@@ -1,5 +1,7 @@
 #include "ViewportTestSupport.h"
 #include "DObject/Package.h"
+#include "FileHelpers.h"
+#include "NativePackageUnloadTestSupport.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "DObject/Class.h"
@@ -598,6 +600,44 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	EXPECT_TRUE(FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	InitializeDObjectSystem();
+	Testing::FScopedMountRegistryFixture MountFixture;
+	const auto Root = Testing::CreateTestFixtureDirectory("SplineTangentSave");
+	Testing::RegisterMountPointForTests("/SplineTangentSave/", Root.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/SplineTangentSave/Level", Path));
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, World));
+	World->SetWorldType(EWorldType::Editor);
+	World->InitializeSubsystems();
+	auto* Level = NewObject<DLevel>(World, "PersistentLevel");
+	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
+	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
+	ASSERT_NE(Spline, nullptr);
+	auto* Package = Level->GetPackage();
+	ASSERT_TRUE(SavePackage(Package));
+	Tests::FTestEditorTransactorOwner History;
+	FLevelEditorContext Context;
+	Context.Synchronize(World);
+	Context.SelectActor(Actor);
+	Context.SelectSubElement(Spline, {EEditorSubElementKind::Point, 0, Spline->GetSplineTopologyRevision()});
+	auto IsPendingSave = [&] { return std::ranges::contains(FEditorFileUtils::GetDirtyPackages(true, false), Package); };
+	EXPECT_FALSE(IsPendingSave());
+	ASSERT_TRUE(SetSelectedSplineTangentMode(Context, *Spline, true, ESplineTangentMode::ManualBroken));
+	EXPECT_TRUE(IsPendingSave());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(IsPendingSave());
+	ASSERT_TRUE(History->Redo());
+	EXPECT_TRUE(IsPendingSave());
+	History->Reset();
+	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
 TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOriginalTangents)

@@ -732,7 +732,8 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	EXPECT_EQ(TransformTransactions->GetUndoContext().Description, "Translate 2 Actors");
 	const auto* Edit = TransformTransactions->GetTransaction(0);
 	ASSERT_NE(Edit, nullptr);
-	EXPECT_EQ(Edit->GetRecordCount(), 3u);
+	EXPECT_TRUE(Edit->ContainsObject(Package));
+	EXPECT_EQ(Edit->GetRecordCount(), 4u);
 	Durin::DTransformProxy* RecordedProxy = nullptr;
 	for (auto* Object : Edit->GetTransactionObjects())
 	{

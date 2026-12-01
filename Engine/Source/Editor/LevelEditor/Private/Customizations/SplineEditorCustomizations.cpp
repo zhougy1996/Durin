@@ -102,7 +102,7 @@ namespace Durin::LevelEditor
 				if (bChanged)
 				{
 					Spline.UpdateSpline(ESplineChangeFlags::Geometry | ESplineChangeFlags::Build);
-					if (!bShouldTransact) Spline.MarkPackageDirty();
+					Spline.MarkPackageDirty();
 				}
 				return bChanged;
 			});

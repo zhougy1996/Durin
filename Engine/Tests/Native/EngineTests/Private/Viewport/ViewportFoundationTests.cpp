@@ -640,6 +640,7 @@ TEST(FEditorTransactionManagerTests, MixedExpiryReplaysLiveRecordsAndFlipsAllPac
 	{
 		Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Mixed expiry"});
 		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *ExpiredPackage, std::make_unique<FExpiringCountingTransaction>(Value, 10, Expired)));
+		ExpiredPackage->MarkDirty();
 		ASSERT_TRUE(Camera->Modify());
 		Camera->SetFieldOfViewDegrees(EditedFov);
 		ASSERT_TRUE(Tests::RecordTestEdit(*Manager, *LivePackage, std::make_unique<FCountingTransaction>(Value)));
@@ -718,7 +719,8 @@ TEST(FEditorTransactionManagerTests, FlipsPackageDirtyStateAcrossCommitUndoRedoA
 	EXPECT_FALSE(Package->IsDirty());
 
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
-	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(Package->IsDirty());
+	Package->MarkDirty();
 
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_FALSE(Package->IsDirty());
@@ -765,6 +767,8 @@ TEST(FEditorTransactionManagerTests, RedoExchangesPackageStateBeforeApplyingComm
 			Durin::Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Edit both packages"});
 			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *First, std::make_unique<FControlledTransaction>(Value, Control)));
 			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Second, std::make_unique<FCountingTransaction>(Value, 0)));
+			First->MarkDirty();
+			Second->MarkDirty();
 		}
 		EXPECT_TRUE(First->IsDirty());
 		EXPECT_TRUE(Second->IsDirty());
@@ -827,7 +831,7 @@ TEST(FEditorTransactionManagerTests, UndoAfterEvictionRestoresCleanPackage)
 	}
 	ASSERT_TRUE(Durin::Tests::SaveTransactionTestPackage(*Package));
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value)));
-	EXPECT_TRUE(Package->IsDirty());
+	Package->MarkDirty();
 	ASSERT_TRUE(Manager->Undo());
 	EXPECT_FALSE(Package->IsDirty());
 }
