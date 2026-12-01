@@ -2,9 +2,11 @@
 
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "EngineTestSupport.h"
 #include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
+#include "Viewport/LevelEditorViewportClient.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -300,13 +302,26 @@ namespace Durin
 				EXPECT_FALSE(Family.bPresentOutput);
 				EXPECT_FALSE(Family.GetViewPreparation);
 				EXPECT_EQ(Family.GetViews().size(), 1u);
+				const auto& View = Family.GetViews().front();
+				EXPECT_TRUE(View.SimpleElements.IsSealed());
+				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{0, 0, Target->GetSizeX(), Target->GetSizeY()}));
+				EXPECT_NEAR(std::abs(View.ProjectionMatrix[2][1] / View.ProjectionMatrix[1][0]),
+					double(Target->GetSizeX()) / Target->GetSizeY(), 1.e-5);
 				Targets.emplace_back(Target);
+				Cuts.push_back(View.bDiscardHistory);
 				FSceneViewFamilyResult Result{.Result = ERenderViewResult::Success};
-				if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
-				if (Family.bCaptureGraph) Result.GraphCapture = std::make_shared<FRDGCapture>();
+				if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView)
+					Result.PerViewStatistics.emplace_back().Summary.DrawCalls = 37;
+				if (Family.bCaptureGraph)
+				{
+					auto Capture = std::make_shared<FRDGCapture>();
+					Capture->Passes.emplace_back().Name = "ViewportTestPass";
+					Result.GraphCapture = std::move(Capture);
+				}
 				return Result;
 			}
 			std::vector<FTextureRHIRef> Targets;
+			std::vector<bool> Cuts;
 		} Renderer;
 		class FViewportEngine final : public DEngine
 		{
@@ -315,8 +330,10 @@ namespace Durin
 		};
 		InitializeDObjectSystem();
 		FViewportEngine Engine(Renderer);
-		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
+		LevelEditor::FLevelEditorViewportClient Client;
+		auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 		Engine.SetMainSceneViewport(Viewport);
+		Engine.SetWorld(NewObject<DWorld>());
 		Viewport->SetSceneGeneration(17);
 		Tests::FThumbnailTestUIBackend Backend;
 		Tests::FScopedActiveUIBackend Scope(Backend);
@@ -341,12 +358,19 @@ namespace Durin
 		Viewport->RequestRenderStatisticsSnapshot();
 		Viewport->RequestRenderGraphCapture();
 		ASSERT_NO_FATAL_FAILURE(Draw({64, 48}));
-		EXPECT_TRUE(Viewport->GetRenderStatisticsSnapshot().bAvailable);
-		EXPECT_TRUE(Viewport->GetRenderGraphSnapshot().bAvailable);
+		const auto Stats = Viewport->GetRenderStatisticsSnapshot();
+		const auto Graph = Viewport->GetRenderGraphSnapshot();
+		ASSERT_TRUE(Stats.bAvailable);
+		EXPECT_EQ(Stats.Statistics.Summary.DrawCalls, 37u);
+		ASSERT_TRUE(Graph.bAvailable);
+		ASSERT_EQ(Graph.Capture->Passes.size(), 1u);
+		EXPECT_EQ(Graph.Capture->Passes.front().Name, "ViewportTestPass");
+		ASSERT_NO_FATAL_FAILURE(Draw({64, 48}));
 		const auto OldReceipt = Viewport->GetOutputReceipt();
+		Engine.SetWorld(NewObject<DWorld>());
 		Viewport->SetSceneGeneration(18);
 		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
-		EXPECT_NE(Renderer.Targets[0], Renderer.Targets[1]);
+		EXPECT_NE(Renderer.Targets.front(), Renderer.Targets.back());
 		EXPECT_FALSE(Backend.IsTextureRegistered(Renderer.Targets[0]));
 		EXPECT_EQ(OldReceipt->GetProduced(), 17u);
 		EXPECT_EQ(Viewport->GetOutputReceipt()->GetPresentation().first, 0u);
@@ -369,6 +393,17 @@ namespace Durin
 		RHI.bPresentSucceeds = true;
 		Present(CurrentReceipt);
 		EXPECT_TRUE(CurrentReceipt->IsPresented(18, Window));
+
+		Viewport->RequestRenderStatisticsSnapshot();
+		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
+		EXPECT_EQ(Viewport->GetRenderStatisticsSnapshot().Revision, Stats.Revision + 1);
+		EXPECT_EQ(Viewport->GetRenderGraphSnapshot().Revision, Graph.Revision);
+		Viewport->RequestRenderGraphCapture();
+		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
+		EXPECT_EQ(Viewport->GetRenderStatisticsSnapshot().Revision, Stats.Revision + 1);
+		EXPECT_EQ(Viewport->GetRenderGraphSnapshot().Revision, Graph.Revision + 1);
+		EXPECT_EQ(Renderer.Cuts, (std::vector<bool>{true, false, true, false, false}));
+		Engine.SetWorld(nullptr);
 	}
 
 	TEST_F(FSceneViewportResourceTests, FailedCreationCanRetryAndRenderThreadCallerDoesNotWaitOnItself)

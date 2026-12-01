@@ -168,8 +168,8 @@ submission pointer after the traversal. Built-in camera, light, player-start,
 spline, selection-bound, and collision visuals use the same
 contract. Their icon meaning is resolved to atlas UVs before submission, and
 XRay+Visible helpers emit an explicit translucent `Foreground` primitive
-followed by its `World` primitive. The viewport seals the list when traversal
-ends, so later tool callbacks cannot mutate an enqueued frame.
+followed by its `World` primitive. Submission seals the queued family's list
+after all producers have had an opportunity to append.
 
 Picking remains a separate prepared visualization contract: render PDI values
 do not carry Actor/component identity and are not retained for hit testing.

@@ -202,13 +202,13 @@ namespace Durin::LevelEditor
 	auto FSceneViewportPanel::FinalizeViewportFrame(FLevelEditorContext& Context) -> void
 	{
 		if (!IsOpen() || ViewportClient == nullptr || ViewportWidget == nullptr || SceneViewport == nullptr || Context.Level == nullptr || Context.bReadOnly) return;
-		uint32 Width = 0;
-		uint32 Height = 0;
-		if (!FLevelEditorViewportClient::ResolveViewportExtent(SceneViewport->GetDesiredSize(), Width, Height)) return;
-		if (ViewportClient->GetCurrentLevel() != Context.Level && SceneViewport)
+		if (ViewportClient->GetCurrentLevel() != Context.Level)
+		{
 			SceneViewport->RequestHistoryReset();
+			ViewportClient->InitializeForLevel(Context.Level);
+		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
-		ViewportClient->PrepareSceneView(Context.Level, Width, Height);
+		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.GetSelectedSubElements());
 	}
 
 	auto FSceneViewportPanel::SetPreferredPlayMode(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void
@@ -601,8 +601,7 @@ namespace Durin::LevelEditor
 			ViewportClient->UpdateHoveredVisualizationWithView(Context.Level, SceneView, Input.MousePosition);
 		else if (!Input.bHovered)
 			ViewportClient->UpdateHoveredVisualization(nullptr, {}, {});
-		const bool bGizmoConsumesMouse = ViewportClient->GetTransformGizmo().IsHovered() || ViewportClient->GetTransformGizmo().IsDragging();
-		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bToolbarHovered && !bGizmoConsumesMouse && !bPopupOpen;
+		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bToolbarHovered && !bPopupOpen;
 		if (Input.bRequestSelection) ImGui::SetWindowFocus();
 		EditModeManager.Tick(Context, *ViewportClient, SceneView, Input, Transactions);
 		if (ViewportClient->GetTransformGizmo().IsDragging())

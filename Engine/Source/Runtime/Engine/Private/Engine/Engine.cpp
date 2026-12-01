@@ -7,7 +7,7 @@
 #include "Engine/AssetManager.h"
 #include "Project/Project.h"
 #include "Engine/MapChangeHandler.h"
-#include "Rendering/ViewportPresentation.h"
+#include "Client/SceneViewportRendering.h"
 
 #include "Asset/CookedMeshLoadManager.h"
 #include "Rendering/PrimitiveDrawInterface.h"
@@ -32,9 +32,7 @@
 #include "Asset/Asset.h"
 #include "Window/GenericWindow.h"
 
-#include "DynamicRHI.h"
 #include "Rendering/SceneInterface.h"
-#include "RHICommandList.h"
 #include "RenderingThread.h"
 
 namespace Durin
@@ -83,33 +81,6 @@ namespace Durin
 			}
 		}
 #endif
-
-		struct FViewportDrawObserver
-		{
-			std::shared_ptr<FSceneViewport> Viewport;
-			bool bPublishStatistics;
-			bool bCaptureGraph;
-			uint64 Generation;
-			std::shared_ptr<FViewportOutputReceipt> Receipt;
-
-			void operator()(FSceneViewFamilyResult Result, bool bHasTarget = true) const
-			{
-				const bool Success = Result.Result == ERenderViewResult::Success;
-				if (bPublishStatistics)
-				{
-					const bool bAvailable = Success && !Result.PerViewStatistics.empty();
-					Viewport->PublishRenderStatistics_RenderThread(
-						bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
-				}
-				if (bCaptureGraph) Viewport->PublishRenderGraphCapture_RenderThread(
-					Success ? std::move(Result.GraphCapture) : nullptr, Success);
-				if (bHasTarget)
-				{
-					Viewport->PublishRenderOutcome_RenderThread(Generation, Result.Result);
-					Receipt->RecordProduced(Success ? Generation : 0);
-				}
-			}
-		};
 
 		auto SetCameraViewOptions(const DCameraComponent& Camera, uint32 Width, uint32 Height, FSceneViewInitOptions& Options) -> void
 		{
@@ -462,76 +433,14 @@ namespace Durin
 			if (Window ? !WindowTarget : !Texture) return;
 
 			const auto Size = Viewport->GetDesiredSize();
-			const uint32 Width = FMath::Max(8, FMath::CeilToInt(Size.x));
-			const uint32 Height = FMath::Max(8, FMath::CeilToInt(Size.y));
+			const uint32 Width = Window ? FMath::Max(8, FMath::CeilToInt(Size.x)) : Texture->GetSizeX();
+			const uint32 Height = Window ? FMath::Max(8, FMath::CeilToInt(Size.y)) : Texture->GetSizeY();
 			FSceneViewFamily Family;
 			Family.Scene = Viewport->GetRenderScene() ? Viewport->GetRenderScene() : MainScene.get();
-			const auto* Client = Viewport->GetViewportClient();
-			if (!Client || !Client->CalcSceneViewFamily(Width, Height, Family))
-			{
-				FSceneViewInitOptions InitOptions(Family);
-				if (!BuildSceneViewInitOptions(Viewport.get(), Width, Height, bMain, InitOptions)) return;
-				AddSceneView(std::move(InitOptions));
-			}
-			if (Family.GetViews().empty()) return;
-			const bool Reset = Viewport->ConsumeHistoryReset();
-			for (auto& View : Family.GetViews())
-			{
-				View.bDiscardHistory |= Reset;
-				FViewPrimitiveDrawInterface(View).Seal();
-			}
+			if (!BuildViewportViews(Viewport.get(), Width, Height, bMain, Family)) return;
 			Family.bPresentOutput = Window;
-			const bool bPublishStatistics = Viewport->ConsumePrimaryViewStatisticsRequest();
-			if (bPublishStatistics && Family.StatisticsScope == EViewStatisticsScope::None)
-				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
-			Family.bCaptureGraph = Viewport->ConsumeRenderGraphCaptureRequest();
-			FViewportDrawObserver Observer{Viewport, bPublishStatistics, Family.bCaptureGraph,
-				Viewport->GetSceneGeneration(), Viewport->GetOutputReceipt()};
-			if (bMain && !Window)
-			{
-				Family.RenderTarget = Texture;
-				RendererModule->BeginRenderingViewFamily(std::move(Family), std::move(Observer));
-				return;
-			}
-
-			FViewFamilyOutput Output;
-			Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
-				return Viewport->GetViewPreparation_RenderThread(Index, Count);
-			};
-			Output.AcquireOutput = [WindowTarget, Texture, Window](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
-				if (!Window) return Texture;
-				Commands.BeginDrawingViewport(WindowTarget, nullptr);
-				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
-			};
-			Output.FinishOutput = [WindowTarget, Window, Observer = std::move(Observer)](
-				FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
-				const auto Outcome = Result.Result;
-				Observer(std::move(Result), Target != nullptr);
-				if (!Window) return;
-				if (!Target)
-				{
-					Commands.EndDrawingViewport(WindowTarget, false, false);
-					return;
-				}
-				if (Outcome == ERenderViewResult::RendererResourcesPending)
-				{
-					FRHIRenderPassInfo Clear;
-					Clear.RenderTargetLayout.NumColorRenderTargets = 1;
-					auto& Attachment = Clear.RenderTargetLayout.ColorAttachments[0].RenderTarget;
-					Attachment.Format = Target->GetFormat();
-					Attachment.FinalLayout = ERHITextureLayout::Present;
-					Attachment.FinalAccess = ERHIAccess::Present;
-					Clear.ColorRenderTargets[0] = Target;
-					Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
-					Commands.BeginRenderPass(Clear, "PendingSceneWindow");
-					Commands.EndRenderPass();
-					Commands.EndDrawingViewport(WindowTarget, true, false);
-					return;
-				}
-				EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success,
-					{{Observer.Receipt, Observer.Generation}});
-			};
-			RendererModule->BeginRenderingViewFamily(std::move(Family), std::move(Output));
+			if (bMain && !Window) Family.RenderTarget = Texture;
+			BeginRenderingViewport(*RendererModule, Viewport, std::move(Family));
 		};
 		SubmitViewport(MainSceneViewport, true);
 		for (const auto& Viewport : AuxiliarySceneViewports) SubmitViewport(Viewport, false);
@@ -725,7 +634,6 @@ namespace Durin
 		}
 		FSceneView View(std::move(Options));
 		View.SetViewRectangle({0, 0, Width, Height});
-		FViewPrimitiveDrawInterface(View).Seal();
 		return View;
 	}
 	auto DEngine::BuildMainSceneView(uint32 Width, uint32 Height) const -> FSceneView
@@ -738,59 +646,47 @@ namespace Durin
 	auto DEngine::BuildSceneView(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height, bool bAllowCameraFallback, FSceneView& OutView) const -> bool
 	{
 		FSceneViewFamily Family;
-		FSceneViewInitOptions Options(Family);
-		if (!BuildSceneViewInitOptions(SceneViewport, Width, Height, bAllowCameraFallback, Options)) return false;
-		OutView = FSceneView(std::move(Options));
-		FViewPrimitiveDrawInterface(OutView).Seal();
-		if (SceneViewport) OutView.bDiscardHistory |= SceneViewport->ConsumeHistoryReset();
+		if (!BuildViewportViews(SceneViewport, Width, Height, bAllowCameraFallback, Family)) return false;
+		OutView = std::move(Family.GetViews().front());
 		OutView.SetViewRectangle(OutView.UnconstrainedViewRect == FSceneViewRect{}
 			? FSceneViewRect{0, 0, Width, Height} : OutView.UnconstrainedViewRect);
 		return true;
 	}
 
-	auto DEngine::BuildSceneViewInitOptions(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height,
-		bool bAllowCameraFallback, FSceneViewInitOptions& OutView) const -> bool
+	auto DEngine::BuildViewportViews(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height,
+		bool bAllowCameraFallback, FSceneViewFamily& Family) const -> bool
 	{
-		if (SceneViewport != nullptr)
+		const auto* Client = SceneViewport ? SceneViewport->GetViewportClient() : nullptr;
+		if (Client && Client->CalcSceneViewFamily(Width, Height, SceneViewport, Family)) return !Family.GetViews().empty();
+		if (!bAllowCameraFallback) return false;
+
+		FSceneViewInitOptions OutView(Family);
+		if (SceneViewport)
 		{
 			OutView.ViewState = SceneViewport->GetViewStateId();
-			if (const FViewportClient* ViewportClient = SceneViewport->GetViewportClient())
-			{
-				const bool bHasClientView = ViewportClient->CalcSceneViewInitOptions(Width, Height, OutView);
-				OutView.Settings = ViewportClient->GetViewSettings();
-				if (bHasClientView) return true;
-			}
+			OutView.bDiscardHistory = SceneViewport->ConsumeHistoryReset();
 		}
-
-		if (bAllowCameraFallback)
+		if (Client) OutView.Settings = Client->GetViewSettings();
+		if (const DCameraComponent* CameraComponent = GetActiveCameraComponent())
 		{
-			if (const DCameraComponent* CameraComponent = GetActiveCameraComponent())
+			if (!bHasCameraViewSource || LastCameraViewSource != CameraComponent)
 			{
-				if (!bHasCameraViewSource
-					|| LastCameraViewSource != CameraComponent)
-				{
-					if (SceneViewport != nullptr)
-						SceneViewport->RequestHistoryReset();
-					LastCameraViewSource = CameraComponent;
-					bHasCameraViewSource = true;
-				}
-				SetCameraViewOptions(*CameraComponent, Width, Height, OutView);
+				OutView.bDiscardHistory = true;
+				LastCameraViewSource = CameraComponent;
+				bHasCameraViewSource = true;
+			}
+			SetCameraViewOptions(*CameraComponent, Width, Height, OutView);
 #if DURIN_WITH_EDITOR
-				if (const auto* World = GetWorld()) DrawPlayCellBounds(*World, OutView);
+			if (const auto* World = GetWorld()) DrawPlayCellBounds(*World, OutView);
 #endif
-				return true;
-			}
 		}
-		// The primary viewport historically renders a default identity view when no
-		// camera exists; auxiliary viewports instead stay dormant without a client view.
-		if (bAllowCameraFallback && bHasCameraViewSource
-			&& LastCameraViewSource != nullptr)
+		else if (bHasCameraViewSource && LastCameraViewSource != nullptr)
 		{
-			if (SceneViewport != nullptr)
-				SceneViewport->RequestHistoryReset();
+			OutView.bDiscardHistory = true;
 			LastCameraViewSource = nullptr;
 		}
-		return bAllowCameraFallback;
+		AddSceneView(std::move(OutView));
+		return true;
 	}
 
 	DEngine* GEngine = nullptr;

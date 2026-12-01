@@ -250,9 +250,10 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	auto* PreviewMesh = PreviewActor->FindComponentByClass<DStaticMeshComponent>();
 	ASSERT_TRUE(PreviewMesh && PreviewMesh->IsRegistered());
 	ASSERT_EQ(PreviewMesh->GetMaterial(0), Material.Get());
-	FSceneViewInitOptions View;
-	ASSERT_TRUE(Harness.Engine.BuildSceneViewInitOptions(Viewport, 128, 128, false, View));
-	View.ViewState = {};
+	FSceneViewFamily Family;
+	Family.Scene = Scene;
+	Family.bCaptureGraph = true;
+	ASSERT_TRUE(Viewport->GetViewportClient()->CalcSceneViewFamily(128, 128, {}, Family));
 	Viewport->RequestResourcePreparation();
 	const auto TargetDesc = FRHITextureCreateDesc::Create2D("WaterPreviewComparison", 128, 128, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
@@ -271,8 +272,6 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 			Harness.RendererModule.BeginFrame_RenderThread(Commands);
 			const auto Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 			ASSERT_TRUE(Target);
-			FSceneViewFamily Family(Scene, View);
-			Family.bCaptureGraph = true;
 			const auto Result = Viewport->RenderViewFamily_RenderThread(Harness.RendererModule, Commands, Family, Target);
 			if (Result.Result == ERenderViewResult::RendererResourcesPending) return;
 			ASSERT_EQ(Result.Result, ERenderViewResult::Success);

@@ -1,4 +1,7 @@
 #include "Client/SceneViewport.h"
+#include "Client/SceneViewportRendering.h"
+#include "Rendering/ViewportPresentation.h"
+#include "DynamicRHI.h"
 
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaRenderer.h"
@@ -9,6 +12,86 @@
 
 namespace Durin
 {
+	namespace
+	{
+		void FinishWindowDraw(FRHICommandListImmediate& Commands, const FViewportRHIRef& WindowTarget,
+			FRHITexture* Target, ERenderViewResult Outcome, const std::shared_ptr<FViewportOutputReceipt>& Receipt, uint64 Generation)
+		{
+			if (!Target)
+			{
+				Commands.EndDrawingViewport(WindowTarget, false, false);
+				return;
+			}
+			if (Outcome == ERenderViewResult::RendererResourcesPending)
+			{
+				FRHIRenderPassInfo Clear;
+				Clear.RenderTargetLayout.NumColorRenderTargets = 1;
+				auto& Attachment = Clear.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+				Attachment.Format = Target->GetFormat();
+				Attachment.FinalLayout = ERHITextureLayout::Present;
+				Attachment.FinalAccess = ERHIAccess::Present;
+				Clear.ColorRenderTargets[0] = Target;
+				Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+				Commands.BeginRenderPass(Clear, "PendingSceneWindow");
+				Commands.EndRenderPass();
+				Commands.EndDrawingViewport(WindowTarget, true, false);
+				return;
+			}
+			EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success,
+				{{Receipt, Generation}});
+		}
+	}
+
+	void BeginRenderingViewport(IRendererModule& Renderer, const std::shared_ptr<FSceneViewport>& Viewport, FSceneViewFamily Family)
+	{
+		const bool bStatistics = Viewport->ConsumePrimaryViewStatisticsRequest();
+		const bool bCapture = Viewport->ConsumeRenderGraphCaptureRequest();
+		if (bStatistics && Family.StatisticsScope == EViewStatisticsScope::None)
+			Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+		Family.bCaptureGraph |= bCapture;
+
+		const auto Generation = Viewport->GetSceneGeneration();
+		const auto Receipt = Viewport->GetOutputReceipt();
+		auto OnRendered = [Viewport, Generation, Receipt, bStatistics, bCapture](FSceneViewFamilyResult Result, bool bHasTarget = true) {
+			const bool bSuccess = Result.Result == ERenderViewResult::Success;
+			if (bStatistics)
+			{
+				const bool bAvailable = bSuccess && !Result.PerViewStatistics.empty();
+				Viewport->PublishRenderStatistics_RenderThread(bAvailable ? Result.PerViewStatistics.front() : FSceneViewStatistics{}, bAvailable);
+			}
+			if (bCapture) Viewport->PublishRenderGraphCapture_RenderThread(std::move(Result.GraphCapture), bSuccess);
+			if (bHasTarget)
+			{
+				Viewport->PublishRenderOutcome_RenderThread(Generation, Result.Result);
+				Receipt->RecordProduced(bSuccess ? Generation : 0);
+			}
+		};
+		if (Family.RenderTarget)
+		{
+			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(OnRendered));
+			return;
+		}
+
+		const auto WindowTarget = Viewport->GetRHIViewport();
+		const auto Texture = Viewport->GetRenderTargetRHI();
+		Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
+			return Viewport->GetViewPreparation_RenderThread(Index, Count);
+		};
+		FViewFamilyOutput Output;
+		Output.AcquireOutput = [WindowTarget, Texture](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
+			if (!WindowTarget) return Texture;
+			Commands.BeginDrawingViewport(WindowTarget, nullptr);
+			return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
+		};
+		Output.FinishOutput = [WindowTarget, Receipt, Generation, OnRendered = std::move(OnRendered)](
+			FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
+			const auto Outcome = Result.Result;
+			OnRendered(std::move(Result), Target != nullptr);
+			if (WindowTarget) FinishWindowDraw(Commands, WindowTarget, Target, Outcome, Receipt, Generation);
+		};
+		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
+	}
+
 	auto FSceneViewport::QueryPresentation(uint64 Generation, const MWindow* CompositionWindow) const -> EScenePresentationState
 	{
 		if (!Generation || Generation != SceneGeneration) return EScenePresentationState::Pending;

@@ -1,11 +1,20 @@
 #include "IRendererModule.h"
 
+#include "Rendering/PrimitiveDrawInterface.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
 {
+	namespace
+	{
+		auto SealForRenderQueue(FSceneViewFamily& Family) -> void
+		{
+			for (auto& View : Family.GetViews()) FViewPrimitiveDrawInterface(View).Seal();
+		}
+	}
+
 	auto AddSceneView(FSceneViewInitOptions InitOptions) -> void
 	{
 		checkf(InitOptions.ViewFamily, "AddSceneView requires a destination view family");
@@ -15,6 +24,7 @@ namespace Durin
 	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, std::function<void(FSceneViewFamilyResult)> OnRendered) -> void
 	{
 		CheckGameThread();
+		SealForRenderQueue(Family);
 		ENQUEUE_RENDER_COMMAND(RenderViewFamilyToTarget)(
 			[this, Family = std::move(Family), OnRendered = std::move(OnRendered)](FRHICommandListImmediate& Commands) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -28,6 +38,7 @@ namespace Durin
 	{
 		CheckGameThread();
 		checkf(!Family.RenderTarget, "A view family must have a single output owner.");
+		SealForRenderQueue(Family);
 		ENQUEUE_RENDER_COMMAND(RenderViewFamily)(
 			[this, Family = std::move(Family), Output = std::move(Output)](FRHICommandListImmediate& Commands) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);

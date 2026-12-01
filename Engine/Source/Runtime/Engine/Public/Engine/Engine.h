@@ -39,7 +39,7 @@ namespace Durin
 	class FMapChangeHandler;
 	class FSoftObjectPath;
 	struct FSceneView;
-	struct FSceneViewInitOptions;
+	struct FSceneViewFamily;
 
 	// Identifies a World's role in one engine; it does not own an editor or window.
 	struct FWorldContext
@@ -180,8 +180,8 @@ namespace Durin
 		bool bPreparingShutdown = false;
 		bool bInitStarted = false;
 	protected:
-		ENGINE_API auto BuildSceneViewInitOptions(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height,
-			bool bAllowCameraFallback, FSceneViewInitOptions& OutView) const -> bool;
+		auto BuildViewportViews(const FSceneViewport* Viewport, uint32 Width, uint32 Height,
+			bool bAllowCameraFallback, FSceneViewFamily& Family) const -> bool;
 		ENGINE_API auto BuildMainSceneView(uint32 Width, uint32 Height) const -> FSceneView;
 		ENGINE_API auto BuildSceneView(const FSceneViewport* SceneViewport, uint32 Width, uint32 Height, bool bAllowCameraFallback, FSceneView& OutView) const -> bool;
 		virtual auto HandleGameInputWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused) -> void {}

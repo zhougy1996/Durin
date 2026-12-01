@@ -41,11 +41,12 @@ pixels. The constructor computes world-to-clip as projection times view. The fam
 by value, so a queued copy or move preserves membership. A single view with a zero rectangle
 fills the acquired target. Explicit rectangles must fit the target and be
 disjoint. Persistent view identities must be distinct.
-A viewport client can implement `CalcSceneViewFamily` to supply split views.
-For a single view, the engine binds initialization options to the destination family and viewport state. The client fills the camera through `CalcSceneViewInitOptions`, or the engine fills it from the active camera.
+`CalcSceneViewFamily` adds the client's single camera to the destination family with the viewport's persistent view identity and the client's settings. A split-view client can override it to add multiple cameras. The level editor builds its projection and full view rectangle from the offscreen target's pixel extent. When the client yields the primary view during play, the engine supplies the active game camera.
 
 Synchronous drawing and resource preparation take the same `FSceneViewFamily` and caller-supplied output texture. A single camera constructs a family from its scene and view initialization options. A capture can set `ViewProjectionMatrixOverride`
 when it supplies its own world-to-clip transform. The editor's main offscreen viewport uses ordinary draw-time resource resolution. The renderer and RHI reuse material resources and pipeline states across frames; the persistent view state carries temporal history. For viewport paths with an explicit preparation provider, `InitViews` obtains each handle after validating the full layout.
+
+Both queued submission overloads seal each view's simple elements before transferring the family to the render thread. A directly invoked render-thread draw or resource warmup seals its private view copy, so the caller can continue editing its own family. Gizmo meshes travel in the view's separate overlay primitive array.
 
 The render thread acquires the output once and executes one RDG for the family.
 The family allocates one HDR scene-color texture and one depth texture at the
@@ -82,7 +83,8 @@ that demand once when submitting an offscreen scene. Hidden or clipped panels
 retain their texture without continuously rendering a full scene. Window-backed
 Game output and explicit candidate operations have their own submission owners.
 
-Successful scene output records its operation generation in a neutral
+Viewport submission captures the receipt and scene generation together before queueing rendering.
+Successful scene output records that generation in a neutral
 `FViewportOutputReceipt`. UI submission snapshots observers without retaining an
 Engine/World, and records only textures consumed by actual unclipped draw commands.
 `EndDrawingViewportWithReceipts` observes the native presentation serial during
@@ -223,9 +225,8 @@ geometry through Engine's `FPrimitiveDrawInterface`. `DrawLine`,
 `DrawTranslucentLine`, `DrawPoint`, and `DrawSprite` copy world-space positions,
 pixel styles, colors, UVs, depth priority, and a retained texture identity into
 the current view. Calls are admitted only on the interface's creating thread.
-The Level Editor seals the submission after all visualizers finish; later calls
-are rejected, and queued render work retains no producer, Actor, Component, or
-temporary-memory pointer.
+Producers can append until the family is submitted. The queued view rejects
+further PDI writes and retains no producer, Actor, Component, or temporary-memory pointer.
 
 Each view owns its submission. It accepts at most 65,536 elements and 8 MiB of
 copied payload, records rejected elements, and never shares elements with
@@ -396,7 +397,7 @@ thread fence before publishing the texture; an unchanged extent does not wait.
 This preserves same-frame sizing without a GPU-idle flush or concurrent access
 to an open buffer lock on the immediate command list.
 
-The Level Editor prepares camera parameters and overlay submissions after all of its panels have submitted UI for the logic frame. Matrix construction is independent from editor-overlay generation: navigation, gizmo interaction, projection, and picking use the lightweight view, while component visualizers traverse the level once to populate the overlay submission. `FLevelEditorViewportClient::CalcSceneViewInitOptions()` reuses those prepared inputs when the renderer requests the same frame and quantized extent. Hover and visualization picking use the previous rendered collector with current matrices, matching the image on which the input occurred; weak object handles make cached hits harmless after object retirement. Hover color is stored on visualization primitives and resolved during composition, so changing hover does not rerun component visualizers.
+After the panels finish updating selection, `FLevelEditorViewportClient::CalcSceneViewFamily()` collects component visualizations, selection bounds and gizmo primitives directly on the family's camera view. Input uses the camera after navigation and the current panel extent. Hover and click reuse the visualization collector when its level, view-projection matrix and pixel rectangle match the input view. A camera move or resize rebuilds view-dependent hit geometry on demand. An active gizmo drag keeps its initial target and constraint and projects each new cursor position through the current input view.
 
 ### Viewport Rendering Statistics
 
@@ -426,7 +427,7 @@ a separate field so changing shadow cascade count does not redefine scene
 geometric complexity. Failed or incomplete renders do not publish partial
 statistics.
 
-The expanded statistics overlay and the visible diagnostics panel each request the primary view for the next submission and read the latest snapshot. Their requests coalesce on the owning viewport. Submissions without a UI request skip snapshot publication. Graph capture has its own request.
+The expanded statistics overlay and the visible diagnostics panel each request the primary view for the next submission and read the latest snapshot. Their requests coalesce on the owning viewport. Submissions without a UI request skip snapshot publication. Viewport submission consumes the statistics and graph capture requests independently and publishes each requested result on the owning viewport when the family completes.
 The snapshot carries an availability flag and revision and is synchronized for
 render-thread publication and UI-thread reads without flushing render commands.
 Main, window-backed, and auxiliary viewports own independent snapshots; camera

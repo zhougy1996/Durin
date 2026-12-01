@@ -272,19 +272,18 @@ namespace Durin
 			return GDynamicRHI->RHICreateVertexDeclaration(Elements);
 		}
 
-		auto RenderGridCapture(
+		auto RenderOverlayCapture(
 			FRendererModule& Renderer,
 			FSceneInterface* Scene,
 			const FVector3& Forward,
-			bool bLit = false,
-			bool bSimpleElements = false
+			bool bDrawGizmo = false
 		) -> Durin::FByteBuffer
 		{
 			auto Pixels = std::make_shared<Durin::FByteBuffer>();
 			FTextureRHIRef Target;
 			FSceneViewInitOptions View;
 			EnqueueRenderCommand("RenderEditorGridCapture",
-				[Forward, &Target, &View, bLit, bSimpleElements](
+				[Forward, &Target, &View, bDrawGizmo](
 					FRHICommandListImmediate& CommandList
 				) {
 					FValidationFrame Frame(CommandList);
@@ -298,33 +297,37 @@ namespace Durin
 					ASSERT_NE(Target, nullptr);
 
 					View = MakeGridView(Forward);
-					if (bLit) View.Settings.Mode.RenderMode = ERenderMode::Lit;
-					if (bSimpleElements)
-					{
-						View.EditorGrid.bVisible = false;
-						const FVector3 Center = View.ViewLocation
-							+ Math::Normalize(Forward) * 5.0;
-						FViewPrimitiveDrawInterface PDI(View);
-						PDI.DrawPoint(Center, {1.0f, 0.0f, 0.0f, 1.0f}, 18.0f,
-							ESceneDepthPriorityGroup::Foreground);
-						PDI.DrawLine(Center - FVector3(0.5, 0.0, 0.0),
-							Center + FVector3(0.5, 0.0, 0.0),
-							{0.0f, 1.0f, 0.0f, 1.0f},
-							ESceneDepthPriorityGroup::Foreground,
-							{.WidthPixels = 4.0f});
-						PDI.DrawSprite(Center + FVector3(0.0, 0.0, 0.75),
-							FVector2f(24.0f), FSimpleElementTexture::EditorIconAtlas(),
-							{0.0f, 0.0f}, {1.0f / 3.0f, 1.0f}, FVector4f(1.0f),
-							ESceneDepthPriorityGroup::Foreground);
-						PDI.Seal();
-					}
+					View.EditorGrid.bVisible = false;
+					const FVector3 Center = View.ViewLocation
+						+ Math::Normalize(Forward) * 5.0;
+					FViewPrimitiveDrawInterface PDI(View);
+					PDI.DrawPoint(Center, {1.0f, 0.0f, 0.0f, 1.0f}, 18.0f,
+						ESceneDepthPriorityGroup::Foreground);
+					PDI.DrawLine(Center - FVector3(0.5, 0.0, 0.0),
+						Center + FVector3(0.5, 0.0, 0.0),
+						{0.0f, 1.0f, 0.0f, 1.0f},
+						ESceneDepthPriorityGroup::Foreground,
+						{.WidthPixels = 4.0f});
+					PDI.DrawSprite(Center + FVector3(0.0, 0.0, 0.75),
+						FVector2f(24.0f), FSimpleElementTexture::EditorIconAtlas(),
+						{0.0f, 0.0f}, {1.0f / 3.0f, 1.0f}, FVector4f(1.0f),
+						ESceneDepthPriorityGroup::Foreground);
+					if (bDrawGizmo)
+						View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow,
+							Math::TranslationMatrix(Center + FVector3(0, 0, -0.75)), FVector4f(0, 0, 1, 1)});
 				}
 			);
 			FlushRenderingCommands();
-			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene, View), Target,
+			FSceneViewFamily Family(Scene, View);
+			Family.GetViewPreparation = [](size_t, const FSceneView& Snapshot) {
+				EXPECT_TRUE(Snapshot.SimpleElements.IsSealed());
+				return FRenderResourcePreparation{};
+			};
+			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
 				[&](FRHICommandListImmediate& Commands) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
 				}), ERenderViewResult::Success);
+			EXPECT_FALSE(Family.GetViews().front().SimpleElements.IsSealed());
 			return std::move(*Pixels);
 		}
 	} // namespace
@@ -698,16 +701,18 @@ namespace Durin
 		SetViewRenderTelemetrySink(nullptr);
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
-		const Durin::FByteBuffer SimpleElementPixels = RenderGridCapture(
-			Renderer, Scene.get(), SimpleElementForward, false, true);
+		const Durin::FByteBuffer SimpleElementPixels = RenderOverlayCapture(
+			Renderer, Scene.get(), SimpleElementForward);
 		ASSERT_EQ(SimpleElementPixels.size(), 129u * 129u * 4u);
 		EXPECT_GT(CountVisiblePixels(SimpleElementPixels), 100u);
+		const auto GizmoPixels = RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward, true);
+		ASSERT_EQ(GizmoPixels.size(), SimpleElementPixels.size());
+		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
 		ASSERT_TRUE(Renderer.RequestResourceInvalidation(
 			ERendererResourceInvalidationCause::Device).bSuccess);
 		FlushRenderingCommands();
 		const Durin::FByteBuffer RecoveredSimpleElementPixels =
-			RenderGridCapture(Renderer, Scene.get(), SimpleElementForward,
-				false, true);
+			RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward);
 		EXPECT_EQ(RecoveredSimpleElementPixels, SimpleElementPixels);
 
 		FSceneInterfaceTestAccess::ReleaseScene(Scene);

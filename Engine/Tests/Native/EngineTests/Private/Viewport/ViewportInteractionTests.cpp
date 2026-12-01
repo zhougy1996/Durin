@@ -680,11 +680,18 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	Modes.Tick(Context, Client, TranslateView, DragInput, TransformTransactions.Get());
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 	DragInput.bLeftMousePressed = false;
-	DragInput.MousePosition += Durin::Math::Normalize(HandleScreen - CenterScreen) * 30.0f;
-	Client.GetTransformGizmo().Update(Context, TranslateView, DragInput, TransformTransactions.Get());
-	EXPECT_GT(Durin::Math::Length(Actor->GetActorTransform().Translation - InitialLocation), 0.001);
+	const auto PreviousCamera = Client.GetCameraTransform().GetLocation();
+	Client.MoveCameraLocal({0, 0.35, 0});
+	DragInput.ViewportSize = {960, 400};
+	Durin::FSceneView InputView;
+	ASSERT_TRUE(Client.BuildViewMatrices(960, 400, InputView));
+	const Durin::FVector3 Delta = Durin::FVectorConstants::Forward * 0.5;
+	ASSERT_TRUE(Durin::SceneViewProjection::ProjectWorldToViewport(InputView, XHandlePoint + Delta, DragInput.MousePosition));
+	Client.GetTransformGizmo().Update(Context, InputView, DragInput, TransformTransactions.Get());
+	ExpectVectorNear(Actor->GetActorTransform().Translation, InitialLocation + Delta, 0.001);
 	Durin::FSceneView DraggedView;
-	ASSERT_TRUE(Client.CalcSceneView(800, 600, DraggedView));
+	ASSERT_TRUE(Client.CalcSceneView(960, 400, DraggedView));
+	EXPECT_EQ(DraggedView.ViewProjectionMatrix, InputView.ViewProjectionMatrix);
 	ExpectVectorNear(Durin::FVector3(DraggedView.OverlayPrimitives.front().LocalToWorld[3]), Actor->GetActorTransform().Translation);
 	EXPECT_TRUE(Package->IsDirty());
 	Modes.DeactivateAllModes();
@@ -694,6 +701,8 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_FALSE(TransformTransactions->CanUndo());
 
+	Client.SetCameraLocation(PreviousCamera);
+	DragInput.ViewportSize = {800, 600};
 	DragInput.bCancel = false;
 	DragInput.bLeftMousePressed = true;
 	DragInput.bLeftMouseDown = true;
@@ -936,6 +945,8 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 	});
 	Engine.SetTestViewport(Durin::FSceneViewport::CreateOffscreen(&FallbackClient));
 	const Durin::FSceneView FallbackView = Engine.BuildMainSceneView(640, 480);
+	EXPECT_TRUE(FallbackView.bDiscardHistory);
+	EXPECT_FALSE(Engine.BuildMainSceneView(640, 480).bDiscardHistory);
 	ExpectVectorNear(FallbackView.ViewLocation, {21.0, 22.0, 23.0});
 	EXPECT_FALSE(FallbackView.Settings.PostProcess.bEnableFXAA);
 	EXPECT_TRUE(FallbackView.Settings.DirectionalShadow.bEnableContactShadows);
@@ -946,9 +957,12 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 		FallbackView.Settings.DirectionalShadow.DiagnosticMode,
 		Durin::EDirectionalShadowDiagnosticMode::CascadeIndex);
 
-	Engine.SetTestViewport(nullptr);
-	ExpectVectorNear(Engine.BuildMainSceneView(640, 480).ViewLocation, {21.0, 22.0, 23.0});
 	ASSERT_TRUE(World->DestroyActor(ControllerCamera));
+	const auto SwitchedCamera = Engine.BuildMainSceneView(640, 480);
+	ExpectVectorNear(SwitchedCamera.ViewLocation, {7.0, 8.0, 9.0});
+	EXPECT_TRUE(SwitchedCamera.bDiscardHistory);
+	EXPECT_FALSE(Engine.BuildMainSceneView(640, 480).bDiscardHistory);
+	Engine.SetTestViewport(nullptr);
 	ExpectVectorNear(Engine.BuildMainSceneView(640, 480).ViewLocation, {7.0, 8.0, 9.0});
 	World->EndPlay();
 	Engine.SetTestWorld(nullptr);

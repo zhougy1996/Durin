@@ -251,9 +251,6 @@ namespace Durin
 			{
 				if (Family.GetViewPreparation) Prep.Handle = Family.GetViewPreparation(Index, View);
 				if (Prep.Handle.NeedsPreparation()) Prep.DrawDemand.Requests = &Prep.Requests;
-				// A cut belongs to the view stream even when this draw exits before collection.
-				if (View.bDiscardHistory)
-					if (auto* State = Service.ViewStates.Find(View.ViewStateId)) State->HZBOcclusionTester.Invalidate();
 			}
 			Prep.CollectionResult = CollectViewForSubmission(Commands, View, Statistics, Prep.DemandFor(FamilyPreparation));
 			if (Prep.CollectionResult != ERenderViewResult::Success) break;

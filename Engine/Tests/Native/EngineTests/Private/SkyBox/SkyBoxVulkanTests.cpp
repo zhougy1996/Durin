@@ -585,6 +585,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 
 			std::array<FRenderResourcePreparation, 2> Preparations;
 			Family.GetViewPreparation = [&, RightState = OtherState.GetId()](size_t Index, const FSceneView& View) {
+				EXPECT_TRUE(View.SimpleElements.IsSealed());
 				EXPECT_EQ(View.ViewStateId, Index == 0 ? ViewStateId : RightState);
 				const uint32 X = 17u * uint32(Index);
 				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));

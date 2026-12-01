@@ -1,5 +1,6 @@
 #include "Renderers/SceneRenderer.h"
 #include "IRendererModule.h"
+#include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRenderingService.h"
 #include "RDG/RDG.h"
@@ -35,6 +36,8 @@ namespace Durin
 		{
 			auto& View = Views[Index];
 			static_cast<FSceneView&>(View) = InFamily.GetViews()[Index];
+			// Direct render-thread draws and warmups borrow the family. Close only our copy.
+			if (!View.SimpleElements.IsSealed()) FViewPrimitiveDrawInterface(View).Seal();
 			auto& Logical = View.Logical;
 			Logical.Scene = dynamic_cast<FScene*>(InFamily.Scene);
 			Logical.OutputTarget = &Output;

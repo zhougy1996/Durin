@@ -1,4 +1,5 @@
 #include "ViewportTestSupport.h"
+#include "IRendererModule.h"
 #include "DObject/Package.h"
 #include "FileHelpers.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -1644,46 +1645,69 @@ TEST(FEditorVisualizationCollectorTests, PreservesExactComponentAndSubElementHit
 	EXPECT_EQ(Hit.Element, Element);
 }
 
-TEST(FLevelEditorViewportClientTests, ReusesOneVisualizationSnapshotAcrossInputAndRendering)
+TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedViewAfterResizeAndCameraMotion)
 {
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
 	InitializeDObjectSystem();
-	int DrawCount = 0;
-	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
-	FCustomizationGuard Guard{Registry.RegisterComponentVisualizer(
-		Durin::DCameraComponent::StaticClass(), std::make_shared<FTestComponentVisualizer>(&DrawCount))};
+	class FViewVisualizer final : public IComponentEditorVisualizer
+	{
+	public:
+		mutable const FSceneView* LastView = nullptr;
+		mutable int DrawCount = 0;
+		FVector3 Forward;
+		auto DrawVisualization(DActorComponent* Component, const FEditorVisualizationContext& Context,
+			FEditorVisualizationCollector& Collector) const -> void override
+		{
+			++DrawCount;
+			LastView = &Context.View;
+			Collector.AddIcon({EEditorVisualizationIcon::Camera, Context.View.ViewLocation + Forward * 5.0,
+				FVector4f(1, 0, 0, 1), 16.f, 2.f, 100, Component->GetOwner(), Component, true, FVector4f(0, 1, 0, 1)});
+		}
+	};
+	auto Visualizer = std::make_shared<FViewVisualizer>();
+	FCustomizationGuard Guard{FLevelEditorCustomizationRegistry::Get().RegisterComponentVisualizer(DCameraComponent::StaticClass(), Visualizer)};
 	ASSERT_TRUE(Guard.Handle);
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
-	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ViewportSnapshotLevel");
+	auto* World = NewObject<DWorld>();
+	World->InitializeSubsystems();
+	auto* Level = NewObject<DLevel>(World, "ViewportSnapshotLevel");
 	ASSERT_TRUE(World->SetCurrentLevel(Level));
-	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
-	ASSERT_NE(Actor, nullptr);
-	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	auto* Actor = Level->SpawnActor<ACameraActor>("Camera");
+	ASSERT_TRUE(Actor);
+	FLevelEditorViewportClient Client;
 	Client.InitializeForLevel(Level);
-	Actor->GetCameraComponent()->SetWorldLocation(
-		Client.GetCameraTransform().GetLocation() + Client.GetCameraTransform().GetForwardVector() * 5.0);
+	Visualizer->Forward = Client.GetCameraTransform().GetForwardVector();
+	auto Backend = std::make_unique<FCaptureHitProxyBackend>();
+	auto* Capture = Backend.get();
+	Client.SetPickingBackendForTesting(std::move(Backend));
 
-	Client.PrepareSceneView(Level, 800, 600);
-	ASSERT_EQ(DrawCount, 1);
-	Durin::FSceneView InteractionView;
-	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, InteractionView));
-	Client.UpdateHoveredVisualizationWithView(Level, InteractionView, {400.0f, 300.0f});
-	Client.SetPickingBackendForTesting(std::make_unique<FCaptureHitProxyBackend>());
-	const Durin::LevelEditor::FViewportPickResult Pick = Client.PickViewport(Level, InteractionView, {400.0f, 300.0f});
-	ASSERT_EQ(Pick.Status, Durin::LevelEditor::EViewportPickStatus::Completed);
-	EXPECT_EQ(DrawCount, 1);
-
-	Client.PrepareSceneView(Level, 800, 600);
-	EXPECT_EQ(DrawCount, 2);
-	Durin::FSceneView RenderView;
-	ASSERT_TRUE(Client.CalcSceneView(800, 600, RenderView));
-	EXPECT_EQ(DrawCount, 2);
-	Durin::FVector3 RayOrigin;
-	Durin::FVector3 RayDirection;
-	EXPECT_TRUE(Client.BuildPickingRay({400.0f, 300.0f}, {800.0f, 600.0f}, RayOrigin, RayDirection));
-	Durin::FVector2f Projected;
-	EXPECT_TRUE(Client.ProjectWorldToViewport(Actor->GetCameraComponent()->GetWorldLocation(), {800.0f, 600.0f}, Projected));
-	EXPECT_EQ(DrawCount, 2);
+	FSceneViewFamily First;
+	ASSERT_TRUE(Client.CalcSceneViewFamily(800, 600, {}, First));
+	EXPECT_EQ(Visualizer->LastView, &First.GetViews().front());
+	Client.MoveCameraLocal({0, 3, 0});
+	FSceneView InputView;
+	ASSERT_TRUE(Client.BuildViewMatrices(960, 400, InputView));
+	const FVector2f Cursor{480.f, 200.f};
+	Client.UpdateHoveredVisualizationWithView(Level, InputView, Cursor);
+	const auto Pick = Client.PickViewport(Level, InputView, Cursor, EViewportPickLayer::EditorVisualization);
+	ASSERT_TRUE(Pick.Hit);
+	EXPECT_EQ(Pick.Hit->Actor.Get(), Actor);
+	EXPECT_EQ(Visualizer->DrawCount, 2); // Hover and click share the updated input projection.
+	ASSERT_EQ(Capture->Captured.Overlays.size(), 1u);
+	const auto& Quad = Capture->Captured.Overlays.front().Vertices;
+	EXPECT_LT(Quad[0].ClipPosition.x, 0.f);
+	EXPECT_GT(Quad[2].ClipPosition.x, 0.f);
+	FSceneViewFamily Next;
+	ASSERT_TRUE(Client.CalcSceneViewFamily(960, 400, {}, Next));
+	const auto& Submitted = Next.GetViews().front();
+	EXPECT_FALSE(Submitted.SimpleElements.IsSealed());
+	EXPECT_EQ(Visualizer->LastView, &Submitted);
+	EXPECT_EQ(Visualizer->DrawCount, 3);
+	EXPECT_EQ(Submitted.ViewProjectionMatrix, Capture->Captured.View.ViewProjectionMatrix);
+	EXPECT_EQ(Submitted.ViewRect, Capture->Captured.View.ViewRect);
+	const auto Sprites = GetWorldSimpleElements(Submitted, ESimpleElementType::Sprite);
+	ASSERT_EQ(Sprites.size(), 1u);
+	EXPECT_EQ(std::get<FSimpleElementSprite>(Sprites.front()->Value).Color, FVector4f(0, 1, 0, 1));
 }
 
 TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)

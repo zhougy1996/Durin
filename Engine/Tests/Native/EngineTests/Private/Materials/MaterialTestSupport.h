@@ -203,7 +203,6 @@ namespace
 		{
 			return AuxiliarySceneViewports.empty() ? nullptr : AuxiliarySceneViewports.front().get();
 		}
-		using DEngine::BuildSceneViewInitOptions;
 	};
 
 	auto WaitForRenderingThread() -> void

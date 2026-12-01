@@ -1,4 +1,5 @@
 #include "Client/ViewportClient.h"
+#include "Client/SceneViewport.h"
 #include "IRendererModule.h"
 #include "Materials/MaterialInterface.h"
 
@@ -22,11 +23,21 @@ namespace Durin
 	auto FViewportClient::CalcSceneView(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
 	{
 		FSceneViewFamily Family;
-		FSceneViewInitOptions Options(Family);
-		if (!CalcSceneViewInitOptions(Width, Height, Options)) return false;
-		OutView = FSceneView(std::move(Options));
+		if (!CalcSceneViewFamily(Width, Height, nullptr, Family) || Family.GetViews().size() != 1) return false;
+		OutView = std::move(Family.GetViews().front());
 		OutView.SetViewRectangle(OutView.UnconstrainedViewRect == FSceneViewRect{}
 			? FSceneViewRect{0, 0, Width, Height} : OutView.UnconstrainedViewRect);
+		return true;
+	}
+
+	auto FViewportClient::CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool
+	{
+		FSceneViewInitOptions Options(Family);
+		if (Viewport) Options.ViewState = Viewport->GetViewStateId();
+		if (!CalcSceneViewInitOptions(Width, Height, Options)) return false;
+		if (Viewport) Options.bDiscardHistory |= Viewport->ConsumeHistoryReset();
+		Options.Settings = GetViewSettings();
+		AddSceneView(std::move(Options));
 		return true;
 	}
 

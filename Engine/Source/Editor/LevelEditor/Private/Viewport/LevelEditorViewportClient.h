@@ -40,8 +40,7 @@ namespace Durin::LevelEditor
 		// Builds projection state without traversing the level or appending editor overlays.
 		auto FillCameraOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& Options) const -> bool;
 		auto BuildViewMatrices(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool;
-		// Captures the final editor view for reuse by rendering in the current logic frame.
-		auto PrepareSceneView(DLevel* Level, uint32 Width, uint32 Height) -> void;
+		auto CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool override;
 		// Matches the renderer's minimum-size and ceiling policy for logical widget extents.
 		static auto ResolveViewportExtent(const FVector2f& ViewportSize, uint32& OutWidth, uint32& OutHeight) -> bool;
 		auto Update(DLevel* Level, AActor* SelectedActor, const FLevelEditorViewportInput& Input) -> void;
@@ -79,24 +78,11 @@ namespace Durin::LevelEditor
 		auto ResetViewDistances() -> void;
 
 	private:
-		// Caches camera and overlay inputs for rendering and visualization data for hit testing.
-		struct FPreparedSceneView
-		{
-			FSceneViewParameters Parameters;
-			FEditorVisualizationCollector Visualizations;
-			TWeakObjectPtr<DLevel> Level;
-			uint64 FrameNumber = 0;
-			uint32 Width = 0;
-			uint32 Height = 0;
-			bool bReadyForRender = false;
-		};
-
-		auto BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height,
-			FSceneViewInitOptions& Options, FPreparedSceneView& OutFrame) const -> bool;
+		auto CollectVisualizations(DLevel* Level, const FSceneView& View) const -> void;
+		auto GetInteractionVisualizations(DLevel* Level, const FSceneView& View) const -> const FEditorVisualizationCollector&;
 		auto PopulateEditorOverlays(DLevel* Level, const FSceneView& View, FEditorVisualizationCollector& Collector) const -> void;
 		auto AppendSelectionBounds(FSceneView& View) const -> void;
 		auto ResetFlyMotion() -> void;
-		auto InvalidatePreparedSceneView(bool bDiscardInteractionData = false) -> void;
 
 		FViewportCameraTransform CameraTransform;
 		DLevel* CurrentLevel = nullptr;
@@ -120,7 +106,10 @@ namespace Durin::LevelEditor
 		bool bOrbitNavigation = false;
 		bool bPanNavigation = false;
 		TStrongObjectPtr<DTransformGizmo> TransformGizmo;
-		mutable FPreparedSceneView PreparedSceneView;
+		mutable FEditorVisualizationCollector Visualizations;
+		mutable TWeakObjectPtr<DLevel> VisualizationLevel;
+		mutable FSceneViewRect VisualizationRect{};
+		mutable FMatrix VisualizationProjection{1.0};
 		std::unique_ptr<FViewportPickingService> PickingService;
 	};
 }

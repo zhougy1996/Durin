@@ -286,6 +286,10 @@ namespace Durin
 		const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult
 	{
 		CheckRenderingThread();
+		// A cut ends the previous camera stream even if this output is rejected or resources are pending.
+		for (const auto& View : Family.GetViews())
+			if (View.bDiscardHistory && RenderingService)
+				RenderingService->ViewStates.Invalidate(View.ViewStateId, ESceneViewDiscontinuity::ExplicitCameraCut);
 		if (!Output || Family.GetViews().empty() || Output->GetNumSamples() != 1) return {};
 		return FSceneRenderer(*RenderingService, Family, *Output).ExecuteFamily(Commands);
 	}

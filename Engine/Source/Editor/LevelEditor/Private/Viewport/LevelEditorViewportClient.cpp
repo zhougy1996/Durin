@@ -154,15 +154,9 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool
 	{
-		if (EditorOwner.Get() && EditorOwner.Get()->IsPlaying()) return false;
-		if (PreparedSceneView.bReadyForRender && PreparedSceneView.FrameNumber == GFrameCounter
-			&& PreparedSceneView.Level.Get() == CurrentLevel && PreparedSceneView.Width == Width && PreparedSceneView.Height == Height)
-		{
-			static_cast<FSceneViewParameters&>(OutView) = PreparedSceneView.Parameters;
-			return true;
-		}
-		PreparedSceneView.bReadyForRender = false;
-		return BuildCompleteSceneView(CurrentLevel, Width, Height, OutView, PreparedSceneView);
+		if (!FillCameraOptions(Width, Height, OutView)) return false;
+		if (OutView.UnconstrainedViewRect == FSceneViewRect{}) OutView.UnconstrainedViewRect = {0, 0, Width, Height};
+		return true;
 	}
 
 	auto FLevelEditorViewportClient::BuildViewMatrices(uint32 Width, uint32 Height, FSceneView& OutView) const -> bool
@@ -212,41 +206,33 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelEditorViewportClient::BuildCompleteSceneView(DLevel* Level, uint32 Width, uint32 Height,
-		FSceneViewInitOptions& Options, FPreparedSceneView& OutFrame) const -> bool
+	auto FLevelEditorViewportClient::CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool
 	{
-		if (!FillCameraOptions(Width, Height, Options)) return false;
-		FSceneView View(Options);
-		View.SetViewRectangle({0, 0, Width, Height});
-		FEditorVisualizationCollector Visualizations;
-		PopulateEditorOverlays(Level, View, Visualizations);
-		AppendCollisionDebug(View, Level);
+		if (!FViewportClient::CalcSceneViewFamily(Width, Height, Viewport, Family)) return false;
+		auto& View = Family.GetViews().back();
+		View.SetViewRectangle(View.UnconstrainedViewRect);
+		CollectVisualizations(CurrentLevel, View);
+		AppendCollisionDebug(View, CurrentLevel);
 		AppendSelectionBounds(View);
 		Visualizations.AppendToView(View, HoveredVisualization.Actor ? &HoveredVisualization : nullptr);
 		TransformGizmo->AppendOverlayPrimitives(View);
-		FViewPrimitiveDrawInterface(View).Seal();
-		Options.SimpleElements = std::move(View.SimpleElements);
-		Options.OverlayPrimitives = std::move(View.OverlayPrimitives);
-		OutFrame.Visualizations = std::move(Visualizations);
-		OutFrame.Level = Level;
-		OutFrame.FrameNumber = GFrameCounter;
-		OutFrame.Width = Width;
-		OutFrame.Height = Height;
 		return true;
 	}
 
-	auto FLevelEditorViewportClient::PrepareSceneView(DLevel* Level, uint32 Width, uint32 Height) -> void
+	auto FLevelEditorViewportClient::CollectVisualizations(DLevel* Level, const FSceneView& View) const -> void
 	{
-		if (Level != CurrentLevel) InitializeForLevel(Level);
-		FSceneViewFamily Family;
-		FSceneViewInitOptions Options(Family);
-		if (!BuildCompleteSceneView(Level, Width, Height, Options, PreparedSceneView))
-		{
-			InvalidatePreparedSceneView();
-			return;
-		}
-		PreparedSceneView.Parameters = std::move(Options);
-		PreparedSceneView.bReadyForRender = true;
+		Visualizations = {};
+		PopulateEditorOverlays(Level, View, Visualizations);
+		VisualizationLevel = Level;
+		VisualizationRect = View.ViewRect;
+		VisualizationProjection = View.ViewProjectionMatrix;
+	}
+
+	auto FLevelEditorViewportClient::GetInteractionVisualizations(DLevel* Level, const FSceneView& View) const -> const FEditorVisualizationCollector&
+	{
+		if (VisualizationLevel.Get() != Level || VisualizationRect != View.ViewRect || VisualizationProjection != View.ViewProjectionMatrix)
+			CollectVisualizations(Level, View);
+		return Visualizations;
 	}
 
 	auto FLevelEditorViewportClient::PopulateEditorOverlays(DLevel* Level, const FSceneView& View, FEditorVisualizationCollector& Collector) const -> void
@@ -290,14 +276,12 @@ namespace Durin::LevelEditor
 	{
 		SelectedComponent = Component;
 		SelectedSubElements = Elements;
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::SetSelectedActors(const std::vector<TObjectPtr<AActor>>& Actors, AActor* PrimaryActor) -> void
 	{
 		SelectedActors = Actors;
 		PrimarySelectedActor = PrimaryActor;
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::FocusActor(const AActor* Actor) -> void
@@ -306,21 +290,18 @@ namespace Durin::LevelEditor
 		if (const DSceneComponent* RootComponent = Actor->GetRootComponent())
 		{
 			CameraTransform.Focus(RootComponent->GetWorldLocation(), FocusDistance);
-			InvalidatePreparedSceneView();
 		}
 	}
 
 	auto FLevelEditorViewportClient::FocusLocation(const FVector3& WorldLocation) -> void
 	{
 		CameraTransform.Focus(WorldLocation, FocusDistance);
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::SetGridVisible(bool bVisible) -> void
 	{
 		if (bShowGrid == bVisible) return;
 		bShowGrid = bVisible;
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::SetClipDistances(float InNearClip,
@@ -333,7 +314,6 @@ namespace Durin::LevelEditor
 		NearClip = static_cast<float>(ClampedNear);
 		FarClip = static_cast<float>(ClampedFar);
 		SetViewDistance(ViewFadeStart, ViewRenderDistance);
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::SetViewDistance(float InFadeStart,
@@ -346,7 +326,6 @@ namespace Durin::LevelEditor
 			ClampedFadeStart, ClampedRenderDistance);
 		ViewRenderDistance = static_cast<float>(ClampedRenderDistance);
 		ViewFadeStart = static_cast<float>(ClampedFadeStart);
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::ResetViewDistances() -> void
@@ -355,7 +334,6 @@ namespace Durin::LevelEditor
 		FarClip = DefaultFarClip;
 		ViewFadeStart = DefaultViewFadeStart;
 		ViewRenderDistance = DefaultViewRenderDistance;
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::SetMovementSpeed(float Speed) -> void
@@ -373,7 +351,6 @@ namespace Durin::LevelEditor
 		State.OrbitPivot += Delta;
 		CameraTransform.SetState(State);
 		ResetFlyMotion();
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::MoveCameraLocal(const FVector3& LocalDelta) -> void
@@ -381,7 +358,6 @@ namespace Durin::LevelEditor
 		if (!Math::IsFinite(LocalDelta)) return;
 		CameraTransform.MoveLocal(LocalDelta);
 		ResetFlyMotion();
-		InvalidatePreparedSceneView();
 	}
 
 	auto FLevelEditorViewportClient::AppendSelectionBounds(FSceneView& View) const -> void
@@ -411,7 +387,6 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::Update(DLevel* Level, AActor* SelectedActor, const FLevelEditorViewportInput& Input) -> void
 	{
 		if (Level != CurrentLevel) InitializeForLevel(Level);
-		InvalidatePreparedSceneView();
 		if (!Input.bFocused)
 		{
 			ResetNavigation();
@@ -501,19 +476,14 @@ namespace Durin::LevelEditor
 		const FVector2f& ViewportPosition, EViewportPickLayer Layers) -> FViewportPickResult
 	{
 		if (Level != CurrentLevel) InitializeForLevel(Level);
-		FEditorVisualizationCollector ColdVisualizations;
-		const FEditorVisualizationCollector* Visualizations = &PreparedSceneView.Visualizations;
-		if (Level && PreparedSceneView.Level.Get() != Level)
-		{
-			PopulateEditorOverlays(Level, View, ColdVisualizations);
-			Visualizations = &ColdVisualizations;
-		}
+		const auto* Overlays = Level && EnumHasAnyFlags(Layers, EViewportPickLayer::EditorVisualization)
+			? &GetInteractionVisualizations(Level, View) : nullptr;
 		return PickingService->Pick({
 			.Level = Level,
 			.View = View,
 			.ViewportPosition = ViewportPosition,
 			.Layers = Layers,
-		}, Visualizations);
+		}, Overlays);
 	}
 
 	auto FLevelEditorViewportClient::SetPickingBackendForTesting(std::unique_ptr<IViewportPickingBackend> Backend) -> void
@@ -539,9 +509,8 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::UpdateHoveredVisualizationWithView(DLevel* Level, const FSceneView& View, const FVector2f& ViewportPosition) -> void
 	{
 		HoveredVisualization = {};
-		if (Level && PreparedSceneView.Level.Get() == Level)
-			HoveredVisualization = PreparedSceneView.Visualizations.HitTest(View, ViewportPosition);
-		InvalidatePreparedSceneView();
+		if (Level)
+			HoveredVisualization = GetInteractionVisualizations(Level, View).HitTest(View, ViewportPosition);
 	}
 
 	auto FLevelEditorViewportClient::ProjectWorldToViewport(const FVector3& WorldPosition, const FVector2f& ViewportSize, FVector2f& OutPosition) const -> bool
@@ -575,7 +544,8 @@ namespace Durin::LevelEditor
 		PickingService->SetLevel(Level);
 		ResetNavigation();
 		HoveredVisualization = {};
-		InvalidatePreparedSceneView(true);
+		Visualizations = {};
+		VisualizationLevel = nullptr;
 		ResetViewDistances();
 		if (SavedState != nullptr)
 		{
@@ -587,9 +557,4 @@ namespace Durin::LevelEditor
 			CameraTransform.Reset();
 	}
 
-	auto FLevelEditorViewportClient::InvalidatePreparedSceneView(bool bDiscardInteractionData) -> void
-	{
-		PreparedSceneView.bReadyForRender = false;
-		if (bDiscardInteractionData) PreparedSceneView = {};
-	}
 } // namespace Durin::LevelEditor
