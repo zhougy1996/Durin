@@ -15,7 +15,6 @@
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "Hash/XxHash.h"
 #include "Threading/Task.h"
-#include <coroutine>
 
 #include "Asset/Asset.h"
 #include "Asset/AssetCompilingManager.h"
@@ -80,7 +79,7 @@ struct FPreparedSceneOutput
 };
 
 auto AddError(FAssetImportReport &Result, EImportDiagnosticCategory Category, std::string Phase,
-              std::string Message, std::string OutputIdentity = {}) -> FAssetImportReport
+              std::string Message, std::string OutputIdentity = {}) -> void
 {
 	if (!OutputIdentity.empty())
 		if (auto Output = std::ranges::find(Result.Outputs, OutputIdentity, &FImportOutputSummary::StableIdentity);
@@ -91,7 +90,6 @@ auto AddError(FAssetImportReport &Result, EImportDiagnosticCategory Category, st
 	                              .OutputIdentity = std::move(OutputIdentity),
 	                              .Message = Message});
 	Result.Message = std::move(Message);
-	return std::move(Result);
 }
 
 auto MakeStableOutputOrder(const FAssetImportPlan &Data, std::vector<size_t> &OutOrder, std::string &OutError)
@@ -262,57 +260,6 @@ auto ValidateCandidate(const FPreparedSceneOutput &Output, std::string &OutError
 
 namespace
 {
-struct FSceneRoutine
-{
-	struct promise_type
-	{
-		FAssetImportReport Result;
-		auto get_return_object()
-		{
-			return FSceneRoutine{std::coroutine_handle<promise_type>::from_promise(*this)};
-		}
-		auto initial_suspend() noexcept
-		{
-			return std::suspend_always{};
-		}
-		auto final_suspend() noexcept
-		{
-			return std::suspend_always{};
-		}
-		auto return_value(FAssetImportReport Value) -> void
-		{
-			Result = std::move(Value);
-		}
-		auto unhandled_exception() -> void
-		{
-			try
-			{
-				throw;
-			}
-			catch (const std::exception &Error)
-			{
-				Result.Message = Error.what();
-			}
-			catch (...)
-			{
-				Result.Message = "Scene import task failed.";
-			}
-		}
-	};
-	std::coroutine_handle<promise_type> Handle;
-	FSceneRoutine() = default;
-	explicit FSceneRoutine(std::coroutine_handle<promise_type> In) : Handle(In)
-	{
-	}
-	FSceneRoutine(FSceneRoutine &&Other) noexcept : Handle(std::exchange(Other.Handle, {}))
-	{
-	}
-	~FSceneRoutine()
-	{
-		if (Handle)
-			Handle.destroy();
-	}
-};
 auto MaterialWorkPending(std::span<DObject *const> Objects) -> bool
 {
 	return std::ranges::any_of(Objects,
@@ -376,66 +323,59 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 	std::optional<FAssetPackageSaveArgs> SaveArgs;
 	Testing::FPackageSaveFault SaveFault;
 	std::vector<FPreparedSceneOutput> Prepared;
-	std::function<bool()> ReadyToResume;
-	std::optional<FSceneRoutine> Routine;
-	bool bCleaning = false;
+	Tasks::TTask<std::expected<bool, std::exception_ptr>> PreparationTask;
+	enum class EStage
+	{
+		StartPreparation, WaitForSource, StartBuild, WaitForBuild,
+		CreateCandidates, BindDependencies, StartCompilation, WaitForCompilation, Publish, WaitForPublication,
+		RetirePublication, Save, BeginCleanup, Finish
+	};
+	size_t OutputIndex = 0;
+	EStage Stage = EStage::StartPreparation;
+	FAssetImportReport Report;
+	std::vector<DMaterialInterface*> Materials;
+	std::vector<FObjectReplacementPackagePair> Pairs;
+	std::unique_ptr<FObjectGraphReplacement> Publication;
+	Tasks::TTask<FSavePackageResult> SaveTask;
+	std::vector<DObject*> CleanupObjects;
 	std::atomic<size_t> BuiltCount = 0;
 
 	static auto Accept(const DAssetImportTask& Inputs) -> std::shared_ptr<FSceneImportState>;
 	auto Advance(const FOnComplete& OnComplete) -> void override;
-	auto WaitUntil(std::function<bool()> Ready) -> std::suspend_always
+	~FSceneImportState() override
 	{
-		ReadyToResume = std::move(Ready);
-		return {};
+		if (PreparationTask.IsValid()) PreparationTask.Wait();
 	}
 
-	auto WaitForTask(Tasks::FTask Task) -> std::suspend_always
+	// The worker has exclusive access to its report and products until the owner observes completion.
+	auto LaunchPreparation(const char* Name, auto Body) -> void
 	{
-		return WaitUntil([Task = std::move(Task)] { return Task.IsCompleted(); });
-	}
-
-	auto Work(auto Body)
-	{
-		struct FPreparationWait : std::suspend_always
-		{
-			Tasks::TTask<std::expected<bool, std::exception_ptr>> Task;
-			auto await_resume() const -> bool
-			{
-				const auto& Result = Task.GetResult();
-				if (!Result) std::rethrow_exception(Result.error());
-				return *Result;
-			}
-		};
-
-		// Keep worker exceptions inside the task and report them through the import coroutine.
-		auto Task = Tasks::LaunchTask("Scene.ImportPreparation", [Body = std::move(Body)]() -> std::expected<bool, std::exception_ptr> {
+		PreparationTask = Tasks::LaunchTask(Name, [Body = std::move(Body)]() -> std::expected<bool, std::exception_ptr> {
 			try { return Body(); }
 			catch (...) { return std::unexpected(std::current_exception()); }
 		});
-		return FPreparationWait{WaitForTask(Task), std::move(Task)};
 	}
 
-	auto Compilation(const std::vector<DObject *> &Objects) -> std::suspend_always
+	auto ReceivePreparation() -> bool
 	{
-		for (auto *Object : Objects)
-			if (auto *Material = Cast<DMaterialInterface>(Object);
-			    Material && Material->GetMaterialCompileStatus().HasScheduledEdits())
-				RequestMaterialRecompile(*Material);
-		return WaitUntil(
-		    [this, Objects]
-		    {
-			    Progress.Total = Objects.size();
-			    Progress.Completed =
-			        std::ranges::count_if(Objects,
-			                              [](DObject *Object)
-			                              {
-				                              const auto *Material = Cast<DMaterialInterface>(Object);
-				                              return !Material || !HasPendingMaterialCompilation(*Material);
-			                              });
-			    return Progress.Completed == Progress.Total;
-		    });
+		auto Result = PreparationTask.GetResult();
+		PreparationTask = {};
+		if (!Result) std::rethrow_exception(Result.error());
+		return *Result;
 	}
-	auto Run() -> FSceneRoutine;
+
+	auto StartBuild() -> void;
+	auto MaterializeOutput(FPreparedSceneOutput& Output) -> void;
+	auto BindOutputDependencies(FPreparedSceneOutput& Output) -> void;
+	auto UpdateOutputProgress() -> void;
+	auto StartCompilation() -> void;
+	auto ValidateCompiledMaterials() -> void;
+	auto Publish() -> void;
+	auto AdvanceSave() -> void;
+	auto BeginCleanup() -> void;
+	auto Finish(const FOnComplete& OnComplete) -> void;
+	auto Fail(EImportDiagnosticCategory Category, std::string Phase, std::string Message,
+		std::string OutputIdentity = {}) -> void;
 	auto BuildProducts(FAssetImportReport &Result) -> bool;
 };
 
@@ -512,6 +452,14 @@ auto FPreparedSceneImport::PrepareSource(FAssetImportReport &Result, const std::
 	Private::FScopedSceneImportCancellation CancellationScope(IsCancellationRequested);
 	RootFilename = std::filesystem::absolute(SourceFile).lexically_normal().generic_string();
 	FSourceSnapshotBuilder SnapshotBuilder(IsCancellationRequested);
+	const auto ReportCaptureFailure = [&](size_t FirstDiagnostic, const char* Fallback)
+	{
+		const auto Added = std::span(Result.Diagnostics).subspan(FirstDiagnostic);
+		const auto Error = std::ranges::find(Added, EImportDiagnosticSeverity::Error, &FImportDiagnostic::Severity);
+		if (Error != Added.end()) Result.Message = Error->Message;
+		else AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-capture", Fallback);
+	};
+	const size_t BeforeCapture = Result.Diagnostics.size();
 	if (!SnapshotBuilder.CaptureRootFilename(RootFilename, Result.Diagnostics) ||
 	    !SnapshotBuilder.DiscoverSourceDependencies(
 	        [](std::span<const FSourceSnapshotEntry> Sources, FDependencyRequestSink &Sink,
@@ -519,21 +467,20 @@ auto FPreparedSceneImport::PrepareSource(FAssetImportReport &Result, const std::
 	        { return DiscoverSceneImportDependencies(Sources, Sink, Diagnostics); },
 	        Result.Diagnostics))
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-capture",
-		                  "Scene source closure could not be captured.");
+		ReportCaptureFailure(BeforeCapture, "Scene source closure could not be captured.");
 		return false;
 	}
+	const size_t BeforeFreeze = Result.Diagnostics.size();
 	Snapshot = SnapshotBuilder.Freeze(Result.Diagnostics);
 	if (!Snapshot)
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-capture",
-		                  "Scene source closure could not be finalized.");
+		ReportCaptureFailure(BeforeFreeze, "Scene source closure could not be finalized.");
 		return false;
 	}
 	if (IsCancellationRequested())
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::Canceled, "scene-translation",
-		                  "Scene import was canceled before translation.");
+		AddError(Result, EImportDiagnosticCategory::Canceled, "scene-translation",
+		         "Scene import was canceled before translation.");
 		return false;
 	}
 
@@ -553,23 +500,23 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 	std::vector<size_t> OutputOrder;
 	if (!MakeStableOutputOrder(Data, OutputOrder, Result.Message))
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::DependencyCycle, "scene-order", Result.Message);
+		AddError(Result, EImportDiagnosticCategory::DependencyCycle, "scene-order", Result.Message);
 		return false;
 	}
 	Prepared.reserve(Data.Outputs.size());
 	const FSourceSnapshotEntry *Root = Snapshot->FindSource("root");
 	if (!Root)
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-build",
-		                  "Scene root source is unavailable.");
+		AddError(Result, EImportDiagnosticCategory::InvalidSource, "scene-build",
+		         "Scene root source is unavailable.");
 		return false;
 	}
 	for (const size_t Index : OutputOrder)
 	{
 		if (IsCancellationRequested())
 		{
-			Result = AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
-			                  "Scene import was canceled during product construction.");
+			AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
+			         "Scene import was canceled during product construction.");
 			return false;
 		}
 		const FSceneOutputData &Descriptor = Data.Outputs[Index];
@@ -577,8 +524,8 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 		                                       &FImportOutputSummary::StableIdentity);
 		if (Summary == Result.Outputs.end())
 		{
-			Result = AddError(Result, EImportDiagnosticCategory::InvalidPlan, "scene-build",
-			                  "Scene output mapping is incomplete.", Descriptor.StableIdentity);
+			AddError(Result, EImportDiagnosticCategory::InvalidPlan, "scene-build",
+			         "Scene output mapping is incomplete.", Descriptor.StableIdentity);
 			return false;
 		}
 		FPreparedSceneOutput &Output = Prepared.emplace_back();
@@ -590,8 +537,8 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 			if (!BuildSceneImportTextureProduct(*Snapshot, Data, Descriptor, IsCancellationRequested,
 			                                    Output.Texture, Error))
 			{
-				Result = AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
-				                  std::move(Error), Descriptor.StableIdentity);
+				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
+				         std::move(Error), Descriptor.StableIdentity);
 				return false;
 			}
 		}
@@ -600,7 +547,7 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 			FImportedSceneData Selected;
 			if (!Descriptor.bCombinedMesh && !SelectImportedMeshResource(*Data.Document, Descriptor.SourceIndex, Selected, Error))
 			{
-				Result = AddError(Result, EImportDiagnosticCategory::InvalidPlan, "asset-build", Error, Descriptor.StableIdentity);
+				AddError(Result, EImportDiagnosticCategory::InvalidPlan, "asset-build", Error, Descriptor.StableIdentity);
 				return false;
 			}
 			auto Geometry = MakeMeshDescription(Descriptor.bCombinedMesh ? *Data.Scene : Selected);
@@ -609,27 +556,29 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 			        Output.StaticMeshSource.Initialize(std::move(Geometry));
 			    !Initialized)
 			{
-				Result = AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
-				                  FormatStaticMeshSourceError(Initialized.error()), Descriptor.StableIdentity);
+				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
+				         FormatStaticMeshSourceError(Initialized.error()), Descriptor.StableIdentity);
 				return false;
 			}
 			FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Output.StaticMeshMaterialSlots),
 				.Source = Output.StaticMeshSource};
 			if (IsCancellationRequested())
 			{
-				Result = AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
+				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
 				    "Scene mesh build was cancelled.", Descriptor.StableIdentity);
 				return false;
 			}
 			auto Outcome = BuildStaticMeshRenderData(std::move(Request));
-			if (IsCancellationRequested() || !Outcome)
+			if (IsCancellationRequested())
 			{
-				Result = AddError(Result,
-				                  IsCancellationRequested()
-				                      ? EImportDiagnosticCategory::Canceled
-				                      : EImportDiagnosticCategory::CandidateFailure,
-				                  "scene-build", IsCancellationRequested() ? "Scene mesh build was cancelled." : Outcome.error(),
-				                  Descriptor.StableIdentity);
+				AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
+				         "Scene mesh build was cancelled.", Descriptor.StableIdentity);
+				return false;
+			}
+			if (!Outcome)
+			{
+				AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-build",
+				         Outcome.error(), Descriptor.StableIdentity);
 				return false;
 			}
 			Output.StaticMesh = std::move(*Outcome);
@@ -639,573 +588,511 @@ auto FSceneImportState::BuildProducts(FAssetImportReport &Result) -> bool
 	return true;
 }
 
-auto FSceneImportState::Run() -> FSceneRoutine
+auto FSceneImportState::StartBuild() -> void
 {
-	FAssetImportReport Result;
-	try
+	if (!Rebase(TaskDestination))
+		return Fail(EImportDiagnosticCategory::InvalidRequest, "asset-preview",
+			"The scene outputs could not be mapped to the requested destination.");
+	if (!DestinationName.empty())
 	{
-		if (IsCancellationRequested())
-			co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-request",
-			                   "Scene import canceled.");
-		if (SourceFile.empty() || !DestinationDirectory.IsValid() || !Settings.Validate())
-			co_return AddError(Result, EImportDiagnosticCategory::InvalidRequest, "scene-request",
-			                   "Scene import request is invalid.");
-		if (!Snapshot)
-		{
-			Progress = {EAssetImportPhase::Reading, "Reading scene and dependencies"};
-			const bool bPrepared = co_await Work([&] { return PrepareSource(Result, IsCancellationRequested); });
-			if (!bPrepared) co_return std::move(Result);
-			BaseOutputs = Result.Outputs;
-		}
-		else Result.Diagnostics = SourceDiagnostics;
-		if (!Rebase(TaskDestination))
-			co_return AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview",
-				"The scene outputs could not be mapped to the requested destination.");
-		if (!DestinationName.empty())
-		{
-			std::vector<FImportOutputSummary*> Meshes;
-			for (auto& Output : BaseOutputs) if (Output.Role == "StaticMesh") Meshes.push_back(&Output);
-			FPackagePath Path;
-			FTopLevelAssetPath Identity;
-			if (Meshes.size() != 1 || !FPackagePath::TryCreate(TaskDestination.ToString() + "/Meshes/" + DestinationName, Path)
-				|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
-				co_return AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview",
-					"An explicit scene destination name requires one mesh and a valid name.");
-			Meshes.front()->AssetPath = Path;
-		}
-		{
-			auto Plan = PlanOutputs(MaterialOptions);
-			Result.Outputs = std::move(Plan.Outputs);
-			if (!Plan.bSucceeded)
-			{
-				Result.Diagnostics = std::move(Plan.Diagnostics);
-				Result.Message = std::move(Plan.Message);
-				co_return Result;
-			}
-		}
-		Progress = {EAssetImportPhase::Building, "Building textures and mesh", 0, Data.Outputs.size()};
-		const bool bBuilt = co_await Work([&] { return BuildProducts(Result); });
-		if (IsCancellationRequested())
-			co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-build",
-			                   "Scene import canceled.");
-		if (!bBuilt)
-			co_return std::move(Result);
-
-		for (auto &Output : Prepared)
-			Output.AssetPath = std::ranges::find(Result.Outputs, Output.Descriptor->StableIdentity,
-			                                     &FImportOutputSummary::StableIdentity)
-			                       ->AssetPath;
-		if (IsCancellationRequested())
-			co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-publication",
-			                   "Scene import was canceled before publication.");
-		Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Prepared.size()};
-		for (FPreparedSceneOutput &Output : Prepared)
-		{
-			Progress.Activity = Output.AssetPath.ToString();
-			Progress.Completed = static_cast<size_t>(&Output - Prepared.data());
-			co_await std::suspend_always{};
-			if (IsCancellationRequested())
-				co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-prepare",
-				                   "Scene import canceled.");
-			std::string Error;
-			if (Output.Descriptor->PreservedMaterial.Get())
-			{
-				Output.Candidate = Output.Descriptor->PreservedMaterial.Get();
-				Output.Package = Output.Candidate->GetPackage();
-				std::ranges::find(Result.Outputs, Output.Descriptor->StableIdentity,
-					&FImportOutputSummary::StableIdentity)->State = EImportOutputState::Preserved;
-				continue;
-			}
-			if (!CreateCandidate(Output, Error))
-			{
-				co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure,
-				                   "scene-materialization", std::move(Error),
-				                   Output.Descriptor->StableIdentity);
-			}
-			const FSceneOutputData &Descriptor = *Output.Descriptor;
-			if (Descriptor.Kind == ESceneOutputKind::Texture2D)
-			{
-				const FXxHash128 SourceHash = Output.Texture.EncodedSourceHash;
-				const std::string SourcePhysicalPath = Output.Texture.SourceFilename;
-				const auto PackageResolution = FMountPaths::ResolveAssetPath(
-				    Output.AssetPath.GetView(), EMountPathExistence::AllowMissing);
-				if (!PackageResolution)
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-					    (PackageResolution ? std::string{} : ToString(PackageResolution.error())),
-					    Descriptor.StableIdentity);
-				}
-				std::filesystem::path PackagePath = PackageResolution->PhysicalPath;
-				PackagePath += ".dasset";
-				std::string SourceHint;
-				ESourceHintBase HintBase;
-				if (auto Hint = MakeSourceHint(SourcePhysicalPath, PackagePath.generic_string()); !Hint)
-				{
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure,
-					                   "scene-materialization", FormatSourceHintError(Hint.error()),
-					                   Descriptor.StableIdentity);
-				}
-				else
-				{
-					HintBase = Hint->Base;
-					SourceHint = std::move(Hint->Hint);
-				}
-				auto *Texture = Cast<DTexture2D>(Output.Candidate);
-				FTexturePlatformData &Product = Output.Texture.PlatformData;
-				const FTexture2DBuildSettings &Settings = Output.Texture.Settings;
-				auto PlatformData = std::make_unique<FTexturePlatformData>(std::move(Product));
-				if (!PlatformData->IsValid())
-				{
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure,
-					                   "scene-materialization", "Texture platform data is invalid.",
-					                   Descriptor.StableIdentity);
-				}
-				if (const auto Validation = ValidateTexture2DBuildSettings(Settings); !Validation)
-				{
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure,
-					                   "scene-materialization", FormatTexture2DInputError(Validation.error()),
-					                   Descriptor.StableIdentity);
-				}
-				Texture->SetSource(Output.Texture.SourceData);
-				Texture->SetBuildSettings(Settings.Usage, ResolveTexture2DSRGB(Settings),
-				                          Settings.MaxResolution, Settings.CompressionQuality,
-				                          Settings.AlphaMipMode, Settings.AlphaCoverageThreshold);
-				Texture->SetPlatformData(std::move(PlatformData));
-				Texture->UpdateResource();
-				Texture->MarkPackageDirty();
-				FAssetImportDataState ImportState;
-				ImportState.SourceData.Sources.push_back(
-				    {.Role = "source",
-				     .DisplayLabel = std::filesystem::path(SourcePhysicalPath).filename().generic_string(),
-				     .Hint = SourceHint,
-				     .HintBase = HintBase,
-				     .ContentHashLow = SourceHash.HashLow,
-				     .ContentHashHigh = SourceHash.HashHigh,
-				     .ByteCount = Output.Texture.SourceFileSize});
-				auto *ImportData = NewObject<DSceneImportData>(Output.Candidate, "AssetImportData");
-				ImportState.SourceData.Normalize();
-				const auto Validation = ImportState.Validate();
-				if (!ImportData || !Validation)
-				{
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure,
-					                   "scene-materialization",
-					                   !ImportData ? "Scene texture import data could not be published."
-					                               : FormatAssetImportDataError(Validation.error()),
-					                   Descriptor.StableIdentity);
-				}
-				ImportData->SourceIdentity = RootFilename;
-				ImportData->OutputIdentity = Descriptor.StableIdentity;
-				ImportData->SetState(std::move(ImportState));
-				Texture->SetAssetImportData(*ImportData);
-				Output.Candidate->MarkPackageDirty();
-			}
-			else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
-			{
-				auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
-				auto *ImportData = NewObject<DSceneImportData>(Mesh, "AssetImportData");
-				if (!ImportData)
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-					    "Scene mesh import data could not be created.", Descriptor.StableIdentity);
-				}
-				ImportData->SourceIdentity = RootFilename;
-				ImportData->OutputIdentity = Descriptor.StableIdentity;
-				if (const auto Applied = CommitStaticMeshBuild(
-				        *Mesh, std::move(Output.StaticMesh), Output.StaticMeshSource, CaptureStaticMeshReconciliation(*Mesh), true,
-				        ImportData, &Output.StaticMeshMaterialSlots);
-				    !Applied)
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
-					    Applied.error(), Descriptor.StableIdentity);
-				}
-			}
-		}
-
-		auto FindOutput = [&](std::string_view Identity) -> FPreparedSceneOutput *
-		{
-			const auto It = std::ranges::find_if(Prepared, [&](const FPreparedSceneOutput &Value)
-			                                     { return Value.Descriptor->StableIdentity == Identity; });
-			return It == Prepared.end() ? nullptr : &*It;
-		};
-
-		for (FPreparedSceneOutput &Output : Prepared)
-		{
-			Progress.Activity = Output.AssetPath.ToString();
-			Progress.Completed = static_cast<size_t>(&Output - Prepared.data());
-			co_await std::suspend_always{};
-			if (IsCancellationRequested())
-				co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-prepare",
-				                   "Scene import canceled.");
-			const FSceneOutputData &Descriptor = *Output.Descriptor;
-			std::string Error;
-			if (Descriptor.PreservedMaterial.Get())
-				continue;
-			if (IsSceneMaterial(Descriptor.Kind))
-			{
-				const auto Imported = std::ranges::find(Data.Scene->Materials, Descriptor.SourceIndex,
-				                                        &FImportedMaterial::SourceMaterialIndex);
-				const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
-				auto Recipe = MakeImportedSurfaceRecipe(Roles);
-				const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
-				if (Descriptor.bStandardPBRParent)
-				{
-					Recipe.Owners.clear();
-					for (uint32 Role = 0; Role < Roles.size(); ++Role)
-						for (uint32 Kind = 0; Kind < MaterialParameters::BuiltinParameterKindCount; ++Kind)
-						{
-							const auto Surface = MaterialParameters::PBRMaterialProperties.at(Role);
-							const auto ParameterKind =
-							    static_cast<MaterialParameters::EMaterialBuiltinParameterKind>(Kind);
-							const auto Id = GetMaterialSurfaceParameterId(Surface, ParameterKind);
-							const auto It = std::ranges::find(StandardDefinitions, Id, &FMaterialParameterDefinition::Id);
-							require(It != StandardDefinitions.end());
-							Recipe.Owners.push_back({Surface, ParameterKind, It->GetParameterInfo()});
-						}
-				}
-				auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
-				                     ? Cast<DMaterial>(Output.Candidate)
-				                     : Descriptor.Parent.Get();
-				if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
-				{
-					std::unordered_map<FGuid, FGuid> ParameterIds;
-					for (const auto& Expression : Recipe.Graph.Expressions)
-						if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
-						{
-							auto [Binding, Inserted] = ParameterIds.try_emplace(Parameter->Metadata.Id);
-							if (Inserted) Binding->second = FGuid::NewGuid();
-							Parameter->Metadata.Id = Binding->second;
-						}
-					Standard->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-					if (!Recipe.Graph.Apply(*Standard))
-					{
-						co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure,
-						                   "scene-material-graph",
-						                   "Could not create the imported material graph.");
-					}
-				}
-				if (Imported == Data.Scene->Materials.end() || !Standard)
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-					    Error.empty() ? "Scene material dependency is unavailable." : std::move(Error),
-					    Descriptor.StableIdentity);
-				}
-				auto *Material = Cast<DMaterialInterface>(Output.Candidate);
-				auto *Instance = Cast<DMaterialInstanceConstant>(Material);
-				FMaterialPropertyOverrides Overrides;
-				Overrides.bOverrideBlendMode = true;
-				Overrides.bOverrideOpacityMaskThreshold = true;
-				Overrides.bOverrideTwoSided = true;
-				auto &Properties = Overrides.Values;
-				Properties.BlendMode =
-				    Imported->AlphaMode == EImportedAlphaMode::Mask    ? EMaterialBlendMode::Masked
-				    : Imported->AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent
-				                                                       : EMaterialBlendMode::Opaque;
-				Properties.bTwoSided = Imported->bDoubleSided;
-				Properties.OpacityMaskThreshold = Imported->AlphaCutoff;
-				if (!Material || !(Instance ? Instance->SetParentAndPropertyOverrides(Standard, Overrides)
-				                            : Material == Standard && static_cast<bool>(Standard->SetStaticProperties(Properties))))
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
-					    "Scene material parent could not be applied.", Descriptor.StableIdentity);
-				}
-				FMaterialImportProvenance Receipt{.RecipeId = "Durin.ImportedSurface",
-				                                  .RecipeVersion = 1,
-				                                  .StructuralKey = Recipe.CanonicalKey,
-				                                  .SourceIdentity = RootFilename,
-				                                  .OutputIdentity = Descriptor.StableIdentity};
-				for (const auto &Owner : Recipe.Owners)
-				{
-					using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
-					const auto StandardDefinition = std::ranges::find(StandardDefinitions, Owner.ParameterInfo.Name,
-					                                                  &FMaterialParameterDefinition::Name);
-					require(StandardDefinition != StandardDefinitions.end());
-					const auto* Definition = Standard->FindParameterDefinitionByInfo(Owner.ParameterInfo);
-					if (!Definition || Definition->Type != StandardDefinition->Type)
-						co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-						                   "The material no longer exposes the expected PBR parameter.", Descriptor.StableIdentity);
-					const auto &Role = Roles[static_cast<uint32>(Owner.Role)];
-					const auto *Sample = Role.Sample ? &*Role.Sample : nullptr;
-					// The full template reads opacity from alpha, while compact imports use
-					// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
-					if (Descriptor.bStandardPBRParent && Owner.Role == EMaterialProperty::MP_Opacity &&
-					    Sample)
-						Sample = &*Roles[0].Sample;
-					FMaterialParameterValue Value;
-					if (Descriptor.bStandardPBRParent && Owner.Kind != Kind::Value && !Sample)
-						Value = StandardDefinition->Value;
-					else if (Owner.Kind == Kind::Texture)
-					{
-						auto *Texture = FindOutput(Sample->ResourceIdentity);
-						require(Texture && Cast<DTexture2D>(Texture->Candidate));
-						Value = FMaterialParameterValue::MakeTexture(
-						    Cast<DTexture2D>(Texture->Candidate), Sample->Sampler,
-						    Definition->Value.GetTexture().TextureFallback);
-					}
-					else
-					{
-						const auto Literal =
-						    Owner.Kind == Kind::Value
-						        ? (Descriptor.bStandardPBRParent &&
-						                   Owner.Role == EMaterialProperty::MP_EmissiveColor && Sample
-						               ? FMaterialProgramLiteral{}
-						               : Role.Value)
-						    : Owner.Kind == Kind::UVChannel ? Sample->UVChannel
-						    : Owner.Kind == Kind::UVScale   ? Sample->UVScale
-						    : Owner.Kind == Kind::UVOffset  ? Sample->UVOffset
-						                                    : Sample->UVRotation;
-						Value = Definition->Type == EMaterialParameterType::Vector4
-						            ? FMaterialParameterValue::MakeVector4(
-						                  {Literal.X, Literal.Y, Literal.Z, Literal.W})
-						            : FMaterialParameterValue::MakeScalar(Literal.X);
-					}
-					if (const auto Applied = Instance ? Instance->SetParameterValueByInfo(Definition->GetParameterInfo(), Value)
-					                                  : Standard->SetParameterValueByInfo(Definition->GetParameterInfo(), Value);
-					    !Applied)
-					{
-						co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure,
-						                   "scene-material-parameters", Applied.error(),
-						                   Descriptor.StableIdentity);
-					}
-				}
-				if (!Material->SetImportProvenance(std::move(Receipt)))
-				{
-					co_return AddError(
-					    Result, EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
-					    "Scene material import receipt is invalid.", Descriptor.StableIdentity);
-				}
-			}
-			else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
-			{
-				auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
-				for (const FSceneOutputData &Candidate : Data.Outputs)
-					if (IsSceneMaterial(Candidate.Kind) && std::ranges::contains(Descriptor.Dependencies, Candidate.StableIdentity))
-					{
-						FPreparedSceneOutput *Material = FindOutput(Candidate.StableIdentity);
-						uint32 SlotIndex = 0;
-						if (!Material ||
-						    !ResolveImportedMaterialSlot(*Mesh, Candidate.SourceIndex, SlotIndex, Error))
-						{
-							co_return AddError(Result, EImportDiagnosticCategory::MissingDependency,
-							                   "scene-dependency-binding",
-							                   Error.empty() ? "Scene material dependency is unavailable."
-							                                 : std::move(Error),
-							                   Descriptor.StableIdentity);
-						}
-						Mesh->SetMaterialSlotDefaultMaterial(SlotIndex,
-						                                     Cast<DMaterialInterface>(Material->Candidate));
-
-					}
-			}
-			Output.Candidate->MarkPackageDirty();
-			if (!ValidateCandidate(Output, Error))
-			{
-				co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure, "scene-validation",
-				                   Error.empty() ? "Scene candidate has no validated runtime data."
-				                                 : std::move(Error),
-				                   Descriptor.StableIdentity);
-			}
-		}
-
-		Progress = {EAssetImportPhase::Compiling, "Compiling materials"};
-		std::vector<DObject *> Materials;
-		for (const auto &Output : Prepared)
-		{
-			if (Output.Descriptor->PreservedMaterial.Get())
-				continue;
-			auto *Material = Cast<DMaterialInterface>(Output.Candidate);
-			if (!Material)
-				continue;
-			const bool bCompiled = Cast<DMaterial>(Material) ? Cast<DMaterial>(Material)->CompileEdits()
-			                                                 : RequestMaterialRecompile(*Material);
-			if (!bCompiled)
-			{
-				co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure,
-				                   "scene-material-compile",
-				                   "Private material candidate could not be compiled.");
-			}
-			Materials.push_back(Material);
-		}
-		co_await Compilation(Materials);
-		for (auto *Object : Materials)
-			if (auto *Material = Cast<DMaterial>(Object))
-				Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-		for (auto *Object : Materials)
-		{
-			auto *Material = Cast<DMaterialInterface>(Object);
-			if (Material->GetMaterialCompileStatus().IsCurrent() && Material->GetAcceptedCompiledProgram())
-				continue;
-			const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
-			const std::string Message =
-			    Diagnostics.empty()
-			        ? std::format("Scene material variant is not ready: {} (state {}).",
-			                      Material->GetObjectPath(),
-			                      static_cast<uint32>(Material->GetMaterialCompileStatus().State))
-			        : Diagnostics.front().Message;
-			co_return AddError(Result, EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",
-			                   Message);
-		}
-
-		std::vector<FObjectReplacementPackagePair> Pairs;
-		for (const auto& Output : Prepared)
-			if (!Output.Descriptor->bExistingMaterialMapping)
-				Pairs.push_back({nullptr, Output.Package});
-
-		for (;;)
-		{
-			if (IsCancellationRequested())
-				co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-publication",
-					"Scene import was canceled before applying assets.");
-
-			for (const auto& Output : Prepared)
-			{
-				const auto& Descriptor = *Output.Descriptor;
-				if (Descriptor.bExistingMaterialMapping)
-				{
-					auto* Package = FindResidentPackage(Output.AssetPath);
-					auto* Material = Descriptor.PreservedMaterial.Get();
-					if (!Material || !Package || Package->FindTopLevelAsset(FName(Descriptor.MappedName)) != Material
-						|| Material->GetMaterialContentRevision() != Descriptor.PreviousRevision)
-						co_return AddError(Result, EImportDiagnosticCategory::Collision, "asset-mapping",
-							std::format("Mapped material changed after preflight: {}", Output.AssetPath.ToString()),
-							Descriptor.StableIdentity);
-				}
-				else if (const auto Destination = InspectAssetDestination(Output.AssetPath.ToString()); !Destination)
-					co_return AddError(Result, EImportDiagnosticCategory::Collision, "scene-publication",
-						std::format("{}: {}", Output.AssetPath.ToString(), FormatAssetDestinationValidation(Destination)),
-						Descriptor.StableIdentity);
-			}
-			if (Pairs.empty()) break;
-			Progress = {EAssetImportPhase::Applying, "Applying imported assets"};
-			FObjectGraphReplacement Publication;
-			const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
-			const auto Admission = Publication.Prepare(Pairs, Participants);
-			if (!Admission)
-			{
-				if (Admission.error().Reason != EObjectReplacementReason::AlreadyActive)
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-apply",
-						ToString(Admission.error()));
-
-				Progress.Activity = "Waiting for another asset publication";
-				co_await WaitUntil([this] {
-					return IsCancellationRequested() || IAsyncAssetImportResult::IsInBlockingWait()
-						|| !FObjectGraphReplacement::IsActive();
-				});
-				if (IsCancellationRequested())
-					co_return AddError(Result, EImportDiagnosticCategory::Canceled, "scene-publication",
-						"Scene import was canceled while waiting for publication.");
-				if (IAsyncAssetImportResult::IsInBlockingWait() && FObjectGraphReplacement::IsActive())
-					co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-publication",
-						"A synchronous import cannot wait for another active asset publication. Retry after it completes.");
-				continue;
-			}
-			auto Applied = Publication.TryCommit();
-			if (!Applied)
-			{
-				Publication.Abort();
-				co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-apply",
-				                   ToString(Applied.error()));
-			}
-			for (const auto& Pair : Pairs)
-			{
-				Pair.Prepared->MarkDirty();
-				Result.ImportedPackages.push_back(Pair.Prepared->GetPackagePathIdentity());
-				std::ranges::find(Result.Outputs, Pair.Prepared->GetPackagePathIdentity(),
-					&FImportOutputSummary::AssetPath)->State = EImportOutputState::Imported;
-			}
-			if (!Publication.Retire())
-				co_await WaitUntil([&] { return Publication.Retire(); });
-			break;
-		}
-		Result.bSucceeded = true;
-
-		if (SaveArgs)
-		{
-			auto& Batch = Result.SaveResult.emplace();
-			for (size_t Index = 0; Index < Pairs.size(); ++Index)
-			{
-				auto* Package = Pairs[Index].Prepared;
-				Progress = {EAssetImportPhase::Saving, Package->GetPackagePath(), Index, Pairs.size()};
-				if (IsCancellationRequested())
-					Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::Cancelled, "Save was cancelled after importing assets."}};
-				else
-				{
-					const auto Fault = [Captured = SaveFault, Index](Testing::EPackageSaveFaultPoint Phase, size_t) {
-						return Captured && Captured(Phase, Index);
-					};
-					Tasks::TTask<FSavePackageResult> Task;
-					{
-						Testing::FScopedPackageSaveFault Scope(Fault);
-						Task = SavePackageAsync(Package, *SaveArgs, IsCancellationRequested);
-					}
-					co_await WaitForTask(Task);
-					Batch.Result = Task.GetResult();
-				}
-				if (!Batch.Result)
-				{
-					Batch.FailedPackage = Package->GetPackagePathIdentity();
-					const std::string_view Disposition = IsPackageSaveCommitted(Batch.Result)
-						? "Current package content was saved; the asset catalog requires synchronization. "
-						: Batch.Result.Effect == ESavePackageEffect::None ? ""
-						: "Current package files may have changed; inspect recovery details. ";
-					Result.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
-						Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,
-						Batch.Result.Error ? Batch.Result.Error->ToString() : std::string{});
-					Result.Diagnostics.push_back({.Severity = EImportDiagnosticSeverity::Error,
-						.Category = EImportDiagnosticCategory::PersistenceFailure, .Phase = "scene-save",
-						.Message = Result.Message});
-					break;
-				}
-				Batch.SavedPackages.push_back(Package->GetPackagePathIdentity());
-			}
-		}
-		co_return Result;
+		std::vector<FImportOutputSummary*> Meshes;
+		for (auto& Output : BaseOutputs) if (Output.Role == "StaticMesh") Meshes.push_back(&Output);
+		FPackagePath Path;
+		FTopLevelAssetPath Identity;
+		if (Meshes.size() != 1 || !FPackagePath::TryCreate(TaskDestination.ToString() + "/Meshes/" + DestinationName, Path)
+			|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
+			return Fail(EImportDiagnosticCategory::InvalidRequest, "asset-preview",
+				"An explicit scene destination name requires one mesh and a valid name.");
+		Meshes.front()->AssetPath = Path;
 	}
-	catch (const std::exception &Error)
 	{
-		co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-task", Error.what());
+		auto Plan = PlanOutputs(MaterialOptions);
+		Report.Outputs = std::move(Plan.Outputs);
+		if (!Plan.bSucceeded)
+		{
+			Report.Diagnostics = std::move(Plan.Diagnostics);
+			Report.Message = std::move(Plan.Message);
+			Stage = EStage::BeginCleanup;
+			return;
+		}
 	}
-	catch (...)
+	Progress = {EAssetImportPhase::Building, "Building textures and mesh", 0, Data.Outputs.size()};
+	LaunchPreparation("Scene.BuildProducts", [this] { return BuildProducts(Report); });
+	Stage = EStage::WaitForBuild;
+}
+
+auto FSceneImportState::UpdateOutputProgress() -> void
+{
+	Progress.Completed = OutputIndex;
+	Progress.Activity = Prepared[OutputIndex].AssetPath.ToString();
+}
+
+auto FSceneImportState::MaterializeOutput(FPreparedSceneOutput& Output) -> void
+{
+	std::string Error;
+	if (Output.Descriptor->PreservedMaterial.Get())
 	{
-		co_return AddError(Result, EImportDiagnosticCategory::CandidateFailure, "scene-task",
-		                   "Scene task failed.");
+		Output.Candidate = Output.Descriptor->PreservedMaterial.Get();
+		Output.Package = Output.Candidate->GetPackage();
+		std::ranges::find(Report.Outputs, Output.Descriptor->StableIdentity,
+			&FImportOutputSummary::StableIdentity)->State = EImportOutputState::Preserved;
+		return;
+	}
+	if (!CreateCandidate(Output, Error))
+	{
+		return Fail(EImportDiagnosticCategory::CandidateFailure,
+		                   "scene-materialization", std::move(Error),
+		                   Output.Descriptor->StableIdentity);
+	}
+	const FSceneOutputData &Descriptor = *Output.Descriptor;
+	if (Descriptor.Kind == ESceneOutputKind::Texture2D)
+	{
+		const FXxHash128 SourceHash = Output.Texture.EncodedSourceHash;
+		const std::string SourcePhysicalPath = Output.Texture.SourceFilename;
+		const auto PackageResolution = FMountPaths::ResolveAssetPath(
+		    Output.AssetPath.GetView(), EMountPathExistence::AllowMissing);
+		if (!PackageResolution)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
+			    (PackageResolution ? std::string{} : ToString(PackageResolution.error())),
+			    Descriptor.StableIdentity);
+		}
+		std::filesystem::path PackagePath = PackageResolution->PhysicalPath;
+		PackagePath += ".dasset";
+		std::string SourceHint;
+		ESourceHintBase HintBase;
+		if (auto Hint = MakeSourceHint(SourcePhysicalPath, PackagePath.generic_string()); !Hint)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure,
+			                   "scene-materialization", FormatSourceHintError(Hint.error()),
+			                   Descriptor.StableIdentity);
+		}
+		else
+		{
+			HintBase = Hint->Base;
+			SourceHint = std::move(Hint->Hint);
+		}
+		auto *Texture = Cast<DTexture2D>(Output.Candidate);
+		FTexturePlatformData &Product = Output.Texture.PlatformData;
+		const FTexture2DBuildSettings &Settings = Output.Texture.Settings;
+		auto PlatformData = std::make_unique<FTexturePlatformData>(std::move(Product));
+		if (!PlatformData->IsValid())
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure,
+			                   "scene-materialization", "Texture platform data is invalid.",
+			                   Descriptor.StableIdentity);
+		}
+		if (const auto Validation = ValidateTexture2DBuildSettings(Settings); !Validation)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure,
+			                   "scene-materialization", FormatTexture2DInputError(Validation.error()),
+			                   Descriptor.StableIdentity);
+		}
+		Texture->SetSource(Output.Texture.SourceData);
+		Texture->SetBuildSettings(Settings.Usage, ResolveTexture2DSRGB(Settings),
+		                          Settings.MaxResolution, Settings.CompressionQuality,
+		                          Settings.AlphaMipMode, Settings.AlphaCoverageThreshold);
+		Texture->SetPlatformData(std::move(PlatformData));
+		Texture->UpdateResource();
+		Texture->MarkPackageDirty();
+		FAssetImportDataState ImportState;
+		ImportState.SourceData.Sources.push_back(
+		    {.Role = "source",
+		     .DisplayLabel = std::filesystem::path(SourcePhysicalPath).filename().generic_string(),
+		     .Hint = SourceHint,
+		     .HintBase = HintBase,
+		     .ContentHashLow = SourceHash.HashLow,
+		     .ContentHashHigh = SourceHash.HashHigh,
+		     .ByteCount = Output.Texture.SourceFileSize});
+		auto *ImportData = NewObject<DSceneImportData>(Output.Candidate, "AssetImportData");
+		ImportState.SourceData.Normalize();
+		const auto Validation = ImportState.Validate();
+		if (!ImportData || !Validation)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure,
+			                   "scene-materialization",
+			                   !ImportData ? "Scene texture import data could not be published."
+			                               : FormatAssetImportDataError(Validation.error()),
+			                   Descriptor.StableIdentity);
+		}
+		ImportData->SourceIdentity = RootFilename;
+		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		ImportData->SetState(std::move(ImportState));
+		Texture->SetAssetImportData(*ImportData);
+		Output.Candidate->MarkPackageDirty();
+	}
+	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
+	{
+		auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
+		auto *ImportData = NewObject<DSceneImportData>(Mesh, "AssetImportData");
+		if (!ImportData)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
+			    "Scene mesh import data could not be created.", Descriptor.StableIdentity);
+		}
+		ImportData->SourceIdentity = RootFilename;
+		ImportData->OutputIdentity = Descriptor.StableIdentity;
+		if (const auto Applied = CommitStaticMeshBuild(
+		        *Mesh, std::move(Output.StaticMesh), Output.StaticMeshSource, CaptureStaticMeshReconciliation(*Mesh), true,
+		        ImportData, &Output.StaticMeshMaterialSlots);
+		    !Applied)
+		{
+			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-materialization",
+			    Applied.error(), Descriptor.StableIdentity);
+		}
 	}
 }
 
-auto FSceneImportState::Advance(const FOnComplete& OnComplete) -> void
+auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> void
 {
-	PumpGameThreadDeferredWork();
-	FAssetCompilingManager::Get().ProcessAsyncTasks(false);
-	if (Progress.Phase == EAssetImportPhase::Building)
-		Progress.Completed = BuiltCount.load();
-	if (!Routine)
-		Routine.emplace(Run());
-	if (!Routine->Handle.done())
+	auto FindOutput = [&](std::string_view Identity) -> FPreparedSceneOutput *
 	{
-		if (ReadyToResume && !ReadyToResume())
-			return;
-		ReadyToResume = {};
-		Routine->Handle.resume();
-	}
-	if (!Routine->Handle.done())
+		const auto It = std::ranges::find_if(Prepared, [&](const FPreparedSceneOutput &Value)
+		                                     { return Value.Descriptor->StableIdentity == Identity; });
+		return It == Prepared.end() ? nullptr : &*It;
+	};
+	const FSceneOutputData &Descriptor = *Output.Descriptor;
+	std::string Error;
+	if (Descriptor.PreservedMaterial.Get())
 		return;
-	std::vector<DObject *> Objects;
+	if (IsSceneMaterial(Descriptor.Kind))
+	{
+		const auto Imported = std::ranges::find(Data.Scene->Materials, Descriptor.SourceIndex,
+		                                        &FImportedMaterial::SourceMaterialIndex);
+		const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
+		auto Recipe = MakeImportedSurfaceRecipe(Roles);
+		const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
+		if (Descriptor.bStandardPBRParent)
+		{
+			Recipe.Owners.clear();
+			for (uint32 Role = 0; Role < Roles.size(); ++Role)
+				for (uint32 Kind = 0; Kind < MaterialParameters::BuiltinParameterKindCount; ++Kind)
+				{
+					const auto Surface = MaterialParameters::PBRMaterialProperties.at(Role);
+					const auto ParameterKind =
+					    static_cast<MaterialParameters::EMaterialBuiltinParameterKind>(Kind);
+					const auto Id = GetMaterialSurfaceParameterId(Surface, ParameterKind);
+					const auto It = std::ranges::find(StandardDefinitions, Id, &FMaterialParameterDefinition::Id);
+					require(It != StandardDefinitions.end());
+					Recipe.Owners.push_back({Surface, ParameterKind, It->GetParameterInfo()});
+				}
+		}
+		auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
+		                     ? Cast<DMaterial>(Output.Candidate)
+		                     : Descriptor.Parent.Get();
+		if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
+		{
+			std::unordered_map<FGuid, FGuid> ParameterIds;
+			for (const auto& Expression : Recipe.Graph.Expressions)
+				if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
+				{
+					auto [Binding, Inserted] = ParameterIds.try_emplace(Parameter->Metadata.Id);
+					if (Inserted) Binding->second = FGuid::NewGuid();
+					Parameter->Metadata.Id = Binding->second;
+				}
+			Standard->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+			if (!Recipe.Graph.Apply(*Standard))
+			{
+				return Fail(EImportDiagnosticCategory::ValidationFailure,
+				                   "scene-material-graph",
+				                   "Could not create the imported material graph.");
+			}
+		}
+		if (Imported == Data.Scene->Materials.end() || !Standard)
+		{
+			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
+			    Error.empty() ? "Scene material dependency is unavailable." : std::move(Error),
+			    Descriptor.StableIdentity);
+		}
+		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
+		auto *Instance = Cast<DMaterialInstanceConstant>(Material);
+		FMaterialPropertyOverrides Overrides;
+		Overrides.bOverrideBlendMode = true;
+		Overrides.bOverrideOpacityMaskThreshold = true;
+		Overrides.bOverrideTwoSided = true;
+		auto &Properties = Overrides.Values;
+		Properties.BlendMode =
+		    Imported->AlphaMode == EImportedAlphaMode::Mask    ? EMaterialBlendMode::Masked
+		    : Imported->AlphaMode == EImportedAlphaMode::Blend ? EMaterialBlendMode::Translucent
+		                                                       : EMaterialBlendMode::Opaque;
+		Properties.bTwoSided = Imported->bDoubleSided;
+		Properties.OpacityMaskThreshold = Imported->AlphaCutoff;
+		if (!Material || !(Instance ? Instance->SetParentAndPropertyOverrides(Standard, Overrides)
+		                            : Material == Standard && static_cast<bool>(Standard->SetStaticProperties(Properties))))
+		{
+			return Fail(EImportDiagnosticCategory::MissingDependency, "scene-dependency-binding",
+			    "Scene material parent could not be applied.", Descriptor.StableIdentity);
+		}
+		FMaterialImportProvenance Receipt{.RecipeId = "Durin.ImportedSurface",
+		                                  .RecipeVersion = 1,
+		                                  .StructuralKey = Recipe.CanonicalKey,
+		                                  .SourceIdentity = RootFilename,
+		                                  .OutputIdentity = Descriptor.StableIdentity};
+		for (const auto &Owner : Recipe.Owners)
+		{
+			using Kind = MaterialParameters::EMaterialBuiltinParameterKind;
+			const auto StandardDefinition = std::ranges::find(StandardDefinitions, Owner.ParameterInfo.Name,
+			                                                  &FMaterialParameterDefinition::Name);
+			require(StandardDefinition != StandardDefinitions.end());
+			const auto* Definition = Standard->FindParameterDefinitionByInfo(Owner.ParameterInfo);
+			if (!Definition || Definition->Type != StandardDefinition->Type)
+				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
+				                   "The material no longer exposes the expected PBR parameter.", Descriptor.StableIdentity);
+			const auto &Role = Roles[static_cast<uint32>(Owner.Role)];
+			const auto *Sample = Role.Sample ? &*Role.Sample : nullptr;
+			// The full template reads opacity from alpha, while compact imports use
+			// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
+			if (Descriptor.bStandardPBRParent && Owner.Role == EMaterialProperty::MP_Opacity &&
+			    Sample)
+				Sample = &*Roles[0].Sample;
+			FMaterialParameterValue Value;
+			if (Descriptor.bStandardPBRParent && Owner.Kind != Kind::Value && !Sample)
+				Value = StandardDefinition->Value;
+			else if (Owner.Kind == Kind::Texture)
+			{
+				auto *Texture = FindOutput(Sample->ResourceIdentity);
+				require(Texture && Cast<DTexture2D>(Texture->Candidate));
+				Value = FMaterialParameterValue::MakeTexture(
+				    Cast<DTexture2D>(Texture->Candidate), Sample->Sampler,
+				    Definition->Value.GetTexture().TextureFallback);
+			}
+			else
+			{
+				const auto Literal =
+				    Owner.Kind == Kind::Value
+				        ? (Descriptor.bStandardPBRParent &&
+				                   Owner.Role == EMaterialProperty::MP_EmissiveColor && Sample
+				               ? FMaterialProgramLiteral{}
+				               : Role.Value)
+				    : Owner.Kind == Kind::UVChannel ? Sample->UVChannel
+				    : Owner.Kind == Kind::UVScale   ? Sample->UVScale
+				    : Owner.Kind == Kind::UVOffset  ? Sample->UVOffset
+				                                    : Sample->UVRotation;
+				Value = Definition->Type == EMaterialParameterType::Vector4
+				            ? FMaterialParameterValue::MakeVector4(
+				                  {Literal.X, Literal.Y, Literal.Z, Literal.W})
+				            : FMaterialParameterValue::MakeScalar(Literal.X);
+			}
+			if (const auto Applied = Instance ? Instance->SetParameterValueByInfo(Definition->GetParameterInfo(), Value)
+			                                  : Standard->SetParameterValueByInfo(Definition->GetParameterInfo(), Value);
+			    !Applied)
+			{
+				return Fail(EImportDiagnosticCategory::ValidationFailure,
+				                   "scene-material-parameters", Applied.error(),
+				                   Descriptor.StableIdentity);
+			}
+		}
+		if (!Material->SetImportProvenance(std::move(Receipt)))
+		{
+			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-parameters",
+			    "Scene material import receipt is invalid.", Descriptor.StableIdentity);
+		}
+	}
+	else if (Descriptor.Kind == ESceneOutputKind::StaticMesh)
+	{
+		auto *Mesh = Cast<DStaticMesh>(Output.Candidate);
+		for (const FSceneOutputData &Candidate : Data.Outputs)
+			if (IsSceneMaterial(Candidate.Kind) && std::ranges::contains(Descriptor.Dependencies, Candidate.StableIdentity))
+			{
+				FPreparedSceneOutput *Material = FindOutput(Candidate.StableIdentity);
+				uint32 SlotIndex = 0;
+				if (!Material ||
+				    !ResolveImportedMaterialSlot(*Mesh, Candidate.SourceIndex, SlotIndex, Error))
+				{
+					return Fail(EImportDiagnosticCategory::MissingDependency,
+					                   "scene-dependency-binding",
+					                   Error.empty() ? "Scene material dependency is unavailable."
+					                                 : std::move(Error),
+					                   Descriptor.StableIdentity);
+				}
+				Mesh->SetMaterialSlotDefaultMaterial(SlotIndex,
+				                                     Cast<DMaterialInterface>(Material->Candidate));
+
+			}
+	}
+	Output.Candidate->MarkPackageDirty();
+	if (!ValidateCandidate(Output, Error))
+	{
+		return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-validation",
+		                   Error.empty() ? "Scene candidate has no validated runtime data."
+		                                 : std::move(Error),
+		                   Descriptor.StableIdentity);
+	}
+}
+
+auto FSceneImportState::Fail(EImportDiagnosticCategory Category, std::string Phase, std::string Message,
+	std::string OutputIdentity) -> void
+{
+	AddError(Report, Category, std::move(Phase), std::move(Message), std::move(OutputIdentity));
+	Stage = EStage::BeginCleanup;
+}
+
+auto FSceneImportState::StartCompilation() -> void
+{
+	Progress = {EAssetImportPhase::Compiling, "Compiling materials"};
 	for (const auto &Output : Prepared)
-		if (Output.Package && IsValid(Output.Package) && Output.Package->IsGraphPrivate())
-			Objects.push_back(Output.Candidate);
-	if (!bCleaning)
 	{
-		bCleaning = true;
-		Progress = {EAssetImportPhase::Finishing, "Releasing import resources"};
-		FAssetCompilingManager::Get().MarkCompilationAsCanceled(Objects);
+		if (Output.Descriptor->PreservedMaterial.Get())
+			continue;
+		auto *Material = Cast<DMaterialInterface>(Output.Candidate);
+		if (!Material)
+			continue;
+		const bool bCompiled = Cast<DMaterial>(Material) ? Cast<DMaterial>(Material)->CompileEdits()
+		                                                 : RequestMaterialRecompile(*Material);
+		if (!bCompiled)
+			return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",
+				"Private material candidate could not be compiled.");
+		Materials.push_back(Material);
 	}
-	if (MaterialWorkPending(Objects))
+	for (auto* Material : Materials)
+		if (Material->GetMaterialCompileStatus().HasScheduledEdits()) RequestMaterialRecompile(*Material);
+	Stage = EStage::WaitForCompilation;
+}
+
+auto FSceneImportState::ValidateCompiledMaterials() -> void
+{
+	for (auto *Object : Materials)
+		if (auto *Material = Cast<DMaterial>(Object))
+			Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
+	for (auto* Material : Materials)
+	{
+		if (Material->GetMaterialCompileStatus().IsCurrent() && Material->GetAcceptedCompiledProgram())
+			continue;
+		const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
+		const std::string Message =
+		    Diagnostics.empty()
+		        ? std::format("Scene material variant is not ready: {} (state {}).",
+		                      Material->GetObjectPath(),
+		                      static_cast<uint32>(Material->GetMaterialCompileStatus().State))
+		        : Diagnostics.front().Message;
+		return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile", Message);
+	}
+	for (const auto& Output : Prepared)
+		if (!Output.Descriptor->bExistingMaterialMapping) Pairs.push_back({nullptr, Output.Package});
+	Stage = EStage::Publish;
+}
+
+auto FSceneImportState::Publish() -> void
+{
+	if (IsCancellationRequested())
+		return Fail(EImportDiagnosticCategory::Canceled, "scene-publication", "Scene import was canceled before applying assets.");
+	for (const auto& Output : Prepared)
+	{
+		const auto& Descriptor = *Output.Descriptor;
+		if (Descriptor.bExistingMaterialMapping)
+		{
+			auto* Package = FindResidentPackage(Output.AssetPath);
+			auto* Material = Descriptor.PreservedMaterial.Get();
+			if (!Material || !Package || Package->FindTopLevelAsset(FName(Descriptor.MappedName)) != Material
+				|| Material->GetMaterialContentRevision() != Descriptor.PreviousRevision)
+				return Fail(EImportDiagnosticCategory::Collision, "asset-mapping",
+					std::format("Mapped material changed after preflight: {}", Output.AssetPath.ToString()),
+					Descriptor.StableIdentity);
+		}
+		else if (const auto Destination = InspectAssetDestination(Output.AssetPath.ToString()); !Destination)
+			return Fail(EImportDiagnosticCategory::Collision, "scene-publication",
+				std::format("{}: {}", Output.AssetPath.ToString(), FormatAssetDestinationValidation(Destination)),
+				Descriptor.StableIdentity);
+	}
+	if (Pairs.empty())
+	{
+		Report.bSucceeded = true;
+		Stage = EStage::Save;
 		return;
-	auto Report = std::move(Routine->Handle.promise().Result);
+	}
+	Progress = {EAssetImportPhase::Applying, "Applying imported assets"};
+	auto Transaction = std::make_unique<FObjectGraphReplacement>();
+	const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
+	const auto Admission = Transaction->Prepare(Pairs, Participants);
+	if (!Admission)
+	{
+		if (Admission.error().Reason != EObjectReplacementReason::AlreadyActive)
+			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Admission.error()));
+		Progress.Activity = "Waiting for another asset publication";
+		Stage = EStage::WaitForPublication;
+		return;
+	}
+	if (const auto Applied = Transaction->TryCommit(); !Applied)
+		return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Applied.error()));
+
+	Publication = std::move(Transaction);
+	Stage = EStage::RetirePublication;
+	Report.bSucceeded = true;
+	for (const auto& Pair : Pairs)
+	{
+		Pair.Prepared->MarkDirty();
+		const auto& Path = Pair.Prepared->GetPackagePathIdentity();
+		Report.ImportedPackages.push_back(Path);
+		std::ranges::find(Report.Outputs, Path, &FImportOutputSummary::AssetPath)->State = EImportOutputState::Imported;
+	}
+}
+
+auto FSceneImportState::AdvanceSave() -> void
+{
+	if (!SaveArgs)
+	{
+		Stage = EStage::BeginCleanup;
+		return;
+	}
+	if (!Report.SaveResult) Report.SaveResult.emplace();
+	auto& Batch = *Report.SaveResult;
+	const size_t Index = Batch.SavedPackages.size();
+	if (Index == Pairs.size())
+	{
+		Stage = EStage::BeginCleanup;
+		return;
+	}
+	auto* Package = Pairs[Index].Prepared;
+	if (SaveTask.IsValid())
+	{
+		if (!SaveTask.IsCompleted()) return;
+		Batch.Result = SaveTask.GetResult();
+		SaveTask = {};
+	}
+	else
+	{
+		Progress = {EAssetImportPhase::Saving, Package->GetPackagePath(), Index, Pairs.size()};
+		if (!IsCancellationRequested())
+		{
+			Testing::FScopedPackageSaveFault Scope([Captured = SaveFault, Index](Testing::EPackageSaveFaultPoint Phase, size_t) {
+				return Captured && Captured(Phase, Index);
+			});
+			SaveTask = SavePackageAsync(Package, *SaveArgs, IsCancellationRequested);
+			return;
+		}
+		Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::Cancelled, "Save was cancelled after importing assets."}};
+	}
+	if (!Batch.Result)
+	{
+		Batch.FailedPackage = Package->GetPackagePathIdentity();
+		const std::string_view Disposition = IsPackageSaveCommitted(Batch.Result)
+			? "Current package content was saved; the asset catalog requires synchronization. "
+			: Batch.Result.Effect == ESavePackageEffect::None ? ""
+			: "Current package files may have changed; inspect recovery details. ";
+		Report.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
+			Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,
+			Batch.Result.Error ? Batch.Result.Error->ToString() : std::string{});
+		Report.Diagnostics.push_back({.Severity = EImportDiagnosticSeverity::Error,
+			.Category = EImportDiagnosticCategory::PersistenceFailure, .Phase = "scene-save",
+			.Message = Report.Message});
+		Stage = EStage::BeginCleanup;
+		return;
+	}
+	Batch.SavedPackages.push_back(Package->GetPackagePathIdentity());
+}
+
+auto FSceneImportState::BeginCleanup() -> void
+{
+	Progress = {EAssetImportPhase::Finishing, "Releasing import resources"};
+	for (const auto& Output : Prepared)
+		if (Output.Package && IsValid(Output.Package) && Output.Package->IsGraphPrivate())
+			CleanupObjects.push_back(Output.Candidate);
+	FAssetCompilingManager::Get().MarkCompilationAsCanceled(CleanupObjects);
+	Stage = EStage::Finish;
+}
+
+auto FSceneImportState::Finish(const FOnComplete& OnComplete) -> void
+{
 	std::vector<TStrongObjectPtr<DObject>> OutputOwners;
 	for (const auto& Output : Prepared)
 		if (Output.Package && IsValid(Output.Candidate) && !Output.Package->IsGraphPrivate()
@@ -1215,10 +1102,139 @@ auto FSceneImportState::Advance(const FOnComplete& OnComplete) -> void
 	Prepared.clear();
 	Data = {};
 	Snapshot.reset();
-	Routine.reset();
 	if (!Report || (Report.SaveResult && !*Report.SaveResult))
 		FFeedbackContext::Get().Error(Report.Message);
 	OnComplete(std::move(Report), std::move(OutputOwners));
+}
+
+auto FSceneImportState::Advance(const FOnComplete& OnComplete) -> void
+{
+	PumpGameThreadDeferredWork();
+	FAssetCompilingManager::Get().ProcessAsyncTasks(false);
+	try
+	{
+		while (Stage != EStage::Finish)
+		{
+			switch (Stage)
+			{
+			case EStage::StartPreparation:
+				if (IsCancellationRequested())
+					Fail(EImportDiagnosticCategory::Canceled, "scene-request", "Scene import canceled.");
+				else if (SourceFile.empty() || !DestinationDirectory.IsValid() || !Settings.Validate())
+					Fail(EImportDiagnosticCategory::InvalidRequest, "scene-request", "Scene import request is invalid.");
+				else if (Snapshot)
+				{
+					Report.Diagnostics = SourceDiagnostics;
+					Stage = EStage::StartBuild;
+				}
+				else
+				{
+					Progress = {EAssetImportPhase::Reading, "Reading scene and dependencies"};
+					LaunchPreparation("Scene.PrepareSource", [this] { return PrepareSource(Report, IsCancellationRequested); });
+					Stage = EStage::WaitForSource;
+					return;
+				}
+				break;
+			case EStage::WaitForSource:
+				if (!PreparationTask.IsCompleted()) return;
+				if (ReceivePreparation())
+				{
+					BaseOutputs = Report.Outputs;
+					Stage = EStage::StartBuild;
+				}
+				else Stage = EStage::BeginCleanup;
+				break;
+			case EStage::StartBuild:
+				StartBuild();
+				if (Stage == EStage::WaitForBuild) return;
+				break;
+			case EStage::WaitForBuild:
+			{
+				Progress.Completed = BuiltCount.load();
+				if (!PreparationTask.IsCompleted()) return;
+				if (!ReceivePreparation()) Stage = EStage::BeginCleanup;
+				else if (IsCancellationRequested())
+					Fail(EImportDiagnosticCategory::Canceled, "scene-build", "Scene import canceled.");
+				else if (Prepared.empty()) Stage = EStage::StartCompilation;
+				else
+				{
+					Progress = {EAssetImportPhase::Preparing, "Preparing assets", 0, Prepared.size()};
+					Stage = EStage::CreateCandidates;
+					UpdateOutputProgress();
+					return;
+				}
+				break;
+			}
+			case EStage::CreateCandidates:
+			case EStage::BindDependencies:
+				if (IsCancellationRequested())
+				{
+					Fail(EImportDiagnosticCategory::Canceled, "scene-prepare", "Scene import canceled.");
+					break;
+				}
+				if (Stage == EStage::CreateCandidates) MaterializeOutput(Prepared[OutputIndex]);
+				else BindOutputDependencies(Prepared[OutputIndex]);
+				if (Stage == EStage::BeginCleanup) break;
+				if (++OutputIndex == Prepared.size())
+				{
+					OutputIndex = 0;
+					Stage = Stage == EStage::CreateCandidates ? EStage::BindDependencies : EStage::StartCompilation;
+				}
+				if (Stage == EStage::StartCompilation) break;
+				UpdateOutputProgress();
+				return;
+			case EStage::StartCompilation:
+				StartCompilation();
+				return;
+			case EStage::WaitForCompilation:
+				Progress.Total = Materials.size();
+				Progress.Completed = std::ranges::count_if(Materials, [](const auto* Material) {
+					return !HasPendingMaterialCompilation(*Material);
+				});
+				if (Progress.Completed != Progress.Total) return;
+				ValidateCompiledMaterials();
+				break;
+			case EStage::Publish:
+				Publish();
+				if (Stage == EStage::WaitForPublication) return;
+				break;
+			case EStage::WaitForPublication:
+				if (IsCancellationRequested())
+					Fail(EImportDiagnosticCategory::Canceled, "scene-publication", "Scene import was canceled while waiting for publication.");
+				else if (!FObjectGraphReplacement::IsActive()) Stage = EStage::Publish;
+				else if (IAsyncAssetImportResult::IsInBlockingWait())
+					Fail(EImportDiagnosticCategory::CandidateFailure, "scene-publication",
+						"A synchronous import cannot wait for another active asset publication. Retry after it completes.");
+				else return;
+				break;
+			case EStage::RetirePublication:
+				if (!Publication->Retire()) return;
+				Publication.reset();
+				Stage = EStage::Save;
+				break;
+			case EStage::Save:
+				AdvanceSave();
+				if (SaveTask.IsValid()) return;
+				break;
+			case EStage::BeginCleanup:
+				if (Publication && !Publication->Retire()) return;
+				Publication.reset();
+				BeginCleanup();
+				break;
+			case EStage::Finish:
+				break;
+			}
+		}
+	}
+	catch (const std::exception& Error)
+	{
+		Fail(EImportDiagnosticCategory::CandidateFailure, "scene-task", Error.what());
+	}
+	catch (...)
+	{
+		Fail(EImportDiagnosticCategory::CandidateFailure, "scene-task", "Scene task failed.");
+	}
+	if (Stage == EStage::Finish && !MaterialWorkPending(CleanupObjects)) Finish(OnComplete);
 }
 
 struct FScenePreviewState
@@ -1253,7 +1269,7 @@ auto FSceneImportPreview::Tick() -> void
 	if (Progress.Phase == EAssetImportPhase::Completed) return;
 	if (IsCanceled() && (!Impl->Worker.IsValid() || Impl->Worker.IsCompleted()))
 	{
-		Result = AddError(Result, EImportDiagnosticCategory::Canceled, "asset-preview", "Asset import preview canceled.");
+		AddError(Result, EImportDiagnosticCategory::Canceled, "asset-preview", "Asset import preview canceled.");
 		Progress = {EAssetImportPhase::Completed, Result.Message};
 		Progress.bCancellationRequested = true;
 		return;
@@ -1263,7 +1279,7 @@ auto FSceneImportPreview::Tick() -> void
 	{
 		if (Impl->Plan->SourceFile.empty() || !Impl->Plan->DestinationDirectory.IsValid() || !Impl->Plan->Settings.Validate())
 		{
-			Result = AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview", "Scene import request is invalid.");
+			AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview", "Scene import request is invalid.");
 			Progress = {EAssetImportPhase::Completed, Result.Message};
 			return;
 		}

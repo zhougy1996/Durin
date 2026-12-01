@@ -44,7 +44,7 @@ current serials alone may publish an upload.
 
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
-`IAssetTools::ImportAssetTasks`. AssetTools advances accepted imports each frame. Submission authorizes the scene coroutine to resolve the output plan and start building once source preparation is ready. The FBX form explicitly selects
+`IAssetTools::ImportAssetTasks`. AssetTools advances accepted imports each frame. Each submission owns its active background task. The owner thread polls for completion on each tick, resolves output destinations after source preparation, and consumes the build result before creating candidates. A submission with a prepared snapshot starts at output planning. The FBX form explicitly selects
 `MeshMode = EAssetImportMeshMode::Combined`; the shared session defaults to split outputs. Selecting a
 source starts detached capture, dependency discovery and scene decoding. The Ready
 phase exposes `PreviewOutputs` for all selected outputs, material configuration
@@ -59,6 +59,8 @@ lookup, candidate creation, dependency binding and graph publication remain on
 GameThread. The session yields between candidate operations and observes material
 completion with `HasPendingMaterialCompilation`, including canceled requests awaiting
 owner-side reap. It does not finish pending compilation from normal UI ticks.
+
+Candidate preparation advances one output per tick. The first pass creates or reuses each candidate. The second pass follows the same order to bind dependencies and validate the private outputs. Both passes report the current output path and its zero-based index. Subsequent owner-thread stages wait for material compilation, acquire and retire the publication transaction, await each requested package save, and release candidates before delivering the report and objects.
 
 Independent scene tasks may prepare private candidates concurrently. After compilation,
 the game thread rechecks target occupancy and mapped material identity and revision,

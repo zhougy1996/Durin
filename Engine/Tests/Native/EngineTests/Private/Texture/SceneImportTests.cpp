@@ -524,6 +524,38 @@ TEST(FSceneImportTests, ThrowingSavePublicationReportsBatchFailure)
 	}));
 }
 
+TEST(FSceneImportTests, PreparationAdvancesOneOutputPerTickInEachPass)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("IndexedPreparation");
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
+		{.MeshMode = EAssetImportMeshMode::Combined});
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Preparing));
+
+	const size_t Total = Session.GetProgress().Total;
+	ASSERT_GT(Total, 1u);
+	std::vector<std::string> Paths;
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		for (size_t Index = 0; Index < Total; ++Index)
+		{
+			const auto& Progress = Session.GetProgress();
+			ASSERT_EQ(Progress.Phase, EAssetImportPhase::Preparing);
+			EXPECT_EQ(Progress.Total, Total);
+			EXPECT_EQ(Progress.Completed, Index);
+			if (Pass == 0) Paths.push_back(Progress.Activity);
+			else EXPECT_EQ(Progress.Activity, Paths[Index]);
+			Session.Tick();
+		}
+	}
+	EXPECT_EQ(Session.GetProgress().Phase, EAssetImportPhase::Compiling);
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	EXPECT_TRUE(Session.GetReport()) << Session.GetReport().Message;
+}
+
 TEST(FSceneImportTests, AsyncSessionPublishesIndependentImports)
 {
 	using namespace Durin;
@@ -650,6 +682,25 @@ TEST(FSceneImportTests, WaitingImportCanCancelOrResumeAfterPeerRetires)
 	EXPECT_FALSE(Retried.GetReport().ImportedPackages.empty());
 }
 
+TEST(FSceneImportTests, MissingSourceUsesCaptureDiagnosticAsSummary)
+{
+	using namespace Durin;
+	const auto Fixture = InitializeFixture("MissingCaptureSource");
+	FSceneTaskHarness Session(Fixture.Source + ".missing.gltf", Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeDurin());
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	EXPECT_FALSE(Report);
+	ASSERT_EQ(Report.Diagnostics.size(), 1u);
+	const auto& Error = Report.Diagnostics.front();
+	EXPECT_EQ(Error.Severity, EImportDiagnosticSeverity::Error);
+	EXPECT_EQ(Error.Category, EImportDiagnosticCategory::InvalidSource);
+	EXPECT_EQ(Error.SourceIdentity, "root");
+	EXPECT_EQ(Error.Phase, "source-capture");
+	EXPECT_FALSE(Error.Message.empty());
+	EXPECT_EQ(Report.Message, Error.Message);
+}
+
 TEST(FSceneImportTests, AsyncSessionBuildsFromCapturedExternalDependency)
 {
 	using namespace Durin;
@@ -687,6 +738,8 @@ TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	EXPECT_FALSE(Session.GetReport());
 	EXPECT_TRUE(Session.GetReport().ImportedPackages.empty());
+	EXPECT_EQ(std::ranges::count(Session.GetReport().Diagnostics, EImportDiagnosticSeverity::Error,
+		&FImportDiagnostic::Severity), 1);
 }
 
 TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
