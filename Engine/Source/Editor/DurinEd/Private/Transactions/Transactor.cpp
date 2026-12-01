@@ -373,10 +373,10 @@ namespace Durin
 		for (size_t Index = 0; Index < Records.size(); ++Index)
 		{
 			auto& Record = Records[Index];
-			std::shared_ptr<ITransactionObjectAnnotation> Annotation;
+			std::shared_ptr<ITransactionObjectAnnotation> Annotation, SnapshotAnnotation;
 			if (auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
 			{
-				Whole->LastSnapshot.reset();
+				if (auto Last = std::exchange(Whole->LastSnapshot, {})) SnapshotAnnotation = Last->Annotation;
 				const bool bCapture = !Whole->bFinalized;
 				try { Whole->CaptureAfter(); }
 				catch (const std::exception& Error) { TransactionRecordFault(Id, "Finalize", Index, Error.what()); }
@@ -386,7 +386,7 @@ namespace Durin
 			if (auto* Object = Record.GetTarget().Get())
 			{
 				if (Seen.insert(Object).second)
-					ChangedObjects.push_back({FPersistentObjectRef(Object), &Record, std::move(Annotation)});
+					ChangedObjects.push_back({FPersistentObjectRef(Object), &Record, std::move(Annotation), std::move(SnapshotAnnotation)});
 			}
 		}
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::Finalized);
@@ -400,7 +400,7 @@ namespace Durin
 		std::stable_partition(ChangedObjects.begin(), ChangedObjects.end(), [](const auto& Entry) {
 			return Cast<DActorComponent>(Entry.Target.Get()) != nullptr;
 		});
-		for (const auto& [Target, Record, Annotation] : ChangedObjects)
+		for (const auto& [Target, Record, Annotation, SnapshotAnnotation] : ChangedObjects)
 		{
 			auto* Object = Target.Get();
 			if (!Object) continue;
@@ -411,7 +411,7 @@ namespace Durin
 				else Object->PostEditUndo();
 			}
 			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record->Data))
-				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation); !Sent)
+				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation, SnapshotAnnotation.get()); !Sent)
 					throw std::runtime_error(Sent.error());
 		}
 	}

@@ -229,10 +229,15 @@ object. After all loads, each object's PostEditUndo immediately precedes its
 UndoRedo notifications. Both finalization and replay visit components first,
 preserving encounter order within each group. Events carry the
 transaction ID, live operation ID, recorded delta, original identity and
-current annotation. Each whole-object record notifies only its target. Finalize
+current annotation. The primary event has source `TransactionRecord`. An annotation
+can report changes for additional objects at Snapshot, Finalized and UndoRedo.
+Those recipients receive `TransactionAnnotation` events after the primary event,
+with the same operation and transaction IDs and an empty annotation. Finalization
+merges supplemental changes since the initial capture and the last snapshot.
+Finalize
 computes its field changes from the initial and final state.
 During a multi-frame edit, the property editor delivers interactive updates and its
-terminal property notification. Transaction object events begin at finalization.
+terminal property notification. An explicit `SnapshotObject` also delivers interim transaction events.
 
 No-op records without annotations, canceled recordings and custom-only commands
 produce no serialized object event. A failed record stops further record application. Synchronous notifications already delivered remain observable.

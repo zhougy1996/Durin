@@ -348,11 +348,10 @@ namespace Durin
 		-> std::expected<FDiffableObject, std::string>
 	{ return CaptureSerializedObjectImpl(Object, CapturePolicy); }
 
-	auto DiffUtil::GetArchetypeDiffableObject(const FDiffableObject& Restored) -> std::expected<FDiffableObject, std::string>
+	auto DiffUtil::GetArchetypeDiffableObject(const FDiffableObject& Restored, const DObject* Object) -> std::expected<FDiffableObject, std::string>
 	{
-		auto* Object = Restored.ObjectInfo.Target.Get();
 		if (!Object) return std::unexpected("Resurrection diff target is unavailable.");
-		std::vector<DObject*> Roots;
+		std::vector<const DObject*> Roots;
 		for (auto* Root = Object; Root && !Cast<DPackage>(Root); Root = Root->GetOuter())
 			Roots.push_back(Root);
 		FDefaultObjectGraphMap Graph;

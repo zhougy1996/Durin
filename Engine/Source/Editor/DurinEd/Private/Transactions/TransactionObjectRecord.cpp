@@ -126,16 +126,34 @@ namespace Durin
 		if (!Object && Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::RootObject)
 			throw std::runtime_error("Transaction restore target is unavailable.");
 		if (Object && SerializedObject)
-		{
-			if (SerializedObject->Annotation)
-				if (auto Valid = SerializedObject->Annotation->Validate(); !Valid) throw std::runtime_error(Valid.error());
 			LoadSerializedObject(*Object, SerializedObject->Observation);
-		}
 		SerializedObject.swap(SerializedObjectFlip);
 	}
 
+	static void DispatchObjectEvent(DObject& Object, FTransactionObjectEvent Event,
+		const ITransactionObjectAnnotation* Original, const ITransactionObjectAnnotation* LastSnapshot = nullptr)
+	{
+		std::unordered_map<DObject*, FTransactionObjectChange> Changes;
+		if (Event.Annotation)
+		{
+			Event.Annotation->ComputeAdditionalObjectChanges(Original, Changes);
+			if (LastSnapshot && LastSnapshot != Original)
+				Event.Annotation->ComputeAdditionalObjectChanges(LastSnapshot, Changes);
+		}
+		// The primary or another listener can retire a component before its turn.
+		std::vector<std::pair<FWeakObjectPtr, FTransactionObjectChange>> Recipients;
+		for (auto& [Target, Change] : Changes)
+			if (IsValid(Target)) Recipients.emplace_back(FWeakObjectPtr(Target), std::move(Change));
+		Object.PostTransacted(Event);
+		for (auto& [Target, Change] : Recipients)
+			if (auto* Live = Target.Get())
+				Live->PostTransacted({Event.TransactionId, Event.OperationId, Event.Type, std::move(Change), {},
+					ETransactionObjectChangeCreatedBy::TransactionAnnotation});
+	}
+
 	auto FTransaction::FWholeObjectData::NotifyObject(FTransactionId TransactionId, uint64 OperationId,
-		ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& CurrentAnnotation) const
+		ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& CurrentAnnotation,
+		const ITransactionObjectAnnotation* SnapshotAnnotation) const
 		-> FTransactionCaptureResult
 	{
 		if (!FinalizedChange && !CurrentAnnotation) return {};
@@ -157,7 +175,8 @@ namespace Durin
 		}
 		Object = Target.Get();
 		if (!Object) return std::unexpected("Transaction event target became unavailable.");
-		Object->PostTransacted({TransactionId, OperationId, Type, std::move(Change), CurrentAnnotation});
+		DispatchObjectEvent(*Object, {TransactionId, OperationId, Type, std::move(Change), CurrentAnnotation},
+			Baseline->Annotation.get(), SnapshotAnnotation);
 		return {};
 	}
 
@@ -177,12 +196,13 @@ namespace Durin
 		if (!Properties.empty())
 			std::erase_if(Change.ChangedProperties, [&](FName Name) { return !std::ranges::contains(Properties, Name); });
 		auto Annotation = Current->Annotation;
+		auto OriginalAnnotation = Previous.Annotation;
 		LastSnapshot = std::make_shared<FSerializedObject>(std::move(*Current));
 		Object = Target.Get();
 		if (!Object) return std::unexpected("Transaction snapshot target became unavailable.");
 		if (Change.HasChanges() || Annotation)
-			Object->PostTransacted({TransactionId, OperationId, ETransactionObjectEventType::Snapshot,
-				std::move(Change), std::move(Annotation)});
+			DispatchObjectEvent(*Object, {TransactionId, OperationId, ETransactionObjectEventType::Snapshot,
+				std::move(Change), std::move(Annotation)}, OriginalAnnotation.get());
 		return {};
 	}
 

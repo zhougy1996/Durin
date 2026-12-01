@@ -1,4 +1,5 @@
 #include "TransactionDiffPrivate.h"
+#include "DObject/Class.h"
 
 namespace Durin
 {
@@ -81,12 +82,16 @@ namespace Durin
 		};
 	}
 
-	auto DiffUtil::GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject) -> std::expected<FTransactionObjectChange, std::string>
+	static auto GenerateDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject, const DObject* MatchedInstance) -> std::expected<FTransactionObjectChange, std::string>
 	{
 		const auto& Before = OldObject.ObjectInfo; const auto& After = NewObject.ObjectInfo;
 		const bool bResurrection = !OldObject.SerializedObject && Before.bIsPendingKill && !After.bIsPendingKill;
-		if (!NewObject.SerializedObject || !NewObject.SerializationContext || Before.Target != After.Target || Before.Class != After.Class
-			|| (!bResurrection && !CompatibleCaptures(OldObject, NewObject)))
+		if (!NewObject.SerializedObject || !NewObject.SerializationContext || Before.Class != After.Class
+			|| (!bResurrection && (!OldObject.SerializedObject || !OldObject.SerializationContext)))
+			return std::unexpected("Transaction object diff requires compatible observations.");
+		if (MatchedInstance && After.Class.Get() != MatchedInstance->GetClass())
+			return std::unexpected("Annotation component diff requires a matching live class.");
+		if (!MatchedInstance && (Before.Target != After.Target || (!bResurrection && !CompatibleCaptures(OldObject, NewObject))))
 			return std::unexpected("Transaction object diff requires the same compatible target and schema.");
 		FTransactionObjectChange Change(Before.Identity, Before.OriginalFlags);
 		Change.bHasPendingKillChange = Before.bIsPendingKill != After.bIsPendingKill;
@@ -97,7 +102,7 @@ namespace Durin
 		FDiffableObject Archetype;
 		if (bResurrection)
 		{
-			auto Baseline = GetArchetypeDiffableObject(NewObject);
+			auto Baseline = DiffUtil::GetArchetypeDiffableObject(NewObject, MatchedInstance ? MatchedInstance : After.Target.Get());
 			if (!Baseline) return std::unexpected(Baseline.error());
 			Archetype = std::move(*Baseline);
 		}
@@ -126,4 +131,12 @@ namespace Durin
 				Change.ChangedProperties.push_back(Field.Name);
 		return Change;
 	}
+
+	auto DiffUtil::GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject)
+		-> std::expected<FTransactionObjectChange, std::string>
+	{ return GenerateDiff(OldObject, NewObject, nullptr); }
+
+	auto DiffUtil::GenerateObjectDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject,
+		const DObject& MatchedInstance) -> std::expected<FTransactionObjectChange, std::string>
+	{ return GenerateDiff(OldObject, NewObject, &MatchedInstance); }
 }

@@ -577,7 +577,8 @@ TEST_F(FTransactionReinstancingTests, ActorAnnotationRebindsTypedSceneCacheInPla
 	ASSERT_TRUE(Cache.Validate(AfterActor));
 	Cache.ApplyToActor(*AfterActor);
 	EXPECT_EQ(AfterRoot->GetRelativeLocation().x, 17.0);
-	EXPECT_TRUE(Source->Validate());
+	EXPECT_TRUE(Annotation->GetRootReconstructionData().Validate(AfterActor));
+	EXPECT_TRUE(Source->CreateSnapshot(*AfterActor));
 	EXPECT_THROW(Annotation->CreateSnapshot(*BeforeActor), std::runtime_error);
 }
 

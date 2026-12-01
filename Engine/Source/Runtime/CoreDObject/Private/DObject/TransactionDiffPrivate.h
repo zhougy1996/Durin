@@ -32,5 +32,5 @@ namespace Durin
 
 namespace Durin::DiffUtil
 {
-	auto GetArchetypeDiffableObject(const FDiffableObject& Restored) -> std::expected<FDiffableObject, std::string>;
+	auto GetArchetypeDiffableObject(const FDiffableObject& Restored, const DObject* Object) -> std::expected<FDiffableObject, std::string>;
 }

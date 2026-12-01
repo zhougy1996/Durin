@@ -145,7 +145,7 @@ detached parent-baseline requirements.
 
 `DObject/TransactionObjectAnnotation.h` declares supplemental reconstruction data,
 collector traversal, reference rebinding and owned allocation accounting. `DObject/TransactionObjectEvent.h` declares owned
-identity/change summaries, Finalized and UndoRedo event kinds and shared annotation
+identity/change summaries, Snapshot, Finalized and UndoRedo event kinds, record or annotation origins and shared annotation
 ownership. These contracts contain no editor history or presentation service.
 
 DObject supplies no annotation by default and broadcasts transaction events from
@@ -190,7 +190,7 @@ Transaction commands and annotations enumerate writable references through
 `AddReferencedObjects(FReferenceCollector&)`. During reinstancing the collector
 writes replacement objects into those slots. An exact persistent reference records
 the new object key; logical references retain their subobject resolution rules.
-Actor annotations visit their cached component and attachment slots in place. Validation runs when the record loads. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
+Actor annotations visit their cached component and attachment slots in place. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
 
 Ordinary diffing requires the same exact target, class and compatible transfer schema. It
 reports actual changed reflected member names and compares the remaining native
@@ -205,10 +205,10 @@ corresponding graph nodes compare equal. If the owning graph cannot be matched, 
 class default. An object without a template compares against empty data.
 Template observation is read-only and requires no transactional flag.
 
-Annotations may implement a pure `Validate` check for retained participants.
-The default succeeds. Loading the owning record checks its annotation before
-writing historical fields. A validation error is a replay fault. Actor and component `PostEditUndo` restore their annotations
-through void execution hooks. A restore fault propagates to the active replay;
+Replay loads historical fields before delivering the annotation to `PostEditUndo`.
+Actor reconstruction checks component instance data and root ownership before
+destroying the previous generated components. It resolves attachment endpoints
+against the reconstructed hierarchy before restoring links. A restore fault propagates to the active replay;
 ordinary construction retains its own failure result. Ordinary captures obtain
 a fresh immutable snapshot.
 `CreateSnapshot` refreshes live supplemental values from an existing annotation;

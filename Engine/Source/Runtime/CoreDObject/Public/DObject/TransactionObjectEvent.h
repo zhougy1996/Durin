@@ -13,6 +13,8 @@ namespace Durin
 
 	enum class ETransactionObjectEventType : uint8 { Finalized, UndoRedo, Snapshot };
 
+	enum class ETransactionObjectChangeCreatedBy : uint8 { TransactionRecord, TransactionAnnotation };
+
 	// Owns an object's original identity and actual changed-field summary.
 	struct FTransactionObjectChange : FTransactionObjectId
 	{
@@ -38,6 +40,8 @@ namespace Durin
 		ETransactionObjectEventType Type = ETransactionObjectEventType::Finalized;
 		FTransactionObjectChange Change;
 		std::shared_ptr<ITransactionObjectAnnotation> Annotation;
+		ETransactionObjectChangeCreatedBy ObjectChangeCreatedBy = ETransactionObjectChangeCreatedBy::TransactionRecord;
+		auto GetObjectChangeCreatedBy() const -> ETransactionObjectChangeCreatedBy { return ObjectChangeCreatedBy; }
 	};
 
 	COREDOBJECT_API auto OnObjectTransacted() -> TMulticastDelegate<void(DObject&, const FTransactionObjectEvent&)>&;

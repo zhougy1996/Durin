@@ -3,7 +3,7 @@
 
 using namespace Durin::Tests::ObjectState;
 
-TEST(FEngineTransactionAnnotationTests, ActorRecordRestoresGeneratedOverrideAndNotifiesOnlyActor)
+TEST(FEngineTransactionAnnotationTests, ActorRecordReportsChangesToTheCurrentGeneratedComponent)
 {
 	using namespace Durin;
 	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
@@ -11,32 +11,108 @@ TEST(FEngineTransactionAnnotationTests, ActorRecordRestoresGeneratedOverrideAndN
 	auto Scene = [&] { return static_cast<DTransactionLifecycleScene*>(Actor->FindGeneratedComponent(DTransactionConstructionActor::Key(0))); };
 	ASSERT_NE(Scene(), nullptr);
 	ASSERT_EQ(Scene()->GetRelativeLocation(), FVector3(0.0));
-	std::vector<ETransactionObjectEventType> Events;
+	std::vector<ETransactionObjectEventType> Events, ComponentEvents;
+	FTransactionId RecordId = 0;
+	uint64 OperationId = 0;
 	Actor->TransactionObserver = [&](const auto& Event) {
 		EXPECT_TRUE(Event.Annotation);
+		EXPECT_EQ(Event.GetObjectChangeCreatedBy(), ETransactionObjectChangeCreatedBy::TransactionRecord);
+		if (!RecordId) RecordId = Event.TransactionId;
+		EXPECT_EQ(RecordId, Event.TransactionId);
+		OperationId = Event.OperationId;
 		EXPECT_NE(Event.TransactionId, 0u); EXPECT_NE(Event.OperationId, 0u);
 		EXPECT_FALSE(std::ranges::contains(Event.Change.ChangedProperties, FName("RelativeLocation")));
 		Events.push_back(Event.Type);
 	};
-	Actor->GeneratedTransactionObserver = [](auto&, const auto&) { ADD_FAILURE() << "Actor record notified a generated component"; };
+	Actor->GeneratedTransactionObserver = [&](auto& Recipient, const auto& Event) {
+		EXPECT_EQ(&Recipient, Scene());
+		EXPECT_FALSE(Event.Annotation);
+		EXPECT_EQ(Event.GetObjectChangeCreatedBy(), ETransactionObjectChangeCreatedBy::TransactionAnnotation);
+		EXPECT_EQ(Event.TransactionId, RecordId);
+		EXPECT_EQ(Event.OperationId, OperationId);
+		EXPECT_TRUE(std::ranges::contains(Event.Change.ChangedProperties, FName("RelativeLocation")));
+		ASSERT_FALSE(Events.empty());
+		EXPECT_EQ(Events.back(), Event.Type);
+		ComponentEvents.push_back(Event.Type);
+	};
 	Scene()->TransactionObserver = Actor->GeneratedTransactionObserver;
 	const auto Retired = FObjectKey(Scene());
 	ASSERT_EQ(Buffer->Begin("test", "Generated override"), 0); ASSERT_TRUE(Actor->Modify());
+	Scene()->SetRelativeLocation({6.0, 0.0, 0.0});
+	GUndo->SnapshotObject(Actor);
+	EXPECT_EQ(ComponentEvents, std::vector{ETransactionObjectEventType::Snapshot});
+	GUndo->SnapshotObject(Actor);
+	EXPECT_EQ(ComponentEvents.size(), 1u);
 	Scene()->SetRelativeLocation({12.0, 0.0, 0.0});
 	ASSERT_TRUE(Actor->RerunConstructionScripts());
-	EXPECT_TRUE(Events.empty()); EXPECT_EQ(Buffer->End(), 1);
+	Events.clear(); ComponentEvents.clear(); EXPECT_EQ(Buffer->End(), 1);
+	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_EQ(ComponentEvents, std::vector{ETransactionObjectEventType::Finalized});
 	EXPECT_EQ(Events, std::vector{ETransactionObjectEventType::Finalized});
 	CollectGarbage(EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Retired), nullptr);
 	for (int Cycle = 0; Cycle < 2; ++Cycle)
 	{
-		Events.clear();
+		Events.clear(); ComponentEvents.clear();
 		ASSERT_TRUE(Buffer->Undo()); ASSERT_NE(Scene(), nullptr);
 		EXPECT_EQ(Scene()->GetRelativeLocation(), FVector3(0.0));
 		ASSERT_TRUE(Buffer->Redo()); ASSERT_NE(Scene(), nullptr);
 		EXPECT_EQ(Scene()->GetRelativeLocation(), FVector3(12.0, 0.0, 0.0));
 		EXPECT_EQ(Events, (std::vector{ETransactionObjectEventType::UndoRedo, ETransactionObjectEventType::UndoRedo}));
+		EXPECT_EQ(ComponentEvents, Events);
 	}
 	Actor->TransactionObserver = {};
+}
+
+TEST(FEngineTransactionAnnotationTests, FinalizedComponentDiffIncludesChangesSinceTheLastSnapshot)
+{
+	using namespace Durin;
+	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
+	auto* Actor = Fixture.World->SpawnActor<DTransactionConstructionActor>("FinalComponentDelta");
+	auto* Scene = Cast<DSceneComponent>(Actor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)));
+	ASSERT_NE(Scene, nullptr);
+	std::vector<FTransactionObjectEvent> Events;
+	Actor->GeneratedTransactionObserver = [&](auto&, const auto& Event) { Events.push_back(Event); };
+	static_cast<DTransactionLifecycleScene*>(Scene)->TransactionObserver = Actor->GeneratedTransactionObserver;
+	ASSERT_EQ(Buffer->Begin("test", "Component snapshot"), 0);
+	ASSERT_TRUE(Actor->Modify());
+	Scene->SetRelativeLocation({4.0, 0.0, 0.0});
+	GUndo->SnapshotObject(Actor);
+	Scene->SetRelativeLocation({0.0, 0.0, 0.0});
+	Scene->SetRelativeScale3D({2.0, 2.0, 2.0});
+	EXPECT_EQ(Buffer->End(), 1);
+	ASSERT_EQ(Events.size(), 2u);
+	EXPECT_EQ(Events.back().Type, ETransactionObjectEventType::Finalized);
+	const auto& Properties = Events.back().Change.ChangedProperties;
+	EXPECT_EQ(std::ranges::count(Properties, FName("RelativeLocation")), 1);
+	EXPECT_EQ(std::ranges::count(Properties, FName("RelativeScale3D")), 1);
+}
+
+TEST(FEngineTransactionAnnotationTests, NewGeneratedComponentReportsCreationOnlyOnItsLiveInstance)
+{
+	using namespace Durin;
+	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
+	auto* Actor = Fixture.World->SpawnActor<DTransactionConstructionActor>("AddedComponentDelta");
+	Actor->GeneratedCount = 0;
+	ASSERT_TRUE(Actor->RerunConstructionScripts());
+	std::vector<ETransactionObjectEventType> Events;
+	Actor->GeneratedTransactionObserver = [&](auto& Recipient, const auto& Event) {
+		EXPECT_EQ(&Recipient, Actor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)));
+		EXPECT_EQ(Event.GetObjectChangeCreatedBy(), ETransactionObjectChangeCreatedBy::TransactionAnnotation);
+		EXPECT_TRUE(Event.Change.bHasPendingKillChange);
+		Events.push_back(Event.Type);
+	};
+	ASSERT_EQ(Buffer->Begin("test", "Add generated component"), 0);
+	ASSERT_TRUE(Actor->Modify());
+	Actor->GeneratedCount = 1;
+	ASSERT_TRUE(Actor->RerunConstructionScripts());
+	EXPECT_EQ(Buffer->End(), 1);
+	EXPECT_EQ(Events, std::vector{ETransactionObjectEventType::Finalized});
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Actor->FindGeneratedComponent(DTransactionConstructionActor::Key(0)), nullptr);
+	EXPECT_EQ(Events.size(), 1u);
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(Events, (std::vector{ETransactionObjectEventType::Finalized, ETransactionObjectEventType::UndoRedo}));
 }
 
 TEST(FTransBufferTests, AnnotationOnlyHistoryRestoresDesiredSideAndFlipsLiveSupplementalState)

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CoreDObjectAPI.h"
-#include "Misc/Transaction.h"
+#include "DObject/TransactionObjectEvent.h"
 
 namespace Durin
 {
@@ -18,8 +18,9 @@ namespace Durin
 		virtual ~ITransactionObjectAnnotation() = default;
 		virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void = 0;
 		virtual auto GetAllocatedSize() const -> size_t = 0;
-		// Preflight retained participants before any record loads historical fields.
-		virtual auto Validate() const -> FTransactionCaptureResult { return {}; }
+		virtual auto SupportsAdditionalObjectChanges() const -> bool { return false; }
+		virtual auto ComputeAdditionalObjectChanges(const ITransactionObjectAnnotation* OriginalAnnotation,
+			std::unordered_map<DObject*, FTransactionObjectChange>& OutAdditionalObjectChanges) -> void {}
 		// Refresh from live state while preserving any recovery participant scope
 		// introduced by this snapshot. Ordinary annotations simply use the object hook.
 		COREDOBJECT_API virtual auto CreateSnapshot(const DObject& Object) const -> std::shared_ptr<ITransactionObjectAnnotation>;

@@ -66,7 +66,8 @@ namespace Durin
 			DURINED_API auto CaptureInverse() -> void;
 			// Notify after native completion; replay's opposite side owns the live inverse.
 			DURINED_API auto NotifyObject(FTransactionId TransactionId, uint64 OperationId,
-				ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& Annotation) const
+				ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& Annotation,
+				const ITransactionObjectAnnotation* SnapshotAnnotation) const
 				-> FTransactionCaptureResult;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
@@ -163,6 +164,7 @@ namespace Durin
 			FPersistentObjectRef Target;
 			const FObjectRecord* Record;
 			std::shared_ptr<ITransactionObjectAnnotation> Annotation;
+			std::shared_ptr<ITransactionObjectAnnotation> SnapshotAnnotation;
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
 		mutable bool bBusy = false;

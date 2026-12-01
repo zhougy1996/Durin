@@ -203,7 +203,7 @@ fields load; generated keys may be absent until reconstruction publishes them.
 Historical completion respects final structural membership. An Actor removed
 from its World Level is not reconstructed or activated by an older annotation;
 an absent component likewise keeps its identity and authored fields without
-restoring registration. Actor annotation preflight checks reconstruction references.
+restoring registration. Actor reconstruction checks its retained participants before replacing generated components.
 During replay, the serialized instance array may precede native membership
 publication. The presence primitive avoids duplicate array entries and Actor
 completion derives and validates the final live set. Outside historical replay,
@@ -224,8 +224,11 @@ Class defaults expose the reflected `PrimaryActorTick.TickGroup` property. Ordin
 and transactions capture its value. Runtime Tick enablement stays live across replay, and Level membership governs registration.
 Previous annotation snapshots retain their external-child capture scope.
 
-An Actor record delivers `PostTransacted` only to that Actor. A persistent
-component receives a transaction event from its own whole-object record.
+An Actor record delivers its primary `PostTransacted` event to the Actor. Its
+annotation matches generated components by construction key and class and sends
+additional changes to the current instances. Diff observations do not retain
+retired generations. A persistent component receives a transaction event from
+its own whole-object record.
 Recreating a generated component runs its normal construction and registration callbacks.
 
 Actor annotations compose the shared component cache and root reconstruction
