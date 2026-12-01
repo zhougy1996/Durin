@@ -16,6 +16,16 @@ namespace Durin
 		std::vector<FContentBrowserItemDataUpdate> Updates;
 		std::unordered_map<std::string, bool> PreviousFolders;
 		std::unordered_map<FPackagePath, size_t> PreviousPackages;
+		std::unordered_map<FPackagePath, bool> VisiblePackages;
+		auto IsVisiblePackage = [](const FPackagePath& Package) {
+			const auto Resolved = FMountPaths::ResolveAssetPath(Package.GetView());
+			if (!Resolved) return false;
+			const auto Disk = FindPackageExact(Package);
+			if (!Disk) return true;
+			std::filesystem::path Relative;
+			return FPaths::TryMakeLexicalRelativePath(Disk->PhysicalPath,
+				Resolved->PhysicalPath.generic_string() + ".dasset", Relative) && Relative.empty();
+		};
 		auto ChangePath = [&](const std::string& Path, bool Added) {
 			if (Path.empty()) return;
 			FTopLevelAssetPath AssetPath;
@@ -23,15 +33,9 @@ namespace Durin
 			if (DiscoveryCatalog) PendingDiscoveryPackages.insert(AssetPath.GetPackagePath());
 			if (Added)
 			{
-				const auto Resolved = FMountPaths::ResolveAssetPath(AssetPath.GetPackagePath().GetView());
-				const auto Asset = FindAssetExact(AssetPath);
-				if (!Resolved || !Asset) return;
-				if (Asset.Package)
-				{
-					std::filesystem::path Relative;
-					if (!FPaths::TryMakeLexicalRelativePath(Asset.Package->PhysicalPath,
-						Resolved->PhysicalPath.generic_string() + ".dasset", Relative) || !Relative.empty()) return;
-				}
+				auto [It, Inserted] = VisiblePackages.try_emplace(AssetPath.GetPackagePath());
+				if (Inserted) It->second = IsVisiblePackage(AssetPath.GetPackagePath());
+				if (!It->second) return;
 			}
 			if (!Added && !PackageAssets.contains(AssetPath.GetPackagePath())) return;
 			auto& Members = PackageAssets[AssetPath.GetPackagePath()];
@@ -63,7 +67,7 @@ namespace Durin
 			if (Change.Kind != EContentChangeKind::Removed) ChangePath(Change.NewAssetPath, true);
 		}
 		if (!Publish) return Updates;
-		FContentChangeBatch Related;
+		// Crossing the single-export threshold also changes surviving siblings' display names.
 		for (const auto& [Package, Before] : PreviousPackages)
 		{
 			const auto It = PackageAssets.find(Package);
@@ -72,13 +76,9 @@ namespace Durin
 			{
 				const auto Path = Asset.ToString();
 				if (std::ranges::any_of(Changes.Changes, [&](const auto& Change) { return Change.NewAssetPath == Path; })) continue;
-				const auto Resolved = FMountPaths::ResolveAssetPath(Package.GetView());
-				const auto Physical = Resolved ? Resolved->PhysicalPath.generic_string() + ".dasset" : std::string{};
-				Related.Changes.push_back({EContentChangeKind::Modified, Physical, Physical, Path, Path});
+				ModifiedAssets[Asset] = {};
 			}
 		}
-		// Sibling display labels depend on package membership, not a view recapture.
-		if (!Related.Changes.empty()) QueueNativeCommittedUpdates(*this, Related, true);
 		for (const auto& [Virtual, Before] : PreviousFolders)
 		{
 			const bool Added = AssetFolderCounts.contains(Virtual);
@@ -103,6 +103,8 @@ namespace Durin
 		Super::Initialize(false);
 		(void)UpdateAssetFolders({.bFullRefresh = true}, false);
 		DirectoriesChanged = ContentStorage::OnContentDirectoriesChanged().AddLambda([Weak = TWeakObjectPtr<DContentBrowserAssetDataSource>(this)](const FContentChangeBatch& Batch, const DObject* Origin, ContentStorage::EContentDirectoryChangeReason Reason) {
+			// Asset sources receive the same registry publication through their own subscription.
+			if (Reason == ContentStorage::EContentDirectoryChangeReason::Discovery && Cast<DContentBrowserAssetDataSource>(Origin)) return;
 			const auto* OriginSource = Cast<DContentBrowserDataSource>(Origin);
 			if (auto* Source = Weak.Get(); Source && OriginSource && Source != OriginSource && Source->GetOwningEditor()
 				&& Source->GetOwningEditor() == OriginSource->GetOwningEditor() && Source->IsActive())
@@ -115,22 +117,50 @@ namespace Durin
 			if (auto* Source = Weak.Get())
 			{
 				TStrongObjectPtr<DContentBrowserDataSource> Lifetime(Source);
-				if (Batch.bFullRefresh) Source->ClearCachedFilterData();
+				if (Batch.bFullRefresh)
+				{
+					Source->ClearCachedFilterData();
+					Source->ModifiedAssets.clear();
+				}
 				auto Folders = Source->UpdateAssetFolders(Batch, Source->IsActive());
 				if (Source->IsActive())
 				{
-					QueueNativeCommittedUpdates(*Source, Batch, true);
+					FContentChangeBatch Immediate{.bFullRefresh = Batch.bFullRefresh};
+					for (const auto& Change : Batch.Changes)
+					{
+						FTopLevelAssetPath Path;
+						if (!Change.bDirectory && Change.Kind == EContentChangeKind::Modified &&
+							FTopLevelAssetPath::TryCreate(Change.NewAssetPath, Path))
+							Source->ModifiedAssets[Path] = {};
+						else
+						{
+							if (FTopLevelAssetPath::TryCreate(Change.OldAssetPath, Path)) Source->ModifiedAssets.erase(Path);
+							if (FTopLevelAssetPath::TryCreate(Change.NewAssetPath, Path)) Source->ModifiedAssets.erase(Path);
+							Immediate.Changes.push_back(Change);
+						}
+					}
+					QueueNativeCommittedUpdates(*Source, Immediate, true);
 					// File moves migrate selection before old ancestor contributions retire.
 					for (auto& Update : Folders) Source->QueueItemDataUpdate(std::move(Update));
 					ContentStorage::PublishContentDirectoryChanges(Batch, Source, ContentStorage::EContentDirectoryChangeReason::Discovery);
 				}
 			}
 		});
+		AssetUpdated = OnAssetUpdated().AddLambda([Weak = TWeakObjectPtr<DContentBrowserAssetDataSource>(this)](const FAssetData& Asset) {
+			if (auto* Source = Weak.Get(); Source && Source->IsActive())
+				Source->RecordUpdatedAsset(Asset);
+		});
+		AssetUpdatedOnDisk = OnAssetUpdatedOnDisk().AddLambda([Weak = TWeakObjectPtr<DContentBrowserAssetDataSource>(this)](const FAssetData& Asset) {
+			if (auto* Source = Weak.Get(); Source && Source->IsActive())
+				Source->ModifiedAssets.try_emplace(Asset.AssetPath); // Bind the merged row, which can shadow this disk row.
+		});
 		if (AutoRegister) RegisterDataSource();
 	}
 	auto DContentBrowserAssetDataSource::Shutdown() -> void
 	{
 		ContentStorage::OnContentDirectoriesChanged().Remove(DirectoriesChanged); DirectoriesChanged = {};
+		OnAssetUpdated().Remove(AssetUpdated); AssetUpdated = {};
+		OnAssetUpdatedOnDisk().Remove(AssetUpdatedOnDisk); AssetUpdatedOnDisk = {};
 		OnAssetQueryChanged().Remove(QueryChanged); QueryChanged = {};
 		ClearCachedFilterData(); PackageAssets.clear(); AssetFolderCounts.clear(); Super::Shutdown();
 	}

@@ -19,6 +19,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 }
 namespace Durin
 {
+	struct FAssetData;
 	DCLASS()
 	class DContentBrowserAssetDataSource : public DContentBrowserDataSource
 	{
@@ -26,6 +27,7 @@ namespace Durin
 	public:
 		CONTENTBROWSERASSETDATASOURCE_API explicit DContentBrowserAssetDataSource(const FObjectInitializer&);
 		CONTENTBROWSERASSETDATASOURCE_API auto Initialize(bool AutoRegister = true) -> void override;
+		CONTENTBROWSERASSETDATASOURCE_API auto Tick(float DeltaSeconds) -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto Shutdown() -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto EnumerateItemsMatchingFilter(const ContentBrowser::FContentBrowserDataCompiledFilter&, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>&) -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto EnumerateItemsUnderPath(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void override;
@@ -73,7 +75,10 @@ namespace Durin
 		friend struct FContentBrowserAssetSourceTestAccess;
 		mutable std::unordered_set<FPackagePath> PendingDiscoveryPackages;
 		mutable std::shared_ptr<ContentBrowser::AssetDataSource::Private::FContentBrowserAssetCatalog> DiscoveryCatalog;
-		FDelegateHandle QueryChanged;
+		FDelegateHandle QueryChanged, AssetUpdated, AssetUpdatedOnDisk;
+		// A bound row comes from OnAssetUpdated. An empty row needs the current merged projection.
+		mutable std::unordered_map<FTopLevelAssetPath, ContentBrowser::FContentBrowserItemData> ModifiedAssets;
+		auto RecordUpdatedAsset(const FAssetData& Asset) -> void;
 	public:
 
 	};

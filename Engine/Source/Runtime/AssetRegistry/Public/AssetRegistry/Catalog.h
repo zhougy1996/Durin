@@ -150,6 +150,13 @@ namespace Durin
 	// Owner-thread metadata events; callbacks observe the already committed query snapshot.
 	ASSETREGISTRY_API auto OnAssetQueryChanged() -> TMulticastDelegate<void(const FContentChangeBatch&)>&;
 
+	// Owner-thread notifications delivered by query synchronization. Updated carries the changed
+	// metadata of an existing merged row. UpdatedOnDisk carries the disk row after a successful
+	// header rescan, including an unchanged row; a resident export can differ from this payload.
+	using FAssetUpdatedEvent = TThreadSafeMulticastDelegate<void(const FAssetData&)>;
+	ASSETREGISTRY_API auto OnAssetUpdated() -> FAssetUpdatedEvent&;
+	ASSETREGISTRY_API auto OnAssetUpdatedOnDisk() -> FAssetUpdatedEvent&;
+
 	// Owns a revision-consistent projection containing only one asset and its
 	// transitive package dependencies.
 	struct FAssetDependencyClosureSnapshot

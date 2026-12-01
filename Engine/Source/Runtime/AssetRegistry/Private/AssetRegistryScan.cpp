@@ -109,6 +109,7 @@ namespace Durin::AssetPrivate
 						++Result.Stats.Failed;
 						continue;
 					}
+					Result.ReparsedPackages.push_back(DiskPath);
 					++Result.Stats.Reparsed;
 				}
 				if (FAssetRegistryResult Validation = ValidateRedirectorHeader(Header, DiskPath);

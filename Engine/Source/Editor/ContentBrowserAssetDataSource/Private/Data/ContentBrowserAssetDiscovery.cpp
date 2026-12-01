@@ -189,7 +189,12 @@ namespace Durin
 {
 	using namespace ContentBrowser;
 	using namespace ContentBrowser::AssetDataSource::Private;
-	auto DContentBrowserAssetDataSource::ClearCachedFilterData() const -> void { DiscoveryCatalog.reset(); PendingDiscoveryPackages.clear(); }
+	auto DContentBrowserAssetDataSource::ClearCachedFilterData() const -> void
+	{
+		DiscoveryCatalog.reset();
+		PendingDiscoveryPackages.clear();
+		if (!IsActive()) ModifiedAssets.clear();
+	}
 	auto DContentBrowserAssetDataSource::GetAssetDisplayName(const FTopLevelAssetPath& Path) const -> std::string
 	{
 		const auto It = PackageAssets.find(Path.GetPackagePath());

@@ -19,6 +19,7 @@
 #include "AssetTools/IAssetTools.h"
 #include "AssetTools/ContentMutation.h"
 #include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/Scan.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Redirector.h"
@@ -372,6 +373,59 @@ namespace
 		ASSERT_TRUE(Disk);
 		EXPECT_EQ(Disk->RedirectDestination.ToString(), FirstTarget->GetObjectPath());
 		EXPECT_EQ(Background->MetadataReads, 0);
+	}
+
+	TEST_F(FContentBrowserDataTests, RescannedAssetUpdatesPreserveResidentMetadata)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/UpdateProjection", Path));
+		auto* Package = CreatePackage(Path);
+		auto* First = NewObject<DObject>(Package, "First");
+		auto* Second = NewObject<DObject>(Package, "Second");
+		auto* Alias = NewObject<DAssetRedirector>(Package, "Alias");
+		Alias->SetDestinationObject(First);
+		ASSERT_TRUE(SavePackage(Package));
+		auto* Assets = Data->GetActiveDataSource("Asset");
+		ASSERT_NE(Assets, nullptr);
+		FTopLevelAssetPath Export;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Alias->GetObjectPath(), Export));
+		auto Publish = [&] {
+			FlushAssetQueryChanges();
+			PublishedUpdates.clear();
+			Data->Tick(0);
+		};
+		Publish();
+		auto Check = [&] {
+			Publish();
+			const auto Disk = FindAssetExact(Export, EAssetQuerySource::OnDisk);
+			ASSERT_TRUE(Disk);
+			ASSERT_TRUE(Disk.Package);
+			EXPECT_EQ(Disk->RedirectDestination.ToString(), First->GetObjectPath());
+			auto CheckItem = [&](const FContentBrowserItem& Item) {
+				EXPECT_EQ(TestRedirectDestination(Item).ToString(), Second->GetObjectPath());
+				EXPECT_EQ(TestPackageFileSize(Item), Disk.Package->FileSize);
+				EXPECT_EQ(TestLastWriteTime(Item), Disk.Package->LastWriteTime);
+			};
+			int Count = 0;
+			for (const auto& Update : PublishedUpdates)
+			{
+				const auto& Row = Update.GetItemData();
+				if (Row.GetOwnerDataSource() != Assets || Row.GetVirtualPath() != Export.ToString()) continue;
+				EXPECT_EQ(Update.GetUpdateType(), EContentBrowserItemUpdateType::Modified);
+				CheckItem(FContentBrowserItem{.InternalItems = {Row}});
+				++Count;
+			}
+			EXPECT_EQ(Count, 1);
+			auto Rows = Enumerate();
+			auto Found = std::ranges::find(Rows, Export.ToString(), &FContentBrowserItem::GetVirtualPath);
+			ASSERT_NE(Found, Rows.end());
+			CheckItem(*Found);
+		};
+		Alias->SetDestinationObject(Second);
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		Check(); // Overlapping merged and disk events.
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		Check(); // Only the disk notification, with a different resident row.
 	}
 
 	TEST_F(FContentBrowserDataTests, ConsecutivePackageSavesUseOneDiskRevisionInDirectory)

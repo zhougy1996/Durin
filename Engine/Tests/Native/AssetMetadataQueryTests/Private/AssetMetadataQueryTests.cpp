@@ -362,6 +362,25 @@ namespace
 		auto Data = MakeAssetData(Path);
 		const auto Asset = Data.TopLevelAssets.front().AssetPath;
 		FQueryEvents Events;
+		std::vector<FAssetData> Updates;
+		auto& Updated = OnAssetUpdated();
+		const auto Handle = Updated.AddLambda([&](const FAssetData& Payload) {
+			if (Payload.AssetPath != Asset) return;
+			Updates.push_back(Payload);
+			const auto Merged = FindAssetExact(Asset);
+			const auto Disk = FindAssetExact(Asset, EAssetQuerySource::OnDisk);
+			ASSERT_TRUE(Merged);
+			ASSERT_TRUE(Disk);
+			EXPECT_EQ(*Merged.Asset, Payload);
+			EXPECT_EQ(*Disk.Asset, Payload);
+			EXPECT_FALSE(FindAssetExact(Asset, EAssetQuerySource::InMemory));
+		});
+		struct FUnsubscribe
+		{
+			FAssetUpdatedEvent& Event;
+			FDelegateHandle Handle;
+			~FUnsubscribe() { Event.Remove(Handle); }
+		} Unsubscribe{Updated, Handle};
 		auto ExpectChange = [&](EContentChangeKind Kind) {
 			const auto Batch = Events.Take();
 			EXPECT_FALSE(Batch.bFullRefresh);
@@ -378,8 +397,14 @@ namespace
 		auto Row = FindAssetExact(Asset);
 		ASSERT_TRUE(Row.Package);
 		EXPECT_EQ(Row.Package->FileSize, Data.FileSize);
+		EXPECT_TRUE(Updates.empty());
+		Data.TopLevelAssets.front().AssetClassName = "Example::UpdatedAsset";
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Data}}));
+		ExpectChange(EContentChangeKind::Modified);
+		EXPECT_EQ(Updates, Data.TopLevelAssets);
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Path}}));
 		ExpectChange(EContentChangeKind::Removed);
+		EXPECT_EQ(Updates, Data.TopLevelAssets);
 		const auto Snapshot = CaptureAssetQuerySnapshot();
 		EXPECT_EQ(Snapshot.FindPackageExact(Path), nullptr);
 		EXPECT_EQ(Snapshot.FindAssetExact(Asset), nullptr);

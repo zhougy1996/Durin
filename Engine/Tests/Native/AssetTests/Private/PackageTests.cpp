@@ -1872,6 +1872,85 @@ namespace
 	};
 }
 
+TEST_F(FAsyncAssetLoadTests, RegistryUpdateEventsDistinguishLiveMetadataAndReparsedDiskRows)
+{
+	using namespace Durin;
+	const auto Target = SaveAsset("UpdateTarget");
+	FPackagePath AliasPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/UpdateAlias", AliasPath));
+	DAssetRedirector* Alias = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(AliasPath, Target, Alias));
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	FTopLevelAssetPath Path;
+	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Alias->GetObjectPath(), Path));
+	const auto Original = FindAssetExact(Path);
+	ASSERT_TRUE(Original);
+	const auto Disk = FindAssetExact(Path, EAssetQuerySource::OnDisk);
+	ASSERT_TRUE(Disk);
+	ASSERT_EQ(*Original.Asset, *Disk.Asset);
+	ASSERT_TRUE(Original->RedirectDestination.IsValid());
+
+	struct FObservation
+	{
+		FAssetData Payload;
+		FAssetCatalogEntry Merged, Resident, Disk;
+	};
+	std::vector<FObservation> Updated, Rescanned;
+	auto Observe = [&](const FAssetData& Data, std::vector<FObservation>& Out) {
+		if (Data.AssetPath == Path)
+			Out.push_back({Data, FindAssetExact(Path), FindAssetExact(Path, EAssetQuerySource::InMemory),
+				FindAssetExact(Path, EAssetQuerySource::OnDisk)});
+	};
+	struct FSubscription
+	{
+		FAssetUpdatedEvent& Event;
+		FDelegateHandle Handle;
+		~FSubscription() { Event.Remove(Handle); }
+	};
+	auto& UpdateEvent = OnAssetUpdated();
+	auto& DiskEvent = OnAssetUpdatedOnDisk();
+	FSubscription Updates{UpdateEvent, UpdateEvent.AddLambda([&](const FAssetData& Data) { Observe(Data, Updated); })};
+	FSubscription Scans{DiskEvent, DiskEvent.AddLambda([&](const FAssetData& Data) { Observe(Data, Rescanned); })};
+	auto Check = [](const FObservation& Event, const FAssetData& Payload, const FAssetData& Live, const FAssetData& Saved) {
+		EXPECT_EQ(Event.Payload, Payload);
+		ASSERT_TRUE(Event.Merged);
+		ASSERT_TRUE(Event.Resident);
+		ASSERT_TRUE(Event.Disk);
+		EXPECT_EQ(*Event.Merged.Asset, Live);
+		EXPECT_EQ(*Event.Resident.Asset, Live);
+		EXPECT_EQ(*Event.Disk.Asset, Saved);
+	};
+
+	// Force a header read even though the catalog and resident row already agree.
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_TRUE(FlushAssetQueryChanges());
+	EXPECT_TRUE(Updated.empty());
+	ASSERT_EQ(Rescanned.size(), 1u);
+	Check(Rescanned.front(), *Disk.Asset, *Original.Asset, *Disk.Asset);
+	Rescanned.clear();
+
+	Alias->SetDestinationObject(nullptr);
+	ASSERT_TRUE(FlushAssetQueryChanges());
+	auto Edited = *Original.Asset;
+	Edited.RedirectDestination = {};
+	ASSERT_EQ(Updated.size(), 1u);
+	Check(Updated.front(), Edited, Edited, *Disk.Asset);
+	EXPECT_TRUE(Rescanned.empty());
+	Updated.clear();
+
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_TRUE(FlushAssetQueryChanges());
+	EXPECT_TRUE(Updated.empty());
+	ASSERT_EQ(Rescanned.size(), 1u);
+	Check(Rescanned.front(), *Disk.Asset, Edited, *Disk.Asset);
+	Rescanned.clear();
+
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::Incremental));
+	ASSERT_TRUE(FlushAssetQueryChanges());
+	EXPECT_TRUE(Updated.empty());
+	EXPECT_TRUE(Rescanned.empty());
+}
+
 TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterExceptions)
 {
 	using namespace Durin;

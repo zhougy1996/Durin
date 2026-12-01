@@ -126,6 +126,7 @@ namespace Durin
 				Operational.bCatalogDirty = true;
 			}
 		}
+		AssetPrivate::QueueRescannedAssetUpdates(Candidate);
 		return Refresh;
 	}
 

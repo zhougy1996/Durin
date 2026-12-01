@@ -59,6 +59,31 @@ namespace Durin
 			const auto Path = ContentStorage::FContentMountPaths::ResolveMountPath(Item.PhysicalPath);
 			if (Path) Item.VirtualPath = Path.VirtualPath;
 		}
+		auto MakeRegistryItem(DContentBrowserDataSource& Source, const FAssetData& Asset, const FPackageData* Disk, std::string Physical = {}) -> FContentBrowserItemData
+		{
+			const auto& Path = Asset.AssetPath;
+			if (Disk) Physical = Disk->PhysicalPath;
+			else if (Physical.empty())
+			{
+				const auto Resolved = FMountPaths::ResolveAssetPath(Path.GetPackagePath().GetView());
+				if (!Resolved) return {};
+				Physical = Resolved->PhysicalPath.generic_string() + ".dasset";
+			}
+			const auto* AssetSource = Cast<DContentBrowserAssetDataSource>(&Source);
+			FContentBrowserNativeItem Item{
+				.Kind = Asset.IsRedirector() ? EContentBrowserItemKind::Redirector : EContentBrowserItemKind::Asset,
+				.Name = AssetSource ? AssetSource->GetAssetDisplayName(Path) : std::string(Path.GetAssetName()),
+				.VirtualPath = Path.ToString(), .PackagePath = Path.GetPackagePath(), .PhysicalPath = std::move(Physical),
+				.AssetClassName = Asset.AssetClassName, .Extension = ".dasset", .RedirectDestination = Asset.RedirectDestination};
+			if (Disk)
+			{
+				Item.PackageFileSize = Disk->FileSize;
+				Item.BulkFileSize = Disk->BulkSegmentExtent;
+				Item.FileSize = Item.PackageFileSize + Item.BulkFileSize;
+				Item.LastWriteTime = Disk->LastWriteTime;
+			}
+			return Source.BindItemData(MakeNativeItemDescription(Item));
+		}
 		auto QueueCommittedUpdates(DContentBrowserDataSource& Source, const FContentChangeBatch& Batch, bool FromDiscovery) -> void
 		{
 			auto MakeData = [&](const FContentChange& Change, bool Old) {
@@ -75,21 +100,7 @@ namespace Durin
 					if (!FTopLevelAssetPath::TryCreate(Item.VirtualPath, Path)) return FContentBrowserItemData{};
 					const auto Asset = FindAssetExact(Path);
 					if (!Asset) return FContentBrowserItemData{};
-					Item.PackagePath = Path.GetPackagePath();
-					const auto* AssetSource = Cast<DContentBrowserAssetDataSource>(&Source);
-					Item.Name = AssetSource ? AssetSource->GetAssetDisplayName(Path) : std::string(Path.GetAssetName());
-					Item.Kind = Asset->IsRedirector() ? EContentBrowserItemKind::Redirector : EContentBrowserItemKind::Asset;
-					Item.AssetClassName = Asset->AssetClassName;
-					Item.RedirectDestination = Asset->RedirectDestination;
-					Item.Extension = ".dasset";
-					if (Asset.Package)
-					{
-						Item.PhysicalPath = Asset.Package->PhysicalPath;
-						Item.PackageFileSize = Asset.Package->FileSize;
-						Item.BulkFileSize = Asset.Package->BulkSegmentExtent;
-						Item.FileSize = Item.PackageFileSize + Item.BulkFileSize;
-						Item.LastWriteTime = Asset.Package->LastWriteTime;
-					}
+					return MakeRegistryItem(Source, *Asset.Asset, Asset.Package ? &*Asset.Package : nullptr, std::move(Item.PhysicalPath));
 				}
 				return Source.BindItemData(MakeNativeItemDescription(Item));
 			};
@@ -197,6 +208,29 @@ namespace Durin
 	DContentBrowserAssetDataSource::DContentBrowserAssetDataSource(const FObjectInitializer& I)
 		: Super(I)
 	{
+	}
+
+	auto DContentBrowserAssetDataSource::RecordUpdatedAsset(const FAssetData& Asset) -> void
+	{
+		const auto& Path = Asset.AssetPath;
+		const auto Disk = FindPackageExact(Path.GetPackagePath());
+		ModifiedAssets.insert_or_assign(Path, MakeRegistryItem(*this, Asset, Disk.Data ? &*Disk.Data : nullptr));
+	}
+
+	auto DContentBrowserAssetDataSource::Tick(float) -> void
+	{
+		if (ModifiedAssets.empty() || !FlushAssetQueryChanges()) return;
+		for (auto& [Path, Item] : std::exchange(ModifiedAssets, {}))
+		{
+			if (!Item.GetOwnerDataSource())
+			{
+				const auto Entry = FindAssetExact(Path);
+				if (!Entry) continue;
+				Item = MakeRegistryItem(*this, *Entry.Asset, Entry.Package ? &*Entry.Package : nullptr);
+			}
+			if (Item.GetOwnerDataSource() == this)
+				QueueItemDataUpdate(FContentBrowserItemDataUpdate::MakeItemModifiedUpdate(std::move(Item)));
+		}
 	}
 
 	auto DContentBrowserAssetDataSource::GetDataSourceName() const -> FName { return FName("Asset"); }
