@@ -14,10 +14,8 @@
 #include "Factories/Factory.h"
 #include "AssetImportTask.h"
 #include "AssetTools/AssetImportAdapter.h"
-#include "Import/AssetImportTaskAccess.h"
+#include "AssetTools/AssetImportManager.h"
 #include "TickableEditorObject.h"
-#include "FileHelpers.h"
-#include "Misc/StringConvert.h"
 #include "Editor/EditorEngine.h"
 #include "Import/AssetDestinationValidation.h"
 #include "Threading/RunnableThread.h"
@@ -45,40 +43,6 @@ namespace Durin
 
 	}
 
-	namespace
-	{
-		struct FAdapter { uint64 Id; std::function<bool(const DAssetImportTask&, bool)> Accepts;
-			std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create; size_t Dispatches = 0; };
-		struct FActiveImport { uint64 Adapter; TStrongObjectPtr<DAssetImportTask> Task, Inputs; };
-		auto& Adapters = *new std::vector<std::shared_ptr<FAdapter>>;
-		auto& ActiveImports = *new std::vector<FActiveImport>;
-		uint64 NextAdapterId = 0;
-		auto& BrowserSync = *new std::function<void(std::span<DObject* const>)>;
-	}
-	FAssetImportAdapterRegistration::FAssetImportAdapterRegistration(
-		std::function<bool(const DAssetImportTask&, bool)> Accepts,
-		std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create)
-	{
-		check(IsInGameThread()); Id = ++NextAdapterId;
-		Adapters.push_back(std::make_shared<FAdapter>(FAdapter{Id, std::move(Accepts), std::move(Create)}));
-	}
-	FAssetImportAdapterRegistration::~FAssetImportAdapterRegistration() { Reset(); }
-	auto FAssetImportAdapterRegistration::Reset() -> void
-	{
-		if (!Id) return;
-		check(IsInGameThread());
-		for (const auto& Adapter : Adapters) if (Adapter->Id == Id)
-			requiref(Adapter->Dispatches == 0, "Cannot retire an import adapter from its dispatch callback.");
-		std::erase_if(Adapters, [&](const auto& Adapter) { return Adapter->Id == Id; });
-		const auto Snapshot = ActiveImports;
-		for (const auto& Active : Snapshot) if (Active.Adapter == Id)
-			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);
-		std::erase_if(ActiveImports, [&](const auto& Active) { return Active.Adapter == Id; });
-		Id = 0;
-	}
-	auto SetAssetImportBrowserSync(std::function<void(std::span<DObject* const>)> Callback) -> void
-	{ check(IsInGameThread()); BrowserSync = std::move(Callback); }
-
 	class FAssetTools final : public IAssetTools, public FTickableEditorObject
 	{
 	public:
@@ -101,130 +65,15 @@ namespace Durin
 		{ MakeUniqueAssetName(Base, Suffix, Package, Name); }
 
 		auto GetTickableEditor() const -> DEditorEngine* override { return GEditor; }
-		auto Tick(float) noexcept -> void override
+		auto Tick(float) noexcept -> void override { GetImportManager().Tick(); }
+		auto ImportAssetTasks(std::span<DAssetImportTask* const> Tasks) -> void override
 		{
-			const auto Snapshot = ActiveImports;
-			for (const auto& Active : Snapshot)
-				if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::Tick(*Task);
-			std::erase_if(ActiveImports, [](const auto& Active) { return !Active.Task || Active.Task->IsAsyncImportComplete(); });
+			GetImportManager().SubmitTasks(Tasks, ImportWithFactory);
 		}
-		auto ImportAssetTasks(std::span<DAssetImportTask* const> Tasks) -> void override { SubmitTasks(Tasks); }
 		auto ImportAssets(std::span<const std::string> Files, std::string_view Destination, DFactory* Factory,
 			bool Sync, std::vector<std::pair<std::string, std::string>>* Mappings, bool Async, bool Scene) const -> std::vector<DObject*> override
 		{
-			check(IsInGameThread());
-			const std::vector<std::string> Filenames(Files.begin(), Files.end());
-			const auto Destinations = Mappings ? *Mappings : std::vector<std::pair<std::string, std::string>>{};
-			TStrongObjectPtr<DFactory> FactoryOwner(Factory);
-			std::vector<TStrongObjectPtr<DAssetImportTask>> Tasks;
-			std::vector<DAssetImportTask*> Raw;
-			for (const auto& File : Filenames)
-			{
-				TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-				Task->Filename = File; Task->DestinationPath = Destination; Task->Factory = Factory; Task->bAsync = Async;
-				const auto Mapping = std::ranges::find(Destinations, File, &std::pair<std::string, std::string>::first);
-				if (Mapping != Destinations.end()) Task->DestinationPath = Mapping->second;
-				Raw.push_back(Task.Get()); Tasks.push_back(std::move(Task));
-			}
-			SubmitTasks(Raw, Scene);
-			// This API returns concrete successful outputs, so even async-capable adapters
-			// must finish before the borrowed result list is returned. Tasks expose polling.
-			std::vector<DObject*> Objects;
-			std::vector<FStrongObjectPtr> OutputOwners;
-			for (auto& Task : Tasks)
-			{
-				for (auto* Object : Task->GetObjects()) { Objects.push_back(Object); OutputOwners.emplace_back(Object); }
-				MarkAsGarbage(Task.Get()); Task.Reset();
-			}
-			if (Sync && BrowserSync && !Objects.empty()) { const auto Callback = BrowserSync; Callback(Objects); }
-			return Objects;
-		}
-		auto SubmitTasks(std::span<DAssetImportTask* const> Tasks, bool Scene = false) const -> void
-		{
-			check(IsInGameThread());
-			// Snapshot and retain the entire selection before callbacks can collect or
-			// modify the caller's array. Each invocation also snapshots its inputs.
-			std::vector<TStrongObjectPtr<DAssetImportTask>> Owners;
-			for (auto* Task : Tasks) Owners.emplace_back(Task);
-			for (const auto& Owner : Owners)
-			{
-				auto* Task = Owner.Get();
-				if (!Task) { Feedback(nullptr).Warning("ImportAssetTasks supplied an empty task."); continue; }
-				if (!FAssetImportTaskAccess::Begin(*Task)) { Reject(nullptr, "The import task is already running."); continue; }
-				struct FCompletion
-				{
-					DAssetImportTask& Task;
-					TStrongObjectPtr<DObject> Result;
-					~FCompletion() { FAssetImportTaskAccess::CompleteSynchronous(Task, Result); }
-				} Completion{*Task};
-				TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-				Inputs->Filename = Task->Filename;
-				Inputs->DestinationPath = Task->DestinationPath;
-				Inputs->DestinationName = Task->DestinationName;
-				Inputs->bReplaceExisting = Task->bReplaceExisting;
-				Inputs->bReplaceExistingSettings = Task->bReplaceExistingSettings;
-				Inputs->bAutomated = Task->bAutomated;
-				Inputs->bSave = Task->bSave;
-				Inputs->bAsync = Task->bAsync;
-				Inputs->Factory = Task->Factory;
-				Inputs->Options = Task->Options;
-				const auto& Filename = Inputs->Filename;
-				const auto& Directory = Inputs->DestinationPath;
-				const std::string Name = Inputs->DestinationName.empty()
-					? StringUtils::SanitizeFileName(std::filesystem::path(Filename).stem().generic_string(), "Asset") : Inputs->DestinationName;
-				TStrongObjectPtr<DFactory> Factory(Inputs->Factory.Get());
-				if (Filename.empty()) { Reject(nullptr, "A source filename is required for import."); continue; }
-				const auto ProviderSnapshot = Adapters;
-				std::vector<std::shared_ptr<FAdapter>> Candidates;
-				for (const auto& Adapter : ProviderSnapshot)
-				{
-					++Adapter->Dispatches;
-					struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Adapter->Dispatches};
-					if (Adapter->Accepts(*Inputs, Scene)) Candidates.push_back(Adapter);
-				}
-				if (!Candidates.empty())
-				{
-					if (Candidates.size() != 1) { Reject(nullptr, "Multiple adapters support this import task."); continue; }
-					++Candidates.front()->Dispatches;
-					struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Candidates.front()->Dispatches};
-					auto AsyncResult = Candidates.front()->Create(*Inputs);
-					if (!AsyncResult) continue;
-					FAssetImportTaskAccess::Attach(*Task, std::move(AsyncResult), [Task] {
-						std::erase_if(ActiveImports, [Task](const auto& Active) { return Active.Task.Get() == Task; });
-					});
-					ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs});
-					FAssetImportTaskAccess::Tick(*Task);
-					if (!Inputs->bAsync) (void)Task->GetObjects();
-					std::erase_if(ActiveImports, [](const auto& Active) { return !Active.Task || Active.Task->IsAsyncImportComplete(); });
-					continue;
-				}
-				if (Scene && !Factory) { Reject(nullptr, "No scene import adapter supports this source and factory."); continue; }
-				if (!Factory)
-				{
-					const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
-					if (Candidates.size() != 1) { Reject(nullptr, "Import requires one unambiguous factory for this source extension."); continue; }
-					Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-				}
-				if (Factory && Factory->IsClassDefaultObject())
-					Factory = Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-				if (!Factory) { Reject(nullptr, "The import factory could not be created."); continue; }
-				FPackagePath PackagePath;
-				FTopLevelAssetPath Path;
-				std::string Prefix = Directory;
-				if (!Prefix.ends_with('/')) Prefix += '/';
-				if (!FPackagePath::TryCreate(Prefix + Name, PackagePath) || !FTopLevelAssetPath::TryCreate(PackagePath, Name, Path))
-				{ Reject(nullptr, "The destination identity is invalid."); continue; }
-				auto* Object = CreateWithFactory(Path, Factory->GetSupportedClass(), Factory.Get(), Filename, nullptr,
-					EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional,
-						&FFeedbackContext::Get(), {}, Inputs->bReplaceExisting, Inputs.Get());
-				if (!Object) continue;
-				Completion.Result = Object;
-				if (Inputs->bSave)
-				{
-					auto* Package = Object->GetPackage();
-					DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true);
-				}
-			}
+			return GetImportManager().ImportAssets(Files, Destination, Factory, Sync, Mappings, Async, Scene, ImportWithFactory);
 		}
 		auto RenameAssets(std::span<const FAssetRenameData> Requests) -> bool override
 		{ return RenameManager.RenameAssets(Requests); }
@@ -233,7 +82,20 @@ namespace Durin
 		{ RenameManager.FixupReferencers(Objects, Mode); }
 		auto IsFixupReferencersInProgress() const -> bool override { check(IsInGameThread()); return RenameManager.IsFixing(); }
 
+		static auto GetImportManager() -> AssetToolsPrivate::FAssetImportManager&
+		{
+			// Provider DLLs can release registrations during static teardown, after AssetTools shutdown.
+			static auto* Manager = new AssetToolsPrivate::FAssetImportManager;
+			return *Manager;
+		}
+
 	private:
+		const AssetToolsPrivate::FAssetImportManager::FImportWithFactory ImportWithFactory =
+			[this](const FTopLevelAssetPath& Path, DFactory& Factory, const DAssetImportTask& Inputs) {
+				return CreateWithFactory(Path, Factory.GetSupportedClass(), &Factory, Inputs.Filename, nullptr,
+					EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional,
+					&FFeedbackContext::Get(), {}, Inputs.bReplaceExisting, &Inputs);
+			};
 		AssetToolsPrivate::FAssetRenameManager RenameManager;
 		mutable std::unordered_set<DFactory*> ActiveFactories;
 		auto CreateWithFactory(const FTopLevelAssetPath& Path, DClass* Class, DFactory* RequestedFactory,
@@ -343,6 +205,25 @@ namespace Durin
 
 	};
 
+	FAssetImportAdapterRegistration::FAssetImportAdapterRegistration(
+		std::function<bool(const DAssetImportTask&, bool)> Accepts,
+		std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create)
+	{
+		Id = FAssetTools::GetImportManager().Register(std::move(Accepts), std::move(Create));
+	}
+	FAssetImportAdapterRegistration::~FAssetImportAdapterRegistration() { Reset(); }
+	auto FAssetImportAdapterRegistration::Reset() -> void
+	{
+		if (!Id) return;
+		FAssetTools::GetImportManager().Unregister(Id);
+		Id = 0;
+	}
+
+	auto SetAssetImportBrowserSync(std::function<void(std::span<DObject* const>)> Callback) -> void
+	{
+		FAssetTools::GetImportManager().SetBrowserSync(std::move(Callback));
+	}
+
 	auto FAssetToolsModule::StartupModule() -> void
 	{
 		check(!AssetTools);
@@ -351,10 +232,7 @@ namespace Durin
 
 	auto FAssetToolsModule::ShutdownModule() -> void
 	{
-		const auto Snapshot = ActiveImports;
-		for (const auto& Active : Snapshot)
-			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);
-		ActiveImports.clear(); BrowserSync = {};
+		FAssetTools::GetImportManager().Shutdown();
 		AssetTools.reset();
 	}
 
