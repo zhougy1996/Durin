@@ -1,4 +1,5 @@
 #include "Materials/MaterialObjectValidation.h"
+#include "DObject/ObjectDelegates.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
@@ -226,6 +227,7 @@ namespace Durin
 		MarkPackageDirty();
 		MarkRenderDataDirty(bShaderChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters, true, &Context);
 		GraphChanges.Publish(*this);
+		OnObjectPropertyChanged().Broadcast(*this, {});
 		return Result;
 	}
 #endif

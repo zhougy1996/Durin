@@ -34,11 +34,11 @@ namespace Durin
 		Pool = nullptr;
 	}
 
-	auto FAssetThumbnail::Reassign(FAssetData InAsset) -> void
+	auto FAssetThumbnail::SetAsset(const FAssetData& InAsset) -> void
 	{
 		if (Asset == InAsset) return;
 		if (Pool) Pool->RemoveReferencer(Asset.AssetPath);
-		Asset = std::move(InAsset);
+		Asset = InAsset;
 		if (Pool) Pool->AddReferencer(Asset.AssetPath);
 	}
 
@@ -47,9 +47,9 @@ namespace Durin
 		return Pool ? Pool->AccessTexture(Asset, Priority) : FAssetThumbnailView{};
 	}
 
-	auto FAssetThumbnail::Refresh() -> void
+	auto FAssetThumbnail::RefreshThumbnail() -> void
 	{
-		if (Pool) Pool->Refresh(Asset.AssetPath);
+		if (Pool) Pool->RefreshThumbnail(*this);
 	}
 
 	auto FAssetThumbnail::GetView() const -> FAssetThumbnailView

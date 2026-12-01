@@ -1,4 +1,5 @@
 #include "MaterialParameterValidation.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialParameterMutation.h"
@@ -613,6 +614,9 @@ namespace Durin
 		if (!Result) return Result;
 		if (!IsDynamicInstance()) MarkPackageDirty();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::DynamicParameters, true, nullptr, std::span(&Info, 1));
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!IsDynamicInstance()) OnObjectPropertyChanged().Broadcast(*this, {});
+#endif
 		return {};
 	}
 

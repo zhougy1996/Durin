@@ -166,7 +166,7 @@ Texture2D and TextureCube check their texture allocations in `PrepareDraw`
 and capture the allocation for rendering and validation. The 2D preview,
 cube projection and cube display passes use their published editor global
 shader sections. Parked jobs retain scheduling times,
-and the pool uses the context state for capture admission. The context
+and a successful preparation permits a draw in the same tick. The context
 owns configuration and validation callbacks that capture submission snapshots
 by value. The context checks that the root object still exists.
 Terminal drawing failures receive a default reason at the context boundary when
@@ -186,8 +186,9 @@ Material draws validate the material before requesting the shared sphere.
 Scene previews submit an ordinary view family once the preview assets are ready.
 The selected mesh passes resolve their shader maps through the scene renderer.
 On each draw, the image pass checks the published shader section and rebuilds
-its cached pipeline when that section changes. Pending PSOs defer capture to
-a later frame. A pending scene family returns to the pool for a fresh draw of the original asset.
+its cached pipeline when that section changes. The RHI tracks native pipeline
+execution dependencies for recorded draws. Component PSOs that gate proxy
+creation defer preparation before submission.
 Cancellation retires outstanding work.
 
 The sphere and StaticMesh use `RequestRenderDataAndResources()` for missing CPU
@@ -203,8 +204,7 @@ identities keep their separate existing checks.
 The job retains successful root/dependency load handles through capture
 validation. Destroying it cancels unfinished requests, releases renderer snapshots and PSO requests, then releases asset and
 renderer references. Retry creates a new job. Removing the last `FAssetThumbnail`
-referencer cancels UI-only queued work and destroys its preparing, capturing or
-parked job immediately while retaining cached pixels. Another UI referencer or
+referencer cancels UI-only queued work and immediately destroys its parked job or pending readback while retaining cached pixels. Another UI referencer or
 explicit background interest keeps shared work alive.
 
 EngineLoop owns the async-load pump. Standalone thumbnail hosts and tests must
@@ -220,7 +220,7 @@ replacement. Withdrawal removes admission first, then notifies attached pools
 to remove pending demand and retire draw jobs and upload futures.
 There is no weak cancellation-ticket registry or per-request renderer identity.
 Refresh, last-reference release, withdrawal, eviction and global cancellation
-use one per-asset retirement operation. It cancels queue work, drops the job-owned asynchronous result along with its draw state, removes parked/preparing work and
+use one per-asset retirement operation. It cancels queue work, drops the job-owned asynchronous result along with its draw state, removes parked work and
 discards the upload future immediately. Texture retention remains a separate
 caller policy: reference release keeps cached pixels, while refresh discards them.
 The manager owns no draw state, input or session. Cache work contains immutable
@@ -252,13 +252,14 @@ Jobs may consume their results in any order. Dropping a result discards only
 its own readback. Queued rendering retains the target through execution.
 Scene destruction drains queued render commands.
 
-`SubmitViewFamily` validates the projection before queuing work. Callers retry
-a pending family with its scene and view. Texture renderers call `SubmitImage`
-during `Draw`. The render command owns the callback and its input allocation.
-Both submission paths signal `NeedsRedraw` when resources are still pending
-and no readback was queued. The pool validates the input snapshot and schedules
-a fresh draw. Once readback is queued the pool polls and validates the pixels
-before scheduling cache encoding.
+`SubmitViewFamily` validates the projection before queuing work. The thumbnail
+family uses the preview scene lighting and supplies no explicit cube-sky view
+environment. The renderer's skydome material preparation for an explicit
+environment is outside this path. Texture renderers call `SubmitImage` during
+`Draw`. The command retains its input allocation and queues readback only after
+the callback records a complete output. A failed draw publishes an error.
+Polling checks the same submission until its pixels can be consumed. The pool
+validates them before scheduling cache encoding.
 Public views expose only `None`, `Pending`, `Ready` and `Failed`. Unsupported
 assets use `None` and retain the ordinary asset icon. All accepted work without a
 usable texture is `Pending`; `Ready` requires a usable GPU texture. Withdrawing
@@ -268,6 +269,21 @@ Ready when that usable texture exists; replacement upload swaps the accepted
 texture. Root/dependency removal or movement and conservative full invalidation
 revoke old pixels immediately. Metadata-only FAssetData changes within the same
 class update the description without cancelling generation or invalidating pixels.
+The thumbnail manager forwards committed property edits on top-level assets to
+attached pools. A tracked entry consumes the dirty notification on the next pool
+tick. Interactive edits wait for commit. Base-material editor drafts reach the
+source thumbnail when Apply publishes the working copy. A request whose asset
+or dependency package has unsaved edits uses the in-memory rendering path and
+skips persistence under the saved package fingerprint.
+Repeated refresh notifications for one asset share its queued replacement until
+admission captures the cache inputs. A change after admission retires that work
+and schedules a fresh draw, even when the persistent key is unchanged. The pool
+retries capacity-limited refresh requests on subsequent ticks. On global shader
+map replacement the pool drops outstanding consumers and waits for publication
+before drawing again. Renderer input validation also runs before accepting
+completed pixels. A stale readback reaches neither UI upload nor PNG encoding.
+Cache invalidation removes obsolete queued saves and runs on the serial store
+worker before subsequent reads and writes for the replacement.
 No request serial is exposed or propagated internally.
 Each pool entry stores its public state and failure diagnostic. The pool builds
 views directly from that entry; the queue owns no execution state or diagnostics.
@@ -346,17 +362,17 @@ create no scene. The default pool limits remain:
 | One encoded object | 16 MiB |
 | Persistent objects | 256 MiB |
 
-Queue entries exist only until admission or removal. Cache futures, preparing
-and parked draws, capture work and upload futures represent actual pending work
+Queue entries exist only until admission or removal. Cache futures, parked jobs, pending readbacks and upload futures represent actual pending work
 in the pool; they do not mirror a queue state machine. GPU readback remains
 internal to capture; encoding and saving are independent background tasks. Preparation and capture are independent.
-A waiting or ready rendered job is parked without binding a scene. Submitted jobs keep their own results through
+Only unsubmitted jobs wait in the parked queue. Each successful draw uses a frame slot
+and transfers its job directly to pending readbacks. Submitted jobs keep their own results through
 readback and validation while the target remains available to other draws.
 Preparation capacity applies backpressure instead of failing queued assets.
 The pool consumes multiple cache results and admits more work within the
 per-frame step and elapsed-time limits. The time allowance is cooperative: an
 individual asset callback, load finalization, or render submission is not
-preempted. Current-frame visibility reprioritizes queued and ready work.
+preempted. Current-frame visibility prioritizes queued requests and parked jobs eligible for preparation.
 Timeout and failure are stable until identity changes or the caller explicitly
 refreshes. Unreferenced inactive metadata entries use a
 separate count-bounded LRU so failed or unsupported assets cannot grow the pool

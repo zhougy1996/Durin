@@ -1,4 +1,5 @@
 #include "MaterialParameterMutation.h"
+#include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -311,6 +312,7 @@ namespace Durin
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::DynamicParameters, true);
 #if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
+		OnObjectPropertyChanged().Broadcast(*this, {});
 #endif
 		return {};
 	}

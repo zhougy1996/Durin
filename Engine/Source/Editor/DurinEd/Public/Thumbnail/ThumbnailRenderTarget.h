@@ -15,7 +15,6 @@ namespace Durin
 		FAsyncObjectThumbnail() = default;
 		FAsyncObjectThumbnail(FAsyncObjectThumbnail&&) = default;
 		auto operator=(FAsyncObjectThumbnail&&) -> FAsyncObjectThumbnail& = default;
-		DURINED_API auto NeedsRedraw() const -> bool;
 		// Request a render-thread readiness check while pending, then consume the published pixels once.
 		DURINED_API auto PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>;
 	private:

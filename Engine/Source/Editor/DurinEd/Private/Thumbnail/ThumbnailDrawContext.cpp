@@ -38,8 +38,8 @@ namespace Durin
 	auto FThumbnailDrawContext::Validate() const -> std::expected<void, std::string>
 	{
 		const auto* Object = Impl->Object.Get();
-		if (Status != EState::Ready || !Object)
-			return std::unexpected("The thumbnail draw is not ready.");
+		if (Status != EState::Submitted) return std::unexpected("The thumbnail draw has not been submitted.");
+		if (!Object) return std::unexpected("The submitted thumbnail asset is unavailable.");
 		if (Impl->Validator && !Impl->Validator())
 			return std::unexpected("The thumbnail resources changed while rendering.");
 		return {};
@@ -50,7 +50,7 @@ namespace Durin
 		auto Submitted = Impl->DrawOutput->SubmitViewFamily(Scene, View);
 		if (!Submitted) return Fail(Submitted.error());
 		Result = std::move(*Submitted);
-		Status = EState::Ready;
+		Status = EState::Submitted;
 	}
 	auto FThumbnailDrawContext::SubmitImage(FThumbnailImageRenderer Image) -> void
 	{
@@ -58,6 +58,6 @@ namespace Durin
 		auto Submitted = Impl->DrawOutput->SubmitImage(std::move(Image));
 		if (!Submitted) return Fail(Submitted.error());
 		Result = std::move(*Submitted);
-		Status = EState::Ready;
+		Status = EState::Submitted;
 	}
 } // namespace Durin

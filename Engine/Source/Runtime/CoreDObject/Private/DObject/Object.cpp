@@ -1,4 +1,5 @@
 #include "DObject/Object.h"
+#include "DObject/ObjectDelegates.h"
 #include "DObject/SoftObjectPathServices.h"
 #include "Misc/ITransaction.h"
 
@@ -512,9 +513,15 @@ namespace Durin
 		return Property && !Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
 	}
 
+	auto OnObjectPropertyChanged() -> TMulticastDelegate<void(DObject&, const FPropertyChangedEvent&)>&
+	{
+		static TMulticastDelegate<void(DObject&, const FPropertyChangedEvent&)> Event;
+		return Event;
+	}
+
 	auto DObject::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
-		(void)Event;
+		OnObjectPropertyChanged().Broadcast(*this, Event);
 	}
 
 	auto DObject::Modify(bool bAlwaysMarkDirty) -> bool

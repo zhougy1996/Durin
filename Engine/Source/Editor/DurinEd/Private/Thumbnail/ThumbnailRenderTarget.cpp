@@ -9,7 +9,6 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "RenderResourcePreparation.h"
-#include "RenderPipelineCreation.h"
 #include "SceneViewProjection.h"
 #include "Threading/Future.h"
 
@@ -89,8 +88,9 @@ namespace Durin
 				return {};
 			case ERenderViewResult::InvalidOutput:
 				return "The rendered-thumbnail output target is invalid.";
-			case ERenderViewResult::RendererResourcesUnavailable:
 			case ERenderViewResult::RendererResourcesPending:
+				return "The submitted thumbnail family did not produce an image because view resources are pending.";
+			case ERenderViewResult::RendererResourcesUnavailable:
 				return "The rendered-thumbnail renderer resources are unavailable.";
 			case ERenderViewResult::RequiredEnvironmentUnavailable:
 				return "The rendered-thumbnail view environment is unavailable.";
@@ -101,8 +101,7 @@ namespace Durin
 
 	struct FAsyncObjectThumbnail::FState
 	{
-		// A completed empty result requests a fresh draw after resource preparation.
-		using FResult = std::expected<std::optional<FByteBuffer>, std::string>;
+		using FResult = std::expected<FByteBuffer, std::string>;
 		TPromise<FResult> Promise;
 		TFuture<FResult> Future = Promise.GetFuture();
 		std::atomic<bool> PollInFlight = false;
@@ -151,13 +150,6 @@ namespace Durin
 		if (!Target) Error = "Failed to create the thumbnail render target.";
 	}
 
-	auto FAsyncObjectThumbnail::NeedsRedraw() const -> bool
-	{
-		if (!State || !State->Future.IsReady()) return false;
-		const auto& Result = State->Future.Get();
-		return Result && !Result->has_value();
-	}
-
 	auto FThumbnailRenderTarget::SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) const -> std::expected<FAsyncObjectThumbnail, std::string>
 	{
 		checkf(IsInGameThread(), "Rendered thumbnail capture must start on the game thread.");
@@ -172,11 +164,6 @@ namespace Durin
 		Output.FinishOutput = [Weak = std::weak_ptr(Capture)](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			auto Capture = Weak.lock();
 			if (!Capture) return;
-			if (Result.Result == ERenderViewResult::RendererResourcesPending)
-			{
-				Capture->Promise.SetValue(std::nullopt);
-				return;
-			}
 			if (Result.Result == ERenderViewResult::Success)
 				Capture->Readback = Commands.EnqueueTextureReadback(Target);
 			if (!Capture->Readback)
@@ -203,21 +190,15 @@ namespace Durin
 			) mutable {
 				auto Capture = Weak.lock();
 				if (!Capture) return;
-				std::shared_ptr<FRHITextureReadback> Readback;
-				bool bPending = false;
 				FPreparedShaderMapScope PreparedShaders;
-				FRenderPipelinePreparationBatch Batch;
 				CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-				const bool bRendered = ImageRenderer(CommandList, Output);
-				bPending = Batch.HasResourcePending();
-				if (!bPending && bRendered)
-					Readback = CommandList.EnqueueTextureReadback(Output);
-				// Accepted drawing/readback already carries PSO execution dependencies.
-				// Only retry when no output was submitted or a CPU resource is missing.
-				if (!Readback) bPending |= FRenderPipelinePreparationBatch::HasPending();
-				if (bPending) Capture->Promise.SetValue(std::nullopt);
-				else if (!Readback) Capture->Promise.SetValue(std::unexpected("Thumbnail image rendering or readback failed."));
-				else Capture->Readback = std::move(Readback);
+				if (!ImageRenderer(CommandList, Output))
+				{
+					Capture->Promise.SetValue(std::unexpected("The thumbnail image renderer did not produce an output."));
+					return;
+				}
+				Capture->Readback = CommandList.EnqueueTextureReadback(Output);
+				if (!Capture->Readback) Capture->Promise.SetValue(std::unexpected("Unable to enqueue thumbnail readback."));
 			}
 		);
 		return FAsyncObjectThumbnail(std::move(Capture));
@@ -231,8 +212,7 @@ namespace Durin
 		{
 			const auto& Result = State->Future.Get();
 			if (!Result) return std::unexpected(Result.error());
-			if (!Result->has_value()) return std::nullopt;
-			return State->Future.Consume();
+			return std::move(*State->Future.Consume());
 		}
 		if (!State->PollInFlight.exchange(true))
 		{

@@ -461,7 +461,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
 	Cache.ApplyContentChanges({.Changes = {{Durin::EContentChangeKind::Modified,
 		TestPhysicalPath(Item), TestPhysicalPath(Item)}}});
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::None);
+	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
 	Cache.Request(Item, Durin::EAssetThumbnailPriority::Visible);
 	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
 	Cache.Clear();

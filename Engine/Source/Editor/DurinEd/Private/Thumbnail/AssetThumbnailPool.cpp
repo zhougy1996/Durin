@@ -1,10 +1,12 @@
 #include "Thumbnail/AssetThumbnailPool.h"
+#include "Thumbnail/AssetThumbnail.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/AssetThumbnailCache.h"
 #include "Thumbnail/AssetThumbnailRequestQueue.h"
 #include "Thumbnail/AssetThumbnailKey.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Class.h"
+#include "DObject/Package.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
 #include "Thumbnail/ThumbnailDrawContext.h"
@@ -16,6 +18,7 @@
 #include "RHICommandList.h"
 #include "Threading/Future.h"
 #include "RenderingThread.h"
+#include "Shader/GlobalShader.h"
 #include "AssetRegistry/Catalog.h"
 #include "Misc/MountPaths.h"
 #include "Misc/Paths.h"
@@ -41,6 +44,7 @@ namespace Durin
 			std::string CacheKey;
 			FAssetData Asset;
 			FAssetThumbnailOutputSettings Output;
+			bool bCacheable = true;
 		};
 		struct FRenderedJob
 		{
@@ -67,10 +71,6 @@ namespace Durin
 				return *this;
 			}
 			~FRenderedJob() { Draw.reset(); if (Load) Load->CancelHandle(); }
-			auto IsReady() const -> bool
-			{
-				return Draw && Draw->Status == FThumbnailDrawContext::EState::Ready;
-			}
 		};
 		struct FParkedJob
 		{
@@ -81,6 +81,7 @@ namespace Durin
 		struct FThumbnailInfo
 		{
 			FAssetData AssetData;
+			std::string CacheKey;
 			std::vector<FPackagePath> Dependencies;
 			FTextureRHIRef Texture;
 			TFuture<FAssetThumbnailUploadResult> Upload;
@@ -91,6 +92,8 @@ namespace Durin
 			bool bHasTransparency = true;
 			bool bBackgroundRequested = false;
 			bool bNeedsRefresh = false;
+			bool bThumbnailDirtied = false;
+			bool bRefreshRequested = false;
 			uint32 ReferencerCount = 0;
 			uint32 Width = 0;
 			uint32 Height = 0;
@@ -113,7 +116,6 @@ namespace Durin
 		std::unique_ptr<FThumbnailRenderTarget> CaptureOutput;
 		std::optional<FAssetThumbnailOutputSettings> CaptureSettings;
 		std::unordered_map<FTopLevelAssetPath, FThumbnailInfo> Entries;
-		std::optional<FRenderedJob> PreparingJob;
 		// The scene can be reused after submission. The pool retains its job through
 		// readback and validation while other root assets continue loading.
 		std::vector<FRenderedJob> PendingReadbacks;
@@ -127,6 +129,7 @@ namespace Durin
 		uint64 GpuEvictions = 0;
 		uint64 PeakParkedResourceWaits = 0;
 		uint64 ResourceWaitTimeouts = 0;
+		std::optional<uint64> ShaderRevision = GetGlobalShaderMap().GetPublicationRevision();
 		uint64 CatalogRevision = 0;
 		std::deque<std::string> BackgroundPackages;
 
@@ -212,22 +215,21 @@ namespace Durin
 			uint64 PendingBytes = 0;
 			for (const auto& Job : CacheJobs)
 				PendingBytes += Job.Bytes;
-			if (PendingBytes <= Budgets.CpuPixelBudgetBytes - Bytes
+			if (Work.bCacheable && PendingBytes <= Budgets.CpuPixelBudgetBytes - Bytes
 				&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - PendingBytes)
 				Cache.Save(Work.CacheKey, Pixels, Width, Height);
 			return true;
 		}
-		auto RetireAssetWork(const FTopLevelAssetPath& AssetPath) -> void
+		auto RetireAssetWork(const FTopLevelAssetPath& AssetPath, bool bRemoveQueuedRequest = true) -> void
 		{
 			std::erase_if(PendingReadbacks, [&](const FRenderedJob& Job) { return Job.Work.Asset.AssetPath == AssetPath; });
-			if (PreparingJob && PreparingJob->Work.Asset.AssetPath == AssetPath) PreparingJob.reset();
 			std::erase_if(ParkedJobs, [&](const FParkedJob& Parked) {
 				return Parked.Job.Work.Asset.AssetPath == AssetPath;
 			});
 			std::erase_if(CacheJobs, [&](const FCacheJob& Job) {
 				return Job.Work.Asset.AssetPath == AssetPath;
 			});
-			Scheduler.Remove(AssetPath);
+			if (bRemoveQueuedRequest) Scheduler.Remove(AssetPath);
 			if (const auto It = Entries.find(AssetPath); It != Entries.end())
 			{
 				auto& Entry = It->second;
@@ -237,10 +239,29 @@ namespace Durin
 					// A retained preview may predate cancelled replacement work.
 					Entry.bNeedsRefresh |= Entry.Texture != nullptr;
 				}
+				Entry.bRefreshRequested = false;
+				Entry.bThumbnailDirtied = false;
 				Entry.Upload.Reset();
 				Entry.State = Entry.Texture ? EAssetThumbnailState::Ready : EAssetThumbnailState::None;
 				Entry.Diagnostic.clear();
 			}
+		}
+
+		auto QueueRefresh(FThumbnailInfo& Entry) -> void
+		{
+			if (Scheduler.Request({.Asset = Entry.AssetData, .Priority = Entry.bVisible
+				? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch}))
+				Entry.State = EAssetThumbnailState::Pending;
+		}
+
+		auto ScheduleRefresh(FThumbnailInfo& Entry) -> void
+		{
+			if (!Entry.CacheKey.empty()) Cache.Invalidate(Entry.CacheKey);
+			Entry.State = EAssetThumbnailState::None;
+			Entry.bNeedsRefresh = true;
+			Entry.Diagnostic.clear();
+			Entry.bRefreshRequested = !Manager.IsShuttingDown() && Manager.Find(Entry.AssetData.AssetClassName);
+			if (Entry.bRefreshRequested) QueueRefresh(Entry);
 		}
 
 		auto UnregisterTexture(FThumbnailInfo& Entry) -> void
@@ -343,29 +364,17 @@ namespace Durin
 
 		auto FinishCapture(FRenderedJob& Job) -> bool
 		{
-			auto& Result = Job.Draw->Result;
-			if (Result.NeedsRedraw())
+			auto Capture = Job.Draw->Result.PollCapture();
+			if (Capture && !Capture->has_value()) return false;
+			if (GetGlobalShaderMap().GetPublicationRevision() != ShaderRevision || !Job.Draw->Validate())
 			{
-				if (auto Valid = Job.Draw->Validate(); !Valid)
-					FailThumbnail(Job.Work.Asset.AssetPath, Valid.error());
-				else
-				{
-					Result = {};
-					Job.Draw->Status = FThumbnailDrawContext::EState::Waiting;
-					Park(Job);
-				}
+				ScheduleRefresh(Entries.at(Job.Work.Asset.AssetPath));
 				return true;
 			}
-			auto Capture = Result.PollCapture();
-			if (Capture && !Capture->has_value()) return false;
-			FThumbnailRenderRequest& Request =
-				Job.Work;
-			FThumbnailDrawContext* Draw = Job.Draw.get();
+			const auto& Request = Job.Work;
 			std::string Error;
 			if (!Capture) Error = Capture.error();
-			else if (!Draw) Error = "The rendered-thumbnail renderer was removed.";
-			else if (auto Valid = Draw->Validate(); !Valid)
-				Error = Valid.error();
+
 			if (AcceptPixels(Job.Work, Capture ? FByteView(**Capture) : FByteView{},
 				Request.Output.Width, Request.Output.Height, Error))
 			{
@@ -393,39 +402,13 @@ namespace Durin
 				PeakParkedResourceWaits, ParkedJobs.size());
 		}
 
-		auto HandlePreparedUpdate() -> void
+		// A completed preparation attempt either transfers the job to readback or reports a failure.
+		// Return false while loading, resource publication or the frame budget defers submission.
+		auto FinishPreparation(FRenderedJob& Job) -> bool
 		{
-			if (!PreparingJob) return;
-			FRenderedJob& Job = *PreparingJob;
-			const bool bReady = Job.IsReady();
-			if (!bReady)
-			{
-				Park(Job);
-				PreparingJob.reset();
-				return;
-			}
-			if (RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame) return;
-			++RendersStartedThisFrame;
-			++Stats.Renders;
-			if (auto Valid = Job.Draw->Validate(); !Valid)
-			{
-				FailThumbnail(Job.Work.Asset.AssetPath, Valid.error());
-			}
-			else
-			{
-				++CapturesStarted;
-				PendingReadbacks.push_back(std::move(Job));
-			}
-			PreparingJob.reset();
-		}
-
-		// Root loading and renderer preparation belong to the pool, alongside admission.
-		// False consumes a terminal failure; readiness lives only in the context.
-		auto UpdateDraw(FRenderedJob& Job, bool bAllowDraw) -> bool
-		{
-			auto Fail = [&](std::string Error) {
-				FailThumbnail(Job.Work.Asset.AssetPath, std::move(Error));
-				return false;
+			auto Fail = [&](std::string_view Error) {
+				FailThumbnail(Job.Work.Asset.AssetPath, Error);
+				return true;
 			};
 			if (!Job.Draw)
 			{
@@ -433,7 +416,7 @@ namespace Durin
 				if (!Object)
 				{
 					if (!Job.Load) return Fail("The thumbnail asset load is unavailable.");
-					if (!Job.Load->IsComplete()) return true;
+					if (!Job.Load->IsComplete()) return false;
 					if (Job.Load->HasError()) return Fail(Job.Load->GetError()->ToString());
 					Object = Job.Load->GetLoadedAsset();
 					if (!Object || Object->GetClass()->GetQualifiedName().ToString() != Job.Work.Asset.AssetClassName)
@@ -442,94 +425,41 @@ namespace Durin
 				if (!Job.Renderer->CanVisualizeAsset(Object)) return Fail("The renderer cannot visualize this asset.");
 				Job.Draw = std::make_unique<FThumbnailDrawContext>(Object);
 			}
-			if (!Job.IsReady() && bAllowDraw && RendersStartedThisFrame < Budgets.MaximumRendersPerFrame)
-			{
-				DObject* Object = Job.LoadedOverride ? Job.LoadedOverride.Get() : Job.Load->GetLoadedAsset();
-				const auto Ready = Job.Renderer->PrepareDraw(Object, *Job.Draw);
-				if (!Ready) Job.Draw->Fail(Ready.error());
-				else if (*Ready)
-				{
-					++Stats.DrawCalls;
-					auto& Output = EnsureCapture(Job.Work.Output);
-					Job.Draw->DrawPrepared(*Job.Renderer, Object, Output);
-				}
-			}
+			if (RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame) return false;
+			DObject* Object = Job.LoadedOverride ? Job.LoadedOverride.Get() : Job.Load->GetLoadedAsset();
+			const auto Prepared = Job.Renderer->PrepareDraw(Object, *Job.Draw);
+			if (!Prepared) return Fail(Prepared.error());
+			if (!*Prepared) return false;
+
+			++Stats.DrawCalls;
+			Job.Draw->DrawPrepared(*Job.Renderer, Object, EnsureCapture(Job.Work.Output));
 			if (Job.Draw->Status == FThumbnailDrawContext::EState::Failed) return Fail(Job.Draw->Diagnostic);
+			++RendersStartedThisFrame;
+			++Stats.Renders;
+			++CapturesStarted;
+			PendingReadbacks.push_back(std::move(Job));
 			return true;
 		}
 
-		auto PollPreparing() -> void
+		auto PollParkedJobs(bool bVisible) -> void
 		{
-			if (!PreparingJob) return;
-			if (!UpdateDraw(*PreparingJob, true)) { PreparingJob.reset(); return; }
-			HandlePreparedUpdate();
-		}
-
-		auto PollParkedJobs() -> void
-		{
-			const uint64 PollInterval =
-				std::max<uint32>(1, Budgets.ResourcePollIntervalFrames);
-			bool bDrawReserved = PreparingJob.has_value()
-				|| std::ranges::any_of(ParkedJobs, [](const auto& Job) { return Job.Job.IsReady(); });
-			for (size_t Index = 0; Index < ParkedJobs.size();)
-			{
-				FParkedJob& Parked = ParkedJobs[Index];
-				const bool bTimedOut = !Parked.Job.IsReady()
-					&& Budgets.MaximumResourceWaitFrames != 0
-					&& FrameNumber - Parked.Job.FirstWaitFrame
-						>= Budgets.MaximumResourceWaitFrames;
-				bool bRelease = false;
-				if (bTimedOut)
+			std::erase_if(ParkedJobs, [&](FParkedJob& Parked) {
+				const auto Entry = Entries.find(Parked.Job.Work.Asset.AssetPath);
+				if ((Entry != Entries.end() && Entry->second.bVisible) != bVisible) return false;
+				if (Budgets.MaximumResourceWaitFrames != 0
+					&& FrameNumber - Parked.Job.FirstWaitFrame >= Budgets.MaximumResourceWaitFrames)
 				{
-					FailThumbnail(Parked.Job.Work.Asset.AssetPath,
-						"Timed out waiting for rendered-thumbnail resources.");
+					FailThumbnail(Parked.Job.Work.Asset.AssetPath, "Timed out waiting for rendered-thumbnail resources.");
 					++ResourceWaitTimeouts;
-					bRelease = true;
+					return true;
 				}
-				if (!bRelease && !Parked.Job.IsReady()
-					&& FrameNumber >= Parked.NextPollFrame)
-				{
-					bRelease = !UpdateDraw(Parked.Job, !bDrawReserved);
-					Parked.NextPollFrame = FrameNumber + PollInterval;
-					if (Parked.Job.IsReady())
-					{
-						bDrawReserved = true;
-					}
-					else if (!bRelease)
-						++Stats.ResourceWaits;
-				}
-				if (bRelease)
-				{
-
-					ParkedJobs.erase(ParkedJobs.begin()
-						+ static_cast<ptrdiff_t>(Index));
-					continue;
-				}
-				++Index;
-			}
-		}
-
-		auto ActivateReadyParkedJob() -> void
-		{
-			if (PreparingJob || ParkedJobs.empty()) return;
-			auto IsVisible = [this](const FParkedJob& Parked) {
-				const auto It = Entries.find(
-					Parked.Job.Work.Asset.AssetPath);
-				return It != Entries.end() && It->second.bVisible;
-			};
-			auto Selected = std::ranges::find_if(
-				ParkedJobs,
-				[&](const FParkedJob& Parked) {
-					return Parked.Job.IsReady() && IsVisible(Parked);
-				});
-			if (Selected == ParkedJobs.end())
-				Selected = std::ranges::find_if(
-					ParkedJobs,
-					[](const FParkedJob& Parked) { return Parked.Job.IsReady(); });
-			if (Selected == ParkedJobs.end()) return;
-			PreparingJob = std::move(Selected->Job);
-			ParkedJobs.erase(Selected);
-			HandlePreparedUpdate();
+				if (FrameNumber < Parked.NextPollFrame || RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame)
+					return false;
+				if (FinishPreparation(Parked.Job)) return true;
+				++Stats.ResourceWaits;
+				Parked.NextPollFrame = FrameNumber + std::max<uint32>(1, Budgets.ResourcePollIntervalFrames);
+				return false;
+			});
 		}
 
 		auto StartNext() -> bool
@@ -557,10 +487,19 @@ namespace Durin
 				FThumbnailRenderRequest Work{
 					.CacheKey = BuildAssetThumbnailCacheKey(Input),
 					.Asset = Request->Asset,
-					.Output = Input.Output};
+					.Output = Input.Output,
+					.bCacheable = std::ranges::none_of(Input.Packages, [](const FPackageData& Data) {
+						const auto* Package = FindPackage(Data.PackagePath.GetView());
+						return Package && Package->IsDirty();
+					})};
 				++Stats.Jobs;
+				bool bRefresh = false;
 				if (auto It = Entries.find(Input.Asset.AssetPath); It != Entries.end())
 				{
+					bRefresh = std::exchange(It->second.bRefreshRequested, false);
+					if (bRefresh && It->second.CacheKey != Work.CacheKey) Cache.Invalidate(Work.CacheKey);
+					It->second.bNeedsRefresh = false;
+					It->second.CacheKey = Work.CacheKey;
 					It->second.Dependencies.clear();
 					for (const auto& Package : Input.Packages)
 						if (Package.PackagePath != Input.Asset.AssetPath.GetPackagePath())
@@ -572,7 +511,7 @@ namespace Durin
 				for (const auto& Job : CacheJobs)
 					Retained += Job.Bytes;
 				TFuture<FThumbnailCacheReadResult> Read;
-				if (Bytes && Retained <= Budgets.CpuPixelBudgetBytes - Bytes
+				if (Work.bCacheable && !bRefresh && Bytes && Retained <= Budgets.CpuPixelBudgetBytes - Bytes
 					&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - Retained)
 					Read = Cache.Load(Work.CacheKey, Input.Output);
 				const uint64 ReservedBytes = Read.IsValid() ? Bytes : 0;
@@ -592,20 +531,18 @@ namespace Durin
 			}
 			if (Result.bInvalid) ++Stats.Retries;
 			++Stats.Loads;
-			PreparingJob.emplace();
-			PreparingJob->Work = std::move(Work);
-			FRenderedJob& Job = *PreparingJob;
+			FRenderedJob Job;
+			Job.Work = std::move(Work);
 			auto& Request = Job.Work;
 			Job.Renderer = TStrongObjectPtr<DThumbnailRenderer>(Manager.Find(Request.Asset.AssetClassName));
 			if (!Job.Renderer)
 			{
 				FailThumbnail(Request.Asset.AssetPath, "The thumbnail renderer was removed.");
-				PreparingJob.reset();
 				return true;
 			}
 			Job.LoadedOverride = TStrongObjectPtr<DObject>(Manager.GetLoadedObjectOverride(Request.Asset.AssetClassName));
 			if (!Job.LoadedOverride) Job.Load = GetStreamableManager().RequestAsyncLoad(Request.Asset.AssetPath);
-			PollPreparing();
+			if (!FinishPreparation(Job)) Park(Job);
 			return true;
 		}
 
@@ -641,7 +578,7 @@ namespace Durin
 			BudgetEntries.reserve(Entries.size());
 			for (const auto& [Path, Entry] : Entries)
 			{
-				const bool bActive = Entry.State == EAssetThumbnailState::Pending;
+				const bool bActive = Entry.State == EAssetThumbnailState::Pending || Entry.bRefreshRequested;
 				BudgetEntries.push_back({
 					.Key = Path.ToString(),
 					.Bytes = 1,
@@ -784,15 +721,24 @@ namespace Durin
 		Impl->RetireAssetWork(AssetPath);
 	}
 
-	auto FAssetThumbnailPool::Refresh(const FTopLevelAssetPath& AssetPath) -> void
+	auto FAssetThumbnailPool::OnThumbnailDirtied(const FTopLevelAssetPath& AssetPath) -> void
+	{
+		const auto It = Impl->Entries.find(AssetPath);
+		if (It != Impl->Entries.end()) It->second.bThumbnailDirtied = true;
+	}
+
+	auto FAssetThumbnailPool::RefreshThumbnail(const FAssetThumbnail& Thumbnail) -> void
+	{
+		RefreshThumbnailsFor(Thumbnail.GetAssetData().AssetPath);
+	}
+
+	auto FAssetThumbnailPool::RefreshThumbnailsFor(const FTopLevelAssetPath& AssetPath) -> void
 	{
 		const auto It = Impl->Entries.find(AssetPath);
 		if (It == Impl->Entries.end()) return;
-		Impl->RetireAssetWork(AssetPath);
-
-		It->second.State = EAssetThumbnailState::None;
-		It->second.bNeedsRefresh = true;
-		It->second.Diagnostic.clear();
+		if (It->second.bRefreshRequested) return;
+		Impl->RetireAssetWork(AssetPath, false);
+		Impl->ScheduleRefresh(It->second);
 	}
 
 	auto FAssetThumbnailPool::ApplyContentChanges(const FContentChangeBatch& Changes) -> void
@@ -831,8 +777,12 @@ namespace Durin
 			{
 				if (Changes.bFullRefresh || AffectsPackage(Path.GetPackagePath(), true)
 					|| std::ranges::any_of(Entry.Dependencies, [&](const auto& Dependency) { return AffectsPackage(Dependency, true); }))
+				{
 					Impl->UnregisterTexture(Entry);
-				Refresh(Path);
+					Impl->RetireAssetWork(Path);
+					Entry.bNeedsRefresh = true;
+				}
+				else RefreshThumbnailsFor(Path);
 			}
 	}
 
@@ -840,26 +790,40 @@ namespace Durin
 	{
 		++Impl->FrameNumber;
 		Impl->CollectBackgroundPackages(*this);
+		for (auto& [Path, Entry] : Impl->Entries)
+			if (std::exchange(Entry.bThumbnailDirtied, false)) RefreshThumbnailsFor(Path);
+		const auto Revision = GetGlobalShaderMap().GetPublicationRevision();
+		if (Revision != Impl->ShaderRevision)
+		{
+			Impl->ShaderRevision = Revision;
+			for (auto& [Path, Entry] : Impl->Entries)
+				if (Entry.State == EAssetThumbnailState::Pending || Entry.Texture)
+					RefreshThumbnailsFor(Path);
+				else if (!Entry.CacheKey.empty())
+					Impl->Cache.Invalidate(Entry.CacheKey);
+		}
 		Impl->DrainUploads();
 		std::erase_if(Impl->PendingReadbacks, [&](FImpl::FRenderedJob& Job) { return Impl->FinishCapture(Job); });
 		Impl->RendersStartedThisFrame = 0;
 		Impl->Cache.Tick();
 
 		const auto StartTime = std::chrono::steady_clock::now();
-		if (Impl->PreparingJob)
-			Impl->PollPreparing();
-		Impl->PollParkedJobs();
-		if (!Impl->PreparingJob)
-			Impl->ActivateReadyParkedJob();
-		for (uint32 Admission = 0; bAllowNewAdmissions && Admission < Impl->Budgets.MaximumAdmissionsPerFrame; ++Admission)
+		if (Revision)
+		{
+			for (auto& [Path, Entry] : Impl->Entries)
+				if (Entry.bRefreshRequested && Entry.State == EAssetThumbnailState::None)
+					Impl->QueueRefresh(Entry);
+			Impl->PollParkedJobs(true);
+			Impl->PollParkedJobs(false);
+		}
+		for (uint32 Admission = 0; Revision && bAllowNewAdmissions && Admission < Impl->Budgets.MaximumAdmissionsPerFrame; ++Admission)
 		{
 			if (std::chrono::duration<double>(std::chrono::steady_clock::now() - StartTime).count()
 				>= Impl->Budgets.FrameTimeAllowanceSeconds) break;
 			Impl->AdmitBackgroundPackage(*this);
 			// Leave a bounded slot for the next cold result; pressure defers work
 			// rather than turning otherwise valid assets into permanent failures.
-			const bool bPreparationFull = Impl->PreparingJob.has_value()
-				|| Impl->ParkedJobs.size() + Impl->PendingReadbacks.size() >= Impl->Budgets.MaximumParkedRenderedJobs;
+			const bool bPreparationFull = Impl->ParkedJobs.size() + Impl->PendingReadbacks.size() >= Impl->Budgets.MaximumParkedRenderedJobs;
 			if (bPreparationFull || !Impl->StartNext()) break;
 		}
 		Impl->EvictToBudget();
@@ -919,7 +883,7 @@ namespace Durin
 			.RetainedEntries = Impl->Entries.size(),
 			.PinnedEntries = PinnedEntries,
 			.Referencers = Referencers,
-			.bHasActiveJob = Impl->PreparingJob.has_value() || !Impl->PendingReadbacks.empty(),
+			.bHasActiveJob = !Impl->PendingReadbacks.empty(),
 			.bHasCaptureOutput = Impl->CaptureOutput != nullptr};
 	}
 } // namespace Durin

@@ -1,5 +1,6 @@
 #include "Thumbnail/ThumbnailManager.h"
 #include "DObject/Package.h"
+#include "DObject/ObjectDelegates.h"
 
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/ThumbnailRenderer.h"
@@ -26,6 +27,19 @@ namespace Durin
 			auto RetireRenderer(std::string_view AssetClassName) -> void
 			{
 				for (auto* Pool : Pools) Pool->InvalidateRenderer(AssetClassName);
+			}
+
+			FDelegateHandle PropertyChanged;
+			auto OnObjectPropertyChanged(DObject& Object, const FPropertyChangedEvent& Event) -> void
+			{
+				if ((Event.ChangeType & EPropertyChangeType::Interactive) || Pools.empty() || Object.IsTemplateObject()
+					|| Object.HasAnyObjectFlags(EObjectFlags::Transient)) return;
+				const auto* Package = Cast<DPackage>(Object.GetOuter());
+				if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate()
+					|| !std::ranges::contains(Package->GetTopLevelAssets(), &Object)) return;
+				FTopLevelAssetPath Path;
+				if (FTopLevelAssetPath::TryCreate(Object.GetObjectPath(), Path))
+					for (auto* Pool : Pools) Pool->OnThumbnailDirtied(Path);
 			}
 
 			bool bShuttingDown = false;
@@ -112,6 +126,7 @@ namespace Durin
 	DThumbnailManager::DThumbnailManager()
 		: State(std::make_shared<ThumbnailPrivate::DThumbnailManagerState>())
 	{
+		State->PropertyChanged = OnObjectPropertyChanged().AddRaw(State.get(), &ThumbnailPrivate::DThumbnailManagerState::OnObjectPropertyChanged);
 	}
 
 	DThumbnailManager::~DThumbnailManager()
@@ -191,6 +206,7 @@ namespace Durin
 	{
 		if (State->bShuttingDown) return;
 		State->bShuttingDown = true;
+		OnObjectPropertyChanged().Remove(State->PropertyChanged);
 		ReleasePreviewResources();
 		while (!State->Renderers.empty())
 			RemoveRendererRegistration(State, State->Renderers.begin()->first, State->Renderers.begin()->second.Renderer.Get());

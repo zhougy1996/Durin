@@ -127,6 +127,7 @@ namespace Durin
 		}
 		auto Publish = [Batch](FRHICommandListImmediate&) {
 			auto& Map = GetGlobalShaderMap();
+			if (!Map.PendingCompilation) ++Map.PublicationRevision;
 			Map.PendingCompilation = Batch;
 			Map.ProcessCompilationResults_RenderThread();
 		};
@@ -150,18 +151,21 @@ namespace Durin
 			{
 				if (Output.Status == EShaderBuildStatus::Error)
 					DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, FormatShaderCompilerErrors(Output.Errors));
+				++PublicationRevision;
 				return false;
 			}
 			auto ShaderMap = std::make_shared<FShaderMapBase>();
 			if (auto Result = ShaderMap->Initialize(Section.Types, Output, Section.Options); !Result)
 			{
 				DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, Result.error());
+				++PublicationRevision;
 				return false;
 			}
 			for (const auto* Type : Section.Types)
 				Shaders.try_emplace(Type, ShaderMap);
 		}
 		PublishedShaders.swap(Shaders);
+		++PublicationRevision;
 		return true;
 	}
 
@@ -178,6 +182,7 @@ namespace Durin
 
 	auto FGlobalShaderMap::Shutdown_RenderThread() -> void
 	{
+		PublicationRevision += PendingCompilation ? 1 : 2;
 		PendingCompilation.reset();
 		PublishedShaders.clear();
 		ClearShaderMapResourceCache();

@@ -31,7 +31,7 @@ namespace Durin
 		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		friend struct FThumbnailManagerTestAccess;
 		DURINED_API auto DrawPrepared(class DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void;
-		enum class EState : uint8 { Waiting, Drawing, Ready, Failed };
+		enum class EState : uint8 { Waiting, Drawing, Submitted, Failed };
 		FAsyncObjectThumbnail Result;
 		EState Status = EState::Waiting;
 		std::string Diagnostic;

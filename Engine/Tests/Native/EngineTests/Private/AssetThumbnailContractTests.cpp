@@ -604,6 +604,8 @@ namespace Durin
 			FAssetThumbnail Second(Request.Asset, &Pool);
 			First.AccessTexture(EAssetThumbnailPriority::Prefetch);
 			Second.AccessTexture(EAssetThumbnailPriority::Visible);
+			First.RefreshThumbnail();
+			Pool.RefreshThumbnailsFor(Second.GetAssetData().AssetPath);
 			const FAssetThumbnailPoolStats Stats = Pool.GetStats();
 			EXPECT_EQ(Stats.QueuedJobs, 1u);
 			EXPECT_EQ(Stats.PinnedEntries, 1u);
@@ -952,7 +954,7 @@ namespace Durin
 		EXPECT_EQ(Pool.GetStats().ParkedResourceWaits, 1u);
 		EXPECT_EQ(Pool.GetStats().Generation.Cancellations, BeforeMetadata.Generation.Cancellations);
 		EXPECT_EQ(Pool.GetStats().Generation.Jobs, BeforeMetadata.Generation.Jobs);
-		Pool.Refresh(Request.Asset.AssetPath);
+		Pool.RefreshThumbnailsFor(Request.Asset.AssetPath);
 		EXPECT_EQ(Pool.GetStats().ParkedResourceWaits, 0u);
 		Pool.AccessTexture(Request.Asset);
 		ASSERT_TRUE(PumpThumbnailPoolUntil(Pool, [&] { return Pool.GetStats().ParkedResourceWaits == 1; }));
@@ -979,6 +981,25 @@ namespace Durin
 		FAssetThumbnailCache Cache({.CacheRoot = Root});
 		EXPECT_EQ(ReadCachedPixels(Cache, Key).Pixels, Pixels);
 	}
+	TEST(FAssetThumbnailContractTests, RefreshRetiresPendingEncodesAndPersistedPixelsForTheSameKey)
+	{
+		FAssetThumbnailCache Cache({.CacheRoot = MakeObjectStoreRoot("RefreshCache")});
+		const std::string Key(64, 'c');
+		const FByteBuffer Old(4, std::byte{32}), Fresh(4, std::byte{255});
+		Cache.Save(Key, Old, 1, 1);
+		Cache.WaitForTasksForTesting();
+		Cache.Save(Key, Old, 1, 1);
+		Cache.Tick();
+		Cache.Save(Key, Old, 1, 1);
+		Cache.Invalidate(Key);
+		EXPECT_TRUE(ReadCachedPixels(Cache, Key).Pixels.empty());
+		Cache.Save(Key, Fresh, 1, 1);
+		Cache.WaitForTasksForTesting();
+		EXPECT_EQ(ReadCachedPixels(Cache, Key).Pixels, Fresh);
+		EXPECT_EQ(Cache.GetStats().CacheWrites, 2u);
+		EXPECT_EQ(Cache.GetRetainedBytes(), 0u);
+	}
+
 	TEST(FAssetThumbnailContractTests, CacheRejectsAndInvalidatesWrongSizedPixels)
 	{
 		const auto Root = MakeObjectStoreRoot("PixelCacheWrongSize");

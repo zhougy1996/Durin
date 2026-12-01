@@ -63,6 +63,8 @@ namespace Durin
 		Tasks::TTask<FCacheResult> CacheTask;
 		Tasks::TTask<FCacheWrite> EncodeTask;
 		std::deque<FCacheWrite> PendingEncodes;
+		std::string EncodingKey;
+		std::unordered_set<std::string> Invalidations;
 		uint64 EncodingBytes = 0;
 		uint64 ActiveWriteBytes = 0;
 		uint64 RetainedBytes = 0;
@@ -77,7 +79,9 @@ namespace Durin
 				auto Encoded = std::move(EncodeTask.GetResult());
 				EncodeTask = {};
 				RetainedBytes -= EncodingBytes;
-				if (Encoded.Bytes.empty())
+				if (EncodingKey.empty())
+					++Stats.CacheWritesSkipped;
+				else if (Encoded.Bytes.empty())
 					++Stats.CacheWriteFailures;
 				else if (Encoded.Bytes.size() > CpuBudgetBytes
 						 || RetainedBytes > CpuBudgetBytes - Encoded.Bytes.size())
@@ -91,6 +95,7 @@ namespace Durin
 			if (PendingEncodes.empty()) return;
 			FCacheWrite Write = std::move(PendingEncodes.front());
 			PendingEncodes.pop_front();
+			EncodingKey = Write.Key;
 			EncodingBytes = Write.Bytes.size();
 			EncodeTask = Tasks::LaunchTask("EncodeAssetThumbnailCache", [Write = std::move(Write)]() mutable {
 				FByteBuffer Encoded;
@@ -126,6 +131,17 @@ namespace Durin
 						++Stats.CacheWriteFailures;
 				}
 				bMaintenanceTask = false;
+			}
+			if (!Invalidations.empty())
+			{
+				bMaintenanceTask = true;
+				bNeedsIndexFlush = true;
+				CacheTask = Tasks::LaunchTask("InvalidateAssetThumbnailCache",
+					[State = Cache, Keys = std::exchange(Invalidations, {})] {
+						for (const auto& Key : Keys) State->GetStore().Invalidate(Key);
+						return FCacheResult{};
+					}, Tasks::ETaskThread::BlockingIO);
+				return;
 			}
 			const auto Next = Reads.begin();
 			if (Next != Reads.end())
@@ -233,6 +249,18 @@ namespace Durin
 			Impl->PumpCache();
 		}
 		return Future;
+	}
+	auto FAssetThumbnailCache::Invalidate(const std::string& Key) -> void
+	{
+		Impl->Invalidations.insert(Key);
+		if (Impl->EncodingKey == Key) Impl->EncodingKey.clear();
+		auto Obsolete = [&](const FImpl::FCacheWrite& Write) {
+			if (Write.Key != Key) return false;
+			Impl->RetainedBytes -= Write.Bytes.size();
+			return true;
+		};
+		std::erase_if(Impl->PendingEncodes, Obsolete);
+		std::erase_if(Impl->Writes, Obsolete);
 	}
 	auto FAssetThumbnailCache::Save(std::string Key, FByteView Pixels, uint32 Width, uint32 Height) -> void
 	{

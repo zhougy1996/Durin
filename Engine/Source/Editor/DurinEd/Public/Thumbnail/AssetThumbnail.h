@@ -21,11 +21,11 @@ namespace Durin
 		DURINED_API FAssetThumbnail(FAssetThumbnail&& Other) noexcept;
 		DURINED_API auto operator=(FAssetThumbnail&& Other) noexcept -> FAssetThumbnail&;
 
-		DURINED_API auto Reassign(FAssetData Asset) -> void;
+		DURINED_API auto SetAsset(const FAssetData& Asset) -> void;
 		DURINED_API auto AccessTexture(EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Visible) -> FAssetThumbnailView;
-		DURINED_API auto Refresh() -> void;
+		DURINED_API auto RefreshThumbnail() -> void;
 		DURINED_API auto GetView() const -> FAssetThumbnailView;
-		auto GetAssetPath() const -> const FTopLevelAssetPath& { return Asset.AssetPath; }
+		auto GetAssetData() const -> const FAssetData& { return Asset; }
 
 	private:
 		auto Release() -> void;

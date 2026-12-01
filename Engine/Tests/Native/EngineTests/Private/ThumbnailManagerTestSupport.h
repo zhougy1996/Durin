@@ -23,7 +23,7 @@ namespace Durin
 		}
 		static auto Result(FThumbnailDrawContext& Context) -> FAsyncObjectThumbnail& { return Context.Result; }
 		static auto IsWaiting(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Waiting; }
-		static auto IsReady(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Ready; }
+		static auto HasSubmitted(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Submitted; }
 		static auto HasFailed(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Failed; }
 		static auto GetDiagnostic(const FThumbnailDrawContext& Context) -> const std::string& { return Context.Diagnostic; }
 		static auto Validate(const FThumbnailDrawContext& Context) -> std::expected<void, std::string> { return Context.Validate(); }

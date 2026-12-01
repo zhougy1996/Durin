@@ -25,6 +25,7 @@ namespace Durin
 		DURINED_API ~FAssetThumbnailCache();
 		DURINED_API auto Load(std::string Key, FAssetThumbnailOutputSettings Output) -> TFuture<FThumbnailCacheReadResult>;
 		DURINED_API auto Save(std::string Key, FByteView Pixels, uint32 Width, uint32 Height) -> void;
+		DURINED_API auto Invalidate(const std::string& Key) -> void;
 		DURINED_API auto Tick() -> void;
 		DURINED_API auto WaitForTasksForTesting() -> void;
 		DURINED_API auto GetRetainedBytes() const -> uint64;

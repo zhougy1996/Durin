@@ -11,6 +11,7 @@ namespace Durin
 {
 	namespace ThumbnailPrivate { struct DThumbnailManagerState; }
 	class DThumbnailManager;
+	class FAssetThumbnail;
 
 	// Reports deterministic generation activity without exposing queue mechanics.
 	struct FAssetThumbnailGenerationStats
@@ -77,8 +78,9 @@ namespace Durin
 		DURINED_API auto Find(const FTopLevelAssetPath& AssetPath) const -> FAssetThumbnailView;
 		DURINED_API auto AddReferencer(const FTopLevelAssetPath& AssetPath) -> void;
 		DURINED_API auto RemoveReferencer(const FTopLevelAssetPath& AssetPath) -> void;
-		// Retire pending work and requeue on demand, keeping accepted pixels until replacement.
-		DURINED_API auto Refresh(const FTopLevelAssetPath& AssetPath) -> void;
+		DURINED_API auto RefreshThumbnail(const FAssetThumbnail& Thumbnail) -> void;
+		// Requeue tracked previews for this asset, keeping accepted pixels until replacement.
+		DURINED_API auto RefreshThumbnailsFor(const FTopLevelAssetPath& AssetPath) -> void;
 		// Invalidates roots and captured dependencies once in the shared resource owner.
 		DURINED_API auto ApplyContentChanges(const FContentChangeBatch& Changes) -> void;
 		// Existing completions/retirement still progress while required scene work
@@ -91,6 +93,7 @@ namespace Durin
 
 	private:
 		friend struct ThumbnailPrivate::DThumbnailManagerState;
+		auto OnThumbnailDirtied(const FTopLevelAssetPath& AssetPath) -> void;
 		auto InvalidateRenderer(std::string_view AssetClassName) -> void;
 		struct FImpl;
 		std::unique_ptr<FImpl> Impl;

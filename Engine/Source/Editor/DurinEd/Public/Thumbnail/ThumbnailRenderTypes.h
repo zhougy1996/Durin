@@ -23,7 +23,7 @@ namespace Durin
 	};
 
 	// Supplies capture output and view setup without owning renderer scenes.
-	// Image renderers draw into the supplied SRGBA8 target under the same capture/readback budget as scenes.
+	// Return true after recording a complete SRGBA8 output. A false result fails this submission.
 	using FThumbnailImageRenderer = std::function<bool(
 		FRHICommandListImmediate&, const FTextureRHIRef&)>;
 

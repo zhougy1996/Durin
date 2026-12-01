@@ -68,7 +68,7 @@ namespace Durin::ContentBrowser::Private
 		}
 		auto& Thumbnail = AssetThumbnails[Identity];
 		if (!Thumbnail) Thumbnail = std::make_unique<FAssetThumbnail>(*Asset.Asset);
-		else Thumbnail->Reassign(*Asset.Asset);
+		else Thumbnail->SetAsset(*Asset.Asset);
 		Thumbnail->AccessTexture(Priority);
 	}
 

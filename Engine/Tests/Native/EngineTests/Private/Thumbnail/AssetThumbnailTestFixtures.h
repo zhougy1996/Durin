@@ -240,7 +240,7 @@ namespace Durin::Tests
 
 		auto PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>
 		{
-			if (bWaitingForPrimitive || Result.NeedsRedraw())
+			if (bWaitingForPrimitive)
 			{
 				if (auto Submitted = SubmitViewFamily(); !Submitted) return std::unexpected(Submitted.error());
 			}

@@ -203,7 +203,8 @@ namespace Durin
 					FRHIShader* FragmentRHI =
 						Candidate.FragmentShader.GetRHIShader(false);
 					if (VertexRHI == nullptr || FragmentRHI == nullptr)
-						return FResult::Pending();
+						return FResult::Failure(MakeError(ERenderResourceCreateErrorCategory::RHIResource,
+							ERenderResourceCreateErrorReason::ShaderFailure, "Failed to create a published texture preview shader."));
 					constexpr uint32 VertexStride =
 						sizeof(FTexturePreviewVertex);
 					FVertexDeclarationElementList VertexElements;
