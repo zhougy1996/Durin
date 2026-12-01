@@ -11,7 +11,7 @@ namespace Durin
 	{
 		DURINED_API static auto Begin(DAssetImportTask& Task) -> bool;
 		DURINED_API static auto Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult,
-		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> Completion) -> void;
+		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> RetireSubmission) -> void;
 		DURINED_API static auto CompleteSynchronous(DAssetImportTask& Task, const TStrongObjectPtr<DObject>& Object) -> void;
 		DURINED_API static auto Tick(DAssetImportTask& Task, bool bBlockingWait = false) -> void;
 		DURINED_API static auto CancelAndDrain(DAssetImportTask& Task) -> void;

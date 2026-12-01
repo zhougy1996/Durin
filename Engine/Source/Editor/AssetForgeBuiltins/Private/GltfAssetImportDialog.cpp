@@ -257,15 +257,14 @@ namespace Durin
 		}
 		const FPackagePath& OutputDirectory = DestinationValidation.DirectoryPath;
 		TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-		Task->bAsync = true;
 		if (!Session || !Session->ConfigureTask(*Task, OutputDirectory, MaterialOptions)) return false;
-		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-		Execution = Task->GetImportResult();
-		if (!Execution)
+		auto Submission = IAssetTools::Get().ImportAssetAsync(*Task);
+		if (!Submission)
 		{
-			SetError("The scene import task was not accepted.");
+			SetError(Submission.error());
 			return false;
 		}
+		Execution = std::move(*Submission);
 		Session.reset();
 		Execution->OnDone([this](const FImportResult&) { bCompletionPending = true; });
 		return true;

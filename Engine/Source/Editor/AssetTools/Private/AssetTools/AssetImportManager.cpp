@@ -9,6 +9,7 @@
 #include "Import/AssetImportTaskAccess.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/StringConvert.h"
+#include "Modules/ModuleManager.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::AssetToolsPrivate
@@ -28,9 +29,20 @@ namespace Durin::AssetToolsPrivate
 			requiref(Adapter->Dispatches == 0, "Cannot retire an import adapter from its dispatch callback.");
 		std::erase_if(Adapters, [&](const auto& Adapter) { return Adapter->Id == Id; });
 		const auto Snapshot = ActiveImports;
-		for (const auto& Active : Snapshot) if (Active.Adapter == Id)
-			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);
-		std::erase_if(ActiveImports, [&](const auto& Active) { return Active.Adapter == Id; });
+		for (const auto& Active : Snapshot)
+		{
+			if (Active.Adapter != Id) continue;
+			if (auto* Task = Active.Task.Get())
+			{
+				if (Task->GetImportResult() == Active.Run) FAssetImportTaskAccess::CancelAndDrain(*Task);
+			}
+			else
+			{
+				std::erase_if(ActiveImports, [&](const auto& Entry) {
+					return Entry.Adapter == Id && Entry.Task.GetKey() == Active.Task.GetKey();
+				});
+			}
+		}
 	}
 
 	auto FAssetImportManager::SetBrowserSync(std::function<void(std::span<DObject* const>)> Callback) -> void
@@ -44,6 +56,8 @@ namespace Durin::AssetToolsPrivate
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
 			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);
+		checkf(std::ranges::none_of(ActiveImports, [](const auto& Active) { return Active.Task.IsValid(); }),
+			"Asset import shutdown left a valid task in ActiveImports after draining.");
 		ActiveImports.clear();
 		BrowserSync = {};
 	}
@@ -63,8 +77,17 @@ namespace Durin::AssetToolsPrivate
 	{
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
-			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::Tick(*Task);
-		std::erase_if(ActiveImports, [](const auto& Active) { return !Active.Task || Active.Task->IsAsyncImportComplete(); });
+		{
+			if (auto* Task = Active.Task.Get())
+			{
+				if (Task->GetImportResult() == Active.Run) FAssetImportTaskAccess::Tick(*Task);
+			}
+			else
+			{
+				// A task marked as garbage cannot advance to its retirement callback.
+				std::erase_if(ActiveImports, [&](const auto& Entry) { return Entry.Task.GetKey() == Active.Task.GetKey(); });
+			}
+		}
 	}
 	auto FAssetImportManager::ImportAssets(std::span<const std::string> Files, std::string_view Destination, DFactory* Factory,
 		bool Sync, std::vector<std::pair<std::string, std::string>>* Mappings, bool Async, bool Scene, const FImportWithFactory& ImportWithFactory) -> std::vector<DObject*>
@@ -105,82 +128,101 @@ namespace Durin::AssetToolsPrivate
 		for (auto* Task : Tasks) Owners.emplace_back(Task);
 		for (const auto& Owner : Owners)
 		{
-			auto* Task = Owner.Get();
-			if (!Task) { FFeedbackContext::Get().Warning("ImportAssetTasks supplied an empty task."); continue; }
-			if (!FAssetImportTaskAccess::Begin(*Task)) { FFeedbackContext::Get().Error("The import task is already running."); continue; }
-			struct FCompletion
-			{
-				DAssetImportTask& Task;
-				TStrongObjectPtr<DObject> Result;
-				~FCompletion() { FAssetImportTaskAccess::CompleteSynchronous(Task, Result); }
-			} Completion{*Task};
-			TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-			Inputs->Filename = Task->Filename;
-			Inputs->DestinationPath = Task->DestinationPath;
-			Inputs->DestinationName = Task->DestinationName;
-			Inputs->bReplaceExisting = Task->bReplaceExisting;
-			Inputs->bReplaceExistingSettings = Task->bReplaceExistingSettings;
-			Inputs->bAutomated = Task->bAutomated;
-			Inputs->bSave = Task->bSave;
-			Inputs->bAsync = Task->bAsync;
-			Inputs->Factory = Task->Factory;
-			Inputs->Options = Task->Options;
-			const auto& Filename = Inputs->Filename;
-			const auto& Directory = Inputs->DestinationPath;
-			const std::string Name = Inputs->DestinationName.empty()
-				? StringUtils::SanitizeFileName(std::filesystem::path(Filename).stem().generic_string(), "Asset") : Inputs->DestinationName;
-			TStrongObjectPtr<DFactory> Factory(Inputs->Factory.Get());
-			if (Filename.empty()) { FFeedbackContext::Get().Error("A source filename is required for import."); continue; }
-			const auto ProviderSnapshot = Adapters;
-			std::vector<std::shared_ptr<FAdapter>> Candidates;
-			for (const auto& Adapter : ProviderSnapshot)
-			{
-				++Adapter->Dispatches;
-				struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Adapter->Dispatches};
-				if (Adapter->Accepts(*Inputs, Scene)) Candidates.push_back(Adapter);
-			}
-			if (!Candidates.empty())
-			{
-				if (Candidates.size() != 1) { FFeedbackContext::Get().Error("Multiple adapters support this import task."); continue; }
-				++Candidates.front()->Dispatches;
-				struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Candidates.front()->Dispatches};
-				auto AsyncResult = Candidates.front()->Create(*Inputs);
-				if (!AsyncResult) continue;
-				FAssetImportTaskAccess::Attach(*Task, std::move(AsyncResult),
-					[Task](const FImportResult& Run) { WaitForCompletion(*Task, Run); },
-					[this, Task] {
-						std::erase_if(ActiveImports, [Task](const auto& Active) { return Active.Task.Get() == Task; });
-					});
-				ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs});
-				FAssetImportTaskAccess::Tick(*Task);
-				if (!Inputs->bAsync) (void)Task->GetObjects();
-				std::erase_if(ActiveImports, [](const auto& Active) { return !Active.Task || Active.Task->IsAsyncImportComplete(); });
-				continue;
-			}
-			if (Scene && !Factory) { FFeedbackContext::Get().Error("No scene import adapter supports this source and factory."); continue; }
-			if (!Factory)
-			{
-				const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
-				if (Candidates.size() != 1) { FFeedbackContext::Get().Error("Import requires one unambiguous factory for this source extension."); continue; }
-				Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-			}
-			if (Factory && Factory->IsClassDefaultObject())
-				Factory = Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-			if (!Factory) { FFeedbackContext::Get().Error("The import factory could not be created."); continue; }
-			FPackagePath PackagePath;
-			FTopLevelAssetPath Path;
-			std::string Prefix = Directory;
-			if (!Prefix.ends_with('/')) Prefix += '/';
-			if (!FPackagePath::TryCreate(Prefix + Name, PackagePath) || !FTopLevelAssetPath::TryCreate(PackagePath, Name, Path))
-			{ FFeedbackContext::Get().Error("The destination identity is invalid."); continue; }
-			auto* Object = ImportWithFactory(Path, *Factory.Get(), *Inputs.Get());
-			if (!Object) continue;
-			Completion.Result = Object;
-			if (Inputs->bSave)
-			{
-				auto* Package = Object->GetPackage();
-				DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true);
-			}
+			if (!Owner) { FFeedbackContext::Get().Warning("ImportAssetTasks supplied an empty task."); continue; }
+			const auto Submission = SubmitTask(Owner, &ImportWithFactory, Scene);
+			if (!Submission) FFeedbackContext::Get().Error(Submission.error());
 		}
+	}
+
+	auto FAssetImportManager::ImportAssetAsync(DAssetImportTask& Task)
+		-> std::expected<std::shared_ptr<FImportResult>, std::string>
+	{
+		check(IsInGameThread());
+		return SubmitTask(TStrongObjectPtr<DAssetImportTask>(&Task), nullptr, false);
+	}
+
+	auto FAssetImportManager::SubmitTask(const TStrongObjectPtr<DAssetImportTask>& Owner,
+		const FImportWithFactory* FactoryFallback, bool Scene) -> std::expected<std::shared_ptr<FImportResult>, std::string>
+	{
+		if (!FModuleManager::Get().IsModuleLoaded("AssetTools"))
+			return std::unexpected("The asset import manager is shutting down.");
+		auto* Task = Owner.Get();
+		if (!FAssetImportTaskAccess::Begin(*Task)) return std::unexpected("The import task is already running.");
+		struct FCompletion
+		{
+			DAssetImportTask& Task;
+			TStrongObjectPtr<DObject> Result;
+			~FCompletion() { FAssetImportTaskAccess::CompleteSynchronous(Task, Result); }
+		} Completion{*Task};
+		TStrongObjectPtr<DAssetImportTask> Inputs(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+		Inputs->Filename = Task->Filename;
+		Inputs->DestinationPath = Task->DestinationPath;
+		Inputs->DestinationName = Task->DestinationName;
+		Inputs->bReplaceExisting = Task->bReplaceExisting;
+		Inputs->bReplaceExistingSettings = Task->bReplaceExistingSettings;
+		Inputs->bAutomated = Task->bAutomated;
+		Inputs->bSave = Task->bSave;
+		Inputs->bAsync = !FactoryFallback || Task->bAsync;
+		Inputs->Factory = Task->Factory;
+		Inputs->Options = Task->Options;
+		const auto& Filename = Inputs->Filename;
+		const auto& Directory = Inputs->DestinationPath;
+		const std::string Name = Inputs->DestinationName.empty()
+			? StringUtils::SanitizeFileName(std::filesystem::path(Filename).stem().generic_string(), "Asset") : Inputs->DestinationName;
+		TStrongObjectPtr<DFactory> Factory(Inputs->Factory.Get());
+		if (Filename.empty()) return std::unexpected("A source filename is required for import.");
+		const auto ProviderSnapshot = Adapters;
+		std::vector<std::shared_ptr<FAdapter>> Candidates;
+		for (const auto& Adapter : ProviderSnapshot)
+		{
+			++Adapter->Dispatches;
+			struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Adapter->Dispatches};
+			if (Adapter->Accepts(*Inputs, Scene)) Candidates.push_back(Adapter);
+		}
+		if (!Candidates.empty())
+		{
+			if (Candidates.size() != 1) return std::unexpected("Multiple adapters support this import task.");
+			++Candidates.front()->Dispatches;
+			struct FDispatch { size_t& Count; ~FDispatch() { --Count; } } Dispatch{Candidates.front()->Dispatches};
+			auto AsyncResult = Candidates.front()->Create(*Inputs);
+			if (!AsyncResult) return std::unexpected(std::move(AsyncResult.error()));
+			if (!*AsyncResult) return std::unexpected("The import adapter returned no operation.");
+			FAssetImportTaskAccess::Attach(*Task, std::move(*AsyncResult),
+				[Task](const FImportResult& Run) { WaitForCompletion(*Task, Run); },
+				[this, TaskKey = Owner.GetKey()] {
+					std::erase_if(ActiveImports, [TaskKey](const auto& Active) { return Active.Task.GetKey() == TaskKey; });
+				});
+			const auto Run = Task->GetImportResult();
+			ActiveImports.push_back({Candidates.front()->Id, Owner, Inputs, Run});
+			FAssetImportTaskAccess::Tick(*Task);
+			if (!Inputs->bAsync) (void)Task->GetObjects();
+			return Run;
+		}
+		if (!FactoryFallback) return std::unexpected("No asynchronous import adapter supports this source and factory.");
+		if (Scene && !Factory) return std::unexpected("No scene import adapter supports this source and factory.");
+		if (!Factory)
+		{
+			const auto Candidates = DFactory::FindFactoriesByExtension(std::filesystem::path(Filename).extension().generic_string());
+			if (Candidates.size() != 1) return std::unexpected("Import requires one unambiguous factory for this source extension.");
+			Factory = Cast<DFactory>(NewObject(Candidates.front()->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+		}
+		if (Factory && Factory->IsClassDefaultObject())
+			Factory = Cast<DFactory>(NewObject(Factory->GetClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+		if (!Factory) return std::unexpected("The import factory could not be created.");
+		FPackagePath PackagePath;
+		FTopLevelAssetPath Path;
+		std::string Prefix = Directory;
+		if (!Prefix.ends_with('/')) Prefix += '/';
+		if (!FPackagePath::TryCreate(Prefix + Name, PackagePath) || !FTopLevelAssetPath::TryCreate(PackagePath, Name, Path))
+			return std::unexpected("The destination identity is invalid.");
+		auto* Object = (*FactoryFallback)(Path, *Factory.Get(), *Inputs.Get());
+		if (!Object) return nullptr;
+		Completion.Result = Object;
+		if (Inputs->bSave)
+		{
+			auto* Package = Object->GetPackage();
+			DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true);
+		}
+		return nullptr;
 	}
 }

@@ -14,7 +14,7 @@ namespace Durin
 		FAssetImportAdapterRegistration() = default;
 		ASSETTOOLS_API explicit FAssetImportAdapterRegistration(
 			std::function<bool(const DAssetImportTask&, bool)> Accepts,
-			std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create);
+			std::function<std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>(const DAssetImportTask&)> Create);
 		ASSETTOOLS_API ~FAssetImportAdapterRegistration();
 		FAssetImportAdapterRegistration(const FAssetImportAdapterRegistration&) = delete;
 		auto operator=(const FAssetImportAdapterRegistration&) -> FAssetImportAdapterRegistration& = delete;

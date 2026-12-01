@@ -44,7 +44,7 @@ current serials alone may publish an upload.
 
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
-`IAssetTools::ImportAssetTasks`. AssetTools advances accepted imports each frame. Each submission owns its active background task. The owner thread polls for completion on each tick, resolves output destinations after source preparation, and consumes the build result before creating candidates. A submission with a prepared snapshot starts at output planning. The FBX form explicitly selects
+`IAssetTools::ImportAssetAsync`, which returns the accepted run's `FImportResult` or the admission error. This entry point requires an asynchronous adapter. Batch callers use `ImportAssetTasks`, which also supports synchronous factories. AssetTools advances accepted imports each frame. Each submission owns its active background task. The owner thread polls for completion on each tick, resolves output destinations after source preparation, and consumes the build result before creating candidates. A submission with a prepared snapshot starts at output planning. The FBX form explicitly selects
 `MeshMode = EAssetImportMeshMode::Combined`; the shared session defaults to split outputs. Selecting a
 source starts detached capture, dependency discovery and scene decoding. The Ready
 phase exposes `PreviewOutputs` for all selected outputs, material configuration
@@ -87,12 +87,12 @@ AssetTools, with no reverse dependency on concrete format modules.
 
 Configuration attaches an immutable preparation to task options. Selection changes
 create a new plan from the shared decoded document. Preview destruction joins only
-its own pending preparation. Each accepted adapter submission exposes progress, cancellation, completion notification and its final report through `DAssetImportTask::GetImportResult()`. The `FImportResult` handle identifies one run. Its `WaitUntilDone()` delegates to the manager while pending and returns immediately once complete, including after task reuse. `GetReport()` exposes the `FAssetImportReport` for that run. DurinEd publishes the final report and imported objects before notifying either observer. `GetImportedObjects()` is nonblocking and returns an empty list until publication. Retaining the handle keeps these objects alive across task reuse and retirement. Shared options retain the captured inputs for each submission. Only the
+its own pending preparation. Each accepted adapter submission exposes progress, cancellation, completion notification and its final report through `DAssetImportTask::GetImportResult()`. The `FImportResult` handle identifies one run. Its `WaitUntilDone()` delegates to the manager while pending and returns immediately once complete, including after task reuse. `GetReport()` exposes the `FAssetImportReport` for that run. DurinEd publishes the final report and imported objects before invoking the completion callback. `GetImportedObjects()` is nonblocking and returns an empty list until publication. Retaining the handle keeps these objects alive across task reuse and retirement. Shared options retain the captured inputs for each submission. Only the
 AssetTools editor tick or an explicit `GetObjects` wait advances execution.
-`DAssetImportTask::OnDone` accepts one owner-thread observer per run, including failed
+`FImportResult::OnDone` accepts one owner-thread observer per run, including failed
 and canceled runs. A new registration replaces the pending observer, and an empty
 callback detaches it. Registering after completion invokes the callback immediately
-with the finalized task. Callers may read its managed outputs inside the callback
+with the finalized result. Callers may read its imported objects inside the callback
 and resubmit the same task after notification returns. Dialogs detach on close and
 perform popup rendering on their next draw.
 

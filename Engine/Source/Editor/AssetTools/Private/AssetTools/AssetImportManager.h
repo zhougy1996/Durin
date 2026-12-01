@@ -15,12 +15,13 @@ namespace Durin::AssetToolsPrivate
 	{
 	public:
 		using FAccepts = std::function<bool(const DAssetImportTask&, bool)>;
-		using FCreate = std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)>;
+		using FCreate = std::function<std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>(const DAssetImportTask&)>;
 		using FImportWithFactory = std::function<DObject*(const FTopLevelAssetPath&, DFactory&, const DAssetImportTask&)>;
 
 		auto Register(FAccepts Accepts, FCreate Create) -> uint64;
 		auto Unregister(uint64 Id) -> void;
 		auto SetBrowserSync(std::function<void(std::span<DObject* const>)> Callback) -> void;
+		auto ImportAssetAsync(DAssetImportTask& Task) -> std::expected<std::shared_ptr<FImportResult>, std::string>;
 		auto SubmitTasks(std::span<DAssetImportTask* const> Tasks, const FImportWithFactory& ImportWithFactory,
 			bool Scene = false) -> void;
 		auto ImportAssets(std::span<const std::string> Files, std::string_view Destination, DFactory* Factory,
@@ -30,6 +31,8 @@ namespace Durin::AssetToolsPrivate
 		auto Shutdown() -> void;
 
 	private:
+		auto SubmitTask(const TStrongObjectPtr<DAssetImportTask>& Owner, const FImportWithFactory* FactoryFallback, bool Scene)
+			-> std::expected<std::shared_ptr<FImportResult>, std::string>;
 		static auto WaitForCompletion(DAssetImportTask& Task, const FImportResult& Run) -> void;
 		struct FAdapter
 		{
@@ -43,6 +46,7 @@ namespace Durin::AssetToolsPrivate
 			uint64 Adapter;
 			TStrongObjectPtr<DAssetImportTask> Task;
 			TStrongObjectPtr<DAssetImportTask> Inputs;
+			std::shared_ptr<FImportResult> Run;
 		};
 		uint64 NextAdapterId = 0;
 		std::vector<std::shared_ptr<FAdapter>> Adapters;

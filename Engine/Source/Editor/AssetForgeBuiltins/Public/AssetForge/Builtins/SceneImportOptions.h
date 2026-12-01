@@ -13,6 +13,7 @@ namespace Durin::AssetForge::Builtins
 		GENERATED_BODY()
 	public:
 		explicit DSceneImportOptions(const FObjectInitializer& Initializer) : Super(Initializer) {}
+		// Direct file imports read these inputs. Configured previews capture both in Prepared.
 		FStaticMeshImportSettings MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 		FAssetImportOptions Assets;
 		FSceneMaterialImportOptions Materials;

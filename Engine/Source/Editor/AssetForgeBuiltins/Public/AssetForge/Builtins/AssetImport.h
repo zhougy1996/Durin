@@ -104,9 +104,8 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto SetOptions(FAssetImportOptions Options) -> bool;
 		// Resolves every selected output and material mapping from the captured source.
 		ASSETFORGEBUILTINS_API auto PreviewOutputs(const FPackagePath& Destination,
-			const FSceneMaterialImportOptions& Options = {}) -> FAssetImportPreview;
-		// Populates task inputs with this prepared snapshot; execution still requires
-		// IAssetTools::ImportAssetTasks. No direct scene execution entrypoint.
+			const FSceneMaterialImportOptions& Options = {}, std::string_view DestinationName = {}) -> FAssetImportPreview;
+		// Populates task inputs with this prepared snapshot for submission through AssetTools.
 		ASSETFORGEBUILTINS_API auto ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 			FSceneMaterialImportOptions Options = {}) -> bool;
 	private:

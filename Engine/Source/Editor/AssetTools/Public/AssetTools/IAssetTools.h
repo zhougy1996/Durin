@@ -15,6 +15,7 @@ namespace Durin
 	class DPackage;
 	class DAssetRedirector;
 	class DAssetImportTask;
+	class FImportResult;
 
 	// Coordinates generic editor asset construction and delegates specialized
 	// initialization to factories when one is available. Returned assets are live
@@ -33,6 +34,8 @@ namespace Durin
 		virtual auto CreateUniqueAssetName(std::string_view BasePackageName, std::string_view Suffix,
 			std::string& OutPackageName, std::string& OutAssetName) -> void = 0;
 
+		// Submits one task to an async adapter regardless of bAsync. Admission errors are returned immediately.
+		virtual auto ImportAssetAsync(DAssetImportTask& Task) -> std::expected<std::shared_ptr<FImportResult>, std::string> = 0;
 		virtual auto ImportAssetTasks(std::span<DAssetImportTask* const> Tasks) -> void = 0;
 
 		virtual auto ImportAssets(std::span<const std::string> Files, std::string_view DestinationPath,

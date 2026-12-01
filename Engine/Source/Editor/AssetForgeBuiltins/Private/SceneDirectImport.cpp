@@ -291,7 +291,7 @@ struct FPreparedSceneImport
 		  Settings(std::move(MeshSettings)), ImportOptions(std::move(Options)) {}
 	auto PrepareSource(FAssetImportReport& Result, const std::function<bool()>& IsCancellationRequested) -> bool;
 	auto ResolveOutputs(FAssetImportReport& Result,
-		const FSceneMaterialImportOptions& MaterialOptions) -> bool;
+		const FSceneMaterialImportOptions& MaterialOptions, std::string_view DestinationName) -> bool;
 	auto Rebase(const FPackagePath &Destination) -> bool
 	{
 		const auto Prefix = DestinationDirectory.ToString();
@@ -339,7 +339,7 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 	std::vector<DObject*> CleanupObjects;
 	std::atomic<size_t> BuiltCount = 0;
 
-	static auto Accept(const DAssetImportTask& Inputs) -> std::shared_ptr<FSceneImportState>;
+	static auto Accept(const DAssetImportTask& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>;
 	auto Advance(const FOnComplete& OnComplete) -> void override;
 	~FSceneImportState() override
 	{
@@ -379,9 +379,24 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 };
 
 auto FPreparedSceneImport::ResolveOutputs(FAssetImportReport& Result,
-	const FSceneMaterialImportOptions& MaterialOptions) -> bool
+	const FSceneMaterialImportOptions& MaterialOptions, std::string_view DestinationName) -> bool
 {
 	Result.Outputs = BaseOutputs;
+	if (!DestinationName.empty())
+	{
+		const auto Mesh = std::ranges::find(Result.Outputs, "StaticMesh", &FImportOutputSummary::Role);
+		FPackagePath Path;
+		FTopLevelAssetPath Identity;
+		if (std::ranges::count(Result.Outputs, "StaticMesh", &FImportOutputSummary::Role) != 1
+			|| !FPackagePath::TryCreate(std::format("{}/Meshes/{}", DestinationDirectory.ToString(), DestinationName), Path)
+			|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
+		{
+			AddError(Result, EImportDiagnosticCategory::InvalidRequest, "asset-preview",
+				"An explicit scene destination name requires one mesh and a valid name.");
+			return false;
+		}
+		Mesh->AssetPath = std::move(Path);
+	}
 	const auto Directory = InspectContentDirectory(DestinationDirectory.ToString());
 	if (!Directory) { Result.Message = FormatContentDirectoryValidation(Directory); return false; }
 	if (!ConfigureSceneMaterials(Data, Result, DestinationDirectory, MaterialOptions)) return false;
@@ -571,19 +586,7 @@ auto FSceneImportState::StartBuild() -> void
 	if (!Rebase(TaskDestination))
 		return Fail(EImportDiagnosticCategory::InvalidRequest, "asset-preview",
 			"The scene outputs could not be mapped to the requested destination.");
-	if (!DestinationName.empty())
-	{
-		std::vector<FImportOutputSummary*> Meshes;
-		for (auto& Output : BaseOutputs) if (Output.Role == "StaticMesh") Meshes.push_back(&Output);
-		FPackagePath Path;
-		FTopLevelAssetPath Identity;
-		if (Meshes.size() != 1 || !FPackagePath::TryCreate(TaskDestination.ToString() + "/Meshes/" + DestinationName, Path)
-			|| !FTopLevelAssetPath::TryCreate(Path, DestinationName, Identity))
-			return Fail(EImportDiagnosticCategory::InvalidRequest, "asset-preview",
-				"An explicit scene destination name requires one mesh and a valid name.");
-		Meshes.front()->AssetPath = Path;
-	}
-	if (!ResolveOutputs(Report, MaterialOptions))
+	if (!ResolveOutputs(Report, MaterialOptions, DestinationName))
 	{
 		Stage = EStage::BeginCleanup;
 		return;
@@ -1328,7 +1331,7 @@ auto FSceneImportPreview::SetOptions(FAssetImportOptions Options) -> bool
 }
 
 auto FSceneImportPreview::PreviewOutputs(const FPackagePath& Destination,
-	const FSceneMaterialImportOptions& Options) -> FAssetImportPreview
+	const FSceneMaterialImportOptions& Options, std::string_view DestinationName) -> FAssetImportPreview
 {
 	if (!IsReady()) return {.Message = "Import preparation is not ready."};
 	if (!Destination.IsValid()) return {.Message = "Invalid import destination."};
@@ -1338,7 +1341,7 @@ auto FSceneImportPreview::PreviewOutputs(const FPackagePath& Destination,
 	FAssetImportReport Report;
 	Report.Diagnostics = std::move(Plan.SourceDiagnostics);
 	const size_t FirstPlanningDiagnostic = Report.Diagnostics.size();
-	Preview.bSucceeded = Plan.ResolveOutputs(Report, Options);
+	Preview.bSucceeded = Plan.ResolveOutputs(Report, Options, DestinationName);
 	if (Preview.bSucceeded || std::ranges::contains(Report.Outputs, EImportOutputDisposition::Conflict, &FImportOutputSummary::Disposition))
 	{
 		const auto PlanningDiagnostics = std::span(Report.Diagnostics).subspan(FirstPlanningDiagnostic);
@@ -1356,8 +1359,6 @@ auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePa
 	if (!Task.IsAsyncImportComplete() || !IsReady() || !Destination.IsValid()) return false;
 	auto* Inputs = NewObject<DSceneImportOptions>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	Inputs->Prepared = Impl->Plan;
-	Inputs->MeshSettings = Impl->Plan->Settings;
-	Inputs->Assets = Impl->Plan->ImportOptions;
 	Inputs->Materials = std::move(Options);
 	Task.Filename = Impl->Plan->SourceFile;
 	Task.DestinationPath = Destination.ToString();
@@ -1365,22 +1366,20 @@ auto FSceneImportPreview::ConfigureTask(DAssetImportTask& Task, const FPackagePa
 	return true;
 }
 
-auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::shared_ptr<FSceneImportState>
+auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>
 {
 	FPackagePath Destination;
 	if (!FPackagePath::TryCreate(Inputs.DestinationPath, Destination))
-	{ FFeedbackContext::Get().Error("The scene destination is invalid."); return {}; }
+		return std::unexpected("The scene destination is invalid.");
 	auto* Options = Cast<DSceneImportOptions>(Inputs.Options.Get());
 	if (Inputs.Options && !Options)
-	{ FFeedbackContext::Get().Error("Scene import requires scene import options."); return {}; }
+		return std::unexpected("Scene import requires scene import options.");
 	std::shared_ptr<FSceneImportState> State;
 	if (Options && Options->Prepared)
 	{
 		const auto& Prepared = Options->Prepared;
 		if (Prepared->SourceFile != Inputs.Filename)
-		{ FFeedbackContext::Get().Error("The prepared scene belongs to another source."); return {}; }
-		if (Options->MeshSettings != Prepared->Settings || Options->Assets != Prepared->ImportOptions)
-		{ FFeedbackContext::Get().Error("Prepared scene settings changed; refresh the preview before importing."); return {}; }
+			return std::unexpected("The prepared scene belongs to another source.");
 		State = std::make_shared<FSceneImportState>(*Prepared);
 	}
 	else State = std::make_shared<FSceneImportState>(Inputs.Filename, Destination,

@@ -66,6 +66,10 @@ namespace Durin
 
 		auto GetTickableEditor() const -> DEditorEngine* override { return GEditor; }
 		auto Tick(float) noexcept -> void override { GetImportManager().Tick(); }
+		auto ImportAssetAsync(DAssetImportTask& Task) -> std::expected<std::shared_ptr<FImportResult>, std::string> override
+		{
+			return GetImportManager().ImportAssetAsync(Task);
+		}
 		auto ImportAssetTasks(std::span<DAssetImportTask* const> Tasks) -> void override
 		{
 			GetImportManager().SubmitTasks(Tasks, ImportWithFactory);
@@ -207,7 +211,7 @@ namespace Durin
 
 	FAssetImportAdapterRegistration::FAssetImportAdapterRegistration(
 		std::function<bool(const DAssetImportTask&, bool)> Accepts,
-		std::function<std::shared_ptr<IAsyncAssetImportResult>(const DAssetImportTask&)> Create)
+		std::function<std::expected<std::shared_ptr<IAsyncAssetImportResult>, std::string>(const DAssetImportTask&)> Create)
 	{
 		Id = FAssetTools::GetImportManager().Register(std::move(Accepts), std::move(Create));
 	}

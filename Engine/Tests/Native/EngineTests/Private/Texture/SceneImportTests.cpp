@@ -1838,7 +1838,58 @@ TEST(FSceneImportTests, FileListSceneAdapterReturnsAllOutputsAndSupportsExplicit
 	EXPECT_TRUE(std::ranges::any_of(Task->GetObjects(), [](DObject* Object) { return Cast<DStaticMesh>(Object) && Object->GetFName() == FName("ExplicitMesh"); }));
 }
 
-TEST(FSceneImportTests, PreparedTaskOptionsRejectContradictionsAndReuseTheCapturedSelection)
+TEST(FSceneImportTests, ExplicitMeshNameResolvesTheSameOutputAndConflictInPreviewAndExecution)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("NamedMeshPlanning", "StaticModelMaterials/ResourceInstances.gltf");
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
+	FSceneImportPreview Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
+		{.MeshMode = EAssetImportMeshMode::Combined, .bCreateMaterials = false, .bCreateTextures = false});
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	Task->DestinationName = "CustomMesh";
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+	ASSERT_EQ(Preview.Outputs.size(), 1u);
+	EXPECT_EQ(Preview.Outputs.front().AssetPath.ToString(), Fixture.DestinationDirectory.ToString() + "/Meshes/CustomMesh");
+	ASSERT_TRUE(Session.ConfigureTask(*Task, Fixture.DestinationDirectory));
+	auto Submit = [&] { return IAssetTools::Get().ImportAssetAsync(*Task); };
+	const auto Imported = Submit();
+	ASSERT_TRUE(Imported) << Imported.error();
+	(*Imported)->WaitUntilDone();
+	ASSERT_TRUE((*Imported)->GetReport()) << (*Imported)->GetReport().Message;
+	ASSERT_EQ((*Imported)->GetReport().ImportedPackages.size(), 1u);
+	EXPECT_EQ((*Imported)->GetReport().ImportedPackages.front(), Preview.Outputs.front().AssetPath);
+
+	const auto Conflict = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	ASSERT_FALSE(Conflict.bSucceeded);
+	ASSERT_EQ(Conflict.Outputs.size(), 1u);
+	EXPECT_EQ(Conflict.Outputs.front().Disposition, EImportOutputDisposition::Conflict);
+	const auto Occupied = Submit();
+	ASSERT_TRUE(Occupied) << Occupied.error();
+	(*Occupied)->WaitUntilDone();
+	EXPECT_FALSE((*Occupied)->GetReport());
+	EXPECT_EQ((*Occupied)->GetReport().Diagnostics, Conflict.Diagnostics);
+	EXPECT_TRUE(Session.PreviewOutputs(Fixture.DestinationDirectory).bSucceeded);
+
+	ASSERT_TRUE(Session.SetOptions({.bIncludeUnusedResources = true}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Split = Session.PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_GT(std::ranges::count(Split.Outputs, "StaticMesh", &FImportOutputSummary::Role), 1);
+	const auto Ambiguous = Session.PreviewOutputs(Fixture.DestinationDirectory, {}, Task->DestinationName);
+	ASSERT_FALSE(Ambiguous.bSucceeded);
+	EXPECT_TRUE(Ambiguous.Message.contains("requires one mesh"));
+	ASSERT_TRUE(Session.ConfigureTask(*Task, Fixture.DestinationDirectory));
+	const auto Invalid = Submit();
+	ASSERT_TRUE(Invalid) << Invalid.error();
+	(*Invalid)->WaitUntilDone();
+	EXPECT_FALSE((*Invalid)->GetReport());
+	EXPECT_EQ((*Invalid)->GetReport().Diagnostics, Ambiguous.Diagnostics);
+}
+
+TEST(FSceneImportTests, PreparedTaskUsesCapturedCoordinatesAndResourceSelection)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -1852,18 +1903,30 @@ TEST(FSceneImportTests, PreparedTaskOptionsRejectContradictionsAndReuseTheCaptur
 	for (int Index = 0; Index < 3; ++Index) Preview.Tick();
 	EXPECT_EQ(Preview.GetProgress().Phase, EAssetImportPhase::Ready);
 	auto* Options = Cast<DSceneImportOptions>(Task->Options.Get()); ASSERT_NE(Options, nullptr);
-	Options->MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
+	// A file import would reject these axes and omit meshes with this selection.
+	Options->MeshSettings.UpAxis = Options->MeshSettings.ForwardAxis;
+	Options->Assets.bCreateMeshes = false;
+	Task->Filename = Fixture.Source + ".other.gltf";
 	std::string Error;
 	FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) Error += Message; });
 	FScopedFeedbackContext Scope(Feedback);
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	EXPECT_TRUE(Task->IsAsyncImportComplete()); EXPECT_TRUE(Task->GetObjects().empty());
-	EXPECT_NE(Error.find("settings changed"), std::string::npos);
-	Options->MeshSettings = FStaticMeshImportSettings::MakeDurin(); Task->bAsync = true;
-	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
+	EXPECT_NE(Error.find("another source"), std::string::npos);
+	const auto Rejected = IAssetTools::Get().ImportAssetAsync(*Task);
+	ASSERT_FALSE(Rejected);
+	EXPECT_TRUE(Rejected.error().contains("another source"));
+	Task->Filename = Fixture.Source;
+	const auto Accepted = IAssetTools::Get().ImportAssetAsync(*Task);
+	ASSERT_TRUE(Accepted) << Accepted.error();
 	EXPECT_FALSE(Task->IsAsyncImportComplete());
-	auto Execution = Task->GetImportResult();
+	const auto Execution = *Accepted;
 	ASSERT_TRUE(Execution);
+	EXPECT_EQ(Execution, Task->GetImportResult());
+	const auto Busy = IAssetTools::Get().ImportAssetAsync(*Task);
+	ASSERT_FALSE(Busy);
+	EXPECT_TRUE(Busy.error().contains("already running"));
+	EXPECT_EQ(Task->GetImportResult(), Execution);
 	const auto AcceptedPhase = Execution->GetProgress().Phase;
 	EXPECT_EQ(AcceptedPhase, EAssetImportPhase::Building);
 	EXPECT_TRUE(Preview.SetOptions({}));
@@ -1904,9 +1967,9 @@ TEST(FSceneImportTests, ConfiguredSelectionsOutlivePreviewAndHaveIndependentExec
 	ASSERT_TRUE(MeshStatus && AllStatus);
 	EXPECT_NE(MeshStatus, AllStatus);
 	int CanceledCalls = 0;
-	All->OnDone([&](const DAssetImportTask& Done) {
-		EXPECT_TRUE(Done.GetObjects().empty());
-		EXPECT_EQ(AllStatus->GetProgress().Phase, EAssetImportPhase::Completed);
+	AllStatus->OnDone([&](const FImportResult& Done) {
+		EXPECT_TRUE(Done.GetImportedObjects().empty());
+		EXPECT_EQ(Done.GetProgress().Phase, EAssetImportPhase::Completed);
 		++CanceledCalls;
 	});
 	AllStatus->Cancel();
@@ -1956,6 +2019,10 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	Imported->OnDone([&](const FImportResult& Done) {
 		EXPECT_TRUE(Done.IsDone());
 		EXPECT_TRUE(Second->IsAsyncImportComplete());
+		const auto Reentered = IAssetTools::Get().ImportAssetAsync(*Second);
+		ASSERT_FALSE(Reentered);
+		EXPECT_TRUE(Reentered.error().contains("already running"));
+		EXPECT_EQ(Second->GetImportResult(), Imported);
 		ASSERT_EQ(Done.GetImportedObjects().size(), 1u);
 		EXPECT_EQ(Done.GetImportedObjects().front(), Second->GetObjects().front());
 		++Callbacks;
@@ -1970,8 +2037,9 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	auto* Original = Imported->GetImportedObjects().front();
 
 	Second->DestinationPath += "/Retry";
-	IAssetTools::Get().ImportAssetTasks(std::array{Second.Get()});
-	const auto Retry = Second->GetImportResult();
+	const auto Resubmitted = IAssetTools::Get().ImportAssetAsync(*Second);
+	ASSERT_TRUE(Resubmitted) << Resubmitted.error();
+	const auto Retry = *Resubmitted;
 	ASSERT_TRUE(Retry);
 	ASSERT_NE(Retry, Imported);
 	ASSERT_FALSE(Retry->IsDone());
@@ -2021,8 +2089,10 @@ TEST(FSceneImportTests, EditorTickFinishesImportAfterTheHostReleasesAllHandles)
 		ASSERT_TRUE(Preview.ConfigureTask(*Task, Fixture.DestinationDirectory));
 		Task->bAsync = true;
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-		Task->OnDone([](const DAssetImportTask&) { ADD_FAILURE() << "Detached observer ran"; });
-		Task->OnDone({});
+		const auto Run = Task->GetImportResult();
+		ASSERT_TRUE(Run);
+		Run->OnDone([](const FImportResult&) { ADD_FAILURE() << "Detached observer ran"; });
+		Run->OnDone({});
 		ASSERT_FALSE(Task->IsAsyncImportComplete());
 	}
 	EXPECT_FALSE(FindResidentPackage(MeshPath));

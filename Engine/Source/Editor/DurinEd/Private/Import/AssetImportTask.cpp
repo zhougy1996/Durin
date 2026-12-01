@@ -88,7 +88,6 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		if (Task.bRunning || Task.bAdvancing) return false;
-		Task.bHasCompleted = false;
 		Task.ImportResult.reset();
 		Task.TaskRetirement.reset();
 		Task.Results.clear(); Task.ObjectView.clear(); Task.ImportedObjectPaths.clear();
@@ -96,13 +95,13 @@ namespace Durin
 		return true;
 	}
 	auto FAssetImportTaskAccess::Attach(DAssetImportTask& Task, std::shared_ptr<IAsyncAssetImportResult> AsyncResult,
-		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> Completion) -> void
+		std::function<void(const FImportResult&)> WaitForCompletion, std::function<void()> RetireSubmission) -> void
 	{
 		check(Task.bRunning && !Task.AsyncResult);
 		Task.ImportResult = AsyncResult->GetImportResult();
 		Task.AsyncResult = std::move(AsyncResult);
 		Task.ImportResult->WaitForCompletion = std::move(WaitForCompletion);
-		Task.Completion = std::move(Completion);
+		Task.RetireSubmission = std::move(RetireSubmission);
 	}
 	auto FAssetImportTaskAccess::CompleteSynchronous(DAssetImportTask& Task, const TStrongObjectPtr<DObject>& Object) -> void
 	{
@@ -119,16 +118,14 @@ namespace Durin
 		}
 		Task.bRunning = false;
 		Task.AsyncResult.reset();
-		const auto Completion = std::exchange(Task.Completion, {});
-		if (Completion) Completion();
-		Task.bHasCompleted = true;
+		const auto RetireSubmission = std::exchange(Task.RetireSubmission, {});
+		if (RetireSubmission) RetireSubmission();
 		TGuardValue Notifying(Task.bAdvancing, true);
 		if (const auto Results = Task.ImportResult)
 		{
 			if (!Results->ImportedObjects.empty()) Task.TrackResultOwnership();
 			Results->Finish();
 		}
-		Task.OnDone(std::exchange(Task.DoneCallback, {}));
 	}
 	auto FAssetImportTaskAccess::Tick(DAssetImportTask& Task, bool bBlockingWait) -> void
 	{
@@ -154,22 +151,6 @@ namespace Durin
 		checkf(!Task.bAdvancing, "Cannot retire an import provider from its own execution callback.");
 		if (Task.AsyncResult) Task.AsyncResult->Cancel();
 		(void)Task.GetObjects();
-	}
-	auto DAssetImportTask::OnDone(std::function<void(const DAssetImportTask&)> Callback) -> void
-	{
-		check(IsInGameThread());
-		if (!bHasCompleted)
-		{
-			DoneCallback = std::move(Callback);
-			return;
-		}
-		if (!Callback) return;
-		// Keep the completed run readable throughout notification.
-		TStrongObjectPtr<DAssetImportTask> Owner(this);
-		TGuardValue Notifying(bAdvancing, true);
-		try { Callback(*this); }
-		catch (const std::exception& Error) { FFeedbackContext::Get().Error(Error.what()); }
-		catch (...) { FFeedbackContext::Get().Error("Asset import completion callback threw an exception."); }
 	}
 	auto DAssetImportTask::GetObjects() const -> const std::vector<DObject*>&
 	{
