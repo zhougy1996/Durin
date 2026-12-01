@@ -155,8 +155,12 @@ After preparation succeeds the pool calls `Draw` with its output available.
 StaticMesh and Material both check asset readiness and capture validation
 snapshots. Each binds its preview asset, submits a view family, and unbinds that asset
 before returning. Material keeps the sphere mesh and clears its slot overrides.
-Pending component PSOs defer submission. The job holds their request IDs so
-collection can continue while another pool uses the same scene.
+StaticMesh temporarily binds the mesh during `PrepareDraw` so the preview scene
+can check component PSOs and proxy creation before admitting the draw. It
+releases the binding on every preparation attempt. The job retains the PSO
+request IDs across retries. Material prepares the sphere with the requested material
+on every slot and clears the overrides before returning from each preparation
+attempt. Its draw rebinds the material, submits the family and clears the overrides.
 
 Texture2D and TextureCube check their texture allocations in `PrepareDraw`
 and capture the allocation for rendering and validation. The 2D preview,

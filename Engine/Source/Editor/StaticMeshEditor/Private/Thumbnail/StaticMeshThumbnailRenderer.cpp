@@ -82,6 +82,17 @@ namespace Durin::StaticMeshEditor
 		const auto PreparedResourceRevision = StaticMesh->GetRenderResourceStatus().Revision;
 		auto& Scene = GetPreviewScene();
 		if (!Scene.IsAvailable()) return std::unexpected(Scene.GetDiagnostic());
+		auto* Actor = Scene.GetPreviewActor();
+		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
+		if (Actor && !Component)
+			Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
+				DStaticMeshComponent::StaticClass(), "StaticMeshPreview"));
+		if (!Component) return std::unexpected("The preview component is unavailable.");
+		Component->ClearMaterialOverrides();
+		Component->SetStaticMesh(StaticMesh);
+		auto Prepared = Scene.PreparePrimitive(*Component, Context);
+		Component->SetStaticMesh(nullptr);
+		if (!Prepared || !*Prepared) return Prepared;
 		Context.SetValidation([Mesh = TWeakObjectPtr<DStaticMesh>(StaticMesh), PreparedResourceRevision, Materials = std::move(PreparedMaterials)] {
 			const auto* Current = Mesh.Get();
 			if (!Current) return false;
@@ -132,14 +143,7 @@ namespace Durin::StaticMeshEditor
 		const auto& ThumbnailView = *ViewResult;
 		AActor* Actor = GetPreviewScene().GetPreviewActor();
 		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
-		if (Actor && !Component)
-			Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
-				DStaticMeshComponent::StaticClass(), "StaticMeshPreview"));
-		if (Component == nullptr)
-		{
-			return Context.Fail("The preview component is unavailable.");
-		}
-		Component->ClearMaterialOverrides();
+		if (!Component) return Context.Fail("The preview component is unavailable.");
 		Component->SetStaticMesh(StaticMesh);
 		Component->SetWorldTransform(ThumbnailView.MeshTransform);
 		const FThumbnailPreviewView View{
@@ -175,7 +179,7 @@ namespace Durin::StaticMeshEditor
 			.ClearAlpha = VisualContract.bOutputOpaque
 				? 1.0f
 				: 0.0f};
-		Context.SubmitViewFamily(GetPreviewScene(), View, *Component);
+		Context.SubmitViewFamily(GetPreviewScene(), View);
 		Component->SetStaticMesh(nullptr);
 	}
 

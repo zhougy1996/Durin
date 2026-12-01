@@ -512,19 +512,27 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	auto Renderer = MakeThumbnailRenderer<MaterialEditor::DMaterialThumbnailRenderer>();
 	FThumbnailDrawContext ContextA(Red), ContextB(Green);
 	FThumbnailRenderTarget SharedTarget(Contract.Output);
+	bool SawColdComponentWait = false;
 	auto Prepare = [&](DMaterial* Material, FThumbnailDrawContext& Context) {
 		std::expected<bool, std::string> Ready = false;
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			ProcessAsyncLoading();
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
 			Ready = Renderer->PrepareDraw(Material, Context);
+			auto* Actor = Renderer->GetPreviewScene().GetPreviewActor();
+			auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
+			if (Component && Component->GetStaticMesh())
+			{
+				EXPECT_TRUE(Component->GetOverrideMaterials().empty());
+				if (Material == Red && Ready && !*Ready) SawColdComponentWait = true;
+			}
 			return !Ready || *Ready;
 		}));
 		ASSERT_TRUE(Ready) << Ready.error();
 	};
 	auto Draw = [&](DMaterial* Material, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) {
 		FThumbnailManagerTestAccess::DrawPrepared(*Renderer, Material, Context, Output);
-		ASSERT_FALSE(FThumbnailManagerTestAccess::HasFailed(Context)) << FThumbnailManagerTestAccess::GetDiagnostic(Context);
+		ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(Context)) << FThumbnailManagerTestAccess::GetDiagnostic(Context);
 		auto* Component = Renderer->GetPreviewScene().GetPreviewActor()->FindComponentByExactClass<DStaticMeshComponent>();
 		ASSERT_NE(Component, nullptr);
 		EXPECT_NE(Component->GetStaticMesh(), nullptr);
@@ -534,8 +542,13 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 		std::expected<std::optional<FByteBuffer>, std::string> Result;
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
-			if (FThumbnailManagerTestAccess::IsWaiting(Context) || FThumbnailManagerTestAccess::Result(Context).NeedsRedraw())
+			if (FThumbnailManagerTestAccess::Result(Context).NeedsRedraw())
+			{
+				auto Ready = Renderer->PrepareDraw(Material, Context);
+				if (!Ready) { Result = std::unexpected(Ready.error()); return true; }
+				if (!*Ready) return false;
 				Draw(Material, Context, Output);
+			}
 			if (FThumbnailManagerTestAccess::HasFailed(Context)) return true;
 			Result = FThumbnailManagerTestAccess::Result(Context).PollCapture();
 			return !Result || Result->has_value();
@@ -547,7 +560,7 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	ASSERT_NO_FATAL_FAILURE(Prepare(Red, ContextA));
 	ASSERT_NO_FATAL_FAILURE(Prepare(Green, ContextB));
 	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
-	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(ContextA));
+	EXPECT_TRUE(SawColdComponentWait);
 	FByteBuffer GreenReference, RedReference;
 	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
 	ASSERT_NO_FATAL_FAILURE(Finish(Green, ContextB, SharedTarget, GreenReference));
@@ -597,6 +610,9 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	}));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_MaterialPublication"), Material));
+	auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+	ASSERT_TRUE(Recipe.Apply(*Material));
+	ASSERT_TRUE(Material->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), FVector3(1, 0.01, 0.01)));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -617,19 +633,27 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 		return Load->IsComplete();
 	}));
 	ASSERT_FALSE(Material->GetAcceptedCompiledProgram());
-	EXPECT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
+	for (int Frame = 0; Frame < 3; ++Frame)
+	{
+		EXPECT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
+		Engine.Tick(1.0f / 60.0f, false);
+		Tests::BeginThumbnailTestFrame();
+		FlushRenderingCommands();
+		EXPECT_FALSE(Material->GetAcceptedCompiledProgram());
+	}
 	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context));
 	EXPECT_TRUE(FThumbnailManagerTestAccess::GetDiagnostic(*Context).empty());
 
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
+	ASSERT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Ready = Extension.PrepareDraw(Mesh, *Context);
 		return !Ready || *Ready;
 	}));
 	ASSERT_TRUE(Ready) << Ready.error();
-	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
 	FThumbnailRenderTarget Preview(Contract.Output);
 	auto Draw = [&] {
 		FThumbnailManagerTestAccess::DrawPrepared(Extension, Mesh, *Context, Preview);
@@ -638,12 +662,20 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 		if (Component) EXPECT_EQ(Component->GetStaticMesh(), nullptr);
 	};
 	Draw();
-	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context)) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
+	ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(*Context)) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
 	std::expected<std::optional<FByteBuffer>, std::string> Capture;
+	int FamilyRedraws = 0;
 	auto Finish = [&] {
 		return WaitForResourcePublication([&] {
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
-			if (FThumbnailManagerTestAccess::IsWaiting(*Context) || FThumbnailManagerTestAccess::Result(*Context).NeedsRedraw()) Draw();
+			if (FThumbnailManagerTestAccess::Result(*Context).NeedsRedraw())
+			{
+				Ready = Extension.PrepareDraw(Mesh, *Context);
+				if (!Ready) return true;
+				if (!*Ready) return false;
+				++FamilyRedraws;
+				Draw();
+			}
 			if (FThumbnailManagerTestAccess::HasFailed(*Context)) return true;
 			Capture = FThumbnailManagerTestAccess::Result(*Context).PollCapture();
 			return !Capture || Capture->has_value();
@@ -652,11 +684,13 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(Finish()) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
 	ASSERT_TRUE(Capture && *Capture);
 	EXPECT_EQ((**Capture).size(), Contract.Output.Width * Contract.Output.Height * 4u);
+	RecordProperty("ColdFamilyRedraws", FamilyRedraws);
 	const auto ColdPixels = **Capture;
-	bool bHasMesh = false;
+	size_t RedMeshPixels = 0;
 	for (size_t Alpha = 3; Alpha < ColdPixels.size(); Alpha += 4)
-		bHasMesh |= ColdPixels[Alpha] == std::byte{255};
-	EXPECT_TRUE(bHasMesh);
+		if (ColdPixels[Alpha] == std::byte{255} && ColdPixels[Alpha - 3] > ColdPixels[Alpha - 2]
+			&& ColdPixels[Alpha - 3] > ColdPixels[Alpha - 1]) ++RedMeshPixels;
+	EXPECT_GT(RedMeshPixels, 0u);
 	FShaderCompilingManager::Get().FinishAllCompilation();
 	FlushRenderingCommands();
 	const auto Before = GetShaderBuildStats();

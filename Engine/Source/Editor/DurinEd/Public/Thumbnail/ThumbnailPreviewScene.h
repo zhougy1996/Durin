@@ -8,6 +8,8 @@ namespace Durin
 	class DWorld;
 	class AActor;
 	class FSceneInterface;
+	class FThumbnailDrawContext;
+	class DPrimitiveComponent;
 
 	// Renderer-owned native scene. Fixtures persist; each draw releases its asset bindings.
 	class FThumbnailPreviewScene final
@@ -21,6 +23,7 @@ namespace Durin
 		DURINED_API auto GetDiagnostic() const -> std::string;
 		DURINED_API auto GetWorld() -> DWorld*;
 		DURINED_API auto GetPreviewActor() -> AActor*;
+		DURINED_API auto PreparePrimitive(DPrimitiveComponent& Primitive, FThumbnailDrawContext& Context) -> std::expected<bool, std::string>;
 	private:
 		friend class FThumbnailRenderTarget;
 		DURINED_API auto GetRenderScene() -> FSceneInterface*;

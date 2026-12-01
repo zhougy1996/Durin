@@ -1,4 +1,6 @@
 #include "Thumbnail/ThumbnailPreviewScene.h"
+#include "Thumbnail/ThumbnailDrawContext.h"
+#include "Components/PrimitiveComponent.h"
 #include "Actors/SkyLightActor.h"
 #include "Asset/Load.h"
 #include "Components/SkyLightComponent.h"
@@ -102,6 +104,22 @@ namespace Durin
 	auto FThumbnailPreviewScene::GetWorld() -> DWorld*
 	{
 		return IsAvailable() ? Impl->PreviewScene->GetWorld() : nullptr;
+	}
+	auto FThumbnailPreviewScene::PreparePrimitive(DPrimitiveComponent& Primitive, FThumbnailDrawContext& Context) -> std::expected<bool, std::string>
+	{
+		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
+		const auto& Data = Primitive.GetPSOPrecacheComponentData();
+		const auto Requests = Data.GetMaterialPSOPrecacheRequestIDs();
+		// Keep this job's PSOs alive when the shared preview component is unbound.
+		Context.ComponentPSOs.assign(Requests.begin(), Requests.end());
+		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())
+		{
+			if (Pending) return false;
+			const auto& Error = Primitive.GetPSOPrecacheDiagnostic();
+			return std::unexpected(Error.empty() ? "Thumbnail component PSO preparation failed." : Error);
+		}
+		DPrimitiveComponent::ProcessPSOPrecacheRequests(GetWorld());
+		return Primitive.HasSceneProxy();
 	}
 	auto FThumbnailPreviewScene::GetRenderScene() -> FSceneInterface*
 	{

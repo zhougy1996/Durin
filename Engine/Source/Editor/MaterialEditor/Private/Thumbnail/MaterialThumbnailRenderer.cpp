@@ -22,6 +22,12 @@ namespace Durin::MaterialEditor
 	{
 		constexpr float MaterialThumbnailSphereScale = 1.65f;
 
+		void BindPreviewMaterial(DStaticMeshComponent& Component, DMaterialInterface* Material)
+		{
+			for (uint32 Slot = 0; Slot < Component.GetNumMaterials(); ++Slot)
+				Component.SetMaterial(Slot, Material);
+		}
+
 		auto MakeMaterialPreviewView() -> FThumbnailPreviewView
 		{
 			const FThumbnailVisualContract Contract;
@@ -117,6 +123,20 @@ namespace Durin::MaterialEditor
 		const auto PreparedSphereResourceRevision = Sphere->GetRenderResourceStatus().Revision;
 		auto& Scene = GetPreviewScene();
 		if (!Scene.IsAvailable()) return std::unexpected(Scene.GetDiagnostic());
+		auto* Actor = Scene.GetPreviewActor();
+		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
+		if (Actor && !Component)
+			Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
+				DStaticMeshComponent::StaticClass(), "MaterialPreview"));
+		if (!Component) return std::unexpected("The rendered-thumbnail material preview is unavailable.");
+		Component->SetStaticMesh(Sphere);
+		FTransform Transform;
+		Transform.Scale3D = FVector3(MaterialThumbnailSphereScale);
+		Component->SetWorldTransform(Transform);
+		BindPreviewMaterial(*Component, Material);
+		auto Prepared = Scene.PreparePrimitive(*Component, Context);
+		Component->ClearMaterialOverrides();
+		if (!Prepared || !*Prepared) return Prepared;
 		Context.SetValidation([Material = TWeakObjectPtr<DMaterialInterface>(Material),
 			Sphere = TWeakObjectPtr<DStaticMesh>(Sphere), PreparedMaterialSnapshot,
 			PreparedSphereResourceRevision] {
@@ -133,23 +153,12 @@ namespace Durin::MaterialEditor
 	auto DMaterialThumbnailRenderer::Draw(DObject* Object, FThumbnailDrawContext& Context) -> void
 	{
 		auto* Material = Cast<DMaterialInterface>(Object);
-		auto* Sphere = Cast<DStaticMesh>(SphereLoad->GetLoadedAsset());
-		AActor* Actor = GetPreviewScene().GetPreviewActor();
+		auto& Scene = GetPreviewScene();
+		auto* Actor = Scene.GetPreviewActor();
 		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
-		if (Actor && !Component)
-			Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
-				DStaticMeshComponent::StaticClass(), "MaterialPreview"));
-		if (Component == nullptr)
-		{
-			return Context.Fail("The rendered-thumbnail material preview is unavailable.");
-		}
-		Component->SetStaticMesh(Sphere);
-		for (uint32 SlotIndex = 0; SlotIndex < Component->GetNumMaterials(); ++SlotIndex)
-			Component->SetMaterial(SlotIndex, Material);
-		FTransform Transform;
-		Transform.Scale3D = FVector3(MaterialThumbnailSphereScale);
-		Component->SetWorldTransform(Transform);
-		Context.SubmitViewFamily(GetPreviewScene(), MakeMaterialPreviewView(), *Component);
+		if (!Component) return Context.Fail("The rendered-thumbnail material preview is unavailable.");
+		BindPreviewMaterial(*Component, Material);
+		Context.SubmitViewFamily(Scene, MakeMaterialPreviewView());
 		Component->ClearMaterialOverrides();
 	}
 

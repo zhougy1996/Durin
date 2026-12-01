@@ -8,6 +8,7 @@ namespace Durin
 {
 	class DObject;
 	class FThumbnailPreviewScene;
+	class FMaterialPSOPrecacheRequestID;
 	class FAssetThumbnailPool;
 	struct FThumbnailManagerTestAccess;
 
@@ -22,11 +23,12 @@ namespace Durin
 		FThumbnailDrawContext& operator=(const FThumbnailDrawContext&) = delete;
 		DURINED_API auto Fail(std::string Diagnostic) -> void;
 		DURINED_API auto SetValidation(std::function<bool()> Validator) -> void;
-		// Submit while the primitive is bound. Pending proxy/PSO work defers this attempt.
-		DURINED_API auto SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View, class DPrimitiveComponent& Primitive) -> void;
+		DURINED_API auto SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) -> void;
 		DURINED_API auto SubmitImage(FThumbnailImageRenderer Renderer) -> void;
 	private:
 		friend class FAssetThumbnailPool;
+		friend class FThumbnailPreviewScene;
+		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		friend struct FThumbnailManagerTestAccess;
 		DURINED_API auto DrawPrepared(class DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void;
 		enum class EState : uint8 { Waiting, Drawing, Ready, Failed };

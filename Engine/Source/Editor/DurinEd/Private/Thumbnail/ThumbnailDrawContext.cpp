@@ -2,7 +2,7 @@
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "DObject/Object.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
-#include "Components/PrimitiveComponent.h"
+#include "PSOPrecacheMaterial.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
@@ -13,7 +13,6 @@ namespace Durin
 	{
 		TWeakObjectPtr<DObject> Object;
 		FThumbnailRenderTarget* DrawOutput = nullptr;
-		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		std::function<bool()> Validator;
 	};
 	FThumbnailDrawContext::FThumbnailDrawContext(DObject* Object) : Impl(std::make_unique<FImpl>())
@@ -45,28 +44,9 @@ namespace Durin
 			return std::unexpected("The thumbnail resources changed while rendering.");
 		return {};
 	}
-	auto FThumbnailDrawContext::SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View, DPrimitiveComponent& Primitive) -> void
+	auto FThumbnailDrawContext::SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View) -> void
 	{
 		if (!Impl->DrawOutput) return Fail("The thumbnail draw has no output.");
-		// Retain this mesh's requests when unbinding drops the component's observers.
-		// Its next binding reattaches to the same material PSO work.
-		const auto& Data = Primitive.GetPSOPrecacheComponentData();
-		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
-		const auto Requests = Data.GetMaterialPSOPrecacheRequestIDs();
-		Impl->ComponentPSOs.assign(Requests.begin(), Requests.end());
-		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())
-		{
-			if (!Pending) return Fail(Primitive.GetPSOPrecacheDiagnostic().empty()
-				? "Thumbnail component PSO preparation failed." : Primitive.GetPSOPrecacheDiagnostic());
-			Status = EState::Waiting;
-			return;
-		}
-		DPrimitiveComponent::ProcessPSOPrecacheRequests(Scene.GetWorld());
-		if (!Primitive.HasSceneProxy())
-		{
-			Status = EState::Waiting;
-			return;
-		}
 		auto Submitted = Impl->DrawOutput->SubmitViewFamily(Scene, View);
 		if (!Submitted) return Fail(Submitted.error());
 		Result = std::move(*Submitted);
