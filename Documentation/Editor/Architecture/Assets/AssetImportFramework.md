@@ -342,8 +342,8 @@ the prepared snapshot to task options; it does not execute an import. Contradict
 mesh/selection settings on an attached snapshot reject and require refreshed
 preview configuration rather than silently ignoring the new settings. Each configured task retains its source selection independently of later preview edits or destruction. Submission captures its destination and material options. The registered
 adapter reads the snapshot and revalidates output policy before building.
-Product construction uses the captured bytes and hashes. Preparing a fresh preview captures later source edits. Publication rejects destination occupancy and mapped-material revision changes
-rather than accepting a different occupant. Existing standalone ownership,
+Product construction uses the captured bytes and hashes. Preparing a fresh preview captures later source edits. Publication rechecks destination occupancy.
+`UseExisting` accepts edits to the selected material while its mapped path still resolves to the same object. Existing standalone ownership,
 compilation and ordinary package save boundaries remain in force.
 
 Output summaries report `Unexecuted`, `Imported`, `Preserved` or `Failed` state in

@@ -399,9 +399,62 @@ TEST(FSceneImportTests, ExistingMaterialMappingPublishesOnlyMeshAndPreservesMapp
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	ASSERT_NE(Material->GetMaterialContentRevision(), Revision);
 	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Completed));
-	EXPECT_FALSE(Pending.GetReport());
-	EXPECT_TRUE(Pending.GetReport().ImportedPackages.empty());
-	EXPECT_TRUE(Pending.GetReport().Message.contains(Row->AssetPath.ToString()));
+	const auto& Report = Pending.GetReport();
+	ASSERT_TRUE(Report) << Report.Message;
+	ASSERT_EQ(Report.ImportedPackages.size(), 1u);
+	const auto ImportedMesh = std::ranges::find(Report.Outputs, std::string("StaticMesh"), &FImportOutputSummary::Role);
+	ASSERT_NE(ImportedMesh, Report.Outputs.end());
+	auto* EditedMesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(ImportedMesh->AssetPath));
+	ASSERT_NE(EditedMesh, nullptr);
+	ASSERT_FALSE(EditedMesh->GetMaterialSlots().empty());
+	EXPECT_EQ(EditedMesh->GetMaterialSlots()[0].DefaultMaterial.Get(), Material);
+	EXPECT_EQ(Material->GetStaticProperties().BlendMode, EMaterialBlendMode::Masked);
+}
+
+TEST(FSceneImportTests, UseExistingRejectsReplacementAtMappedPathBeforePublishingMesh)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("MappedMaterialReplacement");
+	auto* Package = CreatePackage(MakeAssetPath("/SceneImportTests/ReplaceableMaterial"));
+	ASSERT_NE(Package, nullptr);
+	const FName Name("ReplaceableMaterial");
+	const auto Flags = EObjectFlags::Public | EObjectFlags::Standalone;
+	auto* Original = NewObject<DMaterial>(Package, Name, Flags);
+	ASSERT_NE(Original, nullptr);
+	const FSceneMaterialImportOptions Options{.Default = {.Mode = ESceneMaterialImportMode::UseExisting,
+		.ExistingMaterialPath = Original->GetObjectPath()}};
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin());
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory, Options);
+	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+	const auto Mesh = std::ranges::find(Preview.Outputs, std::string("StaticMesh"), &FImportOutputSummary::Role);
+	ASSERT_NE(Mesh, Preview.Outputs.end());
+	const auto Mapping = std::ranges::find(Preview.Outputs, EImportOutputDisposition::Preserve, &FImportOutputSummary::Disposition);
+	ASSERT_NE(Mapping, Preview.Outputs.end());
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, Options));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Compiling));
+
+	ASSERT_TRUE(Original->Rename(FName("PreviousMaterial")));
+	auto* Replacement = NewObject<DMaterial>(Package, Name, Flags);
+	ASSERT_NE(Replacement, nullptr);
+	ASSERT_NE(Replacement, Original);
+	ASSERT_EQ(Replacement->GetObjectPath(), Options.Default.ExistingMaterialPath);
+	ASSERT_EQ(Package->FindTopLevelAsset(Name), Replacement);
+
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	EXPECT_FALSE(Report);
+	const auto Conflict = std::ranges::find_if(Report.Diagnostics, [&](const FImportDiagnostic& Diagnostic) {
+		return Diagnostic.Severity == EImportDiagnosticSeverity::Error && Diagnostic.Category == EImportDiagnosticCategory::Collision
+			&& Diagnostic.OutputIdentity == Mapping->StableIdentity;
+	});
+	ASSERT_NE(Conflict, Report.Diagnostics.end());
+	EXPECT_TRUE(Conflict->Message.contains(Mapping->AssetPath.ToString()));
+	EXPECT_TRUE(Report.ImportedPackages.empty());
+	EXPECT_FALSE(FindResidentPackage(Mesh->AssetPath));
+	EXPECT_EQ(Package->FindTopLevelAsset(Name), Replacement);
 }
 
 TEST(FSceneImportTests, PreviewAndExecutionRejectDestinationChanges)
@@ -1290,10 +1343,22 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndRejectIncompati
 		for (const auto& Expression : Parent->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
 		return Parent->SetMaterialExpressions(Expressions, Outputs);
 	};
+	const auto PendingPath = MakeAssetPath("/SceneImportTests/ParentEditedDuringImport");
+	FSceneTaskHarness Pending(Fixture.Source, PendingPath, FStaticMeshImportSettings::MakeDurin(),
+		{.MeshMode = EAssetImportMeshMode::Combined});
+	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Ready));
+	ASSERT_TRUE(Pending.BeginImport(PendingPath, Options));
+	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Preparing));
 	auto Changed = Original;
 	Changed.Get(EMaterialProperty::MP_AmbientOcclusion).SetConstant({.3f});
 	const auto ExpectedBindings = CaptureMaterialOutputBindings(Changed);
 	ASSERT_TRUE(ApplyOutputs(Changed));
+	ASSERT_TRUE(AdvanceSceneSession(Pending, EAssetImportPhase::Completed));
+	const auto& PendingReport = Pending.GetReport();
+	EXPECT_FALSE(PendingReport);
+	EXPECT_TRUE(PendingReport.Message.contains("graph")) << PendingReport.Message;
+	EXPECT_TRUE(PendingReport.ImportedPackages.empty());
+	for (const auto& Output : PendingReport.Outputs) EXPECT_FALSE(FindResidentPackage(Output.AssetPath));
 	auto Rejected = ImportSceneForTest(Fixture.Source, MakeAssetPath("/SceneImportTests/Rejected"),
 		FStaticMeshImportSettings::MakeDurin(),
 		{.MeshMode = EAssetImportMeshMode::Combined}, Options, {}, {});

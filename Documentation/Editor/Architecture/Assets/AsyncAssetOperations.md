@@ -63,7 +63,7 @@ owner-side reap. It does not finish pending compilation from normal UI ticks.
 Candidate preparation advances one output per tick. The first pass creates or reuses each candidate. The second pass follows the same order to bind dependencies and validate the private outputs. Both passes report the current output path and its zero-based index. Subsequent owner-thread stages wait for material compilation, acquire and retire the publication transaction, await each requested package save, and release candidates before delivering the report and objects.
 
 Independent scene tasks may prepare private candidates concurrently. After compilation,
-the game thread rechecks target occupancy and mapped material identity and revision,
+the game thread rechecks target occupancy and mapped material identity,
 then admits and commits the complete graph without yielding. If another graph
 transaction is active, an editor-driven task waits for retirement or cancellation
 and rechecks destinations and mapped materials before retrying. An explicit blocking

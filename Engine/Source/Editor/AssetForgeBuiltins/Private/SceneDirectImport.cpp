@@ -421,13 +421,7 @@ auto FPreparedSceneImport::ResolveOutputs(FAssetImportReport& Result,
 	{
 		auto Descriptor = std::ranges::find(Data.Outputs, Summary.StableIdentity, &FSceneOutputData::StableIdentity);
 		std::string Error;
-		if (Descriptor->bExistingMaterialMapping)
-		{
-			auto* Material = Descriptor->PreservedMaterial.Get();
-			Descriptor->PreviousRevision = Material->GetMaterialContentRevision();
-			Descriptor->MappedName = Material->GetFName().ToString();
-			continue;
-		}
+		if (Descriptor->bExistingMaterialMapping) continue;
 		const auto Destination = InspectAssetDestination(Summary.AssetPath.ToString());
 		if (!Destination) Error = FormatAssetDestinationValidation(Destination);
 		if (!Destinations.insert(Summary.AssetPath.ToString()).second) Error = "Two outputs resolve to the same destination.";
@@ -736,8 +730,17 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		                                        &FImportedMaterial::SourceMaterialIndex);
 		const auto Roles = MakeSceneSurfaceRoles(Data, Descriptor);
 		auto Recipe = MakeImportedSurfaceRecipe(Roles);
+		auto* Parent = Descriptor.Parent.Get();
+		bool bStandardPBRParent = false;
+		if (Descriptor.Kind == ESceneOutputKind::MaterialInstance && Parent)
+		{
+			Error = ValidateSceneInstanceParent(*Parent, Recipe.Graph, bStandardPBRParent);
+			if (!Error.empty())
+				return Fail(EImportDiagnosticCategory::ValidationFailure, "scene-dependency-binding",
+					std::move(Error), Descriptor.StableIdentity);
+		}
 		const auto StandardDefinitions = GetPBRMaterialParameterDefinitions();
-		if (Descriptor.bStandardPBRParent)
+		if (bStandardPBRParent)
 		{
 			Recipe.Owners.clear();
 			for (uint32 Role = 0; Role < Roles.size(); ++Role)
@@ -754,7 +757,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 		}
 		auto *Standard = Descriptor.Kind == ESceneOutputKind::Material
 		                     ? Cast<DMaterial>(Output.Candidate)
-		                     : Descriptor.Parent.Get();
+		                     : Parent;
 		if (Descriptor.Kind == ESceneOutputKind::Material && Standard)
 		{
 			std::unordered_map<FGuid, FGuid> ParameterIds;
@@ -817,11 +820,11 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			const auto *Sample = Role.Sample ? &*Role.Sample : nullptr;
 			// The full template reads opacity from alpha, while compact imports use
 			// the derived red-channel mask. Alpha is unaffected by the source's sRGB view.
-			if (Descriptor.bStandardPBRParent && Owner.Role == EMaterialProperty::MP_Opacity &&
+			if (bStandardPBRParent && Owner.Role == EMaterialProperty::MP_Opacity &&
 			    Sample)
 				Sample = &*Roles[0].Sample;
 			FMaterialParameterValue Value;
-			if (Descriptor.bStandardPBRParent && Owner.Kind != Kind::Value && !Sample)
+			if (bStandardPBRParent && Owner.Kind != Kind::Value && !Sample)
 				Value = StandardDefinition->Value;
 			else if (Owner.Kind == Kind::Texture)
 			{
@@ -835,7 +838,7 @@ auto FSceneImportState::BindOutputDependencies(FPreparedSceneOutput& Output) -> 
 			{
 				const auto Literal =
 				    Owner.Kind == Kind::Value
-				        ? (Descriptor.bStandardPBRParent &&
+				        ? (bStandardPBRParent &&
 				                   Owner.Role == EMaterialProperty::MP_EmissiveColor && Sample
 				               ? FMaterialProgramLiteral{}
 				               : Role.Value)
@@ -958,8 +961,7 @@ auto FSceneImportState::Publish() -> void
 		{
 			auto* Package = FindResidentPackage(Output.AssetPath);
 			auto* Material = Descriptor.PreservedMaterial.Get();
-			if (!Material || !Package || Package->FindTopLevelAsset(FName(Descriptor.MappedName)) != Material
-				|| Material->GetMaterialContentRevision() != Descriptor.PreviousRevision)
+			if (!Material || !Package || Package->FindTopLevelAsset(FName(Descriptor.MappedName)) != Material)
 				return Fail(EImportDiagnosticCategory::Collision, "asset-mapping",
 					std::format("Mapped material changed after preflight: {}", Output.AssetPath.ToString()),
 					Descriptor.StableIdentity);

@@ -64,6 +64,7 @@ namespace Durin::AssetForge::Builtins
 					return "Select a packaged existing material or material instance.";
 				Output.bExistingMaterialMapping = true;
 				Output.PreservedMaterial = TStrongObjectPtr<DMaterialInterface>(Material);
+				Output.MappedName = Material->GetFName().ToString();
 				Output.Kind = Cast<DMaterialInstance>(Material) ? ESceneOutputKind::MaterialInstance : ESceneOutputKind::Material;
 				Output.TextureBindings.clear();
 				Output.Dependencies.clear();
@@ -90,12 +91,17 @@ namespace Durin::AssetForge::Builtins
 			if (!Output.Parent.Get()) return "Select an existing parent Material to create instances.";
 			if (std::ranges::contains(Outputs, Output.Parent->GetPackage()->GetPackagePathIdentity(), &FImportOutputSummary::AssetPath))
 				return "The selected parent is an output of this import. Select a parent outside the output set.";
-			auto Standard = MakePBRSurfaceMaterialMRExpressions();
-			Output.bStandardPBRParent = CheckParent(*Output.Parent, Standard).empty();
-			if (Output.bStandardPBRParent) return {};
 			auto Recipe = MakeImportedSurfaceRecipe(MakeSceneSurfaceRoles(Plan, Output));
-			return CheckParent(*Output.Parent, Recipe.Graph);
+			return ValidateSceneInstanceParent(*Output.Parent, Recipe.Graph, Output.bStandardPBRParent);
 		}
+	}
+
+	auto ValidateSceneInstanceParent(DMaterial& Parent, FMaterialExpressionRecipe& ImportedGraph, bool& bStandardPBRParent) -> std::string
+	{
+		auto Standard = MakePBRSurfaceMaterialMRExpressions();
+		bStandardPBRParent = CheckParent(Parent, Standard).empty();
+		if (bStandardPBRParent) return {};
+		return CheckParent(Parent, ImportedGraph);
 	}
 
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
