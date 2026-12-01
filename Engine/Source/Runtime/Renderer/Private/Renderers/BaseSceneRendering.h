@@ -93,7 +93,7 @@ namespace Durin
 		std::optional<FRDGTextureHandle> DefaultWhite;
 		std::optional<FRDGTextureHandle> DefaultShadowArray;
 		FSceneEnvironmentInputs Environment;
-		const FSceneFeatureDecision& DeferredFeature;
+		bool bDeferredSceneColor;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;
 	};
 

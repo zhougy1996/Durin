@@ -41,7 +41,6 @@ namespace Durin
 		FRDGTextureHandle SceneDepth;
 		FRHITexture* OutputTarget;
 		bool bFamilyOutput = false;
-		const FSceneFeatureDecision& Feature;
 		bool bPresentOutput;
 	};
 

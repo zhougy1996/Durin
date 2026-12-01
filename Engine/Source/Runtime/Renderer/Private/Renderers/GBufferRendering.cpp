@@ -144,9 +144,7 @@ namespace Durin
 		}
 
 		const bool bWantsIsolatedDeferred =
-			Inputs.DeferredFeature.HasPurpose(ESceneFeaturePurpose::Debug)
-			|| Inputs.DeferredFeature.HasPurpose(
-				ESceneFeaturePurpose::Qualification);
+			Inputs.bIsolatedDeferred;
 		const auto& Bindings = Inputs.GBuffer.value();
 		const auto& GBuffer = Bindings.Textures;
 		const auto GBufferCompletion = Graph.CreateValue<FGBufferPassResult>(

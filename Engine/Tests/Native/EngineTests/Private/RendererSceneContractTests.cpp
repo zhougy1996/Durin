@@ -504,15 +504,26 @@ TEST(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComp
 	EXPECT_EQ(Compute->Members.back().Use, Durin::ERDGUse::Write);
 }
 
-TEST(FRendererSceneContractTests, SceneFeaturePlanOwnsPurposesAndExactRoutes)
+TEST(FRendererSceneContractTests, SceneFeaturePlanKeepsBothDeferredOutputsAndExactRoutes)
 {
 	Durin::FSceneFrameFeaturePlan Plan;
 	EXPECT_FALSE(Plan.RequiresDeferredInputs());
-	Plan.Deferred.Purposes = Durin::ESceneFeaturePurpose::Production
-		| Durin::ESceneFeaturePurpose::Debug;
-	EXPECT_TRUE(Plan.RequiresProductionDeferred());
-	EXPECT_TRUE(Plan.RequiresIsolatedDeferred());
-	EXPECT_TRUE(Plan.RequiresDeferredInputs());
+	Durin::FSceneView View;
+	View.Settings.Mode.RasterMode = Durin::ERasterMode::Solid;
+	Durin::FSceneViewRenderOptions Options;
+	for (const bool bLit : {false, true})
+	{
+		View.Settings.Mode.RenderMode = bLit ? Durin::ERenderMode::Lit : Durin::ERenderMode::Unlit;
+		for (const bool bDebug : {false, true})
+		{
+			Options.DeferredDirectionalDebugMode = bDebug ? Durin::EDeferredDirectionalDebugMode::Final
+				: Durin::EDeferredDirectionalDebugMode::Disabled;
+			Plan.Deferred = Durin::BuildSceneViewRequirements(View, Options, {}).Deferred;
+			EXPECT_EQ(Plan.Deferred.bSceneColor, bLit);
+			EXPECT_EQ(Plan.Deferred.bIsolated, bDebug);
+			EXPECT_EQ(Plan.RequiresDeferredInputs(), bLit || bDebug);
+		}
+	}
 	Plan.ContactVisibility.Decision.Route =
 		Durin::FContactShadowVisibilityRenderer::ERoute::Fragment;
 	Plan.CloudShadow.Decision.Route =

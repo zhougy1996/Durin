@@ -54,8 +54,7 @@ namespace Durin
 				const FDeferredDirectionalLightingRenderer::FRenderParameters&,
 				const FSceneViewRenderOptions&,
 				uint32,
-				uint32,
-				bool
+				uint32
 			)
 				-> FIsolatedDeferredPassResult;
 		};
@@ -75,14 +74,7 @@ namespace Durin
 			Inputs.DirectionalShadowRenderer.GetTexture_RenderThread();
 		auto* EnvironmentSampler = Inputs.Environment.Sampler;
 		const auto [Width, Height] = Inputs.Extent;
-		const bool bWantsIsolatedDeferred =
-			Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Debug)
-			|| Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Qualification);
-		const bool bWantsDeferredInputs = Inputs.Feature.IsEnabled()
-										  || Inputs.AmbientOcclusionFeature.IsEnabled();
-		const bool bWantsProductionDeferred =
-			Inputs.Feature.HasPurpose(ESceneFeaturePurpose::Production);
-		const bool bIsolated = bWantsIsolatedDeferred;
+		const bool bIsolated = Inputs.Outputs.bIsolated;
 		const auto AmbientOcclusionQuality = Inputs.AmbientOcclusion.Quality;
 		std::optional<FRDGTextureHandle> IsolatedDeferred;
 		std::optional<TRDGValueHandle<FIsolatedDeferredPassResult>> DeferredDirectionalLightingCompletion;
@@ -165,7 +157,7 @@ namespace Durin
 			.EnvironmentSampler = EnvironmentSampler,
 			.DirectionalShadowSampler = Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(),
 			.AmbientOcclusionQuality = AmbientOcclusionQuality,
-			.bProduction = bWantsProductionDeferred
+			.bProduction = Inputs.Outputs.bSceneColor
 		};
 		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->ModelData)
 			Parameters->Inputs.Resources.ModelData = FRDGTextureParameter{*Inputs.GBuffer.Textures->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
@@ -173,11 +165,11 @@ namespace Durin
 		if (bIsolated) Parameters->Inputs.Resources.BasePassColor = FRDGTextureParameter{Inputs.GBuffer.BasePassColor,{ERHITextureAspect::Color,0,1,0,1}};
 		if (!bIsolated)
 			return {.Inputs = ProductionInputs, .Policy = Policy};
-		(void)Graph.AddPass(DeferredDirectionalLightingPassName, ERDGPassType::Graphics, std::move(Parameters), [Recorder, RecordView = &RecordView, &Options, Width, Height, bWantsDeferredInputs, bWantsIsolatedDeferred, Policy](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
+		(void)Graph.AddPass(DeferredDirectionalLightingPassName, ERDGPassType::Graphics, std::move(Parameters), [Recorder, RecordView = &RecordView, &Options, Width, Height, Policy](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
 			auto& DeferredResult = Resolver.WriteValue(PassParameters.Completion);
 			auto IsolatedPolicy = Policy;
 			IsolatedPolicy.bProduction = false;
-			const auto DeferredParameters = bWantsDeferredInputs ? ResolveDeferredLightingParameters(Resolver, PassParameters.Inputs, IsolatedPolicy, *RecordView, Options, Recorder.ResolvedSceneResources.Lighting.UniformBuffer) : std::nullopt;
+			const auto DeferredParameters = ResolveDeferredLightingParameters(Resolver, PassParameters.Inputs, IsolatedPolicy, *RecordView, Options, Recorder.ResolvedSceneResources.Lighting.UniformBuffer);
 			if (DeferredParameters)
 			{
 				std::optional<FDeferredDirectionalLightingRenderer::FTargets>
@@ -186,11 +178,10 @@ namespace Durin
 					IsolatedTargets = {.Color = Resolver.GetColorAttachment(PassParameters.IsolatedDeferredOutput).Texture};
 				DeferredResult = Recorder.RenderIsolatedDeferred_RenderThread(
 					Commands, IsolatedTargets ? &*IsolatedTargets : nullptr,
-					*DeferredParameters, Options, Width, Height,
-					bWantsIsolatedDeferred
+					*DeferredParameters, Options, Width, Height
 				);
 			}
-			else if (bWantsIsolatedDeferred)
+			else
 			{
 				++Recorder.Telemetry.View.Deferred.DeferredDirectionalUnavailableViews;
 			}
@@ -339,58 +330,54 @@ namespace Durin
 		const FDeferredDirectionalLightingRenderer::FRenderParameters& DeferredParameters,
 		const FSceneViewRenderOptions& Options,
 		uint32 Width,
-		uint32 Height,
-		bool bWantsIsolatedDeferred
+		uint32 Height
 	) -> FIsolatedDeferredPassResult
 	{
 		FIsolatedDeferredPassResult Result;
-		if (bWantsIsolatedDeferred)
+		if (Targets == nullptr)
+			++Telemetry.View.Deferred.DeferredDirectionalUnavailableViews;
+		else
 		{
-			if (Targets == nullptr)
-				++Telemetry.View.Deferred.DeferredDirectionalUnavailableViews;
+			auto Parameters = DeferredParameters;
+			Parameters.GroundTruthAmbientOcclusionDebugMode =
+				static_cast<uint32>(
+					Options.GroundTruthAmbientOcclusionDebugMode
+				);
+			const FDeferredDirectionalTimingQuerySink DeferredTimingSink =
+				GetDeferredDirectionalTimingQuerySink();
+			TScopedRendererGPUTimingQuery DeferredTiming(
+				CommandList, DeferredTimingSink
+			);
+			const bool bRendered =
+				DeferredDirectionalLightingRenderer.Render_RenderThread(
+					CommandList, *Targets, Parameters
+				);
+			DeferredTiming.End();
+			if (bRendered)
+			{
+				++Telemetry.View.Deferred.DeferredDirectionalEnabledViews;
+				Telemetry.View.Deferred.DeferredDirectionalOutputBytes =
+					FDeferredDirectionalLightingRenderer::
+						CalculateTargetBytes(Width, Height);
+				if (Options.DeferredDirectionalDebugMode
+					!= EDeferredDirectionalDebugMode::Disabled)
+				{
+					++Telemetry.View.Deferred.DeferredDirectionalDebugViews;
+				}
+				DeferredTiming.Commit();
+				const FDeferredDirectionalCaptureSink CaptureSink =
+					GetDeferredDirectionalCaptureSink();
+				if (CaptureSink != nullptr)
+					CaptureSink(CommandList, Targets->Color);
+				if (Options.GroundTruthAmbientOcclusionDebugMode
+					!= EGroundTruthAmbientOcclusionDebugMode::Disabled)
+				{
+					Result.bOutputValid = true;
+				}
+			}
 			else
 			{
-				auto Parameters = DeferredParameters;
-				Parameters.GroundTruthAmbientOcclusionDebugMode =
-					static_cast<uint32>(
-						Options.GroundTruthAmbientOcclusionDebugMode
-					);
-				const FDeferredDirectionalTimingQuerySink DeferredTimingSink =
-					GetDeferredDirectionalTimingQuerySink();
-				TScopedRendererGPUTimingQuery DeferredTiming(
-					CommandList, DeferredTimingSink
-				);
-				const bool bRendered =
-					DeferredDirectionalLightingRenderer.Render_RenderThread(
-						CommandList, *Targets, Parameters
-					);
-				DeferredTiming.End();
-				if (bRendered)
-				{
-					++Telemetry.View.Deferred.DeferredDirectionalEnabledViews;
-					Telemetry.View.Deferred.DeferredDirectionalOutputBytes =
-						FDeferredDirectionalLightingRenderer::
-							CalculateTargetBytes(Width, Height);
-					if (Options.DeferredDirectionalDebugMode
-						!= EDeferredDirectionalDebugMode::Disabled)
-					{
-						++Telemetry.View.Deferred.DeferredDirectionalDebugViews;
-					}
-					DeferredTiming.Commit();
-					const FDeferredDirectionalCaptureSink CaptureSink =
-						GetDeferredDirectionalCaptureSink();
-					if (CaptureSink != nullptr)
-						CaptureSink(CommandList, Targets->Color);
-					if (Options.GroundTruthAmbientOcclusionDebugMode
-						!= EGroundTruthAmbientOcclusionDebugMode::Disabled)
-					{
-						Result.bOutputValid = true;
-					}
-				}
-				else
-				{
-					++Telemetry.View.Deferred.DeferredDirectionalPassFailures;
-				}
+				++Telemetry.View.Deferred.DeferredDirectionalPassFailures;
 			}
 		}
 		return Result;

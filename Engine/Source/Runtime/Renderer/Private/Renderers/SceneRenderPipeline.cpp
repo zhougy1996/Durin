@@ -88,7 +88,7 @@ namespace Durin
 		const FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
 		ViewInfo.Features = BuildSceneFrameFeaturePlan(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
-		if ((ViewInfo.Features.RequiresProductionDeferred() ? !Settings.bHybrid : !Settings.bForward)
+		if ((ViewInfo.Features.Deferred.bSceneColor ? !Settings.bHybrid : !Settings.bForward)
 			|| ((ViewInfo.Features.RequiresDeferredInputs() || ViewInfo.Features.GBuffer.IsEnabled()) && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		return CollectViewGPUScene(ViewInfo);
@@ -359,7 +359,7 @@ namespace Durin
 			auto& Environment = ViewInfo.Logical.PreparedView->Environment;
 			FViewResourcePreparation::FBatch SkyBatch(Demand);
 			const bool bSkyBoxResourcesReady = !Environment || (SkydomeMeshPass.EnsureResources_RenderThread()
-				&& SkydomeMeshPass.PrepareMaterial_RenderThread(CommandList, ViewInfo, Scene, *Environment, ViewInfo.Features.RequiresProductionDeferred()));
+				&& SkydomeMeshPass.PrepareMaterial_RenderThread(CommandList, ViewInfo, Scene, *Environment, ViewInfo.Features.Deferred.bSceneColor));
 			if (!bSkyBoxResourcesReady)
 			{
 				return SkyBatch.HasResourcePending() ? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
@@ -454,8 +454,6 @@ namespace Durin
 			if (!EditorAssistanceRequest.IsEmpty())
 				PreparedEditorAssistance = EditorAssistanceRenderer.Prepare_RenderThread(
 					CommandList, ViewInfo, EditorAssistanceRequest);
-			const bool bHasEditorAssistance =
-				PreparedEditorAssistance.HasDrawableOperation();
 			const auto LoadAction = ViewInfo.Logical.bFamilyOutput && !ViewInfo.Logical.bFirstFamilyView
 				? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
 			auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(OutputTarget->GetFormat(), LoadAction);
@@ -468,11 +466,8 @@ namespace Durin
 			ResolvedSceneResources.PostProcessMaterial = Service.PostProcessRenderer.PrepareMaterial_RenderThread(
 				CommandList, ViewInfo, ViewInfo.Logical.Options, ViewInfo.Logical.Scene, Width, Height,
 				Qualification.bFailPostProcessMaterialPreparation, Qualification.bFailPostProcessMaterialBindings);
-			if (bHasEditorAssistance)
-				FeaturePlan.EditorAssistance.Purposes =
-					ESceneFeaturePurpose::Production;
 			const bool bWantsProductionDeferred =
-				FeaturePlan.RequiresProductionDeferred();
+				FeaturePlan.Deferred.bSceneColor;
 			if (bWantsProductionDeferred
 				&& !StaticMeshRenderer.PrepareHybridRetainedResources_RenderThread(
 						PreparedView.Receiver.StaticMeshes,
@@ -531,7 +526,7 @@ namespace Durin
 			{
 				FViewResourcePreparation::FBatch DeferredBatch(Demand);
 				if (!Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
-					DeferredBatch, bWantsProductionDeferred, FeaturePlan.RequiresIsolatedDeferred()))
+					DeferredBatch, bWantsProductionDeferred, FeaturePlan.Deferred.bIsolated))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			if (FeaturePlan.AmbientOcclusion.IsEnabled())
@@ -544,11 +539,11 @@ namespace Durin
 					FeaturePlan.AmbientOcclusion.Purposes = ESceneFeaturePurpose::None;
 				}
 			}
-			if (FeaturePlan.GBufferDebug.IsEnabled()
+			if (FeaturePlan.bGBufferDebug
 				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrecache))
 			{
 				FeatureBatch.Observe(false);
-				FeaturePlan.GBufferDebug.Purposes = ESceneFeaturePurpose::None;
+				FeaturePlan.bGBufferDebug = false;
 			}
 		}
 		return ERenderViewResult::Success;

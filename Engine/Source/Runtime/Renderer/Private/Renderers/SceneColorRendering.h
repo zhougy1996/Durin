@@ -43,7 +43,7 @@ namespace Durin
 		FStaticMeshRenderer& StaticMeshes;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		const FSceneFeatureDecision& DeferredFeature;
+		bool bDeferredSceneColor;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;
 	};
 

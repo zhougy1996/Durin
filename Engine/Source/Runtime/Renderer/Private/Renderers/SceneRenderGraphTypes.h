@@ -46,14 +46,22 @@ namespace Durin
 		}
 	};
 
+	struct FDeferredLightingOutputs
+	{
+		bool bSceneColor = false;
+		bool bIsolated = false;
+
+		[[nodiscard]] auto IsEnabled() const -> bool { return bSceneColor || bIsolated; }
+	};
+
 	struct FSceneViewRequirements
 	{
 		FMainViewCullingPolicy MainViewCulling;
 		uint32 LocalLightRecordBudget = DefaultLocalLightRecordBudget;
 		bool bForwardLocalLights = false;
 		bool bDeferredLocalLights = false;
-		FSceneFeatureDecision DirectionalShadow;
-		FSceneFeatureDecision Deferred;
+		bool bDirectionalShadow = false;
+		FDeferredLightingOutputs Deferred;
 	};
 
 	// Frozen during resource preparation, before any culling groups or graph buffers exist.
@@ -92,25 +100,13 @@ namespace Durin
 			FVolumetricCloudSpatialRenderer::FExtent Extent;
 		};
 
-		FSceneFeatureDecision Deferred;
+		FDeferredLightingOutputs Deferred;
 		FGBuffer GBuffer;
 		FAmbientOcclusion AmbientOcclusion;
 		FContactVisibility ContactVisibility;
 		FCloudShadow CloudShadow;
 		FCloudSpatial CloudSpatial;
-		FSceneFeatureDecision GBufferDebug;
-		FSceneFeatureDecision EditorAssistance;
-
-		[[nodiscard]] auto RequiresProductionDeferred() const -> bool
-		{
-			return Deferred.HasPurpose(ESceneFeaturePurpose::Production);
-		}
-
-		[[nodiscard]] auto RequiresIsolatedDeferred() const -> bool
-		{
-			return Deferred.HasPurpose(ESceneFeaturePurpose::Debug)
-				|| Deferred.HasPurpose(ESceneFeaturePurpose::Qualification);
-		}
+		bool bGBufferDebug = false;
 
 		[[nodiscard]] auto RequiresDeferredInputs() const -> bool
 		{

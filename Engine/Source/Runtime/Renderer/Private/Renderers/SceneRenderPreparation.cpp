@@ -34,13 +34,10 @@ namespace Durin
 		Result.LocalLightRecordBudget = Qualification.LocalLightRecordBudget.value_or(DefaultLocalLightRecordBudget);
 		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
-		if (bLit && View.Settings.Mode.RasterMode == ERasterMode::Solid)
-			Result.Deferred.Purposes = ESceneFeaturePurpose::Production;
-		if (Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
-			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled)
-			Result.Deferred.Purposes = Result.Deferred.Purposes | ESceneFeaturePurpose::Debug;
-		if (Qualification.bEnableDeferredDirectional)
-			Result.Deferred.Purposes = Result.Deferred.Purposes | ESceneFeaturePurpose::Qualification;
+		Result.Deferred.bSceneColor = bLit && View.Settings.Mode.RasterMode == ERasterMode::Solid;
+		Result.Deferred.bIsolated = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
+			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled
+			|| Qualification.bEnableDeferredDirectional;
 
 		// Lit forward surfaces include wireframe and sorted translucency in hybrid views.
 		Result.bForwardLocalLights = bLit;
@@ -48,14 +45,12 @@ namespace Durin
 		const bool bLocalOutput = DeferredOutput == EDeferredDirectionalDebugMode::Local
 			|| DeferredOutput == EDeferredDirectionalDebugMode::Final
 			|| (DeferredOutput == EDeferredDirectionalDebugMode::Disabled && Qualification.bEnableDeferredDirectional);
-		Result.bDeferredLocalLights = Result.Deferred.HasPurpose(ESceneFeaturePurpose::Production)
+		Result.bDeferredLocalLights = Result.Deferred.bSceneColor
 			|| (bLocalOutput && Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled);
 
-		Result.DirectionalShadow = Result.Deferred;
-		if (bLit) Result.DirectionalShadow.Purposes = Result.DirectionalShadow.Purposes | ESceneFeaturePurpose::Production;
 		const auto Diagnostic = View.Settings.DirectionalShadow.DiagnosticMode;
-		if (Diagnostic > EDirectionalShadowDiagnosticMode::Lit && Diagnostic < EDirectionalShadowDiagnosticMode::Count)
-			Result.DirectionalShadow.Purposes = Result.DirectionalShadow.Purposes | ESceneFeaturePurpose::Debug;
+		Result.bDirectionalShadow = bLit || Result.Deferred.bIsolated
+			|| (Diagnostic > EDirectionalShadowDiagnosticMode::Lit && Diagnostic < EDirectionalShadowDiagnosticMode::Count);
 		return Result;
 	}
 
@@ -163,7 +158,7 @@ namespace Durin
 				*Scene, ViewInfo.Logical.Requirements, Telemetry.View
 			);
 			if (MeasureLights) Telemetry.View.Lighting.GatherNanoseconds = FTime::Nanoseconds() - GatherStart;
-			if (ViewInfo.Logical.Requirements.DirectionalShadow.IsEnabled() && !PreparedView.Lighting.Lights.Directional.empty())
+			if (ViewInfo.Logical.Requirements.bDirectionalShadow && !PreparedView.Lighting.Lights.Directional.empty())
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
 				++Telemetry.View.DirectionalShadow.ShadowSelectedLights;
@@ -417,7 +412,7 @@ namespace Durin
 				return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		const bool bRequiresDeferredOpaque =
-			ViewInfo.Logical.Requirements.Deferred.HasPurpose(ESceneFeaturePurpose::Production);
+			ViewInfo.Logical.Requirements.Deferred.bSceneColor;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(ViewInfo.Logical.Scene);
 		FStaticMeshSectionResourceContext SectionResources;
 		{
@@ -532,7 +527,7 @@ namespace Durin
 			if (bEnabled) Feature.Purposes = Feature.Purposes | Purpose;
 		};
 		Plan.Deferred = View.Logical.Requirements.Deferred;
-		const bool bProductionDeferred = Plan.RequiresProductionDeferred();
+		const bool bProductionDeferred = Plan.Deferred.bSceneColor;
 		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Production,
 			bProductionDeferred && View.Settings.AmbientOcclusion.bEnabled);
 		AddPurpose(Plan.AmbientOcclusion, ESceneFeaturePurpose::Qualification,
@@ -543,14 +538,12 @@ namespace Durin
 		Plan.AmbientOcclusion.Quality = View.Settings.AmbientOcclusion.Quality;
 		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Qualification,
 			Qualification.bEnableGBuffer);
-		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Debug,
-			Options.GBufferDebugMode != EGBufferDebugMode::Disabled);
+		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
+		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Debug, Plan.bGBufferDebug);
 		AddPurpose(Plan.GBuffer, ESceneFeaturePurpose::Dependency,
 			Plan.RequiresDeferredInputs());
 		if (Plan.GBuffer.IsEnabled())
 			Plan.GBuffer.Layout = FStaticMeshRenderer::SelectGBufferLayout(PreparedView.Receiver.StaticMeshes);
-		AddPurpose(Plan.GBufferDebug, ESceneFeaturePurpose::Debug,
-			Options.GBufferDebugMode != EGBufferDebugMode::Disabled);
 		const bool bContact = bProductionDeferred
 			&& View.Settings.DirectionalShadow.bEnableContactShadows
 			&& PreparedView.DirectionalShadow

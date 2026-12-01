@@ -70,7 +70,7 @@ namespace Durin
 		const FSceneViewRenderOptions& Options;
 		EGPUCullingFailure Failure = EGPUCullingFailure::None;
 		const FSceneFrameFeaturePlan::FGBuffer& Feature;
-		const FSceneFeatureDecision& DeferredFeature;
+		bool bIsolatedDeferred;
 	};
 
 	inline constexpr std::string_view GBufferPassName = "Scene.GBuffer";

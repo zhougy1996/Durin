@@ -82,7 +82,7 @@ namespace Durin
 		FBaseSceneRecorder Recorder{Inputs.DeferredRenderer, Inputs.StaticMeshes, Inputs.SkyBox, Inputs.Telemetry, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
 		RecordInputs.bRequireEnvironmentTexture = RecordInputs.Environment && RecordInputs.Environment->Texture;
-		const bool bHybrid = Inputs.DeferredFeature.HasPurpose(ESceneFeaturePurpose::Production);
+		const bool bHybrid = Inputs.bDeferredSceneColor;
 		const auto Failure = Inputs.Failure;
 		const auto Completion = Graph.CreateValue<FSceneColorPassResult>("Scene.BaseValue", "scene-color-result");
 		std::optional<FRDGTextureHandle> Sky;

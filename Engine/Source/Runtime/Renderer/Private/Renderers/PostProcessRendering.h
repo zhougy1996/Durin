@@ -61,8 +61,8 @@ namespace Durin
 		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureHandle Output;
 		FSceneTextureExtent Extent;
-		const FSceneFeatureDecision& GBufferDebugFeature;
-		const FSceneFeatureDecision& EditorAssistanceFeature;
+		bool bGBufferDebug;
+		bool bHasEditorAssistance;
 		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;

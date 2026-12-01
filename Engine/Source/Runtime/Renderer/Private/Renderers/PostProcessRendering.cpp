@@ -163,9 +163,7 @@ namespace Durin
 		const auto DebugMode = Inputs.GBufferDebugMode;
 		const auto [Width, Height] = Inputs.Extent;
 		const bool bPresentOutput = Inputs.bPresentOutput;
-		const bool bHasEditorAssistance =
-			Inputs.EditorAssistanceFeature.IsEnabled();
-		const bool bGBufferDebug = Inputs.GBufferDebugFeature.IsEnabled() && !UsesBasePassDebugOutput(DebugMode);
+		const bool bGBufferDebug = Inputs.bGBufferDebug && !UsesBasePassDebugOutput(DebugMode);
 		std::optional<FRDGTextureHandle> GBufferDebug;
 		const auto PostProcessCompletion = Graph.CreateValue<FPostProcessPassResult>(
 			"Scene.PostProcessValue", "post-process-result");
@@ -266,7 +264,7 @@ namespace Durin
 				PostProcessResult = Recorder.RenderPostProcess_RenderThread(
 					Commands, View, DebugMode, bPresentOutput, PassParameters, Resolver);
 			});
-		if (!bHasEditorAssistance)
+		if (!Inputs.bHasEditorAssistance)
 		{
 			Graph.MarkPassRoot(PostProcessPass,
 				bPresentOutput ? "present" : "offscreen-output");

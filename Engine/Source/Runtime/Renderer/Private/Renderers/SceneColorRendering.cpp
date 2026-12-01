@@ -67,7 +67,7 @@ namespace Durin
 		const auto RecordInputs = Inputs.Record;
 		const auto Failure = Inputs.Failure;
 		const bool bRequiresDeferredOpaque =
-			Inputs.DeferredFeature.HasPurpose(ESceneFeaturePurpose::Production);
+			Inputs.bDeferredSceneColor;
 		const auto SceneColorCompletion = Graph.CreateValue<FSceneColorPassResult>(
 			"Scene.ColorValue", "scene-color-result"
 		);

@@ -126,8 +126,7 @@ namespace Durin
 		std::optional<FRDGTextureHandle> DefaultShadowArray;
 		FSceneEnvironmentInputs Environment;
 		FSceneTextureExtent Extent;
-		const FSceneFeatureDecision& Feature;
-		const FSceneFrameFeaturePlan::FAmbientOcclusion& AmbientOcclusionFeature;
+		FDeferredLightingOutputs Outputs;
 	};
 
 	inline constexpr std::string_view DeferredDirectionalLightingPassName = "Scene.DeferredDirectionalLighting";

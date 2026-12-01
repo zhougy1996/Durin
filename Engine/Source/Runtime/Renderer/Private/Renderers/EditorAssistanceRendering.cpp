@@ -65,7 +65,7 @@ namespace Durin
 	auto AddEditorAssistancePasses(
 		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> void
 	{
-		if (!Inputs.Feature.IsEnabled()) return;
+		if (!Inputs.Prepared.HasDrawableOperation()) return;
 		auto* Renderer = &Inputs.Renderer;
 		const auto& RecordView = Inputs.View;
 		auto* OutputTarget = Inputs.OutputTarget;

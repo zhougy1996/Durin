@@ -186,7 +186,7 @@ namespace Durin
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
 			.Failure = Logical.Qualification.GPUCullingFailure,
 			.Feature = Features.GBuffer,
-			.DeferredFeature = Features.Deferred});
+			.bIsolatedDeferred = Features.Deferred.bIsolated});
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, PreparedView.OcclusionFeedback);
 	}
@@ -257,8 +257,7 @@ namespace Durin
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
 				.Environment = GraphResources.Environment,
 				.Extent = SceneTextures.Extent,
-				.Feature = Features.Deferred,
-				.AmbientOcclusionFeature = Features.AmbientOcclusion});
+				.Outputs = Features.Deferred});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, Environment, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, { .Record = GeometryInputs,
@@ -274,7 +273,7 @@ namespace Durin
 			.DefaultWhite = GraphResources.DefaultWhite,
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
 			.Environment = GraphResources.Environment,
-			.DeferredFeature = Features.Deferred,
+			.bDeferredSceneColor = Features.Deferred.bSceneColor,
 			.Failure = Logical.Qualification.RasterFailure});
 		const FCloudViewInputs CloudView{
 			.Record = {View, VolumetricCloud},
@@ -296,7 +295,7 @@ namespace Durin
 			.BaseScene = WaterOutput,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.DeferredFeature = Features.Deferred,
+			.bDeferredSceneColor = Features.Deferred.bSceneColor,
 			.Failure = Logical.Qualification.RasterFailure});
 	}
 
@@ -310,8 +309,8 @@ namespace Durin
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
-			.GBufferDebugFeature = View.Features.GBufferDebug,
-			.EditorAssistanceFeature = View.Features.EditorAssistance,
+			.bGBufferDebug = View.Features.bGBufferDebug,
+			.bHasEditorAssistance = Logical.EditorAssistance.HasDrawableOperation(),
 			.FamilyReady = FamilyReady,
 			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess), .Material = View.Resolved.Scene.PostProcessMaterial});
 		View.Completion = PostProcessOutput.Completion;
@@ -319,7 +318,7 @@ namespace Durin
 			.Prepared = Logical.EditorAssistance, .PostProcess = PostProcessOutput,
 			.Renderer = Service.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth, .OutputTarget = Logical.OutputTarget,
-			.bFamilyOutput = Logical.bFamilyOutput, .Feature = View.Features.EditorAssistance,
+			.bFamilyOutput = Logical.bFamilyOutput,
 			.bPresentOutput = Logical.bPresentOutput});
 	}
 
