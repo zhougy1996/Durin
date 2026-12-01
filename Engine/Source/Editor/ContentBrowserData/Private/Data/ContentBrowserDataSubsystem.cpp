@@ -155,14 +155,23 @@ namespace Durin
 															   const std::function<bool(FContentBrowserItem&&)>& Callback,
 															   const FContentBrowserOperationContext& Host) -> void
 	{
-		FContentBrowserDataCompiledFilter Compiled;
-		CompileFilter(Path, Filter, Compiled);
-		EnumerateItemsMatchingFilter(Compiled, Callback, Host);
+		EnumerateSourceItems([Scope = std::string(Path), Filter](auto& Source, const auto& Collect) {
+			Source.EnumerateItemsUnderPath(Scope, Filter, Collect);
+		}, Callback, Host);
 	}
 	auto DContentBrowserDataSubsystem::EnumerateItemsMatchingFilter(const FContentBrowserDataCompiledFilter& Compiled,
 																	const std::function<bool(FContentBrowserItem&&)>& Callback,
 																	const FContentBrowserOperationContext& Host) -> void
+	{
+		EnumerateSourceItems([&](auto& Source, const auto& Collect) {
+			if (Compiled.CompiledFilters.contains(&Source))
+				Source.EnumerateItemsMatchingFilter(Compiled, Collect);
+		}, Callback, Host);
+	}
 
+	template<typename FEnumerate>
+	auto DContentBrowserDataSubsystem::EnumerateSourceItems(FEnumerate&& Enumerate, const std::function<bool(FContentBrowserItem&&)>& Callback,
+															const FContentBrowserOperationContext& Host) -> void
 	{
 		RefreshSources();
 		const auto Sources = Active;
@@ -171,21 +180,15 @@ namespace Durin
 		{
 			if (!OwnsSource(Source.Get()))
 				continue;
-			const auto Entry = Compiled.CompiledFilters.find(Source.Get());
-			if (Entry == Compiled.CompiledFilters.end())
-				continue;
-			Source->EnumerateItemsMatchingFilter(
-				Compiled,
-				[&](FContentBrowserItemData&& Item)
-				{
-					if (!OwnsSource(Source.Get()))
-						return false;
-					if (Item.GetOwnerDataSource() != Source.Get()) return true;
-					auto Data = Source->BindItemData(Item, Host);
-					if (Data.GetOwnerDataSource() == Source.Get() && OwnsSource(Source.Get()))
-						MergeItem(Items, FContentBrowserItem{.InternalItems = {std::move(Data)}});
-					return true;
-				});
+			Enumerate(*Source, [&](FContentBrowserItemData&& Item) {
+				if (!OwnsSource(Source.Get()))
+					return false;
+				if (Item.GetOwnerDataSource() != Source.Get()) return true;
+				auto Data = Source->BindItemData(Item, Host);
+				if (Data.GetOwnerDataSource() == Source.Get() && OwnsSource(Source.Get()))
+					MergeItem(Items, FContentBrowserItem{.InternalItems = {std::move(Data)}});
+				return true;
+			});
 		}
 		for (auto& Item : Items)
 		{

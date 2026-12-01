@@ -345,6 +345,20 @@ namespace Durin
 		return {.Revision = Revision, .Assets = Assets};
 	}
 
+	auto FAssetRegistryState::TryCapturePackagesAtRevision(const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) const
+		-> std::optional<FAssetCatalogSnapshot>
+	{
+		std::shared_lock Lock(Mutex);
+		if (Revision != ExpectedRevision) return std::nullopt;
+		FAssetCatalogSnapshot Result{.Revision = Revision};
+		for (const auto& Path : Paths)
+		{
+			const auto It = Assets.find(Path);
+			if (It != Assets.end()) Result.Assets.emplace(It->first, It->second);
+		}
+		return Result;
+	}
+
 	auto FAssetRegistryState::CaptureDependencyClosure(
 		const FPackagePath& Root) const -> FAssetDependencyClosureSnapshot
 	{

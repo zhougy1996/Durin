@@ -73,6 +73,7 @@ namespace Durin
 		CONTENTBROWSERDATA_API virtual auto GetItemAttributes(const ContentBrowser::FContentBrowserItemData&, bool IncludeMetaData, ContentBrowser::FContentBrowserItemDataAttributeValues& Out) const -> bool;
 		CONTENTBROWSERDATA_API virtual auto GetItemPhysicalPath(const ContentBrowser::FContentBrowserItemData&, std::string& Out) const -> bool;
 		virtual auto ClearCachedFilterData() const -> void {}
+		virtual auto InvalidateCachedFilterDataForItem(const ContentBrowser::FContentBrowserItemDataUpdate&) const -> void { ClearCachedFilterData(); }
 		CONTENTBROWSERDATA_API auto QueueItemDataUpdate(ContentBrowser::FContentBrowserItemDataUpdate&& Update) -> void;
 		CONTENTBROWSERDATA_API auto NotifyItemDataRefreshed() -> void;
 		CONTENTBROWSERDATA_API virtual auto CompileFilter(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter, ContentBrowser::FContentBrowserDataCompiledFilter& Out) const -> void;
@@ -106,6 +107,9 @@ namespace Durin
 		CONTENTBROWSERDATA_API virtual auto CanDeleteItem(const ContentBrowser::FContentBrowserItemData&, std::string* Error = nullptr) const -> bool;
 		CONTENTBROWSERDATA_API virtual auto DeleteItem(const ContentBrowser::FContentBrowserItemData&) -> bool;
 		CONTENTBROWSERDATA_API virtual auto BulkDeleteItems(std::span<const ContentBrowser::FContentBrowserItemData>) -> bool;
+
+		// Compile the current scope and enumerate it immediately on the owner thread.
+		CONTENTBROWSERDATA_API virtual auto EnumerateItemsUnderPath(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void;
 
 	protected:
 		ContentBrowser::IContentBrowserItemDataSink* DataSink = nullptr;

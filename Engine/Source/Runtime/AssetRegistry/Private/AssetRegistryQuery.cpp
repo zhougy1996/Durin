@@ -113,7 +113,7 @@ namespace Durin
 				}
 			}
 
-			auto RefreshPackage(const FPackagePath& Path, FContentChangeBatch& Batch, FPackageCatalogEntry* DiskUpdate = nullptr) -> void
+			auto RefreshPackage(const FPackagePath& Path, FContentChangeBatch& Batch, FAssetCatalogSnapshot* DiskUpdate) -> void
 			{
 				auto OldPackage = LivePackages.extract(Path);
 				auto* Package = FindPackage(Path.GetView());
@@ -129,7 +129,8 @@ namespace Durin
 
 				if (DiskUpdate)
 				{
-					if (DiskUpdate->Data) Snapshot.Packages.insert_or_assign(Path, std::move(*DiskUpdate->Data));
+					auto Saved = DiskUpdate->Assets.extract(Path);
+					if (Saved) Snapshot.Packages.insert_or_assign(Path, std::move(Saved.mapped()));
 					else Snapshot.Packages.erase(Path);
 					Disk = Snapshot.FindPackageExact(Path);
 				}
@@ -188,18 +189,13 @@ namespace Durin
 					{
 						FPackagePath Package; if (FPackagePath::TryCreate(*Path, Package)) DiskPackages.insert(Package);
 					}
-				// An exact lookup may race another publication after its event was queued.
-				// Only merge a delta contiguous with our disk snapshot and the row we read.
-				std::optional<FPackageCatalogEntry> DiskUpdate;
+				std::optional<FAssetCatalogSnapshot> DiskUpdate;
 				if (Changes.Catalog.ToRevision && !Changes.bScanAllPackages && !Changes.Catalog.bFullRefresh)
 				{
-					if (DiskPackages.size() == 1 && Changes.Catalog.FromRevision == DiskRevision)
-					{
-						DiskUpdate = FindPackageExact(*DiskPackages.begin());
-						Changes.EditedPackages.insert(*DiskPackages.begin());
-					}
-					if (!DiskUpdate || DiskUpdate->Revision != Changes.Catalog.ToRevision)
-						Changes.bScanAllPackages = true;
+					if (Changes.Catalog.FromRevision == DiskRevision)
+						DiskUpdate = AssetPrivate::GetAssetRegistryState().TryCapturePackagesAtRevision(DiskPackages, Changes.Catalog.ToRevision);
+					if (DiskUpdate) Changes.EditedPackages.insert(DiskPackages.begin(), DiskPackages.end());
+					else Changes.bScanAllPackages = true;
 				}
 				if (!Changes.bScanAllPackages && !Changes.Catalog.bFullRefresh)
 				{
@@ -300,13 +296,35 @@ namespace Durin
 		return Result;
 	}
 
+	auto CaptureAssetQuerySnapshotForPackages(const std::unordered_set<FPackagePath>& Paths) -> FAssetQuerySnapshot
+	{
+		auto& State = QueryState();
+		FAssetQuerySnapshot Result;
+		for (const auto& Path : Paths)
+		{
+			const auto* Disk = State.Snapshot.FindPackageExact(Path);
+			if (Disk) Result.Packages.emplace(Path, *Disk);
+			const auto Live = State.LivePackages.find(Path);
+			if (Live != State.LivePackages.end())
+			{
+				for (const auto& [AssetPath, Key] : Live->second)
+					Result.Assets.emplace(AssetPath, State.Snapshot.Assets.at(AssetPath));
+			}
+			else if (Disk)
+			{
+				for (const auto& Asset : Disk->TopLevelAssets) Result.Assets.emplace(Asset.AssetPath, Asset);
+			}
+		}
+		return Result;
+	}
+
 	auto FindAssetExact(const FTopLevelAssetPath& Path, EAssetQuerySource Source) -> FAssetCatalogEntry
 	{
 		if (Source == EAssetQuerySource::OnDisk) return AssetPrivate::GetAssetRegistryState().FindAssetExact(Path);
 		auto& State = QueryState();
 		const auto* Asset = State.Snapshot.FindAssetExact(Path);
 		if (Source == EAssetQuerySource::InMemory && !State.LivePackages.contains(Path.GetPackagePath())) Asset = nullptr;
-		FAssetCatalogEntry Result{.Revision = GetAssetCatalogRevision()};
+		FAssetCatalogEntry Result{.Revision = State.DiskRevision};
 		if (Asset) Result.Asset = *Asset;
 		if (const auto* Package = State.Snapshot.FindPackageExact(Path.GetPackagePath())) Result.Package = *Package;
 		return Result;

@@ -3,24 +3,96 @@
 #include "AssetRegistry/Catalog.h"
 #include "Asset/RegistryOperations.h"
 #include "Misc/MountPaths.h"
-#include "Misc/Paths.h"
 #include "Misc/ContentFilesystem.h"
 #include "AssetRegistry/ContentChangeScopes.h"
 #include "Misc/ContentMountPaths.h"
+#include <cwctype>
 namespace Durin::ContentBrowser::AssetDataSource::Private
 {
-	struct FContentBrowserAssetSnapshot
+	struct FContentBrowserPackageItems
 	{
 		std::vector<FContentBrowserNativeItem> Items;
 	};
 	using ContentStorage::Filesystem::NormalizePath;
-	auto CaptureContentBrowserAssets(const DContentBrowserAssetDataSource* Source) -> std::shared_ptr<const FContentBrowserAssetSnapshot>
+	// Match the platform's lexical path comparison while retaining the display spelling.
+	auto DirectoryKey(const std::filesystem::path& Path) -> std::filesystem::path
 	{
-		const auto Query = CaptureAssetQuerySnapshot();
+#ifdef _WIN32
+		auto Key = Path.native();
+		std::ranges::transform(Key, Key.begin(), [](wchar_t C) { return static_cast<wchar_t>(std::towlower(C)); });
+		return Key;
+#else
+		return Path;
+#endif
+	}
+	struct FContentBrowserAssetDirectory
+	{
+		std::filesystem::path PhysicalPath;
+		std::unordered_map<FPackagePath, std::shared_ptr<const FContentBrowserPackageItems>> Packages;
+		std::unordered_map<std::filesystem::path, std::shared_ptr<FContentBrowserAssetDirectory>> Children;
+	};
+
+	// Descend from the owning root so that a retained ancestor protects its entire subtree.
+	// Erasing the last package prunes empty directories on the way back up.
+	auto UpdateDirectory(auto& Siblings, const std::filesystem::path& Physical,
+						 std::filesystem::path::const_iterator Component, const std::filesystem::path& Parent,
+						 const FPackagePath& Package, const std::shared_ptr<const FContentBrowserPackageItems>& Rows) -> void
+	{
+		const auto Name = *Component;
+		const auto Current = Parent / Name;
+		const auto Key = DirectoryKey(Name);
+		auto& Node = Siblings[Key];
+		if (!Node)
+			Node = std::make_shared<FContentBrowserAssetDirectory>(FContentBrowserAssetDirectory{.PhysicalPath = Current});
+		else if (Node.use_count() > 1)
+			Node = std::make_shared<FContentBrowserAssetDirectory>(*Node);
+		if (++Component != Physical.end())
+			UpdateDirectory(Node->Children, Physical, Component, Current, Package, Rows);
+		else if (Rows)
+			Node->Packages.insert_or_assign(Package, Rows);
+		else
+			Node->Packages.erase(Package);
+		if (Node->Packages.empty() && Node->Children.empty()) Siblings.erase(Key);
+	}
+	auto FContentBrowserAssetCatalog::FindDirectory(const std::filesystem::path& Physical) const -> std::shared_ptr<const FContentBrowserAssetDirectory>
+	{
+		const auto* Children = &Roots;
+		std::shared_ptr<const FContentBrowserAssetDirectory> Node;
+		for (const auto& Name : Physical)
+		{
+			if (Name.empty()) continue;
+			const auto It = Children->find(DirectoryKey(Name));
+			if (It == Children->end()) return {};
+			Node = It->second;
+			Children = &Node->Children;
+		}
+		return Node;
+	}
+	auto FContentBrowserAssetCatalog::SetPackage(const FPackagePath& Path, FContentBrowserPackageItems Items) -> void
+	{
+		const auto Physical = std::filesystem::path(Items.Items.front().PhysicalPath).parent_path();
+		const auto Previous = Packages.find(Path);
+		if (Previous != Packages.end() && std::filesystem::path(Previous->second->Items.front().PhysicalPath).parent_path() != Physical)
+			RemovePackage(Path);
+		auto Rows = std::make_shared<const FContentBrowserPackageItems>(std::move(Items));
+		UpdateDirectory(Roots, Physical, Physical.begin(), {}, Path, Rows);
+		Packages.insert_or_assign(Path, std::move(Rows));
+	}
+	auto FContentBrowserAssetCatalog::RemovePackage(const FPackagePath& Path) -> void
+	{
+		const auto Package = Packages.find(Path);
+		if (Package == Packages.end()) return;
+		const auto Physical = std::filesystem::path(Package->second->Items.front().PhysicalPath).parent_path();
+		UpdateDirectory(Roots, Physical, Physical.begin(), {}, Path, {});
+		Packages.erase(Package);
+	}
+	auto CaptureContentBrowserAssets(const FAssetQuerySnapshot& Query, const DContentBrowserAssetDataSource* Source,
+									 FContentBrowserAssetCatalog& Result, const std::unordered_set<FPackagePath>& Changed = {}) -> void
+	{
 		std::unordered_map<FPackagePath, size_t> PackageAssetCounts;
 		if (!Source)
 			for (const auto& Entry : Query.Assets) ++PackageAssetCounts[Entry.first.GetPackagePath()];
-		auto Result = std::make_shared<FContentBrowserAssetSnapshot>();
+		std::unordered_map<FPackagePath, FContentBrowserPackageItems> Groups;
 		for (const auto& [Path, Asset] : Query.Assets)
 		{
 			const auto PackagePath = Path.GetPackagePath();
@@ -44,9 +116,12 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Item.FileSize = Item.PackageFileSize + Item.BulkFileSize;
 				Item.LastWriteTime = Disk->LastWriteTime;
 			}
-			Result->Items.push_back(std::move(Item));
+			Groups[PackagePath].Items.push_back(std::move(Item));
 		}
-		return Result;
+		for (const auto& Path : Changed)
+			if (!Groups.contains(Path)) Result.RemovePackage(Path);
+		for (auto& [Path, Items] : Groups)
+			Result.SetPackage(Path, std::move(Items));
 	}
 	auto CaptureRoots(std::string_view Path) -> std::vector<FContentBrowserNativeItem>
 	{
@@ -68,50 +143,39 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 	class FAssetCompiledFilter final : public IContentBrowserDataCompiledFilter
 	{
 	  public:
-		std::shared_ptr<const FContentBrowserAssetSnapshot> Catalog;
-		std::string Directory, VirtualDirectory;
+		using FScope = std::pair<std::shared_ptr<const FContentBrowserAssetDirectory>, std::filesystem::path>;
+		std::vector<FScope> Scopes;
 		std::vector<FContentBrowserNativeItem> Roots;
 		bool Recursive = false;
 		auto Capture(const Tasks::FCancellationToken& Cancellation, const FEntryStatusQuery&) const -> FContentBrowserDataCapture override
 		{
 			FContentBrowserDataCapture Result;
-			if (!Roots.empty())
+			for (const auto& Root : Roots) Result.Items.push_back(MakeNativeItemDescription(Root));
+			using FDirectoryVisit = std::pair<const FContentBrowserAssetDirectory*, std::filesystem::path>;
+			std::vector<FDirectoryVisit> Pending;
+			for (const auto& [Node, Virtual] : Scopes) Pending.emplace_back(Node.get(), Virtual);
+			while (!Pending.empty())
 			{
-				for (const auto& Root : Roots) Result.Items.push_back(MakeNativeItemDescription(Root));
-				if (Recursive)
-					for (const auto& Root : Roots)
-					{
-						FAssetCompiledFilter Child;
-						Child.Catalog = Catalog;
-						Child.Directory = Root.PhysicalPath;
-						Child.VirtualDirectory = Root.VirtualPath;
-						Child.Recursive = true;
-						auto Data = Child.Capture(Cancellation, {});
-						Result.Items.insert(Result.Items.end(), std::make_move_iterator(Data.Items.begin()),
-											std::make_move_iterator(Data.Items.end()));
-					}
-				return Result;
-			}
-			if (Directory.empty())
-				return Result;
-			std::unordered_set<std::string> Folders;
-			for (const auto& Item : Catalog->Items)
-			{
-				if (Cancellation.IsCanceled())
-					break;
-				const auto Parent = std::filesystem::path(Item.PhysicalPath).parent_path().generic_string();
-				if (Parent != Directory && !FPaths::IsLexicalDescendantPath(Parent, Directory, true))
-					continue;
-				if (Recursive || Parent == Directory)
-					Result.Items.push_back(MakeNativeItemDescription(Item));
-				auto Folder = std::filesystem::path(Parent);
-				while (Folder.generic_string() != Directory && FPaths::IsLexicalDescendantPath(Folder.generic_string(), Directory, true))
+				auto [Node, VirtualPath] = std::move(Pending.back());
+				Pending.pop_back();
+				for (const auto& [Path, Package] : Node->Packages)
 				{
-					const auto Path = Folder.generic_string();
-					if ((Recursive || Folder.parent_path().generic_string() == Directory) && Folders.insert(Path).second)
-						Result.Items.push_back(MakeNativeItemDescription(
-							{.Kind = EContentBrowserItemKind::Folder, .Name = Folder.filename().generic_string(), .VirtualPath = (std::filesystem::path(VirtualDirectory) / Folder.lexically_relative(Directory)).lexically_normal().generic_string(), .PhysicalPath = Path}));
-					Folder = Folder.parent_path();
+					for (const auto& Item : Package->Items)
+					{
+						if (Cancellation.IsCanceled()) return Result;
+						Result.Items.push_back(MakeNativeItemDescription(Item));
+					}
+				}
+				for (const auto& [Name, Child] : Node->Children)
+				{
+					if (Cancellation.IsCanceled()) return Result;
+					const auto& Folder = Child->PhysicalPath;
+					const auto VirtualFolder = VirtualPath / Folder.filename();
+					Result.Items.push_back(MakeNativeItemDescription({
+						.Kind = EContentBrowserItemKind::Folder, .Name = Folder.filename().generic_string(),
+						.VirtualPath = VirtualFolder.generic_string(),
+						.PhysicalPath = Folder.generic_string()}));
+					if (Recursive) Pending.emplace_back(Child.get(), VirtualFolder);
 				}
 			}
 			return Result;
@@ -122,7 +186,7 @@ namespace Durin
 {
 	using namespace ContentBrowser;
 	using namespace ContentBrowser::AssetDataSource::Private;
-	auto DContentBrowserAssetDataSource::ClearCachedFilterData() const -> void { DiscoveryCatalog.reset(); }
+	auto DContentBrowserAssetDataSource::ClearCachedFilterData() const -> void { DiscoveryCatalog.reset(); PendingDiscoveryPackages.clear(); }
 	auto DContentBrowserAssetDataSource::GetAssetDisplayName(const FTopLevelAssetPath& Path) const -> std::string
 	{
 		const auto It = PackageAssets.find(Path.GetPackagePath());
@@ -147,21 +211,44 @@ namespace Durin
 			return;
 		const bool bChangesDelivered = FlushAssetQueryChanges();
 		if (!IsActive()) return;
-		auto Data = std::make_shared<FAssetCompiledFilter>();
+		std::shared_ptr<FContentBrowserAssetCatalog> Catalog;
 		if (bChangesDelivered)
 		{
-			if (!DiscoveryCatalog) DiscoveryCatalog = CaptureContentBrowserAssets(this);
-			Data->Catalog = DiscoveryCatalog;
+			while (DiscoveryCatalog && !PendingDiscoveryPackages.empty())
+			{
+				const auto Paths = std::exchange(PendingDiscoveryPackages, {});
+				const auto Query = CaptureAssetQuerySnapshotForPackages(Paths);
+				if (!IsActive()) return;
+				// Synchronization can deliver a full refresh or enqueue more package changes.
+				if (!DiscoveryCatalog) break;
+				CaptureContentBrowserAssets(Query, this, *DiscoveryCatalog, Paths);
+			}
+			if (!DiscoveryCatalog)
+			{
+				const auto Query = CaptureAssetQuerySnapshot();
+				if (!IsActive()) return;
+				Catalog = std::make_shared<FContentBrowserAssetCatalog>();
+				CaptureContentBrowserAssets(Query, this, *Catalog);
+				DiscoveryCatalog = Catalog;
+			}
+			Catalog = DiscoveryCatalog;
 		}
 		else
 		{
 			// A listener can open a directory before this source receives the batch.
-			Data->Catalog = CaptureContentBrowserAssets(nullptr);
+			Catalog = std::make_shared<FContentBrowserAssetCatalog>();
+			CaptureContentBrowserAssets(CaptureAssetQuerySnapshot(), nullptr, *Catalog);
 		}
-		Data->Directory = ContentStorage::FContentMountPaths::VirtualToPhysical(Path);
-		Data->VirtualDirectory = Path;
+		auto Data = std::make_shared<FAssetCompiledFilter>();
 		Data->Roots = CaptureRoots(Path);
 		Data->Recursive = Filter.bRecursive;
+		auto AddScope = [&](const std::string& Physical, std::string_view Virtual) {
+			if (auto Node = Catalog->FindDirectory(Physical)) Data->Scopes.emplace_back(std::move(Node), Virtual);
+		};
+		if (Path != "/")
+			AddScope(ContentStorage::FContentMountPaths::VirtualToPhysical(Path), Path);
+		else if (Filter.bRecursive)
+			for (const auto& Root : Data->Roots) AddScope(Root.PhysicalPath, Root.VirtualPath);
 		Out.CompiledFilters[this] = std::move(Data);
 	}
 

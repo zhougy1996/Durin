@@ -4,7 +4,19 @@
 #include "ContentBrowserDataSource.h"
 #include "DObject/AssetPath.h"
 #include "ContentBrowserAssetDataSource.gen.h"
-namespace Durin::ContentBrowser::AssetDataSource::Private { struct FContentBrowserAssetSnapshot; struct FContentBrowserFileUpdateState; }
+namespace Durin::ContentBrowser::AssetDataSource::Private
+{
+	struct FContentBrowserPackageItems;
+	struct FContentBrowserAssetDirectory;
+	struct FContentBrowserAssetCatalog
+	{
+		std::unordered_map<FPackagePath, std::shared_ptr<const FContentBrowserPackageItems>> Packages;
+		std::unordered_map<std::filesystem::path, std::shared_ptr<FContentBrowserAssetDirectory>> Roots;
+		auto SetPackage(const FPackagePath& Path, FContentBrowserPackageItems Items) -> void;
+		auto RemovePackage(const FPackagePath& Path) -> void;
+		auto FindDirectory(const std::filesystem::path& Physical) const -> std::shared_ptr<const FContentBrowserAssetDirectory>;
+	};
+}
 namespace Durin
 {
 	DCLASS()
@@ -16,6 +28,7 @@ namespace Durin
 		CONTENTBROWSERASSETDATASOURCE_API auto Initialize(bool AutoRegister = true) -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto Shutdown() -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto EnumerateItemsMatchingFilter(const ContentBrowser::FContentBrowserDataCompiledFilter&, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>&) -> void override;
+		CONTENTBROWSERASSETDATASOURCE_API auto EnumerateItemsUnderPath(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void override;
 		CONTENTBROWSERASSETDATASOURCE_API auto BindItemData(const ContentBrowser::FContentBrowserItemData&, const ContentBrowser::FContentBrowserOperationContext& = {}) -> ContentBrowser::FContentBrowserItemData override;
 		CONTENTBROWSERASSETDATASOURCE_API auto CanCreateFolder(std::string_view, std::string* = nullptr) const -> bool override;
 		CONTENTBROWSERASSETDATASOURCE_API auto CreateFolder(std::string_view, ContentBrowser::FContentBrowserItemDataTemporaryContext&, const ContentBrowser::FContentBrowserOperationContext& = {}) -> bool override;
@@ -51,12 +64,15 @@ namespace Durin
 		CONTENTBROWSERASSETDATASOURCE_API auto BulkMoveItems(std::span<const ContentBrowser::FContentBrowserItemData>, std::string_view) -> bool override;
 
 	private:
+		// Discovery is invalidated by committed query batches, including sibling name changes.
+		auto InvalidateCachedFilterDataForItem(const ContentBrowser::FContentBrowserItemDataUpdate&) const -> void override {}
 		auto UpdateAssetFolders(const FContentChangeBatch&, bool Publish) -> std::vector<ContentBrowser::FContentBrowserItemDataUpdate>;
 		std::unordered_map<FPackagePath, std::unordered_set<FTopLevelAssetPath>> PackageAssets;
 		std::unordered_map<std::string, size_t> AssetFolderCounts;
 		FDelegateHandle DirectoriesChanged;
 		friend struct FContentBrowserAssetSourceTestAccess;
-		mutable std::shared_ptr<const ContentBrowser::AssetDataSource::Private::FContentBrowserAssetSnapshot> DiscoveryCatalog;
+		mutable std::unordered_set<FPackagePath> PendingDiscoveryPackages;
+		mutable std::shared_ptr<ContentBrowser::AssetDataSource::Private::FContentBrowserAssetCatalog> DiscoveryCatalog;
 		FDelegateHandle QueryChanged;
 	public:
 

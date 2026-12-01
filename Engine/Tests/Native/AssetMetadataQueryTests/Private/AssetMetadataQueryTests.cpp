@@ -385,6 +385,38 @@ namespace
 		EXPECT_EQ(Snapshot.FindAssetExact(Asset), nullptr);
 	}
 
+	TEST(FAssetMetadataQueryTests, CoalescedDiskReplacementAndRemovalUseFinalRevision)
+	{
+		Testing::InitializeDObjectSystemForTests();
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/QueryPair/", "QueryPair/");
+		FPackagePath First, Second;
+		ASSERT_TRUE(FPackagePath::TryCreate("/QueryPair/First", First));
+		ASSERT_TRUE(FPackagePath::TryCreate("/QueryPair/Second", Second));
+		auto Changed = MakeAssetData(First);
+		const auto Removed = MakeAssetData(Second);
+		FQueryEvents Events;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Adds = {Changed, Removed}}));
+		ASSERT_EQ(Events.Take().Changes.size(), 2u);
+		++Changed.FileSize;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Changed}}));
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Second}}));
+		const auto ExpectedRevision = GetAssetCatalogRevision();
+		const auto Batch = Events.Take();
+		EXPECT_FALSE(Batch.bFullRefresh);
+		ASSERT_EQ(Batch.Changes.size(), 2u);
+		EXPECT_EQ(std::ranges::count(Batch.Changes, EContentChangeKind::Modified, &FContentChange::Kind), 1);
+		EXPECT_EQ(std::ranges::count(Batch.Changes, EContentChangeKind::Removed, &FContentChange::Kind), 1);
+		const auto Present = FindAssetExact(Changed.TopLevelAssets.front().AssetPath);
+		const auto Absent = FindAssetExact(Removed.TopLevelAssets.front().AssetPath);
+		ASSERT_TRUE(Present.Package);
+		EXPECT_EQ(*Present.Package, Changed);
+		EXPECT_FALSE(Absent);
+		EXPECT_FALSE(Absent.Package);
+		EXPECT_EQ(Present.Revision, ExpectedRevision);
+		EXPECT_EQ(Absent.Revision, ExpectedRevision);
+	}
+
 	TEST(FAssetMetadataQueryTests, SwitchingSourceForSamePathPublishesOneModifiedEvent)
 	{
 		Testing::InitializeDObjectSystemForTests();

@@ -20,6 +20,7 @@ namespace Durin
 			if (Path.empty()) return;
 			FTopLevelAssetPath AssetPath;
 			if (!FTopLevelAssetPath::TryCreate(Path, AssetPath)) return;
+			if (DiscoveryCatalog) PendingDiscoveryPackages.insert(AssetPath.GetPackagePath());
 			if (Added)
 			{
 				const auto Resolved = FMountPaths::ResolveAssetPath(AssetPath.GetPackagePath().GetView());
@@ -114,8 +115,8 @@ namespace Durin
 			if (auto* Source = Weak.Get())
 			{
 				TStrongObjectPtr<DContentBrowserDataSource> Lifetime(Source);
+				if (Batch.bFullRefresh) Source->ClearCachedFilterData();
 				auto Folders = Source->UpdateAssetFolders(Batch, Source->IsActive());
-				Source->ClearCachedFilterData();
 				if (Source->IsActive())
 				{
 					QueueNativeCommittedUpdates(*Source, Batch, true);
@@ -131,6 +132,6 @@ namespace Durin
 	{
 		ContentStorage::OnContentDirectoriesChanged().Remove(DirectoriesChanged); DirectoriesChanged = {};
 		OnAssetQueryChanged().Remove(QueryChanged); QueryChanged = {};
-		DiscoveryCatalog.reset(); PackageAssets.clear(); AssetFolderCounts.clear(); Super::Shutdown();
+		ClearCachedFilterData(); PackageAssets.clear(); AssetFolderCounts.clear(); Super::Shutdown();
 	}
 }

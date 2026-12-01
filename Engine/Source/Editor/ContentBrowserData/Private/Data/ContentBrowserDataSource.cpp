@@ -73,7 +73,7 @@ namespace Durin
 	auto DContentBrowserDataSource::GetDataSourceName() const -> FName { return GetFName(); }
 	auto DContentBrowserDataSource::QueueItemDataUpdate(FContentBrowserItemDataUpdate&& Update) -> void
 	{
-		if (IsActive() && Update.GetItemData().GetOwnerDataSource() == this) { ClearCachedFilterData(); DataSink->QueueItemDataUpdate(std::move(Update)); }
+		if (IsActive() && Update.GetItemData().GetOwnerDataSource() == this) { InvalidateCachedFilterDataForItem(Update); DataSink->QueueItemDataUpdate(std::move(Update)); }
 	}
 	auto DContentBrowserDataSource::NotifyItemDataRefreshed() -> void
 	{
@@ -105,6 +105,14 @@ namespace Durin
 		if (Host.IsEmpty() && Item.GetOwnerDataSource() == this) return Item;
 		return {*this, Item.GetItemFlags(), Item.GetVirtualPath(), Item.GetItemName(), Item.GetDisplayName(), Item.GetPayload()};
 	}
+	auto DContentBrowserDataSource::EnumerateItemsUnderPath(std::string_view Path, const FContentBrowserDataFilter& Filter,
+														   const std::function<bool(FContentBrowserItemData&&)>& Callback) -> void
+	{
+		FContentBrowserDataCompiledFilter Compiled;
+		CompileFilter(Path, Filter, Compiled);
+		if (IsActive() && Compiled.CompiledFilters.contains(this))
+			EnumerateItemsMatchingFilter(Compiled, Callback);
+	}
 	auto DContentBrowserDataSource::EnumerateItemsAtPath(std::string_view Path, const std::function<bool(FContentBrowserItemData&&)>& Callback) -> void
 	{
 		std::string Target(Path);
@@ -112,9 +120,7 @@ namespace Durin
 			Target.pop_back();
 		const auto Slash = Target.find_last_of('/');
 		if (Slash == std::string::npos) return;
-		FContentBrowserDataCompiledFilter Compiled;
-		CompileFilter(Target.substr(0, Slash + 1), {}, Compiled);
-		EnumerateItemsMatchingFilter(Compiled, [&](FContentBrowserItemData&& Item) {
+		EnumerateItemsUnderPath(Target.substr(0, Slash + 1), {}, [&](FContentBrowserItemData&& Item) {
    std::string Candidate = Item.GetVirtualPath(); while (Candidate.size() > 1 && Candidate.back() == '/') Candidate.pop_back();
    return Candidate != Target || Callback(std::move(Item)); });
 	}

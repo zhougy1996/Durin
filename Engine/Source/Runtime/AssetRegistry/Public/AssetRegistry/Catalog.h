@@ -142,6 +142,8 @@ namespace Durin
 	};
 	// All/InMemory queries and the unified change stream belong to GameThread.
 	ASSETREGISTRY_API auto CaptureAssetQuerySnapshot(EAssetQuerySource Source = EAssetQuerySource::All) -> FAssetQuerySnapshot;
+	// Capture merged exports and on-disk package data only for the requested package paths.
+	ASSETREGISTRY_API auto CaptureAssetQuerySnapshotForPackages(const std::unordered_set<FPackagePath>& Paths) -> FAssetQuerySnapshot;
 	// Synchronize pending merged-query changes on the game thread without copying the snapshot.
 	// Returns false inside a query broadcast, when some cache listeners may still be pending.
 	ASSETREGISTRY_API auto FlushAssetQueryChanges() -> bool;

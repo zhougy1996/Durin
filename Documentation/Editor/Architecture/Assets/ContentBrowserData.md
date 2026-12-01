@@ -146,8 +146,11 @@ Directory aggregation uses typed keys. Private native records stay inside provid
 Filters are value-owned. `CompileFilter`, `EnumerateItemsMatchingFilter`,
 `EnumerateItemsUnderPath` and `EnumerateItemsAtPath` use virtual paths. The
 subsystem stores each source's immutable compiled filter directly, without an
-admission wrapper. Native enumeration recompiles the raw virtual scope against
-current mounts; withdrawal removes the source from service enumeration.
+admission wrapper. During synchronous path enumeration each native source compiles
+its virtual scope once immediately before capture. Passing a retained filter to
+native live enumeration resolves its scope against current mounts and asset state.
+Direct capture uses the retained asset rows or reads current files under the
+retained physical directory. Withdrawal removes the source from service enumeration.
 
 The Asset source owns an immutable catalog cache, explicitly invalidated by
 package/catalog events and mount replacement, deriving asset rows and logical folders. The File source owns
@@ -319,8 +322,15 @@ caches; full refresh invalidates owned caches and pending requests explicitly.
 Asset sources subscribe to `OnAssetQueryChanged`. Package/catalog invalidation
 queues coalesced owner-thread publication through the existing deferred executor;
 directory enumeration flushes pending query changes before reusing its discovery
-snapshot. A dirty-only edit that leaves asset metadata unchanged preserves this
-snapshot. Asset queries also synchronize before returning values. There is no query Tick API or
+catalog. Each compiled filter retains the directory subtrees it enumerates.
+The source updates its package lookup in place and copies shared directory nodes
+along changed paths. Older filters retain their directory membership and package rows.
+A physical-directory index tracks direct packages and immediate child folders.
+A nonrecursive capture reads only direct asset rows and lists the child folders.
+A recursive capture follows those child folders within the selected subtree.
+On the next enumeration, an incremental query batch replaces rows for its old and
+new package paths. A full refresh discards the source catalog. A dirty-only edit that
+leaves asset metadata unchanged preserves the cached rows. Asset queries also synchronize before returning values. There is no query Tick API or
 provider-driven query polling. Registry publication broadcasts after releasing
 its state lock. Snapshots commit before callbacks, and reentrant events remain
 queued behind the active broadcast. Persisting a live row modifies it rather

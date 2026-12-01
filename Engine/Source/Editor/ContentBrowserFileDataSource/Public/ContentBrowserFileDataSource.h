@@ -16,6 +16,7 @@ namespace Durin
 		CONTENTBROWSERFILEDATASOURCE_API auto Shutdown() -> void override;
 		CONTENTBROWSERFILEDATASOURCE_API auto Tick(float DeltaSeconds) -> void override;
 		CONTENTBROWSERFILEDATASOURCE_API auto EnumerateItemsMatchingFilter(const ContentBrowser::FContentBrowserDataCompiledFilter&, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>&) -> void override;
+		CONTENTBROWSERFILEDATASOURCE_API auto EnumerateItemsUnderPath(std::string_view Path, const ContentBrowser::FContentBrowserDataFilter& Filter, const std::function<bool(ContentBrowser::FContentBrowserItemData&&)>& Callback) -> void override;
 		CONTENTBROWSERFILEDATASOURCE_API auto BindItemData(const ContentBrowser::FContentBrowserItemData&, const ContentBrowser::FContentBrowserOperationContext& = {}) -> ContentBrowser::FContentBrowserItemData override;
 		CONTENTBROWSERFILEDATASOURCE_API auto CanCreateFolder(std::string_view, std::string* = nullptr) const -> bool override;
 		CONTENTBROWSERFILEDATASOURCE_API auto CreateFolder(std::string_view, ContentBrowser::FContentBrowserItemDataTemporaryContext&, const ContentBrowser::FContentBrowserOperationContext& = {}) -> bool override;

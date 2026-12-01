@@ -213,23 +213,27 @@ namespace Durin
 
 	auto DContentBrowserAssetDataSource::EnumerateItemsMatchingFilter(const FContentBrowserDataCompiledFilter& Filter, const std::function<bool(FContentBrowserItemData&&)>& Callback) -> void
 	{
-		DContentBrowserDataSource& Source = *this;
-		if (!Source.IsActive()) return;
+		const auto Found = Filter.CompiledFilters.find(this);
+		if (Found != Filter.CompiledFilters.end() && Found->second)
+			EnumerateItemsUnderPath(Filter.Path, Filter.Filter, Callback);
+	}
+
+	auto DContentBrowserAssetDataSource::EnumerateItemsUnderPath(std::string_view Path, const FContentBrowserDataFilter& RawFilter,
+														const std::function<bool(FContentBrowserItemData&&)>& Callback) -> void
+	{
+		if (!IsActive()) return;
+		FContentBrowserDataCompiledFilter Filter;
+		CompileFilter(Path, RawFilter, Filter);
+		const auto Found = Filter.CompiledFilters.find(this);
+		if (!IsActive() || Found == Filter.CompiledFilters.end() || !Found->second) return;
 		auto Policy = std::make_shared<const FContentBrowserOperationContext>();
-		const auto Found = Filter.CompiledFilters.find(&Source);
-		if (Found == Filter.CompiledFilters.end()) return;
-		if (!Found->second) return;
-		FContentBrowserDataCompiledFilter Current;
-		Source.CompileFilter(Filter.Path, Filter.Filter, Current);
-		const auto Compiled = Current.CompiledFilters.find(&Source);
-		if (Compiled == Current.CompiledFilters.end() || !Compiled->second) return;
-		const auto Snapshot = Compiled->second->Capture({}, {});
+		const auto Snapshot = Found->second->Capture({}, {});
 		for (auto Item : Snapshot.Items)
 		{
-			if (!Source.IsActive()) return;
-			auto Bound = Bind(Source, Item, Policy);
+			if (!IsActive()) return;
+			auto Bound = Bind(*this, Item, Policy);
 			if (!Bound.GetOwnerDataSource()) continue;
-			if (!Source.DoesItemPassFilter(Bound, Filter)) continue;
+			if (!DoesItemPassFilter(Bound, Filter)) continue;
 			if (!Callback(std::move(Bound))) return;
 		}
 	}

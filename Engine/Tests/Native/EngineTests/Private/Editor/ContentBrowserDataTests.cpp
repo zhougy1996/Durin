@@ -43,7 +43,7 @@ namespace Durin
 {
 	struct FContentBrowserAssetSourceTestAccess
 	{
-		static auto CachedCatalog(const DContentBrowserAssetDataSource& Source) { return Source.DiscoveryCatalog; }
+		static auto CachedPackage(const DContentBrowserAssetDataSource& Source, const FPackagePath& Path) { return Source.DiscoveryCatalog->Packages.at(Path); }
 	};
 	class FProbeContentSource : public DContentBrowserDataSource
 	{
@@ -182,6 +182,12 @@ namespace
 	public:
 		explicit FNamedAssetSource(const FObjectInitializer& I) : Super(I) {}
 		auto GetDataSourceName() const -> FName override { return FName("Packages"); }
+		mutable int CompileCount = 0;
+		auto CompileFilter(std::string_view Path, const FContentBrowserDataFilter& Filter, FContentBrowserDataCompiledFilter& Out) const -> void override
+		{
+			++CompileCount;
+			Super::CompileFilter(Path, Filter, Out);
+		}
 	};
 	auto FNamedAssetSource::GetPrivateStaticClass() -> DClass*
 	{
@@ -197,6 +203,12 @@ namespace
 	public:
 		explicit FNamedFileSource(const FObjectInitializer& I) : Super(I) {}
 		auto GetDataSourceName() const -> FName override { return FName("LooseFiles"); }
+		mutable int CompileCount = 0;
+		auto CompileFilter(std::string_view Path, const FContentBrowserDataFilter& Filter, FContentBrowserDataCompiledFilter& Out) const -> void override
+		{
+			++CompileCount;
+			Super::CompileFilter(Path, Filter, Out);
+		}
 		int BulkCalls = 0;
 		auto BulkCopyItems(std::span<const ContentBrowser::FContentBrowserItemData> Items, std::string_view Destination) -> bool override
 		{ ++BulkCalls; return Super::BulkCopyItems(Items, Destination); }
@@ -289,22 +301,27 @@ namespace
 		ASSERT_NE(Source, nullptr);
 		const std::vector<std::string> Initial{Existing->GetObjectPath()};
 		EXPECT_EQ(OpenDirectory(), Initial);
-		const auto WarmCatalog = FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source);
-		ASSERT_TRUE(WarmCatalog);
+		const auto WarmPackage = FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path);
+		ASSERT_TRUE(WarmPackage);
 		ASSERT_GT(Unrelated->MetadataReads, 0);
 		Unrelated->MetadataReads = 0;
 		EXPECT_EQ(OpenDirectory(), Initial);
 		Existing->MarkPackageDirty();
 		EXPECT_TRUE(Package->IsDirty());
 		EXPECT_EQ(OpenDirectory(), Initial);
-		EXPECT_EQ(FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source), WarmCatalog);
+		EXPECT_EQ(FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path), WarmPackage);
+		FContentBrowserDataCompiledFilter OriginalFilter;
+		Source->CompileFilter("/ProviderTests/", {}, OriginalFilter);
 		auto* Added = NewObject<DObject>(Package, "Sibling");
 		EXPECT_EQ(OpenDirectory(), (std::vector<std::string>{Existing->GetObjectPath(), Added->GetObjectPath()}));
-		const auto CreatedCatalog = FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source);
-		EXPECT_NE(CreatedCatalog, WarmCatalog);
+		const auto OriginalRows = OriginalFilter.CompiledFilters.at(Source)->Capture({}, {}).Items;
+		EXPECT_TRUE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Existing->GetObjectPath(); }));
+		EXPECT_FALSE(std::ranges::any_of(OriginalRows, [&](const auto& Item) { return Item.GetVirtualPath() == Added->GetObjectPath(); }));
+		const auto CreatedPackage = FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path);
+		EXPECT_NE(CreatedPackage, WarmPackage);
 		MarkObjectHierarchyAsGarbage(Added);
 		EXPECT_EQ(OpenDirectory(), Initial);
-		EXPECT_NE(FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source), CreatedCatalog);
+		EXPECT_NE(FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path), CreatedPackage);
 		MarkObjectHierarchyAsGarbage(Existing);
 		EXPECT_TRUE(OpenDirectory().empty());
 		EXPECT_EQ(Unrelated->MetadataReads, 0);
@@ -355,6 +372,219 @@ namespace
 		ASSERT_TRUE(Disk);
 		EXPECT_EQ(Disk->RedirectDestination.ToString(), FirstTarget->GetObjectPath());
 		EXPECT_EQ(Background->MetadataReads, 0);
+	}
+
+	TEST_F(FContentBrowserDataTests, ConsecutivePackageSavesUseOneDiskRevisionInDirectory)
+	{
+		std::array<FPackagePath, 2> Paths;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/JointA", Paths[0]));
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/JointB", Paths[1]));
+		std::array<DPackage*, 2> Packages{CreatePackage(Paths[0]), CreatePackage(Paths[1])};
+		std::array<FTopLevelAssetPath, 2> Exports;
+		for (size_t Index = 0; Index < Packages.size(); ++Index)
+		{
+			ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Paths[Index], "Target", Exports[Index]));
+			NewObject<DObject>(Packages[Index], "Target");
+			NewObject<DObject>(Packages[Index], "Sibling");
+		}
+		NewObject<DObject>(Packages[1], "Third");
+		FPackagePath BackgroundPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/JointProbe", BackgroundPath));
+		TStrongObjectPtr<FProbeContentSource> Background(NewObject<FProbeContentSource>(CreatePackage(BackgroundPath), "Probe"));
+		auto* Source = Cast<DContentBrowserAssetDataSource>(Data->GetActiveDataSource("Asset"));
+		ASSERT_NE(Source, nullptr);
+		auto SaveAndOpen = [&] {
+			(void)Enumerate();
+			auto Cached = [&](const auto& Path) { return FContentBrowserAssetSourceTestAccess::CachedPackage(*Source, Path); };
+			const auto BackgroundBefore = Cached(BackgroundPath);
+			const std::array Before{Cached(Paths[0]), Cached(Paths[1])};
+			const auto PreviousReads = Background->MetadataReads;
+			ASSERT_GT(PreviousReads, 0);
+			ASSERT_TRUE(SavePackage(Packages[0]));
+			const auto FirstRevision = GetAssetCatalogRevision();
+			ASSERT_TRUE(SavePackage(Packages[1]));
+			const auto FinalRevision = GetAssetCatalogRevision();
+			ASSERT_GT(FinalRevision, FirstRevision);
+			const auto Rows = Enumerate();
+			EXPECT_EQ(BackgroundBefore, Cached(BackgroundPath));
+			for (size_t Index = 0; Index < Paths.size(); ++Index) EXPECT_NE(Before[Index], Cached(Paths[Index]));
+			EXPECT_EQ(Background->MetadataReads, PreviousReads);
+			for (size_t Index = 0; Index < Packages.size(); ++Index)
+			{
+				const auto Merged = FindAssetExact(Exports[Index]);
+				const auto Disk = FindPackageExact(Paths[Index]);
+				ASSERT_TRUE(Merged.Package);
+				ASSERT_TRUE(Disk);
+				EXPECT_EQ(Merged.Revision, FinalRevision);
+				EXPECT_EQ(Disk.Revision, FinalRevision);
+				EXPECT_EQ(*Merged.Package, *Disk);
+				EXPECT_EQ(Disk->TopLevelAssets.size(), Packages[Index]->GetTopLevelAssets().size());
+				for (const auto& Export : Disk->TopLevelAssets)
+					EXPECT_EQ(std::ranges::count_if(Rows, [&](const auto& Row) { return TestVirtualPath(Row) == Export.AssetPath.ToString(); }), 1);
+			}
+		};
+		SaveAndOpen();
+		for (auto* Package : Packages) NewObject<DObject>(Package, "Extra");
+		SaveAndOpen();
+	}
+
+	TEST_F(FContentBrowserDataTests, NarrowDirectoryCaptureAfterConsecutivePackageSaves)
+	{
+		const std::string Directory = "/ProviderTests/Narrow";
+		auto MakePackage = [](const std::string& Name) {
+			FPackagePath Path;
+			EXPECT_TRUE(FPackagePath::TryCreate(Name, Path));
+			return CreatePackage(Path);
+		};
+		auto* Direct = MakePackage(Directory + "/JointA");
+		auto* Nested = MakePackage(Directory + "/Child/JointB");
+		std::vector<std::string> DirectRows{Directory + "/Child"}, NestedRows;
+		auto Add = [](DPackage* Package, const char* Name, auto& Rows) {
+			Rows.push_back(NewObject<DObject>(Package, Name)->GetObjectPath());
+		};
+		for (const auto* Name : {"Target", "Sibling"})
+		{
+			Add(Direct, Name, DirectRows);
+			Add(Nested, Name, NestedRows);
+		}
+		Add(Nested, "Third", NestedRows);
+		for (int Index = 0; Index < 32; ++Index)
+		{
+			auto* Background = MakePackage(Directory + "Other/Background" + std::to_string(Index));
+			for (const auto* Name : {"One", "Two", "Three", "Four"}) NewObject<DObject>(Background, Name);
+		}
+		auto* Source = Cast<DContentBrowserAssetDataSource>(Data->GetActiveDataSource("Asset"));
+		ASSERT_NE(Source, nullptr);
+		auto Compile = [&](bool Recursive) {
+			FContentBrowserDataCompiledFilter Filter;
+			Source->CompileFilter(Directory, {.bRecursive = Recursive}, Filter);
+			return Filter.CompiledFilters.at(Source);
+		};
+		auto CheckRows = [](const auto& Filter, std::vector<std::string> Expected) {
+			const auto Capture = Filter->Capture({}, {});
+			std::vector<std::string> Actual;
+			for (const auto& Item : Capture.Items) Actual.push_back(Item.GetVirtualPath());
+			std::ranges::sort(Actual);
+			std::ranges::sort(Expected);
+			EXPECT_EQ(Actual, Expected);
+		};
+		auto AllRows = [&] {
+			auto Rows = DirectRows;
+			Rows.insert(Rows.end(), NestedRows.begin(), NestedRows.end());
+			return Rows;
+		};
+		const auto OldDirectRows = DirectRows;
+		const auto OldRecursiveRows = AllRows();
+		const auto BeforeSave = Compile(true);
+		ASSERT_TRUE(SavePackage(Direct));
+		ASSERT_TRUE(SavePackage(Nested));
+		const auto OldDirect = Compile(false);
+		const auto OldRecursive = Compile(true);
+		CheckRows(OldDirect, OldDirectRows);
+		CheckRows(OldRecursive, OldRecursiveRows);
+		Add(Direct, "Extra", DirectRows);
+		Add(Nested, "Extra", NestedRows);
+		ASSERT_TRUE(SavePackage(Direct));
+		ASSERT_TRUE(SavePackage(Nested));
+		CheckRows(Compile(false), DirectRows);
+		CheckRows(Compile(true), AllRows());
+		CheckRows(OldDirect, OldDirectRows);
+		CheckRows(OldRecursive, OldRecursiveRows);
+		CheckRows(BeforeSave, OldRecursiveRows);
+
+		FContentBrowserDataCompiledFilter BeforeRemoval;
+		Source->CompileFilter(Directory, {}, BeforeRemoval);
+		const auto Exports = Nested->GetTopLevelAssets();
+		const std::vector<DObject*> ToRemove(Exports.begin(), Exports.end());
+		for (auto* Export : ToRemove) MarkObjectHierarchyAsGarbage(Export);
+		FContentBrowserDataCompiledFilter AfterRemoval;
+		Source->CompileFilter(Directory, {}, AfterRemoval);
+		auto HasChild = [&](const auto& Filter) {
+			const auto Capture = Filter.CompiledFilters.at(Source)->Capture({}, {});
+			return std::ranges::any_of(Capture.Items, [&](const auto& Item) { return Item.GetVirtualPath() == Directory + "/Child"; });
+		};
+		EXPECT_FALSE(HasChild(AfterRemoval));
+		EXPECT_TRUE(HasChild(BeforeRemoval));
+	}
+
+	TEST_F(FContentBrowserDataTests, RetainedDirectoryAfterSavingOnePackageAmongSiblings)
+	{
+		const std::string Directory = "/ProviderTests/SameDirectory";
+		auto MakePackage = [&](const std::string& Relative) {
+			FPackagePath Path;
+			EXPECT_TRUE(FPackagePath::TryCreate(Directory + "/" + Relative, Path));
+			return CreatePackage(Path);
+		};
+		auto* Target = MakePackage("JointA");
+		auto* Nested = MakePackage("Child/JointB");
+		std::vector<std::string> DirectRows{Directory + "/Child"}, NestedRows;
+		for (auto Name : {"Target", "Sibling"})
+			DirectRows.push_back(NewObject<DObject>(Target, Name)->GetObjectPath());
+		for (auto Name : {"Target", "Sibling", "Third"})
+			NestedRows.push_back(NewObject<DObject>(Nested, Name)->GetObjectPath());
+		for (int Index = 0; Index < 32; ++Index)
+		{
+			auto* Background = MakePackage("Background" + std::to_string(Index));
+			for (auto Name : {"One", "Two", "Three", "Four"})
+				DirectRows.push_back(NewObject<DObject>(Background, Name)->GetObjectPath());
+		}
+		auto* Source = Cast<DContentBrowserAssetDataSource>(Data->GetActiveDataSource("Asset"));
+		ASSERT_NE(Source, nullptr);
+		auto Compile = [&](bool Recursive) {
+			FContentBrowserDataCompiledFilter Filter;
+			Source->CompileFilter(Directory, {.bRecursive = Recursive}, Filter);
+			return Filter.CompiledFilters.at(Source);
+		};
+		const auto OldDirect = Compile(false);
+		const auto OldRecursive = Compile(true);
+		auto Check = [](const auto& Filter, auto Expected) {
+			std::vector<std::string> Actual;
+			for (const auto& Item : Filter->Capture({}, {}).Items) Actual.push_back(Item.GetVirtualPath());
+			std::ranges::sort(Actual);
+			std::ranges::sort(Expected);
+			EXPECT_EQ(Actual, Expected);
+		};
+		ASSERT_TRUE(SavePackage(Target));
+		const auto FirstSave = Compile(false);
+		Check(FirstSave, DirectRows);
+		const auto Extra = NewObject<DObject>(Target, "Extra")->GetObjectPath();
+		ASSERT_TRUE(SavePackage(Target));
+		const auto NewDirect = Compile(false);
+		auto NewRows = DirectRows;
+		NewRows.push_back(Extra);
+		Check(OldDirect, DirectRows);
+		Check(NewDirect, NewRows);
+		auto WithNested = [&](auto Rows) {
+			Rows.insert(Rows.end(), NestedRows.begin(), NestedRows.end());
+			return Rows;
+		};
+		Check(OldRecursive, WithNested(DirectRows));
+		Check(Compile(true), WithNested(NewRows));
+		for (bool Recursive : {false, true})
+		{
+			std::vector<std::string> Actual;
+			Data->EnumerateItemsUnderPath(Directory, {.bRecursive = Recursive}, [&](FContentBrowserItem&& Item) {
+				Actual.push_back(Item.GetVirtualPath());
+				return true;
+			});
+			auto Expected = Recursive ? WithNested(NewRows) : NewRows;
+			std::ranges::sort(Actual);
+			std::ranges::sort(Expected);
+			EXPECT_EQ(Actual, Expected);
+		}
+
+		// Removing and restoring the target package preserves its siblings and retained filters.
+		const auto Exports = Target->GetTopLevelAssets();
+		const std::vector<DObject*> ToRemove(Exports.begin(), Exports.end());
+		for (auto* Export : ToRemove)
+		{
+			std::erase(DirectRows, Export->GetObjectPath());
+			MarkObjectHierarchyAsGarbage(Export);
+		}
+		Check(Compile(false), DirectRows);
+		DirectRows.push_back(NewObject<DObject>(Target, "Replacement")->GetObjectPath());
+		Check(Compile(false), DirectRows);
+		Check(NewDirect, NewRows);
 	}
 
 	TEST_F(FContentBrowserDataTests, SamePathExportTracksPackageLoadAndUnloadInDirectory)
@@ -485,6 +715,10 @@ namespace
 		Assets->Initialize(); Files->Initialize();
 		ASSERT_TRUE(Data->ActivateDataSource(FName("Packages")));
 		ASSERT_TRUE(Data->ActivateDataSource(FName("LooseFiles")));
+		Assets->CompileCount = Files->CompileCount = 0;
+		(void)Enumerate();
+		EXPECT_EQ(Assets->CompileCount, 1);
+		EXPECT_EQ(Files->CompileCount, 1);
 		struct FOtherServiceScope
 		{
 			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>()};
@@ -1011,6 +1245,50 @@ namespace
 		EXPECT_EQ(2, Probe->Copies);
 		Probe->Shutdown();
 	}
+	TEST_F(FContentBrowserDataTests, RetainedNativeFiltersDistinguishCaptureFromLiveEnumeration)
+	{
+		const std::string Scope = "/ProviderTests/Visibility";
+		std::filesystem::create_directories(Root / "Visibility");
+		std::ofstream(Root / "Visibility/first.txt") << "first";
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Scope + "/Package", Path));
+		auto* Package = CreatePackage(Path);
+		auto* First = NewObject<DObject>(Package, "First");
+		const std::string FirstPath = First->GetObjectPath();
+		FContentBrowserDataCompiledFilter Old;
+		Data->CompileFilter(Scope, {}, Old);
+		auto* Asset = Data->GetActiveDataSource("Asset");
+		auto* File = Data->GetActiveDataSource("File");
+		ASSERT_NE(Asset, nullptr);
+		ASSERT_NE(File, nullptr);
+		auto Captured = [&](auto* Source) {
+			std::vector<std::string> Rows;
+			for (const auto& Item : Old.CompiledFilters.at(Source)->Capture({}, {}).Items) Rows.push_back(Item.GetVirtualPath());
+			return Rows;
+		};
+		auto Live = [&](auto* Source) {
+			std::vector<std::string> Rows;
+			Source->EnumerateItemsMatchingFilter(Old, [&](FContentBrowserItemData&& Item) { Rows.push_back(Item.GetVirtualPath()); return true; });
+			return Rows;
+		};
+		std::filesystem::rename(Root / "Visibility/first.txt", Root / "Visibility/second.txt");
+		const auto SecondPath = NewObject<DObject>(Package, "Second")->GetObjectPath();
+		MarkObjectHierarchyAsGarbage(First);
+		EXPECT_EQ(Captured(Asset), std::vector<std::string>{FirstPath});
+		EXPECT_EQ(Live(Asset), std::vector<std::string>{SecondPath});
+		const std::vector<std::string> CurrentFile{Scope + "/second.txt"};
+		EXPECT_EQ(Captured(File), CurrentFile);
+		EXPECT_EQ(Live(File), CurrentFile);
+		{
+			Testing::FScopedMountRegistryFixture Replacement;
+			Testing::RegisterMountPointForTests("/ProviderTests/", (Root / "Target").generic_string() + "/");
+			std::filesystem::create_directories(Root / "Target/Visibility");
+			std::ofstream(Root / "Target/Visibility/remounted.txt") << "replacement";
+			EXPECT_EQ(Captured(File), CurrentFile);
+			EXPECT_EQ(Live(File), std::vector<std::string>{Scope + "/remounted.txt"});
+		}
+	}
+
 	TEST_F(FContentBrowserDataTests, CompiledScopesFollowCurrentMountsAfterReplacementAndRestoration)
 	{
 		FContentBrowserDataCompiledFilter Filter;

@@ -23,6 +23,8 @@ namespace Durin::AssetPrivate
 		auto FindRedirectorsTo(const FPackagePath& Destination) const
 			-> std::vector<FPackagePath>;
 		auto CaptureCatalog() const -> FAssetCatalogSnapshot;
+		auto TryCapturePackagesAtRevision(const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) const
+			-> std::optional<FAssetCatalogSnapshot>;
 		auto CaptureDependencyClosure(
 			const FPackagePath& Root) const -> FAssetDependencyClosureSnapshot;
 		auto CaptureReferences() const -> FAssetReferenceIndex;
