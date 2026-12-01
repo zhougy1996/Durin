@@ -43,12 +43,17 @@ namespace Durin
 		DPROPERTY(Transient)
 		std::vector<std::string> ImportedObjectPaths;
 
+		// Owner-thread, single completion callback for one run. Registering after completion
+		// invokes it immediately. An empty callback detaches a pending observer.
+		DURINED_API auto OnDone(std::function<void(const DAssetImportTask&)> Callback) -> void;
 		DURINED_API auto GetObjects() const -> const std::vector<DObject*>&;
 		DURINED_API auto IsAsyncImportComplete() const -> bool;
 	private:
 		friend struct FAssetImportTaskAccess;
 		bool bRunning = false;
 		bool bAdvancing = false;
+		bool bHasCompleted = false;
+		std::function<void(const DAssetImportTask&)> DoneCallback;
 		std::function<void()> Completion;
 		std::shared_ptr<IAsyncAssetImportResult> AsyncResult;
 		DPROPERTY(Transient)

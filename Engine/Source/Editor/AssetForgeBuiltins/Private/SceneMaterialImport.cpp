@@ -57,7 +57,7 @@ namespace Durin::AssetForge::Builtins
 			if (!IsSceneMaterial(Output.Kind)) continue;
 			auto& Row = Preview.emplace_back();
 			Row.StableIdentity = Output.StableIdentity;
-			Row.SourceName = std::ranges::find(Plan.Scene.Materials, Output.SourceIndex,
+			Row.SourceName = std::ranges::find(Plan.Scene->Materials, Output.SourceIndex,
 				&FImportedMaterial::SourceMaterialIndex)->SourceName;
 			Row.Selection = Options.Default;
 			if (const auto Override = std::ranges::find(Options.Overrides, Output.StableIdentity,
@@ -106,8 +106,6 @@ namespace Durin::AssetForge::Builtins
 			if (!FPackagePath::TryCreate(Destination.ToString() + "/Materials/" + (bInstance ? "MI_" : "M_")
 				+ std::string(Summary->AssetPath.GetPackageName()), Summary->AssetPath))
 				Row.Message = "The generated material path is invalid.";
-			else if (FindPackageExact(Summary->AssetPath) || FindResidentPackage(Summary->AssetPath))
-				Row.Message = "The material output path is occupied by an unrelated asset.";
 			Row.AssetPath = Summary->AssetPath;
 			Row.bCompatible = Row.bPreserved || Row.Message.empty();
 			if (bInstance && !Row.bPreserved && Row.bCompatible)

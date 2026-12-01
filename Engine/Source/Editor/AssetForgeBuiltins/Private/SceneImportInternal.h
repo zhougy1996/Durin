@@ -47,13 +47,14 @@ namespace Durin::AssetForge::Builtins
 		bool bStandardPBRParent = false;
 		bool bExistingMaterialMapping = false;
 		TStrongObjectPtr<DMaterialInterface> PreservedMaterial;
+		std::string MappedName;
 		uint64 PreviousRevision = 0;
 	};
 	// Carries decoded scene data and stable output descriptors into product construction.
 	struct FAssetImportPlan
 	{
-		FImportedDocument Document;
-		FImportedSceneData Scene;
+		std::shared_ptr<const FImportedDocument> Document;
+		std::shared_ptr<const FImportedSceneData> Scene;
 		FStaticMeshImportSettings MeshSettings;
 		std::vector<uint32> SelectedMeshes;
 		std::vector<FSceneOutputData> Outputs;
@@ -85,7 +86,7 @@ namespace Durin::AssetForge::Builtins
 		std::vector<FImportDiagnostic>& OutDiagnostics,
 		std::string& OutError,
 		const FAssetImportOptions& Options,
-		FImportedDocument* PreparedDocument = nullptr) -> bool;
+		std::shared_ptr<const FImportedDocument> PreparedDocument = {}) -> bool;
 	auto DiscoverSceneImportDependencies(
 		std::span<const FSourceSnapshotEntry> Sources,
 		FDependencyRequestSink& Sink,

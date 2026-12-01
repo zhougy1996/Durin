@@ -303,8 +303,8 @@ namespace Durin::AssetForge::Builtins
 	auto MakeSceneSurfaceRoles(const FAssetImportPlan& Plan, const FSceneOutputData& Output)
 		-> std::array<FImportedSurfaceRole, 8>
 	{
-		const auto Source = std::ranges::find(Plan.Scene.Materials, Output.SourceIndex, &FImportedMaterial::SourceMaterialIndex);
-		require(Source != Plan.Scene.Materials.end());
+		const auto Source = std::ranges::find(Plan.Scene->Materials, Output.SourceIndex, &FImportedMaterial::SourceMaterialIndex);
+		require(Source != Plan.Scene->Materials.end());
 		std::array<FImportedSurfaceRole, 8> Roles;
 		const FMaterialAttributeValues Defaults;
 		for (uint32 I = 0; I < 8; ++I)
@@ -342,7 +342,7 @@ namespace Durin::AssetForge::Builtins
 		FAssetImportPlan& OutPlan,
 		std::vector<FImportOutputSummary>& OutOutputs,
 		std::vector<FImportDiagnostic>& OutDiagnostics,
-		std::string& OutError, const FAssetImportOptions& Options, FImportedDocument* PreparedDocument) -> bool
+		std::string& OutError, const FAssetImportOptions& Options, std::shared_ptr<const FImportedDocument> PreparedDocument) -> bool
 	{
 		OutError = "Scene translation failed.";
 		auto CheckCanceled = [&]() -> bool {
@@ -365,19 +365,26 @@ namespace Durin::AssetForge::Builtins
 		OutPlan = {};
 		OutOutputs.clear();
 		OutPlan.MeshSettings = Settings;
+		auto ProjectedScene = std::make_shared<FImportedSceneData>();
+		OutPlan.Scene = ProjectedScene;
 		if (PreparedDocument)
 		{
-			OutPlan.Document = std::move(*PreparedDocument);
-			OutPlan.Scene.Materials = OutPlan.Document.Materials;
-			OutPlan.Scene.Images = OutPlan.Document.Images;
-			OutPlan.Scene.Dependencies = OutPlan.Document.Dependencies;
-			OutPlan.Scene.Diagnostics = OutPlan.Document.Diagnostics;
+			OutPlan.Document = std::move(PreparedDocument);
+			ProjectedScene->Materials = OutPlan.Document->Materials;
+			ProjectedScene->Images = OutPlan.Document->Images;
+			ProjectedScene->Dependencies = OutPlan.Document->Dependencies;
+			ProjectedScene->Diagnostics = OutPlan.Document->Diagnostics;
 		}
-		else if (!DecodeSceneSnapshot(Snapshot, Settings, OutPlan.Scene, Error, &OutPlan.Document))
+		else
 		{
-			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::TranslationFailure,
-				"scene-parse", Error, "root");
-			return false;
+			auto Document = std::make_shared<FImportedDocument>();
+			if (!DecodeSceneSnapshot(Snapshot, Settings, *ProjectedScene, Error, Document.get()))
+			{
+				AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::TranslationFailure,
+					"scene-parse", Error, "root");
+				return false;
+			}
+			OutPlan.Document = std::move(Document);
 		}
 		if (CheckCanceled()) return false;
 		const FSourceSnapshotEntry* RootSource = Snapshot.FindSource("root");
@@ -397,41 +404,41 @@ namespace Durin::AssetForge::Builtins
 		}
 		std::vector<uint32> SelectedMeshes = Options.SelectedMeshes;
 		std::vector<uint32> Scenes = Options.SelectedScenes;
-		if (Scenes.empty() && !OutPlan.Document.Scenes.empty()) Scenes.push_back(OutPlan.Document.DefaultSceneIndex);
+		if (Scenes.empty() && !OutPlan.Document->Scenes.empty()) Scenes.push_back(OutPlan.Document->DefaultSceneIndex);
 		std::unordered_set<uint32> SeenMeshes;
 		for (const auto Index : SelectedMeshes)
-			if (Index >= OutPlan.Document.Meshes.size() || !SeenMeshes.insert(Index).second)
+			if (Index >= OutPlan.Document->Meshes.size() || !SeenMeshes.insert(Index).second)
 			{
 				OutError = "Selected mesh indices are invalid or duplicated.";
 				return false;
 			}
 		std::unordered_set<uint32> SeenScenes;
 		for (const auto Index : Scenes)
-			if (Index >= OutPlan.Document.Scenes.size() || !SeenScenes.insert(Index).second)
+			if (Index >= OutPlan.Document->Scenes.size() || !SeenScenes.insert(Index).second)
 			{
 				OutError = "Selected scene indices are invalid or duplicated.";
 				return false;
 			}
 		if (SelectedMeshes.empty() && Options.bIncludeUnusedResources)
-			for (uint32 Index = 0; Index < OutPlan.Document.Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
+			for (uint32 Index = 0; Index < OutPlan.Document->Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
 		if (SelectedMeshes.empty())
 		{
 			std::vector<uint32> Pending;
 			for (const auto Index : Scenes)
 			{
-				if (Index >= OutPlan.Document.Scenes.size()) { OutError = "Selected scene index is invalid."; return false; }
-				const auto& Roots = OutPlan.Document.Scenes[Index].RootNodeIndices;
+				if (Index >= OutPlan.Document->Scenes.size()) { OutError = "Selected scene index is invalid."; return false; }
+				const auto& Roots = OutPlan.Document->Scenes[Index].RootNodeIndices;
 				Pending.insert(Pending.end(), Roots.begin(), Roots.end());
 			}
-			std::vector<std::vector<uint32>> Children(OutPlan.Document.Nodes.size());
-			for (uint32 Index = 0; Index < OutPlan.Document.Nodes.size(); ++Index)
-				if (const auto Parent = OutPlan.Document.Nodes[Index].ParentNodeIndex; Parent >= 0) Children[Parent].push_back(Index);
+			std::vector<std::vector<uint32>> Children(OutPlan.Document->Nodes.size());
+			for (uint32 Index = 0; Index < OutPlan.Document->Nodes.size(); ++Index)
+				if (const auto Parent = OutPlan.Document->Nodes[Index].ParentNodeIndex; Parent >= 0) Children[Parent].push_back(Index);
 			std::unordered_set<uint32> SeenNodes;
 			while (!Pending.empty())
 			{
 				const auto Index = Pending.back(); Pending.pop_back();
 				if (!SeenNodes.insert(Index).second) continue;
-				for (const auto Mesh : OutPlan.Document.Nodes[Index].MeshIndices)
+				for (const auto Mesh : OutPlan.Document->Nodes[Index].MeshIndices)
 					if (SeenMeshes.insert(Mesh).second) SelectedMeshes.push_back(Mesh);
 				Pending.insert(Pending.end(), Children[Index].begin(), Children[Index].end());
 			}
@@ -440,17 +447,17 @@ namespace Durin::AssetForge::Builtins
 		std::ranges::sort(SelectedMeshes);
 		OutPlan.SelectedMeshes = SelectedMeshes;
 		if (!Options.bCreateTextures)
-			for (auto& Material : OutPlan.Scene.Materials)
+			for (auto& Material : ProjectedScene->Materials)
 			{
 				if (!Material.TextureBindings.empty()) OutPlan.Warnings.push_back("Texture outputs disabled; material factors use untextured fallbacks: " + Material.SourceName);
 				Material.TextureBindings.clear();
 			}
 		std::unordered_map<std::string, uint32> MeshNameCounts;
-		for (const auto& Mesh : OutPlan.Document.Meshes) ++MeshNameCounts[Mesh.SourceName];
+		for (const auto& Mesh : OutPlan.Document->Meshes) ++MeshNameCounts[Mesh.SourceName];
 		std::unordered_set<std::string> MeshNames;
 		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
 		FImportedSceneData SelectedGeometry;
-		if (bCombined && !ExpandImportedDocument(OutPlan.Document, SelectedGeometry, Error, Scenes, SelectedMeshes))
+		if (bCombined && !ExpandImportedDocument(*OutPlan.Document, SelectedGeometry, Error, Scenes, SelectedMeshes))
 		{
 			OutError = Error;
 			return false;
@@ -461,10 +468,10 @@ namespace Durin::AssetForge::Builtins
 		for (size_t Index = 0; Index < (bCombined ? size_t(1) : SelectedMeshes.size()); ++Index)
 		{
 			const auto MeshIndex = SelectedMeshes[Index];
-			const auto& Resource = OutPlan.Document.Meshes[MeshIndex];
+			const auto& Resource = OutPlan.Document->Meshes[MeshIndex];
 			FImportedSceneData Geometry;
 			if (bCombined) Geometry = SelectedGeometry;
-			else if (!SelectImportedMeshResource(OutPlan.Document, MeshIndex, Geometry, Error)) { OutError = Error; return false; }
+			else if (!SelectImportedMeshResource(*OutPlan.Document, MeshIndex, Geometry, Error)) { OutError = Error; return false; }
 			const auto Identity = bCombined ? std::string("scene:mesh:combined")
 				: "asset:mesh:" + StableSuffix(!Resource.SourceName.empty() && MeshNameCounts[Resource.SourceName] == 1
 					? "name:" + Resource.SourceName : std::format("index:{}", MeshIndex));
@@ -478,25 +485,25 @@ namespace Durin::AssetForge::Builtins
 			OutPlan.Outputs.push_back({.StableIdentity = Identity, .Kind = ESceneOutputKind::StaticMesh,
 				.SourceIndex = MeshIndex, .bCombinedMesh = bCombined});
 			}
-			OutPlan.Scene.Meshes.insert(OutPlan.Scene.Meshes.end(), Geometry.Meshes.begin(), Geometry.Meshes.end());
+			ProjectedScene->Meshes.insert(ProjectedScene->Meshes.end(), Geometry.Meshes.begin(), Geometry.Meshes.end());
 			for (const auto& Slot : Geometry.MaterialSlots)
-				if (std::ranges::none_of(OutPlan.Scene.MaterialSlots, [&](const auto& Existing) {
-					return Existing.SourceMaterialIndex == Slot.SourceMaterialIndex; })) OutPlan.Scene.MaterialSlots.push_back(Slot);
+				if (std::ranges::none_of(ProjectedScene->MaterialSlots, [&](const auto& Existing) {
+					return Existing.SourceMaterialIndex == Slot.SourceMaterialIndex; })) ProjectedScene->MaterialSlots.push_back(Slot);
 		}
 
 		std::unordered_set<uint32> UsedMaterialIndices;
 		std::vector<uint32> MaterialIndices;
-		for (const FImportedMaterialSlot& Slot : OutPlan.Scene.MaterialSlots)
+		for (const FImportedMaterialSlot& Slot : ProjectedScene->MaterialSlots)
 			if (UsedMaterialIndices.insert(Slot.SourceMaterialIndex).second)
 				MaterialIndices.push_back(Slot.SourceMaterialIndex);
 		if (Options.bIncludeUnusedResources)
-			for (const auto& Material : OutPlan.Scene.Materials)
+			for (const auto& Material : ProjectedScene->Materials)
 				if (UsedMaterialIndices.insert(Material.SourceMaterialIndex).second) MaterialIndices.push_back(Material.SourceMaterialIndex);
 		if (!Options.bCreateMaterials)
 			OutPlan.Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
 
 		std::unordered_map<std::string, uint32> MaterialNameCounts;
-		for (const FImportedMaterial& Material : OutPlan.Scene.Materials)
+		for (const FImportedMaterial& Material : ProjectedScene->Materials)
 			++MaterialNameCounts[StringUtils::FoldAscii(Material.SourceName)];
 		std::unordered_set<std::string> MaterialNames;
 		std::unordered_set<std::string> TextureNames;
@@ -505,9 +512,9 @@ namespace Durin::AssetForge::Builtins
 		{
 			if (CheckCanceled()) return false;
 			const auto Material = std::ranges::find(
-				OutPlan.Scene.Materials, MaterialIndex,
+				ProjectedScene->Materials, MaterialIndex,
 				&FImportedMaterial::SourceMaterialIndex);
-			if (Material == OutPlan.Scene.Materials.end()) return false;
+			if (Material == ProjectedScene->Materials.end()) return false;
 			const std::string MaterialKey = !Material->SourceName.empty()
 				&& MaterialNameCounts[StringUtils::FoldAscii(Material->SourceName)] == 1
 				? std::string("name:") + StringUtils::FoldAscii(Material->SourceName)
@@ -527,8 +534,8 @@ namespace Durin::AssetForge::Builtins
 				ESceneTextureDerivation Derivation = ESceneTextureDerivation::None,
 				float DerivationScale = 1.0f,
 				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
-				if (Binding.ImageIndex >= OutPlan.Scene.Images.size()) return false;
-				const FImportedImage& Image = OutPlan.Scene.Images[Binding.ImageIndex];
+				if (Binding.ImageIndex >= ProjectedScene->Images.size()) return false;
+				const FImportedImage& Image = ProjectedScene->Images[Binding.ImageIndex];
 				const std::string TextureKey = std::format("{}:{}:{}:{}:{}:{}:{}",
 					Image.StableIdentity, static_cast<uint32>(Usage), static_cast<uint32>(Derivation),
 					std::bit_cast<uint32>(DerivationScale),
@@ -610,11 +617,11 @@ namespace Durin::AssetForge::Builtins
 		}
 
 		if (Options.bIncludeUnusedResources && Options.bCreateTextures)
-			for (uint32 Index = 0; Index < OutPlan.Scene.Images.size(); ++Index)
+			for (uint32 Index = 0; Index < ProjectedScene->Images.size(); ++Index)
 			{
 				if (std::ranges::any_of(OutPlan.Outputs, [&](const auto& Output) {
 					return Output.Kind == ESceneOutputKind::Texture2D && Output.SourceIndex == Index; })) continue;
-				const auto& Image = OutPlan.Scene.Images[Index];
+				const auto& Image = ProjectedScene->Images[Index];
 				const auto Key = std::format("{}:{}:{}:{}:{}:{}:{}", Image.StableIdentity,
 					static_cast<uint32>(ETextureUsage::Color), static_cast<uint32>(ESceneTextureDerivation::None),
 					std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f));
@@ -635,7 +642,7 @@ namespace Durin::AssetForge::Builtins
 			{
 				FImportedSceneData Geometry;
 				if (Output.bCombinedMesh) Geometry = SelectedGeometry;
-				else if (!SelectImportedMeshResource(OutPlan.Document, Output.SourceIndex, Geometry, Error)) return false;
+				else if (!SelectImportedMeshResource(*OutPlan.Document, Output.SourceIndex, Geometry, Error)) return false;
 				for (const auto& Material : OutPlan.Outputs)
 					if (IsSceneMaterial(Material.Kind) && std::ranges::any_of(Geometry.MaterialSlots, [&](const auto& Slot) {
 						return Slot.SourceMaterialIndex == Material.SourceIndex; })) Output.Dependencies.push_back(Material.StableIdentity);
@@ -648,7 +655,7 @@ namespace Durin::AssetForge::Builtins
 				.Category = EImportDiagnosticCategory::TranslationFailure, .Phase = "asset-plan",
 				.SourceIdentity = "root", .Message = Warning});
 
-		for (const FSceneImportDiagnostic& Diagnostic : OutPlan.Scene.Diagnostics)
+		for (const FSceneImportDiagnostic& Diagnostic : ProjectedScene->Diagnostics)
 		{
 			if (Diagnostic.Severity != EImportDiagnosticSeverity::Warning) continue;
 			OutPlan.Warnings.push_back(Diagnostic.Message);
@@ -870,16 +877,16 @@ namespace Durin::AssetForge::Builtins
 		std::string& OutError) -> bool
 	{
 		if (Descriptor.Kind != ESceneOutputKind::Texture2D
-			|| Descriptor.SourceIndex >= Data.Scene.Images.size())
+			|| Descriptor.SourceIndex >= Data.Scene->Images.size())
 		{
 			OutError = "Scene texture product mapping is invalid.";
 			return false;
 		}
-		const FImportedImage& Image = Data.Scene.Images[Descriptor.SourceIndex];
+		const FImportedImage& Image = Data.Scene->Images[Descriptor.SourceIndex];
 		FByteView Bytes;
 		std::string SourceFilename;
 		if (!IsSceneSurfaceImageEncodingSupported(Image.Encoding)
-			|| !FindSnapshotImageBytes(Snapshot, Data.Scene, Image, Bytes, SourceFilename))
+			|| !FindSnapshotImageBytes(Snapshot, *Data.Scene, Image, Bytes, SourceFilename))
 		{
 			OutError = "Scene image snapshot mapping is invalid.";
 			return false;

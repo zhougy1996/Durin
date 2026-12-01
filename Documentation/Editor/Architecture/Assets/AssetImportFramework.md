@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-01
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -184,14 +184,13 @@ Provider retirement removes admission, cancels and drains its tasks, then releas
 provider callbacks. The execution bridge `FAssetImportTaskAccess` is private to
 DurinEd and AssetTools. DurinEd alone clears per-run results and publishes both
 synchronous factory outputs and deferred adapter outputs; AssetTools does not
-write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. Once it reports completion, `TakeImportedObjects()` transfers strong references to the outputs. Scene import uses the same state for preview, execution and cancellation.
+write task result or completion fields directly. An async provider returns an `IAsyncAssetImportResult`. The task driver calls `Advance()` on the game thread. Once it reports completion, `TakeImportedObjects()` transfers strong references to the outputs. Scene task execution exposes its own progress, cancellation and result through the accepted options.
 
 Internal file-list and UI owners retire their completed temporary task objects
 through the ordinary object lifecycle after handing outputs to their next owner.
 Those tasks no longer act as live referencers while awaiting GC, so they do not
 block later unload or deletion. A user-held task continues to retain its results
-until reuse or collection. An asynchronous preview host cancels and waits at its
-teardown safe point before retiring its temporary task. There is no public
+until reuse or collection. A departing scene host releases its observation. AssetTools retains a running task through completion. There is no public
 result-release method or separate scoped task type.
 Task completion storage and managed references belong to
 DurinEd, which has no dependency on AssetTools or AssetForgeBuiltins. A task's
@@ -343,12 +342,9 @@ source snapshot without decoding again or publishing assets. It returns
 material-only views read `Materials` from that same result. `ConfigureTask` attaches
 the prepared snapshot to task options; it does not execute an import. Contradictory
 mesh/selection settings on an attached snapshot reject and require refreshed
-preview configuration rather than silently ignoring the new settings. Submission
-freezes that preview configuration before work is queued; later host edits cannot
-expand or replan the accepted task. The registered
+preview configuration rather than silently ignoring the new settings. Each configured task retains its source selection independently of later preview edits or destruction. Submission captures its destination and material options. The registered
 adapter consumes the snapshot and revalidates output policy before building.
-Source closure hashes are checked before product construction and again before
-publication. Publication rejects destination occupancy and mapped-material revision changes
+Product construction uses the captured bytes and hashes. Preparing a fresh preview captures later source edits. Publication rejects destination occupancy and mapped-material revision changes
 rather than accepting a different occupant. Existing standalone ownership,
 compilation and ordinary package save boundaries remain in force.
 
@@ -507,10 +503,7 @@ glTF as a second user workflow.
 
 FBX and glTF dialogs share the pure `MakeAssetImportFeedback` projection from
 session progress to `FSlowTaskSnapshot`, and embed the shared progress widget in
-the existing form. A cancel click reaches the task-owned scene operation through
-its preview host. Forms retain their task and no borrowed feedback context or
-parallel cancellation ledger. Closing a host cancels and drains accepted work;
-provider shutdown also drains headless tasks before code retirement. Partial
+the existing form. After acceptance, forms release the preview and observe the execution status. Cancel requests task cancellation. Continue in background closes the form and leaves execution with AssetTools. Provider shutdown cancels and drains accepted tasks before code retirement. Partial
 publication diagnostics and completion/close presentation remain feature-owned. See [slow task feedback](../../../Runtime/Core/SlowTasks.md).
 
 Reimport has no extension entry, family enum, or host switch: Content Browser asks

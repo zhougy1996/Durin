@@ -4,7 +4,7 @@ Summary: Define completion, persistence, and UI ownership for nonblocking editor
 
 Modules: TextureCompressor, AssetForgeBuiltins, AssetTools, DurinEd, TextureEditor, StaticMeshEditor, Engine
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-01
 
 ## Ownership Layers
 
@@ -50,9 +50,7 @@ source starts detached capture, dependency discovery and scene decoding. The Rea
 phase exposes `PreviewOutputs` for all selected outputs, material configuration
 and collision diagnostics using the retained source snapshot and parsed scene.
 Both forms use this result; destination and material changes do not decode
-geometry again. Coordinate changes create a new session. Before building, the
-worker rehashes the captured
-closure and rejects changed or missing sources. Preparation retains one bounded
+geometry again. Coordinate changes create a new session. The worker builds from the captured bytes even if a source file changes after preparation. Preparation retains one bounded
 source closure per session and builds products serially to avoid unbounded parallel
 texture memory growth.
 
@@ -62,17 +60,21 @@ GameThread. The session yields between candidate operations and observes materia
 completion with `HasPendingMaterialCompilation`, including canceled requests awaiting
 owner-side reap. It does not finish pending compilation from normal UI ticks.
 
-After compilation and final validation, reference replacement applies the complete
-peer graph on GameThread and marks imported packages Dirty. Optional persistence
+Independent scene tasks may prepare private candidates concurrently. After compilation,
+the game thread rechecks target occupancy and mapped material identity and revision,
+then admits and commits the complete graph without yielding. If another graph
+transaction is active, an editor-driven task waits for retirement or cancellation
+and rechecks destinations and mapped materials before retrying. An explicit blocking
+task wait reports a busy publication if its owner still needs the game thread.
+Committed packages are marked Dirty. Optional persistence
 then uses ordinary `DPackage::SaveAsync` tasks; graph preparation never spans disk
 I/O. Save failure or cancellation preserves all imported live assets. The import
 report separates `ImportedPackages` from optional `SaveResult`; ordinary package
 saving provides retry. Reference refresh and render fences settle before retirement.
 
 Progress reports the active phase, activity and available work counts. Cancellation
-keeps ticking through worker completion and unpublished candidate cleanup. Closing
-the active progress view requests cancellation; host destruction cancels and drains
-at its teardown safe point before module or compiler teardown. Worker captures never
+keeps ticking through worker completion and unpublished candidate cleanup. The explicit cancel action targets the observed operation. Closing the progress
+view detaches observation and lets an accepted task finish in the background. Worker captures never
 refer to widgets. Headless callers use the same task entrypoint; `GetObjects`
 waits by driving the actual operation to completion. Polling never advances work.
 The file-list entrypoint waits for concrete successful outputs even when async
@@ -81,12 +83,17 @@ accepted tasks and clears callbacks before module code retires. Task data and
 completion storage belong to DurinEd; the adapter registry/tick lane belongs to
 AssetTools, with no reverse dependency on concrete format modules.
 
-After submission, the preview host observes progress and requests cancellation;
-only AssetTools' editor lane or `GetObjects`' explicit wait advances the task.
-Preview ticks advance unsubmitted preparation, not accepted task execution.
-Teardown cancels through the feature state, waits through `GetObjects`, then
-retires the completed temporary task through the object lifecycle. Ordinary UI
-and format adapters do not include the private task execution bridge.
+Configuration attaches an immutable preparation to task options. Selection changes
+create a new plan from the shared decoded document. Preview destruction joins only
+its own pending preparation. Each accepted task owns execution and exposes progress,
+cancellation and its final report through a separate `FSceneImportStatus`. Only the
+AssetTools editor tick or an explicit `GetObjects` wait advances execution.
+`DAssetImportTask::OnDone` accepts one owner-thread observer per run, including failed
+and canceled runs. A new registration replaces the pending observer, and an empty
+callback detaches it. Registering after completion invokes the callback immediately
+with the finalized task. Callers may read its managed outputs inside the callback
+and resubmit the same task after notification returns. Dialogs detach on close and
+perform popup rendering on their next draw.
 
 Source decoding, product construction and staged writes are nonblocking in the
 interactive path. Texture mutation may wait for a canceled predecessor to retire. Material policy checks, individual package

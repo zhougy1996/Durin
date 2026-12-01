@@ -113,11 +113,24 @@ namespace Durin::AssetForge::Builtins
 		bool bCancellationRequested = false;
 	};
 
-	// Feature-owned preview and progress host. Preparation does not publish assets;
-	// ConfigureTask attaches its snapshot to the supported import command. Host
-	// teardown cancels and drains accepted work at the owning safe point.
-	struct FSceneImportState;
-	class FSceneImportPreview final
+	// Owner-thread progress and cancellation. An observer never drives the operation.
+	class FSceneImportStatus
+	{
+	public:
+		auto GetProgress() const -> const FAssetImportProgress& { return Progress; }
+		auto GetResult() const -> const FAssetImportResult& { return Result; }
+		auto Cancel() -> void { bCanceled.store(true); Progress.bCancellationRequested = true; }
+		auto IsCanceled() const -> bool { return bCanceled.load(); }
+	protected:
+		friend struct FSceneImportState;
+		std::atomic<bool> bCanceled = false;
+		FAssetImportProgress Progress;
+		FAssetImportResult Result;
+	};
+
+	struct FPreparedSceneImport;
+	struct FScenePreviewState;
+	class FSceneImportPreview final : public FSceneImportStatus
 	{
 	public:
 		ASSETFORGEBUILTINS_API FSceneImportPreview(std::string SourceFile,
@@ -127,9 +140,6 @@ namespace Durin::AssetForge::Builtins
 		FSceneImportPreview(const FSceneImportPreview&) = delete;
 		auto operator=(const FSceneImportPreview&) -> FSceneImportPreview& = delete;
 		ASSETFORGEBUILTINS_API auto Tick() -> void;
-		ASSETFORGEBUILTINS_API auto Cancel() -> void;
-		ASSETFORGEBUILTINS_API auto GetProgress() const -> const FAssetImportProgress&;
-		ASSETFORGEBUILTINS_API auto GetResult() const -> const FAssetImportResult&;
 		ASSETFORGEBUILTINS_API auto GetSourceMeshes() const -> std::vector<FAssetImportSourceMesh>;
 		ASSETFORGEBUILTINS_API auto GetSourceScenes() const -> std::vector<FAssetImportSourceScene>;
 		ASSETFORGEBUILTINS_API auto SetOptions(FAssetImportOptions Options) -> bool;
@@ -141,7 +151,7 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto ConfigureTask(DAssetImportTask& Task, const FPackagePath& Destination,
 			FSceneMaterialImportOptions Options = {}) -> bool;
 	private:
-		std::shared_ptr<FSceneImportState> Impl;
+		std::unique_ptr<FScenePreviewState> Impl;
 	};
 
 }

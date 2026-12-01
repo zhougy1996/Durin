@@ -696,6 +696,12 @@ namespace Durin
 		Abort();
 	}
 
+	auto FObjectGraphReplacement::IsActive() -> bool
+	{
+		CheckThread();
+		return GReplacementActive;
+	}
+
 	auto FObjectGraphReplacement::GetMap() const -> const FObjectReplacementMap& { return Impl->Map; }
 	auto FObjectGraphReplacement::Prepare(std::span<const FObjectReplacementPackagePair> Packages,
 		std::span<const std::shared_ptr<IObjectReplacementParticipant>> Participants,

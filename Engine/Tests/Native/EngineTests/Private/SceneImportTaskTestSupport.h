@@ -4,7 +4,7 @@
 #include "AssetImportTask.h"
 #include "DObject/ObjectLifecycle.h"
 #include "AssetTools/IAssetTools.h"
-#include "AssetForge/Builtins/AssetImport.h"
+#include "AssetForge/Builtins/SceneImportOptions.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Asset/AssetCompilingManager.h"
@@ -40,10 +40,10 @@ namespace Durin::Testing
 			AssetForge::Builtins::FAssetImportOptions Options = {})
 			: Preview(std::make_unique<AssetForge::Builtins::FSceneImportPreview>(std::move(Source), std::move(Destination), Settings, Options)) {}
 		~FSceneTaskHarness() { Preview.reset(); ReleaseTask(); }
-		auto Tick() -> void { TickHost.Tick(); Preview->Tick(); }
-		auto Cancel() -> void { Preview->Cancel(); }
-		auto GetProgress() const -> const AssetForge::Builtins::FAssetImportProgress& { return Preview->GetProgress(); }
-		auto GetResult() const -> const AssetForge::Builtins::FAssetImportResult& { return Preview->GetResult(); }
+		auto Tick() -> void { TickHost.Tick(); if (Preview) Preview->Tick(); }
+		auto Cancel() -> void { Status().Cancel(); }
+		auto GetProgress() const -> const AssetForge::Builtins::FAssetImportProgress& { return Status().GetProgress(); }
+		auto GetResult() const -> const AssetForge::Builtins::FAssetImportResult& { return Status().GetResult(); }
 		auto GetSourceMeshes() const { return Preview->GetSourceMeshes(); }
 		auto GetSourceScenes() const { return Preview->GetSourceScenes(); }
 		auto SetOptions(AssetForge::Builtins::FAssetImportOptions Options) -> bool { bLastPreviewValid = false; return Preview->SetOptions(std::move(Options)); }
@@ -58,11 +58,19 @@ namespace Durin::Testing
 			if (!Preview->ConfigureTask(*Task, Path, std::move(Options))) return false;
 			Task->bAsync = true; Task->bSave = Save.has_value(); Task->bAutomated = true;
 			IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
-			return true;
+			Execution = Cast<AssetForge::Builtins::DSceneImportOptions>(Task->Options.Get())->GetExecution();
+			if (Execution) Preview.reset();
+			return Execution != nullptr;
 		}
-		auto ReleaseTask() -> void { if (Task) MarkAsGarbage(Task.Get()); Task.Reset(); }
+		auto ReleaseTask() -> void { if (Task && Task->IsAsyncImportComplete()) MarkAsGarbage(Task.Get()); Task.Reset(); }
 		auto GetTask() const -> DAssetImportTask* { return Task.Get(); }
 	private:
+		auto Status() const -> AssetForge::Builtins::FSceneImportStatus&
+		{
+			if (Execution) return *Execution;
+			return *Preview;
+		}
+		std::shared_ptr<AssetForge::Builtins::FSceneImportStatus> Execution;
 		FSceneImportTickHost TickHost;
 		bool bLastPreviewValid = false;
 		TStrongObjectPtr<DAssetImportTask> Task;

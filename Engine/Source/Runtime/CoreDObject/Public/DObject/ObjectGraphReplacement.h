@@ -221,6 +221,8 @@ namespace Durin
 		COREDOBJECT_API ~FObjectGraphReplacement();
 		FObjectGraphReplacement(const FObjectGraphReplacement&) = delete;
 		auto operator=(const FObjectGraphReplacement&) -> FObjectGraphReplacement& = delete;
+		// Owner-thread observation for callers waiting to retry Prepare.
+		COREDOBJECT_API static auto IsActive() -> bool;
 		COREDOBJECT_API auto Prepare(std::span<const FObjectReplacementPackagePair> Packages,
 			std::span<const std::shared_ptr<IObjectReplacementParticipant>> Participants = {},
 			const FObjectReplacementBudget& Budget = {}) -> std::expected<void, FObjectReplacementError>;

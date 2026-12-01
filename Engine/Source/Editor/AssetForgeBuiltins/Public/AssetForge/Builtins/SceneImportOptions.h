@@ -6,7 +6,7 @@
 #include "SceneImportOptions.gen.h"
 namespace Durin::AssetForge::Builtins
 {
-	// Typed scene inputs. Native preview state contains no borrowed UI callbacks.
+	// Typed scene inputs. A configured task retains its frozen preparation independently of the preview.
 	DCLASS()
 	class DSceneImportOptions : public DObject
 	{
@@ -16,9 +16,11 @@ namespace Durin::AssetForge::Builtins
 		FStaticMeshImportSettings MeshSettings = FStaticMeshImportSettings::MakeYUpNegativeZForward();
 		FAssetImportOptions Assets;
 		FSceneMaterialImportOptions Materials;
+		auto GetExecution() const -> std::shared_ptr<FSceneImportStatus> { return Execution; }
 	private:
 		friend class FSceneImportPreview;
 		friend struct FSceneImportState;
-		std::shared_ptr<FSceneImportState> Prepared;
+		std::shared_ptr<const FPreparedSceneImport> Prepared;
+		std::shared_ptr<FSceneImportStatus> Execution;
 	};
 }

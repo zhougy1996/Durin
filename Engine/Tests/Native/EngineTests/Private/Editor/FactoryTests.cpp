@@ -2013,6 +2013,35 @@ TEST(DAssetImportTaskTests, DefaultsAndManagedInputsAndOutputsSurviveCollection)
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
+TEST(DAssetImportTaskTests, OnDoneObservesOneRunAndReplaysLateRegistration)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
+	int Calls = 0;
+	Task->OnDone([](const DAssetImportTask&) { ADD_FAILURE() << "Replaced observer ran"; });
+	Task->OnDone([&](const DAssetImportTask& Done) {
+		EXPECT_TRUE(Done.IsAsyncImportComplete());
+		EXPECT_TRUE(Done.GetObjects().empty());
+		++Calls;
+	});
+	EXPECT_EQ(Calls, 0);
+	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()}); // Empty filename rejects this run.
+	EXPECT_EQ(Calls, 1);
+	Task->OnDone([&](const DAssetImportTask&) { ++Calls; });
+	EXPECT_EQ(Calls, 2);
+	Task->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "OnDoneReuse";
+	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
+	EXPECT_EQ(Calls, 2);
+	Task->OnDone([&](const DAssetImportTask& Done) {
+		EXPECT_EQ(Done.GetObjects().size(), 1u);
+		EXPECT_EQ(Done.ImportedObjectPaths.size(), 1u);
+		++Calls;
+	});
+	EXPECT_EQ(Calls, 3);
+}
+
 TEST(DAssetImportTaskTests, TemporaryTaskRetirementStopsRetainingResultsWithoutWaitingForCollection)
 {
 	using namespace Durin;
