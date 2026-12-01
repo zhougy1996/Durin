@@ -5,7 +5,7 @@
 #include "Asset/Asset.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "DObject/Class.h"
-#include "DObject/Package.h"
+#include "AssetRegistry/Catalog.h"
 #include "Asset/AssetDragDrop.h"
 #include "Misc/StringHelper.h"
 #include "MonaImGui.h"
@@ -18,8 +18,6 @@ namespace Durin::AssetPicker
 {
 	namespace
 	{
-		constexpr size_t MaxCachedSearches = 128;
-
 		auto RequestThumbnail(const FAssetCatalogEntry& Entry) -> FAssetThumbnailView
 		{
 			if (!Entry || !Entry.Package) return {};
@@ -69,126 +67,131 @@ namespace Durin::AssetPicker
 			ImGui::EndTooltip();
 		}
 
-		// Identifies a reusable asset candidate set by class and path policy.
-		struct FCandidateCacheKey
+		struct FPickerPopup
 		{
 			const DClass* RequiredClass = nullptr;
 			EAssetClassPolicy ClassPolicy = EAssetClassPolicy::Derived;
 			std::string PathPrefix;
-
-			auto operator==(const FCandidateCacheKey&) const -> bool = default;
-		};
-
-		// Hashes every field that participates in candidate-cache identity.
-		struct FCandidateCacheKeyHash
-		{
-			auto operator()(const FCandidateCacheKey& Key) const -> size_t
-			{
-				size_t Hash = std::hash<const DClass*>{}(Key.RequiredClass);
-				Hash ^= std::hash<uint8>{}(static_cast<uint8>(Key.ClassPolicy)) + 0x9e3779b9 + (Hash << 6) + (Hash >> 2);
-				Hash ^= std::hash<std::string>{}(Key.PathPrefix) + 0x9e3779b9 + (Hash << 6) + (Hash >> 2);
-				return Hash;
-			}
-		};
-
-		// Retains one normalized search result set for a candidate generation.
-		struct FSearchCacheEntry
-		{
-			FCandidateCacheKey CandidateKey;
+			std::set<FTopLevelAssetPath> Candidates;
 			std::string SearchText;
-			uint32 MaxSearchResults = 0;
-			std::vector<const FTopLevelAssetPath*> MatchingPaths;
+			uint32 Limit = 0;
+			std::vector<FTopLevelAssetPath> MatchingPaths;
 			bool bTruncated = false;
-			int LastUsedFrame = -1;
+
+			bool bFullRefresh = true;
+			std::unordered_set<FTopLevelAssetPath> PendingPaths;
+			FDelegateHandle QueryChanged;
+			ImGuiID EndFrameHook = 0;
+			ImGuiID ShutdownHook = 0;
+			int LastDrawnFrame = -1;
+
+			void QueueChanges(const FContentChangeBatch& Batch)
+			{
+				bFullRefresh |= Batch.bFullRefresh;
+				if (bFullRefresh) return;
+				for (const auto& Change : Batch.Changes)
+				{
+					for (const auto* Name : {&Change.OldAssetPath, &Change.NewAssetPath})
+					{
+						FTopLevelAssetPath Path;
+						if (MatchesPathPrefix(*Name, PathPrefix) && FTopLevelAssetPath::TryCreate(*Name, Path))
+							PendingPaths.insert(std::move(Path));
+					}
+				}
+			}
+
+			bool Accepts(const FAssetData& Asset) const
+			{
+				return !Asset.IsRedirector() && MatchesPathPrefix(Asset.AssetPath.ToString(), PathPrefix)
+					&& MatchesClass(FindClassByQualifiedName(Asset.AssetClassName), RequiredClass, ClassPolicy);
+			}
+
+			void Update(const FAssetPickerConfig& Config)
+			{
+				const std::string_view Text(Config.SearchText.data());
+				bool bResetSearch = Text != SearchText || Limit != Config.MaxSearchResults;
+				std::optional<FTopLevelAssetPath> FirstChangedMatch;
+				if (bFullRefresh || RequiredClass != Config.RequiredClass
+					|| ClassPolicy != Config.ClassPolicy || PathPrefix != Config.PathPrefixFilter)
+				{
+					RequiredClass = Config.RequiredClass;
+					ClassPolicy = Config.ClassPolicy;
+					PathPrefix = Config.PathPrefixFilter;
+					const auto Snapshot = CaptureAssetQuerySnapshot();
+					// The snapshot includes changes dispatched synchronously by the query.
+					bFullRefresh = false;
+					PendingPaths.clear();
+					Candidates.clear();
+					for (const auto& [Path, Asset] : Snapshot.Assets)
+						if (Accepts(Asset)) Candidates.insert(Path);
+					bResetSearch = true;
+				}
+				else
+				{
+					// Resolving a path may deliver another batch. Leave it for the next draw.
+					for (const auto& Path : std::exchange(PendingPaths, {}))
+					{
+						const auto Entry = FindAssetExact(Path);
+						const bool bChanged = Entry && Accepts(*Entry.Asset)
+							? Candidates.insert(Path).second : Candidates.erase(Path) != 0;
+						if (bChanged && !bResetSearch && (!FirstChangedMatch || Path < *FirstChangedMatch)
+							&& StringUtils::ContainsInsensitive(Path.ToString(), Text))
+							FirstChangedMatch = Path;
+					}
+				}
+				if (!bResetSearch && !FirstChangedMatch) return;
+				SearchText = Text;
+				Limit = Config.MaxSearchResults;
+				if (bResetSearch) MatchingPaths.clear();
+				else MatchingPaths.erase(std::ranges::lower_bound(MatchingPaths, *FirstChangedMatch), MatchingPaths.end());
+				bTruncated = false;
+				// Preserve the unaffected prefix and refill up to the visible result limit.
+				auto Next = MatchingPaths.empty() ? Candidates.begin() : Candidates.upper_bound(MatchingPaths.back());
+				for (; Next != Candidates.end(); ++Next)
+				{
+					if (!StringUtils::ContainsInsensitive(Next->ToString(), Text)) continue;
+					if (MatchingPaths.size() == Limit)
+					{
+						bTruncated = true;
+						break;
+					}
+					MatchingPaths.push_back(*Next);
+				}
+			}
 		};
 
-		// Owns shared candidate and search caches across asset-picker instances.
-		struct FAssetPickerCache
+		// A host window can disappear without submitting its combo again.
+		void ReleaseClosedPicker(ImGuiContext* Context, ImGuiContextHook* Hook)
 		{
-			std::atomic_bool Invalidated = true;
-			FDelegateHandle Changed, PackagesChanged, CatalogChanged;
-			FAssetPickerCache() { Changed = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch&) { Invalidated = true; }); PackagesChanged = OnAssetPackagesChanged().AddLambda([this] { Invalidated = true; }); CatalogChanged = OnAssetCatalogChanged().AddLambda([this](const FContentChangeBatch&) { Invalidated = true; }); }
-			~FAssetPickerCache() { OnAssetQueryChanged().Remove(Changed); OnAssetPackagesChanged().Remove(PackagesChanged); OnAssetCatalogChanged().Remove(CatalogChanged); }
-			std::unordered_map<FCandidateCacheKey, std::vector<FTopLevelAssetPath>, FCandidateCacheKeyHash> Candidates;
-			std::unordered_map<ImGuiID, FSearchCacheEntry> Searches;
-		};
-
-		auto GetPickerCache() -> FAssetPickerCache&
-		{
-			static FAssetPickerCache Cache;
-			if (Cache.Invalidated.exchange(false))
-			{
-				Cache.Candidates.clear();
-				Cache.Searches.clear();
-			}
-			return Cache;
+			auto* Popup = static_cast<FPickerPopup*>(Hook->UserData);
+			if (Hook->Type == ImGuiContextHookType_EndFramePost && Popup->LastDrawnFrame == Context->FrameCount
+				&& std::ranges::any_of(Context->OpenPopupStack, [&](const ImGuiPopupData& Open) { return Open.PopupId == Hook->Owner; }))
+				return;
+			OnAssetQueryChanged().Remove(Popup->QueryChanged);
+			ImGui::RemoveContextHook(Context, Popup->EndFrameHook);
+			ImGui::RemoveContextHook(Context, Popup->ShutdownHook);
+			IM_DELETE(Popup);
 		}
 
-		auto GetCandidatePaths(FAssetPickerCache& Cache, const FCandidateCacheKey& Key) -> const std::vector<FTopLevelAssetPath>&
+		auto GetOpenPicker() -> FPickerPopup&
 		{
-			auto [Iterator, bInserted] = Cache.Candidates.try_emplace(Key);
-			if (!bInserted) return Iterator->second;
+			auto* Context = ImGui::GetCurrentContext();
+			const ImGuiID PopupId = Context->BeginPopupStack.back().PopupId;
+			for (const auto& Hook : Context->Hooks)
+				if (Hook.Type == ImGuiContextHookType_EndFramePost && Hook.Callback == ReleaseClosedPicker && Hook.Owner == PopupId)
+					return *static_cast<FPickerPopup*>(Hook.UserData);
 
-			std::vector<FTopLevelAssetPath>& Paths = Iterator->second;
-			const FAssetQuerySnapshot Snapshot =
-				CaptureAssetQuerySnapshot();
-			Paths.reserve(Snapshot.Assets.size());
-			for (const auto& [AssetPath, AssetData] : Snapshot.Assets)
-			{
-				if (AssetData.IsRedirector()) continue;
-				const std::string Path = AssetData.AssetPath.ToString();
-				if (!MatchesPathPrefix(Path, Key.PathPrefix)) continue;
-				if (!MatchesClass(FindClassByQualifiedName(AssetData.AssetClassName), Key.RequiredClass, Key.ClassPolicy)) continue;
-				Paths.push_back(AssetData.AssetPath);
-			}
-			std::ranges::sort(Paths);
-			return Paths;
-		}
-
-		auto GetMatchingPaths(
-			FAssetPickerCache& Cache,
-			ImGuiID PickerId,
-			const FCandidateCacheKey& CandidateKey,
-			std::string_view SearchText,
-			uint32 MaxSearchResults
-		) -> const FSearchCacheEntry&
-		{
-			auto SearchIterator = Cache.Searches.find(PickerId);
-			if (SearchIterator == Cache.Searches.end())
-			{
-				if (Cache.Searches.size() >= MaxCachedSearches)
-				{
-					auto Oldest = Cache.Searches.begin();
-					for (auto Iterator = std::next(Oldest); Iterator != Cache.Searches.end(); ++Iterator)
-						if (Iterator->second.LastUsedFrame < Oldest->second.LastUsedFrame) Oldest = Iterator;
-					Cache.Searches.erase(Oldest);
-				}
-				SearchIterator = Cache.Searches.try_emplace(PickerId).first;
-			}
-			FSearchCacheEntry& Search = SearchIterator->second;
-			Search.LastUsedFrame = ImGui::GetFrameCount();
-			if (Search.CandidateKey == CandidateKey && Search.SearchText == SearchText &&
-				Search.MaxSearchResults == MaxSearchResults)
-				return Search;
-
-			Search.CandidateKey = CandidateKey;
-			Search.SearchText = SearchText;
-			Search.MaxSearchResults = MaxSearchResults;
-			Search.MatchingPaths.clear();
-			const std::vector<FTopLevelAssetPath>& CandidatePaths = GetCandidatePaths(Cache, CandidateKey);
-			Search.MatchingPaths.reserve(std::min<size_t>(CandidatePaths.size(), MaxSearchResults));
-			Search.bTruncated = false;
-			for (const FTopLevelAssetPath& Path : CandidatePaths)
-			{
-				if (!StringUtils::ContainsInsensitive(Path.ToString(), SearchText)) continue;
-				if (Search.MatchingPaths.size() == MaxSearchResults)
-				{
-					Search.bTruncated = true;
-					break;
-				}
-				Search.MatchingPaths.push_back(&Path);
-			}
-			return Search;
+			auto* Popup = IM_NEW(FPickerPopup)();
+			Popup->QueryChanged = OnAssetQueryChanged().AddLambda([Popup](const FContentChangeBatch& Batch) { Popup->QueueChanges(Batch); });
+			ImGuiContextHook Hook;
+			Hook.Owner = PopupId;
+			Hook.UserData = Popup;
+			Hook.Callback = ReleaseClosedPicker;
+			Hook.Type = ImGuiContextHookType_EndFramePost;
+			Popup->EndFrameHook = ImGui::AddContextHook(Context, &Hook);
+			Hook.Type = ImGuiContextHookType_Shutdown;
+			Popup->ShutdownHook = ImGui::AddContextHook(Context, &Hook);
+			return *Popup;
 		}
 
 		// Reserves the action group using half-spacing at both edges and full spacing
@@ -343,18 +346,9 @@ namespace Durin::AssetPicker
 				else AssignObject(nullptr);
 			}
 
-			const FCandidateCacheKey CandidateKey{
-				.RequiredClass = Config.RequiredClass,
-				.ClassPolicy = Config.ClassPolicy,
-				.PathPrefix = std::string(Config.PathPrefixFilter)};
-			FAssetPickerCache& Cache = GetPickerCache();
-			const FSearchCacheEntry& Search = GetMatchingPaths(
-				Cache,
-				PickerId,
-				CandidateKey,
-				Config.SearchText.data(),
-				Config.MaxSearchResults
-			);
+			auto& Search = GetOpenPicker();
+			Search.LastDrawnFrame = ImGui::GetFrameCount();
+			Search.Update(Config);
 			ImGuiListClipper Clipper;
 			const float ThumbnailSize = std::max(MonaImGui::ScaleUI(40.0f), ImGui::GetTextLineHeight() * 2.0f);
 			Clipper.Begin(static_cast<int>(Search.MatchingPaths.size()), ThumbnailSize + ImGui::GetStyle().ItemSpacing.y);
@@ -363,7 +357,7 @@ namespace Durin::AssetPicker
 				for (int Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; ++Index)
 				{
 					std::optional<Durin::UnifiedError::FError> LoadResultError;
-					const FTopLevelAssetPath& Path = *Search.MatchingPaths[Index];
+					const FTopLevelAssetPath& Path = Search.MatchingPaths[Index];
 					const std::string PathString = Path.ToString();
 					const bool bSelected = CurrentPath == PathString;
 					const std::string DisplayPath = GetAssetPathDisplayName(PathString, Config.PathDisplayMode);

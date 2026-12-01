@@ -28,9 +28,10 @@ inspect all asset records; class-specific operations select an exact asset.
 Merged live/on-disk queries publish `OnAssetQueryChanged` events. Package changes
 invalidate query metadata; catalog publications provide committed deltas after
 unlocking on the publishing thread; listeners defer owner-thread work. Deferred
-work coalesces publication, and query reads synchronize before returning. Consumers explicitly invalidate owned caches;
-there is no global query revision or query-history replay. Catalog revisions
-remain native publication/deletion consistency checks. Committed mount events
+work coalesces publication, and query reads synchronize before returning.
+Asset pickers enumerate the merged query on opening. While open, they update
+candidates for the asset paths in each batch. A full refresh enumerates the
+query again. Catalog revisions remain native publication/deletion consistency checks. Committed mount events
 invalidate query metadata and coalesce a full-refresh notification; queries keep
 no mount-version cursor.
 

@@ -318,7 +318,9 @@ caches; full refresh invalidates owned caches and pending requests explicitly.
 
 Asset sources subscribe to `OnAssetQueryChanged`. Package/catalog invalidation
 queues coalesced owner-thread publication through the existing deferred executor;
-queries also synchronize before returning values. There is no query Tick API or
+directory enumeration flushes pending query changes before reusing its discovery
+snapshot. A dirty-only edit that leaves asset metadata unchanged preserves this
+snapshot. Asset queries also synchronize before returning values. There is no query Tick API or
 provider-driven query polling. Registry publication broadcasts after releasing
 its state lock. Snapshots commit before callbacks, and reentrant events remain
 queued behind the active broadcast. Persisting a live row modifies it rather

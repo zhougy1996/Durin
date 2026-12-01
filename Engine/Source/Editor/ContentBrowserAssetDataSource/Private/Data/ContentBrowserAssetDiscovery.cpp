@@ -14,9 +14,12 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 		std::vector<FContentBrowserNativeItem> Items;
 	};
 	using ContentStorage::Filesystem::NormalizePath;
-	auto CaptureContentBrowserAssets(const DContentBrowserAssetDataSource& Source) -> std::shared_ptr<const FContentBrowserAssetSnapshot>
+	auto CaptureContentBrowserAssets(const DContentBrowserAssetDataSource* Source) -> std::shared_ptr<const FContentBrowserAssetSnapshot>
 	{
 		const auto Query = CaptureAssetQuerySnapshot();
+		std::unordered_map<FPackagePath, size_t> PackageAssetCounts;
+		if (!Source)
+			for (const auto& Entry : Query.Assets) ++PackageAssetCounts[Entry.first.GetPackagePath()];
 		auto Result = std::make_shared<FContentBrowserAssetSnapshot>();
 		for (const auto& [Path, Asset] : Query.Assets)
 		{
@@ -27,7 +30,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				continue;
 			FContentBrowserNativeItem Item{
 				.Kind = Asset.IsRedirector() ? EContentBrowserItemKind::Redirector : EContentBrowserItemKind::Asset,
-				.Name = Source.GetAssetDisplayName(Path),
+				.Name = Source ? Source->GetAssetDisplayName(Path) : std::string(PackageAssetCounts.at(PackagePath) > 1 ? Path.GetAssetName() : PackagePath.GetPackageName()),
 				.VirtualPath = Path.ToString(),
 				.PackagePath = PackagePath,
 				.PhysicalPath = NormalizePath(Disk ? Disk->PhysicalPath : Resolved->PhysicalPath.generic_string() + ".dasset"),
@@ -142,14 +145,19 @@ namespace Durin
 		Super::CompileFilter(Path, Filter, Out);
 		if (!IsActive())
 			return;
-		if (FilterCacheInvalidated->exchange(false) || !DiscoveryCatalog)
-		{
-			auto Catalog = CaptureContentBrowserAssets(*this);
-			// CaptureContentBrowserAssets returns a freshly owned immutable catalog.
-			DiscoveryCatalog = std::move(Catalog);
-		}
+		const bool bChangesDelivered = FlushAssetQueryChanges();
+		if (!IsActive()) return;
 		auto Data = std::make_shared<FAssetCompiledFilter>();
-		Data->Catalog = DiscoveryCatalog;
+		if (bChangesDelivered)
+		{
+			if (!DiscoveryCatalog) DiscoveryCatalog = CaptureContentBrowserAssets(this);
+			Data->Catalog = DiscoveryCatalog;
+		}
+		else
+		{
+			// A listener can open a directory before this source receives the batch.
+			Data->Catalog = CaptureContentBrowserAssets(nullptr);
+		}
 		Data->Directory = ContentStorage::FContentMountPaths::VirtualToPhysical(Path);
 		Data->VirtualDirectory = Path;
 		Data->Roots = CaptureRoots(Path);

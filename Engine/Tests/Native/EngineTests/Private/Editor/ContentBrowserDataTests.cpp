@@ -38,6 +38,10 @@ using Durin::ContentBrowser::Private::TestLastWriteTime;
 
 namespace Durin
 {
+	struct FContentBrowserAssetSourceTestAccess
+	{
+		static auto CachedCatalog(const DContentBrowserAssetDataSource& Source) { return Source.DiscoveryCatalog; }
+	};
 	class FProbeContentSource : public DContentBrowserDataSource
 	{
 		static auto GetPrivateStaticClass() -> DClass*;
@@ -253,6 +257,40 @@ namespace
 			return {};
 		}
 	};
+	TEST_F(FContentBrowserDataTests, SameFrameDirectoryEnumerationAfterDirtyCreateAndRemove)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/CacheProbe", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Existing = NewObject<DObject>(Package, "Existing");
+		Package->ClearDirty();
+		ASSERT_FALSE(Package->IsDirty());
+		auto OpenDirectory = [&] {
+			std::vector<std::string> Names;
+			for (const auto& Item : Enumerate())
+				if (TestPackagePath(Item) == Path) Names.push_back(TestVirtualPath(Item));
+			std::ranges::sort(Names);
+			return Names;
+		};
+		auto* Source = Cast<DContentBrowserAssetDataSource>(Data->GetActiveDataSource("Asset"));
+		ASSERT_NE(Source, nullptr);
+		const std::vector<std::string> Initial{Existing->GetObjectPath()};
+		EXPECT_EQ(OpenDirectory(), Initial);
+		const auto WarmCatalog = FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source);
+		ASSERT_TRUE(WarmCatalog);
+		EXPECT_EQ(OpenDirectory(), Initial);
+		Existing->MarkPackageDirty();
+		EXPECT_TRUE(Package->IsDirty());
+		EXPECT_EQ(OpenDirectory(), Initial);
+		EXPECT_EQ(FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source), WarmCatalog);
+		auto* Added = NewObject<DObject>(Package, "Sibling");
+		EXPECT_EQ(OpenDirectory(), (std::vector<std::string>{Existing->GetObjectPath(), Added->GetObjectPath()}));
+		const auto CreatedCatalog = FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source);
+		EXPECT_NE(CreatedCatalog, WarmCatalog);
+		MarkObjectHierarchyAsGarbage(Added);
+		EXPECT_EQ(OpenDirectory(), Initial);
+		EXPECT_NE(FContentBrowserAssetSourceTestAccess::CachedCatalog(*Source), CreatedCatalog);
+	}
 	TEST_F(FContentBrowserDataTests, RenamedNativeProvidersPublishOnlyTheirOwnDirectoryContributions)
 	{
 		Editor->RemoveEditorSubsystem(DContentBrowserAssetProviderSubsystem::StaticClass());

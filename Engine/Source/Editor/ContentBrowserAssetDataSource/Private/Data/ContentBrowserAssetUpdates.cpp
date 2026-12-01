@@ -101,10 +101,6 @@ namespace Durin
 		TStrongObjectPtr<DContentBrowserDataSource> Lifetime(this);
 		Super::Initialize(false);
 		(void)UpdateAssetFolders({.bFullRefresh = true}, false);
-		auto Invalidate = [Invalidated = FilterCacheInvalidated] { *Invalidated = true; };
-		MountsInvalidated = FMountPaths::OnMountPointsChanged().AddLambda(Invalidate);
-		PackagesInvalidated = OnAssetPackagesChanged().AddLambda(Invalidate);
-		CatalogInvalidated = OnAssetCatalogChanged().AddLambda([Invalidate](const FContentChangeBatch&) { Invalidate(); });
 		DirectoriesChanged = ContentStorage::OnContentDirectoriesChanged().AddLambda([Weak = TWeakObjectPtr<DContentBrowserAssetDataSource>(this)](const FContentChangeBatch& Batch, const DObject* Origin, ContentStorage::EContentDirectoryChangeReason Reason) {
 			const auto* OriginSource = Cast<DContentBrowserDataSource>(Origin);
 			if (auto* Source = Weak.Get(); Source && OriginSource && Source != OriginSource && Source->GetOwningEditor()
@@ -135,9 +131,6 @@ namespace Durin
 	{
 		ContentStorage::OnContentDirectoriesChanged().Remove(DirectoriesChanged); DirectoriesChanged = {};
 		OnAssetQueryChanged().Remove(QueryChanged); QueryChanged = {};
-		FMountPaths::OnMountPointsChanged().Remove(MountsInvalidated); MountsInvalidated = {};
-		OnAssetPackagesChanged().Remove(PackagesInvalidated); PackagesInvalidated = {};
-		OnAssetCatalogChanged().Remove(CatalogInvalidated); CatalogInvalidated = {};
 		DiscoveryCatalog.reset(); PackageAssets.clear(); AssetFolderCounts.clear(); Super::Shutdown();
 	}
 }

@@ -161,6 +161,8 @@ namespace Durin
 
 	auto OnAssetQueryChanged() -> TMulticastDelegate<void(const FContentChangeBatch&)>& { static TMulticastDelegate<void(const FContentChangeBatch&)> Event; return Event; }
 
+	auto FlushAssetQueryChanges() -> bool { return !QueryState().Publishing; }
+
 	auto CaptureAssetQuerySnapshot(EAssetQuerySource Source) -> FAssetQuerySnapshot
 	{
 		if (Source == EAssetQuerySource::OnDisk)

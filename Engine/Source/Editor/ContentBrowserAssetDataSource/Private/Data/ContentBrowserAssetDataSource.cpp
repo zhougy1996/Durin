@@ -221,7 +221,9 @@ namespace Durin
 		if (!Found->second) return;
 		FContentBrowserDataCompiledFilter Current;
 		Source.CompileFilter(Filter.Path, Filter.Filter, Current);
-		const auto Snapshot = Current.CompiledFilters.at(&Source)->Capture({}, {});
+		const auto Compiled = Current.CompiledFilters.find(&Source);
+		if (Compiled == Current.CompiledFilters.end() || !Compiled->second) return;
+		const auto Snapshot = Compiled->second->Capture({}, {});
 		for (auto Item : Snapshot.Items)
 		{
 			if (!Source.IsActive()) return;

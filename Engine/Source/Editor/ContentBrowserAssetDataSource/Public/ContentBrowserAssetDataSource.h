@@ -54,8 +54,8 @@ namespace Durin
 		auto UpdateAssetFolders(const FContentChangeBatch&, bool Publish) -> std::vector<ContentBrowser::FContentBrowserItemDataUpdate>;
 		std::unordered_map<FPackagePath, std::unordered_set<FTopLevelAssetPath>> PackageAssets;
 		std::unordered_map<std::string, size_t> AssetFolderCounts;
-		FDelegateHandle DirectoriesChanged, PackagesInvalidated, CatalogInvalidated, MountsInvalidated;
-		std::shared_ptr<std::atomic_bool> FilterCacheInvalidated = std::make_shared<std::atomic_bool>(true);
+		FDelegateHandle DirectoriesChanged;
+		friend struct FContentBrowserAssetSourceTestAccess;
 		mutable std::shared_ptr<const ContentBrowser::AssetDataSource::Private::FContentBrowserAssetSnapshot> DiscoveryCatalog;
 		FDelegateHandle QueryChanged;
 	public:

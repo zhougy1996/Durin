@@ -1,9 +1,11 @@
 #include "ThumbnailManagerTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "NativePackageUnloadTestSupport.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Asset/Asset.h"
 #include "Feedback/SlowTaskWidget.h"
 #include "Misc/SlowTask.h"
+#include "Threading/TaskRuntime.h"
 #include "Asset/PackageRemoval.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Actors/ActorChange.h"
@@ -138,6 +140,7 @@ TEST(FAssetEditorSessionTests, UndoToActivatedRevisionClearsDirtyState)
 		Durin::FScopedTransaction Recording("Edit Asset");
 		Durin::GUndo->StoreUndo(Asset,
 			std::make_unique<FAppliedPackageEdit>());
+		Asset->MarkPackageDirty();
 	}
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(Documents.Undo());
@@ -459,6 +462,97 @@ TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)
 	EXPECT_EQ(GetDefaultThumbnailManager().GetSharedPool().GetStats().RetainedEntries, 1u);
 	ImGui::DestroyContext(Context);
 	GetDefaultThumbnailManager().ResetSharedPool();
+	Original.ExpectedRevision = GetAssetCatalogRevision();
+	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Original)));
+}
+
+TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAssets)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	const bool bOwnScheduler = !IsTaskSchedulerRunning();
+	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bOwnScheduler};
+	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	Testing::FScopedMountRegistryFixture MountFixture;
+	Testing::RegisterMountPointForTests("/PickerSameFrame/", Testing::GetTestWorkDirectory().generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/PickerSameFrame/TransientCandidates", Path));
+	ImGuiContext* Context = ImGui::CreateContext();
+	auto& IO = ImGui::GetIO();
+	IO.IniFilename = nullptr;
+	IO.DisplaySize = ImVec2(800, 600);
+	IO.Fonts->Build();
+	std::array<char, 64> Search{"Needle"};
+	auto DrawResults = [&](bool bOpen = true) {
+		ImGui::SetNextWindowSize(ImVec2(400, 300));
+		ImGui::Begin("Live picker");
+		const auto PopupId = ImHashStr("##ComboPopup", 0, ImGui::GetID("##SamePicker"));
+		if (bOpen && !ImGui::IsPopupOpen(PopupId, 0)) ImGui::OpenPopupEx(PopupId, 0);
+		if (!bOpen && ImGui::IsPopupOpen(PopupId, 0)) ImGui::ClosePopupToLevel(0, true);
+		Context->LogBuffer.clear();
+		ImGui::LogToBuffer();
+		const auto Result = AssetPicker::Draw({
+			.ComboId = "##SamePicker", .RequiredClass = DObject::StaticClass(), .SearchText = Search,
+			.AssignSelection = [](DObject*, std::string&) { return true; }, .PathPrefixFilter = "/PickerSameFrame/", .MaxSearchResults = 1});
+		const std::string Text = Context->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::End();
+		ImGui::Render();
+		EXPECT_TRUE(Result.Error.empty());
+		return Text;
+	};
+	ImGui::NewFrame();
+	DrawResults(); // Let ImGui measure the popup.
+	ImGui::NewFrame();
+	EXPECT_TRUE(DrawResults().contains("No matching assets."));
+	ImGui::NewFrame();
+	auto* Package = CreatePackage(Path);
+	auto* First = NewObject<DObject>(Package, "NeedleOne");
+	ASSERT_NE(First, nullptr);
+	EXPECT_NE(NewObject<DObject>(Package, "NeedleTwo"), nullptr);
+	// The open list changes when the queued item events are published.
+	EXPECT_TRUE(DrawResults().contains("No matching assets."));
+	ImGui::NewFrame();
+	PumpGameThreadDeferredWork();
+	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
+	ImGui::NewFrame();
+	ASSERT_TRUE(First->Rename("Other"));
+	PumpGameThreadDeferredWork();
+	const auto AfterRename = DrawResults();
+	EXPECT_FALSE(AfterRename.contains("Showing the first"));
+	EXPECT_FALSE(AfterRename.contains("No matching assets."));
+	ImGui::NewFrame();
+	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	PumpGameThreadDeferredWork();
+	EXPECT_TRUE(DrawResults().contains("No matching assets."));
+
+	// A resident package shadows all on-disk exports. Unloading reveals them again.
+	auto Original = CaptureAssetRegistryPublication();
+	auto Publication = Original;
+	FPackageData DiskPackage{.PackagePath = Path, .FormatVersion = ObjectPackage::DastV12FormatVersion, .ObjectCount = 2};
+	for (const char* Name : {"DiskNeedleOne", "DiskNeedleTwo"})
+	{
+		FTopLevelAssetPath AssetPath;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, Name, AssetPath));
+		DiskPackage.TopLevelAssets.push_back({.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"});
+	}
+	Publication.Assets.emplace(Path, std::move(DiskPackage));
+	Publication.ReferenceFingerprints.emplace(Path, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastV12FormatVersion});
+	ImGui::NewFrame();
+	DrawResults(false);
+	ImGui::NewFrame();
+	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
+	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
+	ImGui::NewFrame();
+	Package = CreatePackage(Path);
+	PumpGameThreadDeferredWork();
+	EXPECT_TRUE(DrawResults().contains("No matching assets."));
+	ImGui::NewFrame();
+	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	PumpGameThreadDeferredWork();
+	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
+	ImGui::DestroyContext(Context);
 	Original.ExpectedRevision = GetAssetCatalogRevision();
 	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Original)));
 }
