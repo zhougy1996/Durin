@@ -350,13 +350,13 @@ TEST(FMaterialThumbnailRendererTests,
 		<< Error;
 	{
 		Durin::FThumbnailDrawContext Context(Material);
-		Renderer.Draw(Material, Context);
+		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		Durin::ProcessAsyncLoading(100.0, 16);
 		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_FALSE(Material->IsCompilationFinished());
 		EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
-		Renderer.Draw(Material, Context);
+		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::IsWaiting(Context))
 			<< Durin::FThumbnailManagerTestAccess::GetDiagnostic(Context);
 
@@ -367,7 +367,7 @@ TEST(FMaterialThumbnailRendererTests,
 		ASSERT_TRUE(Sphere->IsCompiling());
 		ASSERT_EQ(Sphere->GetRenderResourceStatus().Readiness,
 			Durin::EStaticMeshRenderResourceReadiness::Unavailable);
-		Renderer.Draw(Material, Context);
+		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::IsWaiting(Context));
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::GetDiagnostic(Context).empty());
 		(void)Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);

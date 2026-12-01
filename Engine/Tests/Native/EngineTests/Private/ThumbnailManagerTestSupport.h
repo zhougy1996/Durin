@@ -17,12 +17,16 @@ namespace Durin
 	// for queue/cache tests; production registration always constructs by class.
 	struct FThumbnailManagerTestAccess
 	{
+		static auto DrawPrepared(DThumbnailRenderer& Renderer, DObject* Object, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) -> void
+		{
+			Context.DrawPrepared(Renderer, Object, Output);
+		}
+		static auto Result(FThumbnailDrawContext& Context) -> FAsyncObjectThumbnail& { return Context.Result; }
 		static auto IsWaiting(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Waiting; }
 		static auto IsReady(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Ready; }
 		static auto HasFailed(const FThumbnailDrawContext& Context) -> bool { return Context.Status == FThumbnailDrawContext::EState::Failed; }
 		static auto GetDiagnostic(const FThumbnailDrawContext& Context) -> const std::string& { return Context.Diagnostic; }
 		static auto Validate(const FThumbnailDrawContext& Context) -> std::expected<void, std::string> { return Context.Validate(); }
-		static auto BindCapture(FThumbnailDrawContext& Context, FThumbnailCapture& Capture) -> std::expected<void, std::string> { return Context.BindCapture(Capture); }
 		static auto RegisterScoped(DThumbnailManager& Manager, DThumbnailRenderer* Renderer, std::string AssetClassName)
 			-> FThumbnailRendererRegistrationHandle
 		{

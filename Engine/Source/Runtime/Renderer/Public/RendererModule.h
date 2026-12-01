@@ -26,7 +26,6 @@ namespace Durin
 		RENDERER_API auto RenderHitProxies(FRHICommandListImmediate&, FSceneInterface*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap> override;
 		RENDERER_API auto CreateScene() -> FScenePtr override;
 		RENDERER_API auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr override;
-		RENDERER_API auto PrepareSceneThumbnailShaders() -> FShaderMapPreparation override;
 		RENDERER_API auto BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void override;
 		RENDERER_API auto SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void override;
 		RENDERER_API auto CreateViewState() -> FSceneViewStateOwner override;

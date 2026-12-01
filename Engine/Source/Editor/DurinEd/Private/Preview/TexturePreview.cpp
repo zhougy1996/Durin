@@ -7,10 +7,9 @@
 #include "RHICommandList.h"
 #include "RenderResourceCreation.h"
 #include "RenderingThread.h"
-#include "Shader/Shader.h"
+#include "Shader/GlobalShader.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "Texture/Texture2D.h"
 
 namespace Durin
@@ -31,18 +30,18 @@ namespace Durin
 			uint32 Padding = 0;
 		};
 
-		class FTexturePreviewVertexShader : public FShader
+		class FTexturePreviewVertexShader : public FGlobalShader
 		{
 		public:
-			DURIN_DECLARE_SHADER(
+			DURIN_DECLARE_GLOBAL_SHADER(
 				FTexturePreviewVertexShader,
-				FShader,
+				FGlobalShader,
 				"/Engine/TexturePreview",
 				EShaderFrequency::Vertex,
 				"VertexMain");
 		};
 
-		class FTexturePreviewFragmentShader : public FShader
+		class FTexturePreviewFragmentShader : public FGlobalShader
 		{
 		public:
 			DURIN_BEGIN_SHADER_PARAMETERS(FTexturePreviewFragmentShader)
@@ -51,27 +50,74 @@ namespace Durin
 				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(PreviewSettings);
 			DURIN_END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_SHADER(
+			DURIN_DECLARE_GLOBAL_SHADER(
 				FTexturePreviewFragmentShader,
-				FShader,
+				FGlobalShader,
 				"/Engine/TexturePreview",
 				EShaderFrequency::Fragment,
 				"FragmentMain");
 		};
 
-		const FShaderProgramRegistration GTexturePreviewShaderProgram(
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FTexturePreviewVertexShader)
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FTexturePreviewFragmentShader)
+
+		const FGlobalShaderSetRegistration GTexturePreviewShaderProgram(
 			"DurinEd", "DurinEd.TexturePreview",
 			EShaderRequestEligibility::EditorOnly,
 			{&FTexturePreviewVertexShader::StaticType(),
 			 &FTexturePreviewFragmentShader::StaticType()});
 
+		class FCubePreviewFragmentShader : public FGlobalShader
+		{
+		public:
+			DURIN_BEGIN_SHADER_PARAMETERS(FCubePreviewFragmentShader)
+				DURIN_SHADER_PARAMETER_TEXTURE(PreviewCube);
+				DURIN_SHADER_PARAMETER_SAMPLER(PreviewSampler);
+				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(CubeView);
+			DURIN_END_SHADER_PARAMETERS();
+			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewFragmentShader, FGlobalShader, "/Engine/TexturePreview",
+				EShaderFrequency::Fragment, "CubeFragmentMain");
+		};
+
+		class FCubePreviewDisplayVertexShader : public FGlobalShader
+		{
+		public:
+			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewDisplayVertexShader, FGlobalShader, "/Engine/PostProcess",
+				EShaderFrequency::Vertex, "VertexMain");
+		};
+
+		class FCubePreviewDisplayShader : public FGlobalShader
+		{
+		public:
+			DURIN_BEGIN_SHADER_PARAMETERS(FCubePreviewDisplayShader)
+				DURIN_SHADER_PARAMETER_TEXTURE(SceneColor);
+				DURIN_SHADER_PARAMETER_TEXTURE(Bloom);
+				DURIN_SHADER_PARAMETER_SAMPLER(SceneColorSampler);
+				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+			DURIN_END_SHADER_PARAMETERS();
+			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewDisplayShader, FGlobalShader, "/Engine/PostProcess",
+				EShaderFrequency::Fragment, "FXAAFragmentMain");
+		};
+
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FCubePreviewFragmentShader)
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FCubePreviewDisplayVertexShader)
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FCubePreviewDisplayShader)
+
+		const FGlobalShaderSetRegistration GCubePreviewProgram(
+			"DurinEd", "DurinEd.TextureCubePreview", EShaderRequestEligibility::EditorOnly,
+			{&FTexturePreviewVertexShader::StaticType(), &FCubePreviewFragmentShader::StaticType()});
+		const FGlobalShaderSetRegistration GCubePreviewDisplayProgram(
+			"DurinEd", "DurinEd.TextureCubeDisplay", EShaderRequestEligibility::EditorOnly,
+			{&FCubePreviewDisplayVertexShader::StaticType(), &FCubePreviewDisplayShader::StaticType()});
+
+		template<class TFragment, class TVertex = FTexturePreviewVertexShader>
 		struct FTexturePreviewRendererState
 		{
 			struct FPayload
 			{
 				std::shared_ptr<FShaderMapBase> ShaderMap;
-				TShaderRef<FTexturePreviewVertexShader> VertexShader;
-				TShaderRef<FTexturePreviewFragmentShader> FragmentShader;
+				TShaderRef<TVertex> VertexShader;
+				TShaderRef<TFragment> FragmentShader;
 				FVertexDeclarationRHIRef VertexDeclaration;
 				FGraphicsPipelineStateInitializer PipelineInitializer;
 				FBufferRHIRef VertexBuffer;
@@ -85,16 +131,15 @@ namespace Durin
 					| ERenderResourceGenerationDependency::Device};
 		};
 
-		FTexturePreviewRendererState GTexturePreviewRendererState;
-		// Keep the asynchronous shader request alive across interactive preview frames.
-		std::optional<FShaderMapPreparation> GInteractiveTexturePreviewShaders;
-
-		auto MakeTexturePreviewRenderTargetLayout() -> FRHIRenderTargetLayout
+		FTexturePreviewRendererState<FTexturePreviewFragmentShader> GTexturePreviewRendererState;
+		FTexturePreviewRendererState<FCubePreviewFragmentShader> GCubePreviewState;
+		FTexturePreviewRendererState<FCubePreviewDisplayShader, FCubePreviewDisplayVertexShader> GCubeDisplayState;
+		auto MakeTexturePreviewRenderTargetLayout(EPixelFormat Format) -> FRHIRenderTargetLayout
 		{
 			FRHIRenderTargetLayout Layout;
 			Layout.NumColorRenderTargets = 1;
 			FRHIAttachmentLayout& ColorAttachment = Layout.ColorAttachments[0].RenderTarget;
-			ColorAttachment.Format = EPixelFormat::SRGBA8_UNORM;
+			ColorAttachment.Format = Format;
 			ColorAttachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 			ColorAttachment.StoreAction = ERHIRenderTargetStoreAction::Store;
 			ColorAttachment.InitialLayout = ERHITextureLayout::Undefined;
@@ -104,29 +149,30 @@ namespace Durin
 			return Layout;
 		}
 
-		auto ResolveTexturePreviewRendererResources(FRHICommandListImmediate& CommandList)
-			-> FTexturePreviewRendererState::FPayload*
+		template<class TFragment, class TVertex>
+		auto ResolveTexturePreviewRendererResources(FRHICommandListImmediate& CommandList,
+			FTexturePreviewRendererState<TFragment, TVertex>& State, EPixelFormat Format)
+			-> typename FTexturePreviewRendererState<TFragment, TVertex>::FPayload*
 		{
-			FTexturePreviewRendererState& State = GTexturePreviewRendererState;
-			using FResult = TRenderResourceCreateResult<
-				FTexturePreviewRendererState::FPayload>;
+			const auto ShaderMap = GetGlobalShaderMap().FindSection(TFragment::StaticType());
+			if (!ShaderMap) return nullptr;
+			if (const auto* Cached = State.Slot.GetPayload(); Cached && Cached->ShaderMap != ShaderMap)
+				State.Slot.Reset();
+			if (State.Slot.GetFailure())
+				State.Generation.Advance(ERenderResourceGenerationDependency::Manual);
+			using FPayload = typename FTexturePreviewRendererState<TFragment, TVertex>::FPayload;
+			using FResult = TRenderResourceCreateResult<FPayload>;
 			auto* Payload = State.Slot.Resolve(
 				State.Generation,
-				[&CommandList]() -> FResult {
-					FShaderCompileOptions CompileOptions;
-					FShaderType& VertexShaderType =
-						FTexturePreviewVertexShader::StaticType();
-					FShaderType& FragmentShaderType =
-						FTexturePreviewFragmentShader::StaticType();
-					std::array<const FShaderType*, 2> ShaderTypes = {
-						&VertexShaderType, &FragmentShaderType};
-					auto ShaderMap = std::make_shared<FShaderMapBase>();
-										auto MakeError = [](auto Category, ERenderResourceCreateErrorReason Reason, std::string Cause = {}) {
+				[&CommandList, Format, &ShaderMap]() -> FResult {
+					FShaderType& VertexShaderType = TVertex::StaticType();
+					FShaderType& FragmentShaderType = TFragment::StaticType();
+					auto MakeError = [&FragmentShaderType](auto Category, ERenderResourceCreateErrorReason Reason, std::string Cause = {}) {
 						return FRenderResourceCreateError{
 							.Category = Category,
 							.Reason = Reason,
 							.Context = "TexturePreview",
-							.Identity = "channel-filter",
+							.Identity = std::string(FragmentShaderType.GetName()),
 							.Cause = std::move(Cause),
 							.RetryDependencies =
 								ERenderResourceGenerationDependency::Shader
@@ -134,30 +180,23 @@ namespace Durin
 								| ERenderResourceGenerationDependency::Manual,
 						};
 					};
-					auto Result = InitializeShaderMapFromTypes(*ShaderMap, ShaderTypes, CompileOptions);
-					if (Result.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
-					if (Result.Status == ERenderResourceAvailability::Canceled) return FResult::Canceled();
-					if (!Result)
-						return FResult::Failure(MakeError(
-							ERenderResourceCreateErrorCategory::ShaderCompile,
-							ERenderResourceCreateErrorReason::ShaderFailure, Result.Error));
 					auto* VertexShader =
-						static_cast<FTexturePreviewVertexShader*>(
+						static_cast<TVertex*>(
 							ShaderMap->GetShader(&VertexShaderType));
 					auto* FragmentShader =
-						static_cast<FTexturePreviewFragmentShader*>(
+						static_cast<TFragment*>(
 							ShaderMap->GetShader(&FragmentShaderType));
 					if (VertexShader == nullptr || FragmentShader == nullptr)
 						return FResult::Failure(MakeError(
 							ERenderResourceCreateErrorCategory::ShaderBinding,
-							ERenderResourceCreateErrorReason::ShaderFailure, std::format("Material shader map is missing type '{}'.", (std::string{}))));
-					FTexturePreviewRendererState::FPayload Candidate;
-					Candidate.ShaderMap = std::move(ShaderMap);
+							ERenderResourceCreateErrorReason::ShaderFailure, std::format("Missing preview shader '{}'.", !VertexShader ? VertexShaderType.GetName() : FragmentShaderType.GetName())));
+					FPayload Candidate;
+					Candidate.ShaderMap = ShaderMap;
 					Candidate.VertexShader =
-						TShaderRef<FTexturePreviewVertexShader>(
+						TShaderRef<TVertex>(
 							VertexShader, Candidate.ShaderMap.get());
 					Candidate.FragmentShader =
-						TShaderRef<FTexturePreviewFragmentShader>(
+						TShaderRef<TFragment>(
 							FragmentShader, Candidate.ShaderMap.get());
 					FRHIShader* VertexRHI =
 						Candidate.VertexShader.GetRHIShader(false);
@@ -217,7 +256,7 @@ namespace Durin
 							FRHISamplerDesc::LinearClamp());
 					FGraphicsPipelineStateInitializer PipelineInitializer;
 					PipelineInitializer.RenderTargetLayout =
-						MakeTexturePreviewRenderTargetLayout();
+						MakeTexturePreviewRenderTargetLayout(Format);
 					PipelineInitializer.BoundShaders.VertexShader =
 						VertexRHI;
 					PipelineInitializer.BoundShaders.FragmentShader =
@@ -250,7 +289,7 @@ namespace Durin
 				});
 			if (Payload && FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 			{
-				auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Payload->PipelineInitializer, "TexturePreviewChannelPipeline");
+				auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Payload->PipelineInitializer, TFragment::StaticType().GetName());
 				if (!Request) return nullptr;
 				FRenderPipelinePreparationBatch::Add(Request);
 				if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return nullptr;
@@ -258,6 +297,46 @@ namespace Durin
 			return Payload;
 		}
 
+		template<class TFragment, class TVertex, class TBind>
+		auto DrawPreviewPass(FRHICommandListImmediate& CommandList, FTexturePreviewRendererState<TFragment, TVertex>& Cache,
+			const char* Name, uint32 Width, uint32 Height, EPixelFormat Format, FTextureRHIRef OutputTexture,
+			float X, float Y, float DrawWidth, float DrawHeight, TBind Bind) -> FTextureRHIRef
+		{
+			auto* Resources = ResolveTexturePreviewRendererResources(CommandList, Cache, Format);
+			if (!Resources) return nullptr;
+			const auto& State = *Resources;
+			if (!OutputTexture)
+			{
+				auto OutputDesc = FRHITextureCreateDesc::Create2D(Name, Width, Height, Format);
+				OutputDesc.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+				OutputDesc.SetClearValue(FClearValueBinding(0.f, 0.f, 0.f, 0.f));
+				OutputTexture = GDynamicRHI->RHICreateTexture(CommandList, OutputDesc);
+			}
+			if (!OutputTexture || OutputTexture->GetSizeX() != Width || OutputTexture->GetSizeY() != Height
+				|| OutputTexture->GetFormat() != Format
+				|| !EnumHasAnyFlags(OutputTexture->GetFlags(), ETextureCreateFlags::RenderTargetable))
+				return nullptr;
+
+			const FRHIRenderTargetLayout RenderTargetLayout = MakeTexturePreviewRenderTargetLayout(Format);
+			FRHIRenderPassInfo PassInfo;
+			PassInfo.RenderTargetLayout = RenderTargetLayout;
+			PassInfo.ColorRenderTargets[0] = OutputTexture;
+			PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f);
+
+			CommandList.BeginRenderPass(PassInfo, Name);
+			SetGraphicsPipelineState(CommandList, State.PipelineInitializer);
+			CommandList.SetViewport(X, Y, 0.0f, X + DrawWidth, Y + DrawHeight, 1.0f);
+			CommandList.SetScissor(0.0f, 0.0f, static_cast<float>(Width), static_cast<float>(Height));
+			CommandList.BindVertexBuffer(0, State.VertexBuffer, 0);
+			CommandList.BindIndexBuffer(State.IndexBuffer, 0);
+
+			typename TFragment::FParameters Parameters;
+			Bind(Parameters, State.Sampler);
+			SetShaderParameters(CommandList, State.FragmentShader, Parameters);
+			CommandList.DrawIndexed(3, 0, 0);
+			CommandList.EndRenderPass();
+			return OutputTexture;
+		}
 	}
 
 	auto RenderTexturePreview(
@@ -266,65 +345,56 @@ namespace Durin
 		uint32 Width,
 		uint32 Height,
 		FTexturePreviewOptions Options,
-		bool bCPUReadback
+		FTextureRHIRef Target
 	) -> FTextureRHIRef
 	{
-		if (GTexturePreviewRendererState.Slot.GetFailure() != nullptr)
-		{
-			GTexturePreviewRendererState.Generation.Advance(
-				ERenderResourceGenerationDependency::Manual);
-		}
 		if (!InputTexture || Width == 0 || Height == 0) return nullptr;
-		auto* Resources = ResolveTexturePreviewRendererResources(CommandList);
-		if (!Resources)
-		{
-			return nullptr;
-		}
-
-		FRHITextureCreateDesc OutputDesc = FRHITextureCreateDesc::Create2D(
-			"TexturePreviewChannelOutput",
-			Width,
-			Height,
-			EPixelFormat::SRGBA8_UNORM);
-		OutputDesc.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
-		if (bCPUReadback) OutputDesc.AddFlags(ETextureCreateFlags::CPUReadback);
-		OutputDesc.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
-		FTextureRHIRef OutputTexture = GDynamicRHI->RHICreateTexture(CommandList, OutputDesc);
-		if (!OutputTexture) return nullptr;
-
-		const FRHIRenderTargetLayout RenderTargetLayout = MakeTexturePreviewRenderTargetLayout();
-		FRHIRenderPassInfo PassInfo;
-		PassInfo.RenderTargetLayout = RenderTargetLayout;
-		PassInfo.ColorRenderTargets[0] = OutputTexture;
-		PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f);
-
-		const auto& State = *Resources;
-		CommandList.BeginRenderPass(PassInfo, "TexturePreviewChannelPass");
-		SetGraphicsPipelineState(CommandList, State.PipelineInitializer);
 		const float Scale = std::min(static_cast<float>(Width) / InputTexture->GetSizeX(),
 			static_cast<float>(Height) / InputTexture->GetSizeY());
 		const float DrawWidth = std::max(1.0f, std::floor(InputTexture->GetSizeX() * Scale));
 		const float DrawHeight = std::max(1.0f, std::floor(InputTexture->GetSizeY() * Scale));
 		const float X = std::floor((Width - DrawWidth) * 0.5f);
 		const float Y = std::floor((Height - DrawHeight) * 0.5f);
-		CommandList.SetViewport(X, Y, 0.0f, X + DrawWidth, Y + DrawHeight, 1.0f);
-		CommandList.SetScissor(0.0f, 0.0f, static_cast<float>(Width), static_cast<float>(Height));
-		CommandList.BindVertexBuffer(0, State.VertexBuffer, 0);
-		CommandList.BindIndexBuffer(State.IndexBuffer, 0);
-
 		FTexturePreviewSettings Settings;
 		Settings.Channel = static_cast<uint32>(Options.Channel);
 		Settings.DecodeNormal = Options.DecodesNormal();
 		Settings.InputSRGB = GetPixelFormatInfo(InputTexture->GetFormat()).bIsSRGB;
-		FTexturePreviewFragmentShader::FParameters ShaderParameters;
-		ShaderParameters.PreviewTexture = InputTexture;
-		ShaderParameters.PreviewSampler = State.Sampler;
-		ShaderParameters.PreviewSettings =
-			CommandList.CreateUniformBufferRange(&Settings, sizeof(Settings));
-		SetShaderParameters(CommandList, State.FragmentShader, ShaderParameters);
-		CommandList.DrawIndexed(3, 0, 0);
-		CommandList.EndRenderPass();
-		return OutputTexture;
+		return DrawPreviewPass(CommandList, GTexturePreviewRendererState, "TexturePreviewChannelPass",
+			Width, Height, EPixelFormat::SRGBA8_UNORM, Target, X, Y, DrawWidth, DrawHeight,
+			[&](auto& Parameters, const FSamplerRHIRef& Sampler) {
+				Parameters.PreviewTexture = InputTexture;
+				Parameters.PreviewSampler = Sampler;
+				Parameters.PreviewSettings = CommandList.CreateUniformBufferRange(&Settings, sizeof(Settings));
+			});
+	}
+
+	auto RenderTextureCubePreview(FRHICommandListImmediate& Commands, FRHITexture* Cube,
+		uint32 Width, uint32 Height, FVector3f Forward, FVector3f Right, FVector3f Up, float TanHalfFov, FTextureRHIRef Target) -> FTextureRHIRef
+	{
+		if (!Cube || Cube->GetDimension() != ETextureDimension::TextureCube || !Width || !Height) return {};
+		const FVector2f InvSize(1.f / Width, 1.f / Height);
+		const std::array<FVector4f, 3> Basis{
+			FVector4f(Right * (TanHalfFov * (float(Width) / Height)), InvSize.x),
+			FVector4f(Up * -TanHalfFov, InvSize.y), FVector4f(Forward, 0.f)};
+		const auto SceneColor = DrawPreviewPass(Commands, GCubePreviewState, "TextureCubePreview",
+			Width, Height, EPixelFormat::RGBA16_FLOAT, {}, 0, 0, float(Width), float(Height),
+			[&](auto& Parameters, const FSamplerRHIRef& Sampler) {
+				Parameters.PreviewCube = Cube;
+				Parameters.PreviewSampler = Sampler;
+				Parameters.CubeView = Commands.CreateUniformBufferRange(Basis.data(), sizeof(Basis));
+			});
+		if (!SceneColor) return {};
+		// Match the scene preview's unit exposure, disabled bloom and full-frame FXAA.
+		const std::array<FVector4f, 3> View{
+			FVector4f(InvSize, 1.f, 0.f), FVector4f(0.f), FVector4f(0.f, 0.f, 1.f, 1.f)};
+		return DrawPreviewPass(Commands, GCubeDisplayState, "TextureCubePreviewDisplay",
+			Width, Height, EPixelFormat::SRGBA8_UNORM, Target, 0, 0, float(Width), float(Height),
+			[&](auto& Parameters, const FSamplerRHIRef& Sampler) {
+				Parameters.SceneColor = SceneColor;
+				Parameters.Bloom = SceneColor;
+				Parameters.SceneColorSampler = Sampler;
+				Parameters.View = Commands.CreateUniformBufferRange(View.data(), sizeof(View));
+			});
 	}
 
 	FTexturePreview::~FTexturePreview()
@@ -437,9 +507,6 @@ namespace Durin
 	{
 		UnregisterDisplayTexture();
 		if (!UploadedTexture || !Mona::GetActiveUIBackend()) return;
-		if (!GInteractiveTexturePreviewShaders)
-			GInteractiveTexturePreviewShaders = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TexturePreview"});
-		if (!GInteractiveTexturePreviewShaders->Poll().value_or(false)) return;
 		FTextureRHIRef Output;
 		const auto Input = UploadedTexture;
 		const auto Options = DisplayOptions;
@@ -476,18 +543,19 @@ namespace Durin
 
 	auto FTexturePreview::ReleaseSharedResources() -> void
 	{
-		GInteractiveTexturePreviewShaders.reset();
 		if (!GDynamicRHI)
 		{
-			GTexturePreviewRendererState.Slot.Reset();
 			GTexturePreviewRendererState = {};
+			GCubePreviewState = {};
+			GCubeDisplayState = {};
 			return;
 		}
 
 		ENQUEUE_RENDER_COMMAND(ReleaseTexturePreviewSharedResources)(
 			[](FRHICommandListImmediate&) {
-				GTexturePreviewRendererState.Slot.Reset();
 				GTexturePreviewRendererState = {};
+				GCubePreviewState = {};
+				GCubeDisplayState = {};
 			});
 		FlushRenderingCommands();
 	}

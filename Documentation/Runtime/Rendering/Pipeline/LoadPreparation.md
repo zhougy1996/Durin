@@ -96,11 +96,11 @@ visible while other resources are Pending. Ready stops background preparation;
 an explicit request or Stale observation starts a new request. Failure remains
 observable without hiding unrelated scene content.
 
-Screenshots, thumbnails and deterministic tests own the stricter policy: retain
-the request and postpone drawing/readback until Ready. Handle Failed, Canceled
-and Stale explicitly. Component gates use `IsReadyForProxyCreation`, not overall
-`IsPSOPrecaching`, because unrelated optional PSOs must not delay capture.
-There is no global strict mode in `FSceneViewFamily`. Once an image
+Scene thumbnail renderers wait for preview mesh and material resources before
+submitting a regular view family. Explicit
+warmup clients can retain a preparation handle and observe Failed, Canceled
+and Stale. Component gates use `IsReadyForProxyCreation` because unrelated
+optional PSOs must not delay capture. Once an image
 renderer has submitted valid drawing and readback, native PSO dependencies belong
 to that submission; a Pending observation must not restart capture. Missing CPU
 resources or an absent output can still defer submission.

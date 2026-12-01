@@ -144,6 +144,8 @@ namespace Durin
 	public:
 		template<typename ShaderType>
 		auto GetShader() const -> TShaderMapRef<ShaderType> { return TShaderMapRef<ShaderType>(*this); }
+		// Render thread. Retain the published section when caching a pipeline derived from it.
+		ENGINE_API auto FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>;
 		auto HasShader(const FGlobalShaderType& Type) const -> bool { return PublishedShaders.contains(&Type); }
 		ENGINE_API auto ProcessCompilationResults_RenderThread() -> bool;
 		ENGINE_API auto ReleaseDeviceResources_RenderThread() -> void;
@@ -152,7 +154,6 @@ namespace Durin
 	private:
 		friend ENGINE_API void CompileGlobalShaderMap();
 		template<typename ShaderType> friend class TShaderMapRef;
-		ENGINE_API auto FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>;
 		struct FCompilation;
 		std::shared_ptr<FCompilation> PendingCompilation;
 		std::unordered_map<const FShaderType*, std::shared_ptr<FShaderMapBase>> PublishedShaders;

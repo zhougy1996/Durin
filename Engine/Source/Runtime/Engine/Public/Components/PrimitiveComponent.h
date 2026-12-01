@@ -69,6 +69,8 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 		ENGINE_API virtual auto CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>;
+		// Game-thread publication token. Removal of the proxy is render-command ordered.
+		auto HasSceneProxy() const -> bool { return SceneProxy != nullptr; }
 		ENGINE_API auto GetRenderMatrix() const -> FMatrix;
 		ENGINE_API auto GetPrimitiveComponentId() const -> FPrimitiveComponentId { return PrimitiveComponentId; }
 		ENGINE_API auto DestroyRenderState() -> void;

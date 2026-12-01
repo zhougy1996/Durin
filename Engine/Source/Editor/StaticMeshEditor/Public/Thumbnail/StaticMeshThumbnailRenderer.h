@@ -4,7 +4,6 @@
 #include "StaticMeshEditorAPI.h"
 #include "Thumbnail/StaticMeshThumbnailTypes.h"
 #include "Thumbnail/ThumbnailRenderer.h"
-#include "Shader/ShaderMapPreparation.h"
 
 #include "StaticMeshThumbnailRenderer.gen.h"
 
@@ -18,9 +17,8 @@ namespace Durin::StaticMeshEditor
 	public:
 		STATICMESHEDITOR_API explicit DStaticMeshThumbnailRenderer(const FObjectInitializer& Initializer);
 		STATICMESHEDITOR_API auto CanVisualizeAsset(DObject* Object) const -> bool override;
+		STATICMESHEDITOR_API auto PrepareDraw(DObject* Object, FThumbnailDrawContext& Context) -> std::expected<bool, std::string> override;
 		STATICMESHEDITOR_API auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void override;
-	private:
-		std::optional<FShaderMapPreparation> Shaders;
 	};
 
 }

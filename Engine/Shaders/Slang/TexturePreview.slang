@@ -59,3 +59,23 @@ float4 FragmentMain(VSOutput input) : SV_Target
         pow(max((sampled.rgb + 0.055) / 1.055, 0.0), 2.4));
     return float4(linear, sampled.a);
 }
+
+struct CubePreviewView
+{
+    float4 right;
+    float4 down;
+    float4 forward;
+};
+
+TextureCube<float4> PreviewCube;
+ConstantBuffer<CubePreviewView> CubeView;
+
+[shader("fragment")]
+float4 CubeFragmentMain(VSOutput input) : SV_Target
+{
+    float2 invSize = float2(CubeView.right.w, CubeView.down.w);
+    float2 ndc = input.pos.xy * invSize * 2.0 - 1.0;
+    float3 ray = CubeView.forward.xyz + ndc.x * CubeView.right.xyz + ndc.y * CubeView.down.xyz;
+    return float4(PreviewCube.SampleGrad(PreviewSampler, ray,
+        2.0 * invSize.x * CubeView.right.xyz, 2.0 * invSize.y * CubeView.down.xyz).rgb, 1.0);
+}

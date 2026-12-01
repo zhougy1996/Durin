@@ -4,7 +4,6 @@
 
 #include "MaterialEditorAPI.h"
 #include "Thumbnail/ThumbnailRenderer.h"
-#include "Shader/ShaderMapPreparation.h"
 
 #include "MaterialThumbnailRenderer.gen.h"
 
@@ -21,10 +20,10 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API explicit DMaterialThumbnailRenderer(const FObjectInitializer& Initializer);
 
 		MATERIALEDITOR_API auto CanVisualizeAsset(DObject* Object) const -> bool override;
-		MATERIALEDITOR_API auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void override;
 		MATERIALEDITOR_API auto BeginDestroy() -> void override;
+		MATERIALEDITOR_API auto PrepareDraw(DObject* Object, FThumbnailDrawContext& Context) -> std::expected<bool, std::string> override;
+		MATERIALEDITOR_API auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void override;
 	private:
-		std::optional<FShaderMapPreparation> Shaders;
 		std::shared_ptr<FStreamableHandle> SphereLoad;
 
 	};

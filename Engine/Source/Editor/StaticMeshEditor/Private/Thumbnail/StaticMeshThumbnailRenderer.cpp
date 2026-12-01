@@ -10,10 +10,8 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
-#include "Engine/Engine.h"
-#include "IRendererModule.h"
 #include "Math/Operations.h"
-#include "Materials/MaterialInterface.h"
+#include "Thumbnail/ThumbnailMaterialReadiness.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 
@@ -24,24 +22,7 @@ namespace Durin::StaticMeshEditor
 		constexpr double MinimumNearClipDistance = 1.0e-6;
 		constexpr double ClipPaddingFraction = 0.05;
 
-		auto PollMaterialReadiness(DStaticMesh* StaticMesh, FThumbnailDrawContext& Context) -> bool
-		{
-			for (const auto& Slot : StaticMesh->GetMaterialSlots())
-			{
-				const auto* Material = Slot.DefaultMaterial.Get();
-				if (!Material) continue;
-				const auto& Status = Material->GetMaterialCompileStatus();
-				if (Status.IsCurrent() && Material->GetAcceptedCompiledProgram()) continue;
-				if (Material->IsCompiling() || Status.HasScheduledEdits()) return false;
-				const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
-				Context.Fail(std::format(
-					"Material '{}' has no current compiled program. {}", Material->GetObjectPath(),
-					Diagnostics.empty() ? std::string{} : Diagnostics.front().Message));
-				return false;
-			}
-			return true;
-		}
-		auto PollStaticMeshReadiness(DStaticMesh* StaticMesh, FThumbnailDrawContext& Context) -> bool
+		auto PollStaticMeshReadiness(DStaticMesh* StaticMesh) -> std::expected<bool, std::string>
 		{
 			if (!StaticMesh || StaticMesh->IsCompiling()) return false;
 			auto Status = StaticMesh->GetRenderResourceStatus();
@@ -50,31 +31,27 @@ namespace Durin::StaticMeshEditor
 				StaticMesh->RequestRenderDataAndResources();
 				if (StaticMesh->GetRenderDataLoadError().Code != ECookedMeshLoadError::None)
 				{
-					Context.Fail("The mesh render data could not be loaded.");
-					return false;
+					return std::unexpected("The mesh render data could not be loaded.");
 				}
 				if (!StaticMesh->GetRenderData()) return false;
 				Status = StaticMesh->GetRenderResourceStatus();
 			}
 			if (!StaticMesh->GetLOD0LocalBounds())
 			{
-				Context.Fail(std::format("StaticMesh '{}' has no finite, valid LOD 0 bounds.", StaticMesh->GetObjectPath()));
-				return false;
+				return std::unexpected(std::format("StaticMesh '{}' has no finite, valid LOD 0 bounds.", StaticMesh->GetObjectPath()));
 			}
 			switch (Status.Readiness)
 			{
 			case EStaticMeshRenderResourceReadiness::Ready:
 			{
-				return PollMaterialReadiness(StaticMesh, Context);
+				return true;
 			}
 			case EStaticMeshRenderResourceReadiness::Queued:
 				return false;
 			case EStaticMeshRenderResourceReadiness::InvalidData:
-				Context.Fail("The render resource failed.");
-				return false;
+				return std::unexpected("The render resource failed.");
 			default:
-				Context.Fail("The render resource is unavailable.");
-				return false;
+				return std::unexpected("The render resource is unavailable.");
 			}
 		}
 	} // namespace
@@ -86,10 +63,43 @@ namespace Durin::StaticMeshEditor
 		return Cast<DStaticMesh>(Object) != nullptr;
 	}
 
+	auto DStaticMeshThumbnailRenderer::PrepareDraw(DObject* Object, FThumbnailDrawContext& Context) -> std::expected<bool, std::string>
+	{
+		auto* StaticMesh = Cast<DStaticMesh>(Object);
+		if (!StaticMesh) return std::unexpected("The renderer cannot visualize this asset.");
+		auto Ready = PollStaticMeshReadiness(StaticMesh);
+		if (!Ready || !*Ready) return Ready;
+		std::vector<std::pair<TWeakObjectPtr<DMaterialInterface>, FThumbnailMaterialSnapshot>> PreparedMaterials;
+		for (const auto& Slot : StaticMesh->GetMaterialSlots())
+		{
+			auto* Material = Slot.DefaultMaterial.Get();
+			if (!Material) continue;
+			auto Snapshot = QueryMaterialThumbnailReadiness(*Material);
+			if (!Snapshot) return std::unexpected(Snapshot.error());
+			if (!*Snapshot) return false;
+			PreparedMaterials.emplace_back(Material, std::move(**Snapshot));
+		}
+		const auto PreparedResourceRevision = StaticMesh->GetRenderResourceStatus().Revision;
+		auto& Scene = GetPreviewScene();
+		if (!Scene.IsAvailable()) return std::unexpected(Scene.GetDiagnostic());
+		Context.SetValidation([Mesh = TWeakObjectPtr<DStaticMesh>(StaticMesh), PreparedResourceRevision, Materials = std::move(PreparedMaterials)] {
+			const auto* Current = Mesh.Get();
+			if (!Current) return false;
+			const auto Status = Current->GetRenderResourceStatus();
+			return Status.Readiness == EStaticMeshRenderResourceReadiness::Ready && Status.Revision == PreparedResourceRevision
+				&& std::ranges::all_of(Materials, [](const auto& Item) {
+					const auto& [Owner, Prepared] = Item;
+					if (!Owner.IsValid()) return false;
+					const auto Current = QueryMaterialThumbnailReadiness(*Owner.Get());
+					return Current && *Current == Prepared;
+				});
+		});
+		return true;
+	}
+
 	auto DStaticMeshThumbnailRenderer::Draw(DObject* Object, FThumbnailDrawContext& Context) -> void
 	{
 		auto* StaticMesh = Cast<DStaticMesh>(Object);
-		if (!StaticMesh) return Context.Fail("The renderer cannot visualize this asset.");
 		FThumbnailVisualContract VisualContract;
 		const FStaticMeshThumbnailRendererViewInput ViewContract;
 		VisualContract.CameraDirectionX =
@@ -102,18 +112,6 @@ namespace Durin::StaticMeshEditor
 			static_cast<float>(ViewContract.VerticalFieldOfViewDegrees);
 		VisualContract.bOutputOpaque =
 			FStaticMeshThumbnailRendererContract::bOutputOpaque;
-		if (!PollStaticMeshReadiness(StaticMesh, Context)) return;
-		if (!Shaders && GEngine && GEngine->GetRendererModule()) Shaders = GEngine->GetRendererModule()->PrepareSceneThumbnailShaders();
-		if (!Shaders) return;
-		auto Ready = Shaders->Poll();
-		if (!Ready) return Context.Fail(Ready.error());
-		if (!*Ready) return;
-		std::vector<std::tuple<FWeakObjectPtr, uint64, std::shared_ptr<const FMaterialProgram>, FMaterialStaticProperties>> PreparedMaterials;
-		for (const auto& Slot : StaticMesh->GetMaterialSlots())
-			if (auto* Material = Slot.DefaultMaterial.Get())
-				PreparedMaterials.emplace_back(FWeakObjectPtr(Material), Material->GetRenderChangeCount(),
-					Material->GetAcceptedCompiledProgram(), Material->GetMaterialResourceProperties());
-		const auto PreparedResourceRevision = StaticMesh->GetRenderResourceStatus().Revision;
 		const auto Bounds = StaticMesh->GetLOD0LocalBounds();
 		if (!Bounds) return Context.Fail("The mesh bounds are unavailable.");
 		auto ViewResult = CalculateStaticMeshThumbnailRendererView({
@@ -132,9 +130,7 @@ namespace Durin::StaticMeshEditor
 			return Context.Fail(ViewResult.error());
 		}
 		const auto& ThumbnailView = *ViewResult;
-		auto& Scene = GetPreviewScene();
-		if (!Context.TrySetScene(Scene)) return;
-		AActor* Actor = Scene.GetPreviewActor();
+		AActor* Actor = GetPreviewScene().GetPreviewActor();
 		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
 		if (Actor && !Component)
 			Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(
@@ -179,22 +175,8 @@ namespace Durin::StaticMeshEditor
 			.ClearAlpha = VisualContract.bOutputOpaque
 				? 1.0f
 				: 0.0f};
-		Context.SetView(View);
-		Context.SetValidation([Mesh = TWeakObjectPtr<DStaticMesh>(StaticMesh), PreparedResourceRevision, Materials = std::move(PreparedMaterials)] {
-			const auto* Current = Mesh.Get();
-			if (!Current) return false;
-			const auto Status = Current->GetRenderResourceStatus();
-			return Status.Readiness == EStaticMeshRenderResourceReadiness::Ready && Status.Revision == PreparedResourceRevision
-				&& std::ranges::all_of(Materials, [](const auto& Item) {
-					const auto& [Owner, Revision, Program, Properties] = Item;
-					const auto* Material = Cast<DMaterialInterface>(Owner.Get());
-					return Material && Material->GetMaterialCompileStatus().IsCurrent() && Material->GetAcceptedCompiledProgram()
-						&& Material->GetRenderChangeCount() == Revision
-						&& Material->GetAcceptedCompiledProgram() == Program
-						&& Material->GetMaterialResourceProperties() == Properties;
-				});
-		});
-		Context.MarkReady();
+		Context.SubmitViewFamily(GetPreviewScene(), View, *Component);
+		Component->SetStaticMesh(nullptr);
 	}
 
 	auto CalculateStaticMeshThumbnailRendererView(

@@ -28,6 +28,9 @@ namespace Durin
 		DURINED_API auto GetPreviewScene() -> FThumbnailPreviewScene&;
 
 		virtual auto CanVisualizeAsset(DObject* Object) const -> bool = 0;
+		// False defers drawing. An error terminates this attempt.
+		virtual auto PrepareDraw(DObject*, FThumbnailDrawContext&) -> std::expected<bool, std::string> { return true; }
+		// Submit the image or view family during Draw. Report setup errors with Context.Fail().
 		virtual auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void = 0;
 	protected:
 		DURINED_API explicit DThumbnailRenderer(

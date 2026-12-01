@@ -6,7 +6,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Class.h"
 #include "Thumbnail/ThumbnailManager.h"
-#include "Thumbnail/ThumbnailCapture.h"
+#include "Thumbnail/ThumbnailRenderTarget.h"
 #include "Thumbnail/ThumbnailDrawContext.h"
 #include "Engine/StreamableManager.h"
 
@@ -45,6 +45,7 @@ namespace Durin
 		struct FRenderedJob
 		{
 			FThumbnailRenderRequest Work;
+			uint64 FirstWaitFrame = 0;
 			TStrongObjectPtr<DThumbnailRenderer> Renderer;
 			TStrongObjectPtr<DObject> LoadedOverride;
 			std::shared_ptr<FStreamableHandle> Load;
@@ -58,6 +59,7 @@ namespace Durin
 				Draw.reset();
 				if (Load) Load->CancelHandle();
 				Work = std::move(Other.Work);
+				FirstWaitFrame = Other.FirstWaitFrame;
 				Renderer = std::move(Other.Renderer);
 				LoadedOverride = std::move(Other.LoadedOverride);
 				Load = std::move(Other.Load);
@@ -73,7 +75,6 @@ namespace Durin
 		struct FParkedJob
 		{
 			FRenderedJob Job;
-			uint64 FirstWaitFrame = 0;
 			uint64 NextPollFrame = 0;
 		};
 
@@ -109,13 +110,13 @@ namespace Durin
 			uint64 Bytes = 0;
 		};
 		std::deque<FCacheJob> CacheJobs;
-		std::unique_ptr<FThumbnailCapture> CaptureOutput;
+		std::unique_ptr<FThumbnailRenderTarget> CaptureOutput;
 		std::optional<FAssetThumbnailOutputSettings> CaptureSettings;
 		std::unordered_map<FTopLevelAssetPath, FThumbnailInfo> Entries;
 		std::optional<FRenderedJob> PreparingJob;
-		// Only a ready draw reserves a scene. The pool retains its job through
+		// The scene can be reused after submission. The pool retains its job through
 		// readback and validation while other root assets continue loading.
-		std::optional<FRenderedJob> CaptureJob;
+		std::vector<FRenderedJob> PendingReadbacks;
 		std::vector<FParkedJob> ParkedJobs;
 		uint64 FrameNumber = 0;
 		uint64 CaptureOutputCreations = 0;
@@ -178,22 +179,15 @@ namespace Durin
 			}
 		}
 
-		auto EnsureCapture(const FAssetThumbnailOutputSettings& Output) -> bool
+		auto EnsureCapture(const FAssetThumbnailOutputSettings& Output) -> FThumbnailRenderTarget&
 		{
 			if (CaptureOutput != nullptr && CaptureSettings && *CaptureSettings == Output)
-				return CaptureOutput->IsAvailable();
+				return *CaptureOutput;
 			CaptureOutput.reset();
 			CaptureSettings = Output;
-			CaptureOutput = std::make_unique<FThumbnailCapture>(Output);
+			CaptureOutput = std::make_unique<FThumbnailRenderTarget>(Output);
 			++CaptureOutputCreations;
-			return CaptureOutput->IsAvailable();
-		}
-
-		auto ResetCapture() -> void
-		{
-			if (!CaptureJob) return;
-			if (CaptureOutput) CaptureOutput->Reset();
-			CaptureJob.reset();
+			return *CaptureOutput;
 		}
 
 		auto FailThumbnail(const FTopLevelAssetPath& AssetPath, std::string_view Error) -> void
@@ -225,7 +219,7 @@ namespace Durin
 		}
 		auto RetireAssetWork(const FTopLevelAssetPath& AssetPath) -> void
 		{
-			if (CaptureJob && CaptureJob->Work.Asset.AssetPath == AssetPath) ResetCapture();
+			std::erase_if(PendingReadbacks, [&](const FRenderedJob& Job) { return Job.Work.Asset.AssetPath == AssetPath; });
 			if (PreparingJob && PreparingJob->Work.Asset.AssetPath == AssetPath) PreparingJob.reset();
 			std::erase_if(ParkedJobs, [&](const FParkedJob& Parked) {
 				return Parked.Job.Work.Asset.AssetPath == AssetPath;
@@ -347,13 +341,23 @@ namespace Durin
 			}
 		}
 
-		auto FinishCapture() -> void
+		auto FinishCapture(FRenderedJob& Job) -> bool
 		{
-			if (!CaptureJob || CaptureOutput == nullptr) return;
-			auto Capture = CaptureOutput->PollCapture();
-			if (Capture && !Capture->has_value()) return;
-
-			FRenderedJob& Job = *CaptureJob;
+			auto& Result = Job.Draw->Result;
+			if (Result.NeedsRedraw())
+			{
+				if (auto Valid = Job.Draw->Validate(); !Valid)
+					FailThumbnail(Job.Work.Asset.AssetPath, Valid.error());
+				else
+				{
+					Result = {};
+					Job.Draw->Status = FThumbnailDrawContext::EState::Waiting;
+					Park(Job);
+				}
+				return true;
+			}
+			auto Capture = Result.PollCapture();
+			if (Capture && !Capture->has_value()) return false;
 			FThumbnailRenderRequest& Request =
 				Job.Work;
 			FThumbnailDrawContext* Draw = Job.Draw.get();
@@ -367,27 +371,24 @@ namespace Durin
 			{
 				QueueUpload(Request, std::move(**Capture), Request.Output.Width, Request.Output.Height);
 			}
-			ResetCapture();
+			return true;
 		}
 
-		auto ParkPreparing() -> void
+		auto Park(FRenderedJob& Job) -> void
 		{
-			if (!PreparingJob) return;
 			if (Budgets.MaximumParkedRenderedJobs == 0
 				|| ParkedJobs.size() >= Budgets.MaximumParkedRenderedJobs)
 			{
-				FailThumbnail(PreparingJob->Work.Asset.AssetPath,
+				FailThumbnail(Job.Work.Asset.AssetPath,
 					"The rendered-thumbnail parked-resource budget is exhausted.");
-				PreparingJob.reset();
 				return;
 			}
 			++Stats.ResourceWaits;
+			if (!Job.FirstWaitFrame) Job.FirstWaitFrame = FrameNumber;
 			ParkedJobs.push_back({
-				.Job = std::move(*PreparingJob),
-				.FirstWaitFrame = FrameNumber,
+				.Job = std::move(Job),
 				.NextPollFrame = FrameNumber
 					+ std::max<uint32>(1, Budgets.ResourcePollIntervalFrames)});
-			PreparingJob.reset();
 			PeakParkedResourceWaits = std::max<uint64>(
 				PeakParkedResourceWaits, ParkedJobs.size());
 		}
@@ -396,45 +397,25 @@ namespace Durin
 		{
 			if (!PreparingJob) return;
 			FRenderedJob& Job = *PreparingJob;
-			FThumbnailRenderRequest& Request =
-				Job.Work;
-			FThumbnailDrawContext* Draw = Job.Draw.get();
 			const bool bReady = Job.IsReady();
-			if (!bReady || CaptureJob)
+			if (!bReady)
 			{
-				ParkPreparing();
+				Park(Job);
+				PreparingJob.reset();
 				return;
 			}
 			if (RendersStartedThisFrame >= Budgets.MaximumRendersPerFrame) return;
 			++RendersStartedThisFrame;
 			++Stats.Renders;
-			std::string Error;
-			if (!EnsureCapture(Request.Output))
+			if (auto Valid = Job.Draw->Validate(); !Valid)
 			{
-				Error = CaptureOutput != nullptr
-					? CaptureOutput->GetDiagnostic()
-					: "The thumbnail capture output is unavailable.";
-			}
-			else if (auto Prepared = Draw->BindCapture(*CaptureOutput); !Prepared)
-			{
-				Error = std::move(Prepared.error());
+				FailThumbnail(Job.Work.Asset.AssetPath, Valid.error());
 			}
 			else
 			{
-				if (auto Capture = CaptureOutput->BeginCapture(); !Capture)
-				{
-					Error = std::move(Capture.error());
-				}
-				else
-				{
-					++CapturesStarted;
-					CaptureJob = std::move(PreparingJob);
-					PreparingJob.reset();
-					return;
-				}
+				++CapturesStarted;
+				PendingReadbacks.push_back(std::move(Job));
 			}
-			AcceptPixels(Job.Work, {}, 0, 0, Error);
-			if (CaptureOutput) CaptureOutput->Reset();
 			PreparingJob.reset();
 		}
 
@@ -461,10 +442,17 @@ namespace Durin
 				if (!Job.Renderer->CanVisualizeAsset(Object)) return Fail("The renderer cannot visualize this asset.");
 				Job.Draw = std::make_unique<FThumbnailDrawContext>(Object);
 			}
-			if (!Job.IsReady() && bAllowDraw)
+			if (!Job.IsReady() && bAllowDraw && RendersStartedThisFrame < Budgets.MaximumRendersPerFrame)
 			{
 				DObject* Object = Job.LoadedOverride ? Job.LoadedOverride.Get() : Job.Load->GetLoadedAsset();
-				Job.Renderer->Draw(Object, *Job.Draw);
+				const auto Ready = Job.Renderer->PrepareDraw(Object, *Job.Draw);
+				if (!Ready) Job.Draw->Fail(Ready.error());
+				else if (*Ready)
+				{
+					++Stats.DrawCalls;
+					auto& Output = EnsureCapture(Job.Work.Output);
+					Job.Draw->DrawPrepared(*Job.Renderer, Object, Output);
+				}
 			}
 			if (Job.Draw->Status == FThumbnailDrawContext::EState::Failed) return Fail(Job.Draw->Diagnostic);
 			return true;
@@ -473,7 +461,7 @@ namespace Durin
 		auto PollPreparing() -> void
 		{
 			if (!PreparingJob) return;
-			if (!UpdateDraw(*PreparingJob, !CaptureJob)) { PreparingJob.reset(); return; }
+			if (!UpdateDraw(*PreparingJob, true)) { PreparingJob.reset(); return; }
 			HandlePreparedUpdate();
 		}
 
@@ -481,14 +469,14 @@ namespace Durin
 		{
 			const uint64 PollInterval =
 				std::max<uint32>(1, Budgets.ResourcePollIntervalFrames);
-			bool bDrawReserved = PreparingJob.has_value() || CaptureJob.has_value()
+			bool bDrawReserved = PreparingJob.has_value()
 				|| std::ranges::any_of(ParkedJobs, [](const auto& Job) { return Job.Job.IsReady(); });
 			for (size_t Index = 0; Index < ParkedJobs.size();)
 			{
 				FParkedJob& Parked = ParkedJobs[Index];
 				const bool bTimedOut = !Parked.Job.IsReady()
 					&& Budgets.MaximumResourceWaitFrames != 0
-					&& FrameNumber - Parked.FirstWaitFrame
+					&& FrameNumber - Parked.Job.FirstWaitFrame
 						>= Budgets.MaximumResourceWaitFrames;
 				bool bRelease = false;
 				if (bTimedOut)
@@ -523,7 +511,7 @@ namespace Durin
 
 		auto ActivateReadyParkedJob() -> void
 		{
-			if (PreparingJob || CaptureJob || ParkedJobs.empty()) return;
+			if (PreparingJob || ParkedJobs.empty()) return;
 			auto IsVisible = [this](const FParkedJob& Parked) {
 				const auto It = Entries.find(
 					Parked.Job.Work.Asset.AssetPath);
@@ -853,7 +841,7 @@ namespace Durin
 		++Impl->FrameNumber;
 		Impl->CollectBackgroundPackages(*this);
 		Impl->DrainUploads();
-		Impl->FinishCapture();
+		std::erase_if(Impl->PendingReadbacks, [&](FImpl::FRenderedJob& Job) { return Impl->FinishCapture(Job); });
 		Impl->RendersStartedThisFrame = 0;
 		Impl->Cache.Tick();
 
@@ -871,7 +859,7 @@ namespace Durin
 			// Leave a bounded slot for the next cold result; pressure defers work
 			// rather than turning otherwise valid assets into permanent failures.
 			const bool bPreparationFull = Impl->PreparingJob.has_value()
-				|| Impl->ParkedJobs.size() >= Impl->Budgets.MaximumParkedRenderedJobs;
+				|| Impl->ParkedJobs.size() + Impl->PendingReadbacks.size() >= Impl->Budgets.MaximumParkedRenderedJobs;
 			if (bPreparationFull || !Impl->StartNext()) break;
 		}
 		Impl->EvictToBudget();
@@ -931,7 +919,7 @@ namespace Durin
 			.RetainedEntries = Impl->Entries.size(),
 			.PinnedEntries = PinnedEntries,
 			.Referencers = Referencers,
-			.bHasActiveJob = Impl->PreparingJob.has_value() || Impl->CaptureJob.has_value(),
+			.bHasActiveJob = Impl->PreparingJob.has_value() || !Impl->PendingReadbacks.empty(),
 			.bHasCaptureOutput = Impl->CaptureOutput != nullptr};
 	}
 } // namespace Durin

@@ -9,7 +9,6 @@
 #include "ViewRenderStatistics.h"
 #include "RHIResources.h"
 #include "RHIFeatureLevel.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "RenderResourcePreparation.h"
 #include "PSOPrecacheMaterial.h"
 
@@ -86,8 +85,6 @@ namespace Durin
 		virtual auto RenderHitProxies(FRHICommandListImmediate&, FSceneInterface*, const FHitProxyRenderRequest&) -> std::shared_ptr<const FHitProxyMap> { return {}; }
 		virtual auto CreateScene() -> FScenePtr = 0;
 		virtual auto CreateScene(ERHIFeatureLevel FeatureLevel) -> FScenePtr { return {}; }
-		// Starts CPU-only built-in shader work for the lit scene-thumbnail profile.
-		virtual auto PrepareSceneThumbnailShaders() -> FShaderMapPreparation { return {}; }
 		// Called inside an active RHI frame, independently of viewport submission.
 		virtual auto BeginFrame_RenderThread(FRHICommandListImmediate&) -> void {}
 		// Opt-in GPU graph timing. Set/clear on the render thread; the sink owns

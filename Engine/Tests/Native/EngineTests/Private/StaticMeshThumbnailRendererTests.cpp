@@ -185,7 +185,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 		<< Error;
 	{
 		Durin::FThumbnailDrawContext Context(Mesh);
-		Renderer.Draw(Mesh, Context);
+		EXPECT_EQ(Renderer.PrepareDraw(Mesh, Context), false);
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::IsWaiting(Context));
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::GetDiagnostic(Context).empty());
 		EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Validate(Context));

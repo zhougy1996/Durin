@@ -1,6 +1,8 @@
 #include "Thumbnail/ThumbnailDrawContext.h"
+#include "Thumbnail/ThumbnailRenderer.h"
 #include "DObject/Object.h"
-#include "Thumbnail/ThumbnailCapture.h"
+#include "Thumbnail/ThumbnailRenderTarget.h"
+#include "Components/PrimitiveComponent.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
@@ -10,28 +12,23 @@ namespace Durin
 	struct FThumbnailDrawContext::FImpl
 	{
 		TWeakObjectPtr<DObject> Object;
-		FThumbnailPreviewScene* Scene = nullptr;
-		std::optional<FThumbnailPreviewView> View;
-		std::optional<FViewEnvironmentOverride> Environment;
-		FThumbnailImageRenderer Image;
+		FThumbnailRenderTarget* DrawOutput = nullptr;
+		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		std::function<bool()> Validator;
 	};
 	FThumbnailDrawContext::FThumbnailDrawContext(DObject* Object) : Impl(std::make_unique<FImpl>())
 	{
 		Impl->Object = Object;
 	}
-	FThumbnailDrawContext::~FThumbnailDrawContext()
+	FThumbnailDrawContext::~FThumbnailDrawContext() = default;
+	auto FThumbnailDrawContext::DrawPrepared(DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void
 	{
-		Impl->Validator = {};
-		if (Impl->Scene)
-		{
-			Impl->Scene->ResetPreview();
-			Impl->Scene->BindingOwner = nullptr;
-		}
-	}
-	auto FThumbnailDrawContext::MarkReady() -> void
-	{
-		Status = EState::Ready; Diagnostic.clear();
+		Result = {};
+		Impl->DrawOutput = &Output;
+		Status = EState::Drawing;
+		Renderer.Draw(Object, *this);
+		Impl->DrawOutput = nullptr;
+		if (Status == EState::Drawing) Fail("Thumbnail draw returned without submitting an output.");
 	}
 	auto FThumbnailDrawContext::Fail(std::string Diagnostic) -> void
 	{
@@ -48,29 +45,39 @@ namespace Durin
 			return std::unexpected("The thumbnail resources changed while rendering.");
 		return {};
 	}
-	auto FThumbnailDrawContext::TrySetScene(FThumbnailPreviewScene& Scene) -> bool
+	auto FThumbnailDrawContext::SubmitViewFamily(FThumbnailPreviewScene& Scene, const FThumbnailPreviewView& View, DPrimitiveComponent& Primitive) -> void
 	{
-		if (Impl->Scene == &Scene) return true;
-		if (Impl->Scene || Scene.BindingOwner) return false;
-		if (!Scene.IsAvailable())
+		if (!Impl->DrawOutput) return Fail("The thumbnail draw has no output.");
+		// Retain this mesh's requests when unbinding drops the component's observers.
+		// Its next binding reattaches to the same material PSO work.
+		const auto& Data = Primitive.GetPSOPrecacheComponentData();
+		const bool Pending = Primitive.CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
+		const auto Requests = Data.GetMaterialPSOPrecacheRequestIDs();
+		Impl->ComponentPSOs.assign(Requests.begin(), Requests.end());
+		if (IsComponentPSOPrecachingEnabled() && !Data.IsReadyForProxyCreation())
 		{
-			Fail(Scene.GetDiagnostic());
-			return false;
+			if (!Pending) return Fail(Primitive.GetPSOPrecacheDiagnostic().empty()
+				? "Thumbnail component PSO preparation failed." : Primitive.GetPSOPrecacheDiagnostic());
+			Status = EState::Waiting;
+			return;
 		}
-		Scene.BindingOwner = this;
-		Impl->Scene = &Scene;
-		return true;
+		DPrimitiveComponent::ProcessPSOPrecacheRequests(Scene.GetWorld());
+		if (!Primitive.HasSceneProxy())
+		{
+			Status = EState::Waiting;
+			return;
+		}
+		auto Submitted = Impl->DrawOutput->SubmitViewFamily(Scene, View);
+		if (!Submitted) return Fail(Submitted.error());
+		Result = std::move(*Submitted);
+		Status = EState::Ready;
 	}
-	auto FThumbnailDrawContext::SetView(const FThumbnailPreviewView& View) -> void { Impl->View = View; }
-	auto FThumbnailDrawContext::SetViewEnvironment(const FViewEnvironmentOverride& Value) -> void { Impl->Environment = Value; }
-	auto FThumbnailDrawContext::SetImageRenderer(FThumbnailImageRenderer Image) -> void { Impl->Image = std::move(Image); }
-	auto FThumbnailDrawContext::BindCapture(FThumbnailCapture& Capture) -> std::expected<void, std::string>
+	auto FThumbnailDrawContext::SubmitImage(FThumbnailImageRenderer Image) -> void
 	{
-		if (auto Valid = Validate(); !Valid) return Valid;
-		if (Impl->Scene) Capture.BindDrawScene(*Impl->Scene);
-		if (Impl->View) Capture.SetView(*Impl->View);
-		if (Impl->Environment) Capture.SetViewEnvironment(*Impl->Environment);
-		if (Impl->Image) Capture.SetImageRenderer(Impl->Image);
-		return {};
+		if (!Impl->DrawOutput) return Fail("The thumbnail draw has no output.");
+		auto Submitted = Impl->DrawOutput->SubmitImage(std::move(Image));
+		if (!Submitted) return Fail(Submitted.error());
+		Result = std::move(*Submitted);
+		Status = EState::Ready;
 	}
-}
+} // namespace Durin

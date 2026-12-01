@@ -79,10 +79,6 @@ namespace Durin
 		return RenderingService ? RenderingService->MaterialPSORequests.PrecachePSOs(std::move(Params))
 			: FMaterialPSOPrecacheRequestID::Rejected("Renderer is not initialized.");
 	}
-	auto FRendererModule::PrepareSceneThumbnailShaders() -> FShaderMapPreparation
-	{
-		return FShaderMapPreparation::Request("SurfaceMaterial", {"Surface.OpaqueShadow"});
-	}
     auto FRendererModule::BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void
     { if (RenderingService) RenderingService->BeginFrame_RenderThread(Commands); }
     auto FRendererModule::SetViewGPUTimingSink_RenderThread(std::function<void(FGPUTimingQueryRHIRef)> Sink) -> void

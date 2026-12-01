@@ -334,7 +334,7 @@ TEST(FTextureAssetThumbnailTests,
 
 
 TEST(FTextureCubeThumbnailRendererTests,
-	DrawRejectsAnUnavailableResourceSnapshot)
+	PreparationRejectsAnUnavailableResourceSnapshot)
 {
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
@@ -352,13 +352,15 @@ TEST(FTextureCubeThumbnailRendererTests,
 	auto& Renderer = *RendererOwner;
 	Durin::FThumbnailDrawContext Context(Fixtures.DirectionalCube);
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	std::expected<bool, std::string> Ready = false;
 	do
 	{
 		Durin::ProcessAsyncLoading(100.0, 16);
 		Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(false);
-		Renderer.Draw(Fixtures.DirectionalCube, Context);
-	} while (Durin::FThumbnailManagerTestAccess::IsWaiting(Context) && std::chrono::steady_clock::now() < Deadline);
-	EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::HasFailed(Context));
+		Ready = Renderer.PrepareDraw(Fixtures.DirectionalCube, Context);
+	} while (Ready && !*Ready && std::chrono::steady_clock::now() < Deadline);
+	ASSERT_FALSE(Ready.has_value());
+	EXPECT_FALSE(Ready.error().empty());
 	EXPECT_FALSE(Durin::FThumbnailManagerTestAccess::Validate(Context));
 
 }

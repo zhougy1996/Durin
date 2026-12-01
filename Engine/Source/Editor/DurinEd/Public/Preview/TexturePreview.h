@@ -42,10 +42,14 @@ namespace Durin
 
 	// Render-thread entry point shared by previews and scheduled thumbnail captures.
 	// Returns display-encoded SRGBA8, with transparent aspect-fit margins.
-	// Scheduled captures opt into CPU readback; interactive output needs no readback.
+	// Thumbnails supply a reusable render target. Interactive previews allocate their output.
 	DURINED_API auto RenderTexturePreview(FRHICommandListImmediate& Commands,
 		FRHITexture* Input, uint32 Width, uint32 Height,
-		FTexturePreviewOptions Options, bool bCPUReadback = false) -> FTextureRHIRef;
+		FTexturePreviewOptions Options, FTextureRHIRef Target = {}) -> FTextureRHIRef;
+
+	// Projects a cube into the supplied camera basis and returns display-encoded pixels for readback.
+	DURINED_API auto RenderTextureCubePreview(FRHICommandListImmediate& Commands, FRHITexture* Cube,
+		uint32 Width, uint32 Height, FVector3f Forward, FVector3f Right, FVector3f Up, float TanHalfFov, FTextureRHIRef Target) -> FTextureRHIRef;
 
 	// Lightweight GPU texture owner for editor preview surfaces.
 	// Upload is synchronous (FlushRenderingCommands) because uploads are

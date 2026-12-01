@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Thumbnail/ThumbnailRenderer.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "TextureEditorAPI.h"
 
 #include "TextureThumbnailRenderer.gen.h"
@@ -18,8 +17,7 @@ namespace Durin::TextureEditor
 	public:
 		TEXTUREEDITOR_API explicit DTextureThumbnailRenderer(const FObjectInitializer& Initializer);
 		TEXTUREEDITOR_API auto CanVisualizeAsset(DObject* Object) const -> bool override;
+		TEXTUREEDITOR_API auto PrepareDraw(DObject* Object, FThumbnailDrawContext& Context) -> std::expected<bool, std::string> override;
 		TEXTUREEDITOR_API auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void override;
-	private:
-		std::optional<FShaderMapPreparation> Shaders;
 	};
 } // namespace Durin::TextureEditor

@@ -2,6 +2,7 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "ThumbnailManagerTestSupport.h"
+#include "Image/ImageDecoder.h"
 #include "DObject/PrimaryAssetId.h"
 #include "Engine/StreamableManager.h"
 #include "Thumbnail/ThumbnailManager.h"
@@ -38,7 +39,7 @@
 #include "RHICommandList.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
-#include "Thumbnail/ThumbnailCapture.h"
+#include "Thumbnail/ThumbnailRenderTarget.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Thumbnail/MaterialThumbnailRenderer.h"
 #include "Thumbnail/AssetThumbnailPool.h"
@@ -48,6 +49,8 @@
 #include "Thumbnail/TextureThumbnailRenderer.h"
 #include "Preview/TexturePreview.h"
 #include "Shader/ShaderMapPreparation.h"
+#include "Shader/GlobalShader.h"
+#include "Console/ConsoleCommand.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/Shader.h"
 #include "RenderResourceCreation.h"
@@ -91,6 +94,58 @@ namespace
 				return testing::AssertionFailure() << "Timed out waiting for render resource publication.";
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
+	}
+
+	auto FinishSceneCapture(Durin::FThumbnailRenderTarget& Output, Durin::FThumbnailPreviewScene& Scene,
+		Durin::FByteBuffer& Pixels, std::string& Error) -> bool
+	{
+		auto Submitted = Output.SubmitViewFamily(Scene, {});
+		if (!Submitted) { Error = Submitted.error(); return false; }
+		auto Finished = WaitForResourcePublication([&] {
+			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks();
+			if (Submitted->NeedsRedraw())
+			{
+				Submitted = Output.SubmitViewFamily(Scene, {});
+				if (!Submitted) { Error = Submitted.error(); return true; }
+			}
+			auto Result = Submitted->PollCapture();
+			if (!Result) { Error = Result.error(); return true; }
+			if (!*Result) return false;
+			Pixels = std::move(**Result);
+			return true;
+		});
+		if (!Finished) Error = Finished.message();
+		return Finished && Error.empty();
+	}
+
+	void DrawTextureThumbnail(Durin::DThumbnailRenderer& Renderer, Durin::DObject* Object,
+		Durin::FThumbnailDrawContext& Context, Durin::FThumbnailRenderTarget& Output, Durin::FByteBuffer& Pixels)
+	{
+		using namespace Durin;
+		bool Submit = true;
+		std::string Error;
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			if (Submit || FThumbnailManagerTestAccess::Result(Context).NeedsRedraw())
+			{
+				auto Ready = Renderer.PrepareDraw(Object, Context);
+				if (!Ready) { Error = Ready.error(); return true; }
+				if (!*Ready) return false;
+				FThumbnailManagerTestAccess::DrawPrepared(Renderer, Object, Context, Output);
+				if (!FThumbnailManagerTestAccess::IsReady(Context))
+				{
+					Error = FThumbnailManagerTestAccess::GetDiagnostic(Context);
+					return true;
+				}
+				Submit = false;
+			}
+			auto Result = FThumbnailManagerTestAccess::Result(Context).PollCapture();
+			if (!Result) { Error = Result.error(); return true; }
+			if (!*Result) return false;
+			Pixels = std::move(**Result);
+			return true;
+		}));
+		ASSERT_TRUE(Error.empty()) << Error;
+		ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(Context));
 	}
 
 	class FThumbnailVulkanTests : public testing::Test
@@ -212,6 +267,38 @@ namespace
 			if (Result.Asset) Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Result.Asset);
 			return Result.Asset;
 		}
+		void ReloadPreviewShaders(std::initializer_list<std::string_view> Names,
+			std::vector<std::weak_ptr<Durin::FShaderMapBase>>& StartupSections)
+		{
+			using namespace Durin;
+			std::vector<const FGlobalShaderType*> Types;
+			for (const auto Name : Names)
+			{
+				const auto& Registered = FGlobalShaderType::GetTypeList();
+				const auto It = std::ranges::find_if(Registered, [Name](const auto* Type) { return Type->GetName() == Name; });
+				ASSERT_NE(It, Registered.end()) << Name;
+				Types.push_back(*It);
+			}
+			EnqueueRenderCommand("ObserveStartupPreviewShaders", [&](FRHICommandListImmediate&) {
+				for (const auto* Type : Types) StartupSections.emplace_back(GetGlobalShaderMap().FindSection(*Type));
+			});
+			FlushRenderingCommands();
+			for (const auto& Section : StartupSections) ASSERT_FALSE(Section.expired());
+			ASSERT_TRUE(FConsoleCommandRegistry::Get().Execute("renderer.reload-shaders changed").bSuccess);
+			ASSERT_TRUE(WaitForResourcePublication([&] {
+				bool bPublished = true;
+				EnqueueRenderCommand("PublishReloadedPreviewShaders", [&](FRHICommandListImmediate& Commands) {
+					Renderer.BeginFrame_RenderThread(Commands);
+					for (size_t Index = 0; Index < Types.size(); ++Index)
+					{
+						const auto Section = GetGlobalShaderMap().FindSection(*Types[Index]);
+						if (!Section || Section == StartupSections[Index].lock()) bPublished = false;
+					}
+				});
+				FlushRenderingCommands();
+				return bPublished;
+			}));
+		}
 		Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> MountRegistry;
 		std::vector<Durin::FPackagePath> Packages;
@@ -299,7 +386,7 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 	ClearShaderMapPreparations();
 	std::vector<const FShaderType*> Types;
 	ASSERT_TRUE(GetShaderRuntimeRequestBuildTypes(
-		{.Owner = "DurinEd", .Name = "DurinEd.TexturePreview"}, Types));
+		{.Owner = "DurinEd", .Name = "DurinEd.TextureCubeDisplay"}, Types));
 	const auto Before = GetShaderBuildStats();
 	TRenderResourceCreationSlot<std::shared_ptr<FShaderMapBase>> Slot;
 	const FRenderResourceGeneration Generation;
@@ -322,8 +409,8 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 		EXPECT_EQ(Diagnostics, 0u);
 	}
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
-	auto First = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TexturePreview"});
-	auto Second = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TexturePreview"});
+	auto First = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
+	auto Second = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		auto Ready = First.Poll();
 		return !Ready || *Ready;
@@ -350,7 +437,7 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 	EXPECT_FALSE(Invalid.Poll().has_value());
 }
 
-TEST_F(FThumbnailVulkanTests, ImageCaptureKeepsSubmittedReadbackWhileNativeObservationIsPending)
+TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileNativeObservationIsPending)
 {
 	using namespace Durin;
 	FThreadEvent Entered, Release;
@@ -370,33 +457,124 @@ TEST_F(FThumbnailVulkanTests, ImageCaptureKeepsSubmittedReadbackWhileNativeObser
 	ASSERT_TRUE(Pending);
 	ASSERT_TRUE(Entered.WaitFor(5.0));
 	std::atomic<uint32> ImageCalls = 0;
-	FThumbnailCapture Capture(Contract.Output);
-	Capture.SetImageRenderer([Pipeline = Pending, &ImageCalls](FRHICommandListImmediate& Commands, uint32 W, uint32 H) {
-		++ImageCalls;
-		FRenderPipelinePreparationBatch::Add(Pipeline);
-		auto Output = GDynamicRHI->RHICreateTexture(Commands,
-			FRHITextureCreateDesc::Create2D("AcceptedCapture", W, H, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-		if (Output)
-		{
-			const FByteBuffer Pixels(static_cast<size_t>(W) * H * 4, std::byte{127});
+	std::atomic<uint32> DeferredCalls = 0;
+	FThumbnailRenderTarget Capture(Contract.Output);
+	auto DeferredSubmission = Capture.SubmitImage([Pending, &DeferredCalls](FRHICommandListImmediate&, const FTextureRHIRef&) {
+		++DeferredCalls;
+		FRenderPipelinePreparationBatch::Add(Pending);
+		return false;
+	});
+	ASSERT_TRUE(DeferredSubmission);
+	ASSERT_TRUE(WaitForResourcePublication([&] { return DeferredSubmission->NeedsRedraw(); }));
+	EXPECT_EQ(DeferredCalls.load(), 1u);
+	auto Submit = [&](std::byte Value) {
+		return Capture.SubmitImage([Pending, &ImageCalls, Value](FRHICommandListImmediate& Commands, const FTextureRHIRef& Output) {
+			++ImageCalls;
+			FRenderPipelinePreparationBatch::Add(Pending);
+			auto W = Output->GetSizeX(), H = Output->GetSizeY();
+			const FByteBuffer Pixels(static_cast<size_t>(W) * H * 4, Value);
 			Commands.UpdateTexture2D(Output, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, W, H), W * 4, Pixels);
 			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Output,
 				ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
-		}
-		return Output;
-	});
-	ASSERT_TRUE(Capture.BeginCapture());
-	bool bCaptured = false;
-	ASSERT_TRUE(WaitForResourcePublication([&] {
-		auto Result = Capture.PollCapture();
-		if (!Result) Error = Result.error();
-		bCaptured = Result && Result->has_value();
-		return !Result || bCaptured || ImageCalls.load() > 1;
-	}));
-	EXPECT_TRUE(bCaptured) << Error;
-	EXPECT_EQ(ImageCalls.load(), 1u);
+			return true;
+		});
+	};
+	auto First = Submit(std::byte{127});
+	auto Second = Submit(std::byte{63});
+	ASSERT_TRUE(First);
+	ASSERT_TRUE(Second);
+	FByteBuffer Pixels;
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(*Second, Pixels, Error)) << Error;
+	EXPECT_EQ(Pixels, FByteBuffer(size_t(Contract.Output.Width) * Contract.Output.Height * 4, std::byte{63}));
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(*First, Pixels, Error)) << Error;
+	EXPECT_EQ(Pixels, FByteBuffer(size_t(Contract.Output.Width) * Contract.Output.Height * 4, std::byte{127}));
+	EXPECT_EQ(ImageCalls.load(), 2u);
 	EXPECT_EQ(Pending->GetState(), ERHIPipelineState::Pending);
+}
+
+TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiveDraws)
+{
+	using namespace Durin;
+	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
+	DMaterial* Red = nullptr;
+	DMaterial* Green = nullptr;
+	auto MakeMaterial = [&](const char* Name, FVector3 Color, DMaterial*& Material) {
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package(Name), Material));
+		auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+		ASSERT_TRUE(Recipe.Apply(*Material));
+		ASSERT_TRUE(Material->SetVectorParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorName(), Color));
+		ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	};
+	ASSERT_NO_FATAL_FAILURE(MakeMaterial("M_RedSphere", FVector3(1, 0.01, 0.01), Red));
+	ASSERT_NO_FATAL_FAILURE(MakeMaterial("M_GreenSphere", FVector3(0.01, 1, 0.01), Green));
+	auto Renderer = MakeThumbnailRenderer<MaterialEditor::DMaterialThumbnailRenderer>();
+	FThumbnailDrawContext ContextA(Red), ContextB(Green);
+	FThumbnailRenderTarget SharedTarget(Contract.Output);
+	auto Prepare = [&](DMaterial* Material, FThumbnailDrawContext& Context) {
+		std::expected<bool, std::string> Ready = false;
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			ProcessAsyncLoading();
+			FAssetCompilingManager::Get().ProcessAsyncTasks();
+			Ready = Renderer->PrepareDraw(Material, Context);
+			return !Ready || *Ready;
+		}));
+		ASSERT_TRUE(Ready) << Ready.error();
+	};
+	auto Draw = [&](DMaterial* Material, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) {
+		FThumbnailManagerTestAccess::DrawPrepared(*Renderer, Material, Context, Output);
+		ASSERT_FALSE(FThumbnailManagerTestAccess::HasFailed(Context)) << FThumbnailManagerTestAccess::GetDiagnostic(Context);
+		auto* Component = Renderer->GetPreviewScene().GetPreviewActor()->FindComponentByExactClass<DStaticMeshComponent>();
+		ASSERT_NE(Component, nullptr);
+		EXPECT_NE(Component->GetStaticMesh(), nullptr);
+		EXPECT_TRUE(Component->GetOverrideMaterials().empty());
+	};
+	auto Finish = [&](DMaterial* Material, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output, FByteBuffer& Pixels) {
+		std::expected<std::optional<FByteBuffer>, std::string> Result;
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			FAssetCompilingManager::Get().ProcessAsyncTasks();
+			if (FThumbnailManagerTestAccess::IsWaiting(Context) || FThumbnailManagerTestAccess::Result(Context).NeedsRedraw())
+				Draw(Material, Context, Output);
+			if (FThumbnailManagerTestAccess::HasFailed(Context)) return true;
+			Result = FThumbnailManagerTestAccess::Result(Context).PollCapture();
+			return !Result || Result->has_value();
+		}));
+		ASSERT_TRUE(Result) << Result.error();
+		ASSERT_TRUE(*Result) << FThumbnailManagerTestAccess::GetDiagnostic(Context);
+		Pixels = std::move(**Result);
+	};
+	ASSERT_NO_FATAL_FAILURE(Prepare(Red, ContextA));
+	ASSERT_NO_FATAL_FAILURE(Prepare(Green, ContextB));
+	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
+	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(ContextA));
+	FByteBuffer GreenReference, RedReference;
+	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
+	ASSERT_NO_FATAL_FAILURE(Finish(Green, ContextB, SharedTarget, GreenReference));
+	ASSERT_NO_FATAL_FAILURE(Finish(Red, ContextA, SharedTarget, RedReference));
+	const size_t Center = 4 * (Contract.Output.Width * (Contract.Output.Height / 2) + Contract.Output.Width / 2);
+	ASSERT_EQ(RedReference.size(), size_t(Contract.Output.Width) * Contract.Output.Height * 4);
+	ASSERT_EQ(GreenReference.size(), RedReference.size());
+	EXPECT_GT(RedReference[Center], RedReference[Center + 1]);
+	EXPECT_GT(GreenReference[Center + 1], GreenReference[Center]);
+
+	// Take the exact comparison images after the studio environment has warmed up.
+	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), RedReference, Error)) << Error;
+	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), GreenReference, Error)) << Error;
+	ASSERT_NE(RedReference, GreenReference);
+
+	// Submit both families before polling either output, then consume in reverse order.
+	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
+	ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(ContextA));
+	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
+	ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(ContextB));
+	FByteBuffer GreenPixels, RedPixels;
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), GreenPixels, Error)) << Error;
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), RedPixels, Error)) << Error;
+	EXPECT_EQ(RedPixels, RedReference);
+	EXPECT_EQ(GreenPixels, GreenReference);
 }
 
 TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
@@ -414,10 +592,8 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
 	Mesh->RequestRenderDataAndResources();
-	auto Shaders = Renderer.PrepareSceneThumbnailShaders();
 	ASSERT_TRUE(WaitForResourcePublication([&] {
-		return Mesh->GetRenderResourceStatus().Readiness == EStaticMeshRenderResourceReadiness::Ready
-			&& Shaders.Poll().value_or(false);
+		return Mesh->GetRenderResourceStatus().Readiness == EStaticMeshRenderResourceReadiness::Ready;
 	}));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_MaterialPublication"), Material));
@@ -434,48 +610,60 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(Catalog);
 	auto Context = std::make_unique<FThumbnailDrawContext>(Mesh);
 	auto Load = GetStreamableManager().RequestAsyncLoad(AssetPath, {}, DStaticMesh::StaticClass());
-	// Deliberately withhold material completion publication, while mesh, global
-	// shaders and asynchronous loading finish. This needs no sleeps or worker gate.
+	// Deliberately withhold material completion publication, while mesh resources
+	// and asynchronous loading finish. This needs no sleeps or worker gate.
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		ProcessAsyncLoading();
 		return Load->IsComplete();
 	}));
 	ASSERT_FALSE(Material->GetAcceptedCompiledProgram());
-	Extension.Draw(Mesh, *Context);
+	EXPECT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context));
 	EXPECT_TRUE(FThumbnailManagerTestAccess::GetDiagnostic(*Context).empty());
 
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
-		Extension.Draw(Mesh, *Context);
-		return FThumbnailManagerTestAccess::IsReady(*Context);
+		Ready = Extension.PrepareDraw(Mesh, *Context);
+		return !Ready || *Ready;
 	}));
-	FThumbnailCapture Preview(Contract.Output);
-	ASSERT_TRUE(Preview.IsAvailable()) << Preview.GetDiagnostic();
-	ASSERT_TRUE(FThumbnailManagerTestAccess::BindCapture(*Context, Preview));
-	ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(*Context));
-	ASSERT_TRUE(Preview.BeginCapture());
+	ASSERT_TRUE(Ready) << Ready.error();
+	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Enabled);
+	FThumbnailRenderTarget Preview(Contract.Output);
+	auto Draw = [&] {
+		FThumbnailManagerTestAccess::DrawPrepared(Extension, Mesh, *Context, Preview);
+		auto* Component = Extension.GetPreviewScene().GetPreviewActor()->FindComponentByExactClass<DStaticMeshComponent>();
+		EXPECT_NE(Component, nullptr);
+		if (Component) EXPECT_EQ(Component->GetStaticMesh(), nullptr);
+	};
+	Draw();
+	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context)) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
 	std::expected<std::optional<FByteBuffer>, std::string> Capture;
-	ASSERT_TRUE(WaitForResourcePublication([&] {
-		Capture = Preview.PollCapture();
-		return !Capture || Capture->has_value();
-	}));
-	ASSERT_TRUE(Capture) << Capture.error();
-	ASSERT_TRUE(*Capture);
+	auto Finish = [&] {
+		return WaitForResourcePublication([&] {
+			FAssetCompilingManager::Get().ProcessAsyncTasks();
+			if (FThumbnailManagerTestAccess::IsWaiting(*Context) || FThumbnailManagerTestAccess::Result(*Context).NeedsRedraw()) Draw();
+			if (FThumbnailManagerTestAccess::HasFailed(*Context)) return true;
+			Capture = FThumbnailManagerTestAccess::Result(*Context).PollCapture();
+			return !Capture || Capture->has_value();
+		});
+	};
+	ASSERT_TRUE(Finish()) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
+	ASSERT_TRUE(Capture && *Capture);
 	EXPECT_EQ((**Capture).size(), Contract.Output.Width * Contract.Output.Height * 4u);
-	// Cold view preparation may resolve a fixed Vertex Factory shader after the
-	// material/global session is ready. Measure consumption after that boundary.
+	const auto ColdPixels = **Capture;
+	bool bHasMesh = false;
+	for (size_t Alpha = 3; Alpha < ColdPixels.size(); Alpha += 4)
+		bHasMesh |= ColdPixels[Alpha] == std::byte{255};
+	EXPECT_TRUE(bHasMesh);
 	FShaderCompilingManager::Get().FinishAllCompilation();
 	FlushRenderingCommands();
 	const auto Before = GetShaderBuildStats();
-	ASSERT_TRUE(Preview.BeginCapture());
-	ASSERT_TRUE(WaitForResourcePublication([&] {
-		Capture = Preview.PollCapture();
-		return !Capture || Capture->has_value();
-	}));
-	ASSERT_TRUE(Capture) << Capture.error();
-	ASSERT_TRUE(*Capture);
+	Draw();
+	ASSERT_TRUE(Finish());
+	ASSERT_TRUE(Capture && *Capture);
+	EXPECT_EQ(**Capture, ColdPixels);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
 	EXPECT_EQ(GetShaderBuildStats().DependencyResolutions, Before.DependencyResolutions);
 	auto Properties = Material->GetStaticProperties();
@@ -492,12 +680,12 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_FALSE(Uncompiled->GetMaterialCompileStatus().IsCurrent());
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Uncompiled);
 	ASSERT_FALSE(Uncompiled->GetAcceptedCompiledProgram());
-	Preview.Reset();
+
 	Context.reset();
 	Context = std::make_unique<FThumbnailDrawContext>(Mesh);
-	Extension.Draw(Mesh, *Context);
-	EXPECT_TRUE(FThumbnailManagerTestAccess::HasFailed(*Context));
-	EXPECT_FALSE(FThumbnailManagerTestAccess::GetDiagnostic(*Context).empty());
+	const auto Failed = Extension.PrepareDraw(Mesh, *Context);
+	ASSERT_FALSE(Failed.has_value());
+	EXPECT_FALSE(Failed.error().empty());
 	Context.reset();
 	auto* PreviewActor = Extension.GetPreviewScene().GetPreviewActor();
 	ASSERT_NE(PreviewActor, nullptr);
@@ -813,157 +1001,56 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	Detached.Clear();
 }
 
-TEST_F(FThumbnailVulkanTests, EnvironmentValidationAndCancellationReleaseReferences)
+TEST_F(FThumbnailVulkanTests, TextureCubeThumbnailPreservesDirectionalPreview)
 {
-	auto* Texture = ImportTexture();
-	ASSERT_NE(Texture, nullptr);
+	using namespace Durin;
 	auto* Cube = ImportCube();
 	ASSERT_NE(Cube, nullptr);
-	auto CaptureCubeReference = Cube->GetTextureReferenceRHI();
-	Durin::Tests::FAssetThumbnailTestPool Pool(Contract);
-	ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
-	Durin::FRHITextureReferenceRef Texture2DReference =
-		Texture->GetTextureReferenceRHI();
-	const Durin::FViewEnvironmentOverride CubeEnvironment{
-		.TextureReference = CaptureCubeReference
-	};
-	const Durin::FViewEnvironmentOverride Texture2DEnvironment{
-		.TextureReference = Texture2DReference
-	};
-	const uint32 CubeReferenceBaseline =
-		CaptureCubeReference->GetRefCount();
-	const uint32 Texture2DReferenceBaseline =
-		Texture2DReference->GetRefCount();
-	Pool.SetViewEnvironment(CubeEnvironment);
-	Pool.SetView();
-	EXPECT_EQ(
-		CaptureCubeReference->GetRefCount(), CubeReferenceBaseline + 1u
-	);
-	Pool.SetViewEnvironment(Texture2DEnvironment);
-	EXPECT_EQ(CaptureCubeReference->GetRefCount(), CubeReferenceBaseline);
-	EXPECT_EQ(
-		Texture2DReference->GetRefCount(), Texture2DReferenceBaseline + 1u
-	);
-	Pool.Reset();
-	EXPECT_EQ(
-		Texture2DReference->GetRefCount(), Texture2DReferenceBaseline
-	);
-	Pool.Reset();
-	EXPECT_EQ(
-		Texture2DReference->GetRefCount(), Texture2DReferenceBaseline
-	);
-	Pool.SetView();
-	Pool.SetViewEnvironment(CubeEnvironment);
-	EXPECT_EQ(
-		CaptureCubeReference->GetRefCount(), CubeReferenceBaseline + 1u
-	);
-	Pool.Reset();
-	EXPECT_EQ(CaptureCubeReference->GetRefCount(), CubeReferenceBaseline);
+	auto Renderer = MakeThumbnailRenderer<TextureEditor::DTextureCubeThumbnailRenderer>();
+	FThumbnailDrawContext Context(Cube);
+	// Hold the next upload behind a render command so the pending state is deterministic.
+	auto ReleaseUpload = std::make_shared<FThreadEvent>();
+	EnqueueRenderCommand("HoldCubeThumbnailUpload", [ReleaseUpload](FRHICommandListImmediate&) { ReleaseUpload->Wait(); });
+	Cube->UpdateResource();
+	EXPECT_TRUE(Cube->HasPendingRenderResourceInitialization());
+	EXPECT_EQ(Renderer->PrepareDraw(Cube, Context), false);
+	EXPECT_TRUE(FThumbnailManagerTestAccess::IsWaiting(Context));
+	ReleaseUpload->Trigger();
 
-	Durin::FTextureRHIRef OriginalCubeTarget;
+	std::expected<bool, std::string> Ready = false;
+	ASSERT_TRUE(WaitForResourcePublication([&] {
+		Ready = Renderer->PrepareDraw(Cube, Context);
+		return !Ready || *Ready;
+	}));
+	ASSERT_TRUE(Ready) << Ready.error();
+	FThumbnailRenderTarget Capture(Contract.Output);
+	FByteBuffer Pixels;
+	ASSERT_NO_FATAL_FAILURE(DrawTextureThumbnail(*Renderer, Cube, Context, Capture, Pixels));
+	ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
+	// Sample the former scene capture, allowing rounding differences between GPUs.
+	const std::array<int, 5> Locations{0, 63, 32 * 64 + 32, 63 * 64, 4095};
+	const std::array<std::array<int, 3>, 5> Colors{{
+		{39, 211, 39}, {110, 11, 11}, {56, 54, 10}, {11, 38, 131}, {11, 38, 131}}};
+	for (size_t Sample = 0; Sample < Locations.size(); ++Sample)
+		for (size_t Channel = 0; Channel < 3; ++Channel)
+			EXPECT_NEAR(std::to_integer<int>(Pixels[Locations[Sample] * 4 + Channel]), Colors[Sample][Channel], 1);
+	for (size_t Offset = 3; Offset < Pixels.size(); Offset += 4)
+		ASSERT_EQ(Pixels[Offset], std::byte{255});
 
-	auto RestoreCubeTarget = [&] {
-		Durin::EnqueueRenderCommand("RestoreThumbnailEnvironment",
-			[Reference = CaptureCubeReference, OriginalCubeTarget](
-				Durin::FRHICommandListImmediate&
-			) {
-				Durin::GDynamicRHI->RHIUpdateTextureReference(
-					Reference.GetReference(), OriginalCubeTarget.GetReference()
-				);
-			}
-		);
-		Durin::FlushRenderingCommands();
-	};
+	std::vector<std::weak_ptr<FShaderMapBase>> StartupSections;
+	ASSERT_NO_FATAL_FAILURE(ReloadPreviewShaders({"FCubePreviewFragmentShader", "FCubePreviewDisplayShader"}, StartupSections));
+	FByteBuffer ReloadedPixels;
+	ASSERT_NO_FATAL_FAILURE(DrawTextureThumbnail(*Renderer, Cube, Context, Capture, ReloadedPixels));
+	EXPECT_EQ(ReloadedPixels, Pixels);
+	for (const auto& Section : StartupSections) EXPECT_TRUE(Section.expired());
 
-	Pool.SetViewEnvironment(CubeEnvironment);
-	Durin::EnqueueRenderCommand("ClearThumbnailEnvironment",
-		[Reference = CaptureCubeReference, &OriginalCubeTarget](
-			Durin::FRHICommandListImmediate&
-		) {
-			OriginalCubeTarget = Reference->GetReferencedTexture_RenderThread();
-			Durin::GDynamicRHI->RHIUpdateTextureReference(
-				Reference.GetReference(), nullptr
-			);
-		}
-	);
-	Durin::FlushRenderingCommands();
-	EXPECT_TRUE(Pool.BeginCapture());
-	Durin::FlushRenderingCommands();
-	Durin::FByteBuffer UnavailableEnvironmentPixels;
-	EXPECT_EQ(
-		Pool.FinishCapture(UnavailableEnvironmentPixels, Error),
-		false
-	);
-	EXPECT_TRUE(UnavailableEnvironmentPixels.empty());
-	EXPECT_NE(Error.find("view environment"), std::string::npos);
-	Pool.Reset();
-	RestoreCubeTarget();
-
-	Pool.SetViewEnvironment(CubeEnvironment);
-	ASSERT_TRUE(Pool.BeginCapture());
-	Durin::FlushRenderingCommands();
-	Durin::FByteBuffer RecoveredReadback;
-	ASSERT_EQ(
-		Pool.FinishCapture(RecoveredReadback, Error),
-		true
-	) << Error;
-	EXPECT_EQ(RecoveredReadback.size(), 64u * 64u * 4u);
-	Pool.Reset();
-
-	Pool.SetViewEnvironment(Texture2DEnvironment);
-	ASSERT_TRUE(Pool.BeginCapture());
-	Durin::FlushRenderingCommands();
-	Durin::FByteBuffer FailedEnvironmentPixels;
-	EXPECT_EQ(
-		Pool.FinishCapture(FailedEnvironmentPixels, Error),
-		false
-	);
-	EXPECT_TRUE(FailedEnvironmentPixels.empty());
-	EXPECT_NE(Error.find("view environment"), std::string::npos);
-	Pool.Reset();
-
-	Pool.SetViewEnvironment(CubeEnvironment);
-	struct FThumbnailCancellationGate
-	{
-		std::mutex Mutex;
-		std::condition_variable Condition;
-		bool bEntered = false;
-		bool bReleased = false;
-	};
-	const auto Gate = std::make_shared<FThumbnailCancellationGate>();
-	Durin::EnqueueRenderCommand("BlockThumbnailCaptureForCancellation",
-		[Gate](Durin::FRHICommandListImmediate&) {
-			std::unique_lock Lock(Gate->Mutex);
-			Gate->bEntered = true;
-			Gate->Condition.notify_all();
-			Gate->Condition.wait(Lock, [&Gate] { return Gate->bReleased; });
-		}
-	);
-	{
-		std::unique_lock Lock(Gate->Mutex);
-		Gate->Condition.wait(Lock, [&Gate] { return Gate->bEntered; });
-	}
-	const bool bCancelledCaptureStarted = Pool.BeginCapture().has_value();
-	Pool.Reset();
-	const uint32 QueuedReferenceCount =
-		CaptureCubeReference->GetRefCount();
-	{
-		std::lock_guard Lock(Gate->Mutex);
-		Gate->bReleased = true;
-	}
-	Gate->Condition.notify_all();
-	Durin::FlushRenderingCommands();
-	EXPECT_TRUE(bCancelledCaptureStarted) << Error;
-	EXPECT_GT(QueuedReferenceCount, CubeReferenceBaseline);
-	EXPECT_EQ(CaptureCubeReference->GetRefCount(), CubeReferenceBaseline);
-	const auto Cancelled = Pool.PollCapture();
-	ASSERT_TRUE(Cancelled);
-	EXPECT_FALSE(Cancelled->has_value());
+	Cube->UpdateResource();
+	ASSERT_TRUE(WaitForResourcePublication([&] { return !Cube->HasPendingRenderResourceInitialization(); }));
+	EXPECT_FALSE(FThumbnailManagerTestAccess::Validate(Context));
 }
 
 TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplacedAllocation)
 {
-	using namespace Durin;
 	using namespace Durin;
 	using namespace Durin::TextureEditor;
 	auto* Asset = ImportTexture();
@@ -983,10 +1070,6 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 	Mip.Pixels = FSharedByteBuffer::Take(std::move(MipPixels));
 	Platform->Mips.push_back(std::move(Mip));
 	Asset->SetPlatformData(std::move(Platform));
-	Asset->UpdateResource();
-	ASSERT_TRUE(WaitForResourcePublication([&] { return !Asset->HasPendingRenderResourceInitialization(); }));
-	ASSERT_NE(Asset->GetResource(), nullptr);
-	ASSERT_TRUE(Asset->GetResource()->GetTextureRHI_GameThread());
 	ASSERT_FALSE(Asset->GetSource().IsValid());
 	const auto Data = FindPackageExact(Packages.back());
 	ASSERT_TRUE(Data);
@@ -995,28 +1078,25 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 	auto RendererOwner = Durin::MakeThumbnailRenderer<DTextureThumbnailRenderer>();
 	auto& Renderer = *RendererOwner;
 	auto Context = std::make_unique<FThumbnailDrawContext>(Asset);
+	auto ReleaseUpload = std::make_shared<FThreadEvent>();
+	EnqueueRenderCommand("HoldTextureThumbnailUpload", [ReleaseUpload](FRHICommandListImmediate&) { ReleaseUpload->Wait(); });
+	Asset->UpdateResource();
+	EXPECT_TRUE(Asset->HasPendingRenderResourceInitialization());
+	EXPECT_EQ(Renderer.PrepareDraw(Asset, *Context), false);
+	EXPECT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context));
+	ReleaseUpload->Trigger();
+
+	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
-		Renderer.Draw(Asset, *Context);
-		return !FThumbnailManagerTestAccess::IsWaiting(*Context);
+		Ready = Renderer.PrepareDraw(Asset, *Context);
+		return !Ready || *Ready;
 	}));
-	ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(*Context)) << FThumbnailManagerTestAccess::GetDiagnostic(*Context);
-	FThumbnailCapture Pool(Contract.Output);
-	ASSERT_TRUE(FThumbnailManagerTestAccess::BindCapture(*Context, Pool)) << Error;
-	ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(*Context)) << Error;
-	ASSERT_TRUE(Pool.BeginCapture());
-	FlushRenderingCommands();
+	ASSERT_TRUE(Ready) << Ready.error();
+	FThumbnailRenderTarget Pool(Contract.Output);
 	FByteBuffer Pixels;
-	bool bCaptureSucceeded = false;
-	ASSERT_TRUE(WaitForResourcePublication([&] {
-		auto Capture = Pool.PollCapture();
-		bCaptureSucceeded = Capture && Capture->has_value();
-		if (!Capture) Error = Capture.error();
-		else if (Capture->has_value()) Pixels = std::move(**Capture);
-		return !Capture || Capture->has_value();
-	}));
-	ASSERT_TRUE(bCaptureSucceeded) << Error;
+	ASSERT_NO_FATAL_FAILURE(DrawTextureThumbnail(Renderer, Asset, *Context, Pool, Pixels));
 	ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
-	const auto Consumed = Pool.PollCapture();
+	const auto Consumed = FThumbnailManagerTestAccess::Result(*Context).PollCapture();
 	ASSERT_TRUE(Consumed);
 	EXPECT_FALSE(Consumed->has_value());
 	const size_t Center = (32 * 64 + 32) * 4;
@@ -1024,7 +1104,13 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 	EXPECT_NEAR(std::to_integer<int>(Pixels[Center + 1]), 128, 1);
 	EXPECT_NEAR(std::to_integer<int>(Pixels[Center + 2]), 255, 1);
 	EXPECT_EQ(Pixels[Center + 3], std::byte{255});
-	Pool.Reset();
+	std::vector<std::weak_ptr<FShaderMapBase>> StartupSections;
+	ASSERT_NO_FATAL_FAILURE(ReloadPreviewShaders({"FTexturePreviewFragmentShader"}, StartupSections));
+	FByteBuffer ReloadedPixels;
+	ASSERT_NO_FATAL_FAILURE(DrawTextureThumbnail(Renderer, Asset, *Context, Pool, ReloadedPixels));
+	EXPECT_EQ(ReloadedPixels, Pixels);
+	for (const auto& Section : StartupSections) EXPECT_TRUE(Section.expired());
+
 	// Exercise the complete cold/warm scheduler path, not only the renderer session.
 	auto Registration = GetDefaultThumbnailManager().RegisterCustomRenderer(DTexture2D::StaticClass(), DTextureThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
@@ -1048,6 +1134,7 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 		ASSERT_NE(View.Texture, nullptr);
 		EXPECT_FALSE(View.bHasTransparency);
 		const auto Stats = Cache.GetStats().Generation;
+		EXPECT_EQ(Stats.DrawCalls, Warm ? 0u : 1u);
 		EXPECT_EQ(Stats.Renders, Warm ? 0u : 1u);
 		EXPECT_EQ(Stats.Readbacks, Warm ? 0u : 1u);
 		EXPECT_EQ(Stats.Loads, Warm ? 0u : 1u);
@@ -1070,7 +1157,6 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 
 TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRatio)
 {
-	using namespace Durin;
 	using namespace Durin;
 	using namespace Durin::TextureEditor;
 	FTextureRHIRef Input;
@@ -1105,33 +1191,43 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 		Preview.Release();
 		EXPECT_EQ(Backend.NumRegistered(), 0u);
 	}
-	FThumbnailCapture Pool(Contract.Output);
+	std::vector<std::weak_ptr<FShaderMapBase>> StartupSections;
+	ASSERT_NO_FATAL_FAILURE(ReloadPreviewShaders({"FTexturePreviewFragmentShader"}, StartupSections));
+	FThumbnailRenderTarget Pool(Contract.Output);
 	for (const auto Channel : {ETexturePreviewChannel::RGBA, ETexturePreviewChannel::Blue, ETexturePreviewChannel::Alpha})
 	{
-		Pool.SetImageRenderer([Input, Channel](FRHICommandListImmediate& Commands, uint32 W, uint32 H) {
+		auto DrawChannel = [Input, Channel](FRHICommandListImmediate& Commands, const FTextureRHIRef& Target) {
+			auto W = Target->GetSizeX(), H = Target->GetSizeY();
 			const FTexturePreviewOptions Options{
 				.Usage = ETextureUsage::Normal, .Interpretation = Channel == ETexturePreviewChannel::RGBA
 					? ETexturePreviewInterpretation::Raw : ETexturePreviewInterpretation::Auto, .Channel = Channel};
-			auto Capture = RenderTexturePreview(Commands, Input, W, H, Options, true);
-			if (!Capture) return Capture; // Resource preparation may still be pending.
+			auto Capture = RenderTexturePreview(Commands, Input, W, H, Options, Target);
+			if (!Capture) return false; // Resource preparation may still be pending.
 			EXPECT_TRUE(EnumHasAnyFlags(Capture->GetFlags(), ETextureCreateFlags::CPUReadback));
 			auto Interactive = RenderTexturePreview(Commands, Input, W, H, Options);
 			EXPECT_NE(Interactive, nullptr);
 			if (Interactive) EXPECT_FALSE(EnumHasAnyFlags(Interactive->GetFlags(), ETextureCreateFlags::CPUReadback));
-			return Capture;
-		});
-		ASSERT_TRUE(Pool.BeginCapture());
+			return true;
+		};
+		auto Submitted = Pool.SubmitImage(DrawChannel);
+		ASSERT_TRUE(Submitted);
 		FlushRenderingCommands();
 		FByteBuffer Pixels;
 		bool bCaptureSucceeded = false;
 		ASSERT_TRUE(WaitForResourcePublication([&] {
-			auto Capture = Pool.PollCapture();
+			if (Submitted->NeedsRedraw())
+			{
+				Submitted = Pool.SubmitImage(DrawChannel);
+				if (!Submitted) { Error = Submitted.error(); return true; }
+			}
+			auto Capture = Submitted->PollCapture();
 			bCaptureSucceeded = Capture && Capture->has_value();
 			if (!Capture) Error = Capture.error();
 			else if (Capture->has_value()) Pixels = std::move(**Capture);
 			return !Capture || Capture->has_value();
 		}));
 		ASSERT_TRUE(bCaptureSucceeded) << Error;
+		EXPECT_TRUE(StartupSections.front().expired());
 		ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
 		EXPECT_EQ(Pixels[3], std::byte{0}); // Aspect-fit margin stays transparent.
 		const size_t Center = (32 * 64 + 32) * 4;
@@ -1140,21 +1236,20 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 		EXPECT_NEAR(std::to_integer<int>(Pixels[Center + 1]), Channel == ETexturePreviewChannel::RGBA ? 64 : Expected, 1);
 		EXPECT_NEAR(std::to_integer<int>(Pixels[Center + 2]), Channel == ETexturePreviewChannel::RGBA ? 32 : Expected, 1);
 		EXPECT_EQ(Pixels[Center + 3], Channel == ETexturePreviewChannel::RGBA ? std::byte{128} : std::byte{255});
-		Pool.Reset();
+
 	}
 }
 
-TEST_F(FThumbnailVulkanTests, CaptureWaitsForOptionalResourcesInsteadOfPublishingInteractiveFallback)
+TEST_F(FThumbnailVulkanTests, SceneCaptureUsesOrdinaryOptionalEffectFallback)
 {
     using namespace Durin;
     FThumbnailPreviewScene Scene(Contract);
-    FThumbnailCapture Pool(Contract.Output);
+    FThumbnailRenderTarget Pool(Contract.Output);
     ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
-    ASSERT_TRUE(Pool.SetScene(Scene));
-    ASSERT_TRUE(Pool.BeginCapture());
+
     FByteBuffer WarmPixels;
     std::string Error;
-    ASSERT_EQ(Tests::FinishThumbnailCapture(Pool, WarmPixels, Error), true) << Error;
+    ASSERT_EQ(FinishSceneCapture(Pool, Scene, WarmPixels, Error), true) << Error;
     ASSERT_FALSE(WarmPixels.empty());
 
     auto Policy = std::make_shared<std::unique_ptr<FScopedRendererQualificationPolicy>>();
@@ -1164,21 +1259,14 @@ TEST_F(FThumbnailVulkanTests, CaptureWaitsForOptionalResourcesInsteadOfPublishin
             .PendingFeature = EScenePreparationPending::AmbientOcclusion});
     });
     FlushRenderingCommands();
-    ASSERT_TRUE(Pool.SetScene(Scene));
-    EXPECT_TRUE(Pool.BeginCapture());
-    for (uint32 Pump = 0; Pump < 8; ++Pump)
-    {
-        FlushRenderingCommands();
-        auto Pending = Pool.PollCapture();
-        EXPECT_TRUE(Pending.has_value());
-        if (Pending) EXPECT_FALSE(Pending->has_value());
-    }
+
+    FByteBuffer CompletePixels;
+    EXPECT_TRUE(FinishSceneCapture(Pool, Scene, CompletePixels, Error)) << Error;
+    EXPECT_FALSE(CompletePixels.empty());
     // Restore on the render thread even when a preceding expectation fails.
     EnqueueRenderCommand("ReleaseThumbnailOptionalResource", [Policy](FRHICommandListImmediate&) { Policy->reset(); });
     FlushRenderingCommands();
-    FByteBuffer CompletePixels;
-    EXPECT_EQ(Tests::FinishThumbnailCapture(Pool, CompletePixels, Error), true) << Error;
-    EXPECT_FALSE(CompletePixels.empty());
+
 }
 
 TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
@@ -1186,7 +1274,7 @@ TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	FThumbnailPreviewScene Scene(Contract);
-	FThumbnailCapture Pool(Contract.Output);
+	FThumbnailRenderTarget Pool(Contract.Output);
 	ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
 	auto* Actor = Scene.GetPreviewActor();
 	ASSERT_NE(Actor, nullptr);
@@ -1195,11 +1283,10 @@ TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
 	ASSERT_NE(Component, nullptr);
 	ASSERT_TRUE(Component->IsVisible());
 	ASSERT_FALSE(Component->GetPSOPrecacheComponentData().IsReadyForProxyCreation());
-	ASSERT_TRUE(Pool.SetScene(Scene));
-	ASSERT_TRUE(Pool.BeginCapture());
+
 	FByteBuffer Pixels;
 	std::string Error;
-	ASSERT_EQ(Tests::FinishThumbnailCapture(Pool, Pixels, Error), true) << Error;
+	ASSERT_EQ(FinishSceneCapture(Pool, Scene, Pixels, Error), true) << Error;
 	EXPECT_FALSE(Pixels.empty());
 	EXPECT_FALSE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 }
@@ -1225,7 +1312,7 @@ TEST_F(FThumbnailVulkanTests, CaptureDoesNotWaitForUnrelatedOptionalComponentPSO
 
     FThumbnailPreviewScene Scene(Contract);
 
-    FThumbnailCapture Pool(Contract.Output);
+    FThumbnailRenderTarget Pool(Contract.Output);
     ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
     auto* Actor = Scene.GetPreviewActor();
     ASSERT_NE(Actor, nullptr);
@@ -1233,17 +1320,16 @@ TEST_F(FThumbnailVulkanTests, CaptureDoesNotWaitForUnrelatedOptionalComponentPSO
     ASSERT_NE(Component, nullptr);
     Component->SetMaterialPSOPrecacheData({Request});
     ASSERT_TRUE(Component->IsPSOPrecaching());
-    ASSERT_TRUE(Pool.SetScene(Scene));
-    ASSERT_TRUE(Pool.BeginCapture());
+
     FByteBuffer Pixels;
     std::string Error;
-    EXPECT_EQ(Tests::FinishThumbnailCapture(Pool, Pixels, Error), true) << Error;
+    EXPECT_EQ(FinishSceneCapture(Pool, Scene, Pixels, Error), true) << Error;
     EXPECT_FALSE(Pixels.empty());
     EXPECT_TRUE(Component->IsPSOPrecaching());
     Component->GetPSOPrecacheComponentData().Reset();
 }
 
-TEST_F(FThumbnailVulkanTests, RendererOwnsReusableSceneAndCaptureOnlyBorrowsIt)
+TEST_F(FThumbnailVulkanTests, SubmittedOutputsDoNotRetainTheRendererScene)
 {
     using namespace Durin;
     auto First = MakeThumbnailRenderer<StaticMeshEditor::DStaticMeshThumbnailRenderer>();
@@ -1256,19 +1342,30 @@ TEST_F(FThumbnailVulkanTests, RendererOwnsReusableSceneAndCaptureOnlyBorrowsIt)
     auto* Actor = Scene.GetPreviewActor();
     ASSERT_NE(Actor, nullptr);
     TWeakObjectPtr<DWorld> World(Scene.GetWorld());
-    FThumbnailCapture Capture(Contract.Output);
-    FThumbnailCapture OtherCapture(Contract.Output);
-    ASSERT_TRUE(Capture.SetScene(Scene));
-    EXPECT_FALSE(OtherCapture.SetScene(Scene));
-    ASSERT_TRUE(OtherCapture.SetScene(OtherScene));
-    Capture.Reset();
+    FThumbnailRenderTarget Capture(Contract.Output);
+
+    FByteBuffer Warm;
+    ASSERT_TRUE(FinishSceneCapture(Capture, Scene, Warm, Error)) << Error;
+    // Queue both families before either draw executes.
+    FThreadEvent Release;
+    EnqueueRenderCommand("HoldFirstThumbnailFamily", [&](FRHICommandListImmediate&) { Release.Wait(); });
+    auto FirstSubmission = Capture.SubmitViewFamily(Scene, {});
+    FThumbnailPreviewView DifferentView;
+    DifferentView.ClearRed = 1.f;
+    auto SecondFamily = Capture.SubmitViewFamily(Scene, DifferentView);
+    Release.Trigger();
+    FlushRenderingCommands();
+    ASSERT_TRUE(FirstSubmission);
+    ASSERT_TRUE(SecondFamily);
     EXPECT_EQ(Scene.GetPreviewActor(), Actor);
-    OtherCapture.Reset();
-    ASSERT_TRUE(OtherCapture.SetScene(Scene));
-    OtherCapture.Reset();
     First.Reset();
     CollectGarbage(EObjectFlags::Standalone);
     EXPECT_FALSE(World.IsValid());
+    FByteBuffer Pixels;
+    ASSERT_TRUE(Tests::FinishThumbnailCapture(*SecondFamily, Pixels, Error)) << Error;
+    EXPECT_NE(Pixels, Warm);
+    ASSERT_TRUE(Tests::FinishThumbnailCapture(*FirstSubmission, Pixels, Error)) << Error;
+    EXPECT_EQ(Pixels, Warm);
     EXPECT_TRUE(OtherScene.IsAvailable());
 }
 
@@ -1321,29 +1418,124 @@ TEST_F(FThumbnailVulkanTests, CaptureValidatesConfigurationAtSubmission)
 {
 	using namespace Durin;
 	FThumbnailPreviewScene Scene(Contract);
-	FThumbnailCapture Capture(Contract.Output);
-	ASSERT_TRUE(Capture.SetScene(Scene));
+	FThumbnailRenderTarget Capture(Contract.Output);
 	FThumbnailPreviewView View;
 	View.VerticalFieldOfViewDegrees = 0.0;
-	Capture.SetView(View);
-	auto InvalidView = Capture.BeginCapture();
+	auto InvalidView = Capture.SubmitViewFamily(Scene, View);
 	ASSERT_FALSE(InvalidView);
 	EXPECT_NE(InvalidView.error().find("view is invalid"), std::string::npos);
-	Capture.Reset();
-	ASSERT_TRUE(Capture.SetScene(Scene));
-	Capture.SetViewEnvironment({});
-	auto InvalidEnvironment = Capture.BeginCapture();
-	ASSERT_FALSE(InvalidEnvironment);
-	EXPECT_NE(InvalidEnvironment.error().find("environment is invalid"), std::string::npos);
-	Capture.Reset();
-	ASSERT_TRUE(Capture.SetScene(Scene));
-	ASSERT_TRUE(Capture.BeginCapture());
 	FByteBuffer Pixels;
 	std::string Error;
-	EXPECT_EQ(Tests::FinishThumbnailCapture(Capture, Pixels, Error), true) << Error;
+	EXPECT_EQ(FinishSceneCapture(Capture, Scene, Pixels, Error), true) << Error;
 }
 
-TEST_F(FThumbnailVulkanTests, IndependentPoolsWaitForTheSameRendererScene)
+TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
+{
+	using namespace Durin;
+	const auto PackagePath = Package("SM_CompleteSections");
+	DStaticMesh* Mesh = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Mesh));
+	FMeshDescription Geometry;
+	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
+	auto& Section = Geometry.Sections.emplace_back();
+	Section.Name = "Tetrahedron";
+	Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
+		FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
+	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+	Geometry.PolygonGroups.push_back({.Name = "Second", .SourceMaterialIndex = 1, .SourceName = "Second"});
+	auto Other = Section;
+	Other.Name = "SecondTetrahedron";
+	Other.SourceMaterialIndex = 1;
+	// Separate the sections along camera right so each has an identifiable silhouette.
+	for (auto& Position : Section.Positions) Position -= FVector3f(1.6f, 1.2f, 0.f);
+	for (auto& Position : Other.Positions) Position += FVector3f(1.6f, 1.2f, 0.f);
+	Geometry.Sections.push_back(std::move(Other));
+	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
+	DMaterial* Material = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_CompleteSections"), Material));
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
+	Mesh->RequestRenderDataAndResources();
+	ASSERT_TRUE(WaitForResourcePublication([&] {
+		return Mesh->GetRenderResourceStatus().Readiness == EStaticMeshRenderResourceReadiness::Ready;
+	}));
+	DMaterial* SecondMaterial = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_SecondSection"), SecondMaterial));
+	ASSERT_TRUE(RequestMaterialRecompile(*SecondMaterial));
+	Mesh->SetMaterialSlotDefaultMaterial(1, SecondMaterial);
+	ASSERT_TRUE(SavePackage(SecondMaterial->GetPackage()));
+	ASSERT_TRUE(SavePackage(Material->GetPackage()));
+	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
+	const auto Catalog = FindPackageExact(PackagePath);
+	ASSERT_TRUE(Catalog);
+	const auto& Asset = Catalog->TopLevelAssets.front();
+	const FAssetData Fingerprint{
+		.AssetPath = Asset.AssetPath, .AssetClassName = Asset.AssetClassName};
+	DThumbnailManager Manager;
+	auto Registration = Manager.RegisterCustomRenderer(DStaticMesh::StaticClass(),
+		StaticMeshEditor::DStaticMeshThumbnailRenderer::StaticClass());
+	ASSERT_TRUE(Registration);
+	Tests::FThumbnailTestUIBackend Backend;
+	Tests::FScopedActiveUIBackend BackendScope(Backend);
+	const auto Root = Testing::GetTestWorkDirectory() / "CompleteSections";
+	FAssetThumbnailPool Pool(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root, .ObjectExtension = ".png"});
+	auto Tick = [&](FAssetThumbnailPool& Cache) {
+		ProcessAsyncLoading();
+		Cache.AccessTexture(Fingerprint, EAssetThumbnailPriority::Visible);
+		Cache.Tick();
+	};
+	ASSERT_TRUE(WaitForResourcePublication([&] { Tick(Pool); return Pool.GetStats().ParkedResourceWaits != 0; }));
+	ASSERT_FALSE(SecondMaterial->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Pool.GetStats().Generation.DrawCalls, 0u);
+	EXPECT_EQ(Pool.GetStats().CapturesStarted, 0u);
+	EXPECT_EQ(Pool.Find(Fingerprint.AssetPath).State, EAssetThumbnailState::Pending);
+	EXPECT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
+	EXPECT_EQ(Pool.GetStats().Generation.CacheWrites, 0u);
+
+	FAssetCompilingManager::Get().FinishCompilationForObject(*SecondMaterial);
+	ASSERT_TRUE(WaitForResourcePublication([&] {
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		Tick(Pool);
+		return Pool.GetStats().Generation.CacheWrites == 1;
+	}));
+	ASSERT_EQ(Pool.Find(Fingerprint.AssetPath).State, EAssetThumbnailState::Ready);
+	EXPECT_GE(Pool.GetStats().Generation.DrawCalls, 1u);
+	EXPECT_EQ(Pool.GetStats().Generation.Readbacks, 1u);
+	std::filesystem::path Object;
+	for (const auto& Entry : std::filesystem::recursive_directory_iterator(Root))
+		if (Entry.path().extension() == ".png") Object = Entry.path();
+	ASSERT_FALSE(Object.empty());
+	auto Decoded = Image::DecodeImageFromFile(Object.generic_string());
+	ASSERT_TRUE(Decoded);
+	ASSERT_EQ(Decoded->Pixels.size(), size_t(Decoded->Width) * Decoded->Height * 4);
+	std::array<size_t, 2> Opaque{};
+	for (uint32 Y = 0; Y < Decoded->Height; ++Y)
+		for (uint32 X = 0; X < Decoded->Width; ++X)
+			if (Decoded->Pixels[(size_t(Y) * Decoded->Width + X) * 4 + 3] == std::byte{255})
+				++Opaque[X >= Decoded->Width / 2];
+	EXPECT_GT(Opaque[0], 0u);
+	EXPECT_GT(Opaque[1], 0u);
+
+	DMaterial* FailedMaterial = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_FailedSection"), FailedMaterial));
+	ASSERT_TRUE(SavePackage(FailedMaterial->GetPackage()));
+	ASSERT_TRUE(RequestMaterialRecompile(*FailedMaterial));
+	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*FailedMaterial);
+	ASSERT_FALSE(FailedMaterial->GetAcceptedCompiledProgram());
+	Mesh->SetMaterialSlotDefaultMaterial(1, FailedMaterial);
+	FAssetThumbnailPool Failed(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "Failed"});
+	ASSERT_TRUE(WaitForResourcePublication([&] {
+		Tick(Failed);
+		return Failed.Find(Fingerprint.AssetPath).State == EAssetThumbnailState::Failed;
+	}));
+	EXPECT_EQ(Failed.GetStats().Generation.DrawCalls, 0u);
+	EXPECT_EQ(Failed.GetStats().CapturesStarted, 0u);
+	EXPECT_EQ(Failed.GetStats().Generation.Readbacks, 0u);
+	EXPECT_EQ(Failed.GetStats().Generation.CacheWrites, 0u);
+}
+
+TEST_F(FThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFirstReadback)
 {
 	using namespace Durin;
 	const auto PackagePath = Package("SM_IndependentPools");
@@ -1356,12 +1548,23 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsWaitForTheSameRendererScene)
 	Section.Positions = {FVector3f(-0.6f, -0.5f, -0.4f), FVector3f(0.7f, -0.4f, -0.3f),
 		FVector3f(0.0f, 0.8f, -0.2f), FVector3f(0.1f, 0.0f, 0.9f)};
 	Section.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+	DStaticMesh* MeshB = nullptr;
+	const auto PathB = Package("SM_IndependentPoolsTall");
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(PathB, MeshB));
+	auto Tall = Geometry;
+	for (auto& Position : Tall.Sections.front().Positions) Position.z *= 5.f;
+	ASSERT_TRUE(FStaticMeshTestAccess::Build(MeshB, std::move(Tall)));
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_IndependentPools"), Material));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
+	MeshB->SetMaterialSlotDefaultMaterial(0, Material);
+	ASSERT_TRUE(SavePackage(MeshB->GetPackage()));
+	const auto CatalogB = FindPackageExact(PathB);
+	ASSERT_TRUE(CatalogB);
+	const auto FingerprintB = CatalogB->TopLevelAssets.front();
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
 	const auto Catalog = FindPackageExact(PackagePath);
@@ -1376,30 +1579,80 @@ TEST_F(FThumbnailVulkanTests, IndependentPoolsWaitForTheSameRendererScene)
 	Tests::FThumbnailTestUIBackend Backend;
 	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	const auto Root = Testing::GetTestWorkDirectory() / "IndependentPools";
-	FAssetThumbnailPool First(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "First"});
-	FAssetThumbnailPool Second(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "Second"});
+	FAssetThumbnailPool First(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "First", .ObjectExtension = ".png"});
+	FAssetThumbnailPool Second(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "Second", .ObjectExtension = ".png"});
 	auto Pump = [&](FAssetThumbnailPool& Pool) {
 		ProcessAsyncLoading();
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 
-		Pool.AccessTexture(Fingerprint, EAssetThumbnailPriority::Visible);
+		Pool.AccessTexture(&Pool == &First ? Fingerprint : FingerprintB, EAssetThumbnailPriority::Visible);
 		Pool.Tick();
 	};
 	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(First); return First.GetStats().CapturesStarted == 1; }));
-	// Keep First's completed or in-flight readback unconsumed: it still owns the scene.
-	for (uint32 Frame = 0; Frame != 12; ++Frame)
-	{
-		Tests::BeginThumbnailTestFrame();
-		Pump(Second);
-		FlushRenderingCommands();
-		EXPECT_NE(Second.Find(Fingerprint.AssetPath).State, EAssetThumbnailState::Failed);
-	}
-	EXPECT_EQ(Second.GetStats().CapturesStarted, 0u);
+	// Leave A unconsumed while B submits through the same renderer.
+	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(Second); return Second.GetStats().CapturesStarted > 0; }));
+	EXPECT_EQ(First.GetStats().Generation.Readbacks, 0u);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		Pump(First); Pump(Second);
 		return First.Find(Fingerprint.AssetPath).State == EAssetThumbnailState::Ready
-			&& Second.Find(Fingerprint.AssetPath).State == EAssetThumbnailState::Ready;
+			&& Second.Find(FingerprintB.AssetPath).State == EAssetThumbnailState::Ready;
 	}));
 	EXPECT_EQ(First.GetStats().Generation.Readbacks, 1u);
 	EXPECT_EQ(Second.GetStats().Generation.Readbacks, 1u);
+	ASSERT_TRUE(WaitForResourcePublication([&] {
+		Pump(First); Pump(Second);
+		return First.GetStats().Generation.CacheWrites && Second.GetStats().Generation.CacheWrites;
+	}));
+	auto ReadReference = [&](const std::filesystem::path& Directory, FByteBuffer& Pixels) {
+		for (const auto& Entry : std::filesystem::recursive_directory_iterator(Directory))
+		{
+			if (Entry.path().extension() != ".png") continue;
+			auto Image = Image::DecodeImageFromFile(Entry.path().generic_string());
+			ASSERT_TRUE(Image);
+			Pixels = std::move(Image->Pixels);
+			return;
+		}
+		FAIL() << "Missing reference image in " << Directory;
+	};
+	FByteBuffer ExpectedA, ExpectedB;
+	ASSERT_NO_FATAL_FAILURE(ReadReference(Root / "First", ExpectedA));
+	ASSERT_NO_FATAL_FAILURE(ReadReference(Root / "Second", ExpectedB));
+	ASSERT_NE(ExpectedA, ExpectedB);
+	// Queue both families back-to-back, before either output is polled.
+	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
+	auto* Renderer = Manager.Find(Fingerprint.AssetClassName);
+	ASSERT_NE(Renderer, nullptr);
+	FThumbnailRenderTarget SharedTarget;
+	FThumbnailDrawContext ContextA(Mesh), ContextB(MeshB);
+	auto Submit = [&](DStaticMesh* Asset, FThumbnailDrawContext& Context, FThumbnailRenderTarget& Output) {
+		ASSERT_EQ(Renderer->PrepareDraw(Asset, Context), true);
+		FThumbnailManagerTestAccess::DrawPrepared(*Renderer, Asset, Context, Output);
+		ASSERT_TRUE(FThumbnailManagerTestAccess::IsReady(Context)) << FThumbnailManagerTestAccess::GetDiagnostic(Context);
+		auto* Component = Renderer->GetPreviewScene().GetPreviewActor()->FindComponentByExactClass<DStaticMeshComponent>();
+		ASSERT_NE(Component, nullptr);
+		EXPECT_EQ(Component->GetStaticMesh(), nullptr);
+	};
+	// Compare geometry against the cold cache output, then compare full RGBA
+	// against isolated draws with the same warmed studio lighting and PSO mode.
+	FByteBuffer IsolatedA, IsolatedB;
+	ASSERT_NO_FATAL_FAILURE(Submit(Mesh, ContextA, SharedTarget));
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), IsolatedA, Error)) << Error;
+	ASSERT_NO_FATAL_FAILURE(Submit(MeshB, ContextB, SharedTarget));
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), IsolatedB, Error)) << Error;
+	auto Coverage = [](const FByteBuffer& Pixels) {
+		FByteBuffer Alpha;
+		for (size_t Index = 3; Index < Pixels.size(); Index += 4) Alpha.push_back(Pixels[Index]);
+		return Alpha;
+	};
+	const auto CoverageA = Coverage(IsolatedA), CoverageB = Coverage(IsolatedB);
+	ASSERT_NE(CoverageA, CoverageB);
+	EXPECT_EQ(CoverageA, Coverage(ExpectedA));
+	EXPECT_EQ(CoverageB, Coverage(ExpectedB));
+	ASSERT_NO_FATAL_FAILURE(Submit(Mesh, ContextA, SharedTarget));
+	ASSERT_NO_FATAL_FAILURE(Submit(MeshB, ContextB, SharedTarget));
+	FByteBuffer PixelsA, PixelsB;
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), PixelsB, Error)) << Error;
+	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), PixelsA, Error)) << Error;
+	EXPECT_EQ(PixelsA, IsolatedA);
+	EXPECT_EQ(PixelsB, IsolatedB);
 }

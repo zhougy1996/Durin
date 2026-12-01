@@ -1,5 +1,4 @@
 #include "Thumbnail/ThumbnailRenderer.h"
-#include "Thumbnail/ThumbnailDrawContext.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "Threading/RunnableThread.h"
 

@@ -27,14 +27,15 @@ not supported.
 `GetGlobalShaderMap()` is an accessor only. It does not compile, refresh,
 retry, or invalidate a section.
 
-The initial inventory is deliberately closed over fixed Renderer programs:
+Global sets and feature programs are registered by their owning modules:
 
 | Category | Families | Ownership |
 | --- | --- | --- |
 | Global | EditorGrid, Gizmo, SimpleElement line/sprite, GBufferDebug, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by Engine |
+| Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by Engine and shared by the thumbnail and interactive preview |
 | Material | Generated forward, GBuffer, and masked-shadow fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
 | Vertex-factory/mesh | GBuffer, StaticMesh, SplineMesh, and fixed opaque-shadow combinations | The same exact typed map API using `FMeshMaterialShader` identity |
-| Finite Editor-only | TextureEditor preview and Mona ImGui backend programs | Stable feature-program contributions owned by their defining modules; excluded from Game Cook |
+| Finite Editor-only | Mona ImGui backend programs | Stable feature-program contributions owned by their defining modules; excluded from Game Cook |
 
 Generated Material programs remain generated rather than global. No eligible
 fixed Renderer family retains a private-map compatibility path.

@@ -22,11 +22,8 @@ namespace Durin
 		DURINED_API auto GetWorld() -> DWorld*;
 		DURINED_API auto GetPreviewActor() -> AActor*;
 	private:
-		friend class FThumbnailCapture;
-		friend class FThumbnailDrawContext;
+		friend class FThumbnailRenderTarget;
 		DURINED_API auto GetRenderScene() -> FSceneInterface*;
-		auto ResetPreview() -> void;
-		const void* BindingOwner = nullptr;
 		struct FImpl;
 		std::unique_ptr<FImpl> Impl;
 	};

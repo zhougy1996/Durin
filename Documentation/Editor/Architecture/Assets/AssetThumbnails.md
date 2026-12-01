@@ -26,7 +26,7 @@ content.
   and pool. It owns no asset, task, preview world,
   render target, or RHI resource.
 - `FAssetThumbnailPool` owns coalescing, priority, state, generation, preview
-  scene borrowing, readback, upload, pinning, LRU retention,
+  view family submission, readback, upload, pinning, LRU retention,
   cancellation, diagnostics, and statistics.
 - The private `FAssetThumbnailCache` owns asynchronous pixel lookup, decoding,
   encoding and persistence. It has no scheduler, renderer or capture dependency;
@@ -150,32 +150,28 @@ replacement, and corruption either produce a new key or reject stale work.
 A cold cache miss creates one private pool work record holding the renderer GC
 reference and a nonblocking root `RequestAsyncLoad` handle. Loading starts at
 cold admission. Once loaded, the pool validates the catalog class, calls
-`CanVisualizeAsset`, then invokes `Draw` while a draw slot is available. There
-is no separate render-job protocol or mandatory first-update waiting phase.
+`CanVisualizeAsset`, then polls `PrepareDraw` when a draw slot is available.
+After preparation succeeds the pool calls `Draw` with its output available.
+StaticMesh and Material both check asset readiness and capture validation
+snapshots. Each binds its preview asset, submits a view family, and unbinds that asset
+before returning. Material keeps the sphere mesh and clears its slot overrides.
+Pending component PSOs defer submission. The job holds their request IDs so
+collection can continue while another pool uses the same scene.
 
-Each draw attempt starts waiting. Returning without marking completion defers the
-attempt; `MarkReady` completes setup and `Fail` records a terminal reason.
-`TrySetScene` returns false when another job reserves the scene, leaving the
-draw waiting; an unavailable scene fails the context. There is no parallel
-`expected` result to reconcile with context state. Draw state and its failure
-reason live only in the context; parked records retain scheduling times without
-copying draw results. Capture binding and validation execution are private pool
-operations. Renderer snapshot validation is a boolean predicate; the core
-reports one stale-resource reason.
-Renderers combine readiness and preview setup in one draw operation.
-`Draw` never waits for
-asset compilation, shaders or GPU completion. Renderers retain reusable shader
-preparation handles; their polling refreshes after shader reload. The context
+Texture2D and TextureCube check their texture allocations in `PrepareDraw`
+and capture the allocation for rendering and validation. The 2D preview,
+cube projection and cube display passes use their published editor global
+shader sections. Parked jobs retain scheduling times,
+and the pool uses the context state for capture admission. The context
 owns configuration and validation callbacks that capture submission snapshots
 by value. The context checks that the root object still exists.
 Terminal drawing failures receive a default reason at the context boundary when
 needed; the pool forwards that reason without repeated fallback wrappers.
 The context exposes neither generic renderer state storage nor asset loading.
-When it releases a scene reservation, the scene clears mesh and material bindings
-before becoming available to the next draw. Snapshot callbacks are released with
+Snapshot callbacks are released with
 the draw, independently of reusable renderer preparation resources.
 
-Only a ready draw reserves its renderer scene and modifies its actor. Parked
+Only an admitted draw modifies its renderer scene. Parked
 jobs continue root loading while another capture is active, and drawing is
 resumed when the slot is free. At most one prepared draw is selected per pass,
 so two jobs using one renderer cannot overwrite each other's scene. A ready
@@ -183,40 +179,25 @@ job keeps its exact snapshots through submission and readback. Validation runs
 at capture submission and pixel acceptance rather than on every ready poll.
 
 Material draws validate the material before requesting the shared sphere.
-Scene draws request the Renderer-owned lit-thumbnail Shader preparation
-profile after initial asset work. Material draws start once the material
-program is accepted, overlapping remaining resource preparation without flooding
-the first asset-build queue. Texture2D draws prepare `DurinEd.TexturePreview`
-at high priority alongside loading.
-Draw attempts defer for these CPU outputs without holding the capture slot.
-The shared RenderCore preparation cache coalesces exact registered programs;
-ShaderBuild performs source capture, DDC access, and compilation on workers.
-Capture consumes completed outputs to initialize typed maps and RHI resources,
-and cannot fall back to synchronous source compilation. TextureCube and StaticMesh
-draws use the same scene profile. Shader reload and manual retry invalidate
-preparation. Refreshed requests reuse matching compiler outputs.
-Pending PSOs defer capture to a later frame without waiting on the rendering
-thread or reporting a resource failure. A reload detected before capture refreshes
-the CPU preparation first. Pending capture retains its renderer scene and immutable
-inputs, and cancellation invalidates any queued retry.
+Scene previews submit an ordinary view family once the preview assets are ready.
+The selected mesh passes resolve their shader maps through the scene renderer.
+On each draw, the image pass checks the published shader section and rebuilds
+its cached pipeline when that section changes. Pending PSOs defer capture to
+a later frame. A pending scene family returns to the pool for a fresh draw of the original asset.
+Cancellation retires outstanding work.
 
 The sphere and StaticMesh use `RequestRenderDataAndResources()` for missing CPU
 render data; thumbnail polling never calls the blocking mesh-load API.
-StaticMesh draws also wait for every assigned default material's current
-compiled program before declaring readiness or binding the renderer scene.
-Pending, running, deferred and scheduled material requests remain parked;
-terminal material failures report the underlying failure reason. Scene preparation
-captures weak material identities and owned effective material snapshots. These
-contain the accepted program, static properties and flattened parameter values,
-including counted texture references and sampler state. Validation compares
-current effective content and compilation readiness, rather than parent-chain
-revision hashes or diagnostic counters. Inherited changes invalidate preparation;
-changes hidden by an override preserve it. Geometry residency and package-edit
+StaticMesh draws wait for each assigned default material. Material previews use
+the material assigned to the sphere. Both renderers wait for a current compiled
+program and initialized texture parameters before configuring their preview component.
+A failed dependency ends the draw with its diagnostic. Validation checks the
+accepted program, render revision, static properties and texture allocations
+again before accepting pixels. Geometry residency and package-edit
 identities keep their separate existing checks.
 
 The job retains successful root/dependency load handles through capture
-validation. Destroying it cancels unfinished requests, clears renderer snapshots
-and actor bindings, releases the scene reservation, then releases asset and
+validation. Destroying it cancels unfinished requests, releases renderer snapshots and PSO requests, then releases asset and
 renderer references. Retry creates a new job. Removing the last `FAssetThumbnail`
 referencer cancels UI-only queued work and destroys its preparing, capturing or
 parked job immediately while retaining cached pixels. Another UI referencer or
@@ -235,8 +216,7 @@ replacement. Withdrawal removes admission first, then notifies attached pools
 to remove pending demand and retire draw jobs and upload futures.
 There is no weak cancellation-ticket registry or per-request renderer identity.
 Refresh, last-reference release, withdrawal, eviction and global cancellation
-use one per-asset retirement operation. It cancels queue work, resets capture
-output before destroying its draw state, removes parked/preparing work and
+use one per-asset retirement operation. It cancels queue work, drops the job-owned asynchronous result along with its draw state, removes parked/preparing work and
 discards the upload future immediately. Texture retention remains a separate
 caller policy: reference release keeps cached pixels, while refresh discards them.
 The manager owns no draw state, input or session. Cache work contains immutable
@@ -254,25 +234,27 @@ Each renderer lazily owns one native `FThumbnailPreviewScene`, released in
 keeps the world reachable through the existing preview-world lifetime contract.
 The thumbnail scene retains studio lighting and one lazily created actor.
 Material and StaticMesh draw states reuse that actor and its StaticMeshComponent,
-then clear mesh and material bindings on reset. They neither own nor destroy
+then clear the asset bindings after each submission attempt. They neither own nor destroy
 the world or actor. Different renderer registrations have independent scenes.
 There is no named fixture map or create/destroy fallback.
 
-The asset pool owns `FThumbnailCapture`: output target, view, environment,
-render submission and asynchronous readback. A draw context reserves its scene
-before modifying the actor and supplies setup to the capture. Capture reset
-cancels pending work and drops borrowed scene/environment/image bindings before
-the owning job destroys its context. Context destruction clears feature state
-and then releases the scene reservation. Standalone captures can reserve a scene
-directly; both paths use the same exclusive reservation. Scene destruction
-drains queued render commands.
+The asset pool reuses one `FThumbnailRenderTarget` for matching output settings.
+Each successful `SubmitImage` or `SubmitViewFamily` returns a move-only
+`FAsyncObjectThumbnail` owned by the submitting job. Scene draws use
+`BeginRenderingViewFamily` and enqueue a GPU copy in its finish callback.
+Image callbacks draw into the same target and enqueue their copy in the same
+render command. Each copy therefore precedes the next draw to that target.
+Jobs may consume their results in any order. Dropping a result discards only
+its own readback. Queued rendering retains the target through execution.
+Scene destruction drains queued render commands.
 
-View, environment and image-renderer setters configure pending capture data and
-return `void`; changing capture setup in flight is a programming error.
-`BeginCapture` validates configuration at submission. Scene binding remains
-fallible. Completed pixels enter `CompleteCapture`, which validates pixels and
-accepts the rendering-to-ready transition before scheduling independent cache
-encoding. The pool validates draw snapshots once at this acceptance boundary.
+`SubmitViewFamily` validates the projection before queuing work. Callers retry
+a pending family with its scene and view. Texture renderers call `SubmitImage`
+during `Draw`. The render command owns the callback and its input allocation.
+Both submission paths signal `NeedsRedraw` when resources are still pending
+and no readback was queued. The pool validates the input snapshot and schedules
+a fresh draw. Once readback is queued the pool polls and validates the pixels
+before scheduling cache encoding.
 Public views expose only `None`, `Pending`, `Ready` and `Failed`. Unsupported
 assets use `None` and retain the ordinary asset icon. All accepted work without a
 usable texture is `Pending`; `Ready` requires a usable GPU texture. Withdrawing
@@ -292,21 +274,19 @@ back through a pool pointer, asset-path completion queue or request identifier.
 Refresh, cancellation, clear and renderer withdrawal discard the pending consumer.
 Later completion therefore only retires old resources. The pool polls futures
 it still owns and registers their textures with the UI on the game thread.
-TextureCube binds its renderer scene and supplies an immutable allocation
-snapshot as a counted RHI environment value. Texture2D supplies an image renderer
-without creating or binding any preview world. The shared capture implementation
+TextureCube and Texture2D supply image renderers that retain their built texture
+allocation. The shared capture implementation
 contains no concrete asset casts, readiness rules, framing rules, or feature diagnostics.
 
-Each TextureCube capture binds its retained cube through a private DefaultCubeSky
-material instance and reuses that instance across preparation retries. Stage 0 and material-backed captures agree byte for byte, so the cube
-thumbnail cache version is unchanged. The water preview regression captures
+TextureCube samples its retained allocation into a linear HDR image using the
+wide 100-degree perspective, then runs the standard display transform and FXAA. The water preview regression captures
 DefaultWater on the ordinary sphere over an opaque studio clear and compares
 its center and corners against a capture without the sphere. The regular
 material thumbnail continues to request a transparent clear. Choosing a
 different default backdrop for water is a separate editor decision.
 
 Texture-dependent draws also retain the actual successful allocation snapshots.
-Cube uses its fixed reference for capture; Material retains all built-in texture
+Cube samples its retained allocation directly; Material retains all built-in texture
 role dependencies and observes texture input/completion/close events. Any observed
 change invalidates delayed acceptance, including a replacement that leaves the
 stable binding pointer unchanged. Pending updates prevent readiness. Texture
@@ -350,8 +330,7 @@ create no scene. The default pool limits remain:
 | --- | ---: |
 | Queued jobs | 512 |
 | Render captures per frame | 1 |
-| Active captures per pool | 1 |
-| Parked resource waits | 64 |
+| Parked jobs and outstanding readbacks per pool (admission limit) | 64 |
 | Retained pool entries | 4096 |
 | Resource poll interval | 4 frames |
 | Resource wait timeout | 600 frames |
@@ -367,8 +346,8 @@ Queue entries exist only until admission or removal. Cache futures, preparing
 and parked draws, capture work and upload futures represent actual pending work
 in the pool; they do not mirror a queue state machine. GPU readback remains
 internal to capture; encoding and saving are independent background tasks. Preparation and capture are independent.
-A waiting or ready rendered job is parked without binding a scene. One capture retains its draw job through
-readback and validation while other assets continue cache lookup and loading.
+A waiting or ready rendered job is parked without binding a scene. Submitted jobs keep their own results through
+readback and validation while the target remains available to other draws.
 Preparation capacity applies backpressure instead of failing queued assets.
 The pool consumes multiple cache results and admits more work within the
 per-frame step and elapsed-time limits. The time allowance is cooperative: an
@@ -382,15 +361,14 @@ without bound.
 Rendered captures enqueue an RHI texture readback and remain `ReadbackPending`
 until later polling publishes tightly packed pixels. `PollCapture` returns
 `std::expected<std::optional<FByteBuffer>, std::string>`: an empty optional while
-idle or pending, owned pixels once on completion, or a terminal error. Consuming
-the pixels returns the capture to idle. Neither submission nor
+idle or pending, owned pixels once on completion, or a terminal error. After consumption, further polls of the same result return an empty optional. Neither submission nor
 polling waits for GPU completion. Vulkan retains the mapped range with its GPU
 submission ticket, invalidates host memory only after completion, and retires
 the range on the RHI owner. Cancellation discards pixel publication but preserves
 GPU retirement prerequisites. Unsupported backends and exhausted readback
 capacity fail the request rather than falling back to synchronous readback.
 The Vulkan context admits at most eight pending requests and 64 MiB of pending
-readback ranges; thumbnail scheduling still uses one active capture.
+readback ranges.
 
 The interactive pool uses a serial `BlockingIO` task lane for cache index
 initialization, object reads, PNG decoding, atomic writes, index updates,

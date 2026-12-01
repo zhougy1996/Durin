@@ -18,6 +18,7 @@ namespace Durin
 		uint64 Jobs = 0;
 		uint64 Loads = 0;
 		uint64 ResourceWaits = 0;
+		uint64 DrawCalls = 0;
 		uint64 Renders = 0;
 		uint64 Readbacks = 0;
 		uint64 DiskHits = 0;

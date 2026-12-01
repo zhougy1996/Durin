@@ -36,13 +36,13 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
-#include "Thumbnail/ThumbnailCapture.h"
+#include "Thumbnail/ThumbnailRenderTarget.h"
 #include "RenderingThread.h"
 #include "Threading/TaskRuntime.h"
 #include "Thumbnail/StaticMeshThumbnailTypes.h"
-#include "Thumbnail/TextureCubeThumbnailRenderer.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
+#include "RHICommandList.h"
 #include "Texture/TextureCube.h"
 
 namespace Durin::Tests
@@ -53,12 +53,15 @@ namespace Durin::Tests
 		auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 		EnqueueRenderCommand("AdvanceThumbnailCaptureTestFrame", [Renderer](FRHICommandListImmediate& Commands) {
 			++GRenderFrameCounterRenderThread;
+			// The fixture holds an RHI frame open. Advance readbacks once per simulated frame.
+			Commands.PollReadbacks();
 			if (Renderer) Renderer->BeginFrame_RenderThread(Commands);
 		});
 	}
 	// Standalone capture must publish cold asset/shader work on the owner thread
 	// as well as progress render commands and GPU readback.
-	inline auto FinishThumbnailCapture(FThumbnailCapture& Pool,
+	template<class TCapture>
+	inline auto FinishThumbnailCapture(TCapture& Pool,
 		FByteBuffer& Pixels, std::string& Error) -> bool
 	{
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -141,16 +144,6 @@ namespace Durin::Tests
 		{
 			View.bForceLOD0 = bForceLOD0;
 		}
-		auto SetView() -> void
-		{
-			Pool.SetView(View);
-		}
-		auto SetViewEnvironment(
-			const FViewEnvironmentOverride& Environment) -> void
-		{
-			Pool.SetViewEnvironment(Environment);
-		}
-
 		auto GetSphereMesh() -> DStaticMesh*
 		{
 			if (!SphereAsset)
@@ -190,28 +183,6 @@ namespace Durin::Tests
 			for (uint32 SlotIndex = 0; SlotIndex < Component->GetNumMaterials(); ++SlotIndex)
 				Component->SetMaterial(SlotIndex, Material);
 			Component->SetWorldTransform(Transform);
-			Pool.SetView(View);
-			return {};
-		}
-
-		auto SetTextureCube(
-			DTextureCube* TextureCube) -> std::expected<void, std::string>
-		{
-			ResetActor();
-			const FRHITextureReferenceRef TextureReference = TextureCube
-				? TextureCube->GetTextureReferenceRHI()
-				: FRHITextureReferenceRef{};
-			if (TextureReference == nullptr)
-			{
-				return std::unexpected("The TextureCube test preview is unavailable.");
-			}
-			View.VerticalFieldOfViewDegrees =
-				Math::RadiansToDegrees(2.0 * std::atan(1.0 / static_cast<double>(
-					1.0f / std::tan(Math::DegreesToRadians(
-						TextureEditor::FTextureCubeThumbnailRendererVisualContract::
-							VerticalFieldOfViewDegrees) * 0.5f))));
-			Pool.SetView(View);
-			Pool.SetViewEnvironment({.TextureReference = TextureReference});
 			return {};
 		}
 
@@ -254,35 +225,39 @@ namespace Durin::Tests
 				ThumbnailView.CameraUp.z};
 			View.NearClipDistance = ThumbnailView.NearClipDistance;
 			View.FarClipDistance = ThumbnailView.FarClipDistance;
-			Pool.SetView(View);
 			return {};
 		}
 
 		auto BeginCapture(bool bOutputOpaque = true) -> std::expected<void, std::string>
 		{
+			Result = {};
 			View.ClearRed = bOutputOpaque ? Contract.BackgroundRed : 0.0f;
 			View.ClearGreen = bOutputOpaque ? Contract.BackgroundGreen : 0.0f;
 			View.ClearBlue = bOutputOpaque ? Contract.BackgroundBlue : 0.0f;
 			View.ClearAlpha = bOutputOpaque ? 1.0f : 0.0f;
-			Pool.SetView(View);
-			return Pool.SetScene(Scene).and_then([&] { return Pool.BeginCapture(); });
+			return SubmitViewFamily();
 		}
 
 		auto PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>
 		{
-			return Pool.PollCapture();
+			if (bWaitingForPrimitive || Result.NeedsRedraw())
+			{
+				if (auto Submitted = SubmitViewFamily(); !Submitted) return std::unexpected(Submitted.error());
+			}
+			return Result.PollCapture();
 		}
 
 		auto FinishCapture(Durin::FByteBuffer& OutPixels, std::string& OutError)
 			-> bool
 		{
-			return FinishThumbnailCapture(Pool, OutPixels, OutError);
+			return FinishThumbnailCapture(*this, OutPixels, OutError);
 		}
 
 		auto Reset() -> void
 		{
+			bWaitingForPrimitive = false;
 			ResetActor();
-			Pool.Reset();
+			Result = {};
 			View = MakeView(Contract);
 		}
 
@@ -312,6 +287,28 @@ namespace Durin::Tests
 				.ClearAlpha = Contract.bOutputOpaque ? 1.0f : Contract.BackgroundAlpha};
 		}
 
+		bool bWaitingForPrimitive = false;
+		auto SubmitViewFamily() -> std::expected<void, std::string>
+		{
+			if (auto* Primitive = Actor ? Actor->FindComponentByClass<DStaticMeshComponent>() : nullptr)
+			{
+				DPrimitiveComponent::ProcessPSOPrecacheRequests(Scene.GetWorld());
+				const bool Pending = Primitive->CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
+				if (IsComponentPSOPrecachingEnabled() && !Primitive->GetPSOPrecacheComponentData().IsReadyForProxyCreation())
+				{
+					bWaitingForPrimitive = Pending;
+					if (!Pending) return std::unexpected(Primitive->GetPSOPrecacheDiagnostic());
+					return {};
+				}
+				bWaitingForPrimitive = !Primitive->HasSceneProxy();
+				if (bWaitingForPrimitive) return {};
+			}
+			auto Submitted = Pool.SubmitViewFamily(Scene, View);
+			if (!Submitted) return std::unexpected(Submitted.error());
+			Result = std::move(*Submitted);
+			return {};
+		}
+
 		auto ResetActor() -> void
 		{
 			if (Actor != nullptr)
@@ -323,7 +320,8 @@ namespace Durin::Tests
 
 		FThumbnailVisualContract Contract;
 		FThumbnailPreviewScene Scene;
-		FThumbnailCapture Pool;
+		FThumbnailRenderTarget Pool;
+		FAsyncObjectThumbnail Result;
 		FThumbnailPreviewView View;
 		AActor* Actor = nullptr;
 		FRetainedAsset SphereAsset;

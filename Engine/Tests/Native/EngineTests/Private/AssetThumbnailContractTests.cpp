@@ -139,12 +139,15 @@ namespace Durin
 
 
 			auto CanVisualizeAsset(DObject*) const -> bool override { return true; }
+			auto PrepareDraw(DObject*, FThumbnailDrawContext&) -> std::expected<bool, std::string> override
+			{
+				return State->ResourcePolls++ >= State->ResourcePollsBeforeReady;
+			}
+
 			auto Draw(DObject*, FThumbnailDrawContext& Context) -> void override
 			{
-				if (State->ResourcePolls++ < State->ResourcePollsBeforeReady) return;
 				++State->PreviewPreparations;
 				Context.SetValidation([State = State] { return State->PreviewPreparations != 0; });
-				Context.MarkReady();
 			}
 
 		private:
