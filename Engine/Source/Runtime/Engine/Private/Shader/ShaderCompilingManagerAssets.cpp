@@ -1,4 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
+#include "Threading/TaskRuntime.h"
 #include "Materials/MaterialShaderReload.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
@@ -13,6 +14,8 @@
 
 namespace Durin
 {
+	using MaterialBuildPrivate::FMaterialProgramCompileHandle;
+
 	namespace
 	{
 		std::atomic<EMaterialShaderReloadScope> GPendingShaderReloadScope = EMaterialShaderReloadScope::None;
@@ -64,7 +67,7 @@ namespace Durin
 		{
 			if (auto* Material = Cast<DMaterialInterface>(Resource->Material.Get()); IsValid(Material))
 				Material->PollResourcePreparation(Resource, true);
-			FShaderMapPtr Producer;
+			FMaterialProgramCompileHandle Producer;
 			{
 				std::lock_guard Lock(MaterialMutex);
 				const auto Entry = MaterialRequests.find(Resource);

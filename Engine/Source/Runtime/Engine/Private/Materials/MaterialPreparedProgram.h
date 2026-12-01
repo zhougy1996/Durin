@@ -134,8 +134,8 @@ namespace Durin
 	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> FMaterialPreparedProgram;
 	namespace MaterialBuildPrivate
 	{
-		auto FindShaderMapIdForRequest(FMaterialProgramIdentity RequestId, const MIR::FCompilerInput& Input,
-			std::vector<FMaterialTranslationSource>& Sources) -> FMaterialProgramIdentity;
+		auto FindRetainedShaderMapForRequest(FMaterialProgramIdentity RequestId, const MIR::FCompilerInput& Input,
+			std::vector<FMaterialTranslationSource>& Sources) -> std::shared_ptr<const FMaterialShaderMap>;
 		auto RecordShaderMapRequest(FMaterialProgramIdentity RequestId, const FMaterialShaderMap& Map,
 			std::span<const FMaterialTranslationSource> Sources) -> void;
 	}

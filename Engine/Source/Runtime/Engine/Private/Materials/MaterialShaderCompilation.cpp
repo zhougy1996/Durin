@@ -1,4 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
+#include "Materials/MaterialCompilation.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "MaterialPreparedProgram.h"
@@ -34,75 +35,85 @@ namespace Durin
 
 
 #if DURIN_WITH_EDITOR
-
-
-	auto MaterialBuildPrivate::FMaterialCompilation::Compile(std::shared_ptr<const MIR::FCompilerInput> Input,
-		FMaterialProgramCompileOptions Options, std::function<void(FMaterialBuildResult)> Completion)
-		-> FMaterialProgramCompileHandle
+	static auto BindRequestShaderMap(FMaterialBuildResult& Build, const MIR::FCompilerInput& Input) -> void
 	{
-		if (!Input || !Completion) return {};
-		return FShaderCompilingManager::Get().Submit(Input, std::move(Options),
+		if (Build && !BindMaterialShaderMap(Build.Output.Resource, Build.Output.Resource.ShaderMap, Input,
+			EMaterialCollectionSource::RequestSnapshot, Build.Output.Diagnostics)) {
+			Build.Output.Status = EMaterialProgramStatus::Error;
+			Build.Output.Resource = {};
+			Build.RetainedHit = false;
+		}
+	}
+#endif
+
+	auto FShaderCompilingManager::CompileMaterial(std::shared_ptr<const MIR::FCompilerInput> Input,
+		FMaterialProgramCompileOptions Options, std::function<void(FMaterialCompilerResult)> Completion)
+		-> std::expected<FMaterialProgramCompileHandle, std::string>
+	{
+		if (!Input) return std::unexpected("Material compile input is missing.");
+		if (!Completion) return std::unexpected("Material compile completion callback is missing.");
+#if DURIN_WITH_EDITOR
+		return Submit(Input, std::move(Options),
 			[Input, Completion = std::move(Completion)](FMaterialBuildResult Build) {
-				if (Build && !BindMaterialShaderMap(Build.Output.Resource, Build.Output.Resource.ShaderMap, *Input,
-					EMaterialCollectionSource::RequestSnapshot, Build.Output.Diagnostics)) {
-					Build.Output.Status = EMaterialProgramStatus::Error;
-					Build.Output.Resource = {};
-					Build.RetainedHit = false;
-				}
-				Completion(std::move(Build));
+				BindRequestShaderMap(Build, *Input);
+				Completion(std::move(Build.Output));
 			});
+#else
+		return std::unexpected("Authored material compilation requires an editor build.");
+#endif
 	}
-	auto MaterialBuildPrivate::FMaterialCompilation::Compile(const MIR::FCompilerInput& Input,
-		FMaterialProgramCompileOptions Options, std::function<void(FMaterialBuildResult)> Completion)
-		-> FMaterialProgramCompileHandle
+	auto FShaderCompilingManager::CompileMaterial(const MIR::FCompilerInput& Input,
+		FMaterialProgramCompileOptions Options, std::function<void(FMaterialCompilerResult)> Completion)
+		-> std::expected<FMaterialProgramCompileHandle, std::string>
 	{
-		return Compile(std::make_shared<const MIR::FCompilerInput>(Input), std::move(Options), std::move(Completion));
+		return CompileMaterial(std::make_shared<const MIR::FCompilerInput>(Input), std::move(Options), std::move(Completion));
 	}
+
+#if DURIN_WITH_EDITOR
 	auto FShaderCompilingManager::Submit(std::shared_ptr<const MIR::FCompilerInput> Input,
-		FMaterialProgramCompileOptions Options, std::function<void(FMaterialBuildResult)> Completion)
-		-> FMaterialProgramCompileHandle
+		FMaterialProgramCompileOptions Options, std::function<void(FMaterialBuildResult)> Completion, FMaterialProgramCompileHandle Compilation)
+		-> std::expected<FMaterialProgramCompileHandle, std::string>
 	{
 		CleanupFinishedShaderMaps();
-		if (!Input || !Completion) return {};
+		if (!Input) return std::unexpected("Material compile input is missing.");
+		if (!Completion) return std::unexpected("Material compile completion callback is missing.");
 		// All accepted requests join the task runtime; worker concurrency does not reject submissions.
-		FShaderMapPtr ShaderMap;
 		std::unique_lock AdmissionLock(MaterialMutex);
-			if (!Accepting) return {};
-			ShaderMap = Options.Request ? std::move(Options.Request) : std::make_shared<FMaterialCompilation>();
-			ShaderMap->Owner = std::make_shared<DerivedData::FRequestOwner>();
-			ShaderMap->BuildOwner = std::make_shared<DerivedData::FRequestOwner>();
-			ShaderMap->Input = std::move(Input);
-			ShaderMap->EncodedInput = std::move(Options.EncodedInput);
-			if (Options.Selection) ShaderMap->Selection = std::move(Options.Selection);
-			ShaderMap->IsCancellationRequested = std::move(Options.IsCancellationRequested);
-			ShaderMap->Completion = std::move(Completion);
-			ShaderMap->Inline = !IsTaskSchedulerRunning();
-		DerivedData::FRequestBarrier Submission(*ShaderMap->Owner);
-		static_cast<DerivedData::IRequestOwner&>(*ShaderMap->Owner).Begin(static_cast<DerivedData::IRequest*>(*ShaderMap->BuildOwner));
-		CompilingShaderMaps.push_back(ShaderMap);
+		if (!Accepting) return std::unexpected("Shader compilation manager is stopped.");
+		if (!Compilation) Compilation = std::make_shared<FMaterialCompilation>();
+		if (Options.Selection) Compilation->Selection = std::move(Options.Selection);
+		Compilation->IsCancellationRequested = std::move(Options.IsCancellationRequested);
+		Compilation->Owner = std::make_shared<DerivedData::FRequestOwner>();
+		Compilation->BuildOwner = std::make_shared<DerivedData::FRequestOwner>();
+		Compilation->Input = std::move(Input);
+		Compilation->Completion = std::move(Completion);
+		Compilation->Inline = !IsTaskSchedulerRunning();
+		DerivedData::FRequestBarrier Submission(*Compilation->Owner);
+		static_cast<DerivedData::IRequestOwner&>(*Compilation->Owner).Begin(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner));
+		CompilingShaderMaps.push_back(Compilation);
 		AdmissionLock.unlock();
-		auto Handle = ShaderMap;
-		LaunchTask(ShaderMap, [ShaderMap] { FMaterialCompilation::Start(ShaderMap); });
+		auto Handle = Compilation;
+		LaunchTask(Compilation, [Compilation] { FMaterialCompilation::Start(Compilation); });
 		return Handle;
 	}
 
-	auto FShaderCompilingManager::LaunchTask(FShaderMapPtr ShaderMap, std::function<void()> Work) -> void
+	auto FShaderCompilingManager::LaunchTask(FMaterialProgramCompileHandle Compilation, std::function<void()> Work) -> void
 	{
-		if (ShaderMap->Inline) {
-			try { if (PollBuildCancellation(ShaderMap)) FMaterialCompilation::CompleteCompilation(ShaderMap, {.Output = CanceledMaterial()}); else Work(); }
-			catch (...) { FMaterialCompilation::CompleteCompilation(ShaderMap, {.Output = FailedMaterial()}); }
+		if (Compilation->Inline) {
+			try { if (PollBuildCancellation(Compilation)) FMaterialCompilation::CompleteCompilation(Compilation, {.Output = CanceledMaterial()}); else Work(); }
+			catch (...) { FMaterialCompilation::CompleteCompilation(Compilation, {.Output = FailedMaterial()}); }
 			return;
 		}
-		ShaderMap->BuildOwner->LaunchTask("MaterialCompileStage", [ShaderMap, Work = std::move(Work)] {
-			try { if (PollBuildCancellation(ShaderMap)) FMaterialCompilation::CompleteCompilation(ShaderMap, {.Output = CanceledMaterial()}); else Work(); }
-			catch (...) { FMaterialCompilation::CompleteCompilation(ShaderMap, {.Output = FailedMaterial()}); }
+		Compilation->BuildOwner->LaunchTask("MaterialCompileStage", [Compilation, Work = std::move(Work)] {
+			try { if (PollBuildCancellation(Compilation)) FMaterialCompilation::CompleteCompilation(Compilation, {.Output = CanceledMaterial()}); else Work(); }
+			catch (...) { FMaterialCompilation::CompleteCompilation(Compilation, {.Output = FailedMaterial()}); }
 		});
 	}
 
 
 
 
-	auto FShaderCompilingManager::PollCancellation(FShaderMapPtr Request) -> bool
+	auto FShaderCompilingManager::PollCancellation(FMaterialProgramCompileHandle Request) -> bool
 	{
 		bool Canceled = Request->Cancellation.IsCanceled();
 		if (!Canceled && Request->IsCancellationRequested) {
@@ -115,79 +126,81 @@ namespace Durin
 		return Request->Cancellation.IsCanceled();
 	}
 
-	auto FShaderCompilingManager::PollBuildCancellation(FShaderMapPtr ShaderMap) -> bool
+	auto FShaderCompilingManager::PollBuildCancellation(FMaterialProgramCompileHandle Compilation) -> bool
 	{
-		std::vector<FShaderMapPtr> Requests;
+		std::vector<FMaterialProgramCompileHandle> Requests;
 		{
 			std::lock_guard Lock(Get().MaterialMutex);
-			if (ShaderMap->BuildCancellation.IsCanceled()) return true;
-			Requests.push_back(ShaderMap);
-			for (const auto& Subscriber : ShaderMap->CompileDependencies) Requests.push_back(Subscriber);
+			if (Compilation->BuildCancellation.IsCanceled()) return true;
+			Requests.push_back(Compilation);
+			for (const auto& Subscriber : Compilation->CompileDependencies) Requests.push_back(Subscriber);
 		}
 		for (const auto& Request : Requests) (void)PollCancellation(Request);
-		return ShaderMap->BuildCancellation.IsCanceled();
+		return Compilation->BuildCancellation.IsCanceled();
 	}
 
-	auto FShaderCompilingManager::FindOrAddCompilingShaderMap(FShaderMapPtr ShaderMap)
-		-> std::shared_ptr<const FMaterialShaderMap>
+	auto FShaderCompilingManager::AdmitTranslatedProgram(FMaterialProgramCompileHandle Compilation)
+		-> FCompileAdmission
 	{
-		auto Owner = ShaderMap->Owner;
+		auto Owner = Compilation->Owner;
 		DerivedData::FRequestBarrier Publication(*Owner);
 		std::shared_ptr<DerivedData::FRequestOwner> Shared;
 		DerivedData::ERequestPriority Priority = DerivedData::ERequestPriority::Normal;
 		{
 			std::lock_guard Lock(MaterialMutex);
 			// Cache lookup and joining observe the same handoff as completion.
-			if (auto Cached = FMaterialShaderMap::FindId(ShaderMap->ShaderMapId)) return Cached;
-			const auto Entry = CompilingPrograms.find(ShaderMap->ShaderMapId);
-			auto Existing = Entry == CompilingPrograms.end() ? FShaderMapPtr{} : Entry->second.lock();
+			if (auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId)) return {ECompileAction::UseRetained, std::move(Cached)};
+			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);
+			auto Existing = Entry == CompilingPrograms.end() ? FMaterialProgramCompileHandle{} : ActiveCompilations.at(Entry->second);
 			if (Existing && !Existing->BuildCancellation.IsCanceled()) {
-				ShaderMap->SingleFlight = true;
 				ProgramJoins.fetch_add(1);
+				Compilation->CompilingId = Existing->CompilingId;
 				Shared = Existing->BuildOwner;
 				static_cast<DerivedData::IRequestOwner&>(*Owner).Begin(static_cast<DerivedData::IRequest*>(*Shared));
-				static_cast<DerivedData::IRequestOwner&>(*Owner).End(static_cast<DerivedData::IRequest*>(*ShaderMap->BuildOwner));
+				static_cast<DerivedData::IRequestOwner&>(*Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner));
 				Priority = Owner->GetPriority();
-				Existing->CompileDependencies.push_back(ShaderMap);
+				Existing->CompileDependencies.push_back(Compilation);
 			}
-			else CompilingPrograms[ShaderMap->ShaderMapId] = ShaderMap;
+			else {
+				Compilation->CompilingId = NextCompilingId++;
+				ActiveCompilations.emplace(Compilation->CompilingId, Compilation);
+				CompilingPrograms.insert_or_assign(Compilation->ShaderMapId, Compilation->CompilingId);
+			}
 		}
 		if (Shared && Priority == DerivedData::ERequestPriority::High) Shared->SetPriority(Priority);
-		return {};
+		return {Shared ? ECompileAction::Joined : ECompileAction::Compile, {}};
 	}
 
-	auto FShaderCompilingManager::FinalizeCompilation(FShaderMapPtr ShaderMap,
+	auto FShaderCompilingManager::FinalizeCompilation(FMaterialProgramCompileHandle Compilation,
 		FMaterialBuildResult& Build,
-		std::vector<FShaderMapPtr>& Subscribers, std::function<void(FMaterialBuildResult)>& Completion) -> void
+		std::vector<FMaterialProgramCompileHandle>& Subscribers, std::function<void(FMaterialBuildResult)>& Completion) -> void
 	{
 		std::lock_guard StateLock(MaterialMutex);
-		std::lock_guard Lock(ShaderMap->Mutex);
-		if (ShaderMap->ResultReady) return;
-		ShaderMap->ResultReady = true;
-		Completion = std::move(ShaderMap->Completion);
-		Subscribers = std::move(ShaderMap->CompileDependencies);
+		std::lock_guard Lock(Compilation->Mutex);
+		if (Compilation->ResultReady) return;
+		Compilation->ResultReady = true;
+		Completion = std::move(Compilation->Completion);
+		Subscribers = std::move(Compilation->CompileDependencies);
 		// Publish before removing the in-flight identity, under the lookup lock.
 		if (Build && !Build.RetainedHit && !Build.SingleFlight) {
 			auto& Map = Build.Output.Resource.ShaderMap;
 			Build.Output.Resource = {.ShaderMap = FMaterialShaderMap::Register(Map)};
 		}
-		if (Build && ShaderMap->CanonicalIdentity.IsValid() && Build.Output.Diagnostics.empty())
-			RecordShaderMapRequest(ShaderMap->CanonicalIdentity, *Build.Output.Resource.ShaderMap, ShaderMap->Sources);
-		const auto Existing = CompilingPrograms.find(ShaderMap->ShaderMapId);
-		if (Existing != CompilingPrograms.end() && Existing->second.lock() == ShaderMap) CompilingPrograms.erase(Existing);
+		if (Build && Compilation->CanonicalIdentity.IsValid() && Build.Output.Diagnostics.empty())
+			RecordShaderMapRequest(Compilation->CanonicalIdentity, *Build.Output.Resource.ShaderMap, Compilation->Sources);
+		const auto Active = ActiveCompilations.find(Compilation->CompilingId);
+		if (Active != ActiveCompilations.end() && Active->second == Compilation) {
+			const auto Current = CompilingPrograms.find(Compilation->ShaderMapId);
+			if (Current != CompilingPrograms.end() && Current->second == Compilation->CompilingId)
+				CompilingPrograms.erase(Current);
+			ActiveCompilations.erase(Active);
+		}
 	}
 
-	auto FShaderCompilingManager::FindCompilingShaderMap(FShaderMapPtr Request) const -> FShaderMapPtr
+	auto FShaderCompilingManager::FindProducerLocked(FMaterialProgramCompileHandle Request) const -> FMaterialProgramCompileHandle
 	{
-		std::lock_guard Lock(MaterialMutex);
-		const auto Found = CompilingPrograms.find(Request->GetShaderMapId());
-		if (Found != CompilingPrograms.end()) {
-			auto Producer = Found->second.lock();
-			// A canceled producer can be replaced under the same identity. Only a
-			// current dependency may affect its replacement's work or priority.
-			if (Producer && (Producer == Request || std::ranges::contains(Producer->CompileDependencies, Request))) return Producer;
-		}
-		return Request;
+		const auto Found = ActiveCompilations.find(Request->CompilingId);
+		return Found == ActiveCompilations.end() ? Request : Found->second;
 	}
 
 	auto FShaderCompilingManager::PrioritizeCompilation(const FMaterialProgramCompileHandle& Handle) -> void
@@ -201,18 +214,19 @@ namespace Durin
 	{
 		if (!Handle) return;
 		Handle->Cancellation.Cancel();
-		auto ShaderMap = FindCompilingShaderMap(Handle);
+		FMaterialProgramCompileHandle Compilation;
 		{
 			// Joining and the last-subscriber cancellation share the same lock.
 			std::lock_guard Lock(MaterialMutex);
-			if (ShaderMap->BuildCancellation.IsCanceled()) return;
-			if (!ShaderMap->Cancellation.IsCanceled()) return;
-			for (const auto& Subscriber : ShaderMap->CompileDependencies)
+			Compilation = FindProducerLocked(Handle);
+			if (Compilation->BuildCancellation.IsCanceled()) return;
+			if (!Compilation->Cancellation.IsCanceled()) return;
+			for (const auto& Subscriber : Compilation->CompileDependencies)
 				if (!Subscriber->Cancellation.IsCanceled()) return;
-			ShaderMap->BuildCancellation.Cancel();
+			Compilation->BuildCancellation.Cancel();
 		}
 		std::shared_ptr<FShaderBuildHandle> Jobs;
-		{ std::lock_guard Lock(ShaderMap->Mutex); Jobs = ShaderMap->ShaderJobs; }
+		{ std::lock_guard Lock(Compilation->Mutex); Jobs = Compilation->ShaderJobs; }
 		// Withdraw queued shader jobs without waiting on a callback of this build owner.
 		if (Jobs) Jobs->RequestCancel();
 	}
@@ -226,7 +240,9 @@ namespace Durin
 	{
 		if (!Handle) return;
 		PrioritizeCompilation(Handle);
-		(void)PollBuildCancellation(FindCompilingShaderMap(Handle));
+		FMaterialProgramCompileHandle Producer;
+		{ std::lock_guard Lock(MaterialMutex); Producer = FindProducerLocked(Handle); }
+		(void)PollBuildCancellation(Producer);
 		std::shared_ptr<DerivedData::FRequestOwner> Owner;
 		{ std::lock_guard Lock(Handle->Mutex); Owner = Handle->Owner; }
 		if (Owner) Owner->Wait();
@@ -235,74 +251,70 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::CleanupFinishedShaderMaps() -> void
 	{
-		std::vector<FShaderMapPtr> Finished;
+		std::vector<FMaterialProgramCompileHandle> Finished;
 		{ std::lock_guard Lock(MaterialMutex); Finished = CompilingShaderMaps; }
-		std::erase_if(Finished, [this](const auto& ShaderMap) { return IsCompiling(ShaderMap); });
+		std::erase_if(Finished, [this](const auto& Compilation) { return IsCompiling(Compilation); });
 		// Destroy request owners outside the manager lock: destruction propagates cancellation.
 		std::vector<std::shared_ptr<DerivedData::FRequestOwner>> RetiredOwners;
 		std::lock_guard Lock(MaterialMutex);
-		for (const auto& ShaderMap : Finished) {
+		for (const auto& Compilation : Finished) {
 			// Complete missing callbacks atomically with cleanup; no separate scan or fanout.
-			const auto It = RequestedShaderMaps.find(ShaderMap->CanonicalIdentity);
-			if (!ShaderMap->CompilingMaterialDependencies.empty()) {
-				const bool Canceled = ShaderMap->Cancellation.IsCanceled();
-				for (const auto& Consumer : ShaderMap->CompilingMaterialDependencies)
+			const auto It = RequestedShaderMaps.find(Compilation->CanonicalIdentity);
+			if (!Compilation->CompilingMaterialDependencies.empty()) {
+				const bool Canceled = Compilation->Cancellation.IsCanceled();
+				for (const auto& Consumer : Compilation->CompilingMaterialDependencies)
 					MaterialResults.push_back(MakeMaterialResult(Consumer, {}, nullptr, Canceled));
-				(Canceled ? MaterialStatistics.CanceledRequests : MaterialStatistics.FailedRequests) += ShaderMap->CompilingMaterialDependencies.size();
-				ShaderMap->CompilingMaterialDependencies.clear();
-				if (It != RequestedShaderMaps.end() && It->second == ShaderMap) RequestedShaderMaps.erase(It);
+				(Canceled ? MaterialStatistics.CanceledRequests : MaterialStatistics.FailedRequests) += Compilation->CompilingMaterialDependencies.size();
+				Compilation->CompilingMaterialDependencies.clear();
+				if (It != RequestedShaderMaps.end() && It->second == Compilation) RequestedShaderMaps.erase(It);
 			}
-			std::lock_guard RecordLock(ShaderMap->Mutex);
-			ShaderMap->Input.reset(); ShaderMap->EncodedInput.reset(); ShaderMap->Translation.reset();
-			ShaderMap->ShaderJobs.reset();
-			ShaderMap->DiagnosticInput.reset();
-			RetiredOwners.push_back(std::move(ShaderMap->Owner));
-			RetiredOwners.push_back(std::move(ShaderMap->BuildOwner));
-			std::erase(CompilingShaderMaps, ShaderMap);
+			std::lock_guard RecordLock(Compilation->Mutex);
+			Compilation->Input.reset(); Compilation->EncodedInput.reset(); Compilation->Translation.reset();
+			Compilation->ShaderJobs.reset();
+			Compilation->DiagnosticInput.reset();
+			RetiredOwners.push_back(std::move(Compilation->Owner));
+			RetiredOwners.push_back(std::move(Compilation->BuildOwner));
+			std::erase(CompilingShaderMaps, Compilation);
 		}
 	}
 	auto FShaderCompilingManager::FinishMaterialCompilation() -> void
 	{
 		for (;;) {
-			std::vector<FShaderMapPtr> Records;
+			std::vector<FMaterialProgramCompileHandle> Records;
 			{
 				std::lock_guard Lock(MaterialMutex);
 				Records = CompilingShaderMaps;
 			}
 			if (Records.empty()) return;
-			for (const auto& ShaderMap : Records) {
-				FinishCompilation(ShaderMap);
+			for (const auto& Compilation : Records) {
+				FinishCompilation(Compilation);
 			}
 			// A completion callback may have submitted another compile while we waited.
 		}
 	}
 	auto FShaderCompilingManager::CancelMaterialCompilation() -> void
 	{
-		std::vector<FShaderMapPtr> Records;
+		std::vector<FMaterialProgramCompileHandle> Records;
 		{ std::lock_guard Lock(MaterialMutex); Records = CompilingShaderMaps; }
-		for (const auto& ShaderMap : Records) CancelCompilation(ShaderMap);
+		for (const auto& Compilation : Records) CancelCompilation(Compilation);
 	}
 
 	auto MaterialBuildPrivate::CompileMaterialInput(const MIR::FCompilerInput& Input) -> FMaterialBuildResult
 	{
 		FMaterialBuildResult Result;
 		auto& Manager = FShaderCompilingManager::Get();
-		auto Submitted = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {},
+		const auto Snapshot = std::make_shared<const MIR::FCompilerInput>(Input);
+		auto Submitted = Manager.Submit(Snapshot, {},
 			[&](FMaterialBuildResult Value) { Result = std::move(Value); });
-		if (!Submitted) return {.Output = FailedMaterial()};
-		Manager.FinishCompilation(Submitted);
+		if (!Submitted) return {.Output = FailedMaterial(Submitted.error())};
+		Manager.FinishCompilation(*Submitted);
+		BindRequestShaderMap(Result, *Snapshot);
 		return Result;
 	}
 #else
 	auto FShaderCompilingManager::Submit(std::shared_ptr<const MIR::FCompilerInput>, FMaterialProgramCompileOptions,
-		std::function<void(FMaterialBuildResult)>) -> FMaterialProgramCompileHandle
-	{ return {}; }
-	auto MaterialBuildPrivate::FMaterialCompilation::Compile(std::shared_ptr<const MIR::FCompilerInput>, FMaterialProgramCompileOptions,
-		std::function<void(FMaterialBuildResult)>) -> FMaterialProgramCompileHandle
-	{ return {}; }
-	auto MaterialBuildPrivate::FMaterialCompilation::Compile(const MIR::FCompilerInput&, FMaterialProgramCompileOptions,
-		std::function<void(FMaterialBuildResult)>) -> FMaterialProgramCompileHandle
-	{ return {}; }
+		std::function<void(FMaterialBuildResult)>, FMaterialProgramCompileHandle) -> std::expected<FMaterialProgramCompileHandle, std::string>
+	{ return std::unexpected("Authored material compilation requires an editor build."); }
 	auto FShaderCompilingManager::FinishCompilation(const FMaterialProgramCompileHandle&) -> void {}
 	auto FShaderCompilingManager::CancelCompilation(const FMaterialProgramCompileHandle&) -> void {}
 	auto FShaderCompilingManager::PrioritizeCompilation(const FMaterialProgramCompileHandle&) -> void {}
@@ -365,95 +377,107 @@ namespace Durin
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
 	}
-	auto MaterialBuildPrivate::FMaterialCompilation::Start(std::shared_ptr<FMaterialCompilation> ShaderMap) -> void
+	auto MaterialBuildPrivate::FMaterialCompilation::Start(std::shared_ptr<FMaterialCompilation> Compilation) -> void
 	{
-		if (ShaderMap->CanonicalIdentity.IsValid()) {
-			const auto Id = FindShaderMapIdForRequest(ShaderMap->CanonicalIdentity, *ShaderMap->Input, ShaderMap->Sources);
-			if (Id.IsValid()) {
-				if (auto Map = FMaterialShaderMap::FindId(Id)) {
-					{ std::lock_guard Lock(ShaderMap->Mutex); ShaderMap->ShaderMapId = Id; }
-					return CompleteCompilation(ShaderMap, {.Output = {.Resource = {.ShaderMap = std::move(Map)},
-						.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
-				}
-				ShaderMap->Sources.clear();
+		if (Compilation->CanonicalIdentity.IsValid()) {
+			if (auto Map = FindRetainedShaderMapForRequest(Compilation->CanonicalIdentity, *Compilation->Input, Compilation->Sources)) {
+				{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Map->ShaderMapId; }
+				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Map)},
+					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
 		}
-		const auto& Input = ShaderMap->Input;
-		if (ShaderMap->bReusePreviousTranslation)
-			return ProcessTranslation(ShaderMap, RebindMaterialTranslation(*ShaderMap->PreviousShaderMap, *Input, ShaderMap->Selection));
-		MaterialBuildPrivate::SubmitTranslation(Input, *ShaderMap->BuildOwner,
-			[ShaderMap](FMaterialTranslatedProgram Product) {
-				try { ProcessTranslation(ShaderMap, std::move(Product)); }
-				catch (...) { CompleteCompilation(ShaderMap, {.Output = FailedMaterial("Material compile admission was rejected.")}); }
-			}, ShaderMap->EncodedInput, ShaderMap->Selection);
+		const auto& Input = Compilation->Input;
+		if (Compilation->bReusePreviousTranslation)
+			return ProcessTranslation(Compilation, RebindMaterialTranslation(*Compilation->PreviousShaderMap, *Input, Compilation->Selection));
+		MaterialBuildPrivate::SubmitTranslation(Input, *Compilation->BuildOwner,
+			[Compilation](FMaterialTranslatedProgram Product) {
+				try { ProcessTranslation(Compilation, std::move(Product)); }
+				catch (...) { CompleteCompilation(Compilation, {.Output = FailedMaterial("Material compile admission was rejected.")}); }
+			}, Compilation->EncodedInput, Compilation->Selection);
 	}
-	auto MaterialBuildPrivate::FMaterialCompilation::ProcessTranslation(std::shared_ptr<FMaterialCompilation> ShaderMap, FMaterialTranslatedProgram Translation) -> void
+	auto MaterialBuildPrivate::FMaterialCompilation::ProcessTranslation(std::shared_ptr<FMaterialCompilation> Compilation, FMaterialTranslatedProgram Translation) -> void
 	{
-		if (FShaderCompilingManager::PollBuildCancellation(ShaderMap)) return CompleteCompilation(ShaderMap, {.Output = FMaterialCompilerResult{.Status = EMaterialProgramStatus::Canceled}});
-		ShaderMap->Sources = std::move(Translation.Sources);
-		if (!Translation) return CompleteCompilation(ShaderMap, {.Output = FinalizeMaterialShaderMap(std::move(Translation), {})});
-		{ std::lock_guard Lock(ShaderMap->Mutex); ShaderMap->ShaderMapId = Translation.Identity; }
-		if (auto Map = FShaderCompilingManager::Get().FindOrAddCompilingShaderMap(ShaderMap))
-			return CompleteCompilation(ShaderMap, {.Output = {.Resource = {.ShaderMap = std::move(Map)}, .Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
-		if (ShaderMap->SingleFlight) return;
-		ShaderMap->Translation = std::make_unique<FMaterialTranslatedProgram>(std::move(Translation));
-		ShaderMap->CompilationBegin = std::chrono::steady_clock::now();
-		FShaderCompilingManager::SubmitCompileJobs(ShaderMap);
+		if (FShaderCompilingManager::PollBuildCancellation(Compilation)) return CompleteCompilation(Compilation, {.Output = FMaterialCompilerResult{.Status = EMaterialProgramStatus::Canceled}});
+		Compilation->Sources = std::move(Translation.Sources);
+		if (!Translation) return CompleteCompilation(Compilation, {.Output = FinalizeMaterialShaderMap(std::move(Translation), {})});
+		{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Translation.Identity; }
+		auto Admission = FShaderCompilingManager::Get().AdmitTranslatedProgram(Compilation);
+		using EAction = FShaderCompilingManager::ECompileAction;
+		switch (Admission.Action)
+		{
+		case EAction::UseRetained:
+			return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Admission.Retained)},
+				.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
+		case EAction::Joined:
+			return;
+		case EAction::Compile:
+			break;
+		}
+		Compilation->Translation = std::make_unique<FMaterialTranslatedProgram>(std::move(Translation));
+		Compilation->CompilationBegin = std::chrono::steady_clock::now();
+		FShaderCompilingManager::SubmitCompileJobs(Compilation);
 	}
 
-	auto MaterialBuildPrivate::FMaterialCompilation::CompleteCompilation(std::shared_ptr<FMaterialCompilation> ShaderMap, FMaterialBuildResult Build) -> void
+	static auto RemapSubscriberDiagnostics(FMaterialCompilerResult& Output, const FMaterialCompilation& Producer,
+		const FMaterialCompilation& Subscriber) -> void
 	{
-		DerivedData::FRequestBarrier DeliveryBarrier(*ShaderMap->Owner);
+		for (auto& Diagnostic : Output.Diagnostics) {
+			const auto Origin = std::ranges::find_if(Producer.Sources, [&](const auto& Location) {
+				return MatchesDiagnosticOrigin(Location.Source, Diagnostic);
+			});
+			if (Origin == Producer.Sources.end()) continue;
+			const auto ByValue = [](const auto& Location) { return Location.Source.ExpressionIndex; };
+			const auto Candidates = std::ranges::equal_range(Subscriber.Sources, Origin->Source.ExpressionIndex, {}, ByValue);
+			if (Candidates.empty()) continue;
+			// Equal captured inputs share source ordinals, even when several calls
+			// normalize to one value. Other graph shapes may share only the value.
+			auto Location = Candidates.begin();
+			if (Producer.EncodedInput && Subscriber.EncodedInput
+				&& Producer.EncodedInput->Identity == Subscriber.EncodedInput->Identity)
+			{
+				const auto Same = std::ranges::find(Candidates, Origin->Ordinal, &FMaterialTranslationSource::Ordinal);
+				if (Same != Candidates.end()) Location = Same;
+			}
+			else if (const auto Same = std::ranges::find_if(Candidates, [&](const auto& Candidate) {
+				return MatchesDiagnosticOrigin(Candidate.Source, Diagnostic);
+			}); Same != Candidates.end()) Location = Same;
+			const auto& Source = Location->Source;
+			Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;
+			Diagnostic.FunctionAssetPath = Source.FunctionAssetPath; Diagnostic.CallPath = Source.CallPath;
+		}
+	}
+
+	auto MaterialBuildPrivate::FMaterialCompilation::CompleteCompilation(std::shared_ptr<FMaterialCompilation> Compilation, FMaterialBuildResult Build) -> void
+	{
+		DerivedData::FRequestBarrier DeliveryBarrier(*Compilation->Owner);
 		std::function<void(MaterialBuildPrivate::FMaterialBuildResult)> Callback;
 		std::vector<std::shared_ptr<FMaterialCompilation>> Subscribers;
-		const auto Quality = ShaderMap->Input->Environment.Quality;
-		FShaderCompilingManager::Get().FinalizeCompilation(ShaderMap, Build, Subscribers, Callback);
+		const auto Quality = Compilation->Input->Environment.Quality;
+		FShaderCompilingManager::Get().FinalizeCompilation(Compilation, Build, Subscribers, Callback);
 		if (!Callback) return;
 		std::function<void(EMaterialQualityLevel, bool)> Hook;
 		{ std::lock_guard Lock(CompletionHookMutex); Hook = CompletionHook; }
 		for (const auto& Subscriber : Subscribers) {
 			auto Output = Build.Output;
-			for (auto& Diagnostic : Output.Diagnostics) {
-				const auto Origin = std::ranges::find_if(ShaderMap->Sources, [&](const auto& Location) {
-					return MatchesDiagnosticOrigin(Location.Source, Diagnostic);
-				});
-				if (Origin == ShaderMap->Sources.end()) continue;
-				const auto ByValue = [](const auto& Location) { return Location.Source.ExpressionIndex; };
-				const auto Candidates = std::ranges::equal_range(Subscriber->Sources, Origin->Source.ExpressionIndex, {}, ByValue);
-				if (Candidates.empty()) continue;
-				// Equal captured inputs share source ordinals, even when several calls
-				// normalize to one value. Other graph shapes may share only the value.
-				auto Location = Candidates.begin();
-				if (ShaderMap->EncodedInput && Subscriber->EncodedInput
-					&& ShaderMap->EncodedInput->Identity == Subscriber->EncodedInput->Identity)
-				{
-					const auto Same = std::ranges::find(Candidates, Origin->Ordinal, &FMaterialTranslationSource::Ordinal);
-					if (Same != Candidates.end()) Location = Same;
-				}
-				else if (const auto Same = std::ranges::find_if(Candidates, [&](const auto& Candidate) {
-					return MatchesDiagnosticOrigin(Candidate.Source, Diagnostic);
-				}); Same != Candidates.end()) Location = Same;
-				const auto& Source = Location->Source;
-				Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;
-				Diagnostic.FunctionAssetPath = Source.FunctionAssetPath; Diagnostic.CallPath = Source.CallPath;
-			}
+			RemapSubscriberDiagnostics(Output, *Compilation, *Subscriber);
 			// Transfer from the shared producer to this subscriber's own completion task.
-			static_cast<DerivedData::IRequestOwner&>(*Subscriber->Owner).End(static_cast<DerivedData::IRequest*>(*ShaderMap->BuildOwner), [&] {
+			static_cast<DerivedData::IRequestOwner&>(*Subscriber->Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner), [&] {
 				Subscriber->Owner->LaunchTask("MaterialCompletion", [Subscriber, Output = std::move(Output)]() mutable {
 					CompleteCompilation(Subscriber, {.Output = std::move(Output), .SingleFlight = true});
 				});
 			});
 		}
-		auto Deliver = [ShaderMap, Build = std::move(Build), Callback = std::move(Callback), Hook = std::move(Hook), Quality]() mutable {
+		const bool Joined = Build.SingleFlight;
+		auto Deliver = [Compilation, Build = std::move(Build), Callback = std::move(Callback), Hook = std::move(Hook), Quality]() mutable {
 			if (Hook) Hook(Quality, true);
-			if (FShaderCompilingManager::PollCancellation(ShaderMap)) { Build.Output = CanceledMaterial(); Build.RetainedHit = false; }
-			Build.Sources = std::move(ShaderMap->Sources);
+			if (FShaderCompilingManager::PollCancellation(Compilation)) { Build.Output = CanceledMaterial(); Build.RetainedHit = false; }
+			Build.Sources = std::move(Compilation->Sources);
 			Callback(std::move(Build));
 			if (Hook) Hook(Quality, false);
 		};
-		if (ShaderMap->SingleFlight) Deliver();
-		else static_cast<DerivedData::IRequestOwner&>(*ShaderMap->Owner).End(static_cast<DerivedData::IRequest*>(*ShaderMap->BuildOwner), [&] {
-			ShaderMap->Owner->LaunchTask("MaterialCompletion", std::move(Deliver));
+		if (Joined) Deliver();
+		else static_cast<DerivedData::IRequestOwner&>(*Compilation->Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner), [&] {
+			Compilation->Owner->LaunchTask("MaterialCompletion", std::move(Deliver));
 		});
 	}
 

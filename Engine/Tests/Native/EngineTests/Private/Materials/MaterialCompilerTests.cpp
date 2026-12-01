@@ -15,6 +15,7 @@
 #include "BuildCacheRecordPrivate.h"
 #include "CacheDispatchPrivate.h"
 #include "Shader/ShaderCompilingManager.h"
+#include "Materials/MaterialCompilation.h"
 #include "MetalShaderFormat.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -33,6 +34,19 @@
 #include "Components/StaticMeshComponent.h"
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderBuildTestSupport.h"
+
+namespace Durin
+{
+	// Ownership tests inspect source remapping and cache flags before per-resource binding.
+	struct FMaterialCompileTestAccess
+	{
+		static auto Submit(std::shared_ptr<const MIR::FCompilerInput> Input, MaterialBuildPrivate::FMaterialProgramCompileOptions Options,
+			std::function<void(MaterialBuildPrivate::FMaterialBuildResult)> Completion)
+		{
+			return FShaderCompilingManager::Get().Submit(std::move(Input), std::move(Options), std::move(Completion)).value();
+		}
+	};
+}
 
 namespace
 {
@@ -920,12 +934,12 @@ TEST(FMaterialTranslationTests, MaterialCacheWaitReleasesTheOnlyAvailableWorker)
 	if (Count > 1) ASSERT_TRUE(Held.WaitFor(5));
 	auto Input = std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput());
 	auto& Manager = FShaderCompilingManager::Get(); std::atomic_uint32_t Completed = 0;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { EXPECT_TRUE(Result); ++Completed; });
+	auto Compile = Manager.CompileMaterial(Input, {}, [&](FMaterialCompilerResult Result) { EXPECT_TRUE(Result); ++Completed; });
 	ASSERT_TRUE(Compile);
 	ASSERT_TRUE(Cache->Entered.WaitFor(5));
 	FThreadEvent Progress; auto Unrelated = Tasks::LaunchTask("UnrelatedMaterialProgress", [&] { Progress.Trigger(); });
 	ASSERT_TRUE(Progress.WaitFor(5));
-	Cache->Release.Trigger(); Manager.FinishCompilation(Compile); EXPECT_FALSE(Manager.IsCompiling(Compile)); EXPECT_EQ(Completed, 1u);
+	Cache->Release.Trigger(); Manager.FinishCompilation(*Compile); EXPECT_FALSE(Manager.IsCompiling(*Compile)); EXPECT_EQ(Completed, 1u);
 }
 
 TEST(FMaterialTranslationTests, RejectedHitsRebuildOnceAndStoreFailureKeepsLocalProduct)
@@ -1036,8 +1050,8 @@ TEST(FMaterialTranslationTests, QueuedRequestsExceedFormerAdmissionLimitAndDrain
 	} Restore{Cache, Handles, Cancellation};
 	std::atomic_uint32_t Completions = 0;
 	for (uint32 Index = 0; Index < 40; ++Index) {
-		auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Captured, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [&](auto) { ++Completions; });
-		ASSERT_TRUE(Compile); Handles.push_back(std::move(Compile));
+		auto Compile = Manager.CompileMaterial(Captured, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [&](auto) { ++Completions; });
+		ASSERT_TRUE(Compile); Handles.push_back(std::move(*Compile));
 	}
 	ASSERT_TRUE(Cache->Entered.WaitFor(5));
 	Cancellation.Cancel(); Cache->Release.Trigger();
@@ -1045,10 +1059,10 @@ TEST(FMaterialTranslationTests, QueuedRequestsExceedFormerAdmissionLimitAndDrain
 	for (const auto& Handle : Handles) Manager.FinishCompilation(Handle);
 	EXPECT_EQ(Completions, 40u); Handles.clear();
 	{
-		auto Recovered = MaterialBuildPrivate::FMaterialCompilation::Compile(Captured, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [](auto Result) {
-			EXPECT_EQ(Result.Output.Status, EMaterialProgramStatus::Canceled);
+		auto Recovered = Manager.CompileMaterial(Captured, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [](auto Result) {
+			EXPECT_EQ(Result.Status, EMaterialProgramStatus::Canceled);
 		});
-		ASSERT_TRUE(Recovered); Manager.FinishCompilation(Recovered);
+		ASSERT_TRUE(Recovered); Manager.FinishCompilation(*Recovered);
 	}
 	auto Input = MakeSyntheticMaterialCompilerInput(); Input.IR.Nodes.reserve(TranslationInputBytes / sizeof(MIR::FNode) + 1);
 	const auto Before = GetTranslationStats();
@@ -1078,10 +1092,10 @@ TEST(FMaterialTranslationTests, CancellationDuringCacheIOCompletesAndRetiresWith
 	SetTranslationServiceForTests(Service);
 	struct FRestore { std::shared_ptr<FGate> Cache; ~FRestore() { Cache->Release.Trigger(); SetTranslationServiceForTests({}); } } Restore{Cache};
 	auto& Manager = FShaderCompilingManager::Get(); std::atomic_uint32_t Calls = 0;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput()), {}, [&](auto Result) { EXPECT_FALSE(Result); EXPECT_TRUE(Result.Output.Diagnostics.empty()); EXPECT_EQ(Result.Output.Status, EMaterialProgramStatus::Canceled); ++Calls; });
+	auto Compile = Manager.CompileMaterial(std::make_shared<const MIR::FCompilerInput>(MakeSyntheticMaterialCompilerInput()), {}, [&](auto Result) { EXPECT_FALSE(Result); EXPECT_TRUE(Result.Diagnostics.empty()); EXPECT_EQ(Result.Status, EMaterialProgramStatus::Canceled); ++Calls; });
 	ASSERT_TRUE(Compile);
-	ASSERT_TRUE(Cache->Entered.WaitFor(5)); const auto Begin = std::chrono::steady_clock::now(); Manager.CancelCompilation(Compile);
-	Cache->Release.Trigger(); Manager.FinishCompilation(Compile); EXPECT_FALSE(Manager.IsCompiling(Compile)); EXPECT_EQ(Calls, 1u);
+	ASSERT_TRUE(Cache->Entered.WaitFor(5)); const auto Begin = std::chrono::steady_clock::now(); Manager.CancelCompilation(*Compile);
+	Cache->Release.Trigger(); Manager.FinishCompilation(*Compile); EXPECT_FALSE(Manager.IsCompiling(*Compile)); EXPECT_EQ(Calls, 1u);
 	RecordProperty("CacheCancelRetirementMicroseconds", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count());
 }
 
@@ -1117,27 +1131,23 @@ TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersReuseTheSameSha
 	auto Input = std::make_shared<MIR::FCompilerInput>();
 	Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
-	const auto Build = [&]() {
-		FMaterialBuildResult Result;
-		auto& Manager = FShaderCompilingManager::Get();
-		auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); });
-		if (Compile) Manager.FinishCompilation(Compile);
-		return Result;
-	};
-	const auto First = Build();
+	FMaterialCompilerResult First;
+	auto& Manager = FShaderCompilingManager::Get();
+	auto Submitted = Manager.CompileMaterial(Input, {}, [&](FMaterialCompilerResult Result) { First = std::move(Result); });
+	ASSERT_TRUE(Submitted);
+	Manager.FinishCompilation(*Submitted);
 	ASSERT_TRUE(First);
-	EXPECT_FALSE(First.RetainedHit);
 	const auto Warm = CompileMaterialInput(*Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
-	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
-	EXPECT_EQ(FMaterialShaderMap::FindId(First.Output.GetShaderMap().ShaderMapId), First.Output.Resource.ShaderMap);
+	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Resource.ShaderMap);
+	EXPECT_EQ(FMaterialShaderMap::FindId(First.GetShaderMap().ShaderMapId), First.Resource.ShaderMap);
 	auto LowInput = *Input; LowInput.Environment.Quality = EMaterialQualityLevel::Low;
 	const auto Low = CompileMaterialInput(LowInput);
 	ASSERT_TRUE(Low); EXPECT_TRUE(Low.RetainedHit);
-	EXPECT_EQ(Low.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
+	EXPECT_EQ(Low.Output.Resource.ShaderMap, First.Resource.ShaderMap);
 	EXPECT_EQ(Low.Output.Resource.Quality, EMaterialQualityLevel::Low);
-	EXPECT_EQ(First.Output.Resource.Quality, Input->Environment.Quality);
+	EXPECT_EQ(First.Resource.Quality, Input->Environment.Quality);
 
 }
 
@@ -1208,9 +1218,9 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 		const auto Before = GetMaterialProgramCompileStatsForTests();
 		std::array<FMaterialBuildResult, 2> Results;
 		std::array<std::atomic_uint32_t, 2> Calls{};
-		auto First = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.IsCancellationRequested = [&] { return Observe && Cancellation[0].IsCanceled(); }}, [&](auto Result) { Results[0] = std::move(Result); ++Calls[0]; });
+		auto First = FMaterialCompileTestAccess::Submit(Input, {.IsCancellationRequested = [&] { return Observe && Cancellation[0].IsCanceled(); }}, [&](auto Result) { Results[0] = std::move(Result); ++Calls[0]; });
 		ASSERT_TRUE(First); ASSERT_TRUE(Cache->FirstEntered.WaitFor(10)); ASSERT_TRUE(Cache->SecondEntered.WaitFor(10));
-		auto Second = MaterialBuildPrivate::FMaterialCompilation::Compile(Other, {.IsCancellationRequested = [&] { return Observe && Cancellation[1].IsCanceled(); }}, [&](auto Result) { Results[1] = std::move(Result); ++Calls[1]; });
+		auto Second = FMaterialCompileTestAccess::Submit(Other, {.IsCancellationRequested = [&] { return Observe && Cancellation[1].IsCanceled(); }}, [&](auto Result) { Results[1] = std::move(Result); ++Calls[1]; });
 		ASSERT_TRUE(Second);
 		std::shared_ptr<DerivedData::FRequestOwner> FirstOwner, FirstBuildOwner, SecondOwner;
 		{ std::lock_guard Lock((First)->Mutex); FirstOwner = (First)->Owner; FirstBuildOwner = (First)->BuildOwner; }
@@ -1244,6 +1254,8 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 			EXPECT_EQ(Cache->Stores.load(), GetDefaultMaterialShaderEntries().size());
 		}
 		Cache->FirstRelease.Trigger(); Manager.FinishCompilation(Second); Manager.FinishCompilation(First);
+		EXPECT_NE(First->CompilingId, 0u);
+		EXPECT_EQ(Second->CompilingId, First->CompilingId);
 		for (size_t Index = 0; Index < Results.size(); ++Index) {
 			EXPECT_EQ(Calls[Index], 1u);
 			if (Canceled == 2 || static_cast<int>(Index) == Canceled) { EXPECT_EQ(Results[Index].Output.Status, EMaterialProgramStatus::Canceled); continue; }
@@ -1279,13 +1291,13 @@ TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublication
 	Dependency->ContentHash = FXxHash128::HashBuffer("MaterialParallelFailure");
 	auto& Manager = FShaderCompilingManager::Get();
 	std::atomic_uint32_t Calls = 0;
-	FMaterialBuildResult Result;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
-	ASSERT_TRUE(Compile); Manager.FinishCompilation(Compile);
-	EXPECT_FALSE(Manager.IsCompiling(Compile)); EXPECT_EQ(Calls, 1u);
+	FMaterialCompilerResult Result;
+	auto Compile = Manager.CompileMaterial(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
+	ASSERT_TRUE(Compile); Manager.FinishCompilation(*Compile);
+	EXPECT_FALSE(Manager.IsCompiling(*Compile)); EXPECT_EQ(Calls, 1u);
 	ASSERT_FALSE(Result);
-	ASSERT_FALSE(Result.Output.Diagnostics.empty());
-	EXPECT_TRUE(Result.Output.GetShaderMap().CompiledShaders.empty());
+	ASSERT_FALSE(Result.Diagnostics.empty());
+	EXPECT_TRUE(Result.GetShaderMap().CompiledShaders.empty());
 }
 
 TEST(FMaterialProgramOwnershipTests, SuccessfulSubmissionSupportsInlineShaderCallbacks)
@@ -1301,12 +1313,12 @@ TEST(FMaterialProgramOwnershipTests, SuccessfulSubmissionSupportsInlineShaderCal
 	struct FRestore { ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); FMaterialShaderMap::ClearCache(); } } Restore;
 	auto& Manager = FShaderCompilingManager::Get();
 	std::atomic_uint32_t Calls = 0;
-	FMaterialBuildResult Result;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
+	FMaterialCompilerResult Result;
+	auto Compile = Manager.CompileMaterial(Input, {}, [&](auto Value) { Result = std::move(Value); ++Calls; });
 	ASSERT_TRUE(Compile);
 	if (Inline) EXPECT_EQ(Calls, 1u);
-	Manager.FinishCompilation(Compile); EXPECT_EQ(Calls, 1u);
-	ASSERT_TRUE(Result); EXPECT_EQ(Result.Output.GetShaderMap().CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	Manager.FinishCompilation(*Compile); EXPECT_EQ(Calls, 1u);
+	ASSERT_TRUE(Result); EXPECT_EQ(Result.GetShaderMap().CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
 	RecordProperty("InlineExecution", Inline ? 1 : 0);
 }
 
@@ -1325,10 +1337,10 @@ TEST(FMaterialProgramOwnershipTests, CacheHandoffAllowsLookupBeforeDeliveryRetir
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get();
 	FMaterialBuildResult First, Second;
-	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { First = std::move(Result); });
+	auto Producer = FMaterialCompileTestAccess::Submit(Input, {}, [&](auto Result) { First = std::move(Result); });
 	ASSERT_TRUE(Producer); ASSERT_TRUE(Ready.WaitFor(10));
 	const auto Before = GetShaderBuildStats();
-	auto Lookup = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { Second = std::move(Result); });
+	auto Lookup = FMaterialCompileTestAccess::Submit(Input, {}, [&](auto Result) { Second = std::move(Result); });
 	ASSERT_TRUE(Lookup); Manager.FinishCompilation(Lookup);
 	ASSERT_TRUE(Second); EXPECT_TRUE(Second.RetainedHit);
 	EXPECT_TRUE(Manager.IsCompiling(Producer));
@@ -1356,21 +1368,21 @@ TEST(FMaterialProgramOwnershipTests, StableOwnersDoNotJoinOtherSubscriberCallbac
 	auto Input = std::make_shared<MIR::FCompilerInput>(); Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get(); const auto Before = GetMaterialProgramCompileStatsForTests();
-	auto First = FMaterialCompilation::Compile(Input, {}, [](auto Result) { EXPECT_TRUE(Result); });
+	auto First = Manager.CompileMaterial(Input, {}, [](auto Result) { EXPECT_TRUE(Result); });
 	ASSERT_TRUE(First); ASSERT_TRUE(Cache->Entered.WaitFor(10));
-	auto Second = FMaterialCompilation::Compile(Input, {}, [&](auto Result) {
-		EXPECT_TRUE(Result); Manager.FinishCompilation(First);
+	auto Second = Manager.CompileMaterial(Input, {}, [&](auto Result) {
+		EXPECT_TRUE(Result); Manager.FinishCompilation(*First);
 		PeerEntered.Trigger(); EXPECT_TRUE(PeerRelease.WaitFor(10));
 	});
 	ASSERT_TRUE(Second);
-	auto FirstOwner = (First)->Owner; auto SecondOwner = (Second)->Owner;
+	auto FirstOwner = (*First)->Owner; auto SecondOwner = (*Second)->Owner;
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while (GetMaterialProgramCompileStatsForTests().Joins == Before.Joins && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 	ASSERT_EQ(GetMaterialProgramCompileStatsForTests().Joins, Before.Joins + 1);
-	EXPECT_EQ((First)->Owner, FirstOwner); EXPECT_EQ((Second)->Owner, SecondOwner); EXPECT_NE(FirstOwner, SecondOwner);
+	EXPECT_EQ((*First)->Owner, FirstOwner); EXPECT_EQ((*Second)->Owner, SecondOwner); EXPECT_NE(FirstOwner, SecondOwner);
 	Cache->Release.Trigger(); ASSERT_TRUE(PeerEntered.WaitFor(10));
-	Manager.FinishCompilation(First); EXPECT_TRUE(FirstOwner->Poll()); EXPECT_TRUE(Manager.IsCompiling(Second));
-	PeerRelease.Trigger(); Manager.FinishCompilation(Second);
+	Manager.FinishCompilation(*First); EXPECT_TRUE(FirstOwner->Poll()); EXPECT_TRUE(Manager.IsCompiling(*Second));
+	PeerRelease.Trigger(); Manager.FinishCompilation(*Second);
 }
 
 TEST(FMaterialProgramOwnershipTests, CacheRetainsShaderMapWithoutRetainingRequestResult)
@@ -1403,7 +1415,7 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapOwnsCompiledContentAndCachedMapsDo
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto& Manager = FShaderCompilingManager::Get();
 	FMaterialBuildResult First;
-	auto Producer = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { First = std::move(Result); });
+	auto Producer = FMaterialCompileTestAccess::Submit(Input, {}, [&](auto Result) { First = std::move(Result); });
 	ASSERT_TRUE(Producer); Manager.FinishCompilation(Producer);
 	ASSERT_TRUE(First);
 	EXPECT_EQ((Producer)->GetShaderMapId(), First.Output.GetShaderMap().ShaderMapId);
@@ -1412,10 +1424,11 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapOwnsCompiledContentAndCachedMapsDo
 	std::vector<FMaterialProgramCompileHandle> Kept{Producer};
 	for (uint32 Index = 0; Index < 40; ++Index) {
 		FMaterialBuildResult Next;
-		auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {}, [&](auto Result) { Next = std::move(Result); });
+		auto Compile = FMaterialCompileTestAccess::Submit(Input, {}, [&](auto Result) { Next = std::move(Result); });
 		ASSERT_TRUE(Compile) << Index;
 		Manager.FinishCompilation(Compile);
 		ASSERT_TRUE(Next); EXPECT_TRUE(Next.RetainedHit);
+		EXPECT_EQ(Compile->CompilingId, 0u);
 		EXPECT_EQ(Next.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
 		EXPECT_NE(Compile, Producer);
 		Kept.push_back(Compile);
@@ -1438,15 +1451,17 @@ TEST(FMaterialProgramOwnershipTests, CancellationBeforeSubmissionRemainsLatchedA
 	EXPECT_TRUE(Cancellation.IsCanceled());
 	const auto Before = GetTranslationStats();
 	std::atomic_uint32_t Calls = 0;
-	auto Request = std::make_shared<FMaterialCompilation>();
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }, .Request = Request}, [&](auto Result) {
+	auto Compile = FMaterialCompileTestAccess::Submit(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [&](auto Result) {
 		EXPECT_EQ(Result.Output.Status, EMaterialProgramStatus::Canceled);
 		EXPECT_FALSE(Result.RetainedHit);
-		EXPECT_FALSE(Request->Owner->IsCanceled());
-		EXPECT_FALSE(Request->BuildOwner->IsCanceled());
 		++Calls;
 	});
-	ASSERT_TRUE(Compile); Manager.FinishCompilation(Compile);
+	ASSERT_TRUE(Compile);
+	const auto Owner = Compile->Owner;
+	const auto BuildOwner = Compile->BuildOwner;
+	Manager.FinishCompilation(Compile);
+	EXPECT_FALSE(Owner->IsCanceled());
+	EXPECT_FALSE(BuildOwner->IsCanceled());
 	EXPECT_FALSE(Manager.IsCompiling(Compile));
 	EXPECT_TRUE(Cancellation.IsCanceled());
 	EXPECT_EQ(Calls, 1u);
@@ -1462,22 +1477,22 @@ TEST(FMaterialProgramOwnershipTests, FinishAllCompilationDrainsCallbackSubmissio
 	auto& Manager = FShaderCompilingManager::Get();
 	Tasks::FCancellationToken Cancellation; Cancellation.Cancel();
 	std::atomic_uint32_t Calls = 0;
-	std::function<void(FMaterialBuildResult)> Completion;
+	std::function<void(FMaterialCompilerResult)> Completion;
 	Completion = [&](auto Result) {
-		EXPECT_EQ(Result.Output.Status, EMaterialProgramStatus::Canceled);
+		EXPECT_EQ(Result.Status, EMaterialProgramStatus::Canceled);
 		if (Calls.fetch_add(1) + 1 < 8) {
-			auto Followup = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, Completion);
+			auto Followup = Manager.CompileMaterial(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, Completion);
 			EXPECT_TRUE(Followup);
 		}
 	};
-	auto First = MaterialBuildPrivate::FMaterialCompilation::Compile(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, Completion);
+	auto First = Manager.CompileMaterial(Input, {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, Completion);
 	ASSERT_TRUE(First);
 	Manager.FinishAllCompilation();
 	const auto CallsAtReturn = Calls.load();
 	// Keep callback captures alive even if a broken finish only drains one generation.
 	for (uint32 Index = 0; Index < 8; ++Index) Manager.FinishAllCompilation();
 	EXPECT_EQ(CallsAtReturn, 8u);
-	EXPECT_FALSE(Manager.IsCompiling(First));
+	EXPECT_FALSE(Manager.IsCompiling(*First));
 }
 
 TEST(FMaterialProgramOwnershipTests, CanceledSubmissionSupportsInlineAndTaskExecution)
@@ -1489,14 +1504,14 @@ TEST(FMaterialProgramOwnershipTests, CanceledSubmissionSupportsInlineAndTaskExec
 	auto& Manager = FShaderCompilingManager::Get();
 	Tasks::FCancellationToken Cancellation; Cancellation.Cancel();
 	std::atomic_uint32_t Calls = 0;
-	auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(std::make_shared<const MIR::FCompilerInput>(), {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [&](auto Result) {
-		EXPECT_EQ(Result.Output.Status, EMaterialProgramStatus::Canceled); ++Calls;
+	auto Compile = Manager.CompileMaterial(std::make_shared<const MIR::FCompilerInput>(), {.IsCancellationRequested = [&Cancellation] { return Cancellation.IsCanceled(); }}, [&](auto Result) {
+		EXPECT_EQ(Result.Status, EMaterialProgramStatus::Canceled); ++Calls;
 	});
 	ASSERT_TRUE(Compile);
 	if (Inline) EXPECT_EQ(Calls, 1u);
-	Manager.FinishCompilation(Compile);
+	Manager.FinishCompilation(*Compile);
 	EXPECT_EQ(Calls, 1u);
-	EXPECT_FALSE(Manager.IsCompiling(Compile));
+	EXPECT_FALSE(Manager.IsCompiling(*Compile));
 	RecordProperty("InlineExecution", Inline ? 1 : 0);
 }
 

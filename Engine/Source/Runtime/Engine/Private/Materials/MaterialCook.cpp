@@ -2,6 +2,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialPreparationQueue.h"
+#include "Threading/TaskRuntime.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialTranslationCodec.h"
 #include "DObject/ObjectKey.h"
@@ -89,7 +90,6 @@ namespace Durin
 				if (Preparation.CheckCancellation() || Work->Failed.load()) Work->Cancel();
 				for (const auto& Compile : Work->Compiles)
 					if (FShaderCompilingManager::Get().IsCompiling(Compile)) return false;
-				for (const auto& Compile : Work->Compiles) FShaderCompilingManager::Get().FinishCompilation(Compile);
 				if (Preparation.CheckCancellation()) return true;
 				if (Work->Failed.load()) { Preparation.Result = {EObjectCookError::Preparation, Work->Failure}; return true; }
 				std::vector<const FMaterialProgram*> Programs;
@@ -106,22 +106,21 @@ namespace Durin
 				return true;
 			};
 			for (size_t Index = 0; Index < Inputs.size(); ++Index) {
-				auto Submitted = MaterialBuildPrivate::FMaterialCompilation::Compile(Inputs[Index].Graph,
+				auto Submitted = FShaderCompilingManager::Get().CompileMaterial(Inputs[Index].Graph,
 					{.IsCancellationRequested = [Weak = std::weak_ptr(Work)] { auto Owner = Weak.lock(); return !Owner || Owner->Cancellation.IsCanceled(); }, .Selection = Inputs[Index].Selection},
-					[Work, Index](MaterialBuildPrivate::FMaterialBuildResult Build) {
-						const auto& Result = Build.Output;
+					[Work, Index](FMaterialCompilerResult Result) {
 						std::lock_guard Lock(Work->Mutex);
 						if (!Result && Result.Status != EMaterialProgramStatus::Canceled && !Work->Failed.load()) {
 							Work->Failure = FormatMaterialProgramDiagnostics(Result.Diagnostics, "Material Cook compilation failed.");
 							Work->Failed.store(true);
 						}
-						Work->Results[Index] = std::move(Build.Output);
+						Work->Results[Index] = std::move(Result);
 					});
 				if (!Submitted) {
-					{ std::lock_guard Lock(Work->Mutex); Work->Failure = "Material Cook compile admission failed."; Work->Failed.store(true); }
+					{ std::lock_guard Lock(Work->Mutex); Work->Failure = Submitted.error(); Work->Failed.store(true); }
 					Work->Cancel(); break;
 				}
-				Work->Compiles.push_back(std::move(Submitted));
+				Work->Compiles.push_back(std::move(*Submitted));
 			}
 		}
 #endif

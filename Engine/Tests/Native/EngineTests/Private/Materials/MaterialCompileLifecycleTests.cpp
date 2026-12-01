@@ -1598,9 +1598,17 @@ TEST_F(FMaterialAsyncCompileTests, ShaderCompilerRegistersOnceAndStopsBothReques
 	Compiler.SubmitJobs(Shader);
 	EXPECT_EQ(Shader.Wait(), EShaderBuildWaitResult::Completed);
 	EXPECT_EQ(ShaderCalls, 1u);
-	auto Material = MaterialBuildPrivate::FMaterialCompilation::Compile(std::make_shared<const MIR::FCompilerInput>(), {},
+	auto Material = FShaderCompilingManager::Get().CompileMaterial(std::make_shared<const MIR::FCompilerInput>(), {},
 		[](auto) { ADD_FAILURE() << "Rejected material must not complete."; });
 	ASSERT_FALSE(Material);
+	EXPECT_EQ(Material.error(), "Shader compilation manager is stopped.");
+	auto* Asset = MakeObject<DMaterial>("RejectedResource");
+	EXPECT_FALSE(RequestMaterialRecompile(*Asset));
+	EXPECT_EQ(Asset->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
+	EXPECT_FALSE(HasPendingMaterialCompilation(*Asset));
+	const auto& Errors = Asset->GetMaterialCompileDiagnostics();
+	ASSERT_EQ(Errors.size(), 1u);
+	EXPECT_EQ(Errors.front().Message, Material.error());
 	EXPECT_TRUE(Compiler.Start());
 	EXPECT_TRUE(IsMaterialCompilationAcceptingRequests());
 }

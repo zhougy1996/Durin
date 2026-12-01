@@ -250,10 +250,10 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 			}
 			const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
 			std::vector<FMaterialProgramCompileHandle> Handles;
-			std::vector<FMaterialBuildResult> Results(Count);
+			std::vector<FMaterialCompilerResult> Results(Count);
 			for (uint32 Index = 0; Index < Count; ++Index) {
-				auto Compile = MaterialBuildPrivate::FMaterialCompilation::Compile(Inputs[Index], {}, [&, Index](auto Result) { Results[Index] = std::move(Result); });
-				ASSERT_TRUE(Compile); Handles.push_back(std::move(Compile));
+				auto Compile = FShaderCompilingManager::Get().CompileMaterial(Inputs[Index], {}, [&, Index](auto Result) { Results[Index] = std::move(Result); });
+				ASSERT_TRUE(Compile); Handles.push_back(std::move(*Compile));
 			}
 			for (const auto& Handle : Handles) Manager.FinishCompilation(Handle);
 			const auto Us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
@@ -263,7 +263,7 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 			if (Workload == 2)
 			{
 				// Only the roughness constant changed since the preceding workload.
-				const auto& Entries = Results.front().Output.GetShaderMap().Entries;
+				const auto& Entries = Results.front().GetShaderMap().Entries;
 				const auto Roughness = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness);
 				const size_t Changed = std::ranges::count_if(Entries, [&](const auto& Entry) {
 					return std::ranges::contains(Entry.Requirements.AttributeIDs, Roughness);

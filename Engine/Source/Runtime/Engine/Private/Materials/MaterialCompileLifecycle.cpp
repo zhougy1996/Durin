@@ -155,7 +155,8 @@ namespace Durin
 			auto& Manager = FShaderCompilingManager::Get();
 			const auto Handle = Manager.Submit(Request->CompilerInput, {.Selection = Request->Selection},
 				[&](auto Result) { Build = std::move(Result); });
-			if (Handle) Manager.FinishCompilation(Handle);
+			if (Handle) Manager.FinishCompilation(*Handle);
+			else Build.Output.Diagnostics.push_back({.Message = Handle.error()});
 #else
 			auto Build = MaterialBuildPrivate::CompileMaterialInput(*Request->CompilerInput);
 #endif

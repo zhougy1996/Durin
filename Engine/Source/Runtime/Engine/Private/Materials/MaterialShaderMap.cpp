@@ -124,8 +124,8 @@ namespace Durin
 	auto FMaterialShaderMap::FindId(FMaterialProgramIdentity Identity) -> std::shared_ptr<const FMaterialShaderMap>
 	{ std::lock_guard Lock(CacheMutex); const auto Found = Programs.find(Identity); return Found == Programs.end() ? nullptr : Found->second.Map; }
 
-	auto MaterialBuildPrivate::FindShaderMapIdForRequest(FMaterialProgramIdentity RequestId,
-		const MIR::FCompilerInput& Input, std::vector<FMaterialTranslationSource>& Sources) -> FMaterialProgramIdentity
+	auto MaterialBuildPrivate::FindRetainedShaderMapForRequest(FMaterialProgramIdentity RequestId,
+		const MIR::FCompilerInput& Input, std::vector<FMaterialTranslationSource>& Sources) -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		std::lock_guard Lock(CacheMutex);
 		const auto Entry = std::ranges::find_if(Programs, [&](const auto& Pair) { return Pair.second.RequestId == RequestId; });
@@ -135,7 +135,7 @@ namespace Durin
 			auto& Location = Sources.emplace_back(FMaterialTranslationSource{Input.Sources[Index.Ordinal], Index.Ordinal});
 			Location.Source.ExpressionIndex = Index.ExpressionIndex;
 		}
-		return Entry->first;
+		return Entry->second.Map;
 	}
 
 	auto MaterialBuildPrivate::RecordShaderMapRequest(FMaterialProgramIdentity RequestId, const FMaterialShaderMap& Map,
