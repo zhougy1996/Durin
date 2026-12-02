@@ -52,7 +52,6 @@ namespace Durin
 			auto Work = std::make_shared<FMaterialCookWork>();
 			struct FCookInput { std::shared_ptr<const MIR::FCompilerInput> Graph; FMaterialShaderSelection Selection; };
 			std::vector<FCookInput> Inputs;
-			std::vector<FMaterialFunctionOwnerStamp> FunctionOwners;
 			Work->Results.resize(Configurations->size());
 			for (const auto& Configuration : *Configurations) {
 				if (Context.CheckCancellation()) return;
@@ -63,7 +62,6 @@ namespace Durin
 				}
 				auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
 				if (!Snapshot) { Context.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")}; return; }
-				FunctionOwners.insert(FunctionOwners.end(), Snapshot.Snapshot->FunctionOwners.begin(), Snapshot.Snapshot->FunctionOwners.end());
 				Inputs.push_back({std::make_shared<const MIR::FCompilerInput>(std::move(Snapshot.Snapshot->Input)), std::move(Selection)});
 			}
 			struct FOwnerStamp { FObjectKey Owner; uint64 Authored; };
@@ -72,9 +70,12 @@ namespace Durin
 				const auto Revision = Owner->GetMaterialContentRevision();
 				Owners.push_back({FObjectKey(Owner), Revision});
 			}
-			Preparation.ValidatePreparedInputs = [Owners = std::move(Owners), Functions = std::move(FunctionOwners), ShaderRevision = GetShaderReloadGeneration()] {
+			const auto* Base = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
+			check(Base);
+			Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
 				if (ShaderRevision != GetShaderReloadGeneration()) return false;
-				if (!AreMaterialFunctionOwnersCurrent(Functions)) return false;
+				const auto* Root = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
+				if (!IsValid(Root) || Summary != Root->GetCachedExpressionData()) return false;
 				for (const auto& Stamp : Owners) {
 					const auto* Owner = Cast<DMaterialInterface>(ResolveObjectKey(Stamp.Owner));
 					if (!Owner) return false;

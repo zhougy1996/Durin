@@ -8,14 +8,15 @@
 
 namespace Durin
 {
-	struct FMaterialProgramIdentity
+	// The compile target participates in this identity, including for cooked maps.
+	struct FMaterialShaderMapId
 	{
 		FXxHash128 Digest;
 
 		auto IsValid() const -> bool { return !Digest.IsZero(); }
 		auto ToString() const -> std::string { return Digest.ToString(); }
-		auto operator==(const FMaterialProgramIdentity&) const -> bool = default;
-		auto operator<(const FMaterialProgramIdentity& Other) const -> bool
+		auto operator==(const FMaterialShaderMapId&) const -> bool = default;
+		auto operator<(const FMaterialShaderMapId& Other) const -> bool
 		{
 			return Digest < Other.Digest;
 		}
@@ -92,7 +93,7 @@ namespace Durin
 	struct FMeshMaterialShaderMapIdentity
 	{
 		FMaterialRenderLayoutIdentity RenderLayout;
-		FMaterialProgramIdentity ProgramIdentity;
+		FMaterialShaderMapId ProgramIdentity;
 		FMaterialShaderBlendModeKey BlendMode;
 		FMaterialShaderShadingModelKey ShadingModel;
 		float OpacityMaskThreshold = 0.333f;

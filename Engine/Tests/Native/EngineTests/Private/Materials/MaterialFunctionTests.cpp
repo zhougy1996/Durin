@@ -1597,6 +1597,50 @@ TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningDocumentAndRootInvoc
 	MarkAsGarbage(Call); MarkAsGarbage(Wrapper); MarkAsGarbage(Leaf); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRefreshAfterLeafEdit)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>()), Wrapper(NewObject<DMaterialFunction>());
+	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, {55, 1, 1, 1}));
+	const auto Before = Material->GetCachedExpressionData();
+	const auto BaseId = Material->GetStateId();
+	std::array<FMaterialShaderMapId, 2> Ids;
+	const std::array Qualities{EMaterialQualityLevel::Low, EMaterialQualityLevel::High};
+	for (size_t Index = 0; Index < Qualities.size(); ++Index)
+	{
+		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
+		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
+		ASSERT_TRUE(Resource && Resource->CompiledProgram);
+		Ids[Index] = Resource->BuildShaderMapId();
+		EXPECT_EQ(Ids[Index], Resource->CompiledProgram->GetShaderMap().ShaderMapId);
+		EXPECT_EQ(Before, Material->GetCachedExpressionData());
+	}
+	EXPECT_NE(Ids[0], Ids[1]);
+	auto Graph = CaptureFunctionExpressions(*Leaf);
+	Graph.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.21f;
+	ASSERT_TRUE(Graph.Apply(*Leaf));
+	const auto After = Material->GetCachedExpressionData();
+	EXPECT_NE(Before, After);
+	EXPECT_EQ(BaseId, Material->GetStateId());
+	for (size_t Index = 0; Index < Qualities.size(); ++Index)
+	{
+		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
+		ASSERT_TRUE(Resource);
+		const auto NewId = Resource->BuildShaderMapId();
+		EXPECT_TRUE(NewId.IsValid());
+		EXPECT_NE(NewId, Ids[Index]);
+		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
+		ASSERT_TRUE(Resource->CompiledProgram);
+		EXPECT_EQ(NewId, Resource->CompiledProgram->GetShaderMap().ShaderMapId);
+		EXPECT_EQ(After, Material->GetCachedExpressionData());
+	}
+}
+
 TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSourceMaps)
 {
 	using namespace Durin;

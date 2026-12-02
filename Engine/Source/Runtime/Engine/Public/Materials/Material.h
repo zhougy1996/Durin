@@ -107,6 +107,10 @@ namespace Durin
 		ENGINE_API void SetRootPosition(int32 X, int32 Y);
 #endif
 		auto GetDomain() const -> EMaterialDomain { return Domain; }
+#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetCachedExpressionData() const -> std::shared_ptr<const FMaterialCachedExpressionData>;
+#endif
+		auto GetStateId() const -> FGuid { return StateId; }
 		ENGINE_API auto SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult;
 #if DURIN_WITH_EDITORONLY_DATA
 		[[nodiscard]] ENGINE_API auto SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
@@ -162,9 +166,12 @@ namespace Durin
 
 	private:
 		friend struct FMaterialExpressionEditing;
+		DPROPERTY(AlwaysSerialize)
+		FGuid StateId;
 		friend class FMaterialReferenceReplacementParticipant;
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
+		mutable std::shared_ptr<const FMaterialCachedExpressionData> CachedExpressionData;
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;
 		// The last published configuration survives reflected transaction loads.

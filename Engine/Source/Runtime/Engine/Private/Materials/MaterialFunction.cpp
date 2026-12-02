@@ -1,3 +1,4 @@
+#include "MaterialStateId.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -42,6 +43,7 @@ namespace Durin
 	auto DMaterialFunction::PostLoad() -> void
 	{
 		Super::PostLoad();
+		if (!IsTemplateObject() && !StateId.IsValid()) StateId = GetLegacyMaterialStateId(*this);
 		bSignatureCached = false;
 #if DURIN_WITH_EDITORONLY_DATA
 		for (const auto& Expression : GetExpressionCollection().Expressions)
@@ -92,6 +94,7 @@ namespace Durin
 		Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;
 		const bool SignatureChanged = InvalidateSignature();
+		StateId = FGuid::NewGuid();
 		Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1;
 		NotifyMaterialFunctionChanged(*this, SignatureChanged);
 		MarkPackageDirty();
@@ -137,7 +140,13 @@ namespace Durin
 	}
 
 	DMaterialFunction::DMaterialFunction(const FObjectInitializer& Initializer)
-		: Super(Initializer) {}
+		: Super(Initializer), StateId(IsTemplateConstructionPurpose(Initializer.Purpose)
+			|| Initializer.Purpose == EObjectConstructionPurpose::AssetLoad ? FGuid{} : FGuid::NewGuid()) {}
+
+	auto DMaterialFunction::GetStateId() const -> FGuid
+	{
+		return StateId.IsValid() ? StateId : GetLegacyMaterialStateId(*this);
+	}
 
 	auto DMaterialFunction::PostInitProperties() -> void
 	{
@@ -198,6 +207,7 @@ namespace Durin
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection"))
 		{
 			const bool SignatureChanged = InvalidateSignature();
+			StateId = FGuid::NewGuid();
 			AdvanceFunctionRevision(Revision);
 			NotifyMaterialFunctionChanged(*this, SignatureChanged);
 		}

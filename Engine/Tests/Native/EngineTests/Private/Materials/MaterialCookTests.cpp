@@ -181,7 +181,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	Source = SourceLoad;
 	ASSERT_TRUE(SourceLoad) << (*SourceLoadError);
 	ASSERT_NE(Source, nullptr);
-	const Durin::FMaterialProgramIdentity ExpectedIdentity =
+	const Durin::FMaterialShaderMapId ExpectedIdentity =
 		Durin::Testing::ExpectedGameMaterialIdentity(*Source, Metal ? Durin::MetalLibraryShaderTarget : Durin::VulkanShaderTarget);
 
 	const std::filesystem::path CookRoot = std::filesystem::absolute(
@@ -194,8 +194,6 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
 	EXPECT_TRUE(std::filesystem::is_regular_file(
 		CookRoot / "Engine/Materials/DefaultMaterial.dasset"));
-	EXPECT_FALSE(std::filesystem::is_regular_file(
-		CookRoot / "Engine/Materials/DefaultMaterial.dbulk"));
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto RuntimeConfiguration = Durin::FAssetRuntimeConfiguration::Authored();
@@ -226,7 +224,15 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	ASSERT_TRUE(OriginalBytesRead) << OriginalBytesRead.error().GetMessage();
 	OriginalBytes = std::move(*OriginalBytesRead);
 	Durin::ObjectPackage::FLinkerTables VersionLinker;
-	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(OriginalBytes, {}, Path, VersionLinker));
+	Durin::FByteBuffer OriginalBulk;
+	const auto BulkFile = CookRoot / "Engine/Materials/DefaultMaterial.dbulk";
+	if (std::filesystem::exists(BulkFile))
+	{
+		auto Bulk = Durin::FFileHelper::LoadFileToArray(BulkFile);
+		ASSERT_TRUE(Bulk);
+		OriginalBulk = std::move(*Bulk);
+	}
+	ASSERT_TRUE(Durin::ObjectPackage::ReadPackage(OriginalBytes, OriginalBulk, Path, VersionLinker));
 	ASSERT_EQ(VersionLinker.CustomVersions, (std::vector<Durin::FCustomVersion>{
 		{Durin::FMaterialGraphVersion::Guid, Durin::FMaterialGraphVersion::CurrentVersion},
 		{Durin::FMaterialOutputVersion::Guid, Durin::FMaterialOutputVersion::CurrentVersion}}));
@@ -550,10 +556,10 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.3, 0.1)));
 	Durin::FSoftObjectPath InstancePath;
 	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(AuthoredInstance->GetObjectPath(), InstancePath));
-	const Durin::FMaterialProgramIdentity ExpectedIdentity =
+	const Durin::FMaterialShaderMapId ExpectedIdentity =
 		Durin::Testing::ExpectedGameMaterialIdentity(*Source);
 	std::array<Durin::FSoftObjectPath, 3> VariantPaths;
-	std::array<Durin::FMaterialProgramIdentity, 3> VariantIdentities;
+	std::array<Durin::FMaterialShaderMapId, 3> VariantIdentities;
 	for (size_t Index = 0; Index < VariantPaths.size(); ++Index)
 	{
 		auto* Variant = Durin::NewObject<Durin::DMaterialInstanceConstant>(Source->GetPackage(),
@@ -590,8 +596,6 @@ TEST(FDefaultMaterialCookTests, ActiveParametersSurviveGraphStripping)
 	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
 	EXPECT_TRUE(std::filesystem::is_regular_file(
 		CookRoot / "Engine/Materials/DefaultMaterial.dasset"));
-	EXPECT_FALSE(std::filesystem::is_regular_file(
-		CookRoot / "Engine/Materials/DefaultMaterial.dbulk"));
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto RuntimeConfiguration = Durin::FAssetRuntimeConfiguration::Authored();

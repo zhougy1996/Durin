@@ -782,6 +782,24 @@ Semantic edits detach obsolete associations immediately. Shared work may continu
 for other consumers. Cook validates captured authored/function inputs and the
 Shader environment independently of preview requests.
 
+For authored resources, `BuildShaderMapId` combines the base material state ID,
+the sorted referenced function state IDs and collection layout identities, the
+effective static switch values, and the shader configuration and dependencies.
+Instances inherit the base expression summary and resolve enabled overrides from
+parent to child. The first ID query can use this summary before capturing MIR.
+The encoded MIR digest identifies translation inputs independently.
+Authored cache requests look up the resident map by shader map ID.
+On successful graph compilation the base expression summary records parameter
+declarations, collection layouts and resolved diagnostic sources for that translation.
+The entry uses a weak translation reference and belongs to the current graph
+generation. A fresh instance can publish the resident map after the producer
+releases its compiler input. Publication binds the instance parameters and live
+collections. A complete resident hit installs on the game thread before
+the cache call returns, including in background mode. It increments the
+retained-hit counter. Compilation and pending-publication counts stay unchanged.
+Compiled and resident maps share resource validation, parameter binding and
+render-state publication. Render-thread updates remain asynchronous.
+
 Resource cache and synchronous finish operate on one configuration. They validate
 the current input before waiting and repeat capture if the input changes while
 waiting. Asset finish enumerates that asset's outstanding resources and flushes
@@ -901,7 +919,7 @@ preparation continues to decode and re-encode saved programs without compilation
 [Target policy](../../Assets/Build/TargetPlatforms.md) owns platform
 capabilities; the material family owns legal variant selection and its Cook
 dependency projection. Authored expression collections and their owned descendants are stripped from cooked packages. One
-DMAT v30 family per material or instance in the
+DMAT v31 family per material or instance in the
 `DMaterialInterface::ProgramData` BulkData field stores the selected exact configurations.
 The default is Low and High quality crossed with ES3_1, SM5, and SM6; explicit
 selections may retain a supported subset. Each uses that owner's
@@ -927,7 +945,7 @@ opaque 64-bit identity. `GetMaterialCompileAdapterVersion()` independently
 versions request/result adaptation. Both are captured in the compiler environment
 and program digest; execution rejects a stale producer or adapter before generation.
 The MIR version remains a contract for live typed IR, not compiled DMAT admission.
-DMAT v30 stores ordinary parameter fields and binding requirements by name.
+DMAT v31 stores ordinary parameter fields and binding requirements by name.
 Cooked declarations and instance overrides omit editor rename GUIDs. Older payload
 schemas require a recook. Payload schema, runtime pass ABI, target,
 layout, bindings, shader hashes and configuration remain admission checks.

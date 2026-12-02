@@ -465,7 +465,7 @@ namespace Durin
 			return std::unexpected("Material cooked program is unavailable.");
 		std::vector<FCookedConfigurationRecord> Configurations;
 		std::vector<FByteBuffer> Artifacts;
-		std::vector<FMaterialProgramIdentity> ArtifactIdentities;
+		std::vector<FMaterialShaderMapId> ArtifactIdentities;
 		for (const auto* Program : Programs)
 		{
 			if (!Program) return std::unexpected("Material cooked program is unavailable.");

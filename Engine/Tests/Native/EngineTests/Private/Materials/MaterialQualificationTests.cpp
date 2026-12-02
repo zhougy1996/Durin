@@ -1,4 +1,7 @@
 #include "MaterialGraph.h"
+#include "MaterialFunctionTestSupport.h"
+#include "Materials/MaterialCompileTestSupport.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -682,7 +685,7 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 				Programs.push_back(std::move(Program));
 			}
 		std::vector<const FMaterialProgram*> ProgramPointers;
-		std::unordered_set<FMaterialProgramIdentity> Identities;
+		std::unordered_set<FMaterialShaderMapId> Identities;
 		for (const auto& Program : Programs)
 		{
 			ProgramPointers.push_back(&Program.Resource);
@@ -918,4 +921,83 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	for (auto* Object : Unrelated) MarkAsGarbage(Object);
 	for (auto* Material : Materials) MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST_F(FMaterialQualificationTests, WarmInputTiming)
+{
+	using namespace Durin;
+	using namespace MaterialBuildPrivate;
+	using Clock = std::chrono::steady_clock;
+	TStrongObjectPtr<DMaterial> Large(NewObject<DMaterial>()), Nested(NewObject<DMaterial>());
+	Large->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	Nested->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	std::vector<DMaterialExpression*> Nodes, Level;
+	for (uint32 Index = 0; Index < 96; ++Index)
+	{
+		auto* Value = NewObject<DMaterialExpressionScalarConstant>();
+		Value->Id = {1, 1, 1, Index + 1};
+		Value->Value = float(Index + 1) / 1000.0f;
+		Nodes.push_back(Value);
+		Level.push_back(Value);
+	}
+	while (Level.size() > 1)
+	{
+		std::vector<DMaterialExpression*> Next;
+		for (size_t Index = 0; Index < Level.size(); Index += 2)
+		{
+			if (Index + 1 == Level.size()) { Next.push_back(Level[Index]); continue; }
+			auto* Add = NewObject<DMaterialExpressionAdd>();
+			Add->Id = {1, 1, 2, static_cast<uint32>(Nodes.size())};
+			Add->A = {Level[Index]};
+			Add->B = {Level[Index + 1]};
+			Nodes.push_back(Add);
+			Next.push_back(Add);
+		}
+		Level = std::move(Next);
+	}
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness).Connection.Connect(0, Level.front());
+	ASSERT_TRUE(Large->SetMaterialExpressions(Nodes, Outputs));
+	std::array<TStrongObjectPtr<DMaterialFunction>, 8> Functions;
+	for (size_t Index = 0; Index < Functions.size(); ++Index)
+	{
+		Functions[Index] = TStrongObjectPtr<DMaterialFunction>(NewObject<DMaterialFunction>());
+		if (Index) ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Functions[Index], *Functions[Index - 1]));
+	}
+	ASSERT_TRUE(PublishRootFunction(*Nested, *Functions.back(), {1, 2, 3, 4}));
+	const std::array Materials{Large.Get(), Nested.Get()};
+	for (auto* Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+
+	const auto Directory = Testing::CreateTestFixtureDirectory("WarmMaterialInput");
+	std::string Csv = "workload,sample,walk_us,encode_us,to_hit_us\n";
+	struct FResetHook { ~FResetHook() { SetTranslationStepHookForTests({}); } } Reset;
+	for (int Sample = -8; Sample < 100; ++Sample)
+		for (int Order = 0; Order < 2; ++Order)
+		{
+			const int Index = (Sample + 8 + Order) % 2;
+			auto* Material = Materials[Index];
+			int Walks = 0, Encodes = 0, Updates = 0, Hits = 0;
+			Clock::time_point Hit;
+			SetTranslationStepHookForTests([&](ETranslationStep Step) {
+				if (Step == ETranslationStep::WalkGraph) ++Walks;
+				if (Step == ETranslationStep::EncodeInput) ++Encodes;
+				if (Step == ETranslationStep::UpdateCachedExpressionData) ++Updates;
+				if (Step == ETranslationStep::ResidentHit) { ++Hits; Hit = Clock::now(); }
+			});
+			const auto Begin = Clock::now();
+			ASSERT_TRUE(RequestMaterialRecompile(*Material));
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			SetTranslationStepHookForTests({});
+			ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+			ASSERT_EQ(Hits, 1);
+			ASSERT_EQ(Updates, 0);
+			ASSERT_EQ(Walks, 0);
+			ASSERT_EQ(Encodes, 0);
+			if (Sample >= 0)
+				Csv += std::format("{},{},0,0,{}\n", Index ? "nested" : "large", Sample,
+					std::chrono::duration_cast<std::chrono::microseconds>(Hit - Begin).count());
+		}
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Directory / "samples.csv"));
+	std::cout << "[WarmMaterialInput] csv=" << (Directory / "samples.csv").generic_string() << '\n';
 }

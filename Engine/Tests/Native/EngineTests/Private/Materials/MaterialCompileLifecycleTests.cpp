@@ -110,7 +110,9 @@ namespace
 		ASSERT_TRUE(EditRoughnessDefault(*A, .141971f)); ASSERT_TRUE(EditRoughnessDefault(*B, .141971f));
 		FMaterialCompilerEnvironment Environment; ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 		auto Capture = SnapshotMaterialCompilerInput(*A, Environment); ASSERT_TRUE(Capture);
-		auto Input = Capture.Snapshot->Input; auto Other = Input;
+		auto Input = Capture.Snapshot->Input;
+		Input.Environment.BaseMaterialId.Invalidate(); // Exercise detached MIR content addressing.
+		auto Other = Input;
 		Other.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.739f}}, .ResultType = EMaterialProgramValueType::Float});
 		ASSERT_EQ(MIR::Normalize(Input).Identity, MIR::Normalize(Other).Identity);
 		const auto Before = GetMaterialCompilationStatistics();
@@ -489,13 +491,43 @@ TEST_F(FMaterialAsyncCompileTests, ShaderPrecompileModesFinishAuthoredWorkAndReu
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.03125f));
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	const auto PendingGeneration = Material->GetMaterialCompileDebugInfo().RequestId;
+	const auto* Resource = Material->GetMaterialResource();
+	const auto ExpectedId = Resource->BuildShaderMapId();
+	ASSERT_TRUE(ExpectedId.IsValid());
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, PendingGeneration);
-	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
+	Resource->FinishCompilation();
+	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedId);
 	EXPECT_TRUE(Material->IsComplete());
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, PendingGeneration);
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, PendingGeneration);
+}
+
+TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEviction)
+{
+	using namespace Durin;
+	auto* Material = MakeObject<DMaterial>("InstalledMapEviction");
+	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
+	ASSERT_TRUE(Material->IsComplete());
+	const auto Program = Material->GetAcceptedCompiledProgram();
+	ASSERT_TRUE(Program);
+	const auto Id = Program->GetShaderMap().ShaderMapId;
+	ASSERT_EQ(FMaterialShaderMap::FindId(Id), Program->ShaderMap);
+
+	struct FClearCache { ~FClearCache() { FMaterialShaderMap::ClearCache(); } } Cleanup;
+	for (uint64 Index = 1; Index <= 128; ++Index)
+	{
+		auto Entry = std::make_shared<FMaterialShaderMap>();
+		Entry->ShaderMapId.Digest.HashLow = Index;
+		Entry->CompiledShaders.emplace_back();
+		ASSERT_EQ(FMaterialShaderMap::Register(Entry), Entry);
+	}
+	EXPECT_EQ(FMaterialShaderMap::FindId(Id), nullptr);
+	EXPECT_TRUE(Material->IsComplete());
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram(), Program);
+	EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
 }
 
 TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalidMaterial)
@@ -583,7 +615,8 @@ TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequest
 {
 	using namespace Durin;
 	auto* First = MakeObject<DMaterial>("CollectionBindingFirst");
-	auto* Second = MakeObject<DMaterial>("CollectionBindingSecond");
+	auto* Second = MakeObject<DMaterialInstanceConstant>("CollectionBindingSecond");
+	ASSERT_TRUE(Second->SetParentEditorOnly(First));
 	ASSERT_TRUE(RequestMaterialRecompile(*First));
 	ASSERT_TRUE(WaitForMaterialCompile(*First));
 	ASSERT_TRUE(RequestMaterialRecompile(*Second));
@@ -599,7 +632,7 @@ TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequest
 		~FRestore() { FMaterialShaderMap::Register(Map, true); }
 	} Restore{Peer->ShaderMap};
 	ASSERT_EQ(FMaterialShaderMap::Register(InvalidMap, true), InvalidMap);
-	ASSERT_TRUE(RequestMaterialRecompile(*First));
+	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_FALSE(WaitForMaterialCompile(*First));
 	EXPECT_EQ(First->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
 	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
@@ -617,6 +650,7 @@ TEST_F(FMaterialAsyncCompileTests, PublicationDeadlineLeavesQueuedResultsForTheN
 	auto* A = MakeObject<DMaterial>("BudgetA"); auto* B = MakeObject<DMaterial>("BudgetB");
 	A->SetEditCompileMode(EMaterialEditCompileMode::Manual); B->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*A)); ASSERT_TRUE(RequestMaterialRecompile(*B));
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (GetMaterialCompilationStatistics().PendingPublicationCount < 2 && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
@@ -650,9 +684,14 @@ TEST_F(FMaterialAsyncCompileTests, SynchronousCacheNotifiesAfterPublicationAndPr
 			++Notifications;
 			EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 			EXPECT_FALSE(Material->IsCompiling());
-			if (std::exchange(bQueueReplacement, false)) EXPECT_TRUE(RequestMaterialRecompile(*Material));
+			if (std::exchange(bQueueReplacement, false))
+			{
+				FMaterialShaderMap::ClearCache();
+				EXPECT_TRUE(RequestMaterialRecompile(*Material));
+			}
 		}
 	})};
+	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Notifications, 1u);
@@ -679,7 +718,11 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 {
 	using namespace Durin;
 	auto* First = MakeObject<DMaterial>("ReplacedCanceledFirst");
-	auto* Second = MakeObject<DMaterial>("ReplacedCanceledSecond");
+	auto* Second = MakeObject<DMaterialInstanceConstant>("ReplacedCanceledSecond");
+	ASSERT_TRUE(Second->SetParentEditorOnly(First));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	// Exercise joining an active producer after the previously installed map leaves the resident cache.
+	FMaterialShaderMap::ClearCache();
 	{
 		const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
 		FThreadEvent Started, Release;
@@ -738,7 +781,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 
 	const auto Before = Durin::GetMaterialCompilationStatistics();
 	std::array<Durin::DMaterialInstanceConstant*, 8> Instances{};
-	std::vector<Durin::FMaterialProgramIdentity> Identities;
+	std::vector<Durin::FMaterialShaderMapId> Identities;
 	uint32 CompatibleOwners = 0;
 	for (size_t Index = 0; Index < Instances.size(); ++Index)
 	{
@@ -773,7 +816,12 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	ASSERT_TRUE(Instances[7]->SetParentEditorOnly(Instances[2]));
 	EXPECT_EQ(Instances[7]->GetStaticProperties().BlendMode, Durin::EMaterialBlendMode::Masked);
 	ASSERT_TRUE(Instances[7]->SetParentEditorOnly(Instances[6]));
+	const auto BeforeParameterEdit = Instances[0]->GetMaterialResource()->BuildShaderMapId();
+	ASSERT_TRUE(BeforeParameterEdit.IsValid());
+	EXPECT_EQ(BeforeParameterEdit, Root->GetMaterialResource()->BuildShaderMapId());
+	Root->SetRootPosition(25, 35);
 	ASSERT_TRUE(Instances[0]->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.7f));
+	EXPECT_EQ(BeforeParameterEdit, Instances[0]->GetMaterialResource()->BuildShaderMapId());
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto After = Durin::GetMaterialCompilationStatistics();
 	for (auto* Instance : Instances)
@@ -794,7 +842,8 @@ TEST_F(FMaterialAsyncCompileTests, InstanceOwnersQueueWithoutCapacityRetries)
 TEST_F(FMaterialAsyncCompileTests, UnchangedReloadKeepsDemandedAndIdleOwners)
 {
 	auto* First = MakeObject<Durin::DMaterial>("AsyncCompileFirst");
-	auto* Second = MakeObject<Durin::DMaterial>("AsyncCompileSecond");
+	auto* Second = MakeObject<Durin::DMaterialInstanceConstant>("AsyncCompileSecond");
+	ASSERT_TRUE(Second->SetParentEditorOnly(First));
 	ASSERT_TRUE(Durin::RequestMaterialRecompile(*First));
 	ASSERT_TRUE(WaitForMaterialCompile(*First));
 	const auto Initial = First->GetAcceptedCompiledProgram();
@@ -904,6 +953,7 @@ TEST_F(FMaterialAsyncCompileTests, InstalledFreshnessDoesNotDependOnLatestReques
 	auto* Material = MakeObject<DMaterial>("IndependentFreshness");
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
@@ -1120,8 +1170,9 @@ auto QualifyInstanceCompilationStates() -> void
 	ASSERT_TRUE(Grandchild->SetParentEditorOnly(nullptr));
 	EXPECT_EQ(Grandchild->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Failed);
 	EXPECT_FALSE(Grandchild->GetMaterialCompileDiagnostics().empty());
-	// More than 256 consumers are accepted once, including retained hits awaiting publication.
+	// Start cold so the fanout exercises pending consumers and cancellation.
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
+	Durin::FMaterialShaderMap::ClearCache();
 	std::vector<Durin::DMaterialInstance*> Fanout;
 	for (uint32 Index = 0; Index < 264; ++Index)
 	{
@@ -1217,7 +1268,7 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		EXPECT_EQ(First->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	}
 	ASSERT_TRUE(WaitForMaterialCompile(*Second));
-	EXPECT_TRUE(Second->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
+	EXPECT_FALSE(Second->GetMaterialCompileDebugInfo().CacheInfo.bSharedCompilation);
 	EXPECT_EQ(First->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(WaitForMaterialCompile(*First));
@@ -1225,7 +1276,7 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 	const auto SecondAccepted = Second->GetAcceptedCompiledProgram();
 	ASSERT_TRUE(Accepted);
 	ASSERT_TRUE(SecondAccepted);
-	EXPECT_EQ(Accepted->ShaderMap, SecondAccepted->ShaderMap);
+	EXPECT_NE(Accepted->GetShaderMap().ShaderMapId, SecondAccepted->GetShaderMap().ShaderMapId);
 	auto LeafSignature = Leaf->GetFunctionSignature();
 	const auto ApplyLeafSignature = [&] {
 		std::vector<DMaterialExpression*> Expressions;
@@ -1252,7 +1303,7 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		ASSERT_TRUE(WaitForMaterialCompile(*Material));
 		EXPECT_NE(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Accepted->GetShaderMap().ShaderMapId);
 	}
-	EXPECT_EQ(First->GetAcceptedCompiledProgram()->ShaderMap, Second->GetAcceptedCompiledProgram()->ShaderMap);
+	EXPECT_NE(First->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Second->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId);
 }
 
 TEST(FMaterialCompileLifecycleTests,

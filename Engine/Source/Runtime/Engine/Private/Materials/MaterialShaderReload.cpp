@@ -92,10 +92,9 @@ namespace Durin::MaterialReload
 			const auto& Map = Resource->CompiledProgram->GetShaderMap();
 			Add(Map.Target, Map.Dependencies);
 		}
-		if (auto Pending = Resource->Compilation.lock(); Pending && Pending->CompilerInput)
+		if (auto Pending = Resource->Compilation.lock(); Pending && Pending->Selection)
 		{
-			const auto& Env = Pending->CompilerInput->Environment;
-			Add(Env.Target, Pending->Selection->Dependencies);
+			Add(Pending->CompilerInput->Environment.Target, Pending->Selection->Dependencies);
 		}
 
 		if (Keys.empty()) { Forget(*Resource); return; }

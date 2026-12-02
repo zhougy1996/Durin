@@ -9,7 +9,8 @@
 namespace Durin::MaterialBuildPrivate
 {
 	auto BindMaterialShaderMap(FMaterialProgram& Program, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-		const MIR::FCompilerInput& Input, EMaterialCollectionSource Source,
+		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
+		EMaterialCollectionSource Source,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool
 	{
 		if (!ShaderMap) {
@@ -17,22 +18,22 @@ namespace Durin::MaterialBuildPrivate
 			return false;
 		}
 		FMaterialProgram Bound;
-		Bound.Quality = Input.Environment.Quality;
-		Bound.FeatureLevel = Input.Environment.FeatureLevel;
-		Bound.StaticBools = Input.Environment.StaticBools;
+		Bound.Quality = Environment.Quality;
+		Bound.FeatureLevel = Environment.FeatureLevel;
+		Bound.StaticBools = Environment.StaticBools;
 		std::vector<DObject*> Objects;
 		if (Source == EMaterialCollectionSource::LiveObjects && !ShaderMap->CollectionLayouts.empty()) {
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
 		}
 		for (const auto& Layout : ShaderMap->CollectionLayouts) {
-			const auto Captured = std::ranges::find(Input.Collections, Layout.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
+			const auto Captured = std::ranges::find(Collections, Layout.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
 			const auto Fail = [&](std::string_view Reason) {
 				Diagnostics.push_back({.Message = std::format("Material parameter collection {} ({}): {}.",
-					Layout.CollectionId.ToString(), Captured == Input.Collections.end() ? Layout.AssetPath : Captured->AssetPath, Reason)});
+					Layout.CollectionId.ToString(), Captured == Collections.end() ? Layout.AssetPath : Captured->AssetPath, Reason)});
 				return false;
 			};
-			if (Captured == Input.Collections.end()) return Fail("missing from compile request");
+			if (Captured == Collections.end()) return Fail("missing from compile request");
 			if (!Layout.HasCompatibleSchema(*Captured)) return Fail("request schema differs from compiled shader map");
 			if (Source == EMaterialCollectionSource::RequestSnapshot) {
 				Bound.ActiveCollections.push_back(*Captured);

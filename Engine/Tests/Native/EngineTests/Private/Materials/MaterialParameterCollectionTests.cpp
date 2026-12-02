@@ -104,7 +104,7 @@ TEST_F(FMaterialParameterCollectionTests, PublicationResolvesDefaultsAndRejectsM
 	std::vector<FMaterialProgramDiagnostic> Diagnostics;
 	const auto Bind = [&](EMaterialCollectionSource Source) {
 		Diagnostics.clear();
-		return BindMaterialShaderMap(Program, Map, Input, Source, Diagnostics);
+		return BindMaterialShaderMap(Program, Map, Input.Environment, Input.Collections, Source, Diagnostics);
 	};
 	ASSERT_TRUE(Bind(EMaterialCollectionSource::RequestSnapshot));
 	EXPECT_EQ(Program.ActiveCollections.front().DefaultPayload, Expected->DefaultPayload);
@@ -331,6 +331,14 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_EQ(Decoded->GetShaderMap().ShaderMapId, FirstIdentity);
 	EXPECT_EQ(Decoded->ActiveCollections.front(),
 		Refreshed->ActiveCollections.front());
+	const auto Extra = MakeDeclaration("Extra");
+	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, Extra}));
+	const auto LayoutIdentity = Material->GetMaterialResource()->BuildShaderMapId();
+	EXPECT_TRUE(LayoutIdentity.IsValid());
+	EXPECT_NE(LayoutIdentity, FirstIdentity);
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, LayoutIdentity);
 }
 
 TEST_F(FMaterialParameterCollectionTests,

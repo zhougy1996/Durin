@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialCompileRequestKey.h"
 
 #include "EngineAPI.h"
 #include "Asset/AssetCompilingManager.h"
@@ -63,6 +64,7 @@ namespace Durin
 		friend auto MaterialBuildPrivate::GetMaterialProgramCompileStatsForTests() -> MaterialBuildPrivate::FMaterialProgramCompileStats;
 		friend struct Private::FMaterialCompilationLifecycle;
 		friend class DMaterialInterface;
+		friend struct FMaterial;
 		friend auto IsMaterialCompilationAcceptingRequests() -> bool;
 		friend auto GetMaterialCompilationStatistics() -> FMaterialCompilationStatistics;
 		FShaderCompilingManager();
@@ -78,10 +80,10 @@ namespace Durin
 		std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle> CompilingShaderMaps;
 #if DURIN_WITH_EDITOR
 		uint64 NextCompilingId = 1;
-		std::unordered_map<FMaterialProgramIdentity, uint64> CompilingPrograms;
+		std::unordered_map<FMaterialShaderMapId, uint64> CompilingPrograms;
 		std::unordered_map<uint64, MaterialBuildPrivate::FMaterialProgramCompileHandle> ActiveCompilations;
 #endif
-		std::unordered_map<FMaterialProgramIdentity, MaterialBuildPrivate::FMaterialProgramCompileHandle> RequestedShaderMaps;
+		std::unordered_map<FMaterialCompileRequestKey, MaterialBuildPrivate::FMaterialProgramCompileHandle> InFlightMaterialRequests;
 		std::deque<FMaterialCompileResult> MaterialResults;
 		struct FMaterialRequestAssociation { MaterialBuildPrivate::FMaterialProgramCompileHandle Request; std::shared_ptr<const FMaterialCompileRequest> Association; };
 		std::unordered_map<std::shared_ptr<FMaterialResource>, FMaterialRequestAssociation> MaterialRequests;
@@ -98,6 +100,7 @@ namespace Durin
 		auto CancelCompilation(FWeakObjectPtr Owner, bool bCountCancellation) -> bool;
 		auto CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto RegisterMaterialRequest(const std::shared_ptr<FMaterialCompileRequest>& Request) -> void;
+		auto RecordResidentHit() -> void;
 		auto QueueMaterialResult(FMaterialCompileResult Result) -> void;
 		auto FinishResourceCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto DetachMaterialResourceLocked(const std::shared_ptr<FMaterialResource>& Resource, std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle>& CanceledRequests, bool bCountCancellation) -> bool;
@@ -111,7 +114,7 @@ namespace Durin
 			ECompileAction Action;
 			std::shared_ptr<const FMaterialShaderMap> Retained;
 		};
-		auto AdmitTranslatedProgram(MaterialBuildPrivate::FMaterialProgramCompileHandle Compilation) -> FCompileAdmission;
+		auto AdmitShaderMap(MaterialBuildPrivate::FMaterialProgramCompileHandle Compilation) -> FCompileAdmission;
 		auto FinalizeCompilation(MaterialBuildPrivate::FMaterialProgramCompileHandle Compilation, MaterialBuildPrivate::FMaterialBuildResult& Build,
 			std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle>& Subscribers,
 			std::function<void(MaterialBuildPrivate::FMaterialBuildResult)>& Completion) -> void;

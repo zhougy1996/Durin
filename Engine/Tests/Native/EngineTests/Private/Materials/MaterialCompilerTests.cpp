@@ -37,6 +37,7 @@
 
 namespace Durin
 {
+	static_assert(!std::is_invocable_v<decltype(&FMaterialShaderMap::FindId), FMaterialCompileRequestKey>);
 	// Ownership tests inspect source remapping and cache flags before per-resource binding.
 	struct FMaterialCompileTestAccess
 	{
@@ -1395,6 +1396,10 @@ TEST(FMaterialProgramOwnershipTests, CacheRetainsShaderMapWithoutRetainingReques
 	auto First = CompileMaterialInput(*Input); ASSERT_TRUE(First);
 	const auto Identity = First.Output.GetShaderMap().ShaderMapId;
 	const auto ShaderMap = First.Output.Resource.ShaderMap;
+	auto Invalid = std::make_shared<FMaterialShaderMap>(*ShaderMap);
+	Invalid->ShaderMapId = {};
+	EXPECT_EQ(FMaterialShaderMap::Register(Invalid), nullptr);
+	EXPECT_EQ(FMaterialShaderMap::FindId({}), nullptr);
 	First = {};
 	EXPECT_EQ(FMaterialShaderMap::FindId(Identity), ShaderMap);
 	EXPECT_EQ(FMaterialShaderMap::GetCacheStats().second, ShaderMap->GetRetainedBytes());
@@ -2900,6 +2905,10 @@ TEST(FMaterialProgramNormalizationTests,
 	Durin::MIR::FCompilerInput TargetChange = BaselineInput;
 	TargetChange.Environment.Target = "vulkan-spirv-1.6";
 	ExpectDifferent(std::move(TargetChange));
+	auto OtherPlatform = BaselineInput;
+	OtherPlatform.Environment.Target = BaselineInput.Environment.Target.starts_with("metal")
+		? "vulkan-spirv-1.3" : "metal-library-1";
+	ExpectDifferent(std::move(OtherPlatform));
 	Durin::MIR::FCompilerInput PassChange = BaselineInput;
 	PassChange.Environment.PassContractVersion++;
 	ExpectDifferent(std::move(PassChange));

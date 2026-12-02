@@ -52,7 +52,7 @@ namespace Durin
 			return Left.GetKey() == Right.GetKey();
 		}
 
-		auto BuildMaterialRequestKey(const FMaterialCompileRequest& Request) -> FMaterialProgramIdentity
+		auto BuildMaterialRequestKey(const FMaterialCompileRequest& Request) -> FMaterialCompileRequestKey
 		{
 			FBinaryWriter Identity;
 			Identity.WriteHash128(Request.InputIdentity);
@@ -107,26 +107,40 @@ namespace Durin
 		if (!Request->ReusableTranslation)
 		{
 			if (auto Error = ValidateMaterialCompileRequest(Captured); !Error.empty()) { Fail(std::move(Error)); return; }
-			TranslationInput = MaterialBuildPrivate::CaptureTranslationInput(Captured, Request->Selection->Names);
+			TranslationInput = Request->EncodedInput ? Request->EncodedInput : MaterialBuildPrivate::CaptureTranslationInput(Captured, Request->Selection->Names);
 			if (!TranslationInput) { Fail("Material translation input could not be encoded."); return; }
 			Request->InputIdentity = TranslationInput->Identity;
 			Request->ReusableTranslation = MaterialBuildPrivate::FindReusableTranslation(*Request->Resource, Captured,
 				Request->InputIdentity, Captured.Environment, *Request->Selection);
 		}
-		const auto Key = BuildMaterialRequestKey(*Request);
+		auto MapId = Request->ShaderMapId;
+		if (!MapId.IsValid() && Captured.Environment.BaseMaterialId.IsValid())
+			MapId = BuildAuthoredShaderMapId(Captured.Environment, Captured.StaticProperties, *Request->Selection);
+		const auto Key = MapId.IsValid() ? FMaterialCompileRequestKey{} : BuildMaterialRequestKey(*Request);
 		FMaterialProgramCompileHandle NewCompilation;
 		{
 			std::lock_guard Lock(MaterialMutex);
-			if (const auto Existing = RequestedShaderMaps.find(Key); Existing != RequestedShaderMaps.end() && !Existing->second->Cancellation.IsCanceled())
+			FMaterialProgramCompileHandle Existing;
+			if (MapId.IsValid())
+			{
+				if (const auto It = CompilingPrograms.find(MapId); It != CompilingPrograms.end())
+				{
+					const auto& Producer = ActiveCompilations.at(It->second);
+					if (Producer->DiagnosticInput && !Producer->BuildCancellation.IsCanceled()) Existing = Producer;
+				}
+			}
+			else if (const auto It = InFlightMaterialRequests.find(Key); It != InFlightMaterialRequests.end()) Existing = It->second;
+			if (Existing && !Existing->Cancellation.IsCanceled())
 			{
 				Request->bSingleFlightConsumer = true;
-				MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{Existing->second, Request});
-				Existing->second->CompilingMaterialDependencies.push_back(std::move(Request));
+				MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{Existing, Request});
+				Existing->CompilingMaterialDependencies.push_back(std::move(Request));
 				++MaterialStatistics.AcceptedRequests; ++MaterialStatistics.SingleFlightConsumers; ++OutstandingMaterialConsumers;
 				return;
 			}
 			NewCompilation = std::make_shared<MaterialBuildPrivate::FMaterialCompilation>();
-			NewCompilation->CanonicalIdentity = Key;
+			NewCompilation->RequestKey = Key;
+			NewCompilation->ShaderMapId = MapId;
 			NewCompilation->bReusePreviousTranslation = bool(Request->ReusableTranslation);
 			NewCompilation->Selection = Request->Selection;
 			if (Request->ReusableTranslation) NewCompilation->PreviousShaderMap = Request->ReusableTranslation;
@@ -134,7 +148,7 @@ namespace Durin
 				NewCompilation->PreviousShaderMap = Request->Resource->CompiledProgram->ShaderMap;
 			MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{NewCompilation, Request});
 			NewCompilation->CompilingMaterialDependencies.push_back(std::move(Request));
-			RequestedShaderMaps.insert_or_assign(Key, NewCompilation);
+			if (Key.IsValid()) InFlightMaterialRequests.insert_or_assign(Key, NewCompilation);
 			++MaterialStatistics.AcceptedRequests; ++OutstandingMaterialConsumers;
 		}
 		const auto Input = NewCompilation->CompilingMaterialDependencies.front()->CompilerInput;
@@ -156,10 +170,17 @@ namespace Durin
 		++OutstandingMaterialConsumers;
 	}
 
+	auto FShaderCompilingManager::RecordResidentHit() -> void
+	{
+		std::lock_guard Lock(MaterialMutex);
+		++MaterialStatistics.RetainedHits;
+	}
+
 	auto FShaderCompilingManager::QueueMaterialResult(FMaterialCompileResult Result) -> void
 	{
 		CheckMaterialCompileGameThread();
 		std::lock_guard Lock(MaterialMutex);
+		if (Result.CacheInfo.bRetainedHit) ++MaterialStatistics.RetainedHits;
 		if (Result.Outcome == EMaterialProgramStatus::Ok) ++MaterialStatistics.CompletedRequests;
 		else if (Result.Outcome == EMaterialProgramStatus::Error) ++MaterialStatistics.FailedRequests;
 		else ++MaterialStatistics.CanceledRequests;
@@ -237,7 +258,7 @@ namespace Durin
 		std::scoped_lock Lock(MaterialMutex);
 		FMaterialCompilationStatistics Result = MaterialStatistics;
 		Result.bAcceptingRequests = IsAcceptingMaterialRequests();
-		Result.InFlightCount = static_cast<uint32>(std::ranges::count_if(CompilingShaderMaps, [](const auto& Map) { return Map->CanonicalIdentity.IsValid(); }));
+		Result.InFlightCount = static_cast<uint32>(std::ranges::count_if(CompilingShaderMaps, [](const auto& Map) { return bool(Map->DiagnosticInput); }));
 		Result.OutstandingConsumerCount = OutstandingMaterialConsumers;
 		Result.PendingPublicationCount = static_cast<uint32>(MaterialResults.size());
 		const auto Cache = FMaterialShaderMap::GetCacheStats();
@@ -294,10 +315,10 @@ namespace Durin
 		std::vector<std::shared_ptr<FMaterialCompileRequest>> Consumers;
 		{
 			std::scoped_lock Lock(MaterialMutex);
-			const auto It = RequestedShaderMaps.find(Compilation->CanonicalIdentity);
+			const auto It = InFlightMaterialRequests.find(Compilation->RequestKey);
 			// A canceled map may have been replaced under the same identity. Its
 			// remaining consumers still receive their own terminal result.
-			if (It != RequestedShaderMaps.end() && It->second == Compilation) RequestedShaderMaps.erase(It);
+			if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
 			// Normalize attribution at delivery; asset consumers can join until this lock.
 			for (auto& Consumer : Compilation->CompilingMaterialDependencies)
 				if (Build.SingleFlight && !Consumer->bSingleFlightConsumer) { Consumer->bSingleFlightConsumer = true; ++MaterialStatistics.SingleFlightConsumers; }

@@ -35,6 +35,55 @@ namespace Durin
 
 	}
 
+	auto FMaterial::RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void
+	{
+		Outcome = EMaterialCompileState::Failed;
+		ClearAcceptedProgram();
+		AcceptedExpressionSources.clear();
+		Owner.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
+	}
+
+	auto FMaterial::InstallShaderMap(DMaterialInterface& Owner,
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FMaterialCompilerEnvironment& Environment,
+		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
+		FObjectCacheContext* Context) -> bool
+	{
+		auto Bound = std::make_shared<FMaterialProgram>();
+		if (!MaterialBuildPrivate::BindMaterialShaderMap(*Bound, std::move(ShaderMap),
+			Environment, Collections,
+			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics)) {
+			RetireProgram(Owner, Context);
+			return false;
+		}
+		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
+		auto Properties = Owner.GetStaticProperties();
+		Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
+		Properties.RefractionMethod = ShaderProperties.RefractionMethod;
+		Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
+		auto Program = Owner.BindMaterialDefaultParameters(std::move(Bound));
+		if (!Program) Diagnostics.push_back({.Message = "Material default parameters no longer match the compiled shader map."});
+		else if (const auto Validation = ValidateMaterialProgram(*Program); !Validation) {
+			Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Validation.Error), Validation.FieldIndex)});
+			Program.reset();
+		}
+		if (!Program) { RetireProgram(Owner, Context); return false; }
+		CompiledProgram = std::move(Program);
+		MaterialReload::Track(shared_from_this());
+		AcceptedProperties = std::move(Properties);
+		AcceptedExpressionSources = RequestedExpressionSources;
+#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
+		if (AcceptedGraphInput && CachedCompilerInput && CachedCompilerInput->Input == AcceptedGraphInput)
+			CacheMaterialInstallData(*CachedCompilerInput, CompiledProgram->GetShaderMap(), AcceptedExpressionSources);
+#endif
+		Outcome = EMaterialCompileState::Ready;
+		CompiledRevision = RequestedInput.ContentRevision;
+		CompiledDependencyRevision = RequestedInput.ShaderRevision;
+		Owner.MarkRenderDataDirty(
+			EMaterialRenderDirtyFlags::ShaderMap
+				| EMaterialRenderDirtyFlags::PipelineState, false, Context);
+		return true;
+	}
+
 	namespace Private
 	{
 		auto GetMaterialEditCompileQueue() -> FMaterialPreparationQueue&
@@ -126,9 +175,8 @@ namespace Durin
 				Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
 				Material.CompilationState.SelectedResource = Resource;
 			}
-			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{
-				.Resource = Resource,
-				.CompilerInput = std::make_shared<const MIR::FCompilerInput>(std::move(Input))}), Context);
+			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(
+				Resource, std::make_shared<const MIR::FCompilerInput>(std::move(Input))), Context);
 		}
 
 		auto FMaterialCompilationLifecycle::SubmitRequest(DMaterialInterface& Material,
@@ -146,14 +194,15 @@ namespace Durin
 			MaterialReload::Track(Resource);
 			GetMaterialPreparationQueue().Add(FWeakObjectPtr(&Material));
 #if DURIN_WITH_EDITOR
-			if (FShaderCompilingManager::Get().IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive())
+			auto& Manager = FShaderCompilingManager::Get();
+			const bool Queue = Manager.IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive();
+			if (Queue)
 			{
-				FShaderCompilingManager::Get().CacheMaterialShaders(std::move(Request));
+				Manager.CacheMaterialShaders(std::move(Request));
 				return true;
 			}
 			MaterialBuildPrivate::FMaterialBuildResult Build;
-			auto& Manager = FShaderCompilingManager::Get();
-			const auto Handle = Manager.Submit(Request->CompilerInput, {.Selection = Request->Selection},
+			const auto Handle = Manager.Submit(Request->CompilerInput, {.Selection = Request->Selection, .EncodedInput = Request->EncodedInput},
 				[&](auto Result) { Build = std::move(Result); });
 			if (Handle) Manager.FinishCompilation(*Handle);
 			else Build.Output.Diagnostics.push_back({.Message = Handle.error()});
@@ -173,21 +222,12 @@ namespace Durin
 			Material.RefreshShaderDependencies(*Resource);
 			Resource->Compilation.reset();
 			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp(*Resource)) return false;
-			auto& Status = *Resource;
 			Resource->bRequested = false;
-
-			const auto Retire = [&] {
-				Resource->bRequested = false;
-				Resource->ClearAcceptedProgram();
-				Resource->AcceptedExpressionSources.clear();
-				Material.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
-			};
-
+			auto& Status = *Resource;
 			if (!Result.ExpressionSources.empty()) Resource->RequestedExpressionSources = std::move(Result.ExpressionSources);
 
 			Status.Outcome = Result.Outcome == EMaterialProgramStatus::Ok ? EMaterialCompileState::Ready
 				: Result.Outcome == EMaterialProgramStatus::Canceled ? EMaterialCompileState::Canceled : EMaterialCompileState::Failed;
-			if (Status.Outcome == EMaterialCompileState::Canceled) Resource->bRequested = false;
 			Status.CacheInfo = Result.CacheInfo;
 			Resource->Diagnostics = std::move(Result.Diagnostics);
 			if (Result.Outcome == EMaterialProgramStatus::Ok)
@@ -198,46 +238,16 @@ namespace Durin
 					if (Installed) return true;
 					Resource->Diagnostics.push_back({.Message = Installed.error()});
 					Resource->CookDiagnostic = Installed.error();
-					Resource->Outcome = EMaterialCompileState::Failed;
-					Retire();
+					Resource->RetireProgram(Material, Context);
 					return false;
 				}
-				auto Bound = std::make_shared<FMaterialProgram>();
-				if (!MaterialBuildPrivate::BindMaterialShaderMap(*Bound, std::move(Result.CompiledShaderMap),
-					*Result.Request->CompilerInput, MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Resource->Diagnostics)) {
-					Status.Outcome = EMaterialCompileState::Failed;
-					Retire();
-					return false;
-				}
-				const auto ShaderProperties = CanonicalizeMaterialShaderProperties(Result.StaticProperties);
-				auto Properties = Material.GetStaticProperties();
-				Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
-				Properties.RefractionMethod = ShaderProperties.RefractionMethod;
-				Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
-				auto Program = Material.BindMaterialDefaultParameters(std::move(Bound));
-				if (!Program) Resource->Diagnostics.push_back({.Message = "Material default parameters no longer match the compiled shader map."});
-				else if (const auto Validation = ValidateMaterialProgram(*Program); !Validation) {
-					Resource->Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Validation.Error), Validation.FieldIndex)});
-					Program.reset();
-				}
-				if (!Program) { Status.Outcome = EMaterialCompileState::Failed; Retire(); return false; }
-				Resource->CompiledProgram = std::move(Program);
-				Resource->AcceptedGraphInput = Result.Request->bFromMaterialGraph && !Result.Request->InputIdentity.IsZero()
-					? Result.Request->CompilerInput : nullptr;
-				Resource->AcceptedInputIdentity = Result.Request->InputIdentity;
-				MaterialReload::Track(Resource);
-				Resource->AcceptedProperties = std::move(Properties);
-				Resource->AcceptedExpressionSources = Resource->RequestedExpressionSources;
-				Status.CompiledRevision = Resource->RequestedInput.ContentRevision;
-				Status.CompiledDependencyRevision = Resource->RequestedInput.ShaderRevision;
-				Material.MarkRenderDataDirty(
-					EMaterialRenderDirtyFlags::ShaderMap
-						| EMaterialRenderDirtyFlags::PipelineState, false, Context);
-				return true;
+				const auto& Request = *Result.Request;
+				Resource->AcceptedGraphInput = Request.bFromMaterialGraph && !Request.InputIdentity.IsZero() ? Request.CompilerInput : nullptr;
+				Resource->AcceptedInputIdentity = Request.InputIdentity;
+				return Resource->InstallShaderMap(Material, std::move(Result.CompiledShaderMap), Request.CompilerInput->Environment,
+					Request.CompilerInput->Collections, Result.StaticProperties, Context);
 			}
-
-			if (Status.Outcome == EMaterialCompileState::Failed)
-				Retire();
+			if (Status.Outcome == EMaterialCompileState::Failed) Resource->RetireProgram(Material, Context);
 			return false;
 		}
 

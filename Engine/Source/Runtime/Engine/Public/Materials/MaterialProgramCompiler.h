@@ -83,6 +83,8 @@ namespace Durin
 
 	struct FMaterialCompilerEnvironment
 	{
+		FGuid BaseMaterialId;
+		FXxHash128 ExpressionDependencies{};
 		struct FStaticBoolValue
 		{
 			FGuid DeclarationId;
@@ -245,7 +247,7 @@ namespace Durin
 			std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 			FMaterialRenderLayout Layout;
 			FByteBuffer CanonicalBytes;
-			FMaterialProgramIdentity Identity;
+			FMaterialShaderMapId Identity;
 			std::vector<FMaterialProgramDiagnostic> Diagnostics;
 			std::vector<FSource> Sources;
 
@@ -343,14 +345,14 @@ namespace Durin
 	};
 
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialProgramIdentity Identity, std::string_view Target, std::span<const FShaderCode> Stages)
+		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FShaderCode> Stages)
 		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialProgramIdentity Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
+		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity) -> FMaterialCompilationOutput;
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity) -> FMaterialCompilationOutput;
 
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
 	class FMaterialShaderMap;
@@ -443,9 +445,9 @@ namespace Durin
 
 	ENGINE_API auto BuildMaterialProgramIdentity(const FMaterialStaticProperties& StaticProperties,
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout, EMaterialDomain Domain = EMaterialDomain::Surface) -> FMaterialProgramIdentity;
+		FByteView CanonicalIR, const FMaterialRenderLayout& Layout, EMaterialDomain Domain = EMaterialDomain::Surface) -> FMaterialShaderMapId;
 	ENGINE_API auto BuildMaterialProgramIdentity(const MIR::FCompilerInput& Input,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout) -> FMaterialProgramIdentity;
+		FByteView CanonicalIR, const FMaterialRenderLayout& Layout) -> FMaterialShaderMapId;
 	struct FMaterialSourceGenerationResult
 	{
 		bool bSucceeded = false;
@@ -486,9 +488,9 @@ namespace Durin
 }
 
 template<>
-struct std::hash<Durin::FMaterialProgramIdentity>
+struct std::hash<Durin::FMaterialShaderMapId>
 {
-	auto operator()(const Durin::FMaterialProgramIdentity& Identity) const
+	auto operator()(const Durin::FMaterialShaderMapId& Identity) const
 		noexcept -> size_t
 	{
 		return std::hash<Durin::FXxHash128>{}(Identity.Digest);

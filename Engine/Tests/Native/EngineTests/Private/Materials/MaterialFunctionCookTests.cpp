@@ -36,7 +36,7 @@ namespace
 	}
 
 	auto CheckCookedEngineMaterial(const std::filesystem::path& CookRoot, const Durin::FPackagePath& Path,
-		const Durin::FMaterialProgramIdentity& Expected) -> void
+		const Durin::FMaterialShaderMapId& Expected) -> void
 	{
 		using namespace Durin;
 		ShutdownAssetRuntime();
@@ -303,7 +303,8 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
-	const auto ExpectedIdentity = Durin::Testing::ExpectedGameMaterialIdentity(*Material);
+	FMaterialShaderMapId OriginalContent;
+	const auto OriginalId = Testing::ExpectedGameMaterialIdentity(*Material, {}, &OriginalContent);
 	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
 	const auto ReloadCaller = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -311,11 +312,16 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
 		ASSERT_TRUE(Material);
-		EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), ExpectedIdentity);
+		FMaterialShaderMapId Content;
+		Testing::ExpectedGameMaterialIdentity(*Material, {}, &Content);
+		EXPECT_EQ(Content, OriginalContent);
 	};
+	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), OriginalId);
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
 		FunctionFile, std::filesystem::copy_options::overwrite_existing);
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
+	const auto ExpectedIdentity = Testing::ExpectedGameMaterialIdentity(*Material);
 	const auto SampleCalls = GetFunctionCalls(*Material);
 	ASSERT_EQ(SampleCalls.size(), 1u);
 	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
@@ -323,6 +329,7 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
 
+	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), ExpectedIdentity);
 	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {MaterialPath}};
 	FCookRunResult Result;
@@ -455,8 +462,9 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 10>{
 		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "ac0121d46520cf7fcaa36b39a713a6d6");
+	FMaterialShaderMapId ContentIdentity;
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
+	EXPECT_EQ(ContentIdentity.ToString(), "ac0121d46520cf7fcaa36b39a713a6d6");
 	const auto ReloadCaller = [&]() { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
 	const auto UnloadGraph = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -583,8 +591,9 @@ TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensAndCooksWithTheSameShade
 	ASSERT_EQ(Operands.size(), 1u);
 	EXPECT_EQ(Operands.front().ConstA, 0.f);
 	EXPECT_EQ(Operands.front().ConstB, 0.f);
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "0165966795506cb4699aa2cea588840f");
+	FMaterialShaderMapId ContentIdentity;
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
+	EXPECT_EQ(ContentIdentity.ToString(), "0165966795506cb4699aa2cea588840f");
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	Material = Load();
@@ -723,8 +732,9 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 		return Inputs;
 	};
 	const auto InputBindings = CaptureInputs(*Calls.front());
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material);
-	EXPECT_EQ(Expected.ToString(), "a59db3bd698a7b02b10eaf577f5999c2");
+	FMaterialShaderMapId ContentIdentity;
+	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
+	EXPECT_EQ(ContentIdentity.ToString(), "a59db3bd698a7b02b10eaf577f5999c2");
 	const auto CheckRefraction = [](const DMaterial& Mat) {
 		const auto* Link = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Refraction);
 		ASSERT_TRUE(Link);

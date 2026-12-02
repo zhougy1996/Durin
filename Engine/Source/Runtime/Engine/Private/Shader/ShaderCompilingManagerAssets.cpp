@@ -93,7 +93,7 @@ namespace Durin
 				{
 					if (Resource->Compilation.expired() && (!Resource->bRequested
 						|| Material->CompilationState.SubmittedRevision != Material->CompilationState.AuthoredRevision)) continue;
-					Material->CacheResourceShaders(Resource, EMaterialShaderPrecompileMode::Synchronous);
+					Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Synchronous);
 				}
 			}
 	}
@@ -178,7 +178,7 @@ namespace Durin
 		{
 			std::lock_guard Lock(MaterialMutex);
 			MaterialStatistics.CanceledRequests += OutstandingMaterialConsumers;
-			RequestedShaderMaps.clear();
+			InFlightMaterialRequests.clear();
 			for (const auto& [Resource, Association] : MaterialRequests)
 			{
 				Resource->Compilation.reset();

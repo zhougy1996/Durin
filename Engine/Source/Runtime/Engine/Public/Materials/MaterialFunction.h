@@ -42,6 +42,7 @@ namespace Durin
 		ENGINE_API auto GetFunctionSignature() const -> const FMaterialFunctionSignature& override;
 		ENGINE_API auto GetFunctionDependencies() const
 			-> std::vector<TObjectPtr<DMaterialFunctionInterface>> override;
+		ENGINE_API auto GetStateId() const -> FGuid;
 		auto GetFunctionRevision() const -> uint64 override { return Revision; }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyData() -> DMaterialFunctionEditorOnlyData* override { return Cast<DMaterialFunctionEditorOnlyData>(Super::GetEditorOnlyData()); }
@@ -82,6 +83,8 @@ namespace Durin
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialFunctionEditorOnlyData::StaticClass(); }
 #endif
 
+		DPROPERTY(AlwaysSerialize)
+		FGuid StateId;
 		uint64 Revision = 1;
 	};
 }

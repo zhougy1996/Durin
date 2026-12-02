@@ -8,14 +8,21 @@
 namespace Durin::Testing
 {
 	inline auto ExpectedGameMaterialIdentity(const DMaterialInterface& Material,
-		std::optional<FShaderTargetIdentity> Target = {}) -> FMaterialProgramIdentity
+		std::optional<FShaderTargetIdentity> Target = {}, FMaterialShaderMapId* OutContentIdentity = nullptr) -> FMaterialShaderMapId
 	{
 		FMaterialCompilerEnvironment Environment;
 		check(BuildDefaultMaterialCompilerEnvironment(Environment, Target));
 		Environment.bIncludeEditorPasses = false;
 		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment));
 		check(Snapshot);
-		return MIR::Normalize(Snapshot.Snapshot->Input).Identity;
+		auto& Input = Snapshot.Snapshot->Input;
+		const auto Identity = MIR::Normalize(Input).Identity;
+		if (OutContentIdentity)
+		{
+			Input.Environment.BaseMaterialId.Invalidate();
+			*OutContentIdentity = MIR::Normalize(Input).Identity;
+		}
+		return Identity;
 	}
 
 	inline auto EncodeMaterialCookedProgramFamilyForTest(

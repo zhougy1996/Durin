@@ -37,7 +37,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	static auto BindRequestShaderMap(FMaterialBuildResult& Build, const MIR::FCompilerInput& Input) -> void
 	{
-		if (Build && !BindMaterialShaderMap(Build.Output.Resource, Build.Output.Resource.ShaderMap, Input,
+		if (Build && !BindMaterialShaderMap(Build.Output.Resource, Build.Output.Resource.ShaderMap, Input.Environment, Input.Collections,
 			EMaterialCollectionSource::RequestSnapshot, Build.Output.Diagnostics)) {
 			Build.Output.Status = EMaterialProgramStatus::Error;
 			Build.Output.Resource = {};
@@ -81,6 +81,7 @@ namespace Durin
 		std::unique_lock AdmissionLock(MaterialMutex);
 		if (!Accepting) return std::unexpected("Shader compilation manager is stopped.");
 		if (!Compilation) Compilation = std::make_shared<FMaterialCompilation>();
+		if (Options.EncodedInput) Compilation->EncodedInput = std::move(Options.EncodedInput);
 		if (Options.Selection) Compilation->Selection = std::move(Options.Selection);
 		Compilation->IsCancellationRequested = std::move(Options.IsCancellationRequested);
 		Compilation->Owner = std::make_shared<DerivedData::FRequestOwner>();
@@ -93,6 +94,12 @@ namespace Durin
 		CompilingShaderMaps.push_back(Compilation);
 		AdmissionLock.unlock();
 		auto Handle = Compilation;
+		if (Compilation->ShaderMapId.IsValid())
+		{
+			const auto Admission = AdmitShaderMap(Compilation);
+			if (Admission.Action == ECompileAction::Joined) return Handle;
+			Compilation->ResidentShaderMap = Admission.Retained;
+		}
 		LaunchTask(Compilation, [Compilation] { FMaterialCompilation::Start(Compilation); });
 		return Handle;
 	}
@@ -139,7 +146,7 @@ namespace Durin
 		return Compilation->BuildCancellation.IsCanceled();
 	}
 
-	auto FShaderCompilingManager::AdmitTranslatedProgram(FMaterialProgramCompileHandle Compilation)
+	auto FShaderCompilingManager::AdmitShaderMap(FMaterialProgramCompileHandle Compilation)
 		-> FCompileAdmission
 	{
 		auto Owner = Compilation->Owner;
@@ -149,7 +156,9 @@ namespace Durin
 		{
 			std::lock_guard Lock(MaterialMutex);
 			// Cache lookup and joining observe the same handoff as completion.
-			if (auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId)) return {ECompileAction::UseRetained, std::move(Cached)};
+			auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId);
+			if (Cached) TraceTranslationStep(ETranslationStep::ResidentHit);
+			if (Cached && !Compilation->DiagnosticInput) return {ECompileAction::UseRetained, std::move(Cached)};
 			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);
 			auto Existing = Entry == CompilingPrograms.end() ? FMaterialProgramCompileHandle{} : ActiveCompilations.at(Entry->second);
 			if (Existing && !Existing->BuildCancellation.IsCanceled()) {
@@ -165,6 +174,7 @@ namespace Durin
 				Compilation->CompilingId = NextCompilingId++;
 				ActiveCompilations.emplace(Compilation->CompilingId, Compilation);
 				CompilingPrograms.insert_or_assign(Compilation->ShaderMapId, Compilation->CompilingId);
+				if (Cached) return {ECompileAction::UseRetained, std::move(Cached)};
 			}
 		}
 		if (Shared && Priority == DerivedData::ERequestPriority::High) Shared->SetPriority(Priority);
@@ -183,11 +193,12 @@ namespace Durin
 		Subscribers = std::move(Compilation->CompileDependencies);
 		// Publish before removing the in-flight identity, under the lookup lock.
 		if (Build && !Build.RetainedHit && !Build.SingleFlight) {
-			auto& Map = Build.Output.Resource.ShaderMap;
-			Build.Output.Resource = {.ShaderMap = FMaterialShaderMap::Register(Map)};
+			auto Map = FMaterialShaderMap::Register(Build.Output.Resource.ShaderMap);
+			if (Map) Build.Output.Resource = {.ShaderMap = std::move(Map)};
+			else Build.Output = FailedMaterial("Cannot register a material shader map without a valid ID.");
 		}
-		if (Build && Compilation->CanonicalIdentity.IsValid() && Build.Output.Diagnostics.empty())
-			RecordShaderMapRequest(Compilation->CanonicalIdentity, *Build.Output.Resource.ShaderMap, Compilation->Sources);
+		if (Build && !Compilation->Input->Environment.BaseMaterialId.IsValid() && Compilation->RequestKey.IsValid() && Build.Output.Diagnostics.empty())
+			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.Resource.ShaderMap, Compilation->Sources);
 		const auto Active = ActiveCompilations.find(Compilation->CompilingId);
 		if (Active != ActiveCompilations.end() && Active->second == Compilation) {
 			const auto Current = CompilingPrograms.find(Compilation->ShaderMapId);
@@ -259,14 +270,14 @@ namespace Durin
 		std::lock_guard Lock(MaterialMutex);
 		for (const auto& Compilation : Finished) {
 			// Complete missing callbacks atomically with cleanup; no separate scan or fanout.
-			const auto It = RequestedShaderMaps.find(Compilation->CanonicalIdentity);
+			const auto It = InFlightMaterialRequests.find(Compilation->RequestKey);
 			if (!Compilation->CompilingMaterialDependencies.empty()) {
 				const bool Canceled = Compilation->Cancellation.IsCanceled();
 				for (const auto& Consumer : Compilation->CompilingMaterialDependencies)
 					MaterialResults.push_back(MakeMaterialResult(Consumer, {}, nullptr, Canceled));
 				(Canceled ? MaterialStatistics.CanceledRequests : MaterialStatistics.FailedRequests) += Compilation->CompilingMaterialDependencies.size();
 				Compilation->CompilingMaterialDependencies.clear();
-				if (It != RequestedShaderMaps.end() && It->second == Compilation) RequestedShaderMaps.erase(It);
+				if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
 			}
 			std::lock_guard RecordLock(Compilation->Mutex);
 			Compilation->Input.reset(); Compilation->EncodedInput.reset(); Compilation->Translation.reset();
@@ -330,7 +341,7 @@ namespace Durin
 	{
 #if DURIN_WITH_EDITOR
 		std::lock_guard Lock(MaterialMutex);
-		return std::ranges::count_if(CompilingShaderMaps, [this](const auto& Map) { return !Map->CanonicalIdentity.IsValid() && IsCompiling(Map); });
+		return std::ranges::count_if(CompilingShaderMaps, [this](const auto& Map) { return !Map->DiagnosticInput && IsCompiling(Map); });
 #else
 		return 0;
 #endif
@@ -350,6 +361,7 @@ namespace Durin
 		Result.Selection = std::move(Selection);
 		Result.Identity = BuildMaterialShaderMapIdentity(Result.MaterialIdentity, *Result.Selection,
 			&Result.CompiledShaders, &Map);
+		if (Env.BaseMaterialId.IsValid()) Result.Identity = BuildAuthoredShaderMapId(Env, Input.StaticProperties, *Result.Selection);
 		static_cast<FMaterialCompilationOutput&>(Result) = Map;
 		for (auto& Entry : Result.Entries)
 		{
@@ -379,14 +391,42 @@ namespace Durin
 	}
 	auto MaterialBuildPrivate::FMaterialCompilation::Start(std::shared_ptr<FMaterialCompilation> Compilation) -> void
 	{
-		if (Compilation->CanonicalIdentity.IsValid()) {
-			if (auto Map = FindRetainedShaderMapForRequest(Compilation->CanonicalIdentity, *Compilation->Input, Compilation->Sources)) {
+		const auto& Input = Compilation->Input;
+		if (Input->Environment.BaseMaterialId.IsValid())
+		{
+			if (!Compilation->Selection) Compilation->Selection = ResolveMaterialShaders(Input->StaticProperties, Input->Environment, Input->IR.Domain);
+			if (!Compilation->EncodedInput && !Compilation->bReusePreviousTranslation)
+				Compilation->EncodedInput = CaptureTranslationInput(*Input, Compilation->Selection->Names);
+			if (!Compilation->EncodedInput && !Compilation->bReusePreviousTranslation)
+				return CompleteCompilation(Compilation, {.Output = FailedMaterial("Could not encode authored material inputs.")});
+			if (!Compilation->ShaderMapId.IsValid())
+			{
+				const auto Id = BuildAuthoredShaderMapId(Input->Environment, Input->StaticProperties, *Compilation->Selection);
+				{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Id; }
+				const auto Admission = FShaderCompilingManager::Get().AdmitShaderMap(Compilation);
+				if (Admission.Action == FShaderCompilingManager::ECompileAction::Joined) return;
+				Compilation->ResidentShaderMap = Admission.Retained;
+			}
+			if (const auto& Map = Compilation->ResidentShaderMap)
+			{
+				if (Map->DebugData)
+					for (const auto& Index : Map->DebugData->Translation.Sources)
+					{
+						auto Source = Input->Sources.at(Index.Ordinal);
+						Source.ExpressionIndex = Index.ExpressionIndex;
+						Compilation->Sources.push_back({std::move(Source), Index.Ordinal});
+					}
+				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = Map},
+					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
+			}
+		}
+		else if (Compilation->RequestKey.IsValid()) {
+			if (auto Map = FindRetainedShaderMapForRequest(Compilation->RequestKey, *Compilation->Input, Compilation->Sources)) {
 				{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Map->ShaderMapId; }
 				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Map)},
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
 		}
-		const auto& Input = Compilation->Input;
 		if (Compilation->bReusePreviousTranslation)
 			return ProcessTranslation(Compilation, RebindMaterialTranslation(*Compilation->PreviousShaderMap, *Input, Compilation->Selection));
 		MaterialBuildPrivate::SubmitTranslation(Input, *Compilation->BuildOwner,
@@ -400,18 +440,26 @@ namespace Durin
 		if (FShaderCompilingManager::PollBuildCancellation(Compilation)) return CompleteCompilation(Compilation, {.Output = FMaterialCompilerResult{.Status = EMaterialProgramStatus::Canceled}});
 		Compilation->Sources = std::move(Translation.Sources);
 		if (!Translation) return CompleteCompilation(Compilation, {.Output = FinalizeMaterialShaderMap(std::move(Translation), {})});
-		{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Translation.Identity; }
-		auto Admission = FShaderCompilingManager::Get().AdmitTranslatedProgram(Compilation);
-		using EAction = FShaderCompilingManager::ECompileAction;
-		switch (Admission.Action)
+		if (Compilation->Input->Environment.BaseMaterialId.IsValid())
 		{
-		case EAction::UseRetained:
-			return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Admission.Retained)},
-				.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
-		case EAction::Joined:
-			return;
-		case EAction::Compile:
-			break;
+			if (Compilation->ShaderMapId != Translation.Identity)
+				return CompleteCompilation(Compilation, {.Output = FailedMaterial("Translated shader map ID differs from the admitted ID.")});
+		}
+		else
+		{
+			{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Translation.Identity; }
+			auto Admission = FShaderCompilingManager::Get().AdmitShaderMap(Compilation);
+			using EAction = FShaderCompilingManager::ECompileAction;
+			switch (Admission.Action)
+			{
+			case EAction::UseRetained:
+				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Admission.Retained)},
+					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
+			case EAction::Joined:
+				return;
+			case EAction::Compile:
+				break;
+			}
 		}
 		Compilation->Translation = std::make_unique<FMaterialTranslatedProgram>(std::move(Translation));
 		Compilation->CompilationBegin = std::chrono::steady_clock::now();
@@ -459,6 +507,15 @@ namespace Durin
 		{ std::lock_guard Lock(CompletionHookMutex); Hook = CompletionHook; }
 		for (const auto& Subscriber : Subscribers) {
 			auto Output = Build.Output;
+			if (Subscriber->Input->Environment.BaseMaterialId.IsValid())
+			{
+				for (const auto& Location : Compilation->Sources)
+				{
+					auto Source = Subscriber->Input->Sources.at(Location.Ordinal);
+					Source.ExpressionIndex = Location.Source.ExpressionIndex;
+					Subscriber->Sources.push_back({std::move(Source), Location.Ordinal});
+				}
+			}
 			RemapSubscriberDiagnostics(Output, *Compilation, *Subscriber);
 			// Transfer from the shared producer to this subscriber's own completion task.
 			static_cast<DerivedData::IRequestOwner&>(*Subscriber->Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner), [&] {

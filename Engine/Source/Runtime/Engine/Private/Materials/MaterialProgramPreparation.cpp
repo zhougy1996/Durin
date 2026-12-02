@@ -119,6 +119,7 @@ namespace Durin
 			if (Resource->Configuration == Key) return Resource;
 		if (!Create) return {};
 		auto Resource = std::make_shared<FMaterialResource>(Key);
+		Resource->Material.SetKey(FObjectKey(this));
 		CompilationState.Resources.push_back(Resource);
 		return Resource;
 	}
@@ -149,7 +150,7 @@ namespace Durin
 		Resource.LastShaderDependencyCheck = Generation;
 
 		const auto Request = Resource.Compilation.lock();
-		const auto* Pending = Request && Request->CompilerInput ? &Request->CompilerInput->Environment : nullptr;
+		const bool Pending = Request && Request->Selection;
 		const auto* Map = Resource.CompiledProgram ? &Resource.CompiledProgram->GetShaderMap() : nullptr;
 		if ((!Map || Resource.CompiledDependencyRevision == Generation)
 			&& (!Pending || Resource.RequestedInput.ShaderRevision == Generation)) return;
@@ -160,7 +161,7 @@ namespace Durin
 			if (!Request && Resource.Outcome == EMaterialCompileState::Ready)
 				Resource.RequestedInput.ShaderRevision = Generation;
 		}
-		if (Pending && MaterialReload::AreCurrent(Pending->Target, Request->Selection->Dependencies))
+		if (Pending && MaterialReload::AreCurrent(Request->CompilerInput->Environment.Target, Request->Selection->Dependencies))
 			Resource.RequestedInput.ShaderRevision = Generation;
 	}
 
@@ -208,7 +209,7 @@ namespace Durin
 				Info.CompiledIdentity = Program->GetShaderMap().ShaderMapId;
 				Info.Target = Program->GetShaderMap().Target;
 			}
-			if (const auto Request = Resource->Compilation.lock(); Request && Request->CompilerInput)
+			if (const auto Request = Resource->Compilation.lock(); Request && Request->Selection)
 				Info.Target = Request->CompilerInput->Environment.Target;
 		}
 		return Info;
@@ -221,7 +222,7 @@ namespace Durin
 		if (IsDynamicInstance()) { if (IsValid(GetParent())) GetParent()->CacheResourceShadersForRendering(Mode); return; }
 		const auto& Key = CompilationState.SelectedResource->Configuration;
 		CompilationState.SelectedResource = GetCompilationResource(Key.FeatureLevel, Key.Quality, true);
-		CacheResourceShaders(CompilationState.SelectedResource, Mode);
+		CompilationState.SelectedResource->BeginCacheShaders(Mode);
 	}
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(ERHIFeatureLevel Level, EMaterialShaderPrecompileMode Mode) -> void
@@ -233,65 +234,87 @@ namespace Durin
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return;
 		if (IsDynamicInstance()) { if (IsValid(GetParent())) GetParent()->CacheResourceShadersForRendering(Level, Quality, Mode); return; }
-		CacheResourceShaders(GetCompilationResource(Level, Quality, true), Mode);
+		GetCompilationResource(Level, Quality, true)->BeginCacheShaders(Mode);
 	}
 
-	auto DMaterialInterface::CacheResourceShaders(const std::shared_ptr<FMaterialResource>& Resource,
-		EMaterialShaderPrecompileMode Mode) -> void
+	auto FMaterial::BuildShaderMapId() const -> FMaterialShaderMapId
 	{
+		CheckGameThread();
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return CompiledProgram ? CompiledProgram->GetShaderMap().ShaderMapId : FMaterialShaderMapId{};
+		const auto* Owner = Cast<DMaterialInterface>(Material.Get());
+		if (!IsValid(Owner)) return {};
+		FMaterialCompilerEnvironment Environment;
+		FMaterialShaderSelection Selection;
+		if (!BuildMaterialCompilerEnvironment(Environment, *Owner, {Configuration.Quality, Configuration.FeatureLevel}, {}, Selection)) return {};
+		if (!ResolveMaterialExpressionDependencies(*Owner, Environment)) return {};
+		return BuildAuthoredShaderMapId(Environment, Owner->GetStaticProperties(), *Selection);
+	}
+
+	auto FMaterial::FinishCompilation() const -> void
+	{
+		CheckGameThread();
+		if (auto Request = Compilation.lock()) FShaderCompilingManager::Get().FinishResourceCompilation(Request->Resource);
+	}
+
+	auto FMaterial::BeginCacheShaders(EMaterialShaderPrecompileMode Mode) -> void
+	{
+		CheckGameThread();
+		auto* Owner = Cast<DMaterialInterface>(Material.Get());
+		if (Mode == EMaterialShaderPrecompileMode::None || !IsValid(Owner)) return;
+		const auto Resource = shared_from_this();
 		const bool Synchronous = Mode == EMaterialShaderPrecompileMode::Synchronous;
-		Resource->bRequested = true;
-		if (Resource->Configuration.FeatureLevel > PreparationFeatureLevel())
+		bRequested = true;
+		if (Configuration.FeatureLevel > PreparationFeatureLevel())
 		{
-			Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
-			Resource->Outcome = EMaterialCompileState::Failed;
-			Resource->CookDiagnostic = "Material feature level exceeds RHI capability.";
-			Resource->bRequested = false;
-			Resource->ClearAcceptedProgram();
-			MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
+			Private::FMaterialCompilationLifecycle::ResetRequest(*Owner, Resource);
+			Outcome = EMaterialCompileState::Failed;
+			CookDiagnostic = "Material feature level exceeds RHI capability.";
+			bRequested = false;
+			ClearAcceptedProgram();
+			Owner->MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
 			return;
 		}
 		for (;;)
 		{
-			RefreshShaderDependencies(*Resource);
-			const auto Stamp = CaptureCompilationInputStamp(*Resource);
-			const bool SameInput = Resource->RequestedInput == Stamp;
+			Owner->RefreshShaderDependencies(*Resource);
+			const auto Stamp = Owner->CaptureCompilationInputStamp(*Resource);
+			const bool SameInput = RequestedInput == Stamp;
 			if (!SameInput)
 			{
 				FShaderCompilingManager::Get().CancelCompilation(Resource);
-				Resource->CookedPreparation.reset();
-				Resource->Outcome = EMaterialCompileState::NeverRequested;
+				CookedPreparation.reset();
+				Outcome = EMaterialCompileState::NeverRequested;
 			}
-			if (SameInput && !Resource->Compilation.expired())
+			if (SameInput && !Compilation.expired())
 			{
 				if (!Synchronous) return;
-				FShaderCompilingManager::Get().FinishResourceCompilation(Resource);
+				FinishCompilation();
 			}
-			else if (SameInput && Resource->Outcome == EMaterialCompileState::Ready)
-			{ Resource->bRequested = false; return; }
+			else if (SameInput && Outcome == EMaterialCompileState::Ready)
+			{ bRequested = false; return; }
 			else
 			{
 				if (Stamp.bCooked)
 				{
-					Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
-					Resource->Material = FWeakObjectPtr(this);
-					auto Request = std::make_shared<FMaterialCompileRequest>(FMaterialCompileRequest{.Resource = Resource});
-					Resource->Compilation = Request;
+					Private::FMaterialCompilationLifecycle::ResetRequest(*Owner, Resource);
+					auto Request = std::make_shared<FMaterialCompileRequest>(Resource);
+					Compilation = Request;
 					FShaderCompilingManager::Get().RegisterMaterialRequest(Request);
-					Resource->CookedPreparation = CreateProgramPreparation(Resource->Configuration);
-					PollResourcePreparation(Resource, Synchronous);
+					CookedPreparation = CreateProgramPreparation(Configuration);
+					Owner->PollResourcePreparation(Resource, Synchronous);
 				}
 				else
 				{
-					RequestProgramCompile(nullptr, std::nullopt, Resource);
+					Owner->RequestProgramCompile(nullptr, std::nullopt, Resource);
 				}
-				if (!Resource->Compilation.expired())
+				if (!Compilation.expired())
 				{
-					Private::GetMaterialPreparationQueue().Add(FWeakObjectPtr(this));
-					if (Synchronous) FShaderCompilingManager::Get().FinishResourceCompilation(Resource);
+					Private::GetMaterialPreparationQueue().Add(Material);
+					if (Synchronous) FinishCompilation();
 				}
 			}
-			if (!Synchronous || Stamp == CaptureCompilationInputStamp(*Resource)) return;
+			if (!Synchronous || Stamp == Owner->CaptureCompilationInputStamp(*Resource)) return;
 		}
 	}
 
@@ -443,7 +466,7 @@ namespace Durin
 			const bool Demanded = Resource->bRequested || (Resource->Proxy && Resource->Proxy->GetRefCount() > 1);
 			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp(*Resource)
 				&& CompilationState.SubmittedRevision == CompilationState.AuthoredRevision)
-				CacheResourceShaders(Resource, EMaterialShaderPrecompileMode::Background);
+				Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
 			PollResourcePreparation(Resource, false);
 			Pending |= !Resource->Compilation.expired();
 		}

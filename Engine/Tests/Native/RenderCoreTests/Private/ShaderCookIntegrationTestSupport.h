@@ -131,7 +131,7 @@ namespace Durin
 				EXPECT_TRUE(Map);
 				const size_t Pass = static_cast<size_t>(Request.Name.back() - '0');
 				ASSERT_LT(Pass, 4u);
-				const FMaterialProgramIdentity Program{.Digest = {.HashLow = 17, .HashHigh = 23}};
+				const FMaterialShaderMapId Program{.Digest = {.HashLow = 17, .HashHigh = 23}};
 				const size_t FragmentPass = Pass == 3 ? 1 : Pass;
 				const std::array<const FShaderType*, 2> ComposedTypes{
 					RuntimeTypes.front(), FragmentTypes[FragmentPass]};

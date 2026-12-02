@@ -10,7 +10,8 @@ namespace Durin
 {
 	class FObjectCacheContext;
 	class DMaterialInterface;
-	struct FMaterialResource;
+	struct FMaterial;
+	using FMaterialResource = FMaterial;
 
 	enum class EMaterialShaderPrecompileMode : uint8
 	{
@@ -69,7 +70,7 @@ namespace Durin
 		uint64 CompiledDependencyRevision = 0;
 		uint64 RequestId = 0;
 		FMaterialCompileCacheInfo CacheInfo;
-		FMaterialProgramIdentity CompiledIdentity;
+		FMaterialShaderMapId CompiledIdentity;
 		std::string Target;
 	};
 
@@ -102,7 +103,7 @@ namespace Durin
 	struct FMaterialProgramStatistics
 	{
 		EMaterialProgramStatisticsState State = EMaterialProgramStatisticsState::Absent;
-		FMaterialProgramIdentity ProgramIdentity;
+		FMaterialShaderMapId ProgramIdentity;
 		uint64 NormalizedIRNodeCount = 0;
 		uint64 ActiveParameterCount = 0;
 		uint64 UniformPayloadBytes = 0;
@@ -149,6 +150,7 @@ namespace Durin
 				DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> bool;
 		private:
 			friend class Durin::DMaterialInterface;
+			friend struct Durin::FMaterial;
 			static auto SubmitRequest(DMaterialInterface& Material, std::shared_ptr<FMaterialCompileRequest> Request,
 				FObjectCacheContext* Context) -> bool;
 			static auto ResetRequest(DMaterialInterface& Material, const std::shared_ptr<FMaterialResource>& Resource) -> void;

@@ -23,7 +23,7 @@ namespace Durin
 		Context.UsedCustomVersions.insert(FMaterialInstanceVersion::Guid);
 		(void)Context.RequireRequestValue("material/configurations");
 		if (!Context.Result) return;
-		AssetPrivate::AppendCookSchemaVersion(Context, "material", 10);
+		AssetPrivate::AppendCookSchemaVersion(Context, "material", 11);
 		FBinaryWriter Recipe;
 		Recipe.WriteU64(GetMaterialBuildVersion());
 		Recipe.WriteU32(GetMaterialCompileAdapterVersion());

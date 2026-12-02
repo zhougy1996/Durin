@@ -1,11 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialCompileRequestKey.h"
 
 #include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin
 {
+	struct FMaterialCachedExpressionData;
+	struct FMaterialInstallData;
 	struct FResolvedMaterialShaders
 	{
 		struct FEntry
@@ -32,7 +35,7 @@ namespace Durin
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
-	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
+	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderEntrySet* Selected) -> bool;
 	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		FMaterialCookConfiguration Configuration, std::optional<FShaderTargetIdentity> CookTarget, FMaterialShaderSelection& Selection) -> std::expected<void, std::string>;
@@ -48,6 +51,20 @@ namespace Durin
 		FSharedByteBuffer Bytes;
 		FXxHash128 Identity;
 	};
+
+	struct FMaterialCachedCompilerInput
+	{
+		std::weak_ptr<const FMaterialCachedExpressionData> ExpressionData;
+		auto MatchesExpressionData(const DMaterialInterface& Material) const -> bool;
+		std::shared_ptr<const MIR::FCompilerInput> Input;
+		std::shared_ptr<const FMaterialTranslationInput> Encoded;
+	};
+	auto FindMaterialInstallData(const DMaterialInterface& Material, const FMaterialShaderMap& Map) -> std::shared_ptr<const FMaterialInstallData>;
+	auto CacheMaterialInstallData(const FMaterialCachedCompilerInput& Capture, const FMaterialShaderMap& Map, const std::vector<MIR::FSource>& Sources) -> void;
+	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialCachedCompilerInput>;
+	auto CaptureMaterialCompilerInput(const DMaterialInterface& Material, FMaterialShaderMapId Id,
+		FMaterialCompilerEnvironment Environment, FMaterialShaderSelection& Selection,
+		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> std::shared_ptr<const FMaterialCachedCompilerInput>;
 
 	// Captured together, then shared as const by submission and compilation.
 	struct FMaterialPreparedProgram
@@ -87,7 +104,7 @@ namespace Durin
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
 	{
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
-		FMaterialProgramIdentity Identity;
+		FMaterialShaderMapId Identity;
 		std::string CompilerIdentity;
 		std::string Target;
 		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
@@ -127,23 +144,26 @@ namespace Durin
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
 		const FMaterialRenderLayout& Layout, const FResolvedMaterialShaders& Selection) -> FXxHash128;
 	auto HashMaterialIdentity(FByteView CanonicalIR, FXxHash128 Configuration) -> FXxHash128;
+	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection* Selection = nullptr)
+		-> std::expected<void, std::string>;
+	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties, const FResolvedMaterialShaders& Selection) -> FMaterialShaderMapId;
 	auto BuildMaterialShaderMapIdentity(FXxHash128 MaterialIdentity, const FResolvedMaterialShaders& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Previous = nullptr) -> FMaterialProgramIdentity;
+		const FMaterialShaderMap* Previous = nullptr) -> FMaterialShaderMapId;
 	ENGINE_API auto MakeMaterialShaderCompileRequest(const FMaterialTranslatedProgram& Translation) -> FGeneratedShaderCompileRequest;
 
 	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> FMaterialPreparedProgram;
 	namespace MaterialBuildPrivate
 	{
-		auto FindRetainedShaderMapForRequest(FMaterialProgramIdentity RequestId, const MIR::FCompilerInput& Input,
+		auto FindRetainedShaderMapForRequest(FMaterialCompileRequestKey RequestKey, const MIR::FCompilerInput& Input,
 			std::vector<FMaterialTranslationSource>& Sources) -> std::shared_ptr<const FMaterialShaderMap>;
-		auto RecordShaderMapRequest(FMaterialProgramIdentity RequestId, const FMaterialShaderMap& Map,
+		auto RecordShaderMapRequest(FMaterialCompileRequestKey RequestKey, const FMaterialShaderMap& Map,
 			std::span<const FMaterialTranslationSource> Sources) -> void;
 	}
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string;
 	namespace MIR { auto Normalize(const FCompilerInput& Input, const FResolvedMaterialShaders& Selection) -> FNormalizationResult; }
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity,
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity,
 		const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis) -> FMaterialCompilationOutput;
 	auto ValidateMaterialNormalizationEnvironment(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult;
 }

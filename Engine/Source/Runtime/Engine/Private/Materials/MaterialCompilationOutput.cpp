@@ -148,7 +148,7 @@ namespace Durin
 
 	static auto BuildMaterialEntryRequirements(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
 		-> FMaterialCompilationOutput
 	{
 		FMaterialCompilationOutput Result;
@@ -208,7 +208,7 @@ namespace Durin
 
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity)
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity)
 		-> FMaterialCompilationOutput
 	{
 		const auto Selected = SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, IR.Domain, &Environment);
@@ -217,7 +217,7 @@ namespace Durin
 	}
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialProgramIdentity Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
 		-> FMaterialCompilationOutput
 	{
 		auto Result = BuildMaterialEntryRequirements(IR, Layout, Parameters, Collections, Properties, Environment, Identity, Selected, Analysis);
@@ -228,7 +228,7 @@ namespace Durin
 	}
 
 	static auto CheckMaterialCompilationOutput(auto& Output,
-		FMaterialProgramIdentity Identity, std::string_view Target, const auto& Stages, auto&& ProcessBindings, const FMaterialShaderEntrySet* Selected = nullptr)
+		FMaterialShaderMapId Identity, std::string_view Target, const auto& Stages, auto&& ProcessBindings, const FMaterialShaderEntrySet* Selected = nullptr)
 		-> FMaterialLayoutValidationResult
 	{
 		const FMaterialLayoutValidationResult InvalidOutput{.Error = EMaterialLayoutError::InvalidReflection};
@@ -304,7 +304,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
+	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderEntrySet* Selected) -> bool
 	{
 		std::string Diagnostic;
@@ -328,7 +328,7 @@ namespace Durin
 		return true;
 	}
 
-	static auto CheckPublishedMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
+	static auto CheckPublishedMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, const auto& Stages) -> FMaterialLayoutValidationResult
 	{
 		return CheckMaterialCompilationOutput(Output, Identity, Target, Stages,
@@ -340,11 +340,11 @@ namespace Durin
 			});
 	}
 
-	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
+	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, std::span<const FShaderCode> Stages) -> FMaterialLayoutValidationResult
 	{ return CheckPublishedMaterialCompilationOutput(Output, Identity, Target, Stages); }
 
-	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialProgramIdentity Identity,
+	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, std::span<const FMaterialCompiledShader> Stages) -> FMaterialLayoutValidationResult
 	{ return CheckPublishedMaterialCompilationOutput(Output, Identity, Target, Stages); }
 

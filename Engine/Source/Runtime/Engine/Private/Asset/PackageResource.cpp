@@ -7,6 +7,7 @@
 #include "Asset/PackageInspection.h"
 #include "Misc/FileHelper.h"
 #include "Threading/Task.h"
+#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {
@@ -30,9 +31,8 @@ namespace Durin
 				if (const auto* Task = std::get_if<FSharedResult>(&Result)) return *Task;
 				return {};
 			}
-			auto Bind(Tasks::TTask<FPackageResourceReadResult> Task) -> void
+			auto Bind(std::variant<FPackageResourceReadResult, FSharedResult> Published) -> void
 			{
-				std::variant<FPackageResourceReadResult, FSharedResult> Published = std::move(Task);
 				{
 					std::lock_guard Lock(Mutex);
 					Result = std::move(Published);
@@ -611,6 +611,12 @@ namespace Durin
 	auto FPackageResource::ReadRangeAsync(uint64 Offset, uint64 Size)
 		-> FPackageResourceRequest
 	{
+		return BeginReadRange(Offset, Size, false);
+	}
+
+	auto FPackageResource::BeginReadRange(uint64 Offset, uint64 Size, bool RunOnCaller)
+		-> FPackageResourceRequest
+	{
 		if (Offset > SegmentExtent || Size > SegmentExtent - Offset
 			|| Size > static_cast<uint64>(std::numeric_limits<size_t>::max()))
 			return FPackageResourceRequest::Completed(Result(
@@ -635,19 +641,25 @@ namespace Durin
 		}
 		auto Self = shared_from_this();
 
-		State->Bind(Tasks::LaunchTask("PackageResource.ReadRange",
-			[Self = std::move(Self), State, Offset, Size]() {
+		auto Read = [Self = std::move(Self), State, Offset, Size]() {
 				if (State->bCancelled.load(std::memory_order_acquire))
 					return Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
 				return Self->ReadRangeImpl(Offset, Size, State->bCancelled);
-			}, Tasks::ETaskThread::BlockingIO, ETaskPriority::Normal, PackageResourceAttribution()));
+			};
+		if (RunOnCaller)
+		{
+			try { State->Bind(Read()); }
+			catch (...) { State->Bind(Result(EPackageResourceReadStatus::IoError, {.Message = "Package range read failed."})); }
+		}
+		else State->Bind(Tasks::LaunchTask("PackageResource.ReadRange", std::move(Read),
+			Tasks::ETaskThread::BlockingIO, ETaskPriority::Normal, PackageResourceAttribution()));
 		return FPackageResourceRequest(std::move(State));
 	}
 
 	auto FPackageResource::ReadRange(uint64 Offset, uint64 Size)
 		-> FPackageResourceReadResult
 	{
-		return ReadRangeAsync(Offset, Size).GetResult();
+		return BeginReadRange(Offset, Size, !IsTaskSchedulerRunning()).GetResult();
 	}
 
 	auto FPackageResource::Retire() -> void

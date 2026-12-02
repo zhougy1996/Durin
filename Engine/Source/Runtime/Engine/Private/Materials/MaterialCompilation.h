@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialCompileRequestKey.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Threading/TaskRuntime.h"
 #if DURIN_WITH_EDITOR
@@ -15,8 +16,8 @@ namespace Durin::MaterialBuildPrivate
 	public:
 		ENGINE_API FMaterialCompilation();
 		ENGINE_API ~FMaterialCompilation();
-		FMaterialProgramIdentity ShaderMapId;
-		auto GetShaderMapId() const -> FMaterialProgramIdentity
+		FMaterialShaderMapId ShaderMapId;
+		auto GetShaderMapId() const -> FMaterialShaderMapId
 		{
 #if DURIN_WITH_EDITOR
 			std::lock_guard Lock(Mutex);
@@ -28,10 +29,11 @@ namespace Durin::MaterialBuildPrivate
 		std::mutex CancellationMutex;
 
 		std::shared_ptr<const FMaterialShaderMap> PreviousShaderMap;
+		std::shared_ptr<const FMaterialShaderMap> ResidentShaderMap;
 		bool bReusePreviousTranslation = false;
 		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
-		FMaterialProgramIdentity CanonicalIdentity;
+		FMaterialCompileRequestKey RequestKey;
 		std::vector<std::shared_ptr<FMaterialCompileRequest>> CompilingMaterialDependencies;
 		std::vector<std::shared_ptr<FMaterialResource>> CompletingResources;
 		std::shared_ptr<const MIR::FCompilerInput> DiagnosticInput;

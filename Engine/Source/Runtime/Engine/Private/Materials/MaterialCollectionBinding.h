@@ -7,6 +7,7 @@ namespace Durin::MaterialBuildPrivate
 
 	// Fill one consumer's program from its request and the shared shader map.
 	ENGINE_API auto BindMaterialShaderMap(FMaterialProgram& Program, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-		const MIR::FCompilerInput& Input, EMaterialCollectionSource Source,
+		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
+		EMaterialCollectionSource Source,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
 }

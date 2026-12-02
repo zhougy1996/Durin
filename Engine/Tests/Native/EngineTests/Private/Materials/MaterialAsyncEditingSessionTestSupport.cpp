@@ -7,6 +7,7 @@
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialInstance.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialFunction.h"
 #include "Modules/ModuleManager.h"
 #include "NativeDObjectTestSupport.h"
@@ -108,6 +109,7 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	EXPECT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
 	// Apply must wait for a pending attempt even when the installed content is current.
+	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Draft));
 	const auto ForcedRequest = Draft->GetMaterialCompileDebugInfo().RequestId;
 	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());

@@ -218,6 +218,7 @@ namespace Durin
 		ObservedExpressionCode = Code;
 		auto Advance = [](uint64& Revision) { Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; };
 		ParameterSchema = std::move(Schema);
+		CachedExpressionData.reset();
 		Advance(MaterialProgramRevision);
 		if (bShaderChanged)
 		{

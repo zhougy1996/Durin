@@ -164,14 +164,14 @@ namespace Durin::MaterialBuildPrivate
 			Input.Environment.AdapterVersion = GetMaterialCompileAdapterVersion();
 			Input.Environment.Dependencies.clear();
 		}
-		auto SemanticIdentity(const FMaterialTranslatedProgram& Product) -> FMaterialProgramIdentity
+		auto SemanticIdentity(const FMaterialTranslatedProgram& Product) -> FXxHash128
 		{
 			FBinaryWriter Writer({.MaximumTotalBytes = TranslationOutputBytes}); FTransfer<false> Transfer{.Writer = &Writer};
 			auto& Result = Product;
 			Transfer.IR(Result.IR); Transfer.Parameters(Result.ActiveParameters); Transfer.Collections(Result.ActiveCollections); Transfer.Layout(Result.Layout);
 			Transfer.Properties(Product.StaticProperties); Transfer.Limits(Product.ResourceLimits); Transfer.String(Result.GeneratedSource, 1024 * 1024);
 			Writer.WriteU64(GetMaterialBuildVersion()); Writer.WriteU32(CurrentMaterialPassContractVersion);
-			return {.Digest = FXxHash128::HashBuffer(Writer.GetBytes())};
+			return FXxHash128::HashBuffer(Writer.GetBytes());
 		}
 		auto Remap(FMaterialProgramDiagnostic& D, const MIR::FCompilerInput& Consumer) -> bool
 		{
@@ -241,7 +241,7 @@ namespace Durin::MaterialBuildPrivate
 	auto EncodeTranslationProduct(const FMaterialTranslatedProgram& Product, FXxHash128 Identity) -> std::optional<FSharedByteBuffer>
 	{
 		if (Product.Status == EMaterialProgramStatus::Canceled) return {};
-		const auto Digest = Product ? SemanticIdentity(Product).Digest : Product.Identity.Digest;
+		const auto Digest = Product ? SemanticIdentity(Product) : Product.Identity.Digest;
 		FBinaryWriter Writer({.MaximumTotalBytes = TranslationOutputBytes}); FTransfer<false> Transfer{.Writer = &Writer}; auto CanonicalProduct = Product;
 		for (auto& Entry : CanonicalProduct.Entries) { Entry.Shader.Material.ProgramIdentity.Digest = Digest; if (Entry.Mesh) Entry.Mesh->Material = Entry.Shader; }
 		Transfer.Product(CanonicalProduct, Identity, Digest);
@@ -267,7 +267,7 @@ namespace Durin::MaterialBuildPrivate
 			if (!Layout || Layout.Layout != Result.Layout) return {};
 			FByteBuffer Canonical;
 			if (!MIR::EncodeCanonical(Result.IR, Canonical)) return {};
-			if (SemanticIdentity(Product) != Result.Identity) return {};
+			if (SemanticIdentity(Product) != Result.Identity.Digest) return {};
 			const auto& Environment = Consumer.Environment;
 			Result.Analysis = AnalyzeMaterialEntries(Result.IR, Product.StaticProperties, Result.RequiredEntries);
 			auto Expected = BuildMaterialCompilationOutput(Result.IR, Result.Layout, Result.ActiveParameters, Result.ActiveCollections, Product.StaticProperties, Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
@@ -276,6 +276,7 @@ namespace Durin::MaterialBuildPrivate
 				Result.ActiveCollections, Result.Layout, *Result.Selection);
 			Result.MaterialIdentity = HashMaterialIdentity(Canonical, Result.TranslationIdentity.Configuration);
 			Result.Identity = BuildMaterialShaderMapIdentity(Result.MaterialIdentity, *Result.Selection, &Result.CompiledShaders);
+			if (Environment.BaseMaterialId.IsValid()) Result.Identity = BuildAuthoredShaderMapId(Environment, Consumer.StaticProperties, *Result.Selection);
 			Result.TranslationIdentity.Input = InputIdentity;
 			for (const auto& Collection : Result.ActiveCollections)
 			{

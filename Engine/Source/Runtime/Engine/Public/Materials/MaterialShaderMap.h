@@ -20,7 +20,7 @@ namespace Durin
 
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		std::vector<FMaterialCompiledShader> CompiledShaders;
-		FMaterialProgramIdentity ShaderMapId;
+		FMaterialShaderMapId ShaderMapId;
 		std::string CompilerIdentity;
 		std::string Target;
 		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
@@ -38,8 +38,11 @@ namespace Durin
 		}
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
-		ENGINE_API auto GetShaderMapId() const -> FMaterialProgramIdentity;
-		ENGINE_API static auto FindId(FMaterialProgramIdentity Identity) -> std::shared_ptr<const FMaterialShaderMap>;
+		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
+		// Looks up a resident map. An invalid or evicted ID returns null.
+		ENGINE_API static auto FindId(FMaterialShaderMapId Identity) -> std::shared_ptr<const FMaterialShaderMap>;
+		// Returns the map to use, including when residency limits prevent retention.
+		// An absent map or invalid ID returns null.
 		ENGINE_API static auto Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace = false)
 			-> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API static auto ClearCache() -> void;

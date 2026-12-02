@@ -360,7 +360,9 @@ namespace Durin
 		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return Result;
 		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
 		if (!Root) return std::unexpected("Material compiler root is unavailable.");
-		return BuildCompilerEnvironment(OutEnvironment, Target, &Resolved.Properties, Root->GetDomain(), Configuration, !Target.has_value(), &Selection);
+		auto Result = BuildCompilerEnvironment(OutEnvironment, Target, &Resolved.Properties, Root->GetDomain(), Configuration, !Target.has_value(), &Selection);
+		if (Result) OutEnvironment.BaseMaterialId = Root->GetStateId();
+		return Result;
 	}
 
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string
@@ -724,9 +726,16 @@ namespace Durin
 			return Result;
 		}
 		Result.Layout = std::move(Layout.Layout);
-		const auto Configuration = BuildMaterialConfigurationIdentity(Input.StaticProperties, Input.Environment, Result.ActiveCollections,
-			Result.Layout, Selection);
-		Result.Identity = BuildMaterialShaderMapIdentity(HashMaterialIdentity(Result.CanonicalBytes, Configuration), Selection, nullptr);
+		if (Input.Environment.BaseMaterialId.IsValid())
+		{
+			Result.Identity = BuildAuthoredShaderMapId(Input.Environment, Input.StaticProperties, Selection);
+		}
+		else
+		{
+			const auto Configuration = BuildMaterialConfigurationIdentity(Input.StaticProperties, Input.Environment,
+				Result.ActiveCollections, Result.Layout, Selection);
+			Result.Identity = BuildMaterialShaderMapIdentity(HashMaterialIdentity(Result.CanonicalBytes, Configuration), Selection, nullptr);
+		}
 		Result.IR = std::move(IR);
 		Result.bSucceeded = Result.Identity.IsValid();
 		if (!Result.bSucceeded) Result.Diagnostics.push_back(MakeNormalizationFailure("Material IR identity unexpectedly resolved to zero."));
@@ -857,6 +866,7 @@ namespace Durin
 	{
 		FByteBuffer Bytes;
 		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
+		if (Environment.BaseMaterialId.IsValid()) AppendGuid(Bytes, Environment.BaseMaterialId);
 		AppendLittleEndian(Bytes, ShaderProperties.GeometryUsage);
 		AppendLittleEndian(Bytes, ShaderProperties.PassUsage);
 		AppendLittleEndian(Bytes, ShaderProperties.RefractionMethod);
@@ -913,8 +923,31 @@ namespace Durin
 		EntryDependencyHashHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
 	}
 
+	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties,
+		const FResolvedMaterialShaders& Selection) -> FMaterialShaderMapId
+	{
+		FBinaryWriter Key;
+		Key.WriteString("Durin.AuthoredMaterialShaderMap.v2");
+		Key.WriteHash128(BuildMaterialConfigurationIdentity(Properties, Environment, {}, {}, Selection));
+		Key.WriteHash128(Environment.ExpressionDependencies);
+		Key.WriteU8(uint8(Environment.Quality));
+		Key.WriteU8(uint8(Environment.FeatureLevel));
+		Key.WriteU32(static_cast<uint32>(Environment.StaticBools.size()));
+		for (const auto& Value : Environment.StaticBools)
+		{
+			Key.WriteGuid(Value.DeclarationId);
+			Key.WriteU8(Value.Value);
+		}
+		for (const auto& Dependency : Selection.Dependencies)
+		{
+			Key.WriteString(Dependency.VirtualPath);
+			Key.WriteHash128(Dependency.ContentHash);
+		}
+		return {.Digest = FXxHash128::HashBuffer(Key.GetBytes())};
+	}
+
 	auto BuildMaterialShaderMapIdentity(FXxHash128 MaterialIdentity, const FResolvedMaterialShaders& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Previous) -> FMaterialProgramIdentity
+		const FMaterialShaderMap* Previous) -> FMaterialShaderMapId
 	{
 		const auto& Entries = Selection.Names;
 		FXxHash128Builder Map;
@@ -974,7 +1007,7 @@ namespace Durin
 
 	auto BuildMaterialProgramIdentity(const FMaterialStaticProperties& StaticProperties,
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout, EMaterialDomain Domain) -> FMaterialProgramIdentity
+		FByteView CanonicalIR, const FMaterialRenderLayout& Layout, EMaterialDomain Domain) -> FMaterialShaderMapId
 	{
 		const auto Selection = ResolveMaterialShaders(StaticProperties, Environment, Domain);
 		const auto Configuration = BuildMaterialConfigurationIdentity(StaticProperties, Environment, Collections, Layout, *Selection);
@@ -982,8 +1015,13 @@ namespace Durin
 	}
 
 	auto BuildMaterialProgramIdentity(const MIR::FCompilerInput& Input,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout) -> FMaterialProgramIdentity
+		FByteView CanonicalIR, const FMaterialRenderLayout& Layout) -> FMaterialShaderMapId
 	{
+		if (Input.Environment.BaseMaterialId.IsValid())
+		{
+			const auto Selection = ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+			return BuildAuthoredShaderMapId(Input.Environment, Input.StaticProperties, *Selection);
+		}
 		return BuildMaterialProgramIdentity(Input.StaticProperties, Input.Environment, Input.Collections, CanonicalIR, Layout, Input.IR.Domain);
 	}
 

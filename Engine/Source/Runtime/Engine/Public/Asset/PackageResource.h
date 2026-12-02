@@ -79,6 +79,7 @@ namespace Durin
 			const std::atomic_bool& bCancelled) -> FPackageResourceReadResult = 0;
 
 	private:
+		auto BeginReadRange(uint64 Offset, uint64 Size, bool RunOnCaller) -> FPackageResourceRequest;
 		uint64 SegmentExtent = 0;
 		mutable std::mutex Mutex;
 		bool bRetired = false;

@@ -1,3 +1,4 @@
+#include "MaterialStateId.h"
 #include "MaterialParameterMutation.h"
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
@@ -8,6 +9,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Logging/LogMacros.h"
+#include "Hash/XxHash.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -39,6 +41,8 @@ namespace Durin
 
 	DMaterial::DMaterial(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+		, StateId(IsTemplateConstructionPurpose(ObjectInitializer.Purpose)
+			|| ObjectInitializer.Purpose == EObjectConstructionPurpose::AssetLoad ? FGuid{} : FGuid::NewGuid())
 	{}
 
 	auto DMaterial::PostInitProperties() -> void
@@ -57,6 +61,7 @@ namespace Durin
 
 	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
 	{
+		StateId = FGuid::NewGuid();
 		AdvanceRevision(CompilationState.AuthoredRevision);
 		InvalidateMaterialCompilation(false, false, Context);
 	}
@@ -183,6 +188,7 @@ namespace Durin
 		FObjectCacheContext Context;
 		if (bShaderChanged)
 		{
+			StateId = FGuid::NewGuid();
 			AdvanceRevision(CompilationState.AuthoredRevision);
 			Private::FMaterialCompilationLifecycle::ScheduleEdit(*this, &Context);
 		}
@@ -455,6 +461,8 @@ namespace Durin
 	auto DMaterial::PostLoad() -> void
 	{
 		Super::PostLoad();
+		if (!IsTemplateObject() && !StateId.IsValid())
+			StateId = GetLegacyMaterialStateId(*this);
 		StaticProperties.GeometryUsage &= uint8(~4u);
 #if DURIN_WITH_EDITORONLY_DATA
 		PublishedConfiguration = {Domain, StaticProperties};
@@ -501,6 +509,7 @@ namespace Durin
 			NotifyParameterChanges();
 			return;
 		}
+		CachedExpressionData.reset();
 		AdvanceRevision(MaterialProgramRevision);
 		RequestProgramCompile();
 		PublishMaterialRenderProxyState();
@@ -531,6 +540,7 @@ namespace Durin
 		bool bGraphCodeChanged = false;
 		if (bGraphChanged)
 		{
+			CachedExpressionData.reset();
 			std::vector<FMaterialParameterDefinition> Schema;
 			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
 			{

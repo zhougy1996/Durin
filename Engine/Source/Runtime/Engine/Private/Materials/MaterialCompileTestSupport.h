@@ -2,7 +2,7 @@
 #include "CoreMinimal.h"
 namespace Durin::MaterialBuildPrivate
 {
-	enum class ETranslationStep { WalkGraph, CaptureInput, EncodeInput, Normalize, Translate, Decode, ValidateIR, ValidateDomain, Reuse, ResolveShaders, EncodeCanonicalIR, HashMaterialIdentity };
+	enum class ETranslationStep { UpdateCachedExpressionData, ResidentHit, WalkGraph, CaptureInput, EncodeInput, Normalize, Translate, Decode, ValidateIR, ValidateDomain, Reuse, ResolveShaders, EncodeCanonicalIR, HashMaterialIdentity };
 	ENGINE_API auto SetTranslationStepHookForTests(std::function<void(ETranslationStep)> Hook) -> void;
 	ENGINE_API auto SetEntryDependencyHashHookForTests(std::function<void(std::string_view)> Hook) -> void;
 	auto TraceTranslationStep(ETranslationStep Step) -> void;

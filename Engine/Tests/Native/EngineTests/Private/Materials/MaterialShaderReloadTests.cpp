@@ -185,8 +185,9 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_TRUE(Generated.empty());
 	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::ResolveShaders), 2);
 	EXPECT_TRUE(std::ranges::all_of(TranslationSteps, [](auto Step) {
-		return Step == ETranslationStep::ResolveShaders || Step == ETranslationStep::Reuse;
+		return Step == ETranslationStep::ResolveShaders || Step == ETranslationStep::Reuse || Step == ETranslationStep::ResidentHit;
 	}));
+	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::ResidentHit), 2);
 	EXPECT_TRUE(Surface->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 	EXPECT_TRUE(Water->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 	EXPECT_EQ(Surface->GetAcceptedCompiledProgram()->ShaderMap, SurfaceProgram->ShaderMap);

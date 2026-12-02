@@ -30,7 +30,7 @@ namespace Durin
 			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
 		return Index;
 	}
-	auto FMaterialShaderMap::GetShaderMapId() const -> FMaterialProgramIdentity
+	auto FMaterialShaderMap::GetShaderMapId() const -> FMaterialShaderMapId
 	{
 		return ShaderMapId;
 	}
@@ -52,12 +52,12 @@ namespace Durin
 		struct FRetainedEntry {
 			std::shared_ptr<const FMaterialShaderMap> Map;
 			uint64 MapBytes;
-			FMaterialProgramIdentity RequestId;
+			FMaterialCompileRequestKey RequestKey;
 			std::vector<FMaterialTranslationSourceIndex> Sources;
 			auto Size() const -> uint64 { return MapBytes + Sources.capacity() * sizeof(FMaterialTranslationSourceIndex); }
 		};
-		std::unordered_map<FMaterialProgramIdentity, FRetainedEntry> Programs;
-		std::deque<FMaterialProgramIdentity> Order;
+		std::unordered_map<FMaterialShaderMapId, FRetainedEntry> Programs;
+		std::deque<FMaterialShaderMapId> Order;
 		uint64 Bytes = 0;
 	}
 	namespace
@@ -121,14 +121,19 @@ namespace Durin
 		}
 		return Size;
 	}
-	auto FMaterialShaderMap::FindId(FMaterialProgramIdentity Identity) -> std::shared_ptr<const FMaterialShaderMap>
-	{ std::lock_guard Lock(CacheMutex); const auto Found = Programs.find(Identity); return Found == Programs.end() ? nullptr : Found->second.Map; }
+	auto FMaterialShaderMap::FindId(FMaterialShaderMapId Identity) -> std::shared_ptr<const FMaterialShaderMap>
+	{
+		if (!Identity.IsValid()) return {};
+		std::lock_guard Lock(CacheMutex);
+		const auto Found = Programs.find(Identity);
+		return Found == Programs.end() ? nullptr : Found->second.Map;
+	}
 
-	auto MaterialBuildPrivate::FindRetainedShaderMapForRequest(FMaterialProgramIdentity RequestId,
+	auto MaterialBuildPrivate::FindRetainedShaderMapForRequest(FMaterialCompileRequestKey RequestKey,
 		const MIR::FCompilerInput& Input, std::vector<FMaterialTranslationSource>& Sources) -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		std::lock_guard Lock(CacheMutex);
-		const auto Entry = std::ranges::find_if(Programs, [&](const auto& Pair) { return Pair.second.RequestId == RequestId; });
+		const auto Entry = std::ranges::find_if(Programs, [&](const auto& Pair) { return Pair.second.RequestKey == RequestKey; });
 		if (Entry == Programs.end()) return {};
 		Sources.reserve(Entry->second.Sources.size());
 		for (const auto& Index : Entry->second.Sources) {
@@ -138,14 +143,14 @@ namespace Durin
 		return Entry->second.Map;
 	}
 
-	auto MaterialBuildPrivate::RecordShaderMapRequest(FMaterialProgramIdentity RequestId, const FMaterialShaderMap& Map,
+	auto MaterialBuildPrivate::RecordShaderMapRequest(FMaterialCompileRequestKey RequestKey, const FMaterialShaderMap& Map,
 		std::span<const FMaterialTranslationSource> Sources) -> void
 	{
 		std::lock_guard Lock(CacheMutex);
 		const auto Found = Programs.find(Map.ShaderMapId);
 		if (Found == Programs.end() || Found->second.Map.get() != &Map) return;
 		auto& Entry = Found->second;
-		if (Entry.RequestId == RequestId) return;
+		if (Entry.RequestKey == RequestKey) return;
 		std::vector<FMaterialTranslationSourceIndex> Indices;
 		Indices.reserve(Sources.size());
 		for (const auto& Location : Sources) Indices.push_back({Location.Ordinal, Location.Source.ExpressionIndex});
@@ -153,13 +158,14 @@ namespace Durin
 		if (Size > MaxMapBytes || Bytes - Entry.Size() + Size > MaxCacheBytes) return;
 		Bytes = Bytes - Entry.Size() + Size;
 		Entry.Sources = std::move(Indices);
-		Entry.RequestId = RequestId;
+		Entry.RequestKey = RequestKey;
 	}
 
 	auto FMaterialShaderMap::Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (!ShaderMap || ShaderMap->CompiledShaders.empty()) return ShaderMap;
+		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid()) return {};
+		if (ShaderMap->CompiledShaders.empty()) return ShaderMap;
 		const auto Size = ShaderMap->GetRetainedBytes(); if (Size > MaxMapBytes) return ShaderMap;
 		std::lock_guard Lock(CacheMutex);
 		const auto Found = Programs.find(ShaderMap->ShaderMapId);

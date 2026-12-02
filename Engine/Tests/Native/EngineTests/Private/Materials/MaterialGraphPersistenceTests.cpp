@@ -1398,7 +1398,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 	Configurations[2].Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	Configurations[3].Domain=EMaterialDomain::PostProcess;
 	Configurations[3].Properties.ShadingModel=EMaterialShadingModel::Unlit;
-	std::vector<FMaterialProgramIdentity> Identities;
+	std::vector<FMaterialShaderMapId> Identities;
 	std::string Evidence="variant,domain,model,identity,entries,value_compile_requests\n";
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{
