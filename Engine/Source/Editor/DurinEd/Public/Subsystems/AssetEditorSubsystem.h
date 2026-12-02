@@ -4,6 +4,7 @@
 
 #include "Editor/EditorSubsystem.h"
 #include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
 #include "DObject/AssetPath.h"
 #include "Toolkits/IAssetEditorInstance.h"
 #include "AssetDefinition/AssetOpenTypes.h"
@@ -12,6 +13,7 @@
 #include "AssetEditorSubsystem.gen.h"
 
 namespace Durin { class DAssetEditor; class FAssetEditorToolkit; struct FAssetEditorInitArgs; struct FPackageReloadRequest; struct FAssetData; }
+namespace Durin::LevelEditor { class DEdMode; class ILevelEditor; }
 namespace Durin::MainFrame { struct FMainFrameContext; }
 
 namespace Durin
@@ -37,6 +39,10 @@ namespace Durin
 		DURINED_API explicit DAssetEditorSubsystem(const FObjectInitializer& Initializer);
 		DURINED_API auto Initialize(FSubsystemCollection& Collection) -> void override;
 		DURINED_API auto Deinitialize() noexcept -> void override;
+		DURINED_API void RegisterEditorModes();
+		DURINED_API auto FindAvailableMode(std::string_view Id, const LevelEditor::ILevelEditor& Editor) const -> const LevelEditor::DEdMode*;
+		DURINED_API auto GetAvailableModes(const LevelEditor::ILevelEditor& Editor) const -> std::vector<const LevelEditor::DEdMode*>;
+		DURINED_API auto CreateEditorMode(std::string_view Id, const LevelEditor::ILevelEditor& Editor) const -> LevelEditor::DEdMode*;
 		// Resolve a top-level object path in the active asset domain. Failure returns null.
 		DFUNCTION(ScriptCallable)
 		DURINED_API auto LoadAsset(const std::string& ObjectPath) const -> DObject*;
@@ -120,6 +126,7 @@ namespace Durin
 		auto FindPendingClose(const FAssetEditorToolkit& Toolkit) const -> std::shared_ptr<FPendingClose>;
 		auto QueueClose(FAssetEditorToolkit& Toolkit, FObjectKey Asset, std::string Label) -> void;
 		auto ResumeReadyCloseRequests() -> void;
+		std::map<std::string, TWeakObjectPtr<DClass>, std::less<>> RegisteredModes;
 		std::deque<std::shared_ptr<FPendingClose>> PendingCloses;
 		uint64 NextCloseRequest = 1;
 

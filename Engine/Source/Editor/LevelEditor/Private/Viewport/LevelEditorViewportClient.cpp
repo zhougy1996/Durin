@@ -5,6 +5,7 @@
 #include "MonaImGui.h"
 
 #include "Editor/EditorEngine.h"
+#include "EditorModeManager.h"
 #include "Collision/CollisionTypes.h"
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
@@ -143,12 +144,21 @@ namespace Durin::LevelEditor
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
 		: PickingService(std::make_unique<FViewportPickingService>())
 	{
-		TransformGizmo = NewObject<DTransformGizmo>();
+		TransformGizmo = NewObject<DCombinedTransformGizmo>();
+		TransformGizmo->Setup();
+	}
+
+	void FLevelEditorViewportClient::EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating)
+	{
+		if (!TransformGizmo->IsDragging()) return;
+		if (bDeactivating) TransformGizmo->CancelUpdate();
+		else TransformGizmo->EndDrag(Mode.GetGizmoTargets(Editor));
+		if (TransformGizmo->IsDragging()) throw std::runtime_error("Unable to end the transform gesture.");
 	}
 
 	FLevelEditorViewportClient::~FLevelEditorViewportClient()
 	{
-		TransformGizmo->CancelUpdate();
+		TransformGizmo->Shutdown();
 	}
 	auto FLevelEditorViewportClient::SetEditorOwner(DEditorEngine* Editor) -> void { EditorOwner = Editor; }
 

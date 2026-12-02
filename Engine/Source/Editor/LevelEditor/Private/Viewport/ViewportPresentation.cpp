@@ -13,6 +13,8 @@
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "EditorModeManager.h"
+#include "ILevelEditor.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorUILayout.h"
 #include "Settings/EditorSettings.h"
@@ -1137,7 +1139,7 @@ namespace Durin::LevelEditor
 			return;
 		}
 		if (!Capabilities.bCanEditScene) ImGui::BeginDisabled();
-		DTransformGizmo& Gizmo = ViewportClient->GetTransformGizmo();
+		DCombinedTransformGizmo& Gizmo = ViewportClient->GetTransformGizmo();
 		bool bOpenSnapSettings = false;
 		float X = Layout.ViewModeButtonPosition.x + Layout.ViewModeButtonSize.x + Layout.Gap;
 		const float Y = Layout.ViewModeButtonPosition.y;
@@ -1151,10 +1153,14 @@ namespace Durin::LevelEditor
 		SetNextToolbarPopupPosition(ImVec2(X, Y), ImVec2(Layout.EditModeButtonWidth, Layout.Height));
 		if (ImGui::BeginPopup("ViewportEditModePopup"))
 		{
-			if (EditModeManager)
+			if (auto* AssetEditors = LevelEditor.GetAssetEditorSubsystem(); EditModeManager && AssetEditors)
 			{
-				for (const FLevelViewportEditModeDescriptor* Descriptor : FLevelViewportEditModeRegistry::Get().GetAvailable(LevelEditor))
-					if (ImGui::RadioButton(Descriptor->DisplayName.c_str(), EditModeManager->GetActiveModeId() == Descriptor->Id)) EditModeManager->Activate(Descriptor->Id, LevelEditor);
+				for (const DEdMode* Mode : AssetEditors->GetAvailableModes(LevelEditor))
+				{
+					const auto& Info = Mode->GetModeInfo();
+					if (ImGui::RadioButton(Info.DisplayName.c_str(), EditModeManager->GetActiveModeId() == Info.Id))
+						EditModeManager->Activate(Info.Id, LevelEditor);
+				}
 			}
 			ImGui::EndPopup();
 		}

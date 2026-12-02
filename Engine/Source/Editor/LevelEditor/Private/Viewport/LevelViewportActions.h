@@ -11,6 +11,8 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	class DEdMode;
+
 	struct FViewportPlayControls
 	{
 		std::function<void(EPlayStartLocation, EPlayDestination)> StartPlay;
@@ -21,6 +23,7 @@ namespace Durin::LevelEditor
 	struct FLevelViewportActions
 	{
 		std::function<bool(std::string_view)> ActivateEditMode;
+		std::function<void(const DEdMode&, bool)> EndModeTransform;
 		std::function<bool()> CancelTransform;
 		std::function<void(AActor*)> FocusActor;
 	};

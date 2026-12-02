@@ -14,6 +14,7 @@ namespace Durin
 {
 	class FChange;
 	class FTransformProxyChange;
+	class DTransformGizmoStateTarget;
 
 	// The binding is fixed for the lifetime of this proxy.
 	DCLASS(NoClassDefaultObject)
@@ -44,7 +45,7 @@ namespace Durin
 		bool bSetPivotMode = false;
 
 	private:
-		friend class DTransformGizmo;
+		friend class DCombinedTransformGizmo;
 		friend class DTransformGizmoStateTarget;
 		friend class FTransformProxyChangeSource;
 		friend class FTransformProxyChange;
@@ -79,7 +80,7 @@ namespace Durin
 		FVector3 LastCenter{};
 		FQuat LastRotation{1.0, 0.0, 0.0, 0.0};
 		bool bObserveSelection = false;
-		bool bRetainEditState = false;
+		TWeakObjectPtr<DTransformGizmoStateTarget> EditStateOwner;
 		FTransform InitialFrame;
 		FTransform SharedFrame;
 		std::optional<FTransform> InitialReferenceFrame;

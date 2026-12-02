@@ -35,7 +35,6 @@
 #include "Actors/SplineMeshActor.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "FLevelEditorToolkit.h"
-#include "Viewport/SelectViewportEditMode.h"
 #include "Customizations/CameraEditorCustomizations.h"
 #include "Components/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -90,7 +89,6 @@ namespace Durin
 	{
 		FName Provider;
 		FConsoleCommandHandle ApplyPlayChanges;
-		FLevelViewportEditModeHandle SelectMode;
 		std::unique_ptr<FEditorSubsystemRegistration> Levels;
 		std::unique_ptr<FNativeToolset> PIE;
 		FModularFeatureRegistration PIERegistration;
@@ -138,8 +136,6 @@ namespace Durin
 		CustomizationHandles.push_back(Registry.RegisterComponentVisualizer(DSplineComponent::StaticClass(), CreateSplineComponentVisualizer()));
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DSplineComponent::StaticClass(), CreateSplineDetailsCustomization()));
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(ASplineMeshActor::StaticClass(), CreateSplineMeshActorDetailsCustomization()));
-		Integration->SelectMode = RegisterSelectViewportEditMode();
-		SplineEditModeHandle = RegisterSplineViewportEditMode();
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DStaticMeshComponent::StaticClass(), CreateStaticMeshComponentDetailsCustomization()));
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DVolumetricCloudComponent::StaticClass(), CreateVolumetricCloudDetailsCustomization()));
 		checkf(std::ranges::all_of(CustomizationHandles, [](FLevelEditorCustomizationHandle Handle) { return static_cast<bool>(Handle); }), "LevelEditor built-in customizations must register exactly once");
@@ -185,10 +181,6 @@ namespace Durin
 			ProjectDefaultLevelReferenceStoreHandle);
 		ProjectDefaultLevelReferenceStoreHandle = 0;
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
-		if (SplineEditModeHandle) FLevelViewportEditModeRegistry::Get().Unregister(SplineEditModeHandle);
-		SplineEditModeHandle = {};
-		FLevelViewportEditModeRegistry::Get().Unregister(Integration->SelectMode);
-		Integration->SelectMode = {};
 		for (auto It = CustomizationHandles.rbegin(); It != CustomizationHandles.rend(); ++It) Registry.Unregister(*It);
 		CustomizationHandles.clear();
 		for (auto It = DetailCustomizationHandles.rbegin(); It != DetailCustomizationHandles.rend(); ++It) FDetailCustomizationRegistry::Get().Unregister(*It);

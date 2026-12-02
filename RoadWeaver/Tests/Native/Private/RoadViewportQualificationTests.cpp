@@ -280,13 +280,14 @@ namespace
 		FVector2f Position;
 		ASSERT_TRUE(Client.ProjectWorldToViewport(Midpoint, {256, 192}, Position));
 		FLevelEditorContext Context;
-		Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+		Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 		FLevelDocumentState Document(Context);
 		Document.Synchronize(World);
 		Durin::FModuleManager::LoadModuleChecked<Durin::FLevelEditorModule>("LevelEditor");
 		FSceneView PickingView(View);
 		PickingView.SetViewRectangle({0, 0, 256, 192});
 		FEditorModeTools Modes;
+		ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 		const auto ClickAndWait = [&](FVector2f Pixel, bool Ctrl, bool Selected) {
 			// The real editor encloses input-triggered hit-proxy work in its RHI frame.
 			ENQUEUE_RENDER_COMMAND(BeginRoadPickFrame)([](FRHICommandListImmediate& Commands) {

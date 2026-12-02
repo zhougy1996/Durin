@@ -54,10 +54,15 @@ namespace Durin::LevelEditor
 
 	void FTransformGizmoTargetSet::AddComponent(DSceneComponent* Component, bool bModifyComponentOnTransform)
 	{
+		AddComponent(Component, FTransformComponentOptions{.bModifyComponentOnTransform = bModifyComponentOnTransform});
+	}
+
+	void FTransformGizmoTargetSet::AddComponent(DSceneComponent* Component, FTransformComponentOptions Options)
+	{
 		if (!Component) throw std::invalid_argument("Missing transform component.");
 		auto Binding = std::make_shared<FTransformComponentBinding>();
 		Binding->Component = Component;
-		Binding->Options.bModifyComponentOnTransform = bModifyComponentOnTransform;
+		Binding->Options = std::move(Options);
 		auto* Actor = Component->GetOwner();
 		if (Actor && Actor->GetRootComponent() == Component)
 		{

@@ -55,15 +55,19 @@ namespace Durin
 	{
 		friend class ::Durin::DTransBuffer;
 	protected:
-		// One canonical whole-object serialized owner, captured before mutation.
-		class FWholeObjectData
+		// A history entry captures object state or owns a custom undo command.
+		class FObjectRecord
 		{
 		public:
+			DURINED_API explicit FObjectRecord(DObject& Object, std::unique_ptr<FChange> Change);
+			auto HasExpired() const noexcept -> bool;
+			auto ContainsPieObject() const -> bool;
 			DURINED_API static auto CaptureWhole(DObject& Object)
-				-> std::expected<FWholeObjectData, std::string>;
+				-> std::expected<FObjectRecord, std::string>;
 			DURINED_API auto HasChanges() const -> bool;
-			DURINED_API auto CaptureAfter(std::vector<FName>* SnapshotChanges = nullptr) -> void;
-			DURINED_API auto Apply() -> void;
+			DURINED_API auto CaptureAfter(std::vector<FName>* SnapshotChanges = nullptr,
+				std::shared_ptr<ITransactionObjectAnnotation>* OutAnnotation = nullptr) -> void;
+			DURINED_API auto Apply(bool bBefore) -> void;
 			DURINED_API auto CaptureInverse() -> void;
 			// Notify after native completion; replay's opposite side owns the live inverse.
 			DURINED_API auto NotifyObject(FTransactionId TransactionId, uint64 OperationId,
@@ -76,6 +80,7 @@ namespace Durin
 
 		private:
 			friend class FTransaction;
+			FObjectRecord() = default;
 			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, std::span<const FProperty* const> Properties) -> FTransactionCaptureResult;
 			// UE's editor FSerializedObject is distinct from the runtime byte payload.
 			struct FSerializedObject
@@ -93,6 +98,7 @@ namespace Durin
 				const FSerializedObject* PreviousSnapshot = nullptr, std::optional<std::span<const FName>> Properties = {})
 				-> std::expected<FSerializedObject, std::string>;
 			FPersistentObjectRef Target;
+			std::unique_ptr<FChange> CustomChange;
 			std::optional<FSerializedObject> SerializedObject;
 			std::optional<FSerializedObject> SerializedObjectFlip;
 			std::shared_ptr<FSerializedObject> LastSnapshot;
@@ -101,31 +107,7 @@ namespace Durin
 			std::optional<FTransactionObjectChange> FinalizedChange;
 		};
 
-		// Records replay in edit order for Redo and in reverse for Undo.
-		class FObjectRecord
-		{
-		public:
-			explicit FObjectRecord(FWholeObjectData Record)
-				: Data(std::move(Record)) {}
-			DURINED_API explicit FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change);
 
-			DURINED_API auto HasExpired() const noexcept -> bool;
-			auto HasChanges() const -> bool;
-			auto ContainsPieObject() const -> bool;
-			DURINED_API auto Apply(bool bBefore) -> void;
-			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
-
-		private:
-			friend class FTransaction;
-			friend class DTransBuffer;
-			struct FCommandRecord
-			{
-				FPersistentObjectRef Target;
-				std::unique_ptr<FChange> Change;
-			};
-			std::variant<FWholeObjectData, FCommandRecord> Data;
-		};
 	public:
 		DURINED_API FTransaction(FTransactionId Id, FTransactionContext Context);
 		FTransaction(const FTransaction&) = delete;
@@ -168,9 +150,7 @@ namespace Durin
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
 		bool bFinalized = false;
-		bool bNotifyingPreFinalize = false;
 		friend struct FTransBufferTestAccess;
-		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void;
 		using FObjectIndex = std::unordered_map<FPersistentObjectRef, std::optional<size_t>>;
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record, size_t Position) -> void;
 		auto SavePackage(DPackage* Package) -> void;
@@ -196,7 +176,9 @@ namespace Durin
 	// Synchronous notifications for the lifetime of an outer recording.
 	enum class ETransactionStateEventType : uint8
 	{
-		TransactionStarted, PreTransactionFinalized, TransactionFinalized, PostTransactionFinalized, TransactionCanceled,
+		TransactionStarted,
+		// Listeners may append edits and must close their own nested scopes before returning.
+		PreTransactionFinalized, TransactionFinalized, PostTransactionFinalized, TransactionCanceled,
 		UndoRedoStarted, UndoRedoFinalized
 	};
 
@@ -296,10 +278,9 @@ namespace Durin
 	private:
 		friend class FTransactionReloadGuard;
 
-		auto CanWriteHistory() const -> bool { return !GIsTransacting && !AreHistoryWritesBlocked(); }
-		auto AreHistoryWritesBlocked() const -> bool
+		auto CanWriteHistory() const -> bool
 		{
-			return bHistoryReadOnly || bTraversingHistory || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);
+			return !GIsTransacting && !bHistoryReadOnly && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);
 		}
 		auto NotifyUndoBufferChanged() -> void;
 		auto GetRecordingTransaction() const -> FTransaction*
@@ -311,8 +292,8 @@ namespace Durin
 			const auto* Recording = GetRecordingTransaction();
 			return Recording && Recording->GetId() == Id;
 		}
-		auto IsHistoryIdle() const -> bool { return !GIsTransacting && !AreHistoryWritesBlocked() && !GetRecordingTransaction() && !IsActive(); }
-		auto CanAccessReplayHistory() const -> bool { return IsHistoryIdle() && !GUndo; }
+		auto IsHistoryIdle() const -> bool { return CanWriteHistory() && !IsActive() && !GetRecordingTransaction(); }
+		auto CanAccessReplayHistory() const -> bool { return CanWriteHistory() && !IsActive() && !GUndo; }
 		auto CanInspectReplayHistory() const -> bool
 		{ return !CurrentTransaction && !GUndo && !IsActive() && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed); }
 		auto ReleaseRecording() -> void;

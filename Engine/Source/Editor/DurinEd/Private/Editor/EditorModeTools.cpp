@@ -1,51 +1,11 @@
 #include "EditorModeManager.h"
+#include "ILevelEditor.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::LevelEditor
 {
-	auto FLevelViewportEditModeRegistry::Get() -> FLevelViewportEditModeRegistry&
-	{
-		static FLevelViewportEditModeRegistry Registry;
-		return Registry;
-	}
-
-	auto FLevelViewportEditModeRegistry::Register(
-		FLevelViewportEditModeDescriptor Descriptor) -> FLevelViewportEditModeHandle
-	{
-		if (Descriptor.Id.empty() || Descriptor.DisplayName.empty() || !Descriptor.Factory || Find(Descriptor.Id)) return {};
-		const uint64 Id = NextHandleId++;
-		Entries.push_back({Id, std::move(Descriptor)});
-		return {Id};
-	}
-
-	auto FLevelViewportEditModeRegistry::Unregister(FLevelViewportEditModeHandle Handle) -> bool
-	{
-		const auto It = std::ranges::find_if(Entries, [Handle](const FEntry& Entry) { return Entry.HandleId == Handle.Id; });
-		if (It == Entries.end()) return false;
-		Entries.erase(It);
-		return true;
-	}
-
-	auto FLevelViewportEditModeRegistry::Find(std::string_view Id) const -> const FLevelViewportEditModeDescriptor*
-	{
-		const auto It = std::ranges::find_if(Entries,
-			[Id](const FEntry& Entry) { return Entry.Descriptor.Id == Id; });
-		return It == Entries.end() ? nullptr : &It->Descriptor;
-	}
-
-	auto FLevelViewportEditModeRegistry::GetAvailable(const ILevelEditor& Editor) const -> std::vector<const FLevelViewportEditModeDescriptor*>
-	{
-		std::vector<const FLevelViewportEditModeDescriptor*> Result;
-		for (const FEntry& Entry : Entries)
-		{
-			if (!Entry.Descriptor.CanActivate || Entry.Descriptor.CanActivate(Editor))
-				Result.push_back(&Entry.Descriptor);
-		}
-		std::ranges::sort(Result, [](const auto* A, const auto* B) { return A->Priority > B->Priority; });
-		return Result;
-	}
-
 	FEditorModeTools::FEditorModeTools()
 	{
 	}
@@ -56,20 +16,26 @@ namespace Durin::LevelEditor
 		catch (const std::exception& Error) { DURIN_ERROR("Editor mode shutdown failed: {}", Error.what()); }
 	}
 
+	void FEditorModeTools::ExitActiveMode(ILevelEditor& Editor, bool bDeactivating)
+	{
+		Editor.EndModeTransform(*ActiveMode, bDeactivating);
+		ActiveMode->Exit(Editor, bDeactivating);
+	}
+
 	auto FEditorModeTools::Activate(std::string_view Id, ILevelEditor& Editor) -> bool
 	{
-		const FLevelViewportEditModeDescriptor* Descriptor =
-			FLevelViewportEditModeRegistry::Get().Find(Id);
-		if (!Descriptor) return false;
-		if (Descriptor->CanActivate && !Descriptor->CanActivate(Editor)) return false;
-		if (ActiveId == Id && ActiveMode) return true;
-		if (ActiveMode)
+		auto* AssetEditors = Editor.GetAssetEditorSubsystem();
+		if (!AssetEditors) return false;
+		if (ActiveMode && GetActiveModeId() == Id)
 		{
-			ActiveMode->Exit(Editor, false);
+			const auto* Mode = AssetEditors->FindAvailableMode(Id, Editor);
+			if (!Mode) return false;
+			if (ActiveMode->GetClass() == Mode->GetClass()) return true;
 		}
-		ActiveMode = Descriptor->Factory();
-		if (!ActiveMode) { ActiveId.clear(); return false; }
-		ActiveId = Descriptor->Id;
+		TStrongObjectPtr<DEdMode> NextMode(AssetEditors->CreateEditorMode(Id, Editor));
+		if (!NextMode) return false;
+		if (ActiveMode) ExitActiveMode(Editor, false);
+		ActiveMode = std::move(NextMode);
 		LastEditor = &Editor;
 		ActiveMode->Enter(Editor);
 		return true;
@@ -78,15 +44,12 @@ namespace Durin::LevelEditor
 	auto FEditorModeTools::Synchronize(ILevelEditor& Editor) -> void
 	{
 		LastEditor = &Editor;
-		const FLevelViewportEditModeDescriptor* Active =
-			FLevelViewportEditModeRegistry::Get().Find(ActiveId);
-
-		if (ActiveMode && (!Active
-			|| (Active->CanActivate && !Active->CanActivate(Editor))))
+		auto* AssetEditors = Editor.GetAssetEditorSubsystem();
+		const auto* Default = ActiveMode && AssetEditors ? AssetEditors->FindAvailableMode(GetActiveModeId(), Editor) : nullptr;
+		if (ActiveMode && (!Default || Default->GetClass() != ActiveMode->GetClass()))
 		{
-			ActiveMode->Exit(Editor, true);
-			ActiveMode.reset();
-			ActiveId.clear();
+			ExitActiveMode(Editor, true);
+			ActiveMode.Reset();
 		}
 		if (!ActiveMode) Activate("Select", Editor);
 	}
@@ -103,9 +66,8 @@ namespace Durin::LevelEditor
 
 	auto FEditorModeTools::DeactivateAllModes(ILevelEditor* Editor) -> void
 	{
-		if (ActiveMode && (Editor || LastEditor)) ActiveMode->Exit(Editor ? *Editor : *LastEditor, true);
-		ActiveMode.reset();
-		ActiveId.clear();
+		if (ActiveMode && (Editor || LastEditor)) ExitActiveMode(Editor ? *Editor : *LastEditor, true);
+		ActiveMode.Reset();
 		LastEditor = nullptr;
 	}
 } // namespace Durin::LevelEditor

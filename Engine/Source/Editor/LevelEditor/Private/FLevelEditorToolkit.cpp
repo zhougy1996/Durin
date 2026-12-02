@@ -118,6 +118,11 @@ namespace Durin::LevelEditor
 		return !Context || Context->IsReadOnly();
 	}
 
+	auto FLevelEditorToolkit::GetAssetEditorSubsystem() const -> DAssetEditorSubsystem*
+	{
+		return Context && Context->EditorHost ? Context->EditorHost->GetEditorSubsystem<DAssetEditorSubsystem>() : nullptr;
+	}
+
 	auto FLevelEditorToolkit::GetActorEditor() const -> DEditorActorSubsystem*
 	{
 		return Context ? Context->GetActorEditor() : nullptr;
@@ -356,6 +361,11 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::ActivateViewportEditMode(std::string_view Id) -> bool
 	{
 		return SceneViewportPanel && SceneViewportPanel->GetViewportActions().ActivateEditMode(Id);
+	}
+
+	void FLevelEditorToolkit::EndModeTransform(const DEdMode& Mode, bool bDeactivating)
+	{
+		if (SceneViewportPanel) SceneViewportPanel->GetViewportActions().EndModeTransform(Mode, bDeactivating);
 	}
 
 	auto FLevelEditorToolkit::CancelViewportTransform() -> bool

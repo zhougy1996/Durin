@@ -12,15 +12,15 @@ The comparison uses the installed UE 5.8.0 release, changelist 53629095. UE path
 
 ## Verified Findings
 
-F1 has the highest review priority because a callback can replace the recording while its caller is still on the stack. F2 and F3 identify candidates for measurement. F4–F8 qualify the original findings and record which differences matter when aligning with UE.
+F1 has the highest review priority because history access depends on the callback phase. F2 and F3 identify candidates for measurement. F4–F8 qualify the original findings and record which differences matter when aligning with UE.
 
 ### F1 — History access during callbacks
 
 UE explicitly permits temporarily opening transactions during `PreTransactionFinalized` (`Runtime/Core/Public/Misc/ITransaction.h:25`). Its `UTransBuffer::End` broadcasts, decrements the current depth, and checks the current `GUndo` before finalizing. It does not compare the recording's identity before and after the broadcast (`Editor/UnrealEd/Private/EditorTransaction.cpp:1312`). Balanced nesting fits that contract. Canceling or replacing the recording is a distinct case.
 
-Durin saves the recording ID before this broadcast and rechecks it afterwards. Its later `TransactionFinalized` broadcast follows finalization without the same ID check. Replay sets `CurrentTransaction` around operation callbacks. Queue removal publishes the new cursor and barriers before releasing records whose destructors may inspect history. These sites have different requirements. [End and replay implementation](../../Engine/Source/Editor/DurinEd/Private/Transactions/Transactor.cpp)
+Durin follows this ordering. Listeners preserve the enclosing recording and balance temporary scopes before returning. Replay sets `CurrentTransaction` around operation callbacks. Queue removal publishes the new cursor and barriers before releasing records whose destructors may inspect history. These sites have different requirements. [End and replay implementation](../../Engine/Source/Editor/DurinEd/Private/Transactions/Transactor.cpp)
 
-Several access predicates already compose. `CanAccessReplayHistory` calls `IsHistoryIdle`, which calls `AreHistoryWritesBlocked`. `CanInspectReplayHistory` permits some read-only states and separately tests the current replay transaction. Computing one access state before a reentrant broadcast could leave the caller with stale permissions. A refactor would need to preserve the answers at each callback boundary. The 117 history cases provide coverage; their count does not establish defect frequency. [Access predicates](../../Engine/Source/Editor/DurinEd/Public/Transactions/Transactor.h) · [History tests](../../Engine/Tests/Native/EngineTests/Private/Editor/TransactionHistoryTests.cpp)
+Replay and reload validation use `CanAccessReplayHistory`, which requires writable history, an inactive buffer, and no global recording. Reinstancing uses `IsHistoryIdle`, which permits another buffer to own the recording. `CanInspectReplayHistory` permits some read-only states and separately tests the current replay transaction. Computing one access state before a reentrant broadcast could leave the caller with stale permissions. A refactor would need to preserve the answers at each callback boundary. The history tests cover callback visibility and balanced nesting. [Access predicates](../../Engine/Source/Editor/DurinEd/Public/Transactions/Transactor.h) · [History tests](../../Engine/Tests/Native/EngineTests/Private/Editor/TransactionHistoryTests.cpp)
 
 ### F2 — Tagged-byte comparison and capture costs
 
@@ -61,7 +61,7 @@ A committed outermost End does incur an additional record walk to collect affect
 | UE observation | What the source establishes |
 | --- | --- |
 | Budget eviction and undo barriers | UE pushes an absolute cursor in `EditorTransaction.cpp:1584` and removes a prefix in `TransBuffer.h:99–121` without remapping that cursor. The surviving history can therefore have an overly restrictive barrier. Durin remaps it on eviction and restores the previous stack on cancel. The test is `BudgetEvictionRemapsBarrierAndCancelRestoresIt`. |
-| Pre-finalize reentrancy and assertion gating | F1 describes the precise identity-check difference. F5 distinguishes admission diagnostics from terminal callback faults. |
+| Pre-finalize reentrancy and assertion gating | F1 describes the shared callback ordering. F5 distinguishes admission diagnostics from terminal callback faults. |
 | Member-owned changed objects | UE clears its member after normal Apply and Finalize. Durin uses operation-local storage. Demonstrating stale observable state in UE would require a path that both interrupts the operation and continues using the transaction. |
 | Array records and admission | UE stores array-specific state and validates array arguments before conditionally recording eligible non-PIE objects (`EditorTransaction.cpp:722`). Durin omits separate array records. The layout and entry-point differences alone establish no admission defect. |
 | Historic diffs and operation IDs | UE stores historic entries under the object's path at notification time. Its separate `GenerateDiff` path intentionally creates a GUID outside a live operation (`EditorTransaction.cpp:1114–1168`). Durin omits historic diff generation. A broken UE consumer would need separate evidence. |

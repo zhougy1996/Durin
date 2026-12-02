@@ -32,9 +32,6 @@ namespace Durin::LevelEditor
 		bool bFocusSelection = false;
 		bool bRequestSelection = false;
 		bool bCancel = false;
-		bool bModeTranslate = false;
-		bool bModeRotate = false;
-		bool bModeScale = false;
 		bool bDelete = false;
 		bool bDuplicate = false;
 		bool bAppend = false;

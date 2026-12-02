@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "ILevelEditor.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Workspace/LevelEditorContext.h"
 
 namespace Durin::Tests
@@ -10,7 +11,9 @@ namespace Durin::Tests
 	class FLevelEditorModeTestHost final : public LevelEditor::ILevelEditor
 	{
 	public:
-		explicit FLevelEditorModeTestHost(LevelEditor::FLevelEditorContext& InWorkspace) : Workspace(InWorkspace) {}
+		explicit FLevelEditorModeTestHost(LevelEditor::FLevelEditorContext& InWorkspace, DAssetEditorSubsystem* InAssetEditors = nullptr)
+			: Workspace(InWorkspace), AssetEditors(InAssetEditors) {}
+		auto GetAssetEditorSubsystem() const -> DAssetEditorSubsystem* override { return AssetEditors.Get(); }
 		auto GetSelectionSet() const -> const LevelEditor::FLevelEditorSelectionSet* override { return &Workspace.GetSelectionSet(); }
 		auto GetMutableSelectionSet() -> LevelEditor::FLevelEditorSelectionSet* override { return &Workspace.GetMutableSelectionSet(); }
 		auto GetElementSelection() const -> const LevelEditor::FComponentElementSelection* override { return &Workspace.ElementSelection; }
@@ -22,6 +25,11 @@ namespace Durin::Tests
 		{
 			return Workspace.Viewport && Workspace.Viewport->ActivateEditMode && Workspace.Viewport->ActivateEditMode(Id);
 		}
+		void EndModeTransform(const LevelEditor::DEdMode& Mode, bool bDeactivating) override
+		{
+			if (Workspace.Viewport && Workspace.Viewport->EndModeTransform)
+				Workspace.Viewport->EndModeTransform(Mode, bDeactivating);
+		}
 		auto CancelViewportTransform() -> bool override
 		{
 			return !Workspace.Viewport || !Workspace.Viewport->CancelTransform || Workspace.Viewport->CancelTransform();
@@ -29,5 +37,6 @@ namespace Durin::Tests
 		auto ReportEditError(std::string Message) -> void override { Workspace.SetError(std::move(Message)); }
 	private:
 		LevelEditor::FLevelEditorContext& Workspace;
+		TStrongObjectPtr<DAssetEditorSubsystem> AssetEditors;
 	};
 }

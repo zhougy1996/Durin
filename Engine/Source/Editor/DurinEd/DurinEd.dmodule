@@ -19,6 +19,7 @@
     "ReflectHeaders": [
         "Public/AssetImportTask.h",
         "Public/AssetDefinition/AssetDefinition.h",
+        "Public/EdMode.h",
         "Public/Toolkits/AssetEditor.h",
         "Private/Toolkits/GenericAssetEditor.h",
         "Public/Subsystems/AssetEditorSubsystem.h",

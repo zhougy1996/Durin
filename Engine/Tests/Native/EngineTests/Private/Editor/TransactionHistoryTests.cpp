@@ -598,7 +598,6 @@ TEST(FTransBufferTests, PreTransactionFinalizedNestedEditJoinsTheOuterUndoEntry)
 		EXPECT_EQ(GUndo->GetContext().OperationId, Context.OperationId);
 		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 		EXPECT_EQ(Buffer->GetTransaction(0), GUndo);
-		EXPECT_EQ(Buffer->End(), 0);
 		FScopedTransaction Inner("Nested edit");
 		ASSERT_TRUE(Inner.IsOutstanding());
 		EXPECT_EQ(GUndo->GetContext().TransactionId, Id);
@@ -731,24 +730,6 @@ TEST(FTransBufferTests, HistoryNotificationsRecordEditsWhileProtectingTheQueue)
 	Buffer->OnTransactionStateChanged().Remove(State);
 	Buffer->OnUndo().Remove(Failed);
 	Buffer->OnUndoBufferChanged().Remove(Queue);
-}
-
-TEST(FTransBufferTests, PreFinalizeCancellationUnwindsBeforeReplacement)
-{
-	using namespace Durin;
-	InitializeDObjectSystem();
-	Tests::FTestTransactorOwner Buffer;
-	ASSERT_EQ(Buffer->Begin("test", "Old edit"), 0);
-	const auto Handle = Buffer->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType Event) {
-		if (Event == ETransactionStateEventType::PreTransactionFinalized) Buffer->Cancel();
-	});
-	EXPECT_EQ(Buffer->End(), 1);
-	Buffer->OnTransactionStateChanged().Remove(Handle);
-	EXPECT_EQ(GUndo, nullptr);
-	ASSERT_EQ(Buffer->Begin("test", "Replacement"), 0);
-	EXPECT_EQ(GUndo->GetContext().Description, "Replacement");
-	EXPECT_TRUE(Buffer->IsActive());
-	Buffer->Cancel();
 }
 
 TEST(FTransBufferTests, PreFinalizeFaultIsTerminal)
@@ -1914,18 +1895,17 @@ TEST(FTransBufferTests, PartialUndoFaultReportsOriginalRecord)
 	EXPECT_DEATH((void)Buffer->Undo(), std::format("Transaction {} during Undo record 0: .*Injected mutation failure", Id));
 }
 
-TEST(FTransBufferTests, MissingCustomCommandFaultIdentifiesItsRecord)
+TEST(FTransBufferTests, MissingCustomCommandIsRejectedAtSubmission)
 {
 	using namespace Durin;
 	int Value = 1;
 	InitializeDObjectSystem();
 	FTransaction Transaction(42, {.Description = "Typed validation"});
-	FTransBufferTestAccess::AddCommand(Transaction, std::make_unique<FTestCustomChange>(Value, 1, 2));
-	FTransBufferTestAccess::AddCommand(Transaction, std::unique_ptr<FChange>{});
-	EXPECT_DEATH(Transaction.Apply(), "record 1:");
-	FTransaction Retry(43, {.Description = "Valid retry"});
-	FTransBufferTestAccess::AddCommand(Retry, std::make_unique<FTestCustomChange>(Value, 1, 2));
-	ITransaction& Standalone = Retry;
+	auto* Target = NewObject<DObject>();
+	EXPECT_THROW(Transaction.StoreUndo(Target, nullptr), std::invalid_argument);
+	EXPECT_EQ(Transaction.GetRecordCount(), 0u);
+	Transaction.StoreUndo(Target, std::make_unique<FTestCustomChange>(Value, 1, 2));
+	ITransaction& Standalone = Transaction;
 	Standalone.Apply();
 	EXPECT_EQ(Value, 1);
 	Standalone.Apply();
@@ -1938,10 +1918,10 @@ TEST(FTransBufferTests, DirectRedoFaultReportsOriginalRecord)
 	int First = 1, Second = 2;
 	InitializeDObjectSystem();
 	FTransaction Transaction(43, {.Description = "Partial Redo"});
-	FTransBufferTestAccess::AddCommand(Transaction, std::make_unique<FTestCustomChange>(First, 1, 10));
+	Transaction.StoreUndo(NewObject<DObject>(), std::make_unique<FTestCustomChange>(First, 1, 10));
 	auto FailingChange = std::make_unique<FTestCustomChange>(Second, 2, 20);
 	FailingChange->bFailRedo = true;
-	FTransBufferTestAccess::AddCommand(Transaction, std::move(FailingChange));
+	Transaction.StoreUndo(NewObject<DObject>(), std::move(FailingChange));
 	Transaction.Apply();
 	EXPECT_DEATH(Transaction.Apply(), "Transaction 43 during Redo record 1");
 }

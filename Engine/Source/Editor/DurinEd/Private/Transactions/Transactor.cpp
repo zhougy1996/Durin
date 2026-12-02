@@ -102,80 +102,16 @@ namespace Durin
 
 	}
 
-	FTransaction::FObjectRecord::FObjectRecord(DObject& Target, std::unique_ptr<FChange> Change)
-		: Data(FCommandRecord{FPersistentObjectRef::FromKey(FObjectKey(&Target)), std::move(Change)})
-	{}
-
-	auto FTransaction::FObjectRecord::GetTarget() const -> const FPersistentObjectRef&
-	{
-		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data)) return Whole->GetTarget();
-		return std::get<FCommandRecord>(Data).Target;
-	}
-
 	auto FTransaction::FObjectRecord::ContainsPieObject() const -> bool
 	{
-		// Match UE's PIE inspection of the record target and serialized reference tables.
-		if (IsInPiePackage(GetTarget().Get())) return true;
-		if (const auto* Whole = std::get_if<FWholeObjectData>(&Data))
+		if (IsInPiePackage(Target.Get())) return true;
+		for (const auto* Side : {&SerializedObject, &SerializedObjectFlip})
 		{
-			for (const auto* Side : {&Whole->SerializedObject, &Whole->SerializedObjectFlip})
-			{
-				if (*Side && std::ranges::any_of((**Side).Observation.SerializedObject->ReferencedObjects,
-					[](const FPersistentObjectRef& Reference) { return IsInPiePackage(Reference.Get()); }))
-					return true;
-			}
+			if (*Side && std::ranges::any_of((**Side).Observation.SerializedObject->ReferencedObjects,
+				[](const FPersistentObjectRef& Reference) { return IsInPiePackage(Reference.Get()); }))
+				return true;
 		}
 		return false;
-	}
-
-	auto FTransaction::FObjectRecord::HasExpired() const noexcept -> bool
-	{
-		const auto* Custom = std::get_if<FCommandRecord>(&Data);
-		return Custom && Custom->Change && Custom->Change->HasExpired(Custom->Target.Get());
-	}
-
-	auto FTransaction::FObjectRecord::HasChanges() const -> bool
-	{
-		if (const auto* Record = std::get_if<FTransaction::FWholeObjectData>(&Data))
-			return Record->HasChanges();
-		return true;
-	}
-
-	auto FTransaction::FObjectRecord::Apply(bool bBefore) -> void
-	{
-		std::visit([&](auto& Record) {
-			using T = std::decay_t<decltype(Record)>;
-			if constexpr (std::is_same_v<T, FCommandRecord>)
-			{
-				if (!Record.Change) throw std::runtime_error("The custom transaction change is unavailable.");
-				auto* Target = Record.Target.Get();
-				if (Record.Change->HasExpired(Target)) return;
-				if (!Target) throw std::runtime_error("The custom transaction target is unavailable.");
-				if (Record.Change->GetChangeType() == FChange::EChangeStyle::InPlaceSwap)
-				{
-					auto Inverse = Record.Change->Execute(Target);
-					if (!Inverse || Inverse->GetChangeType() != FChange::EChangeStyle::InPlaceSwap)
-						throw std::runtime_error("A swap change must return a non-null swap inverse.");
-					Record.Change = std::move(Inverse);
-				}
-				else if (bBefore) Record.Change->Revert(Target);
-				else Record.Change->Apply(Target);
-			}
-			else Record.Apply();
-		}, Data);
-	}
-
-	auto FTransaction::FObjectRecord::AddReferencedObjects(FReferenceCollector& Collector) -> void
-	{
-		std::visit([&](auto& Record) {
-			using T = std::decay_t<decltype(Record)>;
-			if constexpr (std::is_same_v<T, FCommandRecord>)
-			{
-				Record.Target.AddReferencedObjects(Collector);
-				if (Record.Change) Record.Change->AddReferencedObjects(Collector);
-			}
-			else Record.AddReferencedObjects(Collector);
-		}, Data);
 	}
 
 	FTransaction::FTransaction(FTransactionId InId, FTransactionContext InContext)
@@ -222,7 +158,8 @@ namespace Durin
 			throw std::runtime_error("Transaction records are closed to command submission.");
 		if (!IsValid(Target)) throw std::invalid_argument("The custom transaction target is unavailable.");
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
-		AddRecord(*Target, std::move(Change));
+		auto* Package = Target->GetPackage();
+		IndexAppendedRecord(Records.Emplace(*Target, std::move(Change)), Package);
 	}
 	auto FTransaction::ContainsPieObjects() const -> bool
 	{
@@ -233,7 +170,7 @@ namespace Durin
 	auto FTransaction::IndexRecord(FObjectIndex& Index, const FTransaction::FObjectRecord& Record, size_t Position) -> void
 	{
 		auto& Capture = Index[Record.GetTarget()];
-		if (std::holds_alternative<FWholeObjectData>(Record.Data))
+		if (!Record.CustomChange)
 			Capture = Position;
 	}
 
@@ -251,12 +188,6 @@ namespace Durin
 			Records.Pop();
 			throw;
 		}
-	}
-
-	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void
-	{
-		auto* Package = Target.GetPackage();
-		IndexAppendedRecord(Records.Emplace(Target, std::move(Change)), Package);
 	}
 
 	auto FTransaction::ContainsObject(const DObject* Object) const -> bool
@@ -280,7 +211,7 @@ namespace Durin
 		auto* Package = Object->GetPackage();
 		SavePackage(Package);
 		if (ContainsObject(Object)) return;
-		auto Record = FTransaction::FWholeObjectData::CaptureWhole(*Object);
+		auto Record = FObjectRecord::CaptureWhole(*Object);
 		if (!Record) TransactionFault(Id, "SaveObject", std::format("{}: {}", Object->GetObjectPath(), Record.error()));
 		IndexAppendedRecord(Records.Emplace(std::move(*Record)));
 	}
@@ -293,8 +224,7 @@ namespace Durin
 		if (It == ObjectRecordsMap.end() || It->first.Get() != Object) return;
 		const auto Position = It->second;
 		if (!Position) return;
-		auto& Whole = std::get<FWholeObjectData>(Records[*Position].Data);
-		if (auto Result = Whole.Snapshot(Id, OperationId, Properties); !Result)
+		if (auto Result = Records[*Position].Snapshot(Id, OperationId, Properties); !Result)
 			TransactionRecordFault(Id, "Snapshot", *Position, Result.error());
 	}
 	catch (const std::exception& Error) { TransactionFault(Id, "Snapshot", Error.what()); }
@@ -311,18 +241,13 @@ namespace Durin
 		{
 			auto& Record = Records[Index];
 			FChangedObject Entry{Record.GetTarget(), &Record};
-			if (auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
+			if (Record.LastSnapshot) Entry.SnapshotAnnotation = Record.LastSnapshot->Annotation;
+			try
 			{
-				if (Whole->LastSnapshot) Entry.SnapshotAnnotation = Whole->LastSnapshot->Annotation;
-				const bool bCapture = !Whole->bFinalized;
-				try
-				{
-					Whole->CaptureAfter(&Entry.SnapshotChanges);
-				}
-				catch (const std::exception& Error) { TransactionRecordFault(Id, "Finalize", Index, Error.what()); }
-				catch (...) { TransactionRecordFault(Id, "Finalize", Index, "Final capture threw an unknown exception."); }
-				if (bCapture) Entry.Annotation = Whole->SerializedObjectFlip->Annotation;
+				Record.CaptureAfter(&Entry.SnapshotChanges, &Entry.Annotation);
 			}
+			catch (const std::exception& Error) { TransactionRecordFault(Id, "Finalize", Index, Error.what()); }
+			catch (...) { TransactionRecordFault(Id, "Finalize", Index, "Final capture threw an unknown exception."); }
 			if (auto* Object = Record.GetTarget().Get())
 			{
 				if (Seen.insert(Object).second)
@@ -349,9 +274,8 @@ namespace Durin
 					Object->PostEditUndo(Annotation);
 				else Object->PostEditUndo();
 			}
-			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record->Data))
-				if (auto Sent = Whole->NotifyObject(Id, OperationId, Type, Annotation, SnapshotAnnotation.get(), SnapshotChanges); !Sent)
-					throw std::runtime_error(Sent.error());
+			if (auto Sent = Record->NotifyObject(Id, OperationId, Type, Annotation, SnapshotAnnotation.get(), SnapshotChanges); !Sent)
+				throw std::runtime_error(Sent.error());
 		}
 	}
 
@@ -405,9 +329,7 @@ namespace Durin
 		for (size_t Index : ReplayOrder)
 		{
 			auto& Record = Records[Index];
-			auto* Whole = std::get_if<FWholeObjectData>(&Record.Data);
-			if (Whole && !Whole->bFinalized)
-				ExecuteRecord(Index, [&] { Whole->CaptureAfter(); });
+			ExecuteRecord(Index, [&] { Record.CaptureAfter(); });
 			if (auto* Object = Record.GetTarget().Get())
 			{
 				const auto [It, bFirst] = Positions.try_emplace(Object, ChangedObjects.size());
@@ -418,11 +340,11 @@ namespace Durin
 				}
 				auto& Entry = ChangedObjects[It->second];
 				Entry.Record = &Record;
-				Entry.Annotation = Whole && Whole->SerializedObject ? Whole->SerializedObject->Annotation : nullptr;
-				if (Whole && Whole->SerializedObject && Whole->SerializedObjectFlip)
+				Entry.Annotation = Record.SerializedObject ? Record.SerializedObject->Annotation : nullptr;
+				if (Record.SerializedObject && Record.SerializedObjectFlip)
 				{
-					const bool bDesired = Whole->SerializedObject->Observation.ObjectInfo.bIsPendingKill;
-					if (bDesired != Whole->SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill)
+					const bool bDesired = Record.SerializedObject->Observation.ObjectInfo.bIsPendingKill;
+					if (bDesired != Record.SerializedObjectFlip->Observation.ObjectInfo.bIsPendingKill)
 					{
 						if (bDesired) Object->MarkAsGarbage();
 						else if (Object->IsGarbage())
@@ -433,8 +355,7 @@ namespace Durin
 			}
 		}
 		for (size_t Index : ReplayOrder)
-			if (auto* Whole = std::get_if<FWholeObjectData>(&Records[Index].Data))
-				ExecuteRecord(Index, [&] { Whole->CaptureInverse(); });
+			ExecuteRecord(Index, [&] { Records[Index].CaptureInverse(); });
 		for (size_t Index : ReplayOrder)
 			ExecuteRecord(Index, [&] { Records[Index].Apply(bUndo); });
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::UndoRedo);
@@ -450,9 +371,8 @@ namespace Durin
 		std::string Description;
 		for (const auto& Record : Records)
 		{
-			const auto* Custom = std::get_if<FObjectRecord::FCommandRecord>(&Record.Data);
-			if (!Custom || !Custom->Change) continue;
-			auto Text = Custom->Change->ToString();
+			if (!Record.CustomChange) continue;
+			auto Text = Record.CustomChange->ToString();
 			if (Text.empty()) continue;
 			if (!Description.empty()) Description += '\n';
 			Description += Text;
@@ -477,9 +397,8 @@ namespace Durin
 			if (auto* Object = Record.GetTarget().Get())
 				if (auto* Package = Object->GetPackage(); Package && !std::ranges::contains(Packages, Package))
 					Packages.push_back(Package);
-			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
-				for (DPackage* Package : Whole->GetAffectedPackages())
-					if (!std::ranges::contains(Packages, Package)) Packages.push_back(Package);
+			for (DPackage* Package : Record.GetAffectedPackages())
+				if (!std::ranges::contains(Packages, Package)) Packages.push_back(Package);
 		}
 		std::erase_if(Packages, [](const DPackage* Package) { return Package->IsTransientPackage(); });
 		return Packages;
@@ -513,16 +432,11 @@ namespace Durin
 		for (const auto& Record : Records)
 		{
 			size_t Bytes = 0;
-			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
-			{
-				if (Whole->SerializedObject)
-					if (const auto& Payload = Whole->SerializedObject->Observation.SerializedObject; Payload && Payload->SerializedData)
-						Bytes = Payload->SerializedData->size();
-			}
-			else if (const auto& Command = std::get<FObjectRecord::FCommandRecord>(Record.Data).Change)
-			{
-				Bytes = Command->GetSize();
-			}
+			if (Record.CustomChange)
+				Bytes = Record.CustomChange->GetSize();
+			else if (Record.SerializedObject)
+				if (const auto& Payload = Record.SerializedObject->Observation.SerializedObject; Payload && Payload->SerializedData)
+					Bytes = Payload->SerializedData->size();
 			if (!AddSize(Total, Bytes)) return std::numeric_limits<size_t>::max();
 		}
 		return Total;
@@ -703,23 +617,15 @@ namespace Durin
 		const int32 Result = ActiveCount;
 		auto* Recording = GetRecordingTransaction();
 		if (!Recording || !CanTransact()) return 0;
-		if (ActiveCount > 1)
-		{
-			--ActiveCount;
-			return Result;
-		}
-		if (Recording->bNotifyingPreFinalize) return 0;
-		const auto Id = Recording->GetId();
+		auto Id = Recording->GetId();
 		try
 		{
-			if (OnTransactionStateChanged().IsBound())
-			{
-				Recording->bNotifyingPreFinalize = true;
+			if (ActiveCount == 1)
 				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::PreTransactionFinalized);
-				if (!IsRecordingTransaction(Id)) return Result;
-				Recording->bNotifyingPreFinalize = false;
-			}
-			if (--ActiveCount > 0) return Result;
+			if (--ActiveCount != 0) return Result;
+			Recording = GetRecordingTransaction();
+			if (!Recording) return Result;
+			Id = Recording->GetId();
 			Recording->Finalize();
 			OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionFinalized);
 			if (auto Closed = Recording->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
@@ -800,7 +706,7 @@ namespace Durin
 		check(IsInGameThread());
 		auto& Completed = bUndo ? OnUndo() : OnRedo();
 		auto Reject = [&]() {
-			if (!GIsTransacting && !AreHistoryWritesBlocked())
+			if (CanWriteHistory())
 			{
 				const TGuardValue Guard(bHistoryReadOnly, true);
 				Completed.Broadcast({}, false);
@@ -1056,7 +962,7 @@ namespace Durin
 				})) Object->SetFlags(EObjectFlags::Transactional);
 			return {};
 		}
-		auto Validate() const -> bool override { return Buffer->IsHistoryIdle() && Buffer->CanTransact(); }
+		auto Validate() const -> bool override { return Buffer->CanAccessReplayHistory(); }
 		auto CoversNativeReferences(const DObject& Owner) const -> bool override { return &Owner == Buffer.Get(); }
 		auto GetStrongReferenceCount(const DObject&) const -> uint32 override { return 0; }
 		auto Commit() noexcept -> void override { ReadOnlyScope.emplace(Buffer->bHistoryReadOnly, true); }

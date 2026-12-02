@@ -108,6 +108,7 @@ namespace Durin::LevelEditor
 		FComponentTransformBatchSetter SetTransforms = nullptr;
 		auto IsEmpty() const -> bool { return Targets.empty(); }
 		DURINED_API void AddComponent(DSceneComponent* Component, bool bModifyComponentOnTransform = true);
+		DURINED_API void AddComponent(DSceneComponent* Component, FTransformComponentOptions Options);
 		DURINED_API void AddComponentCustom(DSceneComponent* Component, FComponentTransformGetter Getter,
 			FComponentTransformSetter Setter, FTransformComponentOptions Options = {});
 	};

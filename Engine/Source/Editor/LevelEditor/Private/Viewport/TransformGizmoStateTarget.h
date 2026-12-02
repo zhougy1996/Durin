@@ -26,6 +26,7 @@ namespace Durin
 
 	private:
 		bool CanContinue() const;
+		bool OwnsEditState() const;
 		void EndProxySequence();
 		void ReleaseGesture();
 		TStrongObjectPtr<DTransformProxy> Proxy;
@@ -35,7 +36,6 @@ namespace Durin
 		std::string Action;
 		bool bPivotEdit = false;
 		bool bProxySequenceOpen = false;
-		bool bRestoreOnCancel = false;
 		bool bCancelPending = false;
 	};
 }

@@ -6,7 +6,7 @@ namespace Durin { class DEditorEngine; }
 
 #include "Panels/LevelEditorPanel.h"
 #include "Viewport/LevelViewportActions.h"
-#include "Viewport/TransformGizmo.h"
+#include "Viewport/CombinedTransformGizmo.h"
 #include "EditorModeManager.h"
 #include "Widgets/MWidget.h"
 #include "Console/ConsoleCommand.h"
@@ -57,8 +57,8 @@ namespace Durin::LevelEditor
 		auto PrepareForLevelChange(FLevelEditorContext& Context) -> bool;
 		auto FinalizeViewportFrame(FLevelEditorContext& Context) -> void;
 		auto SetPreferredPlayMode(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void;
-		auto GetTransformGizmo() -> DTransformGizmo*;
-		auto GetTransformGizmo() const -> const DTransformGizmo*;
+		auto GetTransformGizmo() -> DCombinedTransformGizmo*;
+		auto GetTransformGizmo() const -> const DCombinedTransformGizmo*;
 		auto GetEditModeManager() -> FEditorModeTools& { return EditModeManager; }
 		auto IsOcclusionCullingEnabled() const -> bool;
 		auto SetOcclusionCullingEnabled(bool bEnabled) -> void;

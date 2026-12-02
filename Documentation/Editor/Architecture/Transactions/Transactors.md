@@ -42,13 +42,11 @@ primary object for presentation and retention. A cursor at zero has no entry to 
 
 The outermost End synchronously broadcasts the `PreTransactionFinalized` state event with the
 current transaction context while the recording depth is one and GUndo still points to
-the recording. Listeners may open and close nested transactions and call Modify.
-Those edits join the outer entry. A nested End returns its previous depth and
-does not broadcast again. A direct recursive End at depth one is refused.
-A listener that retires the recording returns control to the initiating caller
-before anyone begins an independent recording. A listener exception on the
-current recording follows the recording failure contract. After listeners return, End decrements the depth
-and finalizes at zero.
+the recording. Listeners may call Modify and open nested transactions. Each listener
+must leave the enclosing recording active and close the nested scopes it opens before
+returning. Those edits join the outer entry. A nested End returns its previous depth.
+After listeners return, End decrements the depth and finalizes the current recording
+at zero. Listener exceptions follow the recording failure contract.
 
 `Cancel(StartIndex)` cancels the entire recording, including from an inner
 scope. Applied edits remain. The start index is a nesting depth. The baseline
@@ -160,8 +158,7 @@ history, and its collector callbacks follow the reference collection contract.
 Cancel, replay failure and queue-change delegates protect the history
 queue against nested operations. Listeners can still record edits through a
 published recorder. Cancel discards those records along with the enclosing edit.
-Recording-start and pre-finalization
-callbacks keep their existing cancellation and nesting behavior.
+Recording-start listeners may cancel the new recording.
 
 During package reload, the history participant acquires a read-only scope in
 `Commit()`. Other participants can inspect the pre-reload Undo/Redo queue

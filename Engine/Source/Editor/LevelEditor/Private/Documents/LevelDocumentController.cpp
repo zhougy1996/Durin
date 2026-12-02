@@ -16,7 +16,7 @@
 #include "Workspace/LevelEditorContext.h"
 #include "Project/Project.h"
 #include "Panels/SceneViewportPanel.h"
-#include "Viewport/TransformGizmo.h"
+#include "Viewport/CombinedTransformGizmo.h"
 
 namespace Durin::LevelEditor
 {

@@ -66,6 +66,9 @@ namespace Durin::LevelEditor
 		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);
 		ViewportActions.ActivateEditMode = [this](std::string_view Id) { return EditModeManager.Activate(Id, LevelEditor); };
+		ViewportActions.EndModeTransform = [this](const DEdMode& Mode, bool bDeactivating) {
+			ViewportClient->EndModeTransform(Mode, LevelEditor, bDeactivating);
+		};
 		ViewportActions.CancelTransform = [this] {
 			if (auto* Gizmo = GetTransformGizmo())
 			{
@@ -229,12 +232,12 @@ namespace Durin::LevelEditor
 		PreferredPlayDestination = Destination;
 	}
 
-	auto FSceneViewportPanel::GetTransformGizmo() -> DTransformGizmo*
+	auto FSceneViewportPanel::GetTransformGizmo() -> DCombinedTransformGizmo*
 	{
 		return ViewportClient ? &ViewportClient->GetTransformGizmo() : nullptr;
 	}
 
-	auto FSceneViewportPanel::GetTransformGizmo() const -> const DTransformGizmo*
+	auto FSceneViewportPanel::GetTransformGizmo() const -> const DCombinedTransformGizmo*
 	{
 		return ViewportClient ? &ViewportClient->GetTransformGizmo() : nullptr;
 	}
@@ -575,9 +578,13 @@ namespace Durin::LevelEditor
 		Input.bFocusSelection = ImGui::IsKeyPressed(ImGuiKey_F, false);
 		Input.bCancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
 		const bool bGizmoShortcutAllowed = Input.bHovered && Input.bFocused && !Input.bWantTextInput && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !Input.bAlt;
-		Input.bModeTranslate = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_W, false);
-		Input.bModeRotate = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_E, false);
-		Input.bModeScale = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_R, false);
+		if (bGizmoShortcutAllowed && !GUndo)
+		{
+			auto& Gizmo = ViewportClient->GetTransformGizmo();
+			if (ImGui::IsKeyPressed(ImGuiKey_W, false)) Gizmo.SetMode(ETransformGizmoMode::Translate);
+			if (ImGui::IsKeyPressed(ImGuiKey_E, false)) Gizmo.SetMode(ETransformGizmoMode::Rotate);
+			if (ImGui::IsKeyPressed(ImGuiKey_R, false)) Gizmo.SetMode(ETransformGizmoMode::Scale);
+		}
 		Input.bDelete = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_Delete, false);
 		Input.bDuplicate = bGizmoShortcutAllowed && Input.bCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false);
 		Input.bAppend = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_Insert, false);

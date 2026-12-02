@@ -1,5 +1,6 @@
 #include "Editor/EditorEngine.h"
 #include "Editor/IMainFrameModule.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Notifications/Notification.h"
 #include "Asset/Asset.h"
 #include "DObject/AssetPath.h"
@@ -63,6 +64,7 @@ namespace Durin
             GetNotificationManager().Post({.Type = ENotificationType::Warning, .Message = "A plugin could not be enabled", .Details = Diagnostic});
 		AddRegisteredEditorSubsystems();
 		if (bShutdownRequested) return false;
+		if (auto* AssetEditors = GetEditorSubsystem<DAssetEditorSubsystem>()) AssetEditors->RegisterEditorModes();
 		if (!MainFrameModule->InitializeWorkspaces(StartupError)) return false;
 		return !bShutdownRequested;
 	}

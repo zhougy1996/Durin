@@ -1,6 +1,10 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 
 #include "Asset/Load.h"
+#include "EdMode.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/Package.h"
+#include "Modules/ModuleManager.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
@@ -22,6 +26,62 @@ namespace Durin
 		});
 	}
 
+	namespace
+	{
+		const LevelEditor::DEdMode* GetModeDefault(DClass* Class)
+		{
+			if (!Class) return nullptr;
+			if (const auto* Package = Class->GetPackage())
+			{
+				const auto Provider = FModuleManager::Get().FindModule(Package->GetCppModuleName());
+				if (Provider && Provider->State.load() != EModuleState::Active) return nullptr;
+			}
+			return Cast<LevelEditor::DEdMode>(Class->GetDefaultObject());
+		}
+	}
+
+	auto DAssetEditorSubsystem::RegisterEditorModes() -> void
+	{
+		decltype(RegisteredModes) Modes;
+		for (auto* Class : GetDerivedClasses(LevelEditor::DEdMode::StaticClass()))
+		{
+			const auto* Mode = GetModeDefault(Class);
+			if (!Mode) continue;
+			const auto& Info = Mode->GetModeInfo();
+			if (Info.Id.empty() || Info.DisplayName.empty()) continue;
+			if (!Modes.try_emplace(Info.Id, Class).second)
+				DURIN_WARN("Duplicate editor mode ID '{}' on {}", Info.Id, Class->GetQualifiedName().ToString());
+		}
+		RegisteredModes.swap(Modes);
+	}
+
+	auto DAssetEditorSubsystem::GetAvailableModes(const LevelEditor::ILevelEditor& Editor) const -> std::vector<const LevelEditor::DEdMode*>
+	{
+		std::vector<const LevelEditor::DEdMode*> Modes;
+		for (const auto& [Id, Class] : RegisteredModes)
+		{
+			const auto* Mode = GetModeDefault(Class.Get());
+			if (Mode && Mode->CanActivate(Editor)) Modes.push_back(Mode);
+		}
+		std::ranges::stable_sort(Modes, [](const LevelEditor::DEdMode* A, const LevelEditor::DEdMode* B) {
+			return A->GetModeInfo().Priority > B->GetModeInfo().Priority;
+		});
+		return Modes;
+	}
+
+	auto DAssetEditorSubsystem::FindAvailableMode(std::string_view Id, const LevelEditor::ILevelEditor& Editor) const -> const LevelEditor::DEdMode*
+	{
+		const auto It = RegisteredModes.find(Id);
+		const auto* Mode = It != RegisteredModes.end() ? GetModeDefault(It->second.Get()) : nullptr;
+		return Mode && Mode->CanActivate(Editor) ? Mode : nullptr;
+	}
+
+	auto DAssetEditorSubsystem::CreateEditorMode(std::string_view Id, const LevelEditor::ILevelEditor& Editor) const -> LevelEditor::DEdMode*
+	{
+		const auto* Mode = FindAvailableMode(Id, Editor);
+		return Mode ? NewObject<LevelEditor::DEdMode>(Mode->GetClass(), GetTransientPackage(), NAME_None) : nullptr;
+	}
+
 	auto DAssetEditorSubsystem::CanCall() const -> bool
 	{
 		if (!IsInGameThread() || !IsValid(this) || bClosingEditors) return false;
@@ -38,6 +98,7 @@ namespace Durin
 		ToolkitHostFactory = {};
 		Lifecycle.reset();
 		DispatchingDefinition.Reset();
+		RegisteredModes.clear();
 		OpeningPaths.clear();
 		OpenedAssets.clear();
 		OpenedEditors.clear();

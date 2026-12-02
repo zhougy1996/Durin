@@ -5,8 +5,9 @@ Summary: Define editor viewport ownership, selection, gizmos, interaction, and s
 Modules: LevelEditor, DurinEd, Engine
 
 The Level Editor separates shared camera navigation from contextual content
-editing. A registry describes available edit modes, while each Scene Viewport
-owns its own manager, active mode, selection view, and transform interaction.
+editing. Each host’s asset editor subsystem owns the mode registry. Its mode manager
+owns the active instance. Each Scene Viewport
+owns its selection view and transform interaction.
 The ordinary C++ types described below are owned by
 `Durin::LevelEditor`; Actors, Components, Worlds, and other reflected
 runtime types retain their `Durin` identities.
@@ -14,32 +15,35 @@ runtime types retain their `Durin` identities.
 ## Ownership
 
 ```text
-FLevelViewportEditModeRegistry
-  owns descriptors and factories only
+Reflected DEdMode subclasses
+  publish mode information on their class default objects
             |
             v
 FSceneViewportPanel (one workspace viewport)
   uses host-owned FEditorModeTools
-  owns FLevelEditorViewportClient and DTransformGizmo
+  owns FLevelEditorViewportClient and DCombinedTransformGizmo
   owns FViewportPickingService through its viewport client
             |
-            +--> active ILevelViewportEditMode instance
+            +--> active DEdMode instance
             +--> shared FLevelEditorContext selection
             +--> shared FLevelEditorContext picking scene index
 ```
 
-The registry is process-wide but contains no live document state. A descriptor
-has a stable ID, display name, priority, activation predicate, and factory.
-Duplicate/invalid registrations are rejected. `GetAvailable()` filters against
-the current workspace context and sorts by priority. Unregistration invalidates
-an active instance at its next synchronization.
+Each concrete `DEdMode` supplies its stable ID, display name, and priority through
+`GetModeInfo()` on its class default object. After the EditorReady modules load and before workspaces open, the host
+`DAssetEditorSubsystem` indexes the reflected mode classes by ID using weak references. It skips classes without a published
+default object, unavailable providers, and empty or duplicate identities.
+`GetAvailableModes()` evaluates `CanActivate` against the current editor and sorts
+by descending priority and then by ID. Activation looks up the registered class
+by ID and checks availability again. Synchronization checks the active class against the registered mode.
 
-Each editor host owns one `FEditorModeTools`, shared by its Level Editor viewport and file utilities through `GLevelEditorModeTools(Editor)`.
-`Select` is registered by the LevelEditor provider and is the default while
-that provider is loaded. Mode instances are
-created per manager and must not store state in component visualizers or the
-global registry. The actual registry and manager lifecycle implementation live in
-DurinEd; concrete Select/Spline modes and viewport rendering remain in LevelEditor.
+Each editor host owns one `FEditorModeTools`, shared by its viewport and file
+utilities through `GLevelEditorModeTools(Editor)`. Select is the default mode.
+The asset editor subsystem creates a fresh mode by ID. The manager holds it with
+`TStrongObjectPtr` until replacement or deactivation.
+Before calling the outgoing mode's `Exit()`, the manager asks its editor host to
+finish the viewport drag. A mode switch commits a valid drag. Deactivation
+requests rollback and keeps the mode active while restoration is pending.
 `GLevelEditorModeTools(Editor)` is the shared access point and does not require an
 open toolkit. `DeactivateAllModes()` exits active modes
 and clears their context; loading calls it explicitly. Ordinary toolkit switching
@@ -186,11 +190,12 @@ wrong target.
 ## Mode Lifecycle
 
 Activation is explicit through the viewport mode selector or a domain Details
-action. The manager checks the descriptor predicate, calls `Exit()` on the old
-mode, constructs the new instance, then calls `Enter()`.
+action. The manager checks the registered mode’s availability and requests an instance
+from the asset editor subsystem. Once creation succeeds, it exits the previous
+mode and enters the new one.
 
-Before every tick, synchronization verifies that the descriptor still exists
-and its predicate still accepts the current context. Invalid, unregistered, or
+Before every tick, synchronization checks that the registered class still matches
+the active instance and that its default object accepts the current context. Invalid, unregistered, or
 read-only targets force `Exit(..., true)` and fall back to Select. Manager
 shutdown uses the same forced-exit path. Document/world replacement and PIE
 read-only transitions therefore cannot retain a contextual tool from the prior
@@ -222,8 +227,13 @@ not replace the established fly, orbit, pan, dolly, or focus path.
 
 ## Transform Gizmo Targets
 
-The viewport's `DTransformGizmo` accepts a selection proxy through
-`SetActiveTarget()`. Actor roots register with `AddComponent()`. Spline
+The viewport sets up and shuts down its `DCombinedTransformGizmo` through the
+`DInteractiveGizmo` lifecycle. The base registers input behaviors and ranks
+hits. The combined gizmo assembles axis, plane, angle and uniform-scale handles
+for the selected mode. Each handle supplies its overlay geometry, hit test and
+drag parameter. The viewport processes mode shortcuts. Edit modes supply the
+targets, and tools can bind an existing selection proxy through
+`SetActiveTarget()`. The selection mode registers Actor roots with `AddComponent()` and enables component snapshots. Spline
 points and tangent handles register with `AddComponentCustom()`, supplying
 a transform getter, a boolean setter and element-specific history checks.
 The bound component owns the transaction snapshot. A failed setter requests
@@ -257,9 +267,10 @@ recording still belongs to the gesture. `FTransformProxyChangeSource`
 starts and ends the proxy sequence when the gesture needs a proxy command.
 The change source retains the initial frame at the start.
 Each preview write calls `Modify()` when the
-binding enables it. Spline targets replay their component snapshots.
+binding enables it. Actor roots and spline targets replay their component snapshots.
 
-On release, `EndUpdate()` closes the edit sequence and records the proxy change
+On release, `EndUpdate()` closes the edit sequence. Pivot edits and selections
+with command-backed targets record one proxy change
 with both frames. Appending the command after the object snapshots makes its
 final frame authoritative on Redo.
 The command drives its original bindings with the recorded frame on
@@ -274,12 +285,12 @@ The document controller owns save admission for both commands and direct calls:
 saving and save-producing rename require an idle transactor and no active gesture
 or unfinished restore.
 The gizmo validates the selection around each call to the proxy's `SetTransform()`.
-Custom setters return `void`. Target invalidation and mode exit cancel the gesture.
+Custom setters return `void`. Switching modes ends an established drag like releasing the mouse. Target invalidation, mode deactivation during level unload, and failed writes cancel the gesture.
 Transaction admission, change submission and recording ownership checks return
 explicit results. The gizmo uses the cancellation path if the transaction is
 rejected or a callback interrupts the gesture before commit. Exceptions from
 editor callbacks are handled where the gesture invokes those callbacks.
-An empty command-backed drag records one proxy command and leaves the scene
+An Actor drag with no writes leaves history unchanged. An empty command-backed drag records one proxy command and leaves the scene
 package's dirty flag unchanged. A spline drag with no state changes leaves no
 history entry.
 A fully clamped write still marks its package dirty. Cancel restores transforms. Applying a recorded drag also exchanges its package dirty checkpoints. History-free previews and discarded
@@ -371,19 +382,15 @@ transforms both record complete spline component state.
 
 ## Registration Contract
 
-A module registering a new mode must:
+A concrete mode derives from `DEdMode` and participates in its module's
+reflection manifest. Its constructor supplies the mode ID, display name, and
+priority. Class defaults must be eligible for construction. Implement
+`CanActivate` for workspace-dependent availability and keep gesture and
+selection state on the active instance. The owning manager finishes the
+viewport drag before calling the mode's `Exit()`.
 
-- provide a unique stable ID and user-facing display name;
-- make `CanActivate` reject missing, invalid, or read-only targets;
-- return a new mode instance from the factory;
-- keep live state inside that instance;
-- return only valid, capability-correct gizmo targets;
-- cancel active work from `Exit`, including forced exit; and
-- unregister its descriptor during module shutdown.
-
-Tests for a new mode should cover independent managers, activation filtering,
-input priority, exact hit identity, target invalidation, cancellation,
-unregistration, document/PIE transitions, and shutdown.
+Tests cover discovery, independent instances, activation filtering, input
+priority, target invalidation, cancellation, and provider shutdown.
 
 ## Related Code
 
@@ -394,7 +401,7 @@ Engine/Source/Editor/LevelEditor/Public/LevelEditorTransformTargets.h
 Engine/Source/Editor/LevelEditor/Public/LevelEditorViewportPicking.h
 Engine/Source/Editor/LevelEditor/Private/Viewport/LevelEditorViewportEditing.cpp
 Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPickingService.cpp
-Engine/Source/Editor/LevelEditor/Private/Viewport/TransformGizmo.cpp
+Engine/Source/Editor/LevelEditor/Private/Viewport/CombinedTransformGizmo.cpp
 Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorContext.h
 Engine/Source/Editor/LevelEditor/Private/Panels/SceneViewportPanel.cpp
 ```

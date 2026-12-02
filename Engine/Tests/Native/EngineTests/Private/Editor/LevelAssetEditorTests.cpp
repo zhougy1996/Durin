@@ -287,6 +287,7 @@ namespace
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			OriginalWorld = World;
 			Editors = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
+			Editors->RegisterEditorModes();
 			ASSERT_TRUE(Module->InitializeLevelEditor(*Editors, {}, [] {}));
 			Toolkit = Module->GetOrCreateLevelEditor(*Editors)->GetToolkit();
 			ASSERT_TRUE(Toolkit);

@@ -316,7 +316,7 @@ namespace Durin
 			SharedFrame = ReferenceFrame = Frame;
 			OnPivotChanged.Broadcast(this, SharedFrame);
 		}
-		else if (!ApplyTransform(Frame, 0) && !bRetainEditState)
+		else if (!ApplyTransform(Frame, 0) && !EditStateOwner.IsValid())
 			throw std::runtime_error("The transform recording changed during a write.");
 	}
 
@@ -529,7 +529,7 @@ namespace Durin
 
 	auto DTransformProxy::EndTransformEditSequence() -> void
 	{
-		if (!bRetainEditState) ClearEditState();
+		if (!EditStateOwner.IsValid()) ClearEditState();
 		OnEndTransformEdit.Broadcast(this);
 	}
 }

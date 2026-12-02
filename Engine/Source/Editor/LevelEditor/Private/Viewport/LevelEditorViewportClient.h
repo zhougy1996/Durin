@@ -6,7 +6,7 @@ namespace Durin { class DEditorEngine; }
 
 #include "Client/ViewportClient.h"
 #include "SceneViewProjection.h"
-#include "Viewport/TransformGizmo.h"
+#include "Viewport/CombinedTransformGizmo.h"
 #include "Viewport/ViewportCameraTransform.h"
 #include "LevelEditorCustomizations.h"
 #include "LevelEditorViewportPicking.h"
@@ -20,6 +20,8 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	class ILevelEditor;
+	class DEdMode;
 	class IViewportPickingBackend;
 	class FViewportPickingService;
 
@@ -65,8 +67,9 @@ namespace Durin::LevelEditor
 		auto SetSelectedComponent(DActorComponent* Component, const std::vector<FEditorSubElementSelection>& Elements) -> void;
 		auto FocusActor(const AActor* Actor) -> void;
 		auto FocusLocation(const FVector3& WorldLocation) -> void;
-		auto GetTransformGizmo() -> DTransformGizmo& { return *TransformGizmo.Get(); }
-		auto GetTransformGizmo() const -> const DTransformGizmo& { return *TransformGizmo.Get(); }
+		void EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating);
+		auto GetTransformGizmo() -> DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
+		auto GetTransformGizmo() const -> const DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
 		auto IsGridVisible() const -> bool { return bShowGrid; }
 		auto SetGridVisible(bool bVisible) -> void;
 		auto GetNearClip() const -> float { return NearClip; }
@@ -105,7 +108,7 @@ namespace Durin::LevelEditor
 		bool bFlyNavigation = false;
 		bool bOrbitNavigation = false;
 		bool bPanNavigation = false;
-		TStrongObjectPtr<DTransformGizmo> TransformGizmo;
+		TStrongObjectPtr<DCombinedTransformGizmo> TransformGizmo;
 		mutable FEditorVisualizationCollector Visualizations;
 		mutable TWeakObjectPtr<DLevel> VisualizationLevel;
 		mutable FSceneViewRect VisualizationRect{};

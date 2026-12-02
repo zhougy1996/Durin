@@ -1,3 +1,4 @@
+#include "Customizations/SplineEdMode.h"
 #include "LevelDetailCustomization.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "Customizations/SplineEditorCustomizations.h"
@@ -17,7 +18,7 @@
 #include "MonaImGui.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
-#include "Viewport/TransformGizmo.h"
+#include "Viewport/CombinedTransformGizmo.h"
 #include "LevelEditorSelectionSet.h"
 
 namespace Durin::LevelEditor
@@ -452,152 +453,141 @@ namespace Durin::LevelEditor
 			return std::clamp(BestT, 1.0 / 64.0, 63.0 / 64.0);
 		}
 
-		class FSplineViewportEditMode final : public ILevelViewportEditMode
+	} // namespace
+
+	auto DSplineEdMode::Enter(ILevelEditor& Editor) -> void
+	{
+		bExitRequested = false;
+		auto* Selection = Editor.GetMutableElementSelection();
+		auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
+		LastSpline = Spline;
+		if (Spline && Selection->GetElements().empty() && Spline->GetNumSplinePoints() > 0)
+			Selection->Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
+	}
+
+	auto DSplineEdMode::Exit(ILevelEditor& Editor, bool) -> void
+	{
+		if (auto* Selection = Editor.GetMutableElementSelection(); Selection && Selection->GetSelectedComponent() == LastSpline.Get()) Selection->Clear();
+		LastSpline = nullptr;
+		bExitRequested = false;
+	}
+
+	auto DSplineEdMode::Tick(ILevelEditor& Editor, FLevelEditorViewportClient& Client, const FSceneView& View,
+		FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
+	{
+		auto* Selection = Editor.GetMutableElementSelection();
+		constexpr auto bShouldTransact = true;
+		auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
+		if (!Spline) return false;
+		LastSpline = Spline;
+		const FTransformGizmoTargetSet Targets = GetGizmoTargets(Editor);
+		auto& Gizmo = Client.GetTransformGizmo();
+		const bool bWasDragging = Gizmo.IsDragging();
+		const bool bUpdated = Gizmo.Update(Targets, View, Input, Transactions);
+		if (!bUpdated)
+			Editor.ReportEditError("Unable to apply or restore the transform gesture.");
+		if (Input.bCancel)
 		{
-		public:
-			auto Enter(ILevelEditor& Editor) -> void override
+			if (bWasDragging) return true;
+			if (!Selection->GetElements().empty())
 			{
-				bExitRequested = false;
-				auto* Selection = Editor.GetMutableElementSelection();
-				auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
-				LastSpline = Spline;
-				if (Spline && Selection->GetElements().empty() && Spline->GetNumSplinePoints() > 0)
-					Selection->Select(Spline, SplineElement(EEditorSubElementKind::Point, 0));
+				FScopedTransaction Transaction("Clear Spline Selection");
+				Selection->Clear();
 			}
-			auto Exit(ILevelEditor& Editor, bool) -> void override
-			{
-				if (LastClient) LastClient->GetTransformGizmo().CancelUpdate();
-				if (LastClient && LastClient->GetTransformGizmo().IsDragging())
-					throw std::runtime_error("Unable to restore the transform gesture.");
-				if (auto* Selection = Editor.GetMutableElementSelection(); Selection && Selection->GetSelectedComponent() == LastSpline.Get()) Selection->Clear();
-				LastClient = nullptr;
-				LastSpline = nullptr;
-				bExitRequested = false;
-			}
-			auto Tick(ILevelEditor& Editor, FLevelEditorViewportClient& Client, const FSceneView& View,
-				FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool override
-			{
-				auto* Selection = Editor.GetMutableElementSelection();
-				constexpr auto bShouldTransact = true;
-				LastClient = &Client;
-				auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
-				if (!Spline) return false;
-				LastSpline = Spline;
-				const FTransformGizmoTargetSet Targets = GetGizmoTargets(Editor);
-				auto& Gizmo = Client.GetTransformGizmo();
-				const bool bWasDragging = Gizmo.IsDragging();
-				const bool bUpdated = Gizmo.Update(Targets, View, Input, Transactions);
-				if (!bUpdated)
-					Editor.ReportEditError("Unable to apply or restore the transform gesture.");
-				if (Input.bCancel)
-				{
-					if (bWasDragging) return true;
-					if (!Selection->GetElements().empty())
-					{
-						FScopedTransaction Transaction("Clear Spline Selection");
-						Selection->Clear();
-					}
-					else bExitRequested = true;
-					return true;
-				}
-				if (Client.GetTransformGizmo().IsHovered() || Client.GetTransformGizmo().IsDragging()) return true;
-				if (Input.bFocusSelection)
-				{
-					FVector3 Center(0.0); uint32 Count = 0;
-					for (const auto& Target : Targets.Targets) if (Target && Target->IsValid()) { Center += Target->GetTransform().Translation; ++Count; }
-					if (Count > 0) Client.FocusLocation(Center / static_cast<double>(Count)); else Client.FocusActor(Spline->GetOwner());
-					return true;
-				}
-				if (Input.bDelete) return DeleteSelectedSplinePoints(*Selection, *Spline, bShouldTransact);
-				if (Input.bDuplicate) return DuplicateSelected(*Selection, *Spline, bShouldTransact);
-				if (Input.bAppend) return AppendPoint(*Selection, *Spline, bShouldTransact);
-				if (!Input.bRequestSelection) return false;
-				const FViewportPickResult Result = Client.PickViewport(
-					Editor.GetLevel(), View, Input.MousePosition, EViewportPickLayer::EditorVisualization);
-				const std::optional<FViewportPickHit> Hit = Result.Status == EViewportPickStatus::Completed
-					? Result.Hit : std::nullopt;
-				if (!Hit || Hit->Component.Get() != Spline || !Hit->Element.IsValid())
-				{
-					FScopedTransaction Transaction("Clear Spline Selection");
-					Selection->Clear();
-					return true;
-				}
-				if (Input.bLeftMouseDoubleClicked && Hit->Element.Kind == EEditorSubElementKind::Segment)
-				{
-					const uint32 Segment = static_cast<uint32>(Hit->Element.Index);
-					if (Segment < Spline->GetNumSplineSegments())
-						InsertSplinePointOnSegment(*Selection, *Spline, Segment, FindSegmentT(*Spline, Segment, View, Input.MousePosition), bShouldTransact);
-					return true;
-				}
-				FScopedTransaction SelectionTransaction("Select Spline Element");
-				if (Input.bCtrl && Hit->Element.Kind == EEditorSubElementKind::Point) Selection->Toggle(Spline, Hit->Element);
-				else Selection->Select(Spline, Hit->Element);
-				return true;
-			}
+			else bExitRequested = true;
+			return true;
+		}
+		if (Client.GetTransformGizmo().IsHovered() || Client.GetTransformGizmo().IsDragging()) return true;
+		if (Input.bFocusSelection)
+		{
+			FVector3 Center(0.0); uint32 Count = 0;
+			for (const auto& Target : Targets.Targets) if (Target && Target->IsValid()) { Center += Target->GetTransform().Translation; ++Count; }
+			if (Count > 0) Client.FocusLocation(Center / static_cast<double>(Count)); else Client.FocusActor(Spline->GetOwner());
+			return true;
+		}
+		if (Input.bDelete) return DeleteSelectedSplinePoints(*Selection, *Spline, bShouldTransact);
+		if (Input.bDuplicate) return DuplicateSelected(*Selection, *Spline, bShouldTransact);
+		if (Input.bAppend) return AppendPoint(*Selection, *Spline, bShouldTransact);
+		if (!Input.bRequestSelection) return false;
+		const FViewportPickResult Result = Client.PickViewport(
+			Editor.GetLevel(), View, Input.MousePosition, EViewportPickLayer::EditorVisualization);
+		const std::optional<FViewportPickHit> Hit = Result.Status == EViewportPickStatus::Completed
+			? Result.Hit : std::nullopt;
+		if (!Hit || Hit->Component.Get() != Spline || !Hit->Element.IsValid())
+		{
+			FScopedTransaction Transaction("Clear Spline Selection");
+			Selection->Clear();
+			return true;
+		}
+		if (Input.bLeftMouseDoubleClicked && Hit->Element.Kind == EEditorSubElementKind::Segment)
+		{
+			const uint32 Segment = static_cast<uint32>(Hit->Element.Index);
+			if (Segment < Spline->GetNumSplineSegments())
+				InsertSplinePointOnSegment(*Selection, *Spline, Segment, FindSegmentT(*Spline, Segment, View, Input.MousePosition), bShouldTransact);
+			return true;
+		}
+		FScopedTransaction SelectionTransaction("Select Spline Element");
+		if (Input.bCtrl && Hit->Element.Kind == EEditorSubElementKind::Point) Selection->Toggle(Spline, Hit->Element);
+		else Selection->Select(Spline, Hit->Element);
+		return true;
+	}
 
-			auto ShouldExit() const -> bool override { return bExitRequested; }
-
-			auto GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet override
+	auto DSplineEdMode::GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet
+	{
+		FTransformGizmoTargetSet Result;
+		Result.CollectionLabel = "Spline Points";
+		const auto* Selection = Editor.GetElementSelection();
+		auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
+		if (!Spline) return Result;
+		const auto& Elements = Selection->GetElements();
+		const FEditorSubElementSelection& Primary = Selection->GetPrimary();
+		const auto AddElement = [&](FEditorSubElementSelection Element)
+		{
+			const auto* Point = Spline->GetSplinePoint(static_cast<uint32>(Element.Index));
+			const bool bAligned = Element.Kind != EEditorSubElementKind::Point && Point
+				&& Point->TangentMode == ESplineTangentMode::ManualAligned;
+			FSplineElementTransformTarget Target(Spline, Element, bAligned);
+			FTransformComponentOptions Options;
+			Options.Identity = Target.GetIdentity();
+			Options.Label = Target.GetLabel();
+			Options.Capabilities = Target.GetCapabilities();
+			Options.Validate = [Target](uint64) { return Target.IsValid(); };
+			Options.bRecordComponentState = true;
+			FComponentTransformSetter Setter = [Target](const FTransform& Value, FTransformGizmoWriteContext Context) {
+				Target.SetTransform(Value, Context);
+			};
+			Options.GetRestoreTransform = [Target] { return Target.GetRestoreTransform(); };
+			if (bAligned)
 			{
-				FTransformGizmoTargetSet Result;
-				Result.CollectionLabel = "Spline Points";
-				const auto* Selection = Editor.GetElementSelection();
-				auto* Spline = Cast<DSplineComponent>(Selection ? Selection->GetSelectedComponent() : nullptr);
-				if (!Spline) return Result;
-				const auto& Elements = Selection->GetElements();
-				const FEditorSubElementSelection& Primary = Selection->GetPrimary();
-				const auto AddElement = [&](FEditorSubElementSelection Element)
-				{
-					const auto* Point = Spline->GetSplinePoint(static_cast<uint32>(Element.Index));
-					const bool bAligned = Element.Kind != EEditorSubElementKind::Point && Point
-						&& Point->TangentMode == ESplineTangentMode::ManualAligned;
-					FSplineElementTransformTarget Target(Spline, Element, bAligned);
-					FTransformComponentOptions Options;
-					Options.Identity = Target.GetIdentity();
-					Options.Label = Target.GetLabel();
-					Options.Capabilities = Target.GetCapabilities();
-					Options.Validate = [Target](uint64) { return Target.IsValid(); };
-					Options.bRecordComponentState = true;
-					FComponentTransformSetter Setter = [Target](const FTransform& Value, FTransformGizmoWriteContext Context) {
-						Target.SetTransform(Value, Context);
-					};
-					Options.GetRestoreTransform = [Target] { return Target.GetRestoreTransform(); };
-					if (bAligned)
-					{
-						// Both callbacks belong to the same tangent binding. Refresh the value for each gesture.
-						const auto OriginalOppositeTangent = std::make_shared<std::optional<FVector3>>();
-						Options.GetRestoreTransform = [Target, OriginalOppositeTangent] {
-							*OriginalOppositeTangent = Target.CaptureOppositeTangent();
-							return Target.GetRestoreTransform();
-						};
-						Options.MatchesRestoreTransform = [Target, OriginalOppositeTangent](const FTransform& Initial) {
-							return Target.GetRestoreTransform().Translation == Initial.Translation
-								&& Target.CaptureOppositeTangent() == *OriginalOppositeTangent;
-						};
-						Setter = [Target, OriginalOppositeTangent](const FTransform& Value, FTransformGizmoWriteContext Context) {
-							Target.SetTransform(Value, Context, *OriginalOppositeTangent);
-						};
-					}
-					Result.AddComponentCustom(Spline, [Target] { return Target.GetTransform(); }, std::move(Setter), std::move(Options));
+				// Both callbacks belong to the same tangent binding. Refresh the value for each gesture.
+				const auto OriginalOppositeTangent = std::make_shared<std::optional<FVector3>>();
+				Options.GetRestoreTransform = [Target, OriginalOppositeTangent] {
+					*OriginalOppositeTangent = Target.CaptureOppositeTangent();
+					return Target.GetRestoreTransform();
 				};
-				if (Primary.Kind == EEditorSubElementKind::ArriveTangent || Primary.Kind == EEditorSubElementKind::LeaveTangent)
-					AddElement(Primary);
-				else
-				{
-					Result.SetTransforms = &FSplineElementTransformTarget::SetPointTransforms;
-					for (const FEditorSubElementSelection& Element : Elements)
-						if (Element.Kind == EEditorSubElementKind::Point) AddElement(Element);
-				}
-				return Result;
+				Options.MatchesRestoreTransform = [Target, OriginalOppositeTangent](const FTransform& Initial) {
+					return Target.GetRestoreTransform().Translation == Initial.Translation
+						&& Target.CaptureOppositeTangent() == *OriginalOppositeTangent;
+				};
+				Setter = [Target, OriginalOppositeTangent](const FTransform& Value, FTransformGizmoWriteContext Context) {
+					Target.SetTransform(Value, Context, *OriginalOppositeTangent);
+				};
 			}
-		private:
-			// Non-owning; the viewport panel keeps its client alive longer than its mode manager.
-			FLevelEditorViewportClient* LastClient = nullptr;
-			TWeakObjectPtr<DSplineComponent> LastSpline;
-			bool bExitRequested = false;
-
-
+			Result.AddComponentCustom(Spline, [Target] { return Target.GetTransform(); }, std::move(Setter), std::move(Options));
 		};
+		if (Primary.Kind == EEditorSubElementKind::ArriveTangent || Primary.Kind == EEditorSubElementKind::LeaveTangent)
+			AddElement(Primary);
+		else
+		{
+			Result.SetTransforms = &FSplineElementTransformTarget::SetPointTransforms;
+			for (const FEditorSubElementSelection& Element : Elements)
+				if (Element.Kind == EEditorSubElementKind::Point) AddElement(Element);
+		}
+		return Result;
+	}
+
+	namespace
+	{
 
 		auto DrawSplineVectorInput(const char* Label, const char* Id, FVector3& Value, bool bMixed, bool bReadOnly) -> bool
 		{
@@ -974,16 +964,9 @@ namespace Durin::LevelEditor
 	auto CreateSplineComponentVisualizer() -> std::shared_ptr<IComponentEditorVisualizer> { return std::make_shared<FSplineComponentVisualizer>(); }
 	auto CreateSplineDetailsCustomization() -> std::shared_ptr<IDetailCustomization> { return std::make_shared<FSplineDetailsCustomization>(); }
 	auto CreateSplineMeshActorDetailsCustomization() -> std::shared_ptr<IDetailCustomization> { return std::make_shared<FSplineMeshActorDetailsCustomization>(); }
-	auto RegisterSplineViewportEditMode(
-		) -> FLevelViewportEditModeHandle
+	bool DSplineEdMode::CanActivate(const ILevelEditor& Editor) const
 	{
-		return FLevelViewportEditModeRegistry::Get().Register({
-			.Id = "Spline", .DisplayName = "Spline", .Priority = 100,
-			.CanActivate = [](const ILevelEditor& Editor) {
-				const auto* Selection = Editor.GetElementSelection();
-				return !Editor.IsReadOnly() && Selection && Cast<DSplineComponent>(Selection->GetSelectedComponent()) != nullptr;
-			},
-			.Factory = [] { return std::make_unique<FSplineViewportEditMode>(); },
-		});
+		const auto* Selection = Editor.GetElementSelection();
+		return !Editor.IsReadOnly() && Selection && Cast<DSplineComponent>(Selection->GetSelectedComponent()) != nullptr;
 	}
 } // namespace Durin::LevelEditor

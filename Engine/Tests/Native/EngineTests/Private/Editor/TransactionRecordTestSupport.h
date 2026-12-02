@@ -36,8 +36,8 @@ namespace Durin::Tests::ObjectState
 {
 	struct FRecordAccess : FTransaction
 	{
-		using Record = FWholeObjectData;
-		static auto Capture(DObject& Object) { return FWholeObjectData::CaptureWhole(Object); }
+		using Record = FObjectRecord;
+		static auto Capture(DObject& Object) { return FObjectRecord::CaptureWhole(Object); }
 	};
 
 	template<typename T>
@@ -544,7 +544,7 @@ namespace Durin::Tests::ObjectState
 	{
 		auto Result = FRecordAccess::Capture(*Target);
 		EXPECT_TRUE(Result) << (Result ? "" : Result.error());
-		return Result ? std::move(*Result) : FRecordAccess::Record{};
+		return std::move(Result).value();
 	}
 
 }

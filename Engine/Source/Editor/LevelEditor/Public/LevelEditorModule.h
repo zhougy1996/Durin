@@ -52,7 +52,6 @@ namespace Durin
 		auto RegisterContentBrowserExtensions() -> bool;
 		std::vector<LevelEditor::FLevelEditorCustomizationHandle> CustomizationHandles;
 		std::vector<FDetailCustomizationHandle> DetailCustomizationHandles;
-		LevelEditor::FLevelViewportEditModeHandle SplineEditModeHandle;
 		uint64 ProjectDefaultLevelReferenceStoreHandle = 0;
 		struct FIntegrationState;
 		std::unique_ptr<FIntegrationState> Integration;

@@ -430,7 +430,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 			Durin::LevelEditor::EEditorSubElementKind::Point, Index};
 	};
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Document.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
@@ -450,10 +450,8 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	const auto OrderedPoints = Spline->GetSplinePoints();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
-	const Durin::LevelEditor::FLevelViewportEditModeHandle Handle = Durin::LevelEditor::RegisterSplineViewportEditMode();
-	ASSERT_TRUE(Handle);
-	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
+	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	const Durin::LevelEditor::FTransformGizmoTargetSet Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(Targets.Targets.size(), 2u);
@@ -527,7 +525,6 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	EXPECT_EQ(Manager.GetActiveModeId(), "Select");
 	EXPECT_EQ(Context.GetSelectedComponent(), Spline);
 	Manager.DeactivateAllModes(&ModeHost);
-	EXPECT_TRUE(Durin::LevelEditor::FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -558,15 +555,13 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	const FVector3 SecondStart = Start + FVectorConstants::Right * 0.5;
 	ASSERT_TRUE(Second->SetSplinePoints({FSplinePoint(SecondStart), FSplinePoint(SecondStart + FVectorConstants::Right)}));
 	FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Document.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
-	const auto Handle = RegisterSplineViewportEditMode();
-	ASSERT_TRUE(Handle);
-	FScopedSelectModeRegistration SelectRegistration;
 	FEditorModeTools Manager;
+	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	auto InitialPoint = *Spline->GetSplinePoint(0);
 	InitialPoint.TangentMode = ESplineTangentMode::ManualAligned;
@@ -716,7 +711,6 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondDragged);
 
 	Manager.DeactivateAllModes(&ModeHost);
-	EXPECT_TRUE(FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -786,7 +780,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	const auto Before = Spline->GetSplinePoints();
 
 	FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Document.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
@@ -796,15 +790,8 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	FLevelEditorViewportClient Client;
 	FSceneView View;
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
-	const auto ModeHandle = RegisterSplineViewportEditMode();
-	ASSERT_TRUE(ModeHandle);
-	struct FUnregisterMode
-	{
-		FLevelViewportEditModeHandle Handle;
-		~FUnregisterMode() { EXPECT_TRUE(FLevelViewportEditModeRegistry::Get().Unregister(Handle)); }
-	} UnregisterMode{ModeHandle};
-	FScopedSelectModeRegistration SelectRegistration;
 	FEditorModeTools Manager;
+	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_TRUE(Client.GetTransformGizmo().Update(Targets, View, {}, History.Get()));
@@ -874,21 +861,17 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	ASSERT_NE(Spline, nullptr);
 
 	FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Document.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
-	const auto Handle = RegisterSplineViewportEditMode();
-	ASSERT_TRUE(Handle);
-	struct FUnregisterMode
-	{
-		decltype(Handle) Registration;
-		~FUnregisterMode() { EXPECT_TRUE(FLevelViewportEditModeRegistry::Get().Unregister(Registration)); }
-	} UnregisterMode{Handle};
-	FScopedSelectModeRegistration SelectRegistration;
 	FLevelEditorViewportClient Client;
+	FLevelViewportActions ViewportActions;
+	Context.Viewport = &ViewportActions;
+	ViewportActions.EndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
 	FEditorModeTools Manager;
+	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	struct FDragCase
 	{
@@ -1108,11 +1091,9 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 				if (bMoveComponent)
 				{
-					Durin::LevelEditor::FLevelViewportActions ViewportActions;
-					Context.Viewport = &ViewportActions;
 					ViewportActions.CancelTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
 					EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
-					Context.Viewport = nullptr;
+					ViewportActions.CancelTransform = {};
 				}
 				Gizmo.CancelUpdate();
 				EXPECT_TRUE(Gizmo.IsDragging());
@@ -1143,6 +1124,23 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				EXPECT_FALSE(Gizmo.IsDragging());
 				EXPECT_EQ(Context.ElementSelection.GetElements(), SelectionBeforeCancel);
 				EXPECT_EQ(Spline->GetSplinePoints(), CurveBeforeDrag);
+
+				Drag();
+				const auto CurveAtSwitch = Spline->GetSplinePoints();
+				ASSERT_TRUE(Manager.Activate("Select", ModeHost));
+				EXPECT_FALSE(Gizmo.IsDragging());
+				EXPECT_EQ(Spline->GetSplinePoints(), CurveAtSwitch);
+				ASSERT_TRUE(Transactions->Undo());
+				EXPECT_EQ(Spline->GetSplinePoints(), CurveBeforeDrag);
+				const auto CommittedId = Transactions->GetRedoContext().TransactionId;
+
+				ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
+				Drag();
+				Manager.DeactivateAllModes(&ModeHost);
+				EXPECT_FALSE(Gizmo.IsDragging());
+				EXPECT_EQ(Spline->GetSplinePoints(), CurveBeforeDrag);
+				EXPECT_EQ(Transactions->GetRedoContext().TransactionId, CommittedId);
+				ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 			}
 		}
 	}
@@ -1175,17 +1173,15 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	Durin::DSplineComponent* Spline = Actor->GetSplineComponent();
 
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context);
+	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelDocumentState Document(Context);
 	Document.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	Context.ElementSelection.Select(Spline,
 		{Durin::LevelEditor::EEditorSubElementKind::Point, 1});
-	const auto Handle = Durin::LevelEditor::RegisterSplineViewportEditMode();
-	ASSERT_TRUE(Handle);
-	FScopedSelectModeRegistration SelectRegistration;
 	Durin::LevelEditor::FEditorModeTools Manager;
+	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Spline", ModeHost));
 	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
 	ASSERT_EQ(Targets.Targets.size(), 1u);
@@ -1220,7 +1216,6 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	EXPECT_EQ(RestoredFirst->GetSplineMeshParams().EndPosition, Spline->GetSplinePoint(1)->Position);
 
 	Manager.DeactivateAllModes(&ModeHost);
-	EXPECT_TRUE(Durin::LevelEditor::FLevelViewportEditModeRegistry::Get().Unregister(Handle));
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

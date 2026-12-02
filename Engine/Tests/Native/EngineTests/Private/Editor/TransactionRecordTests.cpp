@@ -23,7 +23,7 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObject
 	EXPECT_TRUE(std::ranges::contains(CountingCollector.References, Hard));
 	EXPECT_TRUE(std::ranges::contains(CountingCollector.References, Weak));
 	Owner->Records.push_back(std::move(HardRecord));
-	Owner->Records.push_back(Owner->Records.front());
+	Owner->Records.push_back(CaptureRecord(Target));
 	Owner->Records.erase(Owner->Records.begin());
 	Owner->Records.push_back(CaptureRecord(Target));
 	Target->Hard = nullptr;

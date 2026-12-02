@@ -21,14 +21,19 @@ namespace Durin
 		return !bCancelPending && TransactionProvider.CanContinue();
 	}
 
+	bool DTransformGizmoStateTarget::OwnsEditState() const
+	{
+		return Proxy && Proxy->EditStateOwner.Get() == this;
+	}
+
 	bool DTransformGizmoStateTarget::BeginUpdate()
 	{
-		if (!Proxy || Proxy->bRetainEditState || Proxy->RecordingChange || !CanContinue()) return false;
+		if (!Proxy || Proxy->EditStateOwner.IsValid() || Proxy->RecordingChange || !CanContinue()) return false;
 		const auto Description = Proxy->DescribeChange(Action);
 		if (!TransactionProvider.BeginUndoTransaction(Description) || !CanContinue()) return false;
 
 		bPivotEdit = Proxy->bSetPivotMode;
-		bRestoreOnCancel = Proxy->bRetainEditState = true;
+		Proxy->EditStateOwner = this;
 		return InvokeTransformGizmoCallback("edit begin", [&] {
 			if (TransactionProvider.IsRecording() && (bPivotEdit || !Proxy->RecordsComponentState()))
 			{
@@ -46,7 +51,7 @@ namespace Durin
 
 	bool DTransformGizmoStateTarget::EndUpdate()
 	{
-		if (!bRestoreOnCancel || !CanContinue()) return false;
+		if (!OwnsEditState() || !CanContinue()) return false;
 		std::unique_ptr<FChange> FinalChange;
 		if (!InvokeTransformGizmoCallback("edit end", [&] {
 			if (ChangeSource) FinalChange = ChangeSource->EndChange();
@@ -66,15 +71,15 @@ namespace Durin
 	{
 		bCancelPending = true;
 		bool bReplay = false;
-		if (bRestoreOnCancel && Proxy && TransactionProvider.IsRecording())
+		if (OwnsEditState() && TransactionProvider.IsRecording())
 		{
 			InvokeTransformGizmoCallback("cancellation validation", [&] {
 				bReplay = Proxy->HasValidTargets() && TransactionProvider.IsRecording();
 			});
 		}
 		if (TransactionProvider.CancelUndoTransaction(bReplay)) bReplayed = true;
-		if (TransactionProvider.IsRecording() || (bRestoreOnCancel && GUndo)) return;
-		if (bRestoreOnCancel && Proxy)
+		if (TransactionProvider.IsRecording() || (OwnsEditState() && GUndo)) return;
+		if (OwnsEditState())
 		{
 			bool bRestored = true;
 			InvokeTransformGizmoCallback("restore", [&] {
@@ -105,15 +110,14 @@ namespace Durin
 	{
 		ChangeSource.reset();
 		bReplayed = false;
-		if (bRestoreOnCancel && Proxy)
+		if (OwnsEditState())
 		{
-			Proxy->bRetainEditState = false;
+			Proxy->EditStateOwner.Reset();
 			Proxy->ClearEditState();
 		}
 		Proxy.Reset();
 		TransactionProvider = {};
 		bPivotEdit = false;
-		bRestoreOnCancel = false;
 		bCancelPending = false;
 	}
 }

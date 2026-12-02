@@ -10,8 +10,17 @@
 
 namespace Durin
 {
-	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
-		const FSerializedObject* PreviousSnapshot, std::optional<std::span<const FName>> Properties) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
+	FTransaction::FObjectRecord::FObjectRecord(DObject& Object, std::unique_ptr<FChange> Change)
+		: Target(FPersistentObjectRef::FromKey(FObjectKey(&Object))), CustomChange(std::move(Change))
+	{}
+
+	auto FTransaction::FObjectRecord::HasExpired() const noexcept -> bool
+	{
+		return CustomChange && CustomChange->HasExpired(Target.Get());
+	}
+
+	auto FTransaction::FObjectRecord::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
+		const FSerializedObject* PreviousSnapshot, std::optional<std::span<const FName>> Properties) -> std::expected<FTransaction::FObjectRecord::FSerializedObject, std::string>
 	{
 		check(IsInGameThread());
 		if (!CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Observation.ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
@@ -40,16 +49,16 @@ namespace Durin
 		return State;
 	}
 
-	auto FTransaction::FWholeObjectData::FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
+	auto FTransaction::FObjectRecord::FSerializedObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Observation.AddReferencedObjects(Collector);
 		if (Annotation) Annotation->AddReferencedObjects(Collector);
 	}
 
-	auto FTransaction::FWholeObjectData::CaptureWhole(DObject& Object)
-		-> std::expected<FTransaction::FWholeObjectData, std::string>
+	auto FTransaction::FObjectRecord::CaptureWhole(DObject& Object)
+		-> std::expected<FTransaction::FObjectRecord, std::string>
 	{
-		FTransaction::FWholeObjectData Record;
+		FTransaction::FObjectRecord Record;
 		Record.Target = FPersistentObjectRef(&Object);
 		auto State = Capture(Object);
 		if (!State) return std::unexpected(State.error());
@@ -57,15 +66,16 @@ namespace Durin
 		return Record;
 	}
 
-	auto FTransaction::FWholeObjectData::HasChanges() const -> bool
+	auto FTransaction::FObjectRecord::HasChanges() const -> bool
 	{
-		return FinalizedChange.has_value() || (SerializedObject && SerializedObject->GetAnnotation())
+		return CustomChange || FinalizedChange.has_value() || (SerializedObject && SerializedObject->GetAnnotation())
 			|| (SerializedObjectFlip && SerializedObjectFlip->GetAnnotation());
 	}
 
-	auto FTransaction::FWholeObjectData::CaptureAfter(std::vector<FName>* SnapshotChanges) -> void
+	auto FTransaction::FObjectRecord::CaptureAfter(std::vector<FName>* SnapshotChanges,
+		std::shared_ptr<ITransactionObjectAnnotation>* OutAnnotation) -> void
 	{
-		if (bFinalized) return;
+		if (CustomChange || bFinalized) return;
 		bFinalized = true;
 		if (!SerializedObject) throw std::runtime_error("Transaction object initial state is unavailable.");
 		auto* Object = Target.Get();
@@ -83,6 +93,7 @@ namespace Durin
 			FinalizedChange = std::move(Change);
 		}
 		SerializedObjectFlip = std::move(*State);
+		if (OutAnnotation) *OutAnnotation = SerializedObjectFlip->Annotation;
 		if (LastSnapshot && SnapshotChanges)
 		{
 			auto Changes = DiffUtil::DiffSnapshotProperties(LastSnapshot->Observation, SerializedObjectFlip->Observation);
@@ -93,8 +104,9 @@ namespace Durin
 		std::vector<FName>().swap(SnapshotProperties);
 	}
 
-	auto FTransaction::FWholeObjectData::CaptureInverse() -> void
+	auto FTransaction::FObjectRecord::CaptureInverse() -> void
 	{
+		if (CustomChange) return;
 		check(IsInGameThread());
 		auto* Object = Target.Get();
 		if (!Object)
@@ -114,10 +126,25 @@ namespace Durin
 		SerializedObjectFlip = std::move(*State);
 	}
 
-	auto FTransaction::FWholeObjectData::Apply() -> void
+	auto FTransaction::FObjectRecord::Apply(bool bBefore) -> void
 	{
 		check(IsInGameThread());
 		auto* Object = Target.Get();
+		if (CustomChange)
+		{
+			if (CustomChange->HasExpired(Object)) return;
+			if (!Object) throw std::runtime_error("The custom transaction target is unavailable.");
+			if (CustomChange->GetChangeType() == FChange::EChangeStyle::InPlaceSwap)
+			{
+				auto Inverse = CustomChange->Execute(Object);
+				if (!Inverse || Inverse->GetChangeType() != FChange::EChangeStyle::InPlaceSwap)
+					throw std::runtime_error("A swap change must return a non-null swap inverse.");
+				CustomChange = std::move(Inverse);
+			}
+			else if (bBefore) CustomChange->Revert(Object);
+			else CustomChange->Apply(Object);
+			return;
+		}
 		if (!Object && Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::RootObject)
 			throw std::runtime_error("Transaction restore target is unavailable.");
 		if (Object && SerializedObject)
@@ -146,7 +173,7 @@ namespace Durin
 					ETransactionObjectChangeCreatedBy::TransactionAnnotation});
 	}
 
-	auto FTransaction::FWholeObjectData::NotifyObject(FTransactionId TransactionId, uint64 OperationId,
+	auto FTransaction::FObjectRecord::NotifyObject(FTransactionId TransactionId, uint64 OperationId,
 		ETransactionObjectEventType Type, const std::shared_ptr<ITransactionObjectAnnotation>& CurrentAnnotation,
 		const ITransactionObjectAnnotation* SnapshotAnnotation, std::span<const FName> SnapshotChanges) const
 		-> FTransactionCaptureResult
@@ -177,7 +204,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FTransaction::FWholeObjectData::Snapshot(FTransactionId TransactionId, uint64 OperationId,
+	auto FTransaction::FObjectRecord::Snapshot(FTransactionId TransactionId, uint64 OperationId,
 		std::span<const FProperty* const> Properties) -> FTransactionCaptureResult
 	{
 		if (bFinalized) return {};
@@ -213,15 +240,16 @@ namespace Durin
 		return {};
 	}
 
-	auto FTransaction::FWholeObjectData::AddReferencedObjects(FReferenceCollector& Collector) -> void
+	auto FTransaction::FObjectRecord::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
 		Target.AddReferencedObjects(Collector);
+		if (CustomChange) CustomChange->AddReferencedObjects(Collector);
 		if (SerializedObject) SerializedObject->AddReferencedObjects(Collector);
 		if (SerializedObjectFlip) SerializedObjectFlip->AddReferencedObjects(Collector);
 		if (LastSnapshot) LastSnapshot->AddReferencedObjects(Collector);
 	}
 
-	auto FTransaction::FWholeObjectData::GetAffectedPackages() const -> std::vector<DPackage*>
+	auto FTransaction::FObjectRecord::GetAffectedPackages() const -> std::vector<DPackage*>
 	{
 		std::vector<DPackage*> Result;
 		for (const auto* State : {&SerializedObject, &SerializedObjectFlip})
