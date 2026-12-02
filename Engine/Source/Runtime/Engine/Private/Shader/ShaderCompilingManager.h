@@ -65,6 +65,7 @@ namespace Durin
 		friend struct Private::FMaterialCompilationLifecycle;
 		friend class DMaterialInterface;
 		friend struct FMaterial;
+		friend class FMaterialShaderMap;
 		friend auto IsMaterialCompilationAcceptingRequests() -> bool;
 		friend auto GetMaterialCompilationStatistics() -> FMaterialCompilationStatistics;
 		FShaderCompilingManager();

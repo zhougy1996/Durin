@@ -41,6 +41,38 @@ namespace Durin
 {
 	using MaterialBuildPrivate::FMaterialProgramCompileHandle;
 
+	void FMaterialShaderMap::AddCompilingDependency(const FCompilation& Compilation, std::shared_ptr<FMaterialCompileRequest> Request)
+	{
+		auto& Group = CompilingMaterialDependencies[&Compilation];
+		if (std::ranges::find(Group, Request) == Group.end()) Group.push_back(std::move(Request));
+	}
+
+	bool FMaterialShaderMap::RemoveCompilingDependency(const FCompilation& Compilation, const std::shared_ptr<const FMaterialCompileRequest>& Request)
+	{
+		const auto Group = CompilingMaterialDependencies.find(&Compilation);
+		if (Group == CompilingMaterialDependencies.end()) return false;
+		if (!std::erase(Group->second, Request) || !Group->second.empty()) return false;
+		CompilingMaterialDependencies.erase(Group);
+		return true;
+	}
+
+	void FMaterialShaderMap::TransferCompilingDependenciesTo(FMaterialShaderMap& Destination)
+	{
+		Destination.CompilingMaterialDependencies.merge(CompilingMaterialDependencies);
+	}
+
+	auto FMaterialShaderMap::GetCompilingDependencies(const FCompilation& Compilation) const -> FDependencies
+	{
+		const auto Group = CompilingMaterialDependencies.find(&Compilation);
+		return Group == CompilingMaterialDependencies.end() ? FDependencies{} : Group->second;
+	}
+
+	auto FMaterialShaderMap::TakeCompilingDependencies(const FCompilation& Compilation) -> FDependencies
+	{
+		auto Group = CompilingMaterialDependencies.extract(&Compilation);
+		return Group ? std::move(Group.mapped()) : FDependencies{};
+	}
+
 	namespace
 	{
 		auto CheckMaterialCompileGameThread() -> void
@@ -64,6 +96,19 @@ namespace Durin
 			RequestBytes.insert(RequestBytes.end(), Request.Selection->Contract.begin(), Request.Selection->Contract.end());
 			return {.Digest = FXxHash128::HashBuffer(RequestBytes)};
 		}
+	}
+
+	auto FMaterial::GetGameThreadCompilingShaderMapId() const -> uint64
+	{
+		CheckMaterialCompileGameThread();
+		const auto Request = Compilation.lock();
+		if (!Request) return 0;
+		auto& Manager = FShaderCompilingManager::Get();
+		std::lock_guard Lock(Manager.MaterialMutex);
+		const auto Found = Manager.MaterialRequests.find(Request->Resource);
+		if (Found == Manager.MaterialRequests.end() || Found->second.Association != Request) return 0;
+		const auto& Handle = Found->second.Request;
+		return Handle && Handle->CompilingShaderMap ? Handle->CompilingShaderMap->GetCompilingId() : 0;
 	}
 
 	auto FShaderCompilingManager::PollMaterialCancellation() -> void
@@ -134,7 +179,7 @@ namespace Durin
 			{
 				Request->bSingleFlightConsumer = true;
 				MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{Existing, Request});
-				Existing->CompilingMaterialDependencies.push_back(std::move(Request));
+				Existing->CompilingShaderMap->AddCompilingDependency(*Existing, std::move(Request));
 				++MaterialStatistics.AcceptedRequests; ++MaterialStatistics.SingleFlightConsumers; ++OutstandingMaterialConsumers;
 				return;
 			}
@@ -147,11 +192,12 @@ namespace Durin
 			else if (Request->Resource->CompiledProgram)
 				NewCompilation->PreviousShaderMap = Request->Resource->CompiledProgram->ShaderMap;
 			MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{NewCompilation, Request});
-			NewCompilation->CompilingMaterialDependencies.push_back(std::move(Request));
+			NewCompilation->CompilingShaderMap = std::make_shared<FMaterialShaderMap>();
+			NewCompilation->CompilingShaderMap->AddCompilingDependency(*NewCompilation, Request);
 			if (Key.IsValid()) InFlightMaterialRequests.insert_or_assign(Key, NewCompilation);
 			++MaterialStatistics.AcceptedRequests; ++OutstandingMaterialConsumers;
 		}
-		const auto Input = NewCompilation->CompilingMaterialDependencies.front()->CompilerInput;
+		const auto Input = Request->CompilerInput;
 		NewCompilation->DiagnosticInput = Input;
 		NewCompilation->EncodedInput = std::move(TranslationInput);
 		const auto Submitted = Submit(Input, {},
@@ -300,10 +346,9 @@ namespace Durin
 			// remaining consumers still receive their own terminal result.
 			if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
 			// Normalize attribution at delivery; asset consumers can join until this lock.
-			for (auto& Consumer : Compilation->CompilingMaterialDependencies)
+			Consumers = Compilation->CompilingShaderMap->GetCompilingDependencies(*Compilation);
+			for (auto& Consumer : Consumers)
 				if (Build.SingleFlight && !Consumer->bSingleFlightConsumer) { Consumer->bSingleFlightConsumer = true; ++MaterialStatistics.SingleFlightConsumers; }
-			Consumers = std::move(Compilation->CompilingMaterialDependencies);
-			for (const auto& Consumer : Consumers) Compilation->CompletingResources.push_back(Consumer->Resource);
 		}
 		std::vector<FMaterialCompileResult> Results;
 		const bool Canceled = Compilation->Cancellation.IsCanceled();
@@ -340,8 +385,12 @@ namespace Durin
 				MaterialStatistics.CanceledRequests += Consumers.size();
 
 			for (auto& Result : Results)
-				if (std::ranges::find(Compilation->CompletingResources, Result.Request->Resource) != Compilation->CompletingResources.end()) MaterialResults.push_back(std::move(Result));
-			Compilation->CompletingResources.clear();
+			{
+				const auto Entry = MaterialRequests.find(Result.Request->Resource);
+				if (Entry != MaterialRequests.end() && Entry->second.Association == Result.Request)
+					MaterialResults.push_back(std::move(Result));
+			}
+			Compilation->CompilingShaderMap->TakeCompilingDependencies(*Compilation);
 		}
 	}
 
@@ -352,13 +401,9 @@ namespace Durin
 		const auto Request = Entry->second.Request;
 		Resource->Compilation.reset();
 		if (bCountCancellation) Resource->Outcome = EMaterialCompileState::Canceled;
+		if (Request && Request->CompilingShaderMap->RemoveCompilingDependency(*Request, Entry->second.Association))
+			CanceledRequests.push_back(Request);
 		MaterialRequests.erase(Entry);
-		if (Request)
-		{
-			std::erase_if(Request->CompilingMaterialDependencies, [&](const auto& Consumer) { return Consumer->Resource == Resource; });
-			std::erase(Request->CompletingResources, Resource);
-			if (Request->CompilingMaterialDependencies.empty() && Request->CompletingResources.empty()) CanceledRequests.push_back(Request);
-		}
 		std::erase_if(MaterialResults, [&](const auto& Result) { return Result.Request->Resource == Resource; });
 		check(OutstandingMaterialConsumers > 0);
 		--OutstandingMaterialConsumers;

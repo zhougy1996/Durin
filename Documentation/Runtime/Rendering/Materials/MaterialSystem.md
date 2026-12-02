@@ -727,6 +727,13 @@ as `Durin.Shader`. The material lifecycle owns edit scheduling and installation.
    validates the program and publishes it. Cooked maps omit the optional MIR and
    generated-source debug data.
 
+Each active shader build has one working `FMaterialShaderMap` with a nonzero
+`CompilingId`. The map holds the waiting material requests, grouped by their
+translation for diagnostic source attribution. A resource can query its ID with
+`GetGameThreadCompilingShaderMapId`; `FindCompilingShaderMap` resolves it while
+the build is active. The rendering result is finalized separately. Completion
+releases the active ID, and detaching one resource removes its dependency.
+
 Subscribers keep independent cancellation, source attribution and configuration.
 Cancel the producer only when all subscriptions cancel. Wait for the shared
 owner's end boundary before retiring its work. Stopping admission still permits

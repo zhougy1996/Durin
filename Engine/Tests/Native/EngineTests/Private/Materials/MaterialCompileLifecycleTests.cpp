@@ -549,11 +549,30 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalid
 	FMaterialShaderMap::ClearCache();
 	auto Cache = std::make_shared<FGate>();
 	ShaderBuildPrivate::ResetServiceForTests({.Cache = Cache});
-	struct FRestore { std::shared_ptr<FGate> Cache; ~FRestore() { Cache->Release.Trigger(); FAssetCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); } } Restore{Cache};
-	FMaterialCompilerEnvironment Environment; ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
-	auto Snapshot = SnapshotMaterialCompilerInput(*Material, Environment); ASSERT_TRUE(Snapshot);
-	ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*Material, Snapshot.Snapshot->Input));
+	FThreadEvent FanoutEntered, ReleaseFanout;
+	struct FRestore
+	{
+		std::shared_ptr<FGate> Cache;
+		FThreadEvent& ReleaseFanout;
+		~FRestore()
+		{
+			Cache->Release.Trigger();
+			ReleaseFanout.Trigger();
+			MaterialBuildPrivate::SetResultFanoutHookForTests({});
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			ShaderBuildPrivate::ResetServiceForTests();
+		}
+	} Restore{Cache, ReleaseFanout};
+	MaterialBuildPrivate::SetResultFanoutHookForTests([&] {
+		FanoutEntered.Trigger();
+		EXPECT_TRUE(ReleaseFanout.WaitFor(10));
+	});
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	ASSERT_TRUE(Cache->Entered.WaitFor(5));
+	const auto CompilingId = Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId();
+	const auto ShaderMapId = Material->GetMaterialResource()->BuildShaderMapId();
+	ASSERT_NE(CompilingId, 0u);
+	ASSERT_TRUE(FMaterialShaderMap::FindCompilingShaderMap(CompilingId));
 	const auto Before = GetMaterialFallbackDiagnosticsSnapshot();
 	EXPECT_TRUE(Material->IsCompiling());
 	EXPECT_FALSE(Material->IsComplete());
@@ -562,7 +581,25 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalid
 	EXPECT_EQ(GetMaterialFallbackDiagnosticsSnapshot().Get(EMaterialFallbackReason::MaterialDataInvalid),
 		Before.Get(EMaterialFallbackReason::MaterialDataInvalid));
 	Cache->Release.Trigger();
+	ASSERT_TRUE(FanoutEntered.WaitFor(5));
+	EXPECT_TRUE(HasPendingMaterialCompilation(*Material));
+	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
+	EXPECT_FALSE(FMaterialShaderMap::FindCompilingShaderMap(CompilingId));
+	const auto Resident = FMaterialShaderMap::FindId(ShaderMapId);
+	ASSERT_TRUE(Resident);
+
+	const auto Compilations = GetShaderBuildStats().Compilations;
+	const auto Hits = GetMaterialCompilationStatistics().RetainedHits;
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	EXPECT_TRUE(HasPendingMaterialCompilation(*Material));
+	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
+	ReleaseFanout.Trigger();
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->ShaderMap, Resident);
+	EXPECT_EQ(GetMaterialCompilationStatistics().RetainedHits, Hits + 1);
+	EXPECT_EQ(GetShaderBuildStats().Compilations, Compilations);
+	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 0u);
 	EXPECT_FALSE(Material->IsCompiling());
 	EXPECT_TRUE(Material->IsComplete());
 	EXPECT_TRUE(Durin::Testing::CaptureMaterialTestState(*Material).HasValidGameThreadShaderMap());
@@ -742,10 +779,13 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 	using namespace Durin;
 	auto* First = MakeObject<DMaterial>("ReplacedCanceledFirst");
 	auto* Second = MakeObject<DMaterialInstanceConstant>("ReplacedCanceledSecond");
+	auto* Third = MakeObject<DMaterialInstanceConstant>("CancelOneConsumer");
 	ASSERT_TRUE(Second->SetParentEditorOnly(First));
+	ASSERT_TRUE(Third->SetParentEditorOnly(First));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	// Exercise joining an active producer after the previously installed map leaves the resident cache.
 	FMaterialShaderMap::ClearCache();
+	uint64 OldId = 0, ReplacementId = 0;
 	{
 		const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
 		FThreadEvent Started, Release;
@@ -769,12 +809,32 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		ASSERT_TRUE(RequestMaterialRecompile(*Second));
 		EXPECT_EQ(GetMaterialCompilationStatistics().SingleFlightConsumers, JoinsBefore + 1);
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
+		OldId = First->GetMaterialResource()->GetGameThreadCompilingShaderMapId();
+		ASSERT_NE(OldId, 0u);
+		EXPECT_EQ(Second->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), OldId);
+		const auto WorkingMap = FMaterialShaderMap::FindCompilingShaderMap(OldId);
+		ASSERT_TRUE(WorkingMap);
+		EXPECT_EQ(WorkingMap->GetCompilingId(), OldId);
+		EXPECT_EQ(WorkingMap->GetShaderMapId(), First->GetMaterialResource()->BuildShaderMapId());
 		FShaderCompilingManager::Get().CancelAllCompilation();
 		EXPECT_FALSE(TimedOut.load()) << "Cancellation waited for blocked workers";
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
+		ReplacementId = First->GetMaterialResource()->GetGameThreadCompilingShaderMapId();
+		ASSERT_NE(ReplacementId, 0u);
+		EXPECT_NE(ReplacementId, OldId);
+		ASSERT_TRUE(RequestMaterialRecompile(*Third));
+		EXPECT_EQ(Third->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), ReplacementId);
+		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Third);
+		EXPECT_EQ(Third->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
+		EXPECT_EQ(First->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), ReplacementId);
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(First->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_EQ(First->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
+	EXPECT_EQ(First->GetAcceptedCompiledProgram()->GetShaderMap().GetCompilingId(), 0u);
+	EXPECT_FALSE(FMaterialShaderMap::FindCompilingShaderMap(OldId));
+	EXPECT_FALSE(FMaterialShaderMap::FindCompilingShaderMap(ReplacementId));
+	EXPECT_EQ(Third->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	EXPECT_EQ(Second->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 0u);
 }

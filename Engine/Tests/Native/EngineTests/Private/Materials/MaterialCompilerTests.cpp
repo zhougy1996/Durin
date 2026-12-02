@@ -1229,6 +1229,8 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		while (GetMaterialProgramCompileStatsForTests().Joins == Before.Joins && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 		ASSERT_EQ(GetMaterialProgramCompileStatsForTests().Joins, Before.Joins + 1);
+		ASSERT_NE(First->GetCompilingId(), 0u);
+		EXPECT_EQ(Second->GetCompilingId(), First->GetCompilingId());
 		if (Observe) {
 			if (Canceled == 2) { Cancellation[0].Cancel(); Cancellation[1].Cancel(); }
 			else if (Canceled >= 0) Cancellation[Canceled].Cancel();
@@ -1255,8 +1257,8 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 			EXPECT_EQ(Cache->Stores.load(), GetDefaultMaterialShaderEntries().size());
 		}
 		Cache->FirstRelease.Trigger(); Manager.FinishCompilation(Second); Manager.FinishCompilation(First);
-		EXPECT_NE(First->CompilingId, 0u);
-		EXPECT_EQ(Second->CompilingId, First->CompilingId);
+		EXPECT_EQ(First->GetCompilingId(), 0u);
+		EXPECT_EQ(Second->GetCompilingId(), 0u);
 		for (size_t Index = 0; Index < Results.size(); ++Index) {
 			EXPECT_EQ(Calls[Index], 1u);
 			if (Canceled == 2 || static_cast<int>(Index) == Canceled) { EXPECT_EQ(Results[Index].Output.Status, EMaterialProgramStatus::Canceled); continue; }
@@ -1433,7 +1435,7 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapOwnsCompiledContentAndCachedMapsDo
 		ASSERT_TRUE(Compile) << Index;
 		Manager.FinishCompilation(Compile);
 		ASSERT_TRUE(Next); EXPECT_TRUE(Next.RetainedHit);
-		EXPECT_EQ(Compile->CompilingId, 0u);
+		EXPECT_EQ(Compile->GetCompilingId(), 0u);
 		EXPECT_EQ(Next.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
 		EXPECT_NE(Compile, Producer);
 		Kept.push_back(Compile);

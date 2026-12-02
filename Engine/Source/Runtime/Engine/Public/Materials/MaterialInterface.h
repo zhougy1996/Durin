@@ -127,6 +127,7 @@ namespace Durin
 		ENGINE_API auto BuildShaderMapId() const -> FMaterialShaderMapId;
 		// Game-thread identity of the base material shared by this instance chain.
 		ENGINE_API auto GetMaterialId() const -> FGuid;
+		ENGINE_API auto GetGameThreadCompilingShaderMapId() const -> uint64;
 		const FMaterialCompilationConfiguration Configuration;
 		FWeakObjectPtr Material;
 #if DURIN_WITH_EDITORONLY_DATA

@@ -46,6 +46,67 @@ namespace Durin
 	}
 #endif
 
+	auto FMaterialShaderMap::FindCompilingShaderMap(uint64 Id) -> std::shared_ptr<const FMaterialShaderMap>
+	{
+#if DURIN_WITH_EDITOR
+		auto& Manager = FShaderCompilingManager::Get();
+		std::lock_guard Lock(Manager.MaterialMutex);
+		const auto Found = Manager.ActiveCompilations.find(Id);
+		if (Found != Manager.ActiveCompilations.end()) return Found->second->CompilingShaderMap;
+#endif
+		return {};
+	}
+
+#if DURIN_WITH_EDITOR
+	auto FMaterialShaderMap::AcquireCompilingId(const std::shared_ptr<FCompilation>& Producer) -> uint64
+	{
+		auto& Manager = FShaderCompilingManager::Get();
+		if (const auto Id = GetCompilingId()) {
+			check(Manager.ActiveCompilations.at(Id) == Producer);
+			return Id;
+		}
+
+		check(Producer->CompilingShaderMap.get() == this);
+		ShaderMapId = Producer->ShaderMapId;
+		const auto Id = Manager.NextCompilingId++;
+		const auto Active = Manager.ActiveCompilations.emplace(Id, Producer);
+		check(Id != 0 && Active.second);
+		try {
+			Manager.CompilingPrograms.insert_or_assign(ShaderMapId, Id);
+		}
+		catch (...) {
+			Manager.ActiveCompilations.erase(Active.first);
+			throw;
+		}
+		CompilingId = Id;
+		return Id;
+	}
+
+	void FMaterialShaderMap::ReleaseCompilingId(const FCompilation& CompletingRequest)
+	{
+		const auto Id = GetCompilingId();
+		if (!Id) return;
+		auto& Manager = FShaderCompilingManager::Get();
+		const auto Active = Manager.ActiveCompilations.find(Id);
+		check(Active != Manager.ActiveCompilations.end());
+		if (Active->second.get() != &CompletingRequest) return;
+
+		// A replacement producer can already own the same shader-map identity.
+		const auto Current = Manager.CompilingPrograms.find(ShaderMapId);
+		if (Current != Manager.CompilingPrograms.end() && Current->second == Id)
+			Manager.CompilingPrograms.erase(Current);
+		Manager.ActiveCompilations.erase(Active);
+		CompilingId = 0;
+	}
+
+	auto MaterialBuildPrivate::FMaterialCompilation::GetCompilingId() const -> uint64
+	{
+		auto& Manager = FShaderCompilingManager::Get();
+		std::lock_guard Lock(Manager.MaterialMutex);
+		return CompilingShaderMap ? CompilingShaderMap->GetCompilingId() : 0;
+	}
+#endif
+
 	auto FShaderCompilingManager::CompileMaterial(std::shared_ptr<const MIR::FCompilerInput> Input,
 		FMaterialProgramCompileOptions Options, std::function<void(FMaterialCompilerResult)> Completion)
 		-> std::expected<FMaterialProgramCompileHandle, std::string>
@@ -159,12 +220,14 @@ namespace Durin
 			auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId);
 			if (Cached && !Cached->DebugData) Cached.reset(); // Authored compilation needs translation source locations.
 			if (Cached) TraceTranslationStep(ETranslationStep::ResidentHit);
-			if (Cached && !Compilation->DiagnosticInput) return {ECompileAction::UseRetained, std::move(Cached)};
+			if (Cached) return {ECompileAction::UseRetained, std::move(Cached)};
 			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);
 			auto Existing = Entry == CompilingPrograms.end() ? FMaterialProgramCompileHandle{} : ActiveCompilations.at(Entry->second);
 			if (Existing && !Existing->BuildCancellation.IsCanceled()) {
 				ProgramJoins.fetch_add(1);
-				Compilation->CompilingId = Existing->CompilingId;
+				if (Compilation->CompilingShaderMap)
+					Compilation->CompilingShaderMap->TransferCompilingDependenciesTo(*Existing->CompilingShaderMap);
+				Compilation->CompilingShaderMap = Existing->CompilingShaderMap;
 				Shared = Existing->BuildOwner;
 				static_cast<DerivedData::IRequestOwner&>(*Owner).Begin(static_cast<DerivedData::IRequest*>(*Shared));
 				static_cast<DerivedData::IRequestOwner&>(*Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner));
@@ -172,10 +235,8 @@ namespace Durin
 				Existing->CompileDependencies.push_back(Compilation);
 			}
 			else {
-				Compilation->CompilingId = NextCompilingId++;
-				ActiveCompilations.emplace(Compilation->CompilingId, Compilation);
-				CompilingPrograms.insert_or_assign(Compilation->ShaderMapId, Compilation->CompilingId);
-				if (Cached) return {ECompileAction::UseRetained, std::move(Cached)};
+				if (!Compilation->CompilingShaderMap) Compilation->CompilingShaderMap = std::make_shared<FMaterialShaderMap>();
+				Compilation->CompilingShaderMap->AcquireCompilingId(Compilation);
 			}
 		}
 		if (Shared && Priority == DerivedData::ERequestPriority::High) Shared->SetPriority(Priority);
@@ -200,18 +261,14 @@ namespace Durin
 		}
 		if (Build && !Compilation->Input->Environment.BaseMaterialId.IsValid() && Compilation->RequestKey.IsValid() && Build.Output.Diagnostics.empty())
 			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.Resource.ShaderMap, Compilation->Sources);
-		const auto Active = ActiveCompilations.find(Compilation->CompilingId);
-		if (Active != ActiveCompilations.end() && Active->second == Compilation) {
-			const auto Current = CompilingPrograms.find(Compilation->ShaderMapId);
-			if (Current != CompilingPrograms.end() && Current->second == Compilation->CompilingId)
-				CompilingPrograms.erase(Current);
-			ActiveCompilations.erase(Active);
-		}
+		if (Compilation->CompilingShaderMap)
+			Compilation->CompilingShaderMap->ReleaseCompilingId(*Compilation);
 	}
 
 	auto FShaderCompilingManager::FindProducerLocked(FMaterialProgramCompileHandle Request) const -> FMaterialProgramCompileHandle
 	{
-		const auto Found = ActiveCompilations.find(Request->CompilingId);
+		if (!Request->CompilingShaderMap) return Request;
+		const auto Found = ActiveCompilations.find(Request->CompilingShaderMap->GetCompilingId());
 		return Found == ActiveCompilations.end() ? Request : Found->second;
 	}
 
@@ -272,14 +329,18 @@ namespace Durin
 		for (const auto& Compilation : Finished) {
 			// Complete missing callbacks atomically with cleanup; no separate scan or fanout.
 			const auto It = InFlightMaterialRequests.find(Compilation->RequestKey);
-			if (!Compilation->CompilingMaterialDependencies.empty()) {
-				const bool Canceled = Compilation->Cancellation.IsCanceled();
-				for (const auto& Consumer : Compilation->CompilingMaterialDependencies)
-					MaterialResults.push_back(MakeMaterialResult(Consumer, {}, nullptr, Canceled));
-				(Canceled ? MaterialStatistics.CanceledRequests : MaterialStatistics.FailedRequests) += Compilation->CompilingMaterialDependencies.size();
-				Compilation->CompilingMaterialDependencies.clear();
-				if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
+			if (Compilation->CompilingShaderMap)
+			{
+				auto Dependencies = Compilation->CompilingShaderMap->TakeCompilingDependencies(*Compilation);
+				if (!Dependencies.empty())
+				{
+					const bool Canceled = Compilation->Cancellation.IsCanceled();
+					for (const auto& Consumer : Dependencies)
+						MaterialResults.push_back(MakeMaterialResult(Consumer, {}, nullptr, Canceled));
+					(Canceled ? MaterialStatistics.CanceledRequests : MaterialStatistics.FailedRequests) += Dependencies.size();
+				}
 			}
+			if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
 			std::lock_guard RecordLock(Compilation->Mutex);
 			Compilation->Input.reset(); Compilation->EncodedInput.reset(); Compilation->Translation.reset();
 			Compilation->ShaderJobs.reset();
