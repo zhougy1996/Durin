@@ -344,7 +344,7 @@ namespace Durin
 	{
 		const auto& Material = QueryMaterial_RenderThread();
 		if (!Material.bPending) return Material;
-		if (auto* Default = GetDefaultMaterialRenderProxy_RenderThread(); Default && Default != this)
+		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(this))
 			if (const auto* ReadyDefault = Default->GetMaterialNoFallback()) return *ReadyDefault;
 		return GetErrorMaterialRenderData();
 	}

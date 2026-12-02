@@ -189,10 +189,24 @@ namespace Durin
 	}
 
 
-	auto GetDefaultMaterialRenderProxy_RenderThread() -> FMaterialRenderProxy*
+	auto QueryMeshMaterial_RenderThread(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&
+	{
+		if (!Proxy)
+		{
+			RecordMaterialFallbackReason(EMaterialFallbackReason::MissingProxy);
+			return GetErrorMaterialRenderData();
+		}
+		if (const auto* Material = Proxy->GetMaterialNoFallback()) return *Material;
+		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(Proxy.GetReference()))
+			if (const auto* Material = Default->GetMaterialNoFallback()) return *Material;
+		return GetErrorMaterialRenderData();
+	}
+
+	auto GetFallbackMaterialRenderProxy_RenderThread(const FMaterialRenderProxy* Current) -> FMaterialRenderProxy*
 	{
 		CheckRenderingThread();
-		return GDefaultMaterialProxy_RenderThread.GetReference();
+		auto* Default = GDefaultMaterialProxy_RenderThread.GetReference();
+		return Default != Current ? Default : nullptr;
 	}
 	auto GetDefaultMaterial() -> DMaterialInterface*
 	{

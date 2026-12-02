@@ -1130,6 +1130,12 @@ publication with its matching bindings. While a program is pending it selects
 the published default surface material when available. Failed materials and
 unavailable defaults use ErrorMaterial.
 
+Static mesh passes test the candidate's feature level and shader map entries for
+the selected pass and vertex factory. A missing stage permits a default surface
+candidate with its own program and uniform bindings. Pass exclusion ends the
+attempt. Frame prewarming tracks the selected draw resources. A drawable fallback
+can complete prewarming while the authored program continues compiling.
+
 - `DStaticMesh` owns the ordered material-slot definitions. Each slot has a
   mesh-local user-facing `Name`, exact imported `SourceName`, original
   `SourceMaterialIndex`, and an optional default material. The vector index is

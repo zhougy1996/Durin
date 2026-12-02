@@ -566,11 +566,11 @@ namespace Durin
 		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey
 			|| !SupportsVertexFactory(*Factory) || !Factory->Supports(GetVertexFactoryPass(), Element.Draw)) return;
 		const bool bSupportsGBuffer = Factory->Supports(MaterialMeshPassGBuffer, Element.Draw) && Factory->GetShaderType(MaterialMeshPassGBuffer);
-		auto Material = Element.Material;
-		if (Material.bPending || (Material.CompiledProgram && Material.CompiledProgram->FeatureLevel != PrimitiveSceneProxy->GetFeatureLevel())) return;
-		if (!SelectMeshMaterial(Material, "CachedMeshPass")
-			|| !IsMeshRelevant(Material.PlanningPassIdentity, PrimitiveSceneProxy->GetRenderParticipation(), bSupportsGBuffer)
-			|| !std::isfinite(Material.PlanningPassIdentity.ShaderMap.OpacityMaskThreshold)) return;
+		const auto* Selected = SelectMaterial(Element.Material, Batch.MaterialRenderProxy.GetReference(), *Factory,
+			PrimitiveSceneProxy->GetFeatureLevel(), bSupportsGBuffer);
+		if (!Selected || !IsMeshRelevant(Selected->PlanningPassIdentity, PrimitiveSceneProxy->GetRenderParticipation(), bSupportsGBuffer)
+			|| !std::isfinite(Selected->PlanningPassIdentity.ShaderMap.OpacityMaskThreshold)) return;
+		const auto& Material = *Selected;
 
 		auto& Renderer = Context.Renderer;
 		FPreparedStaticMeshPrimitive Primitive{.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,

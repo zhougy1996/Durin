@@ -2,7 +2,6 @@
 #include "Renderers/RenderPreparationTasks.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MaterialBindingResolution.h"
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Renderers/MeshRendererShared.h"
 #include "SceneInfo.h"
@@ -14,6 +13,7 @@
 #include "Math/Operations.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
+#include "Materials/DefaultMaterialService.h"
 
 namespace Durin
 {
@@ -247,9 +247,9 @@ namespace Durin
 		StoreEntry(StaticSections, Key, std::move(Sections), Weight);
 	}
 
-	auto FStaticMeshPreparationCache::ResolveMaterial(FMaterialRenderData& Material) -> std::optional<uint32>
+	auto FStaticMeshPreparationCache::ResolveMaterial(const FMaterialRenderData& Material) -> std::optional<uint32>
 	{
-		if (!SelectMeshMaterial(Material, "StaticMeshMaterialSelection")) return std::nullopt;
+		if (!Material.IsReadyForRendering()) return std::nullopt;
 		const auto& Representation = Material.Representation;
 		const auto RecordId = std::make_tuple(Representation.GetRecordId(), Material.UniformExpressionCache.get(), Material.CompiledProgram.get());
 		if (const auto It = MaterialRecordIndices.find(RecordId); It != MaterialRecordIndices.end())
@@ -568,6 +568,7 @@ namespace Durin
 		}
 		const auto& View = Resolved->Collected->View;
 		const auto RasterMode = Resolved->Collected->RasterMode;
+		const bool bDeferred = View.Settings.Mode.RenderMode == ERenderMode::Lit && RasterMode == ERasterMode::Solid;
 		const auto Mode = Resolved->Collected->Mode;
 		Resolved->Primitives.reserve(Resolved->Collected->Primitives.size());
 		// Aliases refer to stable elements of this view's block, retained by every consuming view.
@@ -615,7 +616,8 @@ namespace Durin
 				const uint64 Policy =
 					static_cast<uint64>(RasterMode) | (static_cast<uint64>(View.DepthConvention) << 8) |
 					(static_cast<uint64>(Mode) << 16) | (static_cast<uint64>(bReverseCulling) << 24) |
-					(static_cast<uint64>(bSplineMesh) << 25) | (static_cast<uint64>(bSplineChangesOrientation) << 26);
+					(static_cast<uint64>(bSplineMesh) << 25) | (static_cast<uint64>(bSplineChangesOrientation) << 26) |
+					(static_cast<uint64>(bDeferred) << 27);
 
 				const auto StableSections = Captured.StaticFacts && Cache.Commands
 												? Cache.Commands->FindStaticSections(Batch.StaticInputs, Policy)
@@ -631,7 +633,7 @@ namespace Durin
 						{
 							const auto& Command = StableSections->Commands[Index];
 							if (!Command) continue;
-							auto Material = Command->Material;
+							const auto& Material = Command->Material;
 
 							const auto MaterialIndex = Cache.ResolveMaterial(Material);
 							if (!MaterialIndex)
@@ -657,6 +659,7 @@ namespace Durin
 					}
 					continue;
 				}
+				const auto Factory = Captured.StaticFacts ? Captured.StaticFacts->Factory : FindMeshVertexFactory(Batch.FactoryKey);
 				bool bStableMaterials = true;
 				FrozenBatch.Elements.resize(Batch.GetNumElements());
 				for (size_t ElementIndex = 0; ElementIndex < Batch.GetNumElements(); ++ElementIndex)
@@ -666,19 +669,23 @@ namespace Durin
 					const auto Element = Batch.GetElement(ElementIndex);
 					const auto SectionIndex = Element.ElementId;
 					auto& Item = FrozenBatch.Elements[ElementIndex];
-					auto Material = Element.Material;
-					if (Material.bPending)
-					{
-						FrozenBatch.bMaterialPending = true;
-						bStableMaterials = false;
-						continue;
-					}
-					if (Material.CompiledProgram && Material.CompiledProgram->FeatureLevel != Primitive.FeatureLevel)
-					{
-						Item.bMaterialUnavailable = true;
-						bStableMaterials = false;
-						continue;
-					}
+					auto Pass = EMeshPipelinePass::Forward;
+					const auto& Requested = !Batch.StaticInputs && Batch.MaterialRenderProxy
+						? QueryMeshMaterial_RenderThread(Batch.MaterialRenderProxy) : Element.Material;
+					const auto& Identity = Requested.PlanningPassIdentity;
+					const auto& GBuffer = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+					if (Mode == ERenderPreparationMode::HitProxy) Pass = EMeshPipelinePass::HitProxy;
+					else if (Mode == ERenderPreparationMode::ShadowDepth) Pass = EMeshPipelinePass::ShadowDepth;
+					else if (Mode == ERenderPreparationMode::SkyCapture || Identity.bIsSky) Pass = EMeshPipelinePass::Sky;
+					else if (bDeferred && GBuffer.IsMeshRelevant(Identity, {}, Facts.bSupportsGBuffer)) Pass = EMeshPipelinePass::GBuffer;
+					else if (Identity.ShaderMap.BlendMode == EMaterialBlendMode::Translucent) Pass = EMeshPipelinePass::SortedTranslucency;
+					else if (bDeferred && Identity.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
+					else if (bDeferred) Pass = EMeshPipelinePass::HybridRetainedForward;
+					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
+					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference(),
+						*Factory, Primitive.FeatureLevel, Facts.bSupportsGBuffer);
+					if (!Selected) { bStableMaterials = false; continue; }
+					const auto& Material = *Selected;
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveMeshMaterial");
 
@@ -731,12 +738,6 @@ namespace Durin
 							Candidate->Material.PlanningPassIdentity.ShaderMap.BlendMode;
 						Candidate->Pass = BlendMode == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : BlendMode == EMaterialBlendMode::Translucent ? EMeshBasePass::Translucent :
 																														   EMeshBasePass::Opaque;
-						const auto& MaterialIdentity = Candidate->Material.PlanningPassIdentity;
-						const auto ReceiverPass = MaterialIdentity.bIsSky ? EMeshPipelinePass::Sky : EMeshPipelinePass::Forward;
-						const auto Pass = Mode == ERenderPreparationMode::ShadowDepth ? EMeshPipelinePass::ShadowDepth : ReceiverPass;
-						if (!FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).IsMeshRelevant(MaterialIdentity))
-							continue;
-
 						if (!std::isfinite(Candidate->PipelineKey.Material.ShaderMap.OpacityMaskThreshold)) continue;
 						FPreparedStaticMeshPrimitive StablePrimitive;
 						StablePrimitive.CollectedBinding = Binding;
@@ -849,8 +850,6 @@ namespace Durin
 				const auto& FrozenBatch = Resolved.Primitives[&Primitive - Collected.Primitives.data()]
 					.GetBatch(&Captured - Primitive.Batches.data());
 				if (!FrozenBatch.Transform.bValid) return;
-				if (FrozenBatch.bMaterialPending)
-					Result.UnavailableBatches.push_back({Primitive.Id, Batch.BatchId, true});
 				const auto& NormalToWorld = FrozenBatch.Transform.NormalToWorld;
 				const auto& WorldToLocal = FrozenBatch.Transform.WorldToLocal;
 				FVector3 BoundsCenter;

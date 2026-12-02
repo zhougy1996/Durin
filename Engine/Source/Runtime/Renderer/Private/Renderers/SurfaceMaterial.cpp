@@ -75,7 +75,7 @@ namespace Durin::RendererPrivate
 	{
 		check(IsInRenderingThread());
 		const auto& Representation = Material.Representation;
-		if (Material.bPending) return false;
+		if (!Material.IsReadyForRendering()) return false;
 		if (Material.IsError()) return true;
 		const auto Samplers = Representation.GetSamplers();
 		std::vector<FMaterialSamplerState> RequiredSamplers(Samplers.begin(), Samplers.end());
@@ -124,7 +124,7 @@ namespace Durin::RendererPrivate
 		const FRenderResourceGeneration Generation =
 			Coordinator.GetGeneration_RenderThread();
 		const auto& Representation = Material.Representation;
-		if (Material.bPending) return false;
+		if (!Material.IsReadyForRendering()) return false;
 		OutMaterial.bCompiledLayout = true;
 		OutMaterial.bError = Material.IsError();
 		if (OutMaterial.bError) return true;

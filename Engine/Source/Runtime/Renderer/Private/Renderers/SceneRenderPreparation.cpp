@@ -395,18 +395,13 @@ namespace Durin
 		const FSceneView& View = ViewInfo;
 		const auto& ReceiverMeshes = PreparedView.Receiver.StaticMeshes;
 		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
-		const auto ObserveMeshes = [&Demand](const FPreparedStaticMeshView& Meshes)
-		{
-			if (Meshes.HasResourceFailure()) Demand.Fail();
-			else if (!Meshes.UnavailableBatches.empty()) FRenderPipelinePreparationBatch::MarkResourcePending();
-		};
 		const bool bRequiresDeferredOpaque =
 			ViewInfo.Logical.Requirements.Deferred.bSceneColor;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
 		FStaticMeshSectionResourceContext SectionResources;
 		{
 			FViewResourcePreparation::FBatch GeometryBatch(Demand);
-			ObserveMeshes(ReceiverMeshes);
+			if (ReceiverMeshes.HasResourceFailure()) Demand.Fail();
 			const FGeometryResolutionResult GeometryResolution =
 				Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
@@ -417,7 +412,7 @@ namespace Durin
 		{
 			FViewResourcePreparation::FBatch ShadowBatch(Demand);
 			for (uint32 Index = 0; Index < PreparedView.DirectionalShadow->View.CascadeCount; ++Index)
-				ObserveMeshes(PreparedView.DirectionalShadow->StaticMeshes[Index]);
+				if (PreparedView.DirectionalShadow->StaticMeshes[Index].HasResourceFailure()) Demand.Fail();
 			const bool bAllCastersReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
 				Telemetry.View, SectionResources, bPrepareOnly);

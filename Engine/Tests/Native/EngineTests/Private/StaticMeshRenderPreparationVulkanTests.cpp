@@ -2416,39 +2416,54 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		EXPECT_EQ(Telemetry.DirectionalShadow.ShadowPreparationFailures, 0u);
 		EXPECT_EQ(Telemetry.DirectionalShadow.ShadowSuccessfulDraws, 1u);
 	}
-	const auto MaterialPreparation = FRenderResourcePreparation::Create();
-	for (const bool bPending : {true, false})
+	enum class EPublication { Pending, MissingForwardShader, MissingTranslucentShader, Ready };
+	for (const auto Publication : {EPublication::Pending, EPublication::MissingForwardShader, EPublication::MissingTranslucentShader, EPublication::Ready})
 	{
 		auto Proxy = std::make_unique<FProceduralProxy>();
 		Proxy->Geometry = ForwardGeometry;
 		Proxy->Materials = {Materials[0], TranslucentData};
-		Proxy->Materials[0].bPending = bPending;
+		const bool bMissingTranslucent = Publication == EPublication::MissingTranslucentShader;
+		auto& Primary = Proxy->Materials[bMissingTranslucent ? 1 : 0];
+		if (Publication == EPublication::Pending) Primary.bPending = true;
+		if (Publication == EPublication::MissingForwardShader || bMissingTranslucent)
+		{
+			auto Program = std::make_shared<FMaterialProgram>(*Primary.CompiledProgram);
+			auto Map = std::make_shared<FMaterialShaderMap>(Program->GetShaderMap());
+			for (auto& Entry : Map->Entries)
+				if (Entry.Shader.ShaderType == "FSurfaceFragmentShader") Entry.Shader.ShaderType = "MissingForwardShader";
+			Program->ShaderMap = std::move(Map);
+			Primary.CompiledProgram = std::move(Program);
+		}
+		const auto Authored = Proxy->Materials[0].CompiledProgram;
 		ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*ForwardOwner, FPrimitiveComponentId(300), std::move(Proxy), FMatrix(1.0)));
-		EnqueueRenderCommand("RetryPendingMeshBatch", [&](FRHICommandListImmediate& Commands) {
-			FGeometryQualificationFrame Frame(Commands);
-			FSceneViewInitOptions View;
-			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
-			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-			View.Settings.Mode.RenderMode = ERenderMode::Lit;
-			View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
-			FSceneViewFamily Family(ForwardOwner.Get(), View);
-			const auto Desc = FRHITextureCreateDesc::Create2D("PendingMeshBatch", 192, 108, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
-			const auto Target = GDynamicRHI->RHICreateTexture(Commands, Desc);
-			ASSERT_TRUE(Target);
-			const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-			Renderer.PrepareViewFamilyResources(Commands, Family, Target, MaterialPreparation);
-			EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-			EXPECT_EQ(MaterialPreparation.GetProgress().State, bPending ? ERenderResourcePreparationState::Pending : ERenderResourcePreparationState::Ready);
-			static FViewRenderTelemetry Telemetry;
-			Telemetry = {};
-			SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
-			EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
-			EXPECT_EQ(Telemetry.StaticMesh.WithheldPrimitives, bPending ? 1u : 0u);
-			EXPECT_EQ(Telemetry.CombinedTranslucentGeometryDraws, 1u);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, bPending ? 1u : 2u);
+		FSceneViewInitOptions View;
+		View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
+		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		View.Settings.Mode.RenderMode = ERenderMode::Lit;
+		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+		EnqueueRenderCommand("SelectMeshPassMaterial", [&](FRHICommandListImmediate& Commands) {
+			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, ForwardOwner->GetPrimitiveSceneInfos(), FSceneView(View), ERasterMode::Solid);
+			ASSERT_EQ(Prepared.Opaque.size(), 1u);
+			EXPECT_EQ(Prepared.Opaque.front().Command->Material.CompiledProgram == Authored, bMissingTranslucent || Publication == EPublication::Ready);
+			EXPECT_EQ(Prepared.Translucent.size(), bMissingTranslucent ? 0u : 1u);
+			if (Publication == EPublication::MissingForwardShader)
+			{
+				const auto Shadow = PrepareStaticMeshView_RenderThread(Commands, ForwardOwner->GetPrimitiveSceneInfos(), FSceneView(View),
+					ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
+				ASSERT_EQ(Shadow.Opaque.size(), 1u);
+				EXPECT_EQ(Shadow.Opaque.front().Command->Material.CompiledProgram, Authored);
+			}
 		});
 		FlushRenderingCommands();
+		const auto Desc = FRHITextureCreateDesc::Create2D("MeshPassFallback", 192, 108, EPixelFormat::SRGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		static FViewRenderTelemetry Telemetry;
+		Telemetry = {};
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *ForwardOwner, View, Desc,
+			[] { SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; }); }), ERenderViewResult::Success);
+		EXPECT_EQ(Telemetry.StaticMesh.WithheldPrimitives, 0u);
+		EXPECT_EQ(Telemetry.CombinedTranslucentGeometryDraws, bMissingTranslucent ? 0u : 1u);
+		EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, bMissingTranslucent ? 1u : 2u);
 	}
 	ForwardOwner.Reset();
 	FlushRenderingCommands();
@@ -4521,8 +4536,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 				EXPECT_TRUE(Request.GetProgress().bRequiredReady) << Request.GetDiagnostic();
 		};
 		Pump(1);
-		// Even an already published proxy must preserve unresolved material demand
-		// through normal logical collection, rather than authorizing an error draw.
+		// An already published proxy can draw the default while its authored material compiles.
 		const auto MaterialProxy = Material->GetRenderProxy(Scene.GetFeatureLevel());
 		const auto Accepted = Durin::Testing::CaptureMaterialTestState(*Material);
 		Durin::Testing::FMaterialTestState Compiling;
@@ -4539,24 +4553,42 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			View.ViewRect.Width = View.ViewRect.Height = 64;
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
 				ERasterMode::Solid, ERenderPreparationMode::Full);
-			EXPECT_TRUE(FRenderPipelinePreparationBatch::HasPending());
-			EXPECT_EQ(Prepared.GetNumSections(), 0u);
+			EXPECT_FALSE(FRenderPipelinePreparationBatch::HasPending());
+			ASSERT_FALSE(Prepared.Opaque.empty());
+			EXPECT_EQ(Prepared.Opaque.front().Command->Material.UniformExpressionCache, DefaultMaterial->UniformExpressionCache);
 			EXPECT_FALSE(Prepared.HasResourceFailure());
 		});
-		auto CheckDraws = [&](const Durin::Testing::FMaterialTestState& State, bool bExpectError) {
+		auto CheckDraws = [&](const Durin::Testing::FMaterialTestState& State, bool bUseDefault, ERenderMode Mode = ERenderMode::Lit) {
 			Durin::Testing::QueueMaterialTestState(*MaterialProxy, State);
-			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&, bExpectError](FRHICommandListImmediate& Commands) {
+			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&, bUseDefault, Mode](FRHICommandListImmediate& Commands) {
 				FRenderPipelinePreparationBatch Batch;
 				FSceneView View;
+				View.Settings.Mode.RenderMode = Mode;
 				View.ViewRect.Width = View.ViewRect.Height = 64;
 				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene.GetPrimitiveSceneInfos(), View,
 					ERasterMode::Solid, ERenderPreparationMode::Full);
 				ASSERT_FALSE(Prepared.Opaque.empty());
-				EXPECT_EQ(Prepared.Opaque.front().Command->Material.IsError(), bExpectError);
+				const auto* Expected = (bUseDefault ? DefaultMaterialProxy : MaterialProxy)->GetMaterialNoFallback();
+				ASSERT_NE(Expected, nullptr);
+				EXPECT_EQ(Prepared.Opaque.front().Command->Material.CompiledProgram, Expected->CompiledProgram);
+				EXPECT_EQ(Prepared.Opaque.front().Command->Material.UniformExpressionCache, Expected->UniformExpressionCache);
 				EXPECT_FALSE(FRenderPipelinePreparationBatch::HasPending());
 			});
 		};
 		CheckDraws({}, true);
+		// The same publication can require a GBuffer fallback and still supply the forward pass.
+		auto MissingGBuffer = Accepted;
+		auto PartialProgram = std::make_shared<FMaterialProgram>(*Accepted.CompiledProgram);
+		auto PartialMap = std::make_shared<FMaterialShaderMap>(PartialProgram->GetShaderMap());
+		const auto Entry = std::ranges::find_if(PartialMap->Entries, [](const auto& Candidate) {
+			return Candidate.Shader.ShaderType == "FGBufferFragmentShader";
+		});
+		ASSERT_NE(Entry, PartialMap->Entries.end());
+		Entry->Shader.ShaderType = "MissingGBufferShader";
+		PartialProgram->ShaderMap = std::move(PartialMap);
+		MissingGBuffer.CompiledProgram = std::move(PartialProgram);
+		CheckDraws(MissingGBuffer, true);
+		CheckDraws(MissingGBuffer, false, ERenderMode::Unlit);
 		CheckDraws(Accepted, false);
 		FlushRenderingCommands();
 		const auto Job = Component->GetPSOPrecacheComponentData().GetLatestJobSet();
@@ -4920,18 +4952,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	RHIExit();
 }
 
-TEST(FStaticMeshRenderPreparationVulkanTests, PendingMeshMaterialSelectsAndCachesErrorPublication)
+TEST(FStaticMeshRenderPreparationVulkanTests, MaterialCacheRejectsUnselectedPublication)
 {
 	using namespace Durin;
 	FMaterialRenderData Material;
 	Material.bPending = true;
-	ASSERT_TRUE(Material.bPending);
 	FStaticMeshPreparationCache Cache;
-	const auto Index = Cache.ResolveMaterial(Material);
-	ASSERT_TRUE(Index);
-	const auto ErrorId = GetErrorMaterialRenderData().Representation.GetRecordId();
-	EXPECT_EQ(Material.Representation.GetRecordId(), ErrorId);
-	EXPECT_EQ(Cache.Materials.at(*Index).Representation.GetRecordId(), ErrorId);
+	EXPECT_FALSE(Cache.ResolveMaterial(Material));
+	EXPECT_TRUE(Cache.Materials.empty());
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, SharedFactsRejectChangedTransformsAndMaterialResources)

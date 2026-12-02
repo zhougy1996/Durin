@@ -80,7 +80,6 @@ namespace Durin
 	class FMeshDrawDescriptionCache;
 	struct FResolvedStaticMeshBatch
 	{
-		bool bMaterialPending = false;
 		FPrimitiveSceneTransform Transform;
 		std::vector<FResolvedStaticMeshSection> Elements;
 		std::shared_ptr<const std::vector<FResolvedStaticMeshSection>> StaticElements;
@@ -157,7 +156,7 @@ namespace Durin
 		std::vector<FMaterialRenderData> Materials;
 		size_t MaterialBuilds = 0;
 
-		RENDERER_API auto ResolveMaterial(FMaterialRenderData& Material) -> std::optional<uint32>;
+		RENDERER_API auto ResolveMaterial(const FMaterialRenderData& Material) -> std::optional<uint32>;
 	};
 
 	// Larger values draw first. View depth is signed along the engine's +X
@@ -316,12 +315,11 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId;
 			// Collection can reject geometry before emitting a batch.
 			std::optional<uint64> BatchId;
-			bool bPending = false;
 		};
 		std::vector<FUnavailableBatch> UnavailableBatches;
 		auto HasResourceFailure() const -> bool
 		{
-			return bPreparationFailed || std::ranges::any_of(UnavailableBatches, [](const auto& Batch) { return !Batch.bPending; });
+			return bPreparationFailed || !UnavailableBatches.empty();
 		}
 		size_t VisibleCandidates = 0;
 		size_t VisibleLocalCandidates = 0;

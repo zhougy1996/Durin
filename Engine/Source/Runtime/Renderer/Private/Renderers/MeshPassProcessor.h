@@ -454,6 +454,9 @@ namespace Durin::RendererPrivate
 			const FPrimitiveSceneProxy* PrimitiveSceneProxy, int32 StaticMeshId = INDEX_NONE) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			std::shared_ptr<const FMeshDrawCommand> Existing = {}) const -> FShaderCompletion;
+		auto SelectMaterial(const FMaterialRenderData& Requested, FMaterialRenderProxy* Proxy,
+			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
+			bool bSupportsGBuffer) const -> const FMaterialRenderData*;
 		auto CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion;
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,

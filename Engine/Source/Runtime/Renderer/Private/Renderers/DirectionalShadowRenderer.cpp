@@ -158,7 +158,7 @@ namespace Durin
 			auto& Resolved = ResolvedShadow.StaticMeshes[Cascade];
 			Timings.Next("CascadeGeometry");
 			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, Prepared, Resolved, &ResourceContext);
-			bComplete &= !Prepared.bPreparationFailed && Prepared.UnavailableBatches.empty() && bool(Geometry);
+			bComplete &= !Prepared.HasResourceFailure() && bool(Geometry);
 			if (Prepared.bPreparationFailed) bCanRender = false;
 			if (!bCanRender) continue;
 

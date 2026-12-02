@@ -50,6 +50,7 @@ namespace Durin
 		Full,
 		SkyCapture,
 		ShadowDepth,
+		HitProxy,
 	};
 
 	enum class EVertexDeformationDomain : uint8

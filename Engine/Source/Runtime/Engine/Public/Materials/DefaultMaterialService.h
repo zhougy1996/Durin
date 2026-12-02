@@ -49,7 +49,8 @@ namespace Durin
 	ENGINE_API auto InitializeDefaultMaterialService() -> bool;
 	ENGINE_API auto ShutdownDefaultMaterialService() -> void;
 	ENGINE_API auto GetDefaultMaterialRenderProxy() -> FMaterialRenderProxyRef;
-	auto GetDefaultMaterialRenderProxy_RenderThread() -> FMaterialRenderProxy*;
+	ENGINE_API auto QueryMeshMaterial_RenderThread(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&;
+	ENGINE_API auto GetFallbackMaterialRenderProxy_RenderThread(const FMaterialRenderProxy* Current) -> FMaterialRenderProxy*;
 	ENGINE_API auto IsDefaultMaterialServiceAvailable() -> bool;
 
 	// Fixed Engine content roots which a cook front end must include even when

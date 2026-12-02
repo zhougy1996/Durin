@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Materials/DefaultMaterialService.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "SceneInfo.h"
 #include "Scene.h"
@@ -452,6 +453,36 @@ namespace Durin::RendererPrivate
 			PSOPrecacheValidation::RecordUse(*Initializer, Index, Factory ? &Factory->GetType() : nullptr);
 		}
 		return true;
+	}
+
+	auto FMeshPassProcessor::SelectMaterial(const FMaterialRenderData& Requested, FMaterialRenderProxy* Proxy,
+		const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel, bool bSupportsGBuffer) const -> const FMaterialRenderData*
+	{
+		const auto Pass = GetVertexFactoryPass();
+		const auto* Vertex = Factory.GetShaderType(Pass);
+		if (!Vertex) return nullptr;
+		const auto CanDraw = [&](const FMaterialRenderData& Material) {
+			if (!Material.IsReadyForRendering()) return false;
+			const auto& Program = Material.CompiledProgram;
+			if (!Program) return true; // Fixed shaders for the built-in error material and procedural publications.
+			if (Program->FeatureLevel != FeatureLevel || !Program->HasShaderMap()) return false;
+			const auto& Map = Program->GetShaderMap();
+			const auto* Fragment = GetFragmentShader(Material.PlanningPassIdentity.ShaderMap.BlendMode).Type;
+			return Fragment && Map.FindShaderIndex(*Fragment, &Factory.GetType(), 0)
+				&& (!Factory.UsesGeneratedMaterialVertexStage(Pass) || Map.FindShaderIndex(*Vertex, &Factory.GetType(), 0));
+		};
+		if (!IsMeshRelevant(Requested.PlanningPassIdentity, {}, bSupportsGBuffer)) return nullptr;
+		if (CanDraw(Requested)) return &Requested;
+		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(Proxy))
+		{
+			if (const auto* Material = Default->GetMaterialNoFallback())
+			{
+				if (!IsMeshRelevant(Material->PlanningPassIdentity, {}, bSupportsGBuffer)) return nullptr;
+				if (CanDraw(*Material)) return Material;
+			}
+		}
+		const auto& Error = GetErrorMaterialRenderData();
+		return IsMeshRelevant(Error.PlanningPassIdentity, {}, bSupportsGBuffer) ? &Error : nullptr;
 	}
 
 	auto FMeshPassProcessor::SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out) const -> FShaderCompletion
