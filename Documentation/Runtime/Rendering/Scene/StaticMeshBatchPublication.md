@@ -3,7 +3,7 @@
 Summary: Ordinary StaticMesh publishes immutable geometry and material inputs and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-02
 
 ## Publication boundary
 
@@ -138,7 +138,9 @@ not an implementation of UE's complete AddToScene command cache or shadow pass.
 `ResolveSceneRenderResources_RenderThread`. Receiver and shadow cascade resource
 preparation borrow it serially on the render thread. Each prepared-pipeline retry
 creates a fresh context; a standalone directional-shadow call creates one for its
-cascade loop. Hybrid/GBuffer feature preparation retains its existing path.
+cascade loop. Receiver preparation consumes the mesh pass selected during material
+resolution. Deferred water also prepares its depth pass. GBuffer prepares material
+samplers here and resolves the PSO once the view's attachment layout is known.
 
 Only captured ordinary, non-instanced StaticMesh inputs with the exact local
 `FStaticMeshBatchBinding` opt in. The current collected binding must match the
@@ -147,8 +149,7 @@ providers, derived bindings and explicit instances retain independent resource
 preparation. That cache admission decision does not select direct versus
 CPU-instanced or GPU-culled submission.
 
-Entries key the immutable draw description and an explicit resource policy
-(`SamplersOnly`, `Forward` or `Shadow`). Before lookup, the current primitive
+Entries key the immutable draw description and the requested mesh pass. Before lookup, the current primitive
 geometry owner and collected binding must match the description's immutable
 geometry record; declaration, streams, local domain and exact binding type are
 still checked. The description already owns that record, binding and declaration,
@@ -164,7 +165,7 @@ revision additionally covers sampler creation/replacement, failed creation,
 bounded eviction and independent release. Only successful preparation enters
 the context; pending or failed work follows the existing retry path.
 
-Hits copy only the resolved material binding and pipeline. Live texture and
+Cache hits reuse the prepared resources and restore the pipeline when present. Live texture and
 sampler currentness, collection schemas/payloads, environment and shadow pass
 refresh, selected scene IDs, capability-fallback and view uniforms, final bindings, visibility and shadow bias
 remain in their existing paths. Each draw still records resource readiness and

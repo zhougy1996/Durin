@@ -458,16 +458,9 @@ namespace Durin
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const bool bWantsProductionDeferred =
 				FeaturePlan.Deferred.bSceneColor;
-			if (bWantsProductionDeferred
-				&& !StaticMeshRenderer.PrepareHybridRetainedResources_RenderThread(
-						PreparedView.Receiver.StaticMeshes,
-						ResolvedSceneResources.Receiver.StaticMeshes
-					))
-				FeatureBatch.Observe(false);
 			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, Service.FullscreenGeometry,
 				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources, Qualification))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			const bool bNeedsGBuffer = FeaturePlan.GBuffer.bEnabled;
 			if (FeaturePlan.ContactVisibility.bEnabled)
 			{
 				FeaturePlan.ContactVisibility.Decision = Service.ContactShadowRenderer.PrepareRoute_RenderThread(
@@ -478,7 +471,7 @@ namespace Durin
 				Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
 			const FRHICapabilities* Capabilities = GDynamicRHI
 				? GDynamicRHI->RHIGetCapabilities() : nullptr;
-			if (FeaturePlan.GBuffer.Layout == EGBufferLayout::WithModelData
+			if (FeaturePlan.GBuffer.bEnabled && PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
 				&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			FeaturePlan.GBuffer.InstanceCullingMode = EInstanceCullingMode::Disabled;
@@ -492,13 +485,12 @@ namespace Durin
 			if (FeaturePlan.GBuffer.bEnabled)
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
 					Service.GBufferRenderer, PreparedView.Receiver.StaticMeshes,
-					ResolvedSceneResources.Receiver.StaticMeshes, FeaturePlan.GBuffer.Layout));
+					ResolvedSceneResources.Receiver.StaticMeshes));
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
-			const FStaticMeshRenderer::FCommandPreparation Passes{.bProductionDeferred = bWantsProductionDeferred, .bGBuffer = bNeedsGBuffer};
 			const auto MeshCommands = bPrepareOnly
-				? StaticMeshRenderer.CheckDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver, Passes)
-				: StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver, Passes,
+				? StaticMeshRenderer.CheckDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver)
+				: StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver,
 					ResolvedSceneResources.Lighting.UniformBuffer, ResolvedSceneResources.Lighting.GetLocalRange());
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;

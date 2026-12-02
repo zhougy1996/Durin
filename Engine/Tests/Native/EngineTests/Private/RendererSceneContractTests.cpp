@@ -4,7 +4,6 @@
 #include "RDG/RDG.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPipelineDescription.h"
-#include "Renderers/MeshPassRelevance.h"
 #include "HitProxy.h"
 #include "RenderResourceCreation.h"
 #include "RenderPipelineCreation.h"
@@ -113,7 +112,7 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPass
 			EXPECT_EQ(State.Depth.CompareOp, ERHIDepthCompareOp::GreaterOrEqual);
 			EXPECT_EQ(State.Depth.bEnableWrite, Policy == EMaterialDepthWritePolicy::Enabled
 				|| (Policy == EMaterialDepthWritePolicy::Automatic && Blend != EMaterialBlendMode::Translucent));
-			for (const auto Pass : {EMeshPipelinePass::Forward, EMeshPipelinePass::HybridRetainedForward,
+			for (const auto Pass : {EMeshPipelinePass::Forward,
 				EMeshPipelinePass::SortedTranslucency, EMeshPipelinePass::ShadowDepth, EMeshPipelinePass::GBuffer, EMeshPipelinePass::HitProxy})
 			{
 				SCOPED_TRACE(std::format("blend={},policy={},pass={}", uint8(Blend), uint8(Policy), uint8(Pass)));
@@ -141,11 +140,13 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPass
 				}
 				else
 				{
-					EXPECT_EQ(Initializer.DepthStencilState->GetInitializer(), State.Depth);
+					auto ExpectedDepth = State.Depth;
+					if (Pass == EMeshPipelinePass::GBuffer) ExpectedDepth.bEnableWrite = true;
+					EXPECT_EQ(Initializer.DepthStencilState->GetInitializer(), ExpectedDepth);
 					EXPECT_EQ(Initializer.RasterizerState->GetInitializer(), State.Rasterizer);
 					EXPECT_EQ(Initializer.RenderTargetLayout.NumColorRenderTargets, Pass == EMeshPipelinePass::GBuffer ? 4u : 1u);
 					EXPECT_EQ(Initializer.BlendState->GetInitializer()[0].bEnable, Pass != EMeshPipelinePass::GBuffer && Blend == EMaterialBlendMode::Translucent);
-					if (Pass == EMeshPipelinePass::HybridRetainedForward || Pass == EMeshPipelinePass::SortedTranslucency)
+					if (Pass == EMeshPipelinePass::SortedTranslucency)
 						EXPECT_EQ(Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
 				}
 			}

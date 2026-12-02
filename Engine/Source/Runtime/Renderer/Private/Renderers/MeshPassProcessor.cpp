@@ -545,7 +545,7 @@ namespace Durin::RendererPrivate
 		const auto& Pipeline = Input.Pipeline;
 		// Compatible base-pass routes share material/pass packets; variant shaders
 		// still distinguish vertex bindings. HitProxy keeps its request-local domain.
-		const auto BindingPass = GetPass() == EMeshPipelinePass::HybridRetainedForward || GetPass() == EMeshPipelinePass::SortedTranslucency
+		const auto BindingPass = GetPass() == EMeshPipelinePass::SortedTranslucency
 			? EMeshPipelinePass::Forward : GetPass();
 		if (!Draw.Command || !Primitive.CollectedBinding || !Pipeline || Input.Commands.IsInsideRenderPass())
 		{ return FShaderCompletion::Failure("Mesh bindings require an admitted draw and an outside-pass preparation context."); }
@@ -628,7 +628,7 @@ namespace Durin::RendererPrivate
 		FMeshDrawCommandBindingCache& Cache, FMeshPassBindings& Out) const -> FShaderCompletion
 	{
 		const auto& Pipeline = Input.Pipeline;
-		const auto BindingPass = GetPass() == EMeshPipelinePass::HybridRetainedForward || GetPass() == EMeshPipelinePass::SortedTranslucency
+		const auto BindingPass = GetPass() == EMeshPipelinePass::SortedTranslucency
 			? EMeshPipelinePass::Forward : GetPass();
 		auto Collect = [&](FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
 			FMeshDrawShaderBindings& Bindings) -> bool {

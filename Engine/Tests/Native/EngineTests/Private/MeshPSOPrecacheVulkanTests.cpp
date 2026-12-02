@@ -354,10 +354,9 @@ TEST(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipat
             bool Applicable = false;
             switch (Case.Pass) {
             case EMeshPipelinePass::Forward: Applicable = Main && Case.Config.Settings.bForward; break;
-            case EMeshPipelinePass::HybridRetainedForward: Applicable = Main && Case.Config.Settings.bHybrid && Blend != EMaterialBlendMode::Translucent && (Shading == EMaterialShadingModel::Unlit || !HasGBuffer); break;
             case EMeshPipelinePass::SortedTranslucency: Applicable = Main && Case.Config.Settings.bHybrid && Blend == EMaterialBlendMode::Translucent; break;
             case EMeshPipelinePass::ShadowDepth: Applicable = Case.Params.Participation.bCastShadow && Blend != EMaterialBlendMode::Translucent && Case.Factory->GetShaderType(MaterialMeshPassShadow); break;
-            case EMeshPipelinePass::GBuffer: Applicable = Main && Case.Config.Settings.bHybrid && Blend != EMaterialBlendMode::Translucent && Shading != EMaterialShadingModel::Unlit && HasGBuffer; break;
+            case EMeshPipelinePass::GBuffer: Applicable = Main && Case.Config.Settings.bHybrid && Blend != EMaterialBlendMode::Translucent && HasGBuffer; break;
             case EMeshPipelinePass::HitProxy: Applicable = Main && Case.Config.Settings.bHitProxy; break;
             }
             ASSERT_FALSE(Case.Initializers.front().IsValid());
@@ -365,7 +364,7 @@ TEST(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipat
             ASSERT_GT(Case.Initializers.size(), 1u);
             size_t ExpectedInitializers = Case.Pass == EMeshPipelinePass::ShadowDepth ? 2u
                 : Case.Pass == EMeshPipelinePass::HitProxy ? 4u : Case.Config.bSupportsWireframe ? 8u : 4u;
-            if (Case.Pass == EMeshPipelinePass::GBuffer && Shading == EMaterialShadingModel::DefaultLit) ExpectedInitializers *= 2;
+            if (Case.Pass == EMeshPipelinePass::GBuffer && Shading != EMaterialShadingModel::ClearCoat) ExpectedInitializers *= 2;
             EXPECT_EQ(Case.Initializers.size() - 1, ExpectedInitializers);
             EXPECT_EQ(std::ranges::count_if(Case.Initializers, [](const auto& Data) { return Data.IsValid() && Data.bRequired; }),
                 Case.Pass == EMeshPipelinePass::HitProxy ? 0 : 2);

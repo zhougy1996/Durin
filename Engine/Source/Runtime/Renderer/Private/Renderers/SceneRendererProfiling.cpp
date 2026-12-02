@@ -12,7 +12,6 @@ namespace Durin
 		std::atomic<FGBufferTimingQuerySink> GGBufferTimingQuerySink = nullptr;
 		std::atomic<FGPUCullingTimingQuerySink> GGPUCullingTimingQuerySink = nullptr;
 		std::atomic<FDeferredDirectionalTimingQuerySink> GDeferredDirectionalTimingQuerySink = nullptr;
-		std::atomic<FRetainedOpaqueTimingQuerySink> GRetainedOpaqueTimingQuerySink = nullptr;
 		std::atomic<FVolumetricCloudTimingQuerySink> GVolumetricCloudTimingQuerySink = nullptr;
 		std::atomic<FSortedTranslucencyTimingQuerySink> GSortedTranslucencyTimingQuerySink = nullptr;
 		std::atomic<FGroundTruthAmbientOcclusionTimingQuerySink> GGroundTruthAmbientOcclusionTimingQuerySink = nullptr;
@@ -76,15 +75,6 @@ namespace Durin
 	) -> void
 	{
 		GDeferredDirectionalTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetRetainedOpaqueTimingQuerySink(
-		FRetainedOpaqueTimingQuerySink Sink
-	) -> void
-	{
-		GRetainedOpaqueTimingQuerySink.store(
 			Sink, std::memory_order_release
 		);
 	}
@@ -215,8 +205,6 @@ namespace Durin
 		FGPUCullingTimingQuerySink, GGPUCullingTimingQuerySink)
 	DURIN_DEFINE_SINK_GETTER(GetDeferredDirectionalTimingQuerySink,
 		FDeferredDirectionalTimingQuerySink, GDeferredDirectionalTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetRetainedOpaqueTimingQuerySink,
-		FRetainedOpaqueTimingQuerySink, GRetainedOpaqueTimingQuerySink)
 	DURIN_DEFINE_SINK_GETTER(GetVolumetricCloudTimingQuerySink,
 		FVolumetricCloudTimingQuerySink, GVolumetricCloudTimingQuerySink)
 	DURIN_DEFINE_SINK_GETTER(GetSortedTranslucencyTimingQuerySink,

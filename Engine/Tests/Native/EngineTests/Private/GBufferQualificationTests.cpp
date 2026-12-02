@@ -57,8 +57,6 @@ namespace
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GGPUCullingTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GDeferredTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>*
-		GRetainedOpaqueTimingQueries = nullptr;
-	std::vector<Durin::FGPUTimingQueryRHIRef>*
 		GVolumetricCloudTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>*
 		GSortedTranslucencyTimingQueries = nullptr;
@@ -243,13 +241,6 @@ namespace
 	{
 		if (GDeferredTimingQueries != nullptr)
 			GDeferredTimingQueries->push_back(Query);
-	}
-
-	auto CaptureRetainedOpaqueTiming(
-		const Durin::FGPUTimingQueryRHIRef& Query) -> void
-	{
-		if (GRetainedOpaqueTimingQueries != nullptr)
-			GRetainedOpaqueTimingQueries->push_back(Query);
 	}
 
 	auto CaptureVolumetricCloudTiming(
@@ -1327,7 +1318,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionGBufferQueries;
 	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionSceneQueries;
 	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionDeferredQueries;
-	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionRetainedOpaqueQueries;
 	std::vector<Durin::FGPUTimingQueryRHIRef> ProductionVolumetricCloudQueries;
 	std::vector<Durin::FGPUTimingQueryRHIRef>
 		ProductionSortedTranslucencyQueries;
@@ -1338,9 +1328,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::vector<uint64> ProductionSceneDurations;
 	std::vector<uint64> ProductionDeferredDurations;
 	std::vector<uint64> ProductionDeferredWithoutAODurations;
-	std::vector<uint64> ProductionRetainedOpaqueDurations;
 	std::vector<uint64> ProductionSortedTranslucencyDurations;
-	std::vector<uint64> ProductionRetainedDurations;
 	std::vector<uint64> ProductionPostProcessDurations;
 	std::vector<uint64> ProductionShadowDurations;
 	std::vector<uint64> ProductionComputeContactDurations;
@@ -1489,8 +1477,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 								 &ProductionSceneDurations,
 								 &ProductionDeferredQueries,
 								 &ProductionDeferredDurations,
-								 &ProductionRetainedOpaqueQueries,
-								 &ProductionRetainedOpaqueDurations,
 								 &ProductionVolumetricCloudQueries,
 								 &ProductionSortedTranslucencyQueries,
 								 &ProductionSortedTranslucencyDurations,
@@ -1501,7 +1487,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		GGBufferTimingQueries = &ProductionGBufferQueries;
 		GSceneTimingQueries = &ProductionSceneQueries;
 		GDeferredTimingQueries = &ProductionDeferredQueries;
-		GRetainedOpaqueTimingQueries = &ProductionRetainedOpaqueQueries;
 		GVolumetricCloudTimingQueries = &ProductionVolumetricCloudQueries;
 		GSortedTranslucencyTimingQueries =
 			&ProductionSortedTranslucencyQueries;
@@ -1510,7 +1495,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::SetGBufferTimingQuerySink(CaptureGBufferTiming);
 		Durin::SetSceneColorTimingQuerySink(CaptureSceneTiming);
 		Durin::SetDeferredDirectionalTimingQuerySink(CaptureDeferredTiming);
-		Durin::SetRetainedOpaqueTimingQuerySink(CaptureRetainedOpaqueTiming);
 		Durin::SetVolumetricCloudTimingQuerySink(CaptureVolumetricCloudTiming);
 		Durin::SetSortedTranslucencyTimingQuerySink(
 			CaptureSortedTranslucencyTiming);
@@ -1521,7 +1505,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::SetPostProcessTimingQuerySink(nullptr);
 		Durin::SetSortedTranslucencyTimingQuerySink(nullptr);
 		Durin::SetVolumetricCloudTimingQuerySink(nullptr);
-		Durin::SetRetainedOpaqueTimingQuerySink(nullptr);
 		Durin::SetDeferredDirectionalTimingQuerySink(nullptr);
 		Durin::SetSceneColorTimingQuerySink(nullptr);
 		Durin::SetGBufferTimingQuerySink(nullptr);
@@ -1529,7 +1512,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		GPostProcessTimingQueries = nullptr;
 		GSortedTranslucencyTimingQueries = nullptr;
 		GVolumetricCloudTimingQueries = nullptr;
-		GRetainedOpaqueTimingQueries = nullptr;
 		GDeferredTimingQueries = nullptr;
 		GSceneTimingQueries = nullptr;
 		GGBufferTimingQueries = nullptr;
@@ -1541,10 +1523,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			WarmupFrames, MeasuredFrames);
 		CollectProductionDurations(
 			ProductionDeferredQueries, ProductionDeferredDurations,
-			WarmupFrames, MeasuredFrames);
-		CollectProductionDurations(
-			ProductionRetainedOpaqueQueries,
-			ProductionRetainedOpaqueDurations,
 			WarmupFrames, MeasuredFrames);
 		// This fixture has no cloud proxy; the disabled route emits no timing query.
 		EXPECT_TRUE(ProductionVolumetricCloudQueries.empty());
@@ -1712,7 +1690,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	ASSERT_EQ(
 		ProductionDeferredDurations.size(), MeasuredFrames);
 	ASSERT_EQ(ProductionDeferredWithoutAODurations.size(), MeasuredFrames);
-	ASSERT_EQ(ProductionRetainedOpaqueDurations.size(), MeasuredFrames);
 	ASSERT_EQ(ProductionSortedTranslucencyDurations.size(), MeasuredFrames);
 	ASSERT_EQ(
 		ProductionPostProcessDurations.size(), MeasuredFrames);
@@ -1725,12 +1702,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	ASSERT_EQ(ProductionFragmentContactDurations.size(), MeasuredFrames);
 	ASSERT_EQ(ConstrainedComputeContactDurations.size(), MeasuredFrames);
 	ASSERT_EQ(ConstrainedFragmentContactDurations.size(), MeasuredFrames);
-	ProductionRetainedDurations.reserve(MeasuredFrames);
 	for (size_t Index = 0; Index < MeasuredFrames; ++Index)
 	{
-		ProductionRetainedDurations.push_back(
-			ProductionRetainedOpaqueDurations[Index]
-			+ ProductionSortedTranslucencyDurations[Index]);
 		ProductionTotalDurations.push_back(
 			ProductionShadowDurations[Index]
 			+ ProductionGBufferDurations[Index]
@@ -1742,9 +1715,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::ranges::sort(ProductionSceneDurations);
 	std::ranges::sort(ProductionDeferredDurations);
 	std::ranges::sort(ProductionDeferredWithoutAODurations);
-	std::ranges::sort(ProductionRetainedOpaqueDurations);
 	std::ranges::sort(ProductionSortedTranslucencyDurations);
-	std::ranges::sort(ProductionRetainedDurations);
 	std::ranges::sort(ProductionPostProcessDurations);
 	std::ranges::sort(ProductionShadowDurations);
 	std::ranges::sort(ProductionTotalDurations);
@@ -1762,11 +1733,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Median(ProductionDeferredWithoutAODurations);
 	const uint64 ProductionAmbientOcclusionCompositionIncrement =
 		ProductionDeferredMedian > ProductionDeferredWithoutAOMedian ? ProductionDeferredMedian - ProductionDeferredWithoutAOMedian : 0u;
-	const uint64 ProductionRetainedOpaqueMedian =
-		Median(ProductionRetainedOpaqueDurations);
 	const uint64 ProductionSortedTranslucencyMedian =
 		Median(ProductionSortedTranslucencyDurations);
-	const uint64 ProductionRetainedMedian = Median(ProductionRetainedDurations);
+	const uint64 ProductionRetainedMedian = ProductionSortedTranslucencyMedian;
 	// Both intervals are nested in the scene interval. Their independently
 	// sampled medians are each bounded by the parent median, but their sum is
 	// not: median is not distributive across correlated samples.
@@ -1795,12 +1764,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Percentile95(ProductionSceneDurations);
 	const uint64 ProductionDeferredP95 =
 		Percentile95(ProductionDeferredDurations);
-	const uint64 ProductionRetainedOpaqueP95 =
-		Percentile95(ProductionRetainedOpaqueDurations);
 	const uint64 ProductionSortedTranslucencyP95 =
 		Percentile95(ProductionSortedTranslucencyDurations);
 	const uint64 ProductionRetainedP95 =
-		Percentile95(ProductionRetainedDurations);
+		ProductionSortedTranslucencyP95;
 	const uint64 ProductionPostProcessP95 =
 		Percentile95(ProductionPostProcessDurations);
 	const uint64 ProductionShadowP95 =
@@ -1848,7 +1815,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_LE(HalfGTAOFeatureMedian * 100u, FullGTAOFeatureMedian * 65u);
 	EXPECT_GT(ProductionGBufferMedian, 0u);
 	EXPECT_GT(ProductionDeferredMedian, 0u);
-	EXPECT_GT(ProductionRetainedOpaqueMedian, 0u);
 	EXPECT_GT(ProductionSortedTranslucencyMedian, 0u);
 	EXPECT_GT(ProductionRetainedMedian, 0u);
 	EXPECT_GT(ProductionPostProcessMedian, 0u);
@@ -1886,8 +1852,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::FPostProcessRenderer::MaximumRetainedSceneTargetBytes
 		+ Durin::FGBufferRenderer::MaximumRetainedBytes
 		+ Durin::FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes;
-	EXPECT_EQ(ProductionActiveBytes, 69'984'000u);
-	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 120'315'648u);
+	EXPECT_EQ(ProductionActiveBytes, 61'689'600u);
+	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 112'021'248u);
 	EXPECT_EQ(ProductionRetainedCeiling, 256u * 1024u * 1024u);
 	EXPECT_EQ(ProductionRouteTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 	EXPECT_EQ(
@@ -1931,9 +1897,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			  << ProductionDeferredWithoutAOMedian
 			  << ",ao_composition_increment_median_ns="
 			  << ProductionAmbientOcclusionCompositionIncrement
-			  << ",retained_opaque_median_ns="
-			  << ProductionRetainedOpaqueMedian
-			  << ",retained_opaque_p95_ns=" << ProductionRetainedOpaqueP95
 			  << ",volumetric_cloud_enabled_views="
 			  << ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudEnabledViews
 			  << ",sorted_translucency_median_ns="
@@ -2009,7 +1972,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	Durin::FlushRenderingCommands();
 	EXPECT_EQ(GLastTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
 	EXPECT_EQ(GLastTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
-	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 1u);
+	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 2u);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSplineMeshSuccessfulDraws, 1u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 1u);
@@ -2114,7 +2077,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	);
 	Durin::FlushRenderingCommands();
 	EXPECT_EQ(GLastTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSuccessfulDraws, 2u);
+	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSuccessfulDraws, 3u);
 
 	Durin::FSceneTestOwner GPUCullingSceneOwner;
 	Durin::FScene& GPUCullingScene = *GPUCullingSceneOwner;

@@ -15,7 +15,7 @@ migration fallback remains.
 The complete frame schedule is owned by
 [Renderer Frame Preparation](../Pipeline/RendererFramePreparation.md#render-graph-frame-schedule).
 Deferred lighting consumes completed GBuffer/D32 and optional visibility/AO
-results before retained forward surfaces, cloud composition, and translucency.
+results before cloud composition and sorted translucency.
 
 `FDeferredDirectionalLightingRenderer` owns shader/pipeline payloads. The
 isolated diagnostic branch declares an `RGBA16_FLOAT` graph target, finishes
@@ -31,19 +31,14 @@ seed binding, and RDG declares no read/write feedback. Isolated diagnostics read
 the pre-lighting seed and compose Emissive once into their separate output.
 
 Production writes only load-preserving `RGBA16_FLOAT` Scene Color; it does not
-allocate or copy the isolated deferred target. Static/Spline caches separate
-retained-forward pipeline variants against the load-preserving render
-pass ABI, and SkyBox owns a bootstrap-layout pipeline variant for the same
-reason. This keeps Vulkan render-pass dependencies compatible while
-preserving Scene Color and GBuffer depth. Retained draws finish depth in the
-ordinary writable state expected by contact and the next view.
+allocate or copy the isolated deferred target. SkyBox uses the bootstrap render-target layout to preserve Scene Color and GBuffer depth.
 
 `FSceneRenderer::Render` owns production graph ordering. Solid Lit views require
 deferred opaque ownership; Unlit, wireframe, and explicitly named special modes
 select special-forward work in the same graph. Resource failure never changes
 the view mode or lighting owner.
 
-Missing GBuffer, lighting, or retained-forward resources report
+Missing GBuffer or lighting resources report
 `RendererResourcesUnavailable` and never expose partial HDR. Enabled and
 unavailable counters diagnose production deferred outcomes. Main, auxiliary,
 preview, thumbnail, Present, and offscreen views retain independent prepared
@@ -101,12 +96,11 @@ Production deferred lighting also consumes the optional
 [ground truth ambient occlusion](GroundTruthAmbientOcclusion.md) factor. It
 multiplies decoded material AO only at the environment-light input; a disabled
 or unavailable payload uses factor one and does not affect direct light,
-shadows, emissive, alpha, retained forward surfaces, or display mapping.
+shadows, emissive, alpha, translucent surfaces, or display mapping.
 
 Valid standard-lit pixels write scene-linear RGB and decoded effective opacity.
 Invalid flags, failed reconstruction, and background depth retain immutable
-`View.ClearColor`. Unlit and translucent surfaces remain excluded and continue
-through their established forward owners.
+`View.ClearColor`. In production the base pass preserves Unlit emissive output, and the sorted translucency pass composites translucent surfaces.
 
 ## Diagnostics and lifecycle
 
@@ -128,14 +122,13 @@ feature byte costs do not define independent cache quotas.
 An isolated deferred target costs 8 bytes per pixel, or `16,588,800` bytes at
 1920x1080. Production renders directly into Scene Color and allocates no
 isolated target. The qualification fixture's Scene Color/depth, GBuffer,
-half-resolution GTAO, and SDR output subtotal is `69,984,000` bytes, or
-`120,315,648` bytes with the directional-shadow array. These are named fixture
+half-resolution GTAO, and SDR output subtotal is `61,689,600` bytes, or
+`112,021,248` bytes with the directional-shadow array. These are named fixture
 subtotals, not a frame-wide allocation ceiling or a count of every optional
 cloud/contact/debug resource.
 
 [`GBufferQualificationTests`](../../../../Engine/Tests/Native/EngineTests/Private/GBufferQualificationTests.cpp)
-qualifies the mixed Static/Spline Lit fixture plus retained
-Unlit/translucent surfaces on NVIDIA GeForce
+qualifies the mixed Static/Spline Lit fixture plus base-pass Unlit and sorted translucent surfaces on NVIDIA GeForce
 RTX 3090, driver 591.86, Vulkan 1.4.325, validation enabled,
 `Win64-Debug-DurinEditor`, 1920x1080, 30 warm-up and 120 measured frames.
 The synchronized production intervals and quiet-GPU requirement follow

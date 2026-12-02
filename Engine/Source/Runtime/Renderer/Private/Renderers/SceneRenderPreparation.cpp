@@ -395,8 +395,6 @@ namespace Durin
 		const FSceneView& View = ViewInfo;
 		const auto& ReceiverMeshes = PreparedView.Receiver.StaticMeshes;
 		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
-		const bool bRequiresDeferredOpaque =
-			ViewInfo.Logical.Requirements.Deferred.bSceneColor;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
 		FStaticMeshSectionResourceContext SectionResources;
 		{
@@ -404,7 +402,7 @@ namespace Durin
 			if (ReceiverMeshes.HasResourceFailure()) Demand.Fail();
 			const FGeometryResolutionResult GeometryResolution =
 				Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
-					ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
+					ResolvedSceneResources.Receiver.StaticMeshes, &SectionResources);
 			GeometryBatch.Observe(bool(GeometryResolution));
 		}
 		Timings.Next("DirectionalShadowResources");
@@ -516,8 +514,6 @@ namespace Durin
 		Plan.AmbientOcclusion.Quality = View.Settings.AmbientOcclusion.Quality;
 		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
 		Plan.GBuffer.bEnabled = Qualification.bEnableGBuffer || Plan.bGBufferDebug || Plan.RequiresDeferredInputs();
-		if (Plan.GBuffer.bEnabled)
-			Plan.GBuffer.Layout = FStaticMeshRenderer::SelectGBufferLayout(PreparedView.Receiver.StaticMeshes);
 		Plan.ContactVisibility.bEnabled = bProductionDeferred
 			&& View.Settings.DirectionalShadow.bEnableContactShadows
 			&& PreparedView.DirectionalShadow

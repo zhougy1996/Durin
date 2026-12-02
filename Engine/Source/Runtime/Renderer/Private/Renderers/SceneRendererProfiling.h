@@ -20,7 +20,6 @@ namespace Durin
 		Forward,
 		HybridBootstrap,
 		ProductionDeferred,
-		RetainedForward,
 		SortedTranslucency,
 	};
 	enum class EGPUCullingFailure : uint8
@@ -132,8 +131,6 @@ namespace Durin
 		const FGPUTimingQueryRHIRef& Query);
 	using FDeferredDirectionalTimingQuerySink = void (*)(
 		const FGPUTimingQueryRHIRef& Query);
-	using FRetainedOpaqueTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
 	using FVolumetricCloudTimingQuerySink = void (*)(
 		const FGPUTimingQueryRHIRef& Query);
 	using FSortedTranslucencyTimingQuerySink = void (*)(
@@ -184,8 +181,6 @@ namespace Durin
 		FGPUCullingTimingQuerySink Sink) -> void;
 	RENDERER_API auto SetDeferredDirectionalTimingQuerySink(
 		FDeferredDirectionalTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetRetainedOpaqueTimingQuerySink(
-		FRetainedOpaqueTimingQuerySink Sink) -> void;
 	RENDERER_API auto SetVolumetricCloudTimingQuerySink(
 		FVolumetricCloudTimingQuerySink Sink) -> void;
 	RENDERER_API auto SetSortedTranslucencyTimingQuerySink(
@@ -225,7 +220,6 @@ namespace Durin
 	auto GetGPUCullingTimingQuerySink() -> FGPUCullingTimingQuerySink;
 	auto GetDeferredDirectionalTimingQuerySink()
 		-> FDeferredDirectionalTimingQuerySink;
-	auto GetRetainedOpaqueTimingQuerySink() -> FRetainedOpaqueTimingQuerySink;
 	auto GetVolumetricCloudTimingQuerySink() -> FVolumetricCloudTimingQuerySink;
 	auto GetSortedTranslucencyTimingQuerySink()
 		-> FSortedTranslucencyTimingQuerySink;

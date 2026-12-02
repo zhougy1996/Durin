@@ -208,7 +208,7 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeGraphHybridRetainedForward() -> FRHIRenderTargetLayout
+	auto MakeGraphSceneColorDepthLoad() -> FRHIRenderTargetLayout
 	{
 		auto Layout = MakeGraphHybridDeferredOutput();
 		Layout.bHasDepthStencil = true;
@@ -219,20 +219,15 @@ namespace Durin::RenderTargetLayouts
 
 	auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout
 	{
-		auto Layout = MakeGraphHybridRetainedForward();
+		auto Layout = MakeGraphSceneColorDepthLoad();
 		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
 			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		return Layout;
 	}
 
-	auto MakeGraphSortedTranslucency() -> FRHIRenderTargetLayout
-	{
-		return MakeGraphHybridRetainedForward();
-	}
-
 	auto MakeGraphSingleLayerWater() -> FRHIRenderTargetLayout
 	{
-		auto Layout = MakeGraphHybridRetainedForward();
+		auto Layout = MakeGraphSceneColorDepthLoad();
 		Layout.NumColorRenderTargets = 3;
 		for (uint32 Index = 1; Index < Layout.NumColorRenderTargets; ++Index)
 			Layout.ColorAttachments[Index].RenderTarget = MakeRDGAttachmentLayout(
@@ -242,7 +237,7 @@ namespace Durin::RenderTargetLayouts
 
 	auto MakeGraphSingleLayerWaterDepth() -> FRHIRenderTargetLayout
 	{
-		auto Layout = MakeGraphHybridRetainedForward();
+		auto Layout = MakeGraphSceneColorDepthLoad();
 		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
 			EPixelFormat::R8_UNORM, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		return Layout;

@@ -8,13 +8,13 @@ Last reviewed: 2026-11-23
 
 ## Scope and Ownership
 
-The minimal GBuffer represents eligible lit opaque and masked StaticMesh and
-SplineMesh draws. Unlit, translucent, special forward, sky,
+The minimal GBuffer represents eligible opaque and masked StaticMesh and
+SplineMesh draws. Unlit writes emissive SceneColor and depth with zero lighting flags. The pass owns depth writes for all admitted opaque and masked surfaces, including assets authored with disabled depth writes. A vertex factory must support GBuffer for these draws. Translucent, special forward, sky,
 and editor-assistance surfaces do not publish records. Masked rejection occurs
 before any attachment write.
 
 Production solid Lit views always execute this pass, and it is the
-sole depth/material owner for eligible Lit opaque/masked records. Explicit A/B
+sole depth/material owner for eligible opaque/masked records. Explicit A/B
 tests may still request the isolated qualification route with the Renderer-private
 `FScopedRendererQualificationPolicy`; the graph executor snapshots that policy
 once and the isolated capture does not replace the selected product result.
@@ -24,13 +24,13 @@ fallback or a second production renderer.
 
 `FSceneViewRenderOptions::bEnableGPUCulling` is a separate, default-disabled
 diagnostic opt-in. It affects compatible opaque and masked StaticMesh records
-in this pass. Spline, translucent, shadow, hit-proxy, retained-forward and
+in this pass. Spline, translucent, shadow, hit-proxy and
 editor-assistance geometry use their direct routes.
 
 ## Single Layer Water
 
 Single Layer Water uses separately prepared opaque or masked StaticMesh draws.
-After opaque lighting, retained opaque and sky rendering, and applicable cloud
+After sky rendering, opaque lighting, and applicable cloud
 composition, the graph snapshots linear HDR color and device depth. Water
 depth and coverage select the nearest fragment using the active depth
 convention. Shading uses the same displacement and mask, tests equal depth
@@ -112,7 +112,7 @@ and the existing `RGBA16_FLOAT` SceneColor, seeded with Emissive RGB and alpha o
 The three GBuffer attachments clear to zero; SceneColor clears to the view clear color. Bit 0 of the decoded flags is `StandardLit`;
 baseline records use `1`. Low model bits `2` identify ClearCoat; authored
 Specular adds bit 7, giving `130` for ClearCoat. Bit 7 identifies authored nondefault or dynamic
-Specular; these DefaultLit records use `129`. Zero is background or invalid.
+Specular; these DefaultLit records use `129`. Zero denotes a pixel without a deferred lighting receiver, including Unlit geometry and the cleared background.
 Bits 2..6 remain zero. Without bit 7, Specular decodes as exactly 0.5,
 avoiding midpoint UNorm8 bias in baseline lighting. Authored Specular has error
 <=1/510 and dielectric F0 error <=0.08/510. This compatibility flag is a Durin
@@ -260,12 +260,10 @@ lists the current production budgets. Main, auxiliary, preview, thumbnail,
 Present, offscreen, resize, alternating-extent, reload, device-invalidation,
 and shutdown coverage must remain qualified as consumers are added.
 
-Hybrid production qualification records GBuffer, Scene, deferred lighting,
-retained opaque/masked, volumetric-cloud, sorted-translucency, post-process,
-and shadow intervals from the same 30-warm-up plus 120-measured frames. Scene
-is the strict-LIFO outer interval around its deferred and three retained scene
-subpasses; the aggregate is formed per frame as shadow + GBuffer + Scene +
-post-process before statistics are calculated. Hard p95
+Hybrid production qualification measures 120 frames after 30 warm-up frames.
+The fixture routes its opaque and masked geometry through GBuffer. Sorted translucency is timed
+separately. The total for each frame is shadow + GBuffer + Scene + post-process.
+Hard p95
 budgets belong to this synchronized production route. Isolated GTAO and contact
 route sweeps publish absolute timing characterization and retain their explicit
 relative checks; independently scheduled validation batches do not gate

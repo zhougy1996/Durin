@@ -587,7 +587,7 @@ and final store remain native operations; internal attachment ordering is captur
 as `RasterOrdered`, excluded from executable barrier counts. Failure closes the
 native raster boundary before closing its GPU submission.
 
-Forward, hybrid bootstrap, retained forward and sorted translucency use this
+Forward, hybrid bootstrap and sorted translucency use this
 entry point. Production deferred still uses an ordinary graph attachment with a
 callback-owned boundary.
 Sampled depth is a separate declared read in the production lighting callback;

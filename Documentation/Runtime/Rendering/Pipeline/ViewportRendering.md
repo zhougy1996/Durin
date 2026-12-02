@@ -411,7 +411,7 @@ that exact invocation; the value therefore includes SkyBox, shadow, scene,
 post-process, and editor-assistance graphics passes, but not ImGui or compute
 dispatches. Mesh and shadow breakdown `DrawCalls` also count emitted native
 submissions, rather than successful logical sources: 64 sources merged into one
-command report one draw. Receiver counts already include GBuffer, retained/forward
+command report one draw. Receiver counts already include GBuffer, forward
 and sorted translucency and must not be added a second time. Shadow counts sum
 native submissions across cascades. Successful source counts remain separate
 Renderer diagnostics. Requesting a statistics output or installing a telemetry

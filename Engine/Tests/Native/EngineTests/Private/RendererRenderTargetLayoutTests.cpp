@@ -18,7 +18,7 @@ namespace Durin
 	{
 		for (const auto& Layout : {MakeGraphSceneTargets(), MakeGraphGBufferTargets(),
 			MakeGraphHybridSceneBootstrap(), MakeGraphHybridDeferredOutput(),
-			MakeGraphHybridRetainedForward(), MakeGraphSortedTranslucency()})
+			MakeGraphSceneColorDepthLoad()})
 		{
 			ASSERT_TRUE(Layout.IsValid());
 			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
@@ -531,11 +531,9 @@ namespace Durin
 	{
 		const FRHIRenderTargetLayout Bootstrap = MakeGraphHybridSceneBootstrap();
 		const FRHIRenderTargetLayout Deferred = MakeGraphHybridDeferredOutput();
-		const FRHIRenderTargetLayout Retained = MakeGraphHybridRetainedForward();
-		const FRHIRenderTargetLayout Translucency = MakeGraphSortedTranslucency();
+		const FRHIRenderTargetLayout Translucency = MakeGraphSceneColorDepthLoad();
 		ASSERT_TRUE(Bootstrap.IsValid());
 		ASSERT_TRUE(Deferred.IsValid());
-		ASSERT_TRUE(Retained.IsValid());
 		ASSERT_TRUE(Translucency.IsValid());
 		EXPECT_EQ(Bootstrap.NumColorRenderTargets, 1u);
 		EXPECT_EQ(Bootstrap.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
@@ -545,12 +543,10 @@ namespace Durin
 		EXPECT_EQ(Deferred.NumColorRenderTargets, 1u);
 		EXPECT_FALSE(Deferred.bHasDepthStencil);
 		EXPECT_EQ(Deferred.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_TRUE(Retained.bHasDepthStencil);
-		EXPECT_EQ(Retained.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_EQ(Retained.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
-		EXPECT_EQ(Retained.DepthStencilAttachment.FinalAccess, ERHIAccess::DepthStencilReadWrite);
-		EXPECT_EQ(Retained.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
+		EXPECT_TRUE(Translucency.bHasDepthStencil);
+		EXPECT_EQ(Translucency.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 		EXPECT_EQ(Translucency.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
+		EXPECT_EQ(Translucency.DepthStencilAttachment.FinalAccess, ERHIAccess::DepthStencilReadWrite);
 		EXPECT_EQ(Translucency.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
 	}
 

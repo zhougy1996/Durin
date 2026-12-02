@@ -107,7 +107,7 @@ namespace Durin
 			if (View.Features.GBuffer.bEnabled)
 			{
 				if (bFamilyOutput) Graph.SetNameScope({});
-				Bindings = AcquireGBufferTextures(Graph, SceneTextures, View.Features.GBuffer.Layout);
+				Bindings = AcquireGBufferTextures(Graph, SceneTextures, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
 			}
 			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddBasePasses(Graph, View, Bindings);

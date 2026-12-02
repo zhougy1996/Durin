@@ -101,7 +101,7 @@ statistics. Worker task prerequisites gate recording. The rendering thread can s
 render-local tasks while joining recorders. The set joins
 recording before insertion and merges observations in draw order, so prepared scene data may be
 borrowed until the call returns. Failed recording tasks insert no partial group.
-GBuffer, opaque/masked forward and retained-forward paths use this mechanism;
+GBuffer and opaque/masked forward paths use this mechanism;
 sorted translucency retains serial ordered submission. Native RHI translation
 and submission retain the existing executor policy.
 `DURIN_MESH_DRAW_RECORDING=serial|parallel|auto` selects the diagnostic recording

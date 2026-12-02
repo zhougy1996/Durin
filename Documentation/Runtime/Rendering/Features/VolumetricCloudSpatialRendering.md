@@ -46,9 +46,7 @@ Scene Color and cloud target and implements the exact contract:
 `Scene.rgb = Cloud.rgb + Cloud.a * Scene.rgb`
 
 Scene alpha is preserved, and the cloud identity value preserves pixels outside
-the fitted viewport. The hybrid retained-forward phase therefore has
-three explicit boundaries: retained opaque/masked, cloud render/composite, and
-sorted translucency. Unlit and wireframe views retain the existing no-cloud
+the fitted viewport. Unlit and wireframe views retain the existing no-cloud
 special-forward path. Post-process, editor assistance, offscreen output, and
 Present remain downstream.
 

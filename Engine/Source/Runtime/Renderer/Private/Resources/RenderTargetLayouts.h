@@ -47,8 +47,7 @@ namespace Durin::RenderTargetLayouts
 	RENDERER_API auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridDeferredOutput() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeGraphHybridRetainedForward() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeGraphSortedTranslucency() -> FRHIRenderTargetLayout;
+	RENDERER_API auto MakeGraphSceneColorDepthLoad() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWater() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWaterDepth() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeEditorAssistanceOutput(EViewportOutput Output,

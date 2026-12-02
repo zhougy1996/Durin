@@ -580,15 +580,15 @@ namespace Durin
 		// Shadow recording declares three layer passes and one typed consumer.
 		// Three visible Base Scene stages replace the callback plus its old
 		// production-binding preparation pass: one net pass and one net edge.
-		const std::array<uint32, 6> ExpectedPasses{11, 11, 14, 14, 14, 14};
-		const std::array<uint32, 6> ExpectedDependencies{23, 23, 32, 32, 32, 32};
+		const std::array<uint32, 6> ExpectedPasses{10, 10, 13, 13, 13, 13};
+		const std::array<uint32, 6> ExpectedDependencies{19, 19, 30, 30, 30, 30};
 		// RDG also emits entry handoffs for discarded render-pass attachments and
 		// same-state writes; render-pass-owned final transitions do not replace them.
 		// Logical handoffs preserve each of the three directional-shadow layers.
 		// Former native-pass transitions now appear as graph barriers. Fragment
 		// cloud visibility also needs two explicit depth handoffs around raster work.
 		// RDG transitions the three GBuffer records and scene depth from base-pass writes to sampling.
-		const std::array<uint32, 6> ExpectedTextureTransitions{27, 27, 44, 32, 44, 32};
+		const std::array<uint32, 6> ExpectedTextureTransitions{25, 25, 42, 29, 42, 29};
 		for (size_t Index = 0; Index < GSceneCloudGraphCaptures.size(); ++Index)
 		{
 			const auto& Statistics = GSceneCloudGraphCaptures[Index].Statistics;
@@ -599,7 +599,8 @@ namespace Durin
 			EXPECT_FALSE(std::ranges::any_of(Capture.Passes, [](const auto& Pass) {
 				return Pass.Name == "Scene.DeferredDirectionalLighting";
 			}));
-			for (const auto Name : {"Scene.HybridBootstrap", "Scene.ProductionDeferred", "Scene.RetainedForward", "Scene.Color"})
+			EXPECT_EQ(std::ranges::find(Capture.Passes, "Scene.RetainedForward", &FRDGPassCapture::Name), Capture.Passes.end());
+			for (const auto Name : {"Scene.HybridBootstrap", "Scene.ProductionDeferred", "Scene.Color"})
 			{
 				const auto Pass = std::ranges::find(Capture.Passes, Name, &FRDGPassCapture::Name);
 				ASSERT_NE(Pass, Capture.Passes.end()) << Name;
@@ -739,7 +740,7 @@ namespace Durin
 		RenderOffscreen(false, false);
 		ASSERT_EQ(GSceneCloudGraphCaptures.size(), 7u);
 		const auto& WithoutAO = GSceneCloudGraphCaptures.back();
-		EXPECT_EQ(WithoutAO.Statistics.DeclaredPasses, 13u);
+		EXPECT_EQ(WithoutAO.Statistics.DeclaredPasses, 12u);
 		EXPECT_FALSE(std::ranges::any_of(WithoutAO.Passes, [](const auto& Pass) {
 			return Pass.Name == "Scene.AmbientOcclusion";
 		}));
@@ -1177,6 +1178,7 @@ namespace Durin
 		RenderOffscreen(false);
 		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
 		EXPECT_TRUE(HasPass("Scene.ProductionDeferred"));
+		EXPECT_FALSE(HasPass("Scene.RetainedForward"));
 		EXPECT_EQ(GSceneCloudTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
 		EXPECT_GT(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 0u);
 		EXPECT_GT(GSceneCloudTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
@@ -1468,7 +1470,7 @@ namespace Durin
 		// Each injected raster failure executes the real authored route and must
 		// survive later cloud/sorted stages without becoming a successful publication.
 		for (const auto Failure : {ESceneRasterFailure::HybridBootstrap, ESceneRasterFailure::ProductionDeferred,
-			ESceneRasterFailure::RetainedForward, ESceneRasterFailure::SortedTranslucency})
+			ESceneRasterFailure::SortedTranslucency})
 			RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Lit, Failure);
 		RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit, ESceneRasterFailure::Forward);
 

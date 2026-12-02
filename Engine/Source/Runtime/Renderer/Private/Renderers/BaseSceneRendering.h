@@ -52,7 +52,6 @@ namespace Durin
 	struct FBaseScenePassParameters final
 	{
 		std::optional<TRDGValueRead<FGBufferPassResult>> GBufferCompletion;
-		std::optional<TRDGValueRead<FSceneColorPassResult>> Predecessor;
 		TRDGValueWrite<FSceneColorPassResult> Completion;
 		FBaseScenePassResources Resources;
 
@@ -100,7 +99,6 @@ namespace Durin
 	inline constexpr std::string_view BaseScenePassName = "Scene.Forward";
 	inline constexpr std::string_view HybridBootstrapPassName = "Scene.HybridBootstrap";
 	inline constexpr std::string_view ProductionDeferredPassName = "Scene.ProductionDeferred";
-	inline constexpr std::string_view RetainedForwardPassName = "Scene.RetainedForward";
 	auto AddBaseScenePasses(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs)
 		-> FSceneColorGraphOutput;
 } // namespace Durin

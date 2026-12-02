@@ -15,20 +15,17 @@ struct GeometryPassFragmentOutput
 GeometryPassFragmentOutput GeometryFragmentMain(
     VSOutput input, bool isFrontFace : SV_IsFrontFace)
 {
-#if DURIN_MATERIAL_SHADING_MODEL == 1
-    discard;
-    GeometryPassFragmentOutput empty = (GeometryPassFragmentOutput)0;
-    return empty;
-#else
     FMaterialSurface s = EvaluateGeneratedMaterial(input);
-    FResolvedGeneratedSurfaceShading shading =
-        ResolveGeneratedSurfaceShading(input, s, isFrontFace);
 #if DURIN_MATERIAL_BLEND_MODE == 1
     if (RejectMaterialMask(s.opacityMask, asfloat(uint(
             DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS))))
         discard;
 #endif
-    GeometryPassFragmentOutput o;
+    GeometryPassFragmentOutput o = (GeometryPassFragmentOutput)0;
+    o.sceneColor = float4(s.emissive, 1.0);
+#if DURIN_MATERIAL_SHADING_MODEL != 1
+    FResolvedGeneratedSurfaceShading shading =
+        ResolveGeneratedSurfaceShading(input, s, isFrontFace);
     o.material = float4(s.baseColor, s.ambientOcclusion);
     o.normals = float4(
         EncodeOctahedralNormal(shading.normalFrame.shadingNormal),
@@ -38,11 +35,10 @@ GeometryPassFragmentOutput GeometryFragmentMain(
     o.modelData = float4(s.clearCoat, s.clearCoatRoughness, 0.0, 0.0);
     o.surface.a = 2.0 / 255.0;
 #endif
-    o.sceneColor = float4(s.emissive, 1.0);
 #if DURIN_MATERIAL_AUTHORED_SPECULAR
     o.surface.a += 128.0 / 255.0;
 #endif
-    return o;
 #endif
+    return o;
 }
 #endif

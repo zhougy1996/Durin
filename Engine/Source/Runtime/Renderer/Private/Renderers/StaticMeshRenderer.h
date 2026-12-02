@@ -12,9 +12,7 @@
 namespace Durin
 {
 	class FStaticMeshSectionResourceContext;
-	enum class EStaticMeshSectionResourcePolicy : uint8;
 	class FGBufferRenderer;
-	enum class EGBufferLayout : uint8;
 	class FInstanceCullingContext;
 	class FScene;
 	class FRendererResourceCoordinator;
@@ -40,9 +38,8 @@ namespace Durin
 	{
 	public:
 		auto SupportsPersistentDraws() const -> bool;
-		static auto SelectGBufferLayout(const FPreparedStaticMeshView& View) -> EGBufferLayout;
 		auto PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, EGBufferLayout Layout) -> bool;
+			FResolvedStaticMeshView& ResolvedView) -> bool;
 		FStaticMeshRenderer(
 			FRendererResourceCoordinator& InCoordinator,
 			RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials
@@ -59,12 +56,8 @@ namespace Durin
 
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			bool bPrepareLitOpaqueForward, FStaticMeshSectionResourceContext* ResourceContext = nullptr)
+			FStaticMeshSectionResourceContext* ResourceContext = nullptr)
 			-> FGeometryResolutionResult;
-		auto PrepareHybridRetainedResources_RenderThread(
-			const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView
-		) -> bool;
 		auto PrepareShadowResources_RenderThread(FRHICommandListImmediate& CommandList,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
 			FStaticMeshSectionResourceContext* ResourceContext = nullptr) -> FGeometryResolutionResult;
@@ -84,12 +77,6 @@ namespace Durin
 		auto ReleaseResources_RenderThread() -> void;
 
 		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
-		struct FCommandPreparation
-		{
-			bool bProductionDeferred = false;
-			bool bGBuffer = false;
-			bool bShadow = false;
-		};
 		struct FCommandPreparationResult
 		{
 			EUniformPreparation Uniforms;
@@ -97,10 +84,10 @@ namespace Durin
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
 		auto CheckDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FCommandPreparation& Options)
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved)
 			-> FCommandPreparationResult;
 		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FCommandPreparation& Options,
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
 			const FRHIUniformBufferRange& Lighting = {}, FRHIStorageBufferRange LocalLights = {})
 			-> FCommandPreparationResult;
 
@@ -112,13 +99,13 @@ namespace Durin
 			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache, const FCommandPreparation& Options) -> EUniformPreparation;
+			FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache) -> EUniformPreparation;
 
 		friend class FPrimitiveSceneInfo;
 		friend class RendererPrivate::FMeshPassProcessor;
 		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshPrimitive* Primitive,
 			const FPreparedStaticMeshDraw& Draw, FResolvedMeshDrawRecord& Record,
-			EStaticMeshSectionResourcePolicy Policy, FStaticMeshSectionResourceContext* ResourceContext) -> bool;
+			RendererPrivate::EMeshPipelinePass Pass, FStaticMeshSectionResourceContext* ResourceContext) -> bool;
 		auto EnsureMaterialSamplers_RenderThread(
 			const FMaterialRenderData& Material
 		) -> bool;

@@ -35,7 +35,6 @@ namespace Durin::RendererPrivate
 	enum class EMeshPipelinePass : uint8
 	{
 		Forward,
-		HybridRetainedForward,
 		SortedTranslucency,
 		ShadowDepth,
 		GBuffer,

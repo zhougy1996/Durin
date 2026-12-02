@@ -81,12 +81,8 @@ struct GeometryPassFragmentOutput
 GeometryPassFragmentOutput GeometryFragmentMain(VSOutput input,
     bool isFrontFace : SV_IsFrontFace)
 {
-    GeometryPassFragmentOutput output;
-    output.material = float4(1.0, 0.0, 1.0, 0.0);
-    float2 normal = EncodeOctahedralNormal(normalize(input.worldNormal) * (isFrontFace ? 1.0 : -1.0));
-    output.normals = float4(normal, normal);
-    output.surface = float4(0.5, 1.0, 1.0, 1.0 / 255.0);
-    output.emissive = float4(0.0);
+    GeometryPassFragmentOutput output = (GeometryPassFragmentOutput)0;
+    output.emissive = float4(1.0, 0.0, 1.0, 1.0);
     return output;
 }
 

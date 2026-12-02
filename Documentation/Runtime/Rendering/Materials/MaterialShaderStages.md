@@ -102,8 +102,7 @@ mount prefix bounds imports; the verified capture determines the available files
 After normalization and static selection, `AnalyzeMaterialEntries` records the
 demanded roots and ordered MIR node indices for each selected entry. Both
 compilation requirements and Slang emission consume this analysis.
-Forward/GBuffer request applicable surface attributes. Unlit GBuffer has no
-surface evaluation. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
+Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
 compact resource indices, collection IDs, interpolator semantics, WPO/mask flags

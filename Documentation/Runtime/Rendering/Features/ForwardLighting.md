@@ -13,21 +13,14 @@ retain the behavior documented below.
 
 ## Production surface ownership
 
-The production hybrid renderer evaluates Lit opaque/masked StaticMesh and
-SplineMesh records after the GBuffer. Forward owns
-only Unlit opaque/masked surfaces, the globally sorted translucent list,
-wireframe or another explicitly named special mode, and SkyBox bootstrap.
-Dedicated retained-forward pipeline
-variants load existing HDR Scene Color and GBuffer depth;
-they never clear or display-map those attachments. No product caller silently
-falls back to generic Lit opaque forward rendering.
+Solid Lit views render regular opaque and masked geometry in the base pass. Deferred lighting consumes lit records and preserves Unlit emissive output. Sky, Single Layer Water and sorted translucency use dedicated passes. Wireframe and Unlit view modes select forward rendering.
 
 [Renderer Frame Preparation](../Pipeline/RendererFramePreparation.md) owns the shared scene
 pipeline and ordering. Special-forward work is selected by the immutable view
 mode; resource failure never selects another lighting owner.
 
 The fixed lighting ABI and the shared helpers below remain common to deferred
-Lit evaluation and retained forward translucency. The admitted local
+Lit evaluation and forward translucency. The admitted local
 records therefore keep the same stable order, attenuation, BRDF, environment,
 emissive, and shadow semantics across the composition boundary. See
 [Deferred Directional Lighting](DeferredDirectionalLighting.md) for the

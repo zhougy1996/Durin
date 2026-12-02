@@ -297,7 +297,7 @@ namespace Durin
 		if (Candidates.empty()) return Result;
 		auto& CullingManager = Manager;
 		auto GPUCullingPlan = shared_from_this();
-		static constexpr std::array PassNames{"Forward", "HybridRetainedForward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
+		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Pass.Pass)]);
 		FRDGBufferHandle VisibleInstances, IndirectArguments;
 		const uint32 CandidateBytes = static_cast<uint32>(

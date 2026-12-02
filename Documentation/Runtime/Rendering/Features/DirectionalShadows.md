@@ -179,7 +179,7 @@ existing fullscreen fragment pass remains an independently owned same-feature
 fallback; if neither route is available, deferred lighting samples the white
 factor-one texture. Deferred lighting multiplies
 only the selected directional term after cascade attenuation by this factor;
-local lights, environment lighting, emissive output, retained-forward Unlit
+local lights, environment lighting, emissive output, Unlit
 and translucent surfaces, and already-shadowed contributions are unchanged.
 
 The pass is an opt-in detail trace rather than a default shadow tier. It

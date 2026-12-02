@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialRenderTypes.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "RenderResourceCreation.h"
 
 namespace Durin
@@ -10,13 +10,6 @@ namespace Durin
 	class FStaticMeshRenderer;
 	struct FMeshDrawDescription;
 	namespace RendererPrivate { struct FMeshPassPipeline; }
-
-	enum class EStaticMeshSectionResourcePolicy : uint8
-	{
-		SamplersOnly,
-		Forward,
-		Shadow
-	};
 
 	// Serial render-thread state for one resource-preparation invocation. Owners
 	// survive cache-slot replacement; view and instance bindings stay downstream.
@@ -32,7 +25,7 @@ namespace Durin
 		struct FKey
 		{
 			const FMeshDrawDescription* Description = nullptr;
-			EStaticMeshSectionResourcePolicy Policy = EStaticMeshSectionResourcePolicy::SamplersOnly;
+			RendererPrivate::EMeshPipelinePass Pass = RendererPrivate::EMeshPipelinePass::Forward;
 			auto operator==(const FKey&) const -> bool = default;
 		};
 		struct FKeyHash
@@ -40,7 +33,7 @@ namespace Durin
 			auto operator()(const FKey& Key) const -> size_t
 			{
 				const auto Hash = std::hash<const FMeshDrawDescription*>{}(Key.Description);
-				return Hash ^ (static_cast<size_t>(Key.Policy) + size_t{0x9e3779b9} + (Hash << 6) + (Hash >> 2));
+				return Hash ^ (static_cast<size_t>(Key.Pass) + size_t{0x9e3779b9} + (Hash << 6) + (Hash >> 2));
 			}
 		};
 		struct FEntry

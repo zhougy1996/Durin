@@ -1,4 +1,3 @@
-#include "Renderers/MeshPassRelevance.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Resources/RenderTargetLayouts.h"
@@ -36,7 +35,7 @@ namespace Durin
 	}
 
 	DURIN_DEFINE_METADATA(FBaseScenePassResources, DURIN_NESTED(InstanceCulling, FInstanceCullingDrawParams), MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)), DURIN_TEXTURE(DirectionalShadow), DURIN_TEXTURE(DefaultWhite), DURIN_TEXTURE(DefaultShadowArray), DURIN_TEXTURE(EnvironmentIrradiance), DURIN_TEXTURE(EnvironmentPrefiltered), DURIN_TEXTURE(EnvironmentBrdfLut), DURIN_TEXTURE(EnvironmentSky), MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneColorOutput)>("SceneColorOutput", offsetof(FParameters, SceneColorOutput)), MakeRDGDepthStencilAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneDepthOutput)>("SceneDepthOutput", offsetof(FParameters, SceneDepthOutput)));
-	DURIN_DEFINE_METADATA(FBaseScenePassParameters, DURIN_VALUE(GBufferCompletion, FGBufferPassResult), DURIN_VALUE(Predecessor, FSceneColorPassResult), DURIN_VALUE(Completion, FSceneColorPassResult), DURIN_NESTED(Resources, FBaseScenePassResources));
+	DURIN_DEFINE_METADATA(FBaseScenePassParameters, DURIN_VALUE(GBufferCompletion, FGBufferPassResult), DURIN_VALUE(Completion, FSceneColorPassResult), DURIN_NESTED(Resources, FBaseScenePassResources));
 	DURIN_DEFINE_METADATA(FProductionDeferredPassParameters, DURIN_NESTED(Inputs, FDeferredLightingInputParameters), DURIN_VALUE(Predecessor, FSceneColorPassResult), DURIN_VALUE(Completion, FSceneColorPassResult), MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneColorOutput)>("SceneColorOutput", offsetof(FParameters, SceneColorOutput)));
 #undef DURIN_DEFINE_METADATA
 #undef DURIN_NESTED
@@ -72,7 +71,6 @@ namespace Durin
 			FSceneRenderTelemetry& Telemetry;
 			FResolvedSceneResources& ResolvedSceneResources;
 			auto RenderBootstrap(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&) -> FSceneColorPassResult;
-			auto RenderRetained(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&) -> FSceneColorPassResult;
 			auto RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&, FRHITexture*) -> bool;
 		};
 	} // namespace
@@ -89,21 +87,18 @@ namespace Durin
 		FRHITexture* SkyTexture = RecordInputs.Environment ? RecordInputs.Environment->Texture.GetReference() : nullptr;
 		if (SkyTexture)
 			Sky = Graph.RegisterExternalTexture(RecordInputs.Environment->Texture, "Scene.Environment.Sky", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		const auto MakeGeometryParameters = [&](TRDGValueHandle<FSceneColorPassResult> Result, bool bClearColor, bool bClearDepth) {
+		const auto MakeGeometryParameters = [&](TRDGValueHandle<FSceneColorPassResult> Result, bool bClear) {
 			auto Parameters = Graph.AllocParameters<FBaseScenePassParameters>();
 			Parameters->Completion = {.Value = Result};
 			Parameters->Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
-			Parameters->Resources.SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClearColor ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-			Parameters->Resources.SceneDepthOutput = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClearDepth ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-			if (!bHybrid || !bClearColor)
-			{
-				Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
-				SceneTextureGroups::FPersistentTextureReads Reads;
-				Reads.Assign(Parameters->Resources.DirectionalShadow, Inputs.DirectionalShadow.Shadow, Inputs.DirectionalShadowRenderer.GetTexture_RenderThread());
-				Reads.Assign(Parameters->Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
-				Reads.Assign(Parameters->Resources.DefaultShadowArray, Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread());
-				Reads.AssignEnvironment(Parameters->Resources, Inputs.Environment);
-			}
+			Parameters->Resources.SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+			Parameters->Resources.SceneDepthOutput = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+			Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
+			SceneTextureGroups::FPersistentTextureReads Reads;
+			Reads.Assign(Parameters->Resources.DirectionalShadow, Inputs.DirectionalShadow.Shadow, Inputs.DirectionalShadowRenderer.GetTexture_RenderThread());
+			Reads.Assign(Parameters->Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
+			Reads.Assign(Parameters->Resources.DefaultShadowArray, Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread());
+			Reads.AssignEnvironment(Parameters->Resources, Inputs.Environment);
 			return Parameters;
 		};
 		FRDGRasterPassOptions Raster;
@@ -112,7 +107,7 @@ namespace Durin
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
 		if (!bHybrid)
 		{
-			auto Parameters = MakeGeometryParameters(Completion, !Inputs.bLoadSceneTextures, !Inputs.bLoadSceneTextures);
+			auto Parameters = MakeGeometryParameters(Completion, !Inputs.bLoadSceneTextures);
 			// Sky can alias a declared environment fallback; retain one range declaration.
 			SceneTextureGroups::AssignSkyRead(Parameters->Resources, Sky, SkyTexture);
 			(void)Graph.AddRasterPass(BaseScenePassName, std::move(Parameters), [Recorder, RecordInputs, Sky, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
@@ -128,9 +123,8 @@ namespace Durin
 		else
 		{
 			const auto Bootstrap = Graph.CreateValue<FSceneColorPassResult>("Scene.Base.BootstrapValue", "scene-color-result");
-			const auto Deferred = Graph.CreateValue<FSceneColorPassResult>("Scene.Base.DeferredValue", "scene-color-result");
 			auto Timing = std::make_shared<FBaseSceneTiming>();
-			auto Parameters = MakeGeometryParameters(Bootstrap, false, false);
+			auto Parameters = MakeGeometryParameters(Bootstrap, false);
 			Parameters->GBufferCompletion = Inputs.Deferred.Inputs.GBufferCompletion;
 			SceneTextureGroups::AssignSkyRead(Parameters->Resources, Sky, SkyTexture);
 			(void)Graph.AddRasterPass(HybridBootstrapPassName, std::move(Parameters), [Recorder, RecordInputs, Sky, Timing, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
@@ -152,38 +146,27 @@ namespace Durin
 			auto Lighting = Graph.AllocParameters<FProductionDeferredPassParameters>();
 			Lighting->Inputs = Inputs.Deferred.Inputs;
 			Lighting->Predecessor = {.Value = Bootstrap};
-			Lighting->Completion = {.Value = Deferred};
+			Lighting->Completion = {.Value = Completion};
 			Lighting->SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-			(void)Graph.AddPass(ProductionDeferredPassName, ERDGPassType::Graphics, std::move(Lighting), [Recorder, RecordInputs, Failure, Policy = Inputs.Deferred.Policy](FRHICommandListImmediate& Commands, const FProductionDeferredPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
+			(void)Graph.AddPass(ProductionDeferredPassName, ERDGPassType::Graphics, std::move(Lighting), [Recorder, RecordInputs, Failure, Timing, Policy = Inputs.Deferred.Policy](FRHICommandListImmediate& Commands, const FProductionDeferredPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 				auto& Result = Resolver.WriteValue(Pass.Completion);
 				Result = Resolver.ReadValue(Pass.Predecessor);
-				if (!Result.IsSuccess()) return;
-				const auto Physical = ResolveDeferredLightingParameters(Resolver, Pass.Inputs, Policy, RecordInputs.View, FSceneViewRenderOptions{}, Recorder.ResolvedSceneResources.Lighting.UniformBuffer);
-				FRHIRenderPassInfo Native;
-				const auto ColorBinding = MakeRDGNativeAttachmentBinding(Resolver.GetColorAttachment(Pass.SceneColorOutput));
-				Native.RenderTargetLayout.NumColorRenderTargets = 1;
-				Native.RenderTargetLayout.ColorAttachments[0].RenderTarget = ColorBinding.Layout;
-				ColorBinding.BindColor(Native, 0);
-				TScopedRendererGPUTimingQuery Timing(Commands, GetDeferredDirectionalTimingQuerySink());
-				const bool bRendered = Failure != ESceneRasterFailure::ProductionDeferred && Physical && Recorder.DeferredDirectionalLightingRenderer.RenderProduction_RenderThread(Commands, Native, *Physical);
-				Timing.Commit();
-				if (!bRendered)
-				{
-					++Recorder.Telemetry.View.Deferred.HybridDeferredUnavailableViews;
-					Result = {};
-				}
-			});
-			auto Retained = MakeGeometryParameters(Completion, false, false);
-			Retained->Predecessor = TRDGValueRead<FSceneColorPassResult>{Deferred};
-			(void)Graph.AddRasterPass(RetainedForwardPassName, std::move(Retained), [Recorder, RecordInputs, Timing, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
-				auto& Result = Resolver.WriteValue(Pass.Completion);
-				Result = *Resolver.ReadValue(Pass.Predecessor);
 				if (Result.IsSuccess())
 				{
-					TScopedRendererGPUTimingQuery RetainedTiming(Commands, GetRetainedOpaqueTimingQuerySink());
-					Result = Failure == ESceneRasterFailure::RetainedForward
-							? FSceneColorPassResult{} : Recorder.RenderRetained(Commands, RecordInputs);
-					RetainedTiming.Commit();
+					const auto Physical = ResolveDeferredLightingParameters(Resolver, Pass.Inputs, Policy, RecordInputs.View, FSceneViewRenderOptions{}, Recorder.ResolvedSceneResources.Lighting.UniformBuffer);
+					FRHIRenderPassInfo Native;
+					const auto ColorBinding = MakeRDGNativeAttachmentBinding(Resolver.GetColorAttachment(Pass.SceneColorOutput));
+					Native.RenderTargetLayout.NumColorRenderTargets = 1;
+					Native.RenderTargetLayout.ColorAttachments[0].RenderTarget = ColorBinding.Layout;
+					ColorBinding.BindColor(Native, 0);
+					TScopedRendererGPUTimingQuery LightingTiming(Commands, GetDeferredDirectionalTimingQuerySink());
+					const bool bRendered = Failure != ESceneRasterFailure::ProductionDeferred && Physical && Recorder.DeferredDirectionalLightingRenderer.RenderProduction_RenderThread(Commands, Native, *Physical);
+					LightingTiming.Commit();
+					if (!bRendered)
+					{
+						++Recorder.Telemetry.View.Deferred.HybridDeferredUnavailableViews;
+						Result = {};
+					}
 				}
 				Timing->End(Commands);
 			});
@@ -216,16 +199,6 @@ namespace Durin
 		return {.Result = ERenderViewResult::Success};
 	}
 
-	auto FBaseSceneRecorder::RenderRetained(FRHICommandListImmediate& CommandList, const FSceneGeometryRecordInputs& Inputs) -> FSceneColorPassResult
-	{
-		const auto& View = Inputs.View;
-		check(CommandList.IsInsideRenderPass());
-		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
-		for (const auto Bucket : {EMeshBasePass::Opaque, EMeshBasePass::Masked})
-			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				{RendererPrivate::EMeshPipelinePass::HybridRetainedForward}, Bucket, View);
-		return {.Result = ERenderViewResult::Success};
-	}
 	auto FBaseSceneRecorder::RenderForwardScene_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FSceneGeometryRecordInputs& Inputs,
@@ -296,8 +269,6 @@ namespace Durin::RendererPrivate
 				const bool bTranslucent = Material.ShaderMap.BlendMode == EMaterialBlendMode::Translucent;
 				const bool bWater = Material.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater;
 				if constexpr (Pass == EMeshPipelinePass::SortedTranslucency) return bTranslucent;
-				if constexpr (Pass == EMeshPipelinePass::HybridRetainedForward)
-					return !bTranslucent && !bWater && !UsesGBuffer(Material, bSupportsGBuffer);
 				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth)
 					return bWater && !bTranslucent;
 				return true;
@@ -326,7 +297,6 @@ namespace Durin::RendererPrivate
 					return Result;
 				}
 				if constexpr (Pass == EMeshPipelinePass::Forward) Result.RenderTargets = RenderTargetLayouts::MakeGraphSceneTargets();
-				else if constexpr (Pass == EMeshPipelinePass::HybridRetainedForward) Result.RenderTargets = RenderTargetLayouts::MakeGraphHybridRetainedForward();
 				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWater)
 				{
 					Result.RenderTargets = RenderTargetLayouts::MakeGraphSingleLayerWater();
@@ -343,7 +313,7 @@ namespace Durin::RendererPrivate
 					Result.Depth.CompareOp = bReversedZ ? ERHIDepthCompareOp::Greater : ERHIDepthCompareOp::Less;
 					return Result;
 				}
-				else Result.RenderTargets = RenderTargetLayouts::MakeGraphSortedTranslucency();
+				else Result.RenderTargets = RenderTargetLayouts::MakeGraphSceneColorDepthLoad();
 				Result.ColorBlends[0] = State.ColorBlend;
 				if (Blend == EMaterialBlendMode::Translucent) Result.ColorBlends[1].ColorWriteMask = ERHIColorWriteMask::None;
 				return Result;
@@ -356,7 +326,6 @@ namespace Durin::RendererPrivate
 			constexpr auto Name = Pass == EMeshPipelinePass::Sky ? "Sky"
 				: Pass == EMeshPipelinePass::HybridSky ? "HybridSky"
 				: Pass == EMeshPipelinePass::Forward ? "Forward"
-				: Pass == EMeshPipelinePass::HybridRetainedForward ? "HybridRetainedForward"
 				: Pass == EMeshPipelinePass::SingleLayerWater ? "SingleLayerWater"
 				: Pass == EMeshPipelinePass::SingleLayerWaterDepth ? "SingleLayerWaterDepth" : "SortedTranslucency";
 			return CreateBasePassMeshProcessor<Pass>(FPSOCollectorCreateManager::GetIndex(EShadingPath::Deferred, Name));
@@ -364,14 +333,12 @@ namespace Durin::RendererPrivate
 		const FRegisterPSOCollectorCreateFunction RegisterSkyPSO(&CreateBasePSOCollector<EMeshPipelinePass::Sky>, EShadingPath::Deferred, "Sky");
 		const FRegisterPSOCollectorCreateFunction RegisterHybridSkyPSO(&CreateBasePSOCollector<EMeshPipelinePass::HybridSky>, EShadingPath::Deferred, "HybridSky");
 		const FRegisterPSOCollectorCreateFunction RegisterForwardPSO(&CreateBasePSOCollector<EMeshPipelinePass::Forward>, EShadingPath::Deferred, "Forward");
-		const FRegisterPSOCollectorCreateFunction RegisterHybridPSO(&CreateBasePSOCollector<EMeshPipelinePass::HybridRetainedForward>, EShadingPath::Deferred, "HybridRetainedForward");
 		const FRegisterPSOCollectorCreateFunction RegisterSortedPSO(&CreateBasePSOCollector<EMeshPipelinePass::SortedTranslucency>, EShadingPath::Deferred, "SortedTranslucency");
 		const FRegisterPSOCollectorCreateFunction RegisterWaterPSO(&CreateBasePSOCollector<EMeshPipelinePass::SingleLayerWater>, EShadingPath::Deferred, "SingleLayerWater");
 		const FRegisterPSOCollectorCreateFunction RegisterWaterDepthPSO(&CreateBasePSOCollector<EMeshPipelinePass::SingleLayerWaterDepth>, EShadingPath::Deferred, "SingleLayerWaterDepth");
 		const FRegisterPassProcessorCreateFunction RegisterSky(&CreateBasePassMeshProcessor<EMeshPipelinePass::Sky>, EShadingPath::Deferred, EMeshPipelinePass::Sky, EMeshPassFlags::CachedMeshCommands, RegisterSkyPSO.GetIndex());
 		const FRegisterPassProcessorCreateFunction RegisterHybridSky(&CreateBasePassMeshProcessor<EMeshPipelinePass::HybridSky>, EShadingPath::Deferred, EMeshPipelinePass::HybridSky, EMeshPassFlags::CachedMeshCommands, RegisterHybridSkyPSO.GetIndex());
 		const FRegisterPassProcessorCreateFunction RegisterForwardBasePass(&CreateBasePassMeshProcessor<EMeshPipelinePass::Forward>, EShadingPath::Deferred, EMeshPipelinePass::Forward, EMeshPassFlags::CachedMeshCommands, RegisterForwardPSO.GetIndex());
-		const FRegisterPassProcessorCreateFunction RegisterHybridRetainedForward(&CreateBasePassMeshProcessor<EMeshPipelinePass::HybridRetainedForward>, EShadingPath::Deferred, EMeshPipelinePass::HybridRetainedForward, EMeshPassFlags::CachedMeshCommands, RegisterHybridPSO.GetIndex());
 		const FRegisterPassProcessorCreateFunction RegisterSortedTranslucency(&CreateBasePassMeshProcessor<EMeshPipelinePass::SortedTranslucency>, EShadingPath::Deferred, EMeshPipelinePass::SortedTranslucency, EMeshPassFlags::CachedMeshCommands, RegisterSortedPSO.GetIndex());
 		const FRegisterPassProcessorCreateFunction RegisterWater(&CreateBasePassMeshProcessor<EMeshPipelinePass::SingleLayerWater>, EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWater, EMeshPassFlags::CachedMeshCommands, RegisterWaterPSO.GetIndex());
 		const FRegisterPassProcessorCreateFunction RegisterWaterDepth(&CreateBasePassMeshProcessor<EMeshPipelinePass::SingleLayerWaterDepth>, EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWaterDepth, EMeshPassFlags::CachedMeshCommands, RegisterWaterDepthPSO.GetIndex());

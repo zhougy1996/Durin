@@ -786,8 +786,7 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
     const FLimitedFactory NoGBuffer(*Local, MaterialMeshPassGBuffer);
     EXPECT_FALSE(GBuffer.SupportsVertexFactory(NoGBuffer));
     EXPECT_TRUE(Forward.SupportsVertexFactory(NoGBuffer));
-    EXPECT_TRUE(FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HybridRetainedForward)
-        .IsMeshRelevant(Params.Material, Params.PrecachePSOParams.Participation, false));
+    EXPECT_FALSE(GBuffer.IsMeshRelevant(Params.Material, Params.PrecachePSOParams.Participation, false));
 }
 
 TEST(FPSOPrecacheTests, MaterialPSORequestsDoNotShareDifferentSceneFeatureLevels)

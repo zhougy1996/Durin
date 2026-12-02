@@ -41,8 +41,6 @@ namespace Durin
 		struct FGBuffer final
 		{
 			bool bEnabled = false;
-			// Select before PSO preparation and retain through draw admission and graph binding.
-			EGBufferLayout Layout = EGBufferLayout::Default;
 			EInstanceCullingMode InstanceCullingMode = EInstanceCullingMode::Disabled;
 		};
 

@@ -80,7 +80,6 @@ TEST(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	FMaterialPlanningPassIdentity WaterMaterial;
 	WaterMaterial.ShaderMap.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	EXPECT_TRUE(Water.IsMeshRelevant(WaterMaterial));
-	EXPECT_FALSE(FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HybridRetainedForward).IsMeshRelevant(WaterMaterial));
 	const auto Pipeline = Water.DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque, false);
 	EXPECT_EQ(Pipeline.RenderTargets.NumColorRenderTargets, 3u);
@@ -187,17 +186,18 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
         for (bool Main : {false, true})
         for (bool Shadow : {false, true})
         for (bool GBuffer : {false, true})
+        for (bool DisableDepthWrites : {false, true})
         for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred)) {
             FMaterialPlanningPassIdentity Material;
             Material.ShaderMap.BlendMode = Blend; Material.ShaderMap.ShadingModel = Shading;
             const bool Translucent = Blend == EMaterialBlendMode::Translucent;
             const bool Water = Shading == EMaterialShadingModel::SingleLayerWater;
-            const bool Deferred = !Translucent && Shading == EMaterialShadingModel::DefaultLit && GBuffer;
+            if (DisableDepthWrites) Material.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+            const bool Deferred = GBuffer && !Translucent && !Water;
             bool Relevant = Main;
             if (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky) Relevant = false;
             else if (Pass == EMeshPipelinePass::ShadowDepth) Relevant = Shadow && !Translucent;
             else if (Pass == EMeshPipelinePass::GBuffer) Relevant = Main && Deferred;
-            else if (Pass == EMeshPipelinePass::HybridRetainedForward) Relevant = Main && !Translucent && !Deferred && !Water;
             else if (Pass == EMeshPipelinePass::SortedTranslucency) Relevant = Main && Translucent;
             else if (Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth) Relevant = Main && !Translucent && Water;
             const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {Shadow, Main}, GBuffer};

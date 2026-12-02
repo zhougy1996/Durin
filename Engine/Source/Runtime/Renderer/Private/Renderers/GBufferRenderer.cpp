@@ -1,4 +1,3 @@
-#include "Renderers/MeshPassRelevance.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/GBufferRenderer.h"
@@ -29,14 +28,9 @@ namespace Durin
 		class FGBufferFragmentShader final : public RendererPrivate::FCompiledSurfaceMaterialShader
 		{
 		public:
-			static auto GetGBufferProperties(const FMaterialStaticProperties& Properties) -> std::vector<EMaterialProperty>
-			{
-				if (Properties.ShadingModel == EMaterialShadingModel::Unlit) return {};
-				return MaterialShaderInputs::LitSurface(Properties);
-			}
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::GBuffer,
-				.GetRequiredProperties = GetGBufferProperties, .GeometryUsage = 255, .PassUsage = 2,
+				.GetRequiredProperties = MaterialShaderInputs::LitSurface, .GeometryUsage = 255, .PassUsage = 2,
 				.PassSource = "Material/GBufferPass"}; }
 
 			DURIN_BEGIN_SHADER_PARAMETERS(FGBufferFragmentShader)
@@ -151,7 +145,10 @@ namespace Durin::RendererPrivate
 			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::GBuffer; }
 			auto IsMaterialRelevant(const FMaterialPlanningPassIdentity& Material, bool bSupportsGBuffer) const -> bool override
 			{
-				return UsesGBuffer(Material, bSupportsGBuffer);
+				return bSupportsGBuffer && Material.ShaderMap.BlendMode != EMaterialBlendMode::Translucent
+					&& (Material.ShaderMap.ShadingModel == EMaterialShadingModel::DefaultLit
+						|| Material.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat
+						|| Material.ShaderMap.ShadingModel == EMaterialShadingModel::Unlit);
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHybrid; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassGBuffer; }
@@ -174,7 +171,9 @@ namespace Durin::RendererPrivate
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
 				FMaterialShaderBlendModeKey, bool) const -> FMeshPipelineDescription override
 			{
-				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(State.bGBufferModelData), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = State.Depth};
+				auto Depth = State.Depth;
+				Depth.bEnableWrite = true;
+				return {.RenderTargets = RenderTargetLayouts::MakeGBufferTargets(State.bGBufferModelData), .Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = Depth};
 			}
 		};
 		auto CreateGBufferMeshPassProcessor(int32 PSOCollectorIndex) -> std::unique_ptr<FMeshPassProcessor>

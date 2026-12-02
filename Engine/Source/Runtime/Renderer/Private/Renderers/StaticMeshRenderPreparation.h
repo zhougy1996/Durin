@@ -9,6 +9,7 @@
 
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/SurfaceMaterial.h"
+#include "Renderers/SceneTextures.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveCustomData.h"
@@ -216,6 +217,7 @@ namespace Durin
 		bool bSupportsGBuffer = true;
 		FMaterialRenderData Material;
 		EMeshBasePass Pass = EMeshBasePass::Opaque;
+		RendererPrivate::EMeshPipelinePass PipelinePass = RendererPrivate::EMeshPipelinePass::Forward;
 		FEffectiveMeshPipelineKey PipelineKey;
 		FMeshDrawSortKey SortKey;
 		std::shared_ptr<const FMeshGeometryRecord> GeometryOwner;
@@ -295,6 +297,8 @@ namespace Durin
 
 	struct FPreparedStaticMeshView
 	{
+		// Frozen from visible sections before resource admission can withhold draws.
+		EGBufferLayout GBufferLayout = EGBufferLayout::Default;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;
 		struct FMaterialUniformGroup
 		{

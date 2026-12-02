@@ -673,14 +673,13 @@ namespace Durin
 					const auto& Requested = !Batch.StaticInputs && Batch.MaterialRenderProxy
 						? QueryMeshMaterial_RenderThread(Batch.MaterialRenderProxy) : Element.Material;
 					const auto& Identity = Requested.PlanningPassIdentity;
-					const auto& GBuffer = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 					if (Mode == ERenderPreparationMode::HitProxy) Pass = EMeshPipelinePass::HitProxy;
 					else if (Mode == ERenderPreparationMode::ShadowDepth) Pass = EMeshPipelinePass::ShadowDepth;
-					else if (Mode == ERenderPreparationMode::SkyCapture || Identity.bIsSky) Pass = EMeshPipelinePass::Sky;
-					else if (bDeferred && GBuffer.IsMeshRelevant(Identity, {}, Facts.bSupportsGBuffer)) Pass = EMeshPipelinePass::GBuffer;
+					else if (Mode == ERenderPreparationMode::SkyCapture) Pass = EMeshPipelinePass::Sky;
+					else if (Identity.bIsSky) Pass = bDeferred ? EMeshPipelinePass::HybridSky : EMeshPipelinePass::Sky;
 					else if (Identity.ShaderMap.BlendMode == EMaterialBlendMode::Translucent) Pass = EMeshPipelinePass::SortedTranslucency;
 					else if (bDeferred && Identity.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
-					else if (bDeferred) Pass = EMeshPipelinePass::HybridRetainedForward;
+					else if (bDeferred) Pass = EMeshPipelinePass::GBuffer;
 					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference(),
 						*Factory, Primitive.FeatureLevel, Facts.bSupportsGBuffer);
@@ -713,6 +712,9 @@ namespace Durin
 					{
 						auto Candidate = std::make_shared<FMeshDrawDescription>();
 						Candidate->Material = Material;
+						// Forward views draw translucent sections in Forward after selecting a translucent-compatible material.
+						Candidate->PipelinePass = !bDeferred && Pass == EMeshPipelinePass::SortedTranslucency
+							? EMeshPipelinePass::Forward : Pass;
 						Candidate->GeometryOwner = Batch.GeometryRecord;
 						Candidate->SectionIndex = SectionIndex;
 						Candidate->Geometry = Element.Draw;
@@ -1145,6 +1147,9 @@ namespace Durin
 			for (auto* Bucket : {&Result.Opaque, &Result.Masked, &Result.Translucent})
 				for (auto& Draw : *Bucket)
 				{
+					if (Result.GBufferLayout == EGBufferLayout::Default && Draw.Command->bSupportsGBuffer
+						&& Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat)
+						Result.GBufferLayout = EGBufferLayout::WithModelData;
 					auto& Group = UniformGroups[Draw.MaterialUniformIndex];
 					if (Group == UINT32_MAX)
 					{
