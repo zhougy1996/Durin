@@ -473,35 +473,53 @@ namespace Durin
 #endif
 	}
 
-	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id) -> DMaterialParameterCollection*
+	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
+		-> DMaterialParameterCollection*
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Base = FindExpressionOwner(Material))
 		{
 			for (const auto& Stamp : Base->GetCachedExpressionData()->Collections)
-				if (auto* Collection = Cast<DMaterialParameterCollection>(Stamp.Owner.Get()); IsValid(Collection) && Collection->GetCollectionId() == Id)
+				if (auto* Collection = Cast<DMaterialParameterCollection>(Stamp.Owner.Get()); IsValid(Collection)
+					&& Collection->GetCollectionId() == Id && (AssetPath.empty() || Stamp.Path == AssetPath))
 					return Collection;
 		}
 #endif
 		return nullptr;
 	}
 
-	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, FMaterialShaderMapId Id,
-		const FMaterialTranslationIdentity& Translation, const FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection& Selection)
+	auto MaterialBuildPrivate::ClearCachedExpressionSourcesForTests(const DMaterial& Material, FMaterialShaderMapId Id) -> bool
+	{
+#if DURIN_WITH_EDITORONLY_DATA
+		return Material.GetCachedExpressionData()->ExpressionSources.erase(Id) != 0;
+#else
+		return false;
+#endif
+	}
+
+	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)
 		-> std::vector<MIR::FSource>
 	{
 		std::vector<MIR::FSource> Sources;
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = FindExpressionOwner(Material);
-		if (!Base) return Sources;
-		auto& Cache = Base->GetCachedExpressionData()->ExpressionSources;
-		auto It = Cache.find(Id);
+		if (!Base || !Map.DebugData) return Sources;
+		const auto& Translation = Map.DebugData->Translation;
+		const auto Summary = Base->GetCachedExpressionData();
+		auto& Cache = Summary->ExpressionSources;
+		auto It = Cache.find(Map.ShaderMapId);
 		if (It == Cache.end())
 		{
 			if (Translation.Sources.empty()) return Sources;
-			auto Snapshot = SnapshotMaterialCompilerInput(Material, Environment, Selection);
+			FMaterialCompilerEnvironment Environment;
+			FMaterialShaderSelection Selection;
+			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.Quality, Map.FeatureLevel}, {}, Selection)
+				|| !ResolveMaterialExpressionDependencies(Material, Environment, &Selection)
+				|| BuildAuthoredShaderMapId(Environment, Material.GetStaticProperties(), *Selection) != Map.ShaderMapId)
+				return Sources;
+			auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
 			if (!Snapshot) return Sources;
-			It = Cache.emplace(Id, std::move(Snapshot.Snapshot->Input.Sources)).first;
+			It = Cache.emplace(Map.ShaderMapId, std::move(Snapshot.Snapshot->Input.Sources)).first;
 		}
 		if (Translation.Sources.empty()) return It->second;
 		for (const auto& Index : Translation.Sources)

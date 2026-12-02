@@ -39,19 +39,18 @@ namespace Durin
 	{
 		Outcome = EMaterialCompileState::Failed;
 		ClearAcceptedProgram();
-		AcceptedExpressionSources.clear();
 		Owner.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
 	}
 
 	auto FMaterial::InstallShaderMap(DMaterialInterface& Owner,
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FMaterialCompilerEnvironment& Environment,
 		std::optional<std::span<const FMaterialParameterCollectionLayout>> Collections, const FMaterialStaticProperties& StaticProperties,
-		FObjectCacheContext* Context) -> bool
+		bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool
 	{
 		auto Bound = std::make_shared<FMaterialProgram>();
 		if (!MaterialBuildPrivate::BindMaterialShaderMap(*Bound, std::move(ShaderMap),
 			Environment, Collections.value_or(std::span<const FMaterialParameterCollectionLayout>{}),
-			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, Collections ? nullptr : &Owner)) {
+			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, bFromMaterialGraph ? &Owner : nullptr)) {
 			RetireProgram(Owner, Context);
 			return false;
 		}
@@ -70,7 +69,8 @@ namespace Durin
 		CompiledProgram = std::move(Program);
 		MaterialReload::Track(shared_from_this());
 		AcceptedProperties = std::move(Properties);
-		AcceptedExpressionSources = RequestedExpressionSources;
+		if (Collections) AcceptedExpressionSources = RequestedExpressionSources;
+		else AcceptedExpressionSources.reset();
 		Outcome = EMaterialCompileState::Ready;
 		CompiledRevision = RequestedInput.ContentRevision;
 		CompiledDependencyRevision = RequestedInput.ShaderRevision;
@@ -227,7 +227,7 @@ namespace Durin
 				Resource->AcceptedGraphInput = Request.bFromMaterialGraph && !Request.InputIdentity.IsZero() ? Request.CompilerInput : nullptr;
 				Resource->AcceptedInputIdentity = Request.InputIdentity;
 				return Resource->InstallShaderMap(Material, std::move(Result.CompiledShaderMap), Request.CompilerInput->Environment,
-					Request.CompilerInput->Collections, Result.StaticProperties, Context);
+					Request.CompilerInput->Collections, Result.StaticProperties, Request.bFromMaterialGraph, Context);
 			}
 			if (Status.Outcome == EMaterialCompileState::Failed) Resource->RetireProgram(Material, Context);
 			return false;

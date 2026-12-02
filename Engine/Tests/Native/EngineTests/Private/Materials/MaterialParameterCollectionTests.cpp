@@ -319,7 +319,8 @@ TEST_F(FMaterialParameterCollectionTests,
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto Refreshed = Material->GetAcceptedCompiledProgram();
 	ASSERT_TRUE(Refreshed);
-	EXPECT_EQ(Refreshed->GetShaderMap().ShaderMapId, FirstIdentity);
+	EXPECT_EQ(Refreshed->ShaderMap, First->ShaderMap);
+	EXPECT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 	EXPECT_EQ(First->ActiveCollections.front().DefaultPayload, FirstDefaults);
 	ASSERT_EQ(Refreshed->ActiveCollections.size(), 1u);
 	EXPECT_NE(Refreshed->ActiveCollections.front().DefaultPayload,

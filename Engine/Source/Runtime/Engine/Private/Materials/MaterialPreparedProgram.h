@@ -59,9 +59,9 @@ namespace Durin
 		std::shared_ptr<const MIR::FCompilerInput> Input;
 		std::shared_ptr<const FMaterialTranslationInput> Encoded;
 	};
-	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id) -> DMaterialParameterCollection*;
-	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, FMaterialShaderMapId Id,
-		const FMaterialTranslationIdentity& Translation, const FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection& Selection)
+	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
+		-> DMaterialParameterCollection*;
+	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)
 		-> std::vector<MIR::FSource>;
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialCachedCompilerInput>;
 	auto CaptureMaterialCompilerInput(const DMaterialInterface& Material, FMaterialShaderMapId Id,

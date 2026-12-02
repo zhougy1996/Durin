@@ -801,7 +801,9 @@ schemas through `GetUniformExpressionSet()`. An authored resident map can instal
 soon as it is published, including before the original request receives its result.
 The requesting material resolves collection assets from its base expression summary
 and validates their current layouts. Instance overrides remain local to the instance.
-The base graph retains source ordinals for editor diagnostics across requests. A complete resident hit installs on the game thread before
+The base graph retains source ordinals for editor diagnostics across requests. A
+resident hit restores missing expression locations only when the editor queries them.
+A complete resident hit installs on the game thread before
 the cache call returns, including in background mode. It increments the
 retained-hit counter. Compilation and pending-publication counts stay unchanged.
 Compiled and resident maps share resource validation, parameter binding and
@@ -887,9 +889,10 @@ visible to owner queries and cancellation, and their compile records remain reta
 until request end. Cancellation withdraws publication; shutdown drains these
 completions before clearing counters. Fanout exceptions deliver terminal failures.
 Collection binding shares schema validation and copy-on-write refresh at capture
-and publication. Publication resolves current live collection objects, exact
-nonempty asset paths and compatible schemas through a dedicated helper; missing
-objects or incompatible schemas reject the candidate without automatic resubmission.
+and publication. Authored compilation and resident hits both resolve live
+collections through the base expression summary. Compilation checks the captured
+schema and asset path as well. Missing objects or incompatible schemas reject the
+candidate without automatic resubmission.
 Infrastructure failures and cancellation never become persistent negatives;
 persistence failure retains a validated local product. No complete Material.Program
 record duplicates Shader bytecode. Synchronous, offline and Cook calls use the same

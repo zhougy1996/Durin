@@ -149,7 +149,8 @@ namespace Durin
 		EMaterialCompileState Outcome = EMaterialCompileState::NeverRequested;
 		FMaterialCompileCacheInfo CacheInfo;
 		std::vector<MIR::FSource> RequestedExpressionSources;
-		std::vector<MIR::FSource> AcceptedExpressionSources;
+		// A resident map may defer resolving its expression locations until queried.
+		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		std::string CookDiagnostic;
 		FMaterialRenderProxyRef Proxy;
@@ -159,6 +160,7 @@ namespace Durin
 		{
 			CompiledProgram.reset();
 			AcceptedGraphInput.reset();
+			AcceptedExpressionSources.emplace();
 			AcceptedInputIdentity = {};
 			AcceptedProperties.reset();
 		}
@@ -167,7 +169,7 @@ namespace Durin
 		auto RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void;
 		auto InstallShaderMap(DMaterialInterface& Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
 			const FMaterialCompilerEnvironment& Environment, std::optional<std::span<const FMaterialParameterCollectionLayout>> Collections,
-			const FMaterialStaticProperties& StaticProperties, FObjectCacheContext* Context) -> bool;
+			const FMaterialStaticProperties& StaticProperties, bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool;
 		friend class DMaterialInterface;
 		auto BeginCacheShaders(FMaterialShaderMapId Id, DMaterialInterface& Owner, FMaterialCompilerEnvironment Environment,
 			std::shared_ptr<const FResolvedMaterialShaders> Selection, FObjectCacheContext* Context, bool AllowShaderReload) -> bool;
@@ -249,10 +251,7 @@ namespace Durin
 		// greater than the initialized RHI capability.
 		ENGINE_API auto RequestPreviewProgramCompile(
 			EMaterialQualityLevel Quality, ERHIFeatureLevel FeatureLevel) -> bool;
-		auto GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>
-		{
-			return CompilationState.SelectedResource->AcceptedExpressionSources;
-		}
+		ENGINE_API auto GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>;
 
 		auto GetMaterialCompileDiagnostics() const
 			-> std::span<const FMaterialProgramDiagnostic>

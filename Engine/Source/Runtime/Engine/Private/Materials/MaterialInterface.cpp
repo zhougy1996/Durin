@@ -413,7 +413,6 @@ namespace Durin
 			Resource->Diagnostics = {{.Message = EnvironmentError.error()}};
 			Resource->bRequested = false;
 			Resource->ClearAcceptedProgram();
-			Resource->AcceptedExpressionSources.clear();
 			MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap, false, Context);
 			return false;
 		}
@@ -435,13 +434,12 @@ namespace Durin
 			CacheInfo = {.bRetainedHit = true};
 			Snapshot = FindCapturedMaterialInput(Owner, Id);
 			const auto& Translation = Resident->DebugData->Translation;
-			RequestedExpressionSources = ResolveMaterialExpressionSources(Owner, Id, Translation, Environment, Selection);
 			AcceptedInputIdentity = Translation.Input;
 			AcceptedGraphInput = Snapshot && Snapshot->Encoded->Identity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
 			CachedCompilerInput = Snapshot;
 			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
 			FShaderCompilingManager::Get().RecordResidentHit();
-			return InstallShaderMap(Owner, std::move(Resident), Environment, std::nullopt, Owner.GetStaticProperties(), Context);
+			return InstallShaderMap(Owner, std::move(Resident), Environment, std::nullopt, Owner.GetStaticProperties(), true, Context);
 		}
 		Snapshot = FindCapturedMaterialInput(Owner, Id);
 		const auto& Saved = Resource->AcceptedGraphInput;
@@ -473,7 +471,6 @@ namespace Durin
 			Resource->Diagnostics = std::move(Diagnostics);
 			Resource->bRequested = false;
 			Resource->ClearAcceptedProgram();
-			Resource->AcceptedExpressionSources.clear();
 			Owner.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap, false, Context);
 			return false;
 		}
@@ -486,6 +483,21 @@ namespace Durin
 		Request->ShaderMapId = Id;
 		Request->InputIdentity = Snapshot->Encoded->Identity;
 		return Private::FMaterialCompilationLifecycle::SubmitRequest(Owner, std::move(Request), Context);
+	}
+
+	auto DMaterialInterface::GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>
+	{
+		const auto Resource = CompilationState.SelectedResource;
+		if (Resource->AcceptedExpressionSources) return *Resource->AcceptedExpressionSources;
+		CheckGameThread();
+		const auto Program = Resource->CompiledProgram;
+		const auto Revision = Resource->CompiledRevision;
+		if (!Program || Revision != CompilationState.AuthoredRevision) return {};
+		auto Sources = ResolveMaterialExpressionSources(*this, Program->GetShaderMap());
+		if (Resource != CompilationState.SelectedResource || Program != Resource->CompiledProgram
+			|| Revision != CompilationState.AuthoredRevision) return {};
+		Resource->AcceptedExpressionSources = std::move(Sources);
+		return *Resource->AcceptedExpressionSources;
 	}
 
 	auto DMaterialInterface::RequestPreviewProgramCompile(
@@ -678,7 +690,6 @@ namespace Durin
 		CompilationState.SelectedResource = Resource;
 		FShaderCompilingManager::Get().CancelCompilation(Resource);
 		Resource->CookedPreparation.reset();
-		Resource->AcceptedExpressionSources.clear();
 		Resource->ClearAcceptedProgram();
 		Resource->CompiledProgram = Program;
 		Resource->AcceptedProperties = GetStaticProperties();
@@ -865,7 +876,6 @@ namespace Durin
 	auto DMaterialInterface::RetireFailedMaterialGeneration(FObjectCacheContext* Context) -> void
 	{
 		CompilationState.SelectedResource->ClearAcceptedProgram();
-		CompilationState.SelectedResource->AcceptedExpressionSources.clear();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap
 			| EMaterialRenderDirtyFlags::PipelineState, false, Context);
 	}

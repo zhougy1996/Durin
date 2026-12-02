@@ -41,11 +41,12 @@ namespace Durin::MaterialBuildPrivate
 				Bound.ActiveCollections.push_back(*Captured);
 				continue;
 			}
-			DMaterialParameterCollection* Found = ExpressionOwner ? FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId) : nullptr;
+			const auto AssetPath = Captured == Collections.end() ? std::string_view{} : std::string_view(Captured->AssetPath);
+			DMaterialParameterCollection* Found = ExpressionOwner ? FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId, AssetPath) : nullptr;
 			for (auto* Object : Objects)
 				if (auto* Collection = Cast<DMaterialParameterCollection>(Object); IsValid(Collection)
 					&& Collection->GetCollectionId() == Layout.CollectionId
-					&& (Captured->AssetPath.empty() || Collection->GetObjectPath() == Captured->AssetPath))
+					&& (AssetPath.empty() || Collection->GetObjectPath() == AssetPath))
 				{ Found = Collection; break; }
 			if (!Found) return Fail("live collection is missing");
 			auto Current = Found->BuildLayout();

@@ -45,6 +45,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	Producer.CachedCompilerInput.reset();
 	Producer.AcceptedGraphInput.reset();
 	ASSERT_TRUE(Input.expired());
+	ASSERT_TRUE(ClearCachedExpressionSourcesForTests(*Base, Installed));
 
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -92,6 +93,10 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	EXPECT_EQ(Encodes, 0);
 	EXPECT_EQ(SummaryBuilds, 0);
 	const auto Sources = Instance->GetAcceptedExpressionSources();
+	EXPECT_EQ(Walks, 1);
+	EXPECT_EQ(Encodes, 0);
+	EXPECT_EQ(Instance->GetAcceptedExpressionSources().data(), Sources.data());
+	EXPECT_EQ(Walks, 1);
 	const auto BaseSources = Base->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
@@ -107,7 +112,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	}
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Testing::CaptureMaterialRenderData(*Instance)).Metallic, 0.81f);
 	std::cout << "[FreshInstanceInstall] resident_hits=" << Hits << " summary_builds=" << SummaryBuilds
-		<< " walks=" << Walks << " encodes=" << Encodes << " sources=" << Sources.size() << '\n';
+		<< " walks_including_diagnostics=" << Walks << " encodes=" << Encodes << " sources=" << Sources.size() << '\n';
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
 	const auto Different = Resource->BuildShaderMapId();
 	EXPECT_TRUE(Different.IsValid());

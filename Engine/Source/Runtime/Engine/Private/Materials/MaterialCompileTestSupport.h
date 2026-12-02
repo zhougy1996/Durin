@@ -1,9 +1,11 @@
 #pragma once
 #include "CoreMinimal.h"
+namespace Durin { class DMaterial; struct FMaterialShaderMapId; }
 namespace Durin::MaterialBuildPrivate
 {
 	enum class ETranslationStep { UpdateCachedExpressionData, ResidentHit, WalkGraph, CaptureInput, EncodeInput, Normalize, Translate, Decode, ValidateIR, ValidateDomain, Reuse, ResolveShaders, EncodeCanonicalIR, HashMaterialIdentity };
 	ENGINE_API auto SetTranslationStepHookForTests(std::function<void(ETranslationStep)> Hook) -> void;
+	ENGINE_API auto ClearCachedExpressionSourcesForTests(const DMaterial& Material, FMaterialShaderMapId Id) -> bool;
 	ENGINE_API auto SetEntryDependencyHashHookForTests(std::function<void(std::string_view)> Hook) -> void;
 	auto TraceTranslationStep(ETranslationStep Step) -> void;
 	// Invoked after detaching a completion, outside the compilation-state lock.
