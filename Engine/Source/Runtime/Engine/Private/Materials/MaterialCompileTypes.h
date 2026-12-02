@@ -9,14 +9,6 @@ namespace Durin { struct FResolvedMaterialShaders; struct FMaterialTranslationIn
 
 namespace Durin
 {
-	// Consumer-owned data needed to install this translation for one base graph generation.
-	struct FMaterialInstallData
-	{
-		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		std::vector<FMaterialParameterCollectionLayout> Collections;
-		std::vector<MIR::FSource> Sources;
-	};
-
 	struct FMaterialCompileRequest
 	{
 		std::shared_ptr<FMaterialResource> Resource;

@@ -166,7 +166,7 @@ namespace Durin
 		friend struct Private::FMaterialCompilationLifecycle;
 		auto RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void;
 		auto InstallShaderMap(DMaterialInterface& Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-			const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
+			const FMaterialCompilerEnvironment& Environment, std::optional<std::span<const FMaterialParameterCollectionLayout>> Collections,
 			const FMaterialStaticProperties& StaticProperties, FObjectCacheContext* Context) -> bool;
 		friend class DMaterialInterface;
 		auto BeginCacheShaders(FMaterialShaderMapId Id, DMaterialInterface& Owner, FMaterialCompilerEnvironment Environment,
@@ -181,7 +181,6 @@ namespace Durin
 		std::shared_ptr<FMaterialResource> SelectedResource;
 		mutable std::vector<std::shared_ptr<FMaterialResource>> Resources;
 		FMaterialStaticProperties LastObservedShaderProperties;
-		std::vector<FMaterialCompilerParameterDeclaration> LastObservedParameters;
 		std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
 	};
 

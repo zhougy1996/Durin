@@ -796,12 +796,12 @@ Instances inherit the base expression summary and resolve enabled overrides from
 parent to child. The first ID query can use this summary before capturing MIR.
 The encoded MIR digest identifies translation inputs independently.
 Authored cache requests look up the resident map by shader map ID.
-On successful graph compilation the base expression summary records parameter
-declarations, collection layouts and resolved diagnostic sources for that translation.
-The entry uses a weak translation reference and belongs to the current graph
-generation. A fresh instance can publish the resident map after the producer
-releases its compiler input. Publication binds the instance parameters and live
-collections. A complete resident hit installs on the game thread before
+The shader map exposes its active parameter declarations, render layout and collection
+schemas through `GetUniformExpressionSet()`. An authored resident map can install as
+soon as it is published, including before the original request receives its result.
+The requesting material resolves collection assets from its base expression summary
+and validates their current layouts. Instance overrides remain local to the instance.
+The base graph retains source ordinals for editor diagnostics across requests. A complete resident hit installs on the game thread before
 the cache call returns, including in background mode. It increments the
 retained-hit counter. Compilation and pending-publication counts stay unchanged.
 Compiled and resident maps share resource validation, parameter binding and

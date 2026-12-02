@@ -8,7 +8,7 @@
 namespace Durin
 {
 	struct FMaterialCachedExpressionData;
-	struct FMaterialInstallData;
+	class DMaterialParameterCollection;
 	struct FResolvedMaterialShaders
 	{
 		struct FEntry
@@ -59,8 +59,10 @@ namespace Durin
 		std::shared_ptr<const MIR::FCompilerInput> Input;
 		std::shared_ptr<const FMaterialTranslationInput> Encoded;
 	};
-	auto FindMaterialInstallData(const DMaterialInterface& Material, const FMaterialShaderMap& Map) -> std::shared_ptr<const FMaterialInstallData>;
-	auto CacheMaterialInstallData(const FMaterialCachedCompilerInput& Capture, const FMaterialShaderMap& Map, const std::vector<MIR::FSource>& Sources) -> void;
+	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id) -> DMaterialParameterCollection*;
+	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, FMaterialShaderMapId Id,
+		const FMaterialTranslationIdentity& Translation, const FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection& Selection)
+		-> std::vector<MIR::FSource>;
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialCachedCompilerInput>;
 	auto CaptureMaterialCompilerInput(const DMaterialInterface& Material, FMaterialShaderMapId Id,
 		FMaterialCompilerEnvironment Environment, FMaterialShaderSelection& Selection,

@@ -330,8 +330,8 @@ namespace Durin
 		// Captures carry source ordinals for this exact graph generation. Resources own their lifetime.
 		mutable std::unordered_map<FMaterialShaderMapId, std::weak_ptr<const FMaterialCachedCompilerInput>> Captures;
 
-		using FTranslation = std::weak_ptr<const FMaterialProgramDebugData>;
-		mutable std::map<FTranslation, std::shared_ptr<const FMaterialInstallData>, std::owner_less<>> InstallData;
+		// Source ordinals belong to this base graph generation and shader configuration.
+		mutable std::unordered_map<FMaterialShaderMapId, std::vector<MIR::FSource>> ExpressionSources;
 
 		auto IsCurrent() const -> bool
 		{
@@ -473,30 +473,45 @@ namespace Durin
 #endif
 	}
 
-	auto FindMaterialInstallData(const DMaterialInterface& Material, const FMaterialShaderMap& Map) -> std::shared_ptr<const FMaterialInstallData>
+	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id) -> DMaterialParameterCollection*
 	{
 #if DURIN_WITH_EDITORONLY_DATA
-		if (const auto* Base = FindExpressionOwner(Material); Base && Map.DebugData)
+		if (const auto* Base = FindExpressionOwner(Material))
 		{
-			const auto Summary = Base->GetCachedExpressionData();
-			const auto Found = Summary->InstallData.find(Map.DebugData);
-			if (Found != Summary->InstallData.end()) return Found->second;
+			for (const auto& Stamp : Base->GetCachedExpressionData()->Collections)
+				if (auto* Collection = Cast<DMaterialParameterCollection>(Stamp.Owner.Get()); IsValid(Collection) && Collection->GetCollectionId() == Id)
+					return Collection;
 		}
 #endif
-		return {};
+		return nullptr;
 	}
 
-	auto CacheMaterialInstallData(const FMaterialCachedCompilerInput& Capture, const FMaterialShaderMap& Map, const std::vector<MIR::FSource>& Sources) -> void
+	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, FMaterialShaderMapId Id,
+		const FMaterialTranslationIdentity& Translation, const FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection& Selection)
+		-> std::vector<MIR::FSource>
 	{
+		std::vector<MIR::FSource> Sources;
 #if DURIN_WITH_EDITORONLY_DATA
-		const auto Summary = Capture.ExpressionData.lock();
-		if (!Summary || !Map.DebugData || Map.DebugData->Translation.Input != Capture.Encoded->Identity) return;
-		auto& Entries = Summary->InstallData;
-		if (Entries.contains(Map.DebugData)) return;
-		std::erase_if(Entries, [](const auto& Entry) { return Entry.first.expired(); });
-		Entries.emplace(Map.DebugData, std::make_shared<const FMaterialInstallData>(FMaterialInstallData{
-			Capture.Input->Parameters, Capture.Input->Collections, Sources}));
+		const auto* Base = FindExpressionOwner(Material);
+		if (!Base) return Sources;
+		auto& Cache = Base->GetCachedExpressionData()->ExpressionSources;
+		auto It = Cache.find(Id);
+		if (It == Cache.end())
+		{
+			if (Translation.Sources.empty()) return Sources;
+			auto Snapshot = SnapshotMaterialCompilerInput(Material, Environment, Selection);
+			if (!Snapshot) return Sources;
+			It = Cache.emplace(Id, std::move(Snapshot.Snapshot->Input.Sources)).first;
+		}
+		if (Translation.Sources.empty()) return It->second;
+		for (const auto& Index : Translation.Sources)
+		{
+			if (Index.Ordinal >= It->second.size()) return {};
+			auto& Source = Sources.emplace_back(It->second[Index.Ordinal]);
+			Source.ExpressionIndex = Index.ExpressionIndex;
+		}
 #endif
+		return Sources;
 	}
 
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialCachedCompilerInput>
@@ -530,6 +545,7 @@ namespace Durin
 			Summary, std::move(Input), std::move(Encoded)});
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
 		Summary->Captures.insert_or_assign(Id, Cached);
+		Summary->ExpressionSources.insert_or_assign(Id, Cached->Input->Sources);
 		return Cached;
 #else
 		Diagnostics.push_back({.Message = "Material has no typed expression owner."});

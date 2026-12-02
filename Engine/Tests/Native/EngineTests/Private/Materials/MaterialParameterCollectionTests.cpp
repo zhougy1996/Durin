@@ -301,6 +301,16 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_FALSE(ValidateMaterialProgram(MissingConsumerCollection));
 	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().DefaultPayload.empty());
 	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().AssetPath.empty());
+	{
+		auto Incompatible = std::make_shared<FMaterialShaderMap>(First->GetShaderMap());
+		++Incompatible->CollectionLayouts.front().SchemaVersion;
+		FMaterialProgram Bound;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		EXPECT_FALSE(MaterialBuildPrivate::BindMaterialShaderMap(Bound, Incompatible, {}, {},
+			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, Material));
+		ASSERT_EQ(Diagnostics.size(), 1u);
+		EXPECT_NE(Diagnostics.front().Message.find("live schema differs"), std::string::npos);
+	}
 	const auto FirstIdentity = First->GetShaderMap().ShaderMapId;
 	const auto FirstDefaults = First->ActiveCollections.front().DefaultPayload;
 

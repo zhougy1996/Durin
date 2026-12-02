@@ -41,6 +41,7 @@ namespace Durin
 		}
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
+		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return *this; }
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Zero for finalized maps. A compiling map is discoverable only while its build is active.
 		auto GetCompilingId() const -> uint64 { return CompilingId.load(std::memory_order_relaxed); }

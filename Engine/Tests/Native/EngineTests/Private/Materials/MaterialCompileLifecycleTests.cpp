@@ -591,7 +591,10 @@ TEST_F(FMaterialAsyncCompileTests, InitialCompilationQueriesDoNotSelectAnInvalid
 	const auto Compilations = GetShaderBuildStats().Compilations;
 	const auto Hits = GetMaterialCompilationStatistics().RetainedHits;
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	EXPECT_TRUE(HasPendingMaterialCompilation(*Material));
+	EXPECT_FALSE(HasPendingMaterialCompilation(*Material));
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->ShaderMap, Resident);
 	EXPECT_EQ(Material->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
 	ReleaseFanout.Trigger();
 	FAssetCompilingManager::Get().FinishAllCompilation();
@@ -699,7 +702,7 @@ TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequest
 	const auto& Diagnostics = First->GetMaterialCompileDiagnostics();
 	ASSERT_FALSE(Diagnostics.empty());
 	EXPECT_NE(Diagnostics.back().Message.find(Missing.ToString()), std::string::npos);
-	EXPECT_NE(Diagnostics.back().Message.find("missing from compile request"), std::string::npos);
+	EXPECT_NE(Diagnostics.back().Message.find("live collection is missing"), std::string::npos);
 	EXPECT_EQ(Second->GetAcceptedCompiledProgram(), Peer);
 	EXPECT_TRUE(Second->GetMaterialCompileStatus().IsCurrent());
 }
@@ -909,6 +912,20 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 	const auto After = Durin::GetMaterialCompilationStatistics();
 	for (auto* Instance : Instances)
 		if (Instance->GetAcceptedCompiledProgram()) ++CompatibleOwners;
+	auto* Peer = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+	Scope.Objects.push_back(Peer);
+	ASSERT_TRUE(Peer->SetParentEditorOnly(Root));
+	const auto Metallic = Durin::AssetForge::Builtins::MaterialParameters::MetallicName();
+	ASSERT_TRUE(Peer->SetScalarParameterValue(Metallic, 0.2f));
+	ASSERT_TRUE(Durin::RequestMaterialRecompile(*Peer));
+	ASSERT_TRUE(Peer->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Instances[0]->GetAcceptedCompiledProgram());
+	EXPECT_EQ(Peer->GetAcceptedCompiledProgram()->ShaderMap, Instances[0]->GetAcceptedCompiledProgram()->ShaderMap);
+	Durin::FResolvedMaterialParameter Resolved;
+	ASSERT_TRUE(Peer->ResolveParameterValueByInfo({.Name = Metallic}, Resolved));
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), 0.2f);
+	ASSERT_TRUE(Instances[0]->ResolveParameterValueByInfo({.Name = Metallic}, Resolved));
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), 0.7f);
 	EXPECT_EQ(Identities.size(), 4u);
 	EXPECT_EQ(CompatibleOwners, 8u);
 	EXPECT_GT(After.AcceptedRequests - Before.AcceptedRequests, 0u);
@@ -1256,6 +1273,16 @@ auto QualifyInstanceCompilationStates() -> void
 	// Start cold so the fanout exercises pending consumers and cancellation.
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	Durin::FMaterialShaderMap::ClearCache();
+	// Keep the producer active while all 264 consumers subscribe.
+	auto ReleaseJobs = std::make_shared<Durin::FThreadEvent>();
+	struct FResumeJobs
+	{
+		std::shared_ptr<Durin::FThreadEvent> Event;
+		~FResumeJobs() { Event->Trigger(); Durin::MaterialBuildPrivate::SetMaterialJobSubmitHookForTests({}); }
+	} ResumeJobs{ReleaseJobs};
+	Durin::MaterialBuildPrivate::SetMaterialJobSubmitHookForTests([ReleaseJobs](std::string_view) {
+		EXPECT_TRUE(ReleaseJobs->WaitFor(30));
+	});
 	std::vector<Durin::DMaterialInstance*> Fanout;
 	for (uint32 Index = 0; Index < 264; ++Index)
 	{
@@ -1268,6 +1295,7 @@ auto QualifyInstanceCompilationStates() -> void
 	EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Running);
 	Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Fanout.back());
 	EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Canceled);
+	ReleaseJobs->Trigger();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (size_t Index = 0; Index + 1 < Fanout.size(); ++Index)
 	{

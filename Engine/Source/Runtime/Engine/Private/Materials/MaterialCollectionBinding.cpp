@@ -1,4 +1,5 @@
 #include "MaterialCollectionBinding.h"
+#include "MaterialPreparedProgram.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "DObject/DObjectArray.h"
@@ -11,7 +12,7 @@ namespace Durin::MaterialBuildPrivate
 	auto BindMaterialShaderMap(FMaterialProgram& Program, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
 		EMaterialCollectionSource Source,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool
+		std::vector<FMaterialProgramDiagnostic>& Diagnostics, const DMaterialInterface* ExpressionOwner) -> bool
 	{
 		if (!ShaderMap) {
 			Diagnostics.push_back({.Message = "Material compilation did not produce a shader map."});
@@ -21,25 +22,26 @@ namespace Durin::MaterialBuildPrivate
 		Bound.Quality = Environment.Quality;
 		Bound.FeatureLevel = Environment.FeatureLevel;
 		Bound.StaticBools = Environment.StaticBools;
+		const auto& Uniforms = ShaderMap->GetUniformExpressionSet();
 		std::vector<DObject*> Objects;
-		if (Source == EMaterialCollectionSource::LiveObjects && !ShaderMap->CollectionLayouts.empty()) {
+		if (Source == EMaterialCollectionSource::LiveObjects && !ExpressionOwner && !Uniforms.CollectionLayouts.empty()) {
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
 		}
-		for (const auto& Layout : ShaderMap->CollectionLayouts) {
+		for (const auto& Layout : Uniforms.CollectionLayouts) {
 			const auto Captured = std::ranges::find(Collections, Layout.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
 			const auto Fail = [&](std::string_view Reason) {
 				Diagnostics.push_back({.Message = std::format("Material parameter collection {} ({}): {}.",
 					Layout.CollectionId.ToString(), Captured == Collections.end() ? Layout.AssetPath : Captured->AssetPath, Reason)});
 				return false;
 			};
-			if (Captured == Collections.end()) return Fail("missing from compile request");
-			if (!Layout.HasCompatibleSchema(*Captured)) return Fail("request schema differs from compiled shader map");
+			if (Captured == Collections.end() && (Source == EMaterialCollectionSource::RequestSnapshot || !ExpressionOwner)) return Fail("missing from compile request");
+			if (Captured != Collections.end() && !Layout.HasCompatibleSchema(*Captured)) return Fail("request schema differs from compiled shader map");
 			if (Source == EMaterialCollectionSource::RequestSnapshot) {
 				Bound.ActiveCollections.push_back(*Captured);
 				continue;
 			}
-			DMaterialParameterCollection* Found = nullptr;
+			DMaterialParameterCollection* Found = ExpressionOwner ? FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId) : nullptr;
 			for (auto* Object : Objects)
 				if (auto* Collection = Cast<DMaterialParameterCollection>(Object); IsValid(Collection)
 					&& Collection->GetCollectionId() == Layout.CollectionId

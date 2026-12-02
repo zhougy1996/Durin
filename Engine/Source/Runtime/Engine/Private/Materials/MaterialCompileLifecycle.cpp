@@ -45,13 +45,13 @@ namespace Durin
 
 	auto FMaterial::InstallShaderMap(DMaterialInterface& Owner,
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FMaterialCompilerEnvironment& Environment,
-		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
+		std::optional<std::span<const FMaterialParameterCollectionLayout>> Collections, const FMaterialStaticProperties& StaticProperties,
 		FObjectCacheContext* Context) -> bool
 	{
 		auto Bound = std::make_shared<FMaterialProgram>();
 		if (!MaterialBuildPrivate::BindMaterialShaderMap(*Bound, std::move(ShaderMap),
-			Environment, Collections,
-			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics)) {
+			Environment, Collections.value_or(std::span<const FMaterialParameterCollectionLayout>{}),
+			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, Collections ? nullptr : &Owner)) {
 			RetireProgram(Owner, Context);
 			return false;
 		}
@@ -71,10 +71,6 @@ namespace Durin
 		MaterialReload::Track(shared_from_this());
 		AcceptedProperties = std::move(Properties);
 		AcceptedExpressionSources = RequestedExpressionSources;
-#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-		if (AcceptedGraphInput && CachedCompilerInput && CachedCompilerInput->Input == AcceptedGraphInput)
-			CacheMaterialInstallData(*CachedCompilerInput, CompiledProgram->GetShaderMap(), AcceptedExpressionSources);
-#endif
 		Outcome = EMaterialCompileState::Ready;
 		CompiledRevision = RequestedInput.ContentRevision;
 		CompiledDependencyRevision = RequestedInput.ShaderRevision;
@@ -147,11 +143,6 @@ namespace Durin
 			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
 			Material.CompilationState.LastObservedShaderProperties =
 				CanonicalizeMaterialShaderProperties(Material.GetStaticProperties());
-			auto& Declarations = Material.CompilationState.LastObservedParameters;
-			Declarations.clear();
-			for (const auto& Definition : Material.GetParameterDefinitions())
-				Declarations.push_back({Definition.Id, Definition.Type});
-			std::ranges::sort(Declarations, {}, &FMaterialCompilerParameterDeclaration::Id);
 			auto& Status = *Material.CompilationState.SelectedResource;
 			Status.CacheInfo = {};
 			Material.CompilationState.SelectedResource->Diagnostics.clear();

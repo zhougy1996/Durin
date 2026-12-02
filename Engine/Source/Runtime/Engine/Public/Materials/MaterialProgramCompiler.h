@@ -321,8 +321,16 @@ namespace Durin
 		FXxHash128 ParameterMapIdentity{};
 		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
 	};
+	// Shared uniform binding contract produced by material translation.
+	struct FUniformExpressionSet
+	{
+		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
+		FMaterialRenderLayout Layout;
+		// Schemas only; paths and defaults belong to each requesting material.
+		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
+	};
 	// Immutable analyzed module shared by translated, cooked and runtime artifacts.
-	struct FMaterialCompilationOutput
+	struct FMaterialCompilationOutput : FUniformExpressionSet
 	{
 		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
@@ -330,11 +338,7 @@ namespace Durin
 		bool bIncludeEditorPasses = true;
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 		FMaterialStaticProperties StaticProperties;
-		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
-		FMaterialRenderLayout Layout;
 		FMaterialProgramRequirements Requirements;
-		// Schemas only; paths and defaults belong to each requesting material.
-		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
 		std::vector<FMaterialShaderEntryRequest> Entries;
 	};
 	struct FMaterialCompiledShader : FShaderCode

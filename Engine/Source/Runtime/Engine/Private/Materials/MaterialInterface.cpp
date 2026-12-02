@@ -427,23 +427,21 @@ namespace Durin
 		const auto Resource = shared_from_this();
 		std::shared_ptr<const FMaterialCachedCompilerInput> Snapshot;
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && IsMaterialCompilationAcceptingRequests())
+		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->DebugData && IsMaterialCompilationAcceptingRequests())
 		{
-			if (auto Data = FindMaterialInstallData(Owner, *Resident))
-			{
-				MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
-				Owner.CompilationState.LastObservedParameters = Data->Parameters;
-				Private::FMaterialCompilationLifecycle::ResetRequest(Owner, Resource);
-				Material = FWeakObjectPtr(&Owner);
-				bRequested = false;
-				CacheInfo = {.bRetainedHit = true};
-				RequestedExpressionSources = Data->Sources;
-				const auto Identity = Resident->DebugData->Translation.Input;
-				if (AcceptedInputIdentity != Identity) AcceptedGraphInput.reset();
-				AcceptedInputIdentity = Identity;
-				FShaderCompilingManager::Get().RecordResidentHit();
-				return InstallShaderMap(Owner, std::move(Resident), Environment, Data->Collections, Owner.GetStaticProperties(), Context);
-			}
+			Private::FMaterialCompilationLifecycle::ResetRequest(Owner, Resource);
+			Material = FWeakObjectPtr(&Owner);
+			bRequested = false;
+			CacheInfo = {.bRetainedHit = true};
+			Snapshot = FindCapturedMaterialInput(Owner, Id);
+			const auto& Translation = Resident->DebugData->Translation;
+			RequestedExpressionSources = ResolveMaterialExpressionSources(Owner, Id, Translation, Environment, Selection);
+			AcceptedInputIdentity = Translation.Input;
+			AcceptedGraphInput = Snapshot && Snapshot->Encoded->Identity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
+			CachedCompilerInput = Snapshot;
+			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
+			FShaderCompilingManager::Get().RecordResidentHit();
+			return InstallShaderMap(Owner, std::move(Resident), Environment, std::nullopt, Owner.GetStaticProperties(), Context);
 		}
 		Snapshot = FindCapturedMaterialInput(Owner, Id);
 		const auto& Saved = Resource->AcceptedGraphInput;
@@ -482,7 +480,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 		Resource->CachedCompilerInput = Snapshot;
 #endif
-		Owner.CompilationState.LastObservedParameters = Snapshot->Input->Parameters;
 		auto Request = std::make_shared<FMaterialCompileRequest>(Resource, Snapshot->Input, std::move(Selection));
 		Request->EncodedInput = Snapshot->Encoded;
 		Request->bFromMaterialGraph = true;
@@ -807,7 +804,7 @@ namespace Durin
 		if (!ResolveMaterialProperties(*this, Properties)) return {};
 		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Properties.Root));
 		if (!Root || Root->GetDomain() != Program->GetShaderMap().Domain) return {};
-		const auto& Map = Program->GetShaderMap();
+		const auto& Map = Program->GetShaderMap().GetUniformExpressionSet();
 		if (Map.ActiveParameters.size() != Map.Layout.Fields.size()) return {};
 		std::vector<FMaterialParameterInfo> FieldParameters;
 		FMaterialInstanceParameterSet Defaults;
