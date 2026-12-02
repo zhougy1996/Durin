@@ -8,6 +8,10 @@ namespace Durin
 {
 	namespace DiffUtil
 	{
+		COREDOBJECT_API auto CapturePropertySnapshot(DObject& Object, const FDiffableObject& Baseline,
+			std::span<const FName> Properties) -> std::expected<FDiffableObject, std::string>;
+		COREDOBJECT_API auto DiffSnapshotProperties(const FDiffableObject& Before, const FDiffableObject& After)
+			-> std::expected<std::vector<FName>, std::string>;
 		// Observe a live object under its recorded serialization policy.
 		COREDOBJECT_API auto GetDiffableObject(DObject& Object,
 			const FDiffableObject* CapturePolicy = nullptr) -> std::expected<FDiffableObject, std::string>;

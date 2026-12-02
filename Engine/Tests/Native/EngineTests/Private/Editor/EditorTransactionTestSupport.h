@@ -16,7 +16,7 @@ namespace Durin
 		static auto AddCommand(FTransaction& Transaction, std::unique_ptr<FChange> Change) -> void
 		{ Transaction.AddRecord(*NewObject<DObject>(), std::move(Change)); }
 
-		static auto CaptureIndex(const FTransaction& Transaction) { return Transaction.CaptureIndex.get(); }
+		static auto ObjectRecords(const FTransaction& Transaction) -> const auto& { return Transaction.ObjectRecordsMap; }
 
 		static auto InitializeMemoryBudget(DTransBuffer& Buffer, size_t Bytes) -> void
 		{

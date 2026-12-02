@@ -9,7 +9,7 @@ Last reviewed: 2026-11-29
 ## Core Boundary
 
 `Misc/ITransaction.h` defines the runtime capture interface published as `GUndo`.
-SaveObject returns void. Modify reports admission to recording. Failure to serialize a whole-object baseline or final snapshot invalidates the entire recording, including nested edits. ContainsObject queries participation independently.
+SaveObject returns void. Modify reports admission to recording. Baseline and final snapshot serialization faults terminate at the failing capture, including during nested edits. ContainsObject queries participation independently.
 Core forward-declares object and reflected-property types; it does not include
 CoreDObject or an editor module to define a transaction or custom change.
 The editor owns the active recorder and application history, as described in
@@ -52,9 +52,14 @@ Call `SnapshotObject` after a live edit to compare a whole-object record with
 its previous observation or recorded baseline. It reports reflected property
 changes through a synchronous `Snapshot` object event during recording.
 Objects recorded only through custom changes are skipped.
-Optional top-level properties accumulate across calls. An empty list selects all
-properties for the rest of the recording. Snapshot observations are discarded
-at the end of recording. The original undo baseline remains available for
+Snapshot capture serializes the selected reflected properties. Comparison uses
+only fields present in both observations. Expanding the selection establishes an
+initial observation for newly included fields. Optional top-level properties
+accumulate across calls. An empty list selects all
+properties for the rest of the record. Each whole-object record releases its
+last observation and property filter when it finalizes. A record added during
+the finalized state notification can retain them until first replay or eviction.
+The original undo baseline remains available for
 finalization and replay. The default `PostTransacted` hook broadcasts the event
 through `OnObjectTransacted()`.
 

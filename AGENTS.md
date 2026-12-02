@@ -44,6 +44,7 @@ when it changes or needed context is unavailable.
 
 ## Agent Handoff
 
+- Include a concrete code simplification suggestion in the handoff when one is worth pursuing.
 - After successful validation, stage and commit the task's changes unless the
   user explicitly requests an uncommitted handoff or the commit cannot be
   isolated from existing changes; request elevated permission if Git metadata

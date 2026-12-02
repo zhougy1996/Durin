@@ -144,6 +144,52 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 	EXPECT_EQ(Events[0].TransactionId, Events[2].TransactionId);
 }
 
+TEST(FTransactionObjectEventTests, FinalizedNotificationOnlySnapshotsUnfinalizedRecords)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestTransactorOwner Buffer;
+	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>());
+	TStrongObjectPtr<DTransactionRecordParticipant> Late(NewObject<DTransactionRecordParticipant>());
+	Late->bAnnotationEnabled = true;
+	int Snapshots = 0;
+	std::weak_ptr<ITransactionObjectAnnotation> LastAnnotation;
+	First->TransactionObserver = [](const auto& Event) { EXPECT_NE(Event.Type, ETransactionObjectEventType::Snapshot); };
+	Late->TransactionObserver = [&](const auto& Event) {
+		if (Event.Type != ETransactionObjectEventType::Snapshot) return;
+		++Snapshots;
+		EXPECT_EQ(Event.Change.ChangedProperties, std::vector<FName>{"Value"});
+		EXPECT_EQ(Event.OperationId, GUndo->GetContext().OperationId);
+		LastAnnotation = Event.Annotation;
+	};
+	const auto Handle = Buffer->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
+		if (State != ETransactionStateEventType::TransactionFinalized) return;
+		const auto Saves = First->SerializationSaves;
+		GUndo->SnapshotObject(First.Get());
+		EXPECT_EQ(First->SerializationSaves, Saves);
+		ASSERT_TRUE(Late->Modify(false));
+		Late->Value = 22;
+		GUndo->SnapshotObject(Late.Get());
+		EXPECT_EQ(Snapshots, 1);
+		EXPECT_FALSE(LastAnnotation.expired());
+		Late->Value = 33;
+	});
+	ASSERT_EQ(Buffer->Begin("test", "Late snapshot"), 0);
+	ASSERT_TRUE(First->Modify(false));
+	First->Value = 11;
+	ASSERT_EQ(Buffer->End(), 1);
+	Buffer->OnTransactionStateChanged().Remove(Handle);
+	EXPECT_EQ(Snapshots, 1);
+	EXPECT_FALSE(LastAnnotation.expired());
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_TRUE(LastAnnotation.expired());
+	EXPECT_EQ(First->Value, 0);
+	EXPECT_EQ(Late->Value, 0);
+	ASSERT_TRUE(Buffer->Redo());
+	EXPECT_EQ(First->Value, 11);
+	EXPECT_EQ(Late->Value, 33);
+}
+
 TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutReplacingUndoBaseline)
 {
 	using namespace Durin;
@@ -170,6 +216,7 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	GUndo->SnapshotObject(Target.Get());
 	EXPECT_TRUE(Events.empty());
 	ASSERT_TRUE(Target->Modify());
+	const auto BaselineSaves = Target->SerializationSaves;
 	Target->Value = 4;
 	Target->Numbers = {1};
 	GUndo->SnapshotObject(Target.Get(), std::array{Value});
@@ -181,12 +228,16 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	EXPECT_EQ(Events.size(), 1u);
 	Target->Numbers = {2};
 	GUndo->SnapshotObject(Target.Get(), std::array{Numbers});
+	EXPECT_EQ(Events.size(), 1u);
+	Target->Numbers = {3};
+	GUndo->SnapshotObject(Target.Get(), std::array{Value});
 	ASSERT_EQ(Events.size(), 2u);
 	EXPECT_EQ(Events.back().Change.ChangedProperties, std::vector<FName>{"Numbers"});
 	Target->Value = 8;
 	GUndo->SnapshotObject(Target.Get(), std::array{Numbers});
 	ASSERT_EQ(Events.size(), 3u);
 	EXPECT_EQ(Events.back().Change.ChangedProperties, std::vector<FName>{"Value"});
+	EXPECT_EQ(Target->SerializationSaves, BaselineSaves);
 	Target->Value = OriginalValue;
 	EXPECT_EQ(Buffer->End(), 1);
 	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
@@ -200,7 +251,8 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Target->Value, OriginalValue);
 	EXPECT_EQ(Events.back().Change.ChangedProperties, std::vector<FName>{"Numbers"});
-	EXPECT_EQ(Target->Numbers, std::vector<int32>{2});
+	EXPECT_EQ(Target->Numbers, std::vector<int32>{3});
+	EXPECT_EQ(Target->NativeValue, 9);
 }
 
 TEST(FTransactionObjectEventTests, FinalizedReportsRevertedSnapshotFieldsAndPreservesRedo)

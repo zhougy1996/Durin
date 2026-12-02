@@ -132,6 +132,24 @@ TEST(FTransactionSerializationTests, NativeTransferDoesNotAcquireAnnotations)
 	EXPECT_EQ(Object->AnnotationCaptures, 0u);
 }
 
+TEST(FTransactionSerializationTests, PropertySnapshotSerializesOnlySelectedReflectedFields)
+{
+	Testing::InitializeDObjectSystemForTests();
+	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
+	auto Baseline = CaptureSerializedObject(*Object);
+	ASSERT_TRUE(Baseline);
+	Object->Text.assign(4096, 'x');
+	auto CountOnly = DiffUtil::CapturePropertySnapshot(*Object, *Baseline, std::array{FName("Count")});
+	ASSERT_TRUE(CountOnly);
+	ASSERT_EQ(CountOnly->SerializedTaggedData.size(), 1u);
+	EXPECT_EQ(CountOnly->SerializedTaggedData.front().Name, FName("Count"));
+	EXPECT_EQ(CountOnly->SerializedObject->SerializedData->size(), sizeof(Object->Count));
+	auto All = DiffUtil::CapturePropertySnapshot(*Object, *Baseline, {});
+	ASSERT_TRUE(All);
+	EXPECT_GT(All->SerializedObject->SerializedData->size(), Object->Text.size());
+	for (const auto& Field : All->SerializedTaggedData) EXPECT_TRUE(Field.bReflected);
+}
+
 TEST(FTransactionSerializationTests, FailedTransferReportsErrorAfterWritingCapturedState)
 {
 	Testing::InitializeDObjectSystemForTests();

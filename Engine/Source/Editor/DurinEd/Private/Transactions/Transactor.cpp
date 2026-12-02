@@ -10,7 +10,6 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
-#include "DObject/Property.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "CoreGlobals.h"
 #include "Logging/LogMacros.h"
@@ -196,11 +195,10 @@ namespace Durin
 		}, Data);
 	}
 
-	FTransaction::FTransaction(FTransactionId InId, FTransactionContext InContext, DTransBuffer* InRecordingOwner)
-		: RecordingOwner(InRecordingOwner), Id(InId)
+	FTransaction::FTransaction(FTransactionId InId, FTransactionContext InContext)
+		: Id(InId)
 		, Context(std::move(InContext))
 	{
-		if (RecordingOwner) Context.HistoryId = RecordingOwner->GetHistoryId();
 		PrimaryObject = FPersistentObjectRef(Context.PrimaryObject);
 		Context.PrimaryObject = nullptr;
 	}
@@ -215,12 +213,11 @@ namespace Durin
 	}
 	auto FTransaction::SetPrimaryObject(DObject* Object) -> void
 	{
-		if (IsBusy() || bFinalized) return;
 		if (PrimaryObject.IsNull()) PrimaryObject = FPersistentObjectRef(Object);
 	}
 	auto FTransaction::BeginOperation() -> FTransactionCaptureResult
 	{
-		if (IsBusy() || (RecordingOwner && !RecordingOwner->CanTransact()))
+		if (IsBusy())
 			return std::unexpected("A transaction callback or capture is in progress.");
 		if (OperationId != 0) return std::unexpected("A transaction operation is already active.");
 		OperationId = AllocateTransactionOperationId();
@@ -235,10 +232,16 @@ namespace Durin
 		OperationId = 0;
 		return {};
 	}
+	auto FTransaction::CanAppendRecord() const -> bool
+	{
+		// The finalized state notification runs while the recorder is still published.
+		return !bFinalized || (GUndo == this && OperationId != 0);
+	}
+
 	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (IsBusy() || bFinalized || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
+		if (IsBusy() || !CanAppendRecord())
 			throw std::runtime_error("Transaction records are closed to command submission.");
 		if (!IsValid(Target)) throw std::invalid_argument("The custom transaction target is unavailable.");
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
@@ -254,33 +257,16 @@ namespace Durin
 	{
 		auto& Capture = Index[Record.GetTarget()];
 		if (std::holds_alternative<FWholeObjectData>(Record.Data))
-			Capture.WholeRecord = Position;
-	}
-
-	auto FTransaction::GetCaptureIndex() -> FObjectIndex&
-	{
-		if (!CaptureIndex)
-		{
-			auto Index = std::make_unique<FObjectIndex>();
-			for (size_t Position = 0; Position < Records.size(); ++Position)
-				IndexRecord(*Index, Records[Position], Position);
-			CaptureIndex = std::move(Index);
-		}
-		return *CaptureIndex;
+			Capture = Position;
 	}
 
 	auto FTransaction::AppendRecord(FTransaction::FObjectRecord&& Record) -> void
 	{
-		auto& Index = GetCaptureIndex();
-		try
-		{
-			IndexRecord(Index, Record, Records.size());
-			Records.push_back(std::move(Record));
-		}
+		Records.push_back(std::move(Record));
+		try { IndexRecord(ObjectRecordsMap, Records.back(), Records.size() - 1); }
 		catch (...)
 		{
-			// Records remains authoritative if indexing participants or growing the array fails.
-			CaptureIndex.reset();
+			Records.pop_back();
 			throw;
 		}
 	}
@@ -301,34 +287,27 @@ namespace Durin
 	auto FTransaction::ContainsObject(const DObject* Object) const -> bool
 	{
 		if (!IsValid(Object)) return false;
-		if (CaptureIndex)
-		{
-			const auto Matches = [&](const FPersistentObjectRef& Ref) {
-				const auto It = CaptureIndex->find(Ref);
-				return It != CaptureIndex->end() && It->first.Get() == Object;
-			};
-			const auto Exact = FPersistentObjectRef::FromKey(FObjectKey(Object));
-			if (Matches(Exact)) return true;
-			const auto Logical = FPersistentObjectRef(const_cast<DObject*>(Object));
-			return Logical != Exact && Matches(Logical);
-		}
-		return std::ranges::any_of(Records, [&](const auto& Record) { return Record.GetTarget().Get() == Object; });
+		const auto Matches = [&](const FPersistentObjectRef& Ref) {
+			const auto It = ObjectRecordsMap.find(Ref);
+			return It != ObjectRecordsMap.end() && It->first.Get() == Object;
+		};
+		const auto Exact = FPersistentObjectRef::FromKey(FObjectKey(Object));
+		if (Matches(Exact)) return true;
+		const auto Logical = FPersistentObjectRef(const_cast<DObject*>(Object));
+		return Logical != Exact && Matches(Logical);
 	}
 
 	auto FTransaction::SaveObject(DObject* Object) -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (Activity == EActivity::Busy || bFinalized || (RecordingOwner && (!RecordingOwner->CanWriteHistory()
-			|| !RecordingOwner->IsActive() || RecordingOwner->GetRecordingTransaction() != this)))
-			return;
-		if (FailureReason) return;
-		if (!IsValid(Object)) { FailureReason = "Transaction object is unavailable for capture."; return; }
+		if (Activity == EActivity::Busy || !CanAppendRecord()) return;
+		if (!IsValid(Object)) TransactionFault(Id, "SaveObject", "Transaction object is unavailable for capture.");
 		auto* Package = Object->GetPackage();
 		const TGuardValue CaptureScope(Activity, EActivity::CapturingObject);
 		SavePackage(Package);
 		if (ContainsObject(Object)) return;
 		auto Record = FTransaction::FWholeObjectData::CaptureWhole(*Object);
-		if (!Record) { FailureReason = Record.error(); return; }
+		if (!Record) TransactionFault(Id, "SaveObject", std::format("{}: {}", Object->GetObjectPath(), Record.error()));
 		// Nested captures may have appended records. Assign the index only after serialization.
 		AppendRecord(FTransaction::FObjectRecord(std::move(*Record)));
 	}
@@ -336,36 +315,21 @@ namespace Durin
 	auto FTransaction::SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties) -> void try
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (IsBusy() || bFinalized || FailureReason || !OperationId || !IsValid(Object)
-			|| (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact()))) return;
-		auto& Index = GetCaptureIndex();
-		auto It = Index.find(FPersistentObjectRef(Object));
-		if (It == Index.end() || It->first.Get() != Object) return;
-		auto& Capture = It->second;
-		if (!Capture.WholeRecord) return;
-		for (const auto* Property : Properties)
-			if (!Property || Object->GetClass()->FindPropertyByName(Property->NamePrivate) != Property) return;
-
-		if (Properties.empty()) Capture.SnapshotProperties.emplace();
-		else if (!Capture.SnapshotProperties || !Capture.SnapshotProperties->empty())
-		{
-			if (!Capture.SnapshotProperties) Capture.SnapshotProperties.emplace();
-			for (const auto* Property : Properties)
-				if (!std::ranges::contains(*Capture.SnapshotProperties, Property->NamePrivate))
-					Capture.SnapshotProperties->push_back(Property->NamePrivate);
-		}
-
+		if (IsBusy() || !OperationId || !IsValid(Object)) return;
+		const auto It = ObjectRecordsMap.find(FPersistentObjectRef(Object));
+		if (It == ObjectRecordsMap.end() || It->first.Get() != Object) return;
+		const auto Position = It->second;
+		if (!Position) return;
+		auto& Whole = std::get<FWholeObjectData>(Records[*Position].Data);
 		const TGuardValue BusyScope(Activity, EActivity::Busy);
-		auto& Whole = std::get<FWholeObjectData>(Records[*Capture.WholeRecord].Data);
-		if (auto Result = Whole.Snapshot(Id, OperationId, *Capture.SnapshotProperties); !Result)
-			TransactionRecordFault(Id, "Snapshot", *Capture.WholeRecord, Result.error());
+		if (auto Result = Whole.Snapshot(Id, OperationId, Properties); !Result)
+			TransactionRecordFault(Id, "Snapshot", *Position, Result.error());
 	}
 	catch (const std::exception& Error) { TransactionFault(Id, "Snapshot", Error.what()); }
 	catch (...) { TransactionFault(Id, "Snapshot", "unknown exception"); }
 
 	auto FTransaction::Finalize() -> void try
 	{
-		if (FailureReason) TransactionFault(Id, "Finalize", *FailureReason);
 		if (IsBusy() && !bFinalized) return;
 		bFinalized = true;
 		if (GIsGameThreadIdInitialized) CheckGameThread();
@@ -378,23 +342,11 @@ namespace Durin
 			FChangedObject Entry{Record.GetTarget(), &Record};
 			if (auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
 			{
-				auto Last = std::exchange(Whole->LastSnapshot, {});
-				std::vector<FName> Filter;
-				if (Last)
-				{
-					Entry.SnapshotAnnotation = Last->Annotation;
-					Filter = std::move(*GetCaptureIndex().at(Whole->GetTarget()).SnapshotProperties);
-				}
+				if (Whole->LastSnapshot) Entry.SnapshotAnnotation = Whole->LastSnapshot->Annotation;
 				const bool bCapture = !Whole->bFinalized;
 				try
 				{
-					Whole->CaptureAfter();
-					if (Last)
-					{
-						auto Changes = FWholeObjectData::GetSnapshotChangedProperties(*Last, *Whole->SerializedObjectFlip, Filter);
-						if (!Changes) throw std::runtime_error(Changes.error());
-						Entry.SnapshotChanges = std::move(*Changes);
-					}
+					Whole->CaptureAfter(&Entry.SnapshotChanges);
 				}
 				catch (const std::exception& Error) { TransactionRecordFault(Id, "Finalize", Index, Error.what()); }
 				catch (...) { TransactionRecordFault(Id, "Finalize", Index, "Final capture threw an unknown exception."); }
@@ -407,7 +359,6 @@ namespace Durin
 			}
 		}
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::Finalized);
-		CaptureIndex.reset();
 	}
 	catch (const std::exception& Error) { TransactionFault(Id, "Finalize", Error.what()); }
 	catch (...) { TransactionFault(Id, "Finalize", "unknown exception"); }
@@ -447,7 +398,6 @@ namespace Durin
 
 	auto FTransaction::HasExpired() const noexcept -> bool
 	{
-		const TGuardValue Inspect(Activity, EActivity::Busy);
 		return !Records.empty() && std::ranges::all_of(Records, &FObjectRecord::HasExpired);
 	}
 
@@ -456,9 +406,8 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const bool bUndo = bUndoNext;
 		const char* Phase = bUndo ? "Undo" : "Redo";
-		if (IsBusy() || (RecordingOwner && (GUndo != this || !RecordingOwner->CanTransact())))
+		if (IsBusy() || (bFinalized && GUndo == this))
 			TransactionFault(Id, Phase, "Transaction replay is unavailable.");
-		if (FailureReason) TransactionFault(Id, Phase, *FailureReason);
 		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		const bool bWasTransacting = GIsTransacting.exchange(true);
 		for (auto& Record : PackageRecords)
@@ -528,6 +477,7 @@ namespace Durin
 
 	auto FTransaction::GetDescription() const -> std::string
 	{
+		if (IsBusy() || Records.empty()) return Context.Description;
 		const TGuardValue Inspect(Activity, EActivity::Busy);
 		std::string Description;
 		for (const auto& Record : Records)
@@ -571,18 +521,31 @@ namespace Durin
 	{
 		const TGuardValue Inspect(Activity, EActivity::Busy);
 		PrimaryObject.AddReferencedObjects(Collector);
+		bool Reindex = false;
 		for (auto& Record : Records)
+		{
+			const auto Previous = ObjectRecordsMap.find(Record.GetTarget());
 			Record.AddReferencedObjects(Collector);
+			if (Previous == ObjectRecordsMap.end() || Previous->first != Record.GetTarget()) Reindex = true;
+		}
+		if (Reindex)
+		{
+			FObjectIndex Updated;
+			Updated.reserve(ObjectRecordsMap.size());
+			for (size_t Position = 0; Position < Records.size(); ++Position)
+				IndexRecord(Updated, Records[Position], Position);
+			ObjectRecordsMap.swap(Updated);
+		}
 		for (auto& Transition : PackageRecords)
 			Transition.Package.AddReferencedObjects(Collector);
 	}
 
 	auto FTransaction::TryGetOwnedSize(size_t& OutBytes) const -> bool
 	{
+		if (IsBusy()) return false;
 		const TGuardValue Inspect(Activity, EActivity::Busy);
 		size_t Total = sizeof(FTransaction);
 		if (!AddSize(Total, PrimaryObject.GetAllocatedSize()) || !AddSize(Total, Context.Name.capacity())
-			|| (FailureReason && !AddSize(Total, FailureReason->capacity()))
 			|| !AddSize(Total, Context.Description.capacity())
 			|| Records.capacity() > std::numeric_limits<size_t>::max()
 				/ sizeof(FTransaction::FObjectRecord)
@@ -594,6 +557,10 @@ namespace Durin
 		{
 			return false;
 		}
+		if (ObjectRecordsMap.bucket_count() > std::numeric_limits<size_t>::max() / sizeof(void*)
+			|| !AddSize(Total, ObjectRecordsMap.bucket_count() * sizeof(void*))) return false;
+		for (const auto& Entry : ObjectRecordsMap)
+			if (!AddSize(Total, sizeof(Entry)) || !AddSize(Total, Entry.first.GetAllocatedSize())) return false;
 		for (const FTransaction::FObjectRecord& Record : Records)
 		{
 			size_t RecordBytes = 0;
@@ -691,7 +658,7 @@ namespace Durin
 		if (!CanTransact()) return -1;
 		if (ActiveCount > 0) return ActiveCount++;
 		auto Candidate = std::make_unique<FTransaction>(NextTransactionId++,
-			FTransactionContext{std::string(Context), std::string(Description)}, this);
+			FTransactionContext{.Name = std::string(Context), .Description = std::string(Description), .HistoryId = GetHistoryId()});
 		if (const auto Operation = Candidate->BeginOperation(); !Operation)
 		{
 			DURIN_ERROR("Unable to begin transaction: {}", Operation.error());
@@ -762,15 +729,17 @@ namespace Durin
 		if (auto* Recording = GetRecordingTransaction())
 		{
 			if (Recording->OperationId != 0) (void)Recording->EndOperation();
-			Recording->CaptureIndex.reset();
 			GUndo = nullptr;
 		}
 		ActiveCount = 0;
 	}
 	auto DTransBuffer::SetPrimaryUndoObject(DObject* Object) -> void
 	{
-		if (auto* Recording = GetRecordingTransaction(); Recording && CanTransact())
-			Recording->SetPrimaryObject(Object);
+		CheckThread();
+		if (!Cursor || !IsValid(Object) || !Object->HasAnyObjectFlags(EObjectFlags::Transactional)) return;
+		const auto* Package = Object->GetPackage();
+		if (Package && (Package->IsPlayInEditor() || Package->IsCppPackage())) return;
+		History[Cursor - 1]->SetPrimaryObject(Object);
 	}
 	auto DTransBuffer::End() -> int32
 	{
@@ -785,16 +754,13 @@ namespace Durin
 		}
 		if (Recording->bNotifyingPreFinalize) return 0;
 		const auto Id = Recording->GetId();
-		if (Recording->FailureReason) TransactionFault(Id, "End", *Recording->FailureReason);
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		try
 		{
-			if (OnPreTransactionFinalized().IsBound() || OnTransactionStateChanged().IsBound())
+			if (OnTransactionStateChanged().IsBound())
 			{
 				Recording->bNotifyingPreFinalize = true;
 				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::PreTransactionFinalized);
-				if (!IsRecordingTransaction(Id)) return Result;
-				OnPreTransactionFinalized().Broadcast(Recording->GetContext());
 				if (!IsRecordingTransaction(Id)) return Result;
 				Recording->bNotifyingPreFinalize = false;
 			}
@@ -802,7 +768,6 @@ namespace Durin
 			Recording->Finalize();
 			OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionFinalized);
 			if (auto Closed = Recording->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
-			Recording->CaptureIndex.reset();
 			FTransactionContext Context;
 			Context.TransactionId = Id;
 			if (Recording->IsTransient())
@@ -810,7 +775,6 @@ namespace Durin
 			else
 			{
 				Recording->PreparePackageRecords();
-				Recording->RecordingOwner = nullptr;
 				ReleaseRecording();
 				PreviousUndoBarriers.clear();
 				ReleaseTransactions(std::exchange(RemovedTransactions, {}));
@@ -828,11 +792,10 @@ namespace Durin
 		auto* Recording = GetRecordingTransaction();
 		if (!Recording || !CanTransact()) return;
 		const auto Id = Recording->GetId();
-		if (Recording->FailureReason) TransactionFault(Id, "Cancel", *Recording->FailureReason);
 		try
 		{
 			{
-				const TGuardValue Canceling(bHistoryReadOnly, true);
+				const TGuardValue Guard(bHistoryReadOnly, true);
 				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionCanceled);
 			}
 			if (auto Closed = Recording->EndOperation(); !Closed) TransactionFault(Id, "EndOperation", Closed.error());
@@ -885,7 +848,7 @@ namespace Durin
 		auto Reject = [&]() {
 			if (!GIsTransacting && !AreHistoryWritesBlocked())
 			{
-				const TGuardValue Notify(bHistoryReadOnly, true);
+				const TGuardValue Guard(bHistoryReadOnly, true);
 				Completed.Broadcast({}, false);
 			}
 			return false;
@@ -949,7 +912,6 @@ namespace Durin
 			DURIN_ERROR("Cannot reset transaction history: a history transition is in progress.");
 			return;
 		}
-		if (auto* Recording = GetRecordingTransaction(); Recording && Recording->FailureReason) TransactionFault(Recording->GetId(), "Reset", *Recording->FailureReason);
 		// Own the reason before releasing entries that may contain it.
 		ClearHistory(std::string(Reason));
 	}
@@ -964,7 +926,7 @@ namespace Durin
 
 	auto DTransBuffer::NotifyUndoBufferChanged() -> void
 	{
-		const TGuardValue Notify(bHistoryReadOnly, true);
+		const TGuardValue Guard(bHistoryReadOnly, true);
 		OnUndoBufferChanged().Broadcast();
 	}
 
@@ -1079,16 +1041,24 @@ namespace Durin
 		return INDEX_NONE;
 	}
 
+	auto DTransBuffer::GetTransactionDescription(size_t Index) const -> std::string
+	{
+		CheckThread();
+		const auto* Transaction = GetTransaction(Index);
+		if (!Transaction) return {};
+		const TGuardValue Inspect(bTraversingHistory, true);
+		return Transaction->GetDescription();
+	}
+
 	auto DTransBuffer::GetUndoSize() const -> size_t
 	{
 		CheckThread();
 		if (History.empty()) return 0;
 		auto* Recording = GetRecordingTransaction();
-		if (bTraversingHistory || (CurrentTransaction && CurrentTransaction->IsBusy()) || (Recording && Recording->IsBusy()))
+		if (bTraversingHistory || (CurrentTransaction && CurrentTransaction->IsBusy())
+			|| (Recording && Recording->IsBusy()))
 			return std::numeric_limits<size_t>::max();
 		const TGuardValue Inspect(bTraversingHistory, true);
-		std::optional<TGuardValue<FTransaction::EActivity>> Busy;
-		if (Recording) Busy.emplace(Recording->Activity, FTransaction::EActivity::Busy);
 		size_t Total = 0;
 		for (const auto& Transaction : History)
 		{

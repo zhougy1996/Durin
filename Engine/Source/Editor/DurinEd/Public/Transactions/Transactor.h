@@ -61,7 +61,7 @@ namespace Durin
 			DURINED_API static auto CaptureWhole(DObject& Object)
 				-> std::expected<FWholeObjectData, std::string>;
 			DURINED_API auto HasChanges() const -> bool;
-			DURINED_API auto CaptureAfter() -> void;
+			DURINED_API auto CaptureAfter(std::vector<FName>* SnapshotChanges = nullptr) -> void;
 			DURINED_API auto Apply() -> void;
 			DURINED_API auto CaptureInverse() -> void;
 			// Notify after native completion; replay's opposite side owns the live inverse.
@@ -76,7 +76,7 @@ namespace Durin
 
 		private:
 			friend class FTransaction;
-			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, std::span<const FName> Properties) -> FTransactionCaptureResult;
+			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, std::span<const FProperty* const> Properties) -> FTransactionCaptureResult;
 			// UE's editor FSerializedObject is distinct from the runtime byte payload.
 			struct FSerializedObject
 			{
@@ -90,15 +90,14 @@ namespace Durin
 					&& Observation.SerializationContext && Other.Observation.SerializationContext
 					&& Observation.SerializationContext->IsCompatibleWith(*Other.Observation.SerializationContext); }
 			};
-			static auto GetSnapshotChangedProperties(const FSerializedObject& Before, const FSerializedObject& After,
-				std::span<const FName> Filter) -> std::expected<std::vector<FName>, std::string>;
 			static auto Capture(DObject& Object, const FSerializedObject* Policy = nullptr,
-				const FSerializedObject* PreviousSnapshot = nullptr)
+				const FSerializedObject* PreviousSnapshot = nullptr, std::optional<std::span<const FName>> Properties = {})
 				-> std::expected<FSerializedObject, std::string>;
 			FPersistentObjectRef Target;
 			std::optional<FSerializedObject> SerializedObject;
 			std::optional<FSerializedObject> SerializedObjectFlip;
 			std::shared_ptr<FSerializedObject> LastSnapshot;
+			std::vector<FName> SnapshotProperties;
 			bool bFinalized = false;
 			std::optional<FTransactionObjectChange> FinalizedChange;
 		};
@@ -130,7 +129,7 @@ namespace Durin
 			std::variant<FWholeObjectData, FCommandRecord> Data;
 		};
 	public:
-		DURINED_API FTransaction(FTransactionId Id, FTransactionContext Context, DTransBuffer* RecordingOwner = nullptr);
+		DURINED_API FTransaction(FTransactionId Id, FTransactionContext Context);
 		FTransaction(const FTransaction&) = delete;
 		auto operator=(const FTransaction&) -> FTransaction& = delete;
 		FTransaction(FTransaction&&) noexcept = default;
@@ -171,25 +170,18 @@ namespace Durin
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
 		enum class EActivity : uint8 { Idle, CapturingObject, Busy };
+		auto CanAppendRecord() const -> bool;
 		mutable EActivity Activity = EActivity::Idle;
 		bool bFinalized = false;
 		bool bNotifyingPreFinalize = false;
-		std::optional<std::string> FailureReason;
 		friend struct FTransBufferTestAccess;
 		DURINED_API auto AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void;
-		struct FIndexedObjectCapture
-		{
-			std::optional<size_t> WholeRecord;
-			std::optional<std::vector<FName>> SnapshotProperties;
-		};
-		using FObjectIndex = std::unordered_map<FPersistentObjectRef, FIndexedObjectCapture>;
+		using FObjectIndex = std::unordered_map<FPersistentObjectRef, std::optional<size_t>>;
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record, size_t Position) -> void;
 		auto SavePackage(DPackage* Package) -> void;
 		auto PreparePackageRecords() -> void;
-		auto GetCaptureIndex() -> FObjectIndex&;
 		auto AppendRecord(FObjectRecord&& Record) -> void;
-		std::unique_ptr<FObjectIndex> CaptureIndex;
-		DTransBuffer* RecordingOwner = nullptr;
+		FObjectIndex ObjectRecordsMap;
 		FTransactionId Id = 0;
 		FTransactionContext Context;
 		FPersistentObjectRef PrimaryObject;
@@ -239,7 +231,6 @@ namespace Durin
 		// Inspection failure conservatively reports possible PIE references.
 		virtual auto ContainsPieObjects() const -> bool = 0;
 		// Synchronous, while the outer recording still accepts nested transactions.
-		auto OnPreTransactionFinalized() -> TMulticastDelegate<void(const FTransactionContext&)>& { return PreTransactionFinalized; }
 		auto OnTransactionStateChanged() -> TMulticastDelegate<void(const FTransactionContext&, ETransactionStateEventType)>& { return TransactionStateChanged; }
 		auto OnUndoBufferChanged() -> TMulticastDelegate<void()>& { return UndoBufferChanged; }
 		using FReplayDelegate = TMulticastDelegate<void(const FTransactionContext&, bool)>;
@@ -249,6 +240,7 @@ namespace Durin
 		virtual auto GetUndoSize() const -> size_t = 0;
 		DURINED_API virtual auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 = 0;
 		DURINED_API virtual auto GetTransaction(size_t Index) const -> const FTransaction* = 0;
+		virtual auto GetTransactionDescription(size_t Index) const -> std::string = 0;
 		DURINED_API virtual auto GetUndoContext(bool bCheckWhetherUndoPossible = true) const -> FTransactionContext = 0;
 		DURINED_API virtual auto GetRedoContext() const -> FTransactionContext = 0;
 		virtual auto GetUndoCount() const -> size_t = 0;
@@ -258,7 +250,6 @@ namespace Durin
 		FReplayDelegate UndoDelegate;
 		FReplayDelegate RedoDelegate;
 	private:
-		TMulticastDelegate<void(const FTransactionContext&)> PreTransactionFinalized;
 		TMulticastDelegate<void(const FTransactionContext&, ETransactionStateEventType)> TransactionStateChanged;
 		TMulticastDelegate<void()> UndoBufferChanged;
 		const uint64 HistoryId = AllocateTransactionOperationId();
@@ -299,6 +290,7 @@ namespace Durin
 		auto GetQueueLength() const -> size_t override { return History.size(); }
 		DURINED_API auto FindTransactionIndex(FTransactionId TransactionId) const -> int32 override;
 		auto GetTransaction(size_t Index) const -> const FTransaction* override { return Index < History.size() ? History[Index].get() : nullptr; }
+		DURINED_API auto GetTransactionDescription(size_t Index) const -> std::string override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		DURINED_API auto BeginDestroy() -> void override;
 		auto GetMemoryBudget() const -> size_t { return MemoryBudget; }
@@ -309,7 +301,6 @@ namespace Durin
 		DURINED_API auto GetRedoContext() const -> FTransactionContext override;
 
 	private:
-		friend class FTransaction;
 		friend class FTransactionReloadGuard;
 
 		auto CanWriteHistory() const -> bool { return !GIsTransacting && !AreHistoryWritesBlocked(); }

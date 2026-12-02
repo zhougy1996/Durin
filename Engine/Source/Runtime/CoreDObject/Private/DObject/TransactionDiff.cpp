@@ -72,14 +72,29 @@ namespace Durin
 				After = *New;
 				return {};
 			}
-			auto HasChanged(const FSerializedTaggedData& Field, const FDiffableObject& Current) const -> bool
+			auto HasChanged(const FSerializedTaggedData& Field, const FDiffableObject& Current, bool IncludeMissing = true) const -> bool
 			{
 				const auto Other = FindField(Current, Field);
-				return Other == Current.SerializedTaggedData.end()
-					|| !std::ranges::equal(Before.subspan(Field.Begin, Field.End - Field.Begin),
+				if (Other == Current.SerializedTaggedData.end()) return IncludeMissing;
+				return !std::ranges::equal(Before.subspan(Field.Begin, Field.End - Field.Begin),
 						After.subspan(Other->Begin, Other->End - Other->Begin));
 			}
 		};
+	}
+
+	auto DiffUtil::DiffSnapshotProperties(const FDiffableObject& Before, const FDiffableObject& After)
+		-> std::expected<std::vector<FName>, std::string>
+	{
+		if (!Before.SerializedObject || !After.SerializedObject || !Before.SerializationContext || !After.SerializationContext
+			|| Before.ObjectInfo.Target != After.ObjectInfo.Target || Before.ObjectInfo.Class != After.ObjectInfo.Class)
+			return std::unexpected("Snapshot comparison requires two observations of the same object.");
+		FComparisonBytes Bytes;
+		if (auto Ready = Bytes.Prepare(Before, After); !Ready) return std::unexpected(Ready.error());
+		std::vector<FName> Changes;
+		for (const auto& Field : Before.SerializedTaggedData)
+			if (Field.bReflected && Bytes.HasChanged(Field, After, false) && !std::ranges::contains(Changes, Field.Name))
+				Changes.push_back(Field.Name);
+		return Changes;
 	}
 
 	static auto GenerateDiff(const FDiffableObject& OldObject, const FDiffableObject& NewObject, const DObject* MatchedInstance) -> std::expected<FTransactionObjectChange, std::string>

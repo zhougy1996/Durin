@@ -5,12 +5,13 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
+#include "DObject/Property.h"
 #include "DObject/TransactionObjectAnnotation.h"
 
 namespace Durin
 {
 	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
-		const FSerializedObject* PreviousSnapshot) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
+		const FSerializedObject* PreviousSnapshot, std::optional<std::span<const FName>> Properties) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Observation.ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
@@ -28,7 +29,8 @@ namespace Durin
 			const auto* PreviousState = PreviousSnapshot ? PreviousSnapshot : CapturePolicy;
 			const auto Previous = PreviousState ? PreviousState->Annotation : nullptr;
 			State.Annotation = Previous ? Previous->CreateSnapshot(Object) : Object.FindOrCreateTransactionAnnotation();
-			auto Captured = CaptureSerializedObject(Object, CapturePolicy ? &CapturePolicy->Observation : nullptr);
+			auto Captured = Properties ? DiffUtil::CapturePropertySnapshot(Object, CapturePolicy->Observation, *Properties)
+				: CaptureSerializedObject(Object, CapturePolicy ? &CapturePolicy->Observation : nullptr);
 			if (!Captured) return std::unexpected(Captured.error());
 			State.Observation = std::move(*Captured);
 			State.Observation.ObjectInfo = Info;
@@ -76,7 +78,7 @@ namespace Durin
 			|| (SerializedObjectFlip && SerializedObjectFlip->GetAnnotation());
 	}
 
-	auto FTransaction::FWholeObjectData::CaptureAfter() -> void
+	auto FTransaction::FWholeObjectData::CaptureAfter(std::vector<FName>* SnapshotChanges) -> void
 	{
 		if (bFinalized) return;
 		bFinalized = true;
@@ -96,6 +98,14 @@ namespace Durin
 			FinalizedChange = std::move(Change);
 		}
 		SerializedObjectFlip = std::move(*State);
+		if (LastSnapshot && SnapshotChanges)
+		{
+			auto Changes = DiffUtil::DiffSnapshotProperties(LastSnapshot->Observation, SerializedObjectFlip->Observation);
+			if (!Changes) throw std::runtime_error(Changes.error());
+			*SnapshotChanges = std::move(*Changes);
+		}
+		LastSnapshot.reset();
+		std::vector<FName>().swap(SnapshotProperties);
 	}
 
 	auto FTransaction::FWholeObjectData::CaptureInverse() -> void
@@ -182,25 +192,27 @@ namespace Durin
 		return {};
 	}
 
-	auto FTransaction::FWholeObjectData::GetSnapshotChangedProperties(const FSerializedObject& Before,
-		const FSerializedObject& After, std::span<const FName> Filter) -> std::expected<std::vector<FName>, std::string>
-	{
-		auto Diff = DiffUtil::GenerateObjectDiff(Before.Observation, After.Observation);
-		if (!Diff) return std::unexpected(Diff.error());
-		if (!Filter.empty())
-			std::erase_if(Diff->ChangedProperties, [&](FName Name) { return !std::ranges::contains(Filter, Name); });
-		return std::move(Diff->ChangedProperties);
-	}
-
 	auto FTransaction::FWholeObjectData::Snapshot(FTransactionId TransactionId, uint64 OperationId,
-		std::span<const FName> Properties) -> FTransactionCaptureResult
+		std::span<const FProperty* const> Properties) -> FTransactionCaptureResult
 	{
+		if (bFinalized) return {};
 		auto* Object = Target.Get();
 		if (!Object || !SerializedObject) return std::unexpected("Transaction snapshot baseline is unavailable.");
-		auto Current = Capture(*Object, &*SerializedObject, LastSnapshot.get());
+		for (const auto* Property : Properties)
+			if (!Property || Object->GetClass()->FindPropertyByName(Property->NamePrivate) != Property) return {};
+
+		if (Properties.empty()) SnapshotProperties.clear();
+		else if (!LastSnapshot || !SnapshotProperties.empty())
+		{
+			for (const auto* Property : Properties)
+				if (!std::ranges::contains(SnapshotProperties, Property->NamePrivate))
+					SnapshotProperties.push_back(Property->NamePrivate);
+		}
+
+		auto Current = Capture(*Object, &*SerializedObject, LastSnapshot.get(), SnapshotProperties);
 		if (!Current) return std::unexpected(Current.error());
 		const auto& Previous = LastSnapshot ? *LastSnapshot : *SerializedObject;
-		auto Changes = GetSnapshotChangedProperties(Previous, *Current, Properties);
+		auto Changes = DiffUtil::DiffSnapshotProperties(Previous.Observation, Current->Observation);
 		if (!Changes) return std::unexpected(Changes.error());
 		const auto& Original = Previous.Observation.ObjectInfo;
 		FTransactionObjectChange Change(Original.Identity, Original.OriginalFlags);
@@ -235,6 +247,13 @@ namespace Durin
 			|| !Add(FinalizedChange->ChangedProperties.capacity() * sizeof(FName)))) return false;
 		for (const auto* State : {&SerializedObject, &SerializedObjectFlip})
 			if (*State) { size_t Size = 0; if (!(**State).TryGetAllocatedSize(Size) || !Add(Size)) return false; }
+		if (LastSnapshot)
+		{
+			size_t Bytes = 0;
+			if (!LastSnapshot->TryGetAllocatedSize(Bytes) || !Add(sizeof(FSerializedObject)) || !Add(Bytes)) return false;
+		}
+		if (SnapshotProperties.capacity() > std::numeric_limits<size_t>::max() / sizeof(FName)
+			|| !Add(SnapshotProperties.capacity() * sizeof(FName))) return false;
 		OutBytes = Total; return true;
 	}
 

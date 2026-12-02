@@ -389,6 +389,13 @@ TEST_F(FTransactionReinstancingTests, TargetReplacementPreservesAdjacentHistoryW
 	EXPECT_EQ(Replacement->SerializationSaves, 0);
 	EXPECT_EQ(Replacement->SerializationLoads, 0);
 	ASSERT_EQ(Buffer->GetQueueLength(), 3u);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const auto* Transaction = Buffer->GetTransaction(Index);
+		ASSERT_NE(Transaction, nullptr);
+		EXPECT_TRUE(Transaction->ContainsObject(Replacement));
+		EXPECT_FALSE(Transaction->ContainsObject(Old));
+	}
 	EXPECT_EQ(Buffer->GetUndoCount(), 1u);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);
 	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, MiddleId);

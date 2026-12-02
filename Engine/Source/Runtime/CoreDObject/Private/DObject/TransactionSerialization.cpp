@@ -108,7 +108,7 @@ namespace Durin
 		{
 		public:
 			FTransactionArchive(DObject& InObject, bool Loading, std::vector<FName>& InExcluded,
-				FArchiveVersionContext Versions = {})
+				FArchiveVersionContext Versions = {}, std::span<const FName> Properties = {})
 				: FObjectArchive({Loading ? EArchiveDirection::Load : EArchiveDirection::Save,
 					EArchivePurpose::Transaction, EArchiveCapability::RawBytes | EArchiveCapability::Position
 					| EArchiveCapability::RemainingPayload | EArchiveCapability::CanonicalMapOrder
@@ -117,7 +117,8 @@ namespace Durin
 			{
 				std::unordered_set<const DStruct*> Active;
 				Object.GetClass()->ForEachProperty([&](FProperty* Property) {
-					if (Property && !Property->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated))
+					if (Property && (Properties.empty() || std::ranges::contains(Properties, Property->NamePrivate))
+						&& !Property->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated))
 						AppendProperty(SchemaWriter, *Property, Active);
 				});
 				if (SchemaWriter.IsError()) SetError(SchemaWriter.GetError());
@@ -174,8 +175,10 @@ namespace Durin
 	class FSerializedObjectDataWriter final : public FTransactionArchive
 	{
 	public:
-		FSerializedObjectDataWriter(DObject& Object, FSerializedObject& InData, FByteBuffer& InBytes, FTransactionSerializationContext& Context, bool FrozenPolicy, const FDefaultObjectGraphMap* InGraph)
-			: FTransactionArchive(Object, false, Context.ExcludedMembers), Data(InData), Bytes(InBytes), References(Context.ReferenceOffsets), bFrozenPolicy(FrozenPolicy), Graph(InGraph) {}
+		FSerializedObjectDataWriter(DObject& Object, FSerializedObject& InData, FByteBuffer& InBytes, FTransactionSerializationContext& Context, bool FrozenPolicy,
+			const FDefaultObjectGraphMap* InGraph, std::span<const FName> Properties)
+			: FTransactionArchive(Object, false, Context.ExcludedMembers, {}, Properties), Data(InData), Bytes(InBytes),
+			References(Context.ReferenceOffsets), bFrozenPolicy(FrozenPolicy), Graph(InGraph), SelectedProperties(Properties) {}
 
 		auto Tell() const -> uint64 override { return Bytes.size(); }
 		auto SerializeRawBytes(FMutableByteView Value) -> void override
@@ -208,6 +211,8 @@ namespace Durin
 		auto OnResolvePropertySaveValue(FProperty& Property, const void* Container, uint32 Index,
 			FArchivePropertySaveValue& Out) -> EArchivePropertySaveDisposition override
 		{
+			if (Container == &Object && !SelectedProperties.empty() && !std::ranges::contains(SelectedProperties, Property.NamePrivate))
+				return EArchivePropertySaveDisposition::Omit;
 			const auto Policy = FTransactionArchive::OnResolvePropertySaveValue(Property, Container, Index, Out);
 			if (Policy == EArchivePropertySaveDisposition::Omit || Container != &Object) return Policy;
 			if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
@@ -228,6 +233,7 @@ namespace Durin
 		std::vector<uint64>& References;
 		bool bFrozenPolicy;
 		const FDefaultObjectGraphMap* Graph;
+		std::span<const FName> SelectedProperties;
 	};
 
 	static auto ResolveTransactionOuter(const DObject& Object, const FPersistentObjectRef& Reference)
@@ -302,7 +308,8 @@ namespace Durin
 	};
 
 	static auto CaptureSerializedObjectImpl(DObject& Object, const FDiffableObject* CapturePolicy,
-		const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {}) -> std::expected<FDiffableObject, std::string>
+		const FDefaultObjectGraphMap* Graph = nullptr, std::span<const FName> ExcludedMembers = {},
+		std::optional<std::span<const FName>> SnapshotProperties = {}) -> std::expected<FDiffableObject, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!Graph && !CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
@@ -327,11 +334,15 @@ namespace Durin
 		else Context->ExcludedMembers.assign(ExcludedMembers.begin(), ExcludedMembers.end());
 		try
 		{
-			FSerializedObjectDataWriter Writer(Object, Data, *Bytes, *Context, CapturePolicy != nullptr, Graph);
+			FSerializedObjectDataWriter Writer(Object, Data, *Bytes, *Context, CapturePolicy != nullptr, Graph,
+				SnapshotProperties.value_or(std::span<const FName>{}));
 			{
 				auto Scope = Writer.EnterObject(Object);
 				if (!Writer.IsError())
-					Object.Serialize(Writer);
+				{
+					if (SnapshotProperties) SerializeDObjectProperties(Writer, Object);
+					else Object.Serialize(Writer);
+				}
 			}
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
 			Context->Schema = std::move(Writer.Schema);
@@ -347,6 +358,10 @@ namespace Durin
 	auto CaptureSerializedObject(DObject& Object, const FDiffableObject* CapturePolicy)
 		-> std::expected<FDiffableObject, std::string>
 	{ return CaptureSerializedObjectImpl(Object, CapturePolicy); }
+
+	auto DiffUtil::CapturePropertySnapshot(DObject& Object, const FDiffableObject& Baseline, std::span<const FName> Properties)
+		-> std::expected<FDiffableObject, std::string>
+	{ return CaptureSerializedObjectImpl(Object, &Baseline, nullptr, {}, Properties); }
 
 	auto DiffUtil::GetArchetypeDiffableObject(const FDiffableObject& Restored, const DObject* Object) -> std::expected<FDiffableObject, std::string>
 	{

@@ -4,7 +4,7 @@ Summary: Define UE-shaped native recording, synchronous Undo/Redo, package dirty
 
 Modules: Core, CoreDObject, Engine, DurinEd
 
-Last reviewed: 2026-11-29
+Last reviewed: 2026-12-02
 
 ## Service Ownership
 
@@ -21,8 +21,7 @@ buffer cannot start recording. Object edits capture through virtual `Modify`.
 Commands submit already-applied changes through `StoreUndo`. Host callbacks
 request GC and the host collects after the operation returns.
 
-A failed whole-object snapshot invalidates the entire recording. The outer End,
-Cancel or Reset reports the original capture error and terminates the process.
+A baseline serialization failure terminates at SaveObject with the transaction ID, target path and capture error, including during nested edits. A final capture failure terminates during Finalize with the record index.
 
 ## Transactions And Scoped Recording
 
@@ -36,10 +35,12 @@ Description)` returns the previous active-action count: zero for the outermost
 scope, one for its first nested scope. Unavailable Begin returns -1. `End()`
 returns the count before closing one action, or zero without an active recording.
 Only outermost End captures final object values and commits one history entry.
-Nested contexts do not replace the outer context. `SetPrimaryUndoObject` sets the
-first primary object for presentation and retention; it is not an affected package.
+Nested contexts keep the outer context. `SetPrimaryUndoObject` addresses the entry
+immediately before the history cursor, including after recording ends. The first
+live transactional object outside PIE and compiled-in C++ packages becomes its
+primary object for presentation and retention. A cursor at zero has no entry to update.
 
-The outermost End synchronously broadcasts `OnPreTransactionFinalized()` with the
+The outermost End synchronously broadcasts the `PreTransactionFinalized` state event with the
 current transaction context while the recording depth is one and GUndo still points to
 the recording. Listeners may open and close nested transactions and call Modify.
 Those edits join the outer entry. A nested End returns its previous depth and
@@ -111,7 +112,7 @@ owned context values for the adjacent queue entry, including an expired entry. G
 when Undo is unavailable. GetUndoContext(false) returns the entry before the cursor, which is the active transaction during
 recording. The current recording exposes its context through `GUndo`. GetRedoContext() is empty when Redo is unavailable. Workspace label
 adapters derive owned strings from these contexts, so labels survive history
-replacement/reset. The transactor has no separate description-query interface.
+replacement/reset.
 
 Only custom changes can report expiry. A nonempty entry expires when all its records
 report expiry. In a partially expired entry, snapshots and live commands replay, and
@@ -128,10 +129,13 @@ Crossing an expired entry leaves its objects, package checkpoints and next
 application direction untouched. Each successful application flips the entry's
 direction. Custom commands check expiry again when invoked.
 
-
 `FTransaction::GetDescription()` reads custom change descriptions on demand
 and joins them in record order, one per line. It returns the transaction title
-when no custom change supplies text.
+when the entry is busy (including a recursive query) or no custom change supplies text.
+Use `GetTransactionDescription(Index)` for buffer-owned history. It returns an
+owned string, or an empty string for an invalid index. The buffer protects the queue
+while callbacks run. Describing an older entry still permits direct recording
+into a different active transaction.
 
 IsActive() reports whether this buffer's recording depth is positive. The buffer identifies its recording by matching GUndo to its history tail, including
 during finalization after the nesting depth reaches zero.
@@ -148,10 +152,11 @@ and read the adjacent Undo/Redo contexts. Attempts to change history or replay
 from a destructor are rejected.
 
 Budget measurement and object replacement can call custom change code.
-A traversal scope prevents recursive scans and history writes until the walk
-finishes. Cancel, failure and queue-change delegates use a read-only scope
-where a nested write could cancel twice, consume a neighboring entry or change
-the queue seen by subsequent listeners. Recording-start and pre-finalization
+A traversal scope prevents recursive scans and history queue mutations until the walk
+finishes. Cancel, replay failure and queue-change delegates protect the history
+queue against nested operations. Listeners can still record edits through a
+published recorder. Cancel discards those records along with the enclosing edit.
+Recording-start and pre-finalization
 callbacks keep their existing cancellation and nesting behavior.
 
 During package reload, the history participant acquires a read-only scope in
@@ -248,7 +253,13 @@ During initial baseline capture, a serializer or annotation factory can call
 nested object's record precedes the caller's. Later saves reuse the recorded
 baseline. Capture callbacks must avoid cyclic requests for unfinished baselines.
 Scope changes remain blocked during capture. Snapshot, finalization and replay
-callbacks cannot append whole-object records.
+object callbacks cannot append whole-object records. After that traversal, a
+`TransactionFinalized` state listener can call `Modify` before writing a new
+target or append a custom change with `StoreUndo`. During this notification,
+`SnapshotObject` can report incremental edits on the new whole-object record.
+Records finalized before the notification skip snapshots. The first Undo captures
+the whole-object inverse for Redo and reverts commands in reverse record order. By
+`PostTransactionFinalized` the buffer has released the recorder.
 
 For a [mixed snapshot and command](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership),
 Undo reverts the command before loading the snapshot. Redo loads the snapshot
@@ -363,7 +374,10 @@ register saves or document activation with the transactor.
 The default soft budget is 64 MiB of owned native history data. This covers
 records, payloads, reference tables, metadata and reported custom allocations.
 The transitive object graph is excluded. `GetUndoSize()` measures the visible
-queue on demand. An empty queue reports zero. Arithmetic overflow or a busy
+queue in order. While measuring an older entry, a size callback may record into the
+active tail. The same scan includes those records when it reaches the tail. Each
+entry rejects recursive measurement and record appends while its size is being
+measured. An empty queue reports zero. Arithmetic overflow or a busy
 nonempty queue reports `SIZE_MAX`.
 
 Outermost Begin preflights the soft budget when the cursor is at the end of history.

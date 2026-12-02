@@ -85,11 +85,12 @@ retains only hard identities actually serialized by that transaction archive.
 ## Whole-Object Records
 
 Whole-object recording captures virtual Serialize, metadata and
-supplemental annotation before an edit. During recording, a membership set tracks captured objects by
-persistent identity.
-Nested scopes share this index. The outermost End captures final state,
-including the pending-kill bit, and releases the index. Retained history uses
-the ordered records for replay, collection, membership queries and replacement.
+supplemental annotation before an edit. Each transaction owns an `ObjectRecordsMap` keyed by persistent object identity.
+Membership covers whole-object and custom records. The optional record index locates
+the whole-object baseline. The map survives finalization, operation end and replay,
+and is destroyed with its transaction. Reference replacement rebuilds the map
+from the updated record targets when a key changes. The ordered records determine
+Undo/Redo order and enumerate the retained references.
 Property edits capture through virtual `Modify`. Interactive drafts belong to
 the property editor.
 
