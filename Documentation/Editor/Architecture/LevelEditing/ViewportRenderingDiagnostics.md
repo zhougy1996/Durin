@@ -11,7 +11,7 @@ Last reviewed: 2026-10-18
 The Level Editor presents per-viewport policy and immutable completed results.
 Statistics publication, viewport isolation, capture revisions, and failure
 availability belong to [Viewport Rendering](../../../Runtime/Rendering/Pipeline/ViewportRendering.md#viewport-rendering-statistics).
-Graph capture contents belong to [Render Graph](../../../Runtime/Rendering/Pipeline/RenderGraph.md#diagnostics-and-budgets).
+Graph capture contents belong to [Render Graph diagnostics](../../../Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md#render-graph-diagnostics).
 The UI never changes rendering from telemetry or waits for GPU completion.
 
 ## Render Controls

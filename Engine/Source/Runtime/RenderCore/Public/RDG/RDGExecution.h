@@ -23,6 +23,7 @@ namespace Durin
 		UsesOverlap,
 		BufferProducerMissing,
 		ResourceProducerMissing,
+		RasterBindingUnsupported,
 	};
 	RENDERCORE_API auto ToString(ERDGUseError Error) -> std::string_view;
 
@@ -102,7 +103,7 @@ namespace Durin
 	};
 	enum class ERDGLimit : uint8
 	{
-		Passes, Resources, Uses, Dependencies, RangeCells, RangeCellCandidates, CellVisits, TextureTransitions, BufferTransitions, AllocationBytes
+		Passes, Resources, Uses, Dependencies, Subresources, TextureTransitions, BufferTransitions, AllocationBytes
 	};
 	struct FRDGResourceContractContext
 	{
@@ -208,7 +209,7 @@ namespace Durin
 		// Counts unique declared edges before culling; regression budgets count retained edges.
 		uint32 MaxDependencies = std::numeric_limits<uint32>::max();
 		uint32 MaxBufferTransitions = std::numeric_limits<uint32>::max();
-		// Bounds generated subresource events before executable range compaction.
+		// Bounds generated texture transitions after per-use coalescing.
 		uint32 MaxTextureTransitions = std::numeric_limits<uint32>::max();
 		uint32 RegressionMaxPasses = std::numeric_limits<uint32>::max();
 		uint32 RegressionMaxDependencies = std::numeric_limits<uint32>::max();
@@ -216,14 +217,12 @@ namespace Durin
 			std::numeric_limits<uint32>::max();
 		uint32 RegressionMaxTextureTransitions =
 			std::numeric_limits<uint32>::max();
-		// Bound scratch allocation and range work before culling, including exports.
+		// Bound scratch allocation before culling, including exports.
 		uint32 MaxResources = 65'536;
 		uint32 MaxUses = 1'048'576;
-		uint32 MaxRangeCells = 262'144;
-		// Candidates count fixed layout cells; visits include layout construction,
-		// dependency analysis and barrier traversal. Unused texture cells still count.
-		uint32 MaxRangeCellCandidates = 1'048'576;
-		uint32 MaxCellVisits = 16'777'216;
+		// One tracked state per texture subresource, including unused subresources of
+		// a referenced texture.
+		uint32 MaxSubresources = 262'144;
 		uint64 MaxCompileMicroseconds = std::numeric_limits<uint64>::max();
 		uint64 MaxExecuteMicroseconds = std::numeric_limits<uint64>::max();
 	};

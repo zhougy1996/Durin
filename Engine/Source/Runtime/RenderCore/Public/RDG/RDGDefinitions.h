@@ -66,6 +66,9 @@ namespace Durin
 		ValueRead,
 		ValueWrite,
 		Nested,
+		// CPU-only storage that owns no graph use; declared so that a parameter
+		// structure's coverage can be proven.
+		Opaque,
 	};
 
 	// Identifies where an exact runtime range is stored by a parameter wrapper.

@@ -661,6 +661,118 @@ namespace Durin
 			}
 		};
 
+		// Coverage fixtures: these declare only part of their fields. The metadata
+		// contract must reject them instead of silently dropping the omitted
+		// field's graph use, dependency and barrier.
+		struct FGappedGraphParameters final
+		{
+			FRDGTextureParameter First;
+			FRDGTextureParameter Second;
+			FRDGTextureParameter Third;
+
+			static auto GetRDGParametersMetadata()
+				-> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGTextureReadMetadata<FGappedGraphParameters,
+						decltype(First)>("First",
+							offsetof(FGappedGraphParameters, First)),
+					MakeRDGTextureReadMetadata<FGappedGraphParameters,
+						decltype(Third)>("Third",
+							offsetof(FGappedGraphParameters, Third))};
+				static const auto Metadata =
+					MakeInlineRDGParametersMetadata<FGappedGraphParameters>(
+						"FGappedGraphParameters", Members);
+				return &Metadata;
+			}
+		};
+
+		struct FTruncatedTailGraphParameters final
+		{
+			FRDGTextureParameter First;
+			FRDGTextureParameter Last;
+
+			static auto GetRDGParametersMetadata()
+				-> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGTextureReadMetadata<FTruncatedTailGraphParameters,
+						decltype(First)>("First",
+							offsetof(FTruncatedTailGraphParameters, First))};
+				static const auto Metadata =
+					MakeInlineRDGParametersMetadata<FTruncatedTailGraphParameters>(
+						"FTruncatedTailGraphParameters", Members);
+				return &Metadata;
+			}
+		};
+
+		struct FManagedRasterParameters final
+		{
+			FRDGManagedTextureParameter Color;
+
+			static auto GetRDGParametersMetadata()
+				-> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGManagedTextureMetadata<FManagedRasterParameters,
+						decltype(Color)>("Color",
+							offsetof(FManagedRasterParameters, Color),
+							ERHIAccess::GraphicsShaderRead,
+							true,
+							ERHIAccess::GraphicsShaderRead)};
+				static const auto Metadata =
+					MakeInlineRDGParametersMetadata<FManagedRasterParameters>(
+						"FManagedRasterParameters", Members);
+				return &Metadata;
+			}
+		};
+
+		struct FReadOnlyRasterParameters final
+		{
+			FRDGTextureParameter Input;
+
+			static auto GetRDGParametersMetadata()
+				-> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGTextureReadMetadata<FReadOnlyRasterParameters,
+						decltype(Input)>("Input",
+							offsetof(FReadOnlyRasterParameters, Input))};
+				static const auto Metadata =
+					MakeInlineRDGParametersMetadata<FReadOnlyRasterParameters>(
+						"FReadOnlyRasterParameters", Members);
+				return &Metadata;
+			}
+		};
+
+		// CPU-only members are declared so that coverage can be proven without
+		// turning them into graph uses.
+		struct FOpaqueDataGraphParameters final
+		{
+			FRDGTextureParameter Texture;
+			uint32 Count = 0;
+			uint64 Generation = 0;
+
+			static auto GetRDGParametersMetadata()
+				-> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGTextureReadMetadata<FOpaqueDataGraphParameters,
+						decltype(Texture)>("Texture",
+							offsetof(FOpaqueDataGraphParameters, Texture)),
+					MakeRDGOpaqueMemberMetadata<FOpaqueDataGraphParameters,
+						decltype(Count)>("Count",
+							offsetof(FOpaqueDataGraphParameters, Count)),
+					MakeRDGOpaqueMemberMetadata<FOpaqueDataGraphParameters,
+						decltype(Generation)>("Generation",
+							offsetof(FOpaqueDataGraphParameters, Generation))};
+				static const auto Metadata =
+					MakeInlineRDGParametersMetadata<FOpaqueDataGraphParameters>(
+						"FOpaqueDataGraphParameters", Members);
+				return &Metadata;
+			}
+		};
+
 		struct FAllGraphUseParameters final
 		{
 			std::array<std::optional<FRDGTextureParameter>, 2> Inputs;
@@ -3043,6 +3155,139 @@ namespace Durin
 		EXPECT_EQ(Context.MemberName, "Texture");
 	}
 
+	TEST_F(FRDGTests, RejectsParameterMetadataThatOmitsAnInteriorMember)
+	{
+		const auto Result = BuildRDGParameterLayout(
+			FGappedGraphParameters::GetRDGParametersMetadata(),
+			static_cast<uint32>(sizeof(FGappedGraphParameters)),
+			static_cast<uint32>(alignof(FGappedGraphParameters)));
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(HasRDGTestReason(Result.error(),
+			ERDGMetadataError::MemberCoverageIncomplete));
+		const auto& Context = (*FindRDGTestDetail<FRDGMetadataErrorContext>(
+			Result.error()));
+		EXPECT_EQ(Context.StructName, "FGappedGraphParameters");
+		EXPECT_EQ(Context.MemberName, "Third");
+		// The omitted field occupies exactly the gap before the next declared one.
+		EXPECT_EQ(Context.UncoveredSize, sizeof(FRDGTextureParameter));
+		EXPECT_EQ(Context.ExpectedOffset,
+			static_cast<uint64>(offsetof(FGappedGraphParameters, Second)));
+	}
+
+	TEST_F(FRDGTests, RejectsParameterMetadataThatOmitsItsLastMember)
+	{
+		const auto Result = BuildRDGParameterLayout(
+			FTruncatedTailGraphParameters::GetRDGParametersMetadata(),
+			static_cast<uint32>(sizeof(FTruncatedTailGraphParameters)),
+			static_cast<uint32>(alignof(FTruncatedTailGraphParameters)));
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(HasRDGTestReason(Result.error(),
+			ERDGMetadataError::MemberCoverageIncomplete));
+		const auto& Context = (*FindRDGTestDetail<FRDGMetadataErrorContext>(
+			Result.error()));
+		EXPECT_EQ(Context.StructName, "FTruncatedTailGraphParameters");
+		EXPECT_EQ(Context.UncoveredSize, sizeof(FRDGTextureParameter));
+	}
+
+	TEST_F(FRDGTests, AcceptsCoverageOfAnEmptyParameterStructure)
+	{
+		// A structure that declares no graph uses has no coverage to prove.
+		const auto Result = BuildRDGParameterLayout(
+			FFirstLifetimeGraphParameters::GetRDGParametersMetadata(),
+			static_cast<uint32>(sizeof(FFirstLifetimeGraphParameters)),
+			static_cast<uint32>(alignof(FFirstLifetimeGraphParameters)));
+		EXPECT_TRUE(Result.has_value());
+	}
+
+	TEST_F(FRDGTests, OpaqueMembersCompleteCoverageWithoutOwningGraphUses)
+	{
+		const FRDGParameterLayout* Layout =
+			GetRDGParameterLayout<FOpaqueDataGraphParameters>();
+		ASSERT_NE(Layout, nullptr);
+		// Only the texture contributes a leaf and a flattened element.
+		ASSERT_EQ(Layout->Leaves.size(), 1u);
+		ASSERT_EQ(Layout->Elements.size(), 1u);
+		EXPECT_EQ(Layout->Elements[0].FieldPath,
+			"FOpaqueDataGraphParameters.Texture");
+		EXPECT_EQ(Layout->TextureElements.size(), 1u);
+
+		FRDGBuilder Builder;
+		// An imported texture already has contents, so the declared read needs no
+		// producer pass of its own.
+		const auto Texture = Builder.RegisterExternalTexture(
+			MakeGraphTexture("OpaqueTexture"), "OpaqueTexture",
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		auto Parameters = Builder.AllocParameters<FOpaqueDataGraphParameters>();
+		ASSERT_TRUE(Parameters.IsValid());
+		Parameters->Texture = {Texture, WholeColor()};
+		Parameters->Count = 7;
+		Parameters->Generation = 11;
+		const auto Pass = Builder.AddPass("OpaqueDataPass",
+			ERDGPassType::Graphics, std::move(Parameters),
+			[](FRHICommandListImmediate&, const FOpaqueDataGraphParameters&,
+				const FRDGParameterResolver&) {});
+		ASSERT_TRUE(Pass.IsValid());
+		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+		// One declared read; the CPU-only members must not appear as uses.
+		const auto Uses = Builder.Capture().Uses;
+		ASSERT_EQ(Uses.size(), 1u);
+		EXPECT_EQ(Uses[0].ParameterPath, "FOpaqueDataGraphParameters.Texture");
+	}
+
+	TEST_F(FRDGTests, DereferencingUnavailableParametersIsATerminalAuthoringFault)
+	{
+		FRDGBuilder Builder;
+		auto Parameters = Builder.AllocParameters<FMalformedGraphParameters>();
+		ASSERT_FALSE(Parameters.IsValid());
+		// A member access must name the structure and the execution report instead of
+		// faulting on a null pointer.
+		EXPECT_DEATH((void)Parameters->Texture,
+			"FMalformedGraphParameters.*unavailable");
+	}
+
+	TEST_F(FRDGTests, RasterPassRejectsManagedAttachmentThroughDeclarationErrors)
+	{
+		FRDGBuilder Builder;
+		const auto Texture = Builder.CreateTexture(
+			DescribeGraphTexture(*MakeGraphTexture("ManagedRaster")),
+			"ManagedRaster");
+		auto Parameters = Builder.AllocParameters<FManagedRasterParameters>();
+		Parameters->Color = {Texture, WholeColor()};
+		// The violation is authoring intent and must reach Execute as a
+		// declaration error instead of terminating the process.
+		const auto Pass = Builder.AddRasterPass("ManagedRasterPass",
+			std::move(Parameters),
+			[](FRHICommandListImmediate&, const FManagedRasterParameters&,
+				const FRDGParameterResolver&) {});
+		EXPECT_TRUE(Pass.IsValid());
+		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(HasRDGTestReason(Result.error(),
+			ERDGUseError::RasterBindingUnsupported));
+		const auto& Context = (*FindRDGTestDetail<FRDGUseErrorContext>(
+			Result.error()));
+		EXPECT_EQ(Context.PassName, "ManagedRasterPass");
+	}
+
+	TEST_F(FRDGTests, RasterPassRejectsMissingAttachmentThroughDeclarationErrors)
+	{
+		FRDGBuilder Builder;
+		const auto Texture = Builder.CreateTexture(
+			DescribeGraphTexture(*MakeGraphTexture("RasterInput")), "RasterInput");
+		auto Parameters = Builder.AllocParameters<FReadOnlyRasterParameters>();
+		Parameters->Input = {Texture, WholeColor()};
+		const auto Pass = Builder.AddRasterPass("AttachmentFreeRasterPass",
+			std::move(Parameters),
+			[](FRHICommandListImmediate&, const FReadOnlyRasterParameters&,
+				const FRDGParameterResolver&) {});
+		EXPECT_TRUE(Pass.IsValid());
+		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(HasRDGTestReason(Result.error(),
+			ERDGUseError::RasterBindingUnsupported));
+	}
+
 	TEST_F(FRDGTests, ParameterLayoutsAreSharedFlattenedAndTypeIsolated)
 	{
 		const FRDGParameterLayout* First =
@@ -4489,7 +4734,7 @@ namespace Durin
 		EXPECT_EQ(Partial.GetPasses()[1].Barriers.GetTextureTransitions().size(), 1u);
 	}
 
-	TEST_F(FRDGTests, CompactsTextureLayersAndMipsWithoutChangingCapturedSubresources)
+	TEST_F(FRDGTests, CoalescesTextureLayersAndMipsWithoutChangingCapturedSubresources)
 	{
 		for (const bool bAsync : {false, true})
 		{
@@ -4521,7 +4766,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, TextureCompactionKeepsMixedBarrierIndicesAcrossConsumers)
+	TEST_F(FRDGTests, CoalescesPerPassTextureBarriersAcrossResourcesAndSubresources)
 	{
 		for (const uint32 Mips : {1u, 3u})
 		{
@@ -4555,7 +4800,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, TextureCompactionPreservesProducerAndQueueBoundaries)
+	TEST_F(FRDGTests, CoalescingPreservesProducerAndQueueBoundaries)
 	{
 		for (const bool bAsync : {false, true})
 		{
@@ -6116,18 +6361,7 @@ namespace Durin
 			"buffer allocation incompatible: resource=3 expected=(size=64,stride=4,usage=0) actual=(size=32,stride=4,usage=0)");
 	}
 
-	TEST_F(FRDGTests, EnforcesDeterministicStructuralBudgets)
-	{
-		FRDGBuilder Builder;
-		Builder.SetBudget({.MaxPasses = 1});
-		FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Graphics);
-		FRDGBuilderTestAccessor::AddPass(Builder, "Second", ERDGPassType::Graphics);
-		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-		EXPECT_FALSE(Result.has_value());
-		ExpectLimit(Result, ERDGLimit::Passes, 2, 1);
-	}
-
-	TEST_F(FRDGTests, BoundsRangeExpansionAndVisitsBeforeDependencyCompilation)
+	TEST_F(FRDGTests, EnforcesStructuralBudgetsBeforeCompilation)
 	{
 		auto Compile = [](FRDGBudget Budget) {
 			FRDGBuilder Builder;
@@ -6135,7 +6369,7 @@ namespace Durin
 			auto Desc = DescribeGraphTexture(*MakeGraphTexture("Sparse", 4));
 			Desc.Texture.ArraySize = 4;
 			const auto Texture = Builder.CreateTexture(Desc, "Sparse");
-			// Fixed layout includes all sixteen subresources, even with sparse uses.
+			// The layout includes all sixteen subresources, even with sparse uses.
 			for (uint32 Index = 0; Index < 4; ++Index)
 			{
 				const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Write" + std::to_string(Index), ERDGPassType::Compute);
@@ -6144,21 +6378,20 @@ namespace Durin
 			}
 			return FRDGBuilderTestAccessor::Compile(Builder);
 		};
+		ExpectLimit(Compile({.MaxPasses = 3}), ERDGLimit::Passes, 4, 3);
 		ExpectLimit(Compile({.MaxResources = 0}), ERDGLimit::Resources, 1, 0);
 		ExpectLimit(Compile({.MaxUses = 3}), ERDGLimit::Uses, 4, 3);
-		ExpectLimit(Compile({.MaxRangeCells = 3}), ERDGLimit::RangeCells, 4, 3);
-		ExpectLimit(Compile({.MaxRangeCellCandidates = 3}), ERDGLimit::RangeCellCandidates, 4, 3);
-		ExpectLimit(Compile({.MaxCellVisits = 0}), ERDGLimit::CellVisits, 1, 0);
-		EXPECT_TRUE(Compile({.MaxRangeCells = 16, .MaxRangeCellCandidates = 16}).has_value());
+		// One tracked state per referenced subresource, including unused ones.
+		ExpectLimit(Compile({.MaxSubresources = 3}), ERDGLimit::Subresources, 4, 3);
+		EXPECT_TRUE(Compile({.MaxSubresources = 16}).has_value());
 	}
 
-	TEST_F(FRDGTests, BufferTrackingUsesOneCellRegardlessOfByteRanges)
+	TEST_F(FRDGTests, BufferTrackingKeepsExactByteRangesWithResourceWideState)
 	{
 		for (uint32 Count : {32u, 256u})
 		{
 			FRDGBuilder Builder;
-			// One layout cell, two state traversals, and separate byte-coverage checks.
-			Builder.SetBudget({.MaxRangeCells = 1, .MaxCellVisits = 7 * Count});
+			// Separate byte coverage per partial write, one resource-wide state.
 			const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferCreateDesc::Create(
 				"Sparse", Count * 16, 4, EBufferUsageFlags::UnorderedAccess)}, "Sparse");
 			for (uint32 Index = Count; Index-- > 0;)
@@ -6172,7 +6405,9 @@ namespace Durin
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
 			const auto Capture = Builder.Capture();
-			EXPECT_EQ(Capture.Dependencies.size(), 3 * Count - 2);
+			// Per write/read pair: one value edge for the read, plus one write-after-
+			// write edge for the next partial write. No same-queue WAR edge exists.
+			EXPECT_EQ(Capture.Dependencies.size(), 2 * Count - 1);
 			ASSERT_EQ(Capture.Uses.size(), 2u * Count);
 			EXPECT_EQ(Capture.Transitions.size(), 2u * Count);
 			for (uint32 Index = 0; Index < Capture.Uses.size(); ++Index)
@@ -6217,13 +6452,12 @@ namespace Durin
 		EXPECT_EQ(Builder.GetPasses()[1].Barriers.GetTextureTransitions()[0].Range.Aspects, ERHITextureAspect::Stencil);
 	}
 
-	TEST_F(FRDGTests, TextureUseIndexBoundsSparseLayersAcrossMips)
+	TEST_F(FRDGTests, SparseLayerAndMipUsesMaterializePerSubresource)
 	{
 		FRDGBuilder Builder;
 		constexpr uint32 Layers = 64;
 		constexpr uint32 Mips = 4;
-		// Fixed layout includes unused layers; visits address subresources directly.
-		Builder.SetBudget({.MaxRangeCells = 2 * Layers * Mips, .MaxCellVisits = 6 * Layers * Mips});
+		// The layout includes unused layers; uses address subresources directly.
 		auto Desc = DescribeGraphTexture(*MakeGraphTexture("SparseLayers", Mips));
 		Desc.Texture.ArraySize = Layers * 2;
 		const auto Texture = Builder.CreateTexture(Desc, "SparseLayers");
@@ -6257,11 +6491,10 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, ResourceCellIndexBoundsMultiResourceInterleavedWork)
+	TEST_F(FRDGTests, MultiResourceInterleavedUsesKeepPerResourceIndices)
 	{
 		FRDGBuilder Builder;
-		// Range comparisons scale with each resource's cells, not all 64 resources.
-		Builder.SetBudget({.MaxRangeCells = 64 * 16, .MaxCellVisits = 64 * 296});
+		// Range comparisons scale with each resource's subresources, not all 64 resources.
 		auto Desc = DescribeGraphTexture(*MakeGraphTexture("Grid", 4));
 		Desc.Texture.ArraySize = 4;
 		for (uint32 Resource = 0; Resource < 64; ++Resource)
@@ -6309,8 +6542,7 @@ namespace Durin
 		for (bool bTexture : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.SetBudget({.MaxBufferTransitions = 0, .MaxTextureTransitions = 0,
-				.MaxCellVisits = bTexture ? 4u : 6u});
+			Builder.SetBudget({.MaxBufferTransitions = 0, .MaxTextureTransitions = 0});
 			const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Compute);
 			const auto Second = FRDGBuilderTestAccessor::AddPass(Builder, "Second", ERDGPassType::Compute);
 			if (bTexture)
@@ -6328,8 +6560,7 @@ namespace Durin
 					FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, Buffer, 0, 64, ERDGUse::Write,
 						ERHIAccess::ComputeShaderReadWrite, true);
 			}
-			// Layout and hazard visits (plus buffer coverage) precede the first transition.
-			// Permit that transition visit, but no later use visit.
+			// The first published transition already exceeds the declared budget.
 			EXPECT_NE(FindRDGTestDetail<FRDGLimitError>(FRDGBuilderTestAccessor::Compile(Builder).error()), nullptr);
 		}
 	}
@@ -6662,7 +6893,7 @@ namespace Durin
 		EXPECT_TRUE(HasRDGTestReason(FRDGBuilderTestAccessor::Compile(Passes).error(), ERDGIdentityError::PassNameDuplicate));
 	}
 
-	TEST_F(FRDGTests, ReaderFanoutRetainsEveryExecutionDependency)
+	TEST_F(FRDGTests, ReaderFanoutOrdersOnlyTheNewestReaderAndProducer)
 	{
 		FRDGBuilder Builder;
 		const auto Token = Builder.CreateToken("Fanout");
@@ -6679,16 +6910,23 @@ namespace Durin
 		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
 		EXPECT_FALSE(FRDGBuilderTestAccessor::HasDiagnostics(Builder));
 		const auto Dependencies = Builder.GetDependencies();
-		EXPECT_EQ(Dependencies.size(), 256u);
+		// One value edge per reader, plus one write-after-write edge from the
+		// producer. Readers on the same queue need no individual WAR edge: their
+		// order relative to the write already follows the submission sequence.
+		EXPECT_EQ(Dependencies.size(), 129u);
 		for (uint32 Index = 1; Index <= 128; ++Index)
 		{
 			EXPECT_TRUE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
 				return Edge.BeforePass == 0 && Edge.AfterPass == Index && Edge.Kind == ERDGDependencyKind::Value;
 			}));
-			EXPECT_TRUE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
-				return Edge.BeforePass == Index && Edge.AfterPass == 129 && Edge.Kind == ERDGDependencyKind::Execution;
-			}));
+			EXPECT_FALSE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
+				return Edge.BeforePass == Index && Edge.AfterPass == 129;
+			})) << Index;
 		}
+		EXPECT_TRUE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
+			return Edge.BeforePass == 0 && Edge.AfterPass == 129
+				&& Edge.Kind == ERDGDependencyKind::Execution;
+		}));
 	}
 
 	TEST_F(FRDGTests, CaptureOwnsPointerFreeDiagnosticsBeyondGraphLifetime)

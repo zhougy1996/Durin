@@ -68,6 +68,7 @@ namespace Durin::RDGPrivate
 		case ERDGParameterMemberKind::ValueRead: return "value-read";
 		case ERDGParameterMemberKind::ValueWrite: return "value-write";
 		case ERDGParameterMemberKind::Nested: return "nested";
+		case ERDGParameterMemberKind::Opaque: return "opaque";
 		}
 		return "unknown";
 	}
@@ -155,8 +156,8 @@ namespace Durin
 
 		// Reconstruct the same deterministic layout only on explicit inspection.
 		// This does not schedule, allocate, execute, or alter the compiled plan.
-		FRangeWork Work{Compiled->Budget};
-		auto Layout = BuildTrackingLayout(Compiled->Resources, ResourceUses, Work);
+		auto Layout = BuildTrackingLayout(Compiled->Resources, ResourceUses,
+			Compiled->Budget.MaxSubresources);
 		requiref(Layout.has_value(), "compiled RDG diagnostic layout failed: {}", ToString(Layout.error()));
 		auto Cells = std::move(*Layout);
 		std::vector<uint32> Versions(Cells.Ranges.size(), 0);
@@ -168,7 +169,7 @@ namespace Durin
 					Passes[Pass.DeclarationIndex]);
 		}
 		const bool bTraversed = TraverseExecutionStates(Cells, Compiled->Resources,
-			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, nullptr, State->bAsyncComputeEnabled,
+			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, State->bAsyncComputeEnabled,
 			[&](const FRDGTransitionCapture& Event, size_t) -> bool
 			{
 				auto Transition = Event;
@@ -189,7 +190,7 @@ namespace Durin
 					Use.BufferSize, Versions[CellIndex], Use.bDiscard, Use.bStore,
 					std::string(Use.ParameterPath), std::string(Use.ShaderBindingName),
 					Use.ShaderBindingType});
-			});
+			}, [](uint32) { return true; });
 		requiref(bTraversed, "compiled RDG diagnostic traversal failed");
 		Diagnostics = std::move(Result);
 	}

@@ -9,7 +9,8 @@ namespace Durin
 		using P = FMaterialSceneTexturePassParameters;
 		static const std::array Members{
 			MakeRDGTextureReadMetadata<P, decltype(P::PostProcessInput0)>("PostProcessInput0", offsetof(P, PostProcessInput0)),
-			MakeRDGTextureReadMetadata<P, decltype(P::SceneDepth)>("SceneDepth", offsetof(P, SceneDepth))};
+			MakeRDGTextureReadMetadata<P, decltype(P::SceneDepth)>("SceneDepth", offsetof(P, SceneDepth)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(P::Uniform)>("Uniform", offsetof(P, Uniform))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialSceneTexturePassParameters", Members);
 		return &Metadata;
 	}

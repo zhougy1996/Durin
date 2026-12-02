@@ -6,12 +6,16 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
-		// Exists only while constructing dependency edges in declaration order.
+		// Per tracked subresource: the value producer plus the newest reader on each
+		// logical queue. Only the newest reader is retained: passes are ordered, and
+		// a write therefore needs a WAR edge only to the other queue.
 		struct FDependencyCellState final
 		{
 			bool bProduced = false;
 			uint32 Producer = std::numeric_limits<uint32>::max();
-			std::vector<uint32> Readers;
+			std::array<uint32, 2> LastReaders{
+				std::numeric_limits<uint32>::max(),
+				std::numeric_limits<uint32>::max()};
 		};
 		// Owns canonical typed edges and endpoint deduplication during analysis.
 		struct FDependencyGraph final
@@ -32,26 +36,22 @@ namespace Durin::RDGPrivate
 				return It != Intervals.begin() && std::prev(It)->second >= End;
 			}
 
-			auto Include(uint64 Begin, uint64 End, FRangeWork& Work) -> FRDGLimitResult
+			auto Include(uint64 Begin, uint64 End) -> void
 			{
-				if (Contains(Begin, End)) return {};
+				if (Contains(Begin, End)) return;
 				auto It = Intervals.lower_bound(Begin);
 				if (It != Intervals.begin() && std::prev(It)->second >= Begin) --It;
 				while (It != Intervals.end() && It->first <= End)
 				{
-					if (!Work.Visit()) return std::unexpected(Work.Error());
 					Begin = std::min(Begin, It->first);
 					End = std::max(End, It->second);
 					It = Intervals.erase(It);
 				}
 				Intervals.emplace_hint(It, Begin, End);
-				return {};
 			}
 		};
-		// Keep subresource analysis exact; compact only consecutive barriers with
-		// identical submission provenance. No barrier is moved across another use.
-		auto CompactTextureBarriers(std::span<FRDGCompiledPass> Passes,
-			FRDGBarrierBatch& FinalBarriers, FRDGExecutionPlan& Execution) -> void;
+		// Keep subresource analysis exact; barriers are coalesced where they are
+		// generated, so no compiled batch is rewritten after publication.
 		auto AccessHasWrite(ERHIAccess Access) -> bool;
 		auto IsAccessAllowed(ERDGPassType Type, ERHIAccess Access) -> bool;
 		auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool;
@@ -74,84 +74,15 @@ namespace Durin::RDGPrivate
 			std::span<const FGraphResource> Resources,
 			const FResourceUseTable& ResourceUses) -> std::expected<void, FRDGIdentityError>;
 		auto ValidateBufferContents(FGraphPassView Passes,
-			std::span<const FGraphResource> Resources, FRangeWork& Work) -> FRDGCompileResult;
+			std::span<const FGraphResource> Resources) -> FRDGCompileResult;
 		auto BuildHazardDependencies(FGraphPassView Passes,
 			std::span<const FPassTrackingUses> TrackingUses,
 			std::span<const FGraphResource> Resources,
-			const FTrackingLayout& Cells, FDependencyGraph& Graph, FRangeWork& Work)
+			const FTrackingLayout& Cells, FDependencyGraph& Graph, bool bAsyncEnabled)
 			-> FRDGCompileResult;
 		auto FindRetainedPasses(FGraphPassView Passes,
 			std::span<const FRDGDependency> Dependencies, bool bEnableCulling)
 			-> std::vector<bool>;
-
-		auto CompactTextureBarriers(std::span<FRDGCompiledPass> Passes,
-			FRDGBarrierBatch& FinalBarriers, FRDGExecutionPlan& Execution) -> void
-		{
-			auto Batch = [&](uint32 Index) -> FRDGBarrierBatch& {
-				return Index == Passes.size() ? FinalBarriers : Passes[Index].Barriers;
-			};
-			// Compact in place in the original layer-then-mip order. Buffer records
-			// remain untouched and continue to separate nonconsecutive textures.
-			for (const bool bLayers : {true, false})
-			{
-				size_t Count = 0;
-				for (size_t Index = 0; Index < Execution.Handoffs.size(); ++Index)
-				{
-					auto& Entry = Execution.Handoffs[Index];
-					if (Count != 0 && Entry.bTexture)
-					{
-						auto& Previous = Execution.Handoffs[Count - 1];
-						if (Previous.bTexture && Previous.Consumer == Entry.Consumer
-							&& Previous.SourceQueue == Entry.SourceQueue
-							&& std::ranges::equal(Previous.GetProducers(), Entry.GetProducers()))
-						{
-							auto& Textures = FBarrierBatchAccess::Textures(Batch(Entry.Consumer.Index));
-							auto& A = Textures[Previous.TransitionIndex];
-							const auto& B = Textures[Entry.TransitionIndex];
-							// Each tracked subresource may have a different native source layout.
-							const bool bCompatible = A.ExpectedBefore != ERHIAccess::Tracked && A.ResourceId == B.ResourceId
-								&& A.ExpectedBefore == B.ExpectedBefore && A.RequiredAfter == B.RequiredAfter
-								&& A.bDiscardContents == B.bDiscardContents && A.Range.Aspects == B.Range.Aspects;
-							if (bCompatible && (bLayers
-								? A.Range.FirstMip == B.Range.FirstMip && A.Range.NumMips == B.Range.NumMips
-									&& A.Range.FirstArrayLayer + A.Range.NumArrayLayers == B.Range.FirstArrayLayer
-								: A.Range.FirstArrayLayer == B.Range.FirstArrayLayer
-									&& A.Range.NumArrayLayers == B.Range.NumArrayLayers
-									&& A.Range.FirstMip + A.Range.NumMips == B.Range.FirstMip))
-							{
-								if (bLayers) A.Range.NumArrayLayers += B.Range.NumArrayLayers;
-								else A.Range.NumMips += B.Range.NumMips;
-								continue;
-							}
-						}
-					}
-					if (Count != Index) Execution.Handoffs[Count] = Entry;
-					++Count;
-				}
-				// No merge: retain all original transition storage and indices.
-				if (Count == Execution.Handoffs.size()) continue;
-				Execution.Handoffs.resize(Count);
-				uint32 Consumer = UINT32_MAX;
-				size_t TextureCount = 0;
-				for (auto& Handoff : Execution.Handoffs)
-				{
-					if (!Handoff.bTexture) continue;
-					if (Consumer != Handoff.Consumer.Index)
-					{
-						if (Consumer != UINT32_MAX)
-							FBarrierBatchAccess::Textures(Batch(Consumer)).resize(TextureCount);
-						Consumer = Handoff.Consumer.Index;
-						TextureCount = 0;
-					}
-					auto& Textures = FBarrierBatchAccess::Textures(Batch(Consumer));
-					if (TextureCount != Handoff.TransitionIndex)
-						Textures[TextureCount] = Textures[Handoff.TransitionIndex];
-					Handoff.TransitionIndex = static_cast<uint32>(TextureCount++);
-				}
-				if (Consumer != UINT32_MAX)
-					FBarrierBatchAccess::Textures(Batch(Consumer)).resize(TextureCount);
-			}
-		}
 
 		auto AccessHasWrite(ERHIAccess Access) -> bool
 		{
@@ -391,7 +322,7 @@ namespace Durin::RDGPrivate
 		}
 
 		auto ValidateBufferContents(FGraphPassView Passes,
-			std::span<const FGraphResource> Resources, FRangeWork& Work) -> FRDGCompileResult
+			std::span<const FGraphResource> Resources) -> FRDGCompileResult
 		{
 			std::unordered_map<uint32, FBufferContentCoverage> Coverage;
 			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
@@ -402,7 +333,6 @@ namespace Durin::RDGPrivate
 				for (const auto& Use : Pass.Uses)
 				{
 					if (Use.Kind != ERDGResourceKind::Buffer) continue;
-					if (!Work.Visit()) return std::unexpected(Work.Error());
 					const auto& Resource = Resources[Use.ResourceIndex];
 					auto [It, bInserted] = Coverage.try_emplace(Use.ResourceIndex);
 					if (bInserted && Resource.HasInitialContents())
@@ -417,8 +347,8 @@ namespace Durin::RDGPrivate
 				}
 				for (const auto& Use : Pass.Uses)
 					if (Use.Kind == ERDGResourceKind::Buffer && IsWriteUse(Use.Use))
-						if (auto Error = Coverage.at(Use.ResourceIndex).Include(
-							Use.BufferOffset, Use.BufferOffset + Use.BufferSize, Work); !Error.has_value()) return Error;
+						Coverage.at(Use.ResourceIndex).Include(
+							Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
 			}
 			return {};
 		}
@@ -426,21 +356,26 @@ namespace Durin::RDGPrivate
 		auto BuildHazardDependencies(FGraphPassView Passes,
 			std::span<const FPassTrackingUses> TrackingUses,
 			std::span<const FGraphResource> Resources,
-			const FTrackingLayout& Cells, FDependencyGraph& Graph, FRangeWork& Work)
+			const FTrackingLayout& Cells, FDependencyGraph& Graph, bool bAsyncEnabled)
 			-> FRDGCompileResult
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildHazardDependencies");
-			if (auto Error = ValidateBufferContents(Passes, Resources, Work); !Error.has_value()) return Error;
+			if (auto Error = ValidateBufferContents(Passes, Resources); !Error.has_value()) return Error;
 			std::vector<FDependencyCellState> States(Cells.Ranges.size());
 			for (size_t Index = 0; Index < Cells.Ranges.size(); ++Index)
 				States[Index].bProduced = Resources[Cells.Ranges[Index].ResourceIndex].HasInitialContents();
 			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
+			{
+				// Logical queue role of this pass; a queue change emits handoffs, so the
+				// dependency side only needs it to distinguish same-queue ordering.
+				const size_t QueueIndex = bAsyncEnabled && Passes[PassIndex].bAsyncComputeEligible
+					? 1 : 0;
 				for (const auto& Use : TrackingUses[PassIndex].Uses)
 					if (auto Error = Cells.VisitUse(Use, [&](size_t CellIndex, const FRangeCell&) -> FRDGCompileResult
 					{
 						auto& Cell = States[CellIndex];
-						if (!Work.Visit()) return std::unexpected(Work.Error());
 						const auto& Resource = Resources[Use.ResourceIndex];
+						const uint32 NoPass = std::numeric_limits<uint32>::max();
 						if (Use.Kind != ERDGResourceKind::Buffer && Use.Use != ERDGUse::Write && !Use.bDiscard
 							&& !Cell.bProduced)
 							{
@@ -450,38 +385,38 @@ namespace Durin::RDGPrivate
 							}
 						if (Use.Use == ERDGUse::Read)
 						{
-							if (Cell.Producer != std::numeric_limits<uint32>::max())
+							if (Cell.Producer != NoPass)
 								if (auto Error = AddDependencyEdge(Graph, Cell.Producer, PassIndex,
 										Resource.Name, ERDGDependencyKind::Value, Use.Kind == ERDGResourceKind::Token); !Error.has_value()) return Error;
-							// Passes are visited in declaration order; repeated reads
-							// by this pass can only be the last reader.
-							if (Cell.Readers.empty() || Cell.Readers.back() != PassIndex)
-								Cell.Readers.push_back(PassIndex);
+							Cell.LastReaders[QueueIndex] = PassIndex;
 							return {};
 						}
 						// Resource-level buffer writes preserve earlier producers: a
 						// partial write cannot prove that their contents are dead. An
-						// explicit full discard can, without dropping WAR/WAW ordering.
+						// explicit full discard can, without dropping WAW ordering.
 						const bool bFullBufferDiscard = Use.Kind == ERDGResourceKind::Buffer
 							&& Use.bDiscard && Use.BufferOffset == 0 && Use.BufferSize == Resource.BufferDesc.Size;
-						if (((Use.Use == ERDGUse::ReadWrite && !Use.bDiscard)
-							|| (Use.Kind == ERDGResourceKind::Buffer && !bFullBufferDiscard))
-							&& Cell.Producer != std::numeric_limits<uint32>::max())
+						const bool bPreservesContents =
+							(Use.Use == ERDGUse::ReadWrite && !Use.bDiscard)
+							|| (Use.Kind == ERDGResourceKind::Buffer && !bFullBufferDiscard);
+						if (Cell.Producer != NoPass)
 							if (auto Error = AddDependencyEdge(Graph, Cell.Producer, PassIndex,
-								Resource.Name, ERDGDependencyKind::Value, Use.Kind == ERDGResourceKind::Token); !Error.has_value()) return Error;
-						for (uint32 Reader : Cell.Readers)
-							if (auto Error = AddDependencyEdge(Graph, Reader, PassIndex, Resource.Name,
-								ERDGDependencyKind::Execution, Use.Kind == ERDGResourceKind::Token); !Error.has_value()) return Error;
-						if (Cell.Readers.empty()
-							&& Cell.Producer != std::numeric_limits<uint32>::max())
-							if (auto Error = AddDependencyEdge(Graph, Cell.Producer, PassIndex,
+								Resource.Name,
+								bPreservesContents ? ERDGDependencyKind::Value : ERDGDependencyKind::Execution,
+								Use.Kind == ERDGResourceKind::Token); !Error.has_value()) return Error;
+						// Only the other queue can require an explicit WAR edge; the same
+						// queue is already ordered by its submission sequence.
+						const uint32 OtherQueueReader = Cell.LastReaders[1 - QueueIndex];
+						if (OtherQueueReader != NoPass)
+							if (auto Error = AddDependencyEdge(Graph, OtherQueueReader, PassIndex,
 								Resource.Name, ERDGDependencyKind::Execution, Use.Kind == ERDGResourceKind::Token); !Error.has_value()) return Error;
-						Cell.Producer = Use.bStore
-							? PassIndex : std::numeric_limits<uint32>::max();
+						Cell.Producer = Use.bStore ? PassIndex : NoPass;
 						Cell.bProduced = Use.bStore;
-						Cell.Readers.clear();
+						Cell.LastReaders[0] = NoPass;
+						Cell.LastReaders[1] = NoPass;
 						return {};
 					}); !Error.has_value()) return Error;
+			}
 			return {};
 		}
 
@@ -773,7 +708,7 @@ namespace Durin::RDGPrivate
 	}
 
 	auto BuildTrackingLayout(std::span<const FGraphResource> Resources,
-		const FResourceUseTable& ResourceUses, FRangeWork& Work)
+		const FResourceUseTable& ResourceUses, uint32 MaxSubresources)
 		-> std::expected<FTrackingLayout, FRDGLimitError>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildTrackingLayout");
@@ -787,11 +722,9 @@ namespace Durin::RDGPrivate
 			Layout.Begin = Result.Ranges.size();
 			auto Add = [&](FRHITextureSubresourceRange Range,
 				uint64 BufferOffset = 0, uint64 BufferSize = 0) -> FRDGLimitResult {
-				if (!Work.Visit()) return std::unexpected(Work.Error());
-				if (Result.Ranges.size() >= Work.Budget.MaxRangeCells)
-					return std::unexpected(SafetyLimit(ERDGLimit::RangeCells, Result.Ranges.size() + 1, Work.Budget.MaxRangeCells));
-				if (++Work.Candidates > Work.Budget.MaxRangeCellCandidates)
-					return std::unexpected(SafetyLimit(ERDGLimit::RangeCellCandidates, Work.Candidates, Work.Budget.MaxRangeCellCandidates));
+				if (Result.Ranges.size() >= MaxSubresources)
+					return std::unexpected(SafetyLimit(ERDGLimit::Subresources,
+						Result.Ranges.size() + 1, MaxSubresources));
 				Result.Ranges.push_back({Resource.Kind, ResourceIndex, Range,
 					BufferOffset, BufferSize});
 				++Layout.Count;
@@ -935,8 +868,8 @@ namespace Durin
 
 		ValidationTimer.Stop();
 		FScopedMicrosecondTimer RangeTimer(State->Phases.RangeMicroseconds);
-		FRangeWork Work{State->Budget};
-		auto Layout = BuildTrackingLayout(State->Resources, ResourceUses, Work);
+		auto Layout = BuildTrackingLayout(State->Resources, ResourceUses,
+			State->Budget.MaxSubresources);
 		if (!Layout) return std::unexpected(Layout.error());
 		auto Cells = std::move(*Layout);
 
@@ -951,7 +884,8 @@ namespace Durin
 				TrackingUses.push_back(BuildTrackingUses(Passes[Index]));
 		}
 		if (auto Error = BuildHazardDependencies(Passes,
-			TrackingUses, State->Resources, Cells, DependencyGraph, Work); !Error.has_value())
+			TrackingUses, State->Resources, Cells, DependencyGraph,
+			State->bAsyncComputeEnabled); !Error.has_value())
 			return Error;
 
 		DependencyTimer.Stop();
@@ -1062,51 +996,131 @@ namespace Durin
 			}
 			std::vector<std::array<uint32, 2>> RangeUsers(Cells.Ranges.size(), {UINT32_MAX, UINT32_MAX});
 			std::optional<FRDGLimitError> TransitionError;
+			// Transitions are coalesced per submitted use before publication: one use
+			// of a mip/layer range must not create one barrier per subresource, and a
+			// published handoff index must never move afterwards.
+			struct FPendingTransition final
+			{
+				FRDGTransitionCapture Event;
+				std::array<uint32, 2> Producers{UINT32_MAX, UINT32_MAX};
+				bool bTexture = false;
+			};
+			std::vector<FPendingTransition> Pending;
+
+			const auto Publish = [&](const FPendingTransition& Entry) -> bool {
+				const auto& Event = Entry.Event;
+				auto& Barriers = Event.bFinal ? CompiledState->FinalBarriers
+					: CompiledState->Passes[Event.PassIndex].Barriers;
+				FRDGResourceHandoff Handoff{Event.ResourceId,
+					{Event.bFinal ? ScheduledCount : Event.PassIndex},
+					static_cast<uint32>(Entry.bTexture
+						? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size()),
+					Entry.bTexture};
+				Handoff.SourceQueue = Event.SourceQueue;
+				for (uint32 Producer : Entry.Producers)
+					if (Producer != UINT32_MAX && Producer != Handoff.Consumer.Index)
+						Handoff.ProducerStorage[Handoff.ProducerCount++] = {Producer};
+				Execution.Handoffs.push_back(std::move(Handoff));
+				if (Entry.bTexture)
+				{
+					if (++TextureTransitionCount > State->Budget.MaxTextureTransitions)
+					{
+						TransitionError = SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount, State->Budget.MaxTextureTransitions);
+						return false;
+					}
+					Barriers.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
+						Event.Before, Event.After, Event.bDiscardContents});
+				}
+				else
+				{
+					if (++BufferTransitionCount > State->Budget.MaxBufferTransitions)
+					{
+						TransitionError = SafetyLimit(ERDGLimit::BufferTransitions, BufferTransitionCount, State->Budget.MaxBufferTransitions);
+						return false;
+					}
+					Barriers.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
+						Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents});
+				}
+				return true;
+			};
+
+			// Two ordered runs describe one use: identical consecutive layers, then
+			// identical whole-mip ranges. Each tracked subresource may have a
+			// different native source layout, so equal access alone is not enough.
+			const auto Coalesce = [&](bool bLayers) {
+				const auto Mergeable = [bLayers](const FRDGTransitionCapture& A,
+					const FRDGTransitionCapture& B) {
+					if (A.Before == ERHIAccess::Tracked
+						|| A.ResourceId != B.ResourceId
+						|| A.Before != B.Before
+						|| A.After != B.After
+						|| A.bDiscardContents != B.bDiscardContents
+						// Different origin or destination queues need distinct ownership
+						// transfers even when the access pair matches.
+						|| A.SourceQueue != B.SourceQueue
+						|| A.DestinationQueue != B.DestinationQueue
+						|| A.TextureRange.Aspects != B.TextureRange.Aspects) return false;
+					return bLayers
+						? A.TextureRange.FirstMip == B.TextureRange.FirstMip
+							&& A.TextureRange.NumMips == B.TextureRange.NumMips
+							&& A.TextureRange.FirstArrayLayer + A.TextureRange.NumArrayLayers
+								== B.TextureRange.FirstArrayLayer
+						: A.TextureRange.FirstArrayLayer == B.TextureRange.FirstArrayLayer
+							&& A.TextureRange.NumArrayLayers == B.TextureRange.NumArrayLayers
+							&& A.TextureRange.FirstMip + A.TextureRange.NumMips
+								== B.TextureRange.FirstMip;
+				};
+				size_t Count = 0;
+				for (size_t Index = 0; Index < Pending.size(); ++Index)
+				{
+					auto& Entry = Pending[Index];
+					if (Count != 0 && Entry.bTexture)
+					{
+						auto& Previous = Pending[Count - 1];
+						if (Previous.bTexture
+							&& Previous.Producers == Entry.Producers
+							&& Mergeable(Previous.Event, Entry.Event))
+						{
+							if (bLayers)
+								Previous.Event.TextureRange.NumArrayLayers
+									+= Entry.Event.TextureRange.NumArrayLayers;
+							else Previous.Event.TextureRange.NumMips
+								+= Entry.Event.TextureRange.NumMips;
+							continue;
+						}
+					}
+					if (Count != Index) Pending[Count] = Entry;
+					++Count;
+				}
+				Pending.resize(Count);
+			};
+
+			const auto FlushPending = [&]() -> bool {
+				if (Pending.empty()) return true;
+				Coalesce(true);
+				Coalesce(false);
+				for (const auto& Entry : Pending)
+					if (!Publish(Entry)) return false;
+				Pending.clear();
+				return true;
+			};
+
 			const bool bTraversed = TraverseExecutionStates(Cells, State->Resources,
-				Passes, TrackingUses, CompiledState->Passes, CompiledState->ResourceLifetimes, &Work, State->bAsyncComputeEnabled,
+				Passes, TrackingUses, CompiledState->Passes, CompiledState->ResourceLifetimes, State->bAsyncComputeEnabled,
 				[&](const FRDGTransitionCapture& Event, size_t CellIndex) -> bool
 				{
 					if (Event.Kind != ERDGTransitionKind::RHIBarrier) return true;
-					const auto& Resource = State->Resources[Event.ResourceId];
-					auto& Barriers = Event.bFinal ? CompiledState->FinalBarriers
-						: CompiledState->Passes[Event.PassIndex].Barriers;
-					FRDGResourceHandoff Handoff{Event.ResourceId,
-						{Event.bFinal ? ScheduledCount : Event.PassIndex},
-						static_cast<uint32>(Resource.Kind == ERDGResourceKind::Texture
-							? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size()),
-						Resource.Kind == ERDGResourceKind::Texture};
-					Handoff.SourceQueue = Event.SourceQueue;
-					for (uint32 Producer : RangeUsers[CellIndex])
-						if (Producer != UINT32_MAX && Producer != Handoff.Consumer.Index)
-							Handoff.ProducerStorage[Handoff.ProducerCount++] = {Producer};
-					Execution.Handoffs.push_back(std::move(Handoff));
-					if (Resource.Kind == ERDGResourceKind::Texture)
-					{
-						if (++TextureTransitionCount > State->Budget.MaxTextureTransitions)
-						{
-							TransitionError = SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount, State->Budget.MaxTextureTransitions);
-							return false;
-						}
-						Barriers.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
-							Event.Before, Event.After, Event.bDiscardContents});
-					}
-					else
-					{
-						if (++BufferTransitionCount > State->Budget.MaxBufferTransitions)
-						{
-							TransitionError = SafetyLimit(ERDGLimit::BufferTransitions, BufferTransitionCount, State->Budget.MaxBufferTransitions);
-							return false;
-						}
-						Barriers.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
-							Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents});
-					}
+					Pending.push_back({Event, RangeUsers[CellIndex],
+						State->Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture});
 					return true;
 				}, [&](uint32 Declaration, const FGraphUse&, size_t CellIndex, const FRangeCell&, bool) {
 					const bool bAsync = State->bAsyncComputeEnabled && Passes[Declaration].bAsyncComputeEligible;
 					RangeUsers[CellIndex][bAsync ? 1 : 0] = DeclarationToSubmission[Declaration];
-				});
-			if (!bTraversed) return std::unexpected(TransitionError.value_or(Work.Error()));
-			CompactTextureBarriers(CompiledState->Passes, CompiledState->FinalBarriers, Execution);
+				}, [&](uint32) { return FlushPending(); });
+			if (!bTraversed || !FlushPending())
+				return std::unexpected(TransitionError.value_or(
+					SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount,
+						State->Budget.MaxTextureTransitions)));
 
 			const auto QueueForPass = [&](uint32 Index) {
 				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
@@ -1357,7 +1371,6 @@ namespace Durin
 					bool bAssigned = false;
 					for (auto& Tail : AliasTails)
 					{
-						if (!Work.Visit()) return std::unexpected(Work.Error());
 						const auto& Prior = CompiledState->AllocationRequests[Tail];
 						if (Prior.Kind != Request.Kind || Prior.LastPass >= Request.FirstPass) continue;
 						if (Request.Kind == ERDGResourceKind::Texture

@@ -99,6 +99,8 @@ requires; do not read unrelated topics or scan an entire directory.
 | Renderer resource creation failure, retry, fallback, or device invalidation | [Renderer resource recovery](Runtime/Rendering/Pipeline/RendererResourceRecovery.md) |
 | Fixed non-Material shader registration, typed global lookup, atomic shader sets, or shader/pipeline generation coupling | [Global shaders](Runtime/Rendering/Shaders/GlobalShaders.md) |
 | Render Graph, RDG, pass declarations, dependencies, barriers, or graph captures | [Render Graph](Runtime/Rendering/Pipeline/RenderGraph.md) |
+| Render graph compilation order, dependency kinds, barrier batches, submission batching, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |
+| Render graph error domains, capture or dump contents, structural budgets, or compile timing | [Render graph diagnostics](Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md) |
 | RHI public API stability, experimental headers, backend-only interfaces, deprecation, or compatibility | [RHI public API stability](Runtime/Rendering/RHI/RHIPublicAPIStability.md) |
 | Production frame preparation, feature ordering, transient allocation, or output transactions | [Renderer frame preparation](Runtime/Rendering/Pipeline/RendererFramePreparation.md) |
 | Rendering statistics overlay, diagnostics panel, or sampled graph inspection UI | [Viewport rendering diagnostics](Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md) |

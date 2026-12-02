@@ -7,6 +7,8 @@ namespace Durin::RDGPrivate
 	{
 		auto MetadataContext(const FRDGParametersMetadata& Metadata,
 			const FRDGParameterMemberMetadata& Member, uint64 ExpectedSize = 0) -> FRDGMetadataErrorContext;
+		// Standard-layout members start at the aligned end of the previous member.
+		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64;
 		auto ValidateParameterMetadata(
 			const FRDGParametersMetadata* Metadata,
 			uint32 ExpectedSize, uint32 ExpectedAlignment,
@@ -23,6 +25,12 @@ namespace Durin::RDGPrivate
 				.MemberIndex = static_cast<uint64>(&Member - Metadata.Members.data()),
 				.ExpectedSize = ExpectedSize ? ExpectedSize : Metadata.StructSize, .ActualSize = Member.ElementSize,
 				.Offset = Member.Offset, .ArraySize = Member.ArraySize};
+		}
+
+		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64
+		{
+			if (Alignment <= 1) return End;
+			return (End + Alignment - 1) / Alignment * Alignment;
 		}
 
 		auto ValidateParameterMetadata(
@@ -82,7 +90,32 @@ namespace Durin::RDGPrivate
 				{
 					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberOffsetInvalid, MetadataContext(*Metadata, Member)});
 				}
+				// A standard-layout structure places each member at the aligned end
+				// of the previous one, so a larger start proves that a member was
+				// omitted from the metadata. An omitted member would silently drop
+				// its uses, dependencies and barriers from every graph that submits
+				// this structure. Metadata assembled without the typed builders
+				// leaves the alignment unset and therefore unverified.
+				if (Member.ElementAlignment != 0)
+				{
+					const uint64 ExpectedOffset = AlignedEnd(PreviousEnd, Member.ElementAlignment);
+					if (Member.Offset != ExpectedOffset)
+					{
+						return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberCoverageIncomplete,
+							FRDGMetadataErrorContext{.StructName = Metadata->StructName,
+								.MemberName = Member.Name,
+								.MemberIndex = static_cast<uint64>(&Member - Metadata->Members.data()),
+								.Offset = Member.Offset,
+								.ExpectedOffset = ExpectedOffset,
+								.UncoveredSize = Member.Offset > PreviousEnd
+									? Member.Offset - PreviousEnd : 0}});
+					}
+				}
 				PreviousEnd = End;
+
+				// CPU-only members own no graph use; they are accounted for above
+				// and validated no further.
+				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
@@ -325,6 +358,25 @@ namespace Durin::RDGPrivate
 					return std::unexpected(FRDGMetadataError{ERDGMetadataError::ShaderBindingAuthorityMissing, MetadataContext(*Metadata, Member)});
 				}
 			}
+			// The tail must be accounted for as well: the structure ends where the
+			// last declared member ends, plus its own alignment padding. An empty
+			// parameter structure declares no graph uses and has no coverage to prove.
+			if (!Metadata->Members.empty())
+			{
+				const uint64 CoveredEnd = AlignedEnd(PreviousEnd, Metadata->StructAlignment);
+				if (CoveredEnd != Metadata->StructSize)
+				{
+					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberCoverageIncomplete,
+						FRDGMetadataErrorContext{.StructName = Metadata->StructName,
+							.MemberName = Metadata->Members.back().Name,
+							.MemberIndex = static_cast<uint64>(Metadata->Members.size() - 1),
+							.ExpectedSize = Metadata->StructSize,
+							.ActualSize = CoveredEnd,
+							.Offset = PreviousEnd,
+							.UncoveredSize = Metadata->StructSize > PreviousEnd
+								? Metadata->StructSize - PreviousEnd : 0}});
+				}
+			}
 			return {};
 		}
 
@@ -495,6 +547,8 @@ namespace Durin
 				const uint32 MemberOffset = BaseOffset + Member.Offset;
 				const std::string MemberPath = ParentPath.empty()
 					? std::string(Member.Name) : ParentPath + "." + Member.Name;
+				// CPU-only members contribute no leaf, element or use.
+				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
 					for (uint32 ElementIndex = 0;

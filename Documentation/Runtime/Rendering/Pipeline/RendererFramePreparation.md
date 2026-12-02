@@ -318,7 +318,7 @@ follow graph/backend contracts; aliasing and async compute remain explicit opt-i
 The scene graph uses structural safety budgets and observational CPU timing
 budgets. Pass, dependency, and transition counts are available in captures.
 In Rendering Diagnostics, use **Capture next frame** and open **Render Graph**
-to inspect individual passes. See [graph diagnostics](RenderGraph.md#diagnostics-and-budgets).
+to inspect individual passes. See [graph diagnostics](RenderGraphDiagnostics.md#render-graph-diagnostics).
 
 `SetSceneRenderGraphCaptureSink` and explicit viewport capture requests share one
 owning snapshot when both observe an execution. No consumer means no capture.

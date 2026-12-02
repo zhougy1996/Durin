@@ -12,9 +12,7 @@ namespace Durin
 			case ERDGLimit::Resources: return "resources";
 			case ERDGLimit::Uses: return "uses";
 			case ERDGLimit::Dependencies: return "dependencies";
-			case ERDGLimit::RangeCells: return "range-cells";
-			case ERDGLimit::RangeCellCandidates: return "range-cell-candidates";
-			case ERDGLimit::CellVisits: return "cell-visits";
+			case ERDGLimit::Subresources: return "subresources";
 			case ERDGLimit::TextureTransitions: return "texture-transitions";
 			case ERDGLimit::BufferTransitions: return "buffer-transitions";
 			case ERDGLimit::AllocationBytes: return "allocation-bytes";
@@ -35,6 +33,7 @@ namespace Durin
 		case ERDGMetadataError::MemberNameDuplicate: return "member name duplicate";
 		case ERDGMetadataError::MemberLayoutEmpty: return "member layout empty";
 		case ERDGMetadataError::MemberOffsetInvalid: return "member offset invalid";
+		case ERDGMetadataError::MemberCoverageIncomplete: return "member coverage incomplete";
 		case ERDGMetadataError::NestedMetadataInvalid: return "nested metadata invalid";
 		case ERDGMetadataError::UnexpectedNestedMetadata: return "unexpected nested metadata";
 		case ERDGMetadataError::WrapperLayoutMismatch: return "wrapper layout mismatch";
@@ -66,6 +65,7 @@ namespace Durin
 		case ERDGUseError::UsesOverlap: return "uses overlap";
 		case ERDGUseError::BufferProducerMissing: return "buffer producer missing";
 		case ERDGUseError::ResourceProducerMissing: return "resource producer missing";
+		case ERDGUseError::RasterBindingUnsupported: return "raster binding unsupported";
 		}
 		return "unknown RDG error";
 	}
@@ -157,10 +157,11 @@ namespace Durin
 		auto AppendContext(std::string& Text, const T& Context) -> void
 		{
 			if constexpr (std::is_same_v<T, FRDGMetadataErrorContext>)
-				Text += std::format(": struct='{}' member='{}' other='{}' binding='{}' index={} size={}/{} alignment={}/{} offset={} array={} depth={}",
+				Text += std::format(": struct='{}' member='{}' other='{}' binding='{}' index={} size={}/{} alignment={}/{} offset={} expected-offset={} uncovered={} array={} depth={}",
 					Context.StructName, Context.MemberName, Context.OtherMemberName, Context.BindingName,
 					Context.MemberIndex, Context.ActualSize, Context.ExpectedSize, Context.ActualAlignment,
-					Context.ExpectedAlignment, Context.Offset, Context.ArraySize, Context.Depth);
+					Context.ExpectedAlignment, Context.Offset, Context.ExpectedOffset,
+					Context.UncoveredSize, Context.ArraySize, Context.Depth);
 			else if constexpr (std::is_same_v<T, FRDGUseErrorContext>)
 				Text += std::format(": pass='{}'[{}] resource='{}'[{}] parameter='{}' kind={} domain={} mode={} use={} other='{}'[{}] access={} result={} byte-offset={} byte-size={} capacity={} texture=(aspects={},mips={}+{}/{},layers={}+{}/{})",
 					Context.PassName, Context.PassIndex, Context.ResourceName, Context.ResourceIndex,

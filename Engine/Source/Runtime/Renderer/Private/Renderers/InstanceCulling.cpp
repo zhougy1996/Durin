@@ -270,7 +270,9 @@ namespace Durin
 			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIdsBuffer), FRDGBufferParameter>("InstanceIdsBuffer", offsetof(P, InstanceIdsBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
 			MakeRDGResourceParameterMemberMetadata<P, decltype(DynamicInstanceIdsBuffer), FRDGBufferParameter>("DynamicInstanceIdsBuffer", offsetof(P, DynamicInstanceIdsBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
 			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIdOffsetBuffer), FRDGBufferParameter>("InstanceIdOffsetBuffer", offsetof(P, InstanceIdOffsetBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer))};
+			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(InstanceDataByteOffset)>("InstanceDataByteOffset", offsetof(P, InstanceDataByteOffset)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(IndirectArgsByteOffset)>("IndirectArgsByteOffset", offsetof(P, IndirectArgsByteOffset))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
 	}

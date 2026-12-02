@@ -179,7 +179,10 @@ namespace Durin
 		static const std::array Members{
 			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUScenePrimitiveSceneData), FRDGBufferParameter>("GPUScenePrimitiveSceneData", offsetof(P, GPUScenePrimitiveSceneData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
 			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUSceneInstanceSceneData), FRDGBufferParameter>("GPUSceneInstanceSceneData", offsetof(P, GPUSceneInstanceSceneData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUSceneInstancePayloadData), FRDGBufferParameter>("GPUSceneInstancePayloadData", offsetof(P, GPUSceneInstancePayloadData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead)};
+			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUSceneInstancePayloadData), FRDGBufferParameter>("GPUSceneInstancePayloadData", offsetof(P, GPUSceneInstancePayloadData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
+			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneNumAllocatedPrimitives)>("GPUSceneNumAllocatedPrimitives", offsetof(P, GPUSceneNumAllocatedPrimitives)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneNumAllocatedInstances)>("GPUSceneNumAllocatedInstances", offsetof(P, GPUSceneNumAllocatedInstances)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneResourceGeneration)>("GPUSceneResourceGeneration", offsetof(P, GPUSceneResourceGeneration))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members);
 		return &Metadata;
 	}

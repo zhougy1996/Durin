@@ -9,6 +9,9 @@
 // Private vocabulary shared by graph authoring, compilation, and execution.
 namespace Durin::RDGPrivate
 {
+	// Narrow write access for one plan adjustment: merging two compatible raster
+	// passes removes the attachment barriers the absorbed boundary declared.
+	// Barrier batches are otherwise appended once and never rewritten.
 	struct FBarrierBatchAccess
 	{
 		static auto Textures(FRDGBarrierBatch& Batch) -> std::vector<FRDGTextureTransition>&
@@ -259,16 +262,6 @@ namespace Durin::RDGPrivate
 	auto SafetyLimit(ERDGLimit Dimension, size_t Actual, size_t Limit)
 		-> FRDGLimitError;
 
-	struct FRangeWork final
-	{
-		const FRDGBudget& Budget;
-		size_t Candidates = 0;
-		size_t Visits = 0;
-		auto Visit() -> bool { return ++Visits <= Budget.MaxCellVisits; }
-		auto Error() const -> FRDGLimitError
-		{ return SafetyLimit(ERDGLimit::CellVisits, Visits, Budget.MaxCellVisits); }
-	};
-
 	// Fixed texture subresource indices, exact buffer intervals when required, and one cell per token.
 	// All phase consumers borrow this layout as const data.
 	struct FTrackingLayout final
@@ -343,13 +336,16 @@ namespace Durin::RDGPrivate
 
 	// Both compilation and lazy diagnostics consume this event stream. The caller
 	// owns the layout; no diagnostic records are retained by normal compilation.
-	template <typename FTransitionVisitor, typename FUseVisitor>
+	// OnUseBegin marks one submitted use so a caller can coalesce the transitions
+	// that use produces without inspecting pass boundaries.
+	template <typename FTransitionVisitor, typename FUseVisitor, typename FUseBeginVisitor>
 	auto TraverseExecutionStates(const FTrackingLayout& Cells,
 		std::span<const FGraphResource> Resources, const FGraphPassView& Passes,
 		std::span<const FPassTrackingUses> TrackingUses,
 		std::span<const FRDGCompiledPass> ScheduledPasses,
-		std::span<const FRDGResourceLifetime> Lifetimes, FRangeWork* Work, bool bAsyncEnabled,
-		FTransitionVisitor&& OnTransition, FUseVisitor&& OnUse) -> bool
+		std::span<const FRDGResourceLifetime> Lifetimes, bool bAsyncEnabled,
+		FTransitionVisitor&& OnTransition, FUseVisitor&& OnUse,
+		FUseBeginVisitor&& OnUseBegin) -> bool
 	{
 		std::vector<FBarrierCellState> States(Cells.Ranges.size());
 		for (size_t Index = 0; Index < Cells.Ranges.size(); ++Index)
@@ -364,10 +360,10 @@ namespace Durin::RDGPrivate
 			size_t UseIndex = 0;
 			for (const auto& Use : Tracking.Uses)
 			{
+				if (auto Error = OnUseBegin(DeclarationIndex); !Error) return Error;
 				if (auto Error = Cells.VisitUse(Use, [&](size_t CellIndex, const FRangeCell& Range) -> bool
 				{
 					auto& Cell = States[CellIndex];
-					if (Work != nullptr && !Work->Visit()) return false;
 					auto Emit = [&](ERHIAccess Before, ERHIAccess After,
 						ERDGTransitionKind Kind, bool bDiscard) -> bool {
 						return OnTransition(FRDGTransitionCapture{Use.ResourceIndex,
@@ -427,7 +423,7 @@ namespace Durin::RDGPrivate
 
 	// Buffer layout boundaries are derived from frozen exact use endpoints.
 	auto BuildTrackingLayout(std::span<const FGraphResource> Resources,
-		const FResourceUseTable& ResourceUses, FRangeWork& Work)
+		const FResourceUseTable& ResourceUses, uint32 MaxSubresources)
 		-> std::expected<FTrackingLayout, FRDGLimitError>;
 
 }

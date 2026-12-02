@@ -16,6 +16,7 @@ namespace Durin
 		MemberNameDuplicate,
 		MemberLayoutEmpty,
 		MemberOffsetInvalid,
+		MemberCoverageIncomplete,
 		NestedMetadataInvalid,
 		UnexpectedNestedMetadata,
 		WrapperLayoutMismatch,
@@ -36,6 +37,9 @@ namespace Durin
 		std::string StructName, MemberName, OtherMemberName, BindingName;
 		uint64 MemberIndex = 0, ExpectedSize = 0, ActualSize = 0;
 		uint64 ExpectedAlignment = 0, ActualAlignment = 0, Offset = 0, ArraySize = 0, Depth = 0;
+		// Coverage diagnostics: where the next member had to start, and how many
+		// bytes no declared member describes.
+		uint64 ExpectedOffset = 0, UncoveredSize = 0;
 	};
 
 	// Each reason enum belongs to one diagnostic domain.
@@ -171,6 +175,9 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 ElementSize = 0;
 		uint32 ArraySize = 1;
+		// Alignment of one declared element. Zero leaves coverage unverified for
+		// metadata assembled without the typed builders.
+		uint32 ElementAlignment = 0;
 		bool bOptional = false;
 		ERDGParameterMemberKind Kind =
 			ERDGParameterMemberKind::Texture;
@@ -366,6 +373,8 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
+			.ElementAlignment = static_cast<uint32>(
+				alignof(typename FTraits::ValueType)),
 			.bOptional = FTraits::bOptional,
 			.Kind = Kind,
 			.ResourceKind = ResourceKind,
@@ -527,8 +536,31 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
+			.ElementAlignment = NestedParameters != nullptr
+				? NestedParameters->StructAlignment : 0u,
 			.Kind = ERDGParameterMemberKind::Nested,
 			.NestedParameters = NestedParameters,
+		};
+	}
+
+	// Declares CPU-only storage that owns no graph use. The layout skips it and no
+	// dependency or transition is derived from it; the declaration exists so that
+	// metadata coverage of the complete structure can be proven.
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGOpaqueMemberMetadata(const char* Name, uint32 Offset)
+		-> FRDGParameterMemberMetadata
+	{
+		using FTraits = TRDGParameterMemberTraits<MemberType>;
+		static_assert(std::is_standard_layout_v<ParameterStruct>,
+			"Render graph parameter structs must use standard layout");
+		return {
+			.Name = Name,
+			.Offset = Offset,
+			.ElementSize = FTraits::ElementSize,
+			.ArraySize = FTraits::ArraySize,
+			.ElementAlignment = static_cast<uint32>(
+				alignof(typename FTraits::ValueType)),
+			.Kind = ERDGParameterMemberKind::Opaque,
 		};
 	}
 
@@ -551,6 +583,8 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
+			.ElementAlignment = static_cast<uint32>(
+				alignof(typename FTraits::ValueType)),
 			.bOptional = FTraits::bOptional,
 			.Kind = bRead
 				? ERDGParameterMemberKind::ValueRead
@@ -617,16 +651,38 @@ namespace Durin
 
 		auto IsValid() const -> bool { return Data != nullptr && !Lifetime.expired(); }
 		explicit operator bool() const { return IsValid(); }
-		auto Get() -> ParameterStruct& { return *Data; }
-		auto Get() const -> const ParameterStruct& { return *Data; }
-		auto operator->() -> ParameterStruct* { return IsValid() ? Data : nullptr; }
+		auto Get() -> ParameterStruct& { RequireAvailable(); return *Data; }
+		auto Get() const -> const ParameterStruct& { RequireAvailable(); return *Data; }
+		auto operator->() -> ParameterStruct* { RequireAvailable(); return Data; }
 		auto operator->() const -> const ParameterStruct*
 		{
-			return IsValid() ? Data : nullptr;
+			RequireAvailable();
+			return Data;
 		}
 
 	private:
 		friend class FRDGBuilder;
+		// Authoring a graph through an unavailable allocation is a contract
+		// violation, not a null pointer: report the structure instead of letting the
+		// caller fault on a null member access. The declaration error that caused the
+		// missing allocation is still reported by Execute.
+		auto RequireAvailable() const -> void
+		{
+			requiref(IsValid(),
+				"Render graph parameter allocation for '{}' is unavailable; "
+				"the declaration error is reported by Execute.",
+				StructureName());
+		}
+		static auto StructureName() -> std::string_view
+		{
+			if constexpr (CRDGParameters<ParameterStruct>)
+			{
+				const auto* Metadata = ParameterStruct::GetRDGParametersMetadata();
+				if (Metadata != nullptr && Metadata->StructName != nullptr)
+					return Metadata->StructName;
+			}
+			return "parameters";
+		}
 		TRDGParametersRef(ParameterStruct* InData,
 			std::weak_ptr<void> InLifetime, const FRDGParameterLayout* InLayout,
 			size_t InAllocationIndex)

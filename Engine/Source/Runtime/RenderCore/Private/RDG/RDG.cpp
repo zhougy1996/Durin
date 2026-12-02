@@ -166,6 +166,7 @@ namespace Durin::RDGPrivate
 			break;
 		}
 		case ERDGParameterMemberKind::Nested: break;
+		case ERDGParameterMemberKind::Opaque: break;
 		}
 		return Result;
 	}
@@ -961,16 +962,43 @@ namespace Durin
 		RequireBuilding();
 		if (!Pass.IsValid() || Pass.Owner != State->Owner || Pass.Index >= State->Passes.size()) return;
 		auto& Declaration = State->Passes[Pass.Index];
+		// Attachment eligibility is authoring intent, so it follows the declaration
+		// channel: the violation is reported by Execute instead of terminating the
+		// process. Only callback-time and lifecycle violations stay fatal.
+		const auto RejectBinding = [&](uint32 UseIndex, ERHIAccess Access) {
+			FRDGUseErrorContext Context{.PassName = Declaration.Name, .PassIndex = Pass.Index};
+			Context.UseIndex = UseIndex;
+			if (UseIndex < Declaration.Uses.size())
+			{
+				const auto& Use = Declaration.Uses[UseIndex];
+				Context.ResourceIndex = Use.ResourceIndex;
+				if (Use.ResourceIndex < State->Resources.size())
+					Context.ResourceName = State->Resources[Use.ResourceIndex].Name;
+			}
+			Context.Access = Access;
+			State->DeclarationErrors.push_back(FRDGUseError{
+				ERDGUseError::RasterBindingUnsupported, std::move(Context)});
+		};
 		uint32 Colors = 0, Depths = 0;
-		for (const auto& Use : Declaration.Uses)
+		uint32 LastAttachment = UINT32_MAX;
+		for (uint32 UseIndex = 0; UseIndex < Declaration.Uses.size(); ++UseIndex)
 		{
-			requiref(!Use.bPassManagedTransition, "Graph raster passes cannot contain managed transitions.");
+			const auto& Use = Declaration.Uses[UseIndex];
+			if (Use.bPassManagedTransition)
+			{
+				RejectBinding(UseIndex, Use.Access);
+				return;
+			}
 			if (!Use.bGraphAttachment) continue;
+			LastAttachment = UseIndex;
 			if (Use.Access == ERHIAccess::ColorAttachmentReadWrite) ++Colors;
 			else ++Depths;
 		}
-		requiref(Colors <= MaxSimultaneousRenderTargets && Depths <= 1 && Colors + Depths != 0,
-			"Graph raster passes require supported ordinary attachment bindings.");
+		if (Colors > MaxSimultaneousRenderTargets || Depths > 1 || Colors + Depths == 0)
+		{
+			RejectBinding(LastAttachment, ERHIAccess::None);
+			return;
+		}
 		Declaration.Raster = Options;
 	}
 
