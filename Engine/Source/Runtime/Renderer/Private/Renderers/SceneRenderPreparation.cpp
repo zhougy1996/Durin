@@ -393,41 +393,44 @@ namespace Durin
 		Timings.Next("StaticMeshResources");
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const FSceneView& View = ViewInfo;
-		if (PreparedView.Receiver.StaticMeshes.bResourceFailure)
+		const auto& ReceiverMeshes = PreparedView.Receiver.StaticMeshes;
+		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
+		const auto ObserveMeshes = [&Demand](const FPreparedStaticMeshView& Meshes)
 		{
-			Demand.Fail();
-			if (bPrepareOnly || PreparedView.Receiver.StaticMeshes.ResourceFailurePrimitives.empty())
-				return ERenderViewResult::RendererResourcesUnavailable;
-		}
+			if (Meshes.HasResourceFailure()) Demand.Fail();
+			else if (!Meshes.UnavailableBatches.empty()) FRenderPipelinePreparationBatch::MarkResourcePending();
+		};
 		const bool bRequiresDeferredOpaque =
 			ViewInfo.Logical.Requirements.Deferred.bSceneColor;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = Service.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
 		FStaticMeshSectionResourceContext SectionResources;
 		{
 			FViewResourcePreparation::FBatch GeometryBatch(Demand);
+			ObserveMeshes(ReceiverMeshes);
 			const FGeometryResolutionResult GeometryResolution =
-				Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, PreparedView.Receiver.StaticMeshes,
+				Service.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes, !bRequiresDeferredOpaque, &SectionResources);
 			GeometryBatch.Observe(bool(GeometryResolution));
 		}
 		Timings.Next("DirectionalShadowResources");
-		// Preparation callers wait for complete geometry; interactive views admit ready components.
 		if (PreparedView.DirectionalShadow)
 		{
 			FViewResourcePreparation::FBatch ShadowBatch(Demand);
-			const bool bShadowReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
+			for (uint32 Index = 0; Index < PreparedView.DirectionalShadow->View.CascadeCount; ++Index)
+				ObserveMeshes(PreparedView.DirectionalShadow->StaticMeshes[Index]);
+			const bool bAllCastersReady = Service.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
 				Service.StaticMeshRenderer, *PreparedView.DirectionalShadow, *ResolvedSceneResources.DirectionalShadow,
-				Telemetry.View, &SectionResources, bPrepareOnly);
-			if (PreparedView.DirectionalShadow->View.bEnabled) ShadowBatch.Observe(bShadowReady);
+				Telemetry.View, SectionResources, bPrepareOnly);
+			ShadowBatch.Observe(bAllCastersReady);
 		}
 
 		Timings.Next("LocalLightResources");
-		const bool bShadowReady = ResolvedSceneResources.DirectionalShadow
+		const bool bShadowEnabled = ResolvedSceneResources.DirectionalShadow
 			&& ResolvedSceneResources.DirectionalShadow->bEnabled;
 		FRHITexture* DirectionalShadowTexture =
-			bShadowReady ? Service.DirectionalShadowRenderer.GetTexture_RenderThread() : nullptr;
+			bShadowEnabled ? Service.DirectionalShadowRenderer.GetTexture_RenderThread() : nullptr;
 		FRHISampler* DirectionalShadowSampler =
-			bShadowReady ? Service.DirectionalShadowRenderer.GetSampler_RenderThread() : nullptr;
+			bShadowEnabled ? Service.DirectionalShadowRenderer.GetSampler_RenderThread() : nullptr;
 		ResolvedSceneResources.Receiver.StaticMeshes.DirectionalShadowTexture =
 			DirectionalShadowTexture;
 		ResolvedSceneResources.Receiver.StaticMeshes.DirectionalShadowSampler =
@@ -469,7 +472,7 @@ namespace Durin
 		if (!Resources.LocalBuffer) return ERenderViewResult::RendererResourcesUnavailable;
 		FViewLightingUniform Lighting = BuildViewLightingUniform(
 			PreparedView.Lighting.Lights, View,
-			bShadowReady && DirectionalShadowTexture != nullptr
+			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
 		Lighting.Counts[1] = Count;

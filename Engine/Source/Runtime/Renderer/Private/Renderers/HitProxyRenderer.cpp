@@ -158,7 +158,12 @@ namespace Durin
 		FSceneVisibilityResult Visibility;
 		if (Request.bSceneGeometry) PrepareSceneVisibility(*Scene, View, Telemetry, Visibility);
 		const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visibility.SceneInfos, View, ERasterMode::Solid);
-		if (Prepared.bResourceFailure) { return {}; }
+		if (Prepared.HasResourceFailure()) return {};
+		if (!Prepared.UnavailableBatches.empty())
+		{
+			PreparationScope.MarkPending();
+			return {};
+		}
 		FXxHash128Builder MaterialHash;
 		std::vector<FTextureRHIRef> TextureLeases;
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {

@@ -669,6 +669,7 @@ namespace Durin
 					auto Material = Element.Material;
 					if (Material.bPending)
 					{
+						FrozenBatch.bMaterialPending = true;
 						bStableMaterials = false;
 						continue;
 					}
@@ -780,7 +781,7 @@ namespace Durin
 		if (Prepared) return std::move(*Prepared);
 		DURIN_ERROR("Mesh preparation failed at chunk {} (reason {}).", Prepared.error().ChunkIndex, static_cast<uint32>(Prepared.error().Code));
 		FPreparedStaticMeshView Failed;
-		Failed.bResourceFailure = true;
+		Failed.bPreparationFailed = true;
 		return Failed;
 	}
 
@@ -808,12 +809,9 @@ namespace Durin
 				++Result.RejectedPrimitives;
 				return;
 			}
-			const size_t ResourceFailuresBefore = Result.SubmissionOutcomes[
-				static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)];
-			auto CaptureResourceFailure = [&]() {
-				if (Result.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)] > ResourceFailuresBefore)
-					Result.ResourceFailurePrimitives.push_back(Primitive.Id);
-			};
+			constexpr auto FailureIndex = static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure);
+			if (Primitive.Outcomes[FailureIndex])
+				Result.UnavailableBatches.push_back({Primitive.Id, std::nullopt});
 			const bool bSplineMesh = Primitive.bSplineMesh;
 			++Result.VisibleCandidates;
 			if (bSplineMesh) ++Result.VisibleSplineCandidates;
@@ -824,10 +822,8 @@ namespace Durin
 			if (ProjectionStatus != EProjectedScreenSizeStatus::Valid) ++Result.ProjectedSizeFallbacks;
 			for (size_t I = 0; I < Result.SubmissionOutcomes.size(); ++I)
 				Result.SubmissionOutcomes[I] += Primitive.Outcomes[I];
-			Result.bResourceFailure |= Primitive.Outcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)] != 0;
 			if (Primitive.Batches.empty())
 			{
-				CaptureResourceFailure();
 				++Result.RejectedPrimitives;
 				return;
 			}
@@ -839,7 +835,6 @@ namespace Durin
 				if (!Binding || !Binding->Declaration || Binding->Streams.empty())
 				{
 					++Result.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)];
-					Result.bResourceFailure = true;
 					return;
 				}
 				if (!Captured.bFactoryCompatible)
@@ -854,6 +849,8 @@ namespace Durin
 				const auto& FrozenBatch = Resolved.Primitives[&Primitive - Collected.Primitives.data()]
 					.GetBatch(&Captured - Primitive.Batches.data());
 				if (!FrozenBatch.Transform.bValid) return;
+				if (FrozenBatch.bMaterialPending)
+					Result.UnavailableBatches.push_back({Primitive.Id, Batch.BatchId, true});
 				const auto& NormalToWorld = FrozenBatch.Transform.NormalToWorld;
 				const auto& WorldToLocal = FrozenBatch.Transform.WorldToLocal;
 				FVector3 BoundsCenter;
@@ -904,7 +901,6 @@ namespace Durin
 						if (InputOutcome != EGeometrySubmissionOutcome::Submitted)
 						{
 							++Result.SubmissionOutcomes[static_cast<size_t>(InputOutcome)];
-							Result.bResourceFailure |= InputOutcome == EGeometrySubmissionOutcome::ResourceFailure;
 							continue;
 						}
 					}
@@ -924,7 +920,6 @@ namespace Durin
 						if (FrozenElement.bMaterialUnavailable)
 						{
 							++Result.SubmissionOutcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)];
-							Result.bResourceFailure = true;
 						}
 						continue;
 					}
@@ -1001,8 +996,13 @@ namespace Durin
 				++Result.RequestedLODHistogram[RequestedLODIndex];
 				++Result.SelectedLODHistogram[SelectedLODIndex];
 			};
-			for (const auto& Batch : Primitive.Batches) PrepareBatch(Batch);
-			CaptureResourceFailure();
+			for (const auto& Batch : Primitive.Batches)
+			{
+				const auto Before = Result.SubmissionOutcomes[FailureIndex];
+				PrepareBatch(Batch);
+				if (Result.SubmissionOutcomes[FailureIndex] != Before)
+					Result.UnavailableBatches.push_back({Primitive.Id, Batch.GetBatch().BatchId});
+			}
 			if (Result.Primitives.size() == FirstPrimitiveBatch) ++Result.RejectedPrimitives;
 			else if (bSplineMesh) ++Result.PreparedSplinePrimitives;
 			else ++Result.PreparedLocalPrimitives;
@@ -1068,20 +1068,28 @@ namespace Durin
 
 	auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t
 	{
-		std::unordered_set<uint64> Withheld;
-		for (const auto Id : View.ResourceFailurePrimitives) Withheld.insert(Id.Value);
+		std::unordered_set<uint64> AffectedPrimitives;
+		std::set<std::pair<uint64, uint64>> WithheldBatches;
+		for (const auto& Failure : View.UnavailableBatches)
+		{
+			AffectedPrimitives.insert(Failure.PrimitiveId.Value);
+			if (Failure.BatchId) WithheldBatches.emplace(Failure.PrimitiveId.Value, *Failure.BatchId);
+		}
 		for (const auto* Bucket : {&View.Opaque, &View.Masked, &View.Translucent})
 			for (const auto& Draw : *Bucket)
 				if (!Resources.IsReady(Draw))
 					if (const auto* Primitive = View.GetPrimitive(Draw))
-						Withheld.insert(Primitive->PrimitiveId.Value);
+					{
+						AffectedPrimitives.insert(Primitive->PrimitiveId.Value);
+						WithheldBatches.emplace(Primitive->PrimitiveId.Value, Draw.SortKey.BatchId);
+					}
 
 		for (auto* Bucket : {&View.Opaque, &View.Masked, &View.Translucent})
 			std::erase_if(*Bucket, [&](const auto& Draw) {
 				const auto* Primitive = View.GetPrimitive(Draw);
-				return !Primitive || Withheld.contains(Primitive->PrimitiveId.Value);
+				return !Primitive || WithheldBatches.contains({Primitive->PrimitiveId.Value, Draw.SortKey.BatchId});
 			});
-		return Withheld.size();
+		return AffectedPrimitives.size();
 	}
 
 	static auto FinalizeStaticMeshPreparation(FPreparedStaticMeshView& Result, size_t MaterialCount) -> void
@@ -1305,9 +1313,8 @@ namespace Durin
 			AddHistogram(Result.SelectedLODHistogram, Chunk.Output.SelectedLODHistogram);
 			for (size_t Index = 0; Index < Result.SubmissionOutcomes.size(); ++Index)
 				Result.SubmissionOutcomes[Index] += Chunk.Output.SubmissionOutcomes[Index];
-			Result.bResourceFailure |= Chunk.Output.bResourceFailure;
-			Result.ResourceFailurePrimitives.insert(Result.ResourceFailurePrimitives.end(),
-				Chunk.Output.ResourceFailurePrimitives.begin(), Chunk.Output.ResourceFailurePrimitives.end());
+			Result.UnavailableBatches.insert(Result.UnavailableBatches.end(),
+				Chunk.Output.UnavailableBatches.begin(), Chunk.Output.UnavailableBatches.end());
 			Result.VisibleCandidates += Chunk.Output.VisibleCandidates;
 			Result.VisibleLocalCandidates += Chunk.Output.VisibleLocalCandidates;
 			Result.VisibleSplineCandidates += Chunk.Output.VisibleSplineCandidates;

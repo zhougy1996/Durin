@@ -245,7 +245,7 @@ returns command memory and matching source info together, validates owner/keys/
 optional input, and leaves material output untouched on failure. Retained command
 memory does not retain invalidated source resources.
 
-`SetupMeshDrawCommands` runs after final component admission. It compacts compatible
+`SetupMeshDrawCommands` runs after final mesh batch admission. It compacts compatible
 Local opaque/masked draws, uploads packed instance IDs and stores source mapping
 on each pass. Original multi-instance, Spline, translucent and instance-frequency
 inputs remain separate. `bEnableDynamicInstancing` independently controls this CPU

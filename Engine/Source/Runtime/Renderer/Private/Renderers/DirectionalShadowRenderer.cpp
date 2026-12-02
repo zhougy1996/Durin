@@ -1,6 +1,5 @@
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "Renderers/RenderStageTimings.h"
-#include "Renderers/StaticMeshSectionResources.h"
 
 #include "RenderPipelineCreation.h"
 #include "RenderResourceCreation.h"
@@ -67,7 +66,7 @@ namespace Durin
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 		FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-		FStaticMeshSectionResourceContext* ResourceContext, bool bPrepareOnly) -> bool
+		FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -89,7 +88,7 @@ namespace Durin
 			PreparationStart, Telemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds};
 		using FResult = TRenderResourceCreateResult<FState::FResources>;
 		ResolvedShadow.bEnabled = false;
-		if (!Shadow.View.bEnabled) return false;
+		if (!Shadow.View.bEnabled) return true;
 		const uint32 Resolution = Shadow.View.Resolution;
 		if (State->Resolution != Resolution)
 		{
@@ -151,36 +150,29 @@ namespace Durin
 		Telemetry.DirectionalShadow.ShadowTargetBackendBytes = static_cast<size_t>(
 			Resources->Target->GetBackendAllocationBytes());
 
-		FStaticMeshSectionResourceContext LocalResources;
-		if (!ResourceContext) ResourceContext = &LocalResources;
-		bool bReady = true;
+		bool bCanRender = true;
 		bool bComplete = true;
 		for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 		{
 			const auto& Prepared = Shadow.StaticMeshes[Cascade];
 			auto& Resolved = ResolvedShadow.StaticMeshes[Cascade];
 			Timings.Next("CascadeGeometry");
-			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, Prepared, Resolved, ResourceContext);
-			bComplete = !Prepared.bResourceFailure && bool(Geometry) && bComplete;
-			if (Prepared.bResourceFailure && Prepared.ResourceFailurePrimitives.empty()) bReady = false;
+			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, Prepared, Resolved, &ResourceContext);
+			bComplete &= !Prepared.bPreparationFailed && Prepared.UnavailableBatches.empty() && bool(Geometry);
+			if (Prepared.bPreparationFailed) bCanRender = false;
+			if (!bCanRender) continue;
+
 			Timings.Next("CascadeCommands");
-			if (bReady)
-			{
-				const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
-				const auto Result = bPrepareOnly
-					? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true})
-					: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true});
-				bComplete &= Result.IsComplete();
-				bReady = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed && (Result.bBindingsReady || !bPrepareOnly);
-			}
+			const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
+			const auto Result = bPrepareOnly
+				? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true})
+				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true});
+			bComplete &= Result.IsComplete();
+			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
-		bReady = bReady && (!bPrepareOnly || bComplete);
-		if (!bReady)
-		{
-			++Telemetry.DirectionalShadow.ShadowPreparationFailures;
-		}
-		ResolvedShadow.bEnabled = bReady;
-		return bReady && bComplete;
+		if (!bCanRender) ++Telemetry.DirectionalShadow.ShadowPreparationFailures;
+		ResolvedShadow.bEnabled = bCanRender;
+		return bComplete;
 	}
 
 	auto FDirectionalShadowRenderer::CaptureCascade_RenderThread(FRHITexture* Target, uint32 Cascade) const

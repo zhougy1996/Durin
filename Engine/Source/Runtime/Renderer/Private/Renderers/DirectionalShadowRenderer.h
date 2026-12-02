@@ -51,10 +51,11 @@ namespace Durin
 			FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void;
 
+		// Returns whether all requested caster resources are complete. bEnabled permits drawing ready casters.
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 			FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-			FStaticMeshSectionResourceContext* ResourceContext, bool bPrepareOnly) -> bool;
+			FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool;
 		auto Render_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FRHITexture* Target,

@@ -95,7 +95,7 @@ namespace Durin::Tests
 		FProceduralGeometry Geometry;
 		std::array<FMaterialRenderData, 2> Materials;
 		bool bReverse = false;
-		bool bFailShadow = false;
+		std::optional<EMeshCollectionPurpose> FailedPurpose;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
 		auto PublishGeometry() -> bool
 		{
@@ -129,14 +129,14 @@ namespace Durin::Tests
 		auto GetLocalBounds() const -> FBox override { return FBox({-1,-1,0}, {1,1,1}); }
 		auto CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector& Collector) const -> void override
 		{
-			if (bFailShadow && Context.Purpose == EMeshCollectionPurpose::Shadow)
-			{
-				Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
-				return;
-			}
 			for (uint64 I = 0; I < 2; ++I)
 			{
 				const uint64 Index = bReverse ? 1 - I : I;
+				if (Index == 0 && FailedPurpose == Context.Purpose)
+				{
+					Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
+					continue;
+				}
 				FMeshBatch Batch;
 				Batch.PrimitiveId = Context.PrimitiveId;
 				Batch.BatchId = (uint64{1} << 40) + Index;

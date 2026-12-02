@@ -3819,7 +3819,7 @@ TEST(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumersOr
     EXPECT_EQ(Final, First);
 }
 
-TEST(FRendererSceneContractTests, UnreadyReceiverComponentIsExcludedAcrossItsBatches)
+TEST(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets)
 {
     using namespace Durin;
     FPreparedStaticMeshView Receiver;
@@ -3831,14 +3831,18 @@ TEST(FRendererSceneContractTests, UnreadyReceiverComponentIsExcludedAcrossItsBat
     Receiver.Opaque.push_back({.ResolvedIndex = 1, .PrimitiveIndex = 1});
     Receiver.Masked.push_back({.ResolvedIndex = 2, .PrimitiveIndex = 2});
     Receiver.Translucent.push_back({.ResolvedIndex = 3, .PrimitiveIndex = 0});
+    Receiver.Opaque[0].SortKey.BatchId = 4;
+    Receiver.Opaque[1].SortKey.BatchId = 7;
+    Receiver.Masked[0].SortKey.BatchId = 7;
+    Receiver.Translucent[0].SortKey.BatchId = 7;
     const auto Original = Receiver;
     FResolvedStaticMeshView Resolved;
     Resolved.Draws.resize(4);
     for (auto& Draw : Resolved.Draws) Draw.bReady = true;
     Resolved.Draws[2].bReady = false;
     EXPECT_EQ(AdmitStaticMeshDraws(Receiver, Resolved), 1u);
-    ASSERT_EQ(Receiver.Opaque.size(), 1u);
-    EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 1u);
+    ASSERT_EQ(Receiver.Opaque.size(), 2u);
+    EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 0u);
     EXPECT_TRUE(Receiver.Masked.empty());
     EXPECT_TRUE(Receiver.Translucent.empty());
     // No permanent visibility state: the next submission can admit the component.
@@ -3846,7 +3850,7 @@ TEST(FRendererSceneContractTests, UnreadyReceiverComponentIsExcludedAcrossItsBat
     Resolved.Draws[2].bReady = true;
     AdmitStaticMeshDraws(Receiver, Resolved);
     EXPECT_EQ(Receiver.GetNumSections(), 4u);
-    Receiver.ResourceFailurePrimitives.push_back(FPrimitiveComponentId(22));
+    Receiver.UnavailableBatches.push_back({FPrimitiveComponentId(22), 7});
     AdmitStaticMeshDraws(Receiver, Resolved);
     EXPECT_EQ(Receiver.GetNumSections(), 3u);
     EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 0u);

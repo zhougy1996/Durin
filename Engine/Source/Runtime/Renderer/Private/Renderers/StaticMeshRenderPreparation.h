@@ -80,6 +80,7 @@ namespace Durin
 	class FMeshDrawDescriptionCache;
 	struct FResolvedStaticMeshBatch
 	{
+		bool bMaterialPending = false;
 		FPrimitiveSceneTransform Transform;
 		std::vector<FResolvedStaticMeshSection> Elements;
 		std::shared_ptr<const std::vector<FResolvedStaticMeshSection>> StaticElements;
@@ -308,9 +309,20 @@ namespace Durin
 		std::vector<size_t> RequestedLODHistogram;
 		std::vector<size_t> SelectedLODHistogram;
 		std::array<size_t, 6> SubmissionOutcomes{};
-		bool bResourceFailure = false;
-		// Retain component identity even when collection produced no usable draw.
-		std::vector<FPrimitiveComponentId> ResourceFailurePrimitives;
+		// A failed preparation task produced no usable draw list.
+		bool bPreparationFailed = false;
+		struct FUnavailableBatch
+		{
+			FPrimitiveComponentId PrimitiveId;
+			// Collection can reject geometry before emitting a batch.
+			std::optional<uint64> BatchId;
+			bool bPending = false;
+		};
+		std::vector<FUnavailableBatch> UnavailableBatches;
+		auto HasResourceFailure() const -> bool
+		{
+			return bPreparationFailed || std::ranges::any_of(UnavailableBatches, [](const auto& Batch) { return !Batch.bPending; });
+		}
 		size_t VisibleCandidates = 0;
 		size_t VisibleLocalCandidates = 0;
 		size_t VisibleSplineCandidates = 0;

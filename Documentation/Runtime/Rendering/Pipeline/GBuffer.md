@@ -64,7 +64,7 @@ Each shared run selects indirect or CPU submission as a whole. Failed compute
 admission or dispatch preserves complete CPU fallback through the same selection table.
 CPU and GPU paths consume the same ordered effective-state runs. GPU admission
 adds indexed-draw, valid-ID, domain, threshold and budget checks without rebuilding
-state groups. Production forms runs after component-level draw admission.
+state groups. Production forms runs after mesh batch admission.
 GPU-only eligibility does not split CPU-compatible runs. The table carries one
 dispatch result and one argument selection per run, with no enable-flag repair phase.
 

@@ -39,7 +39,7 @@ receiver/shadow geometry and cloud inputs. It contains no game-thread objects,
 execution resources or telemetry. Material time is resolved once in the fitted
 view. Logical preparation publishes the receiver and cascade descriptors. The
 frame context retains pending cascade work until GPUScene collection publishes
-each cascade's completed, biased draws. Final component admission filters lists
+each cascade's completed, biased draws. Final mesh batch admission filters lists
 before graph authoring, preserving stable resolved indices.
 
 [Load preparation](LoadPreparation.md) pumps the same resource phases with a fresh
@@ -241,8 +241,9 @@ same-builder result and `GetOutputTexture()` permits appended consumers. Submiss
 records and services outlive synchronous Execute and publication.
 
 1. Validate output, fit the view, snapshot qualification policy and prepare logical inputs.
-2. Resolve resources and admit each receiver/cascade component independently. An
-   unready section withholds that component, without discarding unrelated components.
+2. Resolve resources for each receiver and shadow cascade independently. An unready
+   section withholds its mesh batch. Other batches on the same primitive remain eligible.
+   Resource preparation reports incomplete demand even when ready batches draw.
 3. Publish immutable feature routes; begin temporal candidates only after readiness.
 4. Author shadow/GBuffer, optional visibility and lighting dependencies, opaque/base
    color, cloud reconstruction/composition, stable sorted translucency, postprocess

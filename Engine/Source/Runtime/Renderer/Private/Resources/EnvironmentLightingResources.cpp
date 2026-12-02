@@ -123,8 +123,9 @@ namespace Durin
                 View.SetViewRectangle({0, 0, Size, Size});
                 FViewRenderTelemetry Telemetry;
                 const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
-                const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
+                auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
                     ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
+                if (Prepared.bPreparationFailed) return {};
                 FResolvedStaticMeshView Resolved;
                 auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene.GPUScene);
                 Resolved.GPUSceneDynamicContext = Dynamic;
@@ -133,8 +134,9 @@ namespace Durin
                     || !Dynamic->UploadImmediate(Commands, Allocator)
                     || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved, true)) return {};
                 const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, {});
-                if (!DrawCommands.IsComplete()
-                    || !RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
+                if (!DrawCommands.IsComplete()) return {};
+                AdmitStaticMeshDraws(Prepared, Resolved);
+                if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
                 Desc.Dimension = ERHITextureViewDimension::Texture2D;
                 Desc.Range = {ERHITextureAspect::Color, 0, 1, Face, 1};
