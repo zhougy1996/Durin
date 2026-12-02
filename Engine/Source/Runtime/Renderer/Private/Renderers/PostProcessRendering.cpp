@@ -90,11 +90,6 @@ namespace Durin
 			return Applied && *Applied ? Resolver.GetTexture(Material.Color) : Fallback;
 		}
 
-		bool UsesBasePassDebugOutput(EGBufferDebugMode Mode)
-		{
-			return Mode == EGBufferDebugMode::Emissive || Mode == EGBufferDebugMode::MaterialInputs;
-		}
-
 		struct FPostProcessRecorder final
 		{
 			FGBufferDebugRenderer& GBufferDebugRenderer;
@@ -206,7 +201,7 @@ namespace Durin
 		const auto DebugMode = Inputs.GBufferDebugMode;
 		const auto [Width, Height] = Inputs.Extent;
 		const bool bPresentOutput = Inputs.bPresentOutput;
-		const bool bGBufferDebug = Inputs.bGBufferDebug && !UsesBasePassDebugOutput(DebugMode);
+		const bool bGBufferDebug = Inputs.bGBufferDebug && !Inputs.GBuffer.BasePassDebug;
 		std::optional<FRDGTextureHandle> GBufferDebug;
 		if (bGBufferDebug)
 			GBufferDebug = Graph.CreateTexture(
@@ -245,6 +240,8 @@ namespace Durin
 		if (Inputs.GBuffer.Textures && bGBufferDebug)
 			SceneTextureGroups::FillGBuffer(Inputs.GBuffer.Textures,
 				Parameters->Resources.GBuffer);
+		if (DebugMode == EGBufferDebugMode::ModelData && Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->ModelData)
+			Parameters->Resources.ModelData = {*Inputs.GBuffer.Textures->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Inputs.Deferred.Isolated)
 			Parameters->Resources.IsolatedDeferred = {
 				*Inputs.Deferred.Isolated,
@@ -272,7 +269,7 @@ namespace Durin
 	{
 		const auto& Resources = Pass.Resources;
 		auto* SceneColor = Resolver.GetTexture(Resources.SceneColor);
-		if (UsesBasePassDebugOutput(DebugMode))
+		if (Resources.BasePassDebug)
 		{
 			const auto* Debug = Resolver.ReadValue(Pass.BasePassDebugCompletion);
 			if (Debug && Debug->IsComplete() && Resources.BasePassDebug)
@@ -287,11 +284,12 @@ namespace Durin
 		auto* PostProcessInput = ResolveMaterialOutput(Resolver, Pass.Material, SceneColor);
 
 		const auto GBuffer = SceneTextureGroups::ResolveGBuffer(Resolver, Resources.GBuffer);
-		if (DebugMode != EGBufferDebugMode::Disabled && GBuffer)
+		if (Resources.GBufferDebugOutput)
 		{
 			auto* DebugOutput = Resolver.GetColorAttachment(Resources.GBufferDebugOutput).Texture;
-			if (DebugOutput && GBufferDebugRenderer.Render_RenderThread(CommandList, GBuffer->Material,
-				GBuffer->Normals, GBuffer->Surface, GBuffer->Material, Resolver.GetTexture(Resources.SceneDepth),
+			if (DebugOutput && GBufferDebugRenderer.Render_RenderThread(CommandList,
+				GBuffer ? GBuffer->Material : nullptr, GBuffer ? GBuffer->Normals : nullptr, GBuffer ? GBuffer->Surface : nullptr,
+				DebugMode == EGBufferDebugMode::ModelData ? Resolver.GetTexture(Resources.ModelData) : SceneColor, Resolver.GetTexture(Resources.SceneDepth),
 				DebugOutput, View, DebugMode, SceneColor->GetSizeX(), SceneColor->GetSizeY()))
 			{
 				PostProcessInput = DebugOutput;

@@ -3308,7 +3308,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		false, false, DecodedMaterialInputs, false,
 		nullptr, nullptr, false, nullptr, nullptr,
 		Durin::EGBufferDebugMode::MaterialInputs, nullptr, nullptr,
-		Durin::ERenderMode::Unlit
+		Durin::ERenderMode::Lit
 	);
 	EXPECT_EQ(MaterialABTelemetry.GBuffer.GBufferDebugViews, 1u);
 	ASSERT_EQ(DecodedMaterialInputs.size(), ForwardMaterialInputs.size());

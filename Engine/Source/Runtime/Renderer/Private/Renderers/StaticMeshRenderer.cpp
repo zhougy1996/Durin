@@ -1043,13 +1043,18 @@ namespace Durin
 		{
 			Record.Pipelines.erase({EMeshPipelinePass::GBuffer});
 		}
-		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 		const bool bModelData = PreparedView.GBufferLayout == EGBufferLayout::WithModelData;
 		bool Ready = true;
 		ForEachShadowBucket(PreparedView, [&](const auto& Bucket) {
 			for (const auto& Item : Bucket)
 			{
-				if (!Processor.IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer)) continue;
+				if (Item.Command->PipelinePass != EMeshPipelinePass::GBuffer)
+				{
+					// An independently requested isolated pass can also capture Forward receivers.
+					if (Item.Command->PipelinePass != EMeshPipelinePass::Forward) continue;
+					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
+					if (!Processor.IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer)) continue;
+				}
 				const auto* Primitive = PreparedView.GetPrimitive(Item);
 				if (!Primitive) { ResolvedView.Draws[Item.ResolvedIndex].bReady = false; Ready = false; continue; }
 				auto Pipeline = GetGBufferPipeline(GBuffer, *Primitive, Item, bModelData);

@@ -513,7 +513,7 @@ namespace Durin
 			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled;
 		Plan.AmbientOcclusion.Quality = View.Settings.AmbientOcclusion.Quality;
 		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
-		Plan.GBuffer.bEnabled = Qualification.bEnableGBuffer || Plan.bGBufferDebug || Plan.RequiresDeferredInputs();
+		Plan.GBuffer.bEnabled = Qualification.bEnableGBuffer || Plan.RequiresDeferredInputs();
 		Plan.ContactVisibility.bEnabled = bProductionDeferred
 			&& View.Settings.DirectionalShadow.bEnableContactShadows
 			&& PreparedView.DirectionalShadow

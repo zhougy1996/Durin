@@ -15,6 +15,7 @@ static const uint GBufferDebugDepth = 7u;
 static const uint GBufferDebugViewPosition = 8u;
 static const uint GBufferDebugReconstructionError = 9u;
 static const uint GBufferDebugMaterialInputs = 10u;
+static const uint GBufferDebugModelData = 11u;
 
 struct VSInput
 {
@@ -42,7 +43,8 @@ struct GBufferDebugUniform
 Texture2D<float4> GBufferMaterial;
 Texture2D<float4> GBufferNormals;
 Texture2D<float4> GBufferSurface;
-Texture2D<float4> BasePassColor;
+// Base-pass seed for emissive/material inputs, or the optional model-data attachment.
+Texture2D<float4> DebugColor;
 Texture2D<float> SceneDepth;
 ConstantBuffer<GBufferDebugUniform> Params;
 
@@ -59,36 +61,38 @@ VSOutput VertexMain(VSInput input)
 float4 DebugFragmentMain(VSOutput input) : SV_Target
 {
     int2 pixel = int2(input.pos.xy);
-    float4 material = GBufferMaterial.Load(int3(pixel, 0));
-    float4 normals = GBufferNormals.Load(int3(pixel, 0));
-    float4 surface = GBufferSurface.Load(int3(pixel, 0));
-    float3 emissive = BasePassColor.Load(int3(pixel, 0)).rgb;
-    FGBufferRecord record = DecodeGBuffer(
-        material, normals, surface);
-    if ((record.flags & GBufferLitModelMask) == 0u)
-        return float4(0.0, 0.0, 0.0, 1.0);
-
     uint mode = (uint)round(Params.Params.x);
-    if (mode == GBufferDebugMaterial)
-        return float4(record.baseColor, record.metallic);
-    if (mode == GBufferDebugShadingNormal)
-        return float4(record.shadingNormal * 0.5 + 0.5, 1.0);
-    if (mode == GBufferDebugGeometricNormal)
-        return float4(record.geometricNormal * 0.5 + 0.5, 1.0);
-    if (mode == GBufferDebugSurface)
-        return float4(record.roughness, record.ambientOcclusion,
-            record.effectiveOpacity, 1.0);
-    if (mode == GBufferDebugEmissive)
-        return float4(emissive, 1.0);
-    // Display the lowest three raw flag bits in RGB.
-    if (mode == GBufferDebugFlags)
-        return float4(
-            (record.flags & 1u) != 0u ? 1.0 : 0.0,
-            (record.flags & 2u) != 0u ? 1.0 : 0.0,
-            (record.flags & 4u) != 0u ? 1.0 : 0.0, 1.0);
-    if (mode == GBufferDebugMaterialInputs)
-        return float4(record.baseColor + emissive,
-            record.effectiveOpacity);
+    if (Params.InvViewSize.z != 0.0) // This view produced GBuffer records.
+    {
+        float4 material = GBufferMaterial.Load(int3(pixel, 0));
+        float4 normals = GBufferNormals.Load(int3(pixel, 0));
+        float4 surface = GBufferSurface.Load(int3(pixel, 0));
+        FGBufferRecord record = DecodeGBuffer(
+            material, normals, surface);
+        if ((record.flags & GBufferLitModelMask) == 0u)
+            return float4(0.0, 0.0, 0.0, 1.0);
+
+        if (mode == GBufferDebugMaterial)
+            return float4(record.baseColor, record.metallic);
+        if (mode == GBufferDebugShadingNormal)
+            return float4(record.shadingNormal * 0.5 + 0.5, 1.0);
+        if (mode == GBufferDebugGeometricNormal)
+            return float4(record.geometricNormal * 0.5 + 0.5, 1.0);
+        if (mode == GBufferDebugSurface)
+            return float4(record.roughness, record.ambientOcclusion,
+                record.effectiveOpacity, 1.0);
+        if (mode == GBufferDebugEmissive || mode == GBufferDebugModelData)
+            return float4(DebugColor.Load(int3(pixel, 0)).rgb, 1.0);
+        // Display the lowest three raw flag bits in RGB.
+        if (mode == GBufferDebugFlags)
+            return float4(
+                (record.flags & 1u) != 0u ? 1.0 : 0.0,
+                (record.flags & 2u) != 0u ? 1.0 : 0.0,
+                (record.flags & 4u) != 0u ? 1.0 : 0.0, 1.0);
+        if (mode == GBufferDebugMaterialInputs)
+            return float4(record.baseColor + DebugColor.Load(int3(pixel, 0)).rgb,
+                record.effectiveOpacity);
+    }
 
     float depth = SceneDepth.Load(int3(pixel, 0));
     float2 uv = (input.pos.xy - Params.Params.yz) * Params.InvViewSize.xy;

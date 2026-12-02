@@ -221,6 +221,7 @@ namespace Durin
 		ViewPosition,
 		ReconstructionError,
 		MaterialInputs,
+		ModelData,
 		Count,
 	};
 

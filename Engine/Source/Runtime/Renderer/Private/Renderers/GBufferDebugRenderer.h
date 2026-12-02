@@ -25,7 +25,7 @@ namespace Durin
 			FRHITexture* Material,
 			FRHITexture* Normals,
 			FRHITexture* Surface,
-			FRHITexture* BasePassColor,
+			FRHITexture* DebugColor,
 			FRHITexture* Depth,
 			FRHITexture* Output,
 			const FSceneView& View,

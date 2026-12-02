@@ -30,6 +30,7 @@ namespace Durin
 		Field(GBufferDebugOutput, (std::optional<FRDGColorAttachmentParameter>), MakeRDGAttachmentMetadata, \
 			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead) \
 		Field(GBuffer, (std::array<std::optional<FRDGTextureParameter>, 3>), MakeRDGTextureReadMetadata) \
+		Field(ModelData, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(IsolatedDeferred, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(BasePassDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(Bloom, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)

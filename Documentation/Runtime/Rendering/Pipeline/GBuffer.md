@@ -19,8 +19,9 @@ tests may still request the isolated qualification route with the Renderer-priva
 `FScopedRendererQualificationPolicy`; the graph executor snapshots that policy
 once and the isolated capture does not replace the selected product result.
 Production `FSceneViewRenderOptions` contains no qualification route switch.
-Debug replacement is separately selected by `GBufferDebugMode`; it is not a
-fallback or a second production renderer.
+`GBufferDebugMode` visualizes attachments produced by the current view. A missing
+channel displays solid magenta. Enabling visualization leaves mesh pass selection
+and the GBuffer layout unchanged, including for Forward wireframe views.
 
 `FSceneViewRenderOptions::bEnableGPUCulling` is a separate, default-disabled
 diagnostic opt-in. It affects compatible opaque and masked StaticMesh records
@@ -216,7 +217,7 @@ separately for StaticMesh and SplineMesh, plus active
 attachment and retained bytes. Development captures can read the three records
 and the RGBA16F SceneColor seed directly. Emissive/MaterialInputs debug captures the seed before
 lighting in an on-demand graph output; ordinary frames allocate no Emissive
-texture or debug output. Other record debug modes read only the three records. Sampled D32 is inspected through the depth and
+texture or debug output. ModelData visualization reads the optional per-view model-data attachment. Sampled D32 is inspected through the depth and
 reconstruction debug routes because generic depth-image copies are not an RHI
 contract.
 
@@ -250,8 +251,9 @@ depth transfers remain outside the RHI contract.
 
 Debug modes expose material, shading normal, geometric normal, surface,
 emissive, flags, depth, reconstructed view position, reconstruction error, and
-the combined material inputs. The material-input view is the forward/deferred
-A/B seam; it is compared against the existing unlit forward fixture within
+the combined material inputs. ModelData displays ClearCoat weight in red and
+roughness in green. The deferred material-input view is compared against
+the unlit forward fixture within
 `2/255` display-channel error.
 
 `GBufferQualificationTests` owns image, memory, and production timing gates;

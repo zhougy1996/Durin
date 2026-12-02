@@ -951,7 +951,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ExpectResource(Fragment, "GBufferMaterial", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GBufferNormals", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GBufferSurface", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "BasePassColor", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+		ExpectResource(Fragment, "DebugColor", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "SceneDepth", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "Params", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 	}

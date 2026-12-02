@@ -6584,10 +6584,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		View.Settings.AmbientOcclusion.bEnabled = false;
 		struct FObservation
 		{
-			FByteBuffer HDR, Surface, Normals, ModelData;
+			FByteBuffer HDR, Surface, Normals, ModelData, DebugInput;
 			FViewRenderTelemetry Telemetry;
 		};
-		const auto Render = [&](FMaterialRenderProxyRef Left, FMaterialRenderProxyRef Right, FObservation& Observation, bool bForward = false) {
+		const auto Render = [&](FMaterialRenderProxyRef Left, FMaterialRenderProxyRef Right, FObservation& Observation, bool bForward = false, EGBufferDebugMode DebugMode = EGBufferDebugMode::Disabled) {
 			FlushRenderingCommands();
 			EnqueueRenderCommand("SpecularProxy", [&](FRHICommandListImmediate&) {
 				auto Proxy = std::make_unique<FProceduralProxy>();
@@ -6600,13 +6600,18 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			static FObservation* Sink = nullptr;
 			auto DrawView = View;
 			if (bForward) DrawView.Settings.Mode.RasterMode = ERasterMode::Wireframe;
+			FSceneViewRenderOptions Options;
+			Options.GBufferDebugMode = DebugMode;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, FRHITextureCreateDesc::Create2D("SpecularOutput", 96, 96, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), [&](const auto&) {
 				Sink = &Observation;
-				SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* HDR, FRHITexture*) { ReadGeometryTexture(C, HDR, Sink->HDR); });
+				SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* HDR, FRHITexture* Input) {
+					ReadGeometryTexture(C, HDR, Sink->HDR);
+					if (Input != HDR) ReadGeometryTexture(C, Input, Sink->DebugInput);
+				});
 				SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture*, FRHITexture* Normals, FRHITexture* Surface, FRHITexture*, FRHITexture*) { ReadGeometryTexture(C,Surface,Sink->Surface); ReadGeometryTexture(C,Normals,Sink->Normals); });
 				SetGBufferModelDataCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* Texture) { if(Texture) ReadGeometryTexture(C,Texture,Sink->ModelData); });
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry = T; });
-			});
+			}, {}, Options);
 			Sink = nullptr;
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 			ASSERT_EQ(Observation.HDR.size(), 96u * 96u * 8u);
@@ -6686,10 +6691,18 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 					const auto Name = CameraPositions.size() == 1 ? "Scene.GBuffer" : std::format("View[{}]/Scene.GBuffer", Index);
 					SCOPED_TRACE(Name);
 					EXPECT_EQ(Observed[Index].StaticMesh.WithheldPrimitives, bWithholdCoat ? 1u : 0u);
-					EXPECT_GT(Observed[Index].GBuffer.GBufferSuccessfulDraws, 0u);
-					if (Case == ELayoutCase::ForwardDebug) EXPECT_GT(Observed[Index].StaticMesh.StaticMeshSuccessfulDraws, 0u);
 					EXPECT_EQ(Observed[Index].GBuffer.GBufferRejectedDraws, 0u);
 					const auto Pass = std::ranges::find(Graph.Passes, Name, &FRDGPassCapture::Name);
+					if (Case == ELayoutCase::ForwardDebug)
+					{
+						EXPECT_GT(Observed[Index].StaticMesh.StaticMeshSuccessfulDraws, 0u);
+						EXPECT_EQ(Observed[Index].GBuffer.GBufferSuccessfulDraws, 0u);
+						EXPECT_EQ(Observed[Index].GBuffer.GBufferAttachmentBytes, 0u);
+						EXPECT_EQ(Pass, Graph.Passes.end());
+						++Index;
+						continue;
+					}
+					EXPECT_GT(Observed[Index].GBuffer.GBufferSuccessfulDraws, 0u);
 					ASSERT_NE(Pass, Graph.Passes.end());
 					uint32 ColorCount = 0;
 					bool bBoundModelData = false;
@@ -6722,6 +6735,44 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		FlushRenderingCommands();
 		FObservation DefaultForward;
 		Render(Materials[2]->GetRenderProxy(), Materials[2]->GetRenderProxy(), DefaultForward, true);
+		constexpr size_t DebugPixel = (48 * 96 + 26) * 4;
+		FObservation CoatDebug;
+		Render(CoatProxy, CoatProxy, CoatDebug, false, EGBufferDebugMode::ModelData);
+		ASSERT_EQ(CoatDebug.DebugInput.size(), 96u * 96u * 8u);
+		ASSERT_EQ(CoatDebug.ModelData.size(), 96u * 96u * 4u);
+		EXPECT_NE(CoatDebug.ModelData[DebugPixel + 1], std::byte{0});
+		for (uint32 C = 0; C < 3; ++C)
+			EXPECT_NEAR(Half(CoatDebug.DebugInput, DebugPixel + C), std::to_integer<uint8>(CoatDebug.ModelData[DebugPixel + C]) / 255.f, .001f);
+		for (const bool bForward : {false, true})
+		{
+			FObservation Missing;
+			Render(DefaultProxy, DefaultProxy, Missing, bForward, EGBufferDebugMode::ModelData);
+			ASSERT_EQ(Missing.DebugInput.size(), 96u * 96u * 8u);
+			EXPECT_EQ(Half(Missing.DebugInput, DebugPixel), 1.f);
+			EXPECT_EQ(Half(Missing.DebugInput, DebugPixel + 1), 0.f);
+			EXPECT_EQ(Half(Missing.DebugInput, DebugPixel + 2), 1.f);
+			if (bForward)
+			{
+				EXPECT_EQ(Missing.Telemetry.GBuffer.GBufferSuccessfulDraws, 0u);
+				EXPECT_EQ(Missing.Telemetry.StaticMesh.StaticMeshSuccessfulDraws, DefaultForward.Telemetry.StaticMesh.StaticMeshSuccessfulDraws);
+			}
+		}
+		FObservation ForwardDepth;
+		Render(DefaultProxy, DefaultProxy, ForwardDepth, true, EGBufferDebugMode::Depth);
+		ASSERT_EQ(ForwardDepth.DebugInput.size(), 96u * 96u * 8u);
+		EXPECT_EQ(ForwardDepth.Telemetry.GBuffer.GBufferSuccessfulDraws, 0u);
+		bool bFoundGeometryDepth = false;
+		for (size_t Pixel = 0; Pixel < 96 * 96; ++Pixel)
+		{
+			const float Depth = Half(ForwardDepth.DebugInput, Pixel * 4);
+			if (Depth > 0.f && Depth < 1.f && Half(ForwardDepth.DebugInput, Pixel * 4 + 1) == Depth
+				&& Half(ForwardDepth.DebugInput, Pixel * 4 + 2) == Depth)
+			{
+				bFoundGeometryDepth = true;
+				break;
+			}
+		}
+		EXPECT_TRUE(bFoundGeometryDepth);
 		FObservation Mixed;
 		Render(Materials[2]->GetRenderProxy(), Instances[0]->GetRenderProxy(), Mixed);
 		ASSERT_EQ(Mixed.HDR.size(), 96u * 96u * 8u);

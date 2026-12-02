@@ -31,7 +31,7 @@ namespace Durin
 				DURIN_SHADER_PARAMETER_TEXTURE(GBufferMaterial);
 				DURIN_SHADER_PARAMETER_TEXTURE(GBufferNormals);
 				DURIN_SHADER_PARAMETER_TEXTURE(GBufferSurface);
-				DURIN_SHADER_PARAMETER_TEXTURE(BasePassColor);
+				DURIN_SHADER_PARAMETER_TEXTURE(DebugColor);
 				DURIN_SHADER_PARAMETER_TEXTURE(SceneDepth);
 				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
 			DURIN_END_SHADER_PARAMETERS();
@@ -137,7 +137,7 @@ namespace Durin
 		FRHITexture* Material,
 		FRHITexture* Normals,
 		FRHITexture* Surface,
-		FRHITexture* BasePassColor,
+		FRHITexture* DebugColor,
 		FRHITexture* Depth,
 		FRHITexture* Output,
 		const FSceneView& View,
@@ -147,13 +147,27 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
-		if (Material == nullptr || Normals == nullptr || Surface == nullptr
-			|| BasePassColor == nullptr || Depth == nullptr || Output == nullptr
+		if (Depth == nullptr || Output == nullptr
 			|| Width == 0 || Height == 0
 			|| Mode == EGBufferDebugMode::Disabled
 			|| Mode >= EGBufferDebugMode::Count)
 		{
 			return false;
+		}
+
+		const bool bHasGBuffer = Material && Normals && Surface;
+		const bool bUsesDepthOnly = Mode == EGBufferDebugMode::Depth || Mode == EGBufferDebugMode::ViewPosition
+			|| Mode == EGBufferDebugMode::ReconstructionError;
+		if ((!bHasGBuffer && !bUsesDepthOnly) || !DebugColor)
+		{
+			// The debug texture is private to this view. Magenta marks an unavailable channel.
+			FRHIRenderPassInfo Clear{};
+			Clear.RenderTargetLayout = RenderTargetLayouts::MakeGBufferDebugOutput();
+			Clear.ColorRenderTargets[0] = Output;
+			Clear.ColorClearValues[0] = FClearValueBinding(1.f, 0.f, 1.f, 1.f);
+			CommandList.BeginRenderPass(Clear, "UnavailableGBufferChannel");
+			CommandList.EndRenderPass();
+			return true;
 		}
 
 		EnsureResources_RenderThread(CommandList);
@@ -192,14 +206,14 @@ namespace Durin
 			[&](const FSceneViewRect& InputRect) {
 				Uniform.ViewMinX = float(InputRect.X);
 				Uniform.ViewMinY = float(InputRect.Y);
-				Uniform.InvViewSize = {1.f / InputRect.Width, 1.f / InputRect.Height, 0.f, 0.f};
+				Uniform.InvViewSize = {1.f / InputRect.Width, 1.f / InputRect.Height, bHasGBuffer ? 1.f : 0.f, 0.f};
 				const FRHIUniformBufferRange UniformBuffer =
 					CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 				FGBufferDebugFragmentShader::FParameters Parameters;
-				Parameters.GBufferMaterial = Material;
-				Parameters.GBufferNormals = Normals;
-				Parameters.GBufferSurface = Surface;
-				Parameters.BasePassColor = BasePassColor;
+				Parameters.GBufferMaterial = Material ? Material : DebugColor;
+				Parameters.GBufferNormals = Normals ? Normals : DebugColor;
+				Parameters.GBufferSurface = Surface ? Surface : DebugColor;
+				Parameters.DebugColor = DebugColor;
 				Parameters.SceneDepth = Depth;
 				Parameters.Params = UniformBuffer;
 				SetShaderParameters(CommandList, Payload->FragmentShader, Parameters);
