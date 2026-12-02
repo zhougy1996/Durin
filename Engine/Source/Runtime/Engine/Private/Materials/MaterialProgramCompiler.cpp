@@ -129,8 +129,6 @@ namespace Durin
 			AppendLittleEndian(Bytes, MaterialBuildPrivate::EncodeInstruction(Node.Instruction));
 			AppendLittleEndian(Bytes, Node.ResultType);
 			AppendLittleEndian(Bytes, Node.LegalStages);
-			AppendLittleEndian(Bytes, Node.SpatialKind);
-			AppendLittleEndian(Bytes, Node.CoordinateSpace);
 			AppendLittleEndian(Bytes, Node.ScalarBroadcastMask);
 			AppendLittleEndian(Bytes, static_cast<uint32>(Node.Inputs.size()));
 			for (uint32 Input : Node.Inputs) AppendLittleEndian(Bytes, Input);
@@ -780,8 +778,6 @@ namespace Durin
 			&& (IR.AggregateAttributesIndex >= IR.Nodes.size()
 				|| IR.Nodes[IR.AggregateAttributesIndex].ResultType
 					!= EMaterialProgramValueType::MaterialAttributes
-				|| IR.Nodes[IR.AggregateAttributesIndex].SpatialKind
-					!= EMaterialSpatialKind::None
 				|| !MaterialStagesContain(
 					IR.Nodes[IR.AggregateAttributesIndex].LegalStages,
 					EMaterialEvaluationStage::Pixel)))
@@ -816,8 +812,6 @@ namespace Durin
 				AppendLittleEndian(OutBytes, Input.ExpressionIndex);
 				AppendLittleEndian(OutBytes, Input.Type);
 				AppendLittleEndian(OutBytes, Input.LegalStages);
-				AppendLittleEndian(OutBytes, Input.SpatialKind);
-				AppendLittleEndian(OutBytes, Input.CoordinateSpace);
 				AppendLiteral(OutBytes, Input.Literal);
 			}
 		}

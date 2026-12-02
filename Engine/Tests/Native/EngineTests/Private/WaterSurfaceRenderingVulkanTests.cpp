@@ -56,8 +56,6 @@ namespace
 			const auto Semantics = ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Arguments);
 			check(Semantics.has_value());
 			Node.LegalStages = Semantics->Stages;
-			Node.SpatialKind = Semantics->Kind;
-			Node.CoordinateSpace = Semantics->Space;
 			Input.IR.Nodes.push_back(std::move(Node));
 			return uint32(Input.IR.Nodes.size() - 1);
 		};

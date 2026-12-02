@@ -107,16 +107,13 @@ namespace Durin
 		{
 			FMaterialProgramLiteral Axis{};
 			if (I == 0) Axis.X = 1; else if (I == 1) Axis.Y = 1; else Axis.Z = 1;
-			const auto LocalAxis = Wave.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3,
-				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object});
+			const auto LocalAxis = Wave.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3});
 			const auto WorldAxis = Wave.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}}, .ResultType = Type::Float3, .Inputs = {LocalAxis}});
 			const auto Term = Wave.Scale(WorldAxis, Components[I]);
 			Offset = I ? Wave.Binary(Op::Add, Offset, Term, Type::Float3) : Term;
 		}
 		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Cross, Wave.Vector3(TXX, TXY, TXZ), Wave.Vector3(TXY, TYY, TYZ), Type::Float3), Type::Float3);
 		Emitter.Output(0, Offset);
-		Emitter.Output(1, Wave.Add({.Instruction = MIR::FSwizzle{3, {0, 1, 2}}, .ResultType = Type::Float3,
-			.SpatialKind = EMaterialSpatialKind::Normal, .CoordinateSpace = EMaterialCoordinateSpace::Tangent,
-			.Inputs = {Normal}}));
+		Emitter.Output(1, Normal);
 	}
 }

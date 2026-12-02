@@ -11,14 +11,13 @@ set as the pixel properties and participates in Material Attributes mode. Graph 
 transactions, working copies, Apply and package persistence use the ordinary
 terminal input contract.
 
-WPO accepts vertex-legal non-spatial Float3 values or World Direction/Normal
-values. Position values are rejected: subtract positions to form a direction.
-Object, View and Tangent offsets require an explicit transform to World.
+WPO interprets a vertex-legal Float3 as a world-space offset. Use an explicit
+transform when supplying an offset expressed in another coordinate system.
 The root selects Vertex evaluation; `Both` remains a legality mask, without
 automatic hoisting or interpolation.
 
 `Vertex Interpolator` is an independent adaptive numeric expression. Its input
-must allow Vertex evaluation; its output preserves width and spatial semantics
+must allow Vertex evaluation; its output preserves width
 and is Pixel-only. Pixel-only inputs, implicit texture sampling and nested
 interpolators are rejected. A reachable interpolator used inside a material
 function obeys the same semantic checks after expansion.

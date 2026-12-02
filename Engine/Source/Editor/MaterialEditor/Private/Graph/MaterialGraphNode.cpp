@@ -382,9 +382,7 @@ namespace Durin::MaterialEditor
 			else if (!bAttributes)
 			{
 				const auto Semantics = GetMaterialSurfaceOutputSemantics(Property);
-				Pin.Constraint = {.Mode = EMaterialFunctionValueConstraintMode::Exact,
-					.Stages = Semantics.Stages, .Kind = Semantics.Kind,
-					.Space = Semantics.Space};
+				Pin.Constraint.Stages = Semantics.Stages;
 			}
 			if (const auto& Numeric = Description->Numeric)
 			{

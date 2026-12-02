@@ -260,8 +260,8 @@ transition and qualification across StaticMesh, SplineMesh,
   layouts and source-free Cook loading. The unavailable Windows RTX 3090 timing,
   allocation and retained-memory comparison was skipped without claiming a pass;
   future optimization must begin from a newly selected authoritative lane.
-- MIR and function ports now carry evaluation stage, spatial kind, and coordinate
-  space through the completed M12 detached semantic contract. Its selected
+- MIR values and function ports carry type and evaluation stage. Explicit transform
+  nodes select their coordinate spaces. The M12
   math/context expressions and bounded compile-time selectors are available
   through the existing compiler and passes.
 

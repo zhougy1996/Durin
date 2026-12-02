@@ -25,7 +25,7 @@ namespace Durin::WaterMaterialRecipe
 					}
 					const auto S = ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Arguments);
 					check(S.has_value());
-					Node.LegalStages = S->Stages; Node.SpatialKind = S->Kind; Node.CoordinateSpace = S->Space;
+					Node.LegalStages = S->Stages;
 				}
 				Input.IR.Nodes.push_back(std::move(Node));
 				return uint32(Input.IR.Nodes.size() - 1);
@@ -118,8 +118,7 @@ namespace Durin::WaterMaterialRecipe
 		{
 			FMaterialProgramLiteral Axis{};
 			if (I == 0) Axis.X = 1; else if (I == 1) Axis.Y = 1; else Axis.Z = 1;
-			const auto LocalAxis = B.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3,
-				.SpatialKind = EMaterialSpatialKind::Direction, .CoordinateSpace = EMaterialCoordinateSpace::Object});
+			const auto LocalAxis = B.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3});
 			const auto WorldAxis = B.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}}, .ResultType = Type::Float3, .Inputs = {LocalAxis}});
 			const auto Term = B.Scale(WorldAxis, Components[I]);
 			Offset = I ? B.B(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Offset, Term, Type::Float3) : Term;

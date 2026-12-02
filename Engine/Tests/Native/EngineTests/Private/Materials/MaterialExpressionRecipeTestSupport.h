@@ -37,24 +37,6 @@ namespace Durin::Testing
 	{ return {0x4d350001u, 0x7a6b4c21u, 0x91d2e3f4u, Index + 1u}; }
 	inline auto MakeLink(DMaterialExpression& Expression) -> FMaterialExpressionInput
 	{ return {&Expression}; }
-	// Select and append XY and X to turn a spatial position into ordinary color data.
-	struct FTestXYXChannels
-	{
-		TStrongObjectPtr<DMaterialExpressionComponentMask> XY{NewObject<DMaterialExpressionComponentMask>()};
-		TStrongObjectPtr<DMaterialExpressionComponentMask> X{NewObject<DMaterialExpressionComponentMask>()};
-		TStrongObjectPtr<DMaterialExpressionAppendVector> Result{NewObject<DMaterialExpressionAppendVector>()};
-
-		explicit FTestXYXChannels(DMaterialExpression* Source)
-		{
-			XY->Id = FGuid::NewGuid();
-			X->Id = FGuid::NewGuid();
-			Result->Id = FGuid::NewGuid();
-			XY->Input = X->Input = {Source};
-			XY->SetChannels({true, true, false, false});
-			Result->A = {XY.Get()};
-			Result->B = {X.Get()};
-		}
-	};
 
 	struct FTestMaterialExpressionGraph
 	{

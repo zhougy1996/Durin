@@ -50,8 +50,7 @@ namespace Durin
 		Exact,
 	};
 
-	// Shape remains owned by the port. This constraint narrows the legal stages
-	// and, when requested, the exact spatial interpretation of numeric values.
+	// Stages constrains evaluation. Mode, Kind and Space remain for reflected asset compatibility.
 	DSTRUCT()
 	struct FMaterialFunctionValueConstraint
 	{
@@ -69,7 +68,7 @@ namespace Durin
 		DPROPERTY()
 		EMaterialCoordinateSpace Space = EMaterialCoordinateSpace::None;
 
-		auto operator==(const FMaterialFunctionValueConstraint&) const -> bool = default;
+		auto operator==(const FMaterialFunctionValueConstraint& Other) const -> bool { return Stages == Other.Stages; }
 	};
 
 	// Only the selected alternative participates in effective function semantics.

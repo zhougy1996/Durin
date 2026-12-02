@@ -85,8 +85,6 @@ TEST(FMaterialAttributeAuthoringTests, AggregateBlendLowersByPropertyWithLinearN
 	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 	const auto& Normal = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Normal).ExpressionIndex];
 	ASSERT_TRUE(MIR::Matches(Normal.GetInstruction(), MIR::EOperator::Lerp));
-	EXPECT_EQ(Normal.SpatialKind, EMaterialSpatialKind::Normal);
-	EXPECT_EQ(Normal.CoordinateSpace, EMaterialCoordinateSpace::Tangent);
 	const auto& Metallic = Built.IR.Nodes[Built.IR.GetAttribute(EMaterialProperty::MP_Metallic).ExpressionIndex];
 	EXPECT_TRUE(MIR::Matches(Metallic.GetInstruction(), MIR::FInstruction{MIR::FOperator{MIR::EOperator::Lerp}}));
 	EXPECT_EQ(Built.IR.Nodes[Metallic.Inputs[2]].GetLiteral().X, .25f);
@@ -175,11 +173,9 @@ TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedS
 	const auto Built = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[0]].GetSemantics(),
-		(FMaterialValueSemantics{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Both,
-			EMaterialSpatialKind::Position, EMaterialCoordinateSpace::World}));
+		(FMaterialValueSemantics{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Both}));
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[1]].GetSemantics(),
-		(FMaterialValueSemantics{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Both,
-			EMaterialSpatialKind::None, EMaterialCoordinateSpace::None}));
+		(FMaterialValueSemantics{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Both}));
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].GetSemantics(),
 		Built.IR.Nodes[Built.Roots[0]].GetSemantics());
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots[2]].ScalarBroadcastMask, 2);
@@ -190,7 +186,7 @@ TEST(FMaterialExpressionSemanticTests, SourcesAndConstantsCarryExplicitDetachedS
 	EXPECT_EQ(Inline.IR, Built.IR);
 }
 
-TEST(FMaterialExpressionSemanticTests, InvalidNormalCompositionReportsTheConsumingExpression)
+TEST(FMaterialExpressionSemanticTests, NormalCompositionAcceptsPlainFloat3Constants)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -199,13 +195,10 @@ TEST(FMaterialExpressionSemanticTests, InvalidNormalCompositionReportsTheConsumi
 	Blend->Base.SetConstant({0, 0, 1}); Blend->Detail.SetConstant({0, 0, 1});
 	const std::array<DMaterialExpression*, 1> Expressions{Blend.Get()};
 	const auto Built = MIR::BuildGraph(Expressions, std::array{FMaterialExpressionInput{Blend.Get()}});
-	ASSERT_FALSE(Built);
-	ASSERT_FALSE(Built.Diagnostics.empty());
-	EXPECT_EQ(Built.Diagnostics.front().Message, "Expression input has an incompatible evaluation stage, spatial kind, or coordinate space.");
-	EXPECT_EQ(Built.Diagnostics.front().NodeId, Blend->Id);
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 }
 
-TEST(FMaterialExpressionSemanticTests, FunctionConstraintsRejectIncompatibleBindingsBeforeExpansion)
+TEST(FMaterialExpressionSemanticTests, FunctionPortsAcceptNumericValuesAndRespectEvaluationStage)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -215,8 +208,7 @@ TEST(FMaterialExpressionSemanticTests, FunctionConstraintsRejectIncompatibleBind
 		.Kind = EMaterialSpatialKind::Normal,
 		.Space = EMaterialCoordinateSpace::Tangent};
 	EXPECT_FALSE(MatchesMaterialFunctionValueConstraint(
-		{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Vertex,
-			EMaterialSpatialKind::Normal, EMaterialCoordinateSpace::Tangent}, PixelNormal));
+		{EMaterialProgramValueType::Float3, EMaterialEvaluationStage::Vertex}, PixelNormal));
 
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	auto* Input = NewObject<DMaterialExpressionFunctionInput>(Function.Get(), NAME_None);
@@ -242,10 +234,7 @@ TEST(FMaterialExpressionSemanticTests, FunctionConstraintsRejectIncompatibleBind
 	}};
 	const auto Built = MIR::BuildGraph(Graph,
 		std::array{FMaterialExpressionInput{Call.Get(), 0, Output->Port.Id}}, Environment);
-	ASSERT_FALSE(Built);
-	ASSERT_FALSE(Built.Diagnostics.empty());
-	EXPECT_EQ(Built.Diagnostics.front().Message, "Function binding does not satisfy its stage or spatial constraint.");
-	EXPECT_EQ(Built.Diagnostics.front().PortId, Input->Port.Id);
+	ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
 }
 
 TEST(FMaterialExpressionTests, SnapshotFailureHasNoPayloadAndCanBeRetried)
@@ -786,7 +775,7 @@ TEST(FMaterialExpressionTests, NormalRGBSamplingInFunctionsFollowsResourceUsageA
 	FMaterialRootInputs Surface; Surface.Get(EMaterialProperty::MP_Normal) = Roots[0];
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &ColorFingerprint));
 	const auto Color = MIR::BuildGraph(Graph, Roots, Environment);
-	EXPECT_FALSE(Color);
+	EXPECT_TRUE(Color);
 	Texture->TextureUsage = ETextureUsage::Normal;
 	ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Graph, Surface, &NormalFingerprint));
 	EXPECT_NE(ColorFingerprint, NormalFingerprint);
@@ -1876,7 +1865,7 @@ TEST(FMaterialExpressionTests, ClampModesEmitTheirActiveBoundsAndRequireAValue)
 	}
 }
 
-TEST(FMaterialExpressionTests, LerpInfersNormalSpaceOnlyForTheConnectedLiteralUse)
+TEST(FMaterialExpressionTests, LerpCombinesVertexNormalAndPlainConstant)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -1892,10 +1881,7 @@ TEST(FMaterialExpressionTests, LerpInfersNormalSpaceOnlyForTheConnectedLiteralUs
 	const std::array Roots{FMaterialExpressionInput{Lerp}, FMaterialExpressionInput{Literal}};
 	const auto Result = MIR::BuildGraph(Expressions, Roots);
 	ASSERT_TRUE(Result);
-	EXPECT_EQ(Result.IR.Nodes[Result.Roots[0]].CoordinateSpace, EMaterialCoordinateSpace::World);
-	EXPECT_EQ(Result.IR.Nodes[Result.Roots[1]].SpatialKind, EMaterialSpatialKind::None);
-	Literal->bTangentSpaceNormal = true;
-	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
+	EXPECT_EQ(Result.IR.Nodes[Result.Roots[0]].LegalStages, EMaterialEvaluationStage::Vertex);
 }
 
 TEST(FMaterialExpressionTests, VectorParameterPinsSelectChannelsFromOneFullWidthParameter)
@@ -2292,14 +2278,12 @@ TEST(FMaterialExpressionTests, ClassDescriptionsPreserveAuthoredShapesWithoutOwn
 }
 
 
-TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndStages)
+TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesAndStages)
 {
 	using namespace Durin;
 
 	using Type = EMaterialProgramValueType;
 	using Stage = EMaterialEvaluationStage;
-	using Kind = EMaterialSpatialKind;
-	using Space = EMaterialCoordinateSpace;
 	InitializeDObjectSystem();
 	struct FCase
 	{
@@ -2309,12 +2293,12 @@ TEST(FMaterialExpressionTests, ContextExpressionPinsMatchEmittedTypesSpacesAndSt
 	};
 	const FCase Cases[]{
 		{DMaterialExpressionTextureCoordinates::StaticClass(), MIR::FInstruction{MIR::EExternal::UVChannel}, {Type::Float2}},
-		{DMaterialExpressionWorldPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::WorldPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, {Type::Float3, Stage::Both, Kind::Position, Space::World}},
-		{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, {Type::Float3, Stage::Pixel, Kind::Direction, Space::World}},
-		{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, {Type::Float3, Stage::Vertex, Kind::Normal, Space::World}},
-		{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, {Type::Float2, Stage::Pixel, Kind::ScreenCoordinate, Space::Screen}},
+		{DMaterialExpressionWorldPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::WorldPosition}, {Type::Float3, Stage::Both}},
+		{DMaterialExpressionObjectPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ObjectPosition}, {Type::Float3, Stage::Both}},
+		{DMaterialExpressionCameraPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraPosition}, {Type::Float3, Stage::Both}},
+		{DMaterialExpressionCameraVector::StaticClass(), MIR::FInstruction{MIR::EExternal::CameraVector}, {Type::Float3, Stage::Pixel}},
+		{DMaterialExpressionVertexNormal::StaticClass(), MIR::FInstruction{MIR::EExternal::VertexNormal}, {Type::Float3, Stage::Vertex}},
+		{DMaterialExpressionScreenPosition::StaticClass(), MIR::FInstruction{MIR::EExternal::ScreenPosition}, {Type::Float2, Stage::Pixel}},
 		{DMaterialExpressionViewSize::StaticClass(), MIR::FInstruction{MIR::EExternal::ViewSize}, {Type::Float2}},
 		{DMaterialExpressionTime::StaticClass(), MIR::FInstruction{MIR::EExternal::Time}, {Type::Float}},
 	};

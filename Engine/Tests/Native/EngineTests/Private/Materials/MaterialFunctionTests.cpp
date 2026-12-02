@@ -450,7 +450,10 @@ TEST(FMaterialFunctionTests, NormalRGBDecodesOnceAndRejectsRetiredSelectors)
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Sample, 3};
 	Sample->TextureUsage = ETextureUsage::Color; Outputs.Get(EMaterialProperty::MP_Normal) = {Sample, 1};
 	const auto ColorRGB = NormalizeTypedExpressions(Expressions, Outputs);
-	EXPECT_FALSE(ColorRGB);
+	ASSERT_TRUE(ColorRGB);
+	EXPECT_FALSE(std::ranges::any_of(ColorRGB.IR.Nodes, [](const auto& Node) {
+		return MIR::Matches(Node.Instruction, MIR::EOperator::DecodeNormalRG);
+	}));
 	Sample->TextureUsage = ETextureUsage::Normal;
 	for (const uint8 Index : {6, 8, 9})
 	{
@@ -1018,13 +1021,12 @@ TEST(FMaterialFunctionTests, NestedPureMathPreservesCallPathAndGeneratedOperatio
 		WrapperSignature, WrapperBody)));
 
 	auto* Position = NewObject<DMaterialExpressionWorldPosition>();
-	Testing::FTestXYXChannels Color(Position);
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Position->Id = FGuid::NewGuid();
 	Call->Id = FGuid::NewGuid(); Call->Function = Wrapper.Get();
-	Call->FunctionInputs = {{WrapperSignature.Inputs[0].Id, Type::Float3, {Color.Result.Get()}}};
+	Call->FunctionInputs = {{WrapperSignature.Inputs[0].Id, Type::Float3, {Position}}};
 	Call->FunctionOutputs = {{WrapperSignature.Outputs[0].Id, Type::Float}};
-	std::vector<DMaterialExpression*> Expressions{Position, Color.XY.Get(), Color.X.Get(), Color.Result.Get(), Call};
+	std::vector<DMaterialExpression*> Expressions{Position, Call};
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call, 0, WrapperSignature.Outputs[0].Id};
 	const auto Normalized = NormalizeTypedExpressions(Expressions, Outputs);
@@ -1543,7 +1545,7 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 	Set->Attributes = {{EMaterialProperty::MP_Metallic, *Inputs[0]}};
 	EXPECT_TRUE(NormalizeTypedExpressions(Expressions, Outputs));
 	Set->Attributes = {{EMaterialProperty::MP_BaseColor, *Inputs[1]}};
-	EXPECT_FALSE(NormalizeTypedExpressions(Expressions, Outputs));
+	EXPECT_TRUE(NormalizeTypedExpressions(Expressions, Outputs));
 	Set->Attributes = {{EMaterialProperty::MP_Metallic, *Inputs[2]}, {EMaterialProperty::MP_Metallic, *Inputs[2]}};
 	EXPECT_FALSE(NormalizeTypedExpressions(Expressions, Outputs));
 	Set->Attributes = {{static_cast<EMaterialProperty>(255), *Inputs[2]}};

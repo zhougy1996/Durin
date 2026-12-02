@@ -8,7 +8,6 @@ namespace Durin
 		const auto AddRoot = [&](const FMaterialAttributeDefinition& Definition) {
 			AttributeRoots.push_back({.AttributeID = Definition.AttributeID,
 				.Type = Definition.Semantics.Type, .LegalStages = Definition.Semantics.Stages,
-				.SpatialKind = Definition.Semantics.Kind, .CoordinateSpace = Definition.Semantics.Space,
 				.Literal = Definition.DefaultValue});
 		};
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AddRoot(Definition);
@@ -32,14 +31,14 @@ namespace Durin
 		using S = EMaterialEvaluationStage;
 		static const std::array Definitions{
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,1}, P::MP_BaseColor, "Base Color", {T::Float3,S::Pixel}, {0,0,0}},
-			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,2}, P::MP_Normal, "Normal", {T::Float3,S::Pixel,EMaterialSpatialKind::Normal,EMaterialCoordinateSpace::Tangent}, {0,0,1}},
+			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,2}, P::MP_Normal, "Normal", {T::Float3,S::Pixel}, {0,0,1}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,3}, P::MP_Metallic, "Metallic", {T::Float,S::Pixel}, {0}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,4}, P::MP_Roughness, "Roughness", {T::Float,S::Pixel}, {.5f}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,5}, P::MP_AmbientOcclusion, "Ambient Occlusion", {T::Float,S::Pixel}, {1}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,6}, P::MP_EmissiveColor, "Emissive Color", {T::Float3,S::Pixel}, {0,0,0}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,7}, P::MP_Opacity, "Opacity", {T::Float,S::Pixel}, {1}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,8}, P::MP_OpacityMask, "Opacity Mask", {T::Float,S::Pixel}, {1}},
-			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,9}, P::MP_WorldPositionOffset, "World Position Offset", {T::Float3,S::Vertex,EMaterialSpatialKind::Direction,EMaterialCoordinateSpace::World}, {0,0,0}},
+			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,9}, P::MP_WorldPositionOffset, "World Position Offset", {T::Float3,S::Vertex}, {0,0,0}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,10}, P::MP_Specular, "Specular", {T::Float,S::Pixel}, {.5f}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,11}, P::MP_ClearCoat, "Clear Coat", {T::Float,S::Pixel}, {1}},
 			FMaterialAttributeDefinition{{0x4d415454,0x52505250,1,12}, P::MP_ClearCoatRoughness, "Clear Coat Roughness", {T::Float,S::Pixel}, {.1f}},

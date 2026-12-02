@@ -28,8 +28,8 @@ an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, `MIR::EncodeCanonical`, and `MIR::Compile`.
 
-Canonical MIR version 16 and the translation cache use their existing
-instruction numbers and field layouts. Encoding and decoding map those
+Canonical MIR version 17 stores numeric shape and evaluation stage in value records.
+Transform instructions store their source and destination spaces. Encoding and decoding map those
 numbers to typed instructions at the serialization boundary. Signature queries
 read sampling modes and coordinate spaces from the instruction. Shader generation
 dispatches on the concrete instruction type and its family-specific enum.
@@ -70,44 +70,34 @@ Collection expressions resolve one numeric declaration from a referenced
 through a function uses the same invocation boundary and contributes that
 collection to the caller's closure.
 
-Every numeric MIR value also carries its legal evaluation-stage mask, spatial
-kind, and coordinate space. Existing operations resolve those semantics through
-one signature table before a node is published. Constants and parameters are
-non-spatial; normal-texture RGB is an explicit Pixel/Tangent/Normal producer;
-Surface attributes require Pixel values and Normal requires the exact Tangent/Normal
-contract. The WPO attribute requires Vertex values; explicit interpolators
-bridge vertex inputs to pixel consumers. See [vertex evaluation](MaterialVertexEvaluation.md). Scalar broadcast is represented explicitly and records which operand
-was broadcast so canonical validation cannot confuse it with vector arithmetic.
-Position, direction, and normal transform nodes carry canonical source and
-destination spaces. Stage 1 validates their supported pairs and canonical bytes;
-shader context lowering and authored transform nodes are introduced with the
-context-source stage.
+Each numeric MIR value carries its shape and legal shader stages. Operators
+validate input widths and intersect the stages of their operands. Surface Normal
+interprets a pixel Float3 in tangent space. WPO interprets a vertex Float3 as a
+world-space offset. Explicit interpolators bridge vertex inputs to pixel consumers.
+See [vertex evaluation](MaterialVertexEvaluation.md).
 
 The pure numeric language includes `Pow`, `Sqrt`, `Exp`, `Log`, `Floor`, `Ceil`,
 `Round`, `Frac`, `Fmod`, `Step`, `SmoothStep`, and `Sign`. Their width and
 broadcast rules are described under [numeric input ownership](#numeric-input-ownership).
-`Dot`, `Cross`, `Length`, `Distance`, and `Reflect` apply the semantic signature
-table: geometric vector operands have exact widths and compatible kinds/spaces,
-while ordinary non-spatial vectors retain non-spatial results. `Dot`, `Length`,
-and `Distance` produce scalar values; `Cross` produces a direction for compatible
-direction/normal inputs, and `Reflect` preserves an incident direction. These
-nodes add no renderer requirement or pass binding.
+`Dot` and `Distance` accept equal-width operands and produce a scalar.
+`Length` produces a scalar, `Cross` takes two Float3 values, and `Reflect`
+takes equal-width vectors. A constant axis and a vertex normal can feed the same
+dot product.
 
 Material World positions use [translated world space](../Scene/CameraRelativeRendering.md#material-positions).
-Context expressions carry exact stage and space semantics. `WorldPosition` is a
-Both/World/Position value; `CameraPosition` and `ObjectPosition` are
-Both/World/Position; `CameraVector` is a normalized Pixel/World/Direction;
-`VertexNormal` is Vertex/World/Normal after vertex-factory deformation;
-`ScreenPosition` is normalized viewport Float2 and `ViewSize` is the active
-viewport Float2. `Time` and `ViewSize` are non-spatial. A Pixel root cannot
-consume `VertexNormal` directly, including through a function call. An explicit
-`VertexInterpolator` retains its World/Normal meaning and produces a Pixel value.
+World, camera and object positions are Float3 values available in both stages.
+CameraVector produces a normalized world-space direction in the pixel stage.
+VertexNormal provides the deformed world normal in the vertex stage.
+ScreenPosition provides normalized viewport coordinates and ViewSize provides
+the viewport dimensions. A pixel root can read VertexNormal through a
+`VertexInterpolator`.
+
 Vertex WorldPosition is pre-WPO; pixel WorldPosition is displaced and interpolated.
 
-Transform Position accepts exact Float3 Position values between Object, World,
+Transform Position interprets a Float3 as a point between Object, World,
 and View. Transform Direction and Transform Normal accept exact Float3 values
 for every ordered Object, World, View, and Tangent pair. Source and destination
-must differ and must match the input semantics; there is no implicit conversion.
+must differ. The node interprets its input in the selected source space.
 Positions use homogeneous point transforms, directions use homogeneous vector
 transforms, and normals use inverse-transpose transforms followed by finite,
 zero-safe normalization. Tangent conversions use the post-vertex-factory normal,
@@ -222,12 +212,10 @@ a diagnostic. Following [UE ValidCast](https://dev.epicgames.com/documentation/u
 the operation preserves matching types, repeats a scalar to fill a vector,
 and truncates trailing vector components. For example, a Float4 wired to
 Emissive Color becomes an RGB swizzle in MIR. Expanding a Float2 or Float3
-requires an explicit expression. Spatial values require an explicit component
-mask for truncation, and input-specific stage and coordinate-space contracts
-still apply. Add, Subtract, Multiply, Divide, Minimum, Maximum, Power, Fmod and Step derive
+requires an explicit expression. Input-specific stage constraints still apply. Add, Subtract, Multiply, Divide, Minimum, Maximum, Power, Fmod and Step derive
 their output from the wider operand. Each expression supplies its own disconnected
 input defaults or requires a connection. MIR broadcasts a scalar or zero-pads
-a shorter non-spatial vector before applying the operator. The editor derives the output pin
+a shorter vector before applying the operator. The editor derives the output pin
 from the same connections. OneMinus, Absolute, Saturate, Sine, Cosine, Sqrt, Exp, Log, Floor, Ceil, Round,
 Frac, Sign and Normalize use the width of their single operand. Lerp, Clamp and SmoothStep also
 derive the common width from their active operands. Lerp accepts a per-component
@@ -272,8 +260,7 @@ and preserves the result width.
 `GetMaterialNumericInputFallback`
 owns numeric node fallbacks. Material and Make read standard property defaults
 from `FMaterialAttributeDefinitionMap`. An open individual Normal root always
-uses the tangent-space default (0, 0, 1). Make emits its disconnected Normal
-literal with the same tangent-space semantics.
+uses the tangent-space default (0, 0, 1). Make emits the same Float3 for its disconnected Normal input.
 Set starts from the incoming aggregate, or from the same defaults as Make when
 its prototype is disconnected. Only connected assignments replace attributes.
 Sampling UVs inherit mesh UV0. Inputs without a fallback remain required.

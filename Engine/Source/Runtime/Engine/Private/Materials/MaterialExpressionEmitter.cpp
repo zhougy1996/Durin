@@ -28,7 +28,7 @@ namespace Durin::MIR
 			const auto* Value = Args[Index]->GetIndex();
 			if (!Value || *Value >= IR.Nodes.size()) return Fail("Custom output requires an emitted numeric value.");
 			const auto Actual = GetNode(*Value).GetSemantics();
-			if (Actual.Type != Slot.Semantics.Type || Actual.Kind != Slot.Semantics.Kind || Actual.Space != Slot.Semantics.Space
+			if (Actual.Type != Slot.Semantics.Type
 				|| !MaterialStagesContain(Actual.Stages, Slot.Semantics.Stages))
 				return Fail(std::format("{} requires {}.", Slot.Name, GetMaterialValueSemanticsName(Slot.Semantics)));
 			Root.bExpression = true;
@@ -78,11 +78,6 @@ namespace Durin::MIR
 		const auto SourceType = Source.ResultType;
 		if (SourceType >= Width || SourceType == Type::Float || Width > Type::Float4)
 			return ValidCast(Value, Width);
-		if (Source.SpatialKind != EMaterialSpatialKind::None)
-		{
-			Fail("Use an explicit component mask to resize a spatial value.");
-			return MIR::InvalidIndex;
-		}
 		const float Zero = 0.f;
 		std::vector<uint32> Components(static_cast<size_t>(Width) + 1, Literal(std::span(&Zero, 1)));
 		for (uint8 Lane = 0; Lane <= static_cast<uint8>(SourceType); ++Lane)
@@ -123,7 +118,7 @@ namespace Durin::MIR
 		const auto ThirdType = GetNode(C).ResultType;
 		const auto Width = std::max({GetNode(A).ResultType, GetNode(B).ResultType, ThirdType});
 		if (Width > EMaterialProgramValueType::Float4) return Builder.Fail("Ternary arithmetic requires three numeric operands.");
-		return Builder.EmitNumeric({.Instruction = FOperator{Operation}, .ResultType = Width,
+		return Builder.Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
 			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
 	}
 
@@ -157,10 +152,9 @@ namespace Durin::MIR
 		return Builder.Emit(std::move(Node));
 	}
 
-	auto FEmitter::Literal(std::span<const float> Components,
-		EMaterialSpatialKind Kind, EMaterialCoordinateSpace Space) -> uint32
+	auto FEmitter::Literal(std::span<const float> Components) -> uint32
 	{
-		return Builder.Literal(Components, Kind, Space);
+		return Builder.Literal(Components);
 	}
 
 	auto FEmitter::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> uint32

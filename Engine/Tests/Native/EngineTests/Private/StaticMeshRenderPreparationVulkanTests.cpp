@@ -7011,8 +7011,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
 			ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 			Input.IR.Nodes = {
-				{.Instruction=MIR::EExternal::ScreenPosition, .ResultType=Type::Float2, .LegalStages=EMaterialEvaluationStage::Pixel,
-					.SpatialKind=EMaterialSpatialKind::ScreenCoordinate, .CoordinateSpace=EMaterialCoordinateSpace::Screen},
+				{.Instruction=MIR::EExternal::ScreenPosition, .ResultType=Type::Float2, .LegalStages=EMaterialEvaluationStage::Pixel},
 				{.Instruction=MIR::FSceneTextureRead{
 						Mode == 2 ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
 						Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType=Mode == 2 ? Type::Float3 : Type::Float4,

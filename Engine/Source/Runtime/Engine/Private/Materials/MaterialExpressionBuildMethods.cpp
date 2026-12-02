@@ -57,9 +57,7 @@ namespace Durin
 	auto DMaterialExpressionVector3Constant::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		const std::array Components{static_cast<float>(Value[0]), static_cast<float>(Value[1]), static_cast<float>(Value[2])};
-		return Emitter.Output(0, Emitter.Literal(Components,
-			bTangentSpaceNormal ? EMaterialSpatialKind::Normal : EMaterialSpatialKind::None,
-			bTangentSpaceNormal ? EMaterialCoordinateSpace::Tangent : EMaterialCoordinateSpace::None));
+		return Emitter.Output(0, Emitter.Literal(Components));
 	}
 
 	auto DMaterialExpressionVector4Constant::Build(MIR::FEmitter& Emitter) const -> void

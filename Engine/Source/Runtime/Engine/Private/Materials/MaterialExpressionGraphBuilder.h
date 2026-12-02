@@ -32,9 +32,7 @@ namespace Durin::MIR
 		auto Aggregate(uint32 Prototype, const FEmitter::FAttributeAssignment& Assignment) -> uint32;
 		auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
 		auto Emit(FNode Node) -> uint32;
-		auto Literal(std::span<const float> Components,
-			EMaterialSpatialKind Kind = EMaterialSpatialKind::None,
-			EMaterialCoordinateSpace Space = EMaterialCoordinateSpace::None) -> uint32;
+		auto Literal(std::span<const float> Components) -> uint32;
 		auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 		auto CollectionParameter(const DMaterialParameterCollection& Collection,
 			FGuid ParameterId) -> uint32;
@@ -61,7 +59,6 @@ namespace Durin::MIR
 	private:
 		auto BuildCustomOutputs(std::optional<EMaterialShadingModel> Model) -> void;
 		friend class FEmitter;
-		auto EmitNumeric(FNode Node) -> uint32;
 		auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
 		struct FSharedState
 		{

@@ -364,12 +364,8 @@ input bindings by port ID and rewrites consumers' output indices from the old
 and new output tables. Deleted ports lose their connections. Explicit
 `SetMaterialFunction` replacement migrates same-name ports between functions.
 
-Property pins expose registry stage semantics: Vertex for WPO and
-Pixel/Tangent/Normal for Normal. Function terminals and call pins expose unconstrained,
-non-spatial, or exact stage/kind/space constraints. The canvas formats those fields
-in pin tooltips and uses Engine diagnostics for rejected semantic links, so it does
-not duplicate the semantic algebra. Function terminals
-have typed named pins; attribute selectors and overrides retain stable GUIDs.
+Property and function pin tooltips show stage restrictions, including Vertex for
+WPO and Pixel for Normal. Function terminals have typed named pins; attribute selectors and overrides retain stable GUIDs.
 The material canvas draws each output separately and preserves the full source
 link through drag, reconnection, Surface assignment and node creation.
 Callee interface notifications refresh the cached inspection, including interface-only

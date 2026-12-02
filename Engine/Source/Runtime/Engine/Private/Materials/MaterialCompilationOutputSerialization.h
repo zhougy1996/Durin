@@ -56,7 +56,10 @@ namespace Durin::MaterialBuildPrivate
 			Transfer.Sequence(Requirements.CollectionIDs, MaterialParameterCollectionMaxPerMaterial, [&](auto& V) { Transfer.Value(V); });
 			Transfer.Sequence(Requirements.SceneTextures, 8, [&](auto& V) { Transfer.Value(V.InputId); Transfer.Value(V.Filter); Transfer.Value(V.bRequired); });
 			Transfer.Sequence(Requirements.Interpolators, MaterialProgramMaxVertexInterpolators, [&](auto& V) {
-				Transfer.Value(V.Type); Transfer.Value(V.Stages); Transfer.Value(V.Kind); Transfer.Value(V.Space);
+				Transfer.Value(V.Type); Transfer.Value(V.Stages);
+				// Older cooked entries stored two one-byte spatial annotations here.
+				uint8 LegacyKind = 0, LegacySpace = 0;
+				Transfer.Value(LegacyKind); Transfer.Value(LegacySpace);
 			});
 			Transfer.Value(Requirements.bUsesWPO); Transfer.Value(Requirements.bUsesMask);
 			auto& Q = Requirements.Context;

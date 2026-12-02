@@ -266,8 +266,6 @@ namespace Durin::MIR
 		if (!CanValidCast(SourceType, DestType)) return Fail("Expression input has an incompatible type.");
 		if (SourceType == EMaterialProgramValueType::Float)
 			return Emit({.Instruction = static_cast<EComposite>(static_cast<uint8>(EComposite::Splat2) + static_cast<uint8>(DestType) - 1), .ResultType = DestType, .Inputs = {Code}});
-		if (GetNode(Code).SpatialKind != EMaterialSpatialKind::None)
-			return Fail("Use an explicit component mask to truncate a spatial value.");
 		FSwizzle Mask{.Length = static_cast<uint8>(static_cast<uint8>(DestType) + 1)};
 		for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) Mask.Components[Lane] = Lane;
 		return Emit({.Instruction = Mask, .ResultType = DestType,
@@ -296,10 +294,7 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32
 	{
 		const std::array Components{Value.X, Value.Y, Value.Z, Value.W};
-		const bool Normal = Property == EMaterialProperty::MP_Normal;
-		return Literal(std::span(Components).first(uint32(GetMaterialSurfaceOutputType(Property)) + 1),
-			Normal ? EMaterialSpatialKind::Normal : EMaterialSpatialKind::None,
-			Normal ? EMaterialCoordinateSpace::Tangent : EMaterialCoordinateSpace::None);
+		return Literal(std::span(Components).first(uint32(GetMaterialSurfaceOutputType(Property)) + 1));
 	}
 
 	auto FGraphBuilderImpl::Aggregate(uint32 Prototype, const FEmitter::FAttributeAssignment& Assignment) -> uint32
@@ -389,51 +384,11 @@ namespace Durin::MIR
 		for (size_t Slot = 0; Slot < InputSemantics.size(); ++Slot)
 			if (Node.ScalarBroadcastMask & (1u << Slot))
 				InputSemantics[Slot].Type = EMaterialProgramValueType::Float;
-		const auto RequestedKind = Node.SpatialKind;
-		const auto RequestedSpace = Node.CoordinateSpace;
 		auto Semantics = ResolveMaterialProgramNodeSemantics(
 			Node.GetInstruction(), Node.ResultType, InputSemantics);
-		if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-			&& Node.SpatialKind != EMaterialSpatialKind::None)
-			Semantics = Node.GetSemantics();
-		if (Semantics && MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
-		{
-			const auto& Input = InputSemantics.front();
-			const auto Swizzle = Node.GetSwizzle();
-			const bool bIdentity3 = Input.Type == EMaterialProgramValueType::Float3
-				&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-				&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-			const bool bIdentity2 = Input.Type == EMaterialProgramValueType::Float2
-				&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-				&& Swizzle.Components[1] == 1;
-			const bool bSelectXYZ = Input.Type >= EMaterialProgramValueType::Float3
-				&& Input.Type <= EMaterialProgramValueType::Float4
-				&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-				&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-			const bool bSelectXY = Input.Type >= EMaterialProgramValueType::Float2
-				&& Input.Type <= EMaterialProgramValueType::Float4
-				&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-				&& Swizzle.Components[1] == 1;
-			if ((bIdentity3 && Input.Kind != EMaterialSpatialKind::ScreenCoordinate)
-				|| (bIdentity2 && Input.Kind == EMaterialSpatialKind::ScreenCoordinate))
-				Semantics = FMaterialValueSemantics{Node.ResultType, Input.Stages,
-					Input.Kind, Input.Space};
-			if (RequestedKind != EMaterialSpatialKind::None
-				|| RequestedSpace != EMaterialCoordinateSpace::None)
-			{
-				const bool bIdentityWidth = (bSelectXYZ && RequestedKind != EMaterialSpatialKind::ScreenCoordinate)
-					|| (bSelectXY && RequestedKind == EMaterialSpatialKind::ScreenCoordinate);
-				if (Input.Kind != EMaterialSpatialKind::None || !bIdentityWidth)
-					return Fail("Expression input has an incompatible evaluation stage, spatial kind, or coordinate space.");
-				Semantics = FMaterialValueSemantics{Node.ResultType, Input.Stages,
-					RequestedKind, RequestedSpace};
-			}
-		}
 		if (!Semantics || !IsValidMaterialValueSemantics(*Semantics))
-			return Fail("Expression input has an incompatible evaluation stage, spatial kind, or coordinate space.");
+			return Fail("Expression input has an incompatible value type or evaluation stage.");
 		Node.LegalStages = Semantics->Stages;
-		Node.SpatialKind = Semantics->Kind;
-		Node.CoordinateSpace = Semantics->Space;
 		if (MIR::Matches(Node.GetInstruction(), MIR::EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
 		{
 			constexpr float One = 1.f;
@@ -545,16 +500,14 @@ namespace Durin::MIR
 		return Index;
 	}
 
-	auto FGraphBuilderImpl::Literal(std::span<const float> Components,
-		EMaterialSpatialKind Kind, EMaterialCoordinateSpace Space) -> uint32
+	auto FGraphBuilderImpl::Literal(std::span<const float> Components) -> uint32
 	{
 		if (Components.empty() || Components.size() > 4) return Fail("Numeric input requires a default of one to four components.");
 		FMaterialProgramLiteral Literal;
 		const std::array Targets{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
 		for (size_t Index = 0; Index < Components.size(); ++Index) *Targets[Index] = Components[Index];
 		return Emit({.Instruction = FConstant{Literal},
-			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1),
-			.SpatialKind = Kind, .CoordinateSpace = Space});
+			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1)});
 	}
 
 	auto FGraphBuilderImpl::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> uint32
@@ -655,38 +608,9 @@ namespace Durin::MIR
 			}
 			Node.Inputs.push_back(Index);
 		}
-		return EmitNumeric(std::move(Node));
-	}
-
-	auto FGraphBuilderImpl::EmitNumeric(FNode Node) -> uint32
-	{
-		const auto Type = Node.ResultType;
-		if (MIR::MatchesAny(Node.GetInstruction(), MIR::EOperator::Lerp, MIR::EOperator::BlendNormalsRNM)
-			&& Type == EMaterialProgramValueType::Float3
-			&& Node.Inputs[0] != InvalidIndex && Node.Inputs[1] != InvalidIndex)
-		{
-			for (size_t Slot = 0; Slot < 2; ++Slot)
-			{
-				const auto& Value = GetNode(Node.Inputs[Slot]);
-				const auto& Peer = GetNode(Node.Inputs[1 - Slot]);
-				if (Value.ResultType != Type || Value.SpatialKind != EMaterialSpatialKind::None
-					|| Peer.SpatialKind != EMaterialSpatialKind::Normal) continue;
-				// Type this use without changing a shared literal or parameter output.
-				constexpr FSwizzle RGB{3, {0, 1, 2}};
-				auto Source = Node.Inputs[Slot];
-				if (MIR::Matches(Value.GetInstruction(), MIR::FSwizzle{}) && Value.GetSwizzle() == RGB
-					&& (MIR::Matches(GetNode(Value.Inputs.front()).GetInstruction(), MIR::EParameter::Parameter)
-						|| MIR::Matches(GetNode(Value.Inputs.front()).GetInstruction(), MIR::FConstant{})))
-					Source = Value.Inputs.front();
-				else if (!MIR::Matches(Value.GetInstruction(), MIR::FConstant{})) continue;
-				Node.Inputs[Slot] = Emit({.Instruction = RGB, .ResultType = Type,
-					.SpatialKind = Peer.SpatialKind, .CoordinateSpace = Peer.CoordinateSpace,
-					.Inputs = {Source}});
-				break;
-			}
-		}
 		return Emit(std::move(Node));
 	}
+
 
 	auto FGraphBuilderImpl::Transform(ETransform Operation,
 		const FMaterialNumericInput& Stored, EMaterialCoordinateSpace Source,

@@ -106,17 +106,14 @@ namespace Durin
 				Index = *TryValidCast(Index, Root.Type).GetIndex();
 			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
 			const auto Actual = GetNode(Index).GetSemantics();
-			const bool Compatible = Definition.Property == EMaterialProperty::MP_WorldPositionOffset
-				? IsMaterialWorldPositionOffsetSemantics(Actual)
-				: Actual.Type == Definition.Semantics.Type && Actual.Kind == Definition.Semantics.Kind
-					&& Actual.Space == Definition.Semantics.Space && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
+			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
 			{
 				Result.Diagnostics.push_back({.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
 					.LocationIndex = uint32(Definition.Property),
 					.Message = Actual.Type != Root.Type
 						? std::format("Material output source has an incompatible type. [expected type {}] [actual type {}]", uint8(Root.Type), uint8(Actual.Type))
-						: "Material output source has an incompatible evaluation stage, spatial kind, or coordinate space.",
+						: "Material output source has an incompatible evaluation stage.",
 					.AttributeID = Definition.AttributeID});
 				break;
 			}
@@ -147,8 +144,7 @@ namespace Durin
 			for (const auto& Node : Built.IR.Nodes)
 			{
 				Hash.UpdateValue(MaterialBuildPrivate::EncodeInstruction(Node.Instruction)); Hash.UpdateValue(Node.ResultType);
-				Hash.UpdateValue(Node.LegalStages); Hash.UpdateValue(Node.SpatialKind);
-				Hash.UpdateValue(Node.CoordinateSpace);
+				Hash.UpdateValue(Node.LegalStages);
 				Hash.UpdateValue(Node.ScalarBroadcastMask);
 				Hash.UpdateValue(static_cast<uint32>(Node.Inputs.size()));
 				for (const auto Input : Node.Inputs) Hash.UpdateValue(Input);
@@ -182,7 +178,6 @@ namespace Durin
 				Hash.UpdateValue(Input.AttributeID);
 				Hash.UpdateValue(Input.bExpression); Hash.UpdateValue(Input.ExpressionIndex);
 				Hash.UpdateValue(Input.Type); Hash.UpdateValue(Input.LegalStages);
-				Hash.UpdateValue(Input.SpatialKind); Hash.UpdateValue(Input.CoordinateSpace);
 				Literal(Input.Literal);
 			}
 			*OutCodeFingerprint = Hash.Finalize();

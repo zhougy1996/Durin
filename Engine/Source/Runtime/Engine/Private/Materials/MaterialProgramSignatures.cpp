@@ -295,17 +295,6 @@ namespace Durin
 
 	namespace
 	{
-		auto IsSpatial(const FMaterialValueSemantics& Value) -> bool
-		{
-			return Value.Kind != EMaterialSpatialKind::None;
-		}
-
-		auto SameSpatial(const FMaterialValueSemantics& Left,
-			const FMaterialValueSemantics& Right) -> bool
-		{
-			return Left.Kind == Right.Kind && Left.Space == Right.Space;
-		}
-
 		auto WithStages(FMaterialValueSemantics Value,
 			std::span<const FMaterialValueSemantics> Inputs,
 			EMaterialEvaluationStage Operation = EMaterialEvaluationStage::Both)
@@ -335,276 +324,44 @@ namespace Durin
 						)))
 				return std::nullopt;
 
-		const auto ReadMode = MIR::GetTextureReadMode(Instruction);
-		FMaterialValueSemantics Result{.Type = ResultType};
-
-		using Kind = EMaterialSpatialKind;
-		using Space = EMaterialCoordinateSpace;
 		using Stage = EMaterialEvaluationStage;
-		const auto NonSpatial = [&](Stage Operation = Stage::Both) {
-			if (std::ranges::any_of(Inputs, IsSpatial))
-				return std::optional<FMaterialValueSemantics>{};
-			return WithStages(Result, Inputs, Operation);
-		};
-
+		const FMaterialValueSemantics Result{ResultType};
 		if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
 		{
-			if (!MaterialStagesContain(Inputs[0].Stages, Stage::Vertex)) return std::nullopt;
-			Result = Inputs[0];
-			Result.Stages = Stage::Pixel;
-			return Result;
+			if (!MaterialStagesContain(Inputs.front().Stages, Stage::Vertex)) return std::nullopt;
+			return FMaterialValueSemantics{ResultType, Stage::Pixel};
 		}
-		else if (MIR::Matches(Instruction, MIR::EExternal::WorldPosition))
+		if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
 		{
-			Result.Kind = Kind::Position; Result.Space = Space::World;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EExternal::CameraPosition, MIR::EExternal::ObjectPosition))
-		{
-			Result.Kind = Kind::Position; Result.Space = Space::World;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EExternal::CameraVector))
-		{
-			Result.Kind = Kind::Direction; Result.Space = Space::World;
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EExternal::VertexNormal))
-		{
-			Result.Kind = Kind::Normal; Result.Space = Space::World;
-			return WithStages(Result, Inputs, Stage::Vertex);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth))
-		{
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EExternal::ScreenPosition))
-		{
-			Result.Kind = Kind::ScreenCoordinate; Result.Space = Space::Screen;
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EExternal::ViewSize))
-		{
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EExternal::Time, MIR::FConstant{}, MIR::EParameter::Parameter,
-			MIR::FCollectionParameter{}, MIR::ECustomData::PrimitiveCustomData, MIR::ECustomData::InstanceCustomData,
-			MIR::EParameter::TextureParameter))
-		{
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EExternal::UVChannel, MIR::EAuthoring::TextureCoordinates))
-		{
-			return NonSpatial();
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSampleCube, MIR::EAuthoring::TextureSampleParameterCube))
-		{
-			const uint32 CoordinateSlot = MIR::Matches(Instruction, MIR::ETexture::TextureSampleCube) ? 1 : 0;
-			for (uint32 Slot = CoordinateSlot; Slot < Inputs.size(); ++Slot)
-				if (IsSpatial(Inputs[Slot]) && Inputs[Slot].Kind != Kind::Direction && Inputs[Slot].Kind != Kind::Normal)
-					return std::nullopt;
-			return WithStages(Result, Inputs, ReadMode == EMaterialTextureReadMode::Level ? Stage::Both : Stage::Pixel);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::ETexture::TextureSample2D, MIR::EAuthoring::TextureSampleParameter2D))
-		{
-			return NonSpatial(ReadMode == EMaterialTextureReadMode::Level ? Stage::Both : Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::DecodeNormalRG))
-		{
-			if (IsSpatial(Inputs[0])) return std::nullopt;
-			Result.Kind = Kind::Normal; Result.Space = Space::Tangent;
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::BlendNormalsRNM))
-		{
-			if (Inputs[0].Kind != Kind::Normal || Inputs[0].Space != Space::Tangent
-				|| !SameSpatial(Inputs[0], Inputs[1])) return std::nullopt;
-			Result.Kind = Kind::Normal; Result.Space = Space::Tangent;
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Dot))
-		{
-			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if ((Inputs[0].Kind != Kind::Direction && Inputs[0].Kind != Kind::Normal)
-				|| (Inputs[1].Kind != Kind::Direction && Inputs[1].Kind != Kind::Normal)
-				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Cross))
-		{
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if ((Inputs[0].Kind != Kind::Direction && Inputs[0].Kind != Kind::Normal)
-				|| (Inputs[1].Kind != Kind::Direction && Inputs[1].Kind != Kind::Normal)
-				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
-			Result.Kind = Kind::Direction; Result.Space = Inputs[0].Space;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Length))
-		{
-			if (Inputs[0].Kind == Kind::Position
-				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Distance))
-		{
-			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if (!SameSpatial(Inputs[0], Inputs[1])
-				|| (Inputs[0].Kind != Kind::Position
-					&& Inputs[0].Kind != Kind::ScreenCoordinate)) return std::nullopt;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Reflect))
-		{
-			if (Inputs[0].Type != Inputs[1].Type) return std::nullopt;
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if (Inputs[0].Kind != Kind::Direction || Inputs[1].Kind != Kind::Normal
-				|| Inputs[0].Space != Inputs[1].Space) return std::nullopt;
-			Result.Kind = Kind::Direction; Result.Space = Inputs[0].Space;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Add))
-		{
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if (Inputs[0].Space != Inputs[1].Space
-				&& IsSpatial(Inputs[0]) && IsSpatial(Inputs[1])) return std::nullopt;
-			if (Inputs[0].Kind == Kind::Position && Inputs[1].Kind == Kind::Direction)
-				Result = Inputs[0];
-			else if (Inputs[0].Kind == Kind::Direction && Inputs[1].Kind == Kind::Position)
-				Result = Inputs[1];
-			else if (Inputs[0].Kind == Kind::Direction && Inputs[1].Kind == Kind::Direction)
-				Result = Inputs[0];
-			else if (Inputs[0].Kind == Kind::ScreenCoordinate && Inputs[1].Kind == Kind::None)
-				Result = Inputs[0];
-			else if (Inputs[1].Kind == Kind::ScreenCoordinate && Inputs[0].Kind == Kind::None)
-				Result = Inputs[1];
-			else return std::nullopt;
-			Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Subtract))
-		{
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if (Inputs[0].Kind == Kind::Position && Inputs[1].Kind == Kind::Position
-				&& Inputs[0].Space == Inputs[1].Space)
-				{ Result.Kind = Kind::Direction; Result.Space = Inputs[0].Space; }
-			else if (Inputs[0].Kind == Kind::Position && Inputs[1].Kind == Kind::Direction
-				&& Inputs[0].Space == Inputs[1].Space) Result = Inputs[0];
-			else if (Inputs[0].Kind == Kind::Direction && Inputs[1].Kind == Kind::Direction
-				&& Inputs[0].Space == Inputs[1].Space) Result = Inputs[0];
-			else if (Inputs[0].Kind == Kind::ScreenCoordinate
-				&& Inputs[1].Kind == Kind::ScreenCoordinate) {}
-			else if (Inputs[0].Kind == Kind::ScreenCoordinate
-				&& Inputs[1].Kind == Kind::None) Result = Inputs[0];
-			else return std::nullopt;
-			Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Multiply, MIR::EOperator::Divide))
-		{
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			const bool LeftScalar = Inputs[0].Type == EMaterialProgramValueType::Float
-				&& !IsSpatial(Inputs[0]);
-			const bool RightScalar = Inputs[1].Type == EMaterialProgramValueType::Float
-				&& !IsSpatial(Inputs[1]);
-			if (MIR::Matches(Instruction, MIR::EOperator::Divide) && !RightScalar) return std::nullopt;
-			if (!(LeftScalar ^ RightScalar)) return std::nullopt;
-			Result = LeftScalar ? Inputs[1] : Inputs[0]; Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Negate))
-		{
-			if (Inputs[0].Kind == Kind::Position
-				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
-			Result = Inputs[0]; Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Normalize))
-		{
-			if (Inputs[0].Kind == Kind::Position
-				|| Inputs[0].Kind == Kind::ScreenCoordinate) return std::nullopt;
-			Result = Inputs[0]; Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::EOperator::Lerp))
-		{
-			if (IsSpatial(Inputs[2])) return std::nullopt;
-			if (!IsSpatial(Inputs[0]) && !IsSpatial(Inputs[1])) return NonSpatial();
-			if (!SameSpatial(Inputs[0], Inputs[1])) return std::nullopt;
-			Result = Inputs[0]; Result.Type = ResultType;
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::FSwizzle{}))
-		{
-			if (!IsSpatial(Inputs[0])) return NonSpatial();
-			// Payload-specific identity checking is performed by the emitter/IR validator.
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::Matches(Instruction, MIR::FMakeMaterialAttributes{}))
-		{
-			if (Inputs.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size()) return std::nullopt;
+			const auto Fields = FMaterialAttributeDefinitionMap::GetDefinitions();
 			for (size_t Index = 0; Index < Inputs.size(); ++Index)
-			{
-				const auto Expected = GetMaterialSurfaceOutputSemantics(
-					FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property);
-				if (FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property == EMaterialProperty::MP_WorldPositionOffset)
-				{
-					if (!IsMaterialWorldPositionOffsetSemantics(Inputs[Index])) return std::nullopt;
-					continue;
-				}
-				if (Inputs[Index].Type != Expected.Type
-					|| Inputs[Index].Kind != Expected.Kind
-					|| Inputs[Index].Space != Expected.Space
-					|| !MaterialStagesContain(Inputs[Index].Stages, Expected.Stages))
+				if (!MaterialStagesContain(Inputs[Index].Stages, Fields[Index].Semantics.Stages))
 					return std::nullopt;
-			}
-			Result.Stages = Stage::Both;
 			return Result;
 		}
-		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes))
+		if (const auto* Transform = std::get_if<MIR::FTransform>(&Instruction))
 		{
-			return WithStages(Result, Inputs, Stage::Pixel);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::FunctionInput, MIR::EAuthoring::FunctionOutput, MIR::EAuthoring::FunctionCall))
-		{
-			return WithStages(Result, Inputs);
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::ETransform::TransformPosition, MIR::ETransform::TransformDirection, MIR::ETransform::TransformNormal))
-		{
-			const auto& Spaces = std::get<MIR::FTransform>(Instruction).Spaces;
-			if (Spaces.Source == Spaces.Destination
-				|| Spaces.Source == Space::None || Spaces.Destination == Space::None
-				|| Spaces.Source == Space::Screen || Spaces.Destination == Space::Screen)
-				return std::nullopt;
-			const Kind Expected = MIR::Matches(Instruction, MIR::ETransform::TransformPosition) ? Kind::Position
-				: MIR::Matches(Instruction, MIR::ETransform::TransformDirection) ? Kind::Direction : Kind::Normal;
-			if (Inputs[0].Kind != Expected || Inputs[0].Space != Spaces.Source
-				|| (Expected == Kind::Position && (Spaces.Source == Space::Tangent
-					|| Spaces.Destination == Space::Tangent))) return std::nullopt;
-			Result.Kind = Expected; Result.Space = Spaces.Destination;
-			const bool bTangent = Spaces.Source == Space::Tangent
-				|| Spaces.Destination == Space::Tangent;
+			using Space = EMaterialCoordinateSpace;
+			const auto [Source, Destination] = Transform->Spaces;
+			if (Source < Space::Object || Source > Space::Tangent
+				|| Destination < Space::Object || Destination > Space::Tangent
+				|| Source == Destination) return std::nullopt;
+			const bool bTangent = Source == Space::Tangent || Destination == Space::Tangent;
+			if (bTangent && Transform->Op == MIR::ETransform::TransformPosition) return std::nullopt;
 			return WithStages(Result, Inputs, bTangent ? Stage::Pixel : Stage::Both);
 		}
-		else if (MIR::MatchesAny(Instruction, MIR::EOperator::Minimum, MIR::EOperator::Maximum, MIR::EOperator::OneMinus,
-			MIR::EOperator::Absolute, MIR::EOperator::Saturate, MIR::EOperator::Clamp,
-			MIR::EOperator::Sine, MIR::EOperator::Cosine, MIR::EOperator::Pow,
-			MIR::EOperator::Sqrt, MIR::EOperator::Exp, MIR::EOperator::Log,
-			MIR::EOperator::Floor, MIR::EOperator::Ceil, MIR::EOperator::Round,
-			MIR::EOperator::Frac, MIR::EOperator::Fmod, MIR::EOperator::Step,
-			MIR::EOperator::SmoothStep, MIR::EOperator::Sign, MIR::EComposite::MakeFloat2,
-			MIR::EComposite::MakeFloat3, MIR::EComposite::MakeFloat4, MIR::EComposite::Splat2,
-			MIR::EComposite::Splat3, MIR::EComposite::Splat4, MIR::EAuthoring::AppendVector))
-		{
-			return NonSpatial();
-		}
-		else if (MIR::MatchesAny(Instruction, MIR::EAuthoring::BlendMaterialAttributes, MIR::EAuthoring::StaticBool, MIR::EAuthoring::StaticSwitch,
-			MIR::EAuthoring::QualitySwitch, MIR::EAuthoring::FeatureLevelSwitch))
-		{
-			// Authoring-only operations must be eliminated before IR validation.
+		if (MIR::MatchesAny(Instruction, MIR::EOperator::Dot, MIR::EOperator::Distance)
+			&& Inputs[0].Type != Inputs[1].Type) return std::nullopt;
+		if (MIR::MatchesAny(Instruction, MIR::EAuthoring::BlendMaterialAttributes, MIR::EAuthoring::StaticBool,
+			MIR::EAuthoring::StaticSwitch, MIR::EAuthoring::QualitySwitch, MIR::EAuthoring::FeatureLevelSwitch))
 			return std::nullopt;
-		}
-		return std::nullopt;
+		if (MIR::Matches(Instruction, MIR::EExternal::VertexNormal))
+			return WithStages(Result, Inputs, Stage::Vertex);
+		if (MIR::MatchesAny(Instruction, MIR::EExternal::CameraVector, MIR::EExternal::ScreenPosition,
+			MIR::ESceneTexture::SceneTexture, MIR::ESceneTexture::SceneDepth, MIR::EOperator::DecodeNormalRG,
+			MIR::EOperator::BlendNormalsRNM, MIR::EAuthoring::GetMaterialAttributes, MIR::EAuthoring::SetMaterialAttributes)
+			|| (IsMaterialSamplingNode(Instruction) && MIR::GetTextureReadMode(Instruction) != EMaterialTextureReadMode::Level))
+			return WithStages(Result, Inputs, Stage::Pixel);
+		return WithStages(Result, Inputs);
 	}
 }

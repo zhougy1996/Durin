@@ -254,7 +254,7 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 		ASSERT_TRUE(Root->ExtractInputDefault(Testing::ResolvePin(*Root, Pin), false));
 		const auto* Extracted = Cast<DMaterialExpressionVector3Constant>(Material->GetExpressionInputForProperty(Property)->Expression.Get());
 		ASSERT_TRUE(Extracted);
-		EXPECT_TRUE(Extracted->bTangentSpaceNormal);
+		EXPECT_FALSE(Extracted->bTangentSpaceNormal);
 		EXPECT_EQ(Extracted->Value, FVector3(0, 0, 1));
 	}
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));

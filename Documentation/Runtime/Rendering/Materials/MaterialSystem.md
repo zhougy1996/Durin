@@ -417,8 +417,7 @@ presentation names round trip without affecting rendering semantics.
 Pure math expressions are reflected graph children and persist through the same
 graph version as existing numeric expressions. Their adaptive scalar/vector
 widths and scalar broadcast are resolved by the shared MIR signature table.
-Geometric expressions additionally carry the detached stage, spatial-kind, and
-coordinate-space rules described by
+Geometric expressions follow the width and stage rules described by
 [Material expression building](MaterialExpressionBuilding.md). Constant folding,
 generated intrinsics, nested-function expansion, canonical identity, and
 diagnostics therefore use one compiler path; no material pass or render layout is
@@ -619,10 +618,8 @@ base-typed asset references and GUID bindings; instances retain no function grap
 Function expression collections and presentation are `EditorOnly`.
 
 Ports have persistent GUIDs, names, types, ordering, required/advanced flags,
-typed defaults, and a value constraint. A numeric constraint is Unconstrained,
-NonSpatial, or an exact stage/kind/space tuple. Unconstrained inputs adopt each
-caller's semantics independently; defaults, bindings, and inferred outputs are
-checked at the invocation boundary. Calls bind by port GUID, and multi-output links retain output
+typed defaults, and an evaluation-stage mask. Function bindings accept values
+of a compatible shape and shader stage. Calls bind by port GUID, and multi-output links retain output
 GUIDs rather than declaration indices. Reordering or renaming preserves wiring;
 deleting or incompatibly changing a used port produces a diagnostic. Functions
 accept Float, Float2, Float3, Float4, Texture2D, TextureCube and MaterialAttributes.

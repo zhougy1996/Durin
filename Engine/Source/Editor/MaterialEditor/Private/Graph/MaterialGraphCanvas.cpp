@@ -42,16 +42,8 @@ namespace Durin::MaterialEditor
 		auto ConstraintHint(EMaterialProgramValueType Type,
 			const FMaterialFunctionValueConstraint& Constraint) -> std::string
 		{
-			if (Constraint.Mode == EMaterialFunctionValueConstraintMode::Unconstrained
-				&& Constraint.Stages == EMaterialEvaluationStage::Both) return {};
-			if (Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact)
-				return GetMaterialValueSemanticsName({Type, Constraint.Stages,
-					Constraint.Kind, Constraint.Space});
-			const char* Stage = Constraint.Stages == EMaterialEvaluationStage::Both
-				? "Vertex|Pixel" : Constraint.Stages == EMaterialEvaluationStage::Vertex
-					? "Vertex" : "Pixel";
-			return std::format("{} [{}]", Constraint.Mode
-				== EMaterialFunctionValueConstraintMode::NonSpatial ? "Non-spatial" : "Any semantics", Stage);
+			if (Constraint.Stages == EMaterialEvaluationStage::Both) return {};
+			return GetMaterialValueSemanticsName({Type, Constraint.Stages});
 		}
 		constexpr float PinExpansionHeight = 20.0f;
 
@@ -1495,10 +1487,8 @@ namespace Durin::MaterialEditor
 				{
 					const char* Type = GetProgramTypeName(Pin.Type);
 					const bool bNamedPin = !Pin.Name.empty() && Pin.Name != Type;
-				const auto Constraint = ConstraintHint(Pin.Type, Pin.Constraint);
-					if (Pin.Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact)
-					ImGui::SetTooltip("%s%s%s", bNamedPin ? Pin.Name.c_str() : "", bNamedPin ? "\n" : "", Constraint.c_str());
-					else if (bNamedPin)
+					const auto Constraint = ConstraintHint(Pin.Type, Pin.Constraint);
+					if (bNamedPin)
 					ImGui::SetTooltip("%s (%s)%s%s", Pin.Name.c_str(), Type, Constraint.empty() ? "" : "\n", Constraint.c_str());
 					else
 					ImGui::SetTooltip("%s%s%s", Type, Constraint.empty() ? "" : "\n", Constraint.c_str());

@@ -81,6 +81,7 @@ namespace Durin
 		DPROPERTY(Edit)
 		FVector3 Value{0.0};
 
+		// Serialized by older material graphs. Float3 constants have no coordinate-space type.
 		DPROPERTY()
 		bool bTangentSpaceNormal = false;
 

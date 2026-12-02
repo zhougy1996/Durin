@@ -105,7 +105,7 @@ namespace Durin
 				InputSemantics.push_back(IR.Nodes[Input].GetSemantics());
 			if (Node.ScalarBroadcastMask >> Node.Inputs.size())
 			{
-				Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
+				Fail("Material IR input type or evaluation stage is incompatible with its opcode.");
 				return Result;
 			}
 			for (size_t Slot = 0; Slot < InputSemantics.size(); ++Slot)
@@ -116,53 +116,16 @@ namespace Durin
 						|| Broadcast.Inputs.size() != 1
 						|| IR.Nodes[Broadcast.Inputs[0]].ResultType != EMaterialProgramValueType::Float)
 					{
-						Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
+						Fail("Material IR input type or evaluation stage is incompatible with its opcode.");
 						return Result;
 					}
 					InputSemantics[Slot].Type = EMaterialProgramValueType::Float;
 				}
 			auto ExpectedSemantics = ResolveMaterialProgramNodeSemantics(
 				Node.GetInstruction(), Node.ResultType, InputSemantics);
-			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-				&& Node.SpatialKind != EMaterialSpatialKind::None)
-				ExpectedSemantics = Node.GetSemantics();
-			if (ExpectedSemantics && MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
-			{
-				const auto& Input = InputSemantics.front();
-				const auto Swizzle = Node.GetSwizzle();
-				const bool bIdentity3 = Input.Type == EMaterialProgramValueType::Float3
-					&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-				const bool bIdentity2 = Input.Type == EMaterialProgramValueType::Float2
-					&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1;
-				const bool bSelectXYZ = Input.Type >= EMaterialProgramValueType::Float3
-					&& Input.Type <= EMaterialProgramValueType::Float4
-					&& Swizzle.Length == 3 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1 && Swizzle.Components[2] == 2;
-				const bool bSelectXY = Input.Type >= EMaterialProgramValueType::Float2
-					&& Input.Type <= EMaterialProgramValueType::Float4
-					&& Swizzle.Length == 2 && Swizzle.Components[0] == 0
-					&& Swizzle.Components[1] == 1;
-				if ((bIdentity3 && Input.Kind != EMaterialSpatialKind::ScreenCoordinate)
-					|| (bIdentity2 && Input.Kind == EMaterialSpatialKind::ScreenCoordinate))
-					ExpectedSemantics = FMaterialValueSemantics{Node.ResultType,
-						Input.Stages, Input.Kind, Input.Space};
-				if (Node.SpatialKind != EMaterialSpatialKind::None
-					|| Node.CoordinateSpace != EMaterialCoordinateSpace::None)
-				{
-					const bool bIdentityWidth = (bSelectXYZ
-						&& Node.SpatialKind != EMaterialSpatialKind::ScreenCoordinate)
-						|| (bSelectXY
-							&& Node.SpatialKind == EMaterialSpatialKind::ScreenCoordinate);
-					if (Input.Kind == EMaterialSpatialKind::None && bIdentityWidth)
-						ExpectedSemantics = FMaterialValueSemantics{Node.ResultType,
-							Input.Stages, Node.SpatialKind, Node.CoordinateSpace};
-				}
-			}
 			if (!ExpectedSemantics || *ExpectedSemantics != Node.GetSemantics())
 			{
-				Fail("Material IR input stage, spatial kind, or coordinate space is incompatible with its opcode.");
+				Fail("Material IR input type or evaluation stage is incompatible with its opcode.");
 				return Result;
 			}
 			if (Depth[Index] > MaterialProgramMaxDepth)
@@ -236,13 +199,9 @@ namespace Durin
 			if (Input.bExpression)
 			{
 				const auto Actual = IR.Nodes[Input.ExpressionIndex].GetSemantics();
-				if (Definition && Definition->Property == EMaterialProperty::MP_WorldPositionOffset
-					? !IsMaterialWorldPositionOffsetSemantics(Actual)
-					: (Actual.Type != Input.Type || Actual.Kind != Input.SpatialKind
-					|| Actual.Space != Input.CoordinateSpace
-					|| !MaterialStagesContain(Actual.Stages, Input.LegalStages)))
+				if (Actual.Type != Input.Type || !MaterialStagesContain(Actual.Stages, Input.LegalStages))
 				{
-					Fail("Material IR surface root requires a Pixel value with the exact attribute semantics.");
+					Fail("Material IR root requires a value of the declared type and shader stage.");
 					return Result;
 				}
 			}

@@ -44,8 +44,7 @@ namespace Durin
 		const auto* Slot = FindMaterialCustomOutputSlot(Id);
 		check(Slot);
 		return CustomOutputRoots.emplace_back(FAttributeRoot{.AttributeID = Id, .Type = Slot->Semantics.Type,
-			.LegalStages = Slot->Semantics.Stages, .SpatialKind = Slot->Semantics.Kind,
-			.CoordinateSpace = Slot->Semantics.Space, .Literal = Slot->DefaultValue});
+			.LegalStages = Slot->Semantics.Stages, .Literal = Slot->DefaultValue});
 	}
 	auto MIR::FModule::GetCustomOutput(FGuid Id) const -> const FAttributeRoot&
 	{

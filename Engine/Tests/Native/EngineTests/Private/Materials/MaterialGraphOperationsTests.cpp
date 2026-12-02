@@ -1787,14 +1787,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 				ActivateSampleOperand(Cast<DMaterialExpressionTextureSampleParameter2D>(Target.Get()), 1);
 				Expressions.push_back(Target.Get());
 				const auto& Accepted = TypesForInput(Pin);
-				const bool bSpatialTransform = (Entry.ExpressionClass == DMaterialExpressionTransformPosition::StaticClass())
-					|| (Entry.ExpressionClass == DMaterialExpressionTransformDirection::StaticClass())
-					|| (Entry.ExpressionClass == DMaterialExpressionTransformNormal::StaticClass());
-				// Transform inputs are additionally constrained by spatial kind and source
-				// coordinate space. The generic constants in this shape matrix are
-				// intentionally non-spatial, so even Float3 must fail semantic validation.
-				const bool bAccepted = std::ranges::find(Accepted, SourceType) != Accepted.end()
-					&& !bSpatialTransform;
+				const bool bAccepted = std::ranges::contains(Accepted, SourceType);
 				const auto Validation = MIR::FGraphBuilder::ValidateSurface(Expressions, {});
 				EXPECT_EQ(static_cast<bool>(Validation), bAccepted)
 					<< (Validation.Diagnostics.empty() ? std::string{}

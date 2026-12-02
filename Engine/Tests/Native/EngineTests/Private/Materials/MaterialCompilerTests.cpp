@@ -61,7 +61,7 @@ namespace
 }
 
 
-TEST(FMaterialCompilerTests, TypedInstructionsKeepVersion16CanonicalNodeBytes)
+TEST(FMaterialCompilerTests, TypedInstructionsUseVersion17CanonicalNodeBytes)
 {
 	using namespace Durin;
 	MIR::FModule Module;
@@ -77,20 +77,20 @@ TEST(FMaterialCompilerTests, TypedInstructionsKeepVersion16CanonicalNodeBytes)
 			EMaterialSceneTextureFilter::Point, MIR::ESceneTexture::SceneDepth},
 			.ResultType = EMaterialProgramValueType::Float3, .Inputs = {2}},
 	};
-	// The v16 header and node records precede the material domain and roots.
-	static constexpr std::string_view LegacyPrefix =
-		"447572696e4d6174657269616c50726f6772616d4952001000000007000000"
-		"000003000000000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"01000300000000000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"050003000000020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"1500030000000100000002000000000000000000000000000000000000000000000001020000000000000000000000000000000000000000000000000000000000000000000000000000"
-		"50030300000003000000010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
-		"4d02030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009000000"
-		"53020300000001000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100";
+	// The v17 header and node records precede the material domain and roots.
+	static constexpr std::string_view ExpectedPrefix =
+		"447572696e4d6174657269616c50726f6772616d4952001100000007000000"
+		"00000300000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"0100030000000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"05000300020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"150003000100000002000000000000000000000000000000000000000000000001020000000000000000000000000000000000000000000000000000000000000000000000000000"
+		"5003030003000000010000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+		"4d0203000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009000000"
+		"5302030001000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100";
 	FByteBuffer Bytes;
 	ASSERT_TRUE(MIR::EncodeCanonical(Module, Bytes));
-	ASSERT_GE(Bytes.size(), LegacyPrefix.size() / 2);
-	EXPECT_EQ(StringUtils::BytesToHex(FByteView(Bytes).first(LegacyPrefix.size() / 2)), LegacyPrefix);
+	ASSERT_GE(Bytes.size(), ExpectedPrefix.size() / 2);
+	EXPECT_EQ(StringUtils::BytesToHex(FByteView(Bytes).first(ExpectedPrefix.size() / 2)), ExpectedPrefix);
 }
 
 TEST(FMaterialAttributeContractTests, FrozenDefinitionsOwnTypesStagesDefaultsAndBlendPolicy)
@@ -637,8 +637,6 @@ namespace
 			auto& Input = IR.GetAttribute(Definition.Property);
 			Input.Type = Semantics.Type;
 			Input.LegalStages = Semantics.Stages;
-			Input.SpatialKind = Semantics.Kind;
-			Input.CoordinateSpace = Semantics.Space;
 		}
 	}
 
@@ -654,11 +652,7 @@ namespace
 		const auto Result = Durin::ResolveMaterialProgramNodeSemantics(
 			Node.GetInstruction(), Node.ResultType, Inputs);
 		if (!Result) return;
-		if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{})
-			&& Node.SpatialKind != Durin::EMaterialSpatialKind::None) return;
 		Node.LegalStages = Result->Stages;
-		Node.SpatialKind = Result->Kind;
-		Node.CoordinateSpace = Result->Space;
 	}
 }
 
@@ -1641,30 +1635,19 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	EXPECT_EQ(Failed.Status, EMaterialProgramStatus::Canceled);
 }
 
-TEST(FMaterialVertexEvaluationTests, InterpolationRequiresVertexInputsAndPreservesSpatialMeaning)
+TEST(FMaterialVertexEvaluationTests, InterpolationRequiresVertexInputsAndProducesPixelValues)
 {
 	using namespace Durin;
 
 	using Type = EMaterialProgramValueType;
 	using Stage = EMaterialEvaluationStage;
-	const FMaterialValueSemantics VertexNormal{Type::Float3, Stage::Vertex,
-		EMaterialSpatialKind::Normal, EMaterialCoordinateSpace::World};
+	const FMaterialValueSemantics VertexNormal{Type::Float3, Stage::Vertex};
 	const auto Interpolated = ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FVertexInterpolator{}},
 		Type::Float3, std::array{VertexNormal});
 	ASSERT_TRUE(Interpolated);
 	EXPECT_EQ(Interpolated->Stages, Stage::Pixel);
-	EXPECT_EQ(Interpolated->Kind, VertexNormal.Kind);
-	EXPECT_EQ(Interpolated->Space, VertexNormal.Space);
 	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FVertexInterpolator{}},
 		Type::Float3, std::array{*Interpolated}));
-	EXPECT_TRUE(IsMaterialWorldPositionOffsetSemantics(VertexNormal));
-	EXPECT_FALSE(IsMaterialWorldPositionOffsetSemantics(*Interpolated));
-	auto Position = VertexNormal;
-	Position.Kind = EMaterialSpatialKind::Position;
-	EXPECT_FALSE(IsMaterialWorldPositionOffsetSemantics(Position));
-	Position.Kind = EMaterialSpatialKind::Direction;
-	Position.Space = EMaterialCoordinateSpace::Object;
-	EXPECT_FALSE(IsMaterialWorldPositionOffsetSemantics(Position));
 }
 
 TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompileAsOneCompleteProgram)
@@ -1873,15 +1856,11 @@ TEST(FMaterialProgramSemanticTests, TransformNormalIsCanonicalAndRejectsInvalidS
 	InitializeSurfaceRootSemantics(Input.IR);
 	Input.Environment = MakeSyntheticMaterialCompilerInput().Environment;
 	Input.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{0, 0, 1, 0}},
-		.ResultType = EMaterialProgramValueType::Float3,
-		.SpatialKind = EMaterialSpatialKind::Normal,
-		.CoordinateSpace = EMaterialCoordinateSpace::World});
+		.ResultType = EMaterialProgramValueType::Float3});
 	Input.IR.Nodes.push_back({.Instruction = MIR::FTransform{MIR::ETransform::TransformNormal, FMaterialTransformPayload{EMaterialCoordinateSpace::World,
 			EMaterialCoordinateSpace::Tangent}},
 		.ResultType = EMaterialProgramValueType::Float3,
 		.LegalStages = EMaterialEvaluationStage::Pixel,
-		.SpatialKind = EMaterialSpatialKind::Normal,
-		.CoordinateSpace = EMaterialCoordinateSpace::Tangent,
 		.Inputs = {0}});
 	Input.IR.GetAttribute(static_cast<EMaterialProperty>(static_cast<size_t>(EMaterialProperty::MP_Normal))).bExpression = true;
 	Input.IR.GetAttribute(static_cast<EMaterialProperty>(static_cast<size_t>(EMaterialProperty::MP_Normal))).ExpressionIndex = 1;
@@ -1906,18 +1885,15 @@ TEST(FMaterialProgramSemanticTests, SpatialTransformsImplementTheFrozenSpaceMatr
 {
 	using namespace Durin;
 
-	using Kind = EMaterialSpatialKind;
 	using Space = EMaterialCoordinateSpace;
 	const std::array Spaces{Space::Object, Space::World, Space::View, Space::Tangent};
 	for (const auto Opcode : {MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformPosition, {}}}, MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformDirection, {}}}, MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformNormal, {}}}})
 	{
-		const auto ExpectedKind = MIR::Matches(Opcode, MIR::ETransform::TransformPosition) ? Kind::Position
-			: MIR::Matches(Opcode, MIR::ETransform::TransformDirection) ? Kind::Direction : Kind::Normal;
 		for (const auto Source : Spaces)
 			for (const auto Destination : Spaces)
 			{
 				const std::array Inputs{FMaterialValueSemantics{EMaterialProgramValueType::Float3,
-					EMaterialEvaluationStage::Both, ExpectedKind, Source}};
+					EMaterialEvaluationStage::Both}};
 				auto Instruction = Opcode;
 				std::get<MIR::FTransform>(Instruction).Spaces = {Source, Destination};
 				const auto Resolved = ResolveMaterialProgramNodeSemantics(Instruction,
@@ -1928,52 +1904,27 @@ TEST(FMaterialProgramSemanticTests, SpatialTransformsImplementTheFrozenSpaceMatr
 				EXPECT_EQ(static_cast<bool>(Resolved), bExpected)
 					<< Opcode.index() << " " << static_cast<uint32>(Source)
 					<< " -> " << static_cast<uint32>(Destination);
-				if (Resolved)
-				{
-					EXPECT_EQ(Resolved->Kind, ExpectedKind);
-					EXPECT_EQ(Resolved->Space, Destination);
-				}
 			}
 	}
 
-	const FMaterialTransformPayload WorldToView{Space::World, Space::View};
-	const std::array WrongKind{FMaterialValueSemantics{EMaterialProgramValueType::Float3,
-		EMaterialEvaluationStage::Pixel, Kind::None, Space::None}};
-	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FTransform{MIR::ETransform::TransformDirection, WorldToView}},
-		EMaterialProgramValueType::Float3, WrongKind));
 }
 
-TEST(FMaterialProgramSemanticTests, GeometricOperationsEnforceWidthKindSpaceAndStage)
+TEST(FMaterialProgramSemanticTests, GeometricOperationsCheckWidthAndEvaluationStage)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
 	using Stage = EMaterialEvaluationStage;
-	using Kind = EMaterialSpatialKind;
-	using Space = EMaterialCoordinateSpace;
-	const FMaterialValueSemantics WorldDirection{Type::Float3, Stage::Both, Kind::Direction, Space::World};
-	const FMaterialValueSemantics WorldNormal{Type::Float3, Stage::Pixel, Kind::Normal, Space::World};
-	const FMaterialValueSemantics ViewNormal{Type::Float3, Stage::Pixel, Kind::Normal, Space::View};
-	const FMaterialValueSemantics WorldPosition{Type::Float3, Stage::Pixel, Kind::Position, Space::World};
-	const FMaterialValueSemantics Generic3{Type::Float3, Stage::Both, Kind::None, Space::None};
-
-	std::array Pair{WorldDirection, WorldNormal};
-	auto Result = ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, Type::Float, Pair);
-	ASSERT_TRUE(Result); EXPECT_EQ(Result->Type, Type::Float); EXPECT_EQ(Result->Kind, Kind::None);
-	EXPECT_EQ(Result->Stages, Stage::Pixel);
-	Result = ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Cross}}, Type::Float3, Pair);
-	ASSERT_TRUE(Result); EXPECT_EQ(Result->Kind, Kind::Direction); EXPECT_EQ(Result->Space, Space::World);
-	Pair[1] = ViewNormal;
-	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Dot}}, Type::Float, Pair));
-	const std::array PositionInput{WorldPosition};
-	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Length}}, Type::Float, PositionInput));
-	const std::array Positions{WorldPosition, WorldPosition};
-	EXPECT_TRUE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Distance}}, Type::Float, Positions));
-	Pair = {WorldDirection, WorldNormal};
-	Result = ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, Type::Float3, Pair);
-	ASSERT_TRUE(Result); EXPECT_EQ(Result->Kind, Kind::Direction); EXPECT_EQ(Result->Space, Space::World);
-	const std::array GenericPair{Generic3, Generic3};
-	EXPECT_TRUE(ResolveMaterialProgramNodeSemantics(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, Type::Float3, GenericPair));
-	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Reflect}}, Type::Float));
+	const FMaterialValueSemantics Axis{Type::Float3, Stage::Both};
+	const FMaterialValueSemantics VertexNormal{Type::Float3, Stage::Vertex};
+	const MIR::FInstruction Dot = MIR::FOperator{MIR::EOperator::Dot};
+	const auto Result = ResolveMaterialProgramNodeSemantics(Dot, Type::Float, std::array{VertexNormal, Axis});
+	ASSERT_TRUE(Result);
+	EXPECT_EQ(*Result, (FMaterialValueSemantics{Type::Float, Stage::Vertex}));
+	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(Dot, Type::Float,
+		std::array{VertexNormal, FMaterialValueSemantics{Type::Float2}}));
+	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(Dot, Type::Float,
+		std::array{VertexNormal, FMaterialValueSemantics{Type::Float3, Stage::Pixel}}));
+	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::FOperator{MIR::EOperator::Reflect}, Type::Float));
 }
 
 TEST(FMaterialProgramGeneratorTests, PureMathAndGeometryEmitDeterministicIntrinsics)
@@ -2067,9 +2018,7 @@ TEST(FMaterialProgramGeneratorTests, ContextAndSpatialTransformsCompileWithExact
 			EMaterialCoordinateSpace::World, EMaterialCoordinateSpace::Tangent}}, .ResultType = Type::Float3,
 		.Inputs = {CameraVector}});
 	const auto WorldNormal = Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{0, 0, 1, 0}}, .ResultType = Type::Float3,
-		.LegalStages = EMaterialEvaluationStage::Pixel,
-		.SpatialKind = EMaterialSpatialKind::Normal,
-		.CoordinateSpace = EMaterialCoordinateSpace::World});
+		.LegalStages = EMaterialEvaluationStage::Pixel});
 	const auto TangentNormal = Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformNormal, FMaterialTransformPayload{
 			EMaterialCoordinateSpace::World, EMaterialCoordinateSpace::Tangent}}, .ResultType = Type::Float3,
 		.Inputs = {WorldNormal}});
@@ -2123,9 +2072,7 @@ TEST(FMaterialProgramGeneratorTests, ContextAndSpatialTransformsCompileWithExact
 
 	auto VertexOnly = MakeDefaultMaterialCompilerIR();
 	VertexOnly.Nodes.push_back({.Instruction = MIR::EExternal::VertexNormal, .ResultType = Type::Float3,
-		.LegalStages = EMaterialEvaluationStage::Vertex,
-		.SpatialKind = EMaterialSpatialKind::Normal,
-		.CoordinateSpace = EMaterialCoordinateSpace::World});
+		.LegalStages = EMaterialEvaluationStage::Vertex});
 	auto& Normal = VertexOnly.GetAttribute(static_cast<EMaterialProperty>(static_cast<size_t>(EMaterialProperty::MP_Normal)));
 	Normal.bExpression = true;
 	Normal.ExpressionIndex = 0;
@@ -3423,8 +3370,6 @@ TEST(FMaterialProgramCompilerTests, ExplicitUVAndSurfaceCompositionUseOnlyAuthor
 	Input.IR.Nodes[X].Instruction = MIR::FSwizzle{1, {0}};
 	const auto Color = Add(MIR::FInstruction{MIR::EComposite::MakeFloat3}, EMaterialProgramValueType::Float3, {X, Sin, Cos});
 	const auto Normal = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3, {}, {}, {0, 0, 1, 0});
-	Input.IR.Nodes[Normal].SpatialKind = EMaterialSpatialKind::Normal;
-	Input.IR.Nodes[Normal].CoordinateSpace = EMaterialCoordinateSpace::Tangent;
 	const auto Zero = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float);
 	const auto One = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float, {}, {}, {1, 0, 0, 0});
 	const auto WPO = Add(MIR::FInstruction{MIR::FConstant{}}, EMaterialProgramValueType::Float3);
@@ -3493,10 +3438,9 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 	Position->Id = FGuid::NewGuid();
 	Time->Id = FGuid::NewGuid();
-	Testing::FTestXYXChannels Color(Position.Get());
-	const std::array<DMaterialExpression*, 5> Expressions{Position.Get(), Time.Get(), Color.XY.Get(), Color.X.Get(), Color.Result.Get()};
+	const std::array<DMaterialExpression*, 2> Expressions{Position.Get(), Time.Get()};
 	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Result.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Position.Get()}; Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
 	Outputs.Get(EMaterialProperty::MP_OpacityMask) = {Time.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
@@ -3558,8 +3502,7 @@ TEST(FMaterialProgramNormalizationTests, PackedAndIndividualInputsSharePropertyA
 		{
 			Attributes.push_back(static_cast<uint32>(Packed.IR.Nodes.size()));
 			Packed.IR.Nodes.push_back({.Instruction = MIR::FConstant{Root.Literal},
-				.ResultType = Root.Type, .LegalStages = EMaterialEvaluationStage::Both,
-				.SpatialKind = Root.SpatialKind, .CoordinateSpace = Root.CoordinateSpace});
+				.ResultType = Root.Type, .LegalStages = EMaterialEvaluationStage::Both});
 		}
 	}
 	Individual.IR.Nodes = Packed.IR.Nodes;

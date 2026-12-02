@@ -109,9 +109,7 @@ namespace Durin
 			ENGINE_API auto Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32;
 			ENGINE_API auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
 			ENGINE_API auto Emit(FNode Node) -> uint32;
-			ENGINE_API auto Literal(std::span<const float> Components,
-				EMaterialSpatialKind Kind = EMaterialSpatialKind::None,
-				EMaterialCoordinateSpace Space = EMaterialCoordinateSpace::None) -> uint32;
+			ENGINE_API auto Literal(std::span<const float> Components) -> uint32;
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32;

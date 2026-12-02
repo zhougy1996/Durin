@@ -84,14 +84,11 @@ namespace Durin
 		Screen,
 	};
 
-	// Detached semantic value used by authored emission, MIR, functions, and
-	// diagnostics. Base shape remains independent from spatial meaning.
+	// Numeric shape and the shader stages in which this value can be evaluated.
 	struct FMaterialValueSemantics
 	{
 		EMaterialProgramValueType Type = EMaterialProgramValueType::Float;
 		EMaterialEvaluationStage Stages = EMaterialEvaluationStage::Both;
-		EMaterialSpatialKind Kind = EMaterialSpatialKind::None;
-		EMaterialCoordinateSpace Space = EMaterialCoordinateSpace::None;
 
 		auto operator==(const FMaterialValueSemantics&) const -> bool = default;
 	};
@@ -111,14 +108,6 @@ namespace Durin
 			== static_cast<uint8>(Stage);
 	}
 
-	inline auto IsMaterialWorldPositionOffsetSemantics(const FMaterialValueSemantics& Value) -> bool
-	{
-		return Value.Type == EMaterialProgramValueType::Float3
-			&& MaterialStagesContain(Value.Stages, EMaterialEvaluationStage::Vertex)
-			&& ((Value.Kind == EMaterialSpatialKind::None && Value.Space == EMaterialCoordinateSpace::None)
-				|| ((Value.Kind == EMaterialSpatialKind::Direction || Value.Kind == EMaterialSpatialKind::Normal)
-					&& Value.Space == EMaterialCoordinateSpace::World));
-	}
 
 	ENGINE_API auto IsValidMaterialValueSemantics(
 		const FMaterialValueSemantics& Value) -> bool;

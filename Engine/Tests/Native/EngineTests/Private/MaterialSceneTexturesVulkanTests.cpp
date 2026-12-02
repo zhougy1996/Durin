@@ -79,8 +79,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		const auto EnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 		ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
 		Input.IR.Nodes = {
-			{.Instruction = MIR::EExternal::ScreenPosition, .ResultType = Type::Float2, .LegalStages = EMaterialEvaluationStage::Pixel,
-				.SpatialKind = EMaterialSpatialKind::ScreenCoordinate, .CoordinateSpace = EMaterialCoordinateSpace::Screen},
+			{.Instruction = MIR::EExternal::ScreenPosition, .ResultType = Type::Float2, .LegalStages = EMaterialEvaluationStage::Pixel},
 			{.Instruction = MIR::FSceneTextureRead{Depth ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0,
 					Depth || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType = Depth ? Type::Float3 : Type::Float4,
 				.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {0}}};

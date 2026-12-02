@@ -136,7 +136,7 @@ namespace Durin::MaterialEditor
 			return CommitGraphEdit(Owner, bShouldTransact, std::move(Description), Candidate, nullptr, {{&Slot, Next}});
 		}
 
-		auto MakeConstant(std::span<const float> Value, bool bTangentSpaceNormal) -> TStrongObjectPtr<DMaterialExpression>
+		auto MakeConstant(std::span<const float> Value) -> TStrongObjectPtr<DMaterialExpression>
 		{
 			TStrongObjectPtr<DMaterialExpression> Result;
 			if (Value.size() == 1) { auto* E = NewObject<DMaterialExpressionScalarConstant>(); E->Value = Value[0]; Result = E; }
@@ -145,7 +145,6 @@ namespace Durin::MaterialEditor
 			{
 				auto* E = NewObject<DMaterialExpressionVector3Constant>();
 				E->Value = FVector3(Value[0], Value[1], Value[2]);
-				E->bTangentSpaceNormal = bTangentSpaceNormal;
 				Result = E;
 			}
 			if (Value.size() == 4) { auto* E = NewObject<DMaterialExpressionVector4Constant>(); E->Value = FVector4(Value[0], Value[1], Value[2], Value[3]); Result = E; }
@@ -233,7 +232,7 @@ namespace Durin::MaterialEditor
 				else
 				{
 					if (Input.Source->IsConnected()) return RejectCommand("Disconnect this input before assigning a vector constant.");
-					auto Constant = MakeConstant(Components, false);
+					auto Constant = MakeConstant(Components);
 					SetNodeLayout(*Constant, Expression->EditorLayout.X - 320, Expression->EditorLayout.Y);
 					FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
 					Candidate.Expressions.emplace_back(Constant.Get());
@@ -388,11 +387,10 @@ namespace Durin::MaterialEditor
 		auto Bindings = Call ? Call->FunctionInputs : std::vector<FMaterialExpressionFunctionInputBinding>{};
 		const auto Input = Root ? FindRootInput(*Root, *InputView.MaterialProperty) : FindInput(Expression, GetExpressionInputKey(InputView), Call ? &Bindings : nullptr);
 		if (!Input.Message.empty()) return std::unexpected(RejectCommand(Input.Message));
-		const bool bRootNormal = Input.RootProperty == EMaterialProperty::MP_Normal;
 		const auto Value = Input.Read();
 		if (Input.Source->IsConnected() || Value.empty())
 			return std::unexpected(RejectCommand("Only an unconnected numeric literal can be extracted."));
-		auto Constant = MakeConstant(Value, bRootNormal);
+		auto Constant = MakeConstant(Value);
 		if (!Constant) return std::unexpected(RejectCommand("The input default has an unsupported width."));
 		SetNodeLayout(*Constant, View.Presentation.X - 320, View.Presentation.Y);
 		const auto Id = Constant->Id;

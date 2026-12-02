@@ -8,30 +8,13 @@ namespace Durin
 	auto IsValidMaterialFunctionValueConstraint(EMaterialProgramValueType Type,
 		const FMaterialFunctionValueConstraint& Constraint) -> bool
 	{
-		if (Constraint.Stages == EMaterialEvaluationStage::None) return false;
-		if (Constraint.Mode == EMaterialFunctionValueConstraintMode::Unconstrained)
-			return Constraint.Kind == EMaterialSpatialKind::None
-				&& Constraint.Space == EMaterialCoordinateSpace::None;
-		if (Type > EMaterialProgramValueType::Float4) return false;
-		if (Constraint.Mode == EMaterialFunctionValueConstraintMode::NonSpatial)
-			return Constraint.Kind == EMaterialSpatialKind::None
-				&& Constraint.Space == EMaterialCoordinateSpace::None;
-		return Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-			&& IsValidMaterialValueSemantics({Type, Constraint.Stages,
-				Constraint.Kind, Constraint.Space});
+		return IsValidMaterialValueSemantics({Type, Constraint.Stages});
 	}
 
 	auto MatchesMaterialFunctionValueConstraint(const FMaterialValueSemantics& Semantics,
 		const FMaterialFunctionValueConstraint& Constraint) -> bool
 	{
-		if (IntersectMaterialStages(Constraint.Stages, Semantics.Stages)
-			== EMaterialEvaluationStage::None) return false;
-		if (Constraint.Mode == EMaterialFunctionValueConstraintMode::Unconstrained) return true;
-		if (Constraint.Mode == EMaterialFunctionValueConstraintMode::NonSpatial)
-			return Semantics.Kind == EMaterialSpatialKind::None
-				&& Semantics.Space == EMaterialCoordinateSpace::None;
-		return Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-			&& Semantics.Kind == Constraint.Kind && Semantics.Space == Constraint.Space;
+		return IntersectMaterialStages(Constraint.Stages, Semantics.Stages) != EMaterialEvaluationStage::None;
 	}
 
 	namespace
@@ -90,7 +73,7 @@ namespace Durin
 					|| Port.Name.size() > MaterialProgramMaxDisplayNameBytes)
 					Error(Result, "Function port type or name is invalid.", {}, Port.Id);
 				if (!IsValidMaterialFunctionValueConstraint(Port.Type, Port.Constraint))
-					Error(Result, "Function port has an invalid stage or spatial constraint.", {}, Port.Id);
+					Error(Result, "Function port has an invalid evaluation stage.", {}, Port.Id);
 				const auto& Default = Port.Default;
 				if (!bInput || Port.bRequired)
 				{
@@ -103,9 +86,6 @@ namespace Durin
 				{
 				case EMaterialFunctionDefaultKind::Numeric:
 					bValid = Port.Type <= EMaterialProgramValueType::Float4 && IsFinite(Default.Numeric);
-					if (bValid && Port.Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact)
-						bValid = IsValidMaterialValueSemantics({Port.Type, Port.Constraint.Stages,
-							Port.Constraint.Kind, Port.Constraint.Space});
 					break;
 				case EMaterialFunctionDefaultKind::Texture:
 					bValid = (Port.Type == EMaterialProgramValueType::Texture2D || Port.Type == EMaterialProgramValueType::TextureCube)

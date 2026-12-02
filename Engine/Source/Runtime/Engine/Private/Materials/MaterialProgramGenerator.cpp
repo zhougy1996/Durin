@@ -322,7 +322,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					case MIR::EOperator::OneMinus: Expression = std::format("(1.0 - {})", Input(0)); break;
 					case MIR::EOperator::Absolute: Expression = std::format("abs({})", Input(0)); break;
 					case MIR::EOperator::Saturate: Expression = std::format("saturate({})", Input(0)); break;
-					case MIR::EOperator::Normalize: Expression = Node.ResultType == EMaterialProgramValueType::Float ? "1.0f" : Node.SpatialKind == EMaterialSpatialKind::Normal
+					case MIR::EOperator::Normalize: Expression = Node.ResultType == EMaterialProgramValueType::Float ? "1.0f" : Node.ResultType == EMaterialProgramValueType::Float3
 						? std::format("MaterialSafeNormalize({})", Input(0)) : std::format("normalize({})", Input(0)); break;
 					case MIR::EOperator::Clamp: Expression = std::format("clamp({}, {}, {})", Input(0), Input(1), Input(2)); break;
 					case MIR::EOperator::Lerp: Expression = std::format("lerp({}, {}, {})", Input(0), Input(1), Input(2)); break;

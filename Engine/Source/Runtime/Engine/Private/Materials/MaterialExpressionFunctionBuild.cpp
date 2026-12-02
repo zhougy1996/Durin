@@ -33,11 +33,10 @@ namespace Durin
 		{
 			// These are validation-only opaque values. Equal semantic shapes can
 			// share a placeholder without spending expanded graph nodes per field.
-			std::map<std::tuple<EMaterialProgramValueType, EMaterialEvaluationStage,
-				EMaterialSpatialKind, EMaterialCoordinateSpace>, uint32> Shapes;
+			std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> Shapes;
 			return Aggregate(InvalidIndex, [&](EMaterialProperty Output) -> std::optional<uint32> {
 				const auto Semantics = GetMaterialSurfaceOutputSemantics(Output);
-				const auto Key = std::tuple{Semantics.Type, Semantics.Stages, Semantics.Kind, Semantics.Space};
+				const auto Key = std::pair{Semantics.Type, Semantics.Stages};
 				auto [Shape, Inserted] = Shapes.try_emplace(Key, InvalidIndex);
 				if (Inserted) Shape->second = OpaqueAuthoringValue(Operation, Semantics.Type, Inputs);
 				const auto Value = Shape->second;
@@ -45,8 +44,6 @@ namespace Durin
 				{
 					auto& Node = Result.IR.Nodes[Value];
 					Node.LegalStages = Semantics.Stages;
-					Node.SpatialKind = Semantics.Kind;
-					Node.CoordinateSpace = Semantics.Space;
 				}
 				return Value;
 			});
@@ -108,8 +105,7 @@ namespace Durin
 				if (Value.GetIndex()) Inputs.push_back(*Value.GetIndex());
 			}
 		}
-		std::map<std::tuple<EMaterialProgramValueType, EMaterialEvaluationStage,
-			EMaterialSpatialKind, EMaterialCoordinateSpace>, uint32> TypeValues;
+		std::map<std::pair<EMaterialProgramValueType, EMaterialEvaluationStage>, uint32> TypeValues;
 		for (size_t Index = 0; Index < Call.FunctionOutputs.size(); ++Index)
 		{
 			const auto& Output = Call.FunctionOutputs[Index];
@@ -126,11 +122,7 @@ namespace Durin
 					Signature.Outputs, Output.OutputId, &FMaterialFunctionPort::Id);
 				if (Port != Signature.Outputs.end()) Constraint = Port->Constraint;
 			}
-			const auto Kind = Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-				? Constraint.Kind : EMaterialSpatialKind::None;
-			const auto Space = Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-				? Constraint.Space : EMaterialCoordinateSpace::None;
-			const auto Key = std::tuple{Output.ExpectedType, Constraint.Stages, Kind, Space};
+			const auto Key = std::pair{Output.ExpectedType, Constraint.Stages};
 			auto [Value, bInserted] = TypeValues.try_emplace(Key, InvalidIndex);
 			if (bInserted)
 			{
@@ -140,8 +132,6 @@ namespace Durin
 				{
 					auto& Node = Result.IR.Nodes[Value->second];
 					Node.LegalStages = Constraint.Stages;
-					Node.SpatialKind = Kind;
-					Node.CoordinateSpace = Space;
 				}
 			}
 			Emitter.Output(static_cast<int32>(Index), Value->second);
@@ -181,11 +171,6 @@ namespace Durin
 			{
 				auto& Node = Result.IR.Nodes[Value];
 				Node.LegalStages = Port->Constraint.Stages;
-				if (Port->Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact)
-				{
-					Node.SpatialKind = Port->Constraint.Kind;
-					Node.CoordinateSpace = Port->Constraint.Space;
-				}
 			}
 			return Value;
 		}
@@ -194,7 +179,7 @@ namespace Durin
 			if (const auto Index = Bound->second.GetIndex(); Index
 				&& !MatchesMaterialFunctionValueConstraint(
 					GetNode(*Index).GetSemantics(), Port->Constraint))
-				return Fail("Function binding does not satisfy its stage or spatial constraint.", PortId);
+				return Fail("Function binding does not satisfy its evaluation stage constraint.", PortId);
 			return Bound->second;
 		}
 		if (Port->bRequired) return Fail("Required function input has no binding.");
@@ -209,11 +194,7 @@ namespace Durin
 		{
 			const std::array Components{Default.Numeric.X, Default.Numeric.Y, Default.Numeric.Z, Default.Numeric.W};
 			if (Port->Type > EMaterialProgramValueType::Float4) { Fail("Numeric function default has a non-numeric type."); break; }
-			Value = Literal(std::span(Components).first(static_cast<size_t>(Port->Type) + 1),
-				Port->Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-					? Port->Constraint.Kind : EMaterialSpatialKind::None,
-				Port->Constraint.Mode == EMaterialFunctionValueConstraintMode::Exact
-					? Port->Constraint.Space : EMaterialCoordinateSpace::None);
+			Value = Literal(std::span(Components).first(static_cast<size_t>(Port->Type) + 1));
 			break;
 		}
 		case EMaterialFunctionDefaultKind::Texture:
@@ -243,7 +224,7 @@ namespace Durin
 		if (const auto Index = Value.GetIndex(); Index
 			&& !MatchesMaterialFunctionValueConstraint(
 				GetNode(*Index).GetSemantics(), Port->Constraint))
-			Fail("Function default does not satisfy its stage or spatial constraint.", PortId);
+			Fail("Function default does not satisfy its evaluation stage constraint.", PortId);
 		PortStack.pop_back();
 		if (!Result.Diagnostics.empty()) return MIR::InvalidIndex;
 		BoundInputs.emplace(PortId, Value);
@@ -261,7 +242,7 @@ namespace Durin
 		if (const auto Index = Value.GetIndex(); Index
 			&& !MatchesMaterialFunctionValueConstraint(
 				GetNode(*Index).GetSemantics(), Port->Constraint))
-			return Fail("Function output does not satisfy its stage or spatial constraint.", PortId);
+			return Fail("Function output does not satisfy its evaluation stage constraint.", PortId);
 		return Value;
 	}
 
@@ -340,7 +321,7 @@ namespace Durin
 				if (const auto Index = Value.GetIndex(); Index
 					&& !MatchesMaterialFunctionValueConstraint(
 						GetNode(*Index).GetSemantics(), Port->Constraint))
-					return Emitter.Fail("Function binding does not satisfy its stage or spatial constraint.", Binding.InputId);
+					return Emitter.Fail("Function binding does not satisfy its evaluation stage constraint.", Binding.InputId);
 				Child.BoundInputs.emplace(Binding.InputId, Value);
 			}
 		}

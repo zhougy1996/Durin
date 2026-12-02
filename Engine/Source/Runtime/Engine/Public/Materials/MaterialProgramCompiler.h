@@ -22,7 +22,7 @@ namespace Durin
 
 	namespace MIR
 	{
-		inline constexpr uint32 CurrentVersion = 16;
+		inline constexpr uint32 CurrentVersion = 17;
 	}
 	// Opaque producer identity; algorithm changes invalidate builds, not DMAT admission.
 	ENGINE_API auto GetMaterialBuildVersion() -> uint64;
@@ -114,8 +114,6 @@ namespace Durin
 			FInstruction Instruction;
 			EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
 			EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Both;
-			EMaterialSpatialKind SpatialKind = EMaterialSpatialKind::None;
-			EMaterialCoordinateSpace CoordinateSpace = EMaterialCoordinateSpace::None;
 			uint8 ScalarBroadcastMask = 0;
 			std::vector<uint32> Inputs;
 
@@ -167,7 +165,7 @@ namespace Durin
 			}
 			auto GetSemantics() const -> FMaterialValueSemantics
 			{
-				return {ResultType, LegalStages, SpatialKind, CoordinateSpace};
+				return {ResultType, LegalStages};
 			}
 			auto HasValidInstruction() const -> bool
 			{
@@ -200,12 +198,10 @@ namespace Durin
 				uint32 ExpressionIndex = 0;
 				EMaterialProgramValueType Type = EMaterialProgramValueType::Float;
 				EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Pixel;
-				EMaterialSpatialKind SpatialKind = EMaterialSpatialKind::None;
-				EMaterialCoordinateSpace CoordinateSpace = EMaterialCoordinateSpace::None;
 				FMaterialProgramLiteral Literal;
 				auto GetSemantics() const -> FMaterialValueSemantics
 				{
-					return {Type, LegalStages, SpatialKind, CoordinateSpace};
+					return {Type, LegalStages};
 				}
 				auto operator==(const FAttributeRoot&) const -> bool = default;
 			};

@@ -86,7 +86,7 @@ namespace Durin::MaterialBuildPrivate
 				uint8 Operation = 0;
 				if constexpr (!Reading) Operation = EncodeInstruction(Node.Instruction);
 				Value(Operation);
-				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.SpatialKind); Value(Node.CoordinateSpace); Value(Node.ScalarBroadcastMask);
+				Value(Node.ResultType); Value(Node.LegalStages); Value(Node.ScalarBroadcastMask);
 				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto& V) { Value(V); });
 				FLegacyInstructionPayload Data;
 				if constexpr (!Reading) Data = EncodeMaterialInstructionPayload(Node.Instruction);
@@ -100,7 +100,7 @@ namespace Durin::MaterialBuildPrivate
 				}
 			}
 			template<class T> auto Surface(T& Input) -> void
-			{ Value(Input.AttributeID); Value(Input.bExpression); Value(Input.ExpressionIndex); Value(Input.Type); Value(Input.LegalStages); Value(Input.SpatialKind); Value(Input.CoordinateSpace); Literal(Input.Literal); }
+			{ Value(Input.AttributeID); Value(Input.bExpression); Value(Input.ExpressionIndex); Value(Input.Type); Value(Input.LegalStages); Literal(Input.Literal); }
 			template<class T> auto IR(T& IR) -> void
 			{
 				Value(IR.Version); Value(IR.Domain); Sequence(IR.Nodes, MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });

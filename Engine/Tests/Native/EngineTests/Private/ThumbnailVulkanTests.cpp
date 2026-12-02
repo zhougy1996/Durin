@@ -1140,12 +1140,10 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	auto Recipe = Durin::Testing::MakePBRMaterialExpressionsForTest();
 	// Exercise environment inputs through shader compilation, vertex linkage and thumbnail rendering.
 	Durin::TStrongObjectPtr<Durin::DMaterialExpressionWorldPosition> Position(Durin::NewObject<Durin::DMaterialExpressionWorldPosition>());
-	Durin::Testing::FTestXYXChannels Color(Position.Get());
 	Durin::TStrongObjectPtr<Durin::DMaterialExpressionTime> Time(Durin::NewObject<Durin::DMaterialExpressionTime>());
 	Position->Id = Durin::FGuid::NewGuid(); Time->Id = Durin::FGuid::NewGuid();
-	Recipe.Expressions.emplace_back(Position.Get()); Recipe.Expressions.emplace_back(Color.XY.Get());
-	Recipe.Expressions.emplace_back(Color.X.Get()); Recipe.Expressions.emplace_back(Color.Result.Get()); Recipe.Expressions.emplace_back(Time.Get());
-	Recipe.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Color.Result.Get()}; Recipe.Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
+	Recipe.Expressions.emplace_back(Position.Get()); Recipe.Expressions.emplace_back(Time.Get());
+	Recipe.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Position.Get()}; Recipe.Outputs.Get(EMaterialProperty::MP_Roughness) = {Time.Get()};
 	ASSERT_TRUE(Recipe.Apply(*StaticMeshAssetMaterial));
 	ASSERT_TRUE(StaticMeshAssetMaterial->SetVectorParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(),
