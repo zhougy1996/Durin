@@ -14,6 +14,10 @@ namespace Durin
 	{
 	public:
 		virtual ~ITransaction() = default;
+		// Whether the recorder currently accepts whole-object captures.
+		virtual auto CanSaveObject() const -> bool = 0;
+		// Baseline and snapshot capture callbacks, including serializers, annotation factories
+		// and snapshot observers, must not edit objects or re-enter transaction operations.
 		virtual auto SaveObject(DObject* Object) -> void = 0;
 		virtual auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void = 0;
 		virtual auto ContainsObject(const DObject* Object) const -> bool = 0;
@@ -21,7 +25,9 @@ namespace Durin
 		virtual auto SetPrimaryObject(DObject* Object) -> void = 0;
 		virtual auto BeginOperation() -> FTransactionCaptureResult = 0;
 		virtual auto EndOperation() -> FTransactionCaptureResult = 0;
+		// Applies the next undo or redo. Replay callbacks must not re-enter replay or change the operation.
 		virtual auto Apply() -> void = 0;
+		// Final capture and object notification callbacks must not re-enter transaction operations.
 		virtual auto Finalize() -> void = 0;
 		virtual auto IsTransient() const -> bool = 0;
 		// Store an already-applied command. Its explicit target suppresses later Modify() snapshots.

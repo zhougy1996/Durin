@@ -38,11 +38,14 @@ namespace Durin
 		virtual auto Execute(DObject* Target) -> std::unique_ptr<FChange> = 0;
 		virtual auto Apply(DObject* Target) -> void = 0;
 		virtual auto Revert(DObject* Target) -> void = 0;
-		// A missing target is passed as nullptr so the command can report expiry.
+		// Expiry, description, size reporting, and reference collection callbacks
+		// must not re-enter transaction operations or mutate objects, records, or history.
+		// Reference collection visits owned references through the collector.
+		// HasExpired receives nullptr when the target is missing.
 		virtual auto HasExpired(const DObject* Target) const noexcept -> bool { return false; }
 		virtual auto ToString() const -> std::string = 0;
 		virtual auto AddReferencedObjects(FReferenceCollector&) -> void {}
-		virtual auto GetAllocatedSize() const -> size_t { return 0; }
+		virtual auto GetSize() const -> size_t { return 0; }
 	};
 
 	// Execute applies the stored operation and returns its inverse for the same target.

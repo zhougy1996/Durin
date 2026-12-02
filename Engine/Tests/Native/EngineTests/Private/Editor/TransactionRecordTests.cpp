@@ -76,14 +76,23 @@ TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndCountsAsAC
 	Target->CaptureTrace = nullptr;
 }
 
-TEST(FTransactionObjectRecordTests, AnnotationAllocationOverflowRejectsAccounting)
+TEST(FTransactionObjectRecordTests, DataSizeCountsOnlyThePrimarySerializedPayload)
 {
 	using namespace Durin; using namespace Durin;
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->AnnotationBytes = std::numeric_limits<size_t>::max();
-	auto Record = FRecordAccess::Capture(*Target); ASSERT_TRUE(Record);
-	size_t Bytes = 0; EXPECT_FALSE(Record->TryGetAllocatedSize(Bytes));
+	const auto Baseline = CaptureSerializedObject(*Target);
+	ASSERT_TRUE(Baseline && Baseline->SerializedObject);
+	const auto Bytes = Baseline->SerializedObject->SerializedData->size();
+	Tests::FTestTransactorOwner Buffer;
+	ASSERT_EQ(Buffer->Begin("test", "Count payload"), 0);
+	ASSERT_TRUE(Target->Modify(false));
+	Target->Numbers = {1, 2, 3};
+	ASSERT_EQ(Buffer->End(), 1);
+	ASSERT_NE(Buffer->GetTransaction(0), nullptr);
+	EXPECT_EQ(Buffer->GetTransaction(0)->DataSize(), Bytes);
+	EXPECT_EQ(Buffer->GetUndoSize(), Bytes);
 }
 
 TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCompletion)

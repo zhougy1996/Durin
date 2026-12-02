@@ -2,7 +2,7 @@
 
 using namespace Durin::Tests::ObjectState;
 
-TEST(FTransactionObjectEventTests, ModifyDuringInitialCaptureRecordsTheNestedObjectFirst)
+TEST(FTransactionObjectEventTests, SequentialCapturesShareAnUndoEntry)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -11,19 +11,15 @@ TEST(FTransactionObjectEventTests, ModifyDuringInitialCaptureRecordsTheNestedObj
 	TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>());
 	A->Value = 1;
 	B->Value = 2;
-	A->OnTransactionSave = [&] {
-		EXPECT_EQ(Buffer->End(), 0);
-		EXPECT_TRUE(B->Modify(false));
-		B->Value = 20;
-	};
-	ASSERT_EQ(Buffer->Begin("test", "Nested object capture"), 0);
+	ASSERT_EQ(Buffer->Begin("test", "Capture two objects"), 0);
 	ASSERT_TRUE(A->Modify(false));
-	A->OnTransactionSave = {};
 	A->Value = 10;
+	ASSERT_TRUE(B->Modify(false));
+	B->Value = 20;
 	ASSERT_TRUE(B->Modify(false));
 	EXPECT_EQ(A->SerializationSaves, 1);
 	EXPECT_EQ(B->SerializationSaves, 1);
-	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetTransactionObjects(), (std::vector<DObject*>{B.Get(), A.Get()}));
+	EXPECT_EQ(static_cast<FTransaction*>(GUndo)->GetTransactionObjects(), (std::vector<DObject*>{A.Get(), B.Get()}));
 	ASSERT_EQ(Buffer->End(), 1);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 	ASSERT_TRUE(Buffer->Undo());
@@ -123,8 +119,7 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 			EXPECT_EQ(GUndo, Recording); EXPECT_EQ(GUndo->GetContext().OperationId, Event.OperationId);
 			EXPECT_EQ(Buffer->Begin("reentry", "reentry"), -1); EXPECT_EQ(Buffer->End(), 0);
 			Buffer->Cancel(); EXPECT_EQ(GUndo, Recording);
-			const auto Saves = Target->SerializationSaves; (void)Target->Modify(); EXPECT_EQ(Target->SerializationSaves, Saves);
-			EXPECT_FALSE(Recording->EndOperation());
+			const auto Saves = Target->SerializationSaves; EXPECT_FALSE(Target->Modify()); EXPECT_EQ(Target->SerializationSaves, Saves);
 			EXPECT_THROW(Recording->StoreUndo(Target.Get(), std::make_unique<FTestCustomChange>(Target->Value, 0, 99)), std::runtime_error);
 			EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 		}
@@ -144,50 +139,36 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 	EXPECT_EQ(Events[0].TransactionId, Events[2].TransactionId);
 }
 
-TEST(FTransactionObjectEventTests, FinalizedNotificationOnlySnapshotsUnfinalizedRecords)
+TEST(FTransactionObjectEventTests, FinalizedNotificationSkipsSnapshotsForExistingAndNewObjects)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>());
 	TStrongObjectPtr<DTransactionRecordParticipant> Late(NewObject<DTransactionRecordParticipant>());
-	Late->bAnnotationEnabled = true;
-	int Snapshots = 0;
-	std::weak_ptr<ITransactionObjectAnnotation> LastAnnotation;
 	First->TransactionObserver = [](const auto& Event) { EXPECT_NE(Event.Type, ETransactionObjectEventType::Snapshot); };
-	Late->TransactionObserver = [&](const auto& Event) {
-		if (Event.Type != ETransactionObjectEventType::Snapshot) return;
-		++Snapshots;
-		EXPECT_EQ(Event.Change.ChangedProperties, std::vector<FName>{"Value"});
-		EXPECT_EQ(Event.OperationId, GUndo->GetContext().OperationId);
-		LastAnnotation = Event.Annotation;
-	};
+	Late->TransactionObserver = First->TransactionObserver;
 	const auto Handle = Buffer->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
 		if (State != ETransactionStateEventType::TransactionFinalized) return;
 		const auto Saves = First->SerializationSaves;
 		GUndo->SnapshotObject(First.Get());
 		EXPECT_EQ(First->SerializationSaves, Saves);
-		ASSERT_TRUE(Late->Modify(false));
-		Late->Value = 22;
+		EXPECT_FALSE(Late->Modify(false));
+		const auto LateSaves = Late->SerializationSaves;
 		GUndo->SnapshotObject(Late.Get());
-		EXPECT_EQ(Snapshots, 1);
-		EXPECT_FALSE(LastAnnotation.expired());
-		Late->Value = 33;
+		EXPECT_EQ(Late->SerializationSaves, LateSaves);
 	});
 	ASSERT_EQ(Buffer->Begin("test", "Late snapshot"), 0);
 	ASSERT_TRUE(First->Modify(false));
 	First->Value = 11;
 	ASSERT_EQ(Buffer->End(), 1);
 	Buffer->OnTransactionStateChanged().Remove(Handle);
-	EXPECT_EQ(Snapshots, 1);
-	EXPECT_FALSE(LastAnnotation.expired());
 	ASSERT_TRUE(Buffer->Undo());
-	EXPECT_TRUE(LastAnnotation.expired());
 	EXPECT_EQ(First->Value, 0);
 	EXPECT_EQ(Late->Value, 0);
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(First->Value, 11);
-	EXPECT_EQ(Late->Value, 33);
+	EXPECT_EQ(Late->Value, 0);
 }
 
 TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutReplacingUndoBaseline)
@@ -207,7 +188,6 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 		{
 			EXPECT_EQ(Event.OperationId, GUndo->GetContext().OperationId);
 			EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-			GUndo->SnapshotObject(Target.Get());
 		}
 	};
 	const auto OriginalValue = Target->Value;
@@ -310,30 +290,24 @@ TEST(FTransactionObjectEventTests, RepeatedFinalizeDispatchesRecordedDeltaWithou
 	Target->bAnnotationEnabled = true;
 	Transaction.SaveObject(Target.Get());
 	Target->Value = 4;
-	// The nested call captures the second record while the first is serializing.
 	TStrongObjectPtr<DTransactionRecordParticipant> Second(NewObject<DTransactionRecordParticipant>());
 	Second->bAnnotationEnabled = true;
 	Transaction.SaveObject(Second.Get());
 	Second->Value = 1;
-	bool bReentered = false;
-	Target->OnTransactionSave = [&] { if (!std::exchange(bReentered, true)) Transaction.Finalize(); };
 	std::vector<bool> SecondAnnotations;
 	Second->TransactionObserver = [&](const auto& Event) { SecondAnnotations.push_back(bool(Event.Annotation)); };
 	std::vector<FTransactionObjectEvent> Events;
-	Target->TransactionObserver = [&](const FTransactionObjectEvent& Event) {
-		Events.push_back(Event);
-		if (Events.size() == 1) Transaction.Finalize();
-	};
+	Target->TransactionObserver = [&](const auto& Event) { Events.push_back(Event); };
 	const auto Saves = Target->SerializationSaves;
 	Transaction.Finalize();
-	ASSERT_EQ(Events.size(), 2u);
+	ASSERT_EQ(Events.size(), 1u);
 	EXPECT_TRUE(Events.front().Annotation);
-	EXPECT_EQ(SecondAnnotations, (std::vector<bool>{true, false, false}));
+	EXPECT_EQ(SecondAnnotations, (std::vector<bool>{true}));
 	Target->NativeValue = 15;
 	Transaction.Finalize();
-	ASSERT_EQ(Events.size(), 3u);
+	ASSERT_EQ(Events.size(), 2u);
 	EXPECT_FALSE(Events[1].Annotation);
-	EXPECT_FALSE(Events[2].Annotation);
+	EXPECT_EQ(SecondAnnotations, (std::vector<bool>{true, false}));
 	for (const auto& Event : Events)
 	{
 		EXPECT_EQ(Event.Type, ETransactionObjectEventType::Finalized);

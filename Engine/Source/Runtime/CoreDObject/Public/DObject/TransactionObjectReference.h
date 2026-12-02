@@ -50,25 +50,6 @@ namespace Durin
 		};
 		std::vector<FSubObject> Hierarchy;
 	};
-
-	// Owns deduplicated transaction references for explicit collector traversal.
-	class FTransactionObjectReferenceSet
-	{
-	public:
-		COREDOBJECT_API auto Add(FPersistentObjectRef Reference) -> void;
-		auto Num() const -> size_t { return References.size(); }
-		auto GetReferences() const -> std::span<const FPersistentObjectRef>
-		{
-			return References;
-		}
-		COREDOBJECT_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) const -> void;
-
-	private:
-		std::vector<FPersistentObjectRef> References;
-	};
-
 }
 
 template<> struct std::hash<Durin::FPersistentObjectRef>

@@ -13,7 +13,7 @@ namespace Durin
 	auto FTransaction::FWholeObjectData::Capture(DObject& Object, const FSerializedObject* CapturePolicy,
 		const FSerializedObject* PreviousSnapshot, std::optional<std::span<const FName>> Properties) -> std::expected<FTransaction::FWholeObjectData::FSerializedObject, std::string>
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		if (!CanTransactObject(Object) && !(CapturePolicy && CapturePolicy->Observation.ObjectInfo.Target.Get() == &Object && Object.IsGarbage()))
 			return std::unexpected("Transaction capture requires a live object or a transactional published default graph.");
 		if (CapturePolicy && CapturePolicy->Observation.ObjectInfo.Target.Get() != &Object)
@@ -44,21 +44,6 @@ namespace Durin
 	{
 		Observation.AddReferencedObjects(Collector);
 		if (Annotation) Annotation->AddReferencedObjects(Collector);
-	}
-
-	auto FTransaction::FWholeObjectData::FSerializedObject::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{
-		// Account the retained identity once, together with its transfer allocations.
-		size_t Total = 0;
-		if (!Observation.TryGetAllocatedSize(Total)) return false;
-		if (Annotation)
-		{
-			size_t Size = 0;
-			try { Size = Annotation->GetAllocatedSize(); } catch (...) { return false; }
-			if (Size > std::numeric_limits<size_t>::max() - Total) return false;
-			Total += Size;
-		}
-		OutBytes = Total; return true;
 	}
 
 	auto FTransaction::FWholeObjectData::CaptureWhole(DObject& Object)
@@ -110,7 +95,7 @@ namespace Durin
 
 	auto FTransaction::FWholeObjectData::CaptureInverse() -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		auto* Object = Target.Get();
 		if (!Object)
 		{
@@ -131,7 +116,7 @@ namespace Durin
 
 	auto FTransaction::FWholeObjectData::Apply() -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		auto* Object = Target.Get();
 		if (!Object && Target.GetReferenceType() == FPersistentObjectRef::EReferenceType::RootObject)
 			throw std::runtime_error("Transaction restore target is unavailable.");
@@ -234,27 +219,6 @@ namespace Durin
 		if (SerializedObject) SerializedObject->AddReferencedObjects(Collector);
 		if (SerializedObjectFlip) SerializedObjectFlip->AddReferencedObjects(Collector);
 		if (LastSnapshot) LastSnapshot->AddReferencedObjects(Collector);
-	}
-
-	auto FTransaction::FWholeObjectData::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{
-		size_t Total = Target.GetAllocatedSize();
-		auto Add = [&](size_t Value) {
-			if (Total > std::numeric_limits<size_t>::max() - Value) return false;
-			Total += Value; return true;
-		};
-		if (FinalizedChange && (FinalizedChange->ChangedProperties.capacity() > std::numeric_limits<size_t>::max() / sizeof(FName)
-			|| !Add(FinalizedChange->ChangedProperties.capacity() * sizeof(FName)))) return false;
-		for (const auto* State : {&SerializedObject, &SerializedObjectFlip})
-			if (*State) { size_t Size = 0; if (!(**State).TryGetAllocatedSize(Size) || !Add(Size)) return false; }
-		if (LastSnapshot)
-		{
-			size_t Bytes = 0;
-			if (!LastSnapshot->TryGetAllocatedSize(Bytes) || !Add(sizeof(FSerializedObject)) || !Add(Bytes)) return false;
-		}
-		if (SnapshotProperties.capacity() > std::numeric_limits<size_t>::max() / sizeof(FName)
-			|| !Add(SnapshotProperties.capacity() * sizeof(FName))) return false;
-		OutBytes = Total; return true;
 	}
 
 	auto FTransaction::FWholeObjectData::GetAffectedPackages() const -> std::vector<DPackage*>

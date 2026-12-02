@@ -178,23 +178,6 @@ namespace Durin
 		}, Data);
 	}
 
-	auto FTransaction::FObjectRecord::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{
-		return std::visit([&](const auto& Record) {
-			using T = std::decay_t<decltype(Record)>;
-			if constexpr (std::is_same_v<T, FCommandRecord>)
-			{
-				if (!Record.Change) return false;
-				const size_t Allocated = Record.Change->GetAllocatedSize();
-				if (Allocated > std::numeric_limits<size_t>::max()
-					- sizeof(FChange)) return false;
-				OutBytes = sizeof(FChange) + Allocated;
-				return AddSize(OutBytes, Record.Target.GetAllocatedSize());
-			}
-			else return Record.TryGetAllocatedSize(OutBytes);
-		}, Data);
-	}
-
 	FTransaction::FTransaction(FTransactionId InId, FTransactionContext InContext)
 		: Id(InId)
 		, Context(std::move(InContext))
@@ -217,8 +200,8 @@ namespace Durin
 	}
 	auto FTransaction::BeginOperation() -> FTransactionCaptureResult
 	{
-		if (IsBusy())
-			return std::unexpected("A transaction callback or capture is in progress.");
+		if (GIsTransacting && GUndo == this)
+			return std::unexpected("The active recording is being replayed.");
 		if (OperationId != 0) return std::unexpected("A transaction operation is already active.");
 		OperationId = AllocateTransactionOperationId();
 		if (OperationId == 0) return std::unexpected("Transaction operation identities are exhausted.");
@@ -226,22 +209,16 @@ namespace Durin
 	}
 	auto FTransaction::EndOperation() -> FTransactionCaptureResult
 	{
-		if (IsBusy())
-			return std::unexpected("A transaction callback or capture is in progress.");
+		if (GIsTransacting && GUndo == this)
+			return std::unexpected("The active recording is being replayed.");
 		if (OperationId == 0) return std::unexpected("No transaction operation is active.");
 		OperationId = 0;
 		return {};
 	}
-	auto FTransaction::CanAppendRecord() const -> bool
-	{
-		// The finalized state notification runs while the recorder is still published.
-		return !bFinalized || (GUndo == this && OperationId != 0);
-	}
-
 	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (IsBusy() || !CanAppendRecord())
+		check(IsInGameThread());
+		if (!CanSaveObject())
 			throw std::runtime_error("Transaction records are closed to command submission.");
 		if (!IsValid(Target)) throw std::invalid_argument("The custom transaction target is unavailable.");
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
@@ -249,7 +226,7 @@ namespace Durin
 	}
 	auto FTransaction::ContainsPieObjects() const -> bool
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		return std::ranges::any_of(Records, &FObjectRecord::ContainsPieObject);
 	}
 
@@ -260,28 +237,26 @@ namespace Durin
 			Capture = Position;
 	}
 
-	auto FTransaction::AppendRecord(FTransaction::FObjectRecord&& Record) -> void
+	auto FTransaction::IndexAppendedRecord(const FObjectRecord& Record, DPackage* Package) -> void
 	{
-		Records.push_back(std::move(Record));
-		try { IndexRecord(ObjectRecordsMap, Records.back(), Records.size() - 1); }
+		const auto PackageCount = PackageRecords.size();
+		try
+		{
+			if (Package) SavePackage(Package);
+			IndexRecord(ObjectRecordsMap, Record, Records.size() - 1);
+		}
 		catch (...)
 		{
-			Records.pop_back();
+			if (PackageRecords.size() != PackageCount) PackageRecords.pop_back();
+			Records.Pop();
 			throw;
 		}
 	}
 
 	auto FTransaction::AddRecord(DObject& Target, std::unique_ptr<FChange> Change) -> void
 	{
-		const TGuardValue BusyScope(Activity, EActivity::Busy);
-		const auto PackageCount = PackageRecords.size();
-		SavePackage(Target.GetPackage());
-		try { AppendRecord(FObjectRecord(Target, std::move(Change))); }
-		catch (...)
-		{
-			if (PackageRecords.size() != PackageCount) PackageRecords.pop_back();
-			throw;
-		}
+		auto* Package = Target.GetPackage();
+		IndexAppendedRecord(Records.Emplace(Target, std::move(Change)), Package);
 	}
 
 	auto FTransaction::ContainsObject(const DObject* Object) const -> bool
@@ -299,29 +274,26 @@ namespace Durin
 
 	auto FTransaction::SaveObject(DObject* Object) -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (Activity == EActivity::Busy || !CanAppendRecord()) return;
+		check(IsInGameThread());
+		if (!CanSaveObject()) return;
 		if (!IsValid(Object)) TransactionFault(Id, "SaveObject", "Transaction object is unavailable for capture.");
 		auto* Package = Object->GetPackage();
-		const TGuardValue CaptureScope(Activity, EActivity::CapturingObject);
 		SavePackage(Package);
 		if (ContainsObject(Object)) return;
 		auto Record = FTransaction::FWholeObjectData::CaptureWhole(*Object);
 		if (!Record) TransactionFault(Id, "SaveObject", std::format("{}: {}", Object->GetObjectPath(), Record.error()));
-		// Nested captures may have appended records. Assign the index only after serialization.
-		AppendRecord(FTransaction::FObjectRecord(std::move(*Record)));
+		IndexAppendedRecord(Records.Emplace(std::move(*Record)));
 	}
 
 	auto FTransaction::SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties) -> void try
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (IsBusy() || !OperationId || !IsValid(Object)) return;
+		check(IsInGameThread());
+		if (!CanSaveObject() || !OperationId || !IsValid(Object)) return;
 		const auto It = ObjectRecordsMap.find(FPersistentObjectRef(Object));
 		if (It == ObjectRecordsMap.end() || It->first.Get() != Object) return;
 		const auto Position = It->second;
 		if (!Position) return;
 		auto& Whole = std::get<FWholeObjectData>(Records[*Position].Data);
-		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		if (auto Result = Whole.Snapshot(Id, OperationId, Properties); !Result)
 			TransactionRecordFault(Id, "Snapshot", *Position, Result.error());
 	}
@@ -330,10 +302,9 @@ namespace Durin
 
 	auto FTransaction::Finalize() -> void try
 	{
-		if (IsBusy() && !bFinalized) return;
+		if (GIsTransacting) return;
 		bFinalized = true;
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		const TGuardValue BusyScope(Activity, EActivity::Busy);
+		check(IsInGameThread());
 		std::vector<FChangedObject> ChangedObjects;
 		std::unordered_set<DObject*> Seen;
 		for (size_t Index = 0; Index < Records.size(); ++Index)
@@ -403,12 +374,11 @@ namespace Durin
 
 	auto FTransaction::Apply() -> void try
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		const bool bUndo = bUndoNext;
 		const char* Phase = bUndo ? "Undo" : "Redo";
-		if (IsBusy() || (bFinalized && GUndo == this))
+		if (bFinalized && GUndo == this)
 			TransactionFault(Id, Phase, "Transaction replay is unavailable.");
-		const TGuardValue BusyScope(Activity, EActivity::Busy);
 		const bool bWasTransacting = GIsTransacting.exchange(true);
 		for (auto& Record : PackageRecords)
 		{
@@ -477,8 +447,6 @@ namespace Durin
 
 	auto FTransaction::GetDescription() const -> std::string
 	{
-		if (IsBusy() || Records.empty()) return Context.Description;
-		const TGuardValue Inspect(Activity, EActivity::Busy);
 		std::string Description;
 		for (const auto& Record : Records)
 		{
@@ -519,7 +487,6 @@ namespace Durin
 
 	auto FTransaction::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
-		const TGuardValue Inspect(Activity, EActivity::Busy);
 		PrimaryObject.AddReferencedObjects(Collector);
 		bool Reindex = false;
 		for (auto& Record : Records)
@@ -540,35 +507,25 @@ namespace Durin
 			Transition.Package.AddReferencedObjects(Collector);
 	}
 
-	auto FTransaction::TryGetOwnedSize(size_t& OutBytes) const -> bool
+	auto FTransaction::DataSize() const -> size_t
 	{
-		if (IsBusy()) return false;
-		const TGuardValue Inspect(Activity, EActivity::Busy);
-		size_t Total = sizeof(FTransaction);
-		if (!AddSize(Total, PrimaryObject.GetAllocatedSize()) || !AddSize(Total, Context.Name.capacity())
-			|| !AddSize(Total, Context.Description.capacity())
-			|| Records.capacity() > std::numeric_limits<size_t>::max()
-				/ sizeof(FTransaction::FObjectRecord)
-			|| !AddSize(Total, Records.capacity() * sizeof(FTransaction::FObjectRecord))
-			|| PackageRecords.capacity() > std::numeric_limits<size_t>::max()
-				/ sizeof(FTransactionPackageRecord)
-			|| !AddSize(Total, PackageRecords.capacity()
-				* sizeof(FTransactionPackageRecord)))
+		size_t Total = 0;
+		for (const auto& Record : Records)
 		{
-			return false;
+			size_t Bytes = 0;
+			if (const auto* Whole = std::get_if<FWholeObjectData>(&Record.Data))
+			{
+				if (Whole->SerializedObject)
+					if (const auto& Payload = Whole->SerializedObject->Observation.SerializedObject; Payload && Payload->SerializedData)
+						Bytes = Payload->SerializedData->size();
+			}
+			else if (const auto& Command = std::get<FObjectRecord::FCommandRecord>(Record.Data).Change)
+			{
+				Bytes = Command->GetSize();
+			}
+			if (!AddSize(Total, Bytes)) return std::numeric_limits<size_t>::max();
 		}
-		if (ObjectRecordsMap.bucket_count() > std::numeric_limits<size_t>::max() / sizeof(void*)
-			|| !AddSize(Total, ObjectRecordsMap.bucket_count() * sizeof(void*))) return false;
-		for (const auto& Entry : ObjectRecordsMap)
-			if (!AddSize(Total, sizeof(Entry)) || !AddSize(Total, Entry.first.GetAllocatedSize())) return false;
-		for (const FTransaction::FObjectRecord& Record : Records)
-		{
-			size_t RecordBytes = 0;
-			if (!Record.TryGetAllocatedSize(RecordBytes) || !AddSize(Total, RecordBytes))
-				return false;
-		}
-		OutBytes = Total;
-		return true;
+		return Total;
 	}
 
 	auto CanApplyEditorEdit() -> bool
@@ -646,15 +603,9 @@ namespace Durin
 		if (!IsTemplateObject()) ReinstancingHandle = Durin::OnObjectsReinstanced().AddRaw(this, &DTransBuffer::OnObjectsReinstanced);
 	}
 
-	auto DTransBuffer::CheckThread() const -> void
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-	}
-
-
 	auto DTransBuffer::Begin(std::string_view Context, std::string_view Description) -> int32
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (!CanTransact()) return -1;
 		if (ActiveCount > 0) return ActiveCount++;
 		auto Candidate = std::make_unique<FTransaction>(NextTransactionId++,
@@ -668,20 +619,25 @@ namespace Durin
 		if (Cursor == History.size() && MemoryBudget == 0) Count = Cursor;
 		else if (Cursor == History.size())
 		{
-			const TGuardValue Inspect(bTraversingHistory, true);
 			try
 			{
-				// Keep the newest suffix whose total is strictly below the budget.
-				size_t Total = 0;
-				for (size_t Index = Cursor; Index > 0; --Index)
+				size_t Total = GetUndoSize();
+				if (Total == std::numeric_limits<size_t>::max())
 				{
-					size_t Bytes = 0;
-					if (!History[Index - 1]->TryGetOwnedSize(Bytes) || !AddSize(Total, Bytes))
+					DURIN_ERROR("Unable to begin transaction: retained transaction byte accounting overflowed.");
+					return -1;
+				}
+				const TGuardValue Inspect(bTraversingHistory, true);
+				while (Count < Cursor && Total >= MemoryBudget)
+				{
+					const size_t Bytes = History[Count]->DataSize();
+					if (Bytes > Total)
 					{
-						DURIN_ERROR("Unable to begin transaction: retained transaction byte accounting overflowed.");
+						DURIN_ERROR("Unable to begin transaction: history size changed during measurement.");
 						return -1;
 					}
-					if (!Count && Total >= MemoryBudget) Count = Index;
+					Total -= Bytes;
+					++Count;
 				}
 			}
 			catch (const std::exception& Error)
@@ -735,7 +691,7 @@ namespace Durin
 	}
 	auto DTransBuffer::SetPrimaryUndoObject(DObject* Object) -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (!Cursor || !IsValid(Object) || !Object->HasAnyObjectFlags(EObjectFlags::Transactional)) return;
 		const auto* Package = Object->GetPackage();
 		if (Package && (Package->IsPlayInEditor() || Package->IsCppPackage())) return;
@@ -743,7 +699,7 @@ namespace Durin
 	}
 	auto DTransBuffer::End() -> int32
 	{
-		CheckThread();
+		check(IsInGameThread());
 		const int32 Result = ActiveCount;
 		auto* Recording = GetRecordingTransaction();
 		if (!Recording || !CanTransact()) return 0;
@@ -754,7 +710,6 @@ namespace Durin
 		}
 		if (Recording->bNotifyingPreFinalize) return 0;
 		const auto Id = Recording->GetId();
-		if (GIsGameThreadIdInitialized) CheckGameThread();
 		try
 		{
 			if (OnTransactionStateChanged().IsBound())
@@ -788,7 +743,7 @@ namespace Durin
 	auto DTransBuffer::Cancel(int32 StartIndex) -> void
 	{
 		(void)StartIndex; // UE 5.8 cancels the entire recording, including inner Cancel.
-		CheckThread();
+		check(IsInGameThread());
 		auto* Recording = GetRecordingTransaction();
 		if (!Recording || !CanTransact()) return;
 		const auto Id = Recording->GetId();
@@ -807,7 +762,6 @@ namespace Durin
 
 	auto DTransBuffer::RestorePreviousHistory() -> void
 	{
-		History.back()->Activity = FTransaction::EActivity::Busy;
 		ReleaseRecording();
 		auto Discarded = std::move(History.back());
 		History.pop_back();
@@ -843,7 +797,7 @@ namespace Durin
 
 	auto DTransBuffer::Replay(bool bUndo, bool bCanRedo) -> bool
 	{
-		CheckThread();
+		check(IsInGameThread());
 		auto& Completed = bUndo ? OnUndo() : OnRedo();
 		auto Reject = [&]() {
 			if (!GIsTransacting && !AreHistoryWritesBlocked())
@@ -906,7 +860,7 @@ namespace Durin
 
 	auto DTransBuffer::Reset(std::string_view Reason) -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (!CanTransact())
 		{
 			DURIN_ERROR("Cannot reset transaction history: a history transition is in progress.");
@@ -918,7 +872,7 @@ namespace Durin
 
 	auto DTransBuffer::ClearHistory(std::string Reason) -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
+		check(IsInGameThread());
 		ResetReason = std::move(Reason);
 		ReleaseAllHistory();
 		NotifyUndoBufferChanged();
@@ -944,8 +898,6 @@ namespace Durin
 		std::vector<std::unique_ptr<FTransaction>> Displaced) -> void
 	{
 		const TGuardValue Releasing(bHistoryReadOnly, true);
-		for (auto& Entry : Retired) Entry->Activity = FTransaction::EActivity::Busy;
-		for (auto& Entry : Displaced) Entry->Activity = FTransaction::EActivity::Busy;
 		Displaced.clear();
 		Retired.clear();
 	}
@@ -967,17 +919,17 @@ namespace Durin
 
 	auto DTransBuffer::SetUndoBarrier() -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (CanAccessReplayHistory()) UndoBarriers.push_back(Cursor);
 	}
 	auto DTransBuffer::RemoveUndoBarrier() -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (CanAccessReplayHistory() && !UndoBarriers.empty()) UndoBarriers.pop_back();
 	}
 	auto DTransBuffer::ClearUndoBarriers() -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (CanAccessReplayHistory() && !UndoBarriers.empty()) UndoBarriers.clear();
 	}
 	auto DTransBuffer::RemapUndoBarriers(size_t First, size_t Count) -> void
@@ -986,18 +938,16 @@ namespace Durin
 	}
 	auto DTransBuffer::SetMemoryBudget(size_t Bytes) -> bool
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (!CanAccessReplayHistory()) return false;
 		MemoryBudget = Bytes;
 		return true;
 	}
 	auto DTransBuffer::ContainsPieObjects() const -> bool
 	{
-		CheckThread();
-		const auto* Recording = GetRecordingTransaction();
-		if (GIsTransacting || AreHistoryWritesBlocked() || (Recording && Recording->IsBusy()))
+		check(IsInGameThread());
+		if (!CanWriteHistory())
 			return true;
-		if (GIsGameThreadIdInitialized) CheckGameThread();
 		return std::ranges::any_of(History, &FTransaction::ContainsPieObjects);
 	}
 
@@ -1025,7 +975,7 @@ namespace Durin
 
 	auto DTransBuffer::BeginDestroy() -> void
 	{
-		CheckThread();
+		check(IsInGameThread());
 		// Editor shutdown can invoke BeginDestroy directly, before the GC sweep.
 		SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
 		Durin::OnObjectsReinstanced().Remove(ReinstancingHandle);
@@ -1043,7 +993,7 @@ namespace Durin
 
 	auto DTransBuffer::GetTransactionDescription(size_t Index) const -> std::string
 	{
-		CheckThread();
+		check(IsInGameThread());
 		const auto* Transaction = GetTransaction(Index);
 		if (!Transaction) return {};
 		const TGuardValue Inspect(bTraversingHistory, true);
@@ -1052,18 +1002,13 @@ namespace Durin
 
 	auto DTransBuffer::GetUndoSize() const -> size_t
 	{
-		CheckThread();
+		check(IsInGameThread());
 		if (History.empty()) return 0;
-		auto* Recording = GetRecordingTransaction();
-		if (bTraversingHistory || (CurrentTransaction && CurrentTransaction->IsBusy())
-			|| (Recording && Recording->IsBusy()))
-			return std::numeric_limits<size_t>::max();
 		const TGuardValue Inspect(bTraversingHistory, true);
 		size_t Total = 0;
 		for (const auto& Transaction : History)
 		{
-			size_t Bytes = 0;
-			if (!Transaction->TryGetOwnedSize(Bytes) || !AddSize(Total, Bytes))
+			if (!AddSize(Total, Transaction->DataSize()))
 				return std::numeric_limits<size_t>::max();
 		}
 		return Total;
@@ -1143,10 +1088,9 @@ namespace Durin
 
 	auto DTransBuffer::OnObjectsReinstanced(const FObjectReplacementMap& Mapping) noexcept -> void
 	{
-		CheckGameThread();
+		check(IsInGameThread());
 		if (Mapping.GetEntries().empty() || History.empty()) return;
 		check(IsHistoryIdle());
-		const TGuardValue Inspect(bTraversingHistory, true);
 		FReinstancingReferenceCollector Collector(Mapping);
 		AddReferencedObjects(Collector);
 	}

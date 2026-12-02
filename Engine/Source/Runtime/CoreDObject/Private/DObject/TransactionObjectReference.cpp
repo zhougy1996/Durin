@@ -160,36 +160,4 @@ namespace Durin
 			if (Object) Collector.AddReferencedObject(Object);
 		}
 	}
-
-	auto FTransactionObjectReferenceSet::Add(FPersistentObjectRef Reference) -> void
-	{
-		if (Reference.IsNull()
-			|| std::ranges::contains(References, Reference)) return;
-		References.push_back(Reference);
-	}
-
-	auto FTransactionObjectReferenceSet::AddReferencedObjects(FReferenceCollector& Collector) -> void
-	{
-		for (auto& Reference : References) Reference.AddReferencedObjects(Collector);
-	}
-	auto FTransactionObjectReferenceSet::AddReferencedObjects(
-		FReferenceCollector& Collector) const -> void
-	{
-		for (const FPersistentObjectRef& Reference : References)
-			Reference.AddReferencedObjects(Collector);
-	}
-
-	auto FTransactionObjectReferenceSet::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{
-		if (References.capacity() > std::numeric_limits<size_t>::max()
-			/ sizeof(FPersistentObjectRef)) return false;
-		OutBytes = References.capacity() * sizeof(FPersistentObjectRef);
-		for (const auto& Ref : References)
-		{
-			if (Ref.GetAllocatedSize() > std::numeric_limits<size_t>::max() - OutBytes) return false;
-			OutBytes += Ref.GetAllocatedSize();
-		}
-		return true;
-	}
-
 }

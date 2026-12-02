@@ -170,7 +170,7 @@ namespace
 			if (!bSupport) { std::as_const(Target).AddReferencedObjects(Collector); return; }
 			Target.AddReferencedObjects(Collector);
 		}
-		auto GetAllocatedSize() const -> size_t override { return sizeof(*this); }
+		auto GetSize() const -> size_t override { return sizeof(*this); }
 	private:
 		Durin::FPersistentObjectRef Target;
 		int32 Before, After;

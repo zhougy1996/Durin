@@ -530,7 +530,7 @@ namespace Durin
 		auto* Recording = GUndo;
 		const bool bCanRecord = Recording && HasAnyObjectFlags(EObjectFlags::Transactional) && CanTransactObject(*this);
 		if (bAlwaysMarkDirty) MarkPackageDirty();
-		if (!bCanRecord || GUndo != Recording || !IsValid(this)) return false;
+		if (!bCanRecord || GUndo != Recording || !IsValid(this) || !Recording->CanSaveObject()) return false;
 		Recording->SaveObject(this);
 		return true;
 	}

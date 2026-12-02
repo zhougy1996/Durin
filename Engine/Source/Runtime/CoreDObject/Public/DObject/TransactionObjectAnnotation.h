@@ -16,6 +16,7 @@ namespace Durin
 	{
 	public:
 		virtual ~ITransactionObjectAnnotation() = default;
+		// Follows the same callback contract as FChange::AddReferencedObjects.
 		virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void = 0;
 		virtual auto GetAllocatedSize() const -> size_t = 0;
 		virtual auto SupportsAdditionalObjectChanges() const -> bool { return false; }

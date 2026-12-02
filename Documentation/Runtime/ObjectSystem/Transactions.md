@@ -9,7 +9,7 @@ Last reviewed: 2026-11-29
 ## Core Boundary
 
 `Misc/ITransaction.h` defines the runtime capture interface published as `GUndo`.
-SaveObject returns void. Modify reports admission to recording. Baseline and final snapshot serialization faults terminate at the failing capture, including during nested edits. ContainsObject queries participation independently.
+`CanSaveObject()` reports whether the recorder currently accepts whole-object captures. `Modify()` checks object eligibility and recorder admission, then calls `SaveObject()`, which returns void. An existing baseline counts as admitted while capture is open. A closed recorder makes `Modify()` return false. Baseline and final snapshot serialization faults terminate at the failing capture, including during nested edits. ContainsObject queries participation independently.
 Core forward-declares object and reflected-property types; it does not include
 CoreDObject or an editor module to define a transaction or custom change.
 The editor owns the active recorder and application history, as described in

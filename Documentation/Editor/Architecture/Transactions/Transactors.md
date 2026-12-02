@@ -131,16 +131,18 @@ direction. Custom commands check expiry again when invoked.
 
 `FTransaction::GetDescription()` reads custom change descriptions on demand
 and joins them in record order, one per line. It returns the transaction title
-when the entry is busy (including a recursive query) or no custom change supplies text.
+when no custom change supplies text.
 Use `GetTransactionDescription(Index)` for buffer-owned history. It returns an
 owned string, or an empty string for an invalid index. The buffer protects the queue
-while callbacks run. Describing an older entry still permits direct recording
-into a different active transaction.
+while callbacks run. Description callbacks provide text without re-entering
+transaction queries or modifying transaction state. Reference collection callbacks
+visit owned references through the collector and keep transaction operations
+outside collection.
 
 IsActive() reports whether this buffer's recording depth is positive. The buffer identifies its recording by matching GUndo to its history tail, including
 during finalization after the nesting depth reaches zero.
-CanTransact() lets callers resume editor work outside capture and guarded history
-operations. Callers own the lifetime of outstanding scopes across suspension.
+CanTransact() checks history write access and active recorder ownership.
+Callers own the lifetime of outstanding scopes across suspension.
 The pre-finalization listener can still open and close nested edits.
 
 Undo and Redo share the same replay admission check: the buffer must be idle,
@@ -149,11 +151,13 @@ selects the history head and completion delegate. Object events use UndoRedo in 
 guard the buffer against reentrant edits and replay. Cleanup publishes the surviving queue, cursor and remapped barriers before
 destroying removed transactions. Destructors can inspect entries by index or ID
 and read the adjacent Undo/Redo contexts. Attempts to change history or replay
-from a destructor are rejected.
+from a destructor are rejected at the buffer. Destructors may inspect the
+surviving history and must leave the retiring transaction alone.
 
-Budget measurement and object replacement can call custom change code.
-A traversal scope prevents recursive scans and history queue mutations until the walk
-finishes. Cancel, replay failure and queue-change delegates protect the history
+Budget measurement can call custom change code. A traversal scope protects the
+history queue until measurement finishes. Object replacement starts with idle
+history, and its collector callbacks follow the reference collection contract.
+Cancel, replay failure and queue-change delegates protect the history
 queue against nested operations. Listeners can still record edits through a
 published recorder. Cancel discards those records along with the enclosing edit.
 Recording-start and pre-finalization
@@ -169,10 +173,7 @@ Throughout replay, `GIsTransacting` prevents new edits, history mutations and
 nested replay, including during expiry checks and Redo suffix removal. Between
 applied entries, queries can inspect availability at the physical cursor.
 While an entry is being applied or its delegates are running, `CurrentTransaction`
-disables both directions. The transaction's
-own busy flag protects record capture, command insertion, finalization, replay
-preparation and application, and inspection callbacks that can access the
-transaction directly through `ITransaction`.
+disables both directions.
 
 Reset cancels the complete active recording and purges history, barriers and per-entry package records without reverting applied edits or clearing package
 dirty flags. Its destructors see an empty queue, cleared barriers and the new reset reason.
@@ -217,10 +218,11 @@ cursor. Play pushes a barrier at the current cursor. At teardown the editor rese
 Record `CaptureAfter()` and transaction `Finalize()` return `void`. Each whole
 record marks itself finalized before capturing its terminal state. A capture
 fault reports the transaction ID, Finalize phase, original record index and cause.
-A second direct Finalize, including one invoked by a Finalized listener, can
-deliver the stored primary delta again in the current operation. Only the first
-capture supplies the terminal annotation.
-Listeners that call Finalize must bound their own recursion.
+After Finalize returns, a subsequent direct call on an idle transaction can
+deliver the stored primary delta again. Only the first capture supplies the
+terminal annotation. Callbacks during final capture and object notification
+must leave transaction operations to the caller, including subsequent Finalize,
+End, Cancel and Reset.
 
 Required capture or synchronous lifecycle faults
 during finalization terminate with the transaction ID, phase and original cause.
@@ -248,18 +250,16 @@ terminal property notification. An explicit `SnapshotObject` also delivers inter
 
 No-op records without annotations or outstanding snapshot differences, canceled recordings and custom-only commands
 produce no serialized object event. A failed record stops further record application. Synchronous notifications already delivered remain observable.
-During initial baseline capture, a serializer or annotation factory can call
-`Modify()` on another object. Each completed capture appends its record, so the
-nested object's record precedes the caller's. Later saves reuse the recorded
-baseline. Capture callbacks must avoid cyclic requests for unfinished baselines.
-Scope changes remain blocked during capture. Snapshot, finalization and replay
-object callbacks cannot append whole-object records. After that traversal, a
-`TransactionFinalized` state listener can call `Modify` before writing a new
-target or append a custom change with `StoreUndo`. During this notification,
-`SnapshotObject` can report incremental edits on the new whole-object record.
-Records finalized before the notification skip snapshots. The first Undo captures
-the whole-object inverse for Redo and reverts commands in reverse record order. By
-`PostTransactionFinalized` the buffer has released the recorder.
+During baseline and snapshot capture, serializers, annotation factories and
+snapshot observers must leave object edits and transaction operations to the
+caller. Call `Modify()` for dependent objects from the editing operation,
+outside capture. Later saves reuse the recorded baseline. Finalization and
+replay close record admission. The last state notification that admits additional records is
+`PreTransactionFinalized`. Finalize closes admission before capturing terminal
+state. During `TransactionFinalized`, listeners can inspect the published recorder.
+`Modify` returns false even for existing records, `SnapshotObject` skips capture,
+and `StoreUndo` rejects the command. By `PostTransactionFinalized` the buffer has
+released the recorder.
 
 For a [mixed snapshot and command](../../../Runtime/ObjectSystem/Transactions.md#participant-ownership),
 Undo reverts the command before loading the snapshot. Redo loads the snapshot
@@ -301,6 +301,9 @@ completion hooks may still be pending. See
 [reflected property editing](../PropertyEditing/ReflectedPropertyEditing.md#object-notification-contract).
 
 The buffer and the Gizmo cancellation provider both call `FTransaction::Apply()`.
+Replay callbacks keep replay and operation changes outside the callback.
+`GIsTransacting` blocks new records and snapshots during both history replay
+and direct Apply on an active recording.
 The buffer owns the operation ID and skips expired entries before publishing
 `UndoRedoStarted`. Apply uses the entry's own direction, starting with Undo.
 It exchanges package dirty checkpoints, finalizes any unfinished records and
@@ -371,17 +374,19 @@ register saves or document activation with the transactor.
 
 ## Bounds And Accounting
 
-The default soft budget is 64 MiB of owned native history data. This covers
-records, payloads, reference tables, metadata and reported custom allocations.
-The transitive object graph is excluded. `GetUndoSize()` measures the visible
-queue in order. While measuring an older entry, a size callback may record into the
-active tail. The same scan includes those records when it reaches the tail. Each
-entry rejects recursive measurement and record appends while its size is being
-measured. An empty queue reports zero. Arithmetic overflow or a busy
-nonempty queue reports `SIZE_MAX`.
+The default soft budget is 64 MiB of transaction payload. `FTransaction::DataSize()`
+sums the primary serialized byte buffer of each whole-object record and the
+`FChange::GetSize()` result of each command. The secondary copy, incremental
+snapshots, reference tables, annotations and container overhead are outside this
+budget. `GetUndoSize()` measures the visible queue in order. Size callbacks
+report a stable size during preflight and keep recursive
+queries, recording and history mutations outside the callback. An empty queue
+reports zero. Arithmetic overflow reports `SIZE_MAX`.
 
 Outermost Begin preflights the soft budget when the cursor is at the end of history.
-It counts the oldest entries to evict so the retained suffix of undoable history fits strictly below the budget. A zero budget sets aside all old entries. A Redo suffix takes precedence over budget eviction. Only the
+It measures the queue, then remeasures and subtracts entries starting at the
+oldest until the retained suffix fits strictly below the budget. A zero budget
+sets aside all old entries. A Redo suffix takes precedence over budget eviction. Only the
 positive-budget preflight measures bytes. Overflow or a throwing size callback
 rejects Begin before recording starts. End and replay do not measure history.
 

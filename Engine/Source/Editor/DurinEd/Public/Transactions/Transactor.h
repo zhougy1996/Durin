@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DurinEdAPI.h"
+#include "Containers/IndirectArray.h"
 #include "Delegates/Delegate.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
@@ -70,7 +71,6 @@ namespace Durin
 				const ITransactionObjectAnnotation* SnapshotAnnotation, std::span<const FName> SnapshotChanges) const
 				-> FTransactionCaptureResult;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 			auto GetTarget() const -> const FPersistentObjectRef& { return Target; }
 
@@ -83,7 +83,6 @@ namespace Durin
 				FDiffableObject Observation;
 				std::shared_ptr<ITransactionObjectAnnotation> Annotation;
 				auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-				auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 				auto GetAnnotation() const -> const std::shared_ptr<ITransactionObjectAnnotation>& { return Annotation; }
 				auto HasSameSchema(const FSerializedObject& Other) const -> bool
 				{ return Observation.ObjectInfo.Class == Other.Observation.ObjectInfo.Class
@@ -115,7 +114,6 @@ namespace Durin
 			auto ContainsPieObject() const -> bool;
 			DURINED_API auto Apply(bool bBefore) -> void;
 			DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-			DURINED_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
 			DURINED_API auto GetTarget() const -> const FPersistentObjectRef&;
 
 		private:
@@ -144,15 +142,15 @@ namespace Durin
 		DURINED_API auto ContainsPieObjects() const -> bool override;
 		auto GetRecordCount() const -> size_t { return Records.size(); }
 		DURINED_API auto IsTransient() const -> bool override;
+		auto CanSaveObject() const -> bool override { return !GIsTransacting && !bFinalized; }
 		DURINED_API auto SaveObject(DObject* Object) -> void override;
 		DURINED_API auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void override;
 		DURINED_API auto ContainsObject(const DObject* Object) const -> bool override;
 		DURINED_API auto Finalize() -> void override;
-		auto IsBusy() const -> bool { return Activity != EActivity::Idle; }
 		DURINED_API auto HasExpired() const noexcept -> bool;
 		DURINED_API auto Apply() -> void override;
 		DURINED_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
-		DURINED_API auto TryGetOwnedSize(size_t& OutBytes) const -> bool;
+		DURINED_API auto DataSize() const -> size_t;
 		DURINED_API auto GetDescription() const -> std::string;
 		DURINED_API auto GetAffectedPackages() const -> std::vector<DPackage*>;
 		DURINED_API auto GetTransactionObjects() const -> std::vector<DObject*>;
@@ -169,9 +167,6 @@ namespace Durin
 			std::vector<FName> SnapshotChanges;
 		};
 		auto NotifyRecords(std::vector<FChangedObject>& ChangedObjects, ETransactionObjectEventType Type) -> void;
-		enum class EActivity : uint8 { Idle, CapturingObject, Busy };
-		auto CanAppendRecord() const -> bool;
-		mutable EActivity Activity = EActivity::Idle;
 		bool bFinalized = false;
 		bool bNotifyingPreFinalize = false;
 		friend struct FTransBufferTestAccess;
@@ -180,13 +175,13 @@ namespace Durin
 		static auto IndexRecord(FObjectIndex& Index, const FObjectRecord& Record, size_t Position) -> void;
 		auto SavePackage(DPackage* Package) -> void;
 		auto PreparePackageRecords() -> void;
-		auto AppendRecord(FObjectRecord&& Record) -> void;
+		auto IndexAppendedRecord(const FObjectRecord& Record, DPackage* Package = nullptr) -> void;
 		FObjectIndex ObjectRecordsMap;
 		FTransactionId Id = 0;
 		FTransactionContext Context;
 		FPersistentObjectRef PrimaryObject;
 		uint64 OperationId = 0;
-		std::vector<FObjectRecord> Records;
+		TIndirectArray<FObjectRecord> Records;
 		std::vector<FTransactionPackageRecord> PackageRecords;
 	};
 
@@ -272,9 +267,7 @@ namespace Durin
 		DURINED_API auto Reset(std::string_view Reason = {}) -> void override;
 		auto CanTransact() const -> bool override
 		{
-			const auto* Recording = GetRecordingTransaction();
-			return CanWriteHistory()
-				&& (!GUndo || (IsActive() && Recording && !Recording->IsBusy()));
+			return CanWriteHistory() && (!GUndo || (IsActive() && GetRecordingTransaction()));
 		}
 		DURINED_API auto SetPrimaryUndoObject(DObject* Object) -> void override;
 		DURINED_API auto CanUndo(std::string* Reason = nullptr) const -> bool override;
@@ -323,7 +316,6 @@ namespace Durin
 		auto CanInspectReplayHistory() const -> bool
 		{ return !CurrentTransaction && !GUndo && !IsActive() && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed); }
 		auto ReleaseRecording() -> void;
-		auto CheckThread() const -> void;
 		auto RestorePreviousHistory() -> void;
 		auto ClearHistory(std::string Reason) -> void;
 		auto ReleaseAllHistory() -> void;

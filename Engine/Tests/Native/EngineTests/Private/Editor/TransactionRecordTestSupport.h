@@ -266,7 +266,6 @@ namespace Durin::Tests::ObjectState
 		}
 		auto Serialize(Durin::FArchive& Archive) -> void override
 		{
-			if (OnTransactionSave && Archive.IsSaving() && Archive.IsTransacting()) OnTransactionSave();
 			if (bFailSave && Archive.IsSaving() && Archive.IsTransacting()) { Archive.SetError("Injected capture failure."); return; }
 			if (CaptureTrace && Archive.IsSaving() && Archive.IsTransacting()) CaptureTrace->push_back("serialize");
 			DObject::Serialize(Archive);
@@ -288,7 +287,6 @@ namespace Durin::Tests::ObjectState
 		int32 NativeValue = 0;
 		int32 SerializationSaves = 0;
 		int32 SerializationLoads = 0;
-		std::function<void()> OnTransactionSave;
 		bool bFailSave = false;
 		bool bFailLoadOnce = false;
 		bool bThrowLoadOnce = false;
@@ -452,7 +450,7 @@ namespace Durin::Tests::ObjectState
 			if (Object) Collector.AddReferencedObject(Object);
 			if (Object != Reference.Get()) Reference = Object;
 		}
-		auto GetAllocatedSize() const -> size_t override
+		auto GetSize() const -> size_t override
 		{
 			return bOverflowed ? std::numeric_limits<size_t>::max() : Payload.capacity();
 		}
@@ -508,7 +506,6 @@ namespace Durin::Tests::ObjectState
 			for (Durin::DObject* Object : {static_cast<Durin::DObject*>(Owner), Child, HistoryOuter})
 				Collector.AddReferencedObject(Object);
 		}
-		auto GetAllocatedSize() const -> size_t override { return 0; }
 
 	private:
 		DTransactionRecordParticipant* Owner;
