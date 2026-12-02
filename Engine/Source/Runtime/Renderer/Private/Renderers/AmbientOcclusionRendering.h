@@ -36,28 +36,23 @@ namespace Durin
 			-> const FRDGParametersMetadata*;
 	};
 
-	// Half-resolution AO requires both reconstruction targets or neither.
-	struct FAmbientOcclusionHalfResolutionTextures final
+	struct FAmbientOcclusionLightingTextures;
+	struct FAmbientOcclusionLightingParameters final
 	{
-		FRDGTextureHandle Selector;
-		FRDGTextureHandle Resolved;
-	};
+		std::optional<FRDGTextureParameter> Filtered;
+		std::optional<FRDGTextureParameter> RawDiagnostic;
+		std::optional<FRDGTextureParameter> Resolved;
+		std::optional<FRDGTextureParameter> Selector;
 
-	// Every requested AO route has Raw/Scratch; reconstruction is one optional set.
-	struct FAmbientOcclusionTextureHandles final
-	{
-		FRDGTextureHandle Raw;
-		FRDGTextureHandle Scratch;
-		std::optional<FAmbientOcclusionHalfResolutionTextures> HalfResolution;
+		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+		auto Resolve(const FRDGParameterResolver& Resolver, const FGroundTruthAmbientOcclusionPassResult& Result,
+			FRHITexture* White) const -> FAmbientOcclusionLightingTextures;
 	};
 
 	struct FAmbientOcclusionGraphOutput final
 	{
-		// Absence means the feature was not requested; no producer pass exists.
 		std::optional<TRDGValueHandle<FGroundTruthAmbientOcclusionPassResult>> Completion;
-		std::optional<FAmbientOcclusionTextureHandles> Textures;
-		EGroundTruthAmbientOcclusionQuality Quality =
-			EGroundTruthAmbientOcclusionQuality::FullResolution;
+		FAmbientOcclusionLightingParameters Lighting;
 	};
 
 	struct FAmbientOcclusionFeatureInputs final

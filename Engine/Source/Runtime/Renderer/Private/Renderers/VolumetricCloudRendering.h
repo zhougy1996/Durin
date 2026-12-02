@@ -98,8 +98,7 @@ namespace Durin
 		std::optional<FRDGTextureParameter> CloudBaseDensity;
 		std::optional<FRDGTextureParameter> CloudDetailDensity;
 		std::optional<FRDGTextureParameter> CloudWeather;
-		std::optional<FRDGTextureParameter> CloudShadowFragment;
-		std::optional<FRDGTextureParameter> CloudShadowCompute;
+		std::optional<FRDGTextureParameter> CloudShadowVisibility;
 		std::optional<FRDGTextureParameter> CloudFragment;
 		std::optional<FRDGTextureParameter> CloudCompute;
 		std::optional<FRDGManagedTextureParameter> CloudCompositeOutput;
@@ -124,8 +123,7 @@ namespace Durin
 	{
 		// Absence means the feature was not requested; no producer pass exists.
 		std::optional<TRDGValueHandle<FVolumetricCloudShadowPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Fragment;
-		std::optional<FRDGTextureHandle> Compute;
+		std::optional<FRDGTextureHandle> Visibility;
 	};
 
 	struct FCloudSpatialGraphOutput final

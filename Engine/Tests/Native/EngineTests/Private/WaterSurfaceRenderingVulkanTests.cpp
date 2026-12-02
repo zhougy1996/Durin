@@ -470,6 +470,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		EXPECT_FALSE(std::ranges::any_of(NoWater.Graph.Passes, [](const auto& Pass) { return Pass.Name.starts_with("Water."); }));
 		const auto Pass = [&](std::string_view Name) { return std::ranges::find(Front.Graph.Passes, Name, &FRDGPassCapture::Name); };
 		ASSERT_NE(Pass("Water.Snapshot"), Front.Graph.Passes.end());
+		EXPECT_EQ(std::ranges::find(Front.Graph.Resources, "Water.SnapshotResult", &FRDGResourceCapture::Name), Front.Graph.Resources.end());
 		ASSERT_NE(Pass("Water.NearestDepth"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Water.Shading"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Scene.Color"), Front.Graph.Passes.end());

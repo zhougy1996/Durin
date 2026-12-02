@@ -109,15 +109,14 @@ namespace Durin
 		if (!Inputs.Feature.bEnabled) return {};
 		const auto PreparedContactRoute = Inputs.Feature.Decision;
 		const auto [Width, Height] = Inputs.Extent;
-		std::optional<FRDGTextureHandle> ContactShadowVisibilityFragment;
-		std::optional<FRDGTextureHandle> ContactShadowVisibilityCompute;
+		std::optional<FRDGTextureHandle> Visibility;
 		const auto ContactShadowVisibilityCompletion = Graph.CreateValue<
 			FContactShadowVisibilityPassResult>(
 				"Scene.ContactShadowVisibilityValue",
 				"contact-shadow-visibility-result");
 		if (PreparedContactRoute.Route
 			== FContactShadowVisibilityRenderer::ERoute::Fragment)
-			ContactShadowVisibilityFragment = Graph.CreateTexture(
+			Visibility = Graph.CreateTexture(
 				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
 					"DirectionalContactVisibility", Width, Height,
 					EPixelFormat::R8_UNORM)
@@ -130,7 +129,7 @@ namespace Durin
 				"Scene.ContactShadowVisibility.Fragment");
 		if (PreparedContactRoute.Route
 			== FContactShadowVisibilityRenderer::ERoute::Compute)
-			ContactShadowVisibilityCompute = Graph.CreateTexture(
+			Visibility = Graph.CreateTexture(
 				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
 					"DirectionalContactShadowVisibilityCompute", Width, Height,
 					EPixelFormat::R8_UNORM)
@@ -203,9 +202,9 @@ namespace Durin
 			auto Parameters = Graph.AllocParameters<
 				FContactShadowComputePassParameters>();
 			FillCommonParameters(Parameters.Get());
-			if (ContactShadowVisibilityCompute)
+			if (Visibility)
 				Parameters->ContactVisibilityOutput = FRDGTextureParameter{
-					*ContactShadowVisibilityCompute,
+					*Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}};
 			const auto Pass = Graph.AddPass(ContactShadowVisibilityPassName,
 				ERDGPassType::Compute, std::move(Parameters), Execute);
@@ -216,16 +215,15 @@ namespace Durin
 			auto Parameters = Graph.AllocParameters<
 				FContactShadowGraphicsPassParameters>();
 			FillCommonParameters(Parameters.Get());
-			if (ContactShadowVisibilityFragment)
+			if (Visibility)
 				Parameters->Output = FRDGColorAttachmentParameter{
-					*ContactShadowVisibilityFragment,
+					*Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}};
 			(void)Graph.AddPass(ContactShadowVisibilityPassName, ERDGPassType::Graphics,
 				std::move(Parameters), Execute);
 		}
 		return {.Completion = ContactShadowVisibilityCompletion,
-			.Fragment = ContactShadowVisibilityFragment,
-			.Compute = ContactShadowVisibilityCompute};
+			.Visibility = Visibility};
 	}
 
 	namespace
@@ -282,10 +280,6 @@ namespace Durin
 				Telemetry.View.ContactShadow.ContactShadowActiveBytes =
 					FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height);
 				PassResult.Status = EScenePassStatus::Complete;
-				PassResult.Route = ContactResult.Route
-					== FContactShadowVisibilityRenderer::ERoute::Compute
-					? EContactShadowVisibilityPassRoute::Compute
-					: EContactShadowVisibilityPassRoute::Fragment;
 				PassResult.bDebug =
 					RenderView.Settings.DirectionalShadow.bShowContactDebug;
 				++Telemetry.View.ContactShadow.ContactShadowEnabledViews;

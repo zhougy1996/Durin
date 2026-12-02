@@ -51,8 +51,7 @@ namespace Durin
 	{
 		// Absence means the feature was not requested; no producer pass exists.
 		std::optional<TRDGValueHandle<FContactShadowVisibilityPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Fragment;
-		std::optional<FRDGTextureHandle> Compute;
+		std::optional<FRDGTextureHandle> Visibility;
 	};
 
 	struct FContactShadowFeatureInputs final

@@ -403,6 +403,16 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 			const auto ShadowArray = Import("ShadowArray");
 			const auto Cube = Import("CubeFallback");
 			const auto Black = Import("Black");
+			auto& AO = Parameters->Resources.AmbientOcclusion;
+			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+			Parameters->Resources.ContactVisibility = {Import("ContactVisibility"), ColorRange};
+			AO.Filtered = {Import("FilteredAO"), ColorRange};
+			AO.RawDiagnostic = {Import("RawDiagnosticAO"), ColorRange};
+			if (bOptionalProducers)
+			{
+				AO.Selector = {Import("AOSelector"), ColorRange};
+				AO.Resolved = {Import("ResolvedAO"), ColorRange};
+			}
 			Parameters->Resources.DefaultWhite = {White, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 			Parameters->Resources.DefaultShadowArray = {ShadowArray, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 			Parameters->Resources.EnvironmentIrradiance = {Cube, {ERHITextureAspect::Color, 0, 1, 0, 1}};
@@ -462,9 +472,34 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 					EXPECT_EQ(Physical->DirectionalShadowTexture, Textures[6].GetReference());
 					EXPECT_EQ(Physical->ContactVisibility, Textures[5].GetReference());
 					EXPECT_EQ(Physical->VolumetricCloudVisibility, Physical->ContactVisibility);
-					EXPECT_EQ(Physical->GroundTruthAmbientOcclusionResolved, Physical->ContactVisibility);
-					EXPECT_FALSE(Physical->bGroundTruthAmbientOcclusionEnabled);
+					EXPECT_EQ(Physical->AmbientOcclusion.Resolved, Physical->ContactVisibility);
+					EXPECT_FALSE(Physical->AmbientOcclusion.bEnabled);
+					EXPECT_EQ(Physical->AmbientOcclusion.Raw, Physical->ContactVisibility);
+					EXPECT_EQ(Physical->AmbientOcclusion.Filtered, Physical->ContactVisibility);
+					EXPECT_EQ(Physical->AmbientOcclusion.Selector, Physical->ContactVisibility);
+					for (bool bRawDiagnosticRendered : {false, true})
+					{
+						auto SuccessfulAO = Outcomes;
+						SuccessfulAO.AmbientOcclusion.Status = EScenePassStatus::Complete;
+						SuccessfulAO.AmbientOcclusion.bRawDiagnosticUsesScratch = bRawDiagnosticRendered;
+						const auto WithAO = ResolveDeferredLightingResources(Resolver, Pass.Resources, SuccessfulAO, Policy, View, Options, {});
+						ASSERT_TRUE(WithAO);
+						const auto& Sampled = WithAO->AmbientOcclusion;
+						EXPECT_TRUE(Sampled.bEnabled);
+						EXPECT_EQ(Sampled.bHalfResolution, bOptionalProducers);
+						EXPECT_EQ(Sampled.Filtered, Resolver.GetTexture(Pass.Resources.AmbientOcclusion.Filtered));
+						EXPECT_EQ(Sampled.Raw, bRawDiagnosticRendered ? Resolver.GetTexture(Pass.Resources.AmbientOcclusion.RawDiagnostic) : Sampled.Filtered);
+						EXPECT_EQ(Sampled.Resolved, bOptionalProducers ? Resolver.GetTexture(Pass.Resources.AmbientOcclusion.Resolved) : Sampled.Filtered);
+						EXPECT_EQ(Sampled.Selector, bOptionalProducers ? Resolver.GetTexture(Pass.Resources.AmbientOcclusion.Selector) : Physical->ContactVisibility);
+					}
 					EXPECT_FALSE(Physical->bContactVisibilityEnabled);
+					auto VisibleContact = Outcomes;
+					VisibleContact.ContactShadow = {.Status = EScenePassStatus::Complete, .bDebug = true};
+					const auto WithContact = ResolveDeferredLightingResources(Resolver, Pass.Resources, VisibleContact, Policy, View, Options, {});
+					ASSERT_TRUE(WithContact);
+					EXPECT_EQ(WithContact->ContactVisibility, Resolver.GetTexture(Pass.Resources.ContactVisibility));
+					EXPECT_TRUE(WithContact->bContactVisibilityEnabled);
+					EXPECT_TRUE(WithContact->bContactVisibilityDebug);
 					EXPECT_FALSE(Physical->bVolumetricCloudVisibilityEnabled);
 					auto FailedGBuffer = Outcomes;
 					FailedGBuffer.GBuffer.Status = EScenePassStatus::Failed;
@@ -3421,7 +3456,7 @@ namespace Durin
 			ASSERT_TRUE(Submission.Render(Graph, Commands));
 			EXPECT_FALSE(Graph.HasCompiledPlan());
 			EXPECT_EQ(RHI.Creates, 0u);
-			EXPECT_TRUE(Submission.GetCompletion(0).IsValid());
+			EXPECT_TRUE(Submission.GetOutputReady().IsValid());
 			const auto Consumer = FRDGBuilderTestAccessor::AddPass(Graph, "Caller.ReadScene", ERDGPassType::Graphics);
 			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, Submission.GetOutputTexture(),
 				{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead);
@@ -3433,6 +3468,8 @@ namespace Durin
 			ASSERT_TRUE(Graph.HasCompiledPlan());
 			EXPECT_EQ(Graph.GetPasses().back().Name, "Caller.ReadScene");
 			const auto Capture = Graph.Capture();
+			EXPECT_EQ(std::ranges::find(Capture.Passes, SceneColorPassName, &FRDGPassCapture::Name), Capture.Passes.end());
+			EXPECT_EQ(std::ranges::find(Capture.Resources, "Scene.ColorValue", &FRDGResourceCapture::Name), Capture.Resources.end());
 			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 				return Resource.Name == "Scene.ProductionDeferredParameters";
 			}));

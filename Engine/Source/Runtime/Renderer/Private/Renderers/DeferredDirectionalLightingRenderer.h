@@ -13,6 +13,16 @@ namespace Durin
 	class FRHICommandListImmediate;
 	struct FSceneView;
 
+	struct FAmbientOcclusionLightingTextures
+	{
+		FRHITexture* Raw = nullptr;
+		FRHITexture* Filtered = nullptr;
+		FRHITexture* Resolved = nullptr;
+		FRHITexture* Selector = nullptr;
+		bool bEnabled = false;
+		bool bHalfResolution = false;
+	};
+
 	// Records isolated directional lighting into a caller-provided target and
 	// owns the typed full-screen payload.
 	class RENDERER_API FDeferredDirectionalLightingRenderer final
@@ -58,10 +68,7 @@ namespace Durin
 			FRHISampler* EnvironmentSampler = nullptr;
 			FRHITexture* DirectionalShadowTexture = nullptr;
 			FRHISampler* DirectionalShadowSampler = nullptr;
-			FRHITexture* GroundTruthAmbientOcclusionRaw = nullptr;
-			FRHITexture* GroundTruthAmbientOcclusionFiltered = nullptr;
-			FRHITexture* GroundTruthAmbientOcclusionResolved = nullptr;
-			FRHITexture* GroundTruthAmbientOcclusionSelector = nullptr;
+			FAmbientOcclusionLightingTextures AmbientOcclusion;
 			FRHITexture* ContactVisibility = nullptr;
 			FRHITexture* VolumetricCloudVisibility = nullptr;
 			FRHIUniformBufferRange Lighting;
@@ -69,8 +76,6 @@ namespace Durin
 			const FSceneView* View = nullptr;
 			uint32 DiagnosticMode = 0;
 			uint32 GroundTruthAmbientOcclusionDebugMode = 0;
-			bool bGroundTruthAmbientOcclusionEnabled = false;
-			bool bGroundTruthAmbientOcclusionHalfResolution = false;
 			bool bContactVisibilityEnabled = false;
 			bool bContactVisibilityDebug = false;
 			bool bVolumetricCloudVisibilityEnabled = false;

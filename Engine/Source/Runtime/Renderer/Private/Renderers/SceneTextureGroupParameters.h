@@ -2,10 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/SceneEnvironment.h"
-#include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 
 namespace Durin::SceneTextureGroups
 {
@@ -109,33 +107,4 @@ namespace Durin::SceneTextureGroups
 		return ResolveGBuffer(Resolver, Parameters[0], Parameters[1], Parameters[2]);
 	}
 
-	// Raw/Scratch are required together; the reconstruction pair is optional together.
-	template<typename Wrapper>
-	auto FillAmbientOcclusion(const FAmbientOcclusionTextureHandles& Textures, std::array<std::optional<Wrapper>, 4>& Parameters) -> void
-	{
-		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Parameters = {};
-		Parameters[0] = Wrapper{Textures.Raw, Range};
-		Parameters[1] = Wrapper{Textures.Scratch, Range};
-		if (Textures.HalfResolution)
-		{
-			Parameters[2] = Wrapper{Textures.HalfResolution->Selector, Range};
-			Parameters[3] = Wrapper{Textures.HalfResolution->Resolved, Range};
-		}
-	}
-
-	template<typename Wrapper>
-	auto ResolveAmbientOcclusion(const FRDGParameterResolver& Resolver, const std::array<std::optional<Wrapper>, 4>& Parameters, EGroundTruthAmbientOcclusionQuality Quality)
-		-> FGroundTruthAmbientOcclusionRenderer::FTargets
-	{
-		return {.Raw = ResolveTexture(Resolver, Parameters[0]), .Scratch = ResolveTexture(Resolver, Parameters[1]), .Selector = ResolveTexture(Resolver, Parameters[2]), .Resolved = ResolveTexture(Resolver, Parameters[3]), .Quality = Quality};
-	}
-
-	template<typename Wrapper>
-	auto ResolveOptionalAmbientOcclusion(const FRDGParameterResolver& Resolver, const std::array<std::optional<Wrapper>, 4>& Parameters, EGroundTruthAmbientOcclusionQuality Quality)
-		-> std::optional<FGroundTruthAmbientOcclusionRenderer::FTargets>
-	{
-		if (!Parameters[0]) return std::nullopt;
-		return ResolveAmbientOcclusion(Resolver, Parameters, Quality);
-	}
 } // namespace Durin::SceneTextureGroups

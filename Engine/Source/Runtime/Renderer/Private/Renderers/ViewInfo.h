@@ -76,7 +76,6 @@ namespace Durin
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;
 		FDeferredLightingGraphOutput DeferredOutput;
-		std::optional<TRDGValueHandle<FPostProcessPassResult>> Completion;
 	};
 
 } // namespace Durin

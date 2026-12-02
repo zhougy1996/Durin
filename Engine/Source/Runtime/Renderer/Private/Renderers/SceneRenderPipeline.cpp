@@ -171,7 +171,7 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics, std::string_view Scope) -> ERenderViewResult
+	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics, std::string_view Scope) -> void
 	{
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		// Report the compiled assignment, independently of the async request bit.
@@ -192,15 +192,12 @@ namespace Durin
 							else ++Telemetry.View.GBuffer.GPUCullingScheduledGraphicsQueueViews;
 						}
 		}
-		const auto Result = Graph.ReadValueAfterExecute(ViewInfo.Completion.value()).Result;
-		if (Result == ERenderViewResult::Success)
-		{
-			FSceneTelemetryPublication(Telemetry, OutStatistics).Commit();
-			if (OutStatistics && !Scope.empty())
-				for (const auto& Pass : Graph.GetPasses())
-					if (Pass.Name.starts_with(Scope)) OutStatistics->Summary.DrawCalls += Pass.RecordedDraws;
-		}
-		return Result;
+		ReduceStaticMeshTelemetry(ViewInfo.Logical.PreparedView->Receiver.StaticMeshes,
+			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Telemetry.View);
+		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit();
+		if (OutStatistics && !Scope.empty())
+			for (const auto& Pass : Graph.GetPasses())
+				if (Pass.Name.starts_with(Scope)) OutStatistics->Summary.DrawCalls += Pass.RecordedDraws;
 	}
 
 	auto FSceneRenderer::InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
@@ -318,21 +315,20 @@ namespace Durin
 
 	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void
 	{
+		Result.Result = Graph.ReadValueAfterExecute(OutputReady).Result;
+		if (Result.Result != ERenderViewResult::Success)
+		{
+			Result.PerViewStatistics.clear();
+			return;
+		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			const auto Scope = Views[Index].Logical.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
-			const auto Outcome = FinishSubmission(Views[Index], Graph,
+			FinishSubmission(Views[Index], Graph,
 				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
-			if (Outcome != ERenderViewResult::Success)
-			{
-				Result.Result = Outcome;
-				Result.PerViewStatistics.clear();
-				return;
-			}
 		}
 		if (!Result.PerViewStatistics.empty() && Views.size() == 1)
 			Result.PerViewStatistics.front().Summary.DrawCalls = RecordedDraws;
-		Result.Result = ERenderViewResult::Success;
 	}
 
 	auto FSceneRenderer::PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, FViewResourcePreparation& Demand) -> ERenderViewResult

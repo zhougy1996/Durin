@@ -1,5 +1,6 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "RDG/RDG.h"
+#include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/SceneTextureGroupParameters.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
@@ -14,6 +15,33 @@
 
 namespace Durin
 {
+	auto FAmbientOcclusionLightingParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	{
+		using P = FAmbientOcclusionLightingParameters;
+		static const std::array Members{
+			MakeRDGTextureReadMetadata<P, decltype(P::Filtered)>("Filtered", offsetof(P, Filtered)),
+			MakeRDGTextureReadMetadata<P, decltype(P::RawDiagnostic)>("RawDiagnostic", offsetof(P, RawDiagnostic)),
+			MakeRDGTextureReadMetadata<P, decltype(P::Resolved)>("Resolved", offsetof(P, Resolved)),
+			MakeRDGTextureReadMetadata<P, decltype(P::Selector)>("Selector", offsetof(P, Selector))};
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FAmbientOcclusionLightingParameters", Members);
+		return &Metadata;
+	}
+
+	auto FAmbientOcclusionLightingParameters::Resolve(const FRDGParameterResolver& Resolver,
+		const FGroundTruthAmbientOcclusionPassResult& Result, FRHITexture* White) const -> FAmbientOcclusionLightingTextures
+	{
+		if (!Result.IsComplete() || !Filtered) return {White, White, White, White};
+		auto* FilteredTexture = Resolver.GetTexture(Filtered);
+		return {
+			.Raw = Result.bRawDiagnosticUsesScratch ? Resolver.GetTexture(RawDiagnostic) : FilteredTexture,
+			.Filtered = FilteredTexture,
+			.Resolved = Resolved ? Resolver.GetTexture(Resolved) : FilteredTexture,
+			.Selector = Selector ? Resolver.GetTexture(Selector) : White,
+			.bEnabled = true,
+			.bHalfResolution = Resolved.has_value()
+		};
+	}
+
 	auto FAmbientOcclusionPassResources::GetRDGParametersMetadata()
 		-> const FRDGParametersMetadata*
 	{
@@ -102,14 +130,26 @@ namespace Durin
 		};
 		const auto AmbientOcclusionCompletion = Graph.CreateValue<FGroundTruthAmbientOcclusionPassResult>(
 			"Scene.AmbientOcclusionValue", "ambient-occlusion-result");
-		FAmbientOcclusionTextureHandles Textures{
-			.Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.0f),
-			.Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.0f)};
-		if (bHalfResolution)
-			Textures.HalfResolution = FAmbientOcclusionHalfResolutionTextures{
-				.Selector = CreateTarget("Scene.AmbientOcclusion.Selector", NativeWidth, NativeHeight, 0.0f),
-				.Resolved = CreateTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.0f)};
+		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.0f);
+		const auto Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.0f);
 		auto Parameters = Graph.AllocParameters<FAmbientOcclusionPassParameters>();
+		auto& Targets = Parameters->Resources.AmbientOcclusionManaged;
+		Targets[0] = {Raw, Range};
+		Targets[1] = {Scratch, Range};
+		FAmbientOcclusionLightingParameters Lighting;
+		Lighting.Filtered = {Raw, Range};
+		if (Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Raw)
+			Lighting.RawDiagnostic = {Scratch, Range};
+		if (bHalfResolution)
+		{
+			const auto Selector = CreateTarget("Scene.AmbientOcclusion.Selector", NativeWidth, NativeHeight, 0.0f);
+			const auto Resolved = CreateTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.0f);
+			Targets[2] = {Selector, Range};
+			Targets[3] = {Resolved, Range};
+			Lighting.Selector = {Selector, Range};
+			Lighting.Resolved = {Resolved, Range};
+		}
 		Parameters->GBufferCompletion = {.Value = *Inputs.GBuffer.Completion};
 		Parameters->Completion = {.Value = AmbientOcclusionCompletion};
 		if (Inputs.GBuffer.Textures)
@@ -119,8 +159,6 @@ namespace Durin
 			Parameters->Resources.SceneDepth = {Inputs.GBuffer.Depth,
 				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		}
-		SceneTextureGroups::FillAmbientOcclusion(Textures,
-			Parameters->Resources.AmbientOcclusionManaged);
 		(void)Graph.AddPass(AmbientOcclusionPassName, ERDGPassType::Graphics, std::move(Parameters),
 			[Allocator, Renderer, Telemetry, RecordView = &RecordView, Quality,
 				&Options, Width, Height](
@@ -131,8 +169,13 @@ namespace Durin
 					Resolver, PassParameters.Resources.GBuffer);
 				FRHITexture* SceneDepth = GBufferTargets
 					? Resolver.GetTexture(PassParameters.Resources.SceneDepth) : nullptr;
-				const auto AmbientOcclusionTargets = SceneTextureGroups::ResolveAmbientOcclusion(
-					Resolver, PassParameters.Resources.AmbientOcclusionManaged, Quality);
+				const auto& Managed = PassParameters.Resources.AmbientOcclusionManaged;
+				const FGroundTruthAmbientOcclusionRenderer::FTargets AmbientOcclusionTargets{
+					.Raw = SceneTextureGroups::ResolveTexture(Resolver, Managed[0]),
+					.Scratch = SceneTextureGroups::ResolveTexture(Resolver, Managed[1]),
+					.Selector = SceneTextureGroups::ResolveTexture(Resolver, Managed[2]),
+					.Resolved = SceneTextureGroups::ResolveTexture(Resolver, Managed[3]),
+					.Quality = Quality};
 				Resolver.WriteValue(PassParameters.Completion) =
 					RecordGroundTruthAmbientOcclusion(
 						Commands, *RecordView,
@@ -143,8 +186,7 @@ namespace Durin
 						*Allocator, *Renderer, *Telemetry);
 			});
 		return {.Completion = AmbientOcclusionCompletion,
-			.Textures = Textures,
-			.Quality = Quality};
+			.Lighting = Lighting};
 	}
 
 	namespace
@@ -264,9 +306,6 @@ namespace Durin
 							bRawDiagnosticRendered;
 					}
 					Result.Status = EScenePassStatus::Complete;
-					Result.bHalfResolution =
-						AmbientOcclusionTargets.Quality
-						== EGroundTruthAmbientOcclusionQuality::HalfResolution;
 					++Telemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews;
 					if (AmbientOcclusionTargets.Quality
 						== EGroundTruthAmbientOcclusionQuality::HalfResolution)

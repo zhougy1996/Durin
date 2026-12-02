@@ -53,9 +53,7 @@ namespace Durin
 			FSceneRenderTelemetry& Telemetry;
 			FResolvedSceneResources& ResolvedSceneResources;
 
-			auto RenderSceneTranslucency_RenderThread(
-				FRHICommandListImmediate&, const FSceneGeometryRecordInputs&, const FSceneColorPassResult&
-			) -> FSceneColorPassResult;
+			auto RenderSceneTranslucency_RenderThread(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&) -> void;
 		};
 	} // namespace
 
@@ -63,54 +61,44 @@ namespace Durin
 		FRDGBuilder& Graph, const FSceneColorFeatureInputs& Inputs
 	) -> FSceneColorGraphOutput
 	{
+		if (!Inputs.bDeferredSceneColor) return Inputs.BaseScene;
 		FSceneColorRecorder Recorder{Inputs.StaticMeshes, Inputs.Telemetry, Inputs.Resolved};
 		const auto RecordInputs = Inputs.Record;
 		const auto Failure = Inputs.Failure;
-		const bool bRequiresDeferredOpaque =
-			Inputs.bDeferredSceneColor;
 		const auto SceneColorCompletion = Graph.CreateValue<FSceneColorPassResult>(
 			"Scene.ColorValue", "scene-color-result"
 		);
 		auto Parameters = Graph.AllocParameters<FSceneColorPassParameters>();
-		if (bRequiresDeferredOpaque) Parameters->Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
-		if (bRequiresDeferredOpaque) Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
+		Parameters->Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
+		Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
 		Parameters->BaseScene = {.Value = Inputs.BaseScene.Completion};
 		Parameters->Completion = {.Value = SceneColorCompletion};
-		if (bRequiresDeferredOpaque)
-		{
-			Parameters->Resources.SceneColorOutput = {
-				.Texture = Inputs.BaseScene.Color.Texture,
-				.Range = {ERHITextureAspect::Color, 0, 1, 0, 1}
-			};
-			Parameters->Resources.SceneDepthOutput = {
-				.Texture = Inputs.BaseScene.Depth,
-				.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}
-			};
-		}
-		auto Record = [Recorder, RecordInputs, Failure, bRequiresDeferredOpaque](FRHICommandListImmediate& Commands, const FSceneColorPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
+		Parameters->Resources.SceneColorOutput = {
+			.Texture = Inputs.BaseScene.Color.Texture,
+			.Range = {ERHITextureAspect::Color, 0, 1, 0, 1}
+		};
+		Parameters->Resources.SceneDepthOutput = {
+			.Texture = Inputs.BaseScene.Depth,
+			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}
+		};
+		auto Record = [Recorder, RecordInputs, Failure](FRHICommandListImmediate& Commands, const FSceneColorPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
 			auto& SceneColorResult = Resolver.WriteValue(
 				PassParameters.Completion
 			);
 			const auto& BaseSceneResult = Resolver.ReadValue(
 				PassParameters.BaseScene
 			);
-			if (!bRequiresDeferredOpaque)
-				SceneColorResult = BaseSceneResult;
-			else
-			{
-				FSceneColorPassResult Input = BaseSceneResult;
-				if (Input.IsSuccess() && Failure == ESceneRasterFailure::SortedTranslucency) Input = {};
-				SceneColorResult = Input;
-				if (Input.IsSuccess())
-				{
-					SceneColorResult = Recorder.RenderSceneTranslucency_RenderThread(Commands, RecordInputs, Input);
-				}
-			}
+			SceneColorResult = BaseSceneResult;
 			if (!SceneColorResult.IsSuccess()) return;
-			ReduceStaticMeshTelemetry(RecordInputs.Receiver.StaticMeshes, Recorder.ResolvedSceneResources.Receiver.StaticMeshes, Recorder.Telemetry.View);
+			if (Failure == ESceneRasterFailure::SortedTranslucency)
+			{
+				SceneColorResult = {};
+				return;
+			}
+			Recorder.RenderSceneTranslucency_RenderThread(Commands, RecordInputs);
 		};
 		const auto TimingSink = GetSortedTranslucencyTimingQuerySink();
-		if (bRequiresDeferredOpaque && TimingSink)
+		if (TimingSink)
 		{
 			// Vulkan resets timestamp slots outside native render passes. Keep the
 			// same declared attachments and draw callback for the measured pass.
@@ -133,26 +121,22 @@ namespace Durin
 					Timing.Commit();
 				});
 		}
-		else if (bRequiresDeferredOpaque)
-			(void)Graph.AddRasterPass(SceneColorPassName, std::move(Parameters), std::move(Record));
 		else
-			(void)Graph.AddPass(SceneColorPassName, ERDGPassType::Graphics, std::move(Parameters), std::move(Record));
+			(void)Graph.AddRasterPass(SceneColorPassName, std::move(Parameters), std::move(Record));
 		return {.Completion = SceneColorCompletion, .Color = Inputs.BaseScene.Color, .Depth = Inputs.BaseScene.Depth};
 	}
 
 	auto FSceneColorRecorder::RenderSceneTranslucency_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		const FSceneGeometryRecordInputs& Inputs,
-		const FSceneColorPassResult& BaseScene
-	) -> FSceneColorPassResult
+		const FSceneGeometryRecordInputs& Inputs
+	) -> void
 	{
 		check(IsInRenderingThread());
 		check(CommandList.IsInsideRenderPass());
-		if (!BaseScene.IsSuccess()) return BaseScene;
 		const FSceneView& View = Inputs.View;
 		if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 			|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
-			return BaseScene;
+			return;
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 		FMeshDrawCommandStateCache TranslucentBindings;
 		for (const FPreparedStaticMeshDraw& Draw :
@@ -168,6 +152,5 @@ namespace Durin
 			ResolvedSceneResources.Receiver.StaticMeshes
 		);
 		++Telemetry.View.Deferred.HybridDeferredEnabledViews;
-		return BaseScene;
 	}
 } // namespace Durin

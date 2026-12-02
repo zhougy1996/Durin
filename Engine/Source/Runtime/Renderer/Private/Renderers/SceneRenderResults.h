@@ -39,7 +39,6 @@ namespace Durin
 	struct FGroundTruthAmbientOcclusionPassResult
 	{
 		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		bool bHalfResolution = false;
 		bool bRawDiagnosticUsesScratch = false;
 
 		[[nodiscard]] auto IsComplete() const -> bool
@@ -48,44 +47,24 @@ namespace Durin
 		}
 	};
 
-	enum class EContactShadowVisibilityPassRoute : uint8
-	{
-		None,
-		Compute,
-		Fragment
-	};
-
 	struct FContactShadowVisibilityPassResult
 	{
 		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		EContactShadowVisibilityPassRoute Route =
-			EContactShadowVisibilityPassRoute::None;
 		bool bDebug = false;
 
 		[[nodiscard]] auto IsComplete() const -> bool
 		{
-			return Status == EScenePassStatus::Complete
-				&& Route != EContactShadowVisibilityPassRoute::None;
+			return Status == EScenePassStatus::Complete;
 		}
-	};
-
-	enum class EVolumetricCloudShadowPassRoute : uint8
-	{
-		None,
-		Compute,
-		Fragment
 	};
 
 	struct FVolumetricCloudShadowPassResult
 	{
 		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		EVolumetricCloudShadowPassRoute Route =
-			EVolumetricCloudShadowPassRoute::None;
 
 		[[nodiscard]] auto IsComplete() const -> bool
 		{
-			return Status == EScenePassStatus::Complete
-				&& Route != EVolumetricCloudShadowPassRoute::None;
+			return Status == EScenePassStatus::Complete;
 		}
 	};
 
@@ -110,11 +89,6 @@ namespace Durin
 		{
 			return Result == ERenderViewResult::Success;
 		}
-	};
-
-	struct FPostProcessPassResult
-	{
-		ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
 	};
 
 } // namespace Durin

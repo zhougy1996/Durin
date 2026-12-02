@@ -37,21 +37,13 @@ namespace Durin
 	#undef DURIN_POST_PROCESS_RESOURCES
 
 	#define DURIN_POST_PROCESS_PARAMETERS(Field) \
-		Field(FamilyReady, (std::optional<TRDGValueRead<FSceneColorPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(SceneColor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
 		Field(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(Material, (FPostProcessMaterialOutput), MakeRDGNestedFieldMetadata) \
-		Field(Completion, (TRDGValueWrite<FPostProcessPassResult>), MakeRDGValueFieldMetadata) \
 		Field(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
 	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API, DURIN_POST_PROCESS_PARAMETERS);
 	#undef DURIN_POST_PROCESS_PARAMETERS
-
-	struct FPostProcessGraphOutput final
-	{
-		TRDGValueHandle<FPostProcessPassResult> Completion;
-		FRDGTextureHandle Output;
-	};
 
 	struct FPostProcessFeatureInputs final
 	{
@@ -67,12 +59,12 @@ namespace Durin
 		FSceneTextureExtent Extent;
 		bool bGBufferDebug;
 		bool bHasEditorAssistance;
-		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady;
+		TRDGValueHandle<FSceneColorPassResult> OutputReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;
 	};
 
 	inline constexpr std::string_view PostProcessPassName = "Scene.PostProcess";
 	auto AddPostProcessPasses(FRDGBuilder& Graph, const FPostProcessFeatureInputs& Inputs)
-		-> FPostProcessGraphOutput;
+		-> void;
 } // namespace Durin

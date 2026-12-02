@@ -19,8 +19,8 @@ namespace Durin
 	{
 		FInstanceCullingDrawParams InstanceCulling;
 		std::optional<FRDGBufferAccess> LocalLights;
-		std::optional<FRDGColorAttachmentBinding> SceneColorOutput;
-		std::optional<FRDGDepthStencilAttachmentBinding> SceneDepthOutput;
+		FRDGColorAttachmentBinding SceneColorOutput;
+		FRDGDepthStencilAttachmentBinding SceneDepthOutput;
 
 		static RENDERER_API auto GetRDGParametersMetadata()
 			-> const FRDGParametersMetadata*;

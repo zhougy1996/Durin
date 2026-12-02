@@ -183,8 +183,9 @@ namespace Durin
 		auto FamilyView = BuildView(Settings, View);
 		if (!FamilyView) return std::unexpected("The rendered-thumbnail preview view is invalid.");
 		auto Capture = std::make_shared<FAsyncObjectThumbnail::FState>(Target);
+		FSceneViewFamily Family(Scene.GetRenderScene(), std::move(*FamilyView));
+		Family.RenderTarget = Target;
 		FViewFamilyOutput Output;
-		Output.AcquireOutput = [Target = Target](FRHICommandListImmediate&) { return Target; };
 		Output.FinishOutput = [Weak = std::weak_ptr(Capture)](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			auto Capture = Weak.lock();
 			if (!Capture) return;
@@ -193,7 +194,7 @@ namespace Durin
 			else
 				Capture->FailDraw(GetRenderFailureDiagnostic(Result.Result));
 		};
-		Renderer->BeginRenderingViewFamily(FSceneViewFamily(Scene.GetRenderScene(), std::move(*FamilyView)), std::move(Output));
+		Renderer->BeginRenderingViewFamily(std::move(Family), std::move(Output));
 		return FAsyncObjectThumbnail(std::move(Capture));
 	}
 

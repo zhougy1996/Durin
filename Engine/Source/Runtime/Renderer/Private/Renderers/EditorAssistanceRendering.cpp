@@ -35,8 +35,8 @@ namespace Durin
 		using FParameters = FEditorAssistancePassParameters;
 		static const std::array Members = {
 			MakeRDGValueParameterMemberMetadata<FParameters,
-				decltype(FParameters::PostProcess), FPostProcessPassResult>(
-					"PostProcess", offsetof(FParameters, PostProcess)),
+				decltype(FParameters::OutputReady), FSceneColorPassResult>(
+					"OutputReady", offsetof(FParameters, OutputReady)),
 			MakeRDGNestedParameterMemberMetadata<FParameters,
 				decltype(FParameters::Resources)>("Resources",
 					offsetof(FParameters, Resources),
@@ -72,9 +72,9 @@ namespace Durin
 		const bool bPresentOutput = Inputs.bPresentOutput;
 		const auto& PreparedEditorAssistance = Inputs.Prepared;
 		auto Parameters = Graph.AllocParameters<FEditorAssistancePassParameters>();
-		Parameters->PostProcess = {.Value = Inputs.PostProcess.Completion};
+		Parameters->OutputReady = {Inputs.OutputReady};
 		const FRDGColorAttachmentParameter Output{
-			.Texture = Inputs.PostProcess.Output,
+			.Texture = Inputs.Output,
 			.Range = {GetTextureAspects(OutputTarget->GetFormat()), 0,
 				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
 		if (Inputs.bFamilyOutput) Parameters->Resources.EditorOutputFamily = Output;
@@ -92,10 +92,7 @@ namespace Durin
 					bPresentOutput, bFamilyOutput = Inputs.bFamilyOutput](FRHICommandListImmediate& Commands,
 					const FEditorAssistancePassParameters& PassParameters,
 					const FRDGParameterResolver& Resolver) {
-					const auto& PostProcess = Resolver.ReadValue(
-						PassParameters.PostProcess);
-					if (PostProcess.Result
-						!= ERenderViewResult::Success) return;
+					if (!Resolver.ReadValue(PassParameters.OutputReady).IsSuccess()) return;
 					FRHITexture* Output = Resolver.GetColorAttachment(
 						bFamilyOutput ? PassParameters.Resources.EditorOutputFamily : PassParameters.Resources.EditorOutputPresent).Texture;
 					if (Output == nullptr)

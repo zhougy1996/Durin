@@ -5,7 +5,6 @@
 #include "Renderers/SceneRenderResults.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
-#include "Renderers/PostProcessRendering.h"
 #include "RDG/RDGParameters.h"
 
 namespace Durin
@@ -25,7 +24,7 @@ namespace Durin
 
 	struct FEditorAssistancePassParameters final
 	{
-		TRDGValueRead<FPostProcessPassResult> PostProcess;
+		TRDGValueRead<FSceneColorPassResult> OutputReady;
 		FEditorAssistancePassResources Resources;
 
 		static RENDERER_API auto GetRDGParametersMetadata()
@@ -36,7 +35,8 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const RendererEditorAssistance::FPrepared& Prepared;
-		const FPostProcessGraphOutput& PostProcess;
+		TRDGValueHandle<FSceneColorPassResult> OutputReady;
+		FRDGTextureHandle Output;
 		FEditorAssistanceRenderer& Renderer;
 		FRDGTextureHandle SceneDepth;
 		FRHITexture* OutputTarget;

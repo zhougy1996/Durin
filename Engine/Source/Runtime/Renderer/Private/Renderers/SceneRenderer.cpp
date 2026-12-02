@@ -80,14 +80,13 @@ namespace Durin
 	{
 		struct FFamilySceneColorParameters
 		{
-			TRDGValueRead<FSceneColorPassResult> Previous, Current;
+			std::array<std::optional<TRDGValueRead<FSceneColorPassResult>>, 4> Inputs;
 			TRDGValueWrite<FSceneColorPassResult> Result;
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 			{
 				using P = FFamilySceneColorParameters;
 				static const std::array Members{
-					MakeRDGValueParameterMemberMetadata<P, decltype(Previous), FSceneColorPassResult>("Previous", offsetof(P, Previous)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(Current), FSceneColorPassResult>("Current", offsetof(P, Current)),
+					MakeRDGValueParameterMemberMetadata<P, decltype(Inputs), FSceneColorPassResult>("Inputs", offsetof(P, Inputs)),
 					MakeRDGValueParameterMemberMetadata<P, decltype(Result), FSceneColorPassResult>("Result", offsetof(P, Result))};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FFamilySceneColorParameters", Members);
 				return &Metadata;
@@ -123,32 +122,39 @@ namespace Durin
 			AddBasePasses(Graph, View, Bindings);
 		}
 
-		std::optional<TRDGValueHandle<FSceneColorPassResult>> Ready;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddLightingPasses(Graph, View);
-			if (Views.size() == 1) continue;
-			if (!Ready) Ready = View.SceneColorOutput.Completion;
-			else
-			{
-				auto Parameters = Graph.AllocParameters<FFamilySceneColorParameters>();
-				Parameters->Previous = {*Ready};
-				Parameters->Current = {View.SceneColorOutput.Completion};
-				Ready = Graph.CreateValue<FSceneColorPassResult>("ViewFamily.SceneColorReady", "scene-color-result");
-				Parameters->Result = {*Ready};
-				(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, std::move(Parameters),
-					[](FRHICommandListImmediate&, const FFamilySceneColorParameters& P, const FRDGParameterResolver& Resolver) {
-						const auto& Previous = Resolver.ReadValue(P.Previous);
-						Resolver.WriteValue(P.Result) = Previous.IsSuccess() ? Resolver.ReadValue(P.Current) : Previous;
-					});
-			}
+		}
+
+		OutputReady = Views.front().SceneColorOutput.Completion;
+		for (size_t NextView = 1; NextView < Views.size();)
+		{
+			auto Parameters = Graph.AllocParameters<FFamilySceneColorParameters>();
+			Parameters->Inputs[0] = {OutputReady};
+			for (size_t Slot = 1; Slot < Parameters->Inputs.size() && NextView < Views.size(); ++Slot, ++NextView)
+				Parameters->Inputs[Slot] = {Views[NextView].SceneColorOutput.Completion};
+			Graph.SetNameScope(std::format("View[{}]", NextView - 1));
+			OutputReady = Graph.CreateValue<FSceneColorPassResult>("ViewFamily.SceneColorReady", "scene-color-result");
+			Parameters->Result = {OutputReady};
+			(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, std::move(Parameters),
+				[](FRHICommandListImmediate&, const FFamilySceneColorParameters& P, const FRDGParameterResolver& Resolver) {
+					auto& Result = Resolver.WriteValue(P.Result);
+					for (const auto& Input : P.Inputs)
+					{
+						const auto* Value = Resolver.ReadValue(Input);
+						if (!Value) break;
+						Result = *Value;
+						if (!Result.IsSuccess()) break;
+					}
+				});
 		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddOutputPasses(Graph, Views[Index], Ready);
+			AddOutputPasses(Graph, Views[Index]);
 		}
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
@@ -302,11 +308,10 @@ namespace Durin
 			.Failure = Logical.Qualification.RasterFailure});
 	}
 
-	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View,
-		std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady) -> void
+	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View) -> void
 	{
 		const auto& Logical = View.Logical;
-		const auto PostProcessOutput = AddPostProcessPasses(Graph, { .View = View, .GBufferDebugMode = Logical.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		AddPostProcessPasses(Graph, { .View = View, .GBufferDebugMode = Logical.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
@@ -314,11 +319,10 @@ namespace Durin
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.Features.bGBufferDebug,
 			.bHasEditorAssistance = Logical.EditorAssistance.HasDrawableOperation(),
-			.FamilyReady = FamilyReady,
+			.OutputReady = OutputReady,
 			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
-		View.Completion = PostProcessOutput.Completion;
 		AddEditorAssistancePasses(Graph, { .View = View,
-			.Prepared = Logical.EditorAssistance, .PostProcess = PostProcessOutput,
+			.Prepared = Logical.EditorAssistance, .OutputReady = OutputReady, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth, .OutputTarget = Logical.OutputTarget,
 			.bFamilyOutput = Logical.bFamilyOutput,

@@ -657,6 +657,24 @@ namespace Durin
 			EXPECT_EQ(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 				return Resource.Name == "Scene.CloudShadowValue";
 			}), Index >= 2);
+			const auto IsShadowVisibility = [](const auto& Resource) {
+				return Resource.Name.starts_with("Scene.VolumetricCloudShadow.");
+			};
+			EXPECT_EQ(std::ranges::count_if(Capture.Resources, IsShadowVisibility), Index >= 2 ? 1 : 0);
+			if (Index >= 2)
+			{
+				const auto Visibility = std::ranges::find_if(Capture.Resources, IsShadowVisibility);
+				ASSERT_NE(Visibility, Capture.Resources.end());
+				for (const auto Consumer : {"Scene.ProductionDeferred", "Scene.VolumetricCloud"})
+				{
+					const auto Pass = std::ranges::find(Capture.Passes, Consumer, &FRDGPassCapture::Name);
+					ASSERT_NE(Pass, Capture.Passes.end());
+					EXPECT_EQ(std::ranges::count_if(Capture.Uses, [&](const auto& Use) {
+						return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Visibility->ResourceId
+							&& Use.Access == ERHIAccess::GraphicsShaderRead && Use.Use == ERDGUse::Read;
+					}), 1) << Consumer;
+				}
+			}
 			for (const auto Name : {"Scene.VolumetricCloudSpatial", "Scene.VolumetricCloud"})
 				EXPECT_EQ(std::ranges::any_of(Capture.Passes, [&](const auto& Pass) {
 					return Pass.Name == Name;
@@ -1157,11 +1175,27 @@ namespace Durin
 		EXPECT_GT(GSceneCloudTelemetry.CombinedTranslucentGeometryDraws, 0u);
 		ExtraPolicy = {};
 		bContactShadows = true;
+		const auto ExpectContactLightingRead = [](std::string_view TextureName) {
+			const auto& Capture = GSceneCloudGraphCaptures.back();
+			EXPECT_EQ(std::ranges::count_if(Capture.Resources, [](const auto& Resource) {
+				return Resource.Name.starts_with("Scene.ContactShadowVisibility.");
+			}), 1);
+			const auto Texture = std::ranges::find(Capture.Resources, TextureName, &FRDGResourceCapture::Name);
+			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);
+			ASSERT_NE(Texture, Capture.Resources.end());
+			ASSERT_NE(Lighting, Capture.Passes.end());
+			EXPECT_EQ(std::ranges::count_if(Capture.Uses, [&](const auto& Use) {
+				return Use.ResourceId == Texture->ResourceId && Use.PassDeclarationIndex == Lighting->DeclarationIndex
+					&& Use.Access == ERHIAccess::GraphicsShaderRead && Use.Use == ERDGUse::Read;
+			}), 1);
+		};
 		const auto ComputeContact = RenderOffscreen(false);
+		ExpectContactLightingRead("Scene.ContactShadowVisibility.Compute");
 		EXPECT_TRUE(HasPass("Scene.ContactShadowVisibility"));
 		EXPECT_EQ(GSceneCloudTelemetry.ContactShadow.ContactShadowDispatches, 1u);
 		ExtraPolicy.bForceFragmentContactVisibility = true;
 		const auto FragmentContact = RenderOffscreen(false);
+		ExpectContactLightingRead("Scene.ContactShadowVisibility.Fragment");
 		EXPECT_TRUE(HasPass("Scene.ContactShadowVisibility"));
 		EXPECT_EQ(GSceneCloudTelemetry.ContactShadow.ContactShadowDraws, 1u);
 		EXPECT_EQ(*ComputeContact, *FragmentContact);

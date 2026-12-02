@@ -45,8 +45,9 @@ namespace Durin
 
 	struct FViewFamilyOutput
 	{
-		// Output owner acquires and releases the target exactly once on the render thread.
+		// Optional render-thread acquisition when Family.RenderTarget is unset.
 		std::function<FTextureRHIRef(FRHICommandListImmediate&)> AcquireOutput;
+		// Called once on the render thread with the selected target, including null on acquisition failure.
 		std::function<void(FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult)> FinishOutput;
 	};
 
@@ -80,7 +81,7 @@ namespace Durin
 		// Draw to Family.RenderTarget. The optional render-thread observer sees the draw result before UI composition.
 		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family,
 			std::function<void(FSceneViewFamilyResult)> OnRendered = {}) -> void;
-		// For outputs acquired on the render thread, including window back buffers.
+		// Complete a draw to Family.RenderTarget or acquire an output on the render thread.
 		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void;
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }

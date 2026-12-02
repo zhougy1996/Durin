@@ -607,6 +607,57 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				return SplitTarget;
 			};
+			for (const uint32 Count : {4u, 5u})
+			{
+				FSceneViewFamily Batched;
+				Batched.Scene = Family.Scene;
+				Batched.Options = Family.Options;
+				Batched.bCaptureGraph = true;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					FSceneViewInitOptions View(Batched);
+					const uint32 Start = Index * 34 / Count;
+					View.UnconstrainedViewRect = {Start, 0, (Index + 1) * 34 / Count - Start, 17};
+					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
+					View.Settings.PostProcess.bEnableBloom = true;
+					View.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Index], {});
+					AddSceneView(std::move(View));
+				}
+				Output.FinishOutput = [Count](FRHICommandListImmediate& Commands, FRHITexture*, FSceneViewFamilyResult Outcome) {
+					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+					ASSERT_TRUE(Outcome.GraphCapture);
+					EXPECT_EQ(std::ranges::count_if(Outcome.GraphCapture->Passes, [](const auto& Pass) {
+						return Pass.Name.ends_with("/ViewFamily.CheckSceneColor");
+					}), Count == 4 ? 1 : 2);
+					const auto& Capture = *Outcome.GraphCapture;
+					for (uint32 Index = 0; Index < Count; ++Index)
+					{
+						const auto Scope = std::format("View[{}]/", Index);
+						for (const auto Stage : {"Scene.PostProcess", "Scene.Bloom.Extract"})
+						{
+							const auto Pass = std::ranges::find(Capture.Passes, Scope + Stage, &FRDGPassCapture::Name);
+							ASSERT_NE(Pass, Capture.Passes.end());
+							uint32 Gates = 0;
+							for (const auto& Use : Capture.Uses)
+							{
+								if (Use.PassDeclarationIndex != Pass->DeclarationIndex || Use.Use != ERDGUse::Read) continue;
+								const auto Resource = std::ranges::find(Capture.Resources, Use.ResourceId, &FRDGResourceCapture::ResourceId);
+								ASSERT_NE(Resource, Capture.Resources.end());
+								if (Resource->ValueType != "scene-color-result") continue;
+								++Gates;
+								if (std::string_view(Stage) == "Scene.PostProcess")
+									EXPECT_EQ(Resource->Name, std::format("View[{}]/ViewFamily.SceneColorReady", Count - 1));
+								else
+									EXPECT_EQ(Resource->Name, Scope + "Scene.BaseValue");
+							}
+							EXPECT_EQ(Gates, 1u) << Pass->Name;
+						}
+					}
+				};
+				Renderer.BeginRenderingViewFamily(std::move(Batched), Output);
+				FlushRenderingCommands();
+			}
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
@@ -662,7 +713,18 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					}
 					EXPECT_TRUE(std::ranges::none_of(Capture.Passes, [](const auto& P) { return P.Name.ends_with("EditorAssistance.CopyDepth"); }));
 					if (Family.GetViews()[1].EditorGrid.bVisible)
+					{
 						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
+						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite, false);
+						const auto Overlay = std::ranges::find(Capture.Passes, "View[1]/Scene.EditorAssistance", &FRDGPassCapture::Name);
+						const auto Output = std::ranges::find(Capture.Passes, "View[1]/Scene.PostProcess", &FRDGPassCapture::Name);
+						ASSERT_NE(Overlay, Capture.Passes.end());
+						ASSERT_NE(Output, Capture.Passes.end());
+						EXPECT_LT(Output, Overlay);
+						EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
+							return Resource.Name.ends_with("Scene.PostProcessValue");
+						}));
+					}
 				}
 				else ADD_FAILURE() << "Expected one shared family graph capture";
 				if (Outcome.Result == ERenderViewResult::Success)
@@ -850,6 +912,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			};
 			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
 			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);
+			Family.GetViews()[0].EditorGrid.bVisible = true;
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::RequiredEnvironmentUnavailable);

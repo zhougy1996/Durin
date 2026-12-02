@@ -29,11 +29,9 @@ namespace Durin
 		std::optional<FRDGTextureParameter> BasePassColor;
 		std::optional<FRDGTextureParameter> ModelData;
 		std::optional<FRDGTextureParameter> SceneDepth;
-		std::array<std::optional<FRDGTextureParameter>, 4> AmbientOcclusion;
-		std::optional<FRDGTextureParameter> ContactShadowFragment;
-		std::optional<FRDGTextureParameter> ContactShadowCompute;
-		std::optional<FRDGTextureParameter> CloudShadowFragment;
-		std::optional<FRDGTextureParameter> CloudShadowCompute;
+		FAmbientOcclusionLightingParameters AmbientOcclusion;
+		std::optional<FRDGTextureParameter> ContactVisibility;
+		std::optional<FRDGTextureParameter> CloudShadowVisibility;
 		std::optional<FRDGTextureParameter> DefaultWhite;
 		std::optional<FRDGTextureParameter> DefaultShadowArray;
 		std::optional<FRDGTextureParameter> EnvironmentIrradiance;
@@ -72,7 +70,6 @@ namespace Durin
 		FDeferredLightingPersistentInputs PersistentAliases;
 		FRHISampler* EnvironmentSampler = nullptr;
 		FRHISampler* DirectionalShadowSampler = nullptr;
-		EGroundTruthAmbientOcclusionQuality AmbientOcclusionQuality{};
 		bool bProduction = false;
 	};
 

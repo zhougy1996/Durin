@@ -228,10 +228,10 @@ namespace Durin
 			|| Parameters.EnvironmentPrefiltered == nullptr
 			|| Parameters.EnvironmentBrdfLut == nullptr
 			|| Parameters.DirectionalShadowTexture == nullptr
-			|| Parameters.GroundTruthAmbientOcclusionRaw == nullptr
-			|| Parameters.GroundTruthAmbientOcclusionFiltered == nullptr
-			|| Parameters.GroundTruthAmbientOcclusionResolved == nullptr
-			|| Parameters.GroundTruthAmbientOcclusionSelector == nullptr
+			|| Parameters.AmbientOcclusion.Raw == nullptr
+			|| Parameters.AmbientOcclusion.Filtered == nullptr
+			|| Parameters.AmbientOcclusion.Resolved == nullptr
+			|| Parameters.AmbientOcclusion.Selector == nullptr
 			|| Parameters.ContactVisibility == nullptr
 			|| Parameters.VolumetricCloudVisibility == nullptr
 			|| Parameters.Lighting.Buffer == nullptr)
@@ -282,14 +282,14 @@ namespace Durin
 		Uniform.Params = {
 			1.0f / static_cast<float>(View->ViewRect.Width),
 			1.0f / static_cast<float>(View->ViewRect.Height),
-			Parameters.bGroundTruthAmbientOcclusionEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
+			Parameters.AmbientOcclusion.bEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
 			bProduction ? 1.0f :
 						  -static_cast<float>(Parameters.GroundTruthAmbientOcclusionDebugMode)
 		};
 		Uniform.ContactParams = {
 			Parameters.bContactVisibilityEnabled ? 1.0f : 0.0f,
 			Parameters.bContactVisibilityDebug ? 1.0f : 0.0f,
-			Parameters.bGroundTruthAmbientOcclusionHalfResolution ? 1.0f : 0.0f,
+			Parameters.AmbientOcclusion.bHalfResolution ? 1.0f : 0.0f,
 			Parameters.bVolumetricCloudVisibilityEnabled ? 1.0f : 0.0f
 		};
 		const FRHIUniformBufferRange ViewUniform =
@@ -332,13 +332,13 @@ namespace Durin
 			ShaderParameters.DirectionalShadowSampler =
 				Parameters.DirectionalShadowSampler ? Parameters.DirectionalShadowSampler : State->FallbackShadowSampler.GetReference();
 			ShaderParameters.GroundTruthAmbientOcclusionRaw =
-				Parameters.GroundTruthAmbientOcclusionRaw;
+				Parameters.AmbientOcclusion.Raw;
 			ShaderParameters.GroundTruthAmbientOcclusionFiltered =
-				Parameters.GroundTruthAmbientOcclusionFiltered;
+				Parameters.AmbientOcclusion.Filtered;
 			ShaderParameters.GroundTruthAmbientOcclusionResolved =
-				Parameters.GroundTruthAmbientOcclusionResolved;
+				Parameters.AmbientOcclusion.Resolved;
 			ShaderParameters.GroundTruthAmbientOcclusionSelector =
-				Parameters.GroundTruthAmbientOcclusionSelector;
+				Parameters.AmbientOcclusion.Selector;
 			ShaderParameters.ContactVisibility = Parameters.ContactVisibility;
 			ShaderParameters.VolumetricCloudVisibility = Parameters.VolumetricCloudVisibility;
 			ShaderParameters.View = ViewUniform;

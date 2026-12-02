@@ -73,16 +73,18 @@ namespace Durin
 		}
 
 		const auto WindowTarget = Viewport->GetRHIViewport();
-		const auto Texture = Viewport->GetRenderTargetRHI();
 		Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
 			return Viewport->GetViewPreparation_RenderThread(Index, Count);
 		};
 		FViewFamilyOutput Output;
-		Output.AcquireOutput = [WindowTarget, Texture](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
-			if (!WindowTarget) return Texture;
-			Commands.BeginDrawingViewport(WindowTarget, nullptr);
-			return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
-		};
+		if (WindowTarget)
+		{
+			Output.AcquireOutput = [WindowTarget](FRHICommandListImmediate& Commands) -> FTextureRHIRef {
+				Commands.BeginDrawingViewport(WindowTarget, nullptr);
+				return GDynamicRHI->RHIGetViewportBackBuffer(WindowTarget);
+			};
+		}
+		else Family.RenderTarget = Viewport->GetRenderTargetRHI();
 		Output.FinishOutput = [WindowTarget, Receipt, Generation, OnRendered = std::move(OnRendered)](
 			FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			const auto Outcome = Result.Result;

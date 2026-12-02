@@ -34,10 +34,10 @@ namespace Durin
 			return *OutputTexture;
 		}
 
-		// Same-builder final CPU result; read only after successful graph execution.
-		auto GetCompletion(size_t ViewIndex) const -> TRDGValueHandle<FPostProcessPassResult>
+		// Family scene-color gate, readable after successful graph execution.
+		auto GetOutputReady() const -> TRDGValueHandle<FSceneColorPassResult>
 		{
-			return Views.at(ViewIndex).Completion.value();
+			return OutputReady;
 		}
 
 	private:
@@ -46,7 +46,7 @@ namespace Durin
 		auto ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FViewInfo& View) -> void;
-		auto AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View, std::optional<TRDGValueHandle<FSceneColorPassResult>> FamilyReady) -> void;
+		auto AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		struct FHistoryCandidates;
@@ -59,7 +59,7 @@ namespace Durin
 			FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void;
-		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> ERenderViewResult;
+		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> void;
 		auto PrepareViewResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, FViewResourcePreparation& Preparation) -> ERenderViewResult;
 		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
@@ -86,6 +86,7 @@ namespace Durin
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
 		FSceneTextures SceneTextures;
+		TRDGValueHandle<FSceneColorPassResult> OutputReady;
 		std::optional<FRDGTextureHandle> OutputTexture;
 	};
 } // namespace Durin

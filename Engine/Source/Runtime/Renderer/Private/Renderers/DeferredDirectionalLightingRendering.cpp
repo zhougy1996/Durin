@@ -31,7 +31,7 @@ namespace Durin
 		return &Metadata;                                                          \
 	}
 
-	DURIN_DEFINE_METADATA(FDeferredDirectionalLightingPassResources, MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)), DURIN_TEXTURE(DirectionalShadow), DURIN_TEXTURE(GBuffer), DURIN_TEXTURE(BasePassColor), DURIN_TEXTURE(ModelData), DURIN_TEXTURE(SceneDepth), DURIN_TEXTURE(AmbientOcclusion), DURIN_TEXTURE(ContactShadowFragment), DURIN_TEXTURE(ContactShadowCompute), DURIN_TEXTURE(CloudShadowFragment), DURIN_TEXTURE(CloudShadowCompute), DURIN_TEXTURE(DefaultWhite), DURIN_TEXTURE(DefaultShadowArray), DURIN_TEXTURE(EnvironmentIrradiance), DURIN_TEXTURE(EnvironmentPrefiltered), DURIN_TEXTURE(EnvironmentBrdfLut));
+	DURIN_DEFINE_METADATA(FDeferredDirectionalLightingPassResources, MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)), DURIN_TEXTURE(DirectionalShadow), DURIN_TEXTURE(GBuffer), DURIN_TEXTURE(BasePassColor), DURIN_TEXTURE(ModelData), DURIN_TEXTURE(SceneDepth), MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::AmbientOcclusion)>("AmbientOcclusion", offsetof(FParameters, AmbientOcclusion), FAmbientOcclusionLightingParameters::GetRDGParametersMetadata()), DURIN_TEXTURE(ContactVisibility), DURIN_TEXTURE(CloudShadowVisibility), DURIN_TEXTURE(DefaultWhite), DURIN_TEXTURE(DefaultShadowArray), DURIN_TEXTURE(EnvironmentIrradiance), DURIN_TEXTURE(EnvironmentPrefiltered), DURIN_TEXTURE(EnvironmentBrdfLut));
 
 	DURIN_DEFINE_METADATA(FDeferredLightingInputParameters, MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::DirectionalShadow), FDirectionalShadowPassResult>("DirectionalShadow", offsetof(FParameters, DirectionalShadow)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::GBufferCompletion), FGBufferPassResult>("GBufferCompletion", offsetof(FParameters, GBufferCompletion)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::AmbientOcclusion), FGroundTruthAmbientOcclusionPassResult>("AmbientOcclusion", offsetof(FParameters, AmbientOcclusion)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::ContactShadow), FContactShadowVisibilityPassResult>("ContactShadow", offsetof(FParameters, ContactShadow)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::CloudShadow), FVolumetricCloudShadowPassResult>("CloudShadow", offsetof(FParameters, CloudShadow)), MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::Resources)>("Resources", offsetof(FParameters, Resources), FDeferredDirectionalLightingPassResources::GetRDGParametersMetadata()));
 
@@ -75,7 +75,6 @@ namespace Durin
 		auto* EnvironmentSampler = Inputs.Environment.Sampler;
 		const auto [Width, Height] = Inputs.Extent;
 		const bool bIsolated = Inputs.Outputs.bIsolated;
-		const auto AmbientOcclusionQuality = Inputs.AmbientOcclusion.Quality;
 		std::optional<FRDGTextureHandle> IsolatedDeferred;
 		std::optional<TRDGValueHandle<FIsolatedDeferredPassResult>> DeferredDirectionalLightingCompletion;
 		if (bIsolated)
@@ -118,26 +117,13 @@ namespace Durin
 			SceneTextureGroups::FillGBuffer(Inputs.GBuffer.Textures, Parameters->Inputs.Resources.GBuffer);
 			Parameters->Inputs.Resources.SceneDepth = {Inputs.GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		}
-		if (Inputs.AmbientOcclusion.Textures)
-			SceneTextureGroups::FillAmbientOcclusion(*Inputs.AmbientOcclusion.Textures, Parameters->Inputs.Resources.AmbientOcclusion);
-		if (Inputs.ContactShadow.Fragment)
-			Parameters->Inputs.Resources.ContactShadowFragment = {
-				*Inputs.ContactShadow.Fragment,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}
-			};
-		if (Inputs.ContactShadow.Compute)
-			Parameters->Inputs.Resources.ContactShadowCompute = {
-				*Inputs.ContactShadow.Compute,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}
-			};
-		if (Inputs.CloudShadow.Fragment)
-			Parameters->Inputs.Resources.CloudShadowFragment = {
-				*Inputs.CloudShadow.Fragment,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}
-			};
-		if (Inputs.CloudShadow.Compute)
-			Parameters->Inputs.Resources.CloudShadowCompute = {
-				*Inputs.CloudShadow.Compute,
+		Parameters->Inputs.Resources.AmbientOcclusion = Inputs.AmbientOcclusion.Lighting;
+		if (Inputs.ContactShadow.Visibility)
+			Parameters->Inputs.Resources.ContactVisibility = {
+				*Inputs.ContactShadow.Visibility, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+		if (Inputs.CloudShadow.Visibility)
+			Parameters->Inputs.Resources.CloudShadowVisibility = {
+				*Inputs.CloudShadow.Visibility,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}
 			};
 		PersistentReads.Assign(Parameters->Inputs.Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
@@ -156,7 +142,6 @@ namespace Durin
 				Inputs.Environment.BrdfLut.transform(TextureHandle)},
 			.EnvironmentSampler = EnvironmentSampler,
 			.DirectionalShadowSampler = Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(),
-			.AmbientOcclusionQuality = AmbientOcclusionQuality,
 			.bProduction = Inputs.Outputs.bSceneColor
 		};
 		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->ModelData)
@@ -212,31 +197,11 @@ namespace Durin
 		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>
 	{
 		const auto& [DirectionalShadow, GBuffer, AmbientOcclusion, ContactShadow, CloudShadow] = Outcomes;
-		const auto AmbientOcclusionQuality = Policy.AmbientOcclusionQuality;
 		const auto GBufferTargets = SceneTextureGroups::ResolveGBuffer(
 			Resolver, Resources.GBuffer
 		);
 		FRHITexture* SceneDepth = GBufferTargets ? Resolver.GetTexture(Resources.SceneDepth) : nullptr
 		;
-		const auto AmbientOcclusionTargets = SceneTextureGroups::ResolveOptionalAmbientOcclusion(
-			Resolver, Resources.AmbientOcclusion, AmbientOcclusionQuality
-		);
-		std::optional<FContactShadowVisibilityRenderer::FTargets>
-			FragmentContactTargets;
-		if (Resources.ContactShadowFragment)
-			FragmentContactTargets = {.Visibility = Resolver.GetTexture(Resources.ContactShadowFragment)};
-		std::optional<FContactShadowVisibilityRenderer::FComputeTargets>
-			ComputeContactTargets;
-		if (Resources.ContactShadowCompute)
-			ComputeContactTargets = {.Visibility = Resolver.GetTexture(Resources.ContactShadowCompute)};
-		std::optional<FVolumetricCloudShadowRenderer::FTargets>
-			FragmentCloudShadowTargets;
-		if (Resources.CloudShadowFragment)
-			FragmentCloudShadowTargets = {.Visibility = Resolver.GetTexture(Resources.CloudShadowFragment)};
-		std::optional<FVolumetricCloudShadowRenderer::FComputeTargets>
-			ComputeCloudShadowTargets;
-		if (Resources.CloudShadowCompute)
-			ComputeCloudShadowTargets = {.Visibility = Resolver.GetTexture(Resources.CloudShadowCompute)};
 		const auto ResolvePersistent = [&](const std::optional<FRDGTextureHandle>& Handle) -> FRHITexture* {
 			if (!Handle) return nullptr;
 			for (const auto* Field : {&Resources.DirectionalShadow, &Resources.DefaultWhite, &Resources.DefaultShadowArray, &Resources.EnvironmentIrradiance, &Resources.EnvironmentPrefiltered, &Resources.EnvironmentBrdfLut})
@@ -247,42 +212,8 @@ namespace Durin
 		FRHITexture* White = ResolvePersistent(Policy.PersistentAliases.White);
 
 		if (!GBuffer.IsComplete() || !GBufferTargets) return std::nullopt;
-		const bool bAmbientOcclusionComplete = AmbientOcclusion.IsComplete()
-											   && AmbientOcclusionTargets.has_value();
-		FRHITexture* ContactVisibility = White;
-		bool bContactVisibilityComplete = false;
-		if (ContactShadow.IsComplete())
-		{
-			if (ContactShadow.Route == EContactShadowVisibilityPassRoute::Compute
-				&& ComputeContactTargets.has_value())
-			{
-				ContactVisibility = ComputeContactTargets->Visibility;
-				bContactVisibilityComplete = true;
-			}
-			else if (ContactShadow.Route == EContactShadowVisibilityPassRoute::Fragment
-					 && FragmentContactTargets.has_value())
-			{
-				ContactVisibility = FragmentContactTargets->Visibility;
-				bContactVisibilityComplete = true;
-			}
-		}
-		FRHITexture* CloudShadowVisibility = White;
-		bool bCloudShadowVisibilityComplete = false;
-		if (CloudShadow.IsComplete())
-		{
-			if (CloudShadow.Route == EVolumetricCloudShadowPassRoute::Compute
-				&& ComputeCloudShadowTargets.has_value())
-			{
-				CloudShadowVisibility = ComputeCloudShadowTargets->Visibility;
-				bCloudShadowVisibilityComplete = true;
-			}
-			else if (CloudShadow.Route == EVolumetricCloudShadowPassRoute::Fragment
-					 && FragmentCloudShadowTargets.has_value())
-			{
-				CloudShadowVisibility = FragmentCloudShadowTargets->Visibility;
-				bCloudShadowVisibilityComplete = true;
-			}
-		}
+		auto* ContactVisibility = ContactShadow.IsComplete() ? Resolver.GetTexture(Resources.ContactVisibility) : nullptr;
+		auto* CloudShadowVisibility = CloudShadow.IsComplete() ? Resolver.GetTexture(Resources.CloudShadowVisibility) : nullptr;
 		return FDeferredDirectionalLightingRenderer::FRenderParameters{
 			.Material = GBufferTargets->Material,
 			.Normals = GBufferTargets->Normals,
@@ -299,28 +230,19 @@ namespace Durin
 											DirectionalShadowTexture :
 											ResolvePersistent(Policy.PersistentAliases.ShadowArray),
 			.DirectionalShadowSampler = DirectionalShadow.IsComplete() ? Policy.DirectionalShadowSampler : nullptr,
-			.GroundTruthAmbientOcclusionRaw = bAmbientOcclusionComplete ? (AmbientOcclusion.bRawDiagnosticUsesScratch ? AmbientOcclusionTargets->Scratch.GetReference() : AmbientOcclusionTargets->Raw.GetReference()) : White,
-			.GroundTruthAmbientOcclusionFiltered =
-				bAmbientOcclusionComplete ? AmbientOcclusionTargets->Raw.GetReference() : White,
-			.GroundTruthAmbientOcclusionResolved =
-				bAmbientOcclusionComplete ? (AmbientOcclusion.bHalfResolution ? AmbientOcclusionTargets->Resolved.GetReference() : AmbientOcclusionTargets->Raw.GetReference()) : White,
-			.GroundTruthAmbientOcclusionSelector =
-				bAmbientOcclusionComplete && AmbientOcclusion.bHalfResolution ? AmbientOcclusionTargets->Selector.GetReference() : White,
-			.ContactVisibility = ContactVisibility,
-			.VolumetricCloudVisibility = CloudShadowVisibility,
+			.AmbientOcclusion = Resources.AmbientOcclusion.Resolve(Resolver, AmbientOcclusion, White),
+			.ContactVisibility = ContactVisibility ? ContactVisibility : White,
+			.VolumetricCloudVisibility = CloudShadowVisibility ? CloudShadowVisibility : White,
 			.Lighting = Lighting,
 			.LocalLights = Resources.LocalLights ? FRHIStorageBufferRange{Resolver.GetBuffer(*Resources.LocalLights), 0, static_cast<uint32>(Resources.LocalLights->Size)} : FRHIStorageBufferRange{},
 			.View = &RenderView,
 			.DiagnosticMode = static_cast<uint32>(
 				Policy.bProduction ? EDeferredDirectionalDebugMode::Disabled : Options.DeferredDirectionalDebugMode
 			),
-			.bGroundTruthAmbientOcclusionEnabled = bAmbientOcclusionComplete,
-			.bGroundTruthAmbientOcclusionHalfResolution =
-				AmbientOcclusion.bHalfResolution,
-			.bContactVisibilityEnabled = bContactVisibilityComplete,
+			.bContactVisibilityEnabled = ContactVisibility != nullptr,
 			.bContactVisibilityDebug = ContactShadow.bDebug,
 			.bVolumetricCloudVisibilityEnabled =
-				bCloudShadowVisibilityComplete
+				CloudShadowVisibility != nullptr
 		};
 	}
 

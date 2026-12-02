@@ -164,14 +164,13 @@ namespace Durin
 			FRDGTextureAccess Color;
 			FRDGTextureAccess Depth;
 			FRDGColorAttachmentBinding ColorOutput, DepthOutput;
-			TRDGValueWrite<FSceneColorPassResult> Completion;
 
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 			{
 				using FParameters = FSnapshotParameters;
 				static const std::array Members{WATER_VALUE(Base, FSceneColorPassResult),
 					WATER_READ(Color),
-					WATER_READ(Depth), WATER_COLOR(ColorOutput), WATER_COLOR(DepthOutput), WATER_VALUE(Completion, FSceneColorPassResult)};
+					WATER_READ(Depth), WATER_COLOR(ColorOutput), WATER_COLOR(DepthOutput)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterSnapshotParameters", Members);
 				return &Metadata;
 			}
@@ -179,7 +178,7 @@ namespace Durin
 
 		struct FDepthParameters
 		{
-			TRDGValueRead<FSceneColorPassResult> Snapshot;
+			TRDGValueRead<FSceneColorPassResult> Base;
 			FRDGDepthStencilAttachmentBinding Depth;
 			FRDGColorAttachmentBinding Coverage;
 			TRDGValueWrite<FSceneColorPassResult> Completion;
@@ -187,7 +186,7 @@ namespace Durin
 			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 			{
 				using FParameters = FDepthParameters;
-				static const std::array Members{WATER_VALUE(Snapshot, FSceneColorPassResult),
+				static const std::array Members{WATER_VALUE(Base, FSceneColorPassResult),
 					WATER_DEPTH(Depth), WATER_COLOR(Coverage), WATER_VALUE(Completion, FSceneColorPassResult)};
 				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterDepthParameters", Members);
 				return &Metadata;
@@ -331,7 +330,6 @@ namespace Durin
 		const auto Read = [](FRDGTextureHandle Handle, FRHITextureSubresourceRange Range = ColorRange) {
 			return FRDGTextureAccess{Handle, Range, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 		};
-		const auto SnapshotDone = Graph.CreateValue<FSceneColorPassResult>("Water.SnapshotResult", "scene-color-result");
 		const auto DepthDone = Graph.CreateValue<FSceneColorPassResult>("Water.DepthResult", "scene-color-result");
 		const auto ShadingDone = Graph.CreateValue<FSceneColorPassResult>("Water.ShadingResult", "scene-color-result");
 		auto Snapshot = Graph.AllocParameters<FSnapshotParameters>();
@@ -340,26 +338,23 @@ namespace Durin
 		Snapshot->Depth = Read(Base.Depth, DepthRange);
 		Snapshot->ColorOutput = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		Snapshot->DepthOutput = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
-		Snapshot->Completion = {SnapshotDone};
 		(void)Graph.AddRasterPass("Water.Snapshot", std::move(Snapshot),
 			[&View, &Geometry, &Draw = *Resolved.WaterSnapshot](FRHICommandListImmediate& Commands,
 				const FSnapshotParameters& P, const FRDGParameterResolver& R) {
-				auto& Result = R.WriteValue(P.Completion);
-				Result = R.ReadValue(P.Base);
-				if (!Result.IsSuccess()) return;
+				if (!R.ReadValue(P.Base).IsSuccess()) return;
 				auto* SceneColor = R.GetTexture(P.Color);
 				DrawWaterSnapshot_RenderThread(Commands, View, Geometry, Draw, SceneColor, R.GetTexture(P.Depth));
 			});
 
 		auto Depth = Graph.AllocParameters<FDepthParameters>();
-		Depth->Snapshot = {SnapshotDone};
+		Depth->Base = {Base.Completion};
 		Depth->Depth = {Base.Depth, DepthRange};
 		Depth->Coverage = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Depth->Completion = {DepthDone};
 		(void)Graph.AddRasterPass("Water.NearestDepth", std::move(Depth),
 			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FDepthParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
-				Result = R.ReadValue(P.Snapshot);
+				Result = R.ReadValue(P.Base);
 				if (!Result.IsSuccess()) return;
 				SetWaterViewRect(Commands, View);
 				FMeshDrawCommandStateCache Cache;
