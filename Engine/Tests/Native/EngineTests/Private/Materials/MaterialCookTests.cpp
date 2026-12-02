@@ -303,6 +303,7 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 	EXPECT_TRUE(Cooked->GetAcceptedCompiledProgram());
 	// Multiple owners decode through the ordinary task scheduler. Repeated cache
 	// calls reuse the current resource association.
+	const auto BeforeCookedLoads = Durin::GetMaterialCompilationStatistics();
 	std::vector<Durin::TStrongObjectPtr<Durin::DMaterial>> Burst;
 	std::vector<Durin::DObject*> BurstOwners;
 	for (uint32 Index = 0; Index < 24; ++Index)
@@ -315,11 +316,20 @@ static auto QualifyDefaultMaterialCook(bool Metal) -> void
 		Burst.emplace_back(Material);
 		BurstOwners.push_back(Material);
 	}
+	const auto PendingLoads = Durin::GetMaterialCompilationStatistics();
+	EXPECT_EQ(PendingLoads.AcceptedRequests, BeforeCookedLoads.AcceptedRequests);
+	EXPECT_EQ(PendingLoads.OutstandingConsumerCount, BeforeCookedLoads.OutstandingConsumerCount);
+	EXPECT_EQ(PendingLoads.PendingPublicationCount, BeforeCookedLoads.PendingPublicationCount);
 	Durin::FShaderCompilingManager::Get().FinishCompilationForObjects(BurstOwners);
+	const auto Registered = Durin::FMaterialShaderMap::FindId(ExpectedIdentity);
+	ASSERT_TRUE(Registered);
+	EXPECT_EQ(Durin::GetMaterialCompilationStatistics().CompletedRequests, BeforeCookedLoads.CompletedRequests);
 	for (const auto& Material : Burst)
 	{
 		EXPECT_FALSE(Material->IsCompiling());
-		EXPECT_TRUE(Material->IsComplete()) << Material->GetMaterialCookDiagnostic();
+		ASSERT_TRUE(Material->IsComplete()) << Material->GetMaterialCookDiagnostic();
+		EXPECT_EQ(Material->GetAcceptedCompiledProgram()->ShaderMap, Registered);
+		EXPECT_EQ(Material->GetMaterialResource()->BuildShaderMapId(), ExpectedIdentity);
 	}
 	Cooked->CacheResourceShadersForRendering();
 	Durin::FShaderCompilingManager::Get().ProcessAsyncTasks({});

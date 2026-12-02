@@ -161,30 +161,10 @@ namespace Durin
 		if (!Submitted) CompleteMaterialRequests(NewCompilation, {.Output = {.Diagnostics = {{.Message = Submitted.error()}}}});
 	}
 
-	auto FShaderCompilingManager::RegisterMaterialRequest(const std::shared_ptr<FMaterialCompileRequest>& Request) -> void
-	{
-		CheckMaterialCompileGameThread();
-		std::lock_guard Lock(MaterialMutex);
-		MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{{}, Request});
-		++MaterialStatistics.AcceptedRequests;
-		++OutstandingMaterialConsumers;
-	}
-
 	auto FShaderCompilingManager::RecordResidentHit() -> void
 	{
 		std::lock_guard Lock(MaterialMutex);
 		++MaterialStatistics.RetainedHits;
-	}
-
-	auto FShaderCompilingManager::QueueMaterialResult(FMaterialCompileResult Result) -> void
-	{
-		CheckMaterialCompileGameThread();
-		std::lock_guard Lock(MaterialMutex);
-		if (Result.CacheInfo.bRetainedHit) ++MaterialStatistics.RetainedHits;
-		if (Result.Outcome == EMaterialProgramStatus::Ok) ++MaterialStatistics.CompletedRequests;
-		else if (Result.Outcome == EMaterialProgramStatus::Error) ++MaterialStatistics.FailedRequests;
-		else ++MaterialStatistics.CanceledRequests;
-		MaterialResults.push_back(std::move(Result));
 	}
 
 	auto FShaderCompilingManager::CancelCompilation(FWeakObjectPtr Owner) -> bool
@@ -371,7 +351,6 @@ namespace Durin
 		if (Entry == MaterialRequests.end()) return false;
 		const auto Request = Entry->second.Request;
 		Resource->Compilation.reset();
-		Resource->CookedPreparation.reset();
 		if (bCountCancellation) Resource->Outcome = EMaterialCompileState::Canceled;
 		MaterialRequests.erase(Entry);
 		if (Request)

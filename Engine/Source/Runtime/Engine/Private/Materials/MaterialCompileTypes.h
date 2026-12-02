@@ -22,7 +22,7 @@ namespace Durin
 		std::shared_ptr<FMaterialResource> Resource;
 		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 		explicit FMaterialCompileRequest(std::shared_ptr<FMaterialResource> InResource,
-			std::shared_ptr<const MIR::FCompilerInput> Input = {}, std::shared_ptr<const FResolvedMaterialShaders> Shaders = {})
+			std::shared_ptr<const MIR::FCompilerInput> Input, std::shared_ptr<const FResolvedMaterialShaders> Shaders = {})
 			: Resource(std::move(InResource)), Selection(std::move(Shaders)), CompilerInput(std::move(Input)) {}
 		std::shared_ptr<const MIR::FCompilerInput> CompilerInput;
 		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
@@ -42,7 +42,6 @@ namespace Durin
 		EMaterialProgramStatus Outcome = EMaterialProgramStatus::Error;
 		FMaterialCompileCacheInfo CacheInfo;
 		std::shared_ptr<const FMaterialShaderMap> CompiledShaderMap;
-		std::shared_ptr<const FMaterialProgram> CookedProgram;
 		std::vector<MIR::FSource> ExpressionSources;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 	};

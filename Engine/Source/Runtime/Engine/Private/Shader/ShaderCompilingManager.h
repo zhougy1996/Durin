@@ -99,9 +99,7 @@ namespace Durin
 		auto CompleteMaterialRequests(const MaterialBuildPrivate::FMaterialProgramCompileHandle& Compilation, MaterialBuildPrivate::FMaterialBuildResult Build) -> void;
 		auto CancelCompilation(FWeakObjectPtr Owner, bool bCountCancellation) -> bool;
 		auto CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
-		auto RegisterMaterialRequest(const std::shared_ptr<FMaterialCompileRequest>& Request) -> void;
 		auto RecordResidentHit() -> void;
-		auto QueueMaterialResult(FMaterialCompileResult Result) -> void;
 		auto FinishResourceCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto DetachMaterialResourceLocked(const std::shared_ptr<FMaterialResource>& Resource, std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle>& CanceledRequests, bool bCountCancellation) -> bool;
 		static auto MakeMaterialResult(const std::shared_ptr<FMaterialCompileRequest>& Request,

@@ -170,7 +170,9 @@ namespace Durin
 		std::lock_guard Lock(CacheMutex);
 		const auto Found = Programs.find(ShaderMap->ShaderMapId);
 		if (Found != Programs.end()) {
-			if (!Replace) return Found->second.Map;
+			// The same process can load stripped packages and author the same shader ID.
+			// Keep one resident entry and preserve the data required by its current consumer.
+			if (!Replace && bool(ShaderMap->DebugData) == bool(Found->second.Map->DebugData)) return Found->second.Map;
 			Bytes -= Found->second.Size(); Programs.erase(Found); std::erase(Order, ShaderMap->ShaderMapId);
 		}
 		while (!Order.empty() && (Programs.size() >= 128 || Bytes + Size > MaxCacheBytes)) {

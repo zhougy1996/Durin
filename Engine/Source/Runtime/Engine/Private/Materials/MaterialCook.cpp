@@ -212,36 +212,30 @@ namespace Durin
 		return ProgramCandidate;
 	}
 
-	auto DMaterialInterface::AdmitCookedProgram(const FMaterialStaticProperties& PayloadProperties,
-		std::shared_ptr<const FMaterialProgram> ProgramCandidate,
-		std::shared_ptr<FMaterialResource> Resource) -> std::expected<void, std::string>
+	auto DMaterialInterface::InstallCookedProgram(FMaterialResource& Resource, const FMaterialStaticProperties& PayloadProperties,
+		std::shared_ptr<const FMaterialProgram> ProgramCandidate) -> void
 	{
-		if (!ProgramCandidate) return std::unexpected("payload material program is unavailable.");
-		if (!Resource)
+		const auto SharedMap = FMaterialShaderMap::Register(ProgramCandidate->ShaderMap);
+		if (SharedMap != ProgramCandidate->ShaderMap)
 		{
-			Resource = GetCompilationResource(ProgramCandidate->FeatureLevel, ProgramCandidate->Quality, true);
-			CompilationState.SelectedResource = Resource;
-			Resource->RequestedInput = CaptureCompilationInputStamp(*Resource);
+			auto Bound = std::make_shared<FMaterialProgram>(*ProgramCandidate);
+			Bound->ShaderMap = SharedMap;
+			ProgramCandidate = std::move(Bound);
 		}
-		const auto Validated = ValidatePreparedMaterialProgram(PayloadProperties, std::move(ProgramCandidate));
-		if (!Validated) return std::unexpected(Validated.error());
-		ProgramCandidate = *Validated;
-		Resource->ClearAcceptedProgram();
-		Resource->CompiledProgram = std::move(ProgramCandidate);
-		Resource->AcceptedProperties = PayloadProperties;
-		if (Resource == CompilationState.SelectedResource) Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
-		Resource->CookedPreparation.reset();
-		Resource->Outcome = EMaterialCompileState::Ready;
-		Resource->CacheInfo = {};
-		if (!Resource->RequestId) Resource->RequestId = ++CompilationState.NextRequestId;
-		Resource->CompiledDependencyRevision = Resource->RequestedInput.ShaderRevision;
-		Resource->CompiledRevision = Resource->RequestedInput.ContentRevision;
-		if (Resource == CompilationState.SelectedResource) CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
-		if (Resource == CompilationState.SelectedResource) CompilationState.EditCompileDeadline.reset();
+		Resource.ClearAcceptedProgram();
+		Resource.CompiledProgram = std::move(ProgramCandidate);
+		Resource.AcceptedProperties = PayloadProperties;
+		if (&Resource == CompilationState.SelectedResource.get()) Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
+		Resource.Outcome = EMaterialCompileState::Ready;
+		Resource.CacheInfo = {};
+		if (!Resource.RequestId) Resource.RequestId = ++CompilationState.NextRequestId;
+		Resource.CompiledDependencyRevision = Resource.RequestedInput.ShaderRevision;
+		Resource.CompiledRevision = Resource.RequestedInput.ContentRevision;
+		if (&Resource == CompilationState.SelectedResource.get()) CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
+		if (&Resource == CompilationState.SelectedResource.get()) CompilationState.EditCompileDeadline.reset();
 
-		Resource->Diagnostics.clear();
+		Resource.Diagnostics.clear();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
-		return {};
 	}
 
 	auto DMaterialInterface::PrepareCookedProgram(ECookTargetPlatform TargetPlatform,

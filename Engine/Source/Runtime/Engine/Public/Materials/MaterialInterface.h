@@ -139,6 +139,7 @@ namespace Durin
 		FMaterialCompilationInputStamp RequestedInput;
 		std::weak_ptr<const FMaterialCompileRequest> Compilation;
 		std::shared_ptr<FMaterialProgramPreparationState> CookedPreparation;
+		auto HasPendingPreparation() const -> bool { return CookedPreparation || !Compilation.expired(); }
 		uint64 CompiledRevision = 0;
 		uint64 CompiledDependencyRevision = 0;
 		uint64 ShaderDependencyGeneration = 1;
@@ -329,9 +330,6 @@ namespace Durin
 		virtual auto GetEditorOnlyDataClass() const -> DClass* = 0;
 #endif
 		ENGINE_API auto PostEditChangePropertyWithContext(const FPropertyChangedEvent& Event, FObjectCacheContext& Context) -> void;
-		ENGINE_API auto AdmitCookedProgram(const FMaterialStaticProperties& Properties,
-			std::shared_ptr<const FMaterialProgram> Program,
-			std::shared_ptr<FMaterialResource> Resource = {}) -> std::expected<void, std::string>;
 		// A transient runtime owner can select only an already compiled compatible variant.
 		ENGINE_API auto AdoptParentRuntimeProgram() -> bool;
 		FBulkData CookedProgramData;
@@ -358,17 +356,19 @@ namespace Durin
 		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
 		auto PublishCompilationResources(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}) const -> void;
 		auto ReleaseCompilationResources() -> void;
-		auto PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool;
+		auto PumpResourcePreparations(const FAssetCompileProcessParams& Params, std::vector<FWeakObjectPtr>& Published) -> bool;
 		auto CancelResourceCompilation() -> void;
 		auto RefreshShaderDependencies(FMaterialResource& Resource) const -> void;
 		auto ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void;
+		auto InstallCookedProgram(FMaterialResource& Resource, const FMaterialStaticProperties& Properties,
+			std::shared_ptr<const FMaterialProgram> Program) -> void;
 		auto ValidatePreparedMaterialProgram(const FMaterialStaticProperties& Properties,
 			std::shared_ptr<const FMaterialProgram> Program) -> std::expected<std::shared_ptr<const FMaterialProgram>, std::string>;
 		friend class FShaderCompilingManager;
 		friend ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface&) -> bool;
 		auto GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>;
 		auto CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp;
-		auto PollResourcePreparation(const std::shared_ptr<FMaterialResource>& Resource, bool Synchronous) -> void;
+		auto FinishCookedPreparation(FMaterialResource& Resource, bool Synchronous) -> bool;
 		auto GetResourceCompileStatus(const std::shared_ptr<FMaterialResource>& Resource) const -> FMaterialCompileStatus;
 		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;

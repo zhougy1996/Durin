@@ -232,15 +232,6 @@ namespace Durin
 			Resource->Diagnostics = std::move(Result.Diagnostics);
 			if (Result.Outcome == EMaterialProgramStatus::Ok)
 			{
-				if (!Result.Request->CompilerInput)
-				{
-					const auto Installed = Material.AdmitCookedProgram(Result.StaticProperties, Result.CookedProgram, Resource);
-					if (Installed) return true;
-					Resource->Diagnostics.push_back({.Message = Installed.error()});
-					Resource->CookDiagnostic = Installed.error();
-					Resource->RetireProgram(Material, Context);
-					return false;
-				}
 				const auto& Request = *Result.Request;
 				Resource->AcceptedGraphInput = Request.bFromMaterialGraph && !Request.InputIdentity.IsZero() ? Request.CompilerInput : nullptr;
 				Resource->AcceptedInputIdentity = Request.InputIdentity;
@@ -298,7 +289,7 @@ namespace Durin
 	{
 		CheckMaterialCompileGameThread();
 		const auto Pending = [](const auto& Resource) {
-			return Resource && !Resource->Compilation.expired();
+			return Resource && Resource->HasPendingPreparation();
 		};
 		return std::ranges::any_of(Material.CompilationState.Resources, Pending);
 	}

@@ -56,7 +56,12 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
-		return GetMaterialStatistics().OutstandingConsumerCount
+		const auto CookedOwners = Private::GetMaterialPreparationQueue().CountIf([](FWeakObjectPtr Owner) {
+			const auto* Material = Cast<DMaterialInterface>(Owner.Get());
+			return IsValid(Material) && std::ranges::any_of(Material->CompilationState.Resources,
+				[](const auto& Resource) { return bool(Resource->CookedPreparation); });
+		});
+		return GetMaterialStatistics().OutstandingConsumerCount + CookedOwners
 			+ Private::GetMaterialEditCompileQueue().Num()
 			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialShaderMaps();
 	}
@@ -65,8 +70,6 @@ namespace Durin
 		std::vector<FWeakObjectPtr> CompiledAssets;
 		while (const auto Association = Resource->Compilation.lock())
 		{
-			if (auto* Material = Cast<DMaterialInterface>(Resource->Material.Get()); IsValid(Material))
-				Material->PollResourcePreparation(Resource, true);
 			FMaterialProgramCompileHandle Producer;
 			{
 				std::lock_guard Lock(MaterialMutex);
@@ -91,7 +94,7 @@ namespace Durin
 				const auto Resources = Material->CompilationState.Resources;
 				for (const auto& Resource : Resources)
 				{
-					if (Resource->Compilation.expired() && (!Resource->bRequested
+					if (!Resource->HasPendingPreparation() && (!Resource->bRequested
 						|| Material->CompilationState.SubmittedRevision != Material->CompilationState.AuthoredRevision)) continue;
 					Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Synchronous);
 				}
@@ -139,7 +142,7 @@ namespace Durin
 		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)
 			Private::GetMaterialPreparationQueue().Process(Private::MaterialPreparationMaxChecks, [&](FWeakObjectPtr Owner) {
 				auto* Material = Cast<DMaterialInterface>(Owner.Get());
-				return IsValid(Material) && Material->PumpResourcePreparations({.Deadline = Params.Deadline});
+				return IsValid(Material) && Material->PumpResourcePreparations({.Deadline = Params.Deadline}, CompiledAssets);
 			});
 		ProcessMaterialResults(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline, CompiledAssets);
 		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)

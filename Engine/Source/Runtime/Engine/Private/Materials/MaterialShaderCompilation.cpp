@@ -157,6 +157,7 @@ namespace Durin
 			std::lock_guard Lock(MaterialMutex);
 			// Cache lookup and joining observe the same handoff as completion.
 			auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId);
+			if (Cached && !Cached->DebugData) Cached.reset(); // Authored compilation needs translation source locations.
 			if (Cached) TraceTranslationStep(ETranslationStep::ResidentHit);
 			if (Cached && !Compilation->DiagnosticInput) return {ECompileAction::UseRetained, std::move(Cached)};
 			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);

@@ -611,6 +611,29 @@ TEST_F(FMaterialAsyncCompileTests, SynchronousAndAsynchronousResultsAgreeOnShare
 	EXPECT_EQ(A->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, B->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId);
 }
 
+TEST_F(FMaterialAsyncCompileTests, CookedAndAuthoredMapsReuseOneResidentId)
+{
+	using namespace Durin;
+	auto* Material = MakeObject<DMaterial>("CookedAndAuthoredResidentId");
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	ASSERT_TRUE(WaitForMaterialCompile(*Material));
+	const auto Authored = Material->GetAcceptedCompiledProgram()->ShaderMap;
+	ASSERT_TRUE(Authored->DebugData);
+	auto Cooked = std::make_shared<FMaterialShaderMap>(*Authored);
+	Cooked->DebugData.reset();
+	ASSERT_EQ(FMaterialShaderMap::Register(Cooked), Cooked);
+	EXPECT_EQ(FMaterialShaderMap::FindId(Authored->ShaderMapId), Cooked);
+	EXPECT_EQ(FMaterialShaderMap::Register(std::make_shared<FMaterialShaderMap>(*Cooked)), Cooked);
+
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	ASSERT_TRUE(WaitForMaterialCompile(*Material));
+	const auto Recompiled = Material->GetAcceptedCompiledProgram()->ShaderMap;
+	EXPECT_EQ(Recompiled->ShaderMapId, Cooked->ShaderMapId);
+	EXPECT_TRUE(Recompiled->DebugData);
+	EXPECT_EQ(FMaterialShaderMap::FindId(Cooked->ShaderMapId), Recompiled);
+	EXPECT_FALSE(Cooked->DebugData);
+}
+
 TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequestingResource)
 {
 	using namespace Durin;

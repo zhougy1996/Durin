@@ -34,6 +34,12 @@ namespace Durin::Private
 
 		auto Num() const -> size_t { return Owners.size(); }
 
+		template <typename Predicate>
+		auto CountIf(Predicate&& Matches) const -> size_t
+		{
+			return std::ranges::count_if(Owners, Matches);
+		}
+
 		// Every visited entry costs budget, including stale or not-yet-due ones.
 		// Pop before calling out, since submission/cancellation may mutate the queue.
 		template <typename Visitor>

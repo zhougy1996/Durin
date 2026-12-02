@@ -806,12 +806,15 @@ waiting. Asset finish enumerates that asset's outstanding resources and flushes
 scheduled edits, but does not submit manual edits or drain detached requests.
 Shader-job submission remains distinct from material capture and installation.
 
-Authored compilation and cooked reads deliver results through the same manager
-completion queue. Cooked polling only queues a result; it does not install it or
-emit success based on the default resource. Completion count and deadline apply
-before each result is installed. Each consumed result counts once; only a
-successful installation contributes an asset completion notification. Preparation
-queue registration is bookkeeping, not an additional pending asset.
+A cooked resource owns its package read and decode. Synchronous finish joins the
+existing read. The game thread validates the payload, confirms the resource and
+input revision are still current, and installs the program directly. Cooked maps
+use the ID stored in the package to share a resident map. Each ID has one
+resident entry. When an editor process switches between stripped cooked content
+and a translation with diagnostic sources, registration replaces the entry.
+Previously installed programs retain their map. Successful installation emits the asset completion
+notification. Cooked work contributes to remaining asset work while shader
+compile request and result-queue counters track authored compilation.
 
 Installed output remains available during replacement of the same configuration.
 Failure clears only that resource's render layer; cancellation and obsolete
