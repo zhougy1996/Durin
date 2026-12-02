@@ -36,6 +36,11 @@
   title-bit and opacity transitions reverse it, and traces confirm direct-display
   versus compositor output. Production now fixes the pool at two; private
   system policy and cross-machine behavior remain unresolved.
+- [Transaction system complexity](TransactionSystemComplexity.md) —
+  history re-entrancy, byte-level capture diffing, and allocation accounting
+  concentrate maintenance risk while contract surfaces remain sound; deliberate
+  divergences from UE 5.8 exist but are unrecorded, so alignment cannot yet
+  distinguish a contract from a defect.
 
 This index lists verified unresolved investigations only. Authoring and
 lifecycle rules are in `AGENTS.md`; resolved history belongs in Git, an archived

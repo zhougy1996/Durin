@@ -125,6 +125,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Level Editor Actor/Component Details, aggregation, or material-slot controls | [Level Editor Details](Editor/Architecture/LevelEditing/LevelEditorDetails.md) |
 | Editor transaction identity, whole-object or custom records, or collector-enumerated history references | [Transaction record foundation](Editor/Architecture/Transactions/TransactionRecords.md) |
 | Editor transactor, scoped recording, bounded history, structural Undo/Redo, or transaction buffer ownership | [Editor transactor core](Editor/Architecture/Transactions/Transactors.md) |
+| Transaction system complexity, UE 5.8 alignment divergences, or history and diff cost review | [Transaction system complexity](Investigations/TransactionSystemComplexity.md) |
 | Material-system long-term status, sequencing, or future milestones | [Material system roadmap](Roadmaps/MaterialSystem.md) |
 | Bounded implementation task or task selection | Run `.\DevTool.bat doc task list`, then open only the selected task |
 | Active implementation plan | Humans run `.\DevTool.bat` for the interactive shell; agents run `.\DevTool.bat doc plan list` to select work, then `.\DevTool.bat doc plan context "<title-or-filename>"` for compact execution context |
