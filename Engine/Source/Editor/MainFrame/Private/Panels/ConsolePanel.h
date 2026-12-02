@@ -54,6 +54,7 @@ namespace Durin::MainFrame
 		ELogLevel MinimumLogLevel = ELogLevel::Debug;
 		std::vector<size_t> VisibleRecordIndices;
 		std::vector<float> VisibleRecordOffsets;
+		std::optional<std::string> ContextRecordText;
 		std::vector<std::string> History;
 		int HistoryPosition = -1;
 		bool bAutoScroll = true;

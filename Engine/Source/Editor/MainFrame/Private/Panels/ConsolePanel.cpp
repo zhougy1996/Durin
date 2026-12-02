@@ -105,6 +105,11 @@ namespace Durin::MainFrame
 			return std::format("[{}][{}][{}] {}", TimeText.data(), LevelName(Record.Level), Record.GetCategory(), Record.Message);
 		}
 
+		auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string
+		{
+			return Record.Type == EConsoleRecordType::Log ? FormatLog(Record.Log) : Record.Text;
+		}
+
 		auto MeasureLogPrefixWidth(const FLogRecord& Record) -> float
 		{
 			const float Spacing = MonaImGui::GetUIStyleMetrics().SpacingS;
@@ -345,6 +350,24 @@ namespace Durin::MainFrame
 			RefreshVisibleRecords();
 			const float ContentWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
 			const bool bLayoutChanged = RefreshVisibleRecordLayout(ContentWidth);
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)
+				&& ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup))
+			{
+				ContextRecordText.reset();
+				const ImVec2 Start = ImGui::GetCursorScreenPos();
+				const ImVec2 End(Start.x + ContentWidth, Start.y + VisibleRecordOffsets.back());
+				if (ImGui::IsMouseHoveringRect(Start, End))
+				{
+					const float OffsetY = ImGui::GetMousePos().y - Start.y;
+					const auto Next = std::upper_bound(VisibleRecordOffsets.begin(), VisibleRecordOffsets.end(), OffsetY);
+					if (Next != VisibleRecordOffsets.begin() && Next != VisibleRecordOffsets.end())
+					{
+						const size_t VisibleIndex = static_cast<size_t>(Next - VisibleRecordOffsets.begin() - 1);
+						// Keep the clicked text even if incoming records move or evict the row.
+						ContextRecordText = FormatConsoleRecord(State->Records.GetRecords()[VisibleRecordIndices[VisibleIndex]]);
+					}
+				}
+			}
 			if (VisibleRecordIndices.empty())
 			{
 				ImGui::TextDisabled("%s", State->Records.GetRecords().empty() ? "No console records." : "No records match the current filters.");
@@ -368,10 +391,12 @@ namespace Durin::MainFrame
 			if (ScrollToLatestFrames > 0) --ScrollToLatestFrames;
 			if (ImGui::BeginPopupContextWindow("ConsoleRecordsContext", ImGuiPopupFlags_MouseButtonRight))
 			{
+				if (ContextRecordText && ImGui::MenuItem("Copy Record")) ImGui::SetClipboardText(ContextRecordText->c_str());
 				if (ImGui::MenuItem("Copy Visible")) CopyVisibleRecords();
 				if (ImGui::MenuItem("Clear")) Clear();
 				ImGui::EndPopup();
 			}
+			else ContextRecordText.reset();
 		}
 		ImGui::EndChild();
 
@@ -550,7 +575,7 @@ namespace Durin::MainFrame
 		{
 			if (!IsRecordVisible(Index)) continue;
 			const FConsoleRecord& Record = Records[Index];
-			ClipboardText += Record.Type == EConsoleRecordType::Log ? FormatLog(Record.Log) : Record.Text;
+			ClipboardText += FormatConsoleRecord(Record);
 			ClipboardText.push_back('\n');
 		}
 		ImGui::SetClipboardText(ClipboardText.c_str());

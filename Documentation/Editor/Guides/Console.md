@@ -94,8 +94,11 @@ example plain "two words" 'three words' escaped\ value
 - Long records wrap to the available panel width instead of requiring
   horizontal scrolling. Large histories retain variable-height viewport
   clipping so wrapping does not require drawing every retained record.
-- The toolbar and context menu provide **Copy** for currently visible,
-  filtered records and **Clear** with the same behavior as the `clear` command.
+- Right-click an output record and choose **Copy Record** to copy that record,
+  including any text that wraps onto additional display lines.
+- The toolbar's copy button and the context menu's **Copy Visible** copy all
+  records matching the current filters. **Clear** is available in both places
+  and has the same behavior as the `clear` command.
 
 **Clear** removes the Console's currently displayed records but does not rewind
 its logger cursor, delete retained logger history, or truncate the log file.
