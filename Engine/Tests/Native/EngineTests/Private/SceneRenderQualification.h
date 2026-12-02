@@ -882,7 +882,7 @@ namespace Durin
 		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
 		{
 			std::filesystem::create_directories(Directory);
-			const auto Program = LitMaterial->GetAcceptedCompiledProgram();
+			const auto Program = LitMaterial->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
 			const auto& Source = Program->GetDebugData().GeneratedSource;
 			if (!Source.empty())

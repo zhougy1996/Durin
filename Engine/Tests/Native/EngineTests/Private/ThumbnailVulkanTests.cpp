@@ -769,7 +769,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
-	ASSERT_FALSE(Material->GetAcceptedCompiledProgram());
+	ASSERT_FALSE(Material->GetGameThreadShaderMap());
 
 	const auto AssetPath = Testing::MakePackageLeafTopLevelAssetPathForTests(MeshPath);
 	auto ExtensionOwner = Durin::MakeThumbnailRenderer<StaticMeshEditor::DStaticMeshThumbnailRenderer>();
@@ -784,14 +784,14 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 		ProcessAsyncLoading();
 		return Load->IsComplete();
 	}));
-	ASSERT_FALSE(Material->GetAcceptedCompiledProgram());
+	ASSERT_FALSE(Material->GetGameThreadShaderMap());
 	for (int Frame = 0; Frame < 3; ++Frame)
 	{
 		EXPECT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 		Engine.Tick(1.0f / 60.0f, false);
 		Tests::BeginThumbnailTestFrame();
 		FlushRenderingCommands();
-		EXPECT_FALSE(Material->GetAcceptedCompiledProgram());
+		EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	}
 	ASSERT_TRUE(FThumbnailManagerTestAccess::IsWaiting(*Context));
 	EXPECT_TRUE(FThumbnailManagerTestAccess::GetDiagnostic(*Context).empty());
@@ -845,7 +845,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(RequestMaterialRecompile(*Uncompiled));
 	ASSERT_FALSE(Uncompiled->GetMaterialCompileStatus().IsCurrent());
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Uncompiled);
-	ASSERT_FALSE(Uncompiled->GetAcceptedCompiledProgram());
+	ASSERT_FALSE(Uncompiled->GetGameThreadShaderMap());
 
 	Context.reset();
 	Context = std::make_unique<FThumbnailDrawContext>(Mesh);
@@ -1886,7 +1886,7 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
 		Cache.Tick();
 	};
 	ASSERT_TRUE(WaitForResourcePublication([&] { Tick(Pool); return Pool.GetStats().ParkedResourceWaits != 0; }));
-	ASSERT_FALSE(SecondMaterial->GetAcceptedCompiledProgram());
+	ASSERT_FALSE(SecondMaterial->GetGameThreadShaderMap());
 	EXPECT_EQ(Pool.GetStats().Generation.DrawCalls, 0u);
 	EXPECT_EQ(Pool.GetStats().CapturesStarted, 0u);
 	EXPECT_EQ(Pool.Find(Fingerprint.AssetPath).State, EAssetThumbnailState::Pending);
@@ -1922,7 +1922,7 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
 	ASSERT_TRUE(SavePackage(FailedMaterial->GetPackage()));
 	ASSERT_TRUE(RequestMaterialRecompile(*FailedMaterial));
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*FailedMaterial);
-	ASSERT_FALSE(FailedMaterial->GetAcceptedCompiledProgram());
+	ASSERT_FALSE(FailedMaterial->GetGameThreadShaderMap());
 	Mesh->SetMaterialSlotDefaultMaterial(1, FailedMaterial);
 	FAssetThumbnailPool Failed(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "Failed"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {

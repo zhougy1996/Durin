@@ -99,20 +99,19 @@ TEST_F(FMaterialParameterCollectionTests, PublicationResolvesDefaultsAndRejectsM
 	Map->SetCollectionLayouts(std::span(&*Expected, 1));
 	MIR::FCompilerInput Input;
 	Input.Collections = {*Expected};
-	FMaterialProgram Program;
+	std::vector<FMaterialParameterCollectionLayout> BoundCollections;
 	std::vector<FMaterialProgramDiagnostic> Diagnostics;
 	const auto Bind = [&](EMaterialCollectionSource Source) {
 		Diagnostics.clear();
-		return BindMaterialShaderMap(Program, Map, Input.Environment, Input.Collections, Source, Diagnostics);
+		return BindMaterialCollections(BoundCollections, Map, Input.Collections, Source, Diagnostics);
 	};
 	ASSERT_TRUE(Bind(EMaterialCollectionSource::RequestSnapshot));
-	EXPECT_EQ(Program.ActiveCollections.front().DefaultPayload, Expected->DefaultPayload);
+	EXPECT_EQ(BoundCollections.front().DefaultPayload, Expected->DefaultPayload);
 	ASSERT_TRUE(Bind(EMaterialCollectionSource::LiveObjects));
 	const auto Live = Collection->BuildLayout();
 	ASSERT_TRUE(Live);
-	EXPECT_EQ(Program.ActiveCollections.front().DefaultPayload, Live->DefaultPayload);
-	EXPECT_EQ(Program.ShaderMap, Map);
-	EXPECT_TRUE(Map->CollectionLayouts.front().DefaultPayload.empty());
+	EXPECT_EQ(BoundCollections.front().DefaultPayload, Live->DefaultPayload);
+	EXPECT_TRUE(Map->CompilationOutput.UniformExpressionSet.CollectionLayouts.front().DefaultPayload.empty());
 	auto ExpectFailure = [&](std::string_view Reason) {
 		ASSERT_FALSE(Bind(EMaterialCollectionSource::LiveObjects));
 		ASSERT_EQ(Diagnostics.size(), 1u);
@@ -291,41 +290,43 @@ TEST_F(FMaterialParameterCollectionTests,
 	const std::array<DMaterialExpression*, 1> Expressions{Expression};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto First = Material->GetAcceptedCompiledProgram();
+	const auto First = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(First);
-	ASSERT_EQ(First->ActiveCollections.size(), 1u);
-	ASSERT_EQ(First->GetShaderMap().CollectionLayouts.size(), 1u);
-	auto MissingConsumerCollection = *First;
+	const auto FirstBindings = Material->GetMaterialResource()->CollectionBindings;
+	ASSERT_TRUE(FirstBindings);
+	ASSERT_EQ(FirstBindings->size(), 1u);
+	ASSERT_EQ(First->GetUniformExpressionSet().CollectionLayouts.size(), 1u);
+	FMaterialCompilerResult MissingConsumerCollection{.ShaderMap = First, .Status = EMaterialProgramStatus::Ok};
 	MissingConsumerCollection.ActiveCollections.clear();
-	EXPECT_FALSE(ValidateMaterialProgram(MissingConsumerCollection));
-	auto WrongConsumerCollection = *First;
+	EXPECT_FALSE(ValidateMaterialCompilerResult(MissingConsumerCollection));
+	FMaterialCompilerResult WrongConsumerCollection{.ShaderMap = First, .ActiveCollections = *FirstBindings, .Status = EMaterialProgramStatus::Ok};
 	WrongConsumerCollection.ActiveCollections.front().CollectionId = FGuid::NewGuid();
-	EXPECT_FALSE(ValidateMaterialProgram(WrongConsumerCollection));
-	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().DefaultPayload.empty());
-	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().AssetPath.empty());
+	EXPECT_FALSE(ValidateMaterialCompilerResult(WrongConsumerCollection));
+	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().DefaultPayload.empty());
+	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().AssetPath.empty());
 	{
-		auto Incompatible = std::make_shared<FMaterialShaderMap>(First->GetShaderMap());
-		++Incompatible->CollectionLayouts.front().SchemaVersion;
-		FMaterialProgram Bound;
+		auto Incompatible = std::make_shared<FMaterialShaderMap>(*First);
+		++Incompatible->CompilationOutput.UniformExpressionSet.CollectionLayouts.front().SchemaVersion;
+		std::vector<FMaterialParameterCollectionLayout> Bound;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		EXPECT_FALSE(MaterialBuildPrivate::BindMaterialShaderMap(Bound, Incompatible, {}, {},
+		EXPECT_FALSE(MaterialBuildPrivate::BindMaterialCollections(Bound, Incompatible, {},
 			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, Material));
 		ASSERT_EQ(Diagnostics.size(), 1u);
 		EXPECT_NE(Diagnostics.front().Message.find("live schema differs"), std::string::npos);
 	}
-	const auto FirstIdentity = First->GetShaderMap().ShaderMapId;
-	const auto FirstDefaults = First->ActiveCollections.front().DefaultPayload;
+	const auto FirstIdentity = First->ShaderMapId;
+	const auto FirstDefaults = FirstBindings->front().DefaultPayload;
 
 	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id,
 		FVector4(0.0, 1.0, 0.0, 0.0)));
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto Refreshed = Material->GetAcceptedCompiledProgram();
+	const auto Refreshed = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Refreshed);
-	EXPECT_EQ(Refreshed->ShaderMap, First->ShaderMap);
+	EXPECT_EQ(Refreshed, First);
 	EXPECT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-	EXPECT_EQ(First->ActiveCollections.front().DefaultPayload, FirstDefaults);
-	ASSERT_EQ(Refreshed->ActiveCollections.size(), 1u);
-	EXPECT_NE(Refreshed->ActiveCollections.front().DefaultPayload,
+	EXPECT_EQ(FirstBindings->front().DefaultPayload, FirstDefaults);
+	ASSERT_EQ(Material->GetMaterialResource()->CollectionBindings->size(), 1u);
+	EXPECT_NE(Material->GetMaterialResource()->CollectionBindings->front().DefaultPayload,
 		FirstDefaults);
 
 	const auto Extra = MakeDeclaration("Extra");
@@ -334,8 +335,8 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_TRUE(LayoutIdentity.IsValid());
 	EXPECT_NE(LayoutIdentity, FirstIdentity);
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, LayoutIdentity);
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, LayoutIdentity);
 }
 
 TEST_F(FMaterialParameterCollectionTests,

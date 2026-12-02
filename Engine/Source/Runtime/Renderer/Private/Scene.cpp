@@ -358,7 +358,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		const auto& Material = Context.ResolveMaterial(MaterialRenderProxy);
-		if (!MaterialInputs || MaterialInputs->Material.CompiledProgram != Material.CompiledProgram
+		if (!MaterialInputs || MaterialInputs->Material.ShaderMap != Material.ShaderMap
 			|| MaterialInputs->Material.UniformExpressionCache != Material.UniformExpressionCache
 			|| MaterialInputs->Material.Representation.GetRecordId() != Material.Representation.GetRecordId())
 			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex, Material);

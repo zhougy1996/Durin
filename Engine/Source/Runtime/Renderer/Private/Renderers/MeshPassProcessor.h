@@ -460,7 +460,7 @@ namespace Durin::RendererPrivate
 		auto CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion;
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
-			const FMaterialProgram* Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
+			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
 			ERenderResourceCreateErrorCategory* FailureCategory = nullptr) const -> FShaderMapQueryResult;
 		static auto PrecachePipelineIfRequested(const FGraphicsPipelineStateInitializer& Initializer) -> FShaderCompletion;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, FCachedMeshPassShaders& Shaders,
@@ -488,7 +488,7 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
 			const FRenderResourceGeneration& Generation, bool bRequired) -> std::expected<EPSOCollectorPreparation, std::string> override;
 		RENDERER_API auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterialProgram& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void override;
 
 	protected:

@@ -1174,7 +1174,7 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
 	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "" : Compiled.Diagnostics[0].Message);
-	EXPECT_EQ(Compiled.GetShaderMap().Layout.ResourceFieldCount, 1u);
+	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
 	EXPECT_FALSE(Compiled.GetShaderMap().CompiledShaders.empty());
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	MarkAsGarbage(Wrapper);
@@ -1617,9 +1617,9 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 	{
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
 		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
-		ASSERT_TRUE(Resource && Resource->GetCompiledProgram());
+		ASSERT_TRUE(Resource && Resource->GetGameThreadShaderMap());
 		Ids[Index] = Resource->BuildShaderMapId();
-		EXPECT_EQ(Ids[Index], Resource->GetCompiledProgram()->GetShaderMap().ShaderMapId);
+		EXPECT_EQ(Ids[Index], Resource->GetGameThreadShaderMap()->ShaderMapId);
 		EXPECT_EQ(Before, Material->GetCachedExpressionData());
 	}
 	EXPECT_NE(Ids[0], Ids[1]);
@@ -1637,8 +1637,8 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 		EXPECT_TRUE(NewId.IsValid());
 		EXPECT_NE(NewId, Ids[Index]);
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
-		ASSERT_TRUE(Resource->GetCompiledProgram());
-		EXPECT_EQ(NewId, Resource->GetCompiledProgram()->GetShaderMap().ShaderMapId);
+		ASSERT_TRUE(Resource->GetGameThreadShaderMap());
+		EXPECT_EQ(NewId, Resource->GetGameThreadShaderMap()->ShaderMapId);
 		EXPECT_EQ(After, Material->GetCachedExpressionData());
 	}
 }
@@ -1664,15 +1664,15 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 		ASSERT_TRUE(PublishRootFunction(*Pair.first, *Wrapper, Pair.second));
 		ASSERT_TRUE(Pair.first->CompileEdits());
 	}
-	const auto Accepted = First->GetAcceptedCompiledProgram();
+	const auto Accepted = First->GetGameThreadShaderMap();
 	ASSERT_TRUE(Accepted);
-	const auto SecondAccepted = Second->GetAcceptedCompiledProgram();
+	const auto SecondAccepted = Second->GetGameThreadShaderMap();
 	ASSERT_TRUE(SecondAccepted);
-	EXPECT_NE(SecondAccepted->ShaderMap, Accepted->ShaderMap);
-	EXPECT_EQ(SecondAccepted->GetShaderMap().MaterialIdentity, Accepted->GetShaderMap().MaterialIdentity);
-	const auto ChildAccepted = Child->GetAcceptedCompiledProgram();
+	EXPECT_NE(SecondAccepted, Accepted);
+	EXPECT_EQ(SecondAccepted->MaterialIdentity, Accepted->MaterialIdentity);
+	const auto ChildAccepted = Child->GetGameThreadShaderMap();
 	ASSERT_TRUE(ChildAccepted);
-	EXPECT_EQ(ChildAccepted->ShaderMap, Accepted->ShaderMap);
+	EXPECT_EQ(ChildAccepted, Accepted);
 	InitRenderingThread();
 	struct FRenderScope { ~FRenderScope() { ShutdownRenderingThread(); } } RenderScope;
 	auto* Dynamic = DMaterialInstance::CreateDynamic(Child);
@@ -1692,40 +1692,40 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 		static_cast<DMaterialInterface*>(Child)})
 	{
 		EXPECT_TRUE(Caller->GetMaterialCompileStatus().HasUnsubmittedEdits());
-		EXPECT_FALSE(Caller->GetAcceptedCompiledProgram());
+		EXPECT_FALSE(Caller->GetGameThreadShaderMap());
 	}
 
-	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(First->GetGameThreadShaderMap());
 	EXPECT_TRUE(Testing::CaptureMaterialRenderData(*Dynamic).IsError());
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(Second->CompileEdits());
-	EXPECT_NE(First->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Accepted->GetShaderMap().ShaderMapId);
-	EXPECT_EQ(First->GetAcceptedCompiledProgram()->ShaderMap, Child->GetAcceptedCompiledProgram()->ShaderMap);
-	EXPECT_EQ(First->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity,
-		Second->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity);
+	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, Accepted->ShaderMapId);
+	EXPECT_EQ(First->GetGameThreadShaderMap(), Child->GetGameThreadShaderMap());
+	EXPECT_EQ(First->GetGameThreadShaderMap()->MaterialIdentity,
+		Second->GetGameThreadShaderMap()->MaterialIdentity);
 	const auto OriginalWrapper = CaptureFunctionExpressions(*Wrapper);
 	auto BrokenWrapper = CaptureFunctionExpressions(*Wrapper);
 	for (const auto& Expression : BrokenWrapper.Expressions)
 		if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->Function = nullptr;
 	ASSERT_TRUE(BrokenWrapper.Apply(*Wrapper));
 	EXPECT_FALSE(First->CompileEdits());
-	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
-	EXPECT_FALSE(Child->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(First->GetGameThreadShaderMap());
+	EXPECT_FALSE(Child->GetGameThreadShaderMap());
 	EXPECT_TRUE(First->GetAcceptedExpressionSources().empty());
 	ASSERT_TRUE(OriginalWrapper.Apply(*Wrapper));
 	ASSERT_TRUE(First->CompileEdits());
-	EXPECT_TRUE(First->GetAcceptedCompiledProgram());
+	EXPECT_TRUE(First->GetGameThreadShaderMap());
 	const auto Current = First->GetMaterialCompileDebugInfo();
-	const auto CurrentProgram = First->GetAcceptedCompiledProgram();
+	const auto CurrentProgram = First->GetGameThreadShaderMap();
 	// The supported function mutation invalidates every loaded caller before publication.
 	Graph.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.37f;
 	ASSERT_TRUE(Graph.Apply(*Leaf));
 	EXPECT_GT(First->GetMaterialCompileDebugInfo().AuthoredRevision, Current.AuthoredRevision);
 
-	EXPECT_FALSE(First->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(First->GetGameThreadShaderMap());
 	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	ASSERT_TRUE(First->CompileEdits());
-	EXPECT_NE(First->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, CurrentProgram->GetShaderMap().ShaderMapId);
+	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, CurrentProgram->ShaderMapId);
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Child);
 	MarkAsGarbage(Second);
@@ -1773,16 +1773,16 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	const FGuid CallId{64, 1, 1, 1};
 	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, CallId));
 	ASSERT_TRUE(Material->CompileEdits());
-	const auto Accepted = Material->GetAcceptedCompiledProgram();
+	const auto Accepted = Material->GetGameThreadShaderMap();
 	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 	const auto OriginalLeafPath = Leaf->GetObjectPath();
 	ASSERT_TRUE(Testing::RenamePackageLeafAssetForTesting(LeafPath, MovedPath));
 	EXPECT_EQ(Wrapper->GetFunctionDependencies()[0].Get(), Leaf);
 	EXPECT_GT(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
-	EXPECT_FALSE(Material->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(Material->CompileEdits());
-	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity, Accepted->GetShaderMap().MaterialIdentity);
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Accepted->MaterialIdentity);
 	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
 		return Source.FunctionAssetPath == Leaf->GetObjectPath();
 	}));
@@ -1804,7 +1804,7 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 		Selected.insert(Selected.end(), Entry->TopLevelAssets.begin(), Entry->TopLevelAssets.end());
 	}
 	EXPECT_EQ(ObjectTools::DeleteAssets(Selected, false), 2);
-	EXPECT_TRUE(Material->GetAcceptedCompiledProgram());
+	EXPECT_TRUE(Material->GetGameThreadShaderMap());
 	MaterialRoot.Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

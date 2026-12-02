@@ -165,20 +165,20 @@ namespace Durin
 			DObject* Object = Life.Material;
 			FAssetCompilingManager::Get().FinishCompilationForObjects(std::span<DObject* const>(&Object, 1));
 			ASSERT_TRUE(Life.Material->GetMaterialCompileStatus().IsCurrent());
-			const auto Program = Life.Material->GetAcceptedCompiledProgram();
+			const auto Program = Life.Material->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
 			if (Round == 0)
 			{
-				for (size_t Index = 0; Index < Program->GetShaderMap().CompiledShaders.size(); ++Index)
+				for (size_t Index = 0; Index < Program->CompiledShaders.size(); ++Index)
 				{
-					FrozenShaders.emplace_back(Program->GetShaderMap().CompiledShaders[Index].Code.begin(), Program->GetShaderMap().CompiledShaders[Index].Code.end());
+					FrozenShaders.emplace_back(Program->CompiledShaders[Index].Code.begin(), Program->CompiledShaders[Index].Code.end());
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(FrozenShaders.back(),
 						Output / std::format("material-shader{}.spv", Index)));
 				}
 			}
-			ASSERT_EQ(FrozenShaders.size(), Program->GetShaderMap().CompiledShaders.size());
+			ASSERT_EQ(FrozenShaders.size(), Program->CompiledShaders.size());
 			for (size_t Index = 0; Index < FrozenShaders.size(); ++Index)
-				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->GetShaderMap().CompiledShaders[Index].Code.GetBytes()));
+				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->CompiledShaders[Index].Code.GetBytes()));
 			Life.Proxy = Life.Material->GetRenderProxy();
 			Life.Scene = std::make_unique<FSceneTestOwner>();
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Life.Scene, FPrimitiveComponentId(1),

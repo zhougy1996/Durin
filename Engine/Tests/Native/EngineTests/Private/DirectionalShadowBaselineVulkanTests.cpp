@@ -26,6 +26,7 @@
 #include "Materials/MaterialInstance.h"
 #include "Hash/XxHash.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -495,7 +496,7 @@ namespace
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 			std::span<Durin::DObject* const>(&Object, 1));
 		if (!Material->GetMaterialCompileStatus().IsCurrent()
-			|| !Material->GetAcceptedCompiledProgram())
+			|| !Material->GetGameThreadShaderMap())
 		{
 			ADD_FAILURE() << "Directional-shadow test material compilation failed.";
 			return {};
@@ -1698,7 +1699,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		const auto FindWallField = [&](FName Name) {
 			uint32 Index = std::numeric_limits<uint32>::max();
 			EnqueueRenderCommand("FindWallField", [&](FRHICommandListImmediate&) {
-				const auto Program = WallMaterial->GetMaterialWithFallback().CompiledProgram;
+				const auto Program = WallMaterial->GetMaterialWithFallback().ShaderMap;
 				if (Program) Index = Program->FindParameterField({.Name = Name}).value_or(Index);
 			});
 			FlushRenderingCommands();
@@ -1774,10 +1775,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_EQ(After.second.Max, Before.second.Max);
 			});
 		};
-		std::shared_ptr<const FMaterialProgram> WallProgram, TranslucentProgram;
+		std::shared_ptr<const FMaterialShaderMap> WallProgram, TranslucentProgram;
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
-			WallProgram = WallMaterial->GetMaterialWithFallback().CompiledProgram;
-			TranslucentProgram = Translucent->GetMaterialWithFallback().CompiledProgram;
+			WallProgram = WallMaterial->GetMaterialWithFallback().ShaderMap;
+			TranslucentProgram = Translucent->GetMaterialWithFallback().ShaderMap;
 		});
 		FlushRenderingCommands();
 		auto PublishWallMaterial = [&](EMaterialBlendMode BlendMode, const auto& Program) {
@@ -1785,7 +1786,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			Properties.BlendMode = BlendMode;
 			Properties.bTwoSided = true;
 			WallMaterial->SetProperties_GameThread(Properties);
-			WallMaterial->SetProgram_GameThread(Program);
+			WallMaterial->SetShaderMap_GameThread(Program);
 			FlushRenderingCommands();
 		};
 		CheckInPlaceChange("in-place material publication removes depth coverage", [&] {
@@ -2798,7 +2799,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		ASSERT_TRUE(Validation) << Validation.Diagnostics.front().Message;
 		ASSERT_TRUE(Masked->CompileEdits());
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Masked);
-		ASSERT_TRUE(Masked->GetAcceptedCompiledProgram());
+		ASSERT_TRUE(Masked->GetGameThreadShaderMap());
 		FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, OccluderId);
 		for (const bool bMasked : {false, true})
 		for (const bool bInFront : {false, true})

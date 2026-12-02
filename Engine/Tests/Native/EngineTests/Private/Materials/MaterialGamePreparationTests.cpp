@@ -16,7 +16,7 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	const auto Level = ERHIFeatureLevel::ES3_1;
 	Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Material->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
-	EXPECT_FALSE(Material->GetAcceptedCompiledProgram(Level));
+	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level));
 	const auto Errors = Material->GetMaterialCompileDiagnostics(Level);
 	ASSERT_EQ(Errors.size(), 1u);
 	EXPECT_EQ(Errors.front().Message, "Cooked material programs are unavailable.");

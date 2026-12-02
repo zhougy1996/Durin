@@ -1,6 +1,7 @@
 #include "MaterialDiagnosticSources.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialTranslatedProgram.h"
+#include "Materials/Material.h"
 #include "Shader/Shader.h"
 #include "VertexFactory.h"
 namespace Durin
@@ -8,25 +9,65 @@ namespace Durin
 	FMaterialShaderMap::FMaterialShaderMap() = default;
 	FMaterialShaderMap::~FMaterialShaderMap() = default;
 	FMaterialShaderMap::FMaterialShaderMap(const FMaterialShaderMap& Other)
-		: FMaterialCompilationOutput(Other), Dependencies(Other.Dependencies), CompiledShaders(Other.CompiledShaders), ShaderMapId(Other.ShaderMapId),
+		: CompilationOutput(Other.CompilationOutput), Dependencies(Other.Dependencies), CompiledShaders(Other.CompiledShaders), ShaderMapId(Other.ShaderMapId),
           CompilerIdentity(Other.CompilerIdentity), Target(Other.Target), PassContractVersion(Other.PassContractVersion),
 		  RequiredEntries(Other.RequiredEntries), DebugData(Other.DebugData),
 		  MaterialIdentity(Other.MaterialIdentity),
           CompileTime(Other.CompileTime) {}
-	auto FMaterialProgram::GetShaderMap() const -> const FMaterialShaderMap&
+	auto FMaterialCompilerResult::GetShaderMap() const -> const FMaterialShaderMap&
 	{ static const FMaterialShaderMap Empty; return ShaderMap ? *ShaderMap : Empty; }
-	auto FMaterialProgram::GetDebugData() const -> const FMaterialProgramDebugData&
-	{ static const FMaterialProgramDebugData Empty; const auto& Debug = GetShaderMap().DebugData; return Debug ? *Debug : Empty; }
+	auto FMaterialShaderMap::GetDebugData() const -> const FMaterialProgramDebugData&
+	{ static const FMaterialProgramDebugData Empty; return DebugData ? *DebugData : Empty; }
+	auto FMaterialCompilerResult::GetDebugData() const -> const FMaterialProgramDebugData&
+	{ return GetShaderMap().GetDebugData(); }
+	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
+	{
+		FResolvedMaterialProperties Properties;
+		if (!ResolveMaterialProperties(Owner, Properties)) return false;
+		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Properties.Root));
+		if (!Root || Root->GetDomain() != CompilationOutput.Domain) return false;
+		const auto& Uniforms = GetUniformExpressionSet();
+		if (Uniforms.ActiveParameters.size() != Uniforms.Layout.Fields.size()) return false;
+		for (uint32 Index = 0; Index < Uniforms.ActiveParameters.size(); ++Index)
+		{
+			const auto& Parameter = Uniforms.ActiveParameters[Index];
+			const auto* Name = Parameter.Id.GetName();
+			const auto* Definition = Name ? Root->FindParameterDefinitionByInfo({.Name = *Name}) : nullptr;
+			if (!Definition || !Parameter.MatchesValue(Definition->Value) || Parameter.Id != Uniforms.Layout.Fields[Index].ParameterId)
+				return false;
+		}
+		return true;
+	}
+	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
+	{
+		if (!ShaderMapId.IsValid() || Required.empty() || RequiredEntries != Required
+			|| Required.size() != CompiledShaders.size()
+			|| !std::ranges::equal(CompilationOutput.Entries, CompiledShaders,
+				[](const auto& Entry, const auto& Stage) { return Entry.Shader.ShaderType == Stage.ShaderType; })) return false;
+		for (const auto& Type : Required)
+		{
+			const auto* Stage = FindCompiledShader(Type);
+			if (!Stage || Stage->Code.IsEmpty()) return false;
+		}
+		return true;
+	}
+	auto FMaterialShaderMap::FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>
+	{
+		if (!Info.IsGlobal()) return {};
+		for (uint32 Index = 0; Index < CompilationOutput.UniformExpressionSet.ActiveParameters.size(); ++Index)
+			if (const auto* Name = CompilationOutput.UniformExpressionSet.ActiveParameters[Index].Id.GetName(); Name && *Name == Info.Name) return Index;
+		return {};
+	}
 	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 		uint32 PermutationId) const -> std::optional<size_t>
 	{
-		const auto Entry = std::ranges::find_if(Entries, [&](const FMaterialShaderEntryRequest& Candidate) {
+		const auto Entry = std::ranges::find_if(CompilationOutput.Entries, [&](const FMaterialShaderEntryRequest& Candidate) {
 			return Candidate.Shader.ShaderType == Type.GetName() && Candidate.Shader.PermutationId == PermutationId
 				&& Candidate.Shader.Frequency == Type.GetFrequency() && Candidate.Shader.EntryPoint == Type.GetEntryPoint()
 				&& (!Candidate.Mesh || (Factory && Candidate.Mesh->VertexFactoryType == Factory->GetName()));
 		});
-		if (Entry == Entries.end()) return {};
-		const size_t Index = Entry - Entries.begin();
+		if (Entry == CompilationOutput.Entries.end()) return {};
+		const size_t Index = Entry - CompilationOutput.Entries.begin();
 		if (Index >= CompiledShaders.size() || CompiledShaders[Index].Frequency != Type.GetFrequency()
 			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
 		return Index;
@@ -37,8 +78,8 @@ namespace Durin
 	}
 	auto FMaterialShaderMap::SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void
 	{
-		CollectionLayouts.assign(Collections.begin(), Collections.end());
-		for (auto& Schema : CollectionLayouts) {
+		CompilationOutput.UniformExpressionSet.CollectionLayouts.assign(Collections.begin(), Collections.end());
+		for (auto& Schema : CompilationOutput.UniformExpressionSet.CollectionLayouts) {
 			Schema.AssetPath.clear(); Schema.AssetPath.shrink_to_fit();
 			Schema.DefaultPayload.clear(); Schema.DefaultPayload.shrink_to_fit();
 		}
@@ -87,16 +128,16 @@ namespace Durin
 	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
 	{
 		uint64 Size = sizeof(*this) + CompilerIdentity.capacity() + Target.capacity() + DebugBytes(DebugData)
-			+ CollectionBytes(CollectionLayouts)
-			+ ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
-			+ Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
-		Size += RequiredEntries.capacity() * sizeof(std::string) + Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
-		for (const auto& Parameter : ActiveParameters)
+			+ CollectionBytes(CompilationOutput.UniformExpressionSet.CollectionLayouts)
+			+ CompilationOutput.UniformExpressionSet.ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
+			+ CompilationOutput.UniformExpressionSet.Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
+		Size += RequiredEntries.capacity() * sizeof(std::string) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
+		for (const auto& Parameter : CompilationOutput.UniformExpressionSet.ActiveParameters)
 			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
-		for (const auto& Field : Layout.Fields)
+		for (const auto& Field : CompilationOutput.UniformExpressionSet.Layout.Fields)
 			if (const auto* Name = Field.ParameterId.GetName()) Size += Name->capacity();
 		for (const auto& Name : RequiredEntries) Size += Name.capacity();
-		for (const auto& Entry : Entries)
+		for (const auto& Entry : CompilationOutput.Entries)
 		{
 			const auto& Key = Entry.Shader; const auto& Q = Entry.Requirements;
 			Size += Key.ShaderType.capacity() + Key.EntryPoint.capacity() + Key.Target.capacity();

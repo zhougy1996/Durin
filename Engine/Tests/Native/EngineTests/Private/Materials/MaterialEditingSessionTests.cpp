@@ -502,7 +502,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	ASSERT_TRUE(Draft->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
-	ASSERT_TRUE(Draft->GetAcceptedCompiledProgram());
+	ASSERT_TRUE(Draft->GetGameThreadShaderMap());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, Generation);
 	EXPECT_EQ(Child->GetMaterialCompileDebugInfo().AuthoredRevision, ChildRevision);

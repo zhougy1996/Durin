@@ -10,6 +10,7 @@
 
 namespace Durin
 {
+	class DMaterialInterface;
 	class FSceneInterface;
 	class FMaterialShaderMap;
 
@@ -68,8 +69,12 @@ namespace Durin
 			return ReferenceCount.load(std::memory_order_relaxed);
 		}
 
-		ENGINE_API auto SetProgram_GameThread(std::shared_ptr<const FMaterialProgram> Program) -> void;
-		ENGINE_API auto SetProgram_RenderThread(std::shared_ptr<const FMaterialProgram> Program) -> void;
+		ENGINE_API static auto EvaluateParameters_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap& Map)
+			-> std::optional<FMaterialInstanceParameterSet>;
+		ENGINE_API auto UpdateUniformExpressions_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap* Map,
+			std::span<const FMaterialParameterInfo> ChangedParameters) -> void;
+		ENGINE_API auto SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections = {}) -> void;
+		ENGINE_API auto SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections = {}) -> void;
 		ENGINE_API auto InitParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto InitParameters_RenderThread(FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
@@ -100,7 +105,8 @@ namespace Durin
 
 		mutable std::atomic<uint32> ReferenceCount = 0;
 		const std::shared_ptr<FUniformExpressionCache> UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
-		std::shared_ptr<const FMaterialProgram> RenderingThreadProgram;
+		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
+		FMaterialCollectionBindings CollectionBindings;
 		FMaterialInstanceParameterSet ParameterValues;
 		std::optional<FMaterialStaticProperties> Properties;
 		bool bCompiling = false;

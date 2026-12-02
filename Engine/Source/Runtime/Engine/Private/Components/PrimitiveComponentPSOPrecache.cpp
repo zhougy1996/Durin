@@ -123,7 +123,7 @@ namespace Durin
 			if (Renderer && GDynamicRHI && GDynamicRHI->RHIGetCapabilities() && Param.MaterialInterface)
 				Param.MaterialInterface->CacheResourceShadersForRendering(FeatureLevel);
 			if (!Renderer || !GDynamicRHI || !GDynamicRHI->RHIGetCapabilities()
-				|| !Param.MaterialInterface || !Param.MaterialInterface->GetAcceptedCompiledProgram(FeatureLevel))
+				|| !Param.MaterialInterface || !Param.MaterialInterface->GetGameThreadShaderMap(FeatureLevel))
 			{
 				auto* Material = Param.MaterialInterface;
 				if (Renderer && GDynamicRHI && Material)

@@ -4,7 +4,7 @@ Summary: Define material assets, parameters, render proxies, invalidation, passe
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-03
 
 Durin's material architecture keeps declaration ownership, instance resolution,
 editor presentation, and renderer consumption at explicit boundaries. During the compiler refactor,
@@ -864,18 +864,15 @@ a permanent keep-warm request. Live configuration proxies supply ongoing demand.
 Material Cook preparation and cooked package serialization explicitly reject materials while the format is retired.
 
 Each prepared configuration has one game-thread `FMaterialResource` owning its
-request association, accepted `FMaterialProgram`, properties and retained native
-parameter values. `FMaterialProgram` binds immutable configuration and collection
-data to a shared `FMaterialShaderMap`; it carries no compilation status or errors.
-Consumers query the prepared resource, accepted program, effective properties
-and resolved parameters directly. No aggregate render-query snapshot is retained
-or published by the owner;
+request association, accepted shader map, effective static properties and resolved
+collection bindings. The shader map owns the compilation output and uniform
+expression set shared across consumers. Each proxy evaluates parameter values
+for its owner's active layout on the game thread and publishes render-safe values;
 compilation progress is derived from its request association. Canonical shader
 properties derive from the accepted properties. Admission validates the entire
 candidate before swapping. Values resolve through the bounded authored chain by
 parameter info and type against the variant's active layout; no packed parent bytes or
-parent compilation success are required. Removed declarations retain accepted
-native values/resources until replacement. Dynamic edits refresh compatible
+parent compilation success are required. Removing a required declaration invalidates the incompatible resource. Dynamic edits refresh compatible
 values and dependent publications without compiling. A shader/pipeline edit
 retains the complete old configuration while pending; current failure clears
 the layer and uses normal ErrorMaterial fallback. Pipeline-only
@@ -982,7 +979,7 @@ device level. FeatureLevel does not select Forward, Hybrid or GBuffer passes.
 `CacheResourceShadersForRendering(FeatureLevel)` explicitly prepares a resource
 using the editor compiler queue. Different levels
 retain independent accepted programs and stable render proxies on one material.
-`GetMaterialResource(FeatureLevel)`, `GetAcceptedCompiledProgram(FeatureLevel)`
+`GetMaterialResource(FeatureLevel)`, `GetGameThreadShaderMap(FeatureLevel)`
 and `GetRenderProxy(FeatureLevel)` only select prepared state. Scene consumers use
 these explicit overloads; legacy no-argument queries retain the default resource.
 Dynamic instances inherit the selected parent's program and apply local values;
@@ -992,13 +989,13 @@ existing material lifecycle. Finish, cancel and destruction cover these requests
 
 `DMaterialInterface::GetMaterialResource` returns a borrowed game-thread resource
 without fallback, preparation or allocation. Dynamic instances select the parent's
-prepared resource. `GetAcceptedCompiledProgram` retains the immutable program;
+prepared resource. `GetGameThreadShaderMap` retains the shared shader map;
 `GetMaterialResourceProperties` reads effective properties; and
 `GetMaterialRenderParameters` resolves only the selected parameter values, including
-program defaults and compatible instance overrides. Removed or retyped declarations
+root defaults and compatible instance overrides. Removed or retyped declarations
 never read historical parameter values from a material resource. Structural edits
 invalidate all affected configurations, including resources without proxies.
-PSO collection consumes the immutable program and effective properties directly,
+PSO collection consumes the shader map and effective properties directly,
 without resolving or copying parameters. Thumbnail preparation retains program,
 render-change revision and properties alongside its existing dependency checks;
 it does not capture a full parameter array. Asset `GetStaticProperties` continues
@@ -1059,30 +1056,22 @@ can complete prewarming while the authored program continues compiling.
   one stable `FMaterialRenderProxyRef` binding per slot. A mesh assignment or
   rebuilt mesh render layout replaces the proxy; dynamic parameter, static
   identity, and parent changes publish through the existing proxy in place.
-- Dirty flags select independent proxy updates: program/ShaderMap association,
+- Dirty flags select updates to the proxy’s shader map,
   effective base properties, instance parameters and compilation progress.
   Instance value edits do not replace ShaderMaps or properties or invalidate static
   draw lists. GameThread resolves the bounded authored chain; RenderThread never
   traverses material objects or parent proxies.
-  `FMaterialProgram::DefaultParameters`, effective parameter queries and proxy
-  initialization share `FMaterialInstanceParameterSet`. It reuses scalar, Vector4
-  and texture records, with native Vector2/3 collections for compiled layouts.
-  `SetParameter`/`GetParameterValue` use `FMaterialParameterValue`; uniform writes
-  consume it directly, without a second parameter or texture variant. The
-  program owns counted, render-safe root defaults.
-  Material instances own authored overrides; their proxies receive only compatible
-  overrides from the instance chain. Resources do not retain effective parameter
-  arrays. Root default edits bind new defaults to the same ShaderMap and invalidate
-  uniform values without rebuilding static draws or collection bindings. This may
-  publish a new immutable `FMaterialProgram` wrapper carrying changed defaults;
-  the ShaderMap, shader bytes and compilation request identity remain unchanged.
+  The proxy uses `FMaterialInstanceParameterSet` for effective scalar, vector and
+  texture values. Each field is resolved against the owner's parameter hierarchy
+  using the shared uniform expression set. Editing root defaults or instance
+  overrides updates the affected proxies while retaining the shared shader map.
   Dynamic instance updates likewise change active uniform payloads without shader
   compilation; inactive parameter writes are rejected by instance reachability
   admission, while the root may retain inactive authored defaults.
-- Each render command owns only its operation's arguments. Program installation,
+- Each render command owns only its operation's arguments. Shader map installation,
   property changes, parameter initialization and individual parameter changes
   preserve stream order. A parameter consumer between changes A and B observes A.
-  `InitParameters_GameThread`/`InitParameters_RenderThread` replace the override
+  `InitParameters_GameThread`/`InitParameters_RenderThread` replace the effective parameter
   set for initialization, clear or parent/structure changes. Mutation entrypoints
   identify changed parameters for `UpdateParameter_GameThread`; the proxy stores
   no game-thread parameter mirror. Unchanged single-value commands may be rejected
@@ -1192,13 +1181,13 @@ preserves the buffer referenced by earlier draws.
 Texture references still resolve their current render-thread resources through
 the existing generation and readiness checks.
 
-GameThread binds root defaults and instance overrides to field indices of the
-accepted material layout. Each program publication owns its name-to-index mapping.
-On a shader-map change the proxy discards its previous indexed overrides and the
-owner republishes values against the new layout. Both defaults and local values
-use checked field-index writes. The indexed-write counter includes both sets.
+The shader map's active declarations identify fields by name and layout index.
+On the game thread, the proxy resolves each active field through the requesting
+material's hierarchy. A layout change replaces the indexed values; an individual
+parameter edit updates the affected field. The indexed-write counter counts
+the effective values written into each representation.
 
-`FMaterialRenderProxy` resolves parent and local layers into a copied builder,
+`FMaterialRenderProxy` writes the resolved values into a representation builder,
 publishes only a complete representation, and keeps the existing cache,
 ordered-publication, lazy-resolution, startup-replay, and counted-resource contracts.
 
@@ -1245,8 +1234,8 @@ publish through the stable proxy and dynamic-only changes reuse shader identity.
   material dependency.
 - Loaded child/dependent discovery, borrowed result lifetime before the host GC safe point, shared batch
   contexts, and reentrant notifications follow [Scoped Material Queries](MaterialQueries.md).
-  Render publication refreshes program defaults and instance overrides on stable proxies;
-  parent and descendant proxies resolve inherited values on the render thread.
+  Render publication refreshes effective parameter values on stable proxies;
+  each proxy receives the inherited values resolved on the game thread.
 - Relationships are canonical forward assignments, with no reverse component
   collections or registered-value mirrors to reconcile after edits or loading.
   Ordinary parameter mutation does not enumerate components or flush rendering.
@@ -1269,7 +1258,7 @@ publish through the stable proxy and dynamic-only changes reuse shader identity.
   Query counters are defined by [Material query diagnostics](MaterialQueries.md#diagnostics-and-validation).
 - A collection schema edit schedules every loaded material/function-dependent
   owner through the ordinary compilation lifecycle and changes program identity.
-  A default-only edit refreshes program defaults and instantiated world
+  A default-only edit refreshes proxy defaults and instantiated world
   snapshots without changing identity or compile count. Runtime world updates
   publish only the collection snapshot to that world's scene.
 

@@ -282,10 +282,10 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
 				: Compiled.Diagnostics.front().Message);
 			ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Durin::GetMaterialCompiledEntryPoints().size());
-			EXPECT_EQ(Compiled.GetShaderMap().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
-			EXPECT_EQ(Compiled.GetShaderMap().Layout.Fields.size(), bTextured ? 4u : 0u);
+			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
+			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Durin::ValidateMaterialCompiledStages(
-				Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().Layout));
+				Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 			for (const auto& Shader : Compiled.GetShaderMap().CompiledShaders)
 			{
 				SCOPED_TRACE(Shader.SourceEntryPoint);
@@ -492,8 +492,8 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		const auto Compiled = Durin::MIR::Compile(Input);
 		ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
 			: Compiled.Diagnostics.front().Message);
-		ASSERT_EQ(Compiled.GetShaderMap().Layout.UniformPayloadSize, 64u);
-		ASSERT_EQ(Compiled.GetShaderMap().Layout.ResourceFieldCount, 1u);
+		ASSERT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
+		ASSERT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
 		const auto& Shader = Compiled.GetShaderMap().CompiledShaders[0];
 		ASSERT_EQ(Shader.SourceEntryPoint, "FragmentMain");
 		std::string CrossError;
@@ -555,7 +555,7 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 			SCOPED_TRACE(bDiscard ? "masked fragment discarded" : "textured fragment retained");
 			std::array<float, 16> Uniform{};
 			unsigned MatchedFields = 0;
-			for (const auto& Field : Compiled.GetShaderMap().Layout.Fields)
+			for (const auto& Field : Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields)
 			{
 				if (Field.Storage != Durin::EMaterialRenderFieldStorage::Uniform) continue;
 				ASSERT_EQ(Field.Offset % sizeof(float), 0u);

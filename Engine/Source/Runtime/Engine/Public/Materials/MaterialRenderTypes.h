@@ -123,6 +123,8 @@ namespace Durin
 		auto operator==(const FMaterialPlanningPassIdentity&) const -> bool = default;
 	};
 
+	using FMaterialCollectionBindings = std::shared_ptr<const std::vector<FMaterialParameterCollectionLayout>>;
+
 	struct FUniformExpressionCache
 	{
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
@@ -145,18 +147,21 @@ namespace Durin
 		{ return CachedRepresentation == Material.GetRecordId() && UniformBuffer && UniformBuffer->GetRHI(); }
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListBase& Commands, const FMaterialRenderRepresentation& Material,
 			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> bool;
-		ENGINE_API auto GetParameterCollectionUniformBuffer(const std::shared_ptr<const FMaterialProgram>& Program,
+		ENGINE_API auto GetParameterCollectionUniformBuffer(const FMaterialCollectionBindings& Bindings,
 			FGuid Collection) -> FUniformBuffer&;
 	private:
 		uint64 CachedRepresentation = 0;
-		std::map<std::pair<std::shared_ptr<const FMaterialProgram>, FGuid>, std::shared_ptr<FUniformBuffer>> ParameterCollections;
+		std::map<std::pair<FMaterialCollectionBindings, FGuid>, std::shared_ptr<FUniformBuffer>> ParameterCollections;
 	};
 	struct FMaterialRenderData
 	{
 		// A proxy publishes its stable cache here. Independent sources own a cache shared by their copies.
 		std::shared_ptr<FUniformExpressionCache> UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
 		FMaterialRenderRepresentation Representation;
-		std::shared_ptr<const FMaterialProgram> CompiledProgram;
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
+		FMaterialCollectionBindings CollectionBindings;
+		auto GetActiveCollections() const -> std::span<const FMaterialParameterCollectionLayout>
+		{ return CollectionBindings ? std::span(*CollectionBindings) : std::span<const FMaterialParameterCollectionLayout>{}; }
 		bool bPending = false;
 		ENGINE_API auto IsError() const -> bool;
 		auto IsReadyForRendering() const -> bool

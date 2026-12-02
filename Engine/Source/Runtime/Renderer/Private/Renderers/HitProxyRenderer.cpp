@@ -213,13 +213,13 @@ namespace Durin
 
 				if (!Item.Primitive || !Factory
 					|| !IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
-				const auto Program = Draw.Command->Material.CompiledProgram;
+				const auto Program = Draw.Command->Material.ShaderMap;
 				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy);
 				const auto* VertexType = Factory->UsesGeneratedMaterialVertexStage(Processor.GetVertexFactoryPass())
 					? Factory->GetShaderType(Processor.GetVertexFactoryPass()) : nullptr;
 				// Only this pass's coverage and selected vertex evaluation can make
 				// a live-time hit map frame-dependent; unrelated surface roots cannot.
-				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Program && std::ranges::any_of(Program->GetShaderMap().Entries,
+				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
 					[&](const auto& Entry) { return Entry.Requirements.Context.bMaterialView
 						&& (Entry.Shader.ShaderType == "FHitProxyFragmentShader" || (VertexType && Entry.Shader.EntryPoint == VertexType->GetEntryPoint())); });
 				for (const auto& Texture : Draw.Command->Material.Representation.GetResources())
@@ -228,7 +228,7 @@ namespace Durin
 				const FMeshPassProcessorBatch Batch{Draw.Command->Material.PlanningPassIdentity, *Factory,
 					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
 					View.DepthConvention == ESceneDepthConvention::ReversedZ};
-				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program.get(), {}, Item);
+				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, {}, Item);
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Pending) { PreparationScope.MarkPending(); FRenderPipelinePreparationBatch::MarkResourcePending(); bReady = false; break; }
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", std::string(ShaderCompletion.Error)); bReady = false; break; }
@@ -241,8 +241,8 @@ namespace Durin
 				const FIdUniform Id{{It == Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
 				Item.Id = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
 				auto& Collections = Item.Collections;
-				if (const auto Program = Draw.Command->Material.CompiledProgram)
-					for (const auto& Required : Program->ActiveCollections)
+				if (const auto Program = Draw.Command->Material.ShaderMap)
+					for (const auto& Required : Draw.Command->Material.GetActiveCollections())
 					{
 						FByteView Payload = Required.DefaultPayload;
 						if (Scene)

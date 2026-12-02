@@ -88,15 +88,13 @@ namespace Durin::RendererPrivate
 		const FVertexFactoryType& VertexFactoryType,
 		uint32 MeshPassKey,
 		const FMeshMaterialShaderMapIdentity& Identity,
-		const FMaterialProgram* MaterialProgram,
+		const std::shared_ptr<const FMaterialShaderMap>& MaterialProgram,
 		const FShaderCompileOptions& VertexCompileOptions,
 		FMeshMaterialShaderMap& OutShaderMap) -> FShaderMapQueryResult
 	{
 		RendererPrivate::FRenderStageTimings Timings(false, "InitializeMaterialShaderMap",
 			GRenderFrameCounterRenderThread <= 5 ? 0.25 : 20.0);
 		Timings.Next("CheckAcceptedProgramIdentity");
-		if (MaterialProgram && !MaterialProgram->HasShaderMap())
-			return std::unexpected(std::string("Accepted material program has no shader map."));
 		const auto Factory = FindMeshVertexFactory(VertexFactoryType.GetStableKey());
 		if (!Factory)
 		{
@@ -107,7 +105,7 @@ namespace Durin::RendererPrivate
 		Timings.Next("TryCompileShaderMap");
 		return FMeshMaterialShaderMap::TryCompile({
 			.Identity = Identity,
-			.Target = MaterialProgram ? MaterialProgram->GetShaderMap().Target
+			.Target = MaterialProgram ? MaterialProgram->Target
 				: std::string("vulkan-spirv-1.5"),
 			.VertexFactoryType = &VertexFactoryType,
 			.MeshPassKey = MeshPassKey,
@@ -115,7 +113,7 @@ namespace Durin::RendererPrivate
 			.CompileOptions = VertexCompileOptions,
 			.FixedShaderRuntimeRequest = Factory->GetRuntimeRequestName(MeshPassKey),
 			.FixedFragmentRuntimeRequest = FragmentType.GetName() == "FSurfaceOpaqueShadowFragmentShader" ? "Surface.OpaqueShadow" : FragmentType.GetEntryPoint() == "HitProxyFragmentMain" ? "Surface.HitProxy" : "",
-			.AcceptedMap = MaterialProgram ? MaterialProgram->ShaderMap : nullptr,
+			.AcceptedMap = MaterialProgram,
 			.bUseFixedVertexStage = !Factory->UsesGeneratedMaterialVertexStage(MeshPassKey),
 			.bCreateRHIShaders = true}, OutShaderMap);
 	}

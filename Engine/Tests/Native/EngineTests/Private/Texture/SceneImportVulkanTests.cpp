@@ -757,7 +757,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		auto* PbrMaterial = Durin::Cast<Durin::DMaterial>(PbrSlot->DefaultMaterial.Get());
 		ASSERT_NE(PbrMaterial, nullptr);
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*PbrMaterial);
-		const auto PbrProgram = PbrMaterial->GetAcceptedCompiledProgram();
+		const auto PbrProgram = PbrMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(PbrProgram, nullptr);
 		auto* PbrParent = PbrMaterial;
 		ASSERT_NE(PbrParent, nullptr);
@@ -771,16 +771,16 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		const auto PbrPixels = Capture(PbrMesh, PbrMaterial);
 		SaveImportedFunctionBaseline("imported-packed-source-independent-maps-uv1-mask", PbrPixels);
 		std::cout << "[FunctionMigrationBaseline] case=imported-packed-source-independent-maps-uv1-mask"
-			<< " resources=" << PbrProgram->GetShaderMap().Layout.ResourceFieldCount
-			<< " uniform_fields=" << PbrProgram->GetShaderMap().Layout.UniformFieldCount
-			<< " uniform_bytes=" << PbrProgram->GetShaderMap().Layout.UniformPayloadSize
+			<< " resources=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
+			<< " uniform_fields=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
+			<< " uniform_bytes=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
 			<< " generated_bytes=" << PbrProgram->GetDebugData().GeneratedSource.size() << '\n';
-		const auto ImportedProgram = ReloadedMaterial->GetAcceptedCompiledProgram();
+		const auto ImportedProgram = ReloadedMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(ImportedProgram, nullptr);
 		std::cout << "[FunctionMigrationBaseline] case=imported-texture-and-factor"
-			<< " resources=" << ImportedProgram->GetShaderMap().Layout.ResourceFieldCount
-			<< " uniform_fields=" << ImportedProgram->GetShaderMap().Layout.UniformFieldCount
-			<< " uniform_bytes=" << ImportedProgram->GetShaderMap().Layout.UniformPayloadSize
+			<< " resources=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
+			<< " uniform_fields=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
+			<< " uniform_bytes=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
 			<< " generated_bytes=" << ImportedProgram->GetDebugData().GeneratedSource.size() << '\n';
 		ASSERT_TRUE(Durin::UnloadPackage(PbrMeshPath));
 		for (const auto& Output : PbrImport.Outputs)

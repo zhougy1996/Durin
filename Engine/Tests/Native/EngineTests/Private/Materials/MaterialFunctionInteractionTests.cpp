@@ -41,18 +41,18 @@ TEST(FMaterialFunctionInteractionTests, PreviewWrappersCompileEveryOutputTypeWit
 			EXPECT_TRUE(Roots.Get(EMaterialProperty::MP_EmissiveColor).Connection.IsConnected());
 		}
 		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialCompileDiagnostics());
-		ASSERT_TRUE(Preview->GetAcceptedCompiledProgram());
+		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
 		EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 		EXPECT_EQ(Function->GetExpressionCollection().Expressions, SourceExpressions);
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
 	const auto BeforeOutputs = Preview->CaptureRootInputs();
-	const auto Accepted = Preview->GetAcceptedCompiledProgram();
+	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
 	ASSERT_FALSE(Missing);
 	EXPECT_FALSE(Missing.Message.empty());
 	EXPECT_EQ(Preview->CaptureRootInputs(), BeforeOutputs);
-	EXPECT_EQ(Preview->GetAcceptedCompiledProgram(), Accepted);
+	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Accepted);
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
 	MarkAsGarbage(Preview); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

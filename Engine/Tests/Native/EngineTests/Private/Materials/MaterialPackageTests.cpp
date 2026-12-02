@@ -35,8 +35,8 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(Base->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Base->GetAcceptedCompiledProgram());
-	const auto Installed = Base->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId;
+	ASSERT_TRUE(Base->GetGameThreadShaderMap());
+	const auto Installed = Base->GetGameThreadShaderMap()->ShaderMapId;
 	ASSERT_TRUE(Installed.IsValid());
 	// Drop both producer references while its shader map stays installed.
 	auto& Producer = const_cast<FMaterialResource&>(*Base->GetMaterialResource());
@@ -82,9 +82,9 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	EXPECT_EQ(Published.RetainedHits, Before.RetainedHits + 1);
 	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FALSE(Instance->IsCompiling());
-	const auto Program = Instance->GetAcceptedCompiledProgram();
+	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
-	EXPECT_EQ(Program->ShaderMap, Base->GetAcceptedCompiledProgram()->ShaderMap);
+	EXPECT_EQ(Program, Base->GetGameThreadShaderMap());
 	EXPECT_TRUE(Resource->CacheInfo.bRetainedHit);
 	EXPECT_FALSE(Resource->CachedCompilerInput);
 	EXPECT_FALSE(Resource->AcceptedGraphInput);
@@ -132,26 +132,26 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
 	ASSERT_TRUE(Base->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
-	const auto BaseProgram = Base->GetAcceptedCompiledProgram();
+	const auto BaseProgram = Base->GetGameThreadShaderMap();
 	ASSERT_TRUE(BaseProgram);
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 
 	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	const auto Installed = Instance->GetMaterialResource()->GetCompiledProgram();
+	const auto Installed = Instance->GetMaterialResource()->GetGameThreadShaderMap();
 	ASSERT_TRUE(Installed);
-	EXPECT_EQ(Installed->ShaderMap, BaseProgram->ShaderMap);
+	EXPECT_EQ(Installed, BaseProgram);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Instance);
 	const auto Canceled = GetMaterialCompilationStatistics();
 	EXPECT_EQ(Canceled.CanceledRequests, Before.CanceledRequests);
 	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_EQ(Instance->GetMaterialResource()->GetCompiledProgram(), Installed);
+	EXPECT_EQ(Instance->GetMaterialResource()->GetGameThreadShaderMap(), Installed);
 
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	const auto Program = Instance->GetAcceptedCompiledProgram();
+	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
-	EXPECT_EQ(Program->ShaderMap, BaseProgram->ShaderMap);
+	EXPECT_EQ(Program, BaseProgram);
 	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, Before.AcceptedRequests);
 }
 
@@ -216,17 +216,14 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialId(), SavedStateId);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
-	ASSERT_EQ(Instance->GetAcceptedCompiledProgram()->StaticBools.size(), 1u);
-	EXPECT_FALSE(Instance->GetAcceptedCompiledProgram()->StaticBools.front().Value);
+	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
+	const auto DisabledMapId = Instance->GetGameThreadShaderMap()->ShaderMapId;
 	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
 	EXPECT_TRUE(Instance->GetStaticBoolOverrides().front().Value);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true));
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
-	ASSERT_EQ(Instance->GetAcceptedCompiledProgram()->StaticBools.size(), 1u);
-	EXPECT_EQ(Instance->GetAcceptedCompiledProgram()->StaticBools.front(),
-		(Durin::FMaterialCompilerEnvironment::FStaticBoolValue{StaticBoolId, true}));
+	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
+	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, DisabledMapId);
 	auto* Dynamic = Durin::DMaterialInstance::CreateDynamic(
 		Instance, nullptr, "StaticOverrideDynamic");
 	ASSERT_NE(Dynamic, nullptr);

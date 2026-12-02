@@ -108,11 +108,11 @@ namespace Durin
 			TRenderResourceCreateResult<FState::FShaderMapPayload>;
 		FState::FShaderMapPayload* Shaders = ShaderEntry.Slot.Resolve(
 			Coordinator.GetGeneration_RenderThread(),
-			[this, ShaderKey, &Processor, &Batch, CompiledProgram = Request.CompiledProgram]() -> FShaderResult {
+			[this, ShaderKey, &Processor, &Batch, ShaderMap = Request.ShaderMap]() -> FShaderResult {
 				FState::FShaderMapPayload Candidate;
 				FShaderCompileOptions Options;
 				ERenderResourceCreateErrorCategory FailureCategory;
-				const auto Result = Processor.PrepareShaders(Batch, CompiledProgram.get(), Options, Candidate, &FailureCategory);
+				const auto Result = Processor.PrepareShaders(Batch, ShaderMap, Options, Candidate, &FailureCategory);
 				if (Result.Status == ERenderResourceAvailability::Pending) return FShaderResult::Pending();
 				if (Result.Status == ERenderResourceAvailability::Canceled) return FShaderResult::Canceled();
 				if (!Result) return FShaderResult::Failure(MakeRendererResourceCreateError(

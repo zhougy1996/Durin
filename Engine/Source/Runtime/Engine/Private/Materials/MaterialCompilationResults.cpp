@@ -22,13 +22,13 @@ namespace Durin::MaterialBuildPrivate
 		FXxHash128 InputIdentity, const FMaterialCompilerEnvironment& Current, const FResolvedMaterialShaders& Selection)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		const auto Map = Resource.GetCompiledProgram() ? Resource.GetCompiledProgram()->ShaderMap : nullptr;
+		const auto Map = Resource.GetGameThreadShaderMap();
 		if (!Map || !Map->DebugData || Map->MaterialIdentity.IsZero() || InputIdentity.IsZero()) return {};
 		const auto& Stored = *Map->DebugData;
 		if (Stored.InputIdentity != InputIdentity || Input.Environment.Quality != Current.Quality
 			|| Input.Environment.FeatureLevel != Current.FeatureLevel
-			|| Stored.ConfigurationIdentity != BuildMaterialConfigurationIdentity(Input.StaticProperties, Current, Map->CollectionLayouts,
-				Map->Layout, Selection)) return {};
+			|| Stored.ConfigurationIdentity != BuildMaterialConfigurationIdentity(Input.StaticProperties, Current, Map->GetUniformExpressionSet().CollectionLayouts,
+				Map->GetUniformExpressionSet().Layout, Selection)) return {};
 		if (!CanRebindMaterialSources(Input.Sources, Stored.SourceIndices)) return {};
 		return Map;
 	}
@@ -189,8 +189,8 @@ namespace Durin
 			NewCompilation->bReusePreviousTranslation = bool(Request->ReusableTranslation);
 			NewCompilation->Selection = Request->Selection;
 			if (Request->ReusableTranslation) NewCompilation->PreviousShaderMap = Request->ReusableTranslation;
-			else if (Request->Resource->GetCompiledProgram())
-				NewCompilation->PreviousShaderMap = Request->Resource->GetCompiledProgram()->ShaderMap;
+			else if (Request->Resource->GetGameThreadShaderMap())
+				NewCompilation->PreviousShaderMap = Request->Resource->GetGameThreadShaderMap();
 			MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{NewCompilation, Request});
 			NewCompilation->CompilingShaderMap = std::make_shared<FMaterialShaderMap>();
 			NewCompilation->CompilingShaderMap->AddCompilingDependency(*NewCompilation, Request);
@@ -307,7 +307,7 @@ namespace Durin
 		if (State == EMaterialProgramStatus::Ok) {
 			Result.ExpressionSources = MaterialBuildPrivate::RebindMaterialSources(Request->CompilerInput->Sources, Build.SourceIndices);
 			if (Result.ExpressionSources.empty()) Result.ExpressionSources = Request->CompilerInput->Sources;
-			Result.CompiledShaderMap = Build.Output.Resource.ShaderMap;
+			Result.CompiledShaderMap = Build.Output.ShaderMap;
 			Result.CacheInfo = {.bRetainedHit = Build.RetainedHit,
 				.bSharedCompilation = Build.SingleFlight || Request->bSingleFlightConsumer};
 		}

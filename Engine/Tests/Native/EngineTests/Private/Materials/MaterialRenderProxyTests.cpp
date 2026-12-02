@@ -133,14 +133,12 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		{std::string("3Direction"), FVector3(0.3, 0.4, 0.5)},
 		{std::string("4Tint"), FVector4(0.6, 0.7, 0.8, 0.9)},
 		{std::string("5Texture"), FMaterialParameterValue::MakeTexture(nullptr, {}, EMaterialTextureFallback::Black)}};
-	auto Program = std::make_shared<FMaterialProgram>();
-	auto Artifact = std::make_shared<FMaterialShaderMap>();
-	Program->ShaderMap = Artifact;
-	for (const auto& Parameter : Layer.Parameters) Artifact->ActiveParameters.push_back({Parameter.Id, Parameter.GetType()});
-	const auto Layout = CompileMaterialLayout(Program->GetShaderMap().ActiveParameters);
+	auto Program = std::make_shared<FMaterialShaderMap>();
+	for (const auto& Parameter : Layer.Parameters) Program->CompilationOutput.UniformExpressionSet.ActiveParameters.push_back({Parameter.Id, Parameter.GetType()});
+	const auto Layout = CompileMaterialLayout(Program->CompilationOutput.UniformExpressionSet.ActiveParameters);
 	ASSERT_TRUE(Layout);
-	Artifact->Layout = Layout.Layout;
-	Layer.CompiledProgram = Program;
+	Program->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
+	Layer.ShaderMap = Program;
 	Layer.StaticProperties = FMaterialStaticProperties{};
 	FMaterialRenderProxyRef Proxy = new FMaterialRenderProxy;
 	EnqueueRenderCommand("PreboundMaterialFields", [&](FRHICommandListImmediate&) {
@@ -150,9 +148,9 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		{
 			if (Version == 2)
 			{
-				auto Configured = std::make_shared<FMaterialProgram>(*Program);
-				Configured->Quality = EMaterialQualityLevel::Low;
-				Layer.CompiledProgram = std::move(Configured);
+				auto Configured = std::make_shared<FMaterialShaderMap>(*Program);
+				Configured->CompilationOutput.Quality = EMaterialQualityLevel::Low;
+				Layer.ShaderMap = std::move(Configured);
 			}
 			Layer.Parameters[0].Value = 0.1f * Version;
 			Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
@@ -162,8 +160,8 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 			if (Publisher) EXPECT_EQ(Published.UniformExpressionCache, Publisher);
 			Publisher = Published.UniformExpressionCache;
 			const auto& Actual = Published.Representation;
-			EXPECT_EQ(&Actual.GetLayout(), &Published.CompiledProgram->GetShaderMap().Layout);
-			FMaterialRenderRepresentationBuilder ExpectedBuilder(Program->GetShaderMap().Layout);
+			EXPECT_EQ(&Actual.GetLayout(), &Published.ShaderMap->CompilationOutput.UniformExpressionSet.Layout);
+			FMaterialRenderRepresentationBuilder ExpectedBuilder(Program->CompilationOutput.UniformExpressionSet.Layout);
 			for (const auto& Parameter : Layer.Parameters) ASSERT_TRUE(ExpectedBuilder.SetParameter(Parameter.Id, Parameter.Value));
 			FMaterialRenderRepresentation Expected;
 			FMaterialRenderValidationDiagnostic Diagnostic;
@@ -175,19 +173,18 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		}
 		EXPECT_EQ(GetMaterialRenderProxyCounters().IndexedParameterWriteCount - Before.IndexedParameterWriteCount, 15u);
 		// Removing the first declaration shifts every later field's index.
-		auto Replacement = std::make_shared<FMaterialProgram>(*Program);
-		auto ReplacementArtifact = std::make_shared<FMaterialShaderMap>(Program->GetShaderMap());
-		Replacement->ShaderMap = ReplacementArtifact;
-		ReplacementArtifact->Entries.emplace_back().Requirements.bUsesWPO = true;
-		ReplacementArtifact->ActiveParameters.erase(Replacement->GetShaderMap().ActiveParameters.begin());
-		ReplacementArtifact->Layout = CompileMaterialLayout(Replacement->GetShaderMap().ActiveParameters).Layout;
-		Layer.CompiledProgram = Replacement;
+		auto Replacement = std::make_shared<FMaterialShaderMap>(*Program);
+
+		Replacement->CompilationOutput.Entries.emplace_back().Requirements.bUsesWPO = true;
+		Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters.erase(Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters.begin());
+		Replacement->CompilationOutput.UniformExpressionSet.Layout = CompileMaterialLayout(Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters).Layout;
+		Layer.ShaderMap = Replacement;
 		Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
 		const auto& Changed = Proxy->GetMaterialWithFallback().Representation;
 		EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
 		EXPECT_FALSE(Proxy->HasStableOpaqueDepth_RenderThread());
 		EXPECT_EQ(Changed.GetLayout().Fields.front().ParameterId, Layer.Parameters[1].Id);
-		FMaterialRenderRepresentationBuilder Rebound(ReplacementArtifact->Layout);
+		FMaterialRenderRepresentationBuilder Rebound(Replacement->CompilationOutput.UniformExpressionSet.Layout);
 		for (size_t Index = 1; Index < Layer.Parameters.size(); ++Index)
 			ASSERT_TRUE(Rebound.SetParameter(Layer.Parameters[Index].Id, Layer.Parameters[Index].Value));
 		FMaterialRenderRepresentation ExpectedRebound;
@@ -202,7 +199,7 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
 		const auto Failures = GetMaterialRenderProxyCounters().RepresentationValidationFailureCount;
 		// Supply prebound records directly so neither invalid write is filtered by name lookup.
-		const uint32 PastEnd = static_cast<uint32>(ReplacementArtifact->Layout.Fields.size());
+		const uint32 PastEnd = static_cast<uint32>(Replacement->CompilationOutput.UniformExpressionSet.Layout.Fields.size());
 		FMaterialInstanceParameterSet Invalid;
 		Invalid.SetParameter(PastEnd, 0.5f);
 		Proxy->InitParameters_RenderThread(std::move(Invalid));
@@ -233,8 +230,8 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	auto Proxy = Dynamic->GetRenderProxy();
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue(Metallic.Name, 0.375f));
 	const auto Initial = CaptureMaterialProxy(Proxy);
-	ASSERT_TRUE(Initial.RenderData.CompiledProgram);
-	const auto OldField = Initial.RenderData.CompiledProgram->FindParameterField(Metallic);
+	ASSERT_TRUE(Initial.RenderData.ShaderMap);
+	const auto OldField = Initial.RenderData.ShaderMap->FindParameterField(Metallic);
 	ASSERT_TRUE(OldField);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Initial.RenderData).Metallic, 0.375f);
 
@@ -245,8 +242,8 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	ASSERT_TRUE(Graph.Apply(*Parent));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	const auto Rebound = CaptureMaterialProxy(Proxy);
-	ASSERT_TRUE(Rebound.RenderData.CompiledProgram);
-	const auto NewField = Rebound.RenderData.CompiledProgram->FindParameterField(Metallic);
+	ASSERT_TRUE(Rebound.RenderData.ShaderMap);
+	const auto NewField = Rebound.RenderData.ShaderMap->FindParameterField(Metallic);
 	ASSERT_TRUE(NewField);
 	ASSERT_NE(*OldField, *NewField);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Rebound.RenderData).Metallic, 0.375f);
@@ -348,7 +345,7 @@ TEST(FMaterialRenderProxyTests, StableIdentityAppliesSnapshotsInCommandOrder)
 		StaticUpdated.RenderData, Durin::Testing::CaptureMaterialRenderData(*Material));
 
 	Durin::Testing::FMaterialTestState Publication;
-	Publication.CompiledProgram = StaticUpdated.RenderData.CompiledProgram;
+	Publication.ShaderMap = StaticUpdated.RenderData.ShaderMap;
 	Publication.StaticProperties = StaticProperties;
 	Publication.Parameters.push_back({
 		.Id = Durin::AssetForge::Builtins::MaterialParameters::EmissiveName().ToString(),
@@ -666,7 +663,7 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 	const auto Initial = CaptureMaterialProxy(Proxy);
 	// Bypass the setter's validation to exercise the render boundary's final guard.
 	Durin::Testing::FMaterialTestState Publication;
-	Publication.CompiledProgram = Instance->GetAcceptedCompiledProgram();
+	Publication.ShaderMap = Instance->GetGameThreadShaderMap();
 	Publication.StaticProperties = Durin::Testing::CaptureMaterialTestState(*Instance).GetStaticProperties();
 	Publication.Parameters.push_back({
 		.Id = Instance->FindParameterDefinition(
@@ -718,12 +715,12 @@ TEST(FMaterialRenderProxyTests, QueuedParameterUpdatesPreserveIntermediateValues
 	ExpectRenderDataMatches(Updated.RenderData, Durin::Testing::CaptureMaterialRenderData(*Material));
 	Proxy->InvalidateUniformExpressionCache_GameThread();
 	const auto Invalidated = CaptureMaterialProxy(Proxy);
-	EXPECT_EQ(Invalidated.RenderData.CompiledProgram, Updated.RenderData.CompiledProgram);
+	EXPECT_EQ(Invalidated.RenderData.ShaderMap, Updated.RenderData.ShaderMap);
 	EXPECT_EQ(Invalidated.RenderData.UniformExpressionCache, Updated.RenderData.UniformExpressionCache);
 	Proxy->SetCompiling_GameThread(true);
 	const auto Pending = CaptureMaterialProxy(Proxy);
 	EXPECT_TRUE(Pending.RenderData.IsReadyForRendering());
-	EXPECT_EQ(Pending.RenderData.CompiledProgram, Updated.RenderData.CompiledProgram);
+	EXPECT_EQ(Pending.RenderData.ShaderMap, Updated.RenderData.ShaderMap);
 	Proxy->SetCompiling_GameThread(false);
 
 	Durin::MarkAsGarbage(Material);
@@ -1116,11 +1113,11 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (Durin::DMaterialInterface* Owner : {static_cast<Durin::DMaterialInterface*>(Instance), static_cast<Durin::DMaterialInterface*>(Root)})
 	{
-		ASSERT_TRUE(Owner->GetAcceptedCompiledProgram());
+		ASSERT_TRUE(Owner->GetGameThreadShaderMap());
 		auto Proxy = Owner->GetRenderProxy();
 		const auto Before = CaptureMaterialProxy(Proxy);
 		ASSERT_TRUE(Durin::Testing::FailMaterialCompilation(*Owner));
-		EXPECT_FALSE(Owner->GetAcceptedCompiledProgram());
+		EXPECT_FALSE(Owner->GetGameThreadShaderMap());
 		EXPECT_FALSE(Owner->GetMaterialCompileDiagnostics().empty());
 
 		const auto Error = CaptureMaterialProxy(Proxy);
@@ -1165,23 +1162,23 @@ TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)
 	ASSERT_NE(Material, nullptr);
 	ASSERT_NE(Material->GetMaterialResource(), nullptr);
 	const auto& Owner = *Material->GetMaterialResource();
-	const auto Program = Owner.GetCompiledProgram();
+	const auto Program = Owner.GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
-	auto Snapshot = Durin::Testing::CaptureResourceTestState(Owner);
-	EXPECT_EQ(Snapshot.CompiledProgram, Program);
+	auto Snapshot = Durin::Testing::CaptureMaterialTestState(*Material);
+	EXPECT_EQ(Snapshot.ShaderMap, Program);
 	const auto Scalar = std::ranges::find(Snapshot.Parameters, EMaterialParameterType::Scalar,
 		&Durin::Testing::FMaterialTestParameter::GetType);
 	ASSERT_NE(Scalar, Snapshot.Parameters.end());
 	const auto Original = Scalar->Value.GetScalar();
 	Scalar->Value = Original + 1.f;
-	const auto Current = Durin::Testing::CaptureResourceTestState(Owner);
+	const auto Current = Durin::Testing::CaptureMaterialTestState(*Material);
 	EXPECT_EQ(Current.Parameters.at(Scalar - Snapshot.Parameters.begin()).Value.GetScalar(), Original);
 	const FWeakObjectPtr WeakOwner(Material);
 	MarkAsGarbage(Material);
 	CollectGarbage(EObjectFlags::Standalone);
 	WaitForRenderingThread();
 	EXPECT_FALSE(WeakOwner.Get());
-	EXPECT_EQ(Snapshot.CompiledProgram, Program);
+	EXPECT_EQ(Snapshot.ShaderMap, Program);
 	EXPECT_TRUE(Snapshot.StaticProperties);
 	EXPECT_EQ(Scalar->Value.GetScalar(), Original + 1.f);
 	Harness.Shutdown();

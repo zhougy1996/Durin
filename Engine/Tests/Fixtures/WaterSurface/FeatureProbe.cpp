@@ -483,7 +483,7 @@ int main(int Argc, char** Argv)
 				const auto Material = LoadObject<DMaterialInterface>(MaterialPath, nullptr, &MaterialError);
 				Require(bool(Material), Material ? "" : MaterialError->ToString());
 				(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-				Require(bool(Material->GetAcceptedCompiledProgram()), "Cooked Water material has no accepted platform program.");
+				Require(bool(Material->GetGameThreadShaderMap()), "Cooked Water material has no accepted platform program.");
 				Require(Material->GetStaticProperties().ShadingModel == EMaterialShadingModel::SingleLayerWater,
 					"Cooked Water material has the wrong shading model.");
 			}

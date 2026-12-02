@@ -319,7 +319,7 @@ namespace Durin
 					FState::FShaderMapPayload Candidate;
 					FShaderCompileOptions Options;
 					ERenderResourceCreateErrorCategory FailureCategory;
-					const auto Result = Processor.PrepareShaders(Batch, Material.CompiledProgram.get(), Options, Candidate, &FailureCategory);
+					const auto Result = Processor.PrepareShaders(Batch, Material.ShaderMap, Options, Candidate, &FailureCategory);
 					if (Profiling::AreStartupDiagnosticsEnabled() && bShadowDepth && GRenderFrameCounterRenderThread <= 5)
 						DURIN_DEBUG("Shadow shader preparation: frame={} | program={} | status={}",
 							GRenderFrameCounterRenderThread, Material.PlanningPassIdentity.ShaderMap.ProgramIdentity.ToString(),
@@ -365,9 +365,9 @@ namespace Durin
 		auto PrepareCollectionUniforms(FRHICommandListImmediate& CommandList, FScene* Scene, const FMaterialRenderData& Material,
 			std::map<const FUniformBuffer*, FRHIUniformBufferRange>& CollectionUniforms, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
 		{
-			const auto& Program = Material.CompiledProgram;
+			const auto& Program = Material.ShaderMap;
 			if (!Program) return true;
-			for (const auto& Required : Program->ActiveCollections)
+			for (const auto& Required : Material.GetActiveCollections())
 			{
 				const auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
 				if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return false;
@@ -381,7 +381,7 @@ namespace Durin
 					if (!Owned) Owned = FUniformBuffer::Create();
 					Buffer = Owned.get();
 				}
-				else Buffer = &Cache->GetParameterCollectionUniformBuffer(Program, Required.CollectionId);
+				else Buffer = &Cache->GetParameterCollectionUniformBuffer(Material.CollectionBindings, Required.CollectionId);
 				auto Local = CollectionUniforms.find(Buffer);
 				if (Local == CollectionUniforms.end())
 				{
@@ -400,7 +400,7 @@ namespace Durin
 			const auto Declaration = ResolveMeshVertexDeclaration(Primitive, Draw);
 			if (!Declaration) return {};
 			const auto& Key = Draw.Command->PipelineKey;
-			return GBuffer.EnsurePipeline_RenderThread({.Material = Key.Material, .CompiledProgram = Draw.Command->Material.CompiledProgram,
+			return GBuffer.EnsurePipeline_RenderThread({.Material = Key.Material, .ShaderMap = Draw.Command->Material.ShaderMap,
 				.Rasterizer = Key.Rasterizer, .Depth = Key.Depth, .VertexDeclaration = Declaration, .FactoryKey = Key.FactoryKey,
 				.LayoutKey = Key.LayoutKey, .Topology = Key.Topology, .bModelData = bModelData});
 		}
@@ -416,7 +416,7 @@ namespace Durin
 				FResolvedStaticMeshView::FMaterialUniform Uniforms;
 				bool bPrepared = false;
 			};
-			using FMaterialKey = std::tuple<uint64, const FUniformExpressionCache*, const FMaterialProgram*>;
+			using FMaterialKey = std::tuple<uint64, const FUniformExpressionCache*, const FMaterialShaderMap*>;
 			std::map<FMaterialKey, FMaterialGroup> MaterialGroups;
 			FRHICommandListImmediate& Commands;
 			FScene& Scene;
@@ -432,7 +432,7 @@ namespace Durin
 				FSurfaceMaterialResources& Surfaces) -> FMaterialGroup*
 			{
 				const auto& Cache = Material.UniformExpressionCache;
-				const FMaterialKey Key{Material.Representation.GetRecordId(), Cache.get(), Material.CompiledProgram.get()};
+				const FMaterialKey Key{Material.Representation.GetRecordId(), Cache.get(), Material.ShaderMap.get()};
 				if (const auto It = MaterialGroups.find(Key); It != MaterialGroups.end()) return &It->second;
 
 				FMaterialGroup Group{static_cast<uint32>(MaterialGroups.size())};
@@ -661,7 +661,7 @@ namespace Durin
 		{
 			if (Requests[Group].empty()) continue;
 			const auto& Draw = PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw);
-			const auto Program = Draw.Command->Material.CompiledProgram;
+			const auto Program = Draw.Command->Material.ShaderMap;
 			if (!Program) continue;
 			if (!PrepareCollectionUniforms(CommandList, Scene, Draw.Command->Material, CollectionUniforms, GroupCollections[Group]))
 			{

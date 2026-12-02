@@ -63,9 +63,9 @@ namespace Durin
 			if (!Parent) return std::unexpected("DefaultCubeSky asset is unavailable.");
 			AddToRoot(Parent);
 		}
-		if (!Parent->GetAcceptedCompiledProgram())
+		if (!Parent->GetGameThreadShaderMap())
 			Parent->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-		if (!Parent->GetAcceptedCompiledProgram())
+		if (!Parent->GetGameThreadShaderMap())
 			return std::unexpected("DefaultCubeSky program is unavailable: " + FormatMaterialProgramDiagnostics(Parent->GetMaterialCompileDiagnostics()));
 		auto Capture = std::unique_ptr<FCubeSkyCaptureMaterial>(new FCubeSkyCaptureMaterial);
 		Capture->Instance = DMaterialInstanceDynamic::Create(Parent);
@@ -127,7 +127,7 @@ namespace Durin
 		}
 
 		(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		if (!Material->GetAcceptedCompiledProgram())
+		if (!Material->GetGameThreadShaderMap())
 		{
 			RecordMaterialFallbackReason(
 				EMaterialFallbackReason::DefaultAssetUnavailable);

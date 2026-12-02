@@ -100,15 +100,15 @@ namespace Durin
 		{
 			if (!MaterialProxy || !MaterialProxy->HasStableOpaqueDepth_RenderThread()) return false;
 			const auto& Material = *MaterialProxy->GetMaterialNoFallback();
-			const auto& ShaderMap = Material.CompiledProgram->GetShaderMap();
+			const auto& ShaderMap = *Material.ShaderMap;
 			constexpr uint8 LocalVertexFactoryUsage = 1;
 			constexpr uint8 ShadowPassUsage = 4;
-			return Material.CompiledProgram->FeatureLevel == FeatureLevel
-				&& ShaderMap.Domain == EMaterialDomain::Surface
+			return Material.ShaderMap->GetCompilationOutput().FeatureLevel == FeatureLevel
+				&& ShaderMap.GetCompilationOutput().Domain == EMaterialDomain::Surface
 				&& !Material.PlanningPassIdentity.bTwoSided
 				&& Material.PlanningPassIdentity.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater
-				&& (ShaderMap.StaticProperties.GeometryUsage & LocalVertexFactoryUsage) != 0
-				&& (ShaderMap.StaticProperties.PassUsage & ShadowPassUsage) != 0;
+				&& (ShaderMap.GetCompilationOutput().StaticProperties.GeometryUsage & LocalVertexFactoryUsage) != 0
+				&& (ShaderMap.GetCompilationOutput().StaticProperties.PassUsage & ShadowPassUsage) != 0;
 		}
 
 		auto SetStaticMeshBatchGeometry(FMeshBatch& MeshBatch, const FMeshGeometryRecord::FRef& Geometry,

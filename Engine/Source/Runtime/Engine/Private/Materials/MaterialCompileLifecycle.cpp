@@ -41,14 +41,13 @@ namespace Durin
 		Owner.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
 	}
 
-	auto FMaterial::InstallShaderMap(DMaterialInterface& Owner,
+	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface& Owner,
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FMaterialCompilerEnvironment& Environment,
-		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
+		const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
 		bool bFromMaterialGraph, std::optional<std::vector<MIR::FSource>> ExpressionSources, FObjectCacheContext* Context) -> bool
 	{
-		auto Bound = std::make_shared<FMaterialProgram>();
-		if (!MaterialBuildPrivate::BindMaterialShaderMap(*Bound, std::move(ShaderMap),
-			Environment, Collections,
+		std::vector<FMaterialParameterCollectionLayout> Bound;
+		if (!MaterialBuildPrivate::BindMaterialCollections(Bound, ShaderMap, Collections,
 			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, bFromMaterialGraph ? &Owner : nullptr)) {
 			RetireProgram(Owner, Context);
 			return false;
@@ -58,18 +57,16 @@ namespace Durin
 		Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
 		Properties.RefractionMethod = ShaderProperties.RefractionMethod;
 		Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
-		auto Program = Owner.BindMaterialDefaultParameters(std::move(Bound));
-		if (!Program) {
-			Diagnostics.push_back({.Message = "Material default parameters no longer match the compiled shader map."});
+		if ((Environment.BaseMaterialId.IsValid() && ShaderMap->GetCompilationOutput().Quality != Environment.Quality)
+			|| ShaderMap->GetCompilationOutput().FeatureLevel != Environment.FeatureLevel || ShaderMap->Target != Environment.Target
+			|| !ShaderMap->IsComplete(RequiredEntries) || !ShaderMap->HasCompatibleParameters(Owner))
+		{
+			Diagnostics.push_back({.Message = "Material parameters or compilation configuration differ from the shader map."});
 			RetireProgram(Owner, Context);
 			return false;
 		}
-		if (const auto Validation = ValidateMaterialProgram(*Program); !Validation) {
-			Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Validation.Error), Validation.FieldIndex)});
-			RetireProgram(Owner, Context);
-			return false;
-		}
-		CompiledProgram = std::move(Program);
+		this->ShaderMap = std::move(ShaderMap);
+		CollectionBindings = Bound.empty() ? nullptr : std::make_shared<const std::vector<FMaterialParameterCollectionLayout>>(std::move(Bound));
 		MaterialReload::Track(shared_from_this());
 		AcceptedProperties = std::move(Properties);
 		AcceptedExpressionSources = std::move(ExpressionSources);
@@ -222,7 +219,8 @@ namespace Durin
 				const auto& Request = *Result.Request;
 				Resource->AcceptedGraphInput = Request.bFromMaterialGraph && !Request.InputIdentity.IsZero() ? Request.CompilerInput : nullptr;
 				Resource->AcceptedInputIdentity = Request.InputIdentity;
-				return Resource->InstallShaderMap(Material, std::move(Result.CompiledShaderMap), Request.CompilerInput->Environment,
+				return Resource->SetGameThreadShaderMap(Material, std::move(Result.CompiledShaderMap), Request.CompilerInput->Environment,
+					Request.Selection->Names,
 					Request.CompilerInput->Collections, Result.StaticProperties, Request.bFromMaterialGraph, std::move(Result.ExpressionSources), Context);
 			}
 			if (Status.Outcome == EMaterialCompileState::Failed) Resource->RetireProgram(Material, Context);

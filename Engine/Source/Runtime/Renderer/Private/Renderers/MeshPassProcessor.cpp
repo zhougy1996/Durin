@@ -463,10 +463,10 @@ namespace Durin::RendererPrivate
 		if (!Vertex) return nullptr;
 		const auto CanDraw = [&](const FMaterialRenderData& Material) {
 			if (!Material.IsReadyForRendering()) return false;
-			const auto& Program = Material.CompiledProgram;
+			const auto& Program = Material.ShaderMap;
 			if (!Program) return true; // Fixed shaders for the built-in error material and procedural publications.
-			if (Program->FeatureLevel != FeatureLevel || !Program->HasShaderMap()) return false;
-			const auto& Map = Program->GetShaderMap();
+			if (Program->GetCompilationOutput().FeatureLevel != FeatureLevel) return false;
+			const auto& Map = *Program;
 			const auto* Fragment = GetFragmentShader(Material.PlanningPassIdentity.ShaderMap.BlendMode).Type;
 			return Fragment && Map.FindShaderIndex(*Fragment, &Factory.GetType(), 0)
 				&& (!Factory.UsesGeneratedMaterialVertexStage(Pass) || Map.FindShaderIndex(*Vertex, &Factory.GetType(), 0));
@@ -660,7 +660,7 @@ namespace Durin::RendererPrivate
 		return FShaderCompletion{};
 	}
 	auto FMeshPassProcessor::PrepareShaders(const FMeshPassProcessorBatch& Batch,
-		const FMaterialProgram* Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
+		const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
 		ERenderResourceCreateErrorCategory* FailureCategory) const -> FShaderMapQueryResult
 	{
 		if (FailureCategory) *FailureCategory = ERenderResourceCreateErrorCategory::InvalidConfiguration;
@@ -938,13 +938,13 @@ namespace Durin::RendererPrivate
 		return *Ready ? EPSOCollectorPreparation::Ready : EPSOCollectorPreparation::Pending;
 	}
 	auto FMeshPassProcessor::CollectPSOInitializers(const FSceneRenderPreparationConfig& Config,
-		const FMaterialProgram& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+		const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 		const FPSOPrecacheParams& Params, FPSOPrecacheDataArray& Out) -> void
 	{
 		CheckRenderingThread();
-		const auto& Map = Program.GetShaderMap();
+		const auto& Map = Program;
 		const FMaterialPlanningPassIdentity Identity{
-			.ShaderMap = {.RenderLayout = Map.Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
+			.ShaderMap = {.RenderLayout = Map.GetUniformExpressionSet().Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
 				.BlendMode = Properties.BlendMode, .ShadingModel = Properties.ShadingModel,
 				.OpacityMaskThreshold = Properties.OpacityMaskThreshold},
 			.bTwoSided = Properties.bTwoSided, .bIsSky = Properties.bIsSky, .DepthWritePolicy = Properties.DepthWritePolicy};

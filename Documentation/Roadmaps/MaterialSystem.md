@@ -201,10 +201,9 @@ identities, and runtime consumers use matching code, layout and resource data.
 - The first graph domain is a bounded, acyclic, typed surface-expression DAG
   with explicit material outputs. It does not accept arbitrary source snippets
   or implicit type conversions that cannot be diagnosed deterministically.
-- `DMaterial` remains the asset and package object. Its `FMaterialProgram`,
-  nodes, links, surface outputs, and graph presentation remain reflected bounded
-  values rather than per-node `DObject` subobjects. Stable GUIDs, not object
-  addresses or canvas coordinates, identify authored nodes and connections.
+- `DMaterial` owns the authored material asset. Each prepared `FMaterial`
+  references the shader map for its configuration. Stable GUIDs identify authored
+  nodes and connections independently of object addresses and canvas coordinates.
 - MaterialEditor canvas code, structured automation, and tests must share one
   UI-independent graph inspection and command surface. Screen-coordinate input
   is never the authority for graph mutation or verification.

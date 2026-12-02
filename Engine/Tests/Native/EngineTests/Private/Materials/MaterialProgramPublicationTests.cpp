@@ -1,4 +1,5 @@
 #include "MaterialResourceTestSupport.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialProgramTestFixture.h"
@@ -7,21 +8,20 @@ TEST(FMaterialProgramPublicationTests,
 	BasePublishesCompleteProgramAndInstancesReuseDynamicIdentity)
 {
 	InitializeDObjectSystem();
-	auto* Base = MakeExpandedMaterial("CompiledProgramBase");
+	auto* Base = MakeExpandedMaterial("ShaderMapBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const auto Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
-	ASSERT_TRUE(Initial.CompiledProgram);
+	ASSERT_TRUE(Initial.ShaderMap);
 	ASSERT_TRUE(Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity.IsValid());
-	EXPECT_EQ(Initial.CompiledProgram->ShaderMap, Instance->GetAcceptedCompiledProgram()->ShaderMap);
-	EXPECT_EQ(Initial.CompiledProgram->ShaderMap,
-		Durin::Testing::CaptureMaterialRenderData(*Instance).CompiledProgram->ShaderMap);
+	EXPECT_EQ(Initial.ShaderMap, Instance->GetGameThreadShaderMap());
+	EXPECT_EQ(Initial.ShaderMap,
+		Durin::Testing::CaptureMaterialRenderData(*Instance).ShaderMap);
 
 	ASSERT_TRUE(Base->SetScalarParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.73f));
 	const auto Dynamic = Durin::Testing::CaptureMaterialRenderData(*Base);
-	EXPECT_NE(Dynamic.CompiledProgram, Initial.CompiledProgram);
-	EXPECT_EQ(Dynamic.CompiledProgram->ShaderMap, Initial.CompiledProgram->ShaderMap);
+	EXPECT_EQ(Dynamic.ShaderMap, Initial.ShaderMap);
 	EXPECT_EQ(Dynamic.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity);
 
@@ -30,7 +30,7 @@ TEST(FMaterialProgramPublicationTests,
 	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
 	ASSERT_TRUE(Base->SetStaticProperties(PipelineOnly));
 	const auto PipelineChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
-	EXPECT_EQ(PipelineChanged.CompiledProgram, Dynamic.CompiledProgram);
+	EXPECT_EQ(PipelineChanged.ShaderMap, Dynamic.ShaderMap);
 	EXPECT_NE(PipelineChanged.PlanningPassIdentity,
 		Initial.PlanningPassIdentity);
 
@@ -38,8 +38,8 @@ TEST(FMaterialProgramPublicationTests,
 	ShaderProperties.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Base->SetStaticProperties(ShaderProperties));
 	const auto ShaderChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
-	ASSERT_TRUE(ShaderChanged.CompiledProgram);
-	EXPECT_NE(ShaderChanged.CompiledProgram, Initial.CompiledProgram);
+	ASSERT_TRUE(ShaderChanged.ShaderMap);
+	EXPECT_NE(ShaderChanged.ShaderMap, Initial.ShaderMap);
 	EXPECT_NE(ShaderChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity);
 
@@ -49,22 +49,22 @@ TEST(FMaterialProgramPublicationTests,
 	Roughness.SetConstant({ReadMaterialOutputDefault(Edited.Outputs, EMaterialProperty::MP_Roughness)[0] + 0.01f});
 	ASSERT_TRUE(Edited.Apply(*Base));
 	const auto Connected = Durin::Testing::CaptureMaterialRenderData(*Base);
-	ASSERT_TRUE(Connected.CompiledProgram);
+	ASSERT_TRUE(Connected.ShaderMap);
 	EXPECT_NE(Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		ShaderChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity);
-	const auto& ConnectedIR = Connected.CompiledProgram->GetDebugData().IR;
+	const auto& ConnectedIR = Connected.ShaderMap->GetDebugData().IR;
 	ASSERT_FALSE(ConnectedIR.Nodes.empty());
-	EXPECT_EQ(ConnectedIR, ShaderChanged.CompiledProgram->GetDebugData().IR);
+	EXPECT_EQ(ConnectedIR, ShaderChanged.ShaderMap->GetDebugData().IR);
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	ASSERT_TRUE(Edited.Apply(*Base));
 	const auto ProgramChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
-	ASSERT_TRUE(ProgramChanged.CompiledProgram);
+	ASSERT_TRUE(ProgramChanged.ShaderMap);
 	EXPECT_NE(ProgramChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity);
-	EXPECT_NE(ProgramChanged.CompiledProgram->GetDebugData().IR, ConnectedIR);
-	EXPECT_EQ(ProgramChanged.CompiledProgram->ShaderMap,
-		Instance->GetAcceptedCompiledProgram()->ShaderMap);
+	EXPECT_NE(ProgramChanged.ShaderMap->GetDebugData().IR, ConnectedIR);
+	EXPECT_EQ(ProgramChanged.ShaderMap,
+		Instance->GetGameThreadShaderMap());
 
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);

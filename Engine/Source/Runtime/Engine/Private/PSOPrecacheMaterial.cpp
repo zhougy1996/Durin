@@ -72,7 +72,7 @@ namespace Durin
 			Phase = EPSOPhase::Retired;
 			Collection = {};
 			Submitted.clear();
-			Params.CompiledProgram.reset();
+			Params.ShaderMap.reset();
 		}
 		auto Fail(std::string Error) -> void
 		{
@@ -232,11 +232,11 @@ namespace Durin
 			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count
 			|| !std::isfinite(Params.Material.ShaderMap.OpacityMaskThreshold))
 			return FMaterialPSOPrecacheRequestID::Rejected("Invalid material PSO precache parameters or unsupported Vertex Factory.");
-		if (Params.CompiledProgram)
+		if (Params.ShaderMap)
 		{
-			if (Params.CompiledProgram->FeatureLevel != Params.FeatureLevel
-				|| Params.CompiledProgram->GetShaderMap().ShaderMapId != Params.Material.ShaderMap.ProgramIdentity
-				|| Params.CompiledProgram->GetShaderMap().Layout.Identity != Params.Material.ShaderMap.RenderLayout)
+			if (Params.ShaderMap->GetCompilationOutput().FeatureLevel != Params.FeatureLevel
+				|| Params.ShaderMap->ShaderMapId != Params.Material.ShaderMap.ProgramIdentity
+				|| Params.ShaderMap->GetUniformExpressionSet().Layout.Identity != Params.Material.ShaderMap.RenderLayout)
 				return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request requires a matching accepted program.");
 		}
 		const auto Generation = GetShaderReloadGeneration();
@@ -245,7 +245,7 @@ namespace Durin
 		FMaterialPSOPrecacheRequestID Result;
 		Result.Observer = std::make_shared<FMaterialPSOPrecacheObserver>();
 		std::erase_if(State->Entries, [](const auto& Entry) { return Entry.expired(); });
-		const auto Target = Params.CompiledProgram ? std::optional{Params.CompiledProgram->GetShaderMap().Target} : std::nullopt;
+		const auto Target = Params.ShaderMap ? std::optional{Params.ShaderMap->Target} : std::nullopt;
 		if (const auto Version = State->PreparationConfigVersion->load(); Version && Version != Params.PreparationConfig.Version)
 			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO preparation configuration is stale.");
 		for (const auto& Weak : State->Entries)
@@ -387,7 +387,7 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		std::erase_if(State->Pending, [](auto& Work) {
 			if (Work->GetState() == EMaterialPSOPrecacheState::Pending) return false;
-			Work->Collection = {}; Work->Submitted.clear(); Work->Params.CompiledProgram.reset();
+			Work->Collection = {}; Work->Submitted.clear(); Work->Params.ShaderMap.reset();
 			return true;
 		});
 	}

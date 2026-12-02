@@ -717,31 +717,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Result;
 	}
 
-	auto FMaterialProgram::IsValid() const -> bool
-	{
-		return bool(ValidateMaterialProgram(*this));
-	}
-
 	auto ValidateMaterialCompilerResult(const FMaterialCompilerResult& Result)
 		-> FMaterialLayoutValidationResult
 	{
-		if (!Result) return {.Error = EMaterialLayoutError::InvalidIdentity};
-		return ValidateMaterialProgram(Result.Resource);
-	}
-
-	auto ValidateMaterialProgram(const FMaterialProgram& Result)
-		-> FMaterialLayoutValidationResult
-	{
-		if (!Result.HasShaderMap() || !Result.GetShaderMap().ShaderMapId.IsValid()
-			|| Result.GetShaderMap().PassContractVersion != CurrentMaterialPassContractVersion)
-			return {.Error = EMaterialLayoutError::InvalidIdentity};
-		const auto& Artifact = Result.GetShaderMap();
-		const auto Expected = CompileMaterialLayout(Artifact.ActiveParameters);
-		if (!Expected) return Expected.Validation;
-		if (Expected.Layout != Artifact.Layout) return {.Error = EMaterialLayoutError::InvalidField};
+		if (!Result || !Result.ShaderMap) return {.Error = EMaterialLayoutError::InvalidIdentity};
+		const auto& Artifact = *Result.ShaderMap;
 		if (Result.ActiveCollections.size() > MaterialParameterCollectionMaxPerMaterial)
 			return {.Error = EMaterialLayoutError::ResourceLimit};
-		if (!std::ranges::equal(Artifact.CollectionLayouts, Result.ActiveCollections, &FMaterialParameterCollectionLayout::HasCompatibleSchema))
+		if (!std::ranges::equal(Artifact.GetUniformExpressionSet().CollectionLayouts, Result.ActiveCollections, &FMaterialParameterCollectionLayout::HasCompatibleSchema))
 			return {.Error = EMaterialLayoutError::InvalidField};
 		FGuid PreviousCollection;
 		for (const auto& Collection : Result.ActiveCollections)
@@ -756,7 +739,17 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				return {.Error = EMaterialLayoutError::InvalidField};
 			PreviousCollection = Collection.CollectionId;
 		}
-		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact, Artifact.ShaderMapId, Artifact.Target, Artifact.CompiledShaders);
+		return ValidateMaterialShaderMap(Artifact);
+	}
+
+	auto ValidateMaterialShaderMap(const FMaterialShaderMap& Artifact) -> FMaterialLayoutValidationResult
+	{
+		if (!Artifact.ShaderMapId.IsValid() || Artifact.PassContractVersion != CurrentMaterialPassContractVersion)
+			return {.Error = EMaterialLayoutError::InvalidIdentity};
+		const auto Expected = CompileMaterialLayout(Artifact.GetUniformExpressionSet().ActiveParameters);
+		if (!Expected) return Expected.Validation;
+		if (Expected.Layout != Artifact.GetUniformExpressionSet().Layout) return {.Error = EMaterialLayoutError::InvalidField};
+		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact.GetCompilationOutput(), Artifact.ShaderMapId, Artifact.Target, Artifact.CompiledShaders);
 		if (!OutputContract) return OutputContract;
 		auto OrderedEntries = Artifact.RequiredEntries;
 		std::ranges::sort(OrderedEntries);
@@ -832,7 +825,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.RequiredEntries = Result.Selection->Names;
 		Result.Quality = Input.Environment.Quality;
 		Result.FeatureLevel = Input.Environment.FeatureLevel;
-		Result.StaticBools = Input.Environment.StaticBools;
 		if (!Normalized)
 		{
 			Result.Diagnostics = std::move(Normalized.Diagnostics);
@@ -844,7 +836,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		Result.Analysis = AnalyzeMaterialEntries(Debug.IR, Input.StaticProperties, Result.RequiredEntries);
 		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Debug.IR, Normalized.Layout,
 			Normalized.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
-		auto Generated = GenerateMaterialProgramSlangImpl(Debug.IR, Result.Layout, Result.ActiveCollections, Debug.GeneratedSource,
+		auto Generated = GenerateMaterialProgramSlangImpl(Debug.IR, Result.UniformExpressionSet.Layout, Result.ActiveCollections, Debug.GeneratedSource,
 			Result.Analysis, nullptr, &Result.RequiredEntries);
 		if (!Generated)
 		{
@@ -905,7 +897,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
 		if (!Descriptor) return {};
 		auto Request = MakeCommonMaterialShaderRequest(Translation, Descriptor);
-		if (!GenerateMaterialProgramSlangImpl(Translation.DebugData->IR, Translation.Layout, Translation.ActiveCollections, Request.Source,
+		if (!GenerateMaterialProgramSlangImpl(Translation.DebugData->IR, Translation.UniformExpressionSet.Layout, Translation.ActiveCollections, Request.Source,
 			Translation.Analysis, Descriptor, nullptr, true)) return {};
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};

@@ -24,11 +24,11 @@ namespace Durin
 		FSceneRenderPreparationConfig PreparationConfig;
 		ENGINE_API static auto FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level)
 			-> std::optional<FMaterialPSOPrecacheParams>;
-		auto GetCompiledProgram() const -> const std::shared_ptr<const FMaterialProgram>& { return CompiledProgram; }
+		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
 	private:
 		friend struct FMaterialPSOPrecacheWork;
 		friend class FMaterialPSORequestManager;
-		std::shared_ptr<const FMaterialProgram> CompiledProgram;
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 	};
 
 	enum class EMaterialPSOPrecacheState : uint8 { Pending, Ready, Failed, Canceled, Stale };
@@ -122,7 +122,7 @@ namespace Durin
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
-	struct FMaterialProgram;
+	class FMaterialShaderMap;
 	// Desktop Forward and Hybrid use Deferred; material FeatureLevel is independent.
 	enum class EShadingPath : uint8 { Mobile, Deferred, Num };
 	struct FRenderResourceGeneration;
@@ -140,7 +140,7 @@ namespace Durin
 		{ return bRequired ? EPSOCollectorPreparation::Ready : EPSOCollectorPreparation::Skip; }
 		// Append boundary: preparation retains the resources used by this call.
 		virtual auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterialProgram& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void = 0;
 
 	};

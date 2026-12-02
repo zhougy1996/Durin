@@ -177,15 +177,15 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "Missing diagnostic" : Compiled.Diagnostics.front().Message);
 	const auto& Map = Compiled.GetShaderMap();
-	const auto Entry = std::ranges::find_if(Map.Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; });
-	ASSERT_NE(Entry, Map.Entries.end());
+	const auto Entry = std::ranges::find_if(Map.GetCompilationOutput().Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; });
+	ASSERT_NE(Entry, Map.GetCompilationOutput().Entries.end());
 	ASSERT_TRUE(Entry->Mesh);
 	EXPECT_EQ(Entry->Mesh->VertexFactoryType, "M15TestVertexFactory");
 	const FShaderType* Type = &FM15TestVertexShader::StaticType();
 	FMeshMaterialShaderMapCompileInput Admission{
 		.Identity = Entry->Shader.Material, .Target = Map.Target, .LocalPermutationId = 37,
 		.VertexFactoryType = GetM15TestFactory(), .ShaderTypes = std::span(&Type, 1),
-		.AcceptedMap = Compiled.Resource.ShaderMap, .bCreateRHIShaders = false};
+		.AcceptedMap = Compiled.ShaderMap, .bCreateRHIShaders = false};
 	Admission.CompileOptions.Target = VulkanShaderTarget;
 	FMeshMaterialShaderMap Accepted;
 	const auto Admitted = FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted);
@@ -232,12 +232,12 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	ASSERT_TRUE(SameEntry) << (SameEntry.Diagnostics.empty() ? "Missing diagnostic" : SameEntry.Diagnostics.front().Message);
 	EXPECT_EQ(std::ranges::count(SameEntry.GetShaderMap().CompiledShaders, std::string("VertexMain"), &FShaderCode::SourceEntryPoint), 2);
 	const auto& Both = SameEntry.GetShaderMap();
-	Admission.Identity = std::ranges::find_if(Both.Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; })->Shader.Material;
-	Admission.AcceptedMap = SameEntry.Resource.ShaderMap;
+	Admission.Identity = std::ranges::find_if(Both.CompilationOutput.Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; })->Shader.Material;
+	Admission.AcceptedMap = SameEntry.ShaderMap;
 	EXPECT_TRUE(FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted));
 	auto Swapped = Both.CompiledShaders;
 	std::swap(Swapped[0], Swapped[2]);
-	EXPECT_FALSE(ValidateMaterialCompilationOutput(Both, Both.ShaderMapId, Both.Target, Swapped));
+	EXPECT_FALSE(ValidateMaterialCompilationOutput(Both.GetCompilationOutput(), Both.ShaderMapId, Both.Target, Swapped));
 }
 
 TEST(FMaterialShaderStageTests, UnrelatedPixelViewReadsDoNotMakeCoverageOrVertexEntriesViewDependent)
@@ -270,36 +270,36 @@ TEST(FMaterialProgramOwnershipTests, ConfigurationCopiesShareArtifactsAndEditorD
 	ASSERT_TRUE(Configured);
 	EXPECT_TRUE(Configured.RetainedHit);
 	EXPECT_EQ(Configured.Output.GetShaderMap().ShaderMapId, Original.GetShaderMap().ShaderMapId);
-	EXPECT_EQ(Configured.Output.Resource.ShaderMap, Original.Resource.ShaderMap);
+	EXPECT_EQ(Configured.Output.ShaderMap, Original.ShaderMap);
 	EXPECT_EQ(Configured.Output.GetShaderMap().DebugData, Original.GetShaderMap().DebugData);
-	EXPECT_EQ(Configured.Output.Resource.Quality, EMaterialQualityLevel::Low);
-	EXPECT_EQ(Original.Resource.Quality, EMaterialQualityLevel::High);
+	EXPECT_EQ(Configured.Output.Quality, EMaterialQualityLevel::Low);
+	EXPECT_EQ(Original.Quality, EMaterialQualityLevel::High);
 	EXPECT_TRUE(ValidateMaterialCompilerResult(Configured.Output));
 	const auto Value = MIR::Compile(Input);
-	EXPECT_EQ(Value.Resource.ShaderMap, Original.Resource.ShaderMap);
+	EXPECT_EQ(Value.ShaderMap, Original.ShaderMap);
 	EXPECT_EQ(Value.GetShaderMap().DebugData, Original.GetShaderMap().DebugData);
-	EXPECT_EQ(Value.Resource.Quality, EMaterialQualityLevel::Low);
+	EXPECT_EQ(Value.Quality, EMaterialQualityLevel::Low);
 }
 
 TEST(FMaterialProgramOwnershipTests, ResourcePresenceValidationAndCompletionAreIndependent)
 {
 	using namespace Durin;
-	FMaterialProgram Empty;
-	EXPECT_FALSE(Empty.HasShaderMap());
-	EXPECT_FALSE(Empty.IsValid());
+	FMaterialCompilerResult Empty;
+	EXPECT_FALSE(Empty.ShaderMap);
+	EXPECT_FALSE(ValidateMaterialCompilerResult(Empty));
 	Empty.ShaderMap = std::make_shared<FMaterialShaderMap>();
-	EXPECT_TRUE(Empty.HasShaderMap());
-	EXPECT_FALSE(Empty.IsValid());
+	EXPECT_TRUE(Empty.ShaderMap);
+	EXPECT_FALSE(ValidateMaterialShaderMap(*Empty.ShaderMap));
 
 	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	auto Completed = MIR::Compile(Input);
 	ASSERT_TRUE(Completed);
-	ASSERT_TRUE(Completed.Resource.IsValid());
+	ASSERT_TRUE(ValidateMaterialCompilerResult(Completed));
 	Completed.Status = EMaterialProgramStatus::Error;
 	EXPECT_FALSE(ValidateMaterialCompilerResult(Completed));
-	EXPECT_TRUE(Completed.Resource.IsValid());
+	EXPECT_TRUE(ValidateMaterialShaderMap(*Completed.ShaderMap));
 }
 
 TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
@@ -364,7 +364,7 @@ TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileAndRoundTripDetachedTra
 	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "no diagnostic" : Compiled.Diagnostics.front().Message);
 	EXPECT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
-	EXPECT_TRUE(Compiled.GetShaderMap().ActiveParameters.empty());
+	EXPECT_TRUE(Compiled.GetShaderMap().GetUniformExpressionSet().ActiveParameters.empty());
 	EXPECT_NE(Compiled.GetDebugData().GeneratedSource.find("nointerpolation float4 customInstanceData"), std::string::npos);
 	for (uint32 Width = 0; Width < 4; ++Width)
 	{
@@ -521,10 +521,10 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	{
 		auto Broken = Selected;
 		auto BrokenArtifact = std::make_shared<FMaterialShaderMap>(Selected.GetShaderMap());
-		Broken.Resource.ShaderMap = BrokenArtifact;
+		Broken.ShaderMap = BrokenArtifact;
 		if (Kind == 0) BrokenArtifact->CompiledShaders.pop_back();
 		if (Kind == 1) BrokenArtifact->CompiledShaders.push_back(Cold.GetShaderMap().CompiledShaders[5]);
-		if (Kind == 2) BrokenArtifact->Entries[0].Shader.OutputLayout.Version++;
+		if (Kind == 2) BrokenArtifact->CompilationOutput.Entries[0].Shader.OutputLayout.Version++;
 		if (Kind == 3) BrokenArtifact->CompiledShaders[0].Frequency = EShaderFrequency::Fragment;
 		if (Kind == 4) BrokenArtifact->CompiledShaders[0].Code = {};
 		EXPECT_FALSE(ValidateMaterialCompilerResult(Broken));
@@ -708,7 +708,7 @@ TEST(FMaterialProgramOwnershipTests, OrdinaryMaterialReusesShaderMapAcrossWaterP
 	const auto Warm = CompileMaterialInput(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
-	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
+	EXPECT_EQ(Warm.Output.ShaderMap, First.Output.ShaderMap);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
 }
 
@@ -731,14 +731,14 @@ TEST(FMaterialProgramOwnershipTests, ManagerAndSynchronousCallersReuseTheSameSha
 	const auto Warm = CompileMaterialInput(*Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
-	EXPECT_EQ(Warm.Output.Resource.ShaderMap, First.Resource.ShaderMap);
-	EXPECT_EQ(FMaterialShaderMap::FindId(First.GetShaderMap().ShaderMapId), First.Resource.ShaderMap);
+	EXPECT_EQ(Warm.Output.ShaderMap, First.ShaderMap);
+	EXPECT_EQ(FMaterialShaderMap::FindId(First.GetShaderMap().ShaderMapId), First.ShaderMap);
 	auto LowInput = *Input; LowInput.Environment.Quality = EMaterialQualityLevel::Low;
 	const auto Low = CompileMaterialInput(LowInput);
 	ASSERT_TRUE(Low); EXPECT_TRUE(Low.RetainedHit);
-	EXPECT_EQ(Low.Output.Resource.ShaderMap, First.Resource.ShaderMap);
-	EXPECT_EQ(Low.Output.Resource.Quality, EMaterialQualityLevel::Low);
-	EXPECT_EQ(First.Resource.Quality, Input->Environment.Quality);
+	EXPECT_EQ(Low.Output.ShaderMap, First.ShaderMap);
+	EXPECT_EQ(Low.Output.Quality, EMaterialQualityLevel::Low);
+	EXPECT_EQ(First.Quality, Input->Environment.Quality);
 
 }
 
@@ -754,16 +754,16 @@ TEST(FMaterialProgramOwnershipTests, RetainedMapWithMissingCollectionReturnsRequ
 	ASSERT_TRUE(Original);
 	auto Map = std::make_shared<FMaterialShaderMap>(Original.Output.GetShaderMap());
 	const auto Missing = FGuid::NewGuid();
-	Map->CollectionLayouts.push_back({.CollectionId = Missing});
+	Map->CompilationOutput.UniformExpressionSet.CollectionLayouts.push_back({.CollectionId = Missing});
 	ASSERT_EQ(FMaterialShaderMap::Register(Map, true), Map);
 	const auto Rejected = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_FALSE(Rejected);
 	EXPECT_EQ(Rejected.Output.Status, EMaterialProgramStatus::Error);
-	EXPECT_FALSE(Rejected.Output.Resource.HasShaderMap());
+	EXPECT_FALSE(Rejected.Output.ShaderMap);
 	ASSERT_FALSE(Rejected.Output.Diagnostics.empty());
 	EXPECT_NE(Rejected.Output.Diagnostics.back().Message.find(Missing.ToString()), std::string::npos);
 	EXPECT_NE(Rejected.Output.Diagnostics.back().Message.find("missing from compile request"), std::string::npos);
-	EXPECT_TRUE(Original.Output.Resource.ActiveCollections.empty());
+	EXPECT_TRUE(Original.Output.ActiveCollections.empty());
 }
 
 TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependentlyAndAssembleInCanonicalOrder)
@@ -879,7 +879,7 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 			const std::array<std::string_view, 6> CanonicalNames{"GeometryFragmentMain", "HitProxyFragmentMain", "SplineVertexMain", "VertexMain", "FragmentMain", "ShadowFragmentMain"};
 			for (size_t Stage = 0; Stage < Shaders.size(); ++Stage) EXPECT_EQ(Shaders[Stage].SourceEntryPoint, CanonicalNames[Stage]);
 		}
-		if (Canceled == -1) EXPECT_EQ(Results[0].Output.Resource.ShaderMap, Results[1].Output.Resource.ShaderMap);
+		if (Canceled == -1) EXPECT_EQ(Results[0].Output.ShaderMap, Results[1].Output.ShaderMap);
 		if (Canceled != 2) EXPECT_EQ(GetShaderBuildStats().Compilations, GetDefaultMaterialShaderEntries().size());
 		EXPECT_EQ(FShaderCompilingManager::Get().GetPeakJobStats().first, 2u);
 		EXPECT_LE(FShaderCompilingManager::Get().GetPeakJobStats().second, 2 * 256ull * 1024 * 1024);
@@ -954,7 +954,7 @@ TEST(FMaterialProgramOwnershipTests, CacheHandoffAllowsLookupBeforeDeliveryRetir
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
 	EXPECT_EQ(GetShaderBuildStats().MemoryHits, Before.MemoryHits);
 	Release.Trigger(); Manager.FinishCompilation(Producer);
-	ASSERT_TRUE(First); EXPECT_EQ(First.Output.Resource.ShaderMap, Second.Output.Resource.ShaderMap);
+	ASSERT_TRUE(First); EXPECT_EQ(First.Output.ShaderMap, Second.Output.ShaderMap);
 }
 
 TEST(FMaterialProgramOwnershipTests, StableOwnersDoNotJoinOtherSubscriberCallbacks)
@@ -1001,7 +1001,7 @@ TEST(FMaterialProgramOwnershipTests, CacheRetainsShaderMapWithoutRetainingReques
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto First = CompileMaterialInput(*Input); ASSERT_TRUE(First);
 	const auto Identity = First.Output.GetShaderMap().ShaderMapId;
-	const auto ShaderMap = First.Output.Resource.ShaderMap;
+	const auto ShaderMap = First.Output.ShaderMap;
 	auto Invalid = std::make_shared<FMaterialShaderMap>(*ShaderMap);
 	Invalid->ShaderMapId = {};
 	EXPECT_EQ(FMaterialShaderMap::Register(Invalid), nullptr);
@@ -1011,7 +1011,7 @@ TEST(FMaterialProgramOwnershipTests, CacheRetainsShaderMapWithoutRetainingReques
 	EXPECT_EQ(FMaterialShaderMap::GetCacheStats().second, ShaderMap->GetRetainedBytes());
 	const auto Warm = CompileMaterialInput(*Input);
 	ASSERT_TRUE(Warm); EXPECT_TRUE(Warm.RetainedHit);
-	EXPECT_EQ(Warm.Output.Resource.ShaderMap, ShaderMap);
+	EXPECT_EQ(Warm.Output.ShaderMap, ShaderMap);
 	EXPECT_EQ(Warm.Output.GetShaderMap().Target, ShaderMap->Target);
 	EXPECT_EQ(Warm.Output.GetShaderMap().CompilerIdentity, ShaderMap->CompilerIdentity);
 }
@@ -1040,7 +1040,7 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapOwnsCompiledContentAndCachedMapsDo
 		Manager.FinishCompilation(Compile);
 		ASSERT_TRUE(Next); EXPECT_TRUE(Next.RetainedHit);
 		EXPECT_EQ(Compile->GetCompilingId(), 0u);
-		EXPECT_EQ(Next.Output.Resource.ShaderMap, First.Output.Resource.ShaderMap);
+		EXPECT_EQ(Next.Output.ShaderMap, First.Output.ShaderMap);
 		EXPECT_NE(Compile, Producer);
 		Kept.push_back(Compile);
 	}
@@ -1202,9 +1202,9 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	ASSERT_TRUE(Synchronous);
 	EXPECT_EQ(Split.GetShaderMap().ShaderMapId, Synchronous.GetShaderMap().ShaderMapId);
 	EXPECT_EQ(Split.GetDebugData().IR, Synchronous.GetDebugData().IR);
-	EXPECT_EQ(Split.GetShaderMap().Layout, Synchronous.GetShaderMap().Layout);
-	EXPECT_EQ(Split.GetShaderMap().ActiveParameters, Synchronous.GetShaderMap().ActiveParameters);
-	EXPECT_EQ(Split.GetShaderMap().Requirements, Synchronous.GetShaderMap().Requirements);
+	EXPECT_EQ(Split.GetShaderMap().GetUniformExpressionSet().Layout, Synchronous.GetShaderMap().GetUniformExpressionSet().Layout);
+	EXPECT_EQ(Split.GetShaderMap().GetUniformExpressionSet().ActiveParameters, Synchronous.GetShaderMap().GetUniformExpressionSet().ActiveParameters);
+	EXPECT_EQ(Split.GetShaderMap().GetCompilationOutput().Requirements, Synchronous.GetShaderMap().GetCompilationOutput().Requirements);
 	EXPECT_EQ(Split.GetDebugData().GeneratedSource, Synchronous.GetDebugData().GeneratedSource);
 	EXPECT_EQ(Split.Diagnostics, Synchronous.Diagnostics);
 	ASSERT_EQ(Split.GetShaderMap().CompiledShaders.size(), Synchronous.GetShaderMap().CompiledShaders.size());
@@ -1224,16 +1224,16 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	ASSERT_FALSE(Warned.Diagnostics.empty());
 	EXPECT_FLOAT_EQ(Warned.GetShaderMap().CompileTime, .031f);
 	FMaterialShaderMap::ClearCache();
-	ASSERT_EQ(FMaterialShaderMap::Register(Warned.Resource.ShaderMap), Warned.Resource.ShaderMap);
+	ASSERT_EQ(FMaterialShaderMap::Register(Warned.ShaderMap), Warned.ShaderMap);
 	const auto Before = GetShaderBuildStats();
 	const auto Warm = MaterialBuildPrivate::CompileMaterialInput(Input);
 	ASSERT_TRUE(Warm);
 	EXPECT_TRUE(Warm.RetainedHit);
-	EXPECT_EQ(Warm.Output.Resource.ShaderMap, Warned.Resource.ShaderMap);
+	EXPECT_EQ(Warm.Output.ShaderMap, Warned.ShaderMap);
 	EXPECT_TRUE(Warm.Output.Diagnostics.empty());
 	EXPECT_FLOAT_EQ(Warm.Output.GetShaderMap().CompileTime, Warned.GetShaderMap().CompileTime);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Before.Compilations);
-	const FMaterialShaderMap Copy(*Warned.Resource.ShaderMap);
+	const FMaterialShaderMap Copy(*Warned.ShaderMap);
 	EXPECT_FLOAT_EQ(Copy.CompileTime, Warned.GetShaderMap().CompileTime);
 	FMaterialShaderMap::ClearCache();
 	for (uint32 Variant = 0; Variant < 3; ++Variant)
@@ -1318,20 +1318,20 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic" : Compiled.Diagnostics.front().Message);
 	ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
-	ASSERT_EQ(Compiled.GetShaderMap().ActiveParameters.size(), 1u);
-	EXPECT_EQ(Compiled.GetShaderMap().ActiveParameters.front().Id, ScaleId);
+	ASSERT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().ActiveParameters.size(), 1u);
+	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().ActiveParameters.front().Id, ScaleId);
 	for (size_t Index = 0; Index < Compiled.GetShaderMap().CompiledShaders.size(); ++Index)
 	{
 		const auto& Shader = Compiled.GetShaderMap().CompiledShaders[Index];
-		EXPECT_EQ(Shader.SourceEntryPoint, Compiled.GetShaderMap().Entries[Index].Shader.EntryPoint);
-		EXPECT_EQ(Shader.Frequency, Compiled.GetShaderMap().Entries[Index].Shader.Frequency);
+		EXPECT_EQ(Shader.SourceEntryPoint, Compiled.GetShaderMap().GetCompilationOutput().Entries[Index].Shader.EntryPoint);
+		EXPECT_EQ(Shader.Frequency, Compiled.GetShaderMap().GetCompilationOutput().Entries[Index].Shader.Frequency);
 		const auto& Bindings = Shader.Reflection.ResourceBindings;
 		EXPECT_EQ(std::ranges::contains(Bindings, "Material", &FShaderResourceBinding::Name), Shader.Frequency == EShaderFrequency::Vertex);
 		if (Shader.Frequency == EShaderFrequency::Vertex) EXPECT_TRUE(std::ranges::contains(Bindings, "MaterialView", &FShaderResourceBinding::Name));
 	}
 	auto InvalidStages = Compiled.GetShaderMap().CompiledShaders;
 	InvalidStages.front().Frequency = InvalidStages.front().Frequency == EShaderFrequency::Vertex ? EShaderFrequency::Fragment : EShaderFrequency::Vertex;
-	EXPECT_FALSE(ValidateMaterialCompiledStages(InvalidStages, Compiled.GetShaderMap().Layout));
+	EXPECT_FALSE(ValidateMaterialCompiledStages(InvalidStages, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 	auto PixelOffset = Input;
 	PixelOffset.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Color;
 	EXPECT_FALSE(MIR::Normalize(PixelOffset));
@@ -1465,7 +1465,7 @@ TEST(FMaterialDiagnosticTests, SynchronousResultsRequireExplicitCompletedSuccess
 	FMaterialCompilerResult Unusable;
 	auto DiagnosticMap = std::make_shared<FMaterialShaderMap>();
 	DiagnosticMap->DebugData = std::make_shared<const FMaterialProgramDebugData>(FMaterialProgramDebugData{.GeneratedSource = "retained diagnostic context"});
-	Unusable.Resource.ShaderMap = DiagnosticMap;
+	Unusable.ShaderMap = DiagnosticMap;
 	EXPECT_FALSE(Unusable);
 	EXPECT_FALSE(ValidateMaterialCompilerResult(Unusable));
 }
@@ -1673,14 +1673,14 @@ TEST(FMaterialProgramGeneratorTests, ContextAndSpatialTransformsCompileWithExact
 	for (const std::string_view Text : {"MaterialView.CameraWorldPosition", "MaterialPrimitive.BoundsCenter",
 		"MaterialView.Viewport", "MaterialPrimitive.WorldToLocal", "MaterialTangentToWorld(input)"})
 		EXPECT_NE(Compiled.GetDebugData().GeneratedSource.find(Text), std::string::npos) << Text;
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bMaterialView);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bMaterialPrimitive);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bCameraPosition);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bViewport);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bViewTransforms);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bObjectTransforms);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bBoundsCenter);
-	EXPECT_TRUE(Compiled.GetShaderMap().Requirements.bTangentFrame);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bMaterialView);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bMaterialPrimitive);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bCameraPosition);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bViewport);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bViewTransforms);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bObjectTransforms);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bBoundsCenter);
+	EXPECT_TRUE(Compiled.GetShaderMap().GetCompilationOutput().Requirements.bTangentFrame);
 	for (const auto& Stage : Compiled.GetShaderMap().CompiledShaders | std::views::filter([](const auto& S) { return S.Frequency == EShaderFrequency::Vertex; }))
 	{
 		EXPECT_NE(std::ranges::find(Stage.Reflection.ResourceBindings, "MaterialView",
@@ -2797,9 +2797,9 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	Input.IR.GetAttribute(EMaterialProperty::MP_OpacityMask).ExpressionIndex = Add(MIR::FInstruction{MIR::FParameter{MIR::EParameter::Parameter, {}}}, EMaterialProgramValueType::Float, Amount);
 	const auto Compiled = MIR::Compile(Input);
 	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic" : Compiled.Diagnostics.front().Message);
-	EXPECT_EQ(Compiled.GetShaderMap().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
-	EXPECT_EQ(Compiled.GetShaderMap().Layout.Fields.size(), 4u);
-	const auto& Entries = Compiled.GetShaderMap().Entries;
+	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
+	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size(), 4u);
+	const auto& Entries = Compiled.GetShaderMap().GetCompilationOutput().Entries;
 	const auto Shadow = std::ranges::find(Entries, "FSurfaceMaskedShadowFragmentShader", [](const auto& E) { return E.Shader.ShaderType; });
 	ASSERT_NE(Shadow, Entries.end());
 	EXPECT_EQ(Shadow->Requirements.AttributeIDs, (std::vector{FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask)}));
@@ -2811,19 +2811,19 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 			[](const auto& B) { return B.Type == ERHIBindingType::Texture || B.Type == ERHIBindingType::Sampler; }));
 	for (uint32 Mutation = 0; Mutation < 9; ++Mutation)
 	{
-		auto Broken = Compiled; auto Map = std::make_shared<FMaterialShaderMap>(Compiled.GetShaderMap()); Broken.Resource.ShaderMap = Map;
-		if (Mutation == 0) Map->Entries.front().Shader.PassContractVersion--;
-		if (Mutation == 1) Map->Entries.front().Shader.ShaderType = "UnknownMaterialEntry";
-		if (Mutation == 2) Map->Entries.push_back(Map->Entries.back());
-		if (Mutation == 3) Map->Entries.front().Shader.Target = "unsupported-target";
+		auto Broken = Compiled; auto Map = std::make_shared<FMaterialShaderMap>(Compiled.GetShaderMap()); Broken.ShaderMap = Map;
+		if (Mutation == 0) Map->CompilationOutput.Entries.front().Shader.PassContractVersion--;
+		if (Mutation == 1) Map->CompilationOutput.Entries.front().Shader.ShaderType = "UnknownMaterialEntry";
+		if (Mutation == 2) Map->CompilationOutput.Entries.push_back(Map->CompilationOutput.Entries.back());
+		if (Mutation == 3) Map->CompilationOutput.Entries.front().Shader.Target = "unsupported-target";
 		if (Mutation == 4) {
-			const auto Mesh = std::ranges::find_if(Map->Entries, [](const auto& E) { return E.Mesh.has_value(); });
-			ASSERT_NE(Mesh, Map->Entries.end()); Mesh->Mesh->VertexFactoryType = "UnknownFactory";
+			const auto Mesh = std::ranges::find_if(Map->CompilationOutput.Entries, [](const auto& E) { return E.Mesh.has_value(); });
+			ASSERT_NE(Mesh, Map->CompilationOutput.Entries.end()); Mesh->Mesh->VertexFactoryType = "UnknownFactory";
 		}
-		if (Mutation == 5) Map->Entries.front().Requirements.ParameterIDs.push_back(FGuid::NewGuid());
-		if (Mutation == 6) Map->Entries.front().Requirements.SceneTextures.push_back({});
-		if (Mutation == 7) Map->Entries.front().Requirements.bUsesMask = !Map->Entries.front().Requirements.bUsesMask;
-		if (Mutation == 8) Map->Entries.front().Requirements.Interpolators.push_back({.Type = EMaterialProgramValueType(255)});
+		if (Mutation == 5) Map->CompilationOutput.Entries.front().Requirements.ParameterIDs.push_back(FGuid::NewGuid());
+		if (Mutation == 6) Map->CompilationOutput.Entries.front().Requirements.SceneTextures.push_back({});
+		if (Mutation == 7) Map->CompilationOutput.Entries.front().Requirements.bUsesMask = !Map->CompilationOutput.Entries.front().Requirements.bUsesMask;
+		if (Mutation == 8) Map->CompilationOutput.Entries.front().Requirements.Interpolators.push_back({.Type = EMaterialProgramValueType(255)});
 		EXPECT_FALSE(ValidateMaterialCompilerResult(Broken)) << Mutation;
 	}
 	// A coverage-only build removes the unrelated base-color texture from its
@@ -2831,21 +2831,21 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	auto Coverage = Input; Coverage.StaticProperties.PassUsage = 4 | 8;
 	const auto CoverageProgram = MIR::Compile(Coverage);
 	ASSERT_TRUE(CoverageProgram) << FormatMaterialProgramDiagnostics(CoverageProgram.Diagnostics);
-	EXPECT_EQ(CoverageProgram.GetShaderMap().ActiveParameters, (std::vector<FMaterialCompilerParameterDeclaration>{{Amount, EMaterialParameterType::Scalar}}));
-	EXPECT_EQ(CoverageProgram.GetShaderMap().Layout.ResourceFieldCount, 0u);
+	EXPECT_EQ(CoverageProgram.GetShaderMap().GetUniformExpressionSet().ActiveParameters, (std::vector<FMaterialCompilerParameterDeclaration>{{Amount, EMaterialParameterType::Scalar}}));
+	EXPECT_EQ(CoverageProgram.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 0u);
 
-	EXPECT_EQ(Compiled.GetShaderMap().Layout.ResourceFieldCount, 1u);
-	EXPECT_TRUE(ValidateMaterialCompiledStages(Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().Layout));
+	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
+	EXPECT_TRUE(ValidateMaterialCompiledStages(Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 	EXPECT_TRUE(ValidateMaterialCompilerResult(Compiled));
 
 	auto InvalidResult = Compiled;
 	auto InvalidArtifact = std::make_shared<FMaterialShaderMap>(Compiled.GetShaderMap());
-	InvalidResult.Resource.ShaderMap = InvalidArtifact;
-	InvalidArtifact->ActiveParameters.pop_back();
+	InvalidResult.ShaderMap = InvalidArtifact;
+	InvalidArtifact->CompilationOutput.UniformExpressionSet.ActiveParameters.pop_back();
 	EXPECT_FALSE(ValidateMaterialCompilerResult(InvalidResult));
 	InvalidResult = Compiled;
 	InvalidArtifact = std::make_shared<FMaterialShaderMap>(Compiled.GetShaderMap());
-	InvalidResult.Resource.ShaderMap = InvalidArtifact;
+	InvalidResult.ShaderMap = InvalidArtifact;
 	InvalidArtifact->CompiledShaders.pop_back();
 	EXPECT_FALSE(ValidateMaterialCompilerResult(InvalidResult));
 	InvalidResult = Compiled;
@@ -2857,26 +2857,26 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	const auto Reordered = MIR::Normalize(Input);
 	ASSERT_TRUE(Reordered);
 	EXPECT_EQ(Reordered.Identity, Compiled.GetShaderMap().ShaderMapId);
-	EXPECT_EQ(Reordered.Layout, Compiled.GetShaderMap().Layout);
+	EXPECT_EQ(Reordered.Layout, Compiled.GetShaderMap().GetUniformExpressionSet().Layout);
 	auto Corrupted = Compiled.GetShaderMap().CompiledShaders;
 	ASSERT_FALSE(Corrupted.front().Reflection.ResourceBindings.empty());
 	Corrupted.front().Reflection.ResourceBindings.front().Type = ERHIBindingType::StorageBuffer;
-	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().Layout));
+	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 	Corrupted = Compiled.GetShaderMap().CompiledShaders;
 	Corrupted.front().Reflection.ResourceBindings.push_back(Corrupted.front().Reflection.ResourceBindings.front());
-	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().Layout));
+	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 	Corrupted.pop_back();
-	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().Layout));
+	EXPECT_FALSE(ValidateMaterialCompiledStages(Corrupted, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 	auto InvalidIR = Compiled.GetDebugData().IR;
 	InvalidIR.Nodes.front().Inputs = {0xffffffffu};
-	EXPECT_FALSE(GenerateMaterialProgramSlang(InvalidIR, Compiled.GetShaderMap().Layout));
+	EXPECT_FALSE(GenerateMaterialProgramSlang(InvalidIR, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
 
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	Input.Parameters.clear();
 	Input.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit};
 	const auto ResourceFree = MIR::Compile(Input);
 	ASSERT_TRUE(ResourceFree) << (ResourceFree.Diagnostics.empty() ? "missing diagnostic" : ResourceFree.Diagnostics.front().Message);
-	EXPECT_TRUE(ResourceFree.GetShaderMap().Layout.Fields.empty());
+	EXPECT_TRUE(ResourceFree.GetShaderMap().GetUniformExpressionSet().Layout.Fields.empty());
 	for (const auto& Stage : ResourceFree.GetShaderMap().CompiledShaders)
 	{
 		if (Stage.SourceEntryPoint == "HitProxyFragmentMain")
@@ -3289,10 +3289,10 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileReflectAndSurviveSourceF
         std::string Reflected;
         for (const auto& B : ShaderOutput.CompiledShaders[0].Reflection.ResourceBindings)
             Reflected += std::format("{} set {} binding {} type {}\n", B.Name, B.SetIndex, B.BindingIndex, uint32(B.Type));
-        ASSERT_TRUE(ValidateMaterialCompiledStages(ShaderOutput.CompiledShaders, Translation.Layout, Translation.ResourceLimits,
+        ASSERT_TRUE(ValidateMaterialCompiledStages(ShaderOutput.CompiledShaders, Translation.UniformExpressionSet.Layout, Translation.ResourceLimits,
             Translation.ActiveCollections, Translation.RequiredEntries)) << Reflected;
         auto AcceptedOutput = static_cast<FMaterialCompilationOutput>(Translation);
-        const auto Schema = BuildMaterialParameterSchema(Translation.Entries[0].Shader.ShaderType, Translation.Layout, Translation.CollectionLayouts);
+        const auto Schema = BuildMaterialParameterSchema(Translation.Entries[0].Shader.ShaderType, Translation.UniformExpressionSet.Layout, Translation.UniformExpressionSet.CollectionLayouts);
         ASSERT_TRUE(Schema);
         const auto AcceptedBindings = DescribeMaterialShaderBindings(ShaderOutput.CompiledShaders[0].Reflection, *Schema);
         ASSERT_TRUE(AcceptedBindings); AcceptedOutput.Entries[0].Bindings = *AcceptedBindings;
@@ -3327,7 +3327,7 @@ TEST(FMaterialSpecularTests, DefaultsReachabilityEntryIdentityAndSourceFreeCookR
     const auto Baseline = MIR::Compile(Input); ASSERT_TRUE(Baseline) << FormatMaterialProgramDiagnostics(Baseline.Diagnostics);
     EXPECT_EQ(Baseline.GetDebugData().GeneratedSource.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1"),std::string::npos);
     const auto FindGBuffer = [](const auto& Program) -> const FMaterialShaderEntryRequest& {
-        return *std::ranges::find(Program.GetShaderMap().Entries, "FGBufferFragmentShader", [](const auto& E) { return E.Shader.ShaderType; });
+        return *std::ranges::find(Program.GetShaderMap().GetCompilationOutput().Entries, "FGBufferFragmentShader", [](const auto& E) { return E.Shader.ShaderType; });
     };
     Input.IR.GetAttribute(EMaterialProperty::MP_Specular).Literal = {0.f};
     const auto NonDefault = MIR::Compile(Input); ASSERT_TRUE(NonDefault) << FormatMaterialProgramDiagnostics(NonDefault.Diagnostics);
@@ -3342,14 +3342,14 @@ TEST(FMaterialSpecularTests, DefaultsReachabilityEntryIdentityAndSourceFreeCookR
     Specular.bExpression = true; Specular.ExpressionIndex = uint32(Input.IR.Nodes.size()-1);
     const auto Dynamic = MIR::Compile(Input); ASSERT_TRUE(Dynamic) << FormatMaterialProgramDiagnostics(Dynamic.Diagnostics);
     EXPECT_NE(Dynamic.GetDebugData().GeneratedSource.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1"),std::string::npos);
-    EXPECT_EQ(Dynamic.GetShaderMap().Layout.Fields.size(), Baseline.GetShaderMap().Layout.Fields.size()+1);
-    for (const auto& Entry : Dynamic.GetShaderMap().Entries)
+    EXPECT_EQ(Dynamic.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size(), Baseline.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size()+1);
+    for (const auto& Entry : Dynamic.GetShaderMap().GetCompilationOutput().Entries)
         EXPECT_EQ(std::ranges::contains(Entry.Requirements.ParameterIDs,Id), Entry.Shader.ShaderType == "FSurfaceFragmentShader" || Entry.Shader.ShaderType == "FGBufferFragmentShader");
-    auto Corrupt = static_cast<const FMaterialCompilationOutput&>(Dynamic.GetShaderMap()); Corrupt.Entries.front().Shader.OutputLayout.Version--;
+    auto Corrupt = Dynamic.GetShaderMap().GetCompilationOutput(); Corrupt.Entries.front().Shader.OutputLayout.Version--;
     EXPECT_FALSE(ValidateMaterialCompilationOutput(Corrupt,Dynamic.GetShaderMap().ShaderMapId,Dynamic.GetShaderMap().Target,Dynamic.GetShaderMap().CompiledShaders));
     Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
     const auto Inactive = MIR::Compile(Input); ASSERT_TRUE(Inactive) << FormatMaterialProgramDiagnostics(Inactive.Diagnostics);
-    EXPECT_TRUE(Inactive.GetShaderMap().Layout.Fields.empty());
+    EXPECT_TRUE(Inactive.GetShaderMap().GetUniformExpressionSet().Layout.Fields.empty());
     Input.StaticProperties.ShadingModel = EMaterialShadingModel::DefaultLit;
     Input.IR.Nodes[Specular.ExpressionIndex] = {.Instruction = MIR::FConstant{FMaterialProgramLiteral{.5f}},.ResultType = EMaterialProgramValueType::Float};
     const auto ExplicitDefault = MIR::Compile(Input); ASSERT_TRUE(ExplicitDefault) << FormatMaterialProgramDiagnostics(ExplicitDefault.Diagnostics);
@@ -3377,9 +3377,9 @@ TEST(FMaterialClearCoatTests, ModelAttributesReachBothEntriesAndSurviveSourceFre
 	const auto Coat = MIR::Compile(Input);
 	ASSERT_TRUE(Coat) << FormatMaterialProgramDiagnostics(Coat.Diagnostics);
 	EXPECT_NE(Coat.GetShaderMap().ShaderMapId, Default.GetShaderMap().ShaderMapId);
-	const auto GBuffer = [](const auto& P) -> const FMaterialShaderEntryRequest& { return *std::ranges::find(P.GetShaderMap().Entries, "FGBufferFragmentShader", [](const auto& E) { return E.Shader.ShaderType; }); };
+	const auto GBuffer = [](const auto& P) -> const FMaterialShaderEntryRequest& { return *std::ranges::find(P.GetShaderMap().GetCompilationOutput().Entries, "FGBufferFragmentShader", [](const auto& E) { return E.Shader.ShaderType; }); };
 	EXPECT_NE(GBuffer(Coat).Shader.OutputLayout, GBuffer(Default).Shader.OutputLayout);
-	for (const auto& Entry : Coat.GetShaderMap().Entries)
+	for (const auto& Entry : Coat.GetShaderMap().GetCompilationOutput().Entries)
 	{
 		const bool Pixel = Entry.Shader.ShaderType == "FSurfaceFragmentShader" || Entry.Shader.ShaderType == "FGBufferFragmentShader";
 		EXPECT_EQ(std::ranges::contains(Entry.Requirements.ParameterIDs, WeightId), Pixel);
@@ -3394,7 +3394,7 @@ TEST(FMaterialClearCoatTests, ModelAttributesReachBothEntriesAndSurviveSourceFre
 	Input.StaticProperties.ShadingModel = EMaterialShadingModel::DefaultLit;
 	const auto Inactive = MIR::Compile(Input);
 	ASSERT_TRUE(Inactive) << FormatMaterialProgramDiagnostics(Inactive.Diagnostics);
-	EXPECT_TRUE(Inactive.GetShaderMap().Layout.Fields.empty());
+	EXPECT_TRUE(Inactive.GetShaderMap().GetUniformExpressionSet().Layout.Fields.empty());
 }
 
 TEST(FMaterialSingleLayerWaterTests, SharedVerticesSupplyPrimitiveIdForCustomOutputOnly)
@@ -3536,7 +3536,7 @@ TEST(FMaterialSingleLayerWaterTests, CompilesTypedWaterOutputAndReplaysCookedEnt
 		EXPECT_EQ(IR.GetAttribute(P::MP_Refraction).Literal.X, Refraction == Method::IndexOfRefractionFromF0 ? 1.0f : 1.25f);
 		const auto Compiled = MIR::Compile(Capture.Snapshot->Input);
 		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-		const auto& Entries = Compiled.GetShaderMap().Entries;
+		const auto& Entries = Compiled.GetShaderMap().GetCompilationOutput().Entries;
 		const auto Entry = std::ranges::find(Entries, "FSingleLayerWaterFragmentShader",
 			[](const auto& Request) { return Request.Shader.ShaderType; });
 		ASSERT_NE(Entry, Entries.end());
@@ -3598,7 +3598,7 @@ TEST(FMaterialBindingContractTests, CompilerLocationsSurviveAdmissionAndSourceFr
         const auto* D = FindMaterialShaderEntry(Accepted.Entries[I].Shader.ShaderType);
         ASSERT_NE(D, nullptr);
         auto Bindings = ValidateMaterialShaderBindings(Stages[I].Reflection, D->ShaderType, D->Frequency,
-            Accepted.Layout, Accepted.CollectionLayouts);
+            Accepted.UniformExpressionSet.Layout, Accepted.UniformExpressionSet.CollectionLayouts);
         ASSERT_TRUE(Bindings);
         Accepted.Entries[I].Bindings = std::move(*Bindings);
         Accepted.Entries[I].ParameterMapIdentity = GetMaterialParameterMapIdentity(Accepted.Entries[I], Stages[I]);
@@ -3608,8 +3608,8 @@ TEST(FMaterialBindingContractTests, CompilerLocationsSurviveAdmissionAndSourceFr
     ASSERT_TRUE(Program) << FormatMaterialProgramDiagnostics(Program.Diagnostics);
     auto Map = std::make_shared<FMaterialShaderMap>(Program.GetShaderMap());
     Map->CompiledShaders = Stages;
-    Map->Entries = Accepted.Entries;
-    Program.Resource.ShaderMap = Map;
+    Map->CompilationOutput.Entries = Accepted.Entries;
+    Program.ShaderMap = Map;
     ASSERT_TRUE(ValidateMaterialCompilerResult(Program));
     for (size_t I = 0; I < Stages.size(); ++I)
     {
@@ -3630,15 +3630,15 @@ TEST(FMaterialBindingContractTests, PublishedBindingsRejectMissingExtraWrongKind
     const auto Compiled = MIR::Compile(Input);
     ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
     const auto& Map = Compiled.GetShaderMap();
-    const auto Entry = std::ranges::find_if(Map.Entries, [](const auto& E) { return !E.Bindings.empty(); });
-    ASSERT_NE(Entry, Map.Entries.end());
-    const auto Slot = Entry - Map.Entries.begin();
-    for (size_t I = 0; I < Map.Entries.size(); ++I)
+    const auto Entry = std::ranges::find_if(Map.GetCompilationOutput().Entries, [](const auto& E) { return !E.Bindings.empty(); });
+    ASSERT_NE(Entry, Map.GetCompilationOutput().Entries.end());
+    const auto Slot = Entry - Map.GetCompilationOutput().Entries.begin();
+    for (size_t I = 0; I < Map.GetCompilationOutput().Entries.size(); ++I)
     {
-        const auto Schema = BuildMaterialParameterSchema(Map.Entries[I].Shader.ShaderType, Map.Layout, Map.CollectionLayouts);
+        const auto Schema = BuildMaterialParameterSchema(Map.GetCompilationOutput().Entries[I].Shader.ShaderType, Map.GetUniformExpressionSet().Layout, Map.GetUniformExpressionSet().CollectionLayouts);
         ASSERT_TRUE(Schema);
         const auto Actual = DescribeMaterialShaderBindings(Map.CompiledShaders[I].Reflection, *Schema);
-        ASSERT_TRUE(Actual); EXPECT_EQ(*Actual, Map.Entries[I].Bindings);
+        ASSERT_TRUE(Actual); EXPECT_EQ(*Actual, Map.GetCompilationOutput().Entries[I].Bindings);
     }
     const auto& Types = FShaderType::GetTypeList();
     const auto Type = std::ranges::find_if(Types, [&](const auto* T) { return T->GetName() == Entry->Shader.ShaderType; });
@@ -3649,7 +3649,7 @@ TEST(FMaterialBindingContractTests, PublishedBindingsRejectMissingExtraWrongKind
     FMeshMaterialShaderMapCompileInput Admission{
         .Identity = Entry->Shader.Material, .Target = Map.Target, .LocalPermutationId = Entry->Shader.PermutationId,
         .VertexFactoryType = Descriptor->VertexFactory ? Descriptor->VertexFactory() : nullptr,
-        .ShaderTypes = std::span(&RuntimeType, 1), .AcceptedMap = Compiled.Resource.ShaderMap, .bCreateRHIShaders = false};
+        .ShaderTypes = std::span(&RuntimeType, 1), .AcceptedMap = Compiled.ShaderMap, .bCreateRHIShaders = false};
     Admission.CompileOptions.Target = VulkanShaderTarget;
     FMeshMaterialShaderMap RuntimeMap;
     const auto Admitted = FMeshMaterialShaderMap::TryCompileSync(Admission, RuntimeMap);
@@ -3662,21 +3662,21 @@ TEST(FMaterialBindingContractTests, PublishedBindingsRejectMissingExtraWrongKind
         SCOPED_TRACE(Mutation);
         auto Bad = Compiled;
         auto Artifact = std::make_shared<FMaterialShaderMap>(Map);
-        Bad.Resource.ShaderMap = Artifact;
+        Bad.ShaderMap = Artifact;
         auto& Reflected = Artifact->CompiledShaders[Slot].Reflection.ResourceBindings;
-        if (Mutation == 0) Artifact->Entries[Slot].Bindings.clear();
+        if (Mutation == 0) Artifact->CompilationOutput.Entries[Slot].Bindings.clear();
         if (Mutation == 1) Reflected.erase(Reflected.begin());
         if (Mutation == 2) Reflected.push_back(Reflected.front());
         if (Mutation == 3) Reflected.front().Type = Reflected.front().Type == ERHIBindingType::Sampler ? ERHIBindingType::Texture : ERHIBindingType::Sampler;
         if (Mutation == 4) Reflected.front().Name += "Undeclared";
         if (Mutation == 5) Reflected.front().ArraySize = 2;
         if (Mutation == 6) Reflected.front().BindingIndex = 65535;
-        if (Mutation == 7) Artifact->Entries[Slot].Bindings.front().ResourceIndex++;
-        if (Mutation == 8) Artifact->BindingSchemaVersion++;
-        if (Mutation == 9) Artifact->Entries[Slot].ParameterSchemaIdentity.HashLow ^= 1;
+        if (Mutation == 7) Artifact->CompilationOutput.Entries[Slot].Bindings.front().ResourceIndex++;
+        if (Mutation == 8) Artifact->CompilationOutput.BindingSchemaVersion++;
+        if (Mutation == 9) Artifact->CompilationOutput.Entries[Slot].ParameterSchemaIdentity.HashLow ^= 1;
         if (Mutation == 10) { auto Extra = Reflected.front(); Extra.BindingIndex = 60000; Extra.Name = "UndeclaredMaterialResource"; Reflected.push_back(Extra); }
-        if (Mutation == 11) Artifact->Entries[Slot].Bindings.push_back(Artifact->Entries[Slot].Bindings.front());
-        if (Mutation == 12) Artifact->Entries[Slot].ParameterMapIdentity.HashLow ^= 1;
+        if (Mutation == 11) Artifact->CompilationOutput.Entries[Slot].Bindings.push_back(Artifact->CompilationOutput.Entries[Slot].Bindings.front());
+        if (Mutation == 12) Artifact->CompilationOutput.Entries[Slot].ParameterMapIdentity.HashLow ^= 1;
         if (Mutation == 13) Reflected.front().ResourceShape = EShaderResourceShape::Texture3D;
         if (Mutation == 14) ++Reflected.front().ConstantBufferSize;
         if (Mutation == 15) {
@@ -3688,9 +3688,9 @@ TEST(FMaterialBindingContractTests, PublishedBindingsRejectMissingExtraWrongKind
     }
     auto Reordered = Compiled;
     auto ReorderedMap = std::make_shared<FMaterialShaderMap>(Map);
-    Reordered.Resource.ShaderMap = ReorderedMap;
-    const auto Multi = std::ranges::find_if(ReorderedMap->Entries, [](const auto& E) { return E.Bindings.size() > 1; });
-    ASSERT_NE(Multi, ReorderedMap->Entries.end());
+    Reordered.ShaderMap = ReorderedMap;
+    const auto Multi = std::ranges::find_if(ReorderedMap->CompilationOutput.Entries, [](const auto& E) { return E.Bindings.size() > 1; });
+    ASSERT_NE(Multi, ReorderedMap->CompilationOutput.Entries.end());
     std::ranges::reverse(Multi->Bindings);
     EXPECT_FALSE(ValidateMaterialCompilerResult(Reordered));
     FShaderReflectionData Empty;

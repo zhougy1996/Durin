@@ -943,7 +943,7 @@ auto FSceneImportState::ValidateCompiledMaterials() -> void
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
 	for (auto* Material : Materials)
 	{
-		if (Material->GetMaterialCompileStatus().IsCurrent() && Material->GetAcceptedCompiledProgram())
+		if (Material->GetMaterialCompileStatus().IsCurrent() && Material->GetGameThreadShaderMap())
 			continue;
 		const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
 		const std::string Message =

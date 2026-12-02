@@ -16,13 +16,13 @@ namespace Durin
 		CheckGameThread();
 		FMaterialPSOPrecacheParams Params;
 		const auto Quality = GetMaterialQualityLevel();
-		Params.CompiledProgram = Owner.GetAcceptedCompiledProgram(Level, Quality);
-		if (!Params.CompiledProgram) return {};
+		Params.ShaderMap = Owner.GetGameThreadShaderMap(Level, Quality);
+		if (!Params.ShaderMap) return {};
 		Params.FeatureLevel = Level;
 		const auto Properties = Owner.GetMaterialResourceProperties(Level, Quality);
-		const auto& Map = Params.CompiledProgram->GetShaderMap();
+		const auto& Map = *Params.ShaderMap;
 		Params.Material = {
-			.ShaderMap = {.RenderLayout = Map.Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
+			.ShaderMap = {.RenderLayout = Map.GetUniformExpressionSet().Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
 				.BlendMode = Properties.BlendMode, .ShadingModel = Properties.ShadingModel,
 				.OpacityMaskThreshold = Properties.OpacityMaskThreshold},
 			.bTwoSided = Properties.bTwoSided, .bIsSky = Properties.bIsSky, .DepthWritePolicy = Properties.DepthWritePolicy};

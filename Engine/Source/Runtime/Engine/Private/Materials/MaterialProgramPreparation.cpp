@@ -78,7 +78,7 @@ namespace Durin
 
 		const auto Request = Resource.Compilation.lock();
 		const bool Pending = Request && Request->Selection;
-		const auto* Map = Resource.CompiledProgram ? &Resource.CompiledProgram->GetShaderMap() : nullptr;
+		const auto* Map = Resource.ShaderMap.get();
 		if ((!Map || Resource.CompiledDependencyRevision == Generation)
 			&& (!Pending || Resource.RequestedInput.ShaderRevision == Generation)) return;
 
@@ -99,8 +99,8 @@ namespace Durin
 		if (!Resource) return Status;
 		RefreshShaderDependencies(*Resource);
 		Status.State = Resource->HasPendingPreparation() ? EMaterialCompileState::Running : Resource->Outcome;
-		Status.bCurrent = !GetAssetRuntimeConfiguration().RequiresCookedPayload() && Resource->CompiledProgram
-			&& Resource->CompiledProgram->GetShaderMap().ShaderMapId.IsValid()
+		Status.bCurrent = !GetAssetRuntimeConfiguration().RequiresCookedPayload() && Resource->ShaderMap
+			&& Resource->ShaderMap->ShaderMapId.IsValid()
 			&& Resource->CompiledRevision == CompilationState.AuthoredRevision
 			&& Resource->CompiledDependencyRevision == Resource->ShaderDependencyGeneration;
 		return Status;
@@ -132,9 +132,9 @@ namespace Durin
 			Info.CompiledDependencyRevision = Resource->CompiledDependencyRevision;
 			Info.RequestId = Resource->RequestId;
 			Info.CacheInfo = Resource->CacheInfo;
-			if (const auto Program = Resource->CompiledProgram) {
-				Info.CompiledIdentity = Program->GetShaderMap().ShaderMapId;
-				Info.Target = Program->GetShaderMap().Target;
+			if (const auto Program = Resource->ShaderMap) {
+				Info.CompiledIdentity = Program->ShaderMapId;
+				Info.Target = Program->Target;
 			}
 			if (const auto Request = Resource->Compilation.lock(); Request && Request->Selection)
 				Info.Target = Request->CompilerInput->Environment.Target;
@@ -232,12 +232,12 @@ namespace Durin
 		}
 	}
 
-	auto DMaterialInterface::GetAcceptedCompiledProgram(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> std::shared_ptr<const FMaterialProgram>
+	auto DMaterialInterface::GetGameThreadShaderMap(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetAcceptedCompiledProgram(Level, Quality) : nullptr;
+		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetGameThreadShaderMap(Level, Quality) : nullptr;
 		const auto Resource = GetCompilationResource(Level, Quality);
-		return Resource ? Resource->CompiledProgram : nullptr;
+		return Resource ? Resource->ShaderMap : nullptr;
 	}
 
 	auto DMaterialInterface::GetMaterialResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> const FMaterialResource*
@@ -305,20 +305,16 @@ namespace Durin
 		if (!bAcceptingMaterialProxyPublications) return;
 		for (const auto& Resource : CompilationState.Resources)
 		{
-			// Defaults belong to the immutable program, never to the resource or proxy.
-			if (!IsDynamicInstance() && Resource->CompiledProgram)
+			if (!IsDynamicInstance() && Resource->ShaderMap && EnumHasAnyFlags(Flags,
+				EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters)
+				&& !Resource->ShaderMap->HasCompatibleParameters(*this))
 			{
-				if (EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
-					| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters))
-				{
-					Resource->CompiledProgram = BindMaterialDefaultParameters(Resource->CompiledProgram);
-					if (!Resource->CompiledProgram)
-						Resource->Diagnostics.push_back({.Message = "Material default parameters no longer match the compiled shader map."});
-				}
-				if (EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
-					| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
-					Resource->AcceptedProperties = ResolveResourceProperties(*Resource);
+				Resource->ClearAcceptedProgram();
+				Resource->Diagnostics.push_back({.Message = "Material parameters no longer match the compiled shader map."});
 			}
+			if (!IsDynamicInstance() && Resource->ShaderMap && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
+				| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
+				Resource->AcceptedProperties = ResolveResourceProperties(*Resource);
 			if (Resource->Proxy && Resource->Configuration.Backend == PreparationBackend()
 				&& IsRenderingThreadRunning())
 			{

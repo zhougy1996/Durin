@@ -5,6 +5,7 @@
 
 namespace Durin
 {
+	class DMaterialInterface;
 	class FShaderType;
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
@@ -12,7 +13,7 @@ namespace Durin
 	namespace MaterialBuildPrivate { class FMaterialCompilation; }
 
 	// Owns finalized material program content, shared as const after publication.
-	class FMaterialShaderMap final : public FMaterialCompilationOutput
+	class FMaterialShaderMap final
 	{
 	public:
 		ENGINE_API FMaterialShaderMap();
@@ -21,6 +22,8 @@ namespace Durin
 		ENGINE_API FMaterialShaderMap(const FMaterialShaderMap& Other);
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 
+		FMaterialCompilationOutput CompilationOutput;
+		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		std::vector<FMaterialCompiledShader> CompiledShaders;
 		FMaterialShaderMapId ShaderMapId;
@@ -41,7 +44,11 @@ namespace Durin
 		}
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
-		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return *this; }
+		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }
+		ENGINE_API auto HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool;
+		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
+		ENGINE_API auto GetDebugData() const -> const FMaterialProgramDebugData&;
+		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Zero for finalized maps. A compiling map is discoverable only while its build is active.
 		auto GetCompilingId() const -> uint64 { return CompilingId.load(std::memory_order_relaxed); }

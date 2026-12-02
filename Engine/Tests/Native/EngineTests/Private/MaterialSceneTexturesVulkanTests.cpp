@@ -70,7 +70,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
 	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, {}));
 	const auto VertexCode = VertexMap.GetCode()->GetCompiledShader(*VertexMap.FindShaderIndex(VertexTypes[0]));
-	std::array<std::shared_ptr<const FMaterialProgram>, 6> Programs;
+	std::array<std::shared_ptr<const FMaterialShaderMap>, 6> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 	{
 		const bool Depth = Mode == 1 || Mode == 5;
@@ -90,7 +90,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}}); }
 		auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
 		const auto Compiled = MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-		Programs[Mode] = std::make_shared<const FMaterialProgram>(Compiled.Resource);
+		Programs[Mode] = Compiled.ShaderMap;
 	}
 	FModuleManager::Get().ShutdownModule("ShaderBuild"); // GPU execution consumes cooked metadata and code only.
 	RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
@@ -134,7 +134,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Inputs.SceneDepth = FScreenPassTexture{DepthHandle,{1,2},{4,4}};
 			Inputs.ClearDepth = Reversed ? 0.f : 1.f;
 			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,Reversed ? .1f : -1.1f,Reversed ? 1.1f : -1.1f),FVector4f(0,0,-1,0)};
-			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetShaderMap().Entries[0];
+			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetCompilationOutput().Entries[0];
 			auto Parameters = MakeMaterialTestParameters(Graph);
 			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
 			Missing = Inputs; Missing.SceneDepth.reset(); if (Depth) EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
@@ -165,7 +165,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
                 EXPECT_EQ(GetRDGExecutionStatus(Failed),ERDGExecutionStatus::PreparationFailed);
                 EXPECT_FALSE(Recorded); EXPECT_FALSE(FailedOutput);
             }
-			const FShaderCode& PixelCode = Program.GetShaderMap().CompiledShaders[0];
+			const FShaderCode& PixelCode = Program.CompiledShaders[0];
 			const auto MakeShader = [&](const FShaderCode& Code) { auto Desc=FRHIShaderCreateDesc::Create("SceneInputShader",Code.Frequency,Code.Code,Code.CodeHash); Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str()); return GDynamicRHI->RHICreateShader(Desc); };
 			const auto Vertex=MakeShader(VertexCode), Fragment=MakeShader(PixelCode); ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};
@@ -178,7 +178,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",std::move(Parameters),[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver& Resolver) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
-				const auto& Accepted = Program.GetShaderMap().Entries[0].Bindings;
+				const auto& Accepted = Program.GetCompilationOutput().Entries[0].Bindings;
 				auto SceneBindings=ResolveMaterialSceneTextureBindings(Cmd,Accepted,Resolver.GetTexture(P.Scene.PostProcessInput0),Resolver.GetTexture(P.Scene.SceneDepth),P.Scene.Uniform); ASSERT_TRUE(SceneBindings) << SceneBindings.error();
 				auto Bindings=SceneBindings->Parameters;
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);

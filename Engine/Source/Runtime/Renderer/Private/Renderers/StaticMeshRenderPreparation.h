@@ -153,7 +153,7 @@ namespace Durin
 		std::unordered_map<const FStaticMeshPassSections*, FResolvedSections> ResolvedSections;
 		FMeshBatchValidationCache Admission;
 		std::unordered_multimap<uint64, uint32> MaterialIndices;
-		std::map<std::tuple<uint64, const FUniformExpressionCache*, const FMaterialProgram*>, uint32> MaterialRecordIndices;
+		std::map<std::tuple<uint64, const FUniformExpressionCache*, const FMaterialShaderMap*>, uint32> MaterialRecordIndices;
 		std::vector<FMaterialRenderData> Materials;
 		size_t MaterialBuilds = 0;
 

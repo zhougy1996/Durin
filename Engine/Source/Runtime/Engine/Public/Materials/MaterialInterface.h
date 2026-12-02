@@ -124,10 +124,11 @@ namespace Durin
 		ENGINE_API auto GetGameThreadCompilingShaderMapId() const -> uint64;
 		const FMaterialCompilationConfiguration Configuration;
 		FWeakObjectPtr Material;
+		FMaterialCollectionBindings CollectionBindings;
 #if DURIN_WITH_EDITORONLY_DATA
 		mutable std::shared_ptr<const FMaterialCachedCompilerInput> CachedCompilerInput;
 #endif
-		auto GetCompiledProgram() const -> const std::shared_ptr<const FMaterialProgram>& { return CompiledProgram; }
+		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
 		std::shared_ptr<const MIR::FCompilerInput> AcceptedGraphInput;
 		FXxHash128 AcceptedInputIdentity{};
 		std::optional<FMaterialStaticProperties> AcceptedProperties;
@@ -149,7 +150,8 @@ namespace Durin
 		bool bRequested = false;
 		auto ClearAcceptedProgram() -> void
 		{
-			CompiledProgram.reset();
+			ShaderMap.reset();
+			CollectionBindings.reset();
 			AcceptedGraphInput.reset();
 			AcceptedExpressionSources.emplace();
 			AcceptedInputIdentity = {};
@@ -157,10 +159,10 @@ namespace Durin
 		}
 	private:
 		friend struct Private::FMaterialCompilationLifecycle;
-		std::shared_ptr<const FMaterialProgram> CompiledProgram;
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		auto RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void;
-		auto InstallShaderMap(DMaterialInterface& Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-			const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
+		auto SetGameThreadShaderMap(DMaterialInterface& Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
+			const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
 			const FMaterialStaticProperties& StaticProperties, bool bFromMaterialGraph,
 			std::optional<std::vector<MIR::FSource>> ExpressionSources, FObjectCacheContext* Context) -> bool;
 		friend class DMaterialInterface;
@@ -225,8 +227,8 @@ namespace Durin
 		ENGINE_API virtual auto GetParent() const -> DMaterialInterface*;
 		ENGINE_API virtual auto GetStaticProperties() const -> const FMaterialStaticProperties&;
 		// Returns the accepted program without initiating loading or compilation.
-		ENGINE_API virtual auto GetAcceptedCompiledProgram() const
-			-> std::shared_ptr<const FMaterialProgram>;
+		ENGINE_API virtual auto GetGameThreadShaderMap() const
+			-> std::shared_ptr<const FMaterialShaderMap>;
 		// Nonblocking GameThread queries. Completeness covers the current material
 		// program, independently of texture residency and component PSOs.
 		ENGINE_API virtual auto IsCompiling() const -> bool;
@@ -275,8 +277,8 @@ namespace Durin
 		ENGINE_API auto GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet;
 		ENGINE_API auto GetMaterialRenderParameters(ERHIFeatureLevel Level,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialInstanceParameterSet;
-		ENGINE_API auto GetAcceptedCompiledProgram(ERHIFeatureLevel FeatureLevel,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::shared_ptr<const FMaterialProgram>;
+		ENGINE_API auto GetGameThreadShaderMap(ERHIFeatureLevel FeatureLevel,
+			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API auto CacheResourceShadersForRendering(ERHIFeatureLevel FeatureLevel,
 			EMaterialShaderPrecompileMode PrecompileMode = EMaterialShaderPrecompileMode::Default) -> void;
 		ENGINE_API auto CacheResourceShadersForRendering(ERHIFeatureLevel FeatureLevel,
@@ -326,8 +328,6 @@ namespace Durin
 
 	private:
 		auto ResolveResourceProperties(const FMaterialResource& Resource) const -> FMaterialStaticProperties;
-		auto BindMaterialDefaultParameters(std::shared_ptr<const FMaterialProgram> Program) const -> std::shared_ptr<const FMaterialProgram>;
-		auto BuildMaterialParameterOverrides(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
 		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
 		auto PublishCompilationResources(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}) const -> void;
 		auto ReleaseCompilationResources() -> void;
@@ -363,7 +363,7 @@ namespace Durin
 		mutable std::shared_ptr<const FMaterialParameterReachability> ParameterReachability;
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;
-		mutable std::weak_ptr<const FMaterialProgram> ParameterReachabilityProgram;
+		mutable std::weak_ptr<const FMaterialShaderMap> ParameterReachabilityProgram;
 		mutable FMaterialRenderProxyRef MaterialRenderProxy;
 		mutable bool bMaterialProxyPublicationDirty = true;
 		bool bAcceptingMaterialProxyPublications = true;

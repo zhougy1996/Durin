@@ -170,7 +170,7 @@ namespace
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 			std::span<Durin::DObject* const>(&Object, 1));
 		if (!Material->GetMaterialCompileStatus().IsCurrent()
-			|| !Material->GetAcceptedCompiledProgram())
+			|| !Material->GetGameThreadShaderMap())
 		{
 			ADD_FAILURE() << "GBuffer qualification material compilation failed: "
 				<< Name;

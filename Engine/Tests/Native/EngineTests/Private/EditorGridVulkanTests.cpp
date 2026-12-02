@@ -849,7 +849,7 @@ namespace Durin
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
 		const FMaterialRenderData MaterialData = Testing::CaptureMaterialRenderData(*MaterialObject);
-		ASSERT_TRUE(MaterialData.CompiledProgram);
+		ASSERT_TRUE(MaterialData.ShaderMap);
 		auto RecoveredTargets =
 			std::make_shared<FGBufferRenderer::FTargets>();
 		auto AlternateTargets =
@@ -894,7 +894,7 @@ namespace Durin
 				auto MakeRequest = [&](size_t Index) {
 					return FGBufferRenderer::FPipelineRequest{
 						.Material = MaterialData.PlanningPassIdentity,
-						.CompiledProgram = MaterialData.CompiledProgram,
+						.ShaderMap = MaterialData.ShaderMap,
 						.Rasterizer = FRasterizerStateInitializerRHI{},
 						.Depth = Depth,
 						.VertexDeclaration = Declarations[Index],

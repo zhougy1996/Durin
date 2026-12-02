@@ -573,7 +573,7 @@ namespace Durin
 		Accepted->Target = "vulkan-spirv-1.5";
 		const std::array<const FShaderType*, 2> TypesA{&VertexType, &FragmentType};
 		for (const auto* Type : TypesA)
-			Accepted->Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(Type->GetName()),
+			Accepted->CompilationOutput.Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(Type->GetName()),
 				.EntryPoint = std::string(Type->GetEntryPoint()), .Target = Accepted->Target, .Frequency = Type->GetFrequency(),
 				.PassContractVersion = CurrentMaterialPassContractVersion}});
 		Accepted->CompiledShaders = {
@@ -607,7 +607,7 @@ namespace Durin
 		Accepted->ShaderMapId = {.Digest = {.HashLow = 2, .HashHigh = 2}};
 		Accepted->Target = "vulkan-spirv-1.5";
 		const FMeshMaterialShaderMapIdentity Identity{.ProgramIdentity = Accepted->ShaderMapId};
-		Accepted->Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(FragmentType.GetName()),
+		Accepted->CompilationOutput.Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(FragmentType.GetName()),
 			.EntryPoint = "fragmentMain", .Target = Accepted->Target, .Frequency = EShaderFrequency::Fragment}});
 		Accepted->CompiledShaders = {{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 61), std::string(FragmentType.GetName())}};
 		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,

@@ -172,7 +172,7 @@ namespace Durin
 	{
 		const auto It = Entries.find(Key);
 		if (It == Entries.end() || It->second.Value->Material.PlanningPassIdentity != Material.PlanningPassIdentity
-			|| It->second.Value->Material.CompiledProgram != Material.CompiledProgram
+			|| It->second.Value->Material.ShaderMap != Material.ShaderMap
 			|| It->second.Value->Material.UniformExpressionCache != Material.UniformExpressionCache) return {};
 		It->second.LastAccessFrame = Frame;
 		return It->second.Value;
@@ -251,7 +251,7 @@ namespace Durin
 	{
 		if (!Material.IsReadyForRendering()) return std::nullopt;
 		const auto& Representation = Material.Representation;
-		const auto RecordId = std::make_tuple(Representation.GetRecordId(), Material.UniformExpressionCache.get(), Material.CompiledProgram.get());
+		const auto RecordId = std::make_tuple(Representation.GetRecordId(), Material.UniformExpressionCache.get(), Material.ShaderMap.get());
 		if (const auto It = MaterialRecordIndices.find(RecordId); It != MaterialRecordIndices.end())
 			return It->second;
 		const uint64 Hash = MaterialFactHash(Representation);
@@ -261,7 +261,7 @@ namespace Durin
 			const auto& Selection = Materials[It->second];
 			const auto& Cached = Selection.Representation;
 			// Hash collisions and equal uniforms with different textures/layouts are distinct.
-			if (Selection.CompiledProgram == Material.CompiledProgram && Selection.UniformExpressionCache == Material.UniformExpressionCache
+			if (Selection.ShaderMap == Material.ShaderMap && Selection.UniformExpressionCache == Material.UniformExpressionCache
 				&& Selection.IsError() == Material.IsError()
 				&& Cached.GetLayout() == Representation.GetLayout()
 				&& std::ranges::equal(Cached.GetUniformPayload(), Representation.GetUniformPayload())
@@ -700,7 +700,7 @@ namespace Durin
 					}
 					bStableMaterials &=
 						Material.Representation.GetRecordId() == Element.Material.Representation.GetRecordId() &&
-						Material.CompiledProgram == Element.Material.CompiledProgram && Material.UniformExpressionCache == Element.Material.UniformExpressionCache;
+						Material.ShaderMap == Element.Material.ShaderMap && Material.UniformExpressionCache == Element.Material.UniformExpressionCache;
 
 					const FMeshDrawDescriptionCache::FKey Key{
 						Batch.GeometryRecord ? Batch.GeometryRecord->GetRecordId() : 0,

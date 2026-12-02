@@ -47,7 +47,7 @@ int main(int Argc, char** Argv)
 			if (auto* Material = Cast<DMaterialInterface>(Object))
 			{
 				(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-				Require(bool(Material->GetAcceptedCompiledProgram()), "Cooked material has no accepted platform program.");
+				Require(bool(Material->GetGameThreadShaderMap()), "Cooked material has no accepted platform program.");
 			}
 			std::cout << "Cooked object loaded: " << Argv[I] << '\n';
 		}

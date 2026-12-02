@@ -49,7 +49,7 @@ namespace Durin
 		struct FPipelineRequest
 		{
 			FMaterialPlanningPassIdentity Material;
-			std::shared_ptr<const FMaterialProgram> CompiledProgram;
+			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 			FRasterizerStateInitializerRHI Rasterizer;
 			FDepthStencilStateInitializerRHI Depth;
 			FVertexDeclarationRHIRef VertexDeclaration;

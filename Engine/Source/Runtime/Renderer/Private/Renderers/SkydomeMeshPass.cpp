@@ -48,7 +48,7 @@ namespace Durin
 
 	struct FSkyMaterialPipeline
 	{
-		std::shared_ptr<const FMaterialProgram> Program;
+		std::shared_ptr<const FMaterialShaderMap> Program;
 		FShaderRHIRef Vertex, Fragment;
 		FVertexDeclarationRHIRef Declaration;
 		std::unique_ptr<RendererPrivate::FMeshPassPipeline> Forward, Hybrid;
@@ -145,7 +145,7 @@ namespace Durin
 			FRenderPipelinePreparationBatch::MarkResourcePending();
 			return false;
 		}
-		const auto Program = Data.CompiledProgram;
+		const auto Program = Data.ShaderMap;
 		if (!Program) return false;
 		auto* Vertex = State->VertexShader.GetRHIShader(false);
 		auto Found = std::ranges::find_if(State->Programs, [&](const auto& Pipeline) {
@@ -153,12 +153,12 @@ namespace Durin
 		});
 		if (Found == State->Programs.end())
 		{
-			const auto& Map = Program->GetShaderMap();
-			const auto Entry = std::ranges::find_if(Map.Entries, [](const auto& E) {
+			const auto& Map = *Program;
+			const auto Entry = std::ranges::find_if(Map.GetCompilationOutput().Entries, [](const auto& E) {
 				return E.Shader.ShaderType == "FSkydomeMaterialShader";
 			});
-			if (Entry == Map.Entries.end()) return false;
-			const FShaderCode& Code = Map.CompiledShaders.at(Entry - Map.Entries.begin());
+			if (Entry == Map.GetCompilationOutput().Entries.end()) return false;
+			const FShaderCode& Code = Map.CompiledShaders.at(Entry - Map.GetCompilationOutput().Entries.begin());
 			auto Pipeline = std::make_shared<FSkyMaterialPipeline>();
 			Pipeline->Program = Program;
 			Pipeline->Layout = FCompiledSurfaceBindingLayout(Entry->Bindings);
@@ -235,7 +235,7 @@ namespace Durin
 		const auto SkyBuffer = Commands.CreateUniformBufferRange(&SkyUniform, sizeof(SkyUniform));
 		const auto ViewBuffer = PrepareMeshViewUniform(Commands, View, false);
 		std::vector<FRHIUniformBufferRange> Collections;
-		for (const auto& Required : Program->ActiveCollections)
+		for (const auto& Required : Data.GetActiveCollections())
 		{
 			auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
 			if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return false;

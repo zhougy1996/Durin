@@ -254,7 +254,7 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	const auto Id = Base->FindParameterDefinition(MaterialParameters::RoughnessName())->GetParameterInfo();
 	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(Id, FMaterialParameterValue::MakeScalar(.25f)));
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
-	EXPECT_EQ(Dynamic->GetAcceptedCompiledProgram(), nullptr);
+	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(), nullptr);
 	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
 	const auto Version = Dynamic->GetRenderChangeCount();
 	uint64 Notifications = 0;
@@ -283,7 +283,7 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	ASSERT_TRUE(Base->SetMaterialExpressions({}, {}));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
-	ASSERT_NE(Dynamic->GetAcceptedCompiledProgram(), nullptr);
+	ASSERT_NE(Dynamic->GetGameThreadShaderMap(), nullptr);
 	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
 	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(Id));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Id));
@@ -321,7 +321,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(First, EObjectQueryScope::LiveOnly).empty());
 	EXPECT_TRUE(First->HasAnyObjectFlags(EObjectFlags::Transient));
 	EXPECT_FALSE(Base->GetPackage()->IsDirty());
-	const auto Program = Base->GetAcceptedCompiledProgram();
+	const auto Program = Base->GetGameThreadShaderMap();
 	const auto ParentGeneration = Base->GetMaterialCompileDebugInfo().RequestId;
 	const auto RequestsBeforeDynamicEdit = GetMaterialCompilationStatistics().AcceptedRequests;
 	float Original = 0;
@@ -330,7 +330,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*First)).Roughness, 0.23f);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Second)).Roughness, Original);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Base)).Roughness, Original);
-	EXPECT_EQ(First->GetAcceptedCompiledProgram(), Program);
+	EXPECT_EQ(First->GetGameThreadShaderMap(), Program);
 	EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
 	EXPECT_EQ(First->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
 	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, RequestsBeforeDynamicEdit);
@@ -391,7 +391,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	Overrides.bOverrideBlendMode = true;
 	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Asset->SetPropertyOverrides(Overrides));
-	EXPECT_FALSE(Dynamic->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
 	EXPECT_TRUE(Durin::Testing::CaptureMaterialRenderData(*Dynamic).IsError());
 	const auto Pending = CaptureScene(Harness.Scene);
 	EXPECT_EQ(Pending.Proxy, Initial.Proxy);
@@ -400,14 +400,14 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Asset));
 	const auto Accepted = CaptureScene(Harness.Scene);
 	EXPECT_EQ(Accepted.Proxy, Initial.Proxy);
-	EXPECT_EQ(Accepted.Material.CompiledProgram, Asset->GetAcceptedCompiledProgram());
-	EXPECT_NE(Accepted.Material.CompiledProgram, Initial.Material.CompiledProgram);
+	EXPECT_EQ(Accepted.Material.ShaderMap, Asset->GetGameThreadShaderMap());
+	EXPECT_NE(Accepted.Material.ShaderMap, Initial.Material.ShaderMap);
 	EXPECT_EQ(Accepted.Material.PlanningPassIdentity.ShaderMap.BlendMode, EMaterialBlendMode::Masked);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Accepted.Material).Roughness, 0.37f);
 	EXPECT_EQ(Dynamic->GetMaterialCompileDebugInfo().RequestId, Asset->GetMaterialCompileDebugInfo().RequestId);
 	// A broken asset chain invalidates the dynamic child rather than retaining stale code.
 	ASSERT_TRUE(Asset->SetParentEditorOnly(nullptr));
-	EXPECT_FALSE(Dynamic->GetAcceptedCompiledProgram());
+	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
 	EXPECT_TRUE(CaptureScene(Harness.Scene).Material.IsError());
 	EXPECT_FALSE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.5f));
 	Component->UnregisterComponent();
@@ -584,7 +584,7 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_NE(Base, nullptr);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	const auto ParentProgram = Base->GetAcceptedCompiledProgram();
+	const auto ParentProgram = Base->GetGameThreadShaderMap();
 	ASSERT_NE(ParentProgram, nullptr);
 	auto* Component = Harness.CreateStaticMeshComponent("StaticPermutationComponent");
 	Component->SetStaticMesh(Durin::DStaticMesh::CreateDebugTriangle());
@@ -594,15 +594,15 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 	auto PipelineOnly = Durin::Testing::CaptureMaterialTestState(*Base).GetStaticProperties();
 	PipelineOnly.bTwoSided = true;
 	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, PipelineOnly}));
-	EXPECT_EQ(Instance->GetAcceptedCompiledProgram()->ShaderMap, ParentProgram->ShaderMap);
+	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentProgram);
 	EXPECT_FALSE(Durin::Testing::CaptureMaterialRenderData(*Instance).IsError());
 	EXPECT_FALSE(CaptureScene(Harness.Scene).Material.IsError());
 
 	auto Incompatible = PipelineOnly;
 	Incompatible.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, Incompatible}));
-	ASSERT_TRUE(Instance->GetAcceptedCompiledProgram());
-	EXPECT_NE(Instance->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ParentProgram->GetShaderMap().ShaderMapId);
+	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
+	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, ParentProgram->ShaderMapId);
 	EXPECT_FALSE(Durin::Testing::CaptureMaterialRenderData(*Instance).IsError());
 	const auto Scene = CaptureScene(Harness.Scene);
 	EXPECT_FALSE(Scene.Material.IsError());
@@ -646,12 +646,12 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	RootProperties.OpacityMaskThreshold = 0.25f;
 	ASSERT_TRUE(Root->SetStaticProperties(RootProperties));
 	EXPECT_EQ(Root->GetMaterialCompileDebugInfo().RequestId, Generation);
-	EXPECT_EQ(Child->GetAcceptedCompiledProgram()->ShaderMap, Root->GetAcceptedCompiledProgram()->ShaderMap);
+	EXPECT_EQ(Child->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
 	ChildOverrides.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Child->SetPropertyOverrides(ChildOverrides));
 	EXPECT_FLOAT_EQ(Child->GetStaticProperties().OpacityMaskThreshold, 0.75f);
-	ASSERT_TRUE(Child->GetAcceptedCompiledProgram());
-	EXPECT_NE(Child->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Root->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId);
+	ASSERT_TRUE(Child->GetGameThreadShaderMap());
+	EXPECT_NE(Child->GetGameThreadShaderMap()->ShaderMapId, Root->GetGameThreadShaderMap()->ShaderMapId);
 	ChildOverrides.bOverrideBlendMode = false;
 	ChildOverrides.bOverrideOpacityMaskThreshold = false;
 	ASSERT_TRUE(Child->SetPropertyOverrides(ChildOverrides));
@@ -915,12 +915,12 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 	Records.push_back(Stale);
 	const auto CheckLayer = [&](float Opacity, const FVector3& Color) {
 		const auto Data = Durin::Testing::CaptureMaterialRenderData(*Child);
-		ASSERT_NE(Data.CompiledProgram, nullptr);
+		ASSERT_NE(Data.ShaderMap, nullptr);
 		ASSERT_FALSE(Data.IsError());
 		ExpectColorNear(GetMaterialBinding(Data).BaseColor,
 			FVector4f(static_cast<float>(Color.x), static_cast<float>(Color.y), static_cast<float>(Color.z), Opacity));
-		EXPECT_EQ(std::ranges::find(Data.CompiledProgram->GetShaderMap().ActiveParameters, Stale.ParameterId,
-			&FMaterialCompilerParameterDeclaration::Id), Data.CompiledProgram->GetShaderMap().ActiveParameters.end());
+		EXPECT_EQ(std::ranges::find(Data.ShaderMap->CompilationOutput.UniformExpressionSet.ActiveParameters, Stale.ParameterId,
+			&FMaterialCompilerParameterDeclaration::Id), Data.ShaderMap->CompilationOutput.UniformExpressionSet.ActiveParameters.end());
 	};
 	CheckLayer(.3f, FVector3(FVector3f(.2f, .4f, .6f)));
 	ASSERT_TRUE(Child->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
@@ -1051,7 +1051,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 		EXPECT_FALSE(Id.IsValid());
 	});
 
-	const auto BeforeMap = Parent->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId;
+	const auto BeforeMap = Parent->GetGameThreadShaderMap()->ShaderMapId;
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto ReplacementId = FGuid::NewGuid();
 	DMaterialExpressionParameter* Metallic = nullptr;
@@ -1062,10 +1062,10 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	Metallic->Metadata.Id = ReplacementId;
 	ASSERT_TRUE(Graph.Apply(*Parent));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
-	EXPECT_EQ(Parent->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, BeforeMap);
+	EXPECT_EQ(Parent->GetGameThreadShaderMap()->ShaderMapId, BeforeMap);
 	FMaterialParameterValue Actual;
 	EXPECT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
-	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetAcceptedCompiledProgram()->FindParameterField(Info).value(), Actual));
+	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetGameThreadShaderMap()->FindParameterField(Info).value(), Actual));
 	EXPECT_EQ(Actual, Value);
 
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
@@ -1243,7 +1243,7 @@ TEST(FMaterialInstanceTests, RenderSnapshotsTrackEffectiveContentWithoutRevision
     const auto Override = Durin::Testing::CaptureMaterialTestState(*Child);
     ASSERT_TRUE(Base->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.22f));
     EXPECT_EQ(Override.Parameters, Durin::Testing::CaptureMaterialTestState(*Child).Parameters);
-    EXPECT_EQ(Override.CompiledProgram->ShaderMap, Child->GetAcceptedCompiledProgram()->ShaderMap);
+    EXPECT_EQ(Override.ShaderMap, Child->GetGameThreadShaderMap());
     FMaterialPropertyOverrides Overrides;
     Overrides.bOverrideTwoSided = true;
     Overrides.Values.bTwoSided = true;
@@ -1255,7 +1255,7 @@ TEST(FMaterialInstanceTests, RenderSnapshotsTrackEffectiveContentWithoutRevision
     EXPECT_EQ(Current, Durin::Testing::CaptureMaterialTestState(*Child));
 }
 
-TEST(FMaterialInstanceTests, ProgramDefaultsRemainSeparateFromInstanceOverrides)
+TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -1267,14 +1267,19 @@ TEST(FMaterialInstanceTests, ProgramDefaultsRemainSeparateFromInstanceOverrides)
 	ASSERT_TRUE(Root->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.2f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.4f));
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.6f));
-	const auto Program = Instance->GetAcceptedCompiledProgram();
-	FMaterialParameterValue Default;
-	ASSERT_TRUE(Program->DefaultParameters.GetParameterValue(Program->FindParameterField({.Name = MaterialParameters::RoughnessName()}).value(), Default));
-	EXPECT_FLOAT_EQ(Default.GetScalar(), 0.2f);
+	const auto Before = Testing::CaptureMaterialRenderData(*Root);
+	ASSERT_TRUE(Before.ShaderMap);
 	ASSERT_TRUE(Root->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.8f));
-	EXPECT_EQ(Instance->GetAcceptedCompiledProgram()->ShaderMap, Program->ShaderMap);
-	EXPECT_NE(Instance->GetAcceptedCompiledProgram(), Program);
-	EXPECT_FLOAT_EQ(Default.GetScalar(), 0.2f);
+	const auto After = Testing::CaptureMaterialRenderData(*Root);
+	const auto ConstantData = Testing::CaptureMaterialRenderData(*Instance);
+	const auto DynamicData = Testing::CaptureMaterialRenderData(*Dynamic);
+	EXPECT_EQ(Before.ShaderMap, After.ShaderMap);
+	EXPECT_EQ(ConstantData.ShaderMap, After.ShaderMap);
+	EXPECT_EQ(DynamicData.ShaderMap, After.ShaderMap);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(Before).Roughness, 0.2f);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(After).Roughness, 0.8f);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(ConstantData).Roughness, 0.4f);
+	EXPECT_FLOAT_EQ(GetMaterialBinding(DynamicData).Roughness, 0.6f);
 	float Value = 0;
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(MaterialParameters::RoughnessName(), Value));
 	EXPECT_FLOAT_EQ(Value, 0.6f);

@@ -481,7 +481,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	auto SampleProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
 		SampleComponent->CreateSceneProxy());
 	ASSERT_NE(*SampleProxy, nullptr);
-	ASSERT_EQ(SampleState.CompiledProgram->FeatureLevel, Scene.GetFeatureLevel());
+	ASSERT_EQ(SampleState.ShaderMap->GetCompilationOutput().FeatureLevel, Scene.GetFeatureLevel());
 	auto MaterialProxy = SampleMaterial->GetRenderProxy(Scene.GetFeatureLevel());
 	ASSERT_TRUE(MaterialProxy);
 	Durin::Testing::QueueMaterialTestState(*MaterialProxy, std::move(SampleState));

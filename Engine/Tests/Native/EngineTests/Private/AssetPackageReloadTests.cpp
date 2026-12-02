@@ -368,16 +368,16 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
 	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialCompileDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialCompileDiagnostics()[0].Message);
-	const auto SavedIdentity = Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId;
+	const auto SavedIdentity = Material->GetGameThreadShaderMap()->ShaderMapId;
 	auto Signature = Function->GetFunctionSignature();
 	Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.15f;
 	ASSERT_TRUE(PublishFunctionExpressions(*Function, CaptureFunctionExpressions(*Function), Signature));
 	ASSERT_TRUE(Material->CompileEdits());
-	const auto Accepted = Material->GetAcceptedCompiledProgram();
-	ASSERT_NE(Accepted->GetShaderMap().ShaderMapId, SavedIdentity);
-	const auto InstanceAccepted = Instance->GetAcceptedCompiledProgram();
+	const auto Accepted = Material->GetGameThreadShaderMap();
+	ASSERT_NE(Accepted->ShaderMapId, SavedIdentity);
+	const auto InstanceAccepted = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(InstanceAccepted);
-	EXPECT_EQ(InstanceAccepted->ShaderMap, Accepted->ShaderMap);
+	EXPECT_EQ(InstanceAccepted, Accepted);
 	const auto MaterialRequestId = Material->GetMaterialCompileDebugInfo().RequestId;
 	const auto InstanceRequestId = Instance->GetMaterialCompileDebugInfo().RequestId;
 	const auto OldHandle = FObjectKey(Function);
@@ -399,17 +399,17 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		EXPECT_TRUE(Status.HasUnsubmittedEdits());
 		EXPECT_FALSE(Status.IsCurrent());
 		EXPECT_FALSE(Status.HasScheduledEdits());
-		EXPECT_FALSE(Owner->GetAcceptedCompiledProgram());
+		EXPECT_FALSE(Owner->GetGameThreadShaderMap());
 	}
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, MaterialRequestId);
 	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().RequestId, InstanceRequestId);
 	ASSERT_TRUE(Material->CompileEdits());
 	for (const auto* Owner : std::array<const DMaterialInterface*, 2>{Material.Get(), Instance.Get()})
 	{
-		ASSERT_TRUE(Owner->GetAcceptedCompiledProgram());
+		ASSERT_TRUE(Owner->GetGameThreadShaderMap());
 		EXPECT_TRUE(Owner->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_FALSE(Owner->GetMaterialCompileStatus().HasUnsubmittedEdits());
-		EXPECT_EQ(Owner->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, SavedIdentity);
+		EXPECT_EQ(Owner->GetGameThreadShaderMap()->ShaderMapId, SavedIdentity);
 	}
 	const auto BeforeCapture = SnapshotMaterialCompilerInput(*Material.Get(), {.CompilerIdentity = "ReloadFunctionOwners"});
 	ASSERT_TRUE(BeforeCapture);

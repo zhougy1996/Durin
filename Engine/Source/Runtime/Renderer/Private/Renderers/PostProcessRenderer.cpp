@@ -176,7 +176,7 @@ namespace Durin
 		using FMaterialSlot = TRenderResourceCreationSlot<FMaterialPipeline>;
 		struct FMaterialEntry
 		{
-			std::shared_ptr<const FMaterialProgram> Program;
+			std::shared_ptr<const FMaterialShaderMap> Program;
 			FShaderRHIRef Vertex;
 			FMaterialSlot Slot{ERenderResourceGenerationDependency::Device};
 		};
@@ -413,7 +413,7 @@ namespace Durin
 		if (!Proxy) return {};
 		if (View.Logical.Qualification.bFailPostProcessMaterialPreparation) return {};
 		const auto* Data = &Proxy->QueryMaterial_RenderThread();
-		if (!Data->CompiledProgram)
+		if (!Data->ShaderMap)
 		{
 			const std::string Diagnostic = Data->bPending
 				? "pending without an accepted program" : "missing or failed accepted program";
@@ -423,11 +423,11 @@ namespace Durin
 			return {};
 		}
 		State->MaterialDiagnostic.clear();
-		const auto Program = Data->CompiledProgram;
-		const auto& Map = Program->GetShaderMap();
-		if (Map.Domain != EMaterialDomain::PostProcess || Map.Entries.size() != 1
-			|| Map.CompiledShaders.size() != 1 || Map.Entries[0].Mesh
-			|| Map.Entries[0].Shader.ShaderType != "FPostProcessMaterialShader"
+		const auto Program = Data->ShaderMap;
+		const auto& Map = *Program;
+		if (Map.GetCompilationOutput().Domain != EMaterialDomain::PostProcess || Map.GetCompilationOutput().Entries.size() != 1
+			|| Map.CompiledShaders.size() != 1 || Map.GetCompilationOutput().Entries[0].Mesh
+			|| Map.GetCompilationOutput().Entries[0].Shader.ShaderType != "FPostProcessMaterialShader"
 			|| Map.PassContractVersion != CurrentMaterialPassContractVersion) return {};
 		auto* Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>().GetRHIShader(false);
 		if (!Vertex) return {};
@@ -485,7 +485,7 @@ namespace Durin
 		FResolvedSurfaceMaterial Material;
 		if (!State->MaterialResources->Ensure_RenderThread(Prepared->Material, ESurfaceMaterialPass::PostProcess)
 			|| !State->MaterialResources->Resolve_RenderThread(Prepared->Material, ESurfaceMaterialPass::PostProcess, {}, nullptr, nullptr, Material)) return {};
-		const auto Layout = FCompiledSurfaceBindingLayout(Map.Entries[0].Bindings).WithoutSceneInputs();
+		const auto Layout = FCompiledSurfaceBindingLayout(Map.GetCompilationOutput().Entries[0].Bindings).WithoutSceneInputs();
 		if (!Layout.IsValid()) return {};
 
 		const auto RetainUniform = [&](FByteView Payload) {
@@ -498,7 +498,7 @@ namespace Durin
 		if (!ViewBuffer.Buffer) return {};
 		Prepared->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
-		for (const auto& Required : Program->ActiveCollections)
+		for (const auto& Required : Data->GetActiveCollections())
 		{
 			const auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
 			if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return {};
@@ -522,7 +522,7 @@ namespace Durin
 		const FMaterialSceneTextureUniform& Uniform) -> bool
 	{
 		if (Prepared.bRejectBindings || !Input0) return false;
-		auto Scene = ResolveMaterialSceneTextureBindings(Commands, std::span<const FMaterialShaderBinding>(Prepared.Material.CompiledProgram->GetShaderMap().Entries[0].Bindings), Input0, Depth, Uniform);
+		auto Scene = ResolveMaterialSceneTextureBindings(Commands, std::span<const FMaterialShaderBinding>(Prepared.Material.ShaderMap->GetCompilationOutput().Entries[0].Bindings), Input0, Depth, Uniform);
 		if (!Scene) return false;
 		auto Bindings = Prepared.Bindings;
 		Bindings.insert(Bindings.end(), Scene->Parameters.begin(), Scene->Parameters.end());

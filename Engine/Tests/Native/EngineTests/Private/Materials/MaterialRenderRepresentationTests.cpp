@@ -102,7 +102,7 @@ TEST(FMaterialProgramIdentityTests,
 	const Durin::FMaterialRenderData Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
 	EXPECT_EQ(
 		Initial.PlanningPassIdentity.ShaderMap.RenderLayout,
-		Base->GetAcceptedCompiledProgram()->GetShaderMap().Layout.Identity);
+		Base->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Identity);
 	EXPECT_EQ(
 		Initial.PlanningPassIdentity.ShaderMap.BlendMode,
 		Durin::EMaterialBlendMode::Opaque);
@@ -194,19 +194,19 @@ TEST(FMaterialProgramIdentityTests,
 	HeavyMask.GetTexture().TextureFallback = EMaterialTextureFallback::White;
 	HeavyMask.GetTexture().SamplerState.AddressU = EMaterialSamplerAddressMode::ClampToEdge;
 	ASSERT_TRUE(HeavyRust->SetParameterValueByInfo(RustMaskInfo, HeavyMask));
-	const auto Accepted = Root->GetAcceptedCompiledProgram();
+	const auto Accepted = Root->GetGameThreadShaderMap();
 	ASSERT_NE(Accepted, nullptr);
-	EXPECT_EQ(Accepted->GetShaderMap().Layout.ResourceFieldCount, 5u);
-	EXPECT_EQ(Accepted->GetShaderMap().ActiveParameters.size(), 7u);
+	EXPECT_EQ(Accepted->GetUniformExpressionSet().Layout.ResourceFieldCount, 5u);
+	EXPECT_EQ(Accepted->GetUniformExpressionSet().ActiveParameters.size(), 7u);
 	const auto LightData = Durin::Testing::CaptureMaterialRenderData(*LightRust);
 	const auto HeavyData = Durin::Testing::CaptureMaterialRenderData(*HeavyRust);
-	EXPECT_EQ(LightData.CompiledProgram->ShaderMap, Accepted->ShaderMap);
-	EXPECT_EQ(HeavyData.CompiledProgram->ShaderMap, Accepted->ShaderMap);
+	EXPECT_EQ(LightData.ShaderMap, Accepted);
+	EXPECT_EQ(HeavyData.ShaderMap, Accepted);
 	EXPECT_FLOAT_EQ(ReadParameterFloat(LightData, std::string("RustAmount")), 0.1f);
 	EXPECT_FLOAT_EQ(ReadParameterFloat(HeavyData, std::string("RustAmount")), 0.9f);
-	const auto MaskField = std::ranges::find(Accepted->GetShaderMap().Layout.Fields,
+	const auto MaskField = std::ranges::find(Accepted->GetUniformExpressionSet().Layout.Fields,
 		Definitions[4].Name.ToString(), &FMaterialRenderField::ParameterId);
-	ASSERT_NE(MaskField, Accepted->GetShaderMap().Layout.Fields.end());
+	ASSERT_NE(MaskField, Accepted->GetUniformExpressionSet().Layout.Fields.end());
 	const auto LightBinding = GetMaterialBinding(LightData);
 	const auto HeavyBinding = GetMaterialBinding(HeavyData);
 	ASSERT_LT(MaskField->CompactIndex,
@@ -590,12 +590,12 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	ASSERT_TRUE(Graph.Apply(*Root));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Root));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
-	const auto Accepted = Root->GetAcceptedCompiledProgram();
+	const auto Accepted = Root->GetGameThreadShaderMap();
 	ASSERT_NE(Accepted, nullptr);
-	ASSERT_EQ(Accepted->GetShaderMap().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
-	const auto ChildAccepted = Child->GetAcceptedCompiledProgram();
+	ASSERT_EQ(Accepted->GetUniformExpressionSet().Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
+	const auto ChildAccepted = Child->GetGameThreadShaderMap();
 	ASSERT_TRUE(ChildAccepted);
-	EXPECT_EQ(ChildAccepted->ShaderMap, Accepted->ShaderMap);
+	EXPECT_EQ(ChildAccepted, Accepted);
 	auto Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Child));
 	ASSERT_EQ(Binding.Representation.GetSamplers().size(), 1u);
 	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Definition.Value.GetTexture().SamplerState);
@@ -607,10 +607,10 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Child));
 	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Value.GetTexture().SamplerState);
 	EXPECT_EQ(Binding.Representation.GetTextureFallbacks()[0], EMaterialTextureFallback::Black);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Child).CompiledProgram, ChildAccepted);
+	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Child).ShaderMap, ChildAccepted);
 	ASSERT_TRUE(Root->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
-	EXPECT_EQ(Root->GetAcceptedCompiledProgram()->ShaderMap, Accepted->ShaderMap);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Root).PlanningPassIdentity.ShaderMap.ProgramIdentity, Accepted->GetShaderMap().ShaderMapId);
+	EXPECT_EQ(Root->GetGameThreadShaderMap(), Accepted);
+	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Root).PlanningPassIdentity.ShaderMap.ProgramIdentity, Accepted->ShaderMapId);
 	ASSERT_TRUE(Child->ClearParameterValueByInfo(Definition.GetParameterInfo()));
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Child));
 	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Value.GetTexture().SamplerState);

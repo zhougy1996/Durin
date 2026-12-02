@@ -194,8 +194,8 @@ namespace Durin
 		const auto Owners = QueryLoadedMaterialHandles(
 			EMaterialLoadedQueryOperation::Dependents,
 			[&](const DMaterialInterface* Material) {
-				const auto Program = Material->CompilationState.SelectedResource->GetCompiledProgram();
-				return Program && std::ranges::contains(Program->ActiveCollections,
+				const auto Program = Material->CompilationState.SelectedResource->GetGameThreadShaderMap();
+				return Program && std::ranges::contains(Program->GetUniformExpressionSet().CollectionLayouts,
 					Collection.GetCollectionId(),
 					&FMaterialParameterCollectionLayout::CollectionId);
 			});
@@ -281,26 +281,26 @@ namespace Durin
 		if (Material.IsDynamicInstance() && IsValid(Material.GetParent()))
 			StatusOwner = Material.GetParent();
 		const auto& Status = StatusOwner->GetMaterialCompileStatus();
-		const auto Program = Material.GetAcceptedCompiledProgram();
+		const auto Program = Material.GetGameThreadShaderMap();
 		if (!Program) return Result;
 		Result.State = Status.IsCurrent()
 			? EMaterialProgramStatisticsState::Current
 			: EMaterialProgramStatisticsState::LastKnownGood;
-		Result.ProgramIdentity = Program->GetShaderMap().ShaderMapId;
+		Result.ProgramIdentity = Program->ShaderMapId;
 		Result.NormalizedIRNodeCount = Program->GetDebugData().IR.Nodes.size();
-		Result.ActiveParameterCount = Program->GetShaderMap().ActiveParameters.size();
-		Result.UniformPayloadBytes = Program->GetShaderMap().Layout.UniformPayloadSize;
-		Result.TextureCount = std::ranges::count_if(Program->GetShaderMap().Layout.Fields,
+		Result.ActiveParameterCount = Program->GetUniformExpressionSet().ActiveParameters.size();
+		Result.UniformPayloadBytes = Program->GetUniformExpressionSet().Layout.UniformPayloadSize;
+		Result.TextureCount = std::ranges::count_if(Program->GetUniformExpressionSet().Layout.Fields,
 			[](const FMaterialRenderField& Field) {
 				return Field.Storage == EMaterialRenderFieldStorage::Resource
 					&& (Field.Type == EMaterialRenderValueType::Texture2D || Field.Type == EMaterialRenderValueType::TextureCube);
 			});
 		Result.SamplerCount = Result.TextureCount;
 		Result.GeneratedSourceBytes = Program->GetDebugData().GeneratedSource.size();
-		Result.CompiledShaderCount = Program->GetShaderMap().CompiledShaders.size();
-		Result.DependencyCount = Program->GetShaderMap().Dependencies.size();
-		Result.CompileTime = Program->GetShaderMap().CompileTime;
-		for (const FShaderCode& Shader : Program->GetShaderMap().CompiledShaders)
+		Result.CompiledShaderCount = Program->CompiledShaders.size();
+		Result.DependencyCount = Program->Dependencies.size();
+		Result.CompileTime = Program->CompileTime;
+		for (const FShaderCode& Shader : Program->CompiledShaders)
 		{
 			const uint64 Bytes = Shader.Code.size();
 			if (Bytes > std::numeric_limits<uint64>::max() - Result.CompiledCodeBytes)
@@ -336,11 +336,11 @@ namespace Durin
 				&& (Status.State == EMaterialCompileState::Failed);
 			Result.PendingOwnerCount += bPending;
 			Result.FailedOwnerCount += bFailed;
-			const auto Program = Owner->GetAcceptedCompiledProgram();
+			const auto Program = Owner->GetGameThreadShaderMap();
 			if (!Program) continue;
 			++Result.AcceptedOwnerCount;
-			if (!std::ranges::contains(Programs, Program->GetShaderMap().ShaderMapId))
-				Programs.push_back(Program->GetShaderMap().ShaderMapId);
+			if (!std::ranges::contains(Programs, Program->ShaderMapId))
+				Programs.push_back(Program->ShaderMapId);
 			const FMaterialStaticProperties Properties =
 				Owner->GetMaterialResourceProperties();
 			if (!std::ranges::contains(StaticConfigurations, Properties))
@@ -438,7 +438,7 @@ namespace Durin
 			CachedCompilerInput = Snapshot;
 			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
 			FShaderCompilingManager::Get().RecordResidentHit();
-			return InstallShaderMap(Owner, std::move(Resident), Environment, {}, Owner.GetStaticProperties(), true, std::nullopt, Context);
+			return SetGameThreadShaderMap(Owner, std::move(Resident), Environment, Selection->Names, {}, Owner.GetStaticProperties(), true, std::nullopt, Context);
 		}
 		Snapshot = FindCapturedMaterialInput(Owner, Id);
 		const auto& Saved = Resource->AcceptedGraphInput;
@@ -488,11 +488,11 @@ namespace Durin
 		const auto Resource = CompilationState.SelectedResource;
 		if (Resource->AcceptedExpressionSources) return *Resource->AcceptedExpressionSources;
 		CheckGameThread();
-		const auto Program = Resource->CompiledProgram;
+		const auto Program = Resource->ShaderMap;
 		const auto Revision = Resource->CompiledRevision;
 		if (!Program || Revision != CompilationState.AuthoredRevision) return {};
-		auto Sources = ResolveMaterialExpressionSources(*this, Program->GetShaderMap());
-		if (Resource != CompilationState.SelectedResource || Program != Resource->CompiledProgram
+		auto Sources = ResolveMaterialExpressionSources(*this, *Program);
+		if (Resource != CompilationState.SelectedResource || Program != Resource->ShaderMap
 			|| Revision != CompilationState.AuthoredRevision) return {};
 		Resource->AcceptedExpressionSources = std::move(Sources);
 		return *Resource->AcceptedExpressionSources;
@@ -609,9 +609,9 @@ namespace Durin
 		if (IsDynamicInstance()) return IsValid(GetParent())
 			? GetParent()->ResolveResourceProperties(Resource) : FMaterialStaticProperties{};
 		const auto& Authored = GetStaticProperties();
-		FMaterialStaticProperties Result = Resource.CompiledProgram
+		FMaterialStaticProperties Result = Resource.ShaderMap
 			? Resource.AcceptedProperties.value_or(Authored) : Authored;
-		if (!Resource.CompiledProgram || CanonicalizeMaterialShaderProperties(Authored)
+		if (!Resource.ShaderMap || CanonicalizeMaterialShaderProperties(Authored)
 			== CanonicalizeMaterialShaderProperties(Result))
 		{
 			Result.bTwoSided = Authored.bTwoSided;
@@ -624,10 +624,10 @@ namespace Durin
 
 
 
-	auto DMaterialInterface::GetAcceptedCompiledProgram() const
-		-> std::shared_ptr<const FMaterialProgram>
+	auto DMaterialInterface::GetGameThreadShaderMap() const
+		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		return CompilationState.SelectedResource->CompiledProgram;
+		return CompilationState.SelectedResource->ShaderMap;
 	}
 
 	auto DMaterialInterface::GetMaterialCompileStatus() const -> FMaterialCompileStatus
@@ -641,7 +641,7 @@ namespace Durin
 	auto DMaterialInterface::HasValidGameThreadShaderMap() const -> bool
 	{
 		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->HasValidGameThreadShaderMap();
-		return (CompilationState.SelectedResource->CompiledProgram && CompilationState.SelectedResource->CompiledProgram->HasShaderMap());
+		return bool(CompilationState.SelectedResource->ShaderMap);
 	}
 
 	auto DMaterialInterface::IsCompiling() const -> bool
@@ -655,7 +655,7 @@ namespace Durin
 	{
 		CheckMaterialQueryThread();
 		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->IsComplete();
-		return CompilationState.SelectedResource->CompiledProgram
+		return CompilationState.SelectedResource->ShaderMap
 			&& GetMaterialCompileStatus().IsCurrent();
 	}
 
@@ -665,13 +665,14 @@ namespace Durin
 		OutTextures.clear();
 		const DMaterialInterface* Owner = this;
 		while (Owner->IsDynamicInstance() && IsValid(Owner->GetParent())) Owner = Owner->GetParent();
-		const auto& Program = Owner->CompilationState.SelectedResource->CompiledProgram;
+		const auto& Program = Owner->CompilationState.SelectedResource->ShaderMap;
 		if (!Program) return;
-		for (uint32 Index = 0; Index < Program->FieldParameters.size(); ++Index)
+		for (uint32 Index = 0; Index < Program->GetUniformExpressionSet().ActiveParameters.size(); ++Index)
 		{
-			if (Program->GetShaderMap().ActiveParameters[Index].Type != EMaterialParameterType::Texture) continue;
+			if (Program->GetUniformExpressionSet().ActiveParameters[Index].Type != EMaterialParameterType::Texture) continue;
 			FResolvedMaterialParameter Resolved;
-			if (!ResolveParameterValueByInfo(Program->FieldParameters[Index], Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
+			const auto* Name = Program->GetUniformExpressionSet().ActiveParameters[Index].Id.GetName();
+			if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
 			auto* Texture = Resolved.Value.GetTexture().Texture.Get();
 			if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
 		}
@@ -780,70 +781,12 @@ namespace Durin
 		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{};
 	}
 
-	auto DMaterialInterface::BindMaterialDefaultParameters(std::shared_ptr<const FMaterialProgram> Program) const
-		-> std::shared_ptr<const FMaterialProgram>
+	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet
 	{
-		if (!Program) return {};
-		FResolvedMaterialProperties Properties;
-		if (!ResolveMaterialProperties(*this, Properties)) return {};
-		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Properties.Root));
-		if (!Root || Root->GetDomain() != Program->GetShaderMap().Domain) return {};
-		const auto& Map = Program->GetShaderMap().GetUniformExpressionSet();
-		if (Map.ActiveParameters.size() != Map.Layout.Fields.size()) return {};
-		std::vector<FMaterialParameterInfo> FieldParameters;
-		FMaterialInstanceParameterSet Defaults;
-		for (uint32 Index = 0; Index < Map.Layout.Fields.size(); ++Index)
-		{
-			const auto& Parameter = Map.ActiveParameters[Index];
-			if (Parameter.Id != Map.Layout.Fields[Index].ParameterId) return {};
-			const auto* Definition = Parameter.Id.GetName() ? Root->FindParameterDefinitionByInfo({.Name = *Parameter.Id.GetName()}) : nullptr;
-			if (!Definition || !Parameter.MatchesValue(Definition->Value)) return {};
-			FieldParameters.push_back(Definition->GetParameterInfo());
-			Defaults.SetParameter(Index, Definition->Value);
-		}
-		Defaults.ResolveTextureReferences();
-		if (Program->FieldParameters == FieldParameters && Program->DefaultParameters == Defaults) return Program;
-		auto Bound = std::make_shared<FMaterialProgram>(*Program);
-		Bound->FieldParameters = std::move(FieldParameters);
-		Bound->DefaultParameters = std::move(Defaults);
-		return Bound;
-	}
-
-	auto DMaterialInterface::BuildMaterialParameterOverrides(const FMaterialResource& Resource) const
-		-> FMaterialInstanceParameterSet
-	{
-		FMaterialInstanceParameterSet Result;
-		if (!Resource.CompiledProgram) return Result;
-		FResolvedMaterialProperties Properties;
-		if (!ResolveMaterialProperties(*this, Properties)) return Result;
-		const auto& Program = *Resource.CompiledProgram;
-		for (uint32 Index = 0; Index < Program.FieldParameters.size(); ++Index)
-		{
-			const auto& Parameter = Program.GetShaderMap().ActiveParameters[Index];
-			for (auto* Owner = this; Owner && Owner->GetParent(); Owner = Owner->GetParent())
-			{
-				const auto* Instance = Cast<DMaterialInstance>(Owner);
-				FMaterialParameterValue Value;
-				if (Instance && Instance->GetLocalParameterValueByInfo(Program.FieldParameters[Index], Value) && Parameter.MatchesValue(Value))
-				{
-					Result.SetParameter(Index, Value);
-					break;
-				}
-			}
-		}
-		return Result;
-	}
-
-	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const
-		-> FMaterialInstanceParameterSet
-	{
-		auto Parameters = Resource.CompiledProgram ? Resource.CompiledProgram->DefaultParameters
-			: FMaterialInstanceParameterSet{};
-		BuildMaterialParameterOverrides(Resource).VisitParameters([&](uint32 Index, const FMaterialParameterValue& Value) {
-			Parameters.SetParameter(Index, Value);
-		});
-		Parameters.ResolveTextureReferences();
-		return Parameters;
+		if (!Resource.ShaderMap) return {};
+		auto Values = FMaterialRenderProxy::EvaluateParameters_GameThread(*this, *Resource.ShaderMap).value_or(FMaterialInstanceParameterSet{});
+		Values.ResolveTextureReferences();
+		return Values;
 	}
 
 	auto DMaterialInterface::RetireFailedMaterialGeneration(FObjectCacheContext* Context) -> void
@@ -891,28 +834,12 @@ namespace Durin
 	{
 		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
 		if (ProgramChanged || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
-			Proxy.SetProgram_GameThread(Resource ? Resource->CompiledProgram : nullptr);
+			Proxy.SetShaderMap_GameThread(Resource ? Resource->ShaderMap : nullptr, Resource ? Resource->CollectionBindings : nullptr);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState))
 			Proxy.SetProperties_GameThread(Resource ? std::optional(ResolveResourceProperties(*Resource)) : std::nullopt);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters))
-		{
-			if (!ProgramChanged && !ChangedParameters.empty())
-			{
-				for (const auto& Info : ChangedParameters)
-				{
-					FResolvedMaterialParameter Parameter;
-					if (!Resource || !Resource->CompiledProgram) continue;
-					const auto Field = Resource->CompiledProgram->FindParameterField(Info);
-					if (Field && ResolveParameterValueByInfo(Info, Parameter) && Cast<DMaterialInstance>(Parameter.Source))
-						Proxy.UpdateParameter_GameThread(*Field, Parameter.Value);
-				}
-			}
-			else if (ProgramChanged || GetParent())
-			{
-				auto Parameters = Resource ? BuildMaterialParameterOverrides(*Resource) : FMaterialInstanceParameterSet{};
-				Proxy.InitParameters_GameThread(std::move(Parameters));
-			}
-		}
+			Proxy.UpdateUniformExpressions_GameThread(*this, Resource ? Resource->ShaderMap.get() : nullptr,
+				ProgramChanged ? std::span<const FMaterialParameterInfo>{} : ChangedParameters);
 		if (ProgramChanged) Proxy.SetCompiling_GameThread(Resource && GetMaterialCompileStatus(Resource->Configuration.FeatureLevel, Resource->Configuration.Quality).State == EMaterialCompileState::Running);
 	}
 

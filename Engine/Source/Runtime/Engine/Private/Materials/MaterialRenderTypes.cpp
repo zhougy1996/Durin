@@ -20,11 +20,11 @@ namespace Durin
 		CachedRepresentation = Material.GetRecordId();
 		return true;
 	}
-	auto FUniformExpressionCache::GetParameterCollectionUniformBuffer(const std::shared_ptr<const FMaterialProgram>& Program,
+	auto FUniformExpressionCache::GetParameterCollectionUniformBuffer(const FMaterialCollectionBindings& Bindings,
 		FGuid Collection) -> FUniformBuffer&
 	{
 		CheckRenderingThread();
-		auto& Buffer = ParameterCollections[{Program, Collection}];
+		auto& Buffer = ParameterCollections[{Bindings, Collection}];
 		if (!Buffer) Buffer = FUniformBuffer::Create();
 		return *Buffer;
 	}

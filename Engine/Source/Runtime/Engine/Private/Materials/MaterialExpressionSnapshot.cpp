@@ -508,7 +508,7 @@ namespace Durin
 			if (SourceIndices.empty()) return {};
 			FMaterialCompilerEnvironment Environment;
 			FMaterialShaderSelection Selection;
-			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.FeatureLevel, Map.Quality}, Selection)
+			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.GetCompilationOutput().FeatureLevel, Map.GetCompilationOutput().Quality}, Selection)
 				|| !ResolveMaterialExpressionDependencies(Material, Environment, &Selection)
 				|| BuildAuthoredShaderMapId(Environment, Material.GetStaticProperties(), *Selection) != Map.ShaderMapId)
 				return {};
@@ -585,7 +585,7 @@ namespace Durin
 		}
 		if (IsDynamicInstance())
 		{
-			const auto Program = GetAcceptedCompiledProgram();
+			const auto Program = GetGameThreadShaderMap();
 			if (Program && ParameterReachability && ParameterReachabilityProgram.lock() == Program)
 				return ParameterReachability;
 			auto Result = std::make_shared<FMaterialParameterReachability>();
@@ -594,8 +594,8 @@ namespace Durin
 				Result->Validation.Diagnostics.push_back({.Message = "Material has no accepted compiled program."});
 				return Result;
 			}
-			for (const auto& Info : Program->FieldParameters)
-				Result->ParameterNames.insert(Info.Name);
+			for (const auto& Parameter : Program->GetUniformExpressionSet().ActiveParameters)
+				if (const auto* Name = Parameter.Id.GetName()) Result->ParameterNames.insert(*Name);
 			Result->Validation.bSucceeded = true;
 			ParameterReachabilityProgramRevision = 0;
 			ParameterReachabilityFunctionOwners.clear();

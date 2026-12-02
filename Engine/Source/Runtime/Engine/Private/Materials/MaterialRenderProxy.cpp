@@ -2,6 +2,7 @@
 #include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialInterface.h"
 
 #include "RenderingThread.h"
 #include "Rendering/SceneInterface.h"
@@ -170,25 +171,59 @@ namespace Durin
 		bHasValidatedOpaqueDepth = false;
 		for (const auto& [Scene, References] : SceneReferences) Scene->InvalidateOcclusionHistory_RenderThread();
 	}
-	auto FMaterialRenderProxy::SetProgram_GameThread(std::shared_ptr<const FMaterialProgram> Program) -> void
-	{ QueueMaterialUpdate(*this, [Program = std::move(Program)](auto& Proxy) mutable { Proxy.SetProgram_RenderThread(std::move(Program)); }); }
-	auto FMaterialRenderProxy::SetProgram_RenderThread(std::shared_ptr<const FMaterialProgram> Program) -> void
+	auto FMaterialRenderProxy::EvaluateParameters_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap& Map)
+		-> std::optional<FMaterialInstanceParameterSet>
+	{
+		FMaterialInstanceParameterSet Values;
+		for (uint32 Index = 0; Index < Map.GetUniformExpressionSet().ActiveParameters.size(); ++Index)
+		{
+			const auto& Parameter = Map.GetUniformExpressionSet().ActiveParameters[Index];
+			const auto* Name = Parameter.Id.GetName();
+			FResolvedMaterialParameter Resolved;
+			if (!Name || !Owner.ResolveParameterValueByInfo({.Name = *Name}, Resolved)
+				|| !Parameter.MatchesValue(Resolved.Value)) return {};
+			Values.SetParameter(Index, Resolved.Value);
+		}
+		return Values;
+	}
+
+	auto FMaterialRenderProxy::UpdateUniformExpressions_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap* Map,
+		std::span<const FMaterialParameterInfo> ChangedParameters) -> void
+	{
+		if (ChangedParameters.empty() || !Map)
+		{
+			auto Values = Map ? EvaluateParameters_GameThread(Owner, *Map) : std::nullopt;
+			InitParameters_GameThread(std::move(Values).value_or(FMaterialInstanceParameterSet{}));
+			return;
+		}
+		for (const auto& Info : ChangedParameters)
+		{
+			const auto Field = Map->FindParameterField(Info);
+			FResolvedMaterialParameter Parameter;
+			if (Field && Owner.ResolveParameterValueByInfo(Info, Parameter))
+				UpdateParameter_GameThread(*Field, Parameter.Value);
+		}
+	}
+
+	auto FMaterialRenderProxy::SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections) -> void
+	{ QueueMaterialUpdate(*this, [Program = std::move(Program), Collections = std::move(Collections)](auto& Proxy) mutable { Proxy.SetShaderMap_RenderThread(std::move(Program), std::move(Collections)); }); }
+	auto FMaterialRenderProxy::SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections) -> void
 	{
 		RecordUpdate_RenderThread();
-		if (RenderingThreadProgram == Program) return;
-		const bool LayoutChanged = !RenderingThreadProgram || !Program
-			|| RenderingThreadProgram->GetShaderMap().Layout.Identity != Program->GetShaderMap().Layout.Identity;
-		const bool ShaderMapChanged = !RenderingThreadProgram || !Program || RenderingThreadProgram->ShaderMap != Program->ShaderMap;
+		if (RenderingThreadShaderMap == Program && CollectionBindings == Collections) return;
+		const bool LayoutChanged = !RenderingThreadShaderMap || !Program
+			|| RenderingThreadShaderMap->GetUniformExpressionSet().Layout.Identity != Program->GetUniformExpressionSet().Layout.Identity;
+		const bool ShaderMapChanged = RenderingThreadShaderMap != Program;
 		if (ShaderMapChanged)
 		{
 			ParameterValues = {};
 			InvalidateStaticDrawLists_RenderThread();
-			bProgramUsesWPO = Program && Program->HasShaderMap() && std::ranges::any_of(Program->GetShaderMap().Entries,
+			bProgramUsesWPO = Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
 				[](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
 		}
-		const bool CollectionsChanged = !RenderingThreadProgram || !Program || RenderingThreadProgram->ActiveCollections != Program->ActiveCollections;
-		RenderingThreadProgram = std::move(Program);
-		if (ShaderMapChanged || CollectionsChanged) UniformExpressionCache->InvalidateUniformExpressionCache();
+		CollectionBindings = std::move(Collections);
+		RenderingThreadShaderMap = std::move(Program);
+		UniformExpressionCache->InvalidateUniformExpressionCache();
 		InvalidateUniformExpressionCache_RenderThread(LayoutChanged);
 		InvalidateOcclusionHistory_RenderThread();
 		GMaterialRenderProxyCounters.ProgramUpdateCount.fetch_add(1);
@@ -227,7 +262,7 @@ namespace Durin
 	{
 		RecordUpdate_RenderThread();
 		check(Value.IsRenderThreadValue());
-		if (!RenderingThreadProgram || FieldIndex >= RenderingThreadProgram->GetShaderMap().Layout.Fields.size())
+		if (!RenderingThreadShaderMap || FieldIndex >= RenderingThreadShaderMap->GetUniformExpressionSet().Layout.Fields.size())
 		{
 			InvalidateOcclusionHistory_RenderThread();
 			return;
@@ -291,7 +326,7 @@ namespace Durin
 		CheckRenderingThread();
 		if (bProgramUsesWPO || bCompiling) return false;
 		const auto* Material = GetMaterialNoFallback();
-		bHasValidatedOpaqueDepth = Material && !Material->PlanningPassIdentity.bIsSky && Material->CompiledProgram->HasShaderMap()
+		bHasValidatedOpaqueDepth = Material && !Material->PlanningPassIdentity.bIsSky && Material->ShaderMap
 			&& Material->PlanningPassIdentity.ShaderMap.BlendMode == EMaterialBlendMode::Opaque;
 		return bHasValidatedOpaqueDepth;
 	}
@@ -328,16 +363,16 @@ namespace Durin
 		if (!std::ranges::all_of(Values, [](double Component) {
 			return std::abs(Component) <= std::numeric_limits<float>::max();
 		})) return false;
-		const auto& Fields = RenderingThreadProgram->GetShaderMap().Layout.Fields;
+		const auto& Fields = RenderingThreadShaderMap->GetUniformExpressionSet().Layout.Fields;
 		return FieldIndex < Fields.size() && Fields[FieldIndex].Storage == EMaterialRenderFieldStorage::Uniform && Fields[FieldIndex].Type == Type;
 	}
 
 	auto FMaterialRenderProxy::GetMaterialNoFallback() -> const FMaterialRenderData*
 	{
 		CheckRenderingThread();
-		if (!RenderingThreadProgram) return nullptr;
+		if (!RenderingThreadShaderMap) return nullptr;
 		const auto& Material = QueryMaterial_RenderThread();
-		return Material.CompiledProgram && !Material.IsError() ? &Material : nullptr;
+		return Material.ShaderMap && !Material.IsError() ? &Material : nullptr;
 	}
 
 	auto FMaterialRenderProxy::GetMaterialWithFallback() -> const FMaterialRenderData&
@@ -361,36 +396,36 @@ namespace Durin
 		GMaterialRenderProxyCounters.ResolutionCacheMissCount.fetch_add(1);
 
 		CachedResolvedData = {.UniformExpressionCache = UniformExpressionCache};
-		if (!RenderingThreadProgram && bCompiling)
+		if (!RenderingThreadShaderMap && bCompiling)
 		{
 			CachedResolvedData.bPending = true;
 			++ResolutionCount;
 			bHasResolvedData = true;
 			return CachedResolvedData;
 		}
-		if (RenderingThreadProgram)
+		if (RenderingThreadShaderMap)
 		{
-			CachedResolvedData.CompiledProgram = RenderingThreadProgram;
+			CachedResolvedData.ShaderMap = RenderingThreadShaderMap;
+			CachedResolvedData.CollectionBindings = CollectionBindings;
 			CachedResolvedData.PlanningPassIdentity.ShaderMap.ProgramIdentity =
-				RenderingThreadProgram->GetShaderMap().ShaderMapId;
+				RenderingThreadShaderMap->ShaderMapId;
 		}
-		FMaterialRenderRepresentationBuilder RepresentationBuilder = CachedResolvedData.CompiledProgram
+		FMaterialRenderRepresentationBuilder RepresentationBuilder = CachedResolvedData.ShaderMap
 			? FMaterialRenderRepresentationBuilder(std::shared_ptr<const FMaterialRenderLayout>(
-				RenderingThreadProgram->ShaderMap, &RenderingThreadProgram->GetShaderMap().Layout))
+				RenderingThreadShaderMap, &RenderingThreadShaderMap->GetUniformExpressionSet().Layout))
 			: FMaterialRenderRepresentationBuilder(CachedResolvedData.Representation);
 		bool bRepresentationValid = true;
-		if (CachedResolvedData.CompiledProgram)
-			CachedResolvedData.PlanningPassIdentity.ShaderMap.RenderLayout = CachedResolvedData.CompiledProgram->GetShaderMap().Layout.Identity;
-		if (RenderingThreadProgram)
+		if (CachedResolvedData.ShaderMap)
+			CachedResolvedData.PlanningPassIdentity.ShaderMap.RenderLayout = CachedResolvedData.ShaderMap->GetUniformExpressionSet().Layout.Identity;
+		if (RenderingThreadShaderMap)
 		{
 			const auto WriteFields = [&](const FMaterialInstanceParameterSet& Parameters) {
 				for (const auto& Field : Parameters.GetFields())
 					bRepresentationValid &= RepresentationBuilder.WriteBoundParameter(Field.FieldIndex, Field.Value);
 			};
-			WriteFields(RenderingThreadProgram->DefaultParameters);
 			WriteFields(ParameterValues);
 			GMaterialRenderProxyCounters.IndexedParameterWriteCount.fetch_add(
-				RenderingThreadProgram->DefaultParameters.GetParameterCount() + ParameterValues.GetParameterCount());
+				ParameterValues.GetParameterCount());
 		}
 		if (Properties)
 		{
@@ -399,7 +434,7 @@ namespace Durin
 		}
 		FMaterialRenderRepresentation CompiledRepresentation;
 		FMaterialRenderValidationDiagnostic ValidationDiagnostic;
-		if (!CachedResolvedData.CompiledProgram
+		if (!CachedResolvedData.ShaderMap
 			|| !bRepresentationValid
 			|| !RepresentationBuilder.Build(
 				CompiledRepresentation, ValidationDiagnostic))

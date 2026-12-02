@@ -9,8 +9,8 @@
 
 namespace Durin::MaterialBuildPrivate
 {
-	auto BindMaterialShaderMap(FMaterialProgram& Program, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
+	auto BindMaterialCollections(std::vector<FMaterialParameterCollectionLayout>& OutCollections, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
+		std::span<const FMaterialParameterCollectionLayout> Collections,
 		EMaterialCollectionSource Source,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics, const DMaterialInterface* ExpressionOwner) -> bool
 	{
@@ -18,10 +18,7 @@ namespace Durin::MaterialBuildPrivate
 			Diagnostics.push_back({.Message = "Material compilation did not produce a shader map."});
 			return false;
 		}
-		FMaterialProgram Bound;
-		Bound.Quality = Environment.Quality;
-		Bound.FeatureLevel = Environment.FeatureLevel;
-		Bound.StaticBools = Environment.StaticBools;
+		std::vector<FMaterialParameterCollectionLayout> Bound;
 		const auto& Uniforms = ShaderMap->GetUniformExpressionSet();
 		std::vector<DObject*> Objects;
 		if (Source == EMaterialCollectionSource::LiveObjects && !ExpressionOwner && !Uniforms.CollectionLayouts.empty()) {
@@ -38,7 +35,7 @@ namespace Durin::MaterialBuildPrivate
 			if (Captured == Collections.end() && (Source == EMaterialCollectionSource::RequestSnapshot || !ExpressionOwner)) return Fail("missing from compile request");
 			if (Captured != Collections.end() && !Layout.HasCompatibleSchema(*Captured)) return Fail("request schema differs from compiled shader map");
 			if (Source == EMaterialCollectionSource::RequestSnapshot) {
-				Bound.ActiveCollections.push_back(*Captured);
+				Bound.push_back(*Captured);
 				continue;
 			}
 			const auto AssetPath = Captured == Collections.end() ? std::string_view{} : std::string_view(Captured->AssetPath);
@@ -51,10 +48,9 @@ namespace Durin::MaterialBuildPrivate
 			if (!Found) return Fail("live collection is missing");
 			auto Current = Found->BuildLayout();
 			if (!Current || !Layout.HasCompatibleSchema(*Current)) return Fail("live schema differs from compiled shader map");
-			Bound.ActiveCollections.push_back(std::move(*Current));
+			Bound.push_back(std::move(*Current));
 		}
-		Bound.ShaderMap = std::move(ShaderMap);
-		Program = std::move(Bound);
+		OutCollections = std::move(Bound);
 		return true;
 	}
 }

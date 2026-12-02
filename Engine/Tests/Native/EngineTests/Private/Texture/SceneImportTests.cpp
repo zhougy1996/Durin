@@ -925,7 +925,7 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 			EXPECT_EQ(std::ranges::count_if(Parent->GetExpressionCollection().Expressions,
 				[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionTextureSampleParameter2D>(Expression.Get()) != nullptr; }), 1);
 			EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-			EXPECT_TRUE(Material->GetAcceptedCompiledProgram());
+			EXPECT_TRUE(Material->GetGameThreadShaderMap());
 
 		}
 		if (const auto* Texture = Durin::Cast<Durin::DTexture2D>(Object))

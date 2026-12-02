@@ -38,10 +38,12 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	static auto BindRequestShaderMap(FMaterialBuildResult& Build, const MIR::FCompilerInput& Input) -> void
 	{
-		if (Build && !BindMaterialShaderMap(Build.Output.Resource, Build.Output.Resource.ShaderMap, Input.Environment, Input.Collections,
+		Build.Output.Quality = Input.Environment.Quality;
+		Build.Output.FeatureLevel = Input.Environment.FeatureLevel;
+		if (Build && !BindMaterialCollections(Build.Output.ActiveCollections, Build.Output.ShaderMap, Input.Collections,
 			EMaterialCollectionSource::RequestSnapshot, Build.Output.Diagnostics)) {
 			Build.Output.Status = EMaterialProgramStatus::Error;
-			Build.Output.Resource = {};
+			Build.Output.ShaderMap.reset();
 			Build.RetainedHit = false;
 		}
 	}
@@ -256,12 +258,12 @@ namespace Durin
 		Subscribers = std::move(Compilation->CompileDependencies);
 		// Publish before removing the in-flight identity, under the lookup lock.
 		if (Build && !Build.RetainedHit && !Build.SingleFlight) {
-			auto Map = FMaterialShaderMap::Register(Build.Output.Resource.ShaderMap);
-			if (Map) Build.Output.Resource = {.ShaderMap = std::move(Map)};
+			auto Map = FMaterialShaderMap::Register(Build.Output.ShaderMap);
+			if (Map) Build.Output.ShaderMap = std::move(Map);
 			else Build.Output = FailedMaterial("Cannot register a material shader map without a valid ID.");
 		}
 		if (Build && !Compilation->Input->Environment.BaseMaterialId.IsValid() && Compilation->RequestKey.IsValid() && Build.Output.Diagnostics.empty())
-			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.Resource.ShaderMap, Compilation->SourceIndices);
+			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.ShaderMap, Compilation->SourceIndices);
 		if (Compilation->CompilingShaderMap)
 			Compilation->CompilingShaderMap->ReleaseCompilingId(*Compilation);
 	}
@@ -422,7 +424,7 @@ namespace Durin
 		Result.Selection = std::move(Selection);
 		Result.Identity = ResolveMaterialShaderMapIdentity(Env, Input.StaticProperties, Result.MaterialIdentity, *Result.Selection,
 			&Result.CompiledShaders, &Map);
-		static_cast<FMaterialCompilationOutput&>(Result) = Map;
+		static_cast<FMaterialCompilationOutput&>(Result) = Map.GetCompilationOutput();
 		for (auto& Entry : Result.Entries)
 		{
 			Entry.Shader.Material.ProgramIdentity = Result.Identity;
@@ -432,9 +434,8 @@ namespace Durin
 		Result.CompilerIdentity = Env.CompilerIdentity;
 		Result.Target = Env.Target;
 		Result.PassContractVersion = Env.PassContractVersion;
-		Result.StaticBools = Env.StaticBools;
 		Result.RequiredEntries = Map.RequiredEntries;
-		Result.ActiveCollections = Map.CollectionLayouts;
+		Result.ActiveCollections = Map.GetUniformExpressionSet().CollectionLayouts;
 		Result.ResourceLimits = Env.ResourceLimits;
 		Result.DebugData = Map.DebugData;
 		Result.Analysis = AnalyzeMaterialEntries(Result.DebugData->IR, Result.StaticProperties, Result.RequiredEntries);
@@ -464,14 +465,14 @@ namespace Durin
 			{
 				if (Map->DebugData && CanRebindMaterialSources(Input->Sources, Map->DebugData->SourceIndices))
 					Compilation->SourceIndices = Map->DebugData->SourceIndices;
-				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = Map},
+				return CompleteCompilation(Compilation, {.Output = {.ShaderMap = Map,
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
 		}
 		else if (Compilation->RequestKey.IsValid()) {
 			if (auto Map = FindRetainedShaderMapForRequest(Compilation->RequestKey, *Compilation->Input, Compilation->SourceIndices)) {
 				{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Map->ShaderMapId; }
-				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Map)},
+				return CompleteCompilation(Compilation, {.Output = {.ShaderMap = std::move(Map),
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
 		}
@@ -498,7 +499,7 @@ namespace Durin
 			switch (Admission.Action)
 			{
 			case EAction::UseRetained:
-				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Admission.Retained)},
+				return CompleteCompilation(Compilation, {.Output = {.ShaderMap = std::move(Admission.Retained),
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			case EAction::Joined:
 				return;
@@ -579,7 +580,7 @@ namespace Durin
 		FShaderCompilerOutput Output) -> FMaterialCompilerResult
 	{
 		auto Artifact = std::make_shared<FMaterialShaderMap>();
-		static_cast<FMaterialCompilationOutput&>(*Artifact) = static_cast<FMaterialCompilationOutput&&>(Translation);
+		Artifact->CompilationOutput = static_cast<FMaterialCompilationOutput&&>(Translation);
 		if (Translation.Selection) Artifact->Dependencies = Translation.Selection->Dependencies;
 		Artifact->ShaderMapId = Translation.Identity;
 		Artifact->CompilerIdentity = std::move(Translation.CompilerIdentity);
@@ -588,12 +589,9 @@ namespace Durin
 		Artifact->RequiredEntries = std::move(Translation.RequiredEntries);
 		Artifact->MaterialIdentity = Translation.MaterialIdentity;
 		Artifact->DebugData = std::move(Translation.DebugData);
-		FMaterialCompilerResult Result;
-		Result.Resource.Quality = Translation.Quality;
-		Result.Resource.FeatureLevel = Translation.FeatureLevel;
-		Result.Resource.StaticBools = std::move(Translation.StaticBools);
-		Result.Resource.ActiveCollections = std::move(Translation.ActiveCollections);
-		Result.Resource.ShaderMap = Artifact;
+		FMaterialCompilerResult Result{.Quality = Translation.Quality, .FeatureLevel = Translation.FeatureLevel};
+		Result.ActiveCollections = std::move(Translation.ActiveCollections);
+		Result.ShaderMap = Artifact;
 		Result.Diagnostics = std::move(Translation.Diagnostics);
 		if (Translation.Status == EMaterialProgramStatus::Canceled || Output.Status == EShaderBuildStatus::Canceled)
 			return {.Status = EMaterialProgramStatus::Canceled};
@@ -609,13 +607,13 @@ namespace Durin
 		// each result directly into its own record, including stages reused without submission.
 		if (!Output.CompiledShaders.empty())
 		{
-			if (Output.CompiledShaders.size() != Artifact->Entries.size())
+			if (Output.CompiledShaders.size() != Artifact->CompilationOutput.Entries.size())
 			{
 				Result.Diagnostics.push_back({.Message = "Compiled material shader count does not match its contracts."});
 				return Result;
 			}
 			if (Stages.empty())
-				for (const auto& Entry : Artifact->Entries)
+				for (const auto& Entry : Artifact->CompilationOutput.Entries)
 					Stages.push_back({.ShaderType = Entry.Shader.ShaderType});
 			if (Stages.size() != Output.CompiledShaders.size())
 			{
@@ -633,23 +631,23 @@ namespace Durin
 		}
 		auto OrderedEntries = Artifact->RequiredEntries;
 		std::ranges::sort(OrderedEntries);
-		const auto Layout = ValidateCompiledMaterialLayout(Artifact->Layout, Translation.ResourceLimits);
+		const auto Layout = ValidateCompiledMaterialLayout(Artifact->CompilationOutput.UniformExpressionSet.Layout, Translation.ResourceLimits);
 		const auto Sequence = Layout ? ValidateMaterialStageSequence(Stages, OrderedEntries) : Layout;
 		if (!Sequence) {
 			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Sequence.Error),
 				Sequence.ParameterId.IsValid() ? std::format(" [parameter {}]", Sequence.ParameterId.ToString()) : "", Sequence.FieldIndex)});
 			return Result;
 		}
-		if (!std::ranges::equal(Artifact->CollectionLayouts, Result.Resource.ActiveCollections,
+		if (!std::ranges::equal(Artifact->CompilationOutput.UniformExpressionSet.CollectionLayouts, Result.ActiveCollections,
 			&FMaterialParameterCollectionLayout::HasCompatibleSchema)) {
 			Result.Diagnostics.push_back({.Message = "Compiled material collection schemas do not match the active collections."});
 			return Result;
 		}
-		if (!FinalizeMaterialCompilationOutput(*Artifact, Artifact->ShaderMapId, Artifact->Target, Stages, Result.Diagnostics, Translation.Selection ? &Translation.Selection->Names : nullptr))
+		if (!FinalizeMaterialCompilationOutput(Artifact->CompilationOutput, Artifact->ShaderMapId, Artifact->Target, Stages, Result.Diagnostics, Translation.Selection ? &Translation.Selection->Names : nullptr))
 			return Result;
 		Artifact->CompiledShaders = std::move(Stages);
 		Artifact->CompileTime = Translation.CompileTime;
-		Artifact->SetCollectionLayouts(Result.Resource.ActiveCollections);
+		Artifact->SetCollectionLayouts(Result.ActiveCollections);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
 	}

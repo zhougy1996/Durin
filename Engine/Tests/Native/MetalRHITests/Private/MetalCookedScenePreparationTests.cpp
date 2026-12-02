@@ -21,10 +21,10 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
-		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialProgram> {
+		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialShaderMap> {
 			Material.CacheResourceShadersForRendering(ERHIFeatureLevel::SM5, GetMaterialQualityLevel(), EMaterialShaderPrecompileMode::Synchronous);
 			Properties = Material.GetStaticProperties();
-			return Material.GetAcceptedCompiledProgram(ERHIFeatureLevel::SM5, GetMaterialQualityLevel());
+			return Material.GetGameThreadShaderMap(ERHIFeatureLevel::SM5, GetMaterialQualityLevel());
 		};
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
 		auto Program = CompileProgram(*Source, Properties);
@@ -79,9 +79,9 @@ namespace Durin
 			auto InstanceMaterial = MakeRefCount<FMaterialRenderProxy>();
 			EnqueueRenderCommand("InstallCookedSceneResources", [&](FRHICommandListImmediate& Commands) {
 				ASSERT_TRUE(Geometry->InitResources(Commands));
-				Durin::Testing::ApplyMaterialTestState(*Material, {.StaticProperties = Properties, .CompiledProgram = Program});
-				Durin::Testing::ApplyMaterialTestState(*MaskedMaterial, {.StaticProperties = MaskedProperties, .CompiledProgram = MaskedProgram});
-				Durin::Testing::ApplyMaterialTestState(*InstanceMaterial, {.StaticProperties = InstanceProperties, .CompiledProgram = InstanceProgram});
+				Durin::Testing::ApplyMaterialTestState(*Material, {.StaticProperties = Properties, .ShaderMap = Program});
+				Durin::Testing::ApplyMaterialTestState(*MaskedMaterial, {.StaticProperties = MaskedProperties, .ShaderMap = MaskedProgram});
+				Durin::Testing::ApplyMaterialTestState(*InstanceMaterial, {.StaticProperties = InstanceProperties, .ShaderMap = InstanceProgram});
 			});
 			FlushRenderingCommands();
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40001),

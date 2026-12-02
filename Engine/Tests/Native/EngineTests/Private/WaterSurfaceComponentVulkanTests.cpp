@@ -87,7 +87,7 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 	TStrongObjectPtr<DMaterialInterface> WaterMaterial(LoadedMaterial);
 	ASSERT_EQ(WaterMaterial->GetStaticProperties().ShadingModel, EMaterialShadingModel::SingleLayerWater);
 	WaterMaterial->CacheResourceShadersForRendering(FSceneInterface::GetDefaultFeatureLevel(), EMaterialShaderPrecompileMode::Synchronous);
-	ASSERT_TRUE(WaterMaterial->GetAcceptedCompiledProgram(FSceneInterface::GetDefaultFeatureLevel()))
+	ASSERT_TRUE(WaterMaterial->GetGameThreadShaderMap(FSceneInterface::GetDefaultFeatureLevel()))
 		<< FormatMaterialProgramDiagnostics(WaterMaterial->GetMaterialCompileDiagnostics(FSceneInterface::GetDefaultFeatureLevel()));
 	{
 		FSceneTestOwner Scene;

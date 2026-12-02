@@ -84,20 +84,18 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 	std::string Csv = "parameters,proxies,run,sample,publication_resolve_ns,cached_resolve_ns\n";
 	for (const uint32 Count : {8u, 32u, 128u})
 	{
-		auto Program = std::make_shared<FMaterialProgram>();
-		auto Artifact = std::make_shared<FMaterialShaderMap>();
-		Program->ShaderMap = Artifact;
+		auto Program = std::make_shared<FMaterialShaderMap>();
 		Durin::Testing::FMaterialTestState Layer;
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			const FGuid Id{Index + 1, 0, 0, 1};
-			Artifact->ActiveParameters.push_back({Id, EMaterialParameterType::Scalar});
+			Program->CompilationOutput.UniformExpressionSet.ActiveParameters.push_back({Id, EMaterialParameterType::Scalar});
 			Layer.Parameters.push_back({Id, static_cast<float>(Index)});
 		}
-		const auto Layout = CompileMaterialLayout(Program->GetShaderMap().ActiveParameters);
+		const auto Layout = CompileMaterialLayout(Program->CompilationOutput.UniformExpressionSet.ActiveParameters);
 		ASSERT_TRUE(Layout);
-		Artifact->Layout = Layout.Layout;
-		Layer.CompiledProgram = Program;
+		Program->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
+		Layer.ShaderMap = Program;
 		Layer.StaticProperties = FMaterialStaticProperties{};
 		std::array<FMaterialRenderProxyRef, 32> Proxies;
 		for (auto& Proxy : Proxies) Proxy = new FMaterialRenderProxy;
@@ -268,7 +266,7 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 			if (Workload == 2)
 			{
 				// Only the roughness constant changed since the preceding workload.
-				const auto& Entries = Results.front().GetShaderMap().Entries;
+				const auto& Entries = Results.front().GetShaderMap().GetCompilationOutput().Entries;
 				const auto Roughness = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness);
 				const size_t Changed = std::ranges::count_if(Entries, [&](const auto& Entry) {
 					return std::ranges::contains(Entry.Requirements.AttributeIDs, Roughness);
@@ -333,7 +331,7 @@ static void MeasurePublicationWorkloads(bool Async)
 					const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 					if (Async) FAssetCompilingManager::Get().FinishCompilationForObject(*Owners[Consumer]);
 					ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
-					ASSERT_TRUE(Owners[Consumer]->GetAcceptedCompiledProgram());
+					ASSERT_TRUE(Owners[Consumer]->GetGameThreadShaderMap());
 					const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 					const auto After = GetShaderBuildStats();
 					const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
@@ -400,9 +398,9 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 			const auto ExpectedStages = GetDefaultMaterialShaderEntries().size();
 			ASSERT_EQ(After.Compilations - Before.Compilations, ExpectedStages);
 			ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-			const auto Program = Material->GetAcceptedCompiledProgram();
+			const auto Program = Material->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
-			for (const auto& Shader : Program->GetShaderMap().CompiledShaders)
+			for (const auto& Shader : Program->CompiledShaders)
 				Products[Index].emplace(Shader.SourceEntryPoint, Shader.CodeHash);
 			ASSERT_EQ(Products[Index].size(), ExpectedStages);
 			std::cout << "[MaterialModuleIR] sample=" << Sample << " case=" << Index
@@ -440,7 +438,7 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-	const auto InitialProgram = Material->GetAcceptedCompiledProgram();
+	const auto InitialProgram = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(InitialProgram);
 
 	for (uint32 Sample = 0; Sample < 25; ++Sample)
@@ -456,7 +454,7 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 		ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 		ASSERT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
 		ASSERT_EQ(GetShaderBuildStats().Compilations, ShadersBefore.Compilations);
-		ASSERT_EQ(&InitialProgram->GetShaderMap(), &Material->GetAcceptedCompiledProgram()->GetShaderMap());
+		ASSERT_EQ(&*InitialProgram, &*Material->GetGameThreadShaderMap());
 		std::cout << "[RetainedShaderMap] sample=" << Sample << " publication_us="
 			<< std::chrono::duration_cast<std::chrono::microseconds>(Elapsed).count() << '\n';
 	}
@@ -718,11 +716,11 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 		FScopedOfflinePreparation Offline;
 		ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
 	}
-	ASSERT_TRUE(Base->GetAcceptedCompiledProgram());
+	ASSERT_TRUE(Base->GetGameThreadShaderMap());
 	AddToRoot(Base);
 	std::vector<const FMaterialParameterDefinition*> Numeric;
-	for (const auto& Info : Base->GetAcceptedCompiledProgram()->FieldParameters)
-		if (const auto* Definition = Base->FindParameterDefinitionByInfo(Info);
+	for (const auto& Parameter : Base->GetGameThreadShaderMap()->GetUniformExpressionSet().ActiveParameters)
+		if (const auto* Definition = Parameter.Id.GetName() ? Base->FindParameterDefinitionByInfo({.Name = *Parameter.Id.GetName()}) : nullptr;
 			Definition && (Definition->Type == EMaterialParameterType::Scalar
 				|| Definition->Type == EMaterialParameterType::Vector4))
 			Numeric.push_back(Definition);

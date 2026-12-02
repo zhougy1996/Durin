@@ -331,8 +331,9 @@ namespace Durin
 		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
 	};
 	// Immutable analyzed module shared by translation and runtime artifacts.
-	struct FMaterialCompilationOutput : FUniformExpressionSet
+	struct FMaterialCompilationOutput
 	{
+		FUniformExpressionSet UniformExpressionSet;
 		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
@@ -367,39 +368,17 @@ namespace Durin
 		FXxHash128 ConfigurationIdentity{};
 		std::vector<FMaterialTranslationSourceIndex> SourceIndices;
 	};
-	// Immutable program shared by material resources and render proxies.
-	// Shader code lives in ShaderMap; defaults are bound from the root material.
-	struct FMaterialProgram
+	// Compilation and snapshot-specific bindings returned to the requesting compiler client.
+	struct FMaterialCompilerResult
 	{
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
-		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		// Bound with the defaults in layout order for this material publication.
-		std::vector<FMaterialParameterInfo> FieldParameters;
-		FMaterialInstanceParameterSet DefaultParameters;
-		auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>
-		{
-			const auto It = std::ranges::find(FieldParameters, Info);
-			if (It == FieldParameters.end()) return {};
-			return static_cast<uint32>(It - FieldParameters.begin());
-		}
-
-		ENGINE_API auto GetShaderMap() const -> const FMaterialShaderMap&;
-		ENGINE_API auto GetDebugData() const -> const FMaterialProgramDebugData&;
-		auto HasShaderMap() const -> bool { return ShaderMap != nullptr; }
-		ENGINE_API auto IsValid() const -> bool;
-	};
-
-	// Transient compiler completion; publication copies only the resource payload.
-	struct FMaterialCompilerResult
-	{
-		FMaterialProgram Resource;
+		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		auto GetShaderMap() const -> const FMaterialShaderMap& { return Resource.GetShaderMap(); }
-		auto GetDebugData() const -> const FMaterialProgramDebugData& { return Resource.GetDebugData(); }
+		ENGINE_API auto GetShaderMap() const -> const FMaterialShaderMap&;
+		ENGINE_API auto GetDebugData() const -> const FMaterialProgramDebugData&;
 		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok; }
 	};
 
@@ -448,8 +427,8 @@ namespace Durin
 		explicit operator bool() const { return bSucceeded; }
 	};
 
-	[[nodiscard]] ENGINE_API auto ValidateMaterialProgram(
-		const FMaterialProgram& Result) -> FMaterialLayoutValidationResult;
+	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
+		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
 	[[nodiscard]] ENGINE_API auto ValidateMaterialCompilerResult(
 		const FMaterialCompilerResult& Result) -> FMaterialLayoutValidationResult;
 	// Aggregate authoring must be lowered by MIR::Normalize before source generation.

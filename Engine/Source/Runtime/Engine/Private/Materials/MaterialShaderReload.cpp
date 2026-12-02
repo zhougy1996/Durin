@@ -87,9 +87,9 @@ namespace Durin::MaterialReload
 			for (const auto& D : Dependencies)
 				Keys.insert({D.VirtualPath, Target, D.ContentHash.HashLow, D.ContentHash.HashHigh});
 		};
-		if (Resource->GetCompiledProgram())
+		if (Resource->GetGameThreadShaderMap())
 		{
-			const auto& Map = Resource->GetCompiledProgram()->GetShaderMap();
+			const auto& Map = *Resource->GetGameThreadShaderMap();
 			Add(Map.Target, Map.Dependencies);
 		}
 		if (auto Pending = Resource->Compilation.lock(); Pending && Pending->Selection)

@@ -379,7 +379,7 @@ TEST(FMaterialAssetCreationTests, NewBaseMaterialIsRenderableBeforePublication)
 	ASSERT_TRUE(Durin::PrepareNewMaterialForEditing(*Material, Error)) << Error;
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State,
 		Durin::EMaterialCompileState::Ready);
-	EXPECT_TRUE(Material->GetAcceptedCompiledProgram());
+	EXPECT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 0u);
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 	EXPECT_TRUE(DMaterialGraph::Create(*Material)->GetRootNode() != nullptr);

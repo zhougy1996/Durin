@@ -96,7 +96,6 @@ namespace Durin
 		std::string Target;
 		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
 		FMaterialShaderEntrySet RequiredEntries;
-		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		FMaterialEntryAnalysis Analysis;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		FMaterialShaderSelection Selection;

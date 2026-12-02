@@ -57,7 +57,7 @@ namespace Durin
 			Textures.ClearDepth = View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f;
 			auto Effect = Graph.AllocParameters<FMaterialEffectParameters>();
 			if (!TryFillMaterialSceneTextureParameters(Graph,
-				Prepared->Material.CompiledProgram->GetShaderMap().Entries[0], Textures, Effect->Scene))
+				Prepared->Material.ShaderMap->GetCompilationOutput().Entries[0], Textures, Effect->Scene))
 				return {};
 			const auto Extent = Graph.GetTextureDesc(SceneColor.Color.Texture)->Extent;
 			const FClearValueBinding ClearColor(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);

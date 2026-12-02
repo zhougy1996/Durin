@@ -362,19 +362,19 @@ namespace Durin
 	}
 
 
-	auto DMaterialInstance::GetAcceptedCompiledProgram() const
-		-> std::shared_ptr<const FMaterialProgram>
+	auto DMaterialInstance::GetGameThreadShaderMap() const
+		-> std::shared_ptr<const FMaterialShaderMap>
 	{
 		FResolvedMaterialProperties Resolved;
 		const auto Error = ResolveMaterialProperties(*this, Resolved);
 		if (!Error) return nullptr;
-		return Super::GetAcceptedCompiledProgram();
+		return Super::GetGameThreadShaderMap();
 	}
 
-	auto DMaterialInstanceDynamic::GetAcceptedCompiledProgram() const -> std::shared_ptr<const FMaterialProgram>
+	auto DMaterialInstanceDynamic::GetGameThreadShaderMap() const -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		const auto* ParentMaterial = GetParent();
-		return IsValid(ParentMaterial) ? ParentMaterial->GetAcceptedCompiledProgram() : nullptr;
+		return IsValid(ParentMaterial) ? ParentMaterial->GetGameThreadShaderMap() : nullptr;
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -632,9 +632,9 @@ namespace Durin
 			GMaterialDynamicParameterCounters.NoOpCommitCount.fetch_add(1);
 			return {};
 		}
-		std::array<std::shared_ptr<const FMaterialProgram>, SupportedMaterialFeatureLevels.size()> Programs;
+		std::array<std::shared_ptr<const FMaterialShaderMap>, SupportedMaterialFeatureLevels.size()> Programs;
 		std::ranges::transform(SupportedMaterialFeatureLevels, Programs.begin(),
-			[this](auto Level) { return GetAcceptedCompiledProgram(Level); });
+			[this](auto Level) { return GetGameThreadShaderMap(Level); });
 		const bool HasAcceptedProgram = std::ranges::any_of(Programs, [](const auto& Program) { return bool(Program); });
 
 		auto CandidateScalars = ScalarParameterValues;
@@ -699,7 +699,7 @@ namespace Durin
 				if (!Program) continue;
 				const auto Field = Program->FindParameterField(Info);
 				if (!Field) continue;
-				if (!Program->GetShaderMap().ActiveParameters[*Field].MatchesValue(Update.Value))
+				if (!Program->GetUniformExpressionSet().ActiveParameters[*Field].MatchesValue(Update.Value))
 					return Reject("Material declaration type is invalid.", Index, Info.Name);
 				bActive = true;
 			}
@@ -775,7 +775,7 @@ namespace Durin
 		if (!IsDynamicInstance()) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
 		for (const auto Level : SupportedMaterialFeatureLevels)
 		{
-			const auto Program = GetAcceptedCompiledProgram(Level);
+			const auto Program = GetGameThreadShaderMap(Level);
 			if (Program && Program->FindParameterField(Info)) return false;
 		}
 		return true;

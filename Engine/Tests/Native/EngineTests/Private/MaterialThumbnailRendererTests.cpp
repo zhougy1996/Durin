@@ -352,12 +352,12 @@ TEST(FMaterialThumbnailRendererTests,
 		Durin::FThumbnailDrawContext Context(Material);
 		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		Durin::ProcessAsyncLoading(100.0, 16);
-		const auto CurrentProgram = Material->GetAcceptedCompiledProgram();
+		const auto CurrentProgram = Material->GetGameThreadShaderMap();
 		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 		ASSERT_TRUE(CurrentProgram);
-		ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-		EXPECT_EQ(Material->GetAcceptedCompiledProgram()->ShaderMap, CurrentProgram->ShaderMap);
+		ASSERT_TRUE(Material->GetGameThreadShaderMap());
+		EXPECT_EQ(Material->GetGameThreadShaderMap(), CurrentProgram);
 		EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
 		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::IsWaiting(Context))
