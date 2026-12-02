@@ -1,4 +1,5 @@
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Renderers/MaterialSceneTextures.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -89,12 +90,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}}); }
 		auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
 		const auto Compiled = MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-		FByteBuffer Bytes; const std::array<const FMaterialProgram*,1> Family{&Compiled.Resource};
-		const auto Encoded = EncodeMaterialCookedProgramFamily(Family,Input.StaticProperties,ECookTargetPlatform::Win64,ECookTargetProfile::Game,Bytes); ASSERT_TRUE(Encoded) << Encoded.error();
-		FMaterialStaticProperties Properties;
-		const auto Decoded = DecodeMaterialCookedProgramFamily(Bytes,ECookTargetPlatform::Win64,ECookTargetProfile::Game,Compiled.Resource.Quality,
-			Compiled.Resource.FeatureLevel,Compiled.Resource.StaticBools,Properties,Programs[Mode]); ASSERT_TRUE(Decoded) << Decoded.error();
-		ASSERT_TRUE(Programs[Mode]); EXPECT_TRUE(Programs[Mode]->GetDebugData().IR.Nodes.empty()); EXPECT_TRUE(Programs[Mode]->GetDebugData().GeneratedSource.empty());
+		Programs[Mode] = std::make_shared<const FMaterialProgram>(Compiled.Resource);
 	}
 	FModuleManager::Get().ShutdownModule("ShaderBuild"); // GPU execution consumes cooked metadata and code only.
 	RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();

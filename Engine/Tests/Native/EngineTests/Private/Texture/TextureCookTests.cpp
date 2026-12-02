@@ -1,12 +1,12 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
 #include "Materials/MaterialShaderMap.h"
 
-#include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "../Materials/ExplicitMaterialProgramTestFixture.h"
-#include "../Materials/MaterialCookedProgramTestSupport.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionIO.h"
 #include "Threading/Task.h"
 #include "Threading/ThreadEvent.h"
 #include "NativeAssetTestSupport.h"
@@ -220,7 +220,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 {
 	std::optional<Durin::UnifiedError::FError> CorruptBulkLoadError;
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	std::optional<Durin::UnifiedError::FError> MaterialLoadError;
 	std::string Error;
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "TextureCookedConsumer";
@@ -254,24 +253,31 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		*ImportedSource;
 	const bool bPackageDirtyBeforeCook = Import.Asset->GetPackage()->IsDirty();
 
-	// Runtime sampling uses a cooked material; only its dynamic texture value is bound later.
-	Durin::FPackagePath SourceMaterialPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCookTests/SampleMaterial", SourceMaterialPath));
-	auto* SourceMaterialPackage = Durin::CreatePackage(SourceMaterialPath);
-	ASSERT_NE(SourceMaterialPackage, nullptr);
-	auto* SourceMaterial = Durin::NewObject<Durin::DMaterial>(SourceMaterialPackage, "SampleMaterial");
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*SourceMaterial));
-	ASSERT_TRUE(SourceMaterial->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(1.0)));
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SourceMaterial);
-	ASSERT_TRUE(SourceMaterial->GetMaterialCompileStatus().IsCurrent());
-	const auto ExpectedMaterialIdentity = Durin::Testing::ExpectedGameMaterialIdentity(*SourceMaterial);
+	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
+	Durin::FModuleManager::Get().LoadModule("RenderCore");
+	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	ASSERT_NE(Durin::GDynamicRHI, nullptr);
+	// Compile the sampling fixture while authored shaders are available.
+	Durin::TStrongObjectPtr<Durin::DMaterial> SampleMaterial(Durin::NewObject<Durin::DMaterial>());
+	auto* Sample = Durin::NewObject<Durin::DMaterialExpressionTextureSampleParameter2D>(SampleMaterial.Get(), Durin::NAME_None);
+	Sample->Id = Durin::FGuid::NewGuid();
+	Sample->Metadata.Id = Durin::FGuid::NewGuid();
+	const Durin::FName TextureName("SampleTexture");
+	Sample->Metadata.Name = TextureName;
+	Durin::FMaterialRootInputs Outputs;
+	Outputs.Get(Durin::EMaterialProperty::MP_BaseColor) = {Sample, 1};
+	ASSERT_TRUE(SampleMaterial->SetMaterialExpressions(std::array<Durin::DMaterialExpression*, 1>{Sample}, Outputs));
+	const auto FeatureLevel = Durin::FSceneInterface::GetDefaultFeatureLevel();
+	SampleMaterial->CacheResourceShadersForRendering(FeatureLevel);
+	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SampleMaterial);
+	auto SampleState = Durin::Testing::CaptureMaterialTestState(*SampleMaterial, FeatureLevel);
+	ASSERT_TRUE(SampleState.HasValidGameThreadShaderMap());
 
 	Durin::FCookContext First(
 		Durin::ECookTargetPlatform::Win64,
 		Durin::ECookTargetProfile::Game);
 	ASSERT_TRUE(First.AddPackage("/Game/CookedTexture", (*Import.Asset).GetPackage())) << Error;
-	ASSERT_TRUE(First.AddPackage("/Game/SampleMaterial", (*SourceMaterial).GetPackage())) << Error;
 	ASSERT_TRUE(Durin::PublishCookContext(First, CookRoot)) << Error;
 	EXPECT_EQ(Import.Asset->GetSource().GetIdentity(), SourceIdentityBeforeCook);
 
@@ -360,11 +366,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_EQ(CookedAssetData->TopLevelAssets.size(), 1u);
 	const Durin::FTopLevelAssetPath CookedAssetPath =
 		CookedAssetData->TopLevelAssets.front().AssetPath;
-	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	Durin::EnqueueRenderCommand("BeginCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
@@ -465,44 +466,25 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FScenePtr SceneOwner = Renderer.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*SceneOwner);
 	auto* SampleMesh = Durin::DStaticMesh::CreateDebugTriangle();
-	for (Durin::FVector2f& TexCoord :
-		Durin::FStaticMeshTestAccess::GetMutableRenderData(SampleMesh)
-			->LODResources.front()
-			.VertexBuffers.StaticMeshVertexBuffer
-				.TexCoordVertexBuffer.GetMutableTexCoords().front())
-	{
-		const float Width = static_cast<float>(
-			ExpectedPlatformData.Mips.front().Width);
-		TexCoord = {(Width - 0.5f) / Width, 0.0f};
-	}
-	Durin::FPackagePath SampleMaterialPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/SampleMaterial", SampleMaterialPath));
-	Durin::DMaterial* CookedMaterial = nullptr;
-	const auto MaterialLoad = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(SampleMaterialPath), nullptr, &MaterialLoadError);
-	CookedMaterial = MaterialLoad;
-	ASSERT_TRUE(MaterialLoad) << (MaterialLoadError ? MaterialLoadError->ToString() : "");
-	ASSERT_NE(CookedMaterial, nullptr);
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*CookedMaterial);
-	ASSERT_TRUE(CookedMaterial->GetAcceptedCompiledProgram());
-	EXPECT_EQ(CookedMaterial->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedMaterialIdentity);
-	ASSERT_TRUE(CookedMaterial->GetMaterialCompileStatus().IsCurrent());
-	auto* SampleMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	ASSERT_TRUE(SampleMaterial->SetParentEditorOnly(CookedMaterial));
-	EXPECT_EQ(SampleMaterial->GetAcceptedCompiledProgram(), CookedMaterial->GetAcceptedCompiledProgram());
-	const auto MaterialGeneration = SampleMaterial->GetMaterialCompileDebugInfo().RequestId;
-	ASSERT_TRUE(SampleMaterial->SetTextureParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), CookedTexture));
-	EXPECT_EQ(SampleMaterial->GetMaterialCompileDebugInfo().RequestId, MaterialGeneration);
-	EXPECT_FALSE(Durin::RequestMaterialRecompile(*SampleMaterial));
-	EXPECT_FALSE(CookedMaterial->GetPackage()->IsDirty());
-
+	auto& LOD = Durin::FStaticMeshTestAccess::GetMutableRenderData(SampleMesh)->LODResources.front();
+	const float Width = static_cast<float>(ExpectedPlatformData.Mips.front().Width);
+	std::array<std::vector<Durin::FVector2f>, Durin::MaxStaticMeshUVChannels> UVs;
+	const auto VertexCount = LOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
+	UVs[0].assign(VertexCount, {(Width - 0.5f) / Width, 0.0f});
+	LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(UVs), VertexCount, 1);
+	LOD.VertexBuffers.Finalize(LOD.NumTexCoords, LOD.bHasColorVertexData);
+	SampleState.Parameters.push_back({std::string(TextureName.ToString()), Durin::FMaterialParameterValue::MakeTexture(CookedTexture)});
 	auto* SampleComponent =
 		Durin::NewObject<Durin::DStaticMeshComponent>();
 	SampleComponent->SetStaticMesh(SampleMesh);
-	SampleComponent->SetMaterial(SampleMaterial);
+	ASSERT_TRUE(SampleComponent->SetMaterial(SampleMaterial.Get()));
 	auto SampleProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
 		SampleComponent->CreateSceneProxy());
 	ASSERT_NE(*SampleProxy, nullptr);
+	ASSERT_EQ(SampleState.CompiledProgram->FeatureLevel, Scene.GetFeatureLevel());
+	auto MaterialProxy = SampleMaterial->GetRenderProxy(Scene.GetFeatureLevel());
+	ASSERT_TRUE(MaterialProxy);
+	Durin::Testing::QueueMaterialTestState(*MaterialProxy, std::move(SampleState));
 	Durin::EnqueueRenderCommand("EndCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
 			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
@@ -521,7 +503,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	do
 	{
 	Durin::EnqueueRenderCommand("ValidateCookedTextureUpload",
-		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, SampleProxy, Preparation, &Pending](
+		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, SampleProxy, Preparation, &Pending](
 			Durin::FRHICommandListImmediate& CommandList) {
 			++Durin::GRenderFrameCounterRenderThread;
 			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
@@ -548,6 +530,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 				return;
 			}
 
+			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(), nullptr);
 			if (*SampleProxy)
 			Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 				Durin::FPrimitiveComponentId(1), std::move(*SampleProxy), Durin::FMatrix(1.0));
@@ -624,11 +607,11 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FlushRenderingCommands();
 	Durin::MarkAsGarbage(SampleComponent);
 	Durin::MarkAsGarbage(SampleMesh);
-	Durin::MarkAsGarbage(SampleMaterial);
+	MaterialProxy = nullptr;
+	Durin::MarkAsGarbage(SampleMaterial.Get());
+	SampleMaterial.Reset();
 	Durin::FlushRenderingCommands();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SampleMaterialPath));
-	CookedMaterial = nullptr;
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(CookedPath));
 	CookedTexture = nullptr;
 	ASSERT_TRUE(AssetRuntime.Restore());

@@ -1,4 +1,5 @@
 #include "NativePropertyControlTestSupport.h"
+#include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpression.h"
@@ -897,6 +898,16 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 					const auto* Data = Reference->GetObjectPropertyValue(Live);
 					ASSERT_NE(Data, nullptr);
 					EXPECT_EQ(Data->GetOuter(), Live);
+					return;
+				}
+				const bool MaterialState = Property->NamePrivate == Durin::FName("StateId")
+					&& (Template->IsA(Durin::DMaterial::StaticClass()) || Template->IsA(Durin::DMaterialFunction::StaticClass()));
+				const bool StreamingInstance = Property->NamePrivate == Durin::FName("InstanceId")
+					&& Template->IsA(Durin::DLevelStreaming::StaticClass());
+				if (MaterialState || StreamingInstance)
+				{
+					EXPECT_FALSE(Property->ContainerPtrToValuePtr<Durin::FGuid>(Template)->IsValid());
+					EXPECT_TRUE(Property->ContainerPtrToValuePtr<Durin::FGuid>(Live)->IsValid());
 					return;
 				}
 				if (Property->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient)

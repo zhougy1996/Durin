@@ -32,7 +32,7 @@ namespace Durin::MaterialBuildPrivate
 		std::shared_ptr<const FMaterialShaderMap> ResidentShaderMap;
 		bool bReusePreviousTranslation = false;
 		std::shared_ptr<const FResolvedMaterialShaders> Selection;
-		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
+		FXxHash128 InputIdentity{};
 		FMaterialCompileRequestKey RequestKey;
 		// Mutable working map. The shader jobs produce a separate immutable rendering result.
 		std::shared_ptr<FMaterialShaderMap> CompilingShaderMap;
@@ -50,7 +50,7 @@ namespace Durin::MaterialBuildPrivate
 		std::vector<std::shared_ptr<FMaterialCompilation>> CompileDependencies;
 		std::shared_ptr<FShaderBuildHandle> ShaderJobs;
 		std::shared_ptr<const MIR::FCompilerInput> Input;
-		std::vector<FMaterialTranslationSource> Sources;
+		std::vector<FMaterialTranslationSourceIndex> SourceIndices;
 		std::function<void(FMaterialBuildResult)> Completion;
 		std::unique_ptr<FMaterialTranslatedProgram> Translation;
 		std::chrono::steady_clock::time_point CompilationBegin;

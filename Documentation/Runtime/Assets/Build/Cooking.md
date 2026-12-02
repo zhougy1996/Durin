@@ -8,18 +8,15 @@ Last reviewed: 2026-11-18
 
 Target interpretation and immutable operation capabilities follow
 [target platform build policy](TargetPlatforms.md). Each run owns a copy of its
-request before callbacks, including canonical material variant selections.
-Family source roots own native recipe declarations; material configurations are
-declared before Cook lookup. Unrelated family settings do not enter every DDC key.
+request before callbacks. Each asset family declares its native recipe inputs.
 
-Engine package capture prepares material programs and StaticMesh render/collision
+Engine package capture prepares texture and StaticMesh render/collision
 products before Archive discovery/emission. Each asset owns `FCookedPlatformData`
 keyed by target platform, including pending work, input stamps and detached bulk.
 Serializers borrow completed products directly from the asset; there is no TLS
 product table. Direct Engine package serialization uses the same preparation
 entrypoint. Cancellation/failure drains work and clears the acquired entries
-before returning without publication. Preparation does not depend on an accepted live material render
-program or apply a compiled candidate to the asset.
+before returning without publication. Material packages fail preparation while the compiler refactor is underway.
 
 `FCookContext::AddPackage` accepts canonical cooked package bytes; package
 serialization captures any `FBulkData` ranges and produces the optional raw
@@ -95,13 +92,13 @@ live metadata and shader caches. Sessions reject noncanonical paths, names over
 4096 bytes, more than 65536 files, files over 64 MiB, or total source bytes over
 512 MiB. Ordinary shader requests retain the mounted-source/cache route. Cook
 hashes mounted source identities and search roots once during dependency discovery,
-then compiles Material programs and the detached runtime library from the stable
+then compiles the detached runtime library from the stable
 files through ordinary provider invocations. It does not retain a whole-run source
 copy or pin an invocation across the run. The standalone host keeps provider code
 loaded through work completion and object/resource shutdown. Explicit fixed-input
 service requests retain their no-fallback behavior.
 
-Cook reachability resolves explicit, built-in, and registered external runtime
+Cook reachability resolves explicit and registered external runtime
 roots before traversal. Redirectors are authoring-only: references are rewritten
 to final real identities and redirector packages are omitted. Missing targets,
 cycles, type mismatches, corrupt aliases, duplicate output identities, or
@@ -133,12 +130,6 @@ incremental identity. The coordinator separately selects runtime packages using
 the Cook retention policy: references through reflected top-level `EditorOnly`
 fields remain validated build inputs but do not add runtime packages when those
 fields are stripped. Unknown custom archive fields retain runtime dependencies.
-Material function calls use this policy: nested function package bytes and schemas
-invalidate the material Cook cache, while cooked materials load their accepted
-program without function assets. Material and instance Cook recipe version 5
-includes this dependency policy and invalidates pre-removal payloads. DMAT version
-7 omits the obsolete authored Program version word; typed IR, generator, compiler
-envelope and payload versions remain independently validated.
 
 ## Primary asset policy and cooked discovery
 
@@ -155,9 +146,7 @@ Rules use the same project defaults, non-default type fields and explicit per-ID
 overrides as [Primary Asset Management](../Packages/PrimaryAssetManagement.md).
 Representative content qualification must add non-default examples as explicit
 Cook roots. A successful default-Level startup proves only its retained closure;
-it does not prove an unreferenced material ships. Load complete catalog object
-paths (which may differ from package leaf names), require material platform
-programs, and check Shader/texture dependencies from the new generation. Use a
+test runtime-selected assets through explicit roots and their Shader/texture dependencies. Use a
 source-free Game delivery without ShaderBuild or authored Shader sources in
 addition to an Editor Cook round-trip. Never broaden a project's plugin selection
 to qualify optional plugin content; use an isolated opt-in fixture instead.
@@ -274,12 +263,7 @@ providers. Required named request values become captured dependencies. Native
 `AppendToClassSchema` hooks bind through `FClassParams` and intrinsic construction;
 `DClass::AppendCookSchema` visits distinct hooks root-to-leaf without CDO access.
 Static schema hooks do not call their parent; object virtual overrides do.
-Family hooks write declarations directly into this context. Material shader identity
-and the canonical configuration set are each captured once through required request
-values; material Cook schema version 7 invalidates packages predating the binary
-MacOS Shader selection. For MacOS, the required Shader build identity also binds
-the native Metal compiler and SDK provenance before package reuse. Texture and
-Mesh schema evaluation does not parse material request values.
+Family hooks write declarations directly into this context.
 Class schema collection clears the package identity and accepts only shared
 configuration/producer-version values. Declare package and external-file inputs
 in `OnCookEvent`, where the instance and package are available. This prevents a
@@ -295,9 +279,6 @@ Error or Incomplete and never waits for budget or task completion. An unavailabl
 reservation leaves work queued while other entries progress. Mesh captures
 immutable source/settings and physics-input tasks;
 worker work builds/encodes detached products without reading Mesh or BodySetup.
-Material Begin snapshots every configuration on the game thread and submits
-`FMaterialBuildOperation` requests; completed variants are encoded in canonical
-order, independent of callback order. Neither path publishes live editor resources.
 Texture preparation builds a detached product for the requested target; it never installs or serializes the running preview. Small/cooked-only paths and
 explicit synchronous adapters remain supported. Without a running task scheduler,
 detached adapters execute synchronously; ordinary load-time compilation retains its
@@ -320,8 +301,7 @@ metrics. Both Cook serialization functions return `FObjectCookResult` directly.
 `FCookPackagePreparationOptions` defaults to four outstanding preparation
 reservations, 512 MiB of working reservations, and a separate 1 GiB retained-product
 limit. Reserve before capturing inputs; completed operations release reservations
-so later polls can admit queued work under smaller budgets. Mesh uses checked geometry/physics envelopes;
-Material reserves 64 MiB per variant for snapshot, compilation and encoding overlap.
+so later polls can admit queued work under smaller budgets. Mesh uses checked geometry and physics envelopes.
 Oversized work fails explicitly. Owner-thread report metrics record
 reservation peaks and retained product bytes, not physical allocator measurements.
 Scheduling limits do not enter recipe or output identities.
@@ -349,8 +329,7 @@ Cross-package overlap and simultaneous targets on one object are unsupported.
 for authored and cooked saves. The persistent graph remains frozen: no new/deleted
 exports, reparenting or generated packages. Hooks may adjust supported transient
 save state but cannot rewrite authored state, accepted live programs or captured
-build inputs. Mesh source/metadata/render and Material
-parent/function revisions are checked before product consumption and after capture.
+build inputs. Mesh source, metadata and render revisions are checked before product consumption and after capture.
 These guards supplement graph equality; direct untracked native writes remain
 unsupported. Heavy construction/DDC work stays outside serialization and PreSave.
 Detached products are bounded to one capture and exact target/revision.
@@ -420,9 +399,7 @@ Declarations use stable logical names and these semantics:
   producer version bump; callback output is not automatically a complete recipe.
 
 Built-in Texture2D, TextureCube, VolumeTexture, and StaticMesh declarations include
-native builder versions. Material declares shader source/compiler
-identity evaluated once per run without retaining source bytes; compiler calls
-use ordinary stable files. Sky Light references are normal TextureCube package
+native builder versions. Sky Light references are normal TextureCube package
 dependencies; filtered lighting is transient GPU state, with no external IBL
 payload. StaticMesh pending authored mutation remains an invalid offline input.
 
@@ -437,10 +414,7 @@ system and introduces no separate evaluator registry.
 
 Qualified packages hash only used custom versions and class-declared governing
 configuration inputs. Unknown/incomplete class coverage retains all registered
-versions and conservative request settings. Built-in texture leaves, StaticMesh and
-material owners declare audited coverage; unaudited children such as expression,
-import and BodySetup classes retain package fallback. Material owners conservatively
-retain the material-domain versions. Build-only classes remain dependencies after
+versions and conservative request settings. Built-in texture leaves and StaticMesh declare audited coverage. Build-only classes remain dependencies after
 runtime stripping. Automatic hard imports remain transitive; explicit declarations
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
@@ -479,7 +453,7 @@ cancellation between directory entries, read chunks, and library requests.
 ## Results and failure ownership
 
 `FObjectCookResult` separates generic typed failure/cancellation from completion.
-Texture, mesh and material preparation share this result. Producer diagnostics
+Texture and mesh preparation share this result. Producer diagnostics
 are returned by value rather than recovered from logs. Preparation has no
 family-specific failure side channel or report-owned duplicate result.
 

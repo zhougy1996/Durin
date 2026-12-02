@@ -5,7 +5,7 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Materials/MaterialCompileLifecycle.h"
 
-namespace Durin { struct FResolvedMaterialShaders; struct FMaterialTranslationInput; struct FMaterialTranslatedProgram; class FShaderBuildHandle; }
+namespace Durin { struct FResolvedMaterialShaders; struct FMaterialTranslatedProgram; class FShaderBuildHandle; }
 
 namespace Durin
 {
@@ -17,7 +17,6 @@ namespace Durin
 			std::shared_ptr<const MIR::FCompilerInput> Input, std::shared_ptr<const FResolvedMaterialShaders> Shaders = {})
 			: Resource(std::move(InResource)), Selection(std::move(Shaders)), CompilerInput(std::move(Input)) {}
 		std::shared_ptr<const MIR::FCompilerInput> CompilerInput;
-		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
 
 		bool bSingleFlightConsumer = false;
 		bool bFromMaterialGraph = false;
@@ -59,7 +58,7 @@ namespace Durin::MaterialBuildPrivate
 	struct FMaterialBuildResult
 	{
 		FMaterialCompilerResult Output;
-		std::vector<FMaterialTranslationSource> Sources;
+		std::vector<FMaterialTranslationSourceIndex> SourceIndices;
 		bool RetainedHit = false;
 		bool SingleFlight = false;
 		explicit operator bool() const { return bool(Output); }
@@ -69,7 +68,7 @@ namespace Durin::MaterialBuildPrivate
 	{
 		std::function<bool()> IsCancellationRequested;
 		std::shared_ptr<const FResolvedMaterialShaders> Selection;
-		std::shared_ptr<const FMaterialTranslationInput> EncodedInput;
+		FXxHash128 InputIdentity{};
 	};
 	ENGINE_API auto SetMaterialBuildCompletionHookForTests(std::function<void(EMaterialQualityLevel, bool)> Hook) -> void;
 	struct FMaterialProgramCompileStats { uint64 Joins = 0; };

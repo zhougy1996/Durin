@@ -11,16 +11,24 @@
 namespace Durin
 {
 
+	class DMaterialInterface;
+
 	// Immutable accepted material snapshot. No DObject or live proxy crosses threads.
 	struct FMaterialPSOPrecacheParams
 	{
 		FMaterialPlanningPassIdentity Material;
-		std::shared_ptr<const FMaterialProgram> CompiledProgram;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FPSOPrecacheParams PrecachePSOParams;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		FSceneRenderPreparationConfig PreparationConfig;
+		ENGINE_API static auto FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level)
+			-> std::optional<FMaterialPSOPrecacheParams>;
+		auto GetCompiledProgram() const -> const std::shared_ptr<const FMaterialProgram>& { return CompiledProgram; }
+	private:
+		friend struct FMaterialPSOPrecacheWork;
+		friend class FMaterialPSORequestManager;
+		std::shared_ptr<const FMaterialProgram> CompiledProgram;
 	};
 
 	enum class EMaterialPSOPrecacheState : uint8 { Pending, Ready, Failed, Canceled, Stale };

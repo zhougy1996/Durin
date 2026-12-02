@@ -214,12 +214,10 @@ TEST(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipat
         };
         std::vector<FCase> Cases;
         FMaterialPSOPrecacheCollection Aggregate, IndependentAggregate;
-        FMaterialPSOPrecacheParams AggregateParams;
-        const auto& Map = Resource.CompiledProgram->GetShaderMap();
-        AggregateParams.Material = {.ShaderMap = {.RenderLayout = Map.Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
-            .BlendMode = Blend, .ShadingModel = Shading, .OpacityMaskThreshold = Properties.OpacityMaskThreshold},
-            .bTwoSided = Properties.bTwoSided, .DepthWritePolicy = Properties.DepthWritePolicy};
-        AggregateParams.CompiledProgram = Resource.CompiledProgram; AggregateParams.VertexFactoryData = VertexFactory;
+        auto Captured = FMaterialPSOPrecacheParams::FromMaterial(*Material, InitialConfig.FeatureLevel);
+        ASSERT_TRUE(Captured);
+        auto& AggregateParams = *Captured;
+        AggregateParams.VertexFactoryData = VertexFactory;
         AggregateParams.Priority = EPSOPrecachePriority::High; AggregateParams.FeatureLevel = InitialConfig.FeatureLevel;
         AggregateParams.PreparationConfig = InitialConfig;
         bool AggregateReady = false;

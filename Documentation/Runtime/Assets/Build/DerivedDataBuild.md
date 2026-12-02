@@ -667,23 +667,9 @@ path. Cook production identity includes those versions, the library producer rev
 and DSHD/DSLB schemas. Both runtime codecs use schema 5 with no producer
 version word, allowing algorithm upgrades without rejecting compatible cooked data. Shader counters derive from completion status and build-status facts.
 
-Engine registers `Material.Translate` before family session acquisition. Its versioned
-canonical input and one bounded `Product` output persist normalization/generation,
-active schemas/layout, requirements and typed semantic diagnostics, independently
-of Shader target/compiler/source identities. Locations use input-relative ordinals;
-requesting snapshots restore consumer GUIDs, paths and collection defaults. Typed
-validation rejects schema, identity, MIR/layout or requirements disagreement and
-rebuilds a bad hit once without cache query. Force, cancellation and persistence
-failure retain the common session policy. Material records retain a stable caller
-owner for their own completion and a separate build owner for producer work. The
-caller owner tracks the producer through the existing IRequest conversion. Joining
-transfers that dependency under a publication barrier without replacing the caller
-owner. Shared results end the dependency while publishing each caller's own completion
-task; caller Wait/Poll does not include peer callbacks. Last-consumer cancellation
-withdraws shader jobs without synchronously canceling the shared DDC owner. Priority
-propagation still targets the producer boundary. Managers drain production
-before releasing family services. Complete
-assembled material candidates remain in the shared bounded process cache only.
+Material translation consumes the captured graph in memory. ShaderBuild caches the resulting
+shader stages. The material manager owns request coalescing, cancellation and publication.
+See the [material compile lifecycle](../../Rendering/Materials/MaterialSystem.md#compile-lifecycle-and-cooked-programs).
 
 Cache success never means an asset is current, applied, GPU-ready, or
 physics-ready. Family freshness and object application checks remain authoritative;

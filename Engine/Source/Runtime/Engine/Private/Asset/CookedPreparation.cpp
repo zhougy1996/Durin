@@ -49,7 +49,6 @@ namespace Durin::AssetPrivate
 			if (auto* Existing = FCookedPlatformData::Get(*Object, Platform)) {
 				if (Existing->bInUse) return Result = {EObjectCookError::Preparation, "Cook platform data is already in use."};
 				if (!Existing->Result || Existing->Package != Package->GetPackagePath()
-					|| Existing->Options.MaterialConfigurations != Options.MaterialConfigurations
 					|| (Existing->ValidatePreparedInputs && !Existing->ValidatePreparedInputs())) Object->ClearCachedCookedPlatformData(Platform);
 			}
 			Objects.push_back(Object);

@@ -52,9 +52,4 @@ namespace Durin
 	ENGINE_API auto QueryMeshMaterial_RenderThread(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&;
 	ENGINE_API auto GetFallbackMaterialRenderProxy_RenderThread(const FMaterialRenderProxy* Current) -> FMaterialRenderProxy*;
 	ENGINE_API auto IsDefaultMaterialServiceAvailable() -> bool;
-
-	// Fixed Engine content roots which a cook front end must include even when
-	// no project package serializes a reference to them.
-	ENGINE_API auto GetEngineBuiltInCookRoots()
-		-> std::span<const std::string_view>;
 }

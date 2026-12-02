@@ -9,7 +9,7 @@ namespace Durin
 {
 	class FArchive;
 
-	// Shared package baseline for material and function expression graphs and their cooked projection.
+	// Shared package baseline for material and function expression graphs.
 	struct FMaterialGraphVersion
 	{
 		static constexpr FGuid Guid{0x60f2b514, 0xb4f546a1, 0x890d2268, 0xceb304f7};

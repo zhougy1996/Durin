@@ -50,7 +50,7 @@ namespace Durin::Testing
 		auto operator==(const FMaterialTestState&) const -> bool = default;
 	};
 	inline auto CaptureResourceTestState(const FMaterialResource& Resource) -> FMaterialTestState
-	{ return {Resource.CompiledProgram ? MakeMaterialTestParameters(Resource.CompiledProgram->DefaultParameters, Resource.CompiledProgram.get()) : std::vector<FMaterialTestParameter>{}, Resource.AcceptedProperties, Resource.CompiledProgram, Resource.HasPendingPreparation()}; }
+	{ return {Resource.GetCompiledProgram() ? MakeMaterialTestParameters(Resource.GetCompiledProgram()->DefaultParameters, Resource.GetCompiledProgram().get()) : std::vector<FMaterialTestParameter>{}, Resource.AcceptedProperties, Resource.GetCompiledProgram(), Resource.HasPendingPreparation()}; }
 	inline auto CaptureMaterialTestState(const DMaterialInterface& Material) -> FMaterialTestState
 	{
 		if (!Material.GetMaterialResource()) return {};

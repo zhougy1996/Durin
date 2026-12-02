@@ -54,12 +54,8 @@ generic operation switch or profile state.
 
 ## Cook settings and preparation
 
-`FCookCoordinator` copies its admitted request before callbacks and canonicalizes
-the owned material configurations. Empty selection means the six supported
-Low/High by ES3_1/SM5/SM6 combinations; unsupported or duplicate configurations
-are rejected. The selection is passed through dependency declarations and
-package serialization options. Material declares its canonical configuration
-projection; texture and StaticMesh declarations retain their own recipe identity.
+The coordinator copies its admitted request before invoking callbacks. Texture and
+StaticMesh declarations carry their own recipe identities.
 Discovery evaluates reflected/native class schemas and persisted object dependency
 projections for every stored class, including secondary exports and nested objects.
 No CDO or independent Cook registration is required. Identical declarations from
@@ -68,8 +64,8 @@ within one group fail admission. Missing or non-reevaluable instance projections
 require loading/rebuilding. The common publisher is independent of export order;
 the generic coordinator does not compose builder versions.
 
-Engine's package capture prepares target-specific texture payloads, material programs
-and StaticMesh render/collision payloads before generic Archive discovery/emission.
+Engine package capture prepares target-specific texture and StaticMesh payloads
+before Archive discovery and emission. Material preparation reports an unsupported operation.
 Assets own their target-keyed pending state and detached BulkData, guarded by
 package identity and family input stamps. Nested captures of disjoint assets are
 independent; concurrent capture of the same asset/target is rejected. Preparation observes cancellation,
@@ -84,18 +80,12 @@ These are retained-storage limits, not total RSS or transient compiler/recipe
 allocation limits. Existing family construction admission and result limits
 remain authoritative.
 
-Material and StaticMesh `SerializeCooked` only consume current prepared values;
-they initiate no compiler, geometry builder or cache request. Raw saving Archive
+StaticMesh serialization consumes prepared values. Raw saving Archive
 calls without preparation fail before writing fields. Existing Engine package-save
 entrypoints install preparation automatically, including direct callers outside
 the Cook coordinator. Runtime loading needs no pending Cook state or Developer
 service. Cooked-only resaving requires data for the same target and never rebuilds
-authored inputs. Its material preparation validates the requested configuration
-set, decodes each required existing variant and re-encodes only that selection.
-Missing variants fail, including when the default all-variant selection cannot
-be satisfied. It does not invoke producers. Material/mesh preparation does not install results into live asset fields or
-accepted render programs. Texture Cook preparation also keeps detached products
-instead of applying preview platform data. Ordinary offline input stability remains the
+authored inputs. Mesh and texture preparation keep detached products. Offline input stability remains the
 [Cook workflow's](Cooking.md) responsibility.
 
 ## Cache and format compatibility
@@ -107,10 +97,5 @@ Shader action. Physics capture passes its explicit payload target into its
 unchanged Win64 action. MacOS collision fails before render/geometry production,
 and no cross-platform collision DDC sharing is advertised.
 
-The material `material/configurations` Cook declaration causes safe misses for
-old material dependency sets, and changing that selection invalidates affected
-material packages and any transitive build dependents. Unrelated texture and
-generic packages retain reuse. This integration changes no DDC bucket, record
-codec, family action version, DMAT/DSLB/collision payload schema, CMNF or CookState
-version. Host paths, availability and scheduling are not content identities.
+Host paths, availability and scheduling are not content identities.
 See the [build protocol](DerivedDataBuild.md) and [Cook contract](Cooking.md).

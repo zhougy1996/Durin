@@ -1,10 +1,11 @@
+#include "MaterialDiagnosticSources.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialInstructionEncoding.h"
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialCompileTestSupport.h"
 #include "MaterialCompileTypes.h"
-#include "MaterialPreparedProgram.h"
-#include "MaterialTranslationCodec.h"
+#include "MaterialTranslatedProgram.h"
+#include "MaterialInputFingerprint.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -495,36 +496,31 @@ namespace Durin
 	auto ResolveMaterialExpressionSources(const DMaterialInterface& Material, const FMaterialShaderMap& Map)
 		-> std::vector<MIR::FSource>
 	{
-		std::vector<MIR::FSource> Sources;
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = FindExpressionOwner(Material);
-		if (!Base || !Map.DebugData) return Sources;
-		const auto& Translation = Map.DebugData->Translation;
+		if (!Base || !Map.DebugData) return {};
+		const auto& SourceIndices = Map.DebugData->SourceIndices;
 		const auto Summary = Base->GetCachedExpressionData();
 		auto& Cache = Summary->ExpressionSources;
 		auto It = Cache.find(Map.ShaderMapId);
 		if (It == Cache.end())
 		{
-			if (Translation.Sources.empty()) return Sources;
+			if (SourceIndices.empty()) return {};
 			FMaterialCompilerEnvironment Environment;
 			FMaterialShaderSelection Selection;
-			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.Quality, Map.FeatureLevel}, {}, Selection)
+			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.FeatureLevel, Map.Quality}, Selection)
 				|| !ResolveMaterialExpressionDependencies(Material, Environment, &Selection)
 				|| BuildAuthoredShaderMapId(Environment, Material.GetStaticProperties(), *Selection) != Map.ShaderMapId)
-				return Sources;
+				return {};
 			auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
-			if (!Snapshot) return Sources;
+			if (!Snapshot) return {};
 			It = Cache.emplace(Map.ShaderMapId, std::move(Snapshot.Snapshot->Input.Sources)).first;
 		}
-		if (Translation.Sources.empty()) return It->second;
-		for (const auto& Index : Translation.Sources)
-		{
-			if (Index.Ordinal >= It->second.size()) return {};
-			auto& Source = Sources.emplace_back(It->second[Index.Ordinal]);
-			Source.ExpressionIndex = Index.ExpressionIndex;
-		}
+		if (SourceIndices.empty()) return It->second;
+		return MaterialBuildPrivate::RebindMaterialSources(It->second, SourceIndices);
+#else
+		return {};
 #endif
-		return Sources;
 	}
 
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialCachedCompilerInput>
@@ -551,11 +547,11 @@ namespace Durin
 		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
 		if (!Snapshot) { Diagnostics = std::move(Snapshot.Diagnostics); return {}; }
 		auto Input = std::make_shared<const MIR::FCompilerInput>(std::move(Snapshot.Snapshot->Input));
-		auto Encoded = MaterialBuildPrivate::CaptureTranslationInput(*Input, Selection->Names);
-		if (!Encoded) { Diagnostics.push_back({.Message = "Material translation input could not be encoded."}); return {}; }
+		const auto Identity = MaterialBuildPrivate::HashMaterialInput(*Input, Selection->Names);
+		if (Identity.IsZero()) { Diagnostics.push_back({.Message = "Material input exceeds the fingerprint bounds."}); return {}; }
 		const auto Summary = Base->GetCachedExpressionData();
 		auto Cached = std::make_shared<const FMaterialCachedCompilerInput>(FMaterialCachedCompilerInput{
-			Summary, std::move(Input), std::move(Encoded)});
+			Summary, std::move(Input), Identity});
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
 		Summary->Captures.insert_or_assign(Id, Cached);
 		Summary->ExpressionSources.insert_or_assign(Id, Cached->Input->Sources);
@@ -581,10 +577,16 @@ namespace Durin
 		-> std::shared_ptr<const FMaterialParameterReachability>
 	{
 		check(IsInGameThread());
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
+		{
+			auto Result = std::make_shared<FMaterialParameterReachability>();
+			Result->Validation.Diagnostics.push_back({.Message = "Cooked material programs are unavailable."});
+			return Result;
+		}
+		if (IsDynamicInstance())
 		{
 			const auto Program = GetAcceptedCompiledProgram();
-			if (Program && ParameterReachability && ParameterReachabilityCookedProgram.lock() == Program)
+			if (Program && ParameterReachability && ParameterReachabilityProgram.lock() == Program)
 				return ParameterReachability;
 			auto Result = std::make_shared<FMaterialParameterReachability>();
 			if (!Program)
@@ -597,7 +599,7 @@ namespace Durin
 			Result->Validation.bSucceeded = true;
 			ParameterReachabilityProgramRevision = 0;
 			ParameterReachabilityFunctionOwners.clear();
-			ParameterReachabilityCookedProgram = Program;
+			ParameterReachabilityProgram = Program;
 			ParameterReachability = Result;
 			return Result;
 		}
@@ -639,7 +641,7 @@ namespace Durin
 			if (const auto* Name = Id.GetName()) Result->ParameterNames.emplace(*Name);
 			Pending.insert(Pending.end(), Node.Inputs.begin(), Node.Inputs.end());
 		}
-		ParameterReachabilityCookedProgram.reset();
+		ParameterReachabilityProgram.reset();
 		ParameterReachabilityProgramRevision = Revision;
 		ParameterReachabilityFunctionOwners = std::move(Capture.Snapshot->FunctionOwners);
 		ParameterReachability = Result;

@@ -1,3 +1,4 @@
+#include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompilation.h"
@@ -6,7 +7,7 @@
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/ObjectCacheContext.h"
 #include "DObject/ObjectLifecycle.h"
-#include "MaterialTranslationCodec.h"
+#include "MaterialInputFingerprint.h"
 #include "MaterialCompileTestSupport.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
@@ -21,14 +22,14 @@ namespace Durin::MaterialBuildPrivate
 		FXxHash128 InputIdentity, const FMaterialCompilerEnvironment& Current, const FResolvedMaterialShaders& Selection)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		const auto Map = Resource.CompiledProgram ? Resource.CompiledProgram->ShaderMap : nullptr;
+		const auto Map = Resource.GetCompiledProgram() ? Resource.GetCompiledProgram()->ShaderMap : nullptr;
 		if (!Map || !Map->DebugData || Map->MaterialIdentity.IsZero() || InputIdentity.IsZero()) return {};
-		const auto& Stored = Map->DebugData->Translation;
-		if (Stored.Input != InputIdentity || Input.Environment.Quality != Current.Quality
+		const auto& Stored = *Map->DebugData;
+		if (Stored.InputIdentity != InputIdentity || Input.Environment.Quality != Current.Quality
 			|| Input.Environment.FeatureLevel != Current.FeatureLevel
-			|| Stored.Configuration != BuildMaterialConfigurationIdentity(Input.StaticProperties, Current, Map->CollectionLayouts,
+			|| Stored.ConfigurationIdentity != BuildMaterialConfigurationIdentity(Input.StaticProperties, Current, Map->CollectionLayouts,
 				Map->Layout, Selection)) return {};
-		if (std::ranges::any_of(Stored.Sources, [&](const auto& Index) { return Index.Ordinal >= Input.Sources.size(); })) return {};
+		if (!CanRebindMaterialSources(Input.Sources, Stored.SourceIndices)) return {};
 		return Map;
 	}
 
@@ -146,15 +147,14 @@ namespace Durin
 			MaterialResults.push_back(std::move(Result));
 			++MaterialStatistics.AcceptedRequests; ++MaterialStatistics.FailedRequests; ++OutstandingMaterialConsumers;
 		};
+#if DURIN_WITH_EDITOR
 		if (!IsAcceptingMaterialRequests()) { Fail("Shader compilation manager is stopped."); return; }
 		const auto& Captured = *Request->CompilerInput;
-		std::shared_ptr<const FMaterialTranslationInput> TranslationInput;
 		if (!Request->ReusableTranslation)
 		{
 			if (auto Error = ValidateMaterialCompileRequest(Captured); !Error.empty()) { Fail(std::move(Error)); return; }
-			TranslationInput = Request->EncodedInput ? Request->EncodedInput : MaterialBuildPrivate::CaptureTranslationInput(Captured, Request->Selection->Names);
-			if (!TranslationInput) { Fail("Material translation input could not be encoded."); return; }
-			Request->InputIdentity = TranslationInput->Identity;
+			if (Request->InputIdentity.IsZero()) Request->InputIdentity = MaterialBuildPrivate::HashMaterialInput(Captured, Request->Selection->Names);
+			if (Request->InputIdentity.IsZero()) { Fail("Material input exceeds the fingerprint bounds."); return; }
 			Request->ReusableTranslation = MaterialBuildPrivate::FindReusableTranslation(*Request->Resource, Captured,
 				Request->InputIdentity, Captured.Environment, *Request->Selection);
 		}
@@ -189,8 +189,8 @@ namespace Durin
 			NewCompilation->bReusePreviousTranslation = bool(Request->ReusableTranslation);
 			NewCompilation->Selection = Request->Selection;
 			if (Request->ReusableTranslation) NewCompilation->PreviousShaderMap = Request->ReusableTranslation;
-			else if (Request->Resource->CompiledProgram)
-				NewCompilation->PreviousShaderMap = Request->Resource->CompiledProgram->ShaderMap;
+			else if (Request->Resource->GetCompiledProgram())
+				NewCompilation->PreviousShaderMap = Request->Resource->GetCompiledProgram()->ShaderMap;
 			MaterialRequests.insert_or_assign(Request->Resource, FMaterialRequestAssociation{NewCompilation, Request});
 			NewCompilation->CompilingShaderMap = std::make_shared<FMaterialShaderMap>();
 			NewCompilation->CompilingShaderMap->AddCompilingDependency(*NewCompilation, Request);
@@ -199,12 +199,15 @@ namespace Durin
 		}
 		const auto Input = Request->CompilerInput;
 		NewCompilation->DiagnosticInput = Input;
-		NewCompilation->EncodedInput = std::move(TranslationInput);
+		NewCompilation->InputIdentity = Request->InputIdentity;
 		const auto Submitted = Submit(Input, {},
 			[this, Weak = std::weak_ptr(NewCompilation)](MaterialBuildPrivate::FMaterialBuildResult Build) {
 				if (const auto Compilation = Weak.lock()) CompleteMaterialRequests(Compilation, std::move(Build));
 			}, NewCompilation);
 		if (!Submitted) CompleteMaterialRequests(NewCompilation, {.Output = {.Diagnostics = {{.Message = Submitted.error()}}}});
+#else
+		Fail("Authored material compilation requires the editor.");
+#endif
 	}
 
 	auto FShaderCompilingManager::RecordResidentHit() -> void
@@ -301,12 +304,9 @@ namespace Durin
 			.Request = Request,
 			.StaticProperties = Request->CompilerInput->StaticProperties,
 			.Outcome = State};
-		for (const auto& Location : Build.Sources) {
-			auto Source = Request->CompilerInput->Sources[Location.Ordinal];
-			Source.ExpressionIndex = Location.Source.ExpressionIndex;
-			Result.ExpressionSources.push_back(std::move(Source));
-		}
 		if (State == EMaterialProgramStatus::Ok) {
+			Result.ExpressionSources = MaterialBuildPrivate::RebindMaterialSources(Request->CompilerInput->Sources, Build.SourceIndices);
+			if (Result.ExpressionSources.empty()) Result.ExpressionSources = Request->CompilerInput->Sources;
 			Result.CompiledShaderMap = Build.Output.Resource.ShaderMap;
 			Result.CacheInfo = {.bRetainedHit = Build.RetainedHit,
 				.bSharedCompilation = Build.SingleFlight || Request->bSingleFlightConsumer};
@@ -319,9 +319,9 @@ namespace Durin
 						return MaterialBuildPrivate::MatchesDiagnosticOrigin(Source, Diagnostic);
 					});
 					if (Origin != DiagnosticInput->Sources.end()) {
-						const auto& Source = Request->CompilerInput->Sources[std::distance(DiagnosticInput->Sources.begin(), Origin)];
-						Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;
-						Diagnostic.FunctionAssetPath = Source.FunctionAssetPath; Diagnostic.CallPath = Source.CallPath;
+						const auto Index = static_cast<size_t>(Origin - DiagnosticInput->Sources.begin());
+						if (Index < Request->CompilerInput->Sources.size())
+							MaterialBuildPrivate::SetDiagnosticOrigin(Diagnostic, Request->CompilerInput->Sources[Index]);
 					}
 				}
 				if (Diagnostic.Message.size() > MaterialProgramMaxDiagnosticMessageBytes)

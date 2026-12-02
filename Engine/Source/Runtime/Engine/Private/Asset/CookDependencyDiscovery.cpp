@@ -121,15 +121,6 @@ namespace Durin::AssetPrivate
 		Context.Package = Path.ToString();
 		Context.bCooking = true;
 		Context.bRetainEditorOnlyData = Request.bRetainEditorOnlyData;
-		// The coordinator has already resolved and sorted the configuration set.
-		FBinaryWriter Writer;
-		Writer.WriteU32(static_cast<uint32>(Request.MaterialConfigurations.size()));
-		for (const auto& Configuration : Request.MaterialConfigurations)
-		{
-			Writer.WriteU32(static_cast<uint32>(Configuration.Quality));
-			Writer.WriteU32(static_cast<uint32>(Configuration.FeatureLevel));
-		}
-		Context.RequestValues.emplace("material/configurations", Writer.TakeBytes());
 		Context.IsCancelled = Request.IsCancelled;
 		Context.RequestReader = [this](std::string_view Name) -> std::expected<FByteBuffer, FObjectCookResult> {
 			if (Name != "shader-build") return std::unexpected(FObjectCookResult{EObjectCookError::InvalidInput, "Unknown Cook request value: " + std::string(Name)});
@@ -251,11 +242,6 @@ namespace Durin::AssetPrivate
 		Settings.WriteU32(static_cast<uint32>(Request.TargetPlatform));
 		Settings.WriteU32(static_cast<uint32>(Request.TargetProfile));
 		Settings.WriteU8(Request.bRetainEditorOnlyData);
-		if (!PreciseVersions) for (const auto& Configuration : Request.MaterialConfigurations)
-		{
-			Settings.WriteU32(static_cast<uint32>(Configuration.Quality));
-			Settings.WriteU32(static_cast<uint32>(Configuration.FeatureLevel));
-		}
 		SchemaNode.Inputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "projection/request", Settings.TakeBytes()});
 		if (auto Result = FingerprintCookBuildDependencies(SchemaNode.Inputs, Input.Projection.SchemaFingerprint); !Result)
 			return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, FormatCookDependencyCodecError(Result)});

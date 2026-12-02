@@ -168,11 +168,6 @@ namespace Durin::MaterialEditor
 					? " (stale location)" : "");
 			ImGui::PopID();
 		}
-		if (Diagnostics.empty())
-		{
-			const auto CookDiagnostic = Material->GetMaterialCookDiagnostic();
-			if (!CookDiagnostic.empty()) ImGui::TextWrapped("%s", CookDiagnostic.c_str());
-		}
 	}
 
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool

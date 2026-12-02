@@ -126,6 +126,24 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
 	EXPECT_EQ(NewWaterMap.DebugData, OriginalWaterMap.DebugData);
 	EXPECT_EQ(Water->GetMaterialResource()->AcceptedGraphInput, WaterGraphInput);
+	const auto ReloadedSources = Water->GetAcceptedExpressionSources();
+	ASSERT_TRUE(NewWaterMap.DebugData);
+	const auto& SourceIndices = NewWaterMap.DebugData->SourceIndices;
+	ASSERT_FALSE(SourceIndices.empty());
+	ASSERT_EQ(ReloadedSources.size(), SourceIndices.size());
+	for (size_t Index = 0; Index < SourceIndices.size(); ++Index)
+	{
+		const auto& Location = SourceIndices[Index];
+		ASSERT_LT(Location.SourceOrdinal, WaterGraphInput->Sources.size());
+		const auto& Captured = WaterGraphInput->Sources[Location.SourceOrdinal];
+		const auto& Reloaded = ReloadedSources[Index];
+		EXPECT_EQ(Reloaded.SourceOrdinal, Location.SourceOrdinal);
+		EXPECT_EQ(Reloaded.ExpressionIndex, Location.ExpressionIndex);
+		EXPECT_EQ(Reloaded.NodeId, Captured.NodeId);
+		EXPECT_EQ(Reloaded.PortId, Captured.PortId);
+		EXPECT_EQ(Reloaded.FunctionAssetPath, Captured.FunctionAssetPath);
+		EXPECT_EQ(Reloaded.CallPath, Captured.CallPath);
+	}
 	EXPECT_EQ(TranslationSteps, (std::vector{ETranslationStep::ResolveShaders, ETranslationStep::Reuse}));
 	TranslationSteps.clear();
 	EXPECT_EQ(Generated, std::vector<std::string>{"SingleLayerWaterFragmentMain"});
@@ -221,7 +239,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_EQ(Fingerprinted, AllEntries);
 	EXPECT_EQ(Generated, AllEntries);
 	EXPECT_EQ(Submitted, AllEntries);
-	EXPECT_EQ(TranslationSteps.size(), 4u);
+	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::ResolveShaders), 2);
 	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::Reuse), 2);
 
@@ -237,16 +255,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_TRUE(Surface->IsComplete());
 	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::ResolveShaders), 1);
 	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::WalkGraph), 1);
-	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::EncodeInput), 1);
+	EXPECT_EQ(std::ranges::count(TranslationSteps, ETranslationStep::CaptureInput), 1);
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
-	// Isolate the translation producer so a warm DDC cannot mask either fallback.
-	auto Service = DerivedData::Private::CreateBuildForBackend({});
-	ASSERT_TRUE(Service->Register(MaterialBuildPrivate::MakeTranslationFunction()));
-	MaterialBuildPrivate::SetTranslationServiceForTests(Service);
-	struct FRestoreTranslationService {
-		~FRestoreTranslationService() { MaterialBuildPrivate::SetTranslationServiceForTests({}); }
-	} RestoreTranslationService;
-
 	const auto BeforeGraph = Surface->GetAcceptedCompiledProgram();
 	auto Roots = Surface->CaptureRootInputs();
 	auto& Roughness = Roots.Get(EMaterialProperty::MP_Roughness);
@@ -260,7 +270,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Surface->IsComplete());
 	const auto& Edited = Surface->GetAcceptedCompiledProgram()->GetShaderMap();
-	EXPECT_NE(Edited.DebugData->Translation.Input, BeforeGraph->GetShaderMap().DebugData->Translation.Input);
+	EXPECT_NE(Edited.DebugData->InputIdentity, BeforeGraph->GetShaderMap().DebugData->InputIdentity);
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::WalkGraph));
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
@@ -329,9 +339,9 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Water->IsComplete());
 	const auto& Reconfigured = Water->GetAcceptedCompiledProgram()->GetShaderMap();
-	EXPECT_EQ(Reconfigured.DebugData->Translation.Input, BeforeConfig->GetDebugData().Translation.Input);
-	EXPECT_NE(Reconfigured.DebugData->Translation.Configuration, BeforeConfig->GetDebugData().Translation.Configuration);
-	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Decode));
+	EXPECT_EQ(Reconfigured.DebugData->InputIdentity, BeforeConfig->GetDebugData().InputIdentity);
+	EXPECT_NE(Reconfigured.DebugData->ConfigurationIdentity, BeforeConfig->GetDebugData().ConfigurationIdentity);
+	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
 #else
 	GTEST_SKIP() << "The DefaultWater asset requires the Water plugin.";

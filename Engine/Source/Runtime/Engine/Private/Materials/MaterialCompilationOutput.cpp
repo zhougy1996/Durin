@@ -1,6 +1,6 @@
 #include "VertexFactory.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 
 namespace Durin
 {
@@ -163,8 +163,7 @@ namespace Durin
 			const bool Vertex = Descriptor.Frequency == EShaderFrequency::Vertex;
 			FMaterialShaderEntryRequest Request;
 			Request.Shader = {.Material = {.RenderLayout = Layout.Identity, .ProgramIdentity = Identity, .BlendMode = Properties.BlendMode, .ShadingModel = Properties.ShadingModel, .OpacityMaskThreshold = CanonicalizeMaterialShaderProperties(Properties).OpacityMaskThreshold}, .ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name), .Target = Environment.Target, .PermutationId = Descriptor.PermutationId, .Frequency = Descriptor.Frequency, .PassContractVersion = Environment.PassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
-			if (Descriptor.VertexFactory) Request.Mesh = FMeshMaterialShaderPermutationIdentity{.Material = Request.Shader,
-				.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
+			if (Descriptor.VertexFactory) Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
 			auto& Requirements = Request.Requirements;
 			if (Descriptor.Entry == EMaterialShaderEntry::PostProcess) Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, true});
 			const auto& Closure = Analysis.Entries.at(Entry);
@@ -206,15 +205,6 @@ namespace Durin
 		return Result;
 	}
 
-	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity)
-		-> FMaterialCompilationOutput
-	{
-		const auto Selected = SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, IR.Domain, &Environment);
-		return BuildMaterialCompilationOutput(IR, Layout, Parameters, Collections, Properties, Environment, Identity,
-			Selected, AnalyzeMaterialEntries(IR, Properties, Selected));
-	}
 	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)

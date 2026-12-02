@@ -1,5 +1,6 @@
+#include "MaterialDiagnosticSources.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "Shader/Shader.h"
 #include "VertexFactory.h"
 namespace Durin
@@ -66,7 +67,7 @@ namespace Durin
 		{
 			if (!Debug) return 0;
 			uint64 Bytes = sizeof(*Debug) + Debug->GeneratedSource.capacity() + Debug->IR.Nodes.capacity() * sizeof(MIR::FNode);
-			Bytes += Debug->Translation.Sources.capacity() * sizeof(FMaterialTranslationSourceIndex);
+			Bytes += Debug->SourceIndices.capacity() * sizeof(FMaterialTranslationSourceIndex);
 			for (const auto& Node : Debug->IR.Nodes)
 			{
 				Bytes += Node.Inputs.capacity() * sizeof(uint32);
@@ -99,8 +100,7 @@ namespace Durin
 		{
 			const auto& Key = Entry.Shader; const auto& Q = Entry.Requirements;
 			Size += Key.ShaderType.capacity() + Key.EntryPoint.capacity() + Key.Target.capacity();
-			if (Entry.Mesh) Size += Entry.Mesh->Material.ShaderType.capacity() + Entry.Mesh->Material.EntryPoint.capacity()
-				+ Entry.Mesh->Material.Target.capacity() + Entry.Mesh->VertexFactoryType.capacity();
+			if (Entry.Mesh) Size += Entry.Mesh->VertexFactoryType.capacity();
 			for (const auto& Parameter : Q.ParameterIDs)
 				if (const auto* Name = Parameter.GetName()) Size += Name->capacity();
 			Size += (Q.AttributeIDs.capacity() + Q.CollectionIDs.capacity()) * sizeof(FGuid)
@@ -130,30 +130,25 @@ namespace Durin
 	}
 
 	auto MaterialBuildPrivate::FindRetainedShaderMapForRequest(FMaterialCompileRequestKey RequestKey,
-		const MIR::FCompilerInput& Input, std::vector<FMaterialTranslationSource>& Sources) -> std::shared_ptr<const FMaterialShaderMap>
+		const MIR::FCompilerInput& Input, std::vector<FMaterialTranslationSourceIndex>& SourceIndices) -> std::shared_ptr<const FMaterialShaderMap>
 	{
 		std::lock_guard Lock(CacheMutex);
 		const auto Entry = std::ranges::find_if(Programs, [&](const auto& Pair) { return Pair.second.RequestKey == RequestKey; });
 		if (Entry == Programs.end()) return {};
-		Sources.reserve(Entry->second.Sources.size());
-		for (const auto& Index : Entry->second.Sources) {
-			auto& Location = Sources.emplace_back(FMaterialTranslationSource{Input.Sources[Index.Ordinal], Index.Ordinal});
-			Location.Source.ExpressionIndex = Index.ExpressionIndex;
-		}
+		if (!CanRebindMaterialSources(Input.Sources, Entry->second.Sources)) return {};
+		SourceIndices = Entry->second.Sources;
 		return Entry->second.Map;
 	}
 
 	auto MaterialBuildPrivate::RecordShaderMapRequest(FMaterialCompileRequestKey RequestKey, const FMaterialShaderMap& Map,
-		std::span<const FMaterialTranslationSource> Sources) -> void
+		const std::vector<FMaterialTranslationSourceIndex>& SourceIndices) -> void
 	{
 		std::lock_guard Lock(CacheMutex);
 		const auto Found = Programs.find(Map.ShaderMapId);
 		if (Found == Programs.end() || Found->second.Map.get() != &Map) return;
 		auto& Entry = Found->second;
 		if (Entry.RequestKey == RequestKey) return;
-		std::vector<FMaterialTranslationSourceIndex> Indices;
-		Indices.reserve(Sources.size());
-		for (const auto& Location : Sources) Indices.push_back({Location.Ordinal, Location.Source.ExpressionIndex});
+		auto Indices = SourceIndices;
 		const auto Size = Entry.MapBytes + Indices.capacity() * sizeof(FMaterialTranslationSourceIndex);
 		if (Size > MaxMapBytes || Bytes - Entry.Size() + Size > MaxCacheBytes) return;
 		Bytes = Bytes - Entry.Size() + Size;

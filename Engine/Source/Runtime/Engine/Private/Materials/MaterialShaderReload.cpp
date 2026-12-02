@@ -1,7 +1,7 @@
 #include "MaterialShaderReload.h"
 #include "MaterialCompileTypes.h"
 #include "Asset/Load.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/IShaderBuildModule.h"
 
@@ -87,9 +87,9 @@ namespace Durin::MaterialReload
 			for (const auto& D : Dependencies)
 				Keys.insert({D.VirtualPath, Target, D.ContentHash.HashLow, D.ContentHash.HashHigh});
 		};
-		if (Resource->CompiledProgram)
+		if (Resource->GetCompiledProgram())
 		{
-			const auto& Map = Resource->CompiledProgram->GetShaderMap();
+			const auto& Map = Resource->GetCompiledProgram()->GetShaderMap();
 			Add(Map.Target, Map.Dependencies);
 		}
 		if (auto Pending = Resource->Compilation.lock(); Pending && Pending->Selection)

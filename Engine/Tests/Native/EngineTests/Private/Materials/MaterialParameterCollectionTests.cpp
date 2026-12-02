@@ -16,7 +16,6 @@
 #include "Materials/MaterialCollectionBinding.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
-#include "MaterialCookedProgramTestSupport.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
@@ -299,6 +298,9 @@ TEST_F(FMaterialParameterCollectionTests,
 	auto MissingConsumerCollection = *First;
 	MissingConsumerCollection.ActiveCollections.clear();
 	EXPECT_FALSE(ValidateMaterialProgram(MissingConsumerCollection));
+	auto WrongConsumerCollection = *First;
+	WrongConsumerCollection.ActiveCollections.front().CollectionId = FGuid::NewGuid();
+	EXPECT_FALSE(ValidateMaterialProgram(WrongConsumerCollection));
 	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().DefaultPayload.empty());
 	EXPECT_TRUE(First->GetShaderMap().CollectionLayouts.front().AssetPath.empty());
 	{
@@ -326,22 +328,6 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_NE(Refreshed->ActiveCollections.front().DefaultPayload,
 		FirstDefaults);
 
-	FByteBuffer Bytes;
-	std::expected<void, std::string> Error;
-	ASSERT_TRUE((Error = Testing::EncodeMaterialCookedProgramFamilyForTest(*Refreshed,
-		Material->GetStaticProperties(), ECookTargetPlatform::Win64,
-		ECookTargetProfile::Game, Bytes))) << Error.error();
-	FMaterialStaticProperties DecodedProperties;
-	std::shared_ptr<const FMaterialProgram> Decoded;
-	ASSERT_TRUE((Error = Testing::DecodeMaterialCookedProgramFamilyForTest(Bytes,
-		ECookTargetPlatform::Win64, ECookTargetProfile::Game,
-		*Refreshed, DecodedProperties, Decoded))) << Error.error();
-	ASSERT_TRUE(Decoded);
-	EXPECT_FALSE(Decoded->GetShaderMap().DebugData);
-	ASSERT_EQ(Decoded->ActiveCollections.size(), 1u);
-	EXPECT_EQ(Decoded->GetShaderMap().ShaderMapId, FirstIdentity);
-	EXPECT_EQ(Decoded->ActiveCollections.front(),
-		Refreshed->ActiveCollections.front());
 	const auto Extra = MakeDeclaration("Extra");
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, Extra}));
 	const auto LayoutIdentity = Material->GetMaterialResource()->BuildShaderMapId();

@@ -55,7 +55,7 @@ namespace Durin
 		ENGINE_API static auto ClearCache() -> void;
 		ENGINE_API static auto GetCacheStats() -> std::pair<uint32, uint64>;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
-		// Called on an unpublished map by assembly or cooked-data decoding.
+		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 
 	private:

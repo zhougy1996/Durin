@@ -1,5 +1,5 @@
 #include "MaterialCollectionBinding.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "DObject/DObjectArray.h"

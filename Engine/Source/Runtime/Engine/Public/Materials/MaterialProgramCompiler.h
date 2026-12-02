@@ -35,7 +35,7 @@ namespace Durin
 	struct FMaterialShaderEntryDescriptor
 	{
 		EMaterialShaderEntry Entry;
-		// Required for generated entries. Evaluated with detached material properties during translation and Cook replay.
+		// Required for generated entries. Evaluated with detached material properties during translation.
 		std::vector<EMaterialProperty> (*GetRequiredProperties)(const FMaterialStaticProperties&) = nullptr;
 		std::string_view ShaderType;
 		std::string_view Name;
@@ -223,7 +223,7 @@ namespace Durin
 			auto operator==(const FModule&) const -> bool = default;
 		};
 
-		// Per-input diagnostic metadata, excluded from shared artifact identity and cooked bytes.
+		// Per-input diagnostic metadata, excluded from shared artifact identity.
 		struct FSource
 		{
 			uint32 ExpressionIndex = 0;
@@ -233,6 +233,8 @@ namespace Durin
 			std::vector<FGuid> CallPath;
 			std::optional<uint32> InputIndex;
 			std::optional<uint32> UVFieldIndex;
+			// Position in the captured source list, assigned during normalization.
+			uint32 SourceOrdinal = 0;
 		};
 
 		struct FNormalizationResult
@@ -243,6 +245,8 @@ namespace Durin
 			std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 			FMaterialRenderLayout Layout;
 			FByteBuffer CanonicalBytes;
+			FXxHash128 ConfigurationIdentity{};
+			FXxHash128 MaterialIdentity{};
 			FMaterialShaderMapId Identity;
 			std::vector<FMaterialProgramDiagnostic> Diagnostics;
 			std::vector<FSource> Sources;
@@ -262,13 +266,6 @@ namespace Durin
 			std::vector<FSource> Sources;
 		};
 	}
-
-	// Keeps each normalized source paired with its requesting-input ordinal.
-	struct FMaterialTranslationSource
-	{
-		MIR::FSource Source;
-		uint32 Ordinal = 0;
-	};
 
 	struct FMaterialProgramRequirements
 	{
@@ -306,11 +303,19 @@ namespace Durin
 		FMaterialProgramRequirements Context;
 		auto operator==(const FMaterialEntryRequirements&) const -> bool = default;
 	};
+	struct FMaterialMeshPermutation
+	{
+		std::string VertexFactoryType;
+		uint32 MeshPassKey = 0;
+		uint32 MeshPermutationId = 0;
+		auto operator==(const FMaterialMeshPermutation&) const -> bool = default;
+	};
+
 	// Owned execution identity and analyzed requirements, independent of worker order.
 	struct FMaterialShaderEntryRequest
 	{
 		FMaterialShaderPermutationIdentity Shader;
-		std::optional<FMeshMaterialShaderPermutationIdentity> Mesh;
+		std::optional<FMaterialMeshPermutation> Mesh;
 		FMaterialEntryRequirements Requirements;
 		std::vector<FMaterialShaderBinding> Bindings;
 		FXxHash128 ParameterSchemaIdentity{};
@@ -325,7 +330,7 @@ namespace Durin
 		// Schemas only; paths and defaults belong to each requesting material.
 		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
 	};
-	// Immutable analyzed module shared by translated, cooked and runtime artifacts.
+	// Immutable analyzed module shared by translation and runtime artifacts.
 	struct FMaterialCompilationOutput : FUniformExpressionSet
 	{
 		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
@@ -350,25 +355,17 @@ namespace Durin
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
 		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
-	ENGINE_API auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity) -> FMaterialCompilationOutput;
 
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
 	class FMaterialShaderMap;
-	struct FMaterialTranslationSourceIndex { uint32 Ordinal, ExpressionIndex; };
-	struct FMaterialTranslationIdentity
-	{
-		FXxHash128 Input{};
-		FXxHash128 Configuration{};
-		std::vector<FMaterialTranslationSourceIndex> Sources;
-	};
-	// Editor observations are retained separately and absent from cooked programs.
+	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
 	struct FMaterialProgramDebugData
 	{
 		MIR::FModule IR;
 		std::string GeneratedSource;
-		FMaterialTranslationIdentity Translation;
+		FXxHash128 InputIdentity{};
+		FXxHash128 ConfigurationIdentity{};
+		std::vector<FMaterialTranslationSourceIndex> SourceIndices;
 	};
 	// Immutable program shared by material resources and render proxies.
 	// Shader code lives in ShaderMap; defaults are bound from the root material.
@@ -443,11 +440,6 @@ namespace Durin
 			FByteBuffer& OutBytes) -> std::expected<void, std::string>;
 	}
 
-	ENGINE_API auto BuildMaterialProgramIdentity(const FMaterialStaticProperties& StaticProperties,
-		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> Collections,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout, EMaterialDomain Domain = EMaterialDomain::Surface) -> FMaterialShaderMapId;
-	ENGINE_API auto BuildMaterialProgramIdentity(const MIR::FCompilerInput& Input,
-		FByteView CanonicalIR, const FMaterialRenderLayout& Layout) -> FMaterialShaderMapId;
 	struct FMaterialSourceGenerationResult
 	{
 		bool bSucceeded = false;

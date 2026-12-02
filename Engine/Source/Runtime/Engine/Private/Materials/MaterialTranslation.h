@@ -1,18 +1,12 @@
 #pragma once
-#include "CoreMinimal.h"
-#include "MaterialPreparedProgram.h"
-#if DURIN_WITH_EDITOR
-#include "DerivedDataBuildSession.h"
+#include "MaterialTranslatedProgram.h"
 
+#if DURIN_WITH_EDITOR
 namespace Durin::MaterialBuildPrivate
 {
-	struct FTranslationStats { uint64 Producers = 0, Resolutions = 0, Hits = 0, ProducerMicroseconds = 0, GameThreadProducers = 0; };
+	struct FTranslationStats { uint64 Producers, ProducerMicroseconds, GameThreadProducers; };
 	ENGINE_API auto GetTranslationStats() -> FTranslationStats;
-	ENGINE_API auto SetTranslationServiceForTests(std::shared_ptr<DerivedData::IBuild> Service) -> void;
-	ENGINE_API auto MakeTranslationFunction() -> std::shared_ptr<const DerivedData::IBuildFunction>;
-	ENGINE_API auto ReleaseTranslationSession() -> void;
-	ENGINE_API auto TranslateMaterialInput(const MIR::FCompilerInput& Input) -> FMaterialTranslatedProgram;
-	ENGINE_API auto SubmitTranslation(std::shared_ptr<const MIR::FCompilerInput> Input, DerivedData::IRequestOwner& Owner, std::function<void(FMaterialTranslatedProgram)> Completion, std::shared_ptr<const FMaterialTranslationInput> EncodedInput = {}, FMaterialShaderSelection Selection = {})
-		-> void;
+	ENGINE_API auto TranslateMaterialInput(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection = {},
+		FXxHash128 InputIdentity = {}) -> FMaterialTranslatedProgram;
 }
 #endif

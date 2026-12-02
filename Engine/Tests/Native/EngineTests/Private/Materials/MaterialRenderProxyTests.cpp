@@ -29,7 +29,7 @@ namespace
 		}
 		const auto Applied = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material);
 		if (!Applied) { ADD_FAILURE() << Durin::FormatMaterialProgramDiagnostics(Applied.Diagnostics); return nullptr; }
-		if (!FinishMaterialCompileForTest(*Material)) { ADD_FAILURE() << Material->GetMaterialCookDiagnostic(); return nullptr; }
+		if (!FinishMaterialCompileForTest(*Material)) { ADD_FAILURE() << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics()); return nullptr; }
 		return Material;
 	}
 
@@ -1160,32 +1160,32 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)
 {
 	using namespace Durin;
-	FMaterialResource Owner(FMaterialCompilationConfiguration{});
-	auto Program = std::make_shared<FMaterialProgram>();
-	Program->ShaderMap = std::make_shared<FMaterialShaderMap>();
-	Durin::Testing::FMaterialTestState Input;
-	Input.CompiledProgram = Program;
-	Input.StaticProperties = FMaterialStaticProperties{};
-	Input.Parameters.push_back({FGuid{1, 0, 0, 1}, .25f});
-	Owner.CompiledProgram = std::move(Input.CompiledProgram);
-	Owner.AcceptedProperties = std::move(Input.StaticProperties);
-	auto Artifact = std::make_shared<FMaterialShaderMap>();
-	Artifact->ActiveParameters.push_back({Input.Parameters.front().Id, EMaterialParameterType::Scalar});
-	Artifact->Layout = CompileMaterialLayout(Artifact->ActiveParameters).Layout;
-	Program->ShaderMap = Artifact;
-	Program->DefaultParameters = Durin::Testing::MakeMaterialParameterSet(Input.Parameters, Program.get());
+	FRenderSceneHarness Harness;
+	auto* Material = MakeExpandedMaterial(nullptr, "DetachedSnapshot");
+	ASSERT_NE(Material, nullptr);
+	ASSERT_NE(Material->GetMaterialResource(), nullptr);
+	const auto& Owner = *Material->GetMaterialResource();
+	const auto Program = Owner.GetCompiledProgram();
+	ASSERT_TRUE(Program);
 	auto Snapshot = Durin::Testing::CaptureResourceTestState(Owner);
 	EXPECT_EQ(Snapshot.CompiledProgram, Program);
-	Snapshot.Parameters.front().Value = .75f;
-	EXPECT_EQ(Program->DefaultParameters.GetFields().front().Value.GetScalar(), .25f);
-	Owner.ClearAcceptedProgram();
-	const auto Cleared = Durin::Testing::CaptureResourceTestState(Owner);
-	EXPECT_FALSE(Cleared.CompiledProgram);
-	EXPECT_FALSE(Cleared.StaticProperties);
-	EXPECT_TRUE(Cleared.Parameters.empty());
+	const auto Scalar = std::ranges::find(Snapshot.Parameters, EMaterialParameterType::Scalar,
+		&Durin::Testing::FMaterialTestParameter::GetType);
+	ASSERT_NE(Scalar, Snapshot.Parameters.end());
+	const auto Original = Scalar->Value.GetScalar();
+	Scalar->Value = Original + 1.f;
+	const auto Current = Durin::Testing::CaptureResourceTestState(Owner);
+	EXPECT_EQ(Current.Parameters.at(Scalar - Snapshot.Parameters.begin()).Value.GetScalar(), Original);
+	const FWeakObjectPtr WeakOwner(Material);
+	MarkAsGarbage(Material);
+	CollectGarbage(EObjectFlags::Standalone);
+	WaitForRenderingThread();
+	EXPECT_FALSE(WeakOwner.Get());
 	EXPECT_EQ(Snapshot.CompiledProgram, Program);
 	EXPECT_TRUE(Snapshot.StaticProperties);
-	EXPECT_EQ(Snapshot.Parameters.front().Value.GetScalar(), .75f);
+	EXPECT_EQ(Scalar->Value.GetScalar(), Original + 1.f);
+	Harness.Shutdown();
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextureAndBack)

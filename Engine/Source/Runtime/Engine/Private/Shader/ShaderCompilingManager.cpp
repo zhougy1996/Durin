@@ -2,7 +2,7 @@
 #include "Materials/MaterialCompilation.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"
-#include "Materials/MaterialPreparedProgram.h"
+#include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "Templates/AtomicSharedPtr.h"

@@ -166,8 +166,7 @@ namespace Durin
 		if (const auto Validation = ValidateMaterialStaticProperties(StaticProperties); !Validation)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
 		if (Context.bCooked)
-			return CookedProgramData.GetMetadata().LogicalSize != 0 ? std::expected<void, FObjectValidationError>{}
-				: RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
+			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material editor data is missing or wrongly owned.");

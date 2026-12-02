@@ -55,13 +55,14 @@ namespace Durin::RendererPrivate
         const FRenderResourceGeneration& Generation) -> std::expected<bool, std::string>
     {
         CheckRenderingThread();
-        if (!Params.CompiledProgram || !Params.CompiledProgram->ShaderMap
-            || Params.CompiledProgram->FeatureLevel != Params.FeatureLevel || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
+        const auto& Program = Params.GetCompiledProgram();
+        if (!Program || !Program->ShaderMap
+            || Program->FeatureLevel != Params.FeatureLevel || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
             return std::unexpected(std::string("Mesh PSO preparation requires a matching accepted program."));
-        if (!State || State->Identity != Params.Material.ShaderMap || State->Program != Params.CompiledProgram
+        if (!State || State->Identity != Params.Material.ShaderMap || State->Program != Program
             || State->VertexFactoryData != Params.VertexFactoryData || State->Generation != Generation) {
             State = std::make_unique<FState>();
-            State->Identity = Params.Material.ShaderMap; State->Program = Params.CompiledProgram;
+            State->Identity = Params.Material.ShaderMap; State->Program = Program;
             State->VertexFactoryData = Params.VertexFactoryData; State->Generation = Generation;
         }
         auto& S = *State;
@@ -83,7 +84,7 @@ namespace Durin::RendererPrivate
         FPreparedShaderMapScope Prepared;
         const auto& P = Params.PrecachePSOParams;
         const FMeshPassProcessorBatch Batch{Params.Material, *Factory, {}, P.Topology, P.Participation};
-        const auto Completion = Processor.PrepareShaders(Batch, Params.CompiledProgram.get(), {}, S.Shaders);
+        const auto Completion = Processor.PrepareShaders(Batch, Program.get(), {}, S.Shaders);
         if (Completion.Status == ERenderResourceAvailability::Pending) return false;
         if (!Completion) return std::unexpected(Completion.Error.empty() ? std::string("Mesh shader preparation was canceled.") : std::string(Completion.Error));
         const auto Elements = Params.VertexFactoryData.GetVertexElements();
@@ -101,7 +102,7 @@ namespace Durin::RendererPrivate
     {
         CheckRenderingThread();
         if (!Params.PreparationConfig.Version || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel
-            || !Params.CompiledProgram || Params.CompiledProgram->FeatureLevel != Params.FeatureLevel)
+            || !Params.GetCompiledProgram() || Params.GetCompiledProgram()->FeatureLevel != Params.FeatureLevel)
             return std::unexpected(std::string("Material PSO collection requires a matching Renderer snapshot and accepted program."));
         if (!Collection.Resources) {
             auto Resources = std::make_shared<FMaterialPSOCollectionSession>();
@@ -128,7 +129,7 @@ namespace Durin::RendererPrivate
                 if (*Ready == EPSOCollectorPreparation::Pending) { Complete = false; continue; }
                 if (*Ready == EPSOCollectorPreparation::Ready) {
                     FPSOPrecacheDataArray Initializers;
-                    Entry.Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.CompiledProgram, Resources->Properties,
+                    Entry.Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.GetCompiledProgram(), Resources->Properties,
                         Params.VertexFactoryData, Params.PrecachePSOParams, Initializers);
                     for (auto& Data : Initializers) {
                         Data.PSOCollectorIndex = Entry.Collector->PSOCollectorIndex;

@@ -8,7 +8,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialPreparationQueue.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
@@ -194,7 +194,7 @@ namespace Durin
 		const auto Owners = QueryLoadedMaterialHandles(
 			EMaterialLoadedQueryOperation::Dependents,
 			[&](const DMaterialInterface* Material) {
-				const auto Program = Material->CompilationState.SelectedResource->CompiledProgram;
+				const auto Program = Material->CompilationState.SelectedResource->GetCompiledProgram();
 				return Program && std::ranges::contains(Program->ActiveCollections,
 					Collection.GetCollectionId(),
 					&FMaterialParameterCollectionLayout::CollectionId);
@@ -388,7 +388,7 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment;
 		auto EnvironmentError = RequestedEnvironment
 			? std::expected<void, std::string>{}
-			: BuildMaterialCompilerEnvironment(Environment, *this, {Resource->Configuration.Quality, Resource->Configuration.FeatureLevel}, {}, Selection);
+			: BuildMaterialCompilerEnvironment(Environment, *this, Resource->Configuration, Selection);
 		if (RequestedEnvironment) Environment = std::move(*RequestedEnvironment);
 		if (SelectResource && EnvironmentError)
 		{
@@ -433,13 +433,12 @@ namespace Durin
 			bRequested = false;
 			CacheInfo = {.bRetainedHit = true};
 			Snapshot = FindCapturedMaterialInput(Owner, Id);
-			const auto& Translation = Resident->DebugData->Translation;
-			AcceptedInputIdentity = Translation.Input;
-			AcceptedGraphInput = Snapshot && Snapshot->Encoded->Identity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
+			AcceptedInputIdentity = Resident->DebugData->InputIdentity;
+			AcceptedGraphInput = Snapshot && Snapshot->InputIdentity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
 			CachedCompilerInput = Snapshot;
 			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
 			FShaderCompilingManager::Get().RecordResidentHit();
-			return InstallShaderMap(Owner, std::move(Resident), Environment, std::nullopt, Owner.GetStaticProperties(), true, Context);
+			return InstallShaderMap(Owner, std::move(Resident), Environment, {}, Owner.GetStaticProperties(), true, std::nullopt, Context);
 		}
 		Snapshot = FindCapturedMaterialInput(Owner, Id);
 		const auto& Saved = Resource->AcceptedGraphInput;
@@ -478,10 +477,9 @@ namespace Durin
 		Resource->CachedCompilerInput = Snapshot;
 #endif
 		auto Request = std::make_shared<FMaterialCompileRequest>(Resource, Snapshot->Input, std::move(Selection));
-		Request->EncodedInput = Snapshot->Encoded;
 		Request->bFromMaterialGraph = true;
 		Request->ShaderMapId = Id;
-		Request->InputIdentity = Snapshot->Encoded->Identity;
+		Request->InputIdentity = Snapshot->InputIdentity;
 		return Private::FMaterialCompilationLifecycle::SubmitRequest(Owner, std::move(Request), Context);
 	}
 
@@ -511,7 +509,7 @@ namespace Durin
 		if (FeatureLevel > (Capabilities ? Capabilities->FeatureLevel : ERHIFeatureLevel::SM5)) return false;
 		FMaterialCompilerEnvironment Environment;
 		FMaterialShaderSelection Selection;
-		if (!BuildMaterialCompilerEnvironment(Environment, *this, {Quality, FeatureLevel}, {}, Selection)) return false;
+		if (!BuildMaterialCompilerEnvironment(Environment, *this, {FeatureLevel, Quality}, Selection)) return false;
 		return RequestProgramCompile(nullptr, std::move(Environment), {}, std::move(Selection));
 	}
 
@@ -658,8 +656,7 @@ namespace Durin
 		CheckMaterialQueryThread();
 		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->IsComplete();
 		return CompilationState.SelectedResource->CompiledProgram
-			&& (GetAssetRuntimeConfiguration().RequiresCookedPayload()
-				|| GetMaterialCompileStatus().IsCurrent());
+			&& GetMaterialCompileStatus().IsCurrent();
 	}
 
 	auto DMaterialInterface::GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void
@@ -678,29 +675,6 @@ namespace Durin
 			auto* Texture = Resolved.Value.GetTexture().Texture.Get();
 			if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
 		}
-	}
-
-	auto DMaterialInterface::AdoptParentRuntimeProgram() -> bool
-	{
-		auto* Parent = GetParent();
-		const auto Program = Parent ? Parent->GetAcceptedCompiledProgram() : nullptr;
-		if (!Program || CanonicalizeMaterialShaderProperties(GetStaticProperties())
-			!= CanonicalizeMaterialShaderProperties(Parent->GetMaterialResourceProperties())) return false;
-		const auto Resource = GetCompilationResource(Program->FeatureLevel, Program->Quality, true);
-		CompilationState.SelectedResource = Resource;
-		FShaderCompilingManager::Get().CancelCompilation(Resource);
-		Resource->CookedPreparation.reset();
-		Resource->ClearAcceptedProgram();
-		Resource->CompiledProgram = Program;
-		Resource->AcceptedProperties = GetStaticProperties();
-		Resource->Outcome = EMaterialCompileState::Ready;
-		Resource->CompiledRevision = CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
-		Resource->CompiledDependencyRevision = Parent->CompilationState.SelectedResource->CompiledDependencyRevision;
-		Resource->Material = FWeakObjectPtr(this);
-		Resource->RequestedInput = CaptureCompilationInputStamp(*Resource);
-		Resource->RequestedInput.ShaderRevision = Resource->CompiledDependencyRevision;
-		CompilationState.EditCompileDeadline.reset();
-		return true;
 	}
 
 	auto DMaterialInterface::IsDependent(const DMaterialInterface* TestDependency) const -> bool
@@ -735,7 +709,6 @@ namespace Durin
 	{
 		PSOPrecacheOwner.Invalidate();
 		ReleaseCompilationResources();
-		CompilationState.SelectedResource->CookedPreparation.reset();
 		Private::GetMaterialPreparationQueue().Remove(FWeakObjectPtr(this));
 		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);

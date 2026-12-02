@@ -1,5 +1,5 @@
 #include "Materials/MaterialBindingSchema.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderParameterMetadataBuilder.h"
@@ -92,12 +92,9 @@ namespace Durin
         return CanonicalizeShaderParameterSchema(std::move(Schema));
     }
 
-    auto DescribeMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
+    static auto DescribeCanonicalMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
-        const auto Canonical = CanonicalizeShaderParameterSchema(Schema);
-        if (!Canonical || Canonical->Identity != Schema.Identity || Canonical->Fields != Schema.Fields)
-            return std::unexpected("Material parameter schema identity is invalid");
         if (Reflection.ResourceBindings.size() > 256 || !Reflection.PushConstantRanges.empty())
             return std::unexpected("Unsupported material parameter layout");
         std::vector<FMaterialShaderBinding> Result;
@@ -121,6 +118,15 @@ namespace Durin
         return Result;
     }
 
+    auto DescribeMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
+        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
+    {
+        const auto Canonical = CanonicalizeShaderParameterSchema(Schema);
+        if (!Canonical || Canonical->Identity != Schema.Identity || Canonical->Fields != Schema.Fields)
+            return std::unexpected("Material parameter schema identity is invalid");
+        return DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
+    }
+
     auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, std::string_view ShaderType,
         EShaderFrequency Frequency, const FMaterialRenderLayout& Layout,
         std::span<const FMaterialParameterCollectionLayout> Collections)
@@ -140,7 +146,7 @@ namespace Durin
         if ((Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment)
             || std::ranges::any_of(Reflection.ResourceBindings, [&](const auto& B) { return B.StageFlags != Stage; }))
             return std::unexpected("Material parameter stage is incompatible");
-        auto Result = DescribeMaterialShaderBindings(Reflection, Schema);
+        auto Result = DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
         if (!Result) return Result;
         for (auto& B : *Result)
         {
@@ -156,7 +162,8 @@ namespace Durin
     auto GetMaterialParameterMapIdentity(const FMaterialShaderEntryRequest& Entry, const FShaderCode& Code) -> FXxHash128
     {
         FXxHash128Builder Hash;
-        const auto Product = Entry.Mesh ? GetMaterialShaderIdentityHash(*Entry.Mesh) : GetMaterialShaderIdentityHash(Entry.Shader);
+        const auto Product = Entry.Mesh ? GetMaterialShaderIdentityHash(FMeshMaterialShaderPermutationIdentity{
+            Entry.Shader, Entry.Mesh->VertexFactoryType, Entry.Mesh->MeshPassKey, Entry.Mesh->MeshPermutationId}) : GetMaterialShaderIdentityHash(Entry.Shader);
         Hash.UpdateValue(Product.HashLow); Hash.UpdateValue(Product.HashHigh);
         Hash.UpdateValue(Entry.ParameterSchemaIdentity.HashLow); Hash.UpdateValue(Entry.ParameterSchemaIdentity.HashHigh);
         Hash.UpdateValue(Code.CodeHash.HashLow); Hash.UpdateValue(Code.CodeHash.HashHigh);

@@ -22,7 +22,6 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "FunctionPortTestFixture.h"
 #include "ExplicitMaterialProgramTestFixture.h"
-#include "MaterialCookedProgramTestSupport.h"
 #include "MaterialResultFanoutTestSupport.h"
 #include "Threading/Task.h"
 #include "MaterialTestSupport.h"
@@ -33,7 +32,8 @@
 #include "Materials/MaterialPreparationQueue.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialFunction.h"
 #include "Modules/ModuleManager.h"
 #include "Threading/ThreadEvent.h"
@@ -438,7 +438,6 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 	auto Warm = Compile();
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm->ShaderMap, Initial->ShaderMap);
-	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Hits, Before.Hits);
 	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().Producers, Before.Producers);
 
 	UseAlternateShaderMacro = true;
@@ -1486,227 +1485,6 @@ TEST(FMaterialCompileLifecycleTests,
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialCompileLifecycleTests,
-	CookedProgramRoundTripIsDeterministicBoundedAndTargetQualified)
-{
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
-	InitializeDObjectSystem();
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	auto* Material = Durin::NewObject<Durin::DMaterial>();
-	auto Validation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material);
-	ASSERT_TRUE(Validation);
-	ASSERT_TRUE(WaitForMaterialCompile(*Material));
-	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-
-	Durin::FByteBuffer FirstBytes;
-	Durin::FByteBuffer SecondBytes;
-	std::expected<void, std::string> Error;
-	ASSERT_TRUE((Error = Durin::Testing::EncodeMaterialCookedProgramFamilyForTest(
-		*Material->GetAcceptedCompiledProgram(), Material->GetStaticProperties(),
-		Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game, FirstBytes))) << Error.error();
-	ASSERT_TRUE((Error = Durin::Testing::EncodeMaterialCookedProgramFamilyForTest(
-		*Material->GetAcceptedCompiledProgram(), Material->GetStaticProperties(),
-		Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game, SecondBytes))) << Error.error();
-	EXPECT_EQ(FirstBytes, SecondBytes);
-	EXPECT_LE(FirstBytes.size(), Durin::MaterialCookedProgramMaxPayloadBytes);
-
-	Durin::FMaterialStaticProperties DecodedProperties;
-	std::shared_ptr<const Durin::FMaterialProgram> DecodedProgram;
-	ASSERT_TRUE((Error = Durin::Testing::DecodeMaterialCookedProgramFamilyForTest(
-		FirstBytes, Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game,
-		*Material->GetAcceptedCompiledProgram(), DecodedProperties,
-		DecodedProgram))) << Error.error();
-	ASSERT_TRUE(DecodedProgram);
-	EXPECT_EQ(DecodedProgram->GetShaderMap().ShaderMapId,
-		Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId);
-	EXPECT_EQ(DecodedProperties, Material->GetStaticProperties());
-	EXPECT_EQ(DecodedProgram->GetShaderMap().ActiveParameters,
-		Material->GetAcceptedCompiledProgram()->GetShaderMap().ActiveParameters);
-	EXPECT_EQ(DecodedProgram->GetShaderMap().ActiveParameters.size(), 36u);
-	std::vector<Durin::FMaterialProgram> FamilyPrograms;
-	for (const auto Quality : {Durin::EMaterialQualityLevel::Low,
-		Durin::EMaterialQualityLevel::High})
-		for (const auto Feature : {Durin::ERHIFeatureLevel::ES3_1,
-			Durin::ERHIFeatureLevel::SM5, Durin::ERHIFeatureLevel::SM6})
-		{
-			auto Variant = *Material->GetAcceptedCompiledProgram();
-			Variant.Quality = Quality;
-			Variant.FeatureLevel = Feature;
-			FamilyPrograms.push_back(std::move(Variant));
-		}
-	std::vector<const Durin::FMaterialProgram*> FamilyPointers;
-	for (const auto& Program : FamilyPrograms) FamilyPointers.push_back(&Program);
-	Durin::FByteBuffer FamilyBytes;
-	ASSERT_TRUE((Error = Durin::EncodeMaterialCookedProgramFamily(FamilyPointers,
-		Material->GetStaticProperties(), Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game, FamilyBytes)))
-		<< Error.error();
-	EXPECT_LT(FamilyBytes.size(), FirstBytes.size() * 2);
-	ASSERT_TRUE((Error = Durin::DecodeMaterialCookedProgramFamily(FamilyBytes,
-		Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game,
-		Durin::EMaterialQualityLevel::Low, Durin::ERHIFeatureLevel::SM6, {},
-		DecodedProperties, DecodedProgram))) << Error.error();
-	EXPECT_EQ(DecodedProgram->Quality, Durin::EMaterialQualityLevel::Low);
-	EXPECT_EQ(DecodedProgram->FeatureLevel, Durin::ERHIFeatureLevel::SM6);
-	const std::array MissingStatic{
-		Durin::FMaterialCompilerEnvironment::FStaticBoolValue{
-			Durin::FGuid::NewGuid(), true}};
-	EXPECT_FALSE((Error = Durin::DecodeMaterialCookedProgramFamily(FamilyBytes,
-		Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game,
-		Durin::EMaterialQualityLevel::Low, Durin::ERHIFeatureLevel::SM6,
-		MissingStatic, DecodedProperties, DecodedProgram)));
-	ASSERT_EQ(DecodedProgram->GetShaderMap().CompiledShaders.size(),
-		Material->GetAcceptedCompiledProgram()->GetShaderMap().CompiledShaders.size());
-	for (size_t Index = 0; Index < DecodedProgram->GetShaderMap().CompiledShaders.size(); ++Index)
-	{
-		const Durin::FShaderCode& Decoded =
-			DecodedProgram->GetShaderMap().CompiledShaders[Index];
-		const Durin::FShaderCode& Source =
-			Material->GetAcceptedCompiledProgram()->GetShaderMap().CompiledShaders[Index];
-		EXPECT_EQ(Decoded.Frequency, Source.Frequency);
-		EXPECT_EQ(Decoded.SourceEntryPoint, Source.SourceEntryPoint);
-		EXPECT_EQ(Decoded.BinaryEntryPoint, Source.BinaryEntryPoint);
-		EXPECT_EQ(Decoded.CodeHash, Source.CodeHash);
-		ASSERT_TRUE(!Decoded.Code.IsEmpty());
-		ASSERT_TRUE(!Source.Code.IsEmpty());
-		EXPECT_TRUE(std::ranges::equal(Decoded.Code.GetBytes(), Source.Code.GetBytes()));
-	}
-	EXPECT_TRUE(DecodedProgram->GetDebugData().IR.Nodes.empty());
-	EXPECT_TRUE(DecodedProgram->GetDebugData().GeneratedSource.empty());
-	ASSERT_FALSE(DecodedProgram->GetShaderMap().ActiveParameters.empty());
-	for (int Corruption = 0; Corruption < 3; ++Corruption)
-	{
-		auto Invalid = *DecodedProgram;
-		auto InvalidArtifact = std::make_shared<Durin::FMaterialShaderMap>(DecodedProgram->GetShaderMap());
-		Invalid.ShaderMap = InvalidArtifact;
-		if (Corruption == 0) InvalidArtifact->ActiveParameters.push_back(InvalidArtifact->ActiveParameters.front());
-		if (Corruption == 1) InvalidArtifact->ActiveParameters.front().Id = {};
-		if (Corruption == 2) InvalidArtifact->ActiveParameters.front().Type =
-			static_cast<Durin::EMaterialParameterType>(255);
-		Durin::FByteBuffer InvalidBytes;
-		EXPECT_FALSE((Error = Durin::Testing::EncodeMaterialCookedProgramFamilyForTest(Invalid, DecodedProperties,
-			Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game,
-			InvalidBytes)));
-	}
-
-	EXPECT_FALSE((Error = Durin::Testing::DecodeMaterialCookedProgramFamilyForTest(
-		FirstBytes, Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::EditorValidation,
-		*Material->GetAcceptedCompiledProgram(), DecodedProperties, DecodedProgram)));
-	Durin::FMaterialProgram WrongEnvironment =
-		*Material->GetAcceptedCompiledProgram();
-	Durin::FByteBuffer WrongEnvironmentBytes;
-	auto WrongMap = std::make_shared<Durin::FMaterialShaderMap>(WrongEnvironment.GetShaderMap());
-	WrongMap->Target = "wrong-target";
-	for (auto& Entry : WrongMap->Entries) { Entry.Shader.Target = WrongMap->Target; if (Entry.Mesh) Entry.Mesh->Material = Entry.Shader; }
-	WrongEnvironment.ShaderMap = WrongMap;
-	EXPECT_FALSE((Error = Durin::Testing::EncodeMaterialCookedProgramFamilyForTest(
-		WrongEnvironment, Material->GetStaticProperties(),
-		Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game,
-		WrongEnvironmentBytes)));
-	EXPECT_TRUE(WrongEnvironmentBytes.empty());
-	Durin::FByteBuffer OldSchemaBytes = FirstBytes;
-	ASSERT_TRUE(Durin::Testing::SetMaterialCookedProgramFamilyVersionForTest(
-		OldSchemaBytes, 2));
-	EXPECT_FALSE((Error = Durin::Testing::DecodeMaterialCookedProgramFamilyForTest(
-		OldSchemaBytes, Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game,
-		*Material->GetAcceptedCompiledProgram(), DecodedProperties, DecodedProgram)));
-	Durin::FByteBuffer TrailingBytes = FirstBytes;
-	TrailingBytes.push_back(std::byte{0});
-	EXPECT_FALSE((Error = Durin::Testing::DecodeMaterialCookedProgramFamilyForTest(
-		TrailingBytes, Durin::ECookTargetPlatform::Win64,
-		Durin::ECookTargetProfile::Game,
-		*Material->GetAcceptedCompiledProgram(), DecodedProperties, DecodedProgram)));
-
-	Durin::MarkAsGarbage(Material);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialCompileLifecycleTests, MetalCookedProgramPreservesStageBindingMaps)
-{
-	InitializeDObjectSystem();
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	auto* Material = Durin::NewObject<Durin::DMaterial>();
-	ASSERT_TRUE(Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material));
-	ASSERT_TRUE(WaitForMaterialCompile(*Material));
-	ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-	auto Program = *Material->GetAcceptedCompiledProgram();
-	auto Artifact = std::make_shared<Durin::FMaterialShaderMap>(Program.GetShaderMap());
-	Program.ShaderMap = Artifact;
-	Artifact->Target = "metal-msl-2.0";
-	for (auto& Shader : Artifact->CompiledShaders)
-	{
-		Shader.Target = Durin::MetalShaderTarget;
-		Shader.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
-		Shader.BinaryEntryPoint = "main";
-		const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nfragment float4 main() { return float4(1); }\n";
-		Durin::FByteBuffer Bytes;
-		for (char Character : Source) Bytes.push_back(std::byte(Character));
-		Shader.Code = Durin::FSharedByteBuffer::Take(std::move(Bytes));
-		Shader.CodeHash = Durin::FXxHash128::HashBuffer(Shader.Code);
-		const auto Map = Durin::ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Durin::ShaderFormat::BuildLogicalBindings(Shader.Reflection), !Shader.Reflection.PushConstantRanges.empty());
-		ASSERT_TRUE(Map);
-		Shader.PlatformData = Durin::ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
-			{std::move(Map->Bindings), Map->PushConstantBufferSlot, Map->Identity}).value();
-	}
-	const std::array Programs{&Program};
-	Durin::FByteBuffer Bytes;
-	EXPECT_FALSE(Durin::EncodeMaterialCookedProgramFamily(Programs,
-		Material->GetStaticProperties(), Durin::ECookTargetPlatform::MacOS,
-		Durin::ECookTargetProfile::Game, Bytes));
-	Artifact->Target = "metal-library-1";
-	for (auto& Entry : Artifact->Entries) { Entry.Shader.Target = Artifact->Target; if (Entry.Mesh) Entry.Mesh->Material = Entry.Shader; }
-	for (auto& Shader : Artifact->CompiledShaders)
-	{
-		Shader.Target = Durin::MetalLibraryShaderTarget;
-		Shader.CodeFormat = Durin::EShaderCodeFormat::MetalLibrary;
-		// CPU codec admission checks the library header; native loading is separate.
-		Durin::FByteBuffer Library(88);
-		Library[0] = std::byte{'M'}; Library[1] = std::byte{'T'};
-		Library[2] = std::byte{'L'}; Library[3] = std::byte{'B'};
-		Library[16] = std::byte{88};
-		Shader.Code = Durin::FSharedByteBuffer::Take(std::move(Library));
-		Shader.CodeHash = Durin::FXxHash128::HashBuffer(Shader.Code);
-	}
-	for (size_t Index = 0; Index < Artifact->Entries.size(); ++Index)
-		Artifact->Entries[Index].ParameterMapIdentity = Durin::GetMaterialParameterMapIdentity(
-			Artifact->Entries[Index], Artifact->CompiledShaders[Index]);
-	auto Result = Durin::EncodeMaterialCookedProgramFamily(Programs,
-		Material->GetStaticProperties(), Durin::ECookTargetPlatform::MacOS,
-		Durin::ECookTargetProfile::Game, Bytes);
-	ASSERT_TRUE(Result) << Result.error();
-	Durin::FMaterialStaticProperties Properties;
-	std::shared_ptr<const Durin::FMaterialProgram> Decoded;
-	Result = Durin::DecodeMaterialCookedProgramFamily(Bytes,
-		Durin::ECookTargetPlatform::MacOS, Durin::ECookTargetProfile::Game,
-		Program.Quality, Program.FeatureLevel, {}, Properties, Decoded);
-	ASSERT_TRUE(Result) << Result.error();
-	ASSERT_TRUE(Decoded);
-	for (size_t Index = 0; Index < Artifact->CompiledShaders.size(); ++Index)
-	{
-		EXPECT_EQ(Decoded->GetShaderMap().CompiledShaders[Index].Target, Durin::MetalLibraryShaderTarget);
-		EXPECT_EQ(Durin::ShaderFormat::DecodeMetalMetadata(Decoded->GetShaderMap().CompiledShaders[Index].Frequency, Decoded->GetShaderMap().CompiledShaders[Index].PlatformData.GetBytes())->Bindings,
-			Durin::ShaderFormat::DecodeMetalMetadata(Artifact->CompiledShaders[Index].Frequency, Artifact->CompiledShaders[Index].PlatformData.GetBytes())->Bindings);
-		EXPECT_EQ(Durin::ShaderFormat::DecodeMetalMetadata(Decoded->GetShaderMap().CompiledShaders[Index].Frequency, Decoded->GetShaderMap().CompiledShaders[Index].PlatformData.GetBytes())->Identity,
-			Durin::ShaderFormat::DecodeMetalMetadata(Artifact->CompiledShaders[Index].Frequency, Artifact->CompiledShaders[Index].PlatformData.GetBytes())->Identity);
-	}
-	EXPECT_FALSE(Durin::DecodeMaterialCookedProgramFamily(Bytes,
-		Durin::ECookTargetPlatform::Win64, Durin::ECookTargetProfile::Game,
-		Program.Quality, Program.FeatureLevel, {}, Properties, Decoded));
-	auto CorruptedMetadata = Durin::FByteBuffer(Artifact->CompiledShaders.front().PlatformData.begin(), Artifact->CompiledShaders.front().PlatformData.end());
-	CorruptedMetadata.back() ^= std::byte{1};
-	Artifact->CompiledShaders.front().PlatformData = Durin::FSharedByteBuffer::Take(std::move(CorruptedMetadata));
-	EXPECT_FALSE(Durin::EncodeMaterialCookedProgramFamily(Programs,
-		Material->GetStaticProperties(), Durin::ECookTargetPlatform::MacOS,
-		Durin::ECookTargetProfile::Game, Bytes));
-	Durin::MarkAsGarbage(Material);
-}
-
 TEST_F(FMaterialAsyncCompileTests, StoppingAdmissionDrainsAcceptedMaterialWithoutCountingItsStagesTwice)
 {
 	using namespace Durin;
@@ -1799,7 +1577,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	const auto Resource = Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1);
-	ASSERT_TRUE(Resource.HasValidGameThreadShaderMap()) << Material->GetMaterialCookDiagnostic(ERHIFeatureLevel::ES3_1);
+	ASSERT_TRUE(Resource.HasValidGameThreadShaderMap()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
 	EXPECT_EQ(Resource.CompiledProgram->FeatureLevel, ERHIFeatureLevel::ES3_1);
 	EXPECT_EQ(Material->GetAcceptedCompiledProgram(), Default);
 	EXPECT_NE(Resource.CompiledProgram->GetShaderMap().ShaderMapId, Default->GetShaderMap().ShaderMapId);
@@ -1814,6 +1592,14 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	EXPECT_EQ(DynamicLow.CompiledProgram, Resource.CompiledProgram);
 	EXPECT_FLOAT_EQ(DynamicLow.Parameters.front().Value.GetScalar(), 0.75f);
 	EXPECT_EQ(Durin::Testing::CaptureMaterialTestState(*Dynamic, ERHIFeatureLevel::SM5).CompiledProgram, Default);
+	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::SM6, EMaterialShaderPrecompileMode::Synchronous);
+	EXPECT_EQ(Material->GetMaterialCompileStatus(ERHIFeatureLevel::SM6).State, EMaterialCompileState::Failed);
+	const auto UnsupportedTier = Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6);
+	ASSERT_EQ(UnsupportedTier.size(), 1u);
+	EXPECT_EQ(UnsupportedTier.front().Message, "Material feature level exceeds RHI capability.");
+	EXPECT_EQ(Dynamic->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6).data(), UnsupportedTier.data());
+	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1).empty());
+	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
 	MarkAsGarbage(Dynamic);
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1).CompiledProgram, Resource.CompiledProgram);
@@ -1824,9 +1610,9 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	ASSERT_TRUE(Material->SetScalarParameterValue("LowTierValue", 0.625f));
 	const auto* LowResource = Material->GetMaterialResource(ERHIFeatureLevel::ES3_1);
 	ASSERT_NE(LowResource, nullptr);
-	ASSERT_TRUE(LowResource->CompiledProgram);
-	ASSERT_EQ(LowResource->CompiledProgram->DefaultParameters.GetParameterCount(), 1u);
-	EXPECT_FLOAT_EQ(LowResource->CompiledProgram->DefaultParameters.GetFields().front().Value.GetScalar(), 0.625f);
+	ASSERT_TRUE(LowResource->GetCompiledProgram());
+	ASSERT_EQ(LowResource->GetCompiledProgram()->DefaultParameters.GetParameterCount(), 1u);
+	EXPECT_FLOAT_EQ(LowResource->GetCompiledProgram()->DefaultParameters.GetFields().front().Value.GetScalar(), 0.625f);
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {High};
 	const std::array<DMaterialExpression*, 1> RemainingExpressions{High};
 	ASSERT_TRUE(Material->SetMaterialExpressions(RemainingExpressions, Outputs));
@@ -1844,7 +1630,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelPreparationRejectsStaleAuthoredRe
 	ASSERT_TRUE(EditRoughnessDefault(*Material, 0.03125f));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto Selected = Durin::Testing::CaptureMaterialTestState(*Material, ERHIFeatureLevel::ES3_1);
-	ASSERT_TRUE(Selected.HasValidGameThreadShaderMap()) << Material->GetMaterialCookDiagnostic(ERHIFeatureLevel::ES3_1);
+	ASSERT_TRUE(Selected.HasValidGameThreadShaderMap()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 	Environment.FeatureLevel = ERHIFeatureLevel::ES3_1;

@@ -1207,7 +1207,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	EXPECT_TRUE(Individual.Snapshot->Input.Sources.empty());
 	const auto IndividualCompiled = MIR::Normalize(Individual.Snapshot->Input);
 	ASSERT_TRUE(IndividualCompiled);
-	EXPECT_EQ(IndividualCompiled.Identity, Expected.Identity);
+	EXPECT_EQ(IndividualCompiled.MaterialIdentity, Expected.MaterialIdentity);
 	LoadedCall->Function = SavedFunction.Get();
 	ASSERT_TRUE(Material->SetMaterialConfiguration({}));
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
@@ -1240,7 +1240,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	EXPECT_EQ(Restored.Snapshot->FunctionOwners.size(), 1u);
 	const auto Compiled = MIR::Normalize(Restored.Snapshot->Input);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Compiled.Identity, Original.Identity);
+	EXPECT_EQ(Compiled.MaterialIdentity, Original.MaterialIdentity);
 	SavedFunction.Reset();
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
@@ -1398,7 +1398,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 	Configurations[2].Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	Configurations[3].Domain=EMaterialDomain::PostProcess;
 	Configurations[3].Properties.ShadingModel=EMaterialShadingModel::Unlit;
-	std::vector<FMaterialShaderMapId> Identities;
+	std::vector<FXxHash128> Identities;
 	std::string Evidence="variant,domain,model,identity,entries,value_compile_requests\n";
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{
@@ -1417,7 +1417,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 			EXPECT_TRUE(Changes.back().Has(EMaterialGraphChange::RootInputs));
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->GetDomain(),Previous.Domain); EXPECT_EQ(Material->GetStaticProperties(),Previous.Properties);
 			ASSERT_TRUE(Material->CompileEdits()); ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-			EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId,Identities.back());
+			EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity,Identities.back());
 			ASSERT_TRUE(Transactions->Redo());
 		}
 		Material->GetGraphChanges().Unsubscribe(Subscription);
@@ -1432,7 +1432,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,Revision); EXPECT_EQ(CaptureExpressions(*Material),Before);
 		ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics());
 		const auto Program=Material->GetAcceptedCompiledProgram(); ASSERT_TRUE(Program);
-		EXPECT_FALSE(std::ranges::contains(Identities,Program->GetShaderMap().ShaderMapId)); Identities.push_back(Program->GetShaderMap().ShaderMapId);
+		EXPECT_FALSE(std::ranges::contains(Identities,Program->GetShaderMap().MaterialIdentity)); Identities.push_back(Program->GetShaderMap().MaterialIdentity);
 		EXPECT_EQ(Program->GetShaderMap().Domain,Configurations[Index].Domain);
 		const auto OriginalDebug=Material->GetMaterialCompileDebugInfo();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
@@ -1507,7 +1507,7 @@ TEST(FMaterialGraphPersistenceTests, Stage4ConfigurationsUndoRedoValueUpdatesAnd
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId,ImmediateRequests+1);
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,ImmediateRevision+1);
 	EXPECT_EQ(Notifications,1u); Material->GetGraphChanges().Unsubscribe(Subscription);
-	ASSERT_TRUE(Material->GetAcceptedCompiledProgram()); EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId,Identities.front());
+	ASSERT_TRUE(Material->GetAcceptedCompiledProgram()); EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity,Identities.front());
 	if (const auto* Directory=std::getenv("DURIN_MATERIAL_STAGE4_CLOSURE_EVIDENCE_DIR")) ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Evidence)),std::filesystem::path(Directory)/"history-contracts.csv"));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);

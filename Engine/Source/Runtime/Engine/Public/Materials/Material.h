@@ -150,9 +150,8 @@ namespace Durin
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
-		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
+
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
-		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 	public:
 		ENGINE_API auto PostEditChangeProperty(
@@ -186,7 +185,7 @@ namespace Durin
 		DPROPERTY(Edit)
 		FMaterialStaticProperties StaticProperties;
 
-		// Read-only projection of graph owners, or generated metadata loaded from Cook.
+		// Read-only projection of graph owners.
 		// Resources are retained by explicit reference collection.
 		std::vector<FMaterialParameterDefinition> ParameterSchema;
 

@@ -1617,9 +1617,9 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 	{
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
 		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
-		ASSERT_TRUE(Resource && Resource->CompiledProgram);
+		ASSERT_TRUE(Resource && Resource->GetCompiledProgram());
 		Ids[Index] = Resource->BuildShaderMapId();
-		EXPECT_EQ(Ids[Index], Resource->CompiledProgram->GetShaderMap().ShaderMapId);
+		EXPECT_EQ(Ids[Index], Resource->GetCompiledProgram()->GetShaderMap().ShaderMapId);
 		EXPECT_EQ(Before, Material->GetCachedExpressionData());
 	}
 	EXPECT_NE(Ids[0], Ids[1]);
@@ -1637,8 +1637,8 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 		EXPECT_TRUE(NewId.IsValid());
 		EXPECT_NE(NewId, Ids[Index]);
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
-		ASSERT_TRUE(Resource->CompiledProgram);
-		EXPECT_EQ(NewId, Resource->CompiledProgram->GetShaderMap().ShaderMapId);
+		ASSERT_TRUE(Resource->GetCompiledProgram());
+		EXPECT_EQ(NewId, Resource->GetCompiledProgram()->GetShaderMap().ShaderMapId);
 		EXPECT_EQ(After, Material->GetCachedExpressionData());
 	}
 }
@@ -1668,7 +1668,8 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_TRUE(Accepted);
 	const auto SecondAccepted = Second->GetAcceptedCompiledProgram();
 	ASSERT_TRUE(SecondAccepted);
-	EXPECT_EQ(SecondAccepted->ShaderMap, Accepted->ShaderMap);
+	EXPECT_NE(SecondAccepted->ShaderMap, Accepted->ShaderMap);
+	EXPECT_EQ(SecondAccepted->GetShaderMap().MaterialIdentity, Accepted->GetShaderMap().MaterialIdentity);
 	const auto ChildAccepted = Child->GetAcceptedCompiledProgram();
 	ASSERT_TRUE(ChildAccepted);
 	EXPECT_EQ(ChildAccepted->ShaderMap, Accepted->ShaderMap);
@@ -1700,7 +1701,8 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	ASSERT_TRUE(Second->CompileEdits());
 	EXPECT_NE(First->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Accepted->GetShaderMap().ShaderMapId);
 	EXPECT_EQ(First->GetAcceptedCompiledProgram()->ShaderMap, Child->GetAcceptedCompiledProgram()->ShaderMap);
-	EXPECT_EQ(First->GetAcceptedCompiledProgram()->ShaderMap, Second->GetAcceptedCompiledProgram()->ShaderMap);
+	EXPECT_EQ(First->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity,
+		Second->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity);
 	const auto OriginalWrapper = CaptureFunctionExpressions(*Wrapper);
 	auto BrokenWrapper = CaptureFunctionExpressions(*Wrapper);
 	for (const auto& Expression : BrokenWrapper.Expressions)
@@ -1780,7 +1782,7 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Material->GetAcceptedCompiledProgram());
 	ASSERT_TRUE(Material->CompileEdits());
-	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Accepted->GetShaderMap().ShaderMapId);
+	EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().MaterialIdentity, Accepted->GetShaderMap().MaterialIdentity);
 	EXPECT_TRUE(std::ranges::any_of(Material->GetAcceptedExpressionSources(), [&](const auto& Source) {
 		return Source.FunctionAssetPath == Leaf->GetObjectPath();
 	}));

@@ -1,5 +1,5 @@
 #include "Shader/MaterialShader.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "MaterialCompileTestSupport.h"
 #include "Templates/AtomicSharedPtr.h"
 #include "Hash/CanonicalHash.h"
@@ -736,13 +736,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			|| Result.GetShaderMap().PassContractVersion != CurrentMaterialPassContractVersion)
 			return {.Error = EMaterialLayoutError::InvalidIdentity};
 		const auto& Artifact = Result.GetShaderMap();
-		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact, Artifact.ShaderMapId, Artifact.Target, Artifact.CompiledShaders);
-		if (!OutputContract) return OutputContract;
 		const auto Expected = CompileMaterialLayout(Artifact.ActiveParameters);
 		if (!Expected) return Expected.Validation;
 		if (Expected.Layout != Artifact.Layout) return {.Error = EMaterialLayoutError::InvalidField};
 		if (Result.ActiveCollections.size() > MaterialParameterCollectionMaxPerMaterial)
 			return {.Error = EMaterialLayoutError::ResourceLimit};
+		if (!std::ranges::equal(Artifact.CollectionLayouts, Result.ActiveCollections, &FMaterialParameterCollectionLayout::HasCompatibleSchema))
+			return {.Error = EMaterialLayoutError::InvalidField};
 		FGuid PreviousCollection;
 		for (const auto& Collection : Result.ActiveCollections)
 		{
@@ -756,25 +756,18 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				return {.Error = EMaterialLayoutError::InvalidField};
 			PreviousCollection = Collection.CollectionId;
 		}
-		if (Artifact.CollectionLayouts.empty() && Result.ActiveCollections.empty())
-		{
-			// The output contract already checked reflection against this layout and empty collection set.
-			auto OrderedEntries = Artifact.RequiredEntries;
-			std::ranges::sort(OrderedEntries);
-			return ValidateMaterialStageSequence(Artifact.CompiledShaders, Artifact.Layout, {}, OrderedEntries);
-		}
-		return ValidateMaterialCompiledStages(
-			Artifact.CompiledShaders, Artifact.Layout, {}, Result.ActiveCollections, Artifact.RequiredEntries);
+		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact, Artifact.ShaderMapId, Artifact.Target, Artifact.CompiledShaders);
+		if (!OutputContract) return OutputContract;
+		auto OrderedEntries = Artifact.RequiredEntries;
+		std::ranges::sort(OrderedEntries);
+		return ValidateMaterialStageSequence(Artifact.CompiledShaders, OrderedEntries);
 	}
 
 	static auto CheckMaterialStageSequence(const auto& Stages,
-		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
 		const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult
 	{
 		const auto Rejected = FMaterialLayoutValidationResult{.Error = EMaterialLayoutError::InvalidReflection};
-		const auto Valid = ValidateCompiledMaterialLayout(Layout, Limits);
-		if (!Valid) return Valid;
 		if (OrderedEntries.empty() || Stages.size() != OrderedEntries.size()) return Rejected;
 		if (std::ranges::adjacent_find(OrderedEntries) != OrderedEntries.end()) return Rejected;
 		for (const auto& Entry : OrderedEntries) if (!FindMaterialShaderEntry(Entry)) return Rejected;
@@ -798,7 +791,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	{
 		auto Entries = RequiredEntries;
 		std::ranges::sort(Entries);
-		if (auto Sequence = CheckMaterialStageSequence(Stages, Layout, Limits, Entries); !Sequence) return Sequence;
+		if (auto Valid = ValidateCompiledMaterialLayout(Layout, Limits); !Valid) return Valid;
+		if (auto Sequence = CheckMaterialStageSequence(Stages, Entries); !Sequence) return Sequence;
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = *FindMaterialShaderEntry(Entries[Index]);
@@ -815,10 +809,9 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	{ return CheckMaterialCompiledStages(Stages, Layout, Limits, Collections, RequiredEntries); }
 
 	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages,
-		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
 		const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult
-	{ return CheckMaterialStageSequence(Stages, Layout, Limits, OrderedEntries); }
+	{ return CheckMaterialStageSequence(Stages, OrderedEntries); }
 
 	auto ValidateMaterialCompiledStages(std::span<const FMaterialCompiledShader> Stages,
 		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
@@ -826,62 +819,39 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		-> FMaterialLayoutValidationResult
 	{ return CheckMaterialCompiledStages(Stages, Layout, Limits, Collections, RequiredEntries); }
 
-	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection) -> FMaterialPreparedProgram
-	{
-		FMaterialPreparedProgram Prepared;
-		Prepared.Normalized = MIR::Normalize(Input, *Selection);
-		Prepared.Selection = std::move(Selection);
-		Prepared.StaticProperties = Input.StaticProperties;
-		Prepared.Environment = Input.Environment;
-		return Prepared;
-	}
-	auto TranslatePreparedMaterialProgram(const FMaterialPreparedProgram& Input)
-		-> FMaterialTranslatedProgram
+	auto GenerateNormalizedMaterialProgram(const MIR::FCompilerInput& Input, MIR::FNormalizationResult&& Normalized,
+		FMaterialTranslatedProgram& Result, FMaterialProgramDebugData& Debug) -> void
 	{
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::Translate);
-		FMaterialTranslatedProgram Translation;
-		Translation.StaticProperties = Input.StaticProperties;
-		Translation.ResourceLimits = Input.Environment.ResourceLimits;
-		for (const auto& Source : Input.Normalized.Sources) Translation.Sources.push_back({Source});
-		auto& Result = Translation;
+		Result.StaticProperties = Input.StaticProperties;
+		Result.ResourceLimits = Input.Environment.ResourceLimits;
+		Result.MaterialIdentity = Normalized.MaterialIdentity;
 		Result.CompilerIdentity = Input.Environment.CompilerIdentity;
 		Result.Target = Input.Environment.Target;
 		Result.PassContractVersion = Input.Environment.PassContractVersion;
-		Result.Selection = Input.Selection ? Input.Selection : ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.Normalized.IR.Domain);
 		Result.RequiredEntries = Result.Selection->Names;
 		Result.Quality = Input.Environment.Quality;
 		Result.FeatureLevel = Input.Environment.FeatureLevel;
 		Result.StaticBools = Input.Environment.StaticBools;
-		if (Input.Environment.BuilderVersion != GetMaterialBuildVersion()
-			|| Input.Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
-		{
-			Result.Diagnostics.push_back(MakeDiagnostic("Material compiler environment identity, target, pass contract, or dependency bounds are invalid."));
-			return Translation;
-		}
-		const auto& Normalized = Input.Normalized;
 		if (!Normalized)
 		{
-			Result.Diagnostics = Normalized.Diagnostics;
-			Translation.Sources.clear();
-			return Translation;
+			Result.Diagnostics = std::move(Normalized.Diagnostics);
+			return;
 		}
 		Result.Identity = Normalized.Identity;
-		Result.IR = Normalized.IR;
-		Result.ActiveParameters = Normalized.ActiveParameters;
-		Result.ActiveCollections = Normalized.ActiveCollections;
-		Result.Layout = Normalized.Layout;
-		Result.Analysis = AnalyzeMaterialEntries(Result.IR, Input.StaticProperties, Result.RequiredEntries);
-		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Result.IR, Result.Layout,
-			Result.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
-		auto Generated = GenerateMaterialProgramSlangImpl(Result.IR, Result.Layout, Result.ActiveCollections, Result.GeneratedSource,
+		Debug.IR = std::move(Normalized.IR);
+		Result.ActiveCollections = std::move(Normalized.ActiveCollections);
+		Result.Analysis = AnalyzeMaterialEntries(Debug.IR, Input.StaticProperties, Result.RequiredEntries);
+		static_cast<FMaterialCompilationOutput&>(Result) = BuildMaterialCompilationOutput(Debug.IR, Normalized.Layout,
+			Normalized.ActiveParameters, Result.ActiveCollections, Input.StaticProperties, Input.Environment, Result.Identity, Result.RequiredEntries, Result.Analysis);
+		auto Generated = GenerateMaterialProgramSlangImpl(Debug.IR, Result.Layout, Result.ActiveCollections, Debug.GeneratedSource,
 			Result.Analysis, nullptr, &Result.RequiredEntries);
 		if (!Generated)
 		{
 			Result.Diagnostics.push_back(MakeDiagnostic(Generated.error()));
-			return Translation;
+			return;
 		}
-		Translation.Status = EMaterialProgramStatus::Ok;
-		return Translation;
+		Result.Status = EMaterialProgramStatus::Ok;
 	}
 
 	static auto MakeCommonMaterialShaderRequest(const FMaterialTranslatedProgram& Translation,
@@ -917,7 +887,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		if (!Translation) return {};
 		auto Request = MakeCommonMaterialShaderRequest(Translation);
 		Request.VirtualPath = "/Generated/Materials/" + Translation.Identity.ToString();
-		Request.Source = Translation.RetainedTranslation ? Translation.RetainedTranslation->GeneratedSource : Translation.GeneratedSource;
+		Request.Source = Translation.DebugData->GeneratedSource;
 		Request.Macros = MakeMaterialShaderMacroOptions(Request.Target, CanonicalizeMaterialShaderProperties(Translation.StaticProperties)).Macros;
 		auto OrderedEntries = Translation.RequiredEntries;
 		std::ranges::sort(OrderedEntries);
@@ -935,8 +905,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
 		if (!Descriptor) return {};
 		auto Request = MakeCommonMaterialShaderRequest(Translation, Descriptor);
-		if (!GenerateMaterialProgramSlangImpl(Translation.GetIR(), Translation.Layout, Translation.ActiveCollections, Request.Source,
-			Translation.Analysis, Descriptor, nullptr, bool(Translation.RetainedTranslation))) return {};
+		if (!GenerateMaterialProgramSlangImpl(Translation.DebugData->IR, Translation.Layout, Translation.ActiveCollections, Request.Source,
+			Translation.Analysis, Descriptor, nullptr, true)) return {};
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
 		Request.Macros = Translation.Selection->Entries.at(Contract.Shader.ShaderType).Macros;
@@ -997,7 +967,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			const auto Stage = std::ranges::find(Translation.CompiledShaders, Type, &FMaterialCompiledShader::ShaderType);
 			if (Stage == Translation.CompiledShaders.end()) return std::unexpected("Missing material shader entry: " + Type);
 			const auto* Prior = Previous ? Previous->FindCompiledShader(Type) : nullptr;
-			if (Prior && Translation.RetainedTranslation && Translation.RetainedTranslation == Previous->DebugData
+			if (Prior && Translation.DebugData && Translation.DebugData == Previous->DebugData
 				&& Stage->DependencyHash == Prior->DependencyHash && !Prior->InputHash.IsZero())
 			{
 				*Stage = *Prior;

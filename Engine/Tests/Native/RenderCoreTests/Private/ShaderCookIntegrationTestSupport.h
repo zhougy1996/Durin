@@ -146,8 +146,7 @@ namespace Durin
 						.EntryPoint = std::string(Type->GetEntryPoint()), .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
 						.Frequency = Type->GetFrequency(), .PassContractVersion = CurrentMaterialPassContractVersion,
 						.OutputLayout = GetMaterialShaderOutputLayout(*Description, {})}};
-					if (Description->VertexFactory) Entry.Mesh = FMeshMaterialShaderPermutationIdentity{
-						.Material = Entry.Shader, .VertexFactoryType = std::string((*Factory)->GetName())};
+					if (Description->VertexFactory) Entry.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string((*Factory)->GetName())};
 					Entries.push_back(std::move(Entry));
 				}
 				ComposedStages = {RuntimeOutput.CompiledShaders.front(), MaterialStages[FragmentPass].front()};

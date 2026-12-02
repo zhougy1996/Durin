@@ -124,13 +124,13 @@ namespace Durin
 		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
 #endif
 		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
-		// Authored assets admit edits before compilation; cooked assets use the compiled contract.
+		// Authored assets admit edits before compilation.
 		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVector2ParameterValue(FName Name, const FVector2& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>;
-		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
+
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
@@ -187,7 +187,7 @@ namespace Durin
 		mutable FMaterialStaticProperties ResolvedStaticProperties;
 	};
 
-	// Persistent asset class for authored overrides and cooked shader variants.
+	// Persistent asset class for authored overrides.
 	DCLASS()
 	class DMaterialInstanceConstant : public DMaterialInstance
 	{
@@ -201,7 +201,7 @@ namespace Durin
 		ENGINE_API auto SetParentAndPropertyOverrides(DMaterialInterface* InParent,
 			const FMaterialPropertyOverrides& Overrides) -> bool;
 #endif
-		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
+
 	};
 
 	// Transient parameter overrides rendered with the parent's accepted program.
@@ -215,9 +215,8 @@ namespace Durin
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
 		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool override;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;
-		// Dynamic instances only. Validates the complete borrowed batch against one
-		// accepted parent contract for Set. A pending cooked parent uses serialized
-		// declarations and retains overrides until publication. Clear accepts orphaned names. Commits and publishes at most once.
+		// Set requires an active field in an accepted parent program. Clear also accepts orphaned names.
+		// The complete batch commits and publishes at most once.
 		ENGINE_API auto ApplyDynamicParameterUpdates(
 			std::span<const FMaterialDynamicParameterUpdate> Updates)
 			-> std::expected<void, std::string>;

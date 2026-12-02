@@ -4,10 +4,11 @@ Summary: Define material assets, parameters, render proxies, invalidation, passe
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-12-02
 
 Durin's material architecture keeps declaration ownership, instance resolution,
-editor presentation, and renderer consumption at explicit boundaries.
+editor presentation, and renderer consumption at explicit boundaries. During the compiler refactor,
+authored editor workflows are supported. Packages requiring a compiled material fail Cook preparation.
 
 `Materials/MaterialTypes.h` is the authored/reflected parameter and static
 property surface. Renderer-facing layout, compatibility, immutable
@@ -40,8 +41,7 @@ active viewport. Four bilinear taps from the opaque snapshot share depth and
 color weights. Foreground taps are rejected using the water fragment's view depth
 and screen-space slope. If all distorted taps are rejected, the original lookup
 supplies both depth and color. Orthographic lighting and sky reflections use parallel
-view rays. The compiler retains the water roots and passes in
-source-free Cook payloads. Numeric instance coefficients follow ordinary
+view rays. The compiler retains the water roots and passes in the compiled shader map. Numeric instance coefficients follow ordinary
 parameter update rules.
 
 The editor uses a fixed water plane above an opaque bed with studio lighting.
@@ -61,8 +61,7 @@ parameter error text without constructing a generic material error.
 Build, normalization, source-generation, and compiler results use `bSucceeded`
 as their outcome and default to failure. Check the outcome before consuming
 payloads: empty output may succeed, while retained intermediate data does not
-establish success. Failed builds/encoders clear emitted output; property resolution
-and cooked decoding publish only validated candidates. Parameter batches validate
+establish success. Failed builds/encoders clear emitted output; property resolution publishes only validated candidates. Parameter batches validate
 all candidates before committing, and unchanged values do not notify consumers.
 Cancellation is a request outcome; invalid input and installation failures report ordinary failure. Semantic tests
 verify rejection, failure location, retained data, and notification behavior
@@ -101,8 +100,7 @@ configurations with pending and failed owner counts.
 `DMaterialInterface` creates the derived editor-data type in `PostInitProperties` for new authored objects.
 Loading and duplication restore the owned reference from the archive. The interface exposes it through
 `GetEditorOnlyData()`. Authored v7 packages require the interface-owned reference. Materials
-and constant instances return their concrete editor-data objects. Dynamic instances
-and materials loaded from a Game Cook return null.
+and constant instances return their concrete editor-data objects. Dynamic instances return null.
 
 `DMaterialInstance` is the abstract base for both instance types. Asset creation and
 scene import create `DMaterialInstanceConstant`. Its parent, static property overrides
@@ -133,7 +131,6 @@ render proxies through the ordinary dependency query. Structural edits invalidat
 the parent's obsolete programs; pending or failed compilation and broken chains
 use fallback rather than promising the last successful appearance.
 Explicit and inherited compile scheduling never submits work for a dynamic owner.
-Editor and cooked runtime use the same path; no dynamic cooked payload is created.
 
 Callers retain instances in reflected strong references such as component material
 slots, or through the existing explicit GC roots. Outer provides naming context,
@@ -205,7 +202,7 @@ validation reject nonfinite values before they can reach render publication.
 - `DMaterial::GetParameterDefinitions()` exposes a read-only, GUID-sorted
   projection of the graph. There is no independently authored root parameter
   table or table mutation API. Declaration derivation reads concrete parameter
-  expressions directly, including during Cook; it coalesces identical definitions by
+  expressions directly and coalesces identical definitions by
   parameter GUID and rejects conflicting shared definitions or duplicate names,
   node/parameter GUID collisions, oversized text, invalid metadata and non-finite
   active defaults. Concrete expression classes determine declaration types.
@@ -221,17 +218,14 @@ validation reject nonfinite values before they can reach render publication.
   it excludes parameter defaults and presentation, and is not a persisted shader key.
   Material owners retain no universal Program or function-call table cache. Structural
   code changes invalidate compilation. Compiler snapshots build detached typed IR with name/type parameter
-  declarations before worker enqueueing, retaining no authored texture pointers. Graph-stripped Cooked roots
-  load generated parameter descriptors/defaults and permit dynamic value updates
-  without recreating an authored graph.
+  declarations before worker enqueueing, retaining no authored texture pointers.
 - Parameter validation returns `FMaterialParameterValidationResult` with an
   error and offending GUID. Graph replacement and compiler snapshots return
   `FMaterialProgramValidationResult`; output snapshots are assigned only on
   success. Editor commands retain bounded diagnostics and distinguish parameter
   GUIDs from node GUIDs.
 - `DMaterialInstance::SetParameterValueByInfo(Info, Value)` derives the assignment type from the value
-  and rejects mismatched active declarations. Cook stores five typed logical
-  parameter arrays sorted by name within each type.
+  and rejects mismatched active declarations.
   Render publication uses a separate selected value whose texture alternative
   owns counted RHI references; no texture objects cross into the render thread.
 - `DMaterialInstance` references a parent material interface and persists separate
@@ -283,8 +277,8 @@ validation reject nonfinite values before they can reach render publication.
   `CanonicalizeMaterialShaderProperties` uses cutoff `0.333f` outside Masked,
   normalizes Masked signed zero, and excludes culling/depth from compiler input
   identity. Authored inactive cutoffs remain unchanged. Material's opaque build
-  identity invalidates old algorithm keys; generated cutoff macros, accepted renderer
-  shader keys and Cook metadata comparison use the same canonical semantics.
+  identity invalidates old algorithm keys; generated cutoff macros and accepted renderer
+  shader keys use the same canonical semantics.
 - Opaque sections disable blending; Masked sections additionally discard the
   saturated OpacityMask constant/texture product only when it is strictly below
   the static threshold; Translucent sections use straight-alpha blending and
@@ -360,7 +354,7 @@ directions reject; generated reads guard dynamic zero/nonfinite directions with
 +X. All dimensions support Implicit, Level, Bias and Grad. Level supports
 Vertex/Pixel; the other modes require Pixel. Only active mip/gradient operands
 enter MIR, while inactive authored values remain stored. Typed Cube resources
-traverse detached translation, graph-stripped DMAT, renderer binding and
+traverse detached translation, renderer binding and
 per-instance resource replacement. Renderer chooses a dimension-compatible
 fallback and validates the resident RHI texture against the compiled field.
 [Material scene inputs](MaterialSceneInputs.md) defines PostProcessInput0, read-only depth, viewport conversion and graph-owned resource binding.
@@ -378,7 +372,7 @@ changes. Inactive known properties retain their authoring state and create no
 execution bindings. Graph validation rejects malformed retained defaults and
 incompatible selected values. Dynamic Get/Set selections require valid, unique
 attribute IDs.
-Authored and cooked graphs require version 10. Each connected input stores a hard
+Authored graphs require version 10. Each connected input stores a hard
 reference to an expression in its owning graph and a signed 32-bit output index. Output
 version 7 stores the base material's expression collection and typed root inputs on
 its owned `DMaterialEditorOnlyData` subobject. Expressions retain the material as
@@ -397,10 +391,9 @@ runtime compatibility path. No saved instance overrides exist for this sample;
 its old parameter identities are replaced by the named builtin texture identities.
 Import/template roles use an explicit property map; global attribute enumeration
 uses the definition map rather than assuming dense property ordinals.
-Authored and cooked instances require material-instance package version 7. Each authored instance owns a
+Authored instances require material-instance package version 7. Each authored instance owns a
 `DMaterialInstanceEditorOnlyData` subobject. Imported materials and instances
 share the editor-only `AssetImportData` field on `DMaterialInterface`.
-Game Cook strips the editor data and retains the instance's runtime static parameter set.
 `MIR::FGraphBuilder::ValidateSurface` and `ValidateFunction` check
 concrete expressions directly before publication: identifiers, typed links,
 cycles, bounds, defaults, parameter metadata and function terminals. Local validation
@@ -529,7 +522,7 @@ The generated root calls `EvaluateMaterialSurface(FMaterialSurface)` in
 `Material/SurfaceMaterial.slang` once, for both per-property and aggregate inputs.
 Ordinary Surface expressions remain composable data until this final boundary.
 Forward, material previews, GBuffer/depth and masked-shadow fragments use the same
-generated evaluation; Cook retains its compiled stages. Opaque shadows do not need
+generated evaluation. Opaque shadows do not need
 surface evaluation. The evaluator performs no texture lookup, normal decoding,
 factor composition, vertex-color multiplication or hidden parameter lookup.
 
@@ -559,7 +552,6 @@ ClearCoatRoughness (default 0.1, clamped 0.045..1), alongside DefaultLit inputs.
 Forward and GBuffer entries retain their reachable parameters; unrelated entries
 and inactive models do not bind coat parameters. Compiled output identity distinguishes
 the five-output coat fragment from the four-output DefaultLit fragment.
-Cooked programs retain that model/entry identity and need no authoring graph.
 
 The layer shares the mapped shading normal with the base. Let c be coat weight,
 rc its roughness, and Fc(x)=0.04+0.96*(1-saturate(x))^5. Each direct/local light
@@ -585,7 +577,7 @@ existing uniform payload without compiling another program.
 
 Per-entry compilation requirements include reachable Specular parameters only
 for surface lighting entries. The updated pass ABI participates in canonical
-entry identity and source-free cooked admission. Renderer packs Specular in the
+entry identity. Renderer packs Specular in the
 existing surface target, keeping three GBuffer records plus SceneColor for DefaultLit-only Specular views.
 An unconnected or constant 0.5 decodes exactly; dynamic/nondefault values use
 UNorm8 transport. Renderer owns the channel layout and compatibility flag in the
@@ -651,13 +643,6 @@ Semantic function edits, reload, relocation and dependency replacement invalidat
 loaded callers through the existing compilation manager. Publication rechecks
 the captured closure's live owner stamps; stale completion cannot publish after a
 nested edit. Presentation and authoring provenance do not change program identity.
-Cook fingerprints every source function, including on warm hits. A versioned
-`material-function-source` contributor declares the complete source/schema/package
-inputs and overrides generic asset contributors so function dependencies remain
-incrementally reusable. Explicit function runtime roots are rejected; Cook emits
-no runtime function packages. DMAT contains the expanded compiled stages; cooked
-loading needs no function graph, function source package or compiler.
-
 AssetForgeBuiltins ships three focused material functions under
 `/Engine/Materials/Functions`: `UVTransform`, `SampleNormal`, and `SampleORM`.
 UVTransform rotates scaled UVs and adds an offset. SampleNormal consumes decoded
@@ -698,7 +683,7 @@ and [Explicit PBR material template](../../../Editor/Guides/CanonicalResave.md#e
 These commands preserve compatible authored implementations; scene import does
 not invoke template creation, and unsupported graphs require deliberate reconstruction.
 
-## Compile Lifecycle and Cooked Programs
+## Compile Lifecycle
 
 The GameThread captures the graph, expanded functions, declarations, source locations
 and effective properties into a detached request for one material resource.
@@ -707,13 +692,13 @@ completion. It participates in the [asset compilation aggregate](../../Assets/Bu
 as `Durin.Shader`. The material lifecycle owns edit scheduling and installation.
 
 1. Validate the request, including builder and adapter versions, before coalescing.
-   The request key covers the encoded translation input, compiler, target, pass contract,
+   The request key covers the captured input fingerprint, compiler, target, pass contract,
    source dependencies and effective registered shader and vertex factory permutations.
 2. For ordinary asset requests, resolve the request key to a retained map ID and
    call `FMaterialShaderMap::FindId` before translation. Each resident map remembers
    its latest raw request and normalized source ordinals. Reconstruct locations from
    the current capture. Eviction, replacement or clearing the map drops this association.
-3. On a miss, submit `Material.Translate`, then look up or join by the final
+3. On a miss, normalize the detached input and generate Slang in the compile task, then look up or join by the final
    normalized program identity. Different raw requests can share the same final map.
    Reuse compatible stage bytecode and compile the remaining [required stages](MaterialShaderStages.md).
    Register a successful map before
@@ -721,8 +706,7 @@ as `Durin.Shader`. The material lifecycle owns edit scheduling and installation.
 4. Deliver asynchronous asset results through the same mailbox on a hit or miss.
    The GameThread checks the
    resource still owns the request, binds current parameters and collection defaults,
-   validates the program and publishes it. Cooked maps omit the optional MIR and
-   generated-source debug data.
+   validates the program and publishes it.
 
 Each active shader build has one working `FMaterialShaderMap` with a nonzero
 `CompilingId`. The map holds the waiting material requests, grouped by their
@@ -745,7 +729,7 @@ MaterialEditor selects a transient working-copy root edit policy: Automatic coal
 leaves the authored revision unsubmitted, and Immediate preserves non-editor
 callers' existing behavior. Loaded instances inherit the root policy. Scheduled
 edit deadlines live in material-side scheduling state and use their own bounded
-queue, independently of Cooked and FeatureLevel preparation registrations. Status
+queue, independently of feature-level preparation registrations. Status
 queries project whether an edit is scheduled. Scheduling takes no compiler
 snapshot and allocates no request ID until submission. Structural invalidation
 detaches obsolete resource requests and clears their accepted programs. This also
@@ -783,8 +767,7 @@ there is no separate pending boolean or request-ID copy in the result/index.
 Numeric request serials are diagnostic observations only. Public compile status
 is projected from these facts, rather than used as internal mutable storage.
 Semantic edits detach obsolete associations immediately. Shared work may continue
-for other consumers. Cook validates captured authored/function inputs and the
-Shader environment independently of preview requests.
+for other consumers.
 
 For authored resources, `BuildShaderMapId` combines the base material state ID,
 the sorted referenced function state IDs and collection layout identities, the
@@ -811,16 +794,6 @@ the current input before waiting and repeat capture if the input changes while
 waiting. Asset finish enumerates that asset's outstanding resources and flushes
 scheduled edits, but does not submit manual edits or drain detached requests.
 Shader-job submission remains distinct from material capture and installation.
-
-A cooked resource owns its package read and decode. Synchronous finish joins the
-existing read. The game thread validates the payload, confirms the resource and
-input revision are still current, and installs the program directly. Cooked maps
-use the ID stored in the package to share a resident map. Each ID has one
-resident entry. When an editor process switches between stripped cooked content
-and a translation with diagnostic sources, registration replaces the entry.
-Previously installed programs retain their map. Successful installation emits the asset completion
-notification. Cooked work contributes to remaining asset work while shader
-compile request and result-queue counters track authored compilation.
 
 Installed output remains available during replacement of the same configuration.
 Failure clears only that resource's render layer; cancellation and obsolete
@@ -860,26 +833,14 @@ requests; global finish and shutdown drain all request owners. Shutdown
 closes admission, cancels work, explicitly drains CPU and Shader owners, discards
 the mailbox, and releases retained results before task-system teardown.
 The edit and resource queues each check at most 256 entries per pump. Withdrawing
-an edit deadline cannot deregister Cooked or FeatureLevel preparation.
+an edit deadline cannot deregister feature-level preparation.
 Selected finish flushes scheduled edits; stop-admission clears edit intents while
 already accepted resource requests can drain. Withdrawing an unsubmitted edit
 preserves the latest request outcome. Dynamic instances project their parent
 resource status and do not expose a separate compilation attempt.
 
 ShaderBuild owns compiled-output DDC and local dependency manifests as defined
-by [Shader Cache](../Shaders/ShaderCache.md). Engine owns the independent `Material.Translate`
-DDC product: bounded normalized MIR, active schemas/layout, requirements, generated
-source and typed deterministic diagnostics. Canonical input retains target,
-quality, feature level and editor policy because registered Shader/VF selection
-can depend on them. It excludes compiler and Shader dependency identities,
-collection defaults/asset paths and consumer source
-GUIDs/paths. Cached locations use snapshot-relative ordinals and remap for each
-consumer; final program identity binds the current compiler, target and verified
-immutable dependency closure. Typed invalid hits rebuild once without querying
-the cache.
-Capture and typed cache repair share the immutable encoded bytes and their digest.
-Repair retries once under the same request owner. Engine opens the translation
-session at startup and drains it at shutdown.
+by [Shader Cache](../Shaders/ShaderCache.md). Material translation runs in memory. Captured source ordinals rebind diagnostics for each subscriber.
 Completion detaches consumers under the manager lock, builds per-consumer results
 outside it, then commits the mailbox under the lock. Detached completions remain
 visible to owner queries and cancellation, and their compile records remain retained
@@ -890,84 +851,17 @@ and publication. Authored compilation and resident hits both resolve live
 collections through the base expression summary. Compilation checks the captured
 schema and asset path as well. Missing objects or incompatible schemas reject the
 candidate without automatic resubmission.
-Infrastructure failures and cancellation never become persistent negatives;
-persistence failure retains a validated local product. No complete Material.Program
-record duplicates Shader bytecode. Synchronous, offline and Cook calls use the same
-products with explicit caller-boundary waiting; cooked Game submits no authoring work. The material manager reports retained-result
+The material manager reports retained-result
 hits, shared in-flight work, and compilation. Corrupt Shader
 artifacts follow ShaderBuild's cache-miss/repair contract.
 
 `CacheResourceShadersForRendering(EMaterialShaderPrecompileMode)` defaults to
 `Background`; `None` starts no work and `Synchronous` finishes and installs the
-selected resource before returning, reusing current preparation. Cooked synchronous
-preparation can read/decode directly without a scheduler or GameThread completion
-queue. Both modes share decoding, qualification and publication. Background work
-without a running scheduler delivers a failed completion rather than remaining
-deferred indefinitely; callers may explicitly retry synchronously.
-Accepted cooked reads can complete after scheduler shutdown. A configuration or
-payload change replaces obsolete preparation with work for the current resource;
-it does not expose an intermediate cancellation as the final outcome. Failed
-resources stop automatic pumping, and an explicit cache request can retry them.
+selected resource before returning, reusing current preparation. Failed resources stop automatic pumping. An explicit cache request can retry them.
 A cache demand survives invalidation while unfulfilled; after success it is not
 a permanent keep-warm request. Live configuration proxies supply ongoing demand.
 
-Cook prepares detached Win64 or MacOS Game programs from captured authored
-inputs and never substitutes ErrorMaterial or requires an accepted live render
-program. MacOS Game selects the binary Metal library profile; authoring retains
-the MSL source profile. Native compiler/SDK provenance participates in the
-captured compiler identity and Cook reuse, while runtime admission requires no
-installed compiler. Each selected stage retains its reflection and Metal binding
-metadata alongside its binary code. Older MacOS source-profile Game programs
-require recooking. Preparation runs before package Archive discovery/emission; serialization
-consumes the qualified prepared bulk. The explicit target is independent of the
-active RHI device. Package Cook and `PrepareCookedProgram` share authored
-snapshot capture, asynchronous variant submission, cancellation/draining, input
-revision validation and family encoding. The synchronous API waits for that
-same preparation and returns detached bulk without publishing it to the material;
-its task control bounds the preparation working set. Cooked-to-cooked subset
-preparation continues to decode and re-encode saved programs without compilation.
-[Target policy](../../Assets/Build/TargetPlatforms.md) owns platform
-capabilities; the material family owns legal variant selection and its Cook
-dependency projection. Authored expression collections and their owned descendants are stripped from cooked packages. One
-DMAT v31 family per material or instance in the
-`DMaterialInterface::ProgramData` BulkData field stores the selected exact configurations.
-The default is Low and High quality crossed with ES3_1, SM5, and SM6; explicit
-selections may retain a supported subset. Each uses that owner's
-effective static-bool values. Each entry retains its configuration, exact
-compiler provenance, target, runtime pass contract and payload schema, program identity, canonical shader
-properties and separate pipeline metadata, active declaration contract, compiled
-layout, active collection asset paths, schemas, layouts and default fallbacks,
-and complete shader code/reflection set. Equivalent selected programs may share
-immutable artifacts by identity. The family is uncompressed, 16-byte aligned,
-bounded to 8 MiB, and protected by an internal checksum plus the DAST field range
-and raw-segment extent/hash contract. Metadata load is range-free; owner
-preparation decodes and admits the exact requested configuration. Render-layer
-queries only consume the accepted program; see
-[object and program readiness](../Pipeline/LoadPreparation.md#object-and-program-readiness).
-The default compiler environment records ShaderBuild's opaque build identity and
-separate adapter function/constants/output versions in its existing
-`CompilerIdentity` provenance string, so compiler/algorithm upgrades
-change authored program fingerprints. Cooked DMAT admission does not compare that
-producer with a live editor compiler; compatible old artifacts remain readable.
-Material's own `GetMaterialBuildVersion()` composes private normalization and
-Slang-generation algorithm revisions with the GLM dependency into a nonzero
-opaque 64-bit identity. `GetMaterialCompileAdapterVersion()` independently
-versions request/result adaptation. Both are captured in the compiler environment
-and program digest; execution rejects a stale producer or adapter before generation.
-The MIR version remains a contract for live typed IR, not compiled DMAT admission.
-DMAT v31 stores ordinary parameter fields and binding requirements by name.
-Cooked declarations and instance overrides omit editor rename GUIDs. Older payload
-schemas require a recook. Payload schema, runtime pass ABI, target,
-layout, bindings, shader hashes and configuration remain admission checks.
-Loading rejects a missing configuration, truncated, corrupt, trailing,
-wrong-target, wrong-profile, wrong-version, invalid-stage, or package/payload
-static-property mismatch before publishing an immutable result. Runtime loading
-therefore requires neither authored IR/generated source, Shader source files,
-editor DDC, nor live compilation.
-Source-free loading resolves every recorded collection asset, requires the exact
-captured collection identity/schema/layout, and refreshes only the default payload.
-Missing or incompatible collection dependencies reject the cooked program
-deterministically rather than binding a mismatched buffer.
+Material Cook preparation and cooked package serialization explicitly reject materials while the format is retired.
 
 Each prepared configuration has one game-thread `FMaterialResource` owning its
 request association, accepted `FMaterialProgram`, properties and retained native
@@ -987,15 +881,7 @@ retains the complete old configuration while pending; current failure clears
 the layer and uses normal ErrorMaterial fallback. Pipeline-only
 edits apply immediately when compatible with accepted shader properties.
 
-Cook checks current owner/dependency state and rejects stale/error results.
-Each instance owns its payload and retains ordinary parent package dependencies;
-children never append data to the root package. Equal payload bytes may repeat
-across packages; this is separate from in-process immutable result sharing.
-Incompatible DMAT schemas require recook; algorithm upgrades invalidate incremental
-outputs without rejecting compatible old payloads. Both material and instance Cook
-contributors declare `recipe/material`, containing Material build identity,
-adapter version, MIR schema, DMAT schema and runtime pass ABI, in addition to
-ShaderBuild's production dependency. Cooked runtime never compiles. Existing transient owners can select an
+Existing transient owners can select an
 exact compatible parent program without compiling; this does not provide the
 separate M8 runtime-instance API. Missing/broken parent chains retire live child
 state with a dependency diagnostic and ErrorMaterial.
@@ -1033,7 +919,7 @@ submissions. Collection-backed Local geometry can reuse persistent commands;
 value changes refresh dependent binding packets without rebuilding their geometry
 or pipeline records. Forward, GBuffer and reachable masked
 shadow fragments bind the same compiler-declared order and layout; absent scene
-overrides use the compatible cooked/default payload. Opaque shadow remains
+overrides use the compatible default payload. Opaque shadow remains
 material-resource-free and allocates no collection binding. Collection updates do
 not branch the geometry-family path or rebuild shader maps and pipelines.
 
@@ -1094,7 +980,7 @@ rejects levels above the device capability; the no-argument overload selects the
 device level. FeatureLevel does not select Forward, Hybrid or GBuffer passes.
 
 `CacheResourceShadersForRendering(FeatureLevel)` explicitly prepares a resource
-using the existing compiler queue or cooked-program reader. Different levels
+using the editor compiler queue. Different levels
 retain independent accepted programs and stable render proxies on one material.
 `GetMaterialResource(FeatureLevel)`, `GetAcceptedCompiledProgram(FeatureLevel)`
 and `GetRenderProxy(FeatureLevel)` only select prepared state. Scene consumers use
@@ -1193,9 +1079,6 @@ can complete prewarming while the authored program continues compiling.
   Dynamic instance updates likewise change active uniform payloads without shader
   compilation; inactive parameter writes are rejected by instance reachability
   admission, while the root may retain inactive authored defaults.
-  Cooked packages persist typed defaults and texture dependencies in their root
-  parameter metadata. Admission binds these defaults into the decoded program;
-  native RHI references are never serialized into shader cache or cooked blobs.
 - Each render command owns only its operation's arguments. Program installation,
   property changes, parameter initialization and individual parameter changes
   preserve stream order. A parameter consumer between changes A and B observes A.
@@ -1281,9 +1164,7 @@ layout identity, validated uniform payload, counted RHI texture references,
 typed sampler states, and explicit texture fallbacks. Compiled layout v6 is
 material-specific: it deterministically packs only reachable declarations and
 is validated against the accepted program and reflected pass bindings. Material
-assets persist authored values rather than this transient representation. DMAT
-persists the accepted layout and code needed by Game loading; current payload
-and generator versions are listed in [Compatibility Boundary](#compatibility-boundary).
+assets persist authored values rather than this transient representation.
 Old render layouts require recompilation. The independent error terminal uses
 the same layout-v4 boundary as custom materials.
 
@@ -1405,11 +1286,7 @@ prune inactive attributes and resources.
 Editor and Game compilation retain separate family identities for their requested
 entry policy. Surface Editor families include HitProxy; Game families omit it.
 PostProcess has only its no-mesh fragment entry. Matching runtime entries preserve
-requirements, output layouts and shader bytecode across the policies. Game Cook
-persists those exact selected identities, layouts, defaults and stage bytes.
-Loading graph-stripped packages decodes the family without shader compilation,
-source dependency resolution or source reads. Package Cook/load in an Editor test
-host does not establish packaged Game executable or native Metal acceptance.
+requirements, output layouts and shader bytecode across the policies.
 
 ## Compatibility Boundary
 
@@ -1420,10 +1297,6 @@ defines the supported graph, output, function and instance formats.
 
 Mesh components store positional overrides in `DMeshComponent::OverrideMaterials`.
 PostLoad validation preserves valid positional and dormant entries without dirtying the package.
-
-Cooked material decoding uses saved target, schema, layout/stage contracts and
-code hashes. Compiler identity remains production provenance in the Cooked
-domain; standalone Game never requires ShaderBuild to validate its bytecode.
 
 ## Environment Lighting
 

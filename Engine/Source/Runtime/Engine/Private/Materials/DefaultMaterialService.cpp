@@ -26,8 +26,6 @@ namespace Durin
 
 		FDefaultMaterialServiceState GDefaultMaterialService;
 		FMaterialRenderProxyRef GDefaultMaterialProxy_RenderThread;
-		constexpr std::array<std::string_view, 3> GBuiltInCookRoots{
-			DefaultMaterialPackagePath, "/Engine/Materials/DefaultCubeSky", "/Engine/Materials/DefaultProceduralSky"};
 
 		auto CheckDefaultMaterialGameThread() -> void
 		{
@@ -68,7 +66,7 @@ namespace Durin
 		if (!Parent->GetAcceptedCompiledProgram())
 			Parent->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 		if (!Parent->GetAcceptedCompiledProgram())
-			return std::unexpected("DefaultCubeSky program is unavailable: " + Parent->GetMaterialCookDiagnostic());
+			return std::unexpected("DefaultCubeSky program is unavailable: " + FormatMaterialProgramDiagnostics(Parent->GetMaterialCompileDiagnostics()));
 		auto Capture = std::unique_ptr<FCubeSkyCaptureMaterial>(new FCubeSkyCaptureMaterial);
 		Capture->Instance = DMaterialInstanceDynamic::Create(Parent);
 		if (!Capture->Instance) return std::unexpected("Cannot create a DefaultCubeSky material instance.");
@@ -136,7 +134,7 @@ namespace Durin
 			DURIN_ERROR_CATEGORY(
 				"Material",
 				"DefaultAssetUnavailable: material '{}' did not produce a compiled program: {}; ErrorMaterial will be used.",
-				DefaultMaterialObjectPath, Material->GetMaterialCookDiagnostic());
+				DefaultMaterialObjectPath, FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics()));
 			return false;
 		}
 
@@ -218,10 +216,5 @@ namespace Durin
 	{
 		CheckDefaultMaterialGameThread();
 		return GDefaultMaterialService.bAcceptingBindings;
-	}
-
-	auto GetEngineBuiltInCookRoots() -> std::span<const std::string_view>
-	{
-		return GBuiltInCookRoots;
 	}
 }

@@ -1,15 +1,16 @@
+#include "MaterialDiagnosticSources.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompilation.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompileLifecycle.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "MaterialCompileTestSupport.h"
 #include "MaterialCollectionBinding.h"
 
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
 	#include "MaterialTranslation.h"
-	#include "MaterialTranslationCodec.h"
+	#include "MaterialInputFingerprint.h"
 	#include "Shader/IShaderBuildModule.h"
 	#include "Threading/Task.h"
 #endif
@@ -142,7 +143,7 @@ namespace Durin
 		std::unique_lock AdmissionLock(MaterialMutex);
 		if (!Accepting) return std::unexpected("Shader compilation manager is stopped.");
 		if (!Compilation) Compilation = std::make_shared<FMaterialCompilation>();
-		if (Options.EncodedInput) Compilation->EncodedInput = std::move(Options.EncodedInput);
+		if (!Options.InputIdentity.IsZero()) Compilation->InputIdentity = Options.InputIdentity;
 		if (Options.Selection) Compilation->Selection = std::move(Options.Selection);
 		Compilation->IsCancellationRequested = std::move(Options.IsCancellationRequested);
 		Compilation->Owner = std::make_shared<DerivedData::FRequestOwner>();
@@ -260,7 +261,7 @@ namespace Durin
 			else Build.Output = FailedMaterial("Cannot register a material shader map without a valid ID.");
 		}
 		if (Build && !Compilation->Input->Environment.BaseMaterialId.IsValid() && Compilation->RequestKey.IsValid() && Build.Output.Diagnostics.empty())
-			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.Resource.ShaderMap, Compilation->Sources);
+			RecordShaderMapRequest(Compilation->RequestKey, *Build.Output.Resource.ShaderMap, Compilation->SourceIndices);
 		if (Compilation->CompilingShaderMap)
 			Compilation->CompilingShaderMap->ReleaseCompilingId(*Compilation);
 	}
@@ -342,7 +343,7 @@ namespace Durin
 			}
 			if (It != InFlightMaterialRequests.end() && It->second == Compilation) InFlightMaterialRequests.erase(It);
 			std::lock_guard RecordLock(Compilation->Mutex);
-			Compilation->Input.reset(); Compilation->EncodedInput.reset(); Compilation->Translation.reset();
+			Compilation->Input.reset(); Compilation->Translation.reset();
 			Compilation->ShaderJobs.reset();
 			Compilation->DiagnosticInput.reset();
 			RetiredOwners.push_back(std::move(Compilation->Owner));
@@ -411,32 +412,22 @@ namespace Durin
 	auto MaterialBuildPrivate::GetMaterialProgramCompileStatsForTests() -> FMaterialProgramCompileStats
 	{ return {FShaderCompilingManager::Get().ProgramJoins.load()}; }
 #if DURIN_WITH_EDITOR
-	// The installed map owns validated, immutable translation data. Rebind its ordered
-	// contracts and source locations to the new request, leaving reflection to final assembly.
+	// Reuse the installed translation and its source indices. Refresh shader contracts for the new selection.
 	static auto RebindMaterialTranslation(const FMaterialShaderMap& Map, const MIR::FCompilerInput& Input,
 		FMaterialShaderSelection Selection) -> FMaterialTranslatedProgram
 	{
 		const auto& Env = Input.Environment;
-		const auto& Stored = Map.DebugData->Translation;
 		FMaterialTranslatedProgram Result;
 		Result.MaterialIdentity = Map.MaterialIdentity;
 		Result.Selection = std::move(Selection);
-		Result.Identity = BuildMaterialShaderMapIdentity(Result.MaterialIdentity, *Result.Selection,
+		Result.Identity = ResolveMaterialShaderMapIdentity(Env, Input.StaticProperties, Result.MaterialIdentity, *Result.Selection,
 			&Result.CompiledShaders, &Map);
-		if (Env.BaseMaterialId.IsValid()) Result.Identity = BuildAuthoredShaderMapId(Env, Input.StaticProperties, *Result.Selection);
 		static_cast<FMaterialCompilationOutput&>(Result) = Map;
 		for (auto& Entry : Result.Entries)
 		{
 			Entry.Shader.Material.ProgramIdentity = Result.Identity;
-			if (Entry.Mesh) Entry.Mesh->Material = Entry.Shader;
 			Entry.Bindings.clear();
 			Entry.ParameterMapIdentity = {};
-		}
-		Result.Sources.reserve(Stored.Sources.size());
-		for (const auto& Index : Stored.Sources)
-		{
-			auto& Location = Result.Sources.emplace_back(FMaterialTranslationSource{Input.Sources[Index.Ordinal], Index.Ordinal});
-			Location.Source.ExpressionIndex = Index.ExpressionIndex;
 		}
 		Result.CompilerIdentity = Env.CompilerIdentity;
 		Result.Target = Env.Target;
@@ -445,8 +436,8 @@ namespace Durin
 		Result.RequiredEntries = Map.RequiredEntries;
 		Result.ActiveCollections = Map.CollectionLayouts;
 		Result.ResourceLimits = Env.ResourceLimits;
-		Result.RetainedTranslation = Map.DebugData;
-		Result.Analysis = AnalyzeMaterialEntries(Result.GetIR(), Result.StaticProperties, Result.RequiredEntries);
+		Result.DebugData = Map.DebugData;
+		Result.Analysis = AnalyzeMaterialEntries(Result.DebugData->IR, Result.StaticProperties, Result.RequiredEntries);
 		TraceTranslationStep(ETranslationStep::Reuse);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
@@ -457,10 +448,10 @@ namespace Durin
 		if (Input->Environment.BaseMaterialId.IsValid())
 		{
 			if (!Compilation->Selection) Compilation->Selection = ResolveMaterialShaders(Input->StaticProperties, Input->Environment, Input->IR.Domain);
-			if (!Compilation->EncodedInput && !Compilation->bReusePreviousTranslation)
-				Compilation->EncodedInput = CaptureTranslationInput(*Input, Compilation->Selection->Names);
-			if (!Compilation->EncodedInput && !Compilation->bReusePreviousTranslation)
-				return CompleteCompilation(Compilation, {.Output = FailedMaterial("Could not encode authored material inputs.")});
+			if (Compilation->InputIdentity.IsZero() && !Compilation->bReusePreviousTranslation)
+				Compilation->InputIdentity = HashMaterialInput(*Input, Compilation->Selection->Names);
+			if (Compilation->InputIdentity.IsZero() && !Compilation->bReusePreviousTranslation)
+				return CompleteCompilation(Compilation, {.Output = FailedMaterial("Material input exceeds the fingerprint bounds.")});
 			if (!Compilation->ShaderMapId.IsValid())
 			{
 				const auto Id = BuildAuthoredShaderMapId(Input->Environment, Input->StaticProperties, *Compilation->Selection);
@@ -471,19 +462,14 @@ namespace Durin
 			}
 			if (const auto& Map = Compilation->ResidentShaderMap)
 			{
-				if (Map->DebugData)
-					for (const auto& Index : Map->DebugData->Translation.Sources)
-					{
-						auto Source = Input->Sources.at(Index.Ordinal);
-						Source.ExpressionIndex = Index.ExpressionIndex;
-						Compilation->Sources.push_back({std::move(Source), Index.Ordinal});
-					}
+				if (Map->DebugData && CanRebindMaterialSources(Input->Sources, Map->DebugData->SourceIndices))
+					Compilation->SourceIndices = Map->DebugData->SourceIndices;
 				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = Map},
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
 		}
 		else if (Compilation->RequestKey.IsValid()) {
-			if (auto Map = FindRetainedShaderMapForRequest(Compilation->RequestKey, *Compilation->Input, Compilation->Sources)) {
+			if (auto Map = FindRetainedShaderMapForRequest(Compilation->RequestKey, *Compilation->Input, Compilation->SourceIndices)) {
 				{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderMapId = Map->ShaderMapId; }
 				return CompleteCompilation(Compilation, {.Output = {.Resource = {.ShaderMap = std::move(Map)},
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
@@ -491,16 +477,13 @@ namespace Durin
 		}
 		if (Compilation->bReusePreviousTranslation)
 			return ProcessTranslation(Compilation, RebindMaterialTranslation(*Compilation->PreviousShaderMap, *Input, Compilation->Selection));
-		MaterialBuildPrivate::SubmitTranslation(Input, *Compilation->BuildOwner,
-			[Compilation](FMaterialTranslatedProgram Product) {
-				try { ProcessTranslation(Compilation, std::move(Product)); }
-				catch (...) { CompleteCompilation(Compilation, {.Output = FailedMaterial("Material compile admission was rejected.")}); }
-			}, Compilation->EncodedInput, Compilation->Selection);
+		ProcessTranslation(Compilation, TranslateMaterialInput(*Input, Compilation->Selection,
+			Compilation->InputIdentity));
 	}
 	auto MaterialBuildPrivate::FMaterialCompilation::ProcessTranslation(std::shared_ptr<FMaterialCompilation> Compilation, FMaterialTranslatedProgram Translation) -> void
 	{
 		if (FShaderCompilingManager::PollBuildCancellation(Compilation)) return CompleteCompilation(Compilation, {.Output = FMaterialCompilerResult{.Status = EMaterialProgramStatus::Canceled}});
-		Compilation->Sources = std::move(Translation.Sources);
+		if (Translation.DebugData) Compilation->SourceIndices = Translation.DebugData->SourceIndices;
 		if (!Translation) return CompleteCompilation(Compilation, {.Output = FinalizeMaterialShaderMap(std::move(Translation), {})});
 		if (Compilation->Input->Environment.BaseMaterialId.IsValid())
 		{
@@ -532,28 +515,24 @@ namespace Durin
 		const FMaterialCompilation& Subscriber) -> void
 	{
 		for (auto& Diagnostic : Output.Diagnostics) {
-			const auto Origin = std::ranges::find_if(Producer.Sources, [&](const auto& Location) {
-				return MatchesDiagnosticOrigin(Location.Source, Diagnostic);
+			const auto Origin = std::ranges::find_if(Producer.SourceIndices, [&](const auto& Location) {
+				return MatchesDiagnosticOrigin(Producer.Input->Sources[Location.SourceOrdinal], Diagnostic);
 			});
-			if (Origin == Producer.Sources.end()) continue;
-			const auto ByValue = [](const auto& Location) { return Location.Source.ExpressionIndex; };
-			const auto Candidates = std::ranges::equal_range(Subscriber.Sources, Origin->Source.ExpressionIndex, {}, ByValue);
+			if (Origin == Producer.SourceIndices.end()) continue;
+			const auto Candidates = std::ranges::equal_range(Subscriber.SourceIndices, Origin->ExpressionIndex, {}, &FMaterialTranslationSourceIndex::ExpressionIndex);
 			if (Candidates.empty()) continue;
 			// Equal captured inputs share source ordinals, even when several calls
 			// normalize to one value. Other graph shapes may share only the value.
 			auto Location = Candidates.begin();
-			if (Producer.EncodedInput && Subscriber.EncodedInput
-				&& Producer.EncodedInput->Identity == Subscriber.EncodedInput->Identity)
+			if (!Producer.InputIdentity.IsZero() && Producer.InputIdentity == Subscriber.InputIdentity)
 			{
-				const auto Same = std::ranges::find(Candidates, Origin->Ordinal, &FMaterialTranslationSource::Ordinal);
+				const auto Same = std::ranges::find(Candidates, Origin->SourceOrdinal, &FMaterialTranslationSourceIndex::SourceOrdinal);
 				if (Same != Candidates.end()) Location = Same;
 			}
 			else if (const auto Same = std::ranges::find_if(Candidates, [&](const auto& Candidate) {
-				return MatchesDiagnosticOrigin(Candidate.Source, Diagnostic);
+				return MatchesDiagnosticOrigin(Subscriber.Input->Sources[Candidate.SourceOrdinal], Diagnostic);
 			}); Same != Candidates.end()) Location = Same;
-			const auto& Source = Location->Source;
-			Diagnostic.NodeId = Source.NodeId; Diagnostic.PortId = Source.PortId;
-			Diagnostic.FunctionAssetPath = Source.FunctionAssetPath; Diagnostic.CallPath = Source.CallPath;
+			SetDiagnosticOrigin(Diagnostic, Subscriber.Input->Sources[Location->SourceOrdinal]);
 		}
 	}
 
@@ -569,15 +548,9 @@ namespace Durin
 		{ std::lock_guard Lock(CompletionHookMutex); Hook = CompletionHook; }
 		for (const auto& Subscriber : Subscribers) {
 			auto Output = Build.Output;
-			if (Subscriber->Input->Environment.BaseMaterialId.IsValid())
-			{
-				for (const auto& Location : Compilation->Sources)
-				{
-					auto Source = Subscriber->Input->Sources.at(Location.Ordinal);
-					Source.ExpressionIndex = Location.Source.ExpressionIndex;
-					Subscriber->Sources.push_back({std::move(Source), Location.Ordinal});
-				}
-			}
+			if (Subscriber->Input->Environment.BaseMaterialId.IsValid()
+				&& CanRebindMaterialSources(Subscriber->Input->Sources, Compilation->SourceIndices))
+				Subscriber->SourceIndices = Compilation->SourceIndices;
 			RemapSubscriberDiagnostics(Output, *Compilation, *Subscriber);
 			// Transfer from the shared producer to this subscriber's own completion task.
 			static_cast<DerivedData::IRequestOwner&>(*Subscriber->Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner), [&] {
@@ -590,7 +563,7 @@ namespace Durin
 		auto Deliver = [Compilation, Build = std::move(Build), Callback = std::move(Callback), Hook = std::move(Hook), Quality]() mutable {
 			if (Hook) Hook(Quality, true);
 			if (FShaderCompilingManager::PollCancellation(Compilation)) { Build.Output = CanceledMaterial(); Build.RetainedHit = false; }
-			Build.Sources = std::move(Compilation->Sources);
+			Build.SourceIndices = std::move(Compilation->SourceIndices);
 			Callback(std::move(Build));
 			if (Hook) Hook(Quality, false);
 		};
@@ -606,18 +579,15 @@ namespace Durin
 		FShaderCompilerOutput Output) -> FMaterialCompilerResult
 	{
 		auto Artifact = std::make_shared<FMaterialShaderMap>();
-		static_cast<FMaterialCompilationOutput&>(*Artifact) = static_cast<const FMaterialCompilationOutput&>(Translation);
+		static_cast<FMaterialCompilationOutput&>(*Artifact) = static_cast<FMaterialCompilationOutput&&>(Translation);
 		if (Translation.Selection) Artifact->Dependencies = Translation.Selection->Dependencies;
 		Artifact->ShaderMapId = Translation.Identity;
 		Artifact->CompilerIdentity = std::move(Translation.CompilerIdentity);
 		Artifact->Target = std::move(Translation.Target);
 		Artifact->PassContractVersion = Translation.PassContractVersion;
-		Artifact->RequiredEntries = Translation.RequiredEntries;
+		Artifact->RequiredEntries = std::move(Translation.RequiredEntries);
 		Artifact->MaterialIdentity = Translation.MaterialIdentity;
-		Artifact->DebugData = Translation.RetainedTranslation ? std::move(Translation.RetainedTranslation)
-			: std::make_shared<const FMaterialProgramDebugData>(FMaterialProgramDebugData{
-				.IR = std::move(Translation.IR), .GeneratedSource = std::move(Translation.GeneratedSource),
-				.Translation = std::move(Translation.TranslationIdentity)});
+		Artifact->DebugData = std::move(Translation.DebugData);
 		FMaterialCompilerResult Result;
 		Result.Resource.Quality = Translation.Quality;
 		Result.Resource.FeatureLevel = Translation.FeatureLevel;
@@ -663,8 +633,8 @@ namespace Durin
 		}
 		auto OrderedEntries = Artifact->RequiredEntries;
 		std::ranges::sort(OrderedEntries);
-		const auto Sequence = ValidateMaterialStageSequence(Stages, Artifact->Layout,
-			Translation.ResourceLimits, OrderedEntries);
+		const auto Layout = ValidateCompiledMaterialLayout(Artifact->Layout, Translation.ResourceLimits);
+		const auto Sequence = Layout ? ValidateMaterialStageSequence(Stages, OrderedEntries) : Layout;
 		if (!Sequence) {
 			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Sequence.Error),
 				Sequence.ParameterId.IsValid() ? std::format(" [parameter {}]", Sequence.ParameterId.ToString()) : "", Sequence.FieldIndex)});

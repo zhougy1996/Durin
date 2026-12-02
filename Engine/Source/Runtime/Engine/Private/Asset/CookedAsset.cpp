@@ -620,7 +620,6 @@ namespace Durin
 		return {
 			.TargetPlatform = TargetPlatform,
 			.TargetProfile = TargetProfile,
-			.MaterialConfigurations = MaterialConfigurations,
 			.IsCancelled = IsCancelled,
 			.ReadCookInput = ReadInput
 		};

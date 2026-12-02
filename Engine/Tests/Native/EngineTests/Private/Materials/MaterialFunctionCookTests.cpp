@@ -10,7 +10,7 @@
 #include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialFunctionTestSupport.h"
-#include "MaterialCookedProgramTestSupport.h"
+#include "MaterialProgramIdentityTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
 
@@ -33,32 +33,6 @@ namespace
 				Result.push_back({Node->Id, Node->A.GetExpressionId(), Node->B.GetExpressionId(),
 					Node->A.OutputIndex, Node->B.OutputIndex, Node->ConstA, Node->ConstB});
 		return Result;
-	}
-
-	auto CheckCookedEngineMaterial(const std::filesystem::path& CookRoot, const Durin::FPackagePath& Path,
-		const Durin::FMaterialShaderMapId& Expected) -> void
-	{
-		using namespace Durin;
-		ShutdownAssetRuntime();
-		CollectGarbage(EObjectFlags::Standalone);
-		auto Config = FAssetRuntimeConfiguration::Authored();
-		ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(CookRoot, Config));
-		ASSERT_TRUE(InitializeAssetRuntime(std::move(Config)));
-		{
-			const std::array CookRoots{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
-				.Root = CookRoot / "Engine", .bAutoScan = true}};
-			Testing::FScopedMountRegistryFixture CookMounts(CookRoots);
-			ASSERT_TRUE(CookMounts.IsValid());
-			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-			auto* Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
-			ASSERT_TRUE(Material);
-			FShaderCompilingManager::Get().FinishAllCompilation();
-			ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-			EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Expected);
-		}
-		ShutdownAssetRuntime();
-		CollectGarbage(EObjectFlags::Standalone);
-		ASSERT_TRUE(InitializeAssetRuntime());
 	}
 
 	class FMaterialFunctionCookTests : public testing::Test
@@ -86,101 +60,7 @@ namespace
 	};
 }
 
-TEST_F(FMaterialFunctionCookTests, CookFingerprintsNestedFunctionsWithoutProducingRuntimeFunctionPackages)
-{
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
-	using namespace Durin;
-	InitializeDObjectSystem();
-	FScopedOfflinePreparation Offline;
-	const auto Root = Testing::CreateTestFixtureDirectory("CookFunctionAssets");
-	std::filesystem::create_directories(Root / "Content");
-	const std::array Mounts{FMountPoint{.VirtualRoot = "/CookFunctionTests/", .Owner = EMountOwner::Test,
-		.Root = Root / "Content", .bAutoScan = true, .bContentWritable = true}};
-	Testing::FScopedMountRegistryFixture Registry(Mounts);
-	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
-	ASSERT_TRUE(RefreshAssetRegistry());
-	std::string Error;
-	FPackagePath MaterialPath, WrapperPath, LeafPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookFunctionTests/Material", MaterialPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookFunctionTests/Wrapper", WrapperPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookFunctionTests/Leaf", LeafPath));
-	DMaterial* Material = nullptr;
-	DMaterialFunction* Wrapper = nullptr;
-	DMaterialFunction* Leaf = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WrapperPath, Wrapper));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(LeafPath, Leaf));
-	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
-	const FGuid CallId{63, 1, 1, 1};
-	ASSERT_TRUE(PublishRootFunction(*Material, *Wrapper, CallId));
-	ASSERT_TRUE(Material->CompileEdits());
-	ASSERT_TRUE(SavePackage(Leaf->GetPackage()));
-	ASSERT_TRUE(SavePackage(Wrapper->GetPackage()));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {MaterialPath}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::CookRunCodeName(Result) << ": " << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	EXPECT_EQ(Result.Packages[0].Status, ECookPackageStatus::CookHit);
-	auto Edited = CaptureFunctionExpressions(*Leaf);
-	Edited.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.27f;
-	ASSERT_TRUE(Edited.Apply(*Leaf));
-	ASSERT_TRUE(SavePackage(Leaf->GetPackage()));
-	ASSERT_TRUE(Material->CompileEdits());
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	EXPECT_NE(Result.Packages[0].Status, ECookPackageStatus::CookHit);
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	EXPECT_EQ(Result.Packages[0].Status, ECookPackageStatus::CookHit);
-	Edited.Expressions.clear();
-	const auto ExpectedIdentity = Durin::Testing::ExpectedGameMaterialIdentity(*Material);
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(WrapperPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LeafPath));
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto LeafData = FindPackageExact(LeafPath);
-	ASSERT_TRUE(LeafData);
-	const std::filesystem::path LeafFile = LeafData->PhysicalPath;
-	const auto HiddenLeafFile = LeafFile.string() + ".unavailable";
-	std::filesystem::rename(LeafFile, HiddenLeafFile);
-	const auto MissingDependency = FCookCoordinator().Run(Request, Result);
-	std::filesystem::rename(HiddenLeafFile, LeafFile);
-	EXPECT_FALSE(MissingDependency) << "A warm Cook hit must still admit every function source.";
-	ShutdownAssetRuntime();
-	auto Configuration = FAssetRuntimeConfiguration::Authored();
-	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Request.OutputRoot, Configuration));
-	ASSERT_TRUE(InitializeAssetRuntime(std::move(Configuration)));
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedResultError;
-		const std::array CookMounts{FMountPoint{.VirtualRoot = "/CookFunctionTests/", .Owner = EMountOwner::Test,
-			.Root = Request.OutputRoot / "CookFunctionTests", .bAutoScan = true}};
-		Testing::FScopedMountRegistryFixture CookMountsFixture(CookMounts);
-		ASSERT_TRUE(CookMountsFixture.IsValid()) << CookMountsFixture.GetError();
-		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-		DMaterial* Loaded = nullptr;
-		const auto LoadedResult = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadedResultError);
-		Loaded = LoadedResult;
-		ASSERT_TRUE(LoadedResult) << (LoadedResultError ? LoadedResultError->ToString() : "");
-		ASSERT_NE(Loaded, nullptr);
-		FShaderCompilingManager::Get().FinishAllCompilation();
-		ASSERT_NE(Loaded->GetAcceptedCompiledProgram(), nullptr);
-		EXPECT_EQ(Loaded->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedIdentity);
-		EXPECT_TRUE(Loaded->GetExpressionCollection().Expressions.empty());
-		EXPECT_TRUE(GetFunctionCalls(*Loaded).empty());
-		EXPECT_TRUE(Loaded->GetAcceptedCompiledProgram()->GetDebugData().IR.Nodes.empty());
-		EXPECT_TRUE(Loaded->GetAcceptedCompiledProgram()->GetDebugData().GeneratedSource.empty());
-	}
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(InitializeAssetRuntime());
-}
-
-TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicatesAndCooksWithoutGraph)
+TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 {
 	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
 	using namespace Durin;
@@ -227,46 +107,9 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicatesAnd
 	EXPECT_TRUE(Recipe.Graph.MatchesGraph(*Material));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
-	const auto ExpectedIdentity = Durin::Testing::ExpectedGameMaterialIdentity(*Material);
-	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {MaterialPath}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::CookRunCodeName(Result) << ": " << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
-	ASSERT_TRUE(UnloadPackage(MaterialPath));
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto Configuration = FAssetRuntimeConfiguration::Authored();
-	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Request.OutputRoot, Configuration));
-	ASSERT_TRUE(InitializeAssetRuntime(std::move(Configuration)));
-	{
-		std::optional<Durin::UnifiedError::FError> LoadResultError;
-		const std::array CookMounts{FMountPoint{.VirtualRoot = "/CookNormal/", .Owner = EMountOwner::Test,
-			.Root = Request.OutputRoot / "CookNormal", .bAutoScan = true}};
-		Testing::FScopedMountRegistryFixture CookMountsFixture(CookMounts);
-		ASSERT_TRUE(CookMountsFixture.IsValid()) << CookMountsFixture.GetError();
-		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-		DMaterial* Loaded = nullptr;
-		const auto LoadResult = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadResultError);
-		Loaded = LoadResult;
-		ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
-		FShaderCompilingManager::Get().FinishAllCompilation();
-		ASSERT_NE(Loaded->GetAcceptedCompiledProgram(), nullptr);
-		EXPECT_EQ(Loaded->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedIdentity);
-		EXPECT_EQ(Loaded->GetAcceptedCompiledProgram()->GetShaderMap().Layout.ResourceFieldCount, 1u);
-		EXPECT_TRUE(Loaded->GetExpressionCollection().Expressions.empty());
-		EXPECT_TRUE(GetFunctionCalls(*Loaded).empty());
-		EXPECT_TRUE(Loaded->GetAcceptedCompiledProgram()->GetDebugData().IR.Nodes.empty());
-		EXPECT_TRUE(Loaded->GetAcceptedCompiledProgram()->GetDebugData().GeneratedSource.empty());
-	}
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(InitializeAssetRuntime());
 }
 
-TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAuthoredFunctionAssets)
+TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
 {
 	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
 	using namespace Durin;
@@ -303,8 +146,7 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
-	FMaterialShaderMapId OriginalContent;
-	const auto OriginalId = Testing::ExpectedGameMaterialIdentity(*Material, {}, &OriginalContent);
+	const auto OriginalId = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
 	const auto ReloadCaller = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -312,16 +154,13 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
 		ASSERT_TRUE(Material);
-		FMaterialShaderMapId Content;
-		Testing::ExpectedGameMaterialIdentity(*Material, {}, &Content);
-		EXPECT_EQ(Content, OriginalContent);
 	};
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), OriginalId);
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), OriginalId);
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
 		FunctionFile, std::filesystem::copy_options::overwrite_existing);
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	const auto ExpectedIdentity = Testing::ExpectedGameMaterialIdentity(*Material);
+	const auto ExpectedIdentity = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto SampleCalls = GetFunctionCalls(*Material);
 	ASSERT_EQ(SampleCalls.size(), 1u);
 	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
@@ -329,58 +168,10 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureCooksAndLoadsWithoutAu
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
 
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), ExpectedIdentity);
-	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {MaterialPath}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::CookRunCodeName(Result) << ": " << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
-	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "Engine/Materials/Functions"));
-	auto FunctionRootRequest = Request;
-	FunctionRootRequest.OutputRoot = Root / "OmittedFunctionRoot";
-	FunctionRootRequest.ExplicitRoots = {FunctionPath};
-	ASSERT_TRUE(FCookCoordinator().Run(FunctionRootRequest, Result));
-	ASSERT_EQ(Result.Packages.size(), 1u);
-	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Omitted);
-	EXPECT_TRUE(std::filesystem::exists(FunctionRootRequest.OutputRoot / "CookManifest.bin"));
-
-	ASSERT_TRUE(UnloadPackage(MaterialPath));
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto Configuration = FAssetRuntimeConfiguration::Authored();
-	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Request.OutputRoot, Configuration));
-	ASSERT_TRUE(InitializeAssetRuntime(std::move(Configuration)));
-	{
-		const std::array CookMounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,
-			.Root = Request.OutputRoot / "Engine", .bAutoScan = true}};
-		Testing::FScopedMountRegistryFixture CookMountsFixture(CookMounts);
-		ASSERT_TRUE(CookMountsFixture.IsValid()) << CookMountsFixture.GetError();
-		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-		DMaterial* Loaded = nullptr;
-		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadedValueError);
-			Loaded = LoadedValue;
-			ASSERT_TRUE(LoadedValue);
-		}
-		ASSERT_NE(Loaded, nullptr);
-		FShaderCompilingManager::Get().FinishAllCompilation();
-		ASSERT_NE(Loaded->GetAcceptedCompiledProgram(), nullptr);
-		EXPECT_EQ(Loaded->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, ExpectedIdentity);
-		EXPECT_EQ(Loaded->GetAcceptedCompiledProgram()->GetShaderMap().Layout.ResourceFieldCount, 6u);
-		EXPECT_TRUE(Loaded->GetExpressionCollection().Expressions.empty());
-		EXPECT_TRUE(GetFunctionCalls(*Loaded).empty());
-		EXPECT_TRUE(Loaded->GetAcceptedCompiledProgram()->GetDebugData().GeneratedSource.empty());
-	}
-	ShutdownAssetRuntime();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(InitializeAssetRuntime());
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), ExpectedIdentity);
 }
 
-TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
+TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 {
 	using namespace Durin;
 	Testing::FScopedRHIBackendOverride Backend("vulkan");
@@ -462,9 +253,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 10>{
 		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	FMaterialShaderMapId ContentIdentity;
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
-	EXPECT_EQ(ContentIdentity.ToString(), "ac0121d46520cf7fcaa36b39a713a6d6");
+	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto ReloadCaller = [&]() { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
 	const auto UnloadGraph = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -491,7 +280,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 		++Checked;
 	}
 	ASSERT_EQ(Checked, 2);
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	const auto Resaved = FFileHelper::LoadFileToArray(File);
 	ASSERT_TRUE(Resaved);
@@ -547,15 +336,10 @@ TEST_F(FMaterialFunctionCookTests, ReopensAndCooksUVTransformCaller)
 	EXPECT_EQ(ReopenedSmooth->ConstMin, .125f);
 	EXPECT_EQ(ReopenedSmooth->ConstMax, .75f);
 	EXPECT_EQ(ReopenedSmooth->ConstValue, .25f);
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
-	const auto CookRoot = Root / "Cooked";
-	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage(MaterialPath.ToString(), Material->GetPackage()));
-	ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
-	ASSERT_NO_FATAL_FAILURE(CheckCookedEngineMaterial(CookRoot, MaterialPath, Expected));
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 }
 
-TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensAndCooksWithTheSameShaderIdentity)
+TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 {
 	using namespace Durin;
 	Testing::FScopedRHIBackendOverride Backend("vulkan");
@@ -591,25 +375,18 @@ TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensAndCooksWithTheSameShade
 	ASSERT_EQ(Operands.size(), 1u);
 	EXPECT_EQ(Operands.front().ConstA, 0.f);
 	EXPECT_EQ(Operands.front().ConstB, 0.f);
-	FMaterialShaderMapId ContentIdentity;
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
-	EXPECT_EQ(ContentIdentity.ToString(), "0165966795506cb4699aa2cea588840f");
+	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	Material = Load();
 	ASSERT_TRUE(Material);
 	EXPECT_EQ(CaptureOperands<DMaterialExpressionSubtract>(Material->GetExpressionCollection()), Operands);
 	EXPECT_EQ(CaptureOperands<DMaterialExpressionMultiply>(Material->GetExpressionCollection()), Products);
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
-	FCookRequest Request{.OutputRoot = Root / "Cooked", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_NO_FATAL_FAILURE(CheckCookedEngineMaterial(Request.OutputRoot, Path, Expected));
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 }
 
 #if DURIN_MATERIAL_WATER_TESTS
-TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCaller)
+TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 {
 	using namespace Durin;
 	Testing::FScopedRHIBackendOverride Backend("vulkan");
@@ -732,9 +509,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 		return Inputs;
 	};
 	const auto InputBindings = CaptureInputs(*Calls.front());
-	FMaterialShaderMapId ContentIdentity;
-	const auto Expected = Testing::ExpectedGameMaterialIdentity(*Material, {}, &ContentIdentity);
-	EXPECT_EQ(ContentIdentity.ToString(), "a59db3bd698a7b02b10eaf577f5999c2");
+	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto CheckRefraction = [](const DMaterial& Mat) {
 		const auto* Link = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Refraction);
 		ASSERT_TRUE(Link);
@@ -768,30 +543,6 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensAndCooksTheSameCa
 	ASSERT_NO_FATAL_FAILURE(CheckRefraction(*Material));
 	EXPECT_EQ(Calls.front()->FunctionOutputs, OutputBindings);
 	EXPECT_EQ(CaptureInputs(*Calls.front()), InputBindings);
-	EXPECT_EQ(Testing::ExpectedGameMaterialIdentity(*Material), Expected);
-	const auto CookRoot = Root / "Cooked";
-	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Cook.AddPackage(MaterialPath.ToString(), Material->GetPackage()));
-	ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
-	ShutdownAssetRuntime();
-	CollectGarbage(EObjectFlags::Standalone);
-	auto Config = FAssetRuntimeConfiguration::Authored();
-	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(CookRoot, Config));
-	ASSERT_TRUE(InitializeAssetRuntime(std::move(Config)));
-	{
-		const std::array CookRoots{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
-			.Root = CookRoot / "Plugins/Water", .bAutoScan = true}};
-		Testing::FScopedMountRegistryFixture CookMounts(CookRoots);
-		ASSERT_TRUE(CookMounts.IsValid());
-		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-		Material = LoadMaterial();
-		ASSERT_TRUE(Material);
-		FShaderCompilingManager::Get().FinishAllCompilation();
-		ASSERT_TRUE(Material->GetAcceptedCompiledProgram());
-		EXPECT_EQ(Material->GetAcceptedCompiledProgram()->GetShaderMap().ShaderMapId, Expected);
-	}
-	ShutdownAssetRuntime();
-	CollectGarbage(EObjectFlags::Standalone);
-	ASSERT_TRUE(InitializeAssetRuntime());
+	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 }
 #endif

@@ -30,13 +30,14 @@
 #include "MaterialGraphOperations.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Materials/MaterialExpressionBuild.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Hash/XxHash.h"
 #include "Materials/ObjectCacheContext.h"
 #include "NativeQualificationSupport.h"
 #include "RenderingThread.h"
 #include "Asset/OfflinePreparation.h"
-#include "Materials/MaterialPreparedProgram.h"
+#include "Materials/MaterialTranslatedProgram.h"
 #include "StandardMaterialFunctionTestFixture.h"
 #include "ShaderBuildTestSupport.h"
 #include "Shader/IShaderBuildModule.h"
@@ -190,16 +191,17 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 					const auto CaptureUs = Micros(Begin);
 					ASSERT_TRUE(Captured);
 					const auto NormalizeBegin = std::chrono::steady_clock::now();
-					auto Normalized = MIR::Normalize(Captured.Snapshot->Input);
-					const auto NormalizeUs = Micros(NormalizeBegin);
-					ASSERT_TRUE(Normalized);
-					FMaterialPreparedProgram Prepared{.Normalized = std::move(Normalized),
-						.StaticProperties = Captured.Snapshot->Input.StaticProperties,
-						.Environment = Captured.Snapshot->Input.Environment};
-					const auto GenerationBegin = std::chrono::steady_clock::now();
-					auto Translation = TranslatePreparedMaterialProgram(Prepared);
-					ASSERT_TRUE(Translation);
+					static thread_local std::chrono::steady_clock::time_point GenerationBegin;
+					GenerationBegin = NormalizeBegin;
+					MaterialBuildPrivate::SetTranslationStepHookForTests([](auto Step) {
+						if (Step == MaterialBuildPrivate::ETranslationStep::Translate)
+							GenerationBegin = std::chrono::steady_clock::now();
+					});
+					auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Captured.Snapshot->Input);
+					MaterialBuildPrivate::SetTranslationStepHookForTests({});
 					const auto GenerationUs = Micros(GenerationBegin);
+					const auto NormalizeUs = std::chrono::duration_cast<std::chrono::microseconds>(GenerationBegin - NormalizeBegin).count();
+					ASSERT_TRUE(Translation);
 					auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(MakeMaterialShaderCompileRequest(Translation));
 					ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 					auto Candidate = MaterialBuildPrivate::FinalizeMaterialShaderMap(std::move(Translation), std::move(Output));
@@ -240,7 +242,7 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 		for (uint32 Workload = 0; Workload < 3; ++Workload) {
 			if (Workload != 2) {
 				FPaths::SetDerivedDataCacheDirForTests((Root / std::format("cache-{}-{}", Sample, Workload)).generic_string());
-				ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); ReleaseTranslationSession();
+				ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache();
 			}
 			const uint32 Count = Workload == 1 ? 4 : 1;
 			std::vector<std::shared_ptr<MIR::FCompilerInput>> Inputs;
@@ -302,7 +304,7 @@ static void MeasurePublicationWorkloads(bool Async)
 	std::filesystem::create_directories(Root);
 	std::string Csv = "workload,sample,mode,consumer,publication_us,";
 	if (Async) Csv += "submission_us,";
-	Csv += "compilations,ddc_hits,memory_hits,translation_producers,translation_resolutions,translation_hits,translation_producer_us,shader_producer_us,shader_cache_io_us,gt_translation_producers\n";
+	Csv += "compilations,ddc_hits,memory_hits,translation_producers,translation_producer_us,shader_producer_us,shader_cache_io_us,gt_translation_producers\n";
 	for (uint32 Workload = 0; Workload < 3; ++Workload)
 		for (uint32 Sample = 0; Sample < 5; ++Sample)
 		{
@@ -322,7 +324,7 @@ static void MeasurePublicationWorkloads(bool Async)
 					Owners.clear();
 					for (uint32 Index = 0; Index < 2; ++Index) { auto* Instance = NewObject<DMaterialInstanceConstant>(); ASSERT_TRUE(Instance->SetParentEditorOnly(Material)); Owners.push_back(Instance); }
 				}
-				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); MaterialBuildPrivate::ReleaseTranslationSession(); }
+				if (Mode < 2) { ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); }
 				for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
 				{
 					const auto TranslationBefore = MaterialBuildPrivate::GetTranslationStats();
@@ -337,10 +339,11 @@ static void MeasurePublicationWorkloads(bool Async)
 					const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
 					const auto Row = std::format("{},{},{},{},{},", Workload, Sample, Mode, Consumer, Duration)
 						+ (Async ? std::format("{},", Submission) : std::string{})
-						+ std::format("{},{},{},{},{},{},{},{},{},{}\n",
-						After.Compilations - Before.Compilations, After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits, TranslationAfter.Producers - TranslationBefore.Producers, TranslationAfter.Resolutions - TranslationBefore.Resolutions, TranslationAfter.Hits - TranslationBefore.Hits, TranslationAfter.ProducerMicroseconds - TranslationBefore.ProducerMicroseconds, After.ProducerMicroseconds - Before.ProducerMicroseconds, After.CacheMicroseconds - Before.CacheMicroseconds, TranslationAfter.GameThreadProducers - TranslationBefore.GameThreadProducers);
+						+ std::format("{},{},{},{},{},{},{},{}\n",
+						After.Compilations - Before.Compilations, After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits, TranslationAfter.Producers - TranslationBefore.Producers, TranslationAfter.ProducerMicroseconds - TranslationBefore.ProducerMicroseconds, After.ProducerMicroseconds - Before.ProducerMicroseconds, After.CacheMicroseconds - Before.CacheMicroseconds, TranslationAfter.GameThreadProducers - TranslationBefore.GameThreadProducers);
 					Csv += Row; std::printf("[%s] %s", Label, Row.c_str());
-					if (Mode > 0 || Consumer > 0) { EXPECT_EQ(After.Compilations, Before.Compilations); EXPECT_EQ(TranslationAfter.Producers, TranslationBefore.Producers); EXPECT_EQ(TranslationAfter.Resolutions, TranslationBefore.Resolutions); }
+					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
+					if (Consumer > 0) EXPECT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
 					if (Async) { EXPECT_EQ(TranslationAfter.GameThreadProducers, TranslationBefore.GameThreadProducers); }
 				}
 				for (auto* Owner : Owners) if (Owner != Material) MarkAsGarbage(Owner);
@@ -382,7 +385,6 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 			FPaths::SetDerivedDataCacheDirForTests((Root / std::format("{}-{}", Sample, Index)).generic_string());
 			ShaderBuildPrivate::ResetServiceForTests({}, Cache);
 			FMaterialShaderMap::ClearCache();
-			MaterialBuildPrivate::ReleaseTranslationSession();
 			auto* Material = NewObject<DMaterial>();
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			auto Properties = Material->GetStaticProperties();
@@ -452,7 +454,6 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 		const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
 		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 		ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-		ASSERT_EQ(TranslationAfter.Hits, TranslationBefore.Hits);
 		ASSERT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
 		ASSERT_EQ(GetShaderBuildStats().Compilations, ShadersBefore.Compilations);
 		ASSERT_EQ(&InitialProgram->GetShaderMap(), &Material->GetAcceptedCompiledProgram()->GetShaderMap());
@@ -684,27 +685,20 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 					Program.GetDebugData().GeneratedSource.size());
 				Programs.push_back(std::move(Program));
 			}
-		std::vector<const FMaterialProgram*> ProgramPointers;
 		std::unordered_set<FMaterialShaderMapId> Identities;
 		for (const auto& Program : Programs)
 		{
-			ProgramPointers.push_back(&Program.Resource);
 			Identities.insert(Program.GetShaderMap().ShaderMapId);
 		}
-		FByteBuffer Cooked;
-		ASSERT_TRUE(EncodeMaterialCookedProgramFamily(ProgramPointers, {},
-			ECookTargetPlatform::Win64, ECookTargetProfile::Game, Cooked));
-		EXPECT_EQ(Programs.size(), MaterialCookedProgramMaxConfigurations);
+		EXPECT_EQ(Programs.size(), MaterialSupportedConfigurationCount);
 		EXPECT_LE(Identities.size(), Programs.size());
 		EXPECT_LE(MaximumCanonicalBytes, 256ull * 1024ull);
 		EXPECT_LE(MaximumGeneratedBytes, 256ull * 1024ull);
-		EXPECT_LE(Cooked.size(), 2ull * 1024ull * 1024ull);
 		std::cout << "[MaterialSelectorGrowth] declarations=" << DeclarationCount
 			<< " requested_variants=" << Programs.size()
 			<< " distinct_programs=" << Identities.size()
 			<< " max_canonical_bytes=" << MaximumCanonicalBytes
-			<< " max_generated_bytes=" << MaximumGeneratedBytes
-			<< " family_cooked_bytes=" << Cooked.size() << '\n';
+			<< " max_generated_bytes=" << MaximumGeneratedBytes << '\n';
 	}
 }
 
@@ -981,7 +975,7 @@ TEST_F(FMaterialQualificationTests, WarmInputTiming)
 			Clock::time_point Hit;
 			SetTranslationStepHookForTests([&](ETranslationStep Step) {
 				if (Step == ETranslationStep::WalkGraph) ++Walks;
-				if (Step == ETranslationStep::EncodeInput) ++Encodes;
+				if (Step == ETranslationStep::CaptureInput) ++Encodes;
 				if (Step == ETranslationStep::UpdateCachedExpressionData) ++Updates;
 				if (Step == ETranslationStep::ResidentHit) { ++Hits; Hit = Clock::now(); }
 			});

@@ -56,12 +56,7 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
-		const auto CookedOwners = Private::GetMaterialPreparationQueue().CountIf([](FWeakObjectPtr Owner) {
-			const auto* Material = Cast<DMaterialInterface>(Owner.Get());
-			return IsValid(Material) && std::ranges::any_of(Material->CompilationState.Resources,
-				[](const auto& Resource) { return bool(Resource->CookedPreparation); });
-		});
-		return GetMaterialStatistics().OutstandingConsumerCount + CookedOwners
+		return GetMaterialStatistics().OutstandingConsumerCount
 			+ Private::GetMaterialEditCompileQueue().Num()
 			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialShaderMaps();
 	}
@@ -142,7 +137,7 @@ namespace Durin
 		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)
 			Private::GetMaterialPreparationQueue().Process(Private::MaterialPreparationMaxChecks, [&](FWeakObjectPtr Owner) {
 				auto* Material = Cast<DMaterialInterface>(Owner.Get());
-				return IsValid(Material) && Material->PumpResourcePreparations({.Deadline = Params.Deadline}, CompiledAssets);
+				return IsValid(Material) && Material->PumpResourcePreparations({.Deadline = Params.Deadline});
 			});
 		ProcessMaterialResults(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline, CompiledAssets);
 		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)

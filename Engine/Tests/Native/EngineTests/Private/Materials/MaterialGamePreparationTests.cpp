@@ -1,0 +1,33 @@
+#include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "NativeAssetRuntimeTestSupport.h"
+#include "NativeTestSupport.h"
+
+#include <gtest/gtest.h>
+
+TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequestedResource)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	ASSERT_TRUE(Runtime.RestartCooked(std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation"))));
+
+	auto* Material = NewObject<DMaterial>();
+	const auto Level = ERHIFeatureLevel::ES3_1;
+	Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	EXPECT_EQ(Material->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
+	EXPECT_FALSE(Material->GetAcceptedCompiledProgram(Level));
+	const auto Errors = Material->GetMaterialCompileDiagnostics(Level);
+	ASSERT_EQ(Errors.size(), 1u);
+	EXPECT_EQ(Errors.front().Message, "Cooked material programs are unavailable.");
+
+	auto* Instance = DMaterialInstanceDynamic::Create(Material);
+	ASSERT_TRUE(Instance);
+	const FMaterialParameterInfo Info{.Name = "Roughness"};
+	const auto Revision = Instance->GetRenderChangeCount();
+	EXPECT_FALSE(Instance->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeScalar(0.5f)));
+	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Info));
+	const std::array Clear{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
+	EXPECT_TRUE(Instance->ApplyDynamicParameterUpdates(Clear));
+	EXPECT_EQ(Instance->GetRenderChangeCount(), Revision);
+}

@@ -125,18 +125,19 @@ namespace Durin
 			if (!Renderer || !GDynamicRHI || !GDynamicRHI->RHIGetCapabilities()
 				|| !Param.MaterialInterface || !Param.MaterialInterface->GetAcceptedCompiledProgram(FeatureLevel))
 			{
-				auto* StatusOwner = Param.MaterialInterface;
-				while (StatusOwner && StatusOwner->IsDynamicInstance() && StatusOwner->GetParent()) StatusOwner = StatusOwner->GetParent();
-				const auto State = StatusOwner ? StatusOwner->GetMaterialCompileStatus(FeatureLevel).State : EMaterialCompileState::NeverRequested;
-				const bool Failed = State == EMaterialCompileState::Failed
-					|| State == EMaterialCompileState::Canceled;
-				if (Renderer && GDynamicRHI && Param.MaterialInterface
-					&& (Failed || (StatusOwner && !StatusOwner->GetMaterialCookDiagnostic(FeatureLevel).empty())))
+				auto* Material = Param.MaterialInterface;
+				if (Renderer && GDynamicRHI && Material)
 				{
-					PSOPrecacheDiagnostic = std::format("Material '{}' has no accepted program: {}",
-						Param.MaterialInterface->GetObjectPath(), Param.MaterialInterface->GetMaterialCookDiagnostic(FeatureLevel));
-					SetRequests({FMaterialPSOPrecacheRequestID::Rejected(PSOPrecacheDiagnostic)});
-					return;
+					const auto State = Material->GetMaterialCompileStatus(FeatureLevel).State;
+					const auto Diagnostics = Material->GetMaterialCompileDiagnostics(FeatureLevel);
+					if (State == EMaterialCompileState::Failed || State == EMaterialCompileState::Canceled || !Diagnostics.empty())
+					{
+						PSOPrecacheDiagnostic = std::format("Material '{}' has no accepted program: {}",
+							Material->GetObjectPath(), FormatMaterialProgramDiagnostics(Diagnostics,
+								State == EMaterialCompileState::Canceled ? "Material compilation canceled." : "Material compilation failed."));
+						SetRequests({FMaterialPSOPrecacheRequestID::Rejected(PSOPrecacheDiagnostic)});
+						return;
+					}
 				}
 				bPSOPrecacheSubmissionPending = true;
 				PSOPrecacheDiagnostic = "Waiting for Renderer, RHI and accepted material programs.";

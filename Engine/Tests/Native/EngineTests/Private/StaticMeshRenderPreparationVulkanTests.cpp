@@ -31,7 +31,8 @@
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 
 #include "GeometrySubmissionTestSupport.h"
 #include "QualificationViewPreparation.h"
@@ -4037,8 +4038,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		++Broken->Layout.SchemaVersion;
 		MixedWorld->UpdateMaterialParameterCollection(Broken);
 		const auto Partial = RenderCollection(MixedWorld.Get(), Repeated);
-		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 0u);
-		EXPECT_NE(Repeated, MixedPixels);
+		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 1u);
+		EXPECT_EQ(CountDominant(Repeated, 0), 0u);
+		EXPECT_GT(CountDominant(Repeated, 2), 100u);
 		FSceneTestOwner PartialWorld;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
 			for (uint32 Index = 0; Index < 2; ++Index)
@@ -4429,6 +4431,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		const std::array Factories{FPSOPrecacheVertexFactoryData(&Local->GetType()), FPSOPrecacheVertexFactoryData(&Spline->GetType())};
 		FPSOPrecacheParams Options;
 		std::vector<FMaterialPSOPrecacheRequestID> Root, Dynamic, Duplicate;
+		auto Mismatched = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
+		ASSERT_TRUE(Mismatched);
+		Mismatched->VertexFactoryData = Factories.front();
+		Mismatched->Material.ShaderMap.ProgramIdentity = {};
+		EXPECT_EQ(Renderer.PrecacheMaterialPSOs(*Mismatched).GetValue(), 0u);
 		ASSERT_TRUE(Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Root));
 		ASSERT_TRUE(Instance->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Dynamic));
 		ASSERT_TRUE(Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, Duplicate));
@@ -5399,7 +5406,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	ASSERT_TRUE(Renderer.SetPreparationSettings(InitialConfig.Settings));
 	EXPECT_EQ(Renderer.GetSceneRenderPreparationConfig(LowScene->GetFeatureLevel()), InitialConfig);
 	std::unique_ptr<RendererPrivate::FMeshPassProcessor> DirectCollector;
-	FMaterialPSOPrecacheParams DirectParams;
+	auto Captured = FMaterialPSOPrecacheParams::FromMaterial(*Material, InitialConfig.FeatureLevel);
+	ASSERT_TRUE(Captured);
+	auto& DirectParams = *Captured;
+	DirectParams.VertexFactoryData = Factories.front();
+	DirectParams.PreparationConfig = InitialConfig;
+	DirectParams.Priority = EPSOPrecachePriority::High;
 	FRenderResourceAttemptState DirectCommandRequests;
 	FGraphicsPipelineStateRef ExpectedCommandPipeline;
 	FPSOPrecacheDataArray DirectInitializers;
@@ -5422,15 +5434,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 			FGeometryQualificationFrame Frame(Commands);
 			if (!DirectCollector) {
 				DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
-				const auto Properties = LowResource.GetStaticProperties();
-				const auto& Map = LowResource.CompiledProgram->GetShaderMap();
-				FMaterialPSOPrecacheParams Params;
-				Params.Material = {.ShaderMap = {.RenderLayout = Map.Layout.Identity, .ProgramIdentity = Map.ShaderMapId,
-					.BlendMode = Properties.BlendMode, .ShadingModel = Properties.ShadingModel, .OpacityMaskThreshold = Properties.OpacityMaskThreshold},
-					.bTwoSided = Properties.bTwoSided, .DepthWritePolicy = Properties.DepthWritePolicy};
-				Params.CompiledProgram = LowResource.CompiledProgram; Params.VertexFactoryData = Factories.front();
-				Params.FeatureLevel = InitialConfig.FeatureLevel; Params.PreparationConfig = InitialConfig; Params.Priority = EPSOPrecachePriority::High;
-				DirectParams = Params;
 			}
 			const auto Draws = Commands.GetNumRecordedDrawCommands();
 			const auto Result = DirectCollector->PreparePSOResources(DirectParams, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation, false);
@@ -7029,12 +7032,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			}
 			auto& Root=Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
 			const auto Compiled=MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-			FByteBuffer Bytes; const std::array<const FMaterialProgram*,1> Family{&Compiled.Resource};
-			ASSERT_TRUE(EncodeMaterialCookedProgramFamily(Family,Input.StaticProperties,ECookTargetPlatform::Win64,ECookTargetProfile::Game,Bytes));
-			FMaterialStaticProperties Properties;
-			ASSERT_TRUE(DecodeMaterialCookedProgramFamily(Bytes,ECookTargetPlatform::Win64,ECookTargetProfile::Game,
-				Compiled.Resource.Quality,Compiled.Resource.FeatureLevel,Compiled.Resource.StaticBools,Properties,Programs[Mode]));
-			EXPECT_TRUE(Programs[Mode]->GetDebugData().GeneratedSource.empty());
+			Programs[Mode] = std::make_shared<const FMaterialProgram>(Compiled.Resource);
 			EXPECT_FALSE(Programs[Mode]->GetShaderMap().Entries[0].Mesh);
 		}
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());

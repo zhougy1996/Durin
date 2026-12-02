@@ -1,7 +1,8 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "SceneRenderQualification.h"
 #include "CoreGlobals.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialInstance.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/LightSceneProxy.h"
@@ -20,31 +21,22 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
-		auto CookProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialProgram> {
-			Durin::FBulkData CookedData;
-			auto Cooked = Material.PrepareCookedProgram(ECookTargetPlatform::MacOS, {}, CookedData);
-			EXPECT_TRUE(Cooked) << Cooked.Diagnostic;
-			if (!Cooked) return nullptr;
-			auto Read = CookedData.AcquireRead();
-			EXPECT_TRUE(Read);
-			if (!Read) return nullptr;
-			std::shared_ptr<const FMaterialProgram> Program;
-			const auto Decoded = DecodeMaterialCookedProgramFamily(Read->GetBytes(), ECookTargetPlatform::MacOS,
-				ECookTargetProfile::Game, GetMaterialQualityLevel(), ERHIFeatureLevel::SM5, {}, Properties, Program);
-			EXPECT_TRUE(Decoded) << Decoded.error();
-			return Program;
+		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialProgram> {
+			Material.CacheResourceShadersForRendering(ERHIFeatureLevel::SM5, GetMaterialQualityLevel(), EMaterialShaderPrecompileMode::Synchronous);
+			Properties = Material.GetStaticProperties();
+			return Material.GetAcceptedCompiledProgram(ERHIFeatureLevel::SM5, GetMaterialQualityLevel());
 		};
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
-		auto Program = CookProgram(*Source, Properties);
+		auto Program = CompileProgram(*Source, Properties);
 		ASSERT_TRUE(Program);
 		auto* InstanceSource = NewObject<DMaterialInstanceConstant>();
 		AddToRoot(InstanceSource);
 		ASSERT_TRUE(InstanceSource->SetParentEditorOnly(Source));
-		auto InstanceProgram = CookProgram(*InstanceSource, InstanceProperties);
+		auto InstanceProgram = CompileProgram(*InstanceSource, InstanceProperties);
 		ASSERT_TRUE(InstanceProgram);
 		auto Mask = Properties; Mask.BlendMode = EMaterialBlendMode::Masked; Mask.bTwoSided = true;
 		ASSERT_TRUE(Source->SetStaticProperties(Mask));
-		auto MaskedProgram = CookProgram(*Source, MaskedProperties);
+		auto MaskedProgram = CompileProgram(*Source, MaskedProperties);
 		ASSERT_TRUE(MaskedProgram);
 		RemoveFromRoot(InstanceSource); MarkObjectHierarchyAsGarbage(InstanceSource);
 		RemoveFromRoot(Source); MarkObjectHierarchyAsGarbage(Source); CollectGarbage(Durin::EObjectFlags::Standalone);

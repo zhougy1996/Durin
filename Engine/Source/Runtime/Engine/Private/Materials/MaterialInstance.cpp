@@ -7,6 +7,7 @@
 #include "Components/PropertyEditValidation.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
+#include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialObjectValidation.h"
@@ -32,11 +33,6 @@ namespace Durin
 		};
 
 		FMaterialDynamicParameterAtomicCounters GMaterialDynamicParameterCounters;
-
-		auto CanUsePendingCookedParameterSchema(const DMaterialInstance& Instance) -> bool
-		{
-			return GetAssetRuntimeConfiguration().RequiresCookedPayload() && Instance.IsCompiling();
-		}
 
 		auto FindStaticBool(const DMaterialInstance& Instance, const FMaterialParameterInfo& Info, FGuid Id)
 			-> const DMaterialExpressionStaticBool*
@@ -274,8 +270,7 @@ namespace Durin
 		Private::RefreshMaterialDependency(*this);
 		PropertyOverrides = Overrides;
 		FObjectCacheContext Context;
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) AdoptParentRuntimeProgram();
-		else InvalidateMaterialCompilation(true, !bParentChanged, &Context);
+		InvalidateMaterialCompilation(true, !bParentChanged, &Context);
 		MarkPackageDirty();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::AllRenderState, bParentChanged, &Context);
 		return true;
@@ -637,10 +632,10 @@ namespace Durin
 			GMaterialDynamicParameterCounters.NoOpCommitCount.fetch_add(1);
 			return {};
 		}
-		auto Program = GetAcceptedCompiledProgram();
-		if (!Program)
-			for (const auto Level : {ERHIFeatureLevel::ES3_1, ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
-				if (auto Selected = GetAcceptedCompiledProgram(Level)) { Program = std::move(Selected); break; }
+		std::array<std::shared_ptr<const FMaterialProgram>, SupportedMaterialFeatureLevels.size()> Programs;
+		std::ranges::transform(SupportedMaterialFeatureLevels, Programs.begin(),
+			[this](auto Level) { return GetAcceptedCompiledProgram(Level); });
+		const bool HasAcceptedProgram = std::ranges::any_of(Programs, [](const auto& Program) { return bool(Program); });
 
 		auto CandidateScalars = ScalarParameterValues;
 		auto CandidateVectors = VectorParameterValues;
@@ -675,9 +670,7 @@ namespace Durin
 				bChanged |= bRemoved;
 				continue;
 			}
-			// Cooked declarations are available before program publication. Preserve
-			// initialization values in the ordinary override arrays while it loads.
-			if (!Program && !CanUsePendingCookedParameterSchema(*this))
+			if (!HasAcceptedProgram)
 				return Reject("The parameter is not reachable from the material outputs.",
 					Index, Info.Name);
 			const auto* Definition = FindParameterDefinitionByInfo(Info);
@@ -700,22 +693,18 @@ namespace Durin
 			if (GetLocalParameterValueByInfo(Info, Existing) && !Existing.HasSameType(Update.Value))
 				return Reject("The existing parameter override has a different type.", Index, Info.Name);
 			const EMaterialParameterType Type = Update.Value.GetType();
-			if (Program)
+			bool bActive = false;
+			for (const auto& Program : Programs)
 			{
-				bool bActive = false;
-				for (const auto Level : {ERHIFeatureLevel::ES3_1, ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
-				{
-					const auto Selected = GetAcceptedCompiledProgram(Level);
-					if (!Selected) continue;
-					const auto Field = Selected->FindParameterField(Info);
-					if (!Field) continue;
-					if (!Selected->GetShaderMap().ActiveParameters[*Field].MatchesValue(Update.Value))
-						return Reject("Material declaration type is invalid.", Index, Info.Name);
-					bActive = true;
-				}
-				if (!bActive)
-					return Reject("The parameter is not reachable from the material outputs.", Index, Info.Name);
+				if (!Program) continue;
+				const auto Field = Program->FindParameterField(Info);
+				if (!Field) continue;
+				if (!Program->GetShaderMap().ActiveParameters[*Field].MatchesValue(Update.Value))
+					return Reject("Material declaration type is invalid.", Index, Info.Name);
+				bActive = true;
 			}
+			if (!bActive)
+				return Reject("The parameter is not reachable from the material outputs.", Index, Info.Name);
 			if (!Definition->Value.HasSameType(Update.Value))
 			{
 				return Reject("Material declaration type is invalid.", Index, Info.Name);
@@ -784,16 +773,12 @@ namespace Durin
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
 		if (!IsDynamicInstance()) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
-		bool bHasAcceptedProgram = false;
-		for (const auto Level : {ERHIFeatureLevel::ES3_1, ERHIFeatureLevel::SM5, ERHIFeatureLevel::SM6})
+		for (const auto Level : SupportedMaterialFeatureLevels)
 		{
-			if (const auto Program = GetAcceptedCompiledProgram(Level))
-			{
-				if (Program->FindParameterField(Info)) return false;
-				bHasAcceptedProgram = true;
-			}
+			const auto Program = GetAcceptedCompiledProgram(Level);
+			if (Program && Program->FindParameterField(Info)) return false;
 		}
-		return bHasAcceptedProgram || !CanUsePendingCookedParameterSchema(*this) || GetAcceptedCompiledProgram() != nullptr;
+		return true;
 	}
 
 	auto DMaterialInstance::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>
@@ -847,7 +832,7 @@ namespace Durin
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material instance parent chain contains a cycle.");
 		if (auto Validation = ValidateMaterialStaticProperties(PropertyOverrides.Values); !Validation)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
-		if (Context.bCooked && CookedProgramData.GetMetadata().LogicalSize == 0)
+		if (Context.bCooked)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 		return {};
 	}
@@ -868,17 +853,6 @@ namespace Durin
 		{
 			DURIN_ERROR("PostLoad '{}': {}; disabling static property overrides.", GetObjectPath(), Error.error());
 			PropertyOverrides = {};
-		}
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			Private::FMaterialCompilationLifecycle::MarkCanceled(*this);
-			CompilationState.SelectedResource->RequestedInput = {};
-			CompilationState.SelectedResource->ClearAcceptedProgram();
-			if (CookedProgramData.GetMetadata().LogicalSize == 0)
-			{
-				CompilationState.SelectedResource->CookDiagnostic = "Material cooked program is unavailable.";
-				DURIN_ERROR("PostLoad '{}': {}", GetObjectPath(), CompilationState.SelectedResource->CookDiagnostic);
-			}
 		}
 		CacheResourceShadersForRendering();
 		PublishMaterialRenderProxyState();

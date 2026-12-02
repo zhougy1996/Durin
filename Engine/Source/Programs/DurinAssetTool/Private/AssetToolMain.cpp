@@ -13,7 +13,6 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataCache/DerivedDataCacheDiagnostics.h"
 #include "AssetTools/IAssetTools.h"
-#include "Materials/DefaultMaterialService.h"
 #include "AssetForge/Builtins/StandardMaterialFunctions.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -56,6 +55,7 @@
 #include "Misc/TargetIdentity.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/Material.h"
+#include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
 #include "StaticMesh/StaticMesh.h"
@@ -948,19 +948,6 @@ namespace
 				return 2;
 			}
 			Roots.push_back(std::move(Path));
-		}
-		// Service-owned resources have no serialized project edge but are required at Game startup.
-		for (const std::string_view Value : GetEngineBuiltInCookRoots())
-		{
-			FPackagePath Path;
-			std::string Error;
-			if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(Value, Path); !PathValidation)
-			{
-				Error = Durin::ToString(PathValidation.error());
-				std::cerr << "Error: invalid Engine Cook root '" << Value << "': " << Error << '\n';
-				return 1;
-			}
-			if (!std::ranges::contains(Roots, Path)) Roots.push_back(std::move(Path));
 		}
         FGameCookTarget GameTarget; std::string TargetError;
         const auto Platform=ParseTargetPlatform(Options.Target).value();

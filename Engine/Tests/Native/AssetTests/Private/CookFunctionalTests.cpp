@@ -51,7 +51,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Serialization/BinaryFormat.h"
 #include "Serialization/CustomVersion.h"
 #include "StaticMesh/StaticMesh.h"
@@ -703,24 +703,10 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 	EXPECT_EQ(Inventory(Request.OutputRoot), Before);
 }
 
-TEST_F(FCookFunctionalTests, ClassSchemasDeclareMaterialInputsOnceAndOtherFamiliesIgnoreThem)
+TEST_F(FCookFunctionalTests, AssetSchemasRequireNoRequestValues)
 {
-	FObjectCookContext Material;
-	FBinaryWriter Configurations;
-	Configurations.WriteU32(1);
-	Configurations.WriteU32(static_cast<uint32>(EMaterialQualityLevel::High));
-	Configurations.WriteU32(static_cast<uint32>(ERHIFeatureLevel::SM5));
-	Material.RequestValues["material/configurations"] = Configurations.TakeBytes();
-	DMaterial::StaticClass()->AppendCookSchema(Material);
-	ASSERT_TRUE(Material.Result) << Material.Result.Diagnostic;
-	EXPECT_FALSE(Material.RequestedValues.contains("shader-build"));
-	EXPECT_EQ(std::ranges::count(Material.Dependencies, "request/material/configurations", &FCookDependencyDeclaration::LogicalName), 1);
-	FObjectCookContext Missing;
-	DMaterial::StaticClass()->AppendCookSchema(Missing);
-	EXPECT_FALSE(Missing.Result);
-	for (auto* Class : {DTexture2D::StaticClass(), DTextureCube::StaticClass(), DVolumeTexture::StaticClass(), DStaticMesh::StaticClass()}) {
+	for (auto* Class : {DMaterial::StaticClass(), DTexture2D::StaticClass(), DTextureCube::StaticClass(), DVolumeTexture::StaticClass(), DStaticMesh::StaticClass()}) {
 		FObjectCookContext Context;
-		Context.RequestValues["material/configurations"] = {std::byte{0xff}};
 		Class->AppendCookSchema(Context);
 		EXPECT_TRUE(Context.Result) << Context.Result.Diagnostic;
 		EXPECT_TRUE(Context.RequestedValues.empty());
@@ -1027,138 +1013,6 @@ TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionB
 	EXPECT_EQ(Concurrent, Sequential);
 }
 
-TEST_F(FCookFunctionalTests, MaterialVariantsOverlapAndShuffledDeliveryKeepsMixedPackageBytes)
-{
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookMaterialAsyncVariants");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/AsyncVariants", Path));
-	auto* Package = CreatePackage(Path);
-	auto* Material = NewObject<DMaterial>(Package, "Material");
-	auto Properties = Material->GetStaticProperties(); Properties.BlendMode = EMaterialBlendMode::Masked; Properties.OpacityMaskThreshold = 0.473237f;
-	ASSERT_TRUE(Material->SetStaticProperties(Properties));
-	auto* Mesh = NewObject<DStaticMesh>(Package, "Mesh");
-	FMeshDescription Geometry; Geometry.PolygonGroups.push_back({"Material", 0, "Material"});
-	auto& Section = Geometry.Sections.emplace_back(); Section.Name = "Triangle";
-	Section.Positions = {{0,0,0}, {1,0,0}, {0,1,0}}; Section.Indices = {0,1,2};
-	FStaticMeshSource Source; ASSERT_TRUE(Source.Initialize(std::move(Geometry)));
-	*DStaticMesh::StaticClass()->FindPropertyByName("Source")->ContainerPtrToValuePtr<FStaticMeshSource>(Mesh) = std::move(Source);
-	*DStaticMesh::StaticClass()->FindPropertyByName("MaterialSlots")->ContainerPtrToValuePtr<std::vector<FMeshMaterialSlotDefinition>>(Mesh) = {{.Name = "Material", .DefaultMaterial = Material}};
-	const auto Accepted = Material->GetAcceptedCompiledProgram();
-	const auto GameThreadProducers = MaterialBuildPrivate::GetTranslationStats().GameThreadProducers;
-	std::mutex Mutex; std::condition_variable Delivered;
-	bool HighDelivered = false;
-	std::vector<EMaterialQualityLevel> Order;
-	struct FResetHook { ~FResetHook() { MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests({}); } } Reset;
-	MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests([&](EMaterialQualityLevel Quality, bool Before) {
-		std::unique_lock Lock(Mutex);
-		if (Before && Quality == EMaterialQualityLevel::Low)
-			EXPECT_TRUE(Delivered.wait_for(Lock, std::chrono::seconds(5), [&] { return HighDelivered; }));
-		if (!Before) {
-			Order.push_back(Quality);
-			if (Quality == EMaterialQualityLevel::High) { HighDelivered = true; Delivered.notify_all(); }
-		}
-	});
-	FCookPackagePreparationOptions Options{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
-	Options.MaterialConfigurations = {{EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5}, {EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}};
-	Durin::FBulkData CookedData;
-	const auto Prepared = Material->PrepareCookedProgram(Options.TargetPlatform, Options.MaterialConfigurations, CookedData);
-	ASSERT_TRUE(Prepared) << Prepared.Diagnostic;
-	ASSERT_FALSE(Order.empty()); EXPECT_EQ(Order.front(), EMaterialQualityLevel::High);
-	{
-		std::lock_guard Lock(Mutex);
-		HighDelivered = false; Order.clear();
-	}
-	FByteBuffer Shuffled, Sequential;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Shuffled, Options));
-	ASSERT_FALSE(Order.empty()); EXPECT_EQ(Order.front(), EMaterialQualityLevel::High);
-	MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests({});
-	Options.MaximumConcurrentPreparation = 1;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Sequential, Options));
-	EXPECT_EQ(Shuffled, Sequential);
-	// Qualify several material owners separately from the controlled callback stall,
-	// so a two-worker scheduler cannot be occupied by two deliberately stalled lows.
-	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance"); ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
-	NewObject<DMaterial>(Package, "Duplicate");
-	Options.MaximumConcurrentPreparation = 4;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Shuffled, Options));
-	Options.MaximumConcurrentPreparation = 1;
-	ASSERT_TRUE(SerializeCookedPackageBytes(Package, Sequential, Options));
-	EXPECT_EQ(Shuffled, Sequential);
-	EXPECT_EQ(MaterialBuildPrivate::GetTranslationStats().GameThreadProducers, GameThreadProducers);
-	EXPECT_EQ(Material->GetAcceptedCompiledProgram(), Accepted);
-	EXPECT_FALSE(Material->GetCookedProgramData().HasData());
-	EXPECT_EQ(Mesh->GetRenderData(), nullptr);
-}
-
-TEST_F(FCookFunctionalTests, MaterialCancellationAfterResultReadinessJoinsBeforeReturning)
-{
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookMaterialCancelReady");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/CancelReady", Path));
-	auto* Package = CreatePackage(Path); auto* Material = NewObject<DMaterial>(Package, "Material");
-	std::atomic<bool> Ready = false, Observed = false;
-	struct FResetHook { ~FResetHook() { MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests({}); } } Reset;
-	MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests([&](EMaterialQualityLevel, bool Before) {
-		if (Before && !Ready.exchange(true)) {
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while (!Observed.load() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-			EXPECT_TRUE(Observed.load());
-		}
-	});
-	FCookPackagePreparationOptions Options{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
-	Options.MaterialConfigurations = {{EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5}, {EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}};
-	Options.IsCancelled = [&] { if (!Ready.load()) return false; Observed = true; return true; };
-	FByteBuffer Bytes;
-	EXPECT_FALSE(SerializeCookedPackageBytes(Package, Bytes, Options));
-	EXPECT_TRUE(Observed.load()); EXPECT_TRUE(Bytes.empty());
-	Ready = false; Observed = false;
-	const FAssetBuildTaskContext Control{.IsCancellationRequested = Options.IsCancelled};
-	Durin::FBulkData CookedData;
-	const auto Prepared = Material->PrepareCookedProgram(Options.TargetPlatform, Options.MaterialConfigurations, CookedData, Control);
-	EXPECT_TRUE(Observed.load());
-	EXPECT_EQ(Prepared.Error, EObjectCookError::Cancelled);
-	EXPECT_FALSE(CookedData.HasData()); EXPECT_TRUE(Prepared.Diagnostic.empty());
-}
-
-TEST_F(FCookFunctionalTests, DetachedMaterialPreparationRejectsInputsChangedWhileWaiting)
-{
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookMaterialStaleReady");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/StaleReady", Path));
-	auto* Material = NewObject<DMaterial>(CreatePackage(Path), "Material");
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	std::atomic<bool> Ready = false, Changed = false;
-	struct FResetHook { ~FResetHook() { MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests({}); } } Reset;
-	MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests([&](EMaterialQualityLevel, bool Before) {
-		if (Before && !Ready.exchange(true)) {
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while (!Changed.load() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-			EXPECT_TRUE(Changed.load());
-		}
-	});
-	const FAssetBuildTaskContext Control{.IsCancellationRequested = [&] {
-		if (Ready.load() && !Changed.load()) {
-			auto Properties = Material->GetStaticProperties(); Properties.BlendMode = EMaterialBlendMode::Masked;
-			EXPECT_TRUE(Material->SetStaticProperties(Properties));
-			Changed = true;
-		}
-		return false;
-	}};
-	const std::array Configurations{FMaterialCookConfiguration{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}};
-	Durin::FBulkData CookedData;
-	const auto Prepared = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Configurations, CookedData, Control);
-	EXPECT_TRUE(Changed.load()); EXPECT_FALSE(Prepared);
-	EXPECT_EQ(Prepared.Error, EObjectCookError::Preparation);
-	EXPECT_NE(Prepared.Diagnostic.find("changed"), std::string::npos);
-	EXPECT_FALSE(Material->GetCookedProgramData().HasData());
-}
-
 TEST_F(FCookFunctionalTests, PreSaveAllowsDirtyMarksAndRejectsGraphGrowth)
 {
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookPreSaveFreeze");
@@ -1258,79 +1112,24 @@ TEST_F(FCookFunctionalTests, RequestValuesStayFrozenAcrossCallbacks)
 	ASSERT_TRUE(SavePackage(Package));
 	ASSERT_TRUE(UnloadPackage(Package));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const FMaterialCookConfiguration Selected{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5};
-	std::vector<FMaterialCookConfiguration> Observed;
+	bool SchemaObserved = false;
 	DCookReferenceFixture::PrepareHook = [](DObject&, std::string_view, FCookedPlatformData& Context) -> FObjectCookResult {
 		EXPECT_EQ(Context.GetTargetPlatform(), ECookTargetPlatform::Win64); return {};
 	};
 	DCookReferenceFixture::SchemaHook = [&](FObjectCookContext& Context) {
 		EXPECT_EQ(Context.Target.Platform, "Win64");
-		FBinaryReader Reader(Context.FindRequestValue("material/configurations")); uint32 Count = 0;
-		ASSERT_TRUE(Reader.ReadU32(Count));
-		for (uint32 Index=0; Index<Count; ++Index) { uint32 Quality=0, Feature=0; ASSERT_TRUE(Reader.ReadU32(Quality)); ASSERT_TRUE(Reader.ReadU32(Feature));
-			Observed.push_back({static_cast<EMaterialQualityLevel>(Quality), static_cast<ERHIFeatureLevel>(Feature)}); }
+		SchemaObserved = true;
 	};
 	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}, .MaterialConfigurations = {Selected}};
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
 	Request.IsCancelled = [&] {
 		Request.TargetPlatform = ECookTargetPlatform::MacOS;
-		Request.MaterialConfigurations = {{EMaterialQualityLevel::Low, ERHIFeatureLevel::ES3_1}};
 		return false;
 	};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.TargetPlatform, ECookTargetPlatform::Win64);
-	EXPECT_EQ(Observed, (std::vector<FMaterialCookConfiguration>{Selected}));
-	Request.IsCancelled = {};
-	Request.MaterialConfigurations = {Selected, Selected};
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
-	EXPECT_EQ(Result.Error, ECookRunError::InvalidRequest);
-}
-
-TEST_F(FCookFunctionalTests, DetachedMaterialPreparationHonorsSelectedVariants)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookSelectedMaterial");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Material", Path));
-	auto* Material = NewObject<DMaterial>(CreatePackage(Path), "Material");
-	const auto Accepted = Material->GetAcceptedCompiledProgram();
-	const bool bWasDirty = Material->GetPackage()->IsDirty();
-	const std::array Configurations{FMaterialCookConfiguration{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}};
-	Durin::FBulkData CookedData;
-	auto Prepared = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Configurations, CookedData);
-	ASSERT_TRUE(Prepared) << Prepared.Diagnostic;
-	EXPECT_EQ(Material->GetAcceptedCompiledProgram(), Accepted);
-	EXPECT_EQ(Material->GetPackage()->IsDirty(), bWasDirty);
-	const auto BeforeSerialization = GetShaderBuildStats().Compilations;
-	FByteBuffer UnpreparedBytes;
-	FCanonicalMemoryWriter UnpreparedWriter(UnpreparedBytes, EArchivePurpose::CookedPayload,
-		{.bCooking = true, .Target = {"Win64", "Game"}});
-	Material->SerializeCooked(UnpreparedWriter);
-	ASSERT_TRUE(UnpreparedWriter.IsError());
-	EXPECT_TRUE(UnpreparedBytes.empty());
-	EXPECT_EQ(GetShaderBuildStats().Compilations, BeforeSerialization);
-	auto Read = CookedData.AcquireRead();
-	ASSERT_TRUE(Read);
-	FMaterialStaticProperties Properties;
-	std::shared_ptr<const FMaterialProgram> Program;
-	EXPECT_TRUE(DecodeMaterialCookedProgramFamily(Read->GetBytes(), ECookTargetPlatform::Win64,
-		ECookTargetProfile::Game, EMaterialQualityLevel::High, ERHIFeatureLevel::SM5, {}, Properties, Program));
-	EXPECT_FALSE(DecodeMaterialCookedProgramFamily(Read->GetBytes(), ECookTargetPlatform::Win64,
-		ECookTargetProfile::Game, EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5, {}, Properties, Program));
-	FAssetBuildTaskContext Cancelled;
-	Cancelled.IsCancellationRequested = [] { return true; };
-	const auto Canceled = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Configurations, CookedData, Cancelled);
-	EXPECT_EQ(Canceled.Error, EObjectCookError::Cancelled);
-	EXPECT_FALSE(CookedData.HasData());
-	EXPECT_TRUE(Canceled.Diagnostic.empty());
-	FAssetBuildTaskContext Limited;
-	Limited.MaximumWorkingSetBytes = 1;
-	const auto Rejected = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Configurations, CookedData, Limited);
-	EXPECT_EQ(Rejected.Error, EObjectCookError::Limit);
-	EXPECT_FALSE(CookedData.HasData());
-	EXPECT_EQ(GetShaderBuildStats().Compilations, BeforeSerialization);
+	EXPECT_TRUE(SchemaObserved);
 }
 
 TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
@@ -1748,7 +1547,6 @@ TEST_F(FCookFunctionalTests, QualifiedSchemasIgnoreUnrelatedInputsAndObserveCons
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	const auto Constructions = DCookReferenceFixture::Constructions;
 	ASSERT_TRUE(FCustomVersionRegistry::Register({FGuid::NewGuid(), 1, "UnrelatedCookVersion"}));
-	Request.MaterialConfigurations = {{EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5}};
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(DCookReferenceFixture::Constructions, Constructions);
@@ -1879,149 +1677,6 @@ TEST_F(FCookFunctionalTests, ClassSchemasRejectPackageAndFileDependencyDeclarati
 		EXPECT_EQ(DCookReferenceFixture::Begins, 0u);
 	}
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookManifest.bin"));
-}
-
-TEST_F(FCookFunctionalTests, MixedCreationOrderPreservesCanonicalPackageBytes)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("MixedCreationOrder");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	std::vector<FCookSavePlan> Baseline;
-	for (const bool Reverse : {false, true})
-	{
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/CookTests/Order{}", Reverse), Path));
-		auto* Package = CreatePackage(Path);
-		DMaterial* Material = nullptr;
-		DMaterialInstanceConstant* Instance = nullptr;
-		if (Reverse) {
-			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
-			Material = NewObject<DMaterial>(Package, "Material");
-			ASSERT_NE(NewObject<DCookReferenceFixture>(Package, "Generic"), nullptr);
-		} else {
-			ASSERT_NE(NewObject<DCookReferenceFixture>(Package, "Generic"), nullptr);
-			Material = NewObject<DMaterial>(Package, "Material");
-			Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
-		}
-		ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
-		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-		Context.SetMaterialConfigurations(std::array{FMaterialCookConfiguration{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}});
-		ASSERT_TRUE(Context.AddPackage("/Game/Equivalent", Package));
-		std::vector<FCookSavePlan> Plans;
-		ASSERT_TRUE(Context.TakeSavePlans(Plans));
-		ASSERT_EQ(Plans.size(), 1u);
-		if (!Reverse) Baseline = std::move(Plans);
-		else {
-			EXPECT_EQ(Plans.front().PackageBytes, Baseline.front().PackageBytes);
-			EXPECT_EQ(Plans.front().BulkBytes, Baseline.front().BulkBytes);
-		}
-	}
-}
-
-TEST_F(FCookFunctionalTests, MixedPackageDeclaresEveryMaterialFamily)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("MixedMaterialPolicy");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Mixed", Path));
-	auto* Package = CreatePackage(Path);
-	auto* Root = NewObject<DCookReferenceFixture>(Package, "AFirst");
-	auto* Material = NewObject<DMaterial>(Package, "Material");
-	ASSERT_NE(Material, nullptr);
-	// Nested exports must also contribute recipe identity, even when stripped later.
-	ASSERT_NE(NewObject<DMaterial>(Root, "NestedMaterial"), nullptr);
-	auto* Instance = NewObject<DMaterialInstanceConstant>(Package, "Instance");
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
-	ASSERT_TRUE(SavePackage(Package));
-	ASSERT_TRUE(UnloadPackage(Package));
-	FPackagePath NestedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Nested", NestedPath));
-	auto* NestedPackage = CreatePackage(NestedPath);
-	auto* NestedRoot = NewObject<DCookReferenceFixture>(NestedPackage, "Nested");
-	ASSERT_NE(NewObject<DMaterial>(NestedRoot, "OnlyNestedMaterial"), nullptr);
-	ASSERT_TRUE(SavePackage(NestedPackage));
-	ASSERT_TRUE(UnloadPackage(NestedPackage));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path, NestedPath},
-		.MaterialConfigurations = {{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	const auto First = Inventory(Request.OutputRoot / "CookTests");
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 2u);
-	for (const auto& Entry : Result.Packages)
-	{
-		EXPECT_EQ(Entry.Serializer, "engine-package");
-		EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
-	}
-	Request.MaterialConfigurations = {{EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5}};
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	for (const auto& Entry : Result.Packages) EXPECT_NE(Entry.Status, ECookPackageStatus::CookHit);
-	EXPECT_NE(Inventory(Request.OutputRoot / "CookTests"), First);
-	const auto Selected = Inventory(Request.OutputRoot / "CookTests");
-	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	EXPECT_EQ(Inventory(Request.OutputRoot / "CookTests"), Selected);
-}
-
-TEST_F(FCookFunctionalTests, CookedOnlyPreparationSelectsAvailableVariantsWithoutProducers)
-{
-	std::optional<Durin::UnifiedError::FError> LoadedError;
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookedMaterialSelection");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/ResaveMaterial", Path));
-	auto* Material = NewObject<DMaterial>(CreatePackage(Path), "ResaveMaterial");
-	ASSERT_NE(Material, nullptr);
-	auto Saved = SavePackageDetailed(Material->GetPackage());
-	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
-	ASSERT_TRUE(UnloadPackage(Material->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const FMaterialCookConfiguration Low{EMaterialQualityLevel::Low, ERHIFeatureLevel::SM5};
-	const FMaterialCookConfiguration High{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5};
-	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}, .MaterialConfigurations = {Low, High}};
-	FCookRunResult Result;
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	Testing::FScopedAssetRuntimeForTests Runtime;
-	ASSERT_TRUE(Runtime.RestartCooked(Request.OutputRoot));
-	Testing::RegisterMountPointForTests("/CookTests/", (Request.OutputRoot / "CookTests").generic_string(), true, false);
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
-	ASSERT_TRUE(Loaded);
-	Material = Cast<DMaterial>(Loaded->FindTopLevelAsset("ResaveMaterial"));
-	ASSERT_NE(Material, nullptr);
-	const auto Before = GetShaderBuildStats().Compilations;
-	const bool bWasDirty = Material->GetPackage()->IsDirty();
-	Durin::FBulkData CookedData;
-	EXPECT_FALSE(Material->PrepareCookedProgram(ECookTargetPlatform::Win64, {}, CookedData));
-	const std::array Invalid{High, High};
-	EXPECT_FALSE(Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Invalid, CookedData));
-	EXPECT_FALSE(Material->PrepareCookedProgram(ECookTargetPlatform::MacOS, std::span(&Low, 1), CookedData));
-	auto Subset = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, std::span(&Low, 1), CookedData);
-	ASSERT_TRUE(Subset) << Subset.Diagnostic;
-	auto Read = CookedData.AcquireRead();
-	ASSERT_TRUE(Read);
-	FMaterialStaticProperties Properties;
-	std::shared_ptr<const FMaterialProgram> Program;
-	EXPECT_TRUE(DecodeMaterialCookedProgramFamily(Read->GetBytes(), ECookTargetPlatform::Win64,
-		ECookTargetProfile::Game, Low.Quality, Low.FeatureLevel, {}, Properties, Program));
-	EXPECT_FALSE(DecodeMaterialCookedProgramFamily(Read->GetBytes(), ECookTargetPlatform::Win64,
-		ECookTargetProfile::Game, High.Quality, High.FeatureLevel, {}, Properties, Program));
-	auto Same = Material->PrepareCookedProgram(ECookTargetPlatform::Win64, Request.MaterialConfigurations, CookedData);
-	ASSERT_TRUE(Same) << Same.Diagnostic;
-	auto SameRead = CookedData.AcquireRead();
-	auto Original = Material->GetCookedProgramData();
-	auto OriginalRead = Original.AcquireRead();
-	ASSERT_TRUE(SameRead);
-	ASSERT_TRUE(OriginalRead);
-	EXPECT_TRUE(std::ranges::equal(SameRead->GetBytes(), OriginalRead->GetBytes()));
-	EXPECT_EQ(GetShaderBuildStats().Compilations, Before);
-	EXPECT_EQ(Material->GetPackage()->IsDirty(), bWasDirty);
 }
 
 TEST_F(FCookFunctionalTests, RetainsPreparationCauseAndClearsItForNextRun)
@@ -2228,22 +1883,6 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	ASSERT_TRUE(PreparedVolumeSource);
 	Volume->SetSource(std::move(*PreparedVolumeSource));
 	ASSERT_TRUE(SavePackage(Volume->GetPackage()));
-	auto* Material = Make.operator()<DMaterial>("Material");
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	DMaterialInterface* Parent = Material;
-	for (int Index = 0; Index < 3; ++Index)
-	{
-		auto* Instance = Make.operator()<DMaterialInstanceConstant>(std::format("Variant{}", Index));
-		FMaterialPropertyOverrides Overrides;
-		Overrides.bOverrideBlendMode = true;
-		Overrides.bOverrideOpacityMaskThreshold = true;
-		Overrides.Values.BlendMode = Index < 2 ? EMaterialBlendMode::Masked : EMaterialBlendMode::Translucent;
-		Overrides.Values.OpacityMaskThreshold = Index == 0 ? 0.25f : 0.75f;
-		ASSERT_TRUE(Instance->SetParentAndPropertyOverrides(Parent, Overrides));
-		ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-		Parent = Instance;
-	}
-
 	auto* Mesh = Make.operator()<DStaticMesh>("Mesh");
 	FMeshDescription Geometry;
 	Geometry.PolygonGroups.push_back({"Material", 0, "Material"});
@@ -2256,7 +1895,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	*DStaticMesh::StaticClass()->FindPropertyByName("Source")
 		->ContainerPtrToValuePtr<FStaticMeshSource>(Mesh) = std::move(MeshInput);
 	*DStaticMesh::StaticClass()->FindPropertyByName("MaterialSlots")
-		->ContainerPtrToValuePtr<std::vector<FMeshMaterialSlotDefinition>>(Mesh) = {{.Name = "Material", .DefaultMaterial = Material}};
+		->ContainerPtrToValuePtr<std::vector<FMeshMaterialSlotDefinition>>(Mesh) = {{.Name = "Material"}};
 	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
 	auto* Environment = Make.operator()<DTextureCube>("Environment");
 	std::vector<float> HdrPixels(8 * 4 * 4, 4.0f);
@@ -2288,7 +1927,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FCookRequest Request{.OutputRoot = Output, .TargetPlatform = ECookTargetPlatform::Win64,
 		.TargetProfile = ECookTargetProfile::Game};
-	for (const auto Name : {"Saved", "Alias", "Cube", "Volume", "Variant2", "Mesh", "Environment"})
+	for (const auto Name : {"Saved", "Alias", "Cube", "Volume", "Mesh", "Environment"})
 	{
 		FPackagePath Root;
 		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/Game/{}", Name), Root));
@@ -2317,17 +1956,6 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(Inventory(Source), Before);
 	EXPECT_EQ(Inventory(Output / "Game"), First);
-	Request.MaterialConfigurations = {{EMaterialQualityLevel::High, ERHIFeatureLevel::SM5}};
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	for (const auto& Package : Result.Packages)
-	{
-		const auto Name = Package.PackagePath.GetView();
-		if (Name == "/Game/Material" || Name == "/Game/Variant0" || Name == "/Game/Variant1" || Name == "/Game/Variant2" || Name == "/Game/Mesh")
-			EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
-		else EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	}
-	// Keep the selected configuration for recipe invalidation and warm reuse;
-	// restoring the default matrix here would only add another full material cook.
 	const auto Configured = Inventory(Output / "Game");
 	FByteBuffer StateBytes;
 	auto StateBytesRead = FFileHelper::LoadFileToArray(Output / "CookState.bin");
@@ -2338,7 +1966,6 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	ASSERT_EQ(State.Entries.size(), Paths.size());
 	for (const auto& Path : Paths)
 		EXPECT_TRUE(std::ranges::any_of(State.Entries, [&](const auto& Entry) { return Entry.VirtualPackagePath == Path.GetView(); })) << Path.GetView();
-	uint32 MaterialRecipes = 0;
 	uint32 MeshRecipes = 0;
 	for (auto& Entry : State.Entries)
 	{
@@ -2361,31 +1988,14 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 			// A prior adapter constants layout must recook even when algorithms stay unchanged.
 			Recipe->Value[12] ^= std::byte{1};
 		}
-		if (std::ranges::find(Entry.BuildDependencies, "recipe/material", &FCookBuildDependency::LogicalName) != Entry.BuildDependencies.end())
-		{
-			++MaterialRecipes;
-			const auto Recipe = std::ranges::find(Entry.BuildDependencies,
-				"recipe/material", &FCookBuildDependency::LogicalName);
-			ASSERT_NE(Recipe, Entry.BuildDependencies.end());
-			EXPECT_EQ(Recipe->Kind, ECookBuildDependencyKind::SchemaProducerVersion);
-			FBinaryWriter Writer;
-			Writer.WriteU64(GetMaterialBuildVersion());
-			Writer.WriteU32(GetMaterialCompileAdapterVersion());
-			Writer.WriteU32(MIR::CurrentVersion);
-			Writer.WriteU32(MaterialCookedProgramPayloadSchemaVersion);
-			Writer.WriteU32(CurrentMaterialPassContractVersion);
-			EXPECT_EQ(Recipe->Value, Writer.TakeBytes());
-			// Simulate a prior Material producer in otherwise valid incremental state.
-			Recipe->Value[7] ^= std::byte{1};
-		}
+
 	}
-	ASSERT_EQ(MaterialRecipes, 5u); // Includes the mesh package's transitive material recipe.
 	ASSERT_EQ(MeshRecipes, 1u);
 	ASSERT_TRUE(EncodeCookState(State, StateBytes));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(StateBytes, Output / "CookState.bin"));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages)
-		if (std::ranges::any_of(State.Entries, [&](const auto& Entry) { return Entry.VirtualPackagePath == Package.PackagePath.ToString() && std::ranges::any_of(Entry.BuildDependencies, [](const auto& Input) { return Input.LogicalName == "recipe/material" || Input.LogicalName == "recipe/static-mesh"; }); }))
+		if (std::ranges::any_of(State.Entries, [&](const auto& Entry) { return Entry.VirtualPackagePath == Package.PackagePath.ToString() && std::ranges::any_of(Entry.BuildDependencies, [](const auto& Input) { return Input.LogicalName == "recipe/static-mesh"; }); }))
 			EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
@@ -2411,18 +2021,6 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 		EXPECT_NE(Loaded, nullptr);
 		auto* Asset = Loaded->FindTopLevelAsset(Path.GetPackageName());
 		ASSERT_NE(Asset, nullptr);
-		if (auto* LoadedMaterial = Cast<DMaterialInterface>(Asset))
-		{
-			FAssetCompilingManager::Get().FinishCompilationForObject(*LoadedMaterial);
-			const auto Program = LoadedMaterial->GetAcceptedCompiledProgram();
-			ASSERT_TRUE(Program) << LoadedMaterial->GetMaterialCookDiagnostic();
-			EXPECT_TRUE(LoadedMaterial->GetMaterialCompileStatus().IsCurrent());
-			EXPECT_TRUE(Program->GetDebugData().IR.Nodes.empty());
-			EXPECT_TRUE(Program->GetDebugData().GeneratedSource.empty());
-			EXPECT_GT(LoadedMaterial->GetCookedProgramData().GetMetadata().LogicalSize, 0u);
-			EXPECT_TRUE(Durin::Testing::CaptureMaterialTestState(*LoadedMaterial).HasValidGameThreadShaderMap());
-		}
-
 		if (Asset->IsA(DTexture::StaticClass()))
 			EXPECT_TRUE(static_cast<DTexture*>(Asset)->FinishCachePlatformData());
 		if (Asset->IsA(DStaticMesh::StaticClass()))

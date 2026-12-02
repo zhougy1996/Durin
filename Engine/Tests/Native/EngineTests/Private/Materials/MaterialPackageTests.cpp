@@ -59,7 +59,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	SetTranslationStepHookForTests([&](ETranslationStep Step) {
 		if (Step == ETranslationStep::ResidentHit) ++Hits;
 		if (Step == ETranslationStep::WalkGraph) ++Walks;
-		if (Step == ETranslationStep::EncodeInput) ++Encodes;
+		if (Step == ETranslationStep::CaptureInput) ++Encodes;
 		if (Step == ETranslationStep::UpdateCachedExpressionData) ++SummaryBuilds;
 	});
 	struct FResetHook { ~FResetHook() { SetTranslationStepHookForTests({}); } } Reset;
@@ -100,8 +100,12 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	const auto BaseSources = Base->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
+	const auto& Indices = Program->GetDebugData().SourceIndices;
+	ASSERT_EQ(Sources.size(), Indices.size());
 	for (size_t Index = 0; Index < Sources.size(); ++Index)
 	{
+		EXPECT_EQ(Sources[Index].SourceOrdinal, Indices[Index].SourceOrdinal);
+		EXPECT_EQ(Sources[Index].SourceOrdinal, BaseSources[Index].SourceOrdinal);
 		EXPECT_EQ(Sources[Index].NodeId, BaseSources[Index].NodeId);
 		EXPECT_EQ(Sources[Index].ExpressionIndex, BaseSources[Index].ExpressionIndex);
 		EXPECT_EQ(Sources[Index].CallPath, BaseSources[Index].CallPath);
@@ -135,14 +139,14 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 
 	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	const auto Installed = Instance->GetMaterialResource()->CompiledProgram;
+	const auto Installed = Instance->GetMaterialResource()->GetCompiledProgram();
 	ASSERT_TRUE(Installed);
 	EXPECT_EQ(Installed->ShaderMap, BaseProgram->ShaderMap);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Instance);
 	const auto Canceled = GetMaterialCompilationStatistics();
 	EXPECT_EQ(Canceled.CanceledRequests, Before.CanceledRequests);
 	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_EQ(Instance->GetMaterialResource()->CompiledProgram, Installed);
+	EXPECT_EQ(Instance->GetMaterialResource()->GetCompiledProgram(), Installed);
 
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 	const auto Program = Instance->GetAcceptedCompiledProgram();

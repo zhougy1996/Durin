@@ -244,7 +244,7 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	ASSERT_TRUE(Scene);
 	Material->CacheResourceShadersForRendering(Scene->GetFeatureLevel(), EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Material->GetAcceptedCompiledProgram(Scene->GetFeatureLevel()))
-		<< Material->GetMaterialCookDiagnostic(Scene->GetFeatureLevel());
+		<< FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Scene->GetFeatureLevel()));
 	auto* PreviewActor = Cast<AActor>(FindObjectByName("MaterialPreviewActor_WaterVulkanMatch"));
 	ASSERT_TRUE(PreviewActor);
 	auto* PreviewMesh = PreviewActor->FindComponentByClass<DStaticMeshComponent>();

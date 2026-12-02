@@ -16,7 +16,6 @@
 #include "DObject/DObjectFwd.h"
 #include "DObject/AssetPath.h"
 #include "HAL/PlatformFile.h"
-#include "Materials/MaterialCookConfiguration.h"
 #include "Plugins/PluginCook.h"
 
 namespace Durin
@@ -200,8 +199,6 @@ namespace Durin
 		bool bDryRun = false;
 		FCookCancellationCheck IsCancelled;
 		FCookProgressCallback ReportProgress;
-		// Empty selects all supported material variants; the coordinator freezes/canonicalizes it.
-		std::vector<FMaterialCookConfiguration> MaterialConfigurations;
         // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
         bool bCapturePluginSnapshot = false;
         std::optional<FGameCookTarget> TargetGame;
@@ -539,7 +536,6 @@ namespace Durin
 	{
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
-		std::vector<FMaterialCookConfiguration> MaterialConfigurations;
         // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
         bool bCapturePluginSnapshot = false;
 		std::function<bool()> IsCancelled;
@@ -609,8 +605,6 @@ namespace Durin
 		auto GetTargetPlatform() const -> ECookTargetPlatform { return TargetPlatform; }
 		auto GetTargetProfile() const -> ECookTargetProfile { return TargetProfile; }
 		auto IsRetainingEditorOnlyData() const -> bool { return bRetainEditorOnlyData; }
-		auto SetMaterialConfigurations(std::span<const FMaterialCookConfiguration> Values) -> void
-			{ MaterialConfigurations.assign(Values.begin(), Values.end()); }
 		auto SetCancellationCheck(FCookCancellationCheck Check) -> void { IsCancelled = std::move(Check); }
 		ENGINE_API auto MakePackagePreparationOptions() const
 			-> FCookPackagePreparationOptions;
@@ -624,7 +618,6 @@ namespace Durin
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
 		bool bRetainEditorOnlyData = false;
 		std::vector<FCookSavePlan> Packages;
-		std::vector<FMaterialCookConfiguration> MaterialConfigurations;
         // Tool-hosted Cook binds plugin selection/configuration into the same transaction.
         bool bCapturePluginSnapshot = false;
 		FCookCancellationCheck IsCancelled;

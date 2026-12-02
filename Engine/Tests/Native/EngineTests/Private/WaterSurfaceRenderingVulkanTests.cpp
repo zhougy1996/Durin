@@ -7,7 +7,8 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DynamicRHI.h"
 #include "Materials/MaterialExpressionBuild.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
@@ -138,16 +139,11 @@ namespace
 }
 
 
+#if DURIN_WITH_EDITOR
 TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	const char* ProofOverride = std::getenv("DURIN_WATER_PROOF_DIR");
-	const std::filesystem::path ProofDirectory = ProofOverride ? std::filesystem::path(ProofOverride)
-		: std::filesystem::path(FPaths::RootDir()) / "Build/WaterSurfaceValidation/Proof";
-#if !DURIN_WITH_EDITOR
-	if (!GetConfiguredShaderTarget()) ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(ProofDirectory)));
-#endif
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	RHIInit(GetVulkanEngineTestInitializationContext());
@@ -158,7 +154,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(Lifecycle);
 	{
-#if DURIN_WITH_EDITOR
 		auto AnimatedInput = MakeWaterPathInput(true), ReferenceInput = MakeWaterPathInput(false);
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(AnimatedInput.Environment));
 		AnimatedInput.Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
@@ -171,37 +166,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 		const auto Animated = std::make_shared<const FMaterialProgram>(AnimatedResult.Resource);
 		const auto Reference = std::make_shared<const FMaterialProgram>(ReferenceResult.Resource);
 		const auto AnimatedProperties = AnimatedInput.StaticProperties, ReferenceProperties = ReferenceInput.StaticProperties;
-		std::filesystem::create_directories(ProofDirectory / "Shaders");
-		// Prepare only this proof's resources for the separate runtime-only test.
-		// The Game executable neither authors graphs nor calls a source compiler.
-		for (auto* Input : {&AnimatedInput, &ReferenceInput})
-		{
-			Input->Environment.bIncludeEditorPasses = false;
-			const auto GameProgram = MIR::Compile(*Input);
-			ASSERT_TRUE(GameProgram) << (GameProgram.Diagnostics.empty() ? "no diagnostic" : GameProgram.Diagnostics.front().Message);
-			FByteBuffer Bytes;
-			const std::array<const FMaterialProgram*, 1> Programs{&GameProgram.Resource};
-			ASSERT_TRUE(EncodeMaterialCookedProgramFamily(Programs, Input->StaticProperties,
-				ECookTargetPlatform::Win64, ECookTargetProfile::Game, Bytes));
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, ProofDirectory / (Input == &AnimatedInput ? "Animated.bin" : "Reference.bin")));
-		}
-		FByteBuffer ShaderLibrary;
-		ASSERT_TRUE(BuildCookedShaderLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, ShaderLibrary));
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(ShaderLibrary, ProofDirectory / ShaderCookedLibraryRelativePath));
-#else
-		std::shared_ptr<const FMaterialProgram> Animated, Reference;
-		FMaterialStaticProperties AnimatedProperties, ReferenceProperties;
-		const auto AnimatedBytes = FFileHelper::LoadFileToArray(ProofDirectory / "Animated.bin");
-		const auto ReferenceBytes = FFileHelper::LoadFileToArray(ProofDirectory / "Reference.bin");
-		ASSERT_TRUE(AnimatedBytes) << "Run the Editor water proof to precompile its resources first.";
-		ASSERT_TRUE(ReferenceBytes);
-		const auto AnimatedDecode = DecodeMaterialCookedProgramFamily(*AnimatedBytes, ECookTargetPlatform::Win64, ECookTargetProfile::Game,
-			GetMaterialQualityLevel(), FSceneInterface::GetDefaultFeatureLevel(), {}, AnimatedProperties, Animated);
-		ASSERT_TRUE(AnimatedDecode) << AnimatedDecode.error();
-		const auto ReferenceDecode = DecodeMaterialCookedProgramFamily(*ReferenceBytes, ECookTargetPlatform::Win64, ECookTargetProfile::Game,
-			GetMaterialQualityLevel(), FSceneInterface::GetDefaultFeatureLevel(), {}, ReferenceProperties, Reference);
-		ASSERT_TRUE(ReferenceDecode) << ReferenceDecode.error();
-#endif
 		ASSERT_TRUE(Animated->IsValid());
 		ASSERT_TRUE(Reference->IsValid());
 		auto AnimatedProxy = MakeRefCount<FMaterialRenderProxy>(), ReferenceProxy = MakeRefCount<FMaterialRenderProxy>();
@@ -290,7 +254,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 	}
 }
 
-#if DURIN_WITH_EDITOR
 TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDepth)
 {
 	using namespace Durin;

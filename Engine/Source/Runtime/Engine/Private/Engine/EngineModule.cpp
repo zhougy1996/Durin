@@ -8,7 +8,6 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildSession.h"
 #include "Physics/PhysicsBuildFunction.h"
-#include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialShaderMap.h"
 #endif
 
@@ -40,7 +39,6 @@ namespace Durin
 			GetGlobalShaderMap().Shutdown_RenderThread();
 #if DURIN_WITH_EDITOR
 			PhysicsPrivate::ShutdownBuildSessions();
-			MaterialBuildPrivate::ReleaseTranslationSession();
 			FMaterialShaderMap::ClearCache();
 #endif
 			MaterialParameterCollections.reset();

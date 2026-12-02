@@ -1,9 +1,10 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "MaterialPreparationQueue.h"
 #include "MaterialShaderReload.h"
-#include "MaterialPreparedProgram.h"
+#include "MaterialTranslatedProgram.h"
 #include "Asset/Asset.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "DObject/WeakObjectPtr.h"
@@ -12,27 +13,30 @@
 #include "Threading/TaskRuntime.h"
 #include "Threading/RunnableThread.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "RenderingThread.h"
 
 namespace Durin
 {
-	struct FMaterialProgramDecodeResult
+	namespace
 	{
-		std::atomic_bool Canceled = false;
-		FMaterialStaticProperties Properties;
-		std::shared_ptr<const FMaterialProgram> Program;
-		std::string Diagnostic;
-	};
-	// Workers retain the detached decode result. The resource owns the package request.
-	struct FMaterialProgramPreparationState
+		std::atomic<EMaterialQualityLevel> GMaterialQualityLevel{
+			EMaterialQualityLevel::High};
+	}
+
+	auto GetMaterialQualityLevel() -> EMaterialQualityLevel
 	{
-		std::optional<FPackageResourceRequest> Request;
-		std::shared_ptr<FMaterialProgramDecodeResult> Result = std::make_shared<FMaterialProgramDecodeResult>();
-		~FMaterialProgramPreparationState() { Result->Canceled = true; }
-	};
+		return GMaterialQualityLevel.load(std::memory_order_acquire);
+	}
+
+	auto SetMaterialQualityLevel(EMaterialQualityLevel Quality) -> bool
+	{
+		if (!IsSupportedMaterialQualityLevel(Quality)) return false;
+		GMaterialQualityLevel.store(Quality, std::memory_order_release);
+		return true;
+	}
+
 	static auto PreparationBackend() -> ERHIBackend
 	{
 		return GetActiveRHIBackend().value_or(ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")).value_or(ERHIBackend::Vulkan));
@@ -40,45 +44,6 @@ namespace Durin
 	static auto PreparationFeatureLevel() -> ERHIFeatureLevel
 	{
 		return GDynamicRHI && GDynamicRHI->RHIGetCapabilities() ? GDynamicRHI->RHIGetCapabilities()->FeatureLevel : ERHIFeatureLevel::SM5;
-	}
-	static auto BeginCookedPreparation(const FBulkData& Data, const FMaterialCompilationConfiguration& Configuration, bool Synchronous)
-		-> std::shared_ptr<FMaterialProgramPreparationState>
-	{
-		auto State = std::make_shared<FMaterialProgramPreparationState>();
-		const auto Metadata = Data.GetMetadata();
-		if (Metadata.Range.Resource && Metadata.Range.Resource->IsRetired())
-		{
-			State->Result->Diagnostic = "Cooked program resource was retired before publication.";
-			return State;
-		}
-		if (Metadata.LogicalSize == 0 || Metadata.LogicalSize > MaterialCookedProgramMaxPayloadBytes)
-		{
-			State->Result->Diagnostic = "Cooked program preparation requires bounded cooked data.";
-			return State;
-		}
-		const auto Decode = [Result = State->Result, Configuration](FByteView Bytes) {
-			const auto Decoded = DecodeMaterialCookedProgramFamily(Bytes,
-				Configuration.Backend == ERHIBackend::Metal ? ECookTargetPlatform::MacOS : ECookTargetPlatform::Win64,
-				ECookTargetProfile::Game, Configuration.Quality, Configuration.FeatureLevel, {}, Result->Properties, Result->Program);
-			if (!Decoded) Result->Diagnostic = Decoded.error();
-		};
-		FBulkData Snapshot = Data;
-		if (Synchronous)
-		{
-			auto Read = Snapshot.AcquireRead();
-			if (Read) Decode(Read->GetBytes());
-			else State->Result->Diagnostic = Read.error().Message;
-		}
-		else if (IsTaskSchedulerRunning())
-		{
-			State->Request = FPackageResourceRequest::Transform(Snapshot.ReloadAsync(),
-				[Result = State->Result, Decode](FPackageResourceReadResult Read) {
-					if (Read && !Result->Canceled) Decode(Read->GetBytes());
-					return Read;
-				});
-		}
-		else State->Result->Diagnostic = "Cooked program task scheduler stopped before admission.";
-		return State;
 	}
 	auto DMaterialInterface::GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create) const
 		-> std::shared_ptr<FMaterialResource>
@@ -96,16 +61,9 @@ namespace Durin
 	auto DMaterialInterface::GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>
 	{ return GetCompilationResource(PreparationFeatureLevel(), GetMaterialQualityLevel(), true); }
 
-	static auto MaterialShaderRevision(const FMaterialResource& Resource) -> uint64
-	{
-		return GetAssetRuntimeConfiguration().RequiresCookedPayload() ? GetShaderReloadGeneration() : Resource.ShaderDependencyGeneration;
-	}
-
 	auto DMaterialInterface::CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp
 	{
-		return {CompilationState.AuthoredRevision, MaterialShaderRevision(Resource), CookedProgramData.GetContentRevision(),
-			GetAssetRuntimeConfiguration().RequiresCookedPayload(), GetAssetRuntimeConfiguration().GetCookRoot(),
-			GetAssetRuntimeConfiguration().GetCookTargetPlatform()};
+		return {CompilationState.AuthoredRevision, Resource.ShaderDependencyGeneration};
 	}
 
 	// A reload generation expires the source fingerprint cache. The material remains current
@@ -141,10 +99,10 @@ namespace Durin
 		if (!Resource) return Status;
 		RefreshShaderDependencies(*Resource);
 		Status.State = Resource->HasPendingPreparation() ? EMaterialCompileState::Running : Resource->Outcome;
-		Status.bCurrent = Resource->CompiledProgram
+		Status.bCurrent = !GetAssetRuntimeConfiguration().RequiresCookedPayload() && Resource->CompiledProgram
 			&& Resource->CompiledProgram->GetShaderMap().ShaderMapId.IsValid()
 			&& Resource->CompiledRevision == CompilationState.AuthoredRevision
-			&& Resource->CompiledDependencyRevision == MaterialShaderRevision(*Resource);
+			&& Resource->CompiledDependencyRevision == Resource->ShaderDependencyGeneration;
 		return Status;
 	}
 
@@ -210,12 +168,12 @@ namespace Durin
 	{
 		CheckGameThread();
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
-			return CompiledProgram ? CompiledProgram->GetShaderMap().ShaderMapId : FMaterialShaderMapId{};
+			return {};
 		const auto* Owner = Cast<DMaterialInterface>(Material.Get());
 		if (!IsValid(Owner)) return {};
 		FMaterialCompilerEnvironment Environment;
 		FMaterialShaderSelection Selection;
-		if (!BuildMaterialCompilerEnvironment(Environment, *Owner, {Configuration.Quality, Configuration.FeatureLevel}, {}, Selection)) return {};
+		if (!BuildMaterialCompilerEnvironment(Environment, *Owner, Configuration, Selection)) return {};
 		if (!ResolveMaterialExpressionDependencies(*Owner, Environment)) return {};
 		return BuildAuthoredShaderMapId(Environment, Owner->GetStaticProperties(), *Selection);
 	}
@@ -223,13 +181,7 @@ namespace Durin
 	auto FMaterial::FinishCompilation() const -> void
 	{
 		CheckGameThread();
-		if (CookedPreparation)
-		{
-			auto* Owner = Cast<DMaterialInterface>(Material.Get());
-			if (IsValid(Owner) && Owner->FinishCookedPreparation(const_cast<FMaterial&>(*this), true))
-				AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), {Material});
-		}
-		else if (auto Request = Compilation.lock()) FShaderCompilingManager::Get().FinishResourceCompilation(Request->Resource);
+		if (auto Request = Compilation.lock()) FShaderCompilingManager::Get().FinishResourceCompilation(Request->Resource);
 	}
 
 	auto FMaterial::BeginCacheShaders(EMaterialShaderPrecompileMode Mode) -> void
@@ -240,16 +192,16 @@ namespace Durin
 		const auto Resource = shared_from_this();
 		const bool Synchronous = Mode == EMaterialShaderPrecompileMode::Synchronous;
 		bRequested = true;
-		if (Configuration.FeatureLevel > PreparationFeatureLevel())
-		{
+		const auto FailPreparation = [&](std::string Message) {
 			Private::FMaterialCompilationLifecycle::ResetRequest(*Owner, Resource);
-			Outcome = EMaterialCompileState::Failed;
-			CookDiagnostic = "Material feature level exceeds RHI capability.";
+			Diagnostics.push_back({.Message = std::move(Message)});
 			bRequested = false;
-			ClearAcceptedProgram();
-			Owner->MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
-			return;
-		}
+			RetireProgram(*Owner, nullptr);
+		};
+		if (Configuration.FeatureLevel > PreparationFeatureLevel())
+			return FailPreparation("Material feature level exceeds RHI capability.");
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return FailPreparation("Cooked material programs are unavailable.");
 		for (;;)
 		{
 			Owner->RefreshShaderDependencies(*Resource);
@@ -258,7 +210,6 @@ namespace Durin
 			if (!SameInput)
 			{
 				FShaderCompilingManager::Get().CancelCompilation(Resource);
-				CookedPreparation.reset();
 				Outcome = EMaterialCompileState::NeverRequested;
 			}
 			if (SameInput && HasPendingPreparation())
@@ -270,15 +221,7 @@ namespace Durin
 			{ bRequested = false; return; }
 			else
 			{
-				if (Stamp.bCooked)
-				{
-					Private::FMaterialCompilationLifecycle::ResetRequest(*Owner, Resource);
-					CookedPreparation = BeginCookedPreparation(Owner->GetCookedProgramData(), Configuration, Synchronous);
-				}
-				else
-				{
-					Owner->RequestProgramCompile(nullptr, std::nullopt, Resource);
-				}
+				Owner->RequestProgramCompile(nullptr, std::nullopt, Resource);
 				if (HasPendingPreparation())
 				{
 					if (Synchronous) FinishCompilation();
@@ -287,44 +230,6 @@ namespace Durin
 			}
 			if (!Synchronous || Stamp == Owner->CaptureCompilationInputStamp(*Resource)) return;
 		}
-	}
-
-	auto DMaterialInterface::FinishCookedPreparation(FMaterialResource& Resource, bool Synchronous) -> bool
-	{
-		const auto State = Resource.CookedPreparation;
-		if (!State) return false;
-		std::string Error;
-		const auto Metadata = CookedProgramData.GetMetadata();
-		if (Metadata.Range.Resource && Metadata.Range.Resource->IsRetired())
-			Error = "Cooked program resource was retired before publication.";
-		else if (State->Request)
-		{
-			if (!Synchronous && !State->Request->IsReady() && IsTaskSchedulerRunning()) return false;
-			const auto Read = State->Request->GetResult();
-			if (!Read) Error = FormatPackageResourceReadError(Read);
-		}
-		if (Error.empty()) Error = State->Result->Diagnostic;
-		std::shared_ptr<const FMaterialProgram> Program;
-		if (Error.empty())
-		{
-			auto Validated = ValidatePreparedMaterialProgram(State->Result->Properties, State->Result->Program);
-			if (Validated) Program = std::move(*Validated);
-			else Error = Validated.error();
-		}
-		// Resolving live collection assets can reenter the material loader.
-		if (Resource.CookedPreparation != State) return false;
-		Resource.CookedPreparation.reset();
-		if (Resource.RequestedInput != CaptureCompilationInputStamp(Resource)) return false;
-		Resource.bRequested = false;
-		if (!Error.empty())
-		{
-			Resource.CookDiagnostic = Error;
-			Resource.Diagnostics = {{.Message = std::move(Error)}};
-			Resource.RetireProgram(*this, nullptr);
-			return false;
-		}
-		InstallCookedProgram(Resource, State->Result->Properties, std::move(Program));
-		return true;
 	}
 
 	auto DMaterialInterface::GetAcceptedCompiledProgram(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> std::shared_ptr<const FMaterialProgram>
@@ -360,14 +265,22 @@ namespace Durin
 		return Status;
 	}
 
-	auto DMaterialInterface::GetMaterialCookDiagnostic(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> std::string
+	auto DMaterialInterface::GetMaterialCompileDiagnostics(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const
+		-> std::span<const FMaterialProgramDiagnostic>
 	{
-		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return "Unsupported material configuration.";
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialCookDiagnostic(Level, Quality) : "Missing material parent.";
+		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality))
+		{
+			static const std::array Diagnostics{FMaterialProgramDiagnostic{.Message = "Unsupported material configuration."}};
+			return Diagnostics;
+		}
+		if (IsDynamicInstance())
+		{
+			if (auto* Parent = GetParent(); IsValid(Parent)) return Parent->GetMaterialCompileDiagnostics(Level, Quality);
+			static const std::array Diagnostics{FMaterialProgramDiagnostic{.Message = "Missing material parent."}};
+			return Diagnostics;
+		}
 		const auto Resource = GetCompilationResource(Level, Quality);
-		if (!Resource) return {};
-		if (!Resource->CookDiagnostic.empty()) return Resource->CookDiagnostic;
-		return Resource->Diagnostics.empty() ? std::string{} : FormatMaterialProgramDiagnostics(Resource->Diagnostics, "Material compilation failed.");
+		return Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics) : std::span<const FMaterialProgramDiagnostic>{};
 	}
 
 	auto DMaterialInterface::GetRenderProxy(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialRenderProxyRef
@@ -397,7 +310,11 @@ namespace Durin
 			{
 				if (EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
 					| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters))
+				{
 					Resource->CompiledProgram = BindMaterialDefaultParameters(Resource->CompiledProgram);
+					if (!Resource->CompiledProgram)
+						Resource->Diagnostics.push_back({.Message = "Material default parameters no longer match the compiled shader map."});
+				}
 				if (EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
 					| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
 					Resource->AcceptedProperties = ResolveResourceProperties(*Resource);
@@ -442,7 +359,7 @@ namespace Durin
 		RequestProgramCompile(nullptr, std::nullopt, Resource);
 	}
 
-	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params, std::vector<FWeakObjectPtr>& Published) -> bool
+	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool
 	{
 		bool Pending = false;
 		// Capture resources: starting a request may select or allocate another configuration.
@@ -455,7 +372,6 @@ namespace Durin
 			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp(*Resource)
 				&& CompilationState.SubmittedRevision == CompilationState.AuthoredRevision)
 				Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
-			if (FinishCookedPreparation(*Resource, false)) Published.emplace_back(this);
 			Pending |= Resource->HasPendingPreparation();
 		}
 		return Pending;
@@ -467,7 +383,6 @@ namespace Durin
 		{
 			if (Resource->HasPendingPreparation()) Resource->Outcome = EMaterialCompileState::Canceled;
 			FShaderCompilingManager::Get().CancelCompilation(Resource);
-			Resource->CookedPreparation.reset();
 			Resource->bRequested = false;
 		}
 	}

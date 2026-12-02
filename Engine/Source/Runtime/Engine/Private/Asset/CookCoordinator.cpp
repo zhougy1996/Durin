@@ -13,7 +13,6 @@
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/World.h"
 #include "Serialization/BinaryFormat.h"
-#include "Materials/MaterialCompilationConfiguration.h"
 #include "Shader/IShaderBuildModule.h"
 #if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
@@ -382,9 +381,6 @@ namespace Durin
 			OutResult.InjectionCause = FCookRunInjectionCause{Stage, Index, std::move(ExternalDiagnostic)};
 			return true;
 		};
-		const auto Configurations = ResolveMaterialCookConfigurations(Request.MaterialConfigurations);
-		if (!Configurations) return Finish(ECookRunStatus::Failed, ECookRunError::InvalidRequest);
-		Request.MaterialConfigurations = *Configurations;
 #if DURIN_WITH_EDITOR
 		const auto ResolvedTarget = ResolveTargetPlatform(Request.TargetPlatform);
 		if (!ResolvedTarget || Request.TargetProfile != ECookTargetProfile::Game)
@@ -653,7 +649,6 @@ namespace Durin
 							: ToCookInputResult(std::unexpected(LoadResult.error())));
 						DPackage* AuthoredPackage = *LoadResult;
 						FCookContext Context(Request.TargetPlatform, Request.TargetProfile, Request.bRetainEditorOnlyData);
-						Context.SetMaterialConfigurations(Request.MaterialConfigurations);
 						Context.SetCancellationCheck(Request.IsCancelled);
 						Context.SetInputReader([&](auto Kind, auto Name, FByteBuffer& Bytes) {
 							return Inputs.ReadInput(Path, Kind, Name, Bytes);

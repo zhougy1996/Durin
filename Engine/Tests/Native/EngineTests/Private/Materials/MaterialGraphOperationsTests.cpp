@@ -2822,7 +2822,7 @@ TEST(FMaterialGraphOperationsTests,
 		EXPECT_FALSE(OriginalIds.contains(Id));
 	const MIR::FNormalizationResult AfterIdentity = Normalize(*Material);
 	ASSERT_TRUE(AfterIdentity);
-	EXPECT_EQ(AfterIdentity.Identity, BeforeIdentity.Identity);
+	EXPECT_EQ(AfterIdentity.CanonicalBytes, BeforeIdentity.CanonicalBytes);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Material), BeforeProgram);
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), BeforePresentation);
