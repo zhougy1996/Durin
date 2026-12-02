@@ -89,9 +89,6 @@ namespace Durin
 			bool bProductionDeferred = false;
 			bool bGBuffer = false;
 			bool bShadow = false;
-			bool bPrepareOnly = false;
-			FRHIUniformBufferRange Lighting{};
-			FRHIStorageBufferRange LocalLights{};
 		};
 		struct FCommandPreparationResult
 		{
@@ -99,8 +96,12 @@ namespace Durin
 			bool bBindingsReady;
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
-		auto PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
+		auto CheckDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
 			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FCommandPreparation& Options)
+			-> FCommandPreparationResult;
+		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FCommandPreparation& Options,
+			const FRHIUniformBufferRange& Lighting = {}, FRHIStorageBufferRange LocalLights = {})
 			-> FCommandPreparationResult;
 
 	private:
@@ -111,8 +112,7 @@ namespace Durin
 			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::vector<RendererPrivate::FStaticMeshCommandBuildRequest>& CacheRequests, bool bProductionDeferred,
-			bool bGBuffer, bool bShadow = false) -> EUniformPreparation;
+			FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache, const FCommandPreparation& Options) -> EUniformPreparation;
 
 		friend class FPrimitiveSceneInfo;
 		friend class RendererPrivate::FMeshPassProcessor;

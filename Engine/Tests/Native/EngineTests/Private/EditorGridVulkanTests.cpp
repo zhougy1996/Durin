@@ -319,9 +319,9 @@ namespace Durin
 			);
 			FlushRenderingCommands();
 			FSceneViewFamily Family(Scene, View);
-			Family.GetViewPreparation = [](size_t, const FSceneView& Snapshot) {
-				EXPECT_TRUE(Snapshot.SimpleElements.IsSealed());
-				return FRenderResourcePreparation{};
+			Family.GetViewPreparations = [](std::span<FViewPreparationRequest> Views) {
+				ASSERT_EQ(Views.size(), 1u);
+				EXPECT_TRUE(Views.front().View.SimpleElements.IsSealed());
 			};
 			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
 				[&](FRHICommandListImmediate& Commands) {

@@ -298,7 +298,7 @@ namespace Durin
 		}
 		std::vector<std::shared_ptr<FPipelineState>> Requests;
 		FViewResourcePreparation Demand{&Requests};
-		Demand.ObserveDraw(FSceneRenderer(*this, Family, *OutputTarget, &Demand).ExecuteFamily(CommandList).Result);
+		Demand.ObserveDraw(FSceneRenderer(*this, Family, *OutputTarget).PrepareFamilyResources(CommandList, Demand));
 		CompleteViewPreparation(Scene, Preparation, Demand.Descriptions, std::move(Requests));
 	}
 

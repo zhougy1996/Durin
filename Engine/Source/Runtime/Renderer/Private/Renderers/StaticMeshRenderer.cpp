@@ -643,26 +643,29 @@ namespace Durin
 		}
 	}
 
-	auto FStaticMeshRenderer::PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
+	auto FStaticMeshRenderer::CheckDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
 		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
 		const FCommandPreparation& Options) -> FCommandPreparationResult
 	{
-		std::vector<FStaticMeshCommandBuildRequest> CacheRequests;
 		FMeshDrawCommandBindingCache BindingCache;
-		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved,
-			CacheRequests, Options.bProductionDeferred, Options.bGBuffer, Options.bShadow);
-		if (Uniforms == EUniformPreparation::Failed) return {Uniforms, false};
-		if (!CacheRequests.empty()) FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*Scene, CacheRequests, BindingCache);
-		const bool bBindingsReady = Options.bPrepareOnly
-			? CheckDrawResources_RenderThread(Commands, BindingCache, Prepared, Resolved)
-			: BindDrawPasses_RenderThread(Commands, BindingCache, Prepared, Resolved, Options.Lighting, Options.LocalLights);
-		return {Uniforms, bBindingsReady};
+		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved, BindingCache, Options);
+		return {Uniforms, Uniforms != EUniformPreparation::Failed
+			&& CheckDrawResources_RenderThread(Commands, BindingCache, Prepared, Resolved)};
+	}
+
+	auto FStaticMeshRenderer::BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
+		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FCommandPreparation& Options, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> FCommandPreparationResult
+	{
+		FMeshDrawCommandBindingCache BindingCache;
+		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved, BindingCache, Options);
+		return {Uniforms, Uniforms != EUniformPreparation::Failed
+			&& BindDrawPasses_RenderThread(Commands, BindingCache, Prepared, Resolved, Lighting, LocalLights)};
 	}
 
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 		FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
-		FResolvedStaticMeshView& ResolvedView, std::vector<FStaticMeshCommandBuildRequest>& CacheRequests, bool bProductionDeferred,
-		bool bGBuffer, bool bShadow) -> EUniformPreparation
+		FResolvedStaticMeshView& ResolvedView, FMeshDrawCommandBindingCache& BindingCache, const FCommandPreparation& Options) -> EUniformPreparation
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshUniformGroups");
 		check(!CommandList.IsInsideRenderPass());
@@ -689,12 +692,12 @@ namespace Durin
 			{
 				if (!ResolvedView.IsReady(Draw)) continue;
 				auto& Required = Requests[Draw.MaterialUniformIndex];
-				if (bShadow) Required.insert(ESurfaceMaterialPass::MaskedShadow);
+				if (Options.bShadow) Required.insert(ESurfaceMaterialPass::MaskedShadow);
 				else
 				{
 					const bool bDeferredDraw = ResolvedView.Draws[Draw.ResolvedIndex].bGBufferRelevant;
-					if (!bProductionDeferred || !bDeferredDraw) Required.insert(ESurfaceMaterialPass::Forward);
-					if (bGBuffer && bDeferredDraw) Required.insert(ESurfaceMaterialPass::GBuffer);
+					if (!Options.bProductionDeferred || !bDeferredDraw) Required.insert(ESurfaceMaterialPass::Forward);
+					if (Options.bGBuffer && bDeferredDraw) Required.insert(ESurfaceMaterialPass::GBuffer);
 				}
 			}
 		});
@@ -766,7 +769,7 @@ namespace Durin
 					continue;
 				}
 				Record.SelectedCachedCommands.emplace(PassKey, Existing);
-				if (bShadow) ++ResolvedView.SelectedShadowCommands;
+				if (Options.bShadow) ++ResolvedView.SelectedShadowCommands;
 
 				if (!Material && Requests[Draw.MaterialUniformIndex].contains(Pass))
 				{
@@ -865,6 +868,7 @@ namespace Durin
 		}
 		if (!MissingCommands.empty())
 		{
+			std::vector<FStaticMeshCommandBuildRequest> CacheRequests;
 			CacheRequests.reserve(MissingCommands.size());
 			for (const auto& [Index, Key] : MissingCommands)
 			{
@@ -878,6 +882,7 @@ namespace Durin
 				CacheRequests.push_back({{CommandList, *PreparedView.GetPrimitive(Draw), Draw, Pipeline, *Material,
 					ResolvedView.GetFallbackPrimitiveUniform(Draw.PrimitiveIndex)}, Record.SelectedCachedCommands[Key]});
 			}
+			if (!CacheRequests.empty()) FPrimitiveSceneInfo::BuildCachedMeshDrawCommands(*Scene, CacheRequests, BindingCache);
 		}
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("primitives={} material_groups={} primitive_uploads={} material_uploads={}",
 			PreparedView.Primitives.size(), PreparedView.MaterialUniformGroups.size(),

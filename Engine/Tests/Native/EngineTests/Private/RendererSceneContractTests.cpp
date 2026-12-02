@@ -690,9 +690,11 @@ namespace
 		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
 		{
 			const auto& View = Family.GetViews().front();
-			if (Family.GetViewPreparation)
+			if (Family.GetViewPreparations)
 			{
-				const auto Preparation = Family.GetViewPreparation(0, View);
+				Durin::FViewPreparationRequest Request{View, {}};
+				Family.GetViewPreparations(std::span(&Request, 1));
+				const auto& Preparation = Request.Handle;
 				if (Preparation.NeedsPreparation())
 				{
 					++PrepareCount;
@@ -3706,6 +3708,31 @@ TEST(FRendererSceneContractTests, ViewportPreparationNeverBlocksInteractiveRende
         EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Pending);
     });
     FlushRenderingCommands();
+}
+
+TEST(FRendererSceneContractTests, ViewportRefreshesOnlyTheStaleFamilyPreparation)
+{
+	using namespace Durin;
+	FRenderingThreadScope RenderingThread;
+	auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
+	Viewport->RequestResourcePreparation();
+	EnqueueRenderCommand("RefreshSplitViewportPreparation", [&](FRHICommandListImmediate&) {
+		FSceneView Left, Right;
+		std::array Requests{FViewPreparationRequest{Left, {}}, FViewPreparationRequest{Right, {}}};
+		Viewport->GetViewPreparations_RenderThread(Requests);
+		const auto First = Requests[0].Handle;
+		const auto Second = Requests[1].Handle;
+		Second.Complete_RenderThread(ERenderResourcePreparationState::Ready);
+		EXPECT_TRUE(First.NeedsPreparation());
+		First.Retire_RenderThread(ERenderResourcePreparationState::Stale);
+		Viewport->GetViewPreparations_RenderThread(Requests);
+		EXPECT_EQ(Requests[1].Handle.GetProgress().State, ERenderResourcePreparationState::Ready);
+		EXPECT_TRUE(Requests[0].Handle.NeedsPreparation());
+		Requests[0].Handle.Complete_RenderThread(ERenderResourcePreparationState::Ready);
+		EXPECT_EQ(First.GetProgress().State, ERenderResourcePreparationState::Stale);
+		EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
+	});
+	FlushRenderingCommands();
 }
 
 TEST(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingFailedLeases)

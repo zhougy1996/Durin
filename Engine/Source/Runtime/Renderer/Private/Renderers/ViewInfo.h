@@ -22,20 +22,12 @@ namespace Durin
 	{
 		struct FLogical final
 		{
-			FScene* Scene = nullptr;
-			FRHITexture* OutputTarget = nullptr;
-			FSceneViewRenderOptions Options;
 			FRendererQualificationPolicy Qualification;
 			FSceneViewRequirements Requirements;
 			std::optional<FSceneRenderPlan> PreparedView;
-			// Each cascade is joined by its GPUScene consumer. Unconsumed work drains on teardown.
+			// Shared view collection joins the cascade tasks. Unconsumed work drains on teardown.
 			std::vector<FStaticMeshPreparationWork> PendingShadowCascades;
 			RendererEditorAssistance::FPrepared EditorAssistance;
-			bool bFamilyOutput = false;
-			bool bFirstFamilyView = false;
-			uint32 Width = 0;
-			uint32 Height = 0;
-			bool bPresentOutput = false;
 		};
 
 		struct FResolved final

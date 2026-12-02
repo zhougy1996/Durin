@@ -22,7 +22,7 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 
 	void PrepareVolumetricCloudResources(FRHICommandListImmediate& Commands, FViewInfo& View,
-		FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer);
+		FSceneTextureExtent OutputExtent, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer);
 
 	struct FVolumetricCloudShadowRecordInputs final
 	{

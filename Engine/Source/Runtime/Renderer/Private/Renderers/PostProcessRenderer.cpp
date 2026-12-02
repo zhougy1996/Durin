@@ -247,7 +247,8 @@ namespace Durin
 	}
 
 	auto FPostProcessRenderer::Prepare_RenderThread(
-		FRHICommandListImmediate& CommandList, const FViewInfo& View, FPreparedPostProcess& OutDraw)
+		FRHICommandListImmediate& CommandList, const FViewInfo& View, const FScene* Scene,
+			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& OutDraw)
 		-> bool
 	{
 		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList)) return false;
@@ -258,10 +259,10 @@ namespace Durin
 		const auto& Map = GetGlobalShaderMap();
 		FPreparedPostProcess Draw;
 		const bool bEnableFXAA = View.Settings.PostProcess.bEnableFXAA;
-		Draw.bClearFamilyOutput = View.Logical.bFirstFamilyView;
-		const auto LoadAction = View.Logical.bFamilyOutput && !View.Logical.bFirstFamilyView
+		Draw.bClearFamilyOutput = OutputLoad == EPostProcessOutputLoad::ClearFamily;
+		const auto LoadAction = OutputLoad == EPostProcessOutputLoad::Load
 			? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
-		const auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(View.Logical.OutputTarget->GetFormat(), LoadAction);
+		const auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(OutputFormat, LoadAction);
 		Draw.VertexShader = Map.GetShader<FPostProcessVertexShader>();
 		if (bEnableFXAA) Draw.FXAAFragmentShader = Map.GetShader<FFXAAFragmentShader>();
 		else Draw.CopyFragmentShader = Map.GetShader<FCopySceneColorFragmentShader>();
@@ -280,10 +281,10 @@ namespace Durin
 			FRenderPipelinePreparationBatch::Add(Request);
 			if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return false;
 		}
-		if (!HasPostProcessDiagnostic(View, View.Logical.Options))
+		if (!HasPostProcessDiagnostic(View, Options))
 		{
 			PrepareBloom_RenderThread(View, Draw);
-			Draw.Material = PrepareMaterial_RenderThread(CommandList, View);
+			Draw.Material = PrepareMaterial_RenderThread(CommandList, View, Scene);
 		}
 		OutDraw = std::move(Draw);
 		return true;
@@ -404,7 +405,7 @@ namespace Durin
 	}
 
 	auto FPostProcessRenderer::PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands,
-		const FViewInfo& View)
+		const FViewInfo& View, const FScene* Scene)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
@@ -499,7 +500,6 @@ namespace Durin
 		std::vector<FRHIUniformBufferRange> Collections;
 		for (const auto& Required : Program->ActiveCollections)
 		{
-			const auto* Scene = View.Logical.Scene;
 			const auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
 			if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return {};
 			const FByteView Payload = Snapshot ? FByteView(Snapshot->Payload) : FByteView(Required.DefaultPayload);

@@ -15,6 +15,7 @@ namespace Durin
 {
 	class FRHICommandListImmediate;
 	struct FSceneView;
+	struct FViewPreparationRequest;
 	struct FSceneViewRenderOptions;
 	class FViewportClient;
 	class IRendererModule;
@@ -73,7 +74,7 @@ namespace Durin
 
 		// Explicit loading barrier; later streamed combinations use demand preparation.
 		auto RequestResourcePreparation() -> void { bResourcePreparationRequested = true; }
-		ENGINE_API auto GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation;
+		ENGINE_API auto GetViewPreparations_RenderThread(std::span<FViewPreparationRequest> Views) -> void;
 		ENGINE_API auto RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 			FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult;
 		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparations.front(); }

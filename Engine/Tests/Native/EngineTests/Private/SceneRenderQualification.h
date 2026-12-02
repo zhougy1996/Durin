@@ -375,8 +375,17 @@ namespace Durin
 					if (Prepare)
 					{
 						const auto DrawsBefore = CommandList.GetNumRecordedDrawCommands();
+						auto* StateBefore = HistoryId.IsValid() ? FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId) : nullptr;
+						EXPECT_EQ(StateBefore != nullptr, HistoryId.IsValid());
+						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
 						Renderer.PrepareViewFamilyResources(CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output, Preparation);
 						EXPECT_EQ(CommandList.GetNumRecordedDrawCommands(), DrawsBefore);
+						if (StateBefore)
+						{
+							const auto& History = StateBefore->GetVolumetricCloudHistory();
+							EXPECT_FALSE(History.IsSubmissionActive());
+							EXPECT_EQ(History.GetSuccessfulSequence(), SequenceBefore);
+						}
 						const auto State = Preparation.GetProgress().State;
 						if (bDeliberatelyPending) EXPECT_EQ(State, ERenderResourcePreparationState::Pending);
 						if (State != ERenderResourcePreparationState::Ready && !bDeliberatelyPending)

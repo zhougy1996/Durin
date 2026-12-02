@@ -14,6 +14,8 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
+	class FScene;
+	struct FSceneViewRenderOptions;
 	struct FSceneView;
 	struct FViewInfo;
 	class FRDGBuilder;
@@ -46,6 +48,8 @@ namespace Durin
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 		bool bRejectBindings = false;
 	};
+
+	enum class EPostProcessOutputLoad { ClearView, ClearFamily, Load };
 
 	struct FPreparedPostProcess
 	{
@@ -90,7 +94,8 @@ namespace Durin
 
 		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			std::span<const FViewInfo> Views, FRDGTextureHandle Color, FRDGTextureHandle Depth) -> bool;
-		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, FPreparedPostProcess& Draw) -> bool;
+		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene,
+			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto DrawBloom_RenderThread(FRHICommandListImmediate& Commands, const FPreparedBloom& Draw,
 			EBloomStage Stage, FRHITexture* Source, FRHITexture* Detail, FRHITexture* Output,
 			const FSceneView& View) -> void;
@@ -108,7 +113,7 @@ namespace Durin
 
 	private:
 		auto PrepareBloom_RenderThread(const FSceneView& View, FPreparedPostProcess& Draw) -> void;
-		auto PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View)
+		auto PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene)
 			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		struct FState;
 

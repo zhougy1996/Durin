@@ -73,8 +73,8 @@ namespace Durin
 		}
 
 		const auto WindowTarget = Viewport->GetRHIViewport();
-		Family.GetViewPreparation = [Viewport, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
-			return Viewport->GetViewPreparation_RenderThread(Index, Count);
+		Family.GetViewPreparations = [Viewport](std::span<FViewPreparationRequest> Views) {
+			Viewport->GetViewPreparations_RenderThread(Views);
 		};
 		FViewFamilyOutput Output;
 		if (WindowTarget)
@@ -113,30 +113,31 @@ namespace Durin
 	auto FSceneViewport::RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
 		FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult
 	{
-		Family.GetViewPreparation = [this, Count = Family.GetViews().size()](size_t Index, const FSceneView&) {
-			return GetViewPreparation_RenderThread(Index, Count);
+		Family.GetViewPreparations = [this](std::span<FViewPreparationRequest> Views) {
+			GetViewPreparations_RenderThread(Views);
 		};
 		return Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 	}
 
-	auto FSceneViewport::GetViewPreparation_RenderThread(size_t ViewIndex, size_t ViewCount) -> FRenderResourcePreparation
+	auto FSceneViewport::GetViewPreparations_RenderThread(std::span<FViewPreparationRequest> Views) -> void
 	{
 		CheckRenderingThread();
-		if (ViewIndex == 0)
+		if (Views.empty()) return;
+		const bool Requested = bResourcePreparationRequested.exchange(false);
+		if (Requested || Views.size() != ResourcePreparations.size())
 		{
-			const bool Requested = bResourcePreparationRequested.exchange(false);
 			const bool Active = ResourcePreparations.front().IsValid();
-			if (Requested || ViewCount != ResourcePreparations.size())
-			{
-				ResourcePreparations.assign(ViewCount, {});
-				if (Requested || Active)
-					for (auto& Preparation : ResourcePreparations) Preparation = FRenderResourcePreparation::Create();
-			}
+			ResourcePreparations.assign(Views.size(), {});
+			if (Requested || Active)
+				for (auto& Handle : ResourcePreparations) Handle = FRenderResourcePreparation::Create();
 		}
-		auto& ResourcePreparation = ResourcePreparations.at(ViewIndex);
-		if (ResourcePreparation.GetProgress().State == ERenderResourcePreparationState::Stale)
-			ResourcePreparation = FRenderResourcePreparation::Create();
-		return ResourcePreparation;
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			auto& Handle = ResourcePreparations[Index];
+			if (Handle.GetProgress().State == ERenderResourcePreparationState::Stale)
+				Handle = FRenderResourcePreparation::Create();
+			Views[Index].Handle = Handle;
+		}
 	}
 
 	auto FSceneViewport::CreateWindowBacked(

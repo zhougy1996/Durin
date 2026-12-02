@@ -1607,7 +1607,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		uint64 FrameNumber = 0;
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) { FrameNumber = GRenderFrameCounterRenderThread; });
 		FlushRenderingCommands();
-		auto Frame = [&] {
+		auto Frame = [&](bool bWarmupWithoutHistory = false) {
 			FByteBuffer Pixels;
 			CaptureReadyShadowFrame(Renderer, [&](FRHICommandListImmediate& Commands, const auto& RenderReady) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -1629,6 +1629,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					CasterPresent = Plan.DirectionalShadow && std::ranges::any_of(Plan.DirectionalShadow->StaticMeshes, ContainsReceiver);
 				};
 				FScopedRendererQualificationPolicy Observe(Policy);
+				if (bWarmupWithoutHistory)
+				{
+					auto WarmupOptions = Options;
+					WarmupOptions.bEnableOcclusionHistory = false;
+					Renderer.PrepareViewFamilyResources(Commands, FSceneViewFamily(Scene, View, WarmupOptions),
+						Target, FRenderResourcePreparation::Create());
+				}
 				if (RenderReady(Durin::FSceneViewFamily(Scene, View, Options), Target))
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 			}, ++FrameNumber);
@@ -1668,7 +1675,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		ASSERT_TRUE(RequireReadyHistory());
 		EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, ShadowDraws);
 		EXPECT_TRUE(CasterPresent);
-		EXPECT_EQ(Frame(), Reference);
+		EXPECT_EQ(Frame(true), Reference);
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
+		EXPECT_FALSE(ReceiverPresent);
+		EXPECT_TRUE(CasterPresent);
 
 		View.Settings.Mode.bEnableOcclusionCulling = false;
 		EXPECT_EQ(Frame(), Reference);

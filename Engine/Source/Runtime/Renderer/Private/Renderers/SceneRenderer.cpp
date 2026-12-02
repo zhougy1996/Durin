@@ -27,9 +27,8 @@
 
 namespace Durin
 {
-	FSceneRenderer::FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& InFamily, FRHITexture& InOutput,
-		FViewResourcePreparation* InPreparation)
-		: FamilyPreparation(InPreparation), Service(Service), Family(InFamily), Output(InOutput), Views(InFamily.GetViews().size())
+	FSceneRenderer::FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& InFamily, FRHITexture& InOutput)
+		: Service(Service), Family(InFamily), Output(InOutput), Scene(dynamic_cast<FScene*>(InFamily.Scene)), Views(InFamily.GetViews().size())
 	{
 		check(!Views.empty());
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -38,13 +37,6 @@ namespace Durin
 			static_cast<FSceneView&>(View) = InFamily.GetViews()[Index];
 			// Direct render-thread draws and warmups borrow the family. Close only our copy.
 			if (!View.SimpleElements.IsSealed()) FViewPrimitiveDrawInterface(View).Seal();
-			auto& Logical = View.Logical;
-			Logical.Scene = dynamic_cast<FScene*>(InFamily.Scene);
-			Logical.OutputTarget = &Output;
-			Logical.Options = InFamily.Options;
-			Logical.Width = Output.GetSizeX();
-			Logical.Height = Output.GetSizeY();
-			Logical.bPresentOutput = InFamily.bPresentOutput;
 		}
 	}
 
@@ -99,14 +91,13 @@ namespace Durin
 		const auto AuthoringSink = GetSceneGraphAuthoringTimingSink();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
-		const auto& Logical = Views.front().Logical;
-		ConfigureGraph(Graph, Logical.Options);
+		ConfigureGraph(Graph, Family.Options);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
-		if (Logical.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
+		if (bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
 			return false;
-		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(Logical.OutputTarget), "Scene.Output",
-			Logical.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
-			Logical.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
+		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(&Output), "Scene.Output",
+			bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
+			Family.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -115,17 +106,17 @@ namespace Durin
 			std::optional<FGBufferViewBindings> Bindings;
 			if (View.Features.GBuffer.bEnabled)
 			{
-				if (Logical.bFamilyOutput) Graph.SetNameScope({});
+				if (bFamilyOutput) Graph.SetNameScope({});
 				Bindings = AcquireGBufferTextures(Graph, SceneTextures, View.Features.GBuffer.Layout);
 			}
-			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddBasePasses(Graph, View, Bindings);
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddLightingPasses(Graph, View);
 		}
 
@@ -153,7 +144,7 @@ namespace Durin
 		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
-			if (Logical.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddOutputPasses(Graph, Views[Index]);
 		}
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
@@ -166,7 +157,7 @@ namespace Durin
 		const auto& Logical = View.Logical;
 		auto& Resolved = View.Resolved;
 		const auto& PreparedView = *Logical.PreparedView;
-		const auto& Options = Logical.Options;
+		const auto& Options = Family.Options;
 		const auto& Features = View.Features;
 		auto& Telemetry = View.Observation.Telemetry;
 		auto& Lighting = Resolved.Scene.Lighting;
@@ -191,7 +182,7 @@ namespace Durin
 			.CullingManager = Service.InstanceCullingManager,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
-			.SceneTextures = SceneTextures, .bLoadSceneTextures = Logical.bFamilyOutput,
+			.SceneTextures = SceneTextures, .bLoadSceneTextures = bFamilyOutput,
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
 			.Failure = Logical.Qualification.GPUCullingFailure,
 			.Feature = Features.GBuffer,
@@ -207,7 +198,7 @@ namespace Durin
 		const auto& Logical = View.Logical;
 		auto& Resolved = View.Resolved;
 		const auto& PreparedView = *Logical.PreparedView;
-		const auto& Options = Logical.Options;
+		const auto& Options = Family.Options;
 		const auto& Features = View.Features;
 		auto& Telemetry = View.Observation.Telemetry;
 		const FCloudDensityInputs CloudDensity{
@@ -271,7 +262,7 @@ namespace Durin
 			View, Environment, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, { .Record = GeometryInputs,
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
-			.bLoadSceneTextures = Logical.bFamilyOutput,
+			.bLoadSceneTextures = bFamilyOutput,
 			.DirectionalShadow = DirectionalShadowOutput,
 			.DefaultTextures = Service.DefaultTextures,
 			.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
@@ -311,7 +302,7 @@ namespace Durin
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View) -> void
 	{
 		const auto& Logical = View.Logical;
-		AddPostProcessPasses(Graph, { .View = View, .GBufferDebugMode = Logical.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		AddPostProcessPasses(Graph, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
@@ -320,13 +311,13 @@ namespace Durin
 			.bGBufferDebug = View.Features.bGBufferDebug,
 			.bHasEditorAssistance = Logical.EditorAssistance.HasDrawableOperation(),
 			.OutputReady = OutputReady,
-			.bPresentOutput = Logical.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
+			.bPresentOutput = Family.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = Logical.EditorAssistance, .OutputReady = OutputReady, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
-			.SceneDepth = SceneTextures.Depth, .OutputTarget = Logical.OutputTarget,
-			.bFamilyOutput = Logical.bFamilyOutput,
-			.bPresentOutput = Logical.bPresentOutput});
+			.SceneDepth = SceneTextures.Depth, .OutputTarget = &Output,
+			.bFamilyOutput = bFamilyOutput,
+			.bPresentOutput = Family.bPresentOutput});
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures

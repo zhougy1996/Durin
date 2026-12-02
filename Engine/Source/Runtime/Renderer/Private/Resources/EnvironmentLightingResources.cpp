@@ -132,7 +132,7 @@ namespace Durin
                 if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()
                     || !Dynamic->UploadImmediate(Commands, Allocator)
                     || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved, true)) return {};
-                const auto DrawCommands = Meshes.PrepareDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, {});
+                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, {});
                 if (!DrawCommands.IsComplete()
                     || !RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);

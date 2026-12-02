@@ -50,8 +50,9 @@ namespace
 	struct FCollectionProbe final : Durin::FPrimitiveSceneProxy
 	{
 		mutable size_t Collections = 0;
+		std::function<void()> OnCollect;
 		auto GetLocalBounds() const -> Durin::FBox override { return Durin::FBox(Durin::FVector3(-10), Durin::FVector3(10)); }
-		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; }
+		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; if (OnCollect) OnCollect(); }
 	};
 
 	class FSkyValidationFrame final
@@ -569,7 +570,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			FViewFamilyOutput InvalidOutput;
 			InvalidOutput.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
 			uint32 InvalidPrepares = 0, InvalidFinishes = 0;
-			Invalid.GetViewPreparation = [&](size_t, const FSceneView&) { ++InvalidPrepares; return FRenderResourcePreparation{}; };
+			Invalid.GetViewPreparations = [&](std::span<FViewPreparationRequest>) { ++InvalidPrepares; };
 			InvalidOutput.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
 				++InvalidFinishes;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
@@ -584,14 +585,19 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			EXPECT_EQ(InvalidFinishes, 3u);
 
 			std::array<FRenderResourcePreparation, 2> Preparations;
-			Family.GetViewPreparation = [&, RightState = OtherState.GetId()](size_t Index, const FSceneView& View) {
-				EXPECT_TRUE(View.SimpleElements.IsSealed());
-				EXPECT_EQ(View.ViewStateId, Index == 0 ? ViewStateId : RightState);
-				const uint32 X = 17u * uint32(Index);
-				EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
-				const bool bConstrained = View.AspectRatioConstraint == 0.5f;
-				EXPECT_EQ(View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
-				return Preparations[Index];
+			Family.GetViewPreparations = [&, RightState = OtherState.GetId()](std::span<FViewPreparationRequest> Views) {
+				ASSERT_EQ(Views.size(), Preparations.size());
+				for (size_t Index = 0; Index < Views.size(); ++Index)
+				{
+					const auto& View = Views[Index].View;
+					EXPECT_TRUE(View.SimpleElements.IsSealed());
+					EXPECT_EQ(View.ViewStateId, Index == 0 ? ViewStateId : RightState);
+					const uint32 X = 17u * uint32(Index);
+					EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
+					const bool bConstrained = View.AspectRatioConstraint == 0.5f;
+					EXPECT_EQ(View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
+					Views[Index].Handle = Preparations[Index];
+				}
 			};
 			size_t Completions = 0;
 			FByteBuffer SplitPixels;
@@ -797,19 +803,21 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				auto WarmupFamily = Family;
 				// Only the lit view requests AO. Its retry must survive the following unlit view.
 				std::swap(WarmupFamily.GetViews()[0], WarmupFamily.GetViews()[1]);
-				WarmupFamily.GetViewPreparation = [](size_t, const FSceneView&) {
+				WarmupFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
 					ADD_FAILURE() << "Family warmup requested a per-draw preparation handle";
-					return FRenderResourcePreparation{};
 				};
 				const auto Preparation = FRenderResourcePreparation::Create();
 				EnqueueRenderCommand("WarmupSplitViews", [&](FRHICommandListImmediate& Commands) {
 					FSkyValidationFrame Frame(Commands);
 					FScopedRendererQualificationPolicy PendingAO({.PendingFeature = EScenePreparationPending::AmbientOcclusion});
+					// With no sky light, servicing the scene consumes this pending update without drawing.
+					Scene.SkyLighting->bUpdatePending = true;
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 					const auto Progress = Renderer.PrepareViewFamilyResources(Commands, WarmupFamily, SplitTarget, Preparation);
 					EXPECT_EQ(Progress.State, ERenderResourcePreparationState::Pending);
 					EXPECT_TRUE(Preparation.NeedsPreparation());
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+					EXPECT_TRUE(Scene.SkyLighting->bUpdatePending);
 				});
 				FlushRenderingCommands();
 			}
@@ -841,24 +849,30 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, false, &Stats));
 				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
 			}
+			EnqueueRenderCommand("CheckSkyUpdateAfterDraw", [&](FRHICommandListImmediate&) {
+				EXPECT_FALSE(Scene.SkyLighting->bUpdatePending);
+			});
+			FlushRenderingCommands();
 			EXPECT_NE(References[0], References[1]);
 			auto Probe = std::make_unique<FCollectionProbe>();
-			const auto* CollectionProbe = Probe.get();
+			auto* CollectionProbe = Probe.get();
 			const FPrimitiveComponentId ProbeId(5);
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, ProbeId, std::move(Probe), FMatrix(1));
 			for (auto& Preparation : Preparations) Preparation = FRenderResourcePreparation::Create();
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			size_t ExpectedCompletions = Completions;
 			size_t ExpectedCollections = 0;
-			const auto GetPreparation = Family.GetViewPreparation;
+			const auto GetPreparation = Family.GetViewPreparations;
 			bool bWithholdLeftTriangle = true;
 			std::optional<FScopedRendererQualificationPolicy> PendingLeft;
-			Family.GetViewPreparation = [&](size_t Index, const FSceneView& View) {
-				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections + Index);
-				if (Index == 0 && bWithholdLeftTriangle)
+			size_t HandleCollections = 0;
+			CollectionProbe->OnCollect = [&] { PendingLeft.reset(); };
+			Family.GetViewPreparations = [&](std::span<FViewPreparationRequest> Views) {
+				++HandleCollections;
+				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
+				if (bWithholdLeftTriangle)
 					PendingLeft.emplace(FRendererQualificationPolicy{.PendingPrimitive = SplitTriangle.Value});
-				else PendingLeft.reset();
-				return GetPreparation(Index, View);
+				GetPreparation(Views);
 			};
 			do
 			{
@@ -866,6 +880,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				FlushRenderingCommands();
 				ASSERT_EQ(Completions, ++ExpectedCompletions);
 				ExpectedCollections += Family.GetViews().size();
+				EXPECT_EQ(HandleCollections * Family.GetViews().size(), ExpectedCollections);
 				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
 				if (bWithholdLeftTriangle)
 				{
@@ -906,9 +921,9 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			Family.GetViews()[0] = OriginalLeft;
 
 			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
-			Family.GetViewPreparation = [&](size_t Index, const FSceneView&) {
-				if (Index == 1) InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::Forward});
-				return FRenderResourcePreparation{};
+			Family.GetViewPreparations = [&](std::span<FViewPreparationRequest>) {
+				// Only the second (forward) view takes this injected failure.
+				InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::Forward});
 			};
 			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
 			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);

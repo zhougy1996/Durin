@@ -147,15 +147,14 @@ namespace Durin
 	} // namespace
 
 	void PrepareVolumetricCloudResources(FRHICommandListImmediate& Commands, FViewInfo& View,
-		FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer)
+		FSceneTextureExtent OutputExtent, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer)
 	{
 		auto& Shadow = View.Features.CloudShadow;
 		auto& Spatial = View.Features.CloudSpatial;
 		const auto& Cloud = View.Logical.PreparedView->VolumetricCloud;
 		if (!Cloud || (!Shadow.bEnabled && !Spatial.bEnabled)) return;
 
-		const auto Width = View.Logical.Width;
-		const auto Height = View.Logical.Height;
+		const auto [Width, Height] = OutputExtent;
 		const auto& Qualification = View.Logical.Qualification;
 		const bool bAllowCompute = !Qualification.bForceFragmentVolumetricCloud;
 		const bool bResolved = View.Resolved.Scene.VolumetricCloud.has_value();

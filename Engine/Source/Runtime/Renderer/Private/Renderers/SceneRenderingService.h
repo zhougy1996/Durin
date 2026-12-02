@@ -88,6 +88,7 @@ namespace Durin
 	private:
 		friend class FPrimitiveSceneInfo;
 		friend class FSceneRenderer;
+		friend class FSceneInterfaceTestAccess;
 		auto CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
 			ERenderResourcePreparationState Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void;
 		friend class FRendererModule;

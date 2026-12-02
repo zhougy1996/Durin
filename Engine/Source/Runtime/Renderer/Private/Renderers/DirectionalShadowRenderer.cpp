@@ -166,8 +166,10 @@ namespace Durin
 			Timings.Next("CascadeCommands");
 			if (bReady)
 			{
-				const auto Result = StaticMeshes.PrepareDrawCommands_RenderThread(CommandList, Scene,
-					Shadow.View.Cascades[Cascade].CasterView, Prepared, Resolved, {.bShadow = true, .bPrepareOnly = bPrepareOnly});
+				const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
+				const auto Result = bPrepareOnly
+					? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true})
+					: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved, {.bShadow = true});
 				bComplete &= Result.IsComplete();
 				bReady = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed && (Result.bBindingsReady || !bPrepareOnly);
 			}

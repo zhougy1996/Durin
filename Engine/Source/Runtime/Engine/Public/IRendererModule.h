@@ -29,7 +29,13 @@ namespace Durin
 		RendererResourcesPending
 	};
 
-	using FViewPreparationProvider = std::function<FRenderResourcePreparation(size_t, const FSceneView&)>;
+	// One render-thread call after layout validation. Entries are in family order.
+	struct FViewPreparationRequest
+	{
+		const FSceneView& View;
+		FRenderResourcePreparation Handle;
+	};
+	using FViewPreparationProvider = std::function<void(std::span<FViewPreparationRequest>)>;
 
 	enum class EViewStatisticsScope : uint8 { None, PrimaryView, AllViews };
 
@@ -67,7 +73,7 @@ namespace Durin
 		bool bPresentOutput = false;
 		EViewStatisticsScope StatisticsScope = EViewStatisticsScope::None;
 		bool bCaptureGraph = false;
-		FViewPreparationProvider GetViewPreparation;
+		FViewPreparationProvider GetViewPreparations;
 
 	private:
 		friend ENGINE_API auto AddSceneView(FSceneViewInitOptions) -> void;
