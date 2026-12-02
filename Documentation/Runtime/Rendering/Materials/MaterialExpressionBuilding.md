@@ -282,7 +282,10 @@ Retained constants are validated even behind connections or while disabled.
 Adaptive inputs retain their component widths and scalar broadcasting rules.
 Canonical inactive storage is finite zero with an appropriate input width; it
 does not define the fallback. Authored fingerprints include the flag and retained
-components, while shader identity still uses the resolved compiler representation.
+components. Editing the retained constant of a connected material root changes
+the asset state ID and its shader map ID. The connection still supplies the
+value in normalized MIR. Disconnecting the root makes its enabled constant
+effective. See the [material shader map identity contract](MaterialSystem.md).
 
 Vector parameter outputs use index 0 for RGB, 1 through 4 for R through A, and 5 for RGBA.
 See [material package versions](../../ObjectSystem/Versioning.md#material-package-versions) for the serialized graph and editor-data contracts.

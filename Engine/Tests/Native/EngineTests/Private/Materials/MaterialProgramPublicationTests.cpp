@@ -44,18 +44,25 @@ TEST(FMaterialProgramPublicationTests,
 		Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity);
 
 	auto Edited = CaptureMaterialExpressions(*Base);
-	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({ReadMaterialOutputDefault(Edited.Outputs, Durin::EMaterialProperty::MP_Roughness)[0] + 0.01f});
-	auto Validation = Edited.Apply(*Base);
-	ASSERT_TRUE(Validation);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Base).PlanningPassIdentity.ShaderMap.ProgramIdentity,
+	auto& Roughness = Edited.Outputs.Get(EMaterialProperty::MP_Roughness);
+	ASSERT_TRUE(Roughness.Connection.IsConnected());
+	Roughness.SetConstant({ReadMaterialOutputDefault(Edited.Outputs, EMaterialProperty::MP_Roughness)[0] + 0.01f});
+	ASSERT_TRUE(Edited.Apply(*Base));
+	const auto Connected = Durin::Testing::CaptureMaterialRenderData(*Base);
+	ASSERT_TRUE(Connected.CompiledProgram);
+	EXPECT_NE(Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		ShaderChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity);
+	const auto& ConnectedIR = Connected.CompiledProgram->GetDebugData().IR;
+	ASSERT_FALSE(ConnectedIR.Nodes.empty());
+	EXPECT_EQ(ConnectedIR, ShaderChanged.CompiledProgram->GetDebugData().IR);
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	ASSERT_TRUE(Edited.Apply(*Base));
 	const auto ProgramChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
 	ASSERT_TRUE(ProgramChanged.CompiledProgram);
 	EXPECT_NE(ProgramChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity,
-		ShaderChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity);
+		Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity);
+	EXPECT_NE(ProgramChanged.CompiledProgram->GetDebugData().IR, ConnectedIR);
 	EXPECT_EQ(ProgramChanged.CompiledProgram->ShaderMap,
 		Instance->GetAcceptedCompiledProgram()->ShaderMap);
 
