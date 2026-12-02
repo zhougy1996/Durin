@@ -4,17 +4,17 @@
 
 #include "DObject/ContainerOps.h"
 #include "DObject/Property.h"
+#include "DObject/StructBase.h"
 
 namespace Durin
 {
-	class DStructBase;
 	class FProperty;
 	class FArrayProperty;
 
 	struct FPropertyValueIteratorOptions
 	{
 		bool bRecursive = true;
-		bool bIncludeSuper = true;
+		EPropertyScope Scope = EPropertyScope::IncludeInherited;
 		bool bIncludeDeprecated = true;
 		// Filters yielded values only; unmatched containers are still traversed.
 		std::optional<DurinCodeGen::EPropertyGenFlags> Kind;

@@ -65,7 +65,7 @@ namespace Durin::PackagePrivate
 		{
 			if (Descriptor.DeclaringType.IsNone() || Descriptor.Name.IsNone()) return nullptr;
 			DStruct* Struct = FindStructByQualifiedName(Descriptor.DeclaringType);
-			return Struct ? Struct->FindPropertyByName(Descriptor.Name, false) : nullptr;
+			return Struct ? Struct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
 		}
 
 		auto FindObjectProperty(DObject* Object, FName Name) -> FProperty*
@@ -74,7 +74,7 @@ namespace Durin::PackagePrivate
 			FProperty* Result = nullptr;
 			Object->GetClass()->ForEachProperty([&](FProperty* Property) {
 				if (!Result && Property && Property->NamePrivate == Name) Result = Property;
-			}, true);
+			}, EPropertyScope::IncludeInherited);
 			return Result;
 		}
 

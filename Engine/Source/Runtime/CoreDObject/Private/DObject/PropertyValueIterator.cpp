@@ -43,13 +43,9 @@ namespace Durin
 			Status = EContainerOpResult::InvalidInput;
 			return;
 		}
-		// Match ForEachProperty's base-first order without recursive superclass calls.
-		std::vector<const DStructBase*> Types;
-		for (auto* Current = Type; Current; Current = Options.bIncludeSuper ? Current->GetInheritanceSuper() : nullptr)
-			Types.push_back(Current);
-		for (auto It = Types.rbegin(); It != Types.rend(); ++It)
-			for (auto* Field = (*It)->GetChildProperties(); Field; Field = Field->GetNext())
-				AddProperty(Frame, static_cast<const FProperty*>(Field), Container);
+		Type->ForEachProperty([&](const FProperty* Property) {
+			AddProperty(Frame, Property, Container);
+		}, Options.Scope);
 	}
 
 	auto FPropertyValueIterator::Key() const -> const FProperty*

@@ -222,16 +222,15 @@ namespace Durin::PythonReflection::Private
                 if (!Add(E.Name.ToString(), ScalarValue(Python, Enum, E.Value))) return false;
             }
         }
-        if (auto* Struct = Cast<DStructBase>(Type))
-            for (auto* F = Struct->GetChildProperties(); F; F = F->GetNext())
-            {
-                const auto& P = *static_cast<FProperty*>(F);
-                if (P.HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport)
-                    || (!Intrinsic(Type) && !P.HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite))) continue;
-                if (!Supported(P)) { DURIN_WARN("Omitting unsupported Python property {}.{}", Qualified(Type), P.NamePrivate.ToString()); continue; }
-                if (!Add(PropertyName(P), Member(nullptr, &P, Type))) return false;
-            }
         bool Success = true;
+        if (auto* Struct = Cast<DStructBase>(Type))
+            Struct->ForEachProperty([&](const FProperty* Property) {
+                if (!Success || Property->HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport)
+                    || (!Intrinsic(Type) && !Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite))) return;
+                if (!Supported(*Property)) { DURIN_WARN("Omitting unsupported Python property {}.{}", Qualified(Type), Property->NamePrivate.ToString()); return; }
+                Success = Add(PropertyName(*Property), Member(nullptr, Property, Type));
+            }, EPropertyScope::DeclaredOnly);
+        if (!Success) return false;
         if (auto* Class = Cast<DClass>(Type)) Class->ForEachFunction([&](const DFunction& F) {
             if (!Success || !F.GetScriptExposure().Has(EScriptExposure::Callable) || F.GetScriptExposure().Has(EScriptExposure::NoExport)) return;
             if (F.GetReturnProperty() && !Supported(*F.GetReturnProperty())) { DURIN_WARN("Omitting unsupported Python signature {}::{}.return", Qualified(Type), F.GetName()); return; }

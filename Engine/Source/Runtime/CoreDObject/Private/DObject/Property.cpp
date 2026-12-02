@@ -117,7 +117,7 @@ namespace Durin
 					std::expected<void, FPropertyEditValueError> Nested;
 					Struct->ForEachProperty([&](FProperty* Field) {
 						if (Nested && Field) Nested = ValidateMetadataValue(Field, Metadata, Field->GetValuePtr(Value));
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 					return Nested;
 				}
 				default: return {};
@@ -587,7 +587,7 @@ namespace Durin
 						Field, LeftValue, Index, RightValue, Index, Depth + 1, ChildPath, Context
 					);
 				}
-			}, false);
+			}, EPropertyScope::DeclaredOnly);
 			Context.ActiveStructs.pop_back();
 			return Result;
 		}
@@ -664,7 +664,7 @@ namespace Durin
 						const std::string Segment = std::format(".{}", Field->NamePrivate);
 						bSupported = AppendIdentityPath(Context, Path, Segment, Field->GetKind(), ChildPath)
 							&& ValidatePropertyIdentityDescriptorImpl(Field, Depth + 1, ChildPath, Context);
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 					Context.ActiveStructs.pop_back();
 					return bSupported;
 				}
@@ -1951,7 +1951,7 @@ namespace Durin
 						if (!Result) Result.error().Route.insert(Result.error().Route.begin(),
 							{Property->NamePrivate.ToString(), ArrayIndex});
 					}
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 				return Result;
 			}
 			default: return FailCanonicalToken(EReflectedMapKeyError::UnsupportedKind, Property, ArrayIndex);
@@ -2011,7 +2011,7 @@ namespace Durin
 						if (!Result) Result.error().Route.insert(Result.error().Route.begin(),
 							{Property->NamePrivate.ToString(), 0});
 					}
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 				return Result;
 			}
 		default:
@@ -2079,7 +2079,7 @@ namespace Durin
 					Visitor(Field);
 					ForEachNestedProperty(Field, Visitor);
 				},
-										false);
+										EPropertyScope::DeclaredOnly);
 			}
 		}
 	}

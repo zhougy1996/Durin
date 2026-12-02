@@ -77,8 +77,8 @@ TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 	ExpectEditorFields(DVolumeTexture::StaticClass(), {"BuildSettings"});
 	ExpectEditorFields(DStaticMesh::StaticClass(), {"Source", "AssetImportData"});
 	ExpectEditorFields(DMaterialInterface::StaticClass(), {"AssetImportData", "EditorOnlyData"});
-	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
-	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("EditorOnlyData", false), nullptr);
+	EXPECT_EQ(DMaterial::StaticClass()->FindPropertyByName("EditorOnlyData", Durin::EPropertyScope::DeclaredOnly), nullptr);
+	EXPECT_EQ(DMaterialInstance::StaticClass()->FindPropertyByName("EditorOnlyData", Durin::EPropertyScope::DeclaredOnly), nullptr);
 	ExpectEditorFields(DMaterial::StaticClass(), {"EditorX", "bUseMaterialAttributes"});
 	ExpectEditorFields(DMaterialEditorOnlyData::StaticClass(), {"ExpressionCollection", "BaseColor", "MaterialAttributes"});
 	EXPECT_TRUE(DMaterialInterface::StaticClass()->HasAnyClassFlags(EClassFlags::Abstract));

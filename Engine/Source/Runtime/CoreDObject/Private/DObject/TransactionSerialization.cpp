@@ -72,7 +72,7 @@ namespace Durin
 					Struct->ForEachProperty([&](FProperty* Field) {
 						if (Field && !Field->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated))
 							AppendProperty(Ar, *Field, Active, Depth + 1);
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 					Active.erase(Struct);
 				}
 				break;

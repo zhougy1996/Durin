@@ -166,7 +166,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		DurinCodeGen::EPropertyGenFlags Kind, std::string_view Signature) -> FPropertyLoadBinding
 	{
 		if (!Owner) return {};
-		FProperty* Current = Owner->FindPropertyByName(FName(StoredName), false);
+		FProperty* Current = Owner->FindPropertyByName(FName(StoredName), EPropertyScope::DeclaredOnly);
 		if (Current && !Current->IsDeprecated() && Current->GetKind() == Kind
 			&& PackagePrivate::GetSerializedTypeSignature(Current) == Signature)
 			return {EPropertyLoadRoute::Current, Current, true};
@@ -181,7 +181,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 				|| PackagePrivate::GetSerializedTypeSignature(Property) != Signature) return;
 			if (Match) bAmbiguous = true;
 			else Match = Property;
-		}, false);
+		}, EPropertyScope::DeclaredOnly);
 		if (Match && !bAmbiguous) return {EPropertyLoadRoute::Deprecated, Match, Current != nullptr};
 		if (!Current && !bHistoricalIdentity) return {EPropertyLoadRoute::Removed};
 		return {EPropertyLoadRoute::Incompatible, nullptr, Current != nullptr};
@@ -244,7 +244,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 				if (!Owner) return;
 				auto& Names = FieldNames[Owner];
 				const auto [It, Added] = Names.try_emplace(Name);
-				if (Added) It->second = Owner->FindPropertyBySerializedName(FName(Name), false);
+				if (Added) It->second = Owner->FindPropertyBySerializedName(FName(Name), EPropertyScope::DeclaredOnly);
 				if (It->second) Name = It->second->NamePrivate.ToString();
 			}
 			auto Type(ObjectPackage::FSerializedType& Type) -> void

@@ -139,7 +139,7 @@ TEST(DFunctionReflectionTests, RecursivePropertyResolutionInstallsFunctionsOnlyO
 	ASSERT_EQ(Class->LinkFunctions(), EFunctionLinkError::None);
 	ASSERT_NE(Class->FindFunctionByName("Run", false), nullptr);
 	uint32 Count = 0;
-	Class->ForEachProperty([&](FProperty*) { ++Count; }, false);
+	Class->ForEachProperty([&](FProperty*) { ++Count; }, Durin::EPropertyScope::DeclaredOnly);
 	EXPECT_EQ(Count, 2u);
 }
 
@@ -726,7 +726,7 @@ TEST(DFunctionReflectionTests, SharedPropertyConstructionPreservesOrderAndOwners
 	Owner->ForEachProperty([&](FProperty* Property) {
 		Names.push_back(Property->NamePrivate);
 		EXPECT_EQ(Property->GetOwnerVariant().ToDObject(), Owner);
-	}, false);
+	}, Durin::EPropertyScope::DeclaredOnly);
 	EXPECT_EQ(Names, (std::vector<FName>{"First", "Second"}));
 	auto* Array = static_cast<FArrayProperty*>(Owner->GetChildProperties()->GetNext());
 	EXPECT_EQ(Array->GetInner()->GetOwnerVariant().ToField(), Array);

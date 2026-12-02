@@ -37,7 +37,7 @@ namespace Durin
 			}
 			Type->ForEachProperty([&](FProperty* Field) {
 				if (Field && !Field->HasAnyPropertyFlags(EPropertyFlags::Transient | EPropertyFlags::Deprecated)) VisitProperty(Field, Depth + 1);
-			}, false);
+			}, EPropertyScope::DeclaredOnly);
 		};
 		VisitProperty = [&](FProperty* Property, uint32 Depth) {
 			if (Reason != R::None) return;
@@ -69,7 +69,7 @@ namespace Durin
 			{
 				const auto& Token = Path[Index];
 				if (Token.Kind != EAuthoredOverridePathTokenKind::Field) return false;
-				auto* Field = Type->FindPropertyByName(Token.FieldName, Index == 0);
+				auto* Field = Type->FindPropertyByName(Token.FieldName, Index == 0 ? EPropertyScope::IncludeInherited : EPropertyScope::DeclaredOnly);
 				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient | EPropertyFlags::Deprecated))
 					return false;
 				auto* Owner = Field->GetOwnerVariant().ToDObject();

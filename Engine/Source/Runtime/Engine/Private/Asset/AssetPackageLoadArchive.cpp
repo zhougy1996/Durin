@@ -340,7 +340,7 @@ namespace Durin::AssetPrivate
 				if (Parent && Parent->Type->Kind != K::Struct) { Invalid("Nested fields require a struct value."); Scopes.emplace_back(); return; }
 				DStructBase* DeclaringStruct = FindClassByQualifiedName(Descriptor.DeclaringType);
 				if (!DeclaringStruct) DeclaringStruct = FindStructByQualifiedName(Descriptor.DeclaringType);
-				FProperty* Property = DeclaringStruct ? DeclaringStruct->FindPropertyByName(Descriptor.Name, false) : nullptr;
+				FProperty* Property = DeclaringStruct ? DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
 				const bool bByteStorage = Property && (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Byte || Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Blob);
 				const auto ExpectedKind = Property && !bByteStorage ? Property->GetKind() : PackagePrivate::GetNativeKind(Descriptor.LogicalType);
 				const auto ExpectedSignature = Property && !bByteStorage ? PackagePrivate::GetSerializedTypeSignature(Property) : PackagePrivate::GetNativeTypeSignature(Descriptor.LogicalType);
@@ -728,7 +728,7 @@ namespace Durin::AssetPrivate
 				if (!Reader.ReadString(DeclaringStruct) || !Reader.ReadString(FieldName) || !Reader.Read(Kind) || !Reader.ReadString(Signature) || !Reader.Read(PayloadSize) || PayloadSize > Reader.Bytes.size() || !Reader.ReadSpan(static_cast<size_t>(PayloadSize), Payload))
 					return Error(Durin::PackageReadErrors::CorruptFile, "Invalid struct field record.");
 				if (DeclaringStruct != StructName) continue;
-				FProperty* Field = Struct->FindPropertyBySerializedName(FName(FieldName), false);
+				FProperty* Field = Struct->FindPropertyBySerializedName(FName(FieldName), EPropertyScope::DeclaredOnly);
 				if (!Field)
 				{
 					DURIN_WARN("Skipping unknown struct field {}::{}", StructName, FieldName);

@@ -925,7 +925,7 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 						<< IdentityDiagnostic.PropertyPath << " reason="
 						<< static_cast<int>(IdentityDiagnostic.Reason);
 				}
-			}, true);
+			}, Durin::EPropertyScope::IncludeInherited);
 		}
 
 		Durin::MarkObjectHierarchyAsGarbage(Instance);

@@ -63,8 +63,9 @@ namespace Durin::PythonReflection::Private
             if (!Visiting->insert(S).second) return true;
             bool Result = true;
             for (auto* Base = static_cast<DStructBase*>(S); Base && Result; Base = Base->GetSuperStructBase())
-                for (auto* F = Base->GetChildProperties(); F && Result; F = F->GetNext())
-                    Result = Supported(*static_cast<FProperty*>(F), Containers, Depth + 1, Visiting);
+                Base->ForEachProperty([&](const FProperty* Property) {
+                    if (Result) Result = Supported(*Property, Containers, Depth + 1, Visiting);
+                }, EPropertyScope::DeclaredOnly);
             Visiting->erase(S); return Result;
         }
         case K::Array:

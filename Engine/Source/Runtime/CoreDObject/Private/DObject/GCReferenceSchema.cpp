@@ -208,7 +208,7 @@ namespace Durin::Private
 		auto Schema = std::make_shared<FGCReferenceSchema>();
 		Type.ForEachProperty([&](FProperty* Property) {
 			if (auto Operation = CompileProperty(Property, true)) Schema->Operations.push_back(std::move(Operation));
-		}, false);
+		}, EPropertyScope::DeclaredOnly);
 		return Schema;
 	}
 
@@ -239,7 +239,7 @@ namespace Durin::Private
 
 		Type->ForEachProperty([&](FProperty* Property) {
 			if (auto Operation = CompileProperty(Property)) Schema->Operations.push_back(std::move(Operation));
-		}, false);
+		}, EPropertyScope::DeclaredOnly);
 		Type->ReferenceSchema = std::move(Schema);
 		if (!std::ranges::contains(GAssembledTypes, Type)) GAssembledTypes.push_back(Type);
 	}
@@ -266,6 +266,8 @@ namespace Durin::Private
 
 		Type->ReferenceSchema.reset();
 		for (DStructBase* Dependent : Dependents) Dependent->ReferenceSchema.reset();
+		Type->ValidateInheritedPropertyNames();
+		for (const DStructBase* Dependent : Dependents) Dependent->ValidateInheritedPropertyNames();
 		Assemble(Type);
 		std::ranges::sort(Dependents, [](const DStructBase* Left, const DStructBase* Right) {
 			auto Depth = [](const DStructBase* Candidate) {

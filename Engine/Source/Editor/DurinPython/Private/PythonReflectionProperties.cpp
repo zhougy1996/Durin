@@ -31,14 +31,15 @@ namespace Durin::PythonReflection::Private
         std::string Key;
         if (!String(Name, Key, Qualified(Class) + ".editor_property")) return nullptr;
         const FProperty* Found = nullptr;
-        for (auto* Type = static_cast<DStructBase*>(Class); Type; Type = Type->GetSuperStructBase())
-            for (auto* Field = Type->GetChildProperties(); Field; Field = Field->GetNext())
-            {
-                const auto* P = static_cast<const FProperty*>(Field);
-                if (!IsEditorProperty(*P) || PropertyName(*P) != Key) continue;
-                if (Found) { Error(PyExc_AttributeError, Qualified(Class) + ": ambiguous editor property " + Key); return nullptr; }
-                Found = P;
-            }
+        bool Ambiguous = false;
+        for (auto* Type = static_cast<DStructBase*>(Class); Type && !Ambiguous; Type = Type->GetSuperStructBase())
+            Type->ForEachProperty([&](const FProperty* Property) {
+                if (Ambiguous || !IsEditorProperty(*Property) || PropertyName(*Property) != Key) return;
+                if (Found) Ambiguous = true;
+                else Found = Property;
+            }, EPropertyScope::DeclaredOnly);
+        if (Ambiguous)
+        { Error(PyExc_AttributeError, Qualified(Class) + ": ambiguous editor property " + Key); return nullptr; }
         if (!Found || !Supported(*Found))
         { Error(PyExc_AttributeError, Qualified(Class) + ": unknown or unsupported editor property " + Key); return nullptr; }
         return Found;

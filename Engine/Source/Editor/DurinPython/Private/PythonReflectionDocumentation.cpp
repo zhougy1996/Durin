@@ -159,8 +159,9 @@ namespace Durin::PythonReflection
             VisitPublishedMembers(Type, [&](const std::string& N, const DFunction* F, const FProperty* P) { Members.emplace(N, std::make_pair(F, P)); });
             auto* Struct = Cast<DStruct>(Type);
             bool Writable = Intrinsic(Type);
-            if (Struct) for (auto* Field = Struct->GetChildProperties(); Field; Field = Field->GetNext())
-                Writable |= static_cast<FProperty*>(Field)->HasAnyPropertyFlags(EPropertyFlags::ScriptReadWrite);
+            if (Struct) Struct->ForEachProperty([&](const FProperty* Property) {
+                Writable |= Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadWrite);
+            }, EPropertyScope::DeclaredOnly);
             if (Struct && (Intrinsic(Type) || Type->GetScriptExposure().Has(EScriptExposure::Type)) && Writable && Struct->CanDefaultConstruct())
             {
                 Text += "    def __init__(_self, /";

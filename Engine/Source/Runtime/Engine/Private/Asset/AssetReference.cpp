@@ -75,7 +75,7 @@ namespace Durin
 			Struct->ForEachProperty([&](FProperty* Field) {
 				if (!bContainsMatch && Field && !Field->HasAnyPropertyFlags(EPropertyFlags::Transient))
 					bContainsMatch = ContainsPropertyMatchingImpl(Field, Matches, VisitingStructs);
-			}, false);
+			}, EPropertyScope::DeclaredOnly);
 			VisitingStructs.erase(Struct);
 			return bContainsMatch;
 		}
@@ -414,7 +414,7 @@ namespace Durin
 					|| !Reader.ReadSpan(static_cast<size_t>(PayloadSize), FieldPayload))
 					return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferenceStructPayload: {} has a malformed field.", PropertyPath));
 				if (DeclaringStruct != StructName) continue;
-				FProperty* Field = Struct->FindPropertyBySerializedName(FName(FieldName), false);
+				FProperty* Field = Struct->FindPropertyBySerializedName(FName(FieldName), EPropertyScope::DeclaredOnly);
 				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
 					|| !ContainsAssetReferenceProperty(Field)) continue;
 				if (static_cast<uint8>(Field->GetKind()) != Kind
@@ -527,7 +527,7 @@ namespace Durin
 						ContainerDepth + (Field->GetArrayDim() > 1 ? 1 : 0));
 					if (!Result) return;
 				}
-			}, false);
+			}, EPropertyScope::DeclaredOnly);
 			return Result;
 		}
 		case DurinCodeGen::EPropertyGenFlags::Array:
@@ -591,7 +591,7 @@ namespace Durin
 						Property->GetArrayDim() > 1 ? 1 : 0);
 					if (!Result) return;
 				}
-			}, true);
+			}, EPropertyScope::IncludeInherited);
 			if (!Result) return Result;
 		}
 		return {};
@@ -787,7 +787,7 @@ namespace Durin
 				Writer.Write(Kind);
 				Writer.WriteString(Signature);
 				FProperty* Field = DeclaringStruct == StructName
-					? Struct->FindPropertyBySerializedName(FName(FieldName), false) : nullptr;
+					? Struct->FindPropertyBySerializedName(FName(FieldName), EPropertyScope::DeclaredOnly) : nullptr;
 				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
 					|| !ContainsAssetReferenceProperty(Field))
 				{
@@ -950,7 +950,7 @@ namespace Durin
 				{
 					DClass* DeclaringClass = FindClassByQualifiedName(FName(Field.DeclaringClass));
 					FProperty* Property = DeclaringClass && ObjectClass->IsChildOf(DeclaringClass)
-						? DeclaringClass->FindPropertyBySerializedName(FName(Field.Name), false)
+						? DeclaringClass->FindPropertyBySerializedName(FName(Field.Name), EPropertyScope::DeclaredOnly)
 						: nullptr;
 					if (!Property)
 					{

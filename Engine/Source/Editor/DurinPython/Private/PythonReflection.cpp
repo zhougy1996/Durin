@@ -62,9 +62,10 @@ namespace Durin::PythonReflection::Private
             });
         }
         if (auto* Struct = Cast<DStructBase>(Type))
-            for (auto* Field = Struct->GetChildProperties(); Field; Field = Field->GetNext())
-                if (auto* Property = static_cast<FProperty*>(Field); !Property->HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport))
+            Struct->ForEachProperty([&](const FProperty* Property) {
+                if (!Property->HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport))
                     Exposed |= Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite);
+            }, EPropertyScope::DeclaredOnly);
         return Exposed;
     }
     auto Context() -> std::optional<FEditorScriptCallContext>
@@ -113,13 +114,11 @@ namespace Durin::PythonReflection::Private
                 Success = Add(Function.GetName(), FunctionName(Function), "function ");
         });
         for (auto* Struct = Cast<DStructBase>(Type); Struct && Success; Struct = Struct->GetSuperStructBase())
-            for (auto* Field = Struct->GetChildProperties(); Field && Success; Field = Field->GetNext())
-            {
-                const auto& P = *static_cast<const FProperty*>(Field);
-                if (P.HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport)
-                    || !P.HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite)) continue;
-                Success = Add(P.NamePrivate.ToString(), PropertyName(P), "property ");
-            }
+            Struct->ForEachProperty([&](const FProperty* Property) {
+                if (Success && !Property->HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport)
+                    && Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite))
+                    Success = Add(Property->NamePrivate.ToString(), PropertyName(*Property), "property ");
+            }, EPropertyScope::DeclaredOnly);
         return Success;
     }
     static auto VisitPropertyType(const FProperty& Property, const std::function<bool(DType*)>& Visit) -> bool
@@ -144,13 +143,11 @@ namespace Durin::PythonReflection::Private
     {
         bool Success = true;
         if (auto* Struct = Cast<DStructBase>(Type))
-            for (auto* Field = Struct->GetChildProperties(); Field; Field = Field->GetNext())
-            {
-                const auto& Property = *static_cast<const FProperty*>(Field);
-                if (!Property.HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport) &&
-                    (Intrinsic(Type) || Property.HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite)) && Supported(Property))
-                    Success = Success && VisitPropertyType(Property, Visit);
-            }
+            Struct->ForEachProperty([&](const FProperty* Property) {
+                if (Success && !Property->HasAnyPropertyFlags(EPropertyFlags::ScriptNoExport) &&
+                    (Intrinsic(Type) || Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadOnly | EPropertyFlags::ScriptReadWrite)) && Supported(*Property))
+                    Success = VisitPropertyType(*Property, Visit);
+            }, EPropertyScope::DeclaredOnly);
         if (auto* Class = Cast<DClass>(Type)) Class->ForEachFunction([&](const DFunction& Function) {
             if (!Success || !Function.GetScriptExposure().Has(EScriptExposure::Callable)
                 || Function.GetScriptExposure().Has(EScriptExposure::NoExport)) return;

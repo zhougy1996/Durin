@@ -63,7 +63,8 @@ namespace Durin::PythonReflection::Private
         };
         StructReferences = [&](DStruct* Struct, void* Data, unsigned Depth) {
             for (auto* S = static_cast<DStructBase*>(Struct); S; S = S->GetSuperStructBase())
-                for (auto* F = S->GetChildProperties(); F; F = F->GetNext()) PropertyReferences(*static_cast<FProperty*>(F), Data, Depth);
+                S->ForEachProperty([&](const FProperty* Property) { PropertyReferences(*Property, Data, Depth); },
+                    EPropertyScope::DeclaredOnly);
             if (Struct->HasReferenceCollector()) Struct->GetOps().CollectReferences(Data, Collector);
         };
         StructReferences(Cast<DStruct>(State.Type), State.Data, 0);
@@ -130,8 +131,9 @@ namespace Durin::PythonReflection::Private
         auto* Struct = Cast<DStruct>(Type);
         if (!Struct || (!Intrinsic(Type) && !Type->GetScriptExposure().Has(EScriptExposure::Type))) return Error(PyExc_TypeError, "Native value construction is not exposed.");
         bool Writable = Intrinsic(Type);
-        for (auto* F = Struct->GetChildProperties(); F; F = F->GetNext())
-            Writable |= static_cast<FProperty*>(F)->HasAnyPropertyFlags(EPropertyFlags::ScriptReadWrite);
+        Struct->ForEachProperty([&](const FProperty* Property) {
+            Writable |= Property->HasAnyPropertyFlags(EPropertyFlags::ScriptReadWrite);
+        }, EPropertyScope::DeclaredOnly);
         if (!Writable || !Struct->CanDefaultConstruct() || PyTuple_Size(Args)) return Error(PyExc_TypeError, "Struct requires exposed writable named fields and native defaults.");
         FPyOwner Result(MakeStruct(Struct, nullptr, *C)); if (!Result.Value) return nullptr;
         Py_ssize_t Pos = 0; PyObject *Key, *Value;

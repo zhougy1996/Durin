@@ -22,7 +22,7 @@ namespace Durin
 			bool bFound = false;
 			Object.GetClass()->ForEachProperty([&](FProperty* Candidate) {
 				bFound = bFound || Candidate == &Property;
-			}, true);
+			}, EPropertyScope::IncludeInherited);
 			return bFound;
 		}
 	}

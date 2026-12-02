@@ -76,7 +76,7 @@ namespace Durin
 				if (DStruct* Struct = StructProperty->GetStruct())
 					Struct->ForEachProperty([&](FProperty* Nested) {
 						Self(Nested, Struct->GetQualifiedName().ToString());
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 			}
 			else if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
 				Self(static_cast<FArrayProperty*>(Property)->GetInner(), DeclaringType);
@@ -120,7 +120,7 @@ namespace Durin
 						.Name = Property->NamePrivate.ToString(),
 						.Kind = Property->GetKind(),
 						.TypeSignature = SerializedTypeSignature(Property)});
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 			}
 			std::ranges::sort(Entry.Ancestry);
 			std::ranges::sort(Entry.Fields, [](const auto& Left, const auto& Right) {

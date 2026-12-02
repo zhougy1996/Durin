@@ -9,6 +9,13 @@ namespace Durin
 	class FField;
 	class FProperty;
 	namespace Private { class FGCReferenceSchema; class FGCReferenceSchemaRegistry; }
+
+	enum class EPropertyScope : uint8
+	{
+		DeclaredOnly,
+		IncludeInherited,
+	};
+
 	// Provides the common object identity for all reflected runtime metadata.
 	class DType : public DObject
 	{
@@ -56,10 +63,11 @@ namespace Durin
 		std::vector<std::shared_ptr<const FProperty>> OwnedProperties;
 
 		friend class Private::FGCReferenceSchemaRegistry;
+		auto ValidateInheritedPropertyNames() const -> void;
 
 	public:
 		// Seals field configuration. Class dispatch admission is a separate step.
-		virtual auto Link() -> bool { bPropertiesLinked = true; return true; }
+		COREDOBJECT_API virtual auto Link() -> bool;
 		auto ArePropertiesLinked() const -> bool { return bPropertiesLinked; }
 		COREDOBJECT_API auto CheckPropertiesMutable() const -> void;
 		auto GetChildProperties() const -> FField* { return ChildProperties; }
@@ -83,12 +91,15 @@ namespace Durin
 
 		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 
-		COREDOBJECT_API auto ForEachProperty(const std::function<void(FProperty*)>& Visitor, bool bIncludeSuper = true) const -> void;
+		// Visits in declaration order within each type, starting with the oldest included base.
+		COREDOBJECT_API auto ForEachProperty(const std::function<void(FProperty*)>& Visitor,
+			EPropertyScope Scope = EPropertyScope::IncludeInherited) const -> void;
 
-		COREDOBJECT_API auto FindPropertyByName(FName InName, bool bIncludeSuper = true) const -> FProperty*;
+		COREDOBJECT_API auto FindPropertyByName(FName InName,
+			EPropertyScope Scope = EPropertyScope::IncludeInherited) const -> FProperty*;
 		// Resolves a serialized field name through current names and owner-scoped legacy aliases.
 		COREDOBJECT_API auto FindPropertyBySerializedName(
-			FName InName, bool bIncludeSuper = true) const -> FProperty*;
+			FName InName, EPropertyScope Scope = EPropertyScope::IncludeInherited) const -> FProperty*;
 		COREDOBJECT_API auto ValidateSerializedPropertyNames() const -> void;
 	};
 

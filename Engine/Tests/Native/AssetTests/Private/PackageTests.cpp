@@ -9721,7 +9721,7 @@ TEST(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally)
 	Owner->Direct = MakeFormerMainObjectPath(TargetPath);
 	auto* Property = static_cast<Durin::FSoftObjectProperty*>(
 		DSoftPackageAssetForTest::StaticClass()->FindPropertyByName(
-			Durin::FName("Direct"), false
+			Durin::FName("Direct"), Durin::EPropertyScope::DeclaredOnly
 		)
 	);
 	ASSERT_NE(Property, nullptr);
@@ -10856,12 +10856,12 @@ TEST(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaIde
 	ASSERT_NE(TransformStruct, nullptr);
 	ASSERT_NE(FloatQuatStruct, nullptr);
 	ASSERT_NE(FloatMatrixStruct, nullptr);
-	auto* Vector = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("Vector", false));
-	auto* Transform = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("Transform", false));
-	auto* FloatQuat = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("FloatQuat", false));
-	auto* FloatMatrix = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("FloatMatrix", false));
-	auto* Vectors = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("Vectors", false));
-	auto* VectorMap = static_cast<Durin::FMapProperty*>(Class->FindPropertyByName("VectorMap", false));
+	auto* Vector = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("Vector", Durin::EPropertyScope::DeclaredOnly));
+	auto* Transform = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("Transform", Durin::EPropertyScope::DeclaredOnly));
+	auto* FloatQuat = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("FloatQuat", Durin::EPropertyScope::DeclaredOnly));
+	auto* FloatMatrix = static_cast<Durin::FStructProperty*>(Class->FindPropertyByName("FloatMatrix", Durin::EPropertyScope::DeclaredOnly));
+	auto* Vectors = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("Vectors", Durin::EPropertyScope::DeclaredOnly));
+	auto* VectorMap = static_cast<Durin::FMapProperty*>(Class->FindPropertyByName("VectorMap", Durin::EPropertyScope::DeclaredOnly));
 	ASSERT_NE(Vector, nullptr);
 	ASSERT_NE(Transform, nullptr);
 	ASSERT_NE(FloatQuat, nullptr);
@@ -10874,7 +10874,7 @@ TEST(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaIde
 	EXPECT_EQ(FloatQuat->GetNext(), FloatMatrix);
 	EXPECT_EQ(FloatMatrix->GetNext(), Vectors);
 	EXPECT_EQ(Vectors->GetNext(), VectorMap);
-	EXPECT_EQ(VectorMap->GetNext(), Class->FindPropertyByName("FixedVectors", false));
+	EXPECT_EQ(VectorMap->GetNext(), Class->FindPropertyByName("FixedVectors", Durin::EPropertyScope::DeclaredOnly));
 
 	EXPECT_EQ(Vector->GetStruct(), VectorStruct);
 	EXPECT_EQ(Transform->GetStruct(), TransformStruct);

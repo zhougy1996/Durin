@@ -87,7 +87,13 @@ presentation.
 
 ## Value Access And Inheritance
 
-`DStructBase::GetChildProperties()` exposes only properties declared directly on that reflected type. Storage inheritance follows `GetInheritanceSuper()`; functions retain parent metadata identity without inheriting parameter storage. Layout and chain changes use checked APIs and are rejected after `Link()`. Use `FindPropertyByName(...)` or the property iteration helpers when inherited properties should be visible.
+`DStructBase::ForEachProperty()`, `FindPropertyByName()`, and the reflected value
+iterator use `EPropertyScope`. `DeclaredOnly` selects the current declaration.
+`IncludeInherited`, the default, follows `GetInheritanceSuper()` and visits
+the oldest base first, in declaration order within each type. Functions retain
+parent metadata identity without inheriting parameter storage. Registration
+rejects a current reflected property name that hides an inherited property.
+Layout and chain changes use checked APIs and are rejected after `Link()`.
 
 `FProperty::ContainerPtrToValuePtr<T>(...)` and `GetValuePtr(...)` address a
 field within its owner. `FObjectProperty` reads and writes hard references
@@ -319,7 +325,7 @@ first-class compatibility data, and runtime registration repeats the collision
 checks for manually authored descriptors.
 
 `FindPropertyByName(...)` remains current-name-only. Serialized readers use
-`FindPropertyBySerializedName(...)`, scoped to the field's declaring class or
+`FindPropertyBySerializedName(..., EPropertyScope::DeclaredOnly)` on the field's declaring class or
 struct, and canonicalize a recognized alias to the property's current name at
 the bytes-to-runtime boundary. Type signatures are still checked independently;
 an alias permits a rename only and does not make a type change compatible.

@@ -228,8 +228,8 @@ TEST(FTextureSourceTests, RejectsUnknownCodecAndCanonicalHashMismatch)
 	Image = std::move(*ImageResult5);
 	FTextureSource Source;
 	ASSERT_TRUE(Source.Init2D(Image.GetView(), 4));
-	auto* Codec = FTextureSource::StaticStruct()->FindPropertyByName("Compression", false);
-	auto* Hash = FTextureSource::StaticStruct()->FindPropertyByName("CanonicalPayloadHashLow", false);
+	auto* Codec = FTextureSource::StaticStruct()->FindPropertyByName("Compression", Durin::EPropertyScope::DeclaredOnly);
+	auto* Hash = FTextureSource::StaticStruct()->FindPropertyByName("CanonicalPayloadHashLow", Durin::EPropertyScope::DeclaredOnly);
 	ASSERT_NE(Codec, nullptr); ASSERT_NE(Hash, nullptr);
 	*Codec->ContainerPtrToValuePtr<ETextureSourceCompression>(&Source) = static_cast<ETextureSourceCompression>(255);
 	EXPECT_FALSE(Source.IsValid()); EXPECT_FALSE(Source.GetMipData().IsValid());
@@ -1675,11 +1675,11 @@ TEST(FVolumeTextureTests, BuildsDeterministicOddThreeAxisMipChain)
 TEST(FVolumeTextureTests, AuthoredVoxelsHaveDistinctAtomicReflectionIdentity)
 {
 	Durin::FProperty* Property = Durin::FVolumeTextureSourceData::StaticStruct()
-		->FindPropertyByName("Voxels", false);
+		->FindPropertyByName("Voxels", Durin::EPropertyScope::DeclaredOnly);
 	ASSERT_NE(Property, nullptr);
 	EXPECT_EQ(Property->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::BulkData);
 	Durin::FProperty* SchemaProperty = Durin::FVolumeTextureSourceData::StaticStruct()
-		->FindPropertyByName("PayloadSchemaVersion", false);
+		->FindPropertyByName("PayloadSchemaVersion", Durin::EPropertyScope::DeclaredOnly);
 	ASSERT_NE(SchemaProperty, nullptr);
 	EXPECT_EQ(SchemaProperty->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::UInt32);
 }

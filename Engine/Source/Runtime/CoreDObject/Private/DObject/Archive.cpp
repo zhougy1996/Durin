@@ -211,7 +211,7 @@ namespace Durin
 					bool bContainsWeak = false;
 					Struct->ForEachProperty([&](FProperty* Field) {
 						if (!bContainsWeak) bContainsWeak = ContainsWeak(Field);
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 					return bContainsWeak;
 				}
 				case DurinCodeGen::EPropertyGenFlags::Array:
@@ -573,7 +573,7 @@ namespace Durin
 							Struct->ForEachProperty([&](FProperty* Field) {
 								bContainsEditorOnly = bContainsEditorOnly || (Field
 									&& Field->HasAnyPropertyFlags(EPropertyFlags::EditorOnly));
-							}, false);
+							}, EPropertyScope::DeclaredOnly);
 							if (bContainsEditorOnly)
 							{
 								Ar.Fail(EArchiveFailureCode::MalformedSerializer,
@@ -621,7 +621,7 @@ namespace Durin
 								Ar, Field, const_cast<void*>(EffectiveValue.Container),
 								EffectiveValue.ArrayIndex, bIncludeRawObjectReferences);
 						}
-					}, false);
+					}, EPropertyScope::DeclaredOnly);
 				};
 				if (Ar.IsSaving())
 				{
@@ -989,7 +989,7 @@ namespace Durin
 						Result = ValidateSnapshotProperty(Field, bTransacting);
 						if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
 					}
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 				return Result;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Array:
@@ -1977,7 +1977,7 @@ namespace Durin
 						const_cast<void*>(EffectiveValue.Container), EffectiveValue.ArrayIndex, Ar.IsTransacting());
 				}
 			},
-			true
+			EPropertyScope::IncludeInherited
 		);
 	}
 
@@ -2640,7 +2640,7 @@ namespace Durin
 					return;
 				}
 			}
-		}, true);
+		}, EPropertyScope::IncludeInherited);
 		if (!Result)
 		{
 			RollBack();

@@ -298,11 +298,18 @@ namespace Durin
 		require(SuperObject == SuperStructBase);
 	}
 
-	auto DStructBase::ForEachProperty(const std::function<void(FProperty*)>& Visitor, bool bIncludeSuper) const -> void
+	auto DStructBase::Link() -> bool
 	{
-		if (auto* Super = bIncludeSuper ? GetInheritanceSuper() : nullptr)
+		ValidateInheritedPropertyNames();
+		bPropertiesLinked = true;
+		return true;
+	}
+
+	auto DStructBase::ForEachProperty(const std::function<void(FProperty*)>& Visitor, EPropertyScope Scope) const -> void
+	{
+		if (auto* Super = Scope == EPropertyScope::IncludeInherited ? GetInheritanceSuper() : nullptr)
 		{
-			Super->ForEachProperty(Visitor, true);
+			Super->ForEachProperty(Visitor, Scope);
 		}
 
 		for (FField* Field = ChildProperties; Field; Field = Field->GetNext())
@@ -311,7 +318,7 @@ namespace Durin
 		}
 	}
 
-	auto DStructBase::FindPropertyByName(FName InName, bool bIncludeSuper) const -> FProperty*
+	auto DStructBase::FindPropertyByName(FName InName, EPropertyScope Scope) const -> FProperty*
 	{
 		FProperty* FoundProperty = nullptr;
 		ForEachProperty(
@@ -322,23 +329,34 @@ namespace Durin
 					FoundProperty = Property;
 				}
 			},
-			bIncludeSuper
+			Scope
 		);
 		return FoundProperty;
 	}
 
-	auto DStructBase::FindPropertyBySerializedName(FName InName, bool bIncludeSuper) const -> FProperty*
+	auto DStructBase::FindPropertyBySerializedName(FName InName, EPropertyScope Scope) const -> FProperty*
 	{
-		if (FProperty* Current = FindPropertyByName(InName, bIncludeSuper)) return Current;
+		if (FProperty* Current = FindPropertyByName(InName, Scope)) return Current;
 		FProperty* FoundProperty = nullptr;
 		ForEachProperty(
 			[&](FProperty* Property)
 			{
 				if (!FoundProperty && Property->MatchesSerializedName(InName)) FoundProperty = Property;
 			},
-			bIncludeSuper
+			Scope
 		);
 		return FoundProperty;
+	}
+
+	auto DStructBase::ValidateInheritedPropertyNames() const -> void
+	{
+		const DStructBase* Super = GetInheritanceSuper();
+		if (!Super) return;
+		ForEachProperty([&](const FProperty* Property) {
+			const FProperty* Inherited = Super->FindPropertyByName(Property->NamePrivate);
+			requiref(!Inherited, "Reflected property '{}::{}' hides an inherited property declared by '{}'.",
+				GetName(), Property->NamePrivate.ToString(), Inherited->GetOwnerVariant().ToDObject()->GetName());
+		}, EPropertyScope::DeclaredOnly);
 	}
 
 	auto DStructBase::ValidateSerializedPropertyNames() const -> void
@@ -353,7 +371,7 @@ namespace Durin
 				check(CurrentNames.emplace(Property->NamePrivate).second
 					&& "Current property names must be unique within their declaring type.");
 			},
-			false
+			EPropertyScope::DeclaredOnly
 		);
 		ForEachProperty(
 			[&](FProperty* Property)
@@ -366,7 +384,7 @@ namespace Durin
 						&& "Property legacy names must be unique within their declaring type.");
 				}
 			},
-			false
+			EPropertyScope::DeclaredOnly
 		);
 		std::unordered_set<FName> HistoricalNames;
 		ForEachProperty(
@@ -378,7 +396,7 @@ namespace Durin
 				check(HistoricalNames.emplace(Deprecation->HistoricalName).second
 					&& "Deprecated historical routes must be unique within their declaring type.");
 			},
-			false
+			EPropertyScope::DeclaredOnly
 		);
 	}
 
@@ -437,7 +455,7 @@ namespace Durin
 					if (!bSupported && Diagnostic.Reason == EPropertyIdentityReason::DescriptorCycle)
 						Reason = EDStructDefaultReason::RecursiveDependency;
 				}
-			}, false);
+			}, EPropertyScope::DeclaredOnly);
 			if (!bSupported && Reason == EDStructDefaultReason::None)
 				Reason = EDStructDefaultReason::UnsupportedPropertyIdentity;
 		}
@@ -709,7 +727,7 @@ namespace Durin
 			{
 				BatchStructs[Index]->ForEachProperty([&](FProperty* Property) {
 					VisitContainedStructs(Property, AddStruct);
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 			}
 			std::ranges::sort(BatchStructs, [](const DStruct* Left, const DStruct* Right) {
 				return Left->GetQualifiedName().ToString() < Right->GetQualifiedName().ToString();
@@ -738,7 +756,7 @@ namespace Durin
 					VisitContainedStructs(Property, [&](DStruct* Dependency) {
 						if (bDependenciesReady) bDependenciesReady = Resolve(Dependency);
 					});
-				}, false);
+				}, EPropertyScope::DeclaredOnly);
 				Visiting.erase(Struct);
 				if (!bDependenciesReady)
 				{
@@ -1064,7 +1082,7 @@ namespace Durin
 							Result.push_back({QualifiedName.ToString(), LegacyName.ToString(),
 								Property->NamePrivate.ToString()});
 					},
-					false
+					EPropertyScope::DeclaredOnly
 				);
 			}
 		};

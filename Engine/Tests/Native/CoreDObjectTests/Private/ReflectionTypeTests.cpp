@@ -2563,12 +2563,12 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::DClass* Class = DOverrideContainerOwnerForTest::StaticClass();
-		Durin::FProperty* Current = Class->FindPropertyByName("Values", false);
+		Durin::FProperty* Current = Class->FindPropertyByName("Values", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(Current, nullptr);
-		EXPECT_EQ(Class->FindPropertyByName("LegacyValues", false), nullptr);
-		EXPECT_EQ(Class->FindPropertyBySerializedName("Values", false), Current);
-		EXPECT_EQ(Class->FindPropertyBySerializedName("LegacyValues", false), Current);
-		EXPECT_EQ(Class->FindPropertyBySerializedName("OlderValues", false), Current);
+		EXPECT_EQ(Class->FindPropertyByName("LegacyValues", Durin::EPropertyScope::DeclaredOnly), nullptr);
+		EXPECT_EQ(Class->FindPropertyBySerializedName("Values", Durin::EPropertyScope::DeclaredOnly), Current);
+		EXPECT_EQ(Class->FindPropertyBySerializedName("LegacyValues", Durin::EPropertyScope::DeclaredOnly), Current);
+		EXPECT_EQ(Class->FindPropertyBySerializedName("OlderValues", Durin::EPropertyScope::DeclaredOnly), Current);
 
 		const auto Aliases = Durin::CaptureSerializedPropertyAliases();
 		const auto Alias = std::ranges::find_if(Aliases, [](const auto& Candidate) {
@@ -2577,6 +2577,63 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		});
 		ASSERT_NE(Alias, Aliases.end());
 		EXPECT_EQ(Alias->CurrentName, "Values");
+	}
+
+	TEST(FCoreDObjectReflectionTests, PropertyScopePreservesTraversalAndSerializedBindings)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		DStructBase Base(EC_StaticConstructor, sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		DStructBase Derived(EC_StaticConstructor, 3 * sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		Derived.SetSuperStructBase(&Base);
+		using Kind = DurinCodeGen::EPropertyGenFlags;
+		FNumericProperty First({}, "First", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0, sizeof(int32), Kind::Int32, nullptr);
+		FNumericProperty Second({}, "Second", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
+		FNumericProperty Third({}, "Third", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 2 * sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
+		const char* BaseAliases[]{"Old"};
+		const char* DerivedAliases[]{"Old", "First"};
+		First.SetLegacyNames(BaseAliases);
+		Second.SetLegacyNames(DerivedAliases);
+		Base.AddCppProperty(&First);
+		Derived.AddCppProperty(&Second);
+		Derived.AddCppProperty(&Third);
+		ASSERT_TRUE(Base.Link());
+		ASSERT_TRUE(Derived.Link());
+
+		std::vector<const FProperty*> Order;
+		const auto Append = [&](const FProperty* Property) { Order.push_back(Property); };
+		Derived.ForEachProperty(Append, EPropertyScope::IncludeInherited);
+		EXPECT_EQ(Order, (std::vector<const FProperty*>{&First, &Second, &Third}));
+		Order.clear();
+		Derived.ForEachProperty(Append, EPropertyScope::DeclaredOnly);
+		EXPECT_EQ(Order, (std::vector<const FProperty*>{&Second, &Third}));
+		EXPECT_EQ(Derived.FindPropertyByName("First"), &First);
+		EXPECT_EQ(Derived.FindPropertyByName("First", EPropertyScope::DeclaredOnly), nullptr);
+		EXPECT_EQ(Derived.FindPropertyByName("Old"), nullptr);
+		EXPECT_EQ(Derived.FindPropertyBySerializedName("First"), &First);
+		EXPECT_EQ(Derived.FindPropertyBySerializedName("Old"), &First);
+		EXPECT_EQ(Base.FindPropertyBySerializedName("Old", EPropertyScope::DeclaredOnly), &First);
+		EXPECT_EQ(Derived.FindPropertyBySerializedName("Old", EPropertyScope::DeclaredOnly), &Second);
+		EXPECT_EQ(Derived.FindPropertyBySerializedName("First", EPropertyScope::DeclaredOnly), &Second);
+	}
+
+	TEST(FCoreDObjectReflectionTests, LinkingRejectsPropertyNamesFromIndirectAncestors)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		DStructBase Base(EC_StaticConstructor, sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		DStructBase Intermediate(EC_StaticConstructor, sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		DStructBase Derived(EC_StaticConstructor, 2 * sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		Intermediate.SetSuperStructBase(&Base);
+		Derived.SetSuperStructBase(&Intermediate);
+		using Kind = DurinCodeGen::EPropertyGenFlags;
+		FNumericProperty First({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0, sizeof(int32), Kind::Int32, nullptr);
+		FNumericProperty Hidden({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
+		Base.AddCppProperty(&First);
+		Derived.AddCppProperty(&Hidden);
+		ASSERT_TRUE(Base.Link());
+		ASSERT_TRUE(Intermediate.Link());
+		EXPECT_DEATH(Derived.Link(), "Value.*hides an inherited property");
 	}
 
 	TEST(FCoreDObjectReflectionTests, ClassDefaultObjectHasStableIdentityAndSurvivesGarbageCollection)
@@ -2685,14 +2742,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Graph.FindInstance(DefaultObject->Child), Instance->Child);
 		EXPECT_TRUE(Graph.AreReferencesEquivalent(DefaultObject->Child, Instance->Child));
 
-		Durin::FProperty* ChildProperty = Class->FindPropertyByName(Durin::FName("Child"), false);
+		Durin::FProperty* ChildProperty = Class->FindPropertyByName(Durin::FName("Child"), Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(ChildProperty, nullptr);
 		EXPECT_EQ(
 			Durin::CompareObjectPropertyToClassDefault(ChildProperty, Instance, 0, Graph),
 			Durin::EPropertyIdentityResult::Identical
 		);
 		auto* ClassSpecificProperty = static_cast<Durin::FStructProperty*>(
-			Class->FindPropertyByName(Durin::FName("ClassSpecific"), false));
+			Class->FindPropertyByName(Durin::FName("ClassSpecific"), Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(ClassSpecificProperty, nullptr);
 		EXPECT_EQ(
 			Durin::CompareObjectPropertyToClassDefault(ClassSpecificProperty, Instance, 0, Graph),
@@ -2776,7 +2833,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Durin::FArchiveLogicalTypeDescriptor::EKind::Bytes);
 		EXPECT_EQ(BlobField->Value->ByteValue.size(), Instance->Blob.size() + sizeof(uint64));
 		Durin::FProperty* ReflectedBlob = Instance->GetClass()->FindPropertyByName(
-			Durin::FName("Blob"), true);
+			Durin::FName("Blob"), Durin::EPropertyScope::IncludeInherited);
 		ASSERT_NE(ReflectedBlob, nullptr);
 		Durin::FPropertyValueSnapshot BlobSnapshot;
 		ASSERT_TRUE(Durin::CapturePropertyValue(ReflectedBlob, Instance, 0, BlobSnapshot));
@@ -3399,7 +3456,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					Property, DefaultObject, Index, Instance, Index))
 					<< Property->NamePrivate.ToString();
 			}
-		}, true);
+		}, Durin::EPropertyScope::IncludeInherited);
 		EXPECT_EQ(DefaultObject->NativeScalar, Instance->NativeScalar);
 		EXPECT_EQ(DefaultObject->NativeStruct.Value, Instance->NativeStruct.Value);
 		EXPECT_EQ(DefaultObject->NativeStruct.Label, Instance->NativeStruct.Label);
@@ -4635,7 +4692,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		ASSERT_TRUE(Inherited);
 		EXPECT_EQ(Inherited.Key()->NamePrivate, FName("BaseReference"));
 		EXPECT_EQ(Inherited.Value(), &Owner->BaseReference);
-		FPropertyValueIterator Own(Owner->GetClass(), Owner, {.bRecursive = false, .bIncludeSuper = false});
+		FPropertyValueIterator Own(Owner->GetClass(), Owner, {.bRecursive = false, .Scope = Durin::EPropertyScope::DeclaredOnly});
 		for (; Own; ++Own)
 		{
 			EXPECT_NE(Own.Key()->NamePrivate, FName("BaseReference"));
@@ -5300,7 +5357,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		using namespace Durin;
 		Durin::Testing::InitializeDObjectSystemForTests();
 		EnsurePackageTestMount();
-		auto* Property = GetSoftObjectPropertyOwner()->FindPropertyByName("Direct", false);
+		auto* Property = GetSoftObjectPropertyOwner()->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(Property, nullptr);
 		FSoftObjectPath Original;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate("/CoreTests/SoftSnapshot.Asset", Original));
@@ -5387,11 +5444,11 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		EnsurePackageTestMount();
 		Durin::DStruct* OwnerStruct = GetSoftObjectPropertyOwner();
-		auto* Direct = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", false));
-		auto* Fixed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", false));
-		auto* Accessed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Accessed", false));
-		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", false));
-		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", false));
+		auto* Direct = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Fixed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Accessed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
+		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Fixed, nullptr);
 		ASSERT_NE(Accessed, nullptr);
@@ -5491,10 +5548,10 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::DStruct* OwnerStruct = GetWeakObjectPropertyOwner();
-		auto* Direct = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", false));
-		auto* Fixed = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", false));
-		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", false));
-		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", false));
+		auto* Direct = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Fixed = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
+		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Fixed, nullptr);
 		ASSERT_NE(Array, nullptr);
@@ -6377,7 +6434,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			for (const char* Component : Components)
 			{
 				if (!Component) continue;
-				Durin::FProperty* Field = Struct->FindPropertyByName(Component, false);
+				Durin::FProperty* Field = Struct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
 				ASSERT_NE(Field, nullptr);
 				EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
 				EXPECT_EQ(Field->GetElementSize(), sizeof(float));
@@ -6392,7 +6449,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			for (const char* Component : Components)
 			{
 				if (!Component) continue;
-				Durin::FProperty* Field = Struct->FindPropertyByName(Component, false);
+				Durin::FProperty* Field = Struct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
 				ASSERT_NE(Field, nullptr);
 				EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Double);
 				EXPECT_EQ(Field->GetElementSize(), sizeof(double));
@@ -6400,14 +6457,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		}
 		for (const char* Channel : {"R", "G", "B", "A"})
 		{
-			Durin::FProperty* Field = ColorStruct->FindPropertyByName(Channel, false);
+			Durin::FProperty* Field = ColorStruct->FindPropertyByName(Channel, Durin::EPropertyScope::DeclaredOnly);
 			ASSERT_NE(Field, nullptr);
 			EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
 			EXPECT_EQ(Field->GetElementSize(), sizeof(float));
 		}
-		Durin::FProperty* Rotation = TransformStruct->FindPropertyByName("Rotation", false);
-		Durin::FProperty* Translation = TransformStruct->FindPropertyByName("Translation", false);
-		Durin::FProperty* Scale = TransformStruct->FindPropertyByName("Scale3D", false);
+		Durin::FProperty* Rotation = TransformStruct->FindPropertyByName("Rotation", Durin::EPropertyScope::DeclaredOnly);
+		Durin::FProperty* Translation = TransformStruct->FindPropertyByName("Translation", Durin::EPropertyScope::DeclaredOnly);
+		Durin::FProperty* Scale = TransformStruct->FindPropertyByName("Scale3D", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(Rotation, nullptr);
 		ASSERT_NE(Translation, nullptr);
 		ASSERT_NE(Scale, nullptr);
@@ -6456,9 +6513,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		VectorOps.CopyAssign(Zero, Copy);
 		EXPECT_EQ(*Zero, Source);
 
-		Durin::FProperty* X = VectorStruct->FindPropertyByName("x", false);
-		Durin::FProperty* Y = VectorStruct->FindPropertyByName("y", false);
-		Durin::FProperty* Z = VectorStruct->FindPropertyByName("z", false);
+		Durin::FProperty* X = VectorStruct->FindPropertyByName("x", Durin::EPropertyScope::DeclaredOnly);
+		Durin::FProperty* Y = VectorStruct->FindPropertyByName("y", Durin::EPropertyScope::DeclaredOnly);
+		Durin::FProperty* Z = VectorStruct->FindPropertyByName("z", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(X, nullptr);
 		ASSERT_NE(Y, nullptr);
 		ASSERT_NE(Z, nullptr);
@@ -6487,7 +6544,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		for (const char* Component : {"w", "x", "y", "z"})
 		{
-			Durin::FProperty* Field = FloatQuatStruct->FindPropertyByName(Component, false);
+			Durin::FProperty* Field = FloatQuatStruct->FindPropertyByName(Component, Durin::EPropertyScope::DeclaredOnly);
 			ASSERT_NE(Field, nullptr);
 			EXPECT_EQ(Field->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Float);
 			EXPECT_EQ(Field->GetElementSize(), sizeof(float));
@@ -6499,7 +6556,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		{
 			const std::string ColumnName = "Column" + std::to_string(ColumnIndex);
 			auto* Column = static_cast<Durin::FStructProperty*>(
-				FloatMatrixStruct->FindPropertyByName(ColumnName.c_str(), false));
+				FloatMatrixStruct->FindPropertyByName(ColumnName.c_str(), Durin::EPropertyScope::DeclaredOnly));
 			ASSERT_NE(Column, nullptr);
 			EXPECT_EQ(Column->GetStruct(), FloatVector4Struct);
 			EXPECT_TRUE(Column->HasValueAccessors());
@@ -6508,8 +6565,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		}
 		auto* TransformStruct = Durin::Z_Construct_DStruct_FTransform();
 		ASSERT_NE(TransformStruct, nullptr);
-		auto* Rotation = TransformStruct->FindPropertyByName("Rotation", false);
-		auto* Translation = TransformStruct->FindPropertyByName("Translation", false);
+		auto* Rotation = TransformStruct->FindPropertyByName("Rotation", Durin::EPropertyScope::DeclaredOnly);
+		auto* Translation = TransformStruct->FindPropertyByName("Translation", Durin::EPropertyScope::DeclaredOnly);
 		ASSERT_NE(Rotation, nullptr);
 		ASSERT_NE(Translation, nullptr);
 		EXPECT_EQ(Rotation->GetTypedMetadata().Category, "Transform");
@@ -6829,8 +6886,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::DStruct* OwnerStruct = GetTypedStructPropertyOwner();
 		Durin::DStruct* VectorStruct = Durin::Z_Construct_DStruct_FVector3();
-		auto* Direct = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Direct", false));
-		auto* Accessed = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Accessed", false));
+		auto* Direct = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Accessed = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Accessed, nullptr);
 		EXPECT_EQ(Direct->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Struct);
@@ -6854,8 +6911,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::expected<void, Durin::FPropertyValueError> ValueResult;
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::DStruct* OwnerStruct = GetUnavailableStructPropertyOwner();
-		auto* DeletedDefault = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("DeletedDefault", false));
-		auto* MoveOnly = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("MoveOnly", false));
+		auto* DeletedDefault = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("DeletedDefault", Durin::EPropertyScope::DeclaredOnly));
+		auto* MoveOnly = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("MoveOnly", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(DeletedDefault, nullptr);
 		ASSERT_NE(MoveOnly, nullptr);
 		EXPECT_FALSE(DeletedDefault->CanDefaultConstructValue());
