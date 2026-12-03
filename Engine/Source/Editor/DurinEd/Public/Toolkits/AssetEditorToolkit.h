@@ -48,10 +48,9 @@ namespace Durin
 		DURINED_API auto GetOpenMethod() const -> EAssetOpenMethod override;
 		DURINED_API auto GetLastActivationTime() -> double override;
 		DURINED_API auto FocusWindow(DObject* Object = nullptr) -> void override;
+		auto RequestCloseWindow(EAssetEditorCloseReason Reason) -> void { CloseWindow(Reason); }
 		DURINED_API auto CloseWindow(EAssetEditorCloseReason Reason) -> bool override;
 		auto IsClosed() const -> bool { return bClosed; }
-		// CloseWindow asks permission before ToolkitManager releases ownership.
-		DURINED_API virtual auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool;
 
 		DURINED_API virtual auto PrepareForExit() -> bool;
 		DURINED_API virtual auto SaveForExit() -> bool;
@@ -86,8 +85,6 @@ namespace Durin
 		virtual auto GetLayoutName() const -> std::string_view { return GetToolkitId().GetValue(); }
 		DURINED_API auto GetLayoutProfileKey() const -> std::string;
 		DURINED_API auto GetPresentationRootKey(std::string_view EditorRootKey) const -> std::string;
-		// Called once after closing is committed, while host/rendering services exist.
-		virtual auto OnClose() -> void {}
 		auto GetOwningAssetEditor() const -> DAssetEditor* { return OwningAssetEditor.Get(); }
 		auto CanSaveActiveDocument() const -> bool { return IsEditorOpen() && !IsReadOnly() && OnCanSaveActiveDocument(); }
 		auto SaveActiveDocument() -> bool { return ExecuteEditorCommand([&] { return OnSaveActiveDocument(); }); }
@@ -96,6 +93,10 @@ namespace Durin
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }
 		auto Redo() -> bool { return ExecuteEditorCommand([&] { return OnRedo(); }); }
 	protected:
+		// CloseWindow asks permission before ToolkitManager releases ownership.
+		DURINED_API virtual auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool;
+		// Called once before the Toolkit releases its presentation attachment.
+		virtual auto OnClose() -> void {}
 		virtual auto CanEditAssets() const -> bool { return true; }
 		DURINED_API auto NotifyEditingObjectsChanged() -> void;
 		virtual auto FocusEditorView() -> void {}
@@ -126,7 +127,9 @@ namespace Durin
 		friend class DAssetEditorSubsystem;
 		friend class DAssetEditor;
 		friend class FToolkitManager;
-		auto NotifyClosed() -> void;
+		friend class FNonWindowToolkitHost;
+		auto NotifyClosed() -> std::shared_ptr<IToolkitHost>;
+		auto AbortInitialization() -> void;
 		auto CloseWindowInternal(EAssetEditorCloseReason Reason, bool bPublishRequest) -> bool;
 		friend class FToolkitAssetReloadParticipant;
 		auto InitAssetEditor(const FAssetEditorInitArgs& Args, FStrongObjectPtr Provider, DAssetEditor* Editor = nullptr) -> bool;
@@ -137,6 +140,8 @@ namespace Durin
 		auto ResolveAssetClose(FObjectKey& Key, EAssetEditorCloseResponse Response) -> EAssetEditorCloseResult;
 		auto ResumePendingClose(uint64 RequestId) -> void;
 		auto IsWaitingForCloseResponse(uint64 RequestId) const -> bool;
+		auto HasPendingWindowClose() const -> bool;
+		auto NotifyHostCloseAborted() -> void;
 		auto ClearPendingClose() -> void;
 		DURINED_API auto ExecuteEditorCommand(const std::function<bool()>& Command) -> bool;
 		TStrongObjectPtr<DAssetEditor> OwningAssetEditor;
@@ -149,7 +154,7 @@ namespace Durin
 		EAssetEditorOpenLocation OpenLocation = EAssetEditorOpenLocation::MainWindow;
 		TWeakObjectPtr<DAssetEditorSubsystem> AssetEditors;
 		std::weak_ptr<IToolkitHost> Host;
-		// Identity comparison only, including during host destruction when pinning fails.
+		// Set after attachment. Identity comparison only, including during host destruction.
 		const IToolkitHost* HostIdentity = nullptr;
 		std::string InstanceKey;
 		std::string WindowId;
@@ -184,7 +189,6 @@ namespace Durin
 		DURINED_API auto ResetPanels() -> void;
 		DURINED_API auto DrawRegisteredUI() -> void;
 		DURINED_API auto DrawWindowMenu() -> void override;
-		DURINED_API auto OnClose() -> void override;
 		// Inject a storage file for host/test isolation; otherwise uses project launch settings.
 		DURINED_API auto RestorePanelLayout(std::string FilePath = {}) -> bool;
 		// Existing ImGui configuration stores named templates, never per-window snapshot state.
@@ -193,6 +197,7 @@ namespace Durin
 		DURINED_API auto SaveDockLayout(std::string_view Slot, const FAssetEditorToolkitId& DockType,
 			uint32 Version, std::span<const std::string_view> Panels) -> void;
 	protected:
+		DURINED_API auto OnClose() -> void override;
 		DURINED_API auto PostInitAssetEditor() -> void override;
 		virtual auto CreateDefaultViewportPanel() -> std::optional<FToolkitPanelSpawner> { return {}; }
 		virtual auto CreateDefaultDetailsPanel() -> std::optional<FToolkitPanelSpawner> { return {}; }

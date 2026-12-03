@@ -25,7 +25,7 @@ namespace Durin
 		if (const auto Lease = Toolkit.lock())
 		{
 			if (FToolkitManager::Get().Contains(*Lease)) FToolkitManager::Get().CloseToolkit(*Lease);
-			else { Lease->NotifyClosed(); Lease->OwningAssetEditor.Reset(); }
+			else { Lease->AbortInitialization(); Lease->OwningAssetEditor.Reset(); }
 		}
 		Toolkit.reset();
 	}

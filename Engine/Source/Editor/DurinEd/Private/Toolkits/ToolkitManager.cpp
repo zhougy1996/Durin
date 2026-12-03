@@ -2,6 +2,7 @@
 
 #include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/ToolkitHost.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
 namespace Durin
@@ -42,7 +43,7 @@ namespace Durin
 		const auto Editor = Toolkit.OwningAssetEditor;
 		auto* Instance = Toolkit.GetEditorInstance();
 		auto* Subsystem = Toolkit.GetAssetEditorSubsystem();
-		Toolkit.NotifyClosed();
+		if (const auto Host = Toolkit.NotifyClosed()) Host->OnToolkitHostingFinished(Toolkit);
 		std::erase(Toolkits, Lease);
 		Toolkit.OwningAssetEditor.Reset();
 		if (Subsystem) Subsystem->FinishToolkitClose(Toolkit, Editor.Get(), Instance);

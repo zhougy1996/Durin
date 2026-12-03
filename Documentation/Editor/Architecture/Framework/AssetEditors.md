@@ -116,14 +116,18 @@ asset association indexes before broadcasting replacement associations.
 
 ## Methods, Close Policy, And Hosts
 
-`CloseWindow` requests permission through `OnRequestClose`, whose default asks the Toolkit to close each edited asset. Dirty assets
+The Toolkit tab close button calls `RequestCloseWindow` and continues while any
+confirmation is pending. `CloseWindow` reports whether the window is closed when
+the call returns. Both ask permission through `OnRequestClose`, whose default
+asks the Toolkit to close each edited asset. Dirty assets
 request Save, Discard, or Cancel when the Toolkit requires a package decision.
 Toolkits with private drafts and in-memory publication offer Apply and Close,
 Discard Draft and Close, or Cancel. A veto or pending confirmation keeps the editor open.
 `FToolkitManager::CloseToolkit` commits closing in this order:
 
 1. Mark closed and invoke the Toolkit's asset and window close hooks.
-2. Release edited-object roots, previews, and UI, then detach the host.
+2. Release edited-object roots, previews, and UI, then notify the host through
+   `OnToolkitHostingFinished`. The default handler detaches the toolkit.
 3. Remove manager ownership and release the reflected-editor reference.
 4. Remove subsystem associations and publish the captured close identity.
 
@@ -131,6 +135,7 @@ A temporary close lease keeps callback arguments alive. Retained closed toolkits
 reject drawing and commands without keeping their reflected editor alive.
 `IsEditorOpen` requires initialization, manager membership, and an admitting
 subsystem; `IsClosed` records committed closing independently of destruction or GC.
+Failed initialization detaches a toolkit if the host accepted its attachment.
 
 Host destruction commits closing for attached toolkits without a veto.
 `IToolkitHost` notifies the manager from its base destructor; the manager compares
@@ -148,9 +153,16 @@ Opening an existing editor focuses it without changing its placement or identity
 Session restoration always opens assets in `MainWindow`, independently of their
 previous opening preference or manual moves. Internal panel layouts retain their
 editor-type templates; asset root-window geometry is not restored.
-Native-window closure first requests editor permission. Closing one world-centric
-toolkit preserves other attachments. A grouped editor has one root and internal
-asset tabs.
+The native-window close policy requests host closure and allows the native
+window to close once the host reports completion. A pending confirmation keeps
+the window open until the existing close flow resumes.
+Closing one world-centric toolkit preserves other attachments. A grouped editor
+has one root and internal asset tabs.
+
+A host-wide close requests closure of attached toolkits in order. The host stays
+available for presentation while it waits for confirmation and completes its
+close when the last toolkit detaches. Cancellation or rejection ends the host
+request and leaves the remaining toolkits and host available.
 
 Each Toolkit owns its pending close, draws the confirmation independently of the
 document view, and validates and executes the selected action. The asset editor

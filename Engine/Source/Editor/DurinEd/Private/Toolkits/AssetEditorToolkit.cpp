@@ -41,9 +41,9 @@ namespace Durin
 	auto FAssetEditorToolkit::IsPrimaryEditor() const -> bool { return bPrimary; }
 	auto FAssetEditorToolkit::GetOpenMethod() const -> EAssetOpenMethod { return OpenMethod; }
 	auto FAssetEditorToolkit::GetLastActivationTime() -> double { return LastActivationTime; }
-	auto FAssetEditorToolkit::NotifyClosed() -> void
+	auto FAssetEditorToolkit::NotifyClosed() -> std::shared_ptr<IToolkitHost>
 	{
-		if (bClosed) return;
+		if (bClosed) return {};
 		bClosed = true;
 		ClearPendingClose();
 		for (const auto& Asset : EditingAssets)
@@ -51,10 +51,14 @@ namespace Durin
 		OnClose();
 		EditingAssets.clear();
 		ActiveAsset = {};
-		const auto ClosingHost = Host.lock();
+		auto ClosingHost = HostIdentity ? Host.lock() : nullptr;
 		Host.reset();
 		HostIdentity = nullptr;
-		if (ClosingHost) ClosingHost->DetachToolkit(*this);
+		return ClosingHost;
+	}
+	auto FAssetEditorToolkit::AbortInitialization() -> void
+	{
+		if (const auto ClosingHost = NotifyClosed()) ClosingHost->DetachToolkit(*this);
 	}
 	auto FAssetEditorToolkit::NotifyEditingObjectsChanged() -> void
 	{
@@ -301,6 +305,7 @@ namespace Durin
 		if (Response == EAssetEditorCloseResponse::Cancel)
 		{
 			ClearPendingClose();
+			if (Request->WindowReason) NotifyHostCloseAborted();
 			return EAssetEditorCloseResult::Cancelled;
 		}
 
@@ -311,7 +316,11 @@ namespace Durin
 		if (PendingClose != Request) return Result;
 		if (Result == EAssetEditorCloseResult::PendingConfirmation) Request->Prompt.Error = GetLastOperationError();
 		if (Result == EAssetEditorCloseResult::Closed && Request->WindowReason && IsEditorOpen()) Request->bResume = true;
-		else if (Result != EAssetEditorCloseResult::PendingConfirmation || !IsEditorOpen()) ClearPendingClose();
+		else if (Result != EAssetEditorCloseResult::PendingConfirmation || !IsEditorOpen())
+		{
+			ClearPendingClose();
+			if (Result == EAssetEditorCloseResult::Rejected && Request->WindowReason) NotifyHostCloseAborted();
+		}
 		return Result;
 	}
 
@@ -320,12 +329,22 @@ namespace Durin
 		return PendingClose && PendingClose->Prompt.RequestId == RequestId && !PendingClose->bResume && IsEditorOpen();
 	}
 
+	auto FAssetEditorToolkit::HasPendingWindowClose() const -> bool
+	{
+		return PendingClose && PendingClose->WindowReason.has_value();
+	}
+
+	auto FAssetEditorToolkit::NotifyHostCloseAborted() -> void
+	{
+		if (const auto ClosingHost = GetToolkitHost()) ClosingHost->OnToolkitCloseAborted(*this);
+	}
+
 	auto FAssetEditorToolkit::ResumePendingClose(uint64 RequestId) -> void
 	{
 		if (!PendingClose || PendingClose->Prompt.RequestId != RequestId || !PendingClose->bResume) return;
 		const auto Reason = *PendingClose->WindowReason;
 		ClearPendingClose();
-		CloseWindowInternal(Reason, false);
+		if (!CloseWindowInternal(Reason, false) && !HasPendingWindowClose()) NotifyHostCloseAborted();
 	}
 
 	auto FAssetEditorToolkit::DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>
@@ -420,7 +439,6 @@ namespace Durin
 		AssetEditors = Args.OpenArgs.AssetEditors;
 		const auto InitialHost = AssetEditors.Get()->CreateToolkitHost(Args.OpenArgs);
 		Host = InitialHost;
-		HostIdentity = InitialHost.get();
 		ToolkitMode = Args.OpenArgs.ToolkitMode;
 		OpenLocation = Args.OpenArgs.OpenLocation;
 		InstanceKey = Args.OpenArgs.GetNormalizedRole();
@@ -445,7 +463,9 @@ namespace Durin
 			ActiveAsset = FObjectKey(First);
 			OnActivateAsset(*First);
 		}
-		return InitialHost->AttachToolkit(shared_from_this());
+		if (!InitialHost->AttachToolkit(shared_from_this())) return false;
+		HostIdentity = InitialHost.get();
+		return true;
 	}
 
 	auto FAssetEditorToolkit::DrawToolkit(bool bActive) -> bool

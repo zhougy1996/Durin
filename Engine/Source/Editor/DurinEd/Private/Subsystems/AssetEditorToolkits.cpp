@@ -54,7 +54,7 @@ namespace Durin
 			if (const auto Previous = GetActiveAssetToolkit(); Previous && !Previous->RequestDeactivate()) return;
 			if (!CanCall()) return;
 			if (!Toolkit->InitAssetEditor({.OpenArgs = Effective, .Assets = {Assets.begin(), Assets.end()}}, DispatchingDefinition))
-			{ Toolkit->NotifyClosed(); return; }
+			{ Toolkit->AbortInitialization(); return; }
 			Initialized = RegisterAssetToolkit(Toolkit);
 		});
 		return Initialized;
@@ -70,7 +70,7 @@ namespace Durin
 				Editor->ReleaseToolkit();
 				MarkObjectHierarchyAsGarbage(Editor);
 			}
-			else if (Toolkit) Toolkit->NotifyClosed();
+			else if (Toolkit) Toolkit->AbortInitialization();
 			return false;
 		}
 

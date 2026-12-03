@@ -121,7 +121,7 @@ namespace Durin
 		SessionWindow.End();
 		for (const auto Key : CloseRequests)
 			if (auto* Asset = Key.ResolveObjectPtr()) Toolkit.RequestCloseAsset(*Asset);
-		if (Window.bCloseRequested) Toolkit.CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+		if (Window.bCloseRequested) Toolkit.RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 		return Window.bFocused || Window.bActivated;
 	}
 }

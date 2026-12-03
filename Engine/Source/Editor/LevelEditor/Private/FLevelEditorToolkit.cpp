@@ -473,7 +473,7 @@ namespace Durin::LevelEditor
 		{
 			RootWindow.End();
 			if (RootWindowState.bCloseRequested)
-				CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+				RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 			return RootWindowState.bActivated;
 		}
 
@@ -514,7 +514,7 @@ namespace Durin::LevelEditor
 		RootWindow.End();
 		if (RootWindowState.bCloseRequested)
 		{
-			CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+			RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 			if (!IsEditorOpen()) return false;
 		}
 

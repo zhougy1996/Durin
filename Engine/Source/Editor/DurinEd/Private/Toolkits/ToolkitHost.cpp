@@ -1,6 +1,5 @@
 #include "Toolkits/ToolkitHost.h"
 
-#include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 
@@ -10,9 +9,13 @@ namespace Durin
 	{
 		FToolkitManager::Get().OnToolkitHostDestroyed(this);
 	}
+	auto IToolkitHost::OnToolkitHostingFinished(FAssetEditorToolkit& Toolkit) -> void
+	{
+		DetachToolkit(Toolkit);
+	}
 	auto FNonWindowToolkitHost::AttachToolkit(std::shared_ptr<FAssetEditorToolkit> Toolkit) -> bool
 	{
-		if (!IsAvailable() || !Toolkit) return false;
+		if (CloseState != ECloseState::Open || !IsAvailable() || !Toolkit) return false;
 		for (const auto& Existing : Toolkits) if (Existing.lock() == Toolkit) return false;
 		Toolkits.push_back(Toolkit);
 		return true;
@@ -24,15 +27,41 @@ namespace Durin
 			return !Existing || Existing.get() == &Toolkit;
 		});
 	}
+	auto FNonWindowToolkitHost::OnToolkitHostingFinished(FAssetEditorToolkit& Toolkit) -> void
+	{
+		const bool bResume = CloseState == ECloseState::Waiting && !Toolkits.empty()
+			&& Toolkits.front().lock().get() == &Toolkit;
+		IToolkitHost::OnToolkitHostingFinished(Toolkit);
+		if (bResume && CloseState == ECloseState::Waiting) ContinueClose();
+	}
+	auto FNonWindowToolkitHost::OnToolkitCloseAborted(FAssetEditorToolkit& Toolkit) -> void
+	{
+		if ((CloseState == ECloseState::Requesting || CloseState == ECloseState::Waiting)
+			&& !Toolkits.empty() && Toolkits.front().lock().get() == &Toolkit)
+			CloseState = ECloseState::Open;
+	}
 	auto FNonWindowToolkitHost::RequestClose() -> bool
 	{
-		const auto Snapshot = Toolkits;
-		bool Closed = true;
-		for (const auto& Weak : Snapshot)
-			if (const auto Toolkit = Weak.lock())
-				if (auto* Editor = Toolkit->GetEditorInstance())
-					Closed = Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed) && Closed;
-		if (Closed) { Toolkits.clear(); bClosed = true; }
-		return Closed;
+		if (CloseState == ECloseState::Open) ContinueClose();
+		return CloseState == ECloseState::Closed;
+	}
+	auto FNonWindowToolkitHost::ContinueClose() -> void
+	{
+		// Synchronous closes detach inside the request. A deferred close resumes from
+		// OnToolkitHostingFinished after the first remaining toolkit has detached.
+		CloseState = ECloseState::Requesting;
+		while (CloseState == ECloseState::Requesting && !Toolkits.empty())
+		{
+			const auto Toolkit = Toolkits.front().lock();
+			if (!Toolkit || Toolkit->IsClosed())
+			{
+				Toolkits.erase(Toolkits.begin());
+				continue;
+			}
+			Toolkit->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+			if (!Toolkit->IsClosed() && CloseState == ECloseState::Requesting)
+				CloseState = Toolkit->HasPendingWindowClose() ? ECloseState::Waiting : ECloseState::Open;
+		}
+		if (CloseState == ECloseState::Requesting) CloseState = ECloseState::Closed;
 	}
 }

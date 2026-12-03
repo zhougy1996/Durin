@@ -177,9 +177,15 @@ namespace Durin::MainFrame
 				: FNonWindowToolkitHost(Mode), Context(std::move(InContext)) {}
 			auto AttachToolkit(std::shared_ptr<FAssetEditorToolkit> Toolkit) -> bool override
 			{
-				if (GetToolkitMode() == EToolkitMode::Standalone && !Attached.expired()) return false;
+				const auto Owner = Context.lock();
+				const bool bStandalone = GetToolkitMode() == EToolkitMode::Standalone;
+				if (!Owner || (bStandalone && !Attached.expired())) return false;
 				if (!FNonWindowToolkitHost::AttachToolkit(Toolkit)) return false;
-				if (GetToolkitMode() == EToolkitMode::Standalone) Attached = Toolkit;
+				if (bStandalone)
+				{
+					Attached = Toolkit;
+					Owner->StandaloneHosts.push_back(shared_from_this());
+				}
 				return true;
 			}
 			auto IsAvailable() const -> bool override
@@ -202,13 +208,15 @@ namespace Durin::MainFrame
 			}
 			auto DetachToolkit(FAssetEditorToolkit& Toolkit) -> void override
 			{
-				ClosePolicy.Reset();
-				ViewportId = 0;
-				Attached.reset();
 				FNonWindowToolkitHost::DetachToolkit(Toolkit);
-				if (GetToolkitMode() == EToolkitMode::Standalone)
+				if (Attached.lock().get() == &Toolkit)
+				{
+					ClosePolicy.Reset();
+					ViewportId = 0;
+					Attached.reset();
 					if (const auto Owner = Context.lock())
 						std::erase_if(Owner->StandaloneHosts, [this](const auto& Host) { return Host.get() == this; });
+				}
 			}
 			auto FocusToolkit(FAssetEditorToolkit&) -> void override
 			{
@@ -1213,9 +1221,7 @@ namespace Durin
 				if (!Owner->WorldHost) Owner->WorldHost = std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode);
 				return Owner->WorldHost;
 			}
-			auto Host = std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode);
-			Owner->StandaloneHosts.push_back(Host);
-			return std::shared_ptr<IToolkitHost>(std::move(Host));
+			return std::shared_ptr<IToolkitHost>(std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode));
 		});
 		Context.ProjectBrowser = std::make_shared<FProjectBrowser>();
 		Context.BrandTexture = std::make_unique<FEditorBrandTexture>();
