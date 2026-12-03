@@ -27,7 +27,7 @@ namespace Durin
 		#endif
 		}
 
-		auto BuildRequestKey(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options, const std::vector<FShaderMacroDefinition>& Macros) -> std::string
+		auto BuildRequestKey(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options, const std::vector<FShaderMacroDefinition>& Macros) -> FXxHash128
 		{
 			FXxHash128Builder Builder;
 			UpdateCanonicalHashString(Builder, "DurinShaderCompileRequest_v3");
@@ -54,10 +54,10 @@ namespace Durin
 				UpdateCanonicalHash(Builder, Macro.HasValue());
 				if (Macro.Value) UpdateCanonicalHashString(Builder, *Macro.Value);
 			}
-			return Builder.Finalize().ToString();
+			return Builder.Finalize();
 		}
 
-		auto BuildOutputKey(const FShaderVariantKey& VariantKey, const FShaderCompileOptions& Options) -> std::string
+		auto BuildOutputKey(const FShaderVariantKey& VariantKey, const FShaderCompileOptions& Options) -> FXxHash128
 		{
 			// In-process LRU/flight identity only. The session constructs its portable
 			// action once on an LRU miss; force policy never changes this identity.
@@ -82,7 +82,7 @@ namespace Durin
 				UpdateCanonicalHash(Hash, uint64(Mounts.size()));
 				for (const auto& Mount : Mounts) UpdateCanonicalHashString(Hash, Mount.VirtualRoot);
 			}
-			return Hash.Finalize().ToString();
+			return Hash.Finalize();
 		}
 
 		auto HasValidUniqueEntryPoints(const FShaderCompileOptions& Options) -> bool
@@ -236,21 +236,22 @@ namespace Durin
 		ShaderCompileUtilities::BuildDependencyKey(
 			VirtualShaderPath, NormalizedMacros,
 			EffectiveOptions.CompilerEnvironment, EffectiveOptions.Target, DependencyKey);
-		const uint64 ReloadGeneration = GetShaderReloadGeneration();
+		uint64 ReloadGeneration;
 		bool Fresh = false;
 		{
 			std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
+			ReloadGeneration = GetShaderReloadGeneration();
 			if (SourceTreeFingerprintCacheGeneration != ReloadGeneration)
 			{
 				Fresh = true; FileFingerprintCache.Clear();
 				SourceTreeFingerprintCache.clear();
+				SourceTreeSnapshotBytes = 0;
 				SourceTreeFingerprintCacheGeneration = ReloadGeneration;
 			}
-			if (const auto Found = SourceTreeFingerprintCache.find(
-				DependencyKey.Hex);
+			if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value);
 				Found != SourceTreeFingerprintCache.end())
 			{
-				OutFingerprint = Found->second;
+				OutFingerprint = {std::string(VirtualShaderPath), Found->second.ContentHash};
 				SourceTreeFingerprintHits.fetch_add(
 					1, std::memory_order_relaxed);
 				return {};
@@ -261,18 +262,47 @@ namespace Durin
 		OutFingerprint = {
 			.VirtualPath = std::string(VirtualShaderPath),
 			.ContentHash = MetaData.SourceTreeSignature};
-		if (GetShaderReloadGeneration() == ReloadGeneration)
+		// Capture verifies the bytes against the metadata used for the fingerprint.
+		// Fingerprint-only callers can still use the identity if capture is unavailable.
+		FCachedSourceTree Cached{.ContentHash = MetaData.SourceTreeSignature};
+		uint64 SnapshotBytes = 0;
+		for (const auto& File : MetaData.Dependencies)
 		{
-			std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
-			if (SourceTreeFingerprintCacheGeneration == ReloadGeneration)
+			const auto PathBytes = File.NormalizedPath.size() + sizeof(FSharedByteBuffer) + sizeof(std::string);
+			const auto Remaining = GMaximumSourceTreeSnapshotBytes - SnapshotBytes;
+			if (PathBytes > Remaining || File.FileSize > Remaining - PathBytes)
 			{
-				if (SourceTreeFingerprintCache.size()
-					>= GMaximumSourceTreeFingerprintEntries)
-					SourceTreeFingerprintCache.erase(
-						SourceTreeFingerprintCache.begin());
-				SourceTreeFingerprintCache.insert_or_assign(
-					DependencyKey.Hex, OutFingerprint);
+				SnapshotBytes = GMaximumSourceTreeSnapshotBytes + 1;
+				break;
 			}
+			SnapshotBytes += PathBytes + File.FileSize;
+		}
+		if (SnapshotBytes <= GMaximumSourceTreeSnapshotBytes)
+		{
+			if (auto Artifacts = ShaderCompileUtilities::CaptureSourceArtifacts(MetaData))
+			{
+				Cached.Artifacts = std::move(*Artifacts);
+				Cached.SnapshotBytes = SnapshotBytes;
+			}
+		}
+		std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
+		if (SourceTreeFingerprintCacheGeneration == ReloadGeneration && GetShaderReloadGeneration() == ReloadGeneration)
+		{
+			if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value); Found != SourceTreeFingerprintCache.end())
+			{
+				OutFingerprint.ContentHash = Found->second.ContentHash;
+				return {};
+			}
+			if (SourceTreeFingerprintCache.size() >= GMaximumSourceTreeFingerprintEntries)
+			{
+				const auto Evicted = SourceTreeFingerprintCache.begin();
+				SourceTreeSnapshotBytes -= Evicted->second.SnapshotBytes;
+				SourceTreeFingerprintCache.erase(Evicted);
+			}
+			if (Cached.SnapshotBytes > GMaximumSourceTreeSnapshotBytes - SourceTreeSnapshotBytes)
+				Cached = {.ContentHash = MetaData.SourceTreeSignature};
+			SourceTreeSnapshotBytes += Cached.SnapshotBytes;
+			SourceTreeFingerprintCache.emplace(DependencyKey.Value, std::move(Cached));
 		}
 		return {};
 	}
@@ -300,18 +330,45 @@ namespace Durin
 		return CompileRequest(std::move(Request), std::move(RequestOptions), std::move(Completion), ESourceKind::Mounted);
 	}
 
-	auto FShaderBuilder::PrepareMounted(std::shared_ptr<const FGeneratedShaderCompileRequest> Request) -> std::expected<std::shared_ptr<FPreparedShaderBuild>, std::string>
+	auto FShaderBuilder::PrepareBuild(const std::shared_ptr<const FGeneratedShaderCompileRequest>& Owned, ESourceKind Kind)
+		-> std::expected<FPreparedShaderBuild, std::string>
 	{
-		if (Request->VirtualPath.empty() || !IsActiveCompilerTarget(Request->Target))
+		const auto& Request = *Owned;
+		if (!IsActiveCompilerTarget(Request.Target) || (Kind == ESourceKind::Mounted && Request.VirtualPath.empty()))
 			return std::unexpected("Shader entry-point request is invalid.");
-		auto Prepared = std::make_shared<FPreparedShaderBuild>(); Prepared->Request = std::move(Request);
-		const auto& Input = *Prepared->Request; auto& Options = Prepared->Options;
-		Options.Target = Input.Target; Options.VirtualShaderPath = Input.VirtualPath; Options.CompilerEnvironment = CompilerEnvironmentIdentity;
-		Options.Frequencies = Input.Frequencies; Options.Macros = Input.Macros; Options.SourceArtifacts = Input.SourceArtifacts; Options.bForceRecompile = Input.bForceRecompile;
-		Options.EntryPoints = Input.EntryPoints;
+		if (Kind == ESourceKind::Generated && (!Request.VirtualPath.starts_with("/Generated/") || Request.Source.empty()
+			|| Request.Source.size() > 1024 * 1024 || Request.EntryPoints.empty()
+			|| Request.EntryPoints.size() != Request.Frequencies.size() || Request.EntryPoints.size() > 8))
+			return std::unexpected("Generated shader request is invalid.");
+
+		FShaderCompileOptions Options;
+		Options.Target = Request.Target;
+		Options.VirtualShaderPath = Request.VirtualPath;
+		Options.CompilerEnvironment = CompilerEnvironmentIdentity;
+		Options.EntryPoints = Request.EntryPoints;
+		Options.Frequencies = Request.Frequencies;
+		Options.Macros = Request.Macros;
+		Options.SourceArtifacts = Request.SourceArtifacts;
+		Options.bForceRecompile = Request.bForceRecompile;
 		if (!HasValidUniqueEntryPoints(Options)) return std::unexpected("Shader entry-point request is invalid.");
 		std::vector<FShaderMacroDefinition> Macros;
 		if (auto Result = ShaderCompileUtilities::NormalizeMacros(Options, Macros); !Result) return std::unexpected(Result.error());
+
+		auto Sources = Kind == ESourceKind::Mounted ? PrepareMounted(Request, Options, Macros) : PrepareGenerated(Owned, Options, Macros);
+		if (!Sources) return std::unexpected(Sources.error());
+		FShaderVariantKey Variant;
+		ShaderCompileUtilities::BuildVariantKey(Options.VirtualShaderPath, Sources->SourceTreeSignature, Macros,
+			CompilerEnvironmentIdentity, Options.Target, Variant);
+		const auto OutputKey = BuildOutputKey(Variant, Options);
+		Options.Macros = std::move(Macros);
+		auto Recipe = PrepareShaderSessionRecipe(std::move(Options), Variant, GetBuildVersion(), std::move(*Sources));
+		if (!Recipe) return std::unexpected(Recipe.error());
+		return FPreparedShaderBuild{std::move(*Recipe), OutputKey};
+	}
+
+	auto FShaderBuilder::PrepareMounted(const FGeneratedShaderCompileRequest& Input, FShaderCompileOptions& Options,
+		const std::vector<FShaderMacroDefinition>& Macros) -> std::expected<FResolvedShaderSources, std::string>
+	{
 		FShaderMetaData Meta; FShaderArtifactResolver Resolve;
 		if (Options.SourceArtifacts)
 		{
@@ -337,37 +394,66 @@ namespace Durin
 			if (auto Result = ResolveSourceMetaData(Input.VirtualPath, FShaderPaths::SourcePath(Input.VirtualPath), Options, Macros, Meta); !Result) return std::unexpected(Result.error());
 			Resolve = [Meta] { return ShaderCompileUtilities::CaptureSourceArtifacts(Meta); };
 		}
-		FShaderVariantKey Variant;
-		ShaderCompileUtilities::BuildVariantKey(Options.VirtualShaderPath, Meta, Macros, CompilerEnvironmentIdentity, Options.Target, Variant);
-		Prepared->OutputKey = BuildOutputKey(Variant, Options);
-		Options.Macros = std::move(Macros);
-		auto Recipe = PrepareShaderSessionRecipe(Options, Variant, GetBuildVersion(), std::move(Meta.PortableDependencies), false, std::move(Resolve));
-		if (!Recipe) return std::unexpected(Recipe.error()); Prepared->Recipe = std::move(*Recipe); return Prepared;
+		return FResolvedShaderSources{Meta.SourceTreeSignature, std::move(Meta.PortableDependencies), std::move(Resolve), {}};
 	}
 
-	auto FShaderBuilder::PrepareGenerated(std::shared_ptr<const FGeneratedShaderCompileRequest> Owned)
-		-> std::expected<std::shared_ptr<FPreparedShaderBuild>, std::string>
+	auto FShaderBuilder::CaptureExpectedSourceTree(const FShaderSourceTreeDescription& Tree, const FShaderCompileOptions& Options,
+		std::optional<uint64> SnapshotGeneration) -> FArtifactResult
+	{
+		FShaderCompileOptions EnvironmentOptions;
+		EnvironmentOptions.Target = Options.Target;
+		EnvironmentOptions.VirtualShaderPath = Tree.VirtualPath;
+		EnvironmentOptions.CompilerEnvironment = CompilerEnvironmentIdentity;
+		EnvironmentOptions.EntryPoints = Tree.EntryPoints;
+		EnvironmentOptions.Frequencies = Tree.Frequencies;
+		EnvironmentOptions.Macros = Tree.Macros;
+		if (EnvironmentOptions.EntryPoints.size() > 8 || !HasValidUniqueEntryPoints(EnvironmentOptions))
+			return std::unexpected(std::string("Generated shader request is invalid."));
+
+		FShaderMetaData Meta;
+		if (Options.SourceArtifacts)
+		{
+			EnvironmentOptions.SourceArtifacts = Options.SourceArtifacts;
+			std::vector<std::string> Paths;
+			const auto Root = Options.SourceArtifacts->GetFiles().contains(Tree.VirtualPath) ? Tree.VirtualPath : Tree.VirtualPath + ".slang";
+			if (auto Result = DependencyResolver.Resolve(Root, EnvironmentOptions, Paths); !Result)
+				return std::unexpected(Result.error());
+			auto Captured = CapturedMetaData(std::move(Paths), *Options.SourceArtifacts);
+			if (!Captured) return std::unexpected(Captured.error());
+			Meta = std::move(*Captured);
+		}
+		else
+		{
+			std::vector<FShaderMacroDefinition> NormalizedMacros;
+			if (auto Result = ShaderCompileUtilities::NormalizeMacros(EnvironmentOptions, NormalizedMacros); !Result)
+				return std::unexpected(Result.error());
+			if (SnapshotGeneration && Tree.bCompleteClosure)
+			{
+				FShaderDependencyKey Key;
+				ShaderCompileUtilities::BuildDependencyKey(Tree.VirtualPath, NormalizedMacros,
+					CompilerEnvironmentIdentity, Options.Target, Key);
+				std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
+				if (SourceTreeFingerprintCacheGeneration == *SnapshotGeneration && GetShaderReloadGeneration() == *SnapshotGeneration)
+				{
+					const auto Found = SourceTreeFingerprintCache.find(Key.Value);
+					if (Found != SourceTreeFingerprintCache.end() && Found->second.ContentHash == Tree.ContentHash && Found->second.Artifacts)
+						return Found->second.Artifacts;
+				}
+			}
+			if (auto Result = ResolveSourceMetaData(Tree.VirtualPath, FShaderPaths::SourcePath(Tree.VirtualPath),
+				EnvironmentOptions, NormalizedMacros, Meta); !Result)
+				return std::unexpected(Result.error());
+		}
+		if (Meta.SourceTreeSignature != Tree.ContentHash)
+			return std::unexpected(std::format("Shader virtual dependency '{}' resolves to conflicting content.", Tree.VirtualPath));
+		if (Options.SourceArtifacts) return Options.SourceArtifacts;
+		return ShaderCompileUtilities::CaptureSourceArtifacts(Meta);
+	}
+
+	auto FShaderBuilder::PrepareGenerated(const std::shared_ptr<const FGeneratedShaderCompileRequest>& Owned, FShaderCompileOptions& Options,
+		const std::vector<FShaderMacroDefinition>& Macros) -> std::expected<FResolvedShaderSources, std::string>
 	{
 		const auto& Request = *Owned;
-		if (!IsActiveCompilerTarget(Request.Target)) return std::unexpected(std::string("Shader entry-point request is invalid."));
-		if (!Request.VirtualPath.starts_with("/Generated/") || Request.Source.empty()
-			|| Request.Source.size() > 1024 * 1024 || Request.EntryPoints.empty()
-			|| Request.EntryPoints.size() != Request.Frequencies.size() || Request.EntryPoints.size() > 8)
-			return std::unexpected(std::string("Generated shader request is invalid."));
-		auto Prepared = std::make_shared<FPreparedShaderBuild>();
-		Prepared->Request = std::move(Owned);
-		auto& Options = Prepared->Options;
-		Options.Target = Request.Target;
-		Options.Frequencies = Request.Frequencies;
-		Options.SourceArtifacts = Request.SourceArtifacts;
-		Options.Macros = Request.Macros;
-		Options.bForceRecompile = Request.bForceRecompile;
-		Options.VirtualShaderPath = Request.VirtualPath;
-		Options.CompilerEnvironment = CompilerEnvironmentIdentity;
-		Options.EntryPoints = Request.EntryPoints;
-		if (!HasValidUniqueEntryPoints(Options)) return std::unexpected(std::string("Shader entry-point request is invalid."));
-		std::vector<FShaderMacroDefinition> Macros;
-		if (auto Result = ShaderCompileUtilities::NormalizeMacros(Options, Macros); !Result) return std::unexpected(Result.error());
 		auto Prefixes = Request.AllowedImportVirtualPrefixes;
 		std::ranges::sort(Prefixes);
 		Prefixes.erase(std::ranges::unique(Prefixes).begin(), Prefixes.end());
@@ -377,45 +463,16 @@ namespace Durin
 		if (Request.ExpectedSourceTree) Trees.insert(Trees.begin(), *Request.ExpectedSourceTree);
 		if (Trees.size() > 64) return std::unexpected(std::string("Generated shader source-root limit exceeded."));
 		if (!Trees.empty()) {
-			const auto InitialArtifacts = Options.SourceArtifacts;
+			// Material stages use the complete trees already fingerprinted for this reload generation.
+			const auto SnapshotGeneration = Request.VirtualPath.starts_with("/Generated/MaterialStages/")
+				? std::optional{GetShaderReloadGeneration()} : std::nullopt;
 			std::map<std::string, FSharedByteBuffer> Files;
 			std::vector<std::string> Roots;
 			uint64 TotalSourceBytes = 0;
 			for (const auto& Tree : Trees) {
-				Options.SourceArtifacts = InitialArtifacts;
-
-				FShaderCompileOptions EnvironmentOptions;
-				EnvironmentOptions.Target = Request.Target;
-				EnvironmentOptions.VirtualShaderPath = Tree.VirtualPath;
-				EnvironmentOptions.CompilerEnvironment = CompilerEnvironmentIdentity;
-				EnvironmentOptions.EntryPoints = Tree.EntryPoints;
-				EnvironmentOptions.Frequencies = Tree.Frequencies;
-				EnvironmentOptions.Macros = Tree.Macros;
-				if (EnvironmentOptions.EntryPoints.empty() || EnvironmentOptions.EntryPoints.size() > 8
-					|| EnvironmentOptions.EntryPoints.size() != EnvironmentOptions.Frequencies.size() || !HasValidUniqueEntryPoints(EnvironmentOptions))
-					return std::unexpected(std::string("Generated shader request is invalid."));
-				FShaderMetaData EnvironmentMeta;
-				if (Options.SourceArtifacts)
-				{
-					EnvironmentOptions.SourceArtifacts = Options.SourceArtifacts;
-					std::vector<std::string> Paths;
-					const auto Root = Options.SourceArtifacts->GetFiles().contains(EnvironmentOptions.VirtualShaderPath) ? EnvironmentOptions.VirtualShaderPath : EnvironmentOptions.VirtualShaderPath + ".slang";
-					if (auto Result = DependencyResolver.Resolve(Root, EnvironmentOptions, Paths); !Result) return std::unexpected(Result.error());
-					auto Captured = CapturedMetaData(std::move(Paths), *Options.SourceArtifacts);
-					if (!Captured) return std::unexpected(Captured.error());
-					EnvironmentMeta = std::move(*Captured);
-				}
-				else if (auto Result = ResolveSourceMetaData(EnvironmentOptions.VirtualShaderPath, FShaderPaths::SourcePath(EnvironmentOptions.VirtualShaderPath), EnvironmentOptions, EnvironmentOptions.Macros, EnvironmentMeta); !Result)
-					return std::unexpected(Result.error());
-				if (EnvironmentMeta.SourceTreeSignature != Tree.ContentHash)
-					return std::unexpected(std::format("Shader virtual dependency '{}' resolves to conflicting content.", Tree.VirtualPath));
-				if (!Options.SourceArtifacts)
-				{
-					auto Captured = ShaderCompileUtilities::CaptureSourceArtifacts(EnvironmentMeta);
-					if (!Captured) return std::unexpected(Captured.error());
-					Options.SourceArtifacts = std::move(*Captured);
-				}
-				for (const auto& [Path, Bytes] : Options.SourceArtifacts->GetFiles()) {
+				auto Artifacts = CaptureExpectedSourceTree(Tree, Options, SnapshotGeneration);
+				if (!Artifacts) return std::unexpected(Artifacts.error());
+				for (const auto& [Path, Bytes] : (*Artifacts)->GetFiles()) {
 					const auto [It, Added] = Files.emplace(Path, Bytes);
 					if (Added) {
 						const auto Size = FByteView(Bytes).size();
@@ -427,7 +484,7 @@ namespace Durin
 					if (!Added && FXxHash128::HashBuffer(It->second) != FXxHash128::HashBuffer(Bytes))
 						return std::unexpected(std::string("Shader source roots resolve to conflicting content."));
 				}
-				for (const auto& Root : Options.SourceArtifacts->GetSearchRoots())
+				for (const auto& Root : (*Artifacts)->GetSearchRoots())
 					if (!std::ranges::contains(Roots, Root)) Roots.push_back(Root);
 			}
 			Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Roots));
@@ -469,7 +526,8 @@ namespace Durin
 			UpdateCanonicalHash(ImportHash, uint64(Prefixes.size())); for (const auto& Prefix : Prefixes) UpdateCanonicalHashString(ImportHash, Prefix);
 			FShaderDependencyKey Key;
 			ShaderCompileUtilities::BuildDependencyKey(std::format("{}/Imports/{}", CachePath, ImportHash.Finalize().ToString()), Macros, CompilerEnvironmentIdentity, Options.Target, Key);
-			bool Current = ManifestStore.Load(CachePath, Key, Meta)
+			const auto ManifestPath = FShaderDependencyManifestStore::MakePath(CachePath, Key);
+			bool Current = ManifestStore.Load(ManifestPath, Meta)
 				&& ShaderCompileUtilities::TryReuseMetaData(Meta, FileFingerprintCache).Status == ShaderCompileUtilities::EMetaDataReuseStatus::Current;
 			std::vector<std::string> Paths;
 			if (Current)
@@ -484,20 +542,13 @@ namespace Durin
 				if (auto Result = ShaderCompileUtilities::BuildShaderMetaData(Paths, FileFingerprintCache, Meta); !Result) return std::unexpected(Result.error());
 			}
 			if (auto Result = ValidateGeneratedImports(Paths, Prefixes); !Result) return std::unexpected(Result.error());
-			if (!Current && !ManifestStore.Save(CachePath, Key, Meta)) DURIN_WARN("Generated shader manifest write failed for {}", Request.VirtualPath);
+			if (!Current && !ManifestStore.Save(ManifestPath, Meta)) DURIN_WARN("Generated shader manifest write failed for {}", Request.VirtualPath);
 			Resolve = [CapturedMeta = Meta] { return ShaderCompileUtilities::CaptureSourceArtifacts(CapturedMeta); };
 		}
 		FXxHash128Builder Tree; Tree.Update("DurinGeneratedShaderSourceTree_v1");
 		UpdateCanonicalHash(Tree, FXxHash128::HashBuffer(Request.Source)); UpdateCanonicalHash(Tree, Meta.SourceTreeSignature);
-		Meta.SourceTreeSignature = Tree.Finalize();
-		FShaderVariantKey Variant;
-		ShaderCompileUtilities::BuildVariantKey(Request.VirtualPath, Meta, Macros, CompilerEnvironmentIdentity, Options.Target, Variant);
-		Prepared->OutputKey = BuildOutputKey(Variant, Options);
-		Options.Macros = std::move(Macros);
-		auto Recipe = PrepareShaderSessionRecipe(Options, Variant, GetBuildVersion(), std::move(Meta.PortableDependencies), true, std::move(Resolve));
-		if (!Recipe) return std::unexpected(Recipe.error());
-		Prepared->Recipe = std::move(*Recipe);
-		return Prepared;
+		return FResolvedShaderSources{Tree.Finalize(), std::move(Meta.PortableDependencies), std::move(Resolve),
+			std::shared_ptr<const std::string>(Owned, &Request.Source)};
 	}
 
 
@@ -536,9 +587,9 @@ namespace Durin
 		ShaderCompileUtilities::BuildDependencyKey(
 			VirtualShaderPath, NormalizedMacros,
 			EffectiveOptions.CompilerEnvironment, EffectiveOptions.Target, DependencyKey);
+		const auto ManifestPath = FShaderDependencyManifestStore::MakePath(VirtualShaderPath, DependencyKey);
 		bool bManifestCurrent = false;
-		if (!Fresh && ManifestStore.Load(
-			VirtualShaderPath, DependencyKey, OutMetaData))
+		if (!Fresh && ManifestStore.Load(ManifestPath, OutMetaData))
 		{
 			const ShaderCompileUtilities::FMetaDataReuseResult ReuseResult =
 				ShaderCompileUtilities::TryReuseMetaData(
@@ -565,8 +616,7 @@ namespace Durin
 		}
 		if (auto Result = ShaderCompileUtilities::BuildShaderMetaData(DependencyPaths, FileFingerprintCache, OutMetaData); !Result)
 			return Result;
-		if (!ManifestStore.Save(
-			VirtualShaderPath, DependencyKey, OutMetaData))
+		if (!ManifestStore.Save(ManifestPath, OutMetaData))
 		{
 			DURIN_WARN("Shader dependency manifest write failed for {}",
 				VirtualShaderPath);

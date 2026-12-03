@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Misc/FileFingerprintCache.h"
+#include "Misc/FilePath.h"
 
 namespace Durin
 {
@@ -27,25 +28,20 @@ namespace Durin
 	struct FShaderDependencyKey
 	{
 		FXxHash128 Value{};
-		std::string Hex;
 	};
 
 	// Identifies one portable shader variant before requested outputs are appended.
 	struct FShaderVariantKey
 	{
 		FXxHash128 Value{};
-		std::string Hex;
 	};
 
 	// Persists machine-local dependency fingerprints; compiled output is not owned here.
 	class FShaderDependencyManifestStore
 	{
 	public:
-		auto Load(std::string_view VirtualShaderPath,
-			const FShaderDependencyKey& DependencyKey,
-			FShaderMetaData& OutMetaData) -> bool;
-		auto Save(std::string_view VirtualShaderPath,
-			const FShaderDependencyKey& DependencyKey,
-			const FShaderMetaData& MetaData) -> bool;
+		static auto MakePath(std::string_view VirtualShaderPath, const FShaderDependencyKey& DependencyKey) -> FFilePath;
+		auto Load(const FFilePath& Path, FShaderMetaData& OutMetaData) -> bool;
+		auto Save(const FFilePath& Path, const FShaderMetaData& MetaData) -> bool;
 	};
 }

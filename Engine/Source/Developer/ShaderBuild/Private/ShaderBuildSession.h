@@ -24,6 +24,14 @@ namespace Durin
 	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 8;
 	SHADERBUILD_API auto GetShaderBuildDescriptor() -> DerivedData::FBuildFunctionDescriptor;
 	using FShaderArtifactResolver = std::function<std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>()>;
+	// Fixes the source identity before capture, so a warm DDC hit does not reread source bytes.
+	struct FResolvedShaderSources
+	{
+		FXxHash128 SourceTreeSignature;
+		std::vector<FShaderPortableDependency> Dependencies;
+		FShaderArtifactResolver Capture;
+		std::shared_ptr<const std::string> GeneratedSource;
+	};
 	// Request data lives in constants/request input, never in the registered function.
 	struct FShaderSessionRequest
 	{
@@ -33,21 +41,16 @@ namespace Durin
 	// Validated recipe; definition encoding and resolver allocation are leader-only.
 	struct FShaderSessionRecipe
 	{
+		FShaderCompileOptions Options;
 		FShaderVariantKey Variant;
 		uint64 BuilderVersion = 0;
 		std::vector<std::string> Roots;
-		std::vector<FShaderPortableDependency> Dependencies;
-		bool Generated = false;
-		FShaderArtifactResolver Resolve;
+		FResolvedShaderSources Sources;
 	};
-	SHADERBUILD_API auto PrepareShaderSessionRecipe(const FShaderCompileOptions& NormalizedOptions,
-		const FShaderVariantKey& Variant, uint64 BuilderVersion, std::vector<FShaderPortableDependency> Dependencies,
-		bool Generated, FShaderArtifactResolver Resolve) -> std::expected<FShaderSessionRecipe, std::string>;
-	SHADERBUILD_API auto MakeShaderSessionRequest(const FShaderCompileOptions& NormalizedOptions,
-		FShaderSessionRecipe Recipe, std::optional<std::string> GeneratedSource) -> std::expected<FShaderSessionRequest, std::string>;
-	SHADERBUILD_API auto MakeShaderSessionRequest(const FShaderCompileOptions& Options,
-		const FShaderVariantKey& Variant, uint64 BuilderVersion, std::vector<FShaderPortableDependency> Dependencies,
-		std::optional<std::string> GeneratedSource, FShaderArtifactResolver Resolve)
+	SHADERBUILD_API auto PrepareShaderSessionRecipe(FShaderCompileOptions NormalizedOptions,
+		const FShaderVariantKey& Variant, uint64 BuilderVersion, FResolvedShaderSources Sources)
+		-> std::expected<std::shared_ptr<const FShaderSessionRecipe>, std::string>;
+	SHADERBUILD_API auto MakeShaderSessionRequest(std::shared_ptr<const FShaderSessionRecipe> Recipe)
 		-> std::expected<FShaderSessionRequest, std::string>;
 	// Adapts shader requests to DDC sessions with a supplied compiler state.
 	class SHADERBUILD_API FShaderBuildService

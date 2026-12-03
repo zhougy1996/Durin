@@ -143,7 +143,7 @@ namespace Durin::ShaderCompileUtilities
 
 	auto BuildVariantKey(
 		std::string_view VirtualShaderPath,
-		const FShaderMetaData& MetaData,
+		FXxHash128 SourceTreeSignature,
 		const std::vector<FShaderMacroDefinition>& Macros,
 		std::string_view CompilerEnvironment,
 		const FShaderTargetIdentity& Target,
@@ -159,7 +159,7 @@ namespace Durin::ShaderCompileUtilities
 		UpdateCanonicalHashString(Builder, CompilerEnvironment);
 		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(CompilerEnvironment));
 		UpdateCanonicalHashString(Builder, VirtualShaderPath);
-		UpdateCanonicalHash(Builder, MetaData.SourceTreeSignature);
+		UpdateCanonicalHash(Builder, SourceTreeSignature);
 
 		const uint64 MacroCount = static_cast<uint64>(Macros.size());
 		UpdateCanonicalHash(Builder, MacroCount);
@@ -174,7 +174,6 @@ namespace Durin::ShaderCompileUtilities
 		}
 
 		OutVariantKey.Value = Builder.Finalize();
-		OutVariantKey.Hex = OutVariantKey.Value.ToString();
 	}
 
 	auto BuildDependencyKey(
@@ -202,7 +201,6 @@ namespace Durin::ShaderCompileUtilities
 			}
 		}
 		OutDependencyKey.Value = Builder.Finalize();
-		OutDependencyKey.Hex = OutDependencyKey.Value.ToString();
 	}
 
 	auto TryReuseMetaData(

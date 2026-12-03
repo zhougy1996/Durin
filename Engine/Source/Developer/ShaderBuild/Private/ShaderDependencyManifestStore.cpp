@@ -12,22 +12,15 @@ namespace Durin
 		constexpr uint32 GShaderManifestVersion = 6;
 		constexpr size_t GMaximumShaderDependencies = 4096;
 		constexpr size_t GMaximumDependencyPathLength = 32768;
-
-		auto IsValidKey(std::string_view Key) -> bool
-		{
-			return StringUtils::IsHex(Key, 32);
-		}
 	}
 
-	auto FShaderDependencyManifestStore::Load(
-		std::string_view VirtualShaderPath,
-		const FShaderDependencyKey& DependencyKey,
-		FShaderMetaData& OutMetaData) -> bool
+	auto FShaderDependencyManifestStore::MakePath(std::string_view VirtualShaderPath, const FShaderDependencyKey& DependencyKey) -> FFilePath
 	{
-		if (!IsValidKey(DependencyKey.Hex)) return false;
-		const std::string Path = FShaderPaths::MetaPath(
-			VirtualShaderPath, DependencyKey.Hex);
+		return FShaderPaths::MetaPath(VirtualShaderPath, DependencyKey.Value.ToString());
+	}
 
+	auto FShaderDependencyManifestStore::Load(const FFilePath& Path, FShaderMetaData& OutMetaData) -> bool
+	{
 		FJsonDocument Document;
 		if (!Document.LoadFromFile(Path)) return false;
 		const FJsonNodeView Root = Document.GetRootView();
@@ -85,13 +78,9 @@ namespace Durin
 		return true;
 	}
 
-	auto FShaderDependencyManifestStore::Save(
-		std::string_view VirtualShaderPath,
-		const FShaderDependencyKey& DependencyKey,
-		const FShaderMetaData& MetaData) -> bool
+	auto FShaderDependencyManifestStore::Save(const FFilePath& Path, const FShaderMetaData& MetaData) -> bool
 	{
-		if (!IsValidKey(DependencyKey.Hex)
-			|| MetaData.SourceTreeSignature.IsZero()
+		if (MetaData.SourceTreeSignature.IsZero()
 			|| MetaData.Dependencies.size() != MetaData.PortableDependencies.size()
 			|| MetaData.Dependencies.size() > GMaximumShaderDependencies) return false;
 
@@ -117,8 +106,6 @@ namespace Durin
 			Node.SetChildValue("ContentHash", Fingerprint.ContentHash.ToString());
 		}
 		const std::string Json = Document.ToString();
-		return !Json.empty() && FFileHelper::SaveArrayToFileAtomically(
-			std::as_bytes(std::span(Json)),
-			FShaderPaths::MetaPath(VirtualShaderPath, DependencyKey.Hex));
+		return !Json.empty() && FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Json)), Path);
 	}
 }

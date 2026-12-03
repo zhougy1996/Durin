@@ -38,6 +38,22 @@ namespace Durin
 
 	struct FShaderBuilder::FAsyncState : std::enable_shared_from_this<FAsyncState>
 	{
+		struct FFlightKey
+		{
+			FXxHash128 OutputKey;
+			uint64 MaximumOutputBytes = 0;
+			bool bForceRecompile = false;
+
+			auto operator==(const FFlightKey&) const -> bool = default;
+		};
+		struct FFlightKeyHash
+		{
+			auto operator()(const FFlightKey& Key) const noexcept -> size_t
+			{
+				return std::hash<FXxHash128>{}({Key.OutputKey.HashLow ^ Key.MaximumOutputBytes,
+					Key.OutputKey.HashHigh ^ uint64(Key.bForceRecompile)});
+			}
+		};
 		struct FFlight;
 		struct FSubscriber final : IShaderBuildRequest, std::enable_shared_from_this<FSubscriber>
 		{
@@ -104,8 +120,8 @@ namespace Durin
 		};
 		struct FFlight
 		{
-			std::string Key;
-			std::shared_ptr<FPreparedShaderBuild> Prepared;
+			FFlightKey Key;
+			std::shared_ptr<const FShaderSessionRecipe> Recipe;
 			std::unique_ptr<FShaderSessionRequest> Session;
 			std::vector<std::shared_ptr<FSubscriber>> Subscribers;
 			DerivedData::FRequestOwner Owner;
@@ -114,14 +130,14 @@ namespace Durin
 		mutable std::mutex Mutex;
 		bool Closed = false;
 		std::vector<std::shared_ptr<FSubscriber>> Operations;
-		std::unordered_map<std::string, std::shared_ptr<FFlight>> Flights;
+		std::unordered_map<FFlightKey, std::shared_ptr<FFlight>, FFlightKeyHash> Flights;
 		std::vector<std::shared_ptr<FFlight>> CompilerOperations;
 		explicit FAsyncState(FShaderBuilder* InBuilder) : Builder(InBuilder) {}
 		auto PruneCompilerOperations() -> void
 		{
 			std::erase_if(CompilerOperations, [&](const auto& Flight) {
 				if (!Flight->Owner.Poll()) return false;
-				Flight->Prepared.reset(); Flight->Session.reset(); return true;
+				Flight->Recipe.reset(); Flight->Session.reset(); return true;
 			});
 		}
 		auto Priority(const std::shared_ptr<FFlight>& Flight) -> void
@@ -167,12 +183,12 @@ namespace Durin
 				if (!Producer) return Subscriber->Finish(FShaderCompilerOutput::Failure(Producer.error()));
 				Subscriber->NativeProducer = *Producer;
 			}
-			auto Prepared = Subscriber->SourceKind == ESourceKind::Mounted ? Builder->PrepareMounted(Subscriber->Request) : Builder->PrepareGenerated(Subscriber->Request);
+			auto Prepared = Builder->PrepareBuild(Subscriber->Request, Subscriber->SourceKind);
 			if (!Prepared) return Subscriber->Finish(FShaderCompilerOutput::Failure(Prepared.error()));
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
 			if (!Subscriber->Request->bForceRecompile)
 			{
-				auto Retained = Builder->OutputCache.Find((*Prepared)->OutputKey, std::min(ShaderCompiledOutput::MaximumValueBytes, Subscriber->Request->MaximumOutputBytes));
+				auto Retained = Builder->OutputCache.Find(Prepared->OutputKey, std::min(ShaderCompiledOutput::MaximumValueBytes, Subscriber->Request->MaximumOutputBytes));
 				if (Retained)
 				{
 					Builder->MemoryHits.fetch_add(1);
@@ -188,14 +204,16 @@ namespace Durin
 				if (Subscriber->Canceled.load() || Closed) { }
 				else
 				{
-					const auto Key = (*Prepared)->OutputKey + (Subscriber->Request->bForceRecompile ? "/Forced" : "/Cached") + std::format("/Budget{}", Subscriber->Request->MaximumOutputBytes);
+					const FFlightKey Key{.OutputKey = Prepared->OutputKey,
+						.MaximumOutputBytes = Subscriber->Request->MaximumOutputBytes,
+						.bForceRecompile = Subscriber->Request->bForceRecompile};
 					const auto Existing = Flights.find(Key);
 					if (Existing != Flights.end()) Flight = Existing->second;
 					else
 					{
 						Flight = std::make_shared<FFlight>();
 						AdmissionBarrier = std::make_unique<DerivedData::FRequestBarrier>(Flight->Owner);
-						Flight->Key = Key; Flight->Prepared = std::move(*Prepared);
+						Flight->Key = Key; Flight->Recipe = std::move(Prepared->Recipe);
 
 						Flights.emplace(Key, Flight); CompilerOperations.push_back(Flight); Leader = true;
 					}
@@ -206,14 +224,13 @@ namespace Durin
 			if (!Leader) return;
 			try
 			{
-				const bool Generated = Flight->Prepared->Recipe.Generated;
-				auto Session = MakeShaderSessionRequest(Flight->Prepared->Options, std::move(Flight->Prepared->Recipe), Generated ? std::optional(Flight->Prepared->Request->Source) : std::nullopt);
+				auto Session = MakeShaderSessionRequest(Flight->Recipe);
 				if (!Session) return Complete(Flight, FShaderCompilerOutput::Failure(Session.error()));
 				Flight->Session = std::make_unique<FShaderSessionRequest>(std::move(*Session));
 			}
 			catch (...) { return Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
 			using DerivedData::EBuildPolicy;
-			SubmitFlight(Flight, Flight->Prepared->Options.bForceRecompile ? EBuildPolicy::Build | EBuildPolicy::CacheStore : EBuildPolicy::Default);
+			SubmitFlight(Flight, Flight->Key.bForceRecompile ? EBuildPolicy::Build | EBuildPolicy::CacheStore : EBuildPolicy::Default);
 		}
 		auto SubmitNative(const std::shared_ptr<FSubscriber>& Subscriber, DerivedData::FBuildPolicy Policy) -> void
 		{
@@ -269,16 +286,16 @@ namespace Durin
 							if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
 							else if (Completion.Status == EStatus::Ok)
 							{
-								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Prepared->Request->MaximumOutputBytes}))
+								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
 									return Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader output exceeds the request output budget."));
 								if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) Self->Builder->DdcHits.fetch_add(1);
-								Output = ShaderSharedOutput::Assemble(Flight->Prepared->Options, Completion.Output);
+								Output = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
 								if (Output.Status == EShaderBuildStatus::Error)
 								{
 									if (const auto Retry = ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy(Completion, Policy, Flight->Owner))
 										return Self->SubmitFlight(Flight, *Retry);
 								}
-								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Prepared->OutputKey, Output, Completion.Output);
+								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);
 							}
 							else
 							{

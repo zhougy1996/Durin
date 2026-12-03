@@ -36,7 +36,7 @@ namespace Durin
 
 		auto BuildVariantKey(
 			std::string_view VirtualShaderPath,
-			const FShaderMetaData& MetaData,
+			FXxHash128 SourceTreeSignature,
 			const std::vector<FShaderMacroDefinition>& Macros,
 			std::string_view CompilerEnvironment,
 			const FShaderTargetIdentity& Target,

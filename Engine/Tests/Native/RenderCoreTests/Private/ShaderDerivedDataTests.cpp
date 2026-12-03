@@ -56,6 +56,18 @@ namespace Durin
 			return Options;
 		}
 
+		auto MakeEmptySessionRequest(FShaderCompileOptions Options, const FShaderVariantKey& Variant, uint64 BuilderVersion)
+			-> std::expected<FShaderSessionRequest, std::string>
+		{
+			FResolvedShaderSources Sources;
+			Sources.Capture = []() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> {
+				return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
+			};
+			auto Recipe = PrepareShaderSessionRecipe(std::move(Options), Variant, BuilderVersion, std::move(Sources));
+			if (!Recipe) return std::unexpected(Recipe.error());
+			return MakeShaderSessionRequest(std::move(*Recipe));
+		}
+
 		auto MakeShader(std::string_view EntryPoint,
 			EShaderFrequency Frequency, uint32 Bound) -> FShaderCode
 		{
@@ -226,10 +238,7 @@ namespace Durin
 		auto Options = MakeOptions();
 		Options.CompilerEnvironment = Service.GetCompilerEnvironmentIdentity();
 		const FShaderVariantKey Variant{.Value = {17, 29}};
-		auto Request = MakeShaderSessionRequest(Options, Variant, Version ^ (uint64{1} << 63), {}, std::nullopt,
-			[]() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> {
-				return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
-			});
+		auto Request = MakeEmptySessionRequest(Options, Variant, Version ^ (uint64{1} << 63));
 		ASSERT_TRUE(Request);
 		DerivedData::FBuildDefinitionBuilder Definition("Durin.Shader.Compile");
 		Definition.AddConstant("BuilderVersion", Version ^ (uint64{1} << 63))
@@ -279,11 +288,7 @@ namespace Durin
 			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
 		auto Options = MakeOptions();
 		Options.CompilerEnvironment = Service->GetCompilerEnvironmentIdentity();
-		auto Request = MakeShaderSessionRequest(Options, FShaderVariantKey{.Value = {17, 29}},
-			Service->GetBuildVersion() ^ (uint64{1} << 63), {}, std::nullopt,
-			[]() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> {
-				return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
-			});
+		auto Request = MakeEmptySessionRequest(Options, FShaderVariantKey{.Value = {17, 29}}, Service->GetBuildVersion() ^ (uint64{1} << 63));
 		ASSERT_TRUE(Request);
 
 		Service->Submit(*Request, AdmittedOwner, [&](auto Result) { Admitted = std::move(Result); });
@@ -458,14 +463,12 @@ namespace Durin
 	{
 		const FShaderVariantKey Variant{
 			.Value = FXxHash128::FromString(
-				"00112233445566778899aabbccddeeff"),
-			.Hex = "00112233445566778899aabbccddeeff"};
+				"00112233445566778899aabbccddeeff")};
 		FShaderCompileOptions Options = MakeOptions();
 		Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
 		auto Key = [&](const FShaderCompileOptions& RequestOptions, uint64 BuilderVersion = 0x123456789abcdef0ull,
 			uint32 FunctionVersion = ShaderCompileBuildFunctionVersion) -> DerivedData::FCacheKey {
-			auto Request = MakeShaderSessionRequest(RequestOptions, Variant, BuilderVersion, {}, std::nullopt,
-				[]() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> { return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{}); });
+			auto Request = MakeEmptySessionRequest(RequestOptions, Variant, BuilderVersion);
 			if (!Request) return {};
 			DerivedData::FRequestOwner Owner; DerivedData::FBuildInputMetaResolvedParams Metadata;
 			Request->Resolver->ResolveInputMeta(Request->Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
@@ -516,13 +519,13 @@ namespace Durin
 		FShaderVariantKey FirstKey;
 		FShaderVariantKey SecondKey;
 		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", First, Macros, "compiler", VulkanShaderTarget, FirstKey);
+			"/Engine/Test", First.SourceTreeSignature, Macros, "compiler", VulkanShaderTarget, FirstKey);
 		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", Second, Macros, "compiler", VulkanShaderTarget, SecondKey);
+			"/Engine/Test", Second.SourceTreeSignature, Macros, "compiler", VulkanShaderTarget, SecondKey);
 		EXPECT_EQ(FirstKey.Value, SecondKey.Value);
 		FShaderVariantKey MetalKey;
 		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", First, Macros, "compiler", MetalShaderTarget, MetalKey);
+			"/Engine/Test", First.SourceTreeSignature, Macros, "compiler", MetalShaderTarget, MetalKey);
 		EXPECT_NE(FirstKey.Value, MetalKey.Value);
 		FShaderDependencyKey VulkanDependency;
 		FShaderDependencyKey MetalDependency;
@@ -553,11 +556,10 @@ namespace Durin
 		ShaderCompileUtilities::BuildDependencyKey(
 			"/ShaderDerivedDataTests/Test", {}, "compiler", VulkanShaderTarget, Key);
 		FShaderDependencyManifestStore Store;
-		ASSERT_TRUE(Store.Save(
-			"/ShaderDerivedDataTests/Test", Key, MetaData));
+		const auto Path = FShaderDependencyManifestStore::MakePath("/ShaderDerivedDataTests/Test", Key);
+		ASSERT_TRUE(Store.Save(Path, MetaData));
 		FShaderMetaData Loaded;
-		ASSERT_TRUE(Store.Load(
-			"/ShaderDerivedDataTests/Test", Key, Loaded));
+		ASSERT_TRUE(Store.Load(Path, Loaded));
 		FFileFingerprintCache Warm;
 		const ShaderCompileUtilities::FMetaDataReuseResult ReuseResult =
 			ShaderCompileUtilities::TryReuseMetaData(Loaded, Warm);

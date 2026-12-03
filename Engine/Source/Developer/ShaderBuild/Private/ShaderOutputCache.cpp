@@ -2,7 +2,7 @@
 
 namespace Durin
 {
-	auto FShaderOutputCache::Find(const std::string& Key, uint64 MaximumOutputBytes) -> std::optional<FShaderCompilerOutput>
+	auto FShaderOutputCache::Find(FXxHash128 Key, uint64 MaximumOutputBytes) -> std::optional<FShaderCompilerOutput>
 	{
 		std::lock_guard Lock(Mutex);
 		const auto Found = Entries.find(Key);
@@ -15,9 +15,9 @@ namespace Durin
 	auto FShaderOutputCache::Count() const -> size_t
 	{ std::lock_guard Lock(Mutex); return Entries.size(); }
 
-	auto FShaderOutputCache::Store(std::string Key, const FShaderCompilerOutput& Output, const DerivedData::FBuildOutput& Product) -> void
+	auto FShaderOutputCache::Store(FXxHash128 Key, const FShaderCompilerOutput& Output, const DerivedData::FBuildOutput& Product) -> void
 	{
-		uint64 Bytes = sizeof(FEntry) + 2 * Key.capacity() + Output.CompiledShaders.capacity() * sizeof(FShaderCode);
+		uint64 Bytes = sizeof(FEntry) + 2 * sizeof(Key) + Output.CompiledShaders.capacity() * sizeof(FShaderCode);
 		Bytes += Output.Errors.capacity() * sizeof(FShaderCompilerError);
 		for (const auto& Error : Output.Errors) Bytes += Error.ErrorVirtualFilePath.capacity() + Error.ErrorLineString.capacity()
 			+ Error.StrippedErrorMessage.capacity() + Error.HighlightedLine.capacity() + Error.HighlightedLineMarker.capacity();
@@ -49,7 +49,7 @@ namespace Durin
 		}
 		else
 		{
-			Recency.push_front(std::move(Key));
+			Recency.push_front(Key);
 			Entries.emplace(Recency.front(), FEntry{Output, Product, Recency.begin(), Bytes});
 			BytesRetained += Bytes;
 		}
