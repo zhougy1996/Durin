@@ -17,7 +17,7 @@ namespace Durin
 	auto FShaderParameterBindings::Reset() -> void
 	{
 		Resources.clear();
-		// Copies can share immutable joins, but rebinding one copy must detach.
+		// Copies can share immutable binding maps, but rebinding one copy must detach.
 		if (!RDGLayoutCache || RDGLayoutCache.use_count() != 1) RDGLayoutCache = std::make_shared<FRDGLayoutCache>();
 		else RDGLayoutCache->Layouts.clear();
 	}
@@ -29,9 +29,9 @@ namespace Durin
 		if (const auto Found = RDGLayoutCache->Layouts.find(Layout.Identity); Found != RDGLayoutCache->Layouts.end())
 			return Found->second;
 		std::erase_if(RDGLayoutCache->Layouts, [](const auto& Entry) { return Entry.first.expired(); });
-		auto Join = std::make_shared<std::vector<uint32>>();
-		Join->reserve(Resources.size());
-		std::expected<std::shared_ptr<const std::vector<uint32>>, std::string> Result = Join;
+		auto BindingToLeafIndices = std::make_shared<std::vector<uint32>>();
+		BindingToLeafIndices->reserve(Resources.size());
+		std::expected<std::shared_ptr<const std::vector<uint32>>, std::string> Result = BindingToLeafIndices;
 		for (const auto& Binding : Resources)
 		{
 			const auto Found = std::lower_bound(Layout.ShaderBindings.begin(), Layout.ShaderBindings.end(), Binding.Name,
@@ -43,7 +43,7 @@ namespace Durin
 					Result = std::unexpected(std::format("binding '{}' is declared as a graph resource but has no composed graph member", Binding.Name));
 					break;
 				}
-				Join->push_back(UINT32_MAX);
+				BindingToLeafIndices->push_back(UINT32_MAX);
 				continue;
 			}
 			const auto& Leaf = Layout.Leaves[Found->LeafIndex];
@@ -53,7 +53,7 @@ namespace Durin
 					Leaf.Path, Binding.Name, Leaf.Metadata->ShaderBindingType != Binding.Type ? "type" : "array extent"));
 				break;
 			}
-			Join->push_back(Found->LeafIndex);
+			BindingToLeafIndices->push_back(Found->LeafIndex);
 		}
 		RDGLayoutCache->Layouts.emplace(Layout.Identity, Result);
 		return Result;

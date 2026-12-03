@@ -1,15 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PipelineStateCache.h"
 #include "RDG/RDGDefinitions.h"
+#include "Renderers/ScreenPassTypes.h"
 #include "Renderers/SceneTextures.h"
-#include "Shader/GlobalShader.h"
 
 namespace Durin
 {
 	class FFullscreenGeometryResources;
-	class FPostProcessVertexShader;
 	struct FSceneColorGraphOutput;
 	struct FSceneView;
 	struct FPreparedStaticMeshView;
@@ -19,21 +17,8 @@ namespace Durin
 	class FWaterSnapshotFragmentShader;
 	class FWaterReflectionFragmentShader;
 
-	struct FPreparedWaterSnapshot
-	{
-		TShaderMapRef<FPostProcessVertexShader> VertexShader;
-		TShaderMapRef<FWaterSnapshotFragmentShader> FragmentShader;
-		FVertexDeclarationRHIRef VertexDeclaration;
-		FGraphicsPipelineStateInitializer Pipeline;
-	};
-
-	struct FPreparedWaterReflection
-	{
-		TShaderMapRef<FPostProcessVertexShader> VertexShader;
-		TShaderMapRef<FWaterReflectionFragmentShader> FragmentShader;
-		FVertexDeclarationRHIRef VertexDeclaration;
-		FGraphicsPipelineStateInitializer Pipeline;
-	};
+	using FPreparedWaterSnapshot = RendererPrivate::TPreparedFullscreenPass<FWaterSnapshotFragmentShader>;
+	using FPreparedWaterReflection = RendererPrivate::TPreparedFullscreenPass<FWaterReflectionFragmentShader>;
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "PipelineStateCache.h"
 #include "RDG/RDGDefinitions.h"
+#include "Renderers/ScreenPassTypes.h"
 
 #include "Shader/GlobalShader.h"
 #include "RHIResources.h"
@@ -28,8 +29,7 @@ namespace Durin
 	class FBloomFragmentShader;
 	struct FPreparedBloom
 	{
-		TShaderMapRef<FBloomFragmentShader> FragmentShader;
-		FGraphicsPipelineStateInitializer PipelineInitializer;
+		RendererPrivate::TPreparedFullscreenPass<FBloomFragmentShader> Pass;
 		FSamplerRHIRef Sampler;
 	};
 
@@ -107,7 +107,7 @@ namespace Durin
 			const FPreparedPostProcess& Draw, const FClearValueBinding& ClearColor,
 			bool bPresentOutput, const FSceneView& View, FRHITexture* Bloom) -> void;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
-			const FPreparedPostProcessMaterial& Prepared, const FSceneView& View, FRHITexture* Input0,
+			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View, FRHITexture* Input0,
 			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 

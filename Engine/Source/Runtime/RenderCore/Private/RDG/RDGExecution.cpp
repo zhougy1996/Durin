@@ -26,7 +26,7 @@ namespace Durin::RDGPrivate
 			const FRDGBarrierBatch& Batch, std::span<const FGraphResourceBacking> Backings,
 			FPreparedTransitions& Scratch) -> FPreparedBarrierBatch;
 		auto RecordBarrierBatch(FRHICommandListBase& CommandList,
-			const FPreparedBarrierBatch& Batch, const FPreparedTransitions& Prepared) -> void;
+			const FPreparedBarrierBatch& Batch, const FPreparedTransitions& Transitions) -> void;
 		auto TextureBackingIsCompatible(const FRHITextureDesc& Actual,
 			const FRHITextureDesc& Required) -> bool;
 		auto BufferBackingIsCompatible(const FRHIBufferDesc& Actual,
@@ -56,7 +56,7 @@ namespace Durin::RDGPrivate
 		}
 
 		auto RecordBarrierBatch(FRHICommandListBase& CommandList,
-			const FPreparedBarrierBatch& Batch, const FPreparedTransitions& Prepared) -> void
+			const FPreparedBarrierBatch& Batch, const FPreparedTransitions& Transitions) -> void
 		{
 			auto Record = [](size_t First, size_t Count, const auto& Transferred, auto&& Emit) {
 				const size_t End = First + Count;
@@ -68,10 +68,10 @@ namespace Durin::RDGPrivate
 					if (First != Begin) Emit(Begin, First - Begin);
 				}
 			};
-			Record(Batch.FirstBuffer, Batch.NumBuffers, Prepared.LoweredBuffers,
-				[&](size_t First, size_t Count) { CommandList.TransitionBuffers(std::span{Prepared.Buffers}.subspan(First, Count)); });
-			Record(Batch.FirstTexture, Batch.NumTextures, Prepared.LoweredTextures,
-				[&](size_t First, size_t Count) { CommandList.TransitionTextures(std::span{Prepared.Textures}.subspan(First, Count)); });
+			Record(Batch.FirstBuffer, Batch.NumBuffers, Transitions.LoweredBuffers,
+				[&](size_t First, size_t Count) { CommandList.TransitionBuffers(std::span{Transitions.Buffers}.subspan(First, Count)); });
+			Record(Batch.FirstTexture, Batch.NumTextures, Transitions.LoweredTextures,
+				[&](size_t First, size_t Count) { CommandList.TransitionTextures(std::span{Transitions.Textures}.subspan(First, Count)); });
 		}
 
 		auto TextureBackingIsCompatible(const FRHITextureDesc& Actual,
@@ -455,60 +455,62 @@ namespace Durin
 	auto FRDGBuilder::RecordPasses(FRHICommandListImmediate& CommandList,
 		const FExecutionContext& Context) -> FRDGPreparationResult
 	{
-		auto RecordOwned = [this](uint32 Index) {
-			FRHICommandList Recorded;
-			const auto& Pass = Compiled->Passes[Index];
-			const auto& Runtime = Compiled->RuntimePasses[Index];
-			const FRDGPassResources Resources(*this, Index);
+		auto RecordOwnedPassCommands = [this](uint32 PassIndex) {
+			FRHICommandList PassCommands;
+			const auto& Pass = Compiled->Passes[PassIndex];
+			const auto& Runtime = Compiled->RuntimePasses[PassIndex];
+			const FRDGPassResources Resources(*this, PassIndex);
 			const FRDGParameterResolver Resolver(Resources, Runtime.ParameterLayout,
 				Runtime.OptionalAliases, Runtime.Parameters, Pass.Name, Pass.Type);
-			(*Runtime.RecordingExecute)(Recorded, Resolver);
-			Recorded.FinishRecording();
-			return Recorded;
+			(*Runtime.RecordingExecute)(PassCommands, Resolver);
+			PassCommands.FinishRecording();
+			return PassCommands;
 		};
 		struct FPendingRecordings
 		{
-			std::vector<Tasks::TTask<std::optional<FRHICommandList>>> Work;
-			size_t Next = 0;
+			std::vector<Tasks::TTask<std::optional<FRHICommandList>>> RecordTasks;
+			size_t NextTaskIndex = 0;
 			~FPendingRecordings()
 			{
-				for (auto& Task : Work) if (Task.IsValid()) require(Task.Wait());
+				for (auto& Task : RecordTasks) if (Task.IsValid()) require(Task.Wait());
 			}
-		} Pending;
+		} PendingRecordings;
 		struct FCloseRaster final
 		{
 			FRHICommandListImmediate& Commands;
 			bool bOpen = false;
 			~FCloseRaster() { if (bOpen) Commands.EndRenderPass(); }
 		};
-		auto PrepareRecordingWave = [&](uint32 First) -> std::optional<FRHICommandList> {
-			if (Pending.Next == Pending.Work.size())
+		auto TakeRecordedPassCommands = [&](uint32 FirstPassIndex) -> std::optional<FRHICommandList> {
+			if (PendingRecordings.NextTaskIndex == PendingRecordings.RecordTasks.size())
 			{
-				Pending.Work.clear();
-				Pending.Next = 0;
-				auto Eligible = [&](uint32 Index) {
-					const auto& Runtime = Compiled->RuntimePasses[Index];
+				PendingRecordings.RecordTasks.clear();
+				PendingRecordings.NextTaskIndex = 0;
+				auto CanRecordInParallel = [&](uint32 PassIndex) {
+					const auto& Runtime = Compiled->RuntimePasses[PassIndex];
 					return Runtime.RecordingPolicy == ERDGRecordingPolicy::Parallel
 						&& Runtime.RecordingExecute && *Runtime.RecordingExecute;
 				};
-				uint32 End = First + 1;
-				if (IsTaskSchedulerRunning() && Eligible(First))
-					while (End < Compiled->Passes.size() && End - First < 8
-						&& Eligible(End) && Compiled->RuntimePasses[End].PrerequisiteEnd <= First) ++End;
-				if (End == First + 1) return RecordOwned(First);
+				uint32 EndPassIndex = FirstPassIndex + 1;
+				if (IsTaskSchedulerRunning() && CanRecordInParallel(FirstPassIndex))
+					while (EndPassIndex < Compiled->Passes.size() && EndPassIndex - FirstPassIndex < 8
+						&& CanRecordInParallel(EndPassIndex)
+						&& Compiled->RuntimePasses[EndPassIndex].PrerequisiteEnd <= FirstPassIndex) ++EndPassIndex;
+				if (EndPassIndex == FirstPassIndex + 1) return RecordOwnedPassCommands(FirstPassIndex);
 
 				// Allocate handle storage before launching work that borrows this graph.
-				Pending.Work.reserve(End - First);
-				for (uint32 Index = First; Index < End; ++Index)
-					Pending.Work.push_back(Tasks::LaunchTask("RDG.RecordPass", [RecordOwned, Index]() -> std::optional<FRHICommandList> {
-						try { return RecordOwned(Index); }
-						catch (...) { return std::nullopt; }
-					}));
+				PendingRecordings.RecordTasks.reserve(EndPassIndex - FirstPassIndex);
+				for (uint32 PassIndex = FirstPassIndex; PassIndex < EndPassIndex; ++PassIndex)
+					PendingRecordings.RecordTasks.push_back(Tasks::LaunchTask("RDG.RecordPass",
+						[RecordOwnedPassCommands, PassIndex]() -> std::optional<FRHICommandList> {
+							try { return RecordOwnedPassCommands(PassIndex); }
+							catch (...) { return std::nullopt; }
+						}));
 			}
 			// Consume in pass order; later recorders may still be using the graph.
-			Pending.Work[Pending.Next].Wait();
+			PendingRecordings.RecordTasks[PendingRecordings.NextTaskIndex].Wait();
 
-			auto Task = std::move(Pending.Work[Pending.Next++]);
+			auto Task = std::move(PendingRecordings.RecordTasks[PendingRecordings.NextTaskIndex++]);
 			return std::move(Task.GetResult());
 		};
 		FRHIGPUSyncPointRef InitialSignal;
@@ -628,17 +630,17 @@ namespace Durin
 						Pass.Name, Pass.Type);
 					if (Runtime.RecordingExecute && *Runtime.RecordingExecute)
 					{
-						auto Recorded = PrepareRecordingWave(Index);
-						if (!Recorded)
+						auto PassCommands = TakeRecordedPassCommands(Index);
+						if (!PassCommands)
 							return std::unexpected(FRDGPreparationError{ERDGStateError::RecordingIncomplete});
-						Compiled->Passes[Index].RecordedDraws = Recorded->GetNumRecordedDrawCommands();
-						CommandList.QueueCommandList(std::move(*Recorded));
+						Compiled->Passes[Index].RecordedDraws = PassCommands->GetNumRecordedDrawCommands();
+						CommandList.QueueCommandList(std::move(*PassCommands));
 					}
 					else
 					{
-						const auto Before = CommandList.GetNumRecordedDrawCommands();
+						const auto DrawCountBeforePass = CommandList.GetNumRecordedDrawCommands();
 						(*Runtime.ParameterizedExecute)(CommandList, Resolver);
-						Compiled->Passes[Index].RecordedDraws = CommandList.GetNumRecordedDrawCommands() - Before;
+						Compiled->Passes[Index].RecordedDraws = CommandList.GetNumRecordedDrawCommands() - DrawCountBeforePass;
 					}
 				}
 				if (Pass.bRasterEnd)

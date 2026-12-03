@@ -709,6 +709,42 @@ namespace Durin
 		FShaderMapBase* ShaderMap = nullptr;
 	};
 
+	namespace RDGPrivate
+	{
+		RENDERCORE_API auto ClearUnusedGraphResourcesImpl(void* Parameters,
+			const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders,
+			std::span<const std::string_view> PreserveBindings) -> void;
+	}
+
+	// Call before AddPass with the actual shader instances the pass may submit.
+	// Pass-only fields are preserved. List any shader bindings also used directly by the pass.
+	template<CRDGParameters ParameterStruct>
+	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+		std::span<const FShader* const> Shaders,
+		std::span<const std::string_view> PreserveBindings = {}) -> void
+	{
+		if (const auto* Layout = GetRDGParameterLayout<ParameterStruct>(); Layout)
+			RDGPrivate::ClearUnusedGraphResourcesImpl(std::addressof(Parameters.Get()), *Layout, Shaders, PreserveBindings);
+	}
+
+	template<CRDGParameters ParameterStruct>
+	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+		std::initializer_list<const FShader*> Shaders,
+		std::initializer_list<std::string_view> PreserveBindings = {}) -> void
+	{
+		ClearUnusedGraphResources(Parameters,
+			std::span<const FShader* const>(Shaders.begin(), Shaders.size()),
+			std::span<const std::string_view>(PreserveBindings.begin(), PreserveBindings.size()));
+	}
+
+	template<CRDGParameters ParameterStruct, typename ShaderType>
+	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+		const TShaderRef<ShaderType>& Shader,
+		std::initializer_list<std::string_view> PreserveBindings = {}) -> void
+	{
+		ClearUnusedGraphResources(Parameters, {Shader.GetShader()}, PreserveBindings);
+	}
+
 	template<typename ShaderType>
 	auto SetShaderParameters(FRHICommandListBase& RHICmdList, const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters) -> void
 	{

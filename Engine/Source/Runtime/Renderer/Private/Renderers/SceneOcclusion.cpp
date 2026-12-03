@@ -283,11 +283,8 @@ namespace Durin
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		Reduce->DepthTiles = {Buffer, 0, Bytes};
-		Graph.AddPass("Scene.Occlusion.Reduce", ERDGPassType::Compute, std::move(Reduce),
-			[Shader, Init, Pipeline, X, Y](FRHICommandListImmediate& Commands,
-				const FHZBReduceDepthCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
-				RendererPrivate::DispatchComputeShader(Commands, Init, Shader, Params, Resolver, {X, Y, 1});
-			});
+		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.Reduce", std::move(Reduce),
+			Shader, Pipeline, {X, Y, 1});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto Results = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ResultBytes, sizeof(uint32),
@@ -296,11 +293,8 @@ namespace Durin
 		Test->TestDepthTiles = {Buffer, 0, Bytes};
 		Test->TestBounds = {Bounds, 0, BoundsBytes};
 		Test->Occluded = {Results, 0, ResultBytes};
-		Graph.AddPass("Scene.Occlusion.TestBounds", ERDGPassType::Compute, std::move(Test),
-			[TestShader, TestInit, TestPipeline, Count](FRHICommandListImmediate& Commands,
-				const FHZBTestBoundsCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
-				RendererPrivate::DispatchComputeShader(Commands, TestInit, TestShader, Params, Resolver, {Count, 1, 1});
-			});
+		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", std::move(Test),
+			TestShader, TestPipeline, {Count, 1, 1});
 		using P = RendererPrivate::TMeshDrawCommandReadbackParameters<FGBufferPassResult>;
 		auto Copy = Graph.AllocParameters<P>();
 		Copy->Arguments = {Results, 0, ResultBytes}; Copy->Completion = {GBuffer.Completion};

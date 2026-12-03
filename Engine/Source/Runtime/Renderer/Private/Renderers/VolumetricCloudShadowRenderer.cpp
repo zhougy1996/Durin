@@ -423,8 +423,8 @@ namespace Durin
 						if (bDraw)
 						{
 							const auto& Draw = *State->FragmentResources;
-							RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Rect, Draw.PipelineInitializer,
-								[&](const FSceneViewRect&) { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); });
+							RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw.PipelineInitializer,
+								[&] { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); });
 							Result.Visibility = Output.Texture;
 							Result.Route = ERoute::Fragment;
 						}

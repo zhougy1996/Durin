@@ -2,6 +2,8 @@
 #include "RDGCompileTestSupport.h"
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
+#include "RDG/RDGShaderPass.h"
 
 #include "RHICommandList.h"
 #include "RHIContext.h"
@@ -920,6 +922,32 @@ namespace Durin
 						FComposedTextureArrayParameters>(
 							"FComposedTextureArrayParameters", Members);
 				return &Metadata;
+			}
+		};
+
+		template<typename Owner, typename Member>
+		auto MakeGraphSampledTextureMetadata(const char* Name, uint32 Offset)
+			-> FRDGParameterMemberMetadata
+		{
+			return WithRDGShaderBinding(MakeRDGTextureReadMetadata<Owner, Member>(Name, Offset),
+				ERHIBindingType::Texture);
+		}
+
+		BEGIN_RDG_PARAMETERS(FPrunedPassParameters)
+			RDG_PARAMETER_FIELD(Nested, (FComposedTextureArrayParameters), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(FirstInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
+			RDG_PARAMETER_FIELD(SecondInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
+			RDG_PARAMETER_FIELD(PassInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
+			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferParameter), MakeRDGIndirectArgumentMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FPrunedPassParameters)
+
+		struct FPruningTestShader final : FShader
+		{
+			explicit FPruningTestShader(std::span<const FShaderParameterBinding> Resources)
+				: FShader(nullptr, nullptr, {})
+			{
+				Bindings = MakeTestShaderBindings(Resources);
 			}
 		};
 
@@ -2657,6 +2685,89 @@ namespace Durin
 
 		EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList())),
 			"array extent does not match");
+	}
+
+	TEST_F(FRDGTests, FullscreenPassClearsUnusedResourcesAcrossPermutationsAndPreservesPassUses)
+	{
+		FRDGBuilder Builder;
+		Builder.EnablePassCulling();
+		const auto Unused = CreateTestTexture(Builder, "Unused", MakeGraphTexture("Unused"));
+		const auto Producer = FRDGBuilderTestAccessor::AddPass(Builder, "UnusedProducer", ERDGPassType::Graphics);
+		FRDGBuilderTestAccessor::UseColorAttachment(Builder, Producer, Unused, WholeColor(),
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store);
+		const auto Input = Builder.RegisterExternalTexture(MakeGraphTexture("Used"), "Used",
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		const auto ArgumentBacking = MakeRefCount<FRHIBuffer>(
+			FRHIBufferCreateDesc::Create("IndirectArguments", 64, 4, EBufferUsageFlags::DrawIndirect));
+		const auto Arguments = Builder.RegisterExternalBuffer(ArgumentBacking, "IndirectArguments",
+			ERHIAccess::IndirectArgumentRead, ERHIAccess::IndirectArgumentRead);
+
+		auto Parameters = Builder.AllocParameters<FPrunedPassParameters>();
+		Parameters->Nested.Textures.fill({Unused, WholeColor()});
+		Parameters->FirstInput = {Input, WholeColor()};
+		Parameters->SecondInput = {Input, WholeColor()};
+		Parameters->PassInput = {Input, WholeColor()};
+		Parameters->Arguments = {Arguments, 0, 64};
+		const std::array FirstResources{FShaderParameterBinding{
+			.Name = "FirstInput", .Type = ERHIBindingType::Texture, .ArraySize = 1, .bGraphResource = true}};
+		const std::array SecondResources{FShaderParameterBinding{
+			.Name = "SecondInput", .Type = ERHIBindingType::Texture, .ArraySize = 1, .bGraphResource = true}};
+		const FPruningTestShader First(FirstResources), Second(SecondResources);
+
+		ClearUnusedGraphResources(Parameters, {&First, nullptr});
+		ASSERT_EQ(Parameters->Nested.Textures[0].Texture, Unused);
+		ASSERT_EQ(Parameters->SecondInput.Texture, Input);
+
+		bool bExecuted = false;
+		const auto Consumer = AddFullscreenPass(Builder, "Consume", std::move(Parameters),
+			{&First, &Second},
+			[&](FRHICommandListImmediate&, const FPrunedPassParameters& Frozen, const FRDGParameterResolver&) {
+				for (const auto& Element : Frozen.Nested.Textures)
+					EXPECT_FALSE(Element.Texture);
+				EXPECT_EQ(Frozen.FirstInput.Texture, Input);
+				EXPECT_EQ(Frozen.SecondInput.Texture, Input);
+				EXPECT_EQ(Frozen.PassInput.Texture, Input);
+				EXPECT_EQ(Frozen.Arguments.Buffer, Arguments);
+				bExecuted = true;
+			}, {"PassInput"}, std::nullopt);
+		Builder.MarkPassRoot(Consumer);
+		const auto Result = Builder.Execute(GetCommandList());
+		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+		EXPECT_TRUE(bExecuted);
+		ASSERT_EQ(Builder.GetCullingDecisions().size(), 2u);
+		EXPECT_TRUE(Builder.GetCullingDecisions()[0].bCulled);
+		EXPECT_FALSE(Builder.GetCullingDecisions()[1].bCulled);
+	}
+
+	TEST_F(FRDGTests, ComputePassClearsUnboundResourceBeforeRegistration)
+	{
+		FRDGBuilder Builder;
+		const auto Backing = MakeRefCount<FRHIBuffer>(
+			FRHIBufferCreateDesc::Create("ComputeInput", 64, 4, EBufferUsageFlags::StructuredBuffer));
+		const auto Input = Builder.RegisterExternalBuffer(Backing, "ComputeInput",
+			ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderRead);
+		const auto Unused = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)},
+			"UnusedComputeOutput");
+
+		auto Parameters = Builder.AllocParameters<FComposedComputeBufferParameters>();
+		Parameters->InputBuffer = {Input, 0, 64};
+		Parameters->OutputBuffer = {Unused, 0, 64};
+		const std::array Resources{FShaderParameterBinding{
+			.Name = "InputBuffer", .Type = ERHIBindingType::StorageBuffer, .ArraySize = 1, .bGraphResource = true}};
+		const FPruningTestShader Shader(Resources);
+
+		bool bExecuted = false;
+		const auto Pass = AddComputePass(Builder, "Compute", std::move(Parameters), {&Shader},
+			[&](FRHICommandListImmediate&, const FComposedComputeBufferParameters& Frozen,
+				const FRDGParameterResolver&) {
+				EXPECT_EQ(Frozen.InputBuffer.Buffer, Input);
+				EXPECT_FALSE(Frozen.OutputBuffer.Buffer);
+				bExecuted = true;
+			});
+		Builder.MarkPassRoot(Pass);
+		const auto Result = Builder.Execute(GetCommandList());
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		EXPECT_TRUE(bExecuted);
 	}
 
 	TEST_F(FRDGTests,

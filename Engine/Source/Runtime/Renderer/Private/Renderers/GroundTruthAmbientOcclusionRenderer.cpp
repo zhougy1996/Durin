@@ -9,6 +9,7 @@
 #include "Math/Operations.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameterStruct.h"
+#include "RDG/RDGShaderPass.h"
 
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
@@ -457,7 +458,8 @@ namespace Durin
 				&& MakeGTAOPipeline(Vertex, Pixel, Renderer.FullscreenGeometry.GetVertexDeclaration_RenderThread(),
 					Renderer.Rasterizer, Pipeline);
 
-			(void)Graph.AddPass(Name, ERDGPassType::Graphics, std::move(Parameters),
+			(void)AddFullscreenPass(Graph, Name, std::move(Parameters),
+				{bDrawReady ? Vertex.GetShader() : nullptr, Pixel.GetShader()},
 				[&Geometry = Renderer.FullscreenGeometry, Timing, Pixel, Pipeline,
 				 Stage, Rect, Clear, bHalf, bHasGBuffer, bDrawReady](
 					FRHICommandListImmediate& PassCommands, const FParameters& P, const FRDGParameterResolver& R) {
@@ -485,8 +487,7 @@ namespace Durin
 					if (bDraw)
 					{
 						RendererPrivate::DrawScreenPass(PassCommands, Geometry, {Rect.X, Rect.Y, Rect.Width, Rect.Height},
-							{Rect.X, Rect.Y, Rect.Width, Rect.Height}, Pipeline,
-							[&](const FSceneViewRect&) { SetShaderParameters(PassCommands, Pixel, P, R); });
+							Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, P, R); });
 					}
 					PassCommands.EndRenderPass();
 
@@ -497,7 +498,7 @@ namespace Durin
 							if (const auto Capture = GetGroundTruthAmbientOcclusionCaptureSink())
 								Capture(PassCommands, Target.Texture, false);
 					}
-				});
+				}, {}, std::nullopt);
 			return Completion;
 		};
 

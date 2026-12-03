@@ -97,15 +97,15 @@ namespace Durin
 					Pass->Completion = {.Value = Value};
 					Pass->Resources.DirectionalShadowOutput = {
 						.Texture = Inputs.Shadow, .Range = {ERHITextureAspect::Depth, 0, 1, Cascade, 1}};
-					const auto* Prepared = &ShadowRecord->StaticMeshes[Cascade];
-					const FResolvedStaticMeshView* Bindings = &Resolved->DirectionalShadow->StaticMeshes[Cascade];
+					const auto* PreparedMeshes = &ShadowRecord->StaticMeshes[Cascade];
+					const FResolvedStaticMeshView* ResolvedMeshes = &Resolved->DirectionalShadow->StaticMeshes[Cascade];
 					(void)Graph.AddRecordingPass(std::format("Scene.DirectionalShadow.Cascade{}", Cascade),
 						ERDGPassType::Graphics, std::move(Pass),
-						[Recording = *Recordings[Cascade], Prepared, Bindings](FRHICommandList& Commands,
+						[Recording = *Recordings[Cascade], PreparedMeshes, ResolvedMeshes](FRHICommandList& Commands,
 							const FDirectionalShadowCascadeParameters& Parameters, const FRDGParameterResolver& Resolver) {
 							check(Resolver.GetDepthStencilAttachment(Parameters.Resources.DirectionalShadowOutput).Texture == Recording.Target);
 							Resolver.WriteValue(Parameters.Completion) = FDirectionalShadowRenderer::RecordCascade(
-								Commands, Recording, *Prepared, *Bindings);
+								Commands, Recording, *PreparedMeshes, *ResolvedMeshes);
 						}, RecordingPolicy);
 				}
 				const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, std::move(Complete),

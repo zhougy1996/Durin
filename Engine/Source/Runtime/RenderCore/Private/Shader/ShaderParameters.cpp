@@ -142,11 +142,11 @@ namespace Durin
 	{
 		checkf(ParameterData != nullptr, "Shader parameter data must not be null");
 
-		size_t ResolvedCount = 0;
+		size_t DescriptorCount = 0;
 		for (const FShaderParameterBinding& Binding : ParameterBindings)
-			ResolvedCount += Binding.ArraySize;
+			DescriptorCount += Binding.ArraySize;
 		std::vector<FRHIShaderParameterResource> ResourceParameters;
-		ResourceParameters.reserve(ResolvedCount);
+		ResourceParameters.reserve(DescriptorCount);
 
 		const std::span ParameterBytes{static_cast<const std::byte*>(ParameterData), ParametersMetadata.StructSize};
 		for (const auto& Binding : ParameterBindings)
@@ -168,6 +168,53 @@ namespace Durin
 		std::span<const FShaderParameterBinding> Bindings, const void* Data) -> void
 	{
 		Commands.SetShaderParameters(Shader, ResolveShaderParameterResources(Metadata, Bindings, Data));
+	}
+
+	auto RDGPrivate::ClearUnusedGraphResourcesImpl(void* Parameters,
+		const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders,
+		std::span<const std::string_view> PreserveBindings) -> void
+	{
+		if (Shaders.empty() || Layout.ShaderBindings.empty()) return;
+
+		std::vector<bool> RetainedLeaves(Layout.Leaves.size());
+		for (const auto* Shader : Shaders)
+		{
+			if (!Shader) return;
+			const auto& Bindings = Shader->GetBindings();
+			if (Bindings.GetResources().empty() && !Shader->GetReflection().ResourceBindings.empty()) return;
+			const auto BindingToLeafIndices = Bindings.GetRDGLayoutBindings(Layout);
+			if (!BindingToLeafIndices) return;
+			for (const uint32 LeafIndex : **BindingToLeafIndices)
+				if (LeafIndex != UINT32_MAX) RetainedLeaves[LeafIndex] = true;
+		}
+
+		for (const auto Name : PreserveBindings)
+		{
+			const auto Binding = std::ranges::find_if(Layout.ShaderBindings,
+				[Name](const FRDGParameterShaderBinding& Candidate) { return Candidate.Name == Name; });
+			if (Binding == Layout.ShaderBindings.end()) return;
+			RetainedLeaves[Binding->LeafIndex] = true;
+		}
+
+		auto* Bytes = static_cast<std::byte*>(Parameters);
+		for (const auto& Binding : Layout.ShaderBindings)
+		{
+			if (RetainedLeaves[Binding.LeafIndex]) continue;
+			const auto& Leaf = Layout.Leaves[Binding.LeafIndex];
+			const auto Clear = [&]<typename Resource>() {
+				std::fill_n(reinterpret_cast<Resource*>(Bytes + Leaf.Offset), Leaf.Metadata->ArraySize, Resource{});
+			};
+			switch (Leaf.Metadata->Kind)
+			{
+			case ERDGParameterMemberKind::Texture: Clear.template operator()<FRDGTextureParameter>(); break;
+			case ERDGParameterMemberKind::TextureSRV: Clear.template operator()<FRDGTextureSRVHandle>(); break;
+			case ERDGParameterMemberKind::TextureUAV: Clear.template operator()<FRDGTextureUAVHandle>(); break;
+			case ERDGParameterMemberKind::TextureAccess: Clear.template operator()<FRDGTextureAccess>(); break;
+			case ERDGParameterMemberKind::Buffer: Clear.template operator()<FRDGBufferParameter>(); break;
+			case ERDGParameterMemberKind::BufferAccess: Clear.template operator()<FRDGBufferAccess>(); break;
+			default: requiref(false, "Invalid graph shader binding '{}'", Binding.Name); break;
+			}
+		}
 	}
 
 	auto SetRDGShaderParametersImpl(
@@ -201,32 +248,32 @@ namespace Durin
 			"Render graph pass '{}' has unavailable composed parameter layout",
 			Resolver.GetPassName());
 
-		const auto Join = ShaderBindings.GetRDGLayoutBindings(*Layout);
-		requiref(Join.has_value(), "Render graph pass '{}' shader '{}': {}", Resolver.GetPassName(), ShaderName,
-			Join ? std::string{} : Join.error());
+		const auto BindingToLeafIndices = ShaderBindings.GetRDGLayoutBindings(*Layout);
+		requiref(BindingToLeafIndices.has_value(), "Render graph pass '{}' shader '{}': {}", Resolver.GetPassName(), ShaderName,
+			BindingToLeafIndices ? std::string{} : BindingToLeafIndices.error());
 		const auto ParameterBindings = ShaderBindings.GetResources();
 
-		size_t ResolvedCount = 0, ExactViewCount = 0;
+		size_t DescriptorCount = 0, TextureViewCount = 0;
 		for (size_t Index = 0; Index < ParameterBindings.size(); ++Index)
 		{
 			const auto& Binding = ParameterBindings[Index];
-			ResolvedCount += Binding.ArraySize;
-			if ((**Join)[Index] != UINT32_MAX && (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage))
-				ExactViewCount += Binding.ArraySize;
+			DescriptorCount += Binding.ArraySize;
+			if ((**BindingToLeafIndices)[Index] != UINT32_MAX && (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage))
+				TextureViewCount += Binding.ArraySize;
 		}
 		std::vector<FRHIShaderParameterResource> Resources;
-		Resources.reserve(ResolvedCount);
+		Resources.reserve(DescriptorCount);
 		// Views must survive resolution until atomic command publication. The existing
 		// immutable RHI batch is a replay owner, not reusable resolution scratch.
-		std::vector<TRefCountPtr<FRHIResource>> ExactViews;
-		ExactViews.reserve(ExactViewCount);
+		std::vector<TRefCountPtr<FRHIResource>> RetainedTextureViews;
+		RetainedTextureViews.reserve(TextureViewCount);
 		const auto* OrdinaryBytes = static_cast<const std::byte*>(
 			OrdinaryParameterData);
 
 		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
 		{
 			const auto& Binding = ParameterBindings[BindingIndex];
-			const uint32 LeafIndex = (**Join)[BindingIndex];
+			const uint32 LeafIndex = (**BindingToLeafIndices)[BindingIndex];
 			if (LeafIndex != UINT32_MAX)
 			{
 				const auto& Leaf = Layout->Leaves[LeafIndex];
@@ -312,7 +359,7 @@ namespace Durin
 							"an exact view for shader '{}' binding '{}'",
 							Resolver.GetPassName(), Leaf.Path, ShaderName, Binding.Name);
 						Parameter.Resource = View.GetReference();
-						ExactViews.emplace_back(View.GetReference());
+						RetainedTextureViews.emplace_back(View.GetReference());
 					}
 					else
 					{

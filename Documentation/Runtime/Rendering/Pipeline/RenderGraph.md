@@ -419,6 +419,32 @@ It never appends a hidden graph use: graph lowering remains authoritative for
 dependencies and transitions, while cached shader reflection remains
 authoritative for set, binding, and descriptor-array coordinates.
 
+For regular renderer passes, use the overloads in `Renderers/ComputePass.h` and
+`Renderers/ScreenPass.h`. The compute overload takes the selected shader, a ready pipeline
+and a group count, then binds the pass parameters and dispatches. The fullscreen
+overload takes the fullscreen geometry, a prepared shader and pipeline object, and
+the output rectangle. The caller uses the source rectangle to prepare sampling
+parameters. The optional `BeforeDraw` callback runs inside the RDG raster pass,
+before binding shader parameters and drawing. Returning `false` skips parameter
+binding and drawing. RDG still applies the attachment load and clear actions.
+
+Use the callback overloads from `RDG/RDGShaderPass.h` for custom recording. Pass the selected
+shader instances for every stage and permutation the callback may submit. All
+these helpers clear unused graph bindings before registration and accept
+`PreserveBindings` for fields also used directly by the callback. Fullscreen passes use
+graph-owned raster boundaries by default. With the callback overload, supply
+`std::nullopt` when the callback manages the native render pass and attachment
+transitions.
+
+For custom registration, call `ClearUnusedGraphResources` before `AddPass` with the retained shader instances for
+every stage and permutation the pass may submit. The helper clears reflected
+graph fields absent from every supplied binding table, including every element
+of an unused array. Fixed-function uses and other pass-only graph fields stay
+declared. For a shader-bound field also accessed directly by the pass, supply
+its shader binding name in `PreserveBindings`. Supply the complete shader set at
+once. An empty set, an unavailable shader, a failed layout join, or an unknown
+preservation name leaves the parameters intact.
+
 During its callback, a pass obtains a non-copyable
 `FRDGShaderParameterScope` scope from the exact submitted object and
 resolver. Composed `SetShaderParameters` resolves only those exact members,

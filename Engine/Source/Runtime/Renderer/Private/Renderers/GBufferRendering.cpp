@@ -68,19 +68,19 @@ namespace Durin
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
 		if (!Inputs.GBuffer) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		// Factory classification belongs to the consuming feature, after final draw admission.
-		auto& Meshes = Inputs.Resolved.Receiver.StaticMeshes;
-		const auto& Prepared = Inputs.Receiver.StaticMeshes;
-		Meshes.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats({RendererPrivate::EMeshPipelinePass::GBuffer});
-		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = Meshes.GBufferPassStats != nullptr;
-		Meshes.GBufferSourceFamilies.assign(Meshes.GBufferPassStats ? Meshes.Draws.size() : 0, 0);
-		Meshes.GBufferSkippedSources = {};
-		for (uint32 Index = 0; Meshes.GBufferPassStats && Index < Prepared.GetNumSections(); ++Index)
+		auto& ResolvedMeshes = Inputs.Resolved.Receiver.StaticMeshes;
+		const auto& PreparedMeshes = Inputs.Receiver.StaticMeshes;
+		ResolvedMeshes.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats({RendererPrivate::EMeshPipelinePass::GBuffer});
+		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = ResolvedMeshes.GBufferPassStats != nullptr;
+		ResolvedMeshes.GBufferSourceFamilies.assign(ResolvedMeshes.GBufferPassStats ? ResolvedMeshes.Draws.size() : 0, 0);
+		ResolvedMeshes.GBufferSkippedSources = {};
+		for (uint32 Index = 0; ResolvedMeshes.GBufferPassStats && Index < PreparedMeshes.GetNumSections(); ++Index)
 		{
-			const auto& Draw = Prepared.GetDraw(Index);
+			const auto& Draw = PreparedMeshes.GetDraw(Index);
 			const uint8 Family = Draw.Command->PipelineKey.VertexDomain == EVertexDeformationDomain::Spline ? 1 : 0;
-			Meshes.GBufferSourceFamilies[Draw.ResolvedIndex] = Family;
-			if (!Meshes.Draws[Draw.ResolvedIndex].Pipelines.contains({RendererPrivate::EMeshPipelinePass::GBuffer}))
-				++Meshes.GBufferSkippedSources[Family];
+			ResolvedMeshes.GBufferSourceFamilies[Draw.ResolvedIndex] = Family;
+			if (!ResolvedMeshes.Draws[Draw.ResolvedIndex].Pipelines.contains({RendererPrivate::EMeshPipelinePass::GBuffer}))
+				++ResolvedMeshes.GBufferSkippedSources[Family];
 		}
 
 		const bool bWantsIsolatedDeferred =

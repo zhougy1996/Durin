@@ -73,8 +73,8 @@ namespace Durin
 					EXPECT_EQ(Update.UploadBytes != 0, ExpectUpload);
 					if (Recover) EXPECT_EQ(Update.BufferRebuilds, 3u);
 					const auto SceneParameters = Scene->GPUScene->GetShaderParameters(Graph);
-					const std::array Buffers{*SceneParameters.GPUScenePrimitiveSceneData,
-						*SceneParameters.GPUSceneInstanceSceneData, *SceneParameters.GPUSceneInstancePayloadData};
+					const std::array Buffers{SceneParameters.GPUScenePrimitiveSceneData,
+						SceneParameters.GPUSceneInstanceSceneData, SceneParameters.GPUSceneInstancePayloadData};
 					std::array<FTextureRHIRef, 3> Readback;
 					for (uint32 Index = 0; Index < Buffers.size(); ++Index)
 					{

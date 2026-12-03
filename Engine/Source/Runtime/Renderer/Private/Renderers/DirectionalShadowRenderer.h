@@ -45,7 +45,7 @@ namespace Durin
 			-> std::optional<FDirectionalShadowCascadeRecording>;
 		RENDERER_API static auto RecordCascade(FRHICommandList& Commands,
 			const FDirectionalShadowCascadeRecording& Recording,
-			const FPreparedStaticMeshView& Prepared, const FResolvedStaticMeshView& Resolved)
+			const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes)
 			-> FStaticMeshRenderObservations;
 		static auto Complete_RenderThread(FRHICommandListImmediate& Commands,
 			FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,

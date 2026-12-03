@@ -1162,10 +1162,10 @@ namespace Durin
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
 					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32}, .Prepared = Prepared});
 				const auto& Texture = bHalf ? Output.Lighting.Resolved : Output.Lighting.Filtered;
-				EXPECT_TRUE(Texture);
-				if (!Texture) return true;
+				EXPECT_TRUE(Texture.Texture);
+				if (!Texture.Texture) return true;
 				FTextureRHIRef Visibility;
-				Graph.QueueTextureExtraction(Texture->Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
+				Graph.QueueTextureExtraction(Texture.Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
 				const auto Execution = Graph.Execute(Commands, &Allocator);
 				EXPECT_TRUE(Execution.has_value()) << (Execution ? "" : ToString(Execution.error()));
 				const auto& Stats = Telemetry.View.AmbientOcclusion;

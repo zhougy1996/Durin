@@ -100,15 +100,6 @@ namespace Durin
 			return PrecacheWaterPipeline(Out.Pipeline);
 		}
 
-		auto DrawWaterSnapshot_RenderThread(FRHICommandListImmediate& Commands, const FSceneView& View,
-			const FFullscreenGeometryResources& Geometry, const FPreparedWaterSnapshot& Draw,
-			const FWaterSnapshotFragmentShader::FParameters& Parameters, const FRDGParameterResolver& Resolver) -> void
-		{
-			DrawScreenPass(Commands, Geometry, View.ViewRect, View.ViewRect, Draw.Pipeline, [&](const FSceneViewRect&) {
-				SetShaderParameters(Commands, Draw.FragmentShader, Parameters, Resolver);
-			});
-		}
-
 		auto PrepareWaterReflection_RenderThread(const FFullscreenGeometryResources& Geometry, FPreparedWaterReflection& Out) -> bool
 		{
 			const auto& Map = GetGlobalShaderMap();
@@ -275,11 +266,10 @@ namespace Durin
 		Snapshot->WaterSnapshotDepth = Graph.CreateSRV(Base.Depth, DepthRange);
 		Snapshot->ColorOutput = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		Snapshot->DepthOutput = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
-		(void)Graph.AddRasterPass("Water.Snapshot", std::move(Snapshot),
-			[&View, &Geometry, &Draw = *Resolved.WaterSnapshot](FRHICommandListImmediate& Commands,
-				const FWaterSnapshotFragmentShader::FParameters& P, const FRDGParameterResolver& R) {
-				if (!R.ReadValue(P.Base).IsSuccess()) return;
-				DrawWaterSnapshot_RenderThread(Commands, View, Geometry, Draw, P, R);
+		(void)AddFullscreenPass(Graph, "Water.Snapshot", std::move(Snapshot),
+			Geometry, *Resolved.WaterSnapshot, View.ViewRect,
+			[](const FWaterSnapshotFragmentShader::FParameters& P, const FRDGParameterResolver& R) {
+				return R.ReadValue(P.Base).IsSuccess();
 			});
 
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
@@ -358,19 +348,15 @@ namespace Durin
 		Reflection->WaterReflectionLighting = Resolved.Lighting.UniformBuffer;
 		Reflection->Color = {Base.Color.Texture, ColorRange};
 		Reflection->Completion = {ReflectionDone};
-		(void)Graph.AddRasterPass("Water.SkyReflection", std::move(Reflection),
-			[&View, &Geometry, &Draw = *Resolved.WaterReflection](FRHICommandListImmediate& PassCommands,
-				const FReflectionParameters& P, const FRDGParameterResolver& R) {
+		(void)AddFullscreenPass(Graph, "Water.SkyReflection", std::move(Reflection),
+			Geometry, *Resolved.WaterReflection, View.ViewRect,
+			[](const FReflectionParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Shading);
-				if (!Result.IsSuccess()) return;
-				if (!P.WaterReflectionView.Buffer)
-				{
-					Result.Result = ERenderViewResult::RendererResourcesUnavailable;
-					return;
-				}
-				DrawScreenPass(PassCommands, Geometry, View.ViewRect, View.ViewRect, Draw.Pipeline,
-					[&](const FSceneViewRect&) { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); });
+				if (!Result.IsSuccess()) return false;
+				if (P.WaterReflectionView.Buffer) return true;
+				Result.Result = ERenderViewResult::RendererResourcesUnavailable;
+				return false;
 			});
 		return {.Completion = ReflectionDone, .Color = Base.Color, .Depth = Base.Depth};
 	}

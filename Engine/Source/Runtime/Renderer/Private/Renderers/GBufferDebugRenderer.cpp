@@ -217,8 +217,8 @@ namespace Durin
 				{
 					if (!P.Params.Buffer || !State->Slot) return;
 					const auto& Draw = *State->Slot;
-					RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Rect, Draw.PipelineInitializer,
-						[&](const FSceneViewRect&) { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); },
+					RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw.PipelineInitializer,
+						[&] { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); },
 						"GBufferDebugPipeline");
 				}
 				Result.Status = EScenePassStatus::Complete;

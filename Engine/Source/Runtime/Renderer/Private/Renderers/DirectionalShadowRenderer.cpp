@@ -154,19 +154,19 @@ namespace Durin
 		bool bComplete = true;
 		for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 		{
-			const auto& Prepared = Shadow.StaticMeshes[Cascade];
-			auto& Resolved = ResolvedShadow.StaticMeshes[Cascade];
+			const auto& PreparedMeshes = Shadow.StaticMeshes[Cascade];
+			auto& ResolvedMeshes = ResolvedShadow.StaticMeshes[Cascade];
 			Timings.Next("CascadeGeometry");
-			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, Prepared, Resolved, &ResourceContext);
-			bComplete &= !Prepared.HasResourceFailure() && bool(Geometry);
-			if (Prepared.bPreparationFailed) bCanRender = false;
+			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes, &ResourceContext);
+			bComplete &= !PreparedMeshes.HasResourceFailure() && bool(Geometry);
+			if (PreparedMeshes.bPreparationFailed) bCanRender = false;
 			if (!bCanRender) continue;
 
 			Timings.Next("CascadeCommands");
 			const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
 			const auto Result = bPrepareOnly
-				? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved)
-				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, Prepared, Resolved);
+				? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes)
+				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes);
 			bComplete &= Result.IsComplete();
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
@@ -187,7 +187,7 @@ namespace Durin
 
 	auto FDirectionalShadowRenderer::RecordCascade(FRHICommandList& Commands,
 		const FDirectionalShadowCascadeRecording& Recording,
-		const FPreparedStaticMeshView& Prepared, const FResolvedStaticMeshView& Resolved)
+		const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes)
 		-> FStaticMeshRenderObservations
 	{
 		check(!Commands.IsInsideRenderPass());
@@ -202,7 +202,7 @@ namespace Durin
 		const float Resolution = static_cast<float>(Recording.Target->GetSizeX());
 		Commands.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
 		Commands.SetScissor(0.0f, 0.0f, Resolution, Resolution);
-		auto Counts = FStaticMeshRenderer::RecordShadow(Commands, Prepared, Resolved);
+		auto Counts = FStaticMeshRenderer::RecordShadow(Commands, PreparedMeshes, ResolvedMeshes);
 		Commands.EndRenderPass();
 		return Counts;
 	}
