@@ -8,14 +8,20 @@ namespace Durin
 {
     class DEditorEngine;
     class DLevel;
-    enum class EEditorScriptEditPolicy : uint8 { DocumentManaged, NonDocumentReadOnly, NonDocumentReadWrite };
+    // Selects access when the current level has no registered target policy.
+    enum class EEditorScriptEditPolicy : uint8
+    {
+        RequireRegisteredPolicy,
+        ReadOnlyWithoutRegisteredPolicy,
+        WritableWithoutRegisteredPolicy,
+    };
     enum class EEditorScriptTargetAccess : uint8 { Writable, ReadOnly, Unavailable };
     struct FEditorScriptCallError { std::string Message; };
     struct FEditorScriptCallContext
     {
         DEditorEngine* Host = nullptr;
         uint64 EndpointId = 0;
-        EEditorScriptEditPolicy EditPolicy = EEditorScriptEditPolicy::DocumentManaged;
+        EEditorScriptEditPolicy EditPolicy = EEditorScriptEditPolicy::RequireRegisteredPolicy;
         FToolCancellationToken Cancellation;
         FToolClientContext Client;
         EToolSource Source = EToolSource::External;

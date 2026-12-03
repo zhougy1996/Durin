@@ -166,12 +166,13 @@ hosts can therefore start Python without activating Actor providers.
 
 DurinEd's FScopedEditorScriptCall supplies synchronous Host/endpoint, source,
 cancellation and edit-policy context without a Python dependency. Nested scopes
-restore their predecessor and keep separate errors. A Host target-policy token
-reports live document editability. LevelEditor registers one alongside its Level
-context; read-only/unavailable or conflicting providers reject writes. Native
-FPythonSessionOptions defaults to DocumentManaged; headless callers must explicitly
-select NonDocumentReadOnly or NonDocumentReadWrite. Python/remote arguments cannot
-change this policy.
+restore their predecessor and keep separate errors. LevelEditor registers a
+target policy that reports access to the current level. A registered read-only
+or unavailable policy rejects writes, as do conflicting registrations.
+`FPythonSessionOptions` defaults to `RequireRegisteredPolicy`. A native headless
+caller can explicitly select `ReadOnlyWithoutRegisteredPolicy` or
+`WritableWithoutRegisteredPolicy` for access when the current level has no
+registered policy. Python and remote arguments cannot change this option.
 
 Object wrappers expose `get_editor_property(name)` for supported `Edit` fields
 unless `ScriptNoExport` excludes them. Names are case-sensitive and preserve native spelling, including boolean prefixes. `list_editor_properties()` lists these readable fields by script name in

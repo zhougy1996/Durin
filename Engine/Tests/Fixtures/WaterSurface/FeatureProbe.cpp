@@ -71,7 +71,7 @@ namespace
 		const auto Started = Runtime.Start();
 		Require(bool(Started), Started ? "" : Started.error());
 		const auto Session = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {},
-			{.EditPolicy = EPythonEditPolicy::NonDocumentReadWrite});
+			{.EditPolicy = EPythonEditPolicy::WritableWithoutRegisteredPolicy});
 		Require(bool(Session), Session ? "" : Session.error());
 		const auto Script = std::filesystem::path(FPaths::EngineContentDir()) / "Scripts/Examples/CreateSingleLayerWaterDemo.py";
 		const auto Job = Runtime.RunFile(*Session, Script);

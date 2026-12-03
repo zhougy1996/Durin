@@ -1129,8 +1129,6 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 		void Apply(DObject*) override { ++Value; }
 		void Revert(DObject*) override { --Value; }
 		auto ToString() const -> std::string override { return "PIE history test"; }
-		void AddReferencedObjects(FReferenceCollector& Collector) override { Collector.AddReferencedObject(Reference); }
-		DObject* Reference = nullptr;
 	private:
 		int& Value;
 	};
@@ -1148,9 +1146,8 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	auto* History = Engine->GetTransactor();
 	History->SetUndoBarrier();
 	const auto First = Tests::RecordTestEdit(*History, std::make_unique<FPlayHistoryChange>(Value));
-	auto Change = std::make_unique<FPlayHistoryChange>(Value);
-	auto* RedoCommand = Change.get();
-	const auto Second = Tests::RecordTestEdit(*History, std::move(Change));
+	TStrongObjectPtr<DObject> RedoTarget(NewObject<DObject>());
+	const auto Second = Tests::RecordTestEdit(*History, *RedoTarget, std::make_unique<FPlayHistoryChange>(Value));
 	ASSERT_TRUE(History->Undo());
 	ASSERT_EQ(Value, 1);
 	FName PreviousPlayPackageName;
@@ -1181,7 +1178,9 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	auto* PlayPackage = Engine->GetPlayWorld()->GetPackage();
 	EXPECT_NE(PlayPackage->GetFName(), PreviousPlayPackageName);
 	const FObjectKey PackageKey(PlayPackage);
-	RedoCommand->Reference = PlayPackage;
+	// The teardown check follows record targets into their current package.
+	ASSERT_TRUE(RedoTarget->Rename({}, Engine->GetPlayWorld(), ERenameFlags::DoNotDirty));
+	ASSERT_TRUE(History->ContainsPieObjects());
 	{
 		TStrongObjectPtr<DTransBuffer> Foreign(NewObject<DTransBuffer>());
 		Tests::FBufferRecording Busy(Foreign.Get(), {.Description = "Unrelated recording"});
@@ -1193,6 +1192,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	Engine->Tick(0.0f, false);
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 	EXPECT_EQ(History->GetCurrentUndoBarrier(), -1);
+	RedoTarget.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(ResolveObjectKey(PackageKey), nullptr);
 }

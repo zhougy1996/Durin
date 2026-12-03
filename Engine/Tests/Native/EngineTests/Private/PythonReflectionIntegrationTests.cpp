@@ -77,7 +77,7 @@ namespace
         { const auto Result = Run(std::move(Source)); EXPECT_EQ(Result.State, EPythonJobState::Succeeded) << Result.Error; }
         auto Save() -> void
         { Pass("builtins.proxy = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)\nbuiltins.cached = builtins.proxy.get_name\nbuiltins.identity = hash(builtins.proxy)"); }
-        auto PrepareScene(EPythonEditPolicy Policy = EPythonEditPolicy::NonDocumentReadWrite, bool WithActor = true) -> void
+        auto PrepareScene(EPythonEditPolicy Policy = EPythonEditPolicy::WritableWithoutRegisteredPolicy, bool WithActor = true) -> void
         {
             static const bool Registered = [] {
                 const auto Root = Testing::GetTestWorkDirectory() / "PythonReflection";
@@ -101,7 +101,7 @@ namespace
             ASSERT_TRUE(Created); Session = *Created;
             ScenePackage->ClearDirty();
         }
-        auto PrepareActorScene(EPythonEditPolicy Policy = EPythonEditPolicy::NonDocumentReadWrite) -> void
+        auto PrepareActorScene(EPythonEditPolicy Policy = EPythonEditPolicy::WritableWithoutRegisteredPolicy) -> void
         {
             PrepareScene(Policy);
             ASSERT_NE(EditLevel->SpawnActor<ACameraActor>("Seed"), nullptr);
@@ -145,7 +145,7 @@ assert 'DExcludedScriptType' not in stubs and 'DExcludedScriptGrandchild' not in
 
     TEST_F(PythonReflectionTests, ExplicitCameraAndEmptyActorTypesSpawnInAnEmptyLevelWithSharedHistory)
     {
-        PrepareScene(EPythonEditPolicy::NonDocumentReadWrite, false);
+        PrepareScene(EPythonEditPolicy::WritableWithoutRegisteredPolicy, false);
         ASSERT_TRUE(EditLevel->GetActors().empty());
         EXPECT_FALSE(ACameraActor::StaticClass()->GetScriptExposure().Has(EScriptExposure::Type));
         ActorPass(R"PY(
@@ -180,7 +180,7 @@ assert 'ACameraActor: _TypeAlias = ' in durin.generate_stubs()
 
     TEST_F(PythonReflectionTests, ActorLabelsAreIndependentTransactionalAndExposeExplicitNameModes)
     {
-        PrepareScene(EPythonEditPolicy::NonDocumentReadWrite, false);
+        PrepareScene(EPythonEditPolicy::WritableWithoutRegisteredPolicy, false);
         ActorPass(R"PY(
 with durin.ScopedEditorTransaction('Label and tags'):
     item = actors.SpawnActor(level, durin.types.Durin.AActor, durin.types.Durin.FTransform(), Name='Internal', Label='Display')
@@ -347,23 +347,23 @@ with durin.ScopedEditorTransaction('Actor batch'):
         ASSERT_TRUE(Host->GetTransactor()->Redo()); EXPECT_EQ(EditLevel->GetActors().size(), 5u);
         ActorPass("assert all(a in actors.GetAllLevelActors(level) for a in builtins.batch)");
     }
-    TEST_F(PythonReflectionTests, ActorEditsRequireDocumentAuthorityAndRespectReadOnlyPolicies)
+    TEST_F(PythonReflectionTests, ActorEditsRequireRegisteredPolicyAndRespectReadOnly)
     {
-        PrepareActorScene(EPythonEditPolicy::DocumentManaged);
+        PrepareActorScene(EPythonEditPolicy::RequireRegisteredPolicy);
         ActorPass(R"(
 seed = actors.GetAllLevelActors(level)[-1]
 result = actors.RenameActor(level, seed, 'Denied')
 assert result is False
 )");
         Runtime.CloseSession(Session);
-        const auto ReadOnly = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::NonDocumentReadOnly});
+        const auto ReadOnly = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::ReadOnlyWithoutRegisteredPolicy});
         ASSERT_TRUE(ReadOnly); Session = *ReadOnly;
         ActorPass(R"(
 seed = actors.GetAllLevelActors(level)[-1]
 assert actors.DestroyActors(level, [seed]) is False
 )");
         Runtime.CloseSession(Session);
-        const auto Writable = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::NonDocumentReadWrite});
+        const auto Writable = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::WritableWithoutRegisteredPolicy});
         ASSERT_TRUE(Writable); Session = *Writable;
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [] { return EEditorScriptTargetAccess::ReadOnly; });
         ActorPass(R"(
@@ -622,7 +622,7 @@ assert a.get_editor_property('Numbers') == before
         EXPECT_EQ(EditActor->Locked, 3); EXPECT_EQ(EditActor->Unrecorded, 4); EXPECT_EQ(EditActor->Secret, 5);
         EXPECT_EQ(Host->GetEditorSubsystem<DReflectionService>()->ServiceValue, 7);
     }
-    TEST_F(PythonReflectionTests, DocumentPolicyIsRecheckedAfterNativeValidation)
+    TEST_F(PythonReflectionTests, RegisteredPolicyIsRecheckedAfterNativeValidation)
     {
         PrepareScene(); ASSERT_FALSE(Host->GetTransactor()->CanUndo()) << "Fixture already has history"; bool Writable = true;
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [&] {
@@ -636,27 +636,35 @@ try:
 except durin.ScriptAccessError:
     pass
 else:
-    raise AssertionError('changed document policy bypassed')
+    raise AssertionError('changed registered policy bypassed')
 assert a.Value == 1
 )");
         EXPECT_EQ(EditActor->Validations, 1); EXPECT_EQ(EditActor->Value, 1);
         EXPECT_FALSE(Host->GetTransactor()->CanUndo());
     }
-    TEST_F(PythonReflectionTests, ReadOnlyAndDocumentManagedSessionsRejectWrites)
+    TEST_F(PythonReflectionTests, ReadOnlyFallbackAndMissingRequiredPolicyRejectWrites)
     {
-        PrepareScene(EPythonEditPolicy::DocumentManaged);
-        Pass(R"(
+        PrepareScene(EPythonEditPolicy::RequireRegisteredPolicy);
+        constexpr auto WriteWithoutPolicy = R"(
 a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
 try:
     a.set_editor_property('Value', 5)
 except durin.ScriptAccessError:
     pass
 else:
-    raise AssertionError('missing document authority admitted')
+    raise AssertionError('missing required policy admitted')
 assert a.Value == 1
-)");
+)";
+        Pass(WriteWithoutPolicy);
+        const auto UnknownPolicySession = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {
+            .EditPolicy = static_cast<EPythonEditPolicy>(std::numeric_limits<uint8>::max()),
+        });
+        ASSERT_TRUE(UnknownPolicySession);
+        const auto UnknownPolicyResult = Run(WriteWithoutPolicy, *UnknownPolicySession);
+        EXPECT_EQ(UnknownPolicyResult.State, EPythonJobState::Succeeded) << UnknownPolicyResult.Error;
+
         FEditorScriptTargetPolicyRegistration Policy(*Host, *EditLevel, [] { return EEditorScriptTargetAccess::ReadOnly; });
-        const auto RW = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::NonDocumentReadWrite});
+        const auto RW = Runtime.CreateSession(Tools->GetService(), EToolSource::External, {}, {.EditPolicy = EPythonEditPolicy::WritableWithoutRegisteredPolicy});
         ASSERT_TRUE(RW);
         const auto Result = Run(R"(
 a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService).GetEditTarget()
@@ -665,7 +673,7 @@ try:
 except durin.ScriptAccessError:
     pass
 else:
-    raise AssertionError('headless option overrode document read-only')
+    raise AssertionError('writable fallback overrode registered read-only policy')
 )", *RW);
         EXPECT_EQ(Result.State, EPythonJobState::Succeeded) << Result.Error;
         EXPECT_EQ(EditActor->Validations, 0); EXPECT_FALSE(Host->GetTransactor()->CanUndo());
@@ -1252,7 +1260,7 @@ cleanup = Cleanup()
         EXPECT_NE(Result.Output.find("cleanup blocked"), std::string::npos) << Result.Output;
         EXPECT_EQ(Result.Output.find("cleanup bypass"), std::string::npos);
     }
-    TEST_F(PythonReflectionTests, NativeCallContextsRestoreAndDocumentPolicyWinsOverHeadlessWrites)
+    TEST_F(PythonReflectionTests, NativeCallContextsRestoreAndRegisteredPolicyWinsOverWritableFallback)
     {
         auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld"); World->SetWorldType(EWorldType::Editor);
         ASSERT_NO_THROW(World->InitializeSubsystems());
@@ -1261,7 +1269,7 @@ cleanup = Cleanup()
         FScopedEditorScriptCall Outer({Host.Get(), Tools->GetService()->GetSessionId()});
         EXPECT_EQ(Outer.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Unavailable);
         {
-            FScopedEditorScriptCall Inner({Host.Get(), Tools->GetService()->GetSessionId(), EEditorScriptEditPolicy::NonDocumentReadWrite});
+            FScopedEditorScriptCall Inner({Host.Get(), Tools->GetService()->GetSessionId(), EEditorScriptEditPolicy::WritableWithoutRegisteredPolicy});
             EXPECT_EQ(FScopedEditorScriptCall::Current(), &Inner);
             EXPECT_EQ(Inner.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Writable);
             bool ReadOnly = true;

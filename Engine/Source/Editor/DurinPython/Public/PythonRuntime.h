@@ -15,8 +15,14 @@ namespace Durin
         std::string Error;
     };
 
-    enum class EPythonEditPolicy : uint8 { DocumentManaged, NonDocumentReadOnly, NonDocumentReadWrite };
-    struct FPythonSessionOptions { EPythonEditPolicy EditPolicy = EPythonEditPolicy::DocumentManaged; };
+    // Selects access when the current level has no registered target policy.
+    enum class EPythonEditPolicy : uint8
+    {
+        RequireRegisteredPolicy,
+        ReadOnlyWithoutRegisteredPolicy,
+        WritableWithoutRegisteredPolicy,
+    };
+    struct FPythonSessionOptions { EPythonEditPolicy EditPolicy = EPythonEditPolicy::RequireRegisteredPolicy; };
 
     // Optional runtime directory supports deployment verification and native hosts.
     struct FPythonRuntimeOptions

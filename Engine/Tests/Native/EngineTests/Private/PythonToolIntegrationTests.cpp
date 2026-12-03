@@ -236,8 +236,11 @@ print(' imported')
     {
         auto* World = NewObject<DWorld>(Host.Get(), "PythonEditorWorld"); World->SetWorldType(EWorldType::Editor);
         ASSERT_NO_THROW(World->InitializeSubsystems());
-        auto* Level = NewObject<DLevel>(World, "PythonEditorLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
+        auto* Level = World->InitializePersistentLevel();
+        ASSERT_NE(nullptr, Level);
+        ASSERT_TRUE(World->SetCurrentLevel(Level));
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
+        ASSERT_EQ(Host->GetEditorWorld()->GetCurrentLevel(), World->GetPersistentLevel());
         auto Result = Wait(Submit(R"PY(
 import durin
 assert any(t['toolset'] == 'editor.pie' and t['tool'] == 'pause' for t in durin.tools.list())
@@ -757,33 +760,21 @@ probe.cycle = probe
 
     TEST_F(FPythonToolIntegrationTests, PythonScopeFinalizationFaultTerminatesTheHost)
     {
-        class FFailingHistoryChange final : public FCommandChange
-        {
-        public:
-            auto Apply(Durin::DObject*) -> void override {}
-            auto Revert(Durin::DObject*) -> void override {}
-            auto ToString() const -> std::string override { return "Fail final inspection"; }
-            auto AddReferencedObjects(FReferenceCollector&) -> void override
-            {
-                if (bFailInspection) throw std::runtime_error("Injected final inspection failure");
-            }
-            bool bFailInspection = false;
-        };
         auto Run = [&] {
-            Register(FToolSchema(EToolValueType::Object), true, [&](const auto& Request, const auto&) {
-                auto Change = std::make_unique<FFailingHistoryChange>();
-                auto* Probe = Change.get();
-                GUndo->StoreUndo(NewObject<DObject>(), std::move(Change));
-                Probe->bFailInspection = true;
-                return FToolResult{EToolStatus::Succeeded, Request.Arguments};
+            auto& StateChanged = Host->GetTransactor()->OnTransactionStateChanged();
+            const auto Fault = StateChanged.AddLambda([](const FTransactionContext& Context, ETransactionStateEventType Event) {
+                if (Event == ETransactionStateEventType::PreTransactionFinalized && Context.Description == "Fail finalization")
+                    throw std::runtime_error("Injected finalization failure");
             });
+            Register(FToolSchema(EToolValueType::Object));
             auto Job = Submit(R"PY(
 import durin
-with durin.ScopedEditorTransaction('Fail final inspection'):
+with durin.ScopedEditorTransaction('Fail finalization'):
     durin.tools.call('python.tests', 'echo', {})
 )PY");
             (void)Wait(Job);
+            StateChanged.Remove(Fault);
         };
-        EXPECT_DEATH(Run(), "Injected final inspection failure");
+        EXPECT_DEATH(Run(), "Injected finalization failure");
     }
 }

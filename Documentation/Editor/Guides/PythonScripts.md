@@ -127,8 +127,9 @@ the wrapper leaves a manually opened recording active.
 
 ## Query and Edit Actors
 
-Actor edits require a writable current Level document. Native headless hosts must
-explicitly grant NonDocumentReadWrite when creating the session.
+Actor edits require write access to the current level. A native headless host
+without a registered level policy must explicitly select
+`WritableWithoutRegisteredPolicy` when creating the session.
 
 ```python
 import durin

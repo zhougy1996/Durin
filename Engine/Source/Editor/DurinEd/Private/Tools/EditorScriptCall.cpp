@@ -72,8 +72,8 @@ namespace Durin
                 && (!Component || (Component->GetOwner() == Actor && Actor->OwnsComponent(Component)))
                 ? Result : EEditorScriptTargetAccess::Unavailable;
         }
-        return Context.EditPolicy == EEditorScriptEditPolicy::NonDocumentReadWrite
-            ? EEditorScriptTargetAccess::Writable : Context.EditPolicy == EEditorScriptEditPolicy::NonDocumentReadOnly
+        return Context.EditPolicy == EEditorScriptEditPolicy::WritableWithoutRegisteredPolicy
+            ? EEditorScriptTargetAccess::Writable : Context.EditPolicy == EEditorScriptEditPolicy::ReadOnlyWithoutRegisteredPolicy
             ? EEditorScriptTargetAccess::ReadOnly : EEditorScriptTargetAccess::Unavailable;
     }
     FEditorScriptTargetPolicyRegistration::FEditorScriptTargetPolicyRegistration(DEditorEngine& Host, DLevel& Level,

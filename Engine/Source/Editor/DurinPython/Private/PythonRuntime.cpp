@@ -11,6 +11,8 @@
 #include "HAL/PlatformLibrary.h"
 
 #if DURIN_WITH_PYTHON
+#include "Tools/EditorScriptCall.h"
+
 // The packaged interpreter uses the release ABI in every editor configuration.
 #pragma push_macro("_DEBUG")
 #undef _DEBUG
@@ -74,6 +76,21 @@ namespace Durin
         PyObject* ToolError = nullptr;
         PyObject* CancelledError = nullptr;
         PyObject* ScriptAccessError = nullptr;
+
+        constexpr auto ToEditorScriptEditPolicy(EPythonEditPolicy Policy) -> EEditorScriptEditPolicy
+        {
+            switch (Policy)
+            {
+            case EPythonEditPolicy::RequireRegisteredPolicy:
+                return EEditorScriptEditPolicy::RequireRegisteredPolicy;
+            case EPythonEditPolicy::ReadOnlyWithoutRegisteredPolicy:
+                return EEditorScriptEditPolicy::ReadOnlyWithoutRegisteredPolicy;
+            case EPythonEditPolicy::WritableWithoutRegisteredPolicy:
+                return EEditorScriptEditPolicy::WritableWithoutRegisteredPolicy;
+            }
+            // An unknown value grants no access without a registered policy.
+            return EEditorScriptEditPolicy::RequireRegisteredPolicy;
+        }
 
         auto Fail(const char* Message) -> PyObject* { PyErr_SetString(PyExc_ValueError, Message); return nullptr; }
         auto CheckCancelled() -> bool
@@ -588,7 +605,7 @@ namespace Durin
                 if (!CurrentJob || CurrentJob->Cleaning || !IsValid(CurrentEditor)) return {};
                 if (CheckCancelled()) return {};
                 return FEditorScriptCallContext{CurrentEditor, CurrentJob->Endpoint->GetSessionId(),
-                    static_cast<EEditorScriptEditPolicy>(CurrentJob->Options.EditPolicy),
+                    ToEditorScriptEditPolicy(CurrentJob->Options.EditPolicy),
                     CurrentJob->Cancellation.GetToken().WithParent(CurrentJob->EndpointCancellation), CurrentJob->Client, CurrentJob->Source};
             })) Durin.reset();
             if (!Durin)

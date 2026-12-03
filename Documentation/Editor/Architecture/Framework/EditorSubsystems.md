@@ -239,8 +239,9 @@ spawn/delete/duplicate/rename/attach/detach and owned Component structural edits
 Resolve it through the admitting host's `GetEditorSubsystem<DEditorActorSubsystem>()`.
 Each call identifies its Level or owning Actor and supplies `FActorEditContext`
 with an explicit read-only policy. The service resolves its owning active editor;
-callers cannot select a different host or history. Native non-document adapters must
-also state that policy; selection is never an implicit target.
+callers cannot select a different host or history. Native adapters operating
+without a registered level policy also state their access policy explicitly.
+Selection is never an implicit target.
 
 Admission requires the game thread, a live registered service with no pending host shutdown,
 its current editor Level, stopped PIE/World play and an idle or
@@ -316,11 +317,12 @@ the class default name, independently of any suffix on the internal Name.
 Duplication reserves labels across the entire prepared batch. Object naming uses
 the shared [Level rules](../../../Runtime/World/LevelSystem.md).
 
-Edits derive FActorEditContext from native job/document authority. Native admission
-rechecks live script authority on entry and after preparation callbacks, keeping
-the existing stopped-play, ownership, hierarchy, batching and history rules.
-DocumentManaged requires live writable document policy; non-document access is
-an explicit native session option. Native read-only policy always wins.
+Edits derive `FActorEditContext` from the native job and the current level's
+access policy. Native admission rechecks live script authority on entry and
+after preparation callbacks, keeping the stopped-play, ownership, hierarchy,
+batching and history rules. `RequireRegisteredPolicy` requires a registered
+writable policy for edits. Native session options can grant fallback access
+when no level policy is registered. A registered read-only policy takes precedence.
 
 Script edits expose the same simple return values as native calls. A rejected
 domain edit returns None, an empty array or false; no per-operation failure
