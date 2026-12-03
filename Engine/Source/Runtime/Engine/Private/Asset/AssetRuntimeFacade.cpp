@@ -5,12 +5,24 @@
 #include "DObject/Package.h"
 #include "DObject/SoftObjectPathServices.h"
 #include "Asset/PackageRemoval.h"
+#include "Logging/LogMacros.h"
 
 namespace Durin
 {
 	class FStrongObjectPtr;
 	namespace
 	{
+		auto LoadObjectWithWarning(const auto& Path, const DClass* ExpectedClass,
+			EObjectLoadFlags Flags) -> DObject*
+		{
+			const bool bWarn = !EnumHasAnyFlags(Flags, EObjectLoadFlags::NoWarn | EObjectLoadFlags::Quiet);
+			std::optional<UnifiedError::FError> Error;
+			DObject* Object = LoadObject(Path, ExpectedClass, nullptr, bWarn ? &Error : nullptr);
+			if (Error)
+				DURIN_WARN_CATEGORY("AssetSystem", "Object load failed: {}", Error->ToString());
+			return Object;
+		}
+
 		struct FSoftObjectPathRegistration
 		{
 			FSoftObjectPathRegistration()
@@ -20,7 +32,7 @@ namespace Durin
 						return FAssetRuntimeState::Get().GetLoadService().FindLoadedObject(Path, ExpectedClass, Cached);
 					},
 					.Load = [](const FSoftObjectPath& Path, const DClass* ExpectedClass) {
-						return LoadObject(Path, ExpectedClass);
+						return LoadObject(Path, ExpectedClass, EObjectLoadFlags::NoWarn);
 					}});
 			}
 			~FSoftObjectPathRegistration() { Private::SetSoftObjectPathOperations({}); }
@@ -35,6 +47,16 @@ namespace Durin
 		if (!Result && OutError)
 			*OutError = std::move(Result.error());
 		return Result.value_or(nullptr);
+	}
+
+	auto LoadObject(const FSoftObjectPath& Path, const DClass* ExpectedClass, EObjectLoadFlags Flags) -> DObject*
+	{
+		return LoadObjectWithWarning(Path, ExpectedClass, Flags);
+	}
+
+	auto LoadObject(const FTopLevelAssetPath& Path, const DClass* ExpectedClass, EObjectLoadFlags Flags) -> DObject*
+	{
+		return LoadObjectWithWarning(Path, ExpectedClass, Flags);
 	}
 
 	auto LoadObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,

@@ -5,6 +5,7 @@
 #include "Engine/Level.h"
 #include "Project/Project.h"
 #include "HAL/PlatformFile.h"
+#include "Logging/Logger.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -2502,6 +2503,41 @@ TEST_F(FAsyncAssetLoadTests, PointerLoadsResetReportsAndExposeOptionalDiagnostic
 	EXPECT_EQ(LoadObject<DObject>(Missing, &Report), nullptr);
 	EXPECT_EQ(Report.RequestedObjectPath, Missing);
 	EXPECT_TRUE(Report.DependencyFailures.empty());
+}
+
+TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
+{
+	using namespace Durin;
+	auto& Logger = FLogger::Get();
+	FLogSettings Settings;
+	Settings.LogDirectory = (Testing::GetTestWorkDirectory() / "ObjectLoadWarningLogs").generic_string();
+	ASSERT_TRUE(Logger.Initialize(Settings));
+	struct FScopedLoggerShutdown
+	{
+		~FScopedLoggerShutdown() { FLogger::Get().Shutdown(); }
+	} LoggerShutdown;
+
+	const auto Path = SaveAsset("ObjectLoadWarnings");
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	Logger.Flush();
+	const auto Cursor = Logger.ReadRecords(0, 1).NewestAvailableSequence + 1;
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath), nullptr);
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, EObjectLoadFlags::NoWarn), nullptr);
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::Quiet), nullptr);
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, nullptr, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::TypeMismatch));
+	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath.GetAssetPath()), nullptr);
+
+	Logger.Flush();
+	auto Records = Logger.ReadRecords(Cursor).Records;
+	std::erase_if(Records, [](const auto& Record) {
+		return Record.GetCategory() != "AssetSystem" || Record.Level != ELogLevel::Warn
+			|| !Record.Message.starts_with("Object load failed:");
+	});
+	ASSERT_EQ(Records.size(), 1u);
+	EXPECT_TRUE(Records.front().Message.contains(ObjectPath.ToString()));
 }
 
 TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestContext)

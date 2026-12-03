@@ -11,6 +11,7 @@
 #include "DObject/AssetPath.h"
 #include "DObject/DObjectFwd.h"
 #include "DObject/SoftObjectPtr.h"
+#include "Misc/EnumClassFlags.h"
 #include "Misc/Guid.h"
 
 namespace Durin
@@ -45,21 +46,53 @@ namespace Durin
 		std::vector<FAssetLoadDependencyFailure> DependencyFailures;
 	};
 
-	// Nullable observations. No new GC owner or implicit logging.
+	enum class EObjectLoadFlags : uint8
+	{
+		None = 0,
+		NoWarn = 1 << 0,
+		Quiet = 1 << 1,
+	};
+	ENUM_CLASS_FLAGS(EObjectLoadFlags);
+
+	// Nullable observations. No new GC owner.
 	// Optional outputs are reset for every call, including success/resident paths.
 	[[nodiscard]] ENGINE_API auto LoadPackage(const FPackagePath& Path,
 		FAssetLoadReport* OutReport = nullptr,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> DPackage*;
+
+	// Ordinary object loads warn on failure unless NoWarn or Quiet is set.
 	[[nodiscard]] ENGINE_API auto LoadObject(const FSoftObjectPath& Path,
-		const DClass* ExpectedClass, FAssetLoadReport* OutReport = nullptr,
+		const DClass* ExpectedClass, EObjectLoadFlags Flags = EObjectLoadFlags::None) -> DObject*;
+	[[nodiscard]] ENGINE_API auto LoadObject(const FTopLevelAssetPath& Path,
+		const DClass* ExpectedClass, EObjectLoadFlags Flags = EObjectLoadFlags::None) -> DObject*;
+
+	// Diagnostic overloads leave presentation to the caller.
+	[[nodiscard]] ENGINE_API auto LoadObject(const FSoftObjectPath& Path,
+		const DClass* ExpectedClass, FAssetLoadReport* OutReport,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> DObject*;
 	[[nodiscard]] ENGINE_API auto LoadObject(const FTopLevelAssetPath& Path,
-		const DClass* ExpectedClass, FAssetLoadReport* OutReport = nullptr,
+		const DClass* ExpectedClass, FAssetLoadReport* OutReport,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> DObject*;
 
 	template<typename T>
 	[[nodiscard]] auto LoadObject(const FSoftObjectPath& Path,
-		FAssetLoadReport* OutReport = nullptr,
+		EObjectLoadFlags Flags = EObjectLoadFlags::None) -> T*
+	{
+		static_assert(std::is_base_of_v<DObject, T>);
+		return static_cast<T*>(LoadObject(Path, T::StaticClass(), Flags));
+	}
+
+	template<typename T>
+	[[nodiscard]] auto LoadObject(const FTopLevelAssetPath& Path,
+		EObjectLoadFlags Flags = EObjectLoadFlags::None) -> T*
+	{
+		static_assert(std::is_base_of_v<DObject, T>);
+		return static_cast<T*>(LoadObject(Path, T::StaticClass(), Flags));
+	}
+
+	template<typename T>
+	[[nodiscard]] auto LoadObject(const FSoftObjectPath& Path,
+		FAssetLoadReport* OutReport,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> T*
 	{
 		static_assert(std::is_base_of_v<DObject, T>);
@@ -68,7 +101,7 @@ namespace Durin
 
 	template<typename T>
 	[[nodiscard]] auto LoadObject(const FTopLevelAssetPath& Path,
-		FAssetLoadReport* OutReport = nullptr,
+		FAssetLoadReport* OutReport,
 		std::optional<UnifiedError::FError>* OutError = nullptr) -> T*
 	{
 		static_assert(std::is_base_of_v<DObject, T>);

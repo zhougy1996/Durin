@@ -47,7 +47,7 @@ namespace Durin::Sandbox
         const bool bConfigured = Project && FProjectGameSettingsStore::ForProject(*Project).Load(Settings);
         FSoftObjectPath DefaultData;
         auto* Defaults = bConfigured && FSoftObjectPath::TryCreate(Settings.DefaultData, DefaultData) && DefaultData.IsTopLevelAsset()
-            ? LoadObject<DPlayerPawnDefaults>(DefaultData) : nullptr;
+            ? LoadObject<DPlayerPawnDefaults>(DefaultData, EObjectLoadFlags::NoWarn) : nullptr;
         if (Defaults && Defaults->Mesh)
         {
             auto* Mesh = Defaults->Mesh.Get();

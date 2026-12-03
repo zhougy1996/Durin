@@ -183,15 +183,16 @@ follows asset-level redirects, loads the owning package, and selects the exact
 object. No load API derives an asset name from a package leaf, and a catalog
 miss never guesses a filename.
 
-Synchronous `LoadPackage` and `LoadObject<T>` return nullable pointers. An optional
-caller-owned `FAssetLoadReport` carries identity, dependency evidence and work
-counters without mandatory logging. A final optional
+Synchronous `LoadPackage` and `LoadObject<T>` return nullable pointers. The ordinary
+`LoadObject<T>(Path, Flags)` overload warns once on failure unless `NoWarn` or
+`Quiet` is set. The object diagnostic overload and `LoadPackage` leave presentation
+to the caller. An optional caller-owned `FAssetLoadReport` carries identity,
+dependency evidence and work counters. A final optional
 `std::optional<UnifiedError::FError>* OutError` receives an owning cause on failure
-and is reset on success, including resident loads. There is no separate Detailed
-loading surface. Returned pointers observe existing
+and is reset on success, including resident loads. Returned pointers observe existing
 package residency; they add no GC owner or rollback guarantee.
-Use ordinary loads when failure only selects a fallback, skips an item, or rejects
-an operation with a fixed message. Request the optional error when the caller displays,
+Use `NoWarn` when an ordinary object load expects failure as part of fallback or
+probing. Request the optional error when the caller displays,
 collects or classifies the actual cause. Editor asset opening and property loading retain actionable
 diagnostics. Cancellation, busy admission and pending projections are checked by
 the request, package and registry owners. Compatibility inspection obtains format
