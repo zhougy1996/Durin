@@ -364,7 +364,7 @@ namespace Durin
 			return std::unexpected(std::string("Invalid material opacity mask threshold."));
 		const auto* Accepted = Input.AcceptedMap.get();
 		if (Accepted && (Accepted->ShaderMapId != Input.Identity.ProgramIdentity || Accepted->GetUniformExpressionSet().Layout.Identity != Input.Identity.RenderLayout
-			|| Accepted->PassContractVersion != CurrentMaterialPassContractVersion || Accepted->Target != Input.Target))
+			|| Accepted->PassContractVersion != MaterialProgramFormatVersion || Accepted->Target != Input.Target))
 			return std::unexpected(std::string("Accepted material shader map does not match the requested program, layout, pass contract or target."));
 
 		auto Material = Input.Identity;

@@ -20,14 +20,11 @@ namespace Durin
 {
 	class DMaterialInterface;
 
-	namespace MIR
-	{
-		inline constexpr uint32 CurrentVersion = 17;
-	}
+	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
+	inline constexpr uint32 MaterialProgramFormatVersion = 32;
 	// Opaque producer identity; algorithm changes invalidate builds, not DMAT admission.
 	ENGINE_API auto GetMaterialBuildVersion() -> uint64;
 	ENGINE_API auto GetMaterialCompileAdapterVersion() -> uint32;
-	inline constexpr uint32 CurrentMaterialPassContractVersion = 31;
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	// Classification only. Persisted requests use Shader type/entry identities.
 	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth, SkyBackground };
@@ -95,7 +92,7 @@ namespace Durin
 		uint64 BuilderVersion = GetMaterialBuildVersion();
 		uint32 AdapterVersion = GetMaterialCompileAdapterVersion();
 		std::string Target = "vulkan-spirv-1.5";
-		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
+		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		bool bIncludeEditorPasses = true;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
@@ -188,7 +185,7 @@ namespace Durin
 
 		struct FModule
 		{
-			uint32 Version = CurrentVersion;
+			uint32 Version = MaterialProgramFormatVersion;
 			EMaterialDomain Domain = EMaterialDomain::Surface;
 			std::vector<FNode> Nodes;
 			struct FAttributeRoot

@@ -190,10 +190,12 @@ observe accepted programs and loaded owners without submitting compilation.
 Authored serialization stores typed expressions, links, and overrides under the
 [material package version domains](../../ObjectSystem/Versioning.md#material-package-versions).
 The version table and its linked declarations are the source of truth for
-accepted authored versions. The compiler's MIR version and the render layout
-version are defined separately by
-[`MIR::CurrentVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramCompiler.h)
-and [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h).
+accepted authored versions.
+[`MaterialProgramFormatVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramCompiler.h)
+versions canonical MIR, program identities, and shader pass contracts together.
+Bump it when a change in any of those contracts invalidates compiled material reuse.
+[`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
+versions the render layout independently.
 The packed render representation is transient.
 
 Material Cook preparation and cooked serialization currently reject persistent

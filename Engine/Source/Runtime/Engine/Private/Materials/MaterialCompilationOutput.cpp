@@ -8,7 +8,7 @@ namespace Durin
 	{
 		const uint32 Tag = D.Frequency == EShaderFrequency::Vertex ? 0u : uint32(D.Entry) + 1
 			+ (D.Entry == EMaterialShaderEntry::GBuffer && P.ShadingModel == EMaterialShadingModel::ClearCoat ? 0x100u : 0u);
-		return {CurrentMaterialPassContractVersion, {0x4d415450, 0x4f555450, 1, Tag}};
+		return {MaterialProgramFormatVersion, {0x4d415450, 0x4f555450, 1, Tag}};
 	}
 	auto GetMaterialCompilationProperties(const FMaterialStaticProperties& Properties, const FMaterialShaderEntrySet& Entries) -> std::set<EMaterialProperty>
 	{

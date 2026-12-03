@@ -61,8 +61,6 @@ namespace Durin
 			using Type = std::underlying_type_t<TValue>;
 		};
 
-		inline constexpr uint32 MaterialProgramIdentitySchemaVersion = 10;
-
 		auto IsCommutative(const MIR::FInstruction& Opcode) -> bool
 		{
 			return MIR::Matches(Opcode, MIR::EOperator::Add)
@@ -743,7 +741,7 @@ namespace Durin
 	{
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::EncodeCanonicalIR);
 		OutBytes.clear();
-		if (IR.Version != MIR::CurrentVersion
+		if (IR.Version != MaterialProgramFormatVersion
 			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
 		{
 			return std::unexpected("Material IR version, node count, or surface output count is invalid.");
@@ -866,8 +864,6 @@ namespace Durin
 		AppendLittleEndian(Bytes, ShaderProperties.ShadingModel);
 		AppendLittleEndian(Bytes, CanonicalFloatBits(
 			ShaderProperties.OpacityMaskThreshold));
-		AppendLittleEndian(Bytes, MaterialProgramIdentitySchemaVersion);
-		AppendLittleEndian(Bytes, MIR::CurrentVersion);
 		AppendLittleEndian(Bytes, Environment.BuilderVersion);
 		AppendLittleEndian(Bytes, Environment.AdapterVersion);
 		AppendString(Bytes, Environment.CompilerIdentity);

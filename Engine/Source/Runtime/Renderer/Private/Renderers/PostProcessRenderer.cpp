@@ -428,7 +428,7 @@ namespace Durin
 		if (Map.GetCompilationOutput().Domain != EMaterialDomain::PostProcess || Map.GetCompilationOutput().Entries.size() != 1
 			|| Map.CompiledShaders.size() != 1 || Map.GetCompilationOutput().Entries[0].Mesh
 			|| Map.GetCompilationOutput().Entries[0].Shader.ShaderType != "FPostProcessMaterialShader"
-			|| Map.PassContractVersion != CurrentMaterialPassContractVersion) return {};
+			|| Map.PassContractVersion != MaterialProgramFormatVersion) return {};
 		auto* Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>().GetRHIShader(false);
 		if (!Vertex) return {};
 		auto Found = std::ranges::find_if(State->MaterialSlots, [&](const auto& Item) {

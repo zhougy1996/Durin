@@ -60,7 +60,7 @@ namespace
 }
 
 
-TEST(FMaterialCompilerTests, TypedInstructionsUseVersion17CanonicalNodeBytes)
+TEST(FMaterialCompilerTests, TypedInstructionsUseVersion32CanonicalNodeBytes)
 {
 	using namespace Durin;
 	MIR::FModule Module;
@@ -76,9 +76,9 @@ TEST(FMaterialCompilerTests, TypedInstructionsUseVersion17CanonicalNodeBytes)
 			EMaterialSceneTextureFilter::Point, MIR::ESceneTexture::SceneDepth},
 			.ResultType = EMaterialProgramValueType::Float3, .Inputs = {2}},
 	};
-	// The v17 header and node records precede the material domain and roots.
+	// The v32 header and node records precede the material domain and roots.
 	static constexpr std::string_view ExpectedPrefix =
-		"447572696e4d6174657269616c50726f6772616d4952001100000007000000"
+		"447572696e4d6174657269616c50726f6772616d4952002000000007000000"
 		"00000300000000000000803e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 		"0100030000000000000000000000000000000000000000000400000054696e7400000000000000000000000000000000000000000000000000000000000000000000000000000000"
 		"05000300020000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
@@ -1407,7 +1407,7 @@ TEST(FMaterialDiagnosticTests, SynchronousResultsRequireExplicitCompletedSuccess
 	EXPECT_TRUE(Built.IR.Nodes.empty());
 	EXPECT_TRUE(Built.Roots.empty());
 	MIR::FModule Invalid;
-	Invalid.Version = 0;
+	Invalid.Version = MaterialProgramFormatVersion - 1;
 	auto Failed = GenerateMaterialProgramSlang(Invalid);
 	ASSERT_FALSE(Failed);
 	ASSERT_FALSE(Failed.Diagnostics.empty());
@@ -1826,7 +1826,7 @@ TEST(FMaterialDiagnosticTests, FailedCodecsDoNotPublishPartialProducts)
 	EXPECT_EQ(Generated.Diagnostics.front().Message, Encoded.error());
 
 	// Reject after writing the canonical header without exposing partial bytes.
-	Invalid.Version = MIR::CurrentVersion;
+	Invalid.Version = MaterialProgramFormatVersion;
 	Invalid.bAggregateAttributes = true;
 	Invalid.AggregateAttributesIndex = 0;
 	Bytes = {std::byte{3}};
@@ -2737,7 +2737,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	for (const auto Name : {"ShadowFragmentMain", "HitProxyFragmentMain"})
 		EXPECT_FALSE(std::ranges::any_of(FindCompiledMaterialStage(Compiled.GetShaderMap(), Name).Reflection.ResourceBindings,
 			[](const auto& B) { return B.Type == ERHIBindingType::Texture || B.Type == ERHIBindingType::Sampler; }));
-	for (uint32 Mutation = 0; Mutation < 9; ++Mutation)
+	for (uint32 Mutation = 0; Mutation < 10; ++Mutation)
 	{
 		auto Broken = Compiled; auto Map = std::make_shared<FMaterialShaderMap>(Compiled.GetShaderMap()); Broken.ShaderMap = Map;
 		if (Mutation == 0) Map->CompilationOutput.Entries.front().Shader.PassContractVersion--;
@@ -2752,6 +2752,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 		if (Mutation == 6) Map->CompilationOutput.Entries.front().Requirements.SceneTextures.push_back({});
 		if (Mutation == 7) Map->CompilationOutput.Entries.front().Requirements.bUsesMask = !Map->CompilationOutput.Entries.front().Requirements.bUsesMask;
 		if (Mutation == 8) Map->CompilationOutput.Entries.front().Requirements.Interpolators.push_back({.Type = EMaterialProgramValueType(255)});
+		if (Mutation == 9) Map->PassContractVersion = MaterialProgramFormatVersion - 1;
 		EXPECT_FALSE(ValidateMaterialCompilerResult(Broken)) << Mutation;
 	}
 	// A coverage-only build removes the unrelated base-color texture from its

@@ -144,7 +144,7 @@ namespace Durin
 					FMaterialShaderEntryRequest Entry{.Shader = {
 						.Material = {.ProgramIdentity = Program}, .ShaderType = std::string(Type->GetName()),
 						.EntryPoint = std::string(Type->GetEntryPoint()), .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
-						.Frequency = Type->GetFrequency(), .PassContractVersion = CurrentMaterialPassContractVersion,
+						.Frequency = Type->GetFrequency(), .PassContractVersion = MaterialProgramFormatVersion,
 						.OutputLayout = GetMaterialShaderOutputLayout(*Description, {})}};
 					if (Description->VertexFactory) Entry.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string((*Factory)->GetName())};
 					Entries.push_back(std::move(Entry));

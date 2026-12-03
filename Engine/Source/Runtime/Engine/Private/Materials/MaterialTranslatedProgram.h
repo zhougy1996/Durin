@@ -94,7 +94,7 @@ namespace Durin
 		FMaterialShaderMapId Identity;
 		std::string CompilerIdentity;
 		std::string Target;
-		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
+		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		FMaterialShaderEntrySet RequiredEntries;
 		FMaterialEntryAnalysis Analysis;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;

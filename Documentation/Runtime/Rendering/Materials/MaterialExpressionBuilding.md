@@ -28,7 +28,7 @@ an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, `MIR::EncodeCanonical`, and `MIR::Compile`.
 
-Canonical MIR version 17 stores numeric shape and evaluation stage in value records.
+Canonical MIR stores numeric shape and evaluation stage in value records.
 Transform instructions store their source and destination spaces. Encoding and decoding map those
 numbers to typed instructions at the serialization boundary. Signature queries
 read sampling modes and coordinate spaces from the instruction. Shader generation

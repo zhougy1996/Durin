@@ -126,7 +126,7 @@ namespace Durin
 			})) return std::unexpected("Material source generation requires lowered property roots; normalize aggregate attributes first.");
 			if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain) return Domain;
 		}
-		if (IR.Version != MIR::CurrentVersion
+		if (IR.Version != MaterialProgramFormatVersion
 			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
 		{
 			return std::unexpected("Invalid material IR for Slang generation.");
@@ -744,7 +744,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 
 	auto ValidateMaterialShaderMap(const FMaterialShaderMap& Artifact) -> FMaterialLayoutValidationResult
 	{
-		if (!Artifact.ShaderMapId.IsValid() || Artifact.PassContractVersion != CurrentMaterialPassContractVersion)
+		if (!Artifact.ShaderMapId.IsValid() || Artifact.PassContractVersion != MaterialProgramFormatVersion)
 			return {.Error = EMaterialLayoutError::InvalidIdentity};
 		const auto Expected = CompileMaterialLayout(Artifact.GetUniformExpressionSet().ActiveParameters);
 		if (!Expected) return Expected.Validation;

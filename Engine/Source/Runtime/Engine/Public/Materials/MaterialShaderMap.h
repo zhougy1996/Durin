@@ -29,7 +29,7 @@ namespace Durin
 		FMaterialShaderMapId ShaderMapId;
 		std::string CompilerIdentity;
 		std::string Target;
-		uint32 PassContractVersion = CurrentMaterialPassContractVersion;
+		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		FMaterialShaderEntrySet RequiredEntries = GetDefaultMaterialShaderEntries();
 		std::shared_ptr<const FMaterialProgramDebugData> DebugData;
 		FXxHash128 MaterialIdentity{};

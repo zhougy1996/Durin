@@ -72,7 +72,7 @@ namespace Durin
 		const FMaterialSceneTextureInputs& Inputs, FMaterialSceneTexturePassParameters& OutParameters) -> bool
 	{
 		if (Entry.Shader.ShaderType != "FPostProcessMaterialShader" || Entry.Shader.EntryPoint != "PostProcessMaterialMain"
-			|| Entry.Shader.Frequency != EShaderFrequency::Fragment || Entry.Shader.PassContractVersion != CurrentMaterialPassContractVersion || Entry.Mesh || Entry.Requirements.SceneTextures.empty())
+			|| Entry.Shader.Frequency != EShaderFrequency::Fragment || Entry.Shader.PassContractVersion != MaterialProgramFormatVersion || Entry.Mesh || Entry.Requirements.SceneTextures.empty())
 			return false;
 		std::array<bool, 2> Required{};
 		bool bReadsInput0Linear = false;
