@@ -14,7 +14,7 @@ namespace Durin::LevelEditor
 	using FEditorAssetMove = FAssetRenameData;
 
 	// Extends an Engine Asset move with editor-owned state keyed by asset path.
-	// Applies asset moves while keeping open documents and scene references coherent.
+	// Applies asset moves while keeping open editors and scene references coherent.
 	class FEditorAssetMoveCoordinator final
 	{
 	public:

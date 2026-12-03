@@ -14,13 +14,13 @@ namespace Durin::LevelEditor
 	struct FLevelEditorContext;
 
 	// Tracks the displayed editor or play world for the lifetime of a document controller.
-	class FLevelDocumentState
+	class FActiveLevelState
 	{
 	public:
-		explicit FLevelDocumentState(FLevelEditorContext& InContext);
-		~FLevelDocumentState();
-		FLevelDocumentState(const FLevelDocumentState&) = delete;
-		auto operator=(const FLevelDocumentState&) -> FLevelDocumentState& = delete;
+		explicit FActiveLevelState(FLevelEditorContext& InContext);
+		~FActiveLevelState();
+		FActiveLevelState(const FActiveLevelState&) = delete;
+		auto operator=(const FActiveLevelState&) -> FActiveLevelState& = delete;
 		auto SynchronizeActiveWorld() -> void;
 		auto Synchronize(DWorld* CurrentWorld) -> void;
 		auto GetWorld() const -> DWorld* { return World; }

@@ -13,9 +13,9 @@ namespace Durin::LevelEditor
 	{
 		return EditorHost ? EditorHost->GetEditorSubsystem<DEditorActorSubsystem>() : nullptr;
 	}
-	auto FLevelEditorContext::SynchronizeSelection(bool bDocumentChanged) -> void
+	auto FLevelEditorContext::SynchronizeSelection(bool bWorldOrLevelChanged) -> void
 	{
-		if (bDocumentChanged)
+		if (bWorldOrLevelChanged)
 		{
 			SelectionSet.ClearSelection();
 			return;

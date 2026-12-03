@@ -52,7 +52,7 @@ namespace Durin::MaterialEditor
 	private:
 		class FReloadParticipant;
 		class FMaterialParameterRowScope;
-		auto DrawDocument(DMaterialInstance& Instance) -> void;
+		auto DrawMaterialInstanceView(DMaterialInstance& Instance) -> void;
 		auto DrawToolbar(DMaterialInstance& Instance) -> void;
 		auto DrawMaterialInstance(DMaterialInstance* Instance) -> void;
 		auto DrawParentPicker(DMaterialInstance* Instance) -> void;

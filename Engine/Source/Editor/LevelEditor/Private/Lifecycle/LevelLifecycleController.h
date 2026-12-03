@@ -2,8 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Documents/DocumentDialogPresenters.h"
-#include "Documents/LevelDocumentState.h"
+#include "Lifecycle/UnsavedLevelDialogPresenter.h"
+#include "Lifecycle/ActiveLevelState.h"
 #include "Asset/Load.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
@@ -22,10 +22,10 @@ namespace Durin::LevelEditor
 	class FSceneViewportPanel;
 
 	// Coordinates new/open/save/close flows and their confirmation popups.
-	class FLevelDocumentController
+	class FLevelLifecycleController
 	{
 	public:
-		FLevelDocumentController(
+		FLevelLifecycleController(
 			FLevelEditorContext& InContext,
 			FLevelEditorWorkspaceSettings& InWorkspaceSettings,
 			FSceneViewportPanel& InSceneViewportPanel,
@@ -35,8 +35,8 @@ namespace Durin::LevelEditor
 			std::function<void(std::string)> InReportError
 		);
 
-		~FLevelDocumentController();
-		auto SynchronizeActiveWorld() -> void { Document.SynchronizeActiveWorld(); }
+		~FLevelLifecycleController();
+		auto SynchronizeActiveWorld() -> void { ActiveLevelState.SynchronizeActiveWorld(); }
 		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto DrawDialogs() -> void;
 		auto GetCurrentLevel() const -> DLevel*;
@@ -70,7 +70,7 @@ namespace Durin::LevelEditor
 
 		FDelegateHandle MapChangedHandle;
 		FLevelEditorContext& Context;
-		FLevelDocumentState Document;
+		FActiveLevelState ActiveLevelState;
 		FLevelEditorWorkspaceSettings& WorkspaceSettings;
 		FSceneViewportPanel& SceneViewportPanel;
 		FEditorAssetMoveCoordinator& AssetMoveCoordinator;
@@ -90,6 +90,6 @@ namespace Durin::LevelEditor
 		std::array<char, 512> SaveAsPath{};
 		std::string SaveAsError;
 		FUnsavedLevelDialogPresenter UnsavedLevelDialog;
-		TWeakObjectPtr<DPackage> DocumentPackage;
+		TWeakObjectPtr<DPackage> ActiveLevelPackage;
 	};
 } // namespace Durin::LevelEditor

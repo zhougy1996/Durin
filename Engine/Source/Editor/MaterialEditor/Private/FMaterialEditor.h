@@ -29,7 +29,7 @@ namespace Durin::MaterialEditor
 	class FMaterialEditingSession;
 	struct FMaterialFunctionEditingSession;
 
-	// Controls material and function documents with isolated family editing policies.
+	// Controls material and function sessions with isolated family editing policies.
 	enum class EMaterialEditorMode : uint8 { Material, Function };
 	inline const FAssetEditorToolkitId MaterialFunctionWorkspaceType("MaterialFunctionEditor");
 
@@ -87,7 +87,7 @@ namespace Durin::MaterialEditor
 		enum class EApplyMode : uint8 { Request, Wait, Replay, UpdatePending };
 		enum class EApplyResult : uint8 { Complete, Pending, Rejected };
 		auto ApplyWorkingCopy(EApplyMode ApplyMode) -> EApplyResult;
-		auto DrawDocument(std::string_view Resource, DMaterialInterface* Material) -> void;
+		auto DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawToolbar(DMaterialInterface* Material) -> void;
 		auto DrawPreferences(std::string& OutError) -> void;
 		auto GetPreferencesPageId() const -> std::string;
@@ -118,9 +118,9 @@ namespace Durin::MaterialEditor
 		auto CancelFunctionInteractions() -> bool;
 		auto ResetFunctionLayout() -> void;
 		auto DrawFunction(bool bActive) -> bool;
-		auto DrawDocument(std::string_view Resource, FMaterialFunctionEditingSession& Document) -> void;
-		auto DrawInterface(FMaterialFunctionEditingSession& Document) -> void;
-		auto DrawInputs(FMaterialFunctionEditingSession& Document) -> void;
+		auto DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void;
+		auto DrawInterface(FMaterialFunctionEditingSession& Session) -> void;
+		auto DrawInputs(FMaterialFunctionEditingSession& Session) -> void;
 		const EMaterialEditorMode Mode;
 		std::shared_ptr<FMaterialFunctionEditingSession> FunctionSession;
 		FDelegateHandle UndoHandle;

@@ -486,12 +486,12 @@ namespace Durin::MainFrame
 			for (const auto& Change : UnsavedChanges) ImGui::BulletText("%s", Change.Label.c_str());
 			for (auto* Package : DirtyPackages)
 			{
-				const bool bShownAsDocument = std::ranges::any_of(UnsavedChanges, [&](const auto& Change) {
+				const bool bAlreadyListed = std::ranges::any_of(UnsavedChanges, [&](const auto& Change) {
 					FSoftObjectPath AssetPath;
 					return FSoftObjectPath::TryCreate(Change.ResourcePath, AssetPath)
 						&& AssetPath.GetPackagePath().ToString() == Package->GetPackagePath();
 				});
-				if (!bShownAsDocument) ImGui::BulletText("%s", Package->GetPackagePath().c_str());
+				if (!bAlreadyListed) ImGui::BulletText("%s", Package->GetPackagePath().c_str());
 			}
 			if (!bPrepared) ImGui::TextWrapped("Finish the pending editor operation before exiting.");
 			if (Context.bExitSaveFailed) ImGui::TextWrapped("Some changes could not be saved. Resolve the error and retry, or cancel exit.");

@@ -210,7 +210,7 @@ namespace Durin::MaterialEditor
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
 		auto PrepareFunctionView(DMaterialFunction& Function) -> void;
-		auto PrepareDocumentView(DObject& Owner) -> void;
+		auto PrepareGraphView(DObject& Owner) -> void;
 		auto GetSelectedDetailsNode() const -> DMaterialGraphNode*;
 		auto HandleCreationShortcut(DObject& Owner, DTransactor& Transactions,
 			const ImVec2& Position) -> bool;

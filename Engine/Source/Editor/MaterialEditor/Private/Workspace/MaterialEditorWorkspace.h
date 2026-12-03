@@ -17,8 +17,10 @@ namespace Durin::MaterialEditor::Workspace
 		"MaterialParameterCollectionEditor";
 	inline constexpr uint32 LayoutVersion = 4;
 	inline constexpr uint32 FunctionLayoutVersion = 5;
+	// Preserve the persisted layout slot across view renames.
+	inline constexpr std::string_view EditorViewLayoutSlot = "Document";
 
-	// Isolates panel docking and persisted layouts for each material document.
+	// Isolates panel docking and persisted layouts for each material view.
 	inline auto MakeDockType(std::string_view PresentationKey)
 		-> FAssetEditorToolkitId
 	{

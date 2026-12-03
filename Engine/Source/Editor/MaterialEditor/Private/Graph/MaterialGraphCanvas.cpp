@@ -416,7 +416,7 @@ namespace Durin::MaterialEditor
 		bViewStale = true;
 	}
 
-	auto FMaterialGraphCanvas::PrepareDocumentView(DObject& Owner) -> void
+	auto FMaterialGraphCanvas::PrepareGraphView(DObject& Owner) -> void
 	{
 		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction);
 			Moving && Moving->SemanticRevision != GraphSemanticRevision(Owner)) ResetInteraction();
@@ -480,7 +480,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::PrepareView(DMaterial& Material) -> const FMaterialGraphView&
 	{
-		PrepareDocumentView(Material);
+		PrepareGraphView(Material);
 
 		return CachedView;
 	}
@@ -928,7 +928,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::PrepareFunctionView(DMaterialFunction& Function) -> void
 	{
-		PrepareDocumentView(Function);
+		PrepareGraphView(Function);
 	}
 
 	auto FMaterialGraphCanvas::HitTest(const FVisualGraph& Graph, const ImVec2& Minimum,
@@ -1301,7 +1301,7 @@ namespace Durin::MaterialEditor
 				ImGui::SetTooltip("Wheel: zoom\nMMB: pan\nLMB: select / drag\nCtrl-click: toggle selection\nShift: add marquee selection / replace link");
 
 			if (Material) PrepareView(*Material);
-			else PrepareDocumentView(Owner);
+			else PrepareGraphView(Owner);
 			const FMaterialGraphView& View = CachedView;
 			const ImVec2 CanvasMinimum = ImGui::GetCursorScreenPos();
 			ImVec2 CanvasSize = ImGui::GetContentRegionAvail();

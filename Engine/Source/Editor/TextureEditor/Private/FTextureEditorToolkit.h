@@ -16,7 +16,7 @@ namespace Durin { class DTexture2D; class DVolumeTexture; struct FTexturePlatfor
 
 namespace Durin::TextureEditor
 {
-	// Controls 2D and volume texture documents with family-specific preview state.
+	// Controls 2D and volume texture views with family-specific preview state.
 	enum class ETextureEditorMode : uint8 { Texture2D, Volume };
 
 	class FTextureEditorToolkit final : public FBaseAssetToolkit
@@ -52,7 +52,7 @@ namespace Durin::TextureEditor
 		friend struct FTextureEditorToolkitTestAccess;
 		auto GetActiveTexture() const -> DTexture*;
 		auto CancelUnobservedCompilation(DTexture* Texture) -> void;
-		auto DrawDocument(DTexture2D* Texture) -> void;
+		auto DrawTexture2DView(DTexture2D* Texture) -> void;
 		auto DrawToolbar(DTexture2D* Texture) -> void;
 		auto DrawWideLayout(const std::string& ResourceId, DTexture2D* Texture) -> void;
 		auto DrawNarrowLayout(const std::string& ResourceId, DTexture2D* Texture) -> void;
@@ -69,7 +69,7 @@ namespace Durin::TextureEditor
 		auto SetError(std::string Message) -> void;
 
 
-		auto DrawDocument(DVolumeTexture* Texture) -> void;
+		auto DrawVolumeTextureView(DVolumeTexture* Texture) -> void;
 		auto DrawPreview(const std::string& ResourceId, DVolumeTexture* Texture) -> void;
 		auto DrawDetails(DVolumeTexture* Texture) -> void;
 		const ETextureEditorMode Mode;

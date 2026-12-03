@@ -24,7 +24,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 #include "FLevelEditorToolkit.h"
-#include "Documents/DocumentDialogPresenters.h"
+#include "Lifecycle/UnsavedLevelDialogPresenter.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "NativeDObjectTestSupport.h"

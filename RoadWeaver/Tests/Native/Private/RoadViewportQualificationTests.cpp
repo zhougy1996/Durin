@@ -281,8 +281,8 @@ namespace
 		ASSERT_TRUE(Client.ProjectWorldToViewport(Midpoint, {256, 192}, Position));
 		FLevelEditorContext Context;
 		Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-		FLevelDocumentState Document(Context);
-		Document.Synchronize(World);
+		FActiveLevelState LevelState(Context);
+		LevelState.Synchronize(World);
 		Durin::FModuleManager::LoadModuleChecked<Durin::FLevelEditorModule>("LevelEditor");
 		FSceneView PickingView(View);
 		PickingView.SetViewRectangle({0, 0, 256, 192});

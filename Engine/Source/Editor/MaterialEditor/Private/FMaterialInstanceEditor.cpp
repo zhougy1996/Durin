@@ -363,12 +363,12 @@ namespace Durin::MaterialEditor
 		return DrawAssetTabs(Workspace::RootKey,
 			[this](DObject& Object) {
 				const TStrongObjectPtr<DMaterialInstance> DrawingSource(Cast<DMaterialInstance>(&Object));
-				if (DrawingSource) DrawDocument(*DrawingSource);
+				if (DrawingSource) DrawMaterialInstanceView(*DrawingSource);
 			},
 			[this](DObject&, bool bVisible) {
 				if (bVisible) return;
 				if (Preview) Preview->SetVisible(false);
-				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey("Document"));
+				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 				if (ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion)))
 					TabLayout::SubmitDockSpace(DockType, Workspace::LayoutVersion, {0.0f, 0.0f}, ImGuiDockNodeFlags_KeepAliveOnly);
 			});
@@ -413,14 +413,14 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialInstanceEditor::DrawDocument(DMaterialInstance& Instance) -> void
+	auto FMaterialInstanceEditor::DrawMaterialInstanceView(DMaterialInstance& Instance) -> void
 	{
 		DrawToolbar(Instance);
 		if (!IsEditorOpen() || Source.Get() != &Instance) return;
 		ImGui::Spacing();
-		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey("Document"));
+		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 		static constexpr std::string_view PanelIds[]{"Graph", "Preview", "Details", "Parameters", "Diagnostics"};
-		RestoreDockLayout("Document", DockType, Workspace::LayoutVersion, PanelIds);
+		RestoreDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
 		const ImVec2 Size = ImGui::GetContentRegionAvail();
 		if (Size.x <= 0.0f || Size.y <= 0.0f) return;
 		const bool bReset = std::exchange(bPendingLayoutReset, false);
@@ -462,7 +462,7 @@ namespace Durin::MaterialEditor
 			DrawMaterialCompileStatus(&Instance, nullptr,
 				[this](const auto& Diagnostic) { NavigateToFunctionNode(*this, Diagnostic.FunctionAssetPath, Diagnostic.NodeId); });
 		});
-		SaveDockLayout("Document", DockType, Workspace::LayoutVersion, PanelIds);
+		SaveDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
 		PropertyView.EndInteractionFrame(MakePropertyViewContext());
 		MonaImGui::ErrorDialog("Material Editor Error", ErrorMessage);
 	}

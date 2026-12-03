@@ -31,7 +31,7 @@ namespace Durin::LevelEditor
 	class ILevelEditorPanel;
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
-	class FLevelDocumentController;
+	class FLevelLifecycleController;
 	enum class EUnsavedLevelDialogDecision : uint8;
 	class FSceneViewportPanel;
 	class FRenderingDiagnosticsPanel;
@@ -39,7 +39,7 @@ namespace Durin::LevelEditor
 	class FDetailsPanel;
 	struct FLevelEditorContext;
 
-	// Hosts level documents, panels, play controls, and project settings.
+	// Hosts the active level, panels, play controls, and project settings.
 	class FLevelEditorToolkit final : public FBaseAssetToolkit, public ILevelEditor
 	{
 	public:
@@ -98,7 +98,7 @@ namespace Durin::LevelEditor
 		auto InitializeContext() -> void;
 		auto PruneAndSaveWorkspaceSettings() -> void;
 		auto CreatePanels() -> void;
-		auto CreateDocumentControllers() -> void;
+		auto CreateLevelControllers() -> void;
 		auto CreateImportDialogs() -> void;
 		auto RequestContentBrowserImport(
 			std::string_view Directory, EImportDialogType Type) -> void;
@@ -123,7 +123,7 @@ namespace Durin::LevelEditor
 		FLevelEditorWorkspaceSettings& WorkspaceSettings;
 		FContentBrowserCallbacks ContentBrowserCallbacks;
 		std::function<void()> OpenProjectBrowser;
-		std::unique_ptr<FLevelDocumentController> DocumentController;
+		std::unique_ptr<FLevelLifecycleController> LevelLifecycle;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::unique_ptr<FSceneImportDialog> SceneImportDialog;
 		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;

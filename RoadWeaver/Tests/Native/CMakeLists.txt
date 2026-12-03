@@ -56,7 +56,7 @@ durin_add_native_test(RoadViewportQualificationTests
 		${_road_level_editor_private}/Viewport/TransformGizmoHandles.cpp
 		${_road_level_editor_private}/Viewport/TransformProxy.cpp
 		${_road_level_editor_private}/Customizations/ComponentElementSelection.cpp
-		${_road_level_editor_private}/Documents/LevelDocumentState.cpp
+		${_road_level_editor_private}/Lifecycle/ActiveLevelState.cpp
 		${_road_level_editor_private}/Workspace/LevelEditorContext.cpp
 		${_road_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
 	LIBRARIES LevelEditor RoadWeaver Engine DurinEd Renderer MeshBuilder Mona MonaImGui

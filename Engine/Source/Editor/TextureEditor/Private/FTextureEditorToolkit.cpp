@@ -281,8 +281,8 @@ namespace Durin::TextureEditor
 		if (!bActive && PropertyView.IsEditing()) FinishActivePropertyEdit(true);
 		const auto RootKey = Mode == ETextureEditorMode::Volume ? VolumeWorkspace::RootKey : Workspace::RootKey;
 		return DrawAssetTabs(RootKey, [this](DObject& Object) {
-			if (auto* Volume = Cast<DVolumeTexture>(&Object)) DrawDocument(Volume);
-			else if (auto* Texture = Cast<DTexture2D>(&Object)) DrawDocument(Texture);
+			if (auto* Volume = Cast<DVolumeTexture>(&Object)) DrawVolumeTextureView(Volume);
+			else if (auto* Texture = Cast<DTexture2D>(&Object)) DrawTexture2DView(Texture);
 		});
 	}
 
@@ -323,7 +323,7 @@ namespace Durin::TextureEditor
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	}
 
-	auto FTextureEditorToolkit::DrawDocument(DTexture2D* Texture) -> void
+	auto FTextureEditorToolkit::DrawTexture2DView(DTexture2D* Texture) -> void
 	{
 
 		DrawToolbar(Texture);

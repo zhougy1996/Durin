@@ -4,7 +4,7 @@
 
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
-#include "Documents/LevelDocumentState.h"
+#include "Lifecycle/ActiveLevelState.h"
 #include "Viewport/LevelViewportActions.h"
 
 namespace Durin
@@ -21,14 +21,14 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	// Coordinates shared selection for editor modes and panels observing the active document.
+	// Coordinates shared selection for editor modes and panels observing the active level.
 	struct FLevelEditorContext
 	{
 		DEditorEngine* EditorHost = nullptr;
 		auto GetActorEditor() const -> DEditorActorSubsystem*;
-		auto GetWorld() const -> DWorld* { return Document ? Document->GetWorld() : nullptr; }
-		auto GetLevel() const -> DLevel* { return Document ? Document->GetLevel() : nullptr; }
-		auto IsReadOnly() const -> bool { return Document && Document->IsReadOnly(); }
+		auto GetWorld() const -> DWorld* { return ActiveLevelState ? ActiveLevelState->GetWorld() : nullptr; }
+		auto GetLevel() const -> DLevel* { return ActiveLevelState ? ActiveLevelState->GetLevel() : nullptr; }
+		auto IsReadOnly() const -> bool { return ActiveLevelState && ActiveLevelState->IsReadOnly(); }
 		const FLevelViewportActions* Viewport = nullptr;
 		std::function<void(std::string)> ReportError;
 
@@ -41,9 +41,9 @@ namespace Durin::LevelEditor
 		auto SetError(std::string Message) const -> void { if (ReportError) ReportError(std::move(Message)); }
 
 	private:
-		friend class FLevelDocumentState;
-		const FLevelDocumentState* Document = nullptr;
-		auto SynchronizeSelection(bool bDocumentChanged) -> void;
+		friend class FActiveLevelState;
+		const FActiveLevelState* ActiveLevelState = nullptr;
+		auto SynchronizeSelection(bool bWorldOrLevelChanged) -> void;
 		FLevelEditorSelectionSet SelectionSet{[this] { return GetWorld(); }, [this] { ElementSelection.Clear(); }};
 
 	public:

@@ -271,7 +271,7 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		if (RequestDeactivate()) return true;
-		SetError("Finish the active edit before closing the document.");
+		SetError("Finish the active edit before closing the editor.");
 		return false;
 	}
 
@@ -314,13 +314,13 @@ namespace Durin::MaterialEditor
 		if (!IsEditorOpen() || !Session || Session != EditingSession || !GetActiveMaterial()) return false;
 		return DrawAssetTabs(Workspace::RootKey,
 			[&](DObject& Source) {
-				if (Session == EditingSession) DrawDocument(Source.GetObjectPath(), Session->GetWorkingMaterial());
+				if (Session == EditingSession) DrawMaterialView(Source.GetObjectPath(), Session->GetWorkingMaterial());
 			},
 			[&](DObject&, bool bVisible) {
 				if (bVisible) return;
 				CancelCanvasInteraction();
 				if (Session->Preview) Session->Preview->SetVisible(false);
-				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey("Document"));
+				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 				if (ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion)))
 					TabLayout::SubmitDockSpace(DockType, Workspace::LayoutVersion,
 						{0.0f, 0.0f}, ImGuiDockNodeFlags_KeepAliveOnly);
@@ -391,7 +391,7 @@ namespace Durin::MaterialEditor
 			if (!IsCurrent()) return EApplyResult::Rejected;
 			if (!bReady)
 			{
-				SetError("Finish the active edit before applying the document.");
+				SetError("Finish the active edit before applying the working copy.");
 				return EApplyResult::Rejected;
 			}
 		}
@@ -404,7 +404,7 @@ namespace Durin::MaterialEditor
 		if (!IsCurrent()) return EApplyResult::Rejected;
 		if (!bSucceeded || !Error.empty())
 		{
-			SetError(Error.empty() ? "The document could not be applied." : std::move(Error));
+			SetError(Error.empty() ? "The working copy could not be applied." : std::move(Error));
 			return EApplyResult::Rejected;
 		}
 		return Material && Material->IsApplyPending() ? EApplyResult::Pending : EApplyResult::Complete;
@@ -444,7 +444,7 @@ namespace Durin::MaterialEditor
 		return EditorSession.Redo();
 	}
 
-	auto FMaterialEditor::DrawDocument(std::string_view Resource, DMaterialInterface* Material) -> void
+	auto FMaterialEditor::DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void
 	{
 		const auto Session = EditingSession;
 		DrawToolbar(Material);
@@ -532,9 +532,9 @@ namespace Durin::MaterialEditor
 	{
 		const auto Session = EditingSession;
 		const auto IsCurrent = [&] { return IsEditorOpen() && EditingSession == Session; };
-		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey("Document"));
+		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 		static constexpr std::string_view PanelIds[]{"Graph", "Preview", "Details", "Parameters", "Diagnostics"};
-		RestoreDockLayout("Document", DockType, Workspace::LayoutVersion, PanelIds);
+		RestoreDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion);
 		const ImVec2 Size = ImGui::GetContentRegionAvail();
 		if (Size.x <= 0.0f || Size.y <= 0.0f) return;
@@ -588,7 +588,7 @@ namespace Durin::MaterialEditor
 					});
 			ImGui::End();
 		}
-		if (IsCurrent()) SaveDockLayout("Document", DockType, Workspace::LayoutVersion, PanelIds);
+		if (IsCurrent()) SaveDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
 	}
 
 	auto FMaterialEditor::DrawPreviewPanel(DMaterialInterface* Material, float Height) -> void
@@ -906,8 +906,8 @@ namespace Durin::MaterialEditor
 					.ReportError = [this](std::string Message) { SetError(std::move(Message)); },
 					.OpenFunction = [this](std::string_view Path) { OpenReferencedMaterialAsset(*this, Path, DMaterialFunction::StaticClass()->GetQualifiedName().ToString()); },
 					.RootInputCommitted = [Session = std::weak_ptr(EditingSession)](uint64 PreviousRevision) {
-						if (const auto Document = Session.lock(); Document && Document->Preview)
-							Document->Preview->OnRootInputCommitted(PreviousRevision, Document->GetWorkingMaterial()->GetMaterialContentRevision());
+						if (const auto PreviewSession = Session.lock(); PreviewSession && PreviewSession->Preview)
+							PreviewSession->Preview->OnRootInputCommitted(PreviousRevision, PreviewSession->GetWorkingMaterial()->GetMaterialContentRevision());
 					}});
 			if (const auto* State = ProfileSettings->FindViewport(EditingSession->GetSourceMaterial()->GetObjectPath()))
 				Canvas->SetViewport(State->Zoom, State->Pan);

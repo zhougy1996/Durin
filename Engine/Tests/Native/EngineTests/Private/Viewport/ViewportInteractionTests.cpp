@@ -727,8 +727,8 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FLevelDocumentState Document(Context);
-	Document.Synchronize(World);
+	Durin::LevelEditor::FActiveLevelState LevelState(Context);
+	LevelState.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::FSceneView View;

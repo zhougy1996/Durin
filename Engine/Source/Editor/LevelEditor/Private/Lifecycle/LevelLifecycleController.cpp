@@ -1,4 +1,4 @@
-#include "Documents/LevelDocumentController.h"
+#include "Lifecycle/LevelLifecycleController.h"
 #include "Transactions/Transactor.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "FileHelpers.h"
@@ -21,8 +21,8 @@
 
 namespace Durin::LevelEditor
 {
-	// Owns level document transitions and the unsaved-change workflow.
-	FLevelDocumentController::FLevelDocumentController(
+	// Owns level transitions and the unsaved-change workflow.
+	FLevelLifecycleController::FLevelLifecycleController(
 		FLevelEditorContext& InContext,
 		FLevelEditorWorkspaceSettings& InWorkspaceSettings,
 		FSceneViewportPanel& InSceneViewportPanel,
@@ -32,7 +32,7 @@ namespace Durin::LevelEditor
 		std::function<void(std::string)> InReportError
 	)
 		: Context(InContext)
-		, Document(InContext)
+		, ActiveLevelState(InContext)
 		, WorkspaceSettings(InWorkspaceSettings)
 		, SceneViewportPanel(InSceneViewportPanel)
 		, AssetMoveCoordinator(InAssetMoveCoordinator)
@@ -47,19 +47,19 @@ namespace Durin::LevelEditor
 				WorkspaceSettings.Save(&SceneViewportPanel);
 				if (!SceneViewportPanel.PrepareForLevelChange(Context))
 					throw std::runtime_error("Unable to release viewport edits before world teardown.");
-				Document.Synchronize(nullptr);
+				ActiveLevelState.Synchronize(nullptr);
 				SceneViewportPanel.RestoreCameraState(nullptr, nullptr);
 			}
 			else ActivateCurrentLevel();
 		});
 	}
 
-	FLevelDocumentController::~FLevelDocumentController()
+	FLevelLifecycleController::~FLevelLifecycleController()
 	{
 		if (Context.EditorHost) Context.EditorHost->MapChanged.Remove(MapChangedHandle);
 	}
 
-	auto FLevelDocumentController::RequestOpenProject(std::string ProjectFile) -> void
+	auto FLevelLifecycleController::RequestOpenProject(std::string ProjectFile) -> void
 	{
 		if (!Context.EditorHost || !Context.EditorHost->GetCapabilities().bRunTools || HasPendingTransition())
 		{
@@ -69,7 +69,7 @@ namespace Durin::LevelEditor
 		BeginTransition(ETransition::OpenProject, std::move(ProjectFile));
 	}
 
-	auto FLevelDocumentController::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
+	auto FLevelLifecycleController::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
 	{
 		if (!Context.EditorHost || !Context.EditorHost->GetCapabilities().bRunTools || Context.EditorHost->IsPlaying()
 			|| HasPendingTransition() || (GetCurrentLevel() && !CanEditCurrentLevel())) return false;
@@ -81,12 +81,12 @@ namespace Durin::LevelEditor
 		return BeginTransition(ETransition::OpenLevel, Path.ToString());
 	}
 
-	auto FLevelDocumentController::RequestCloseLevel() -> bool
+	auto FLevelLifecycleController::RequestCloseLevel() -> bool
 	{
 		return CanEditCurrentLevel() && !HasPendingTransition() && BeginTransition(ETransition::CloseLevel);
 	}
 
-	auto FLevelDocumentController::BeginTransition(ETransition Operation, std::string Path) -> bool
+	auto FLevelLifecycleController::BeginTransition(ETransition Operation, std::string Path) -> bool
 	{
 		Transition = Operation;
 		PendingPath = std::move(Path);
@@ -110,12 +110,12 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelDocumentController::HasPendingTransition() const -> bool
+	auto FLevelLifecycleController::HasPendingTransition() const -> bool
 	{
 		return Transition != ETransition::None || !PendingLevel.IsNull();
 	}
 
-	auto FLevelDocumentController::CloseCurrentLevel() -> bool
+	auto FLevelLifecycleController::CloseCurrentLevel() -> bool
 	{
 		auto* Editor = Context.EditorHost;
 		const auto Report = ReportError;
@@ -125,7 +125,7 @@ namespace Durin::LevelEditor
 		return false;
 	}
 
-	auto FLevelDocumentController::RequestSaveAs() -> void
+	auto FLevelLifecycleController::RequestSaveAs() -> void
 	{
 		if (!CanEditCurrentLevel()) return;
 		bOpenSaveAs = true;
@@ -134,7 +134,7 @@ namespace Durin::LevelEditor
 		if (PendingLevel.IsNull()) PendingLevel = FObjectKey(GetCurrentLevel());
 	}
 
-	auto FLevelDocumentController::DrawDialogs() -> void
+	auto FLevelLifecycleController::DrawDialogs() -> void
 	{
 		const bool bOpenUnsavedLevel = std::exchange(QueuedPopup, EQueuedPopup::None) == EQueuedPopup::UnsavedLevel;
 		(void)UnsavedLevelDialog.Draw(bOpenUnsavedLevel, PromptMessage, PromptError,
@@ -165,7 +165,7 @@ namespace Durin::LevelEditor
 		ImGui::EndPopup();
 	}
 
-	auto FLevelDocumentController::ResolveUnsavedLevelDialog(EUnsavedLevelDialogDecision Decision) -> bool
+	auto FLevelLifecycleController::ResolveUnsavedLevelDialog(EUnsavedLevelDialogDecision Decision) -> bool
 	{
 		if (Decision == EUnsavedLevelDialogDecision::None || !HasPendingTransition()) return false;
 		QueuedPopup = EQueuedPopup::None;
@@ -206,7 +206,7 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelDocumentController::CompletePendingTransition() -> bool
+	auto FLevelLifecycleController::CompletePendingTransition() -> bool
 	{
 		PendingLevel = {};
 		OtherDirtyMaps.clear();
@@ -221,40 +221,40 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelDocumentController::GetCurrentLevel() const -> DLevel*
+	auto FLevelLifecycleController::GetCurrentLevel() const -> DLevel*
 	{
 		const auto* World = Context.EditorHost ? Context.EditorHost->GetEditorWorld() : nullptr;
 		return World ? World->GetCurrentLevel() : nullptr;
 	}
 
-	auto FLevelDocumentController::GetCurrentLevelAsset() const -> DWorld*
+	auto FLevelLifecycleController::GetCurrentLevelAsset() const -> DWorld*
 	{
 		auto* World = Context.EditorHost ? Context.EditorHost->GetEditorWorld() : nullptr;
 		const auto* Package = World ? Cast<DPackage>(World->GetOuter()) : nullptr;
 		return Package && Package->IsAssetPackage() ? World : nullptr;
 	}
 
-	auto FLevelDocumentController::IsCurrentLevelDirty() const -> bool
+	auto FLevelLifecycleController::IsCurrentLevelDirty() const -> bool
 	{
 		if (const auto* Asset = GetCurrentLevelAsset()) return Asset->GetPackage()->IsDirty();
 		const auto* Level = GetCurrentLevel();
 		return Level && !Level->GetActors().empty();
 	}
 
-	auto FLevelDocumentController::ActivateCurrentLevel() -> void
+	auto FLevelLifecycleController::ActivateCurrentLevel() -> void
 	{
 		auto* World = Context.EditorHost ? Context.EditorHost->GetEditorWorld() : nullptr;
 		auto* Level = World ? World->GetCurrentLevel() : nullptr;
 		auto* Package = Level ? Level->GetPackage() : nullptr;
-		if (Package && DocumentPackage.Get() != Package) FAssetEditorSession::Activate(Package);
-		Document.Synchronize(World);
+		if (Package && ActiveLevelPackage.Get() != Package) FAssetEditorSession::Activate(Package);
+		ActiveLevelState.Synchronize(World);
 		WorkspaceSettings.RestoreViewportState(Level, SceneViewportPanel);
-		DocumentPackage = Package;
+		ActiveLevelPackage = Package;
 		SceneViewportPanel.RequestInitialPresentation();
 		if (LevelChanged) LevelChanged();
 	}
 
-	auto FLevelDocumentController::CanEditCurrentLevel() const -> bool
+	auto FLevelLifecycleController::CanEditCurrentLevel() const -> bool
 	{
 		const auto* Gizmo = SceneViewportPanel.GetTransformGizmo();
 		const auto* Transactions = Context.EditorHost ? Context.EditorHost->GetTransactor() : nullptr;
@@ -262,12 +262,12 @@ namespace Durin::LevelEditor
 			&& !(Gizmo && Gizmo->IsDragging()) && (!Transactions || (Transactions->CanTransact() && !Transactions->IsActive()));
 	}
 
-	auto FLevelDocumentController::CanSaveCurrentLevel() const -> bool
+	auto FLevelLifecycleController::CanSaveCurrentLevel() const -> bool
 	{
 		return CanEditCurrentLevel() && GetCurrentLevelAsset();
 	}
 
-	auto FLevelDocumentController::SaveCurrentLevelAs(const FPackagePath& Path) -> bool
+	auto FLevelLifecycleController::SaveCurrentLevelAs(const FPackagePath& Path) -> bool
 	{
 		if (!CanEditCurrentLevel()) return false;
 		auto* Editor = Context.EditorHost;
@@ -279,12 +279,12 @@ namespace Durin::LevelEditor
 		return false;
 	}
 
-	auto FLevelDocumentController::SaveCurrentLevel() -> bool
+	auto FLevelLifecycleController::SaveCurrentLevel() -> bool
 	{
 		if (ClearError) ClearError();
 		if (!CanSaveCurrentLevel())
 		{
-			SetError("Saving requires an idle document with no unfinished edit or recovery.");
+			SetError("Saving the level requires an idle editor with no unfinished edit or recovery.");
 			return false;
 		}
 		const auto* Level = GetCurrentLevelAsset();
@@ -301,12 +301,12 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelDocumentController::RenameCurrentLevel(std::string_view NewName) -> bool
+	auto FLevelLifecycleController::RenameCurrentLevel(std::string_view NewName) -> bool
 	{
 		if (ClearError) ClearError();
 		if (!CanSaveCurrentLevel())
 		{
-			SetError("Renaming requires an idle document with no unfinished edit or recovery.");
+			SetError("Renaming the level requires an idle editor with no unfinished edit or recovery.");
 			return false;
 		}
 		if (!Context.GetLevel())
@@ -357,20 +357,20 @@ namespace Durin::LevelEditor
 		return MoveResult;
 	}
 
-	auto FLevelDocumentController::ReleaseLevelView() -> bool
+	auto FLevelLifecycleController::ReleaseLevelView() -> bool
 	{
 		QueuedPopup = EQueuedPopup::None;
 		PendingPath.clear();
 		WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
 		WorkspaceSettings.Save(&SceneViewportPanel);
 		if (!SceneViewportPanel.PrepareForLevelChange(Context)) return false;
-		Document.Synchronize(nullptr);
+		ActiveLevelState.Synchronize(nullptr);
 		SceneViewportPanel.RestoreCameraState(nullptr, nullptr);
-		DocumentPackage.Reset();
+		ActiveLevelPackage.Reset();
 		return true;
 	}
 
-	auto FLevelDocumentController::SetError(std::string Message) const -> void
+	auto FLevelLifecycleController::SetError(std::string Message) const -> void
 	{
 		if (ReportError) ReportError(std::move(Message));
 	}

@@ -63,7 +63,7 @@ namespace Durin::TextureEditor
 		}
 	}
 
-	auto FTextureEditorToolkit::DrawDocument(DVolumeTexture* Texture) -> void
+	auto FTextureEditorToolkit::DrawVolumeTextureView(DVolumeTexture* Texture) -> void
 	{
 		if (!Texture) return;
 		ImGui::BeginDisabled(IsReadOnly());

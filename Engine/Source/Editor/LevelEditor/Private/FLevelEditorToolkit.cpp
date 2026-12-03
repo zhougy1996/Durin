@@ -20,7 +20,7 @@
 #include "Engine/Level.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Engine/World.h"
-#include "Documents/LevelDocumentController.h"
+#include "Lifecycle/LevelLifecycleController.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "Workspace/LevelEditorPresentationPolicy.h"
@@ -76,8 +76,8 @@ namespace Durin::LevelEditor
 			WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
 			WorkspaceSettings.Save(SceneViewportPanel);
 		}
-		if (DocumentController) (void)DocumentController->ReleaseLevelView();
-		DocumentController.reset();
+		if (LevelLifecycle) (void)LevelLifecycle->ReleaseLevelView();
+		LevelLifecycle.reset();
 		AssetMoveCoordinator.reset();
 		SceneImportDialog.reset();
 		if (Context) Context->Viewport = nullptr;
@@ -133,9 +133,9 @@ namespace Durin::LevelEditor
 		InitializeContext();
 		PruneAndSaveWorkspaceSettings();
 		CreatePanels();
-		CreateDocumentControllers();
+		CreateLevelControllers();
 		CreateImportDialogs();
-		DocumentController->SynchronizeActiveWorld();
+		LevelLifecycle->SynchronizeActiveWorld();
 		SceneViewportPanel->GetEditModeManager().Synchronize(*this);
 		ViewportSettingsPage = FEditorSettingsPageRegistration({
 			.Id = "editor.viewport.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))), .Label = "Viewport and Controls",
@@ -186,7 +186,7 @@ namespace Durin::LevelEditor
 		});
 		Panels.emplace_back(std::move(RenderingDiagnostics));
 		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, [this](std::string_view NewName) {
-			return DocumentController && DocumentController->RenameCurrentLevel(NewName);
+			return LevelLifecycle && LevelLifecycle->RenameCurrentLevel(NewName);
 		}));
 		FDetailsAssetActions AssetActions;
 		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
@@ -213,7 +213,7 @@ namespace Durin::LevelEditor
 		Panels.emplace_back(std::move(Details));
 	}
 
-	auto FLevelEditorToolkit::CreateDocumentControllers() -> void
+	auto FLevelEditorToolkit::CreateLevelControllers() -> void
 	{
 		AssetMoveCoordinator = std::make_unique<FEditorAssetMoveCoordinator>(
 			*Context,
@@ -221,7 +221,7 @@ namespace Durin::LevelEditor
 			*SceneViewportPanel
 		);
 
-		DocumentController = std::make_unique<FLevelDocumentController>(
+		LevelLifecycle = std::make_unique<FLevelLifecycleController>(
 			*Context,
 			WorkspaceSettings,
 			*SceneViewportPanel,
@@ -350,7 +350,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::PostInitAssetEditor() -> void
 	{
 		FBaseAssetToolkit::PostInitAssetEditor();
-		DocumentController->ActivateCurrentLevel();
+		LevelLifecycle->ActivateCurrentLevel();
 	}
 
 	auto FLevelEditorToolkit::FocusEditorView() -> void
@@ -385,7 +385,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::PrepareForExit() -> bool
 	{
-		return RequestDeactivate() && (!DocumentController || !DocumentController->HasPendingTransition());
+		return RequestDeactivate() && (!LevelLifecycle || !LevelLifecycle->HasPendingTransition());
 	}
 
 	auto FLevelEditorToolkit::SaveForExit() -> bool
@@ -395,45 +395,45 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::GetEditorDisplayName() const -> std::string
 	{
-		const auto* Level = DocumentController ? DocumentController->GetCurrentLevel() : nullptr;
+		const auto* Level = LevelLifecycle ? LevelLifecycle->GetCurrentLevel() : nullptr;
 		if (!Level) return "Level Editor";
-		const auto* World = DocumentController->GetCurrentLevelAsset();
+		const auto* World = LevelLifecycle->GetCurrentLevelAsset();
 		return World ? World->GetName() : "Untitled";
 	}
 
 	auto FLevelEditorToolkit::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
 	{
-		auto* Level = DocumentController ? DocumentController->GetCurrentLevelAsset() : nullptr;
+		auto* Level = LevelLifecycle ? LevelLifecycle->GetCurrentLevelAsset() : nullptr;
 		return Level ? std::vector<DObject*>{Level} : std::vector<DObject*>{};
 	}
 
 	auto FLevelEditorToolkit::GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange>
 	{
-		if (!DocumentController || !DocumentController->IsCurrentLevelDirty()) return {};
-		const auto* Asset = DocumentController->GetCurrentLevelAsset();
+		if (!LevelLifecycle || !LevelLifecycle->IsCurrentLevelDirty()) return {};
+		const auto* Asset = LevelLifecycle->GetCurrentLevelAsset();
 		return {{GetEditorDisplayName(), Asset ? Asset->GetObjectPath() : std::string{}}};
 	}
 
 	auto FLevelEditorToolkit::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
 	{
-		if (!IsEditorOpen() || !DocumentController) return false;
-		if (const auto* Current = DocumentController->GetCurrentLevelAsset(); Current && Current->GetObjectPath() == Path.ToString()) return true;
-		return RequestDeactivate() && DocumentController->RequestOpenLevel(Path);
+		if (!IsEditorOpen() || !LevelLifecycle) return false;
+		if (const auto* Current = LevelLifecycle->GetCurrentLevelAsset(); Current && Current->GetObjectPath() == Path.ToString()) return true;
+		return RequestDeactivate() && LevelLifecycle->RequestOpenLevel(Path);
 	}
 
 	auto FLevelEditorToolkit::ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool
 	{
-		return DocumentController && DocumentController->ResolveUnsavedLevelDialog(Decision);
+		return LevelLifecycle && LevelLifecycle->ResolveUnsavedLevelDialog(Decision);
 	}
 
 	auto FLevelEditorToolkit::RequestCloseLevel() -> bool
 	{
-		return IsEditorOpen() && RequestDeactivate() && DocumentController && DocumentController->RequestCloseLevel();
+		return IsEditorOpen() && RequestDeactivate() && LevelLifecycle && LevelLifecycle->RequestCloseLevel();
 	}
 
 	auto FLevelEditorToolkit::SaveLevelAs(const FPackagePath& Path) -> bool
 	{
-		return IsEditorOpen() && DocumentController && DocumentController->SaveCurrentLevelAs(Path);
+		return IsEditorOpen() && LevelLifecycle && LevelLifecycle->SaveCurrentLevelAs(Path);
 	}
 
 	auto FLevelEditorToolkit::ResetLayout() -> void
@@ -452,12 +452,12 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::OnDrawToolkit(bool bActive) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
-		if (!Context || !DocumentController) return false;
-		DocumentController->DrawDialogs();
-		if (!IsEditorOpen() || !Context || !DocumentController) return false;
+		if (!Context || !LevelLifecycle) return false;
+		LevelLifecycle->DrawDialogs();
+		if (!IsEditorOpen() || !Context || !LevelLifecycle) return false;
 		bWasActive = bActive;
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
-		const bool bLevelDirty = DocumentController->IsCurrentLevelDirty();
+		const bool bLevelDirty = LevelLifecycle->IsCurrentLevelDirty();
 		const FEditorTabWindowState RootWindowState = RootWindow.Begin({
 			.DisplayName = GetEditorDisplayName(),
 			.RootKey = Workspace::RootKey,
@@ -478,7 +478,7 @@ namespace Durin::LevelEditor
 		}
 
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		DocumentController->SynchronizeActiveWorld();
+		LevelLifecycle->SynchronizeActiveWorld();
 		const ImGuiIO& IO = ImGui::GetIO();
 		if (bActive || RootWindowState.bFocused)
 		{
@@ -495,7 +495,7 @@ namespace Durin::LevelEditor
 		}
 		if (Context->EditorHost && bPlaying != Context->EditorHost->IsPlaying())
 		{
-			DocumentController->SynchronizeActiveWorld();
+			LevelLifecycle->SynchronizeActiveWorld();
 		}
 		ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
 		const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
@@ -535,13 +535,13 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		return DocumentController && DocumentController->GetCurrentLevelAsset() == &Object
-			&& DocumentController->CanSaveCurrentLevel();
+		return LevelLifecycle && LevelLifecycle->GetCurrentLevelAsset() == &Object
+			&& LevelLifecycle->CanSaveCurrentLevel();
 	}
 
 	auto FLevelEditorToolkit::OnSaveAsset(DObject& Object) -> bool
 	{
-		return OnCanSaveAsset(Object) && DocumentController->SaveCurrentLevel();
+		return OnCanSaveAsset(Object) && LevelLifecycle->SaveCurrentLevel();
 	}
 
 	auto FLevelEditorToolkit::OnCanUndo() const -> bool
@@ -582,11 +582,11 @@ namespace Durin::LevelEditor
 		if (bPlaying) ImGui::BeginDisabled();
 		if (ImGui::MenuItem("Open Project...") && OpenProjectBrowser)
 			OpenProjectBrowser();
-		if (DocumentController)
+		if (LevelLifecycle)
 		{
-			if (ImGui::MenuItem("Save Level As...", nullptr, false, DocumentController->CanEditCurrentLevel()))
-				DocumentController->RequestSaveAs();
-			if (ImGui::MenuItem("Close Level", nullptr, false, DocumentController->GetCurrentLevel() != nullptr))
+			if (ImGui::MenuItem("Save Level As...", nullptr, false, LevelLifecycle->CanEditCurrentLevel()))
+				LevelLifecycle->RequestSaveAs();
+			if (ImGui::MenuItem("Close Level", nullptr, false, LevelLifecycle->GetCurrentLevel() != nullptr))
 				RequestCloseLevel();
 		}
 		if (bPlaying) ImGui::EndDisabled();
@@ -594,8 +594,8 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::RequestOpenProject(std::string ProjectFile) -> void
 	{
-		if (DocumentController)
-			DocumentController->RequestOpenProject(std::move(ProjectFile));
+		if (LevelLifecycle)
+			LevelLifecycle->RequestOpenProject(std::move(ProjectFile));
 	}
 
 	auto FLevelEditorToolkit::DrawEditMenu() -> void

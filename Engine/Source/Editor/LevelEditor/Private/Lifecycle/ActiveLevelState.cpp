@@ -1,4 +1,4 @@
-#include "Documents/LevelDocumentState.h"
+#include "Lifecycle/ActiveLevelState.h"
 
 #include "Workspace/LevelEditorContext.h"
 #include "Editor/EditorEngine.h"
@@ -9,17 +9,17 @@
 
 namespace Durin::LevelEditor
 {
-	FLevelDocumentState::FLevelDocumentState(FLevelEditorContext& InContext) : Context(InContext)
+	FActiveLevelState::FActiveLevelState(FLevelEditorContext& InContext) : Context(InContext)
 	{
-		Context.Document = this;
+		Context.ActiveLevelState = this;
 	}
 
-	FLevelDocumentState::~FLevelDocumentState()
+	FActiveLevelState::~FActiveLevelState()
 	{
-		Context.Document = nullptr;
+		Context.ActiveLevelState = nullptr;
 	}
 
-	auto FLevelDocumentState::SynchronizeActiveWorld() -> void
+	auto FActiveLevelState::SynchronizeActiveWorld() -> void
 	{
 		auto* Editor = Context.EditorHost;
 		bReadOnly = Editor && !Editor->GetCapabilities().bEditWorld;
@@ -27,7 +27,7 @@ namespace Durin::LevelEditor
 			: (GEngine ? GEngine->GetWorld() : nullptr));
 	}
 
-	auto FLevelDocumentState::Synchronize(DWorld* CurrentWorld) -> void
+	auto FActiveLevelState::Synchronize(DWorld* CurrentWorld) -> void
 	{
 		auto* Editor = Context.EditorHost;
 		auto* CurrentLevel = CurrentWorld ? CurrentWorld->GetCurrentLevel() : nullptr;

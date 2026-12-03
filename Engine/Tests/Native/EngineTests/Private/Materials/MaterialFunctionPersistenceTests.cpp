@@ -63,9 +63,9 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	ASSERT_EQ(Durin::Testing::GetReflectedEditors(TestHost.GetAssetEditorSubsystem()).size(), 2u);
 	auto Workspace = FirstEditor->GetToolkit();
 	ASSERT_TRUE(Workspace);
-	auto* Working = FMaterialFunctionEditorTestAccess::Document(*Workspace, Resource).Function();
+	auto* Working = FMaterialFunctionEditorTestAccess::GetFunctionSession(*Workspace, Resource).Function();
 	ASSERT_NE(First, Working);
-	auto& Session = FMaterialFunctionEditorTestAccess::Document(*Workspace, Resource);
+	auto& Session = FMaterialFunctionEditorTestAccess::GetFunctionSession(*Workspace, Resource);
 	const auto OutputId = Working->GetFunctionSignature().Outputs.front().Id;
 	auto* OutputNode = Testing::FindFunctionTerminal<DMaterialExpressionFunctionOutput>(*Session.Graph, OutputId);
 	ASSERT_TRUE(OutputNode);
@@ -77,7 +77,7 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	EXPECT_TRUE(Workspace->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
 	EXPECT_NE(First->GetFunctionSignature().Outputs[0].Name, "Saved Surface");
 	std::string ApplyError;
-	ASSERT_TRUE(FMaterialFunctionEditorTestAccess::Document(*Workspace, Resource).Publish(ApplyError)) << ApplyError;
+	ASSERT_TRUE(FMaterialFunctionEditorTestAccess::GetFunctionSession(*Workspace, Resource).Publish(ApplyError)) << ApplyError;
 	EXPECT_TRUE(First->GetPackage()->IsDirty());
 	ASSERT_TRUE(Workspace->SaveAsset(*First));
 	EXPECT_FALSE(Workspace->IsAssetDirty(*First));
@@ -155,7 +155,7 @@ namespace
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 		auto& Document()
-		{ return FMaterialFunctionEditorTestAccess::Document(*Toolkit, Resource); }
+		{ return FMaterialFunctionEditorTestAccess::GetFunctionSession(*Toolkit, Resource); }
 		auto Rename(DMaterialFunction& Function, const char* Name, bool bTransactional = false) -> bool
 		{
 			TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(Function));
@@ -389,7 +389,7 @@ TEST_F(FMaterialFunctionDocumentTests, SeparateRolesCannotOverwriteAppliedSource
 		.OpenArgs = {.AssetEditors = Editors, .InstanceRole = "OtherFunctionRole"}, .Assets = {Source.Get()}});
 	ASSERT_NE(nullptr, Second);
 	const auto Other = Second->GetToolkit();
-	auto& OtherDocument = FMaterialFunctionEditorTestAccess::Document(*Other, Resource);
+	auto& OtherDocument = FMaterialFunctionEditorTestAccess::GetFunctionSession(*Other, Resource);
 	const auto Initial = Source->GetFunctionSignature().Outputs.front().Name;
 	ASSERT_TRUE(Rename(*Document().Function(), "First role"));
 	EXPECT_EQ(Initial, OtherDocument.Function()->GetFunctionSignature().Outputs.front().Name);
@@ -677,7 +677,7 @@ TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryPublishesOnlyTheAffectedDocu
 	ASSERT_TRUE(SavePackage(OtherSource->GetPackage()));
 	ASSERT_TRUE(Host->Open(OtherSource->GetObjectPath(), OtherSource->GetClass()->GetQualifiedName().ToString()));
 	const auto OtherToolkit = Host->GetAssetEditorSubsystem()->GetActiveAssetToolkit();
-	auto& OtherDocument = FMaterialFunctionEditorTestAccess::Document(*OtherToolkit, OtherSource->GetObjectPath());
+	auto& OtherDocument = FMaterialFunctionEditorTestAccess::GetFunctionSession(*OtherToolkit, OtherSource->GetObjectPath());
 	const auto FirstInitial = Source->GetFunctionSignature().Outputs.front().Name;
 	const auto OtherInitial = OtherSource->GetFunctionSignature().Outputs.front().Name;
 	ASSERT_TRUE(Rename(*OtherDocument.Function(), "Other transaction", true));

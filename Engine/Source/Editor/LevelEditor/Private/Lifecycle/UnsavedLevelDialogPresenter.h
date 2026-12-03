@@ -13,7 +13,7 @@ namespace Durin::LevelEditor
 		Cancel
 	};
 
-	// Presents the unsaved-level modal and reports a decision without owning document transitions.
+	// Presents the unsaved-level modal and reports a decision without owning level transitions.
 	class FUnsavedLevelDialogPresenter
 	{
 	public:

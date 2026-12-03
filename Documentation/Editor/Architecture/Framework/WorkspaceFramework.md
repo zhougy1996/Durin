@@ -219,11 +219,13 @@ keeps its read-only preview. MainFrame renders the subsystem's oldest pending
 close request and submits Save, Discard, or Cancel to the subsystem.
 
 The Level Toolkit uses its own dock space and reads the current level from the
-editor world. `FLevelDocumentController` handles level transitions and viewport state. Closing the Level Editor window preserves the
-current world; Close Level runs the map-close workflow.
+editor world. `FLevelLifecycleController` handles level transitions and viewport
+state. `FActiveLevelState` tracks the displayed world and level for the workspace.
+Closing the Level Editor window preserves the current world. Close Level runs
+the map-close workflow.
 
 Interactive activation of the current level focuses its Toolkit and preserves
-the world and undo history. When switching or closing levels, the document
+the world and undo history. When switching or closing levels, the lifecycle
 controller presents Save, Discard and Cancel for unsaved changes. Switching also
 includes dirty disk-backed map packages eligible for collection. The controller
 keeps the destination path while awaiting a decision. Cancellation and save
@@ -242,7 +244,7 @@ recovery belong to the file utility. Direct asset opening rejects never-saved
 level packages and searches for the first valid level. The file utility and
 scripting entrypoints load synchronously. `Handled` reports
 asset-command dispatch, while the file utility bool and scripting World result
-report actual loading success. The document controller permits one pending transition.
+report actual loading success. The lifecycle controller permits one pending transition.
 
 The editor engine owns map teardown and loading for both reopening and switching
 levels. At an admitted owner boundary it validates the target, resets transaction
@@ -314,7 +316,7 @@ The window can reveal a package through the host-owned Content Browser. There
 is no separate asset-maintenance Toolset or automatic startup scan/cache in this
 flow. `DurinGame` does not select or link `AssetMaintenance`.
 
-The Level workspace composition root constructs panels and document services in
+The Level workspace composition root constructs panels and level lifecycle services in
 dependency order, while panel and dialog presenters remain module-private
 implementation details.
 

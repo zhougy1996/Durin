@@ -79,8 +79,8 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 		Actor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
 	ASSERT_NE(RootComponent, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDocumentState Document(Context);
-	Document.Synchronize(World);
+	Durin::LevelEditor::FActiveLevelState LevelState(Context);
+	LevelState.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
 	Context.GetMutableSelectionSet().SelectComponent(RootComponent);
@@ -116,15 +116,15 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 	auto* Component = Actor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "SelectedComponent");
 	ASSERT_NE(Component, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDocumentState Document(Context);
-	Document.Synchronize(World);
+	Durin::LevelEditor::FActiveLevelState LevelState(Context);
+	LevelState.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	const Durin::LevelEditor::FEditorSubElementSelection Element{Durin::LevelEditor::EEditorSubElementKind::Point, 3};
 	Context.ElementSelection.Select(Component, Element);
 	EXPECT_EQ(Context.GetSelectedComponent(), Component);
 	EXPECT_EQ(Context.ElementSelection.GetPrimary(), Element);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Component));
-	Document.Synchronize(World);
+	LevelState.Synchronize(World);
 	EXPECT_EQ(Context.GetSelectedComponent(), nullptr);
 	EXPECT_FALSE(Context.ElementSelection.GetPrimary().IsValid());
 }
@@ -141,10 +141,10 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	auto* C = Level->SpawnActor<Durin::AActor>("C");
 	ASSERT_TRUE(A && B && C);
 	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::LevelEditor::FLevelDocumentState Document(Context);
+	Durin::LevelEditor::FActiveLevelState LevelState(Context);
 	Durin::LevelEditor::FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
 	const auto& Selection = Context.GetSelectionSet();
-	Document.Synchronize(World);
+	LevelState.Synchronize(World);
 	Context.GetMutableSelectionSet().SelectActor(A);
 	Context.GetMutableSelectionSet().ToggleActorSelection(B);
 	Context.GetMutableSelectionSet().ToggleActorSelection(B);
@@ -154,23 +154,23 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	EXPECT_EQ(Selection.GetSelectedActors()[0].Get(), B);
 	EXPECT_EQ(Selection.GetSelectedActors()[1].Get(), C);
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
-	Document.Synchronize(nullptr);
+	LevelState.Synchronize(nullptr);
 	EXPECT_TRUE(Selection.GetSelectedActors().empty());
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);
 }
 
-TEST(FLevelDocumentStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBothDirections)
+TEST(FActiveLevelStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBothDirections)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
 	Tests::FActorEditorFixture Editor;
 	FLevelEditorContext Context;
 	Context.EditorHost = Editor.GetEditor();
-	FLevelDocumentState Document(Context);
+	FActiveLevelState LevelState(Context);
 	auto* Level = Editor.GetWorld()->InitializePersistentLevel();
 	ASSERT_NE(Level, nullptr);
 	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
-	Document.SynchronizeActiveWorld();
+	LevelState.SynchronizeActiveWorld();
 	ASSERT_EQ(Context.GetLevel(), Level);
 	EXPECT_FALSE(Context.IsReadOnly());
 	auto* Actor = Level->SpawnActor<AActor>("DocumentSelectionActor");
@@ -178,7 +178,7 @@ TEST(FLevelDocumentStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBot
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	std::string Error;
 	ASSERT_TRUE(Context.EditorHost->StartPlaySession(Level, &Error)) << Error;
-	Document.SynchronizeActiveWorld();
+	LevelState.SynchronizeActiveWorld();
 	auto* PlayWorld = Context.EditorHost->GetPlayWorld();
 	ASSERT_NE(PlayWorld, nullptr);
 	EXPECT_EQ(Context.GetWorld(), PlayWorld);
@@ -190,7 +190,7 @@ TEST(FLevelDocumentStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBot
 	Context.GetMutableSelectionSet().SelectActor(PlayActor);
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), PlayActor);
 	Context.EditorHost->StopPlaySession();
-	Document.SynchronizeActiveWorld();
+	LevelState.SynchronizeActiveWorld();
 	EXPECT_EQ(Context.GetWorld(), Editor.GetWorld());
 	EXPECT_EQ(Context.GetLevel(), Level);
 	EXPECT_FALSE(Context.IsReadOnly());
