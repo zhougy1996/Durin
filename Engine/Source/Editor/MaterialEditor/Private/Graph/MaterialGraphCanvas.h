@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectKey.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Graph/MaterialEditorPreviewParameter.h"
 
@@ -130,8 +131,11 @@ namespace Durin::MaterialEditor
 		struct FMovingInteraction
 		{
 			ImVec2 StartMouse{};
+			FObjectKey Transactor;
+			uint64 SemanticRevision = 0;
 			bool bReleased = false;
-			std::unordered_map<FGuid, FMaterialGraphNodePresentation> StartPositions;
+			std::vector<FMaterialGraphNodePresentation> StartPositions;
+			std::vector<FMaterialGraphNodePresentation> Draft;
 		};
 		struct FPinHandle
 		{
@@ -250,7 +254,6 @@ namespace Durin::MaterialEditor
 		std::array<char, 129> PromotionNameDraft{};
 		std::array<char, 256> NodeTextureSearch{};
 		FInteraction Interaction = FIdleInteraction{};
-		FMaterialGraphMoveSession MoveSession;
 		FMaterialEditorPreviewParameters PreviewParameters;
 		struct FParameterWidget
 		{

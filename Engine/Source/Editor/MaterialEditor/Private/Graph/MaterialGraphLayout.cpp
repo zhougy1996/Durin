@@ -75,13 +75,6 @@ namespace Durin::MaterialEditor
 		bool bShouldTransact, std::string* OutError) const -> bool
 	{
 		if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
-		return MoveNodesInternal(Positions, bShouldTransact, OutError);
-	}
-
-	auto DMaterialGraph::MoveNodesInternal(
-		std::span<const FMaterialGraphNodePresentation> Positions,
-		bool bShouldTransact, std::string* OutError) const -> bool
-	{
 		if (OutError) OutError->clear();
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 		if (Positions.empty()) return true;

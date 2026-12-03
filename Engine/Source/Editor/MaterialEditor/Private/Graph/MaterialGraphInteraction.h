@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "MaterialGraphOperations.h"
+#include "MaterialEditorAPI.h"
 
 namespace Durin::MaterialEditor
 {
@@ -37,35 +37,5 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API static auto SelectDetailLevel(
 			float Zoom,
 			EMaterialGraphDetailLevel Previous) -> EMaterialGraphDetailLevel;
-	};
-
-	class DMaterialGraph;
-
-	// Keeps detached position drafts and commits one position delta on pointer release.
-	class FMaterialGraphMoveSession
-	{
-	public:
-		MATERIALEDITOR_API FMaterialGraphMoveSession();
-		MATERIALEDITOR_API ~FMaterialGraphMoveSession();
-		FMaterialGraphMoveSession(const FMaterialGraphMoveSession&) = delete;
-		auto operator=(const FMaterialGraphMoveSession&)
-			-> FMaterialGraphMoveSession& = delete;
-
-		MATERIALEDITOR_API auto Begin(DMaterialGraph& Graph, std::span<const FGuid> NodeIds,
-			DTransactor* Transactions = nullptr) -> std::expected<void, std::string>;
-		// The success value tells the caller whether the preview changed.
-		MATERIALEDITOR_API auto Apply(
-			std::span<const FMaterialGraphNodePresentation> Positions)
-			-> std::expected<bool, std::string>;
-		MATERIALEDITOR_API auto Commit() -> std::expected<void, std::string>;
-		MATERIALEDITOR_API auto Cancel() -> void;
-		MATERIALEDITOR_API auto IsActive() const -> bool;
-
-		MATERIALEDITOR_API auto IsCurrent(const DObject& Owner) const -> bool;
-		MATERIALEDITOR_API auto GetPositions() const -> std::span<const FMaterialGraphNodePresentation>;
-
-	private:
-		struct FImpl;
-		std::unique_ptr<FImpl> Impl;
 	};
 }

@@ -22,6 +22,7 @@
 #include "MaterialGraphEditInternals.h"
 
 #include "Transactions/Transaction.h"
+#include "Transactions/Transactor.h"
 #include "MonaImGui.h"
 #include "Asset/Asset.h"
 #include "Asset/AssetDragDrop.h"
@@ -32,6 +33,12 @@ namespace Durin::MaterialEditor
 	namespace
 	{
 		std::optional<FMaterialGraphClipboardPayload> GraphClipboard;
+
+		auto GraphSemanticRevision(const DObject& Owner) -> uint64
+		{
+			if (const auto* Material = Cast<DMaterial>(&Owner)) return Material->GetMaterialContentRevision();
+			return Cast<DMaterialFunction>(&Owner)->GetFunctionRevision();
+		}
 		auto BroadcastHint(const FMaterialGraphPinView& Pin) -> const char*
 		{
 			return !Pin.AcceptedTypes.empty() && Pin.AcceptedTypes.front() > EMaterialProgramValueType::Float
@@ -392,10 +399,6 @@ namespace Durin::MaterialEditor
 		const bool bFinished = ParameterControl.Finish(true, &Error);
 		if (!Error.empty()) ReportError(Error);
 		if (!bFinished) return false;
-		if (MoveSession.IsActive())
-		{
-			MoveSession.Cancel();
-		}
 		Interaction = FIdleInteraction{};
 		bViewStale = true;
 		return true;
@@ -415,7 +418,8 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::PrepareDocumentView(DObject& Owner) -> void
 	{
-		if (MoveSession.IsActive() && !MoveSession.IsCurrent(Owner)) CancelInteraction();
+		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction);
+			Moving && Moving->SemanticRevision != GraphSemanticRevision(Owner)) ResetInteraction();
 		const bool bFunction = Cast<DMaterialFunction>(&Owner) != nullptr;
 		if (Catalog.empty() || bFunctionGraph != bFunction)
 		{
@@ -465,12 +469,13 @@ namespace Durin::MaterialEditor
 					CachedView.Nodes[It->second].Presentation = Node->GetView().Presentation;
 			}
 		}
-		for (const auto& Position : MoveSession.GetPositions())
-			if (const auto It = CachedNodeIndices.find(Position.NodeId); It != CachedNodeIndices.end())
-			{
-				auto& Target = CachedView.Nodes[It->second].Presentation;
-				Target.X = Position.X; Target.Y = Position.Y;
-			}
+		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction))
+			for (const auto& Position : Moving->Draft)
+				if (const auto It = CachedNodeIndices.find(Position.NodeId); It != CachedNodeIndices.end())
+				{
+					auto& Target = CachedView.Nodes[It->second].Presentation;
+					Target.X = Position.X; Target.Y = Position.Y;
+				}
 	}
 
 	auto FMaterialGraphCanvas::PrepareView(DMaterial& Material) -> const FMaterialGraphView&
@@ -1101,16 +1106,15 @@ namespace Durin::MaterialEditor
 				else if (!SelectedNodes.contains(SelectionKey(Id))) SelectedNodes = {SelectionKey(Id)};
 				if (!bRemovedFromSelection)
 				{
-					const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-					const auto Begun = MoveSession.Begin(*EditorGraph, Selection, &Transactions);
-					if (!Begun) ReportError(Begun.error());
+					if (ResolveEditorTransactor(true).value_or(nullptr) != &Transactions)
+						ReportError("The editor transactor is busy.");
 					else
 					{
-						FMovingInteraction Moving{.StartMouse = Mouse};
+						FMovingInteraction Moving{.StartMouse = Mouse, .Transactor = FObjectKey(&Transactions),
+							.SemanticRevision = GraphSemanticRevision(Owner)};
 						for (const FVisualNode& Visual : VisualNodes)
 							if (SelectedNodes.contains(SelectionKey(Visual.View->Node.Id)))
-								Moving.StartPositions.emplace(
-									Visual.View->Node.Id, Visual.View->Presentation);
+								Moving.StartPositions.push_back(Visual.View->Presentation);
 						Interaction = std::move(Moving);
 					}
 				}
@@ -1128,34 +1132,38 @@ namespace Durin::MaterialEditor
 
 		if (auto* Moving = std::get_if<FMovingInteraction>(&Interaction))
 		{
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) Moving->bReleased = true;
-			if (!Moving->bReleased && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+			if (Moving->SemanticRevision != GraphSemanticRevision(Owner)) ResetInteraction();
+			else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || Moving->bReleased)
 			{
-				const ImVec2 Delta = Multiply(Subtract(Mouse, Moving->StartMouse), 1.0f / Zoom);
+				Moving->bReleased = true;
+				const auto Transactor = ResolveEditorTransactor(true);
+				if (Transactor && Transactions.CanTransact())
 				{
-					std::vector<FMaterialGraphNodePresentation> Positions;
-					for (const auto& [Id, Start] : Moving->StartPositions)
-					{
-						auto Position = Start;
-						Position.X = static_cast<int32>(std::round(Start.X + Delta.x));
-						Position.Y = static_cast<int32>(std::round(Start.Y + Delta.y));
-						Positions.push_back(std::move(Position));
-					}
-					const auto Applied = MoveSession.Apply(Positions);
-					if (!Applied) ReportError(Applied.error());
-					else if (*Applied)
-						for (const auto& Position : MoveSession.GetPositions())
-							if (const auto It = CachedNodeIndices.find(Position.NodeId); It != CachedNodeIndices.end())
-							{
-								auto& Target = CachedView.Nodes[It->second].Presentation;
-								Target.X = Position.X; Target.Y = Position.Y;
-							}
+					std::string Error;
+					if (FObjectKey(*Transactor) != Moving->Transactor)
+						ReportError("The graph move transaction owner changed.");
+					else if (!Moving->Draft.empty() && !EditorGraph->MoveNodes(Moving->Draft, true, &Error))
+						ReportError(std::move(Error));
+					ResetInteraction();
 				}
 			}
-			if (Moving->bReleased && Transactions.CanTransact())
+			else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 			{
-				if (const auto Result = MoveSession.Commit(); !Result) ReportError(Result.error());
-				ResetInteraction();
+				const ImVec2 Delta = Multiply(Subtract(Mouse, Moving->StartMouse), 1.0f / Zoom);
+				std::vector<FMaterialGraphNodePresentation> Positions;
+				Positions.reserve(Moving->StartPositions.size());
+				for (const auto& Start : Moving->StartPositions)
+				{
+					const float X = std::round(Start.X + Delta.x);
+					const float Y = std::round(Start.Y + Delta.y);
+					if (!(std::abs(X) <= MaterialGraphPresentationCoordinateLimit && std::abs(Y) <= MaterialGraphPresentationCoordinateLimit))
+					{
+						ReportError("The graph move preview is outside the supported coordinate range.");
+						break;
+					}
+					Positions.push_back({Start.NodeId, static_cast<int32>(X), static_cast<int32>(Y)});
+				}
+				if (Positions.size() == Moving->StartPositions.size()) Moving->Draft = std::move(Positions);
 			}
 		}
 

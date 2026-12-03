@@ -170,19 +170,6 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	ASSERT_NE(RedoneView, nullptr);
 	EXPECT_EQ(RedoneView->Presentation.X, 320);
 
-	FMaterialGraphMoveSession MoveSession;
-	ASSERT_TRUE(MoveSession.Begin(*EditorGraph, std::span(&CreatedId, 1), Transactions.Get()));
-	const FMaterialGraphNodePresentation FirstPreview{CreatedId, 400, 200};
-	const FMaterialGraphNodePresentation SecondPreview{CreatedId, 480, 240};
-	ASSERT_TRUE(MoveSession.Apply(std::span(&FirstPreview, 1)));
-	ASSERT_TRUE(MoveSession.Apply(std::span(&SecondPreview, 1)));
-	ASSERT_TRUE(MoveSession.Commit());
-	ASSERT_TRUE(Transactions->Undo());
-	const FMaterialGraphView CoalescedUndoGraph = Testing::CaptureGraphView(*EditorGraph);
-	const FMaterialGraphNodeView* CoalescedUndo = FindViewNode(
-		CoalescedUndoGraph, CreatedId);
-	ASSERT_NE(CoalescedUndo, nullptr);
-	EXPECT_EQ(CoalescedUndo->Presentation.X, 320);
 	Transactions->Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -824,7 +811,7 @@ TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 	EXPECT_EQ(CaptureExpressions(*Material), Unrecorded);
 }
 
-TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplacementAndBusyMoveCanRetry)
+TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplacement)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -868,24 +855,6 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	EXPECT_TRUE(Transactions->IsActive());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
 	ASSERT_EQ(Transactions->End(), 1);
-
-	Transactions->Reset();
-	const auto NodeId = Created.value();
-	const auto Before = Material->GetMaterialGraphPresentation();
-	FMaterialGraphMoveSession Move;
-	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
-	ASSERT_TRUE(Move.Begin(*EditorGraph, std::array{NodeId}, Transactions.Get()));
-	ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{NodeId, 777, 222}}));
-	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
-	const auto MoveFailure = Move.Commit();
-	ASSERT_FALSE(MoveFailure);
-	EXPECT_EQ(MoveFailure.error(), "The active editor transaction service is unavailable or busy.");
-	EXPECT_TRUE(Move.IsActive());
-	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
-	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
-	ASSERT_TRUE(Move.Commit());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
 }
 
 TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvailableHistory)

@@ -247,11 +247,11 @@ See [reflected property edit sessions](../PropertyEditing/ReflectedPropertyEditi
 for control settlement and the [editor lifecycle](MaterialEditorLifecycle.md#document-and-asset-lifecycle)
 for working-copy dirty state and history.
 
-`FMaterialGraphMoveSession` captures the graph, selected identities, semantic
-revision, and transactor at the start. Drag samples validate detached
-coordinates. Commit applies only the changed positions using the original
-transaction service. A busy service can leave a valid draft pending for
-retry. A changed semantic revision cancels the move. Undo restores the
+The canvas drag interaction captures the selected positions, semantic revision,
+and transactor at the start. Drag samples validate detached coordinates for
+drawing. On release the canvas submits the draft once through `MoveNodes()`
+using the original transaction service. A busy service leaves the draft pending
+for retry. Escape or a changed semantic revision discards the draft. Undo restores the
 recorded positions or the prior displayed placement when a node had no
 authored position. [Canvas interaction](MaterialGraphCanvas.md#canvas-and-diagnostics)
 owns input handling and document transitions.

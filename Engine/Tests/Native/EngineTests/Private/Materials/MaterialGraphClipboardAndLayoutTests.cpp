@@ -159,18 +159,6 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Material->GetRootPosition().first, 520);
 	Transactions->Reset();
-	FMaterialGraphMoveSession Move;
-	ASSERT_TRUE(Move.Begin(*EditorGraph, std::array{EditorGraph->GetRootNode()->GetView().Node.Id}, Transactions.Get()));
-	ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{EditorGraph->GetRootNode()->GetView().Node.Id, 600, 40}}));
-	Move.Cancel();
-	EXPECT_EQ(Material->GetRootPosition().first, 520);
-	EXPECT_FALSE(Transactions->CanUndo());
-	ASSERT_TRUE(Move.Begin(*EditorGraph, std::array{EditorGraph->GetRootNode()->GetView().Node.Id}, Transactions.Get()));
-	ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{EditorGraph->GetRootNode()->GetView().Node.Id, 600, 40}}));
-	ASSERT_TRUE(Move.Commit());
-	EXPECT_EQ(Material->GetRootPosition().first, 600);
-	EXPECT_TRUE(Transactions->CanUndo());
-	Transactions->Reset();
 	const auto Pin = EMaterialProperty::MP_Roughness;
 	ASSERT_TRUE(EditorGraph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*EditorGraph->GetRootNode(), Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = .3125f}}));
 	RecordProperty("RootSnapshotHistoryBytes", std::to_string(Transactions->GetUndoSize()));
@@ -675,47 +663,6 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	MarkAsGarbage(Source); MarkAsGarbage(Target); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests,
-	MovePreviewRejectsSemanticChangesAndRestoresOnlyItsPositions)
-{
-	InitializeDObjectSystem();
-	DMaterial* Material = NewObject<DMaterial>();
-	ASSERT_NE(Material, nullptr);
-
-	const auto Created = Testing::CreateGraphConstant(*DMaterialGraph::Create(*Material), 0.f, 40, 80);
-	ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
-
-	const FGuid NodeId = Created.value();
-
-	FMaterialGraphMoveSession MoveSession;
-	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
-	ASSERT_TRUE(MoveSession.Begin(*EditorGraph, std::span(&NodeId, 1)));
-	const FMaterialGraphNodePresentation Preview{NodeId, 400, 240};
-	ASSERT_TRUE(MoveSession.Apply(std::span(&Preview, 1)));
-
-	auto Validation = GraphEditInternals::WriteInputDefault(Material, EMaterialProperty::MP_Roughness, {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = .37f}}, false);
-	ASSERT_TRUE(Validation);
-	const uint64 SemanticRevision =
-		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
-
-	const FMaterialGraphNodePresentation StalePreview{NodeId, 640, 360};
-	EXPECT_FALSE(MoveSession.Apply(std::span(&StalePreview, 1)));
-	EXPECT_FALSE(MoveSession.IsActive());
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
-		SemanticRevision);
-	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0],
-		0.37f);
-	const FMaterialGraphView RestoredView =
-		Testing::CaptureGraphView(*EditorGraph);
-	const FMaterialGraphNodeView* Restored = FindViewNode(RestoredView, NodeId);
-	ASSERT_NE(Restored, nullptr);
-	EXPECT_EQ(Restored->Presentation.X, 40);
-	EXPECT_EQ(Restored->Presentation.Y, 80);
-
-	MarkAsGarbage(Material);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndRejectsConflictsAtomically)
 {
 	InitializeDObjectSystem();
@@ -861,7 +808,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	EXPECT_EQ(WeakTexture.Get(), nullptr);
 }
 
-TEST(FMaterialGraphOperationsTests, SharedMoveDraftPreservesIndependentPresentationEdits)
+TEST(FMaterialGraphOperationsTests, MoveNodesPreservesIndependentPresentationEdits)
 {
 	InitializeDObjectSystem();
 	for (const bool bFunction : {false, true})
@@ -888,20 +835,11 @@ TEST(FMaterialGraphOperationsTests, SharedMoveDraftPreservesIndependentPresentat
 		std::ranges::find(Initial.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "Original";
 		Write(Initial);
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		FMaterialGraphMoveSession Move;
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id}, Transactions.Get()));
-		ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{Id, 400, 240, "Ignored"}}));
-		EXPECT_EQ(Read(), Initial); // Preview cannot dirty or publish the owner.
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		auto External = Read();
+		auto External = Initial;
 		std::ranges::find(External.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)->DisplayName = "Renamed";
 		std::ranges::find(External.Nodes, OtherId, &FMaterialGraphNodePresentation::NodeId)->X = 900;
 		Write(External);
-		Move.Cancel();
-		EXPECT_EQ(Read(), External);
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id}, Transactions.Get()));
-		ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{Id, 400, 240}}));
-		ASSERT_TRUE(Move.Commit());
+		ASSERT_TRUE(AuthoringGraph->MoveNodes(std::array{FMaterialGraphNodePresentation{Id, 400, 240}}));
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 1u);
 		ASSERT_NE(Transactions->GetTransaction(0), nullptr);
 		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 1u);
@@ -920,9 +858,7 @@ TEST(FMaterialGraphOperationsTests, SharedMoveDraftPreservesIndependentPresentat
 		EXPECT_EQ(Read(), Later);
 		EXPECT_EQ(SemanticRevision(), Revision);
 		Transactions->Reset();
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id}, Transactions.Get()));
-		ASSERT_TRUE(Move.Apply(std::array{FMaterialGraphNodePresentation{Id, 400, 240}}));
-		ASSERT_TRUE(Move.Commit());
+		ASSERT_TRUE(AuthoringGraph->MoveNodes(std::array{FMaterialGraphNodePresentation{Id, 400, 240}}));
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 		// Direct position commands must also ignore the presentation label argument.
 		const std::array Positions{
@@ -937,12 +873,9 @@ TEST(FMaterialGraphOperationsTests, SharedMoveDraftPreservesIndependentPresentat
 		EXPECT_EQ(Read(), Later);
 
 		Transactions->Reset();
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id, OtherId}, Transactions.Get()));
 		const std::array GroupPositions{FMaterialGraphNodePresentation{Id, 700, 240},
 			FMaterialGraphNodePresentation{OtherId, 1300, 80}};
-		ASSERT_TRUE(Move.Apply(GroupPositions));
-		EXPECT_EQ(Read(), Later);
-		ASSERT_TRUE(Move.Commit());
+		ASSERT_TRUE(AuthoringGraph->MoveNodes(GroupPositions));
 		ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 		EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 2u);
 		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.X, 700);
@@ -953,7 +886,7 @@ TEST(FMaterialGraphOperationsTests, SharedMoveDraftPreservesIndependentPresentat
 	}
 }
 
-TEST(FMaterialGraphOperationsTests, SharedMoveRejectsInvalidDraftsAndStaleOwners)
+TEST(FMaterialGraphOperationsTests, MoveNodesValidatesPositionsAndRestoresFallback)
 {
 	InitializeDObjectSystem();
 	for (const bool bFunction : {false, true})
@@ -967,28 +900,11 @@ TEST(FMaterialGraphOperationsTests, SharedMoveRejectsInvalidDraftsAndStaleOwners
 		ASSERT_TRUE(Created);
 		const auto Id = Created.value();
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		FMaterialGraphMoveSession Move;
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id}, Transactions.Get()));
 		const FMaterialGraphNodePresentation Position{Id, 400, 240};
-		ASSERT_TRUE(Move.Apply(std::array{Position}));
-		const auto Duplicate = Move.Apply(std::array{Position, Position});
-		ASSERT_FALSE(Duplicate);
-		EXPECT_EQ(Duplicate.error().find("The graph move preview contains a duplicate node GUID."), 0u);
-		const auto OutsideId = FGuid::NewGuid();
-		const auto Outside = Move.Apply(std::array{FMaterialGraphNodePresentation{OutsideId, 0, 0}});
-		ASSERT_FALSE(Outside);
-		EXPECT_EQ(Outside.error().find("The graph move preview addresses a node outside the selection."), 0u);
-		const auto Coordinate = Move.Apply(std::array{FMaterialGraphNodePresentation{Id, MaterialGraphPresentationCoordinateLimit + 1, 0}});
-		ASSERT_FALSE(Coordinate);
-		EXPECT_EQ(Coordinate.error().find("The graph move preview is outside the supported coordinate range."), 0u);
-		ASSERT_EQ(Move.GetPositions().size(), 1u);
-		EXPECT_EQ(Move.GetPositions().front().X, 400);
-		ASSERT_TRUE(AuthoringGraph->FindNode(Id)->SetConstantValue(FMaterialParameterValue::MakeScalar(.8f), false));
-		const auto Stale = Move.Commit();
-		ASSERT_FALSE(Stale);
-		EXPECT_EQ(Stale.error().find("The graph changed semantically during the move."), 0u);
-		EXPECT_FALSE(Move.IsActive());
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
+		EXPECT_FALSE(AuthoringGraph->MoveNodes(std::array{Position, Position}));
+		EXPECT_FALSE(AuthoringGraph->MoveNodes(std::array{Position, FMaterialGraphNodePresentation{FGuid::NewGuid(), 0, 0}}));
+		EXPECT_FALSE(AuthoringGraph->MoveNodes(std::array{FMaterialGraphNodePresentation{Id, MaterialGraphPresentationCoordinateLimit + 1, 0}}));
+		EXPECT_FALSE(Transactions->CanUndo());
 		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation.X, 40);
 		// A node without an authored presentation can still be moved and undone.
 		auto P = GraphEditInternals::ReadGraphPresentation(*Owner.Get());
@@ -997,8 +913,7 @@ TEST(FMaterialGraphOperationsTests, SharedMoveRejectsInvalidDraftsAndStaleOwners
 		const auto Fallback = AuthoringGraph->FindNode(Id)->GetView().Presentation;
 		EXPECT_TRUE(AuthoringGraph->MoveNodes(std::array{Fallback}));
 		EXPECT_EQ(GraphEditInternals::ReadGraphPresentation(*Owner.Get()), P);
-		ASSERT_TRUE(Move.Begin(*AuthoringGraph, std::array{Id}, Transactions.Get()));
-		ASSERT_TRUE(Move.Apply(std::array{Position})); ASSERT_TRUE(Move.Commit());
+		ASSERT_TRUE(AuthoringGraph->MoveNodes(std::array{Position}));
 		EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 		EXPECT_EQ(AuthoringGraph->FindNode(Id)->GetView().Presentation, Position);
 		ASSERT_TRUE(Transactions->Undo());

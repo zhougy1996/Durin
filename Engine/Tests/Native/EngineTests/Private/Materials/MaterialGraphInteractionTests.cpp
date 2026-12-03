@@ -314,7 +314,8 @@ namespace Durin::MaterialEditor
 		{ return std::holds_alternative<FMaterialGraphCanvas::FLinkingInteraction>(Canvas.Interaction); }
 		static auto PrepareFunction(FMaterialGraphCanvas& Canvas, DMaterialFunction& Function) -> const FMaterialGraphView&
 		{ Canvas.PrepareFunctionView(Function); return Canvas.CachedView; }
-		static auto MoveActive(const FMaterialGraphCanvas& Canvas) -> bool { return Canvas.MoveSession.IsActive(); }
+	static auto MoveActive(const FMaterialGraphCanvas& Canvas) -> bool
+	{ return std::holds_alternative<FMaterialGraphCanvas::FMovingInteraction>(Canvas.Interaction); }
 		static auto SearchMenu(FMaterialGraphCanvas& Canvas, const char* Query) -> void
 		{
 			ImGui::ClearActiveID(); // Release InputText's internal buffer before setting the test query.
@@ -1364,12 +1365,54 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	EXPECT_EQ(Output->Source.GetExpressionId(), Other.value());
 	ASSERT_TRUE(Transactions->Undo());
 	const auto Before = Function->GetFunctionPresentation();
-	const auto Revision = Function->GetFunctionRevision();
 	const ImVec2 Header{Origin.x + 20, Origin.y + 300 + 12};
-	Frame(Header, false); Frame(Header, true); Frame({Header.x + 60, Header.y + 40}, true); Frame({Header.x + 60, Header.y + 40}, false);
+	const ImVec2 Moved{Header.x + 60, Header.y + 40};
+	const auto PreviewX = [&] {
+		const auto& View = FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
+		return FindViewNode(View, Constant.value())->Presentation.X;
+	};
+	const auto BeginMove = [&] {
+		Frame(Header, false); Frame(Header, true); Frame(Moved, true);
+		EXPECT_TRUE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
+		EXPECT_EQ(PreviewX(), 60);
+		EXPECT_EQ(Function->GetFunctionPresentation(), Before);
+		EXPECT_FALSE(Transactions->CanUndo());
+	};
+
+	BeginMove();
+	IO.AddKeyEvent(ImGuiKey_Escape, true); Frame(Moved, true);
+	IO.AddKeyEvent(ImGuiKey_Escape, false); Frame(Moved, false);
+	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
+	EXPECT_EQ(PreviewX(), 0);
+	EXPECT_EQ(Function->GetFunctionPresentation(), Before);
+	EXPECT_FALSE(Transactions->CanUndo());
+
+	BeginMove();
+	ASSERT_TRUE(AuthoringGraph->FindNode(Constant.value())->SetConstantValue(FMaterialParameterValue::MakeScalar(.7f), false));
+	Frame(Moved, true); Frame(Moved, false);
+	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
+	EXPECT_EQ(PreviewX(), 0);
+	EXPECT_EQ(Function->GetFunctionPresentation(), Before);
+	EXPECT_FALSE(Transactions->CanUndo());
+
+	const auto Revision = Function->GetFunctionRevision();
+	BeginMove();
+	const ImVec2 Final{Moved.x + 20, Moved.y + 10};
+	Frame(Final, true);
+	EXPECT_EQ(PreviewX(), 80);
+	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
+	Frame(Final, false); Frame(Moved, false);
+	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
+	EXPECT_EQ(PreviewX(), 80);
+	EXPECT_EQ(Function->GetFunctionPresentation(), Before);
+	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
+	Frame(Moved, false);
+	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
+	EXPECT_EQ(PreviewX(), 80);
 	EXPECT_NE(Function->GetFunctionPresentation(), Before);
 	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_FALSE(Transactions->CanUndo());
 	EXPECT_EQ(Function->GetFunctionPresentation(), Before);
 	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	ASSERT_TRUE(Transactions->Redo());
