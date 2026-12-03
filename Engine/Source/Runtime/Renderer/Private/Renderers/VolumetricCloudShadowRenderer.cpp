@@ -1,4 +1,5 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
+#include "Renderers/ComputePass.h"
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -401,11 +402,8 @@ namespace Durin
 						{
 							const auto& Draw = *State->ComputeResources;
 							TimingQuery = BeginTiming();
-							PassCommands.SwitchPipeline(ERHIPipeline::Compute);
-							SetComputePipelineState(PassCommands, Draw.PipelineInitializer);
-							SetShaderParameters(PassCommands, Draw.ComputeShader, P, R);
-							PassCommands.Dispatch(CalculateGroupCount(Width), CalculateGroupCount(Height), 1);
-							PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+							RendererPrivate::DispatchComputeShader(PassCommands, Draw.PipelineInitializer, Draw.ComputeShader, P, R,
+								{CalculateGroupCount(Width), CalculateGroupCount(Height), 1});
 							Result.Visibility = Output;
 							Result.Route = ERoute::Compute;
 						}

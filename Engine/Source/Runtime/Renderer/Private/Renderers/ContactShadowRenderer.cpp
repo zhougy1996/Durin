@@ -1,4 +1,5 @@
 #include "Renderers/ContactShadowRenderer.h"
+#include "Renderers/ComputePass.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/SceneViewPreparation.h"
 
@@ -470,12 +471,8 @@ namespace Durin
 					return Fail(EReason::ComputePayloadUnavailable);
 				const auto& Draw = *Renderer.State->ComputeResources;
 				TimingQuery = BeginTiming(TimingSink);
-				PassCommands.SwitchPipeline(ERHIPipeline::Compute);
-				SetComputePipelineState(PassCommands, Draw.PipelineInitializer);
-				SetShaderParameters(PassCommands, Draw.ComputeShader, Parameters, Resolver);
-				PassCommands.Dispatch(FContactShadowVisibilityRenderer::CalculateGroupCount(Width),
-					FContactShadowVisibilityRenderer::CalculateGroupCount(Height), 1);
-				PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+				RendererPrivate::DispatchComputeShader(PassCommands, Draw.PipelineInitializer, Draw.ComputeShader, Parameters, Resolver,
+					{FContactShadowVisibilityRenderer::CalculateGroupCount(Width), FContactShadowVisibilityRenderer::CalculateGroupCount(Height), 1});
 				++Stats.ContactShadowComputeViews;
 				++Stats.ContactShadowDispatches;
 			}

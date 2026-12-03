@@ -1,4 +1,5 @@
 #include "Renderers/SceneOcclusion.h"
+#include "Renderers/ComputePass.h"
 
 #include "Profiling/Profiling.h"
 #include "RDG/RDGShaderParameterStruct.h"
@@ -285,11 +286,7 @@ namespace Durin
 		Graph.AddPass("Scene.Occlusion.Reduce", ERDGPassType::Compute, std::move(Reduce),
 			[Shader, Init, Pipeline, X, Y](FRHICommandListImmediate& Commands,
 				const FHZBReduceDepthCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
-				SetComputePipelineState(Commands, Init);
-				SetShaderParameters(Commands, Shader, Params, Resolver);
-				Commands.Dispatch(X, Y, 1);
-				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				RendererPrivate::DispatchComputeShader(Commands, Init, Shader, Params, Resolver, {X, Y, 1});
 			});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -302,11 +299,7 @@ namespace Durin
 		Graph.AddPass("Scene.Occlusion.TestBounds", ERDGPassType::Compute, std::move(Test),
 			[TestShader, TestInit, TestPipeline, Count](FRHICommandListImmediate& Commands,
 				const FHZBTestBoundsCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
-				SetComputePipelineState(Commands, TestInit);
-				SetShaderParameters(Commands, TestShader, Params, Resolver);
-				Commands.Dispatch(Count, 1, 1);
-				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				RendererPrivate::DispatchComputeShader(Commands, TestInit, TestShader, Params, Resolver, {Count, 1, 1});
 			});
 		using P = RendererPrivate::TMeshDrawCommandReadbackParameters<FGBufferPassResult>;
 		auto Copy = Graph.AllocParameters<P>();

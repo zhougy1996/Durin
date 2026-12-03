@@ -38,6 +38,51 @@ namespace Durin
 
 			TraversalStack.pop_back();
 		}
+
+		template<typename Element>
+		auto AppendBindingElements(const FShaderParameterBinding& Binding,
+			std::span<const std::byte> Bytes, std::vector<FRHIShaderParameterResource>& Resources) -> void
+		{
+			checkf(Binding.ArraySize > 0 && Binding.Offset <= Bytes.size()
+				&& Binding.ArraySize <= (Bytes.size() - Binding.Offset) / sizeof(Element),
+				"Shader parameter binding '{}' is out of bounds (offset {}, array size {}, struct size {})",
+				Binding.Name, Binding.Offset, Binding.ArraySize, Bytes.size());
+			for (uint32 Index = 0; Index < Binding.ArraySize; ++Index)
+			{
+				const auto* Address = Bytes.data() + Binding.Offset + Index * sizeof(Element);
+				const auto& Value = *reinterpret_cast<const Element*>(Address);
+				FRHIShaderParameterResource Parameter{
+					.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex,
+					.ArrayElement = Index, .Type = Binding.Type};
+				if constexpr (std::is_pointer_v<Element>)
+					Parameter.Resource = Value;
+				else
+				{
+					Parameter.Resource = Value.Buffer;
+					Parameter.Offset = Value.Offset;
+					Parameter.Size = Value.Size;
+				}
+				Resources.push_back(Parameter);
+			}
+		}
+
+		auto AppendOrdinaryBinding(const FShaderParameterBinding& Binding,
+			std::span<const std::byte> Bytes, std::vector<FRHIShaderParameterResource>& Resources) -> void
+		{
+			switch (Binding.Type)
+			{
+			case ERHIBindingType::UniformBuffer:
+			case ERHIBindingType::UniformBufferDynamic:
+				AppendBindingElements<FRHIUniformBufferRange>(Binding, Bytes, Resources);
+				break;
+			case ERHIBindingType::StorageBuffer:
+				AppendBindingElements<FRHIStorageBufferRange>(Binding, Bytes, Resources);
+				break;
+			default:
+				AppendBindingElements<FRHIResource*>(Binding, Bytes, Resources);
+				break;
+			}
+		}
 	} // namespace
 
 	auto BuildShaderParameterBindings(
@@ -103,52 +148,9 @@ namespace Durin
 		std::vector<FRHIShaderParameterResource> ResourceParameters;
 		ResourceParameters.reserve(ResolvedCount);
 
-		const auto* ParameterBytes = reinterpret_cast<const std::byte*>(ParameterData);
-		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
-		{
-			const FShaderParameterBinding& Binding = ParameterBindings[BindingIndex];
-			const size_t ElementSize = Binding.Type == ERHIBindingType::UniformBuffer
-				|| Binding.Type == ERHIBindingType::UniformBufferDynamic
-					? sizeof(FRHIUniformBufferRange)
-					: Binding.Type == ERHIBindingType::StorageBuffer
-						? sizeof(FRHIStorageBufferRange) : sizeof(FRHIResource*);
-			checkf(Binding.ArraySize > 0 && Binding.Offset <= ParametersMetadata.StructSize
-				&& static_cast<size_t>(Binding.ArraySize) * ElementSize
-					<= ParametersMetadata.StructSize - Binding.Offset,
-				"Shader parameter binding array is out of bounds");
-			for (uint32 ArrayElement = 0; ArrayElement < Binding.ArraySize;
-				++ArrayElement)
-			{
-				FRHIShaderParameterResource& ResourceParameter =
-					ResourceParameters.emplace_back();
-				ResourceParameter.SetIndex = Binding.SetIndex;
-				ResourceParameter.BindingIndex = Binding.BindingIndex;
-				ResourceParameter.ArrayElement = ArrayElement;
-				ResourceParameter.Type = Binding.Type;
-				const std::byte* ElementBytes = ParameterBytes + Binding.Offset
-					+ static_cast<size_t>(ArrayElement) * ElementSize;
-				if (Binding.Type == ERHIBindingType::UniformBuffer
-					|| Binding.Type == ERHIBindingType::UniformBufferDynamic)
-				{
-					const auto* Range = reinterpret_cast<const FRHIUniformBufferRange*>(ElementBytes);
-					ResourceParameter.Resource = Range->Buffer;
-					ResourceParameter.Offset = Range->Offset;
-					ResourceParameter.Size = Range->Size;
-				}
-				else if (Binding.Type == ERHIBindingType::StorageBuffer)
-				{
-					const auto* Range = reinterpret_cast<const FRHIStorageBufferRange*>(ElementBytes);
-					ResourceParameter.Resource = Range->Buffer;
-					ResourceParameter.Offset = Range->Offset;
-					ResourceParameter.Size = Range->Size;
-				}
-				else
-				{
-					ResourceParameter.Resource =
-						*reinterpret_cast<FRHIResource* const*>(ElementBytes);
-				}
-			}
-		}
+		const std::span ParameterBytes{static_cast<const std::byte*>(ParameterData), ParametersMetadata.StructSize};
+		for (const auto& Binding : ParameterBindings)
+			AppendOrdinaryBinding(Binding, ParameterBytes, ResourceParameters);
 
 		return ResourceParameters;
 	}
@@ -338,47 +340,7 @@ namespace Durin
 				"Render graph pass '{}' shader '{}' binding '{}' has no composed "
 				"graph member or ordinary parameter source",
 				Resolver.GetPassName(), ShaderName, Binding.Name);
-			const size_t ElementSize = Binding.Type == ERHIBindingType::UniformBuffer
-				|| Binding.Type == ERHIBindingType::UniformBufferDynamic
-					? sizeof(FRHIUniformBufferRange)
-					: Binding.Type == ERHIBindingType::StorageBuffer
-						? sizeof(FRHIStorageBufferRange) : sizeof(FRHIResource*);
-			checkf(Binding.Offset <= OrdinaryParametersMetadata->StructSize
-				&& static_cast<size_t>(Binding.ArraySize) * ElementSize
-					<= OrdinaryParametersMetadata->StructSize - Binding.Offset,
-				"Shader '{}' ordinary parameter binding '{}' is out of bounds",
-				ShaderName, Binding.Name);
-			for (uint32 ArrayElement = 0; ArrayElement < Binding.ArraySize;
-				++ArrayElement)
-			{
-				FRHIShaderParameterResource Parameter{
-					.SetIndex = Binding.SetIndex,
-					.BindingIndex = Binding.BindingIndex,
-					.ArrayElement = ArrayElement,
-					.Type = Binding.Type};
-				const std::byte* ElementBytes = OrdinaryBytes + Binding.Offset
-					+ static_cast<size_t>(ArrayElement) * ElementSize;
-				if (Binding.Type == ERHIBindingType::UniformBuffer
-					|| Binding.Type == ERHIBindingType::UniformBufferDynamic)
-				{
-					const auto& Range = *reinterpret_cast<const
-						FRHIUniformBufferRange*>(ElementBytes);
-					Parameter.Resource = Range.Buffer;
-					Parameter.Offset = Range.Offset;
-					Parameter.Size = Range.Size;
-				}
-				else if (Binding.Type == ERHIBindingType::StorageBuffer)
-				{
-					const auto& Range = *reinterpret_cast<const
-						FRHIStorageBufferRange*>(ElementBytes);
-					Parameter.Resource = Range.Buffer;
-					Parameter.Offset = Range.Offset;
-					Parameter.Size = Range.Size;
-				}
-				else Parameter.Resource =
-					*reinterpret_cast<FRHIResource* const*>(ElementBytes);
-				Resources.push_back(Parameter);
-			}
+			AppendOrdinaryBinding(Binding, {OrdinaryBytes, OrdinaryParametersMetadata->StructSize}, Resources);
 		}
 
 		RHICmdList.SetShaderParameters(RHIShader, Resources);

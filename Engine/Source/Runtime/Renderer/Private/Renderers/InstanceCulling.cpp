@@ -1,4 +1,5 @@
 #include "Renderers/InstanceCulling.h"
+#include "Renderers/ComputePass.h"
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RHICommandList.h"
@@ -335,12 +336,8 @@ namespace Durin
 					}
 
 					TScopedRendererGPUTimingQuery GPUCullingTiming(PassCommands, GetGPUCullingTimingQuerySink());
-					check(!PassCommands.IsInsideRenderPass());
-					PassCommands.SwitchPipeline(ERHIPipeline::Compute);
-					SetComputePipelineState(PassCommands, Payload->PipelineInitializer, "InstanceCullingPipeline");
-					SetShaderParameters(PassCommands, Payload->Shader, Parameters, Resolver);
-					PassCommands.Dispatch((CandidateCount + 63u) / 64u, 1, 1);
-					PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+					RendererPrivate::DispatchComputeShader(PassCommands, Payload->PipelineInitializer, Payload->Shader, Parameters, Resolver,
+						{(CandidateCount + 63u) / 64u, 1, 1}, "InstanceCullingPipeline");
 					GPUCullingTiming.Commit();
 					Plan->bDispatched = true;
 					++Telemetry.GPUCullingDispatchedViews;
