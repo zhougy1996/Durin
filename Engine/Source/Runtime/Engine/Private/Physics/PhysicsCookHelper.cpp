@@ -2,7 +2,6 @@
 #include "PhysicsCookInputPrivate.h"
 #if DURIN_WITH_EDITOR
 	#include "BuildServiceBackendPrivate.h"
-	#include "CacheDispatchPrivate.h"
 	#include "DerivedDataBuildSession.h"
 
 	#include "Asset/ResourceBuildSessions.h"
@@ -17,11 +16,9 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	namespace
 	{
-		AssetPrivate::FResourceBuildSessions PhysicsSessions([] {
-			DerivedData::FBuildServiceOptions Options;
-			Options.BuildLimits.Input.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes;
-			Options.BuildLimits.Output.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes;
-			return DerivedData::CreateBuildWithRegisteredFunctions(std::move(Options));
+		AssetPrivate::FResourceBuildSessions PhysicsSessions({
+			.Input = {.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes},
+			.Output = {.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes},
 		});
 	}
 	namespace PhysicsPrivate
@@ -34,7 +31,7 @@ namespace Durin
 				Service = DerivedData::Private::CreateBuildForBackend({.Cache = std::move(Cache)});
 				require(Service->Register(MakeCollisionBuildFunction()).has_value());
 			}
-			PhysicsSessions.SetService(std::move(Service));
+			PhysicsSessions.SetBuildForTests(std::move(Service));
 		}
 		auto DispatchCookBuild(const FPhysicsCookInput& Input, DerivedData::IRequestOwner& Owner,
 			DerivedData::FBuildCompletionCallback Completion) -> void

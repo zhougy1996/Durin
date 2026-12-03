@@ -560,8 +560,7 @@ TEST(FBuildSessionTests, DiscoversModularFactoriesAndRetainsExistingSessionSnaps
 	constexpr auto LateFunction = [] { return std::make_shared<FSecondFunction>(); };
 	std::optional<TBuildFunctionFactory<InitialFunction>> InitialFactory(std::in_place);
 	const auto Initial = std::static_pointer_cast<const FFunction>(InitialFactory->GetFunction());
-	auto Service = CreateBuildWithRegisteredFunctions();
-	auto MakeSession = [&] { return Service->CreateSession("ModularFixture", {}, CreateInlineBuildScheduler()); };
+	auto MakeSession = [] { return GetBuild().CreateSession("ModularFixture", {}, CreateInlineBuildScheduler()); };
 	const auto BuildStatus = [](FBuildSession& Session, std::string Name)
 	{
 		std::optional<EStatus> Status;
@@ -1448,6 +1447,42 @@ TEST(FBuildSessionTests, ServiceBuildLimitsApplyWithoutRequestOptions)
 	auto Session = Service->CreateSession("BoundedService"); FRequestOwner Owner; uint32 Calls = 0;
 	Session.Build(Definition(), {}, EBuildPolicy::Build, Owner, [&](auto Result) { ++Calls; EXPECT_EQ(Result.Status, EStatus::Error); });
 	Owner.Wait(); EXPECT_EQ(Calls, 1u);
+}
+
+TEST(FBuildSessionTests, ModuleBuildKeepsSessionCachesAndProductLimitsIndependent)
+{
+	constexpr auto MakeFunction = [] { return std::make_shared<FFunction>(); };
+	TBuildFunctionFactory<MakeFunction> Factory;
+	auto BoundedBackend = std::make_shared<FContinuationCache>();
+	BoundedBackend->Hit = true;
+	auto DefaultBackend = std::make_shared<FContinuationCache>();
+	DefaultBackend->FailPut = false;
+	FBuildRequestLimits Limits;
+	Limits.Output.MaximumTotalBytes = 1;
+
+	auto& Build = GetBuild();
+	auto Bounded = Build.CreateSession("Bounded", {}, CreateInlineBuildScheduler(), {
+		.BuildLimits = Limits,
+		.Cache = Durin::DerivedData::Private::CreateCacheForBackend(BoundedBackend),
+	});
+	auto Default = Build.CreateSession("Default", {}, CreateInlineBuildScheduler(), {
+		.Cache = Durin::DerivedData::Private::CreateCacheForBackend(DefaultBackend),
+	});
+	FRequestOwner Owner;
+	std::optional<FBuildCompleteParams> BoundedResult, DefaultResult;
+	Bounded.Build(Definition(), {}, {}, Owner, [&](auto Result) { BoundedResult = std::move(Result); });
+	Default.Build(Definition(), {}, {}, Owner, [&](auto Result) { DefaultResult = std::move(Result); });
+	Owner.Wait();
+
+	ASSERT_TRUE(BoundedResult && DefaultResult);
+	EXPECT_EQ(BoundedResult->Status, EStatus::Error);
+	EXPECT_FALSE(HasBuildExecutionFlag(BoundedResult->BuildStatus, EBuildExecutionFlags::CacheQueryHit));
+	EXPECT_EQ(DefaultResult->Status, EStatus::Ok);
+	EXPECT_TRUE(HasBuildExecutionFlag(DefaultResult->BuildStatus, EBuildExecutionFlags::CacheStoreHit));
+	EXPECT_EQ(BoundedBackend->Gets, 1u);
+	EXPECT_EQ(BoundedBackend->Puts, 0u);
+	EXPECT_EQ(DefaultBackend->Gets, 1u);
+	EXPECT_EQ(DefaultBackend->Puts, 1u);
 }
 
 TEST(FRequestOwnerTests, KeepAlivePreservesPublicOwnerUntilExternalRequestEnds)

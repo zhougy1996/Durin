@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #if DURIN_WITH_EDITOR
+#include "CacheDispatchPrivate.h"
 #include "DerivedDataBuildSession.h"
 
 namespace Durin::AssetPrivate
@@ -19,19 +20,37 @@ namespace Durin::AssetPrivate
 	class FResourceBuildSessions
 	{
 	public:
-		explicit FResourceBuildSessions(std::function<std::shared_ptr<DerivedData::IBuild>()> CreateService) : CreateService(std::move(CreateService)) {}
+		explicit FResourceBuildSessions(DerivedData::FBuildRequestLimits InBuildLimits,
+			DerivedData::FCacheDispatchLimits InDispatchLimits = {})
+			: BuildLimits(InBuildLimits), DispatchLimits(InDispatchLimits) {}
 		auto Get(std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver = {}) -> DerivedData::FBuildSession
 		{
-			std::lock_guard Lock(Mutex);
-			if (!Service) Service = CreateService();
-			return Service->CreateSession("AssetBuild", std::move(Resolver));
+			std::shared_ptr<DerivedData::IBuild> BuildOverride;
+			std::shared_ptr<DerivedData::ICache> SessionCache;
+			{
+				std::lock_guard Lock(Mutex);
+				BuildOverride = TestBuild;
+				if (!BuildOverride)
+				{
+					if (!Cache) Cache = DerivedData::Private::CreateCacheForBackend({}, DerivedData::CreateTaskCacheScheduler(), DispatchLimits);
+					SessionCache = Cache;
+				}
+			}
+			if (BuildOverride) return BuildOverride->CreateSession("AssetBuild", std::move(Resolver));
+			return DerivedData::GetBuild().CreateSession("AssetBuild", std::move(Resolver), {},
+				{.BuildLimits = BuildLimits, .Cache = std::move(SessionCache)});
 		}
-		auto SetService(std::shared_ptr<DerivedData::IBuild> Value) -> void
+		auto SetBuildForTests(std::shared_ptr<DerivedData::IBuild> Value) -> void
 		{
-			std::shared_ptr<DerivedData::IBuild> Retired;
-			{ std::lock_guard Lock(Mutex); Retired = std::exchange(Service, std::move(Value)); }
+			std::shared_ptr<DerivedData::IBuild> RetiredBuild;
+			std::shared_ptr<DerivedData::ICache> RetiredCache;
+			{
+				std::lock_guard Lock(Mutex);
+				RetiredBuild = std::exchange(TestBuild, std::move(Value));
+				RetiredCache = std::move(Cache);
+			}
 		}
-		auto Reset() -> void { SetService({}); }
+		auto Reset() -> void { SetBuildForTests({}); }
 		auto Build(DerivedData::FBuildDefinition Definition,
 			std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver,
 			DerivedData::FBuildPolicy Policy = {}, DerivedData::FRequestOwner* RequestOwner = nullptr) -> DerivedData::FBuildCompleteParams
@@ -48,8 +67,10 @@ namespace Durin::AssetPrivate
 		}
 	private:
 		std::mutex Mutex;
-		std::shared_ptr<DerivedData::IBuild> Service;
-		std::function<std::shared_ptr<DerivedData::IBuild>()> CreateService;
+		const DerivedData::FBuildRequestLimits BuildLimits;
+		const DerivedData::FCacheDispatchLimits DispatchLimits;
+		std::shared_ptr<DerivedData::ICache> Cache;
+		std::shared_ptr<DerivedData::IBuild> TestBuild;
 	};
 }
 #endif

@@ -188,13 +188,12 @@ namespace Durin::DerivedData
 				return Registry.Register(std::move(Function));
 			}
 			auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver,
-				std::shared_ptr<IBuildScheduler> Scheduler) -> FBuildSession override
+				std::shared_ptr<IBuildScheduler> Scheduler, FBuildSessionOptions SessionOptions) -> FBuildSession override
 			{
 				auto Snapshot = UseRegisteredFunctions ? GetBuildFunctionRegistrySnapshot() : Registry.Freeze();
-				std::lock_guard Lock(Mutex);
-				auto SessionCache = Options.Cache;
-				if (!Scheduler) Scheduler = CreateTaskBuildScheduler();
+				auto SessionCache = SessionOptions.Cache ? std::move(SessionOptions.Cache) : Options.Cache;
 				if (!SessionCache) {
+					std::lock_guard Lock(Mutex);
 					if (!Cache) Cache = Private::CreateCacheForBackend(Backend,
 						CreateTaskCacheScheduler(),
 						Options.CacheDispatchLimits, Options.CacheLimits);
@@ -202,10 +201,10 @@ namespace Durin::DerivedData
 				}
 				auto SessionState = std::make_shared<Private::FBuildSessionState>();
 				SessionState->Name = std::move(Name);
-				SessionState->Limits = Options.BuildLimits;
+				SessionState->Limits = SessionOptions.BuildLimits.value_or(Options.BuildLimits);
 				SessionState->Registry = std::move(Snapshot);
 				SessionState->Resolver = std::move(Resolver);
-				SessionState->Scheduler = std::move(Scheduler);
+				SessionState->Scheduler = Scheduler ? std::move(Scheduler) : DefaultScheduler;
 				SessionState->Cache = std::move(SessionCache);
 				return FBuildSession(std::move(SessionState));
 			}
@@ -213,6 +212,7 @@ namespace Durin::DerivedData
 			std::mutex Mutex;
 			FBuildRegistry Registry;
 			FBuildServiceOptions Options;
+			const std::shared_ptr<IBuildScheduler> DefaultScheduler = CreateTaskBuildScheduler();
 			std::shared_ptr<ICache> Cache;
 			std::shared_ptr<ICacheBackend> Backend;
 			const bool UseRegisteredFunctions;
@@ -222,19 +222,17 @@ namespace Durin::DerivedData
 	auto CreateBuild(FBuildServiceOptions Options) -> std::shared_ptr<IBuild>
 	{ return std::make_shared<Private::FBuild>(std::move(Options)); }
 
-	auto CreateBuildWithRegisteredFunctions(FBuildServiceOptions Options) -> std::shared_ptr<IBuild>
-	{
-		(void)Private::GetBuildFunctionRegistrySnapshot();
-		return std::make_shared<Private::FBuild>(std::move(Options), nullptr, true);
-	}
 	auto Private::CreateBuildForBackend(FBuildBackendOptions Options) -> std::shared_ptr<IBuild>
 	{
 		return std::make_shared<Private::FBuild>(FBuildServiceOptions{.BuildLimits = Options.BuildLimits.value_or(FBuildRequestLimits{}), .CacheDispatchLimits = Options.CacheDispatchLimits, .CacheLimits = Options.CacheLimits}, std::move(Options.Cache));
 	}
 	auto GetBuild() -> IBuild&
 	{
-		static const std::shared_ptr<IBuild> Build = CreateBuildWithRegisteredFunctions();
-		return *Build;
+		static Private::FBuild Build = [] {
+			(void)Private::GetBuildFunctionRegistrySnapshot();
+			return Private::FBuild({}, {}, true);
+		}();
+		return Build;
 	}
 
 	FBuildSession::FBuildSession(std::shared_ptr<Private::FBuildSessionState> InState) : State(std::move(InState)) {}

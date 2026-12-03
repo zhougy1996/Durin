@@ -38,12 +38,12 @@ reservations, object mutation/freshness checks, and publication. TextureCompress
 remain pure recipe modules; ShaderBuild retains compiler scheduling, LRU, and
 single-flight.
 
-Texture, StaticMesh, physics, and Material each own a small
-`FResourceBuildSessions` holder. Their services share the production registry
-snapshot and retain family-specific configuration and limits. Asset compilation
-cancels and joins request owners before producer modules unload. Holders release
-their session resources outside acquisition locks. ShaderBuild uses an isolated
-service with explicit registration for its compiler environment.
+Texture, StaticMesh, and physics create sessions through the module-wide
+`GetBuild()`. Their `FResourceBuildSessions` holders keep family-specific limits
+and cache dispatchers. Asset compilation cancels and joins request owners before
+producer modules unload. Holders release their cache and test overrides outside
+acquisition locks. ShaderBuild uses an isolated build system with explicit
+registration for its compiler environment.
 
 ## Definitions, actions, and identity
 
@@ -166,7 +166,8 @@ forces production by omitting `CacheQuery`; there is no separate force flag.
 the normal error completion. Remote builds, cache promotion, policy keep-alive and
 per-value overrides are not exposed until supported by the implementation.
 
-`FBuildServiceOptions::BuildLimits` and internal session profiles bound input and output product validation,
+`FBuildServiceOptions::BuildLimits` supplies default product limits.
+`FBuildSessionOptions::BuildLimits` can override them when creating a session,
 independently of policy and action identity. `FBuildInputLimits` contains only
 input byte, metadata, and value-count ceilings; output validation uses
 `FBuildOutputLimits`. There is no separate persistence product limit or
@@ -274,8 +275,8 @@ Session creation returns a session handle directly and has no admission-result w
 
 ## Persistent sessions and lifecycle
 
-`GetBuild()` and `CreateBuildWithRegisteredFunctions()` use the process-wide
-factory registry. It enumerates `IBuildFunctionFactory` through
+`GetBuild()` uses the process-wide factory registry. It enumerates
+`IBuildFunctionFactory` through
 `IModularFeatures` and subscribes to registration and unregistration using
 `AddRaw`. Each notification updates the affected factory entry while the
 feature list is locked. The registry configures a factory once per registration
@@ -287,17 +288,19 @@ snapshot available when it is created. Old sessions and accepted requests own
 their functions. Any owner unloading executable code must retire those users
 before releasing the library.
 
-`CreateBuild()` creates an isolated service with explicit function registration.
-Both service forms own their cache and configuration. A session captures its
-registry snapshot when created.
+`CreateBuild()` creates an isolated build system with explicit function
+registration. Each build system provides default configuration and a default
+cache. A session captures its registry snapshot when created and may override
+the product limits and cache through `FBuildSessionOptions`.
 `FBuildSession::Build` uses the UE parameter order: definition or action, optional
 inputs, policy, request owner, and a move-only completion callback. Resolver and
 resource limits are fixed by session/service configuration; there is no per-request
 configuration or separate failure result.
 One request owns that callback through admission, cancellation and completion;
-there is no copied fallback callback or separate submission-result channel. The default producer scheduler uses Core workers; an explicit
-`CreateInlineBuildScheduler` executes inline. `CreateTaskBuildScheduler` schedules
-on Core workers in scheduler lifetime. Its wait handle uses
+there is no copied fallback callback or separate submission-result channel.
+Each `IBuild` owns one default producer scheduler shared by its sessions.
+Sessions can supply their own scheduler. `CreateInlineBuildScheduler` executes
+inline, and `CreateTaskBuildScheduler` schedules on Core workers. Its wait handle uses
 Core cooperative waiting, including single-worker nested builds. Scheduler
 handles expose waiting only; cancellation belongs to owner-managed requests. Cache operations use
 their request owner for cancellation and waiting, without returning batch handles.
@@ -314,10 +317,11 @@ producer scheduler; warm hits skip data resolution and local production.
 
 `CreateSession` accepts a name, input resolver and optional producer scheduler.
 `GetName` exposes the immutable session identity. Cache dispatch is configured by
-the cache implementation; sessions do not choose a cache execution mode. A build
-service shares one cache across its sessions, using Core BlockingIO while Core is
-running and inline execution during bootstrap. Injected `ICache` implementations
-are consumed directly through their public Get/Put contract. Synchronous callers
+the cache implementation. Sessions use the build system's shared default cache
+or an explicitly supplied cache dispatcher. Default and asset-family dispatchers
+use Core BlockingIO while Core is running and inline execution during bootstrap.
+Injected `ICache` implementations are consumed through their public Get/Put
+contract. Synchronous callers
 submit through the same session and wait on their request owner.
 Sessions are move-only resource handles, not request owners. Releasing a session
 or build service does not cancel admitted work. The request retains the registry,
@@ -551,8 +555,9 @@ across asynchronous stages. See [Asset Compilation](AssetCompilation.md#initial-
 Material translation and generated Shader submission also own persistent task
 sessions. Material normalization/generation, Shader preparation and CPU assembly
 are separate detached continuations; neither producer waits for nested cache I/O.
-Engine asset families and ShaderBuild each reuse one named session for synchronous
-and asynchronous requests. Each synchronous caller owns a
+Engine asset families and ShaderBuild use the same session configuration for
+synchronous and asynchronous work, binding the captured resolver on creation.
+Each synchronous caller owns a
 request group and waits explicitly before typed assembly; it never assumes
 that completion happened before `Build` returned. Captured input description
 runs inside the accepted request. Producer scheduling adds no second asset reservation. Cache working-set limits
@@ -566,9 +571,9 @@ Engine family wrappers submit through their holder and deliver failures through
 one completion channel. Texture, mesh, physics, material and shader asynchronous
 adapters return void; synchronous DDC adapters return FBuildCompleteParams. Domain
 product validation and assembly retain their own error results. Native fixture
-guards replace services only after owner completion, publish fully registered
-services, and release old resources outside the acquisition lock. Service
-replacement applies to synchronous and asynchronous requests.
+guards replace test overrides after owner completion and release old resources
+outside the acquisition lock. Overrides apply to synchronous and asynchronous
+requests.
 
 ## Family boundaries
 

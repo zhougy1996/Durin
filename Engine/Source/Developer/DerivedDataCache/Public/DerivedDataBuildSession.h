@@ -11,6 +11,12 @@ namespace Durin::DerivedData
 
 	using FBuildCompletionCallback = TMoveOnlyFunction<void(FBuildCompleteParams&&)>;
 
+	struct FBuildSessionOptions
+	{
+		std::optional<FBuildRequestLimits> BuildLimits;
+		std::shared_ptr<ICache> Cache;
+	};
+
 	class FBuildSession
 	{
 	public:
@@ -40,14 +46,13 @@ namespace Durin::DerivedData
 		virtual auto Register(std::shared_ptr<const IBuildFunction> Function)
 			-> std::expected<void, std::string> = 0;
 		// The session groups named builds with a resolver and producer scheduler.
-		// Cache execution belongs to the cache implementation.
+		// Sessions without an explicit scheduler share this build system's default.
 		virtual auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver = {},
-			std::shared_ptr<IBuildScheduler> Scheduler = {})
+			std::shared_ptr<IBuildScheduler> Scheduler = {}, FBuildSessionOptions Options = {})
 			-> FBuildSession = 0;
 	};
 
 	DERIVEDDATACACHE_API auto CreateBuild(FBuildServiceOptions Options = {}) -> std::shared_ptr<IBuild>;
-	// Uses the process-wide modular build functions with service-specific cache and limits.
-	DERIVEDDATACACHE_API auto CreateBuildWithRegisteredFunctions(FBuildServiceOptions Options = {}) -> std::shared_ptr<IBuild>;
+	// Module-wide build system for registered production functions.
 	DERIVEDDATACACHE_API auto GetBuild() -> IBuild&;
 }

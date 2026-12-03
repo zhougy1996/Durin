@@ -7,7 +7,6 @@
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
 	#include "BuildServiceBackendPrivate.h"
-	#include "CacheDispatchPrivate.h"
 	#include "DerivedDataBuildSession.h"
 
 	#include "Asset/ResourceBuildSessions.h"
@@ -21,11 +20,9 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	namespace
 	{
-		AssetPrivate::FResourceBuildSessions Sessions([] {
-			DerivedData::FBuildServiceOptions Options;
-			Options.BuildLimits.Input.MaximumTotalBytes = MaximumStaticMeshSourceBytes + 64ull * 1024 * 1024;
-			Options.BuildLimits.Output.MaximumTotalBytes = MaximumStaticMeshPayloadBytes;
-			return DerivedData::CreateBuildWithRegisteredFunctions(std::move(Options));
+		AssetPrivate::FResourceBuildSessions Sessions({
+			.Input = {.MaximumTotalBytes = MaximumStaticMeshSourceBytes + 64ull * 1024 * 1024},
+			.Output = {.MaximumTotalBytes = MaximumStaticMeshPayloadBytes},
 		});
 		std::mutex CompletionHookMutex;
 		std::function<void()> CompletionHookForTests;
@@ -174,7 +171,7 @@ namespace Durin
 				Service = DerivedData::Private::CreateBuildForBackend({.Cache = std::move(Cache)});
 				require(Service->Register(StaticMeshPrivate::MakeRenderBuildFunction()).has_value());
 			}
-			Sessions.SetService(std::move(Service));
+			Sessions.SetBuildForTests(std::move(Service));
 		}
 	}
 #endif
