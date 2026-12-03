@@ -233,8 +233,11 @@ shutdown. Mounted and generated requests share subscriber admission, compiler
 flights, completion/repair and the output LRU. Public live jobs enter through
 Engine's `FShaderCompilingManager::SubmitJobs`; generated batches and mounted
 global Shader requests share bounded dispatch, indexed result assembly, priority,
-cancellation and end-boundary waits. A group permits two active jobs and checks
-the caller's aggregate retained-output limit before dispatching further work.
+cancellation and end-boundary waits. Engine admits up to 128 jobs per group and
+runs up to two of its jobs concurrently. It passes the remaining retained-output
+allowance to generated jobs and checks aggregate retained output as jobs finish.
+ShaderBuild tracks subscribers and compiler flights across groups for coalescing
+and retirement.
 Synchronous compilation submits through the same manager and waits at the caller
 boundary. Backend submission methods on `IShaderBuildModule` are private to the
 manager; the old public synchronous module entry points are removed.
@@ -271,11 +274,9 @@ Compiler flights use a request-owner submission barrier acquired before publishi
 the joinable flight, preserving request end across inline completion and hit repair.
 Forced and ordinary requests have separate flights. Each subscriber owns
 one move-only handle with nonblocking cancellation, mutable priority and explicit
-wait. Rejection has no callback; acceptance completes exactly once, including
-inline completion before submission returns. Canceling one subscriber preserves
-a live follower; the last cancellation withdraws the flight from joinable lookup
-and requests cooperative producer cancellation. Source validation returns a
-validated recipe before output lookup; only a newly admitted flight leader
+wait. Each subscriber receives one terminal callback, which can run inline before
+submission returns. Source validation returns a validated recipe before output
+lookup. Only a newly admitted flight leader
 encodes its DDC definition and creates the captured resolver. Macro options are
 normalized once for that recipe. Flight priority is the highest
 live subscriber priority. Task-backed DDC sessions release dispatch workers while
@@ -283,18 +284,29 @@ cache I/O progresses. Synchronous APIs submit through the same pipeline
 and wait at their caller boundary. With Core scheduling available, shared results
 publish independent delivery tasks on each subscriber's own owner; producer completion
 does not execute peer business callbacks. The Core-off fallback delivers inline.
-A delivered subscriber's Poll/Wait does not join the shared Flight owner.
 Delivery publication begins a barrier under the flight membership lock before removing
-the subscriber and clearing its producer reference. Cancellation detaches through the
-same lock. Wait uses that reference to help an attached producer, then joins only
-its own owner and callback; it does not infer publication from an idle owner.
-The subscriber request owner holds the cancellation fact for both delivery and native
-compilation; there is no separate subscriber cancellation flag. The private cancellation
-entry point atomically reports the first cancellation before propagating it.
-Terminal subscribers reject late results before entering native compilation. Actual self/ancestor callback waits
-return `WouldBlock`; waiting for a completed peer is supported.
-Admission bounds are 512 subscribers, 128 compiler flights and 1 GiB captured
-source bytes; the 128-entry output LRU is additionally capped at 256 MiB.
+the subscriber and clearing its producer reference. Wait uses that reference to
+help an attached producer, then joins the subscriber owner and callback. The
+publication barrier keeps Wait pending until delivery is registered.
+
+The subscriber records cancellation atomically, detaches under the flight membership
+lock, and delivers a canceled result. Other subscribers can continue to receive the
+flight's output. The last cancellation removes the flight from joinable lookup.
+ShaderBuild retains an already submitted producer through DDC completion. A
+successful producer can still populate DDC when its build policy allows storage.
+A detached subscriber can finish waiting before the producer retires, and builder
+shutdown drains the remaining producer owners. The subscriber request owner tracks
+delivery and native work through retirement. Terminal subscribers reject late
+results before entering native compilation. Self/ancestor callback waits return
+`WouldBlock`, and waiting for a completed peer is supported.
+
+ShaderBuild bounds the materialized dependency closure for each build to 65,536
+files, 64 MiB per file, and 512 MiB total. A generated root source has its own
+1 MiB limit. The DDC session input budget covers the dependency bytes, the
+generated source, and the bounded file table. Cache dispatch has independent
+[operation and retained-byte budgets](../../Assets/Build/DerivedDataBuild.md#sessions-and-lifecycle).
+
+The ShaderBuild output LRU retains up to 128 entries and 256 MiB of output data.
 `MaximumOutputBytes` applies to the complete build product on both DDC and LRU
 paths through the same output-limit validation, including metadata/reflection.
 The LRU retains the immutable build output alongside the typed result and charges
@@ -307,8 +319,10 @@ Reload generation invalidates memoized source fingerprints and refreshes their
 content hashes. Material generated requests verify their expected environment
 fingerprint against immutable captured bytes before output lookup, including
 caller-supplied artifacts; changed dependencies cannot compile under an old
-material identity. Mounted and generated invalid typed cache hits retry once
-with query disabled. Source preparation, retained output caching, Cook input
+material identity. Shader and Metal library builds retry a rejected typed cache
+hit once with cache queries disabled when local building is allowed and the build
+owner is active. A failed retry completes with the rebuild diagnostic. Cache writes
+require successful output. Source preparation, retained output caching, Cook input
 capture and shared-build adaptation are separate private components within
 ShaderBuild; Slang remains the compiler backend. Test cache reset reuses service
 initialization while retaining the resident, thread-affine compiler pool.

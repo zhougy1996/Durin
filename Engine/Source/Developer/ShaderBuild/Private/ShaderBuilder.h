@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "DerivedDataBuildExecution.h"
+#include "DerivedDataRequestOwner.h"
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderDependencyManifestStore.h"
 #include "ShaderBuildSession.h"
@@ -10,6 +12,14 @@
 
 namespace Durin
 {
+	namespace ShaderBuildPrivate
+	{
+		auto GetInitialMetalLibraryBuildPolicy(bool bForceRecompile, bool bCacheOnly) -> DerivedData::FBuildPolicy;
+		auto GetRejectedCacheHitRetryPolicy(const DerivedData::FBuildCompleteParams& Completion,
+			DerivedData::FBuildPolicy Policy, const DerivedData::IRequestOwner& Owner)
+			-> std::optional<DerivedData::FBuildPolicy>;
+	}
+
 	// Module-owned compiler/cache state. Callers drain all work before destruction.
 	class FShaderBuilder
 	{

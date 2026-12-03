@@ -63,6 +63,15 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			return Options;
 		}
 
+		auto MakeInvalidShaderCacheHit(const DerivedData::FCacheKey& Key) -> DerivedData::FCacheGetResult
+		{
+			using namespace DerivedData;
+			const auto Descriptor = GetShaderBuildDescriptor();
+			FBuildOutputBuilder Output(Descriptor.OutputType, Descriptor.OutputSchema);
+			Output.AddValue(FValueId("Metadata"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
+			return std::optional{DerivedData::Private::MakeBuildCacheRecord(Key, std::move(Output).Build().value()).value()};
+		}
+
 		class FShaderBuilderTests : public testing::Test
 		{
 		protected:
@@ -328,6 +337,35 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Stats.ManifestHits, 1u);
 	}
 
+	TEST(FShaderCacheFallbackTests, RetryClearsOnlyTheQueryFlagForAnActiveLocalBuild)
+	{
+		using namespace DerivedData;
+		using ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy;
+		const FBuildCompleteParams Hit{.BuildStatus = EBuildExecutionFlags::CacheQuery | EBuildExecutionFlags::CacheQueryHit,
+			.Status = EStatus::Ok};
+		FRequestOwner Owner;
+		const auto Retry = GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Default, Owner);
+		ASSERT_TRUE(Retry);
+		EXPECT_EQ(Retry->GetFlags(), EBuildPolicy::Build | EBuildPolicy::CacheStore);
+		const auto RetryWithoutStore = GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Build | EBuildPolicy::CacheQuery, Owner);
+		ASSERT_TRUE(RetryWithoutStore);
+		EXPECT_EQ(RetryWithoutStore->GetFlags(), EBuildPolicy::Build);
+		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Cache, Owner)) << "Cache-only request";
+		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, *Retry, Owner)) << "Retry with cache queries disabled";
+
+		Owner.Cancel();
+		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Default, Owner)) << "Canceled request owner";
+	}
+
+	TEST(FShaderCacheFallbackTests, MetalStagesStartWithTheRequestPolicy)
+	{
+		using namespace DerivedData;
+		using ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy;
+		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(false, false).GetFlags(), EBuildPolicy::Default);
+		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(true, false).GetFlags(), EBuildPolicy::Build | EBuildPolicy::CacheStore);
+		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(false, true).GetFlags(), EBuildPolicy::Cache);
+	}
+
 	TEST_F(FShaderBuilderTests, MountedTypedInvalidHitRebuildsOnceAndClosedBuilderCancels)
 	{
 		using namespace DerivedData;
@@ -340,10 +378,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			{
 				++Gets;
 				if (!Record || !InvalidProduct) return Record;
-				const auto Descriptor = GetShaderBuildDescriptor();
-				FBuildOutputBuilder Output(Descriptor.OutputType, Descriptor.OutputSchema);
-				Output.AddValue(FValueId("Metadata"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
-				return std::optional{Durin::DerivedData::Private::MakeBuildCacheRecord(Request.Key, std::move(Output).Build().value()).value()};
+				return MakeInvalidShaderCacheHit(Request.Key);
 			}
 			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
 			{ ++Puts; Record = Request.Record; return Request.Record; }
@@ -370,6 +405,51 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(GeneratedClosed.Status, EShaderBuildStatus::Canceled);
 		EXPECT_TRUE(GeneratedClosed.CompiledShaders.empty()); EXPECT_TRUE(GeneratedClosed.Errors.empty());
 		EXPECT_EQ(Cache->Gets, 3u); EXPECT_EQ(Cache->Puts, 2u);
+	}
+
+	TEST_F(FShaderBuilderTests, RejectedHitFollowedByCompileFailureCompletesOnceWithCompilerDiagnostic)
+	{
+		using namespace DerivedData;
+		struct FCache final : ICacheBackend
+		{
+			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
+			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
+			{
+				++Gets;
+				return MakeInvalidShaderCacheHit(Request.Key);
+			}
+			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
+			{
+				++Puts;
+				return Request.Record;
+			}
+		};
+		auto Cache = std::make_shared<FCache>();
+		auto Service = std::make_shared<FShaderBuildService>(std::function<void(std::string_view)>{},
+			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
+		Builder = std::make_unique<FShaderBuilder>(Service);
+		FGeneratedShaderCompileRequest Request;
+		Request.VirtualPath = "/Generated/Errors/RejectedHit";
+		Request.Source = "[shader(\"fragment\")] float4 Main() : SV_Target0 { return 1.0; }";
+		Request.EntryPoints = {"MissingRetryEntry"};
+		Request.Frequencies = {EShaderFrequency::Fragment};
+		uint32 Callbacks = 0;
+		FShaderCompilerOutput Output;
+		auto Handle = Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Result) {
+			++Callbacks;
+			Output = std::move(Result);
+		});
+		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
+		Builder->Close();
+		EXPECT_EQ(Callbacks, 1u);
+		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
+		EXPECT_TRUE(Output.CompiledShaders.empty());
+		const auto Diagnostic = FormatShaderCompilerErrors(Output.Errors);
+		EXPECT_NE(Diagnostic.find("MissingRetryEntry"), std::string::npos) << Diagnostic;
+		EXPECT_EQ(Cache->Gets.load(), 1u);
+		EXPECT_EQ(Cache->Puts.load(), 0u);
+		EXPECT_EQ(Builder->GetStats().DdcHits, 1u);
+		EXPECT_EQ(Builder->GetStats().Compilations, 1u);
 	}
 
 	TEST_F(FShaderBuilderTests, CachedErrorIsRejectedAndShaderRecompiled)
@@ -545,6 +625,73 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(SecondCallbacks, 1u);
 		EXPECT_EQ(Builder->GetStats().Compilations, 1u);
 		Builder->Close();
+	}
+
+	TEST_F(FShaderBuilderTests, CancelingLastSubscriberRetiresDeliveryWhileRunningCompileFillsCache)
+	{
+		using namespace DerivedData;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		struct FObservedCache final : ICacheBackend
+		{
+			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
+			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
+			{
+				++Gets;
+				return GetCacheBackend().Get(Request);
+			}
+			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
+			{
+				++Puts;
+				return GetCacheBackend().Put(Request);
+			}
+		};
+		auto Cache = std::make_shared<FObservedCache>();
+		FThreadEvent Entered, Release;
+		std::atomic_uint32_t Callbacks = 0;
+		struct FDrain
+		{
+			FThreadEvent& Release;
+			std::unique_ptr<FShaderBuilder>& Builder;
+			~FDrain() { Release.Trigger(); Builder.reset(); }
+		} Drain{Release, Builder};
+		auto Service = std::make_shared<FShaderBuildService>([&](std::string_view) {
+			Entered.Trigger();
+			if (!Release.WaitFor(30.0)) throw std::runtime_error("Shader compile gate was not released.");
+		}, DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
+		Builder = std::make_unique<FShaderBuilder>(Service);
+		FGeneratedShaderCompileRequest Request;
+		Request.VirtualPath = "/Generated/CancelLastSubscriber";
+		Request.Source = "[shader(\"fragment\")] float4 Main() : SV_Target0 { return 1.0; }";
+		Request.EntryPoints = {"Main"};
+		Request.Frequencies = {EShaderFrequency::Fragment};
+		auto Handle = Builder->CompileGenerated(Request, {}, [&](auto Output) {
+			++Callbacks;
+			EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled);
+			EXPECT_TRUE(Output.CompiledShaders.empty());
+			EXPECT_TRUE(Output.Errors.empty());
+		});
+		ASSERT_TRUE(Entered.WaitFor(10.0));
+		ASSERT_TRUE(Handle.RequestCancel());
+		ASSERT_TRUE(Handle.IsComplete());
+		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
+		EXPECT_EQ(Callbacks.load(), 1u);
+		EXPECT_EQ(Cache->Gets.load(), 1u);
+		EXPECT_EQ(Cache->Puts.load(), 0u);
+
+		Release.Trigger();
+		Builder->Close();
+		EXPECT_EQ(Callbacks.load(), 1u);
+		EXPECT_EQ(Cache->Gets.load(), 1u);
+		EXPECT_EQ(Cache->Puts.load(), 1u);
+		EXPECT_EQ(Builder->GetStats().Compilations, 1u);
+
+		Builder = std::make_unique<FShaderBuilder>();
+		const auto Warm = Builder->GetOrCompileGenerated(Request);
+		ASSERT_TRUE(Warm) << FormatShaderCompilerErrors(Warm.Errors);
+		EXPECT_EQ(Builder->GetStats().DdcHits, 1u);
+		EXPECT_EQ(Builder->GetStats().Compilations, 0u);
 	}
 
 	TEST_F(FShaderBuilderTests, RenderingThreadRejectsInlineCompilationAndWaits)
