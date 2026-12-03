@@ -67,8 +67,7 @@ namespace Durin
 		return {CompilationState.AuthoredRevision, Resource.ShaderDependencyGeneration};
 	}
 
-	// A reload generation expires the source fingerprint cache. The material remains current
-	// when its selected roots still match the installed map or the in-flight snapshot.
+	// A reload checks the material's selected roots against the installed map or in-flight snapshot.
 	auto DMaterialInterface::RefreshShaderDependencies(FMaterialResource& Resource) const -> void
 	{
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;

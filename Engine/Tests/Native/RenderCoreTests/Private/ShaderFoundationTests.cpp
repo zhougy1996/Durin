@@ -1599,8 +1599,8 @@ namespace Durin
 		auto BuildSourceDependencyManifest(std::string_view, const FShaderCompileOptions&,
 			std::vector<FShaderSourceDependencyFingerprint>&) -> FShaderOperationResult override
 		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
-		auto BuildSourceTreeFingerprint(std::string_view, const FShaderCompileOptions&,
-			FShaderSourceDependencyFingerprint&) -> FShaderOperationResult override
+		auto BuildSourceTree(std::string_view, const FShaderCompileOptions&)
+			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
 		auto GetStats() const -> FShaderBuildStats override { return {}; }
 		auto BuildCookedLibrary(EShaderTargetPlatform, EShaderTargetProfile, FByteBuffer&,

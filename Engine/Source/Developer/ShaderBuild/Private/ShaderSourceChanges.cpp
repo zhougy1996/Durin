@@ -12,11 +12,12 @@ namespace Durin
 {
 	namespace
 	{
-		auto Record(std::set<std::string>& Paths, const std::filesystem::path& File) -> void
+		auto Record(std::set<std::string>& Paths, const std::filesystem::path& File) -> bool
 		{
 			std::string Path;
-			if (FShaderPaths::TryMakeVirtualSourcePath(File.generic_string(), Path))
-				Paths.insert(std::move(Path));
+			if (!FShaderPaths::TryMakeVirtualSourcePath(File.generic_string(), Path)) return false;
+			Paths.insert(std::move(Path));
+			return true;
 		}
 	}
 
@@ -65,7 +66,7 @@ namespace Durin
 				if (Directory != INVALID_HANDLE_VALUE) CloseHandle(Directory);
 				if (Read.hEvent) CloseHandle(Read.hEvent);
 			}
-			auto Drain(std::set<std::string>& Paths) -> bool
+			auto Drain(std::set<std::string>& Paths, bool& ContentOnly) -> bool
 			{
 				if (!Pending) { Arm(); return false; }
 				// Rearming can immediately deliver events queued behind the completed read.
@@ -88,7 +89,10 @@ namespace Durin
 						const auto File = Path / std::wstring_view(Item->FileName, Item->FileNameLength / sizeof(wchar_t));
 						std::error_code Error;
 						if (Item->Action != FILE_ACTION_MODIFIED || !std::filesystem::is_directory(File, Error))
-							Record(Paths, File);
+						{
+							ContentOnly &= Record(Paths, File) && Item->Action == FILE_ACTION_MODIFIED && !Error
+								&& std::filesystem::is_regular_file(std::filesystem::symlink_status(File, Error)) && !Error;
+						}
 						if (!Item->NextEntryOffset) break;
 						Offset += Item->NextEntryOffset;
 					}
@@ -107,10 +111,10 @@ namespace Durin
 				Directories.push_back(std::move(Directory));
 			}
 		}
-		auto Drain(std::set<std::string>& Paths) -> bool
+		auto Drain(std::set<std::string>& Paths, bool& ContentOnly) -> bool
 		{
 			bool Complete = true;
-			for (auto& Directory : Directories) Complete &= Directory->Drain(Paths);
+			for (auto& Directory : Directories) Complete &= Directory->Drain(Paths, ContentOnly);
 			return Complete;
 		}
 #elif defined(__APPLE__)
@@ -119,6 +123,7 @@ namespace Durin
 		std::mutex Mutex;
 		std::set<std::string> Changed;
 		bool Complete = true;
+		bool ContentOnly = true;
 		static void Receive(ConstFSEventStreamRef, void* Context, size_t Count, void* Paths,
 			const FSEventStreamEventFlags Flags[], const FSEventStreamEventId[])
 		{
@@ -132,7 +137,14 @@ namespace Durin
 					&& !(Flags[I] & (kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
 						| kFSEventStreamEventFlagItemCreated))) continue;
 				if (Self.Changed.size() >= 8192) Self.Complete = false;
-				if (Self.Complete) Record(Self.Changed, static_cast<char**>(Paths)[I]);
+				if (Self.Complete)
+				{
+					constexpr auto Required = kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemModified;
+					constexpr auto Structural = kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
+						| kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemIsSymlink;
+					Self.ContentOnly &= Record(Self.Changed, static_cast<char**>(Paths)[I])
+						&& (Flags[I] & Required) == Required && !(Flags[I] & Structural);
+				}
 			}
 		}
 		FImpl()
@@ -159,25 +171,27 @@ namespace Durin
 			dispatch_sync_f(Queue, nullptr, [](void*) {});
 			dispatch_release(Queue);
 		}
-		auto Drain(std::set<std::string>& Paths) -> bool
+		auto Drain(std::set<std::string>& Paths, bool& InContentOnly) -> bool
 		{
 			if (!Stream) return false;
 			FSEventStreamFlushSync(Stream);
 			std::lock_guard Lock(Mutex);
 			Paths.swap(Changed);
+			InContentOnly = std::exchange(ContentOnly, true);
 			return std::exchange(Complete, true);
 		}
 #else
-		auto Drain(std::set<std::string>&) -> bool { return false; }
+		auto Drain(std::set<std::string>&, bool&) -> bool { return false; }
 #endif
 	};
 
 	FShaderSourceChanges::FShaderSourceChanges() : Impl(std::make_unique<FImpl>()) {}
 	FShaderSourceChanges::~FShaderSourceChanges() = default;
-	auto FShaderSourceChanges::Take() -> std::optional<std::vector<std::string>>
+	auto FShaderSourceChanges::Take() -> FShaderSourceChangeBatch
 	{
 		std::set<std::string> Paths;
-		if (!Impl->Drain(Paths)) return {};
-		return std::vector<std::string>(Paths.begin(), Paths.end());
+		bool ContentOnly = true;
+		if (!Impl->Drain(Paths, ContentOnly)) return {};
+		return {.Paths = {Paths.begin(), Paths.end()}, .bComplete = true, .bContentOnly = ContentOnly};
 	}
 }

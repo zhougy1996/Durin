@@ -1,16 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Shader/IShaderBuildModule.h"
 
 namespace Durin
 {
-	// A missing batch means the OS could not account for every notification.
+	// An incomplete batch means the OS could not account for every notification.
 	class FShaderSourceChanges
 	{
 	public:
 		FShaderSourceChanges();
 		~FShaderSourceChanges();
-		auto Take() -> std::optional<std::vector<std::string>>;
+		auto Take() -> FShaderSourceChangeBatch;
 	private:
 		struct FImpl;
 		std::unique_ptr<FImpl> Impl;

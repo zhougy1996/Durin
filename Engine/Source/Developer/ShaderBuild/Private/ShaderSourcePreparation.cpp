@@ -143,6 +143,79 @@ namespace Durin
 		}
 
 
+		auto SourceText(const FSharedByteBuffer& Bytes) -> std::string_view
+		{
+			return Bytes.size() == 0 ? std::string_view{} : std::string_view(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
+		}
+
+		auto IsDecimalChar(char Ch) -> bool { return (Ch >= '0' && Ch <= '9') || Ch == '.'; }
+
+		// A narrow proof for a replacement of one decimal literal in an ordinary return expression.
+		auto IsReturnLiteralEdit(std::string_view Before, std::string_view After) -> bool
+		{
+			if (Before.find_first_of("#\\\"") != std::string_view::npos || Before.contains("__") || Before.contains('%')) return false;
+			const auto Prefix = size_t(std::ranges::mismatch(Before, After).in1 - Before.begin());
+			if (!Prefix || Prefix == Before.size() || Prefix == After.size()) return false;
+			const auto OldTail = Before.substr(Prefix) | std::views::reverse;
+			const auto NewTail = After.substr(Prefix) | std::views::reverse;
+			const auto Suffix = size_t(std::ranges::mismatch(OldTail, NewTail).in1 - OldTail.begin());
+			const auto LineStart = Before.rfind('\n', Prefix - 1);
+			const auto LineEnd = Before.find('\n', Prefix);
+			if (LineStart == std::string_view::npos || LineEnd == std::string_view::npos || Before.size() - Suffix > LineEnd) return false;
+			const auto Line = Before.substr(LineStart + 1, LineEnd - LineStart - 1);
+			const auto First = Line.find_first_not_of(" \t");
+			if (First == std::string_view::npos || !Line.substr(First).starts_with("return ")
+				|| Line.find_last_not_of(" \t\r") != Line.rfind(';')) return false;
+			size_t Begin = Prefix;
+			while (Begin > LineStart + 1 && IsDecimalChar(Before[Begin - 1])) --Begin;
+			const auto IsLiteral = [&](std::string_view Text) {
+				size_t End = Text.size() - Suffix;
+				while (End < Text.size() && IsDecimalChar(Text[End])) ++End;
+				if (End <= Begin || End >= Text.size() || std::string_view(" \t()+-*/,;").find(Text[End]) == std::string_view::npos)
+					return false;
+				const auto Token = Text.substr(Begin, End - Begin);
+				return Token.size() >= 3 && Token.front() != '.' && Token.back() != '.'
+					&& std::ranges::count(Token, '.') == 1 && std::ranges::all_of(Token, IsDecimalChar);
+			};
+			return std::string_view(" \t()+-*/,").contains(Before[Begin - 1]) && IsLiteral(Before) && IsLiteral(After);
+		}
+
+		auto CollectMacroNames(const FShaderSourceArtifacts& Artifacts, std::vector<std::string_view>& Names) -> bool
+		{
+			for (const auto& [Path, Bytes] : Artifacts.GetFiles())
+			{
+				auto Text = SourceText(Bytes);
+				if (Text.contains('\\') || Text.contains("/*") || Text.contains("%:") || Text.contains('\0')) return false;
+				while (!Text.empty())
+				{
+					const auto End = Text.find('\n');
+					auto Line = Text.substr(0, End);
+					Text.remove_prefix(End == std::string_view::npos ? Text.size() : End + 1);
+					const auto Hash = Line.find('#');
+					if (Hash == std::string_view::npos) continue;
+					if (Hash != Line.find_first_not_of(" \t")) return false;
+					Line.remove_prefix(Hash + 1);
+					const auto Start = Line.find_first_not_of(" \t");
+					if (Start == std::string_view::npos) return false;
+					Line.remove_prefix(Start);
+					const auto Directive = Line.substr(0, Line.find_first_of(" \t\r"));
+					if (Directive == "define")
+					{
+						Line.remove_prefix(Directive.size());
+						const auto NameStart = Line.find_first_not_of(" \t");
+						if (NameStart == std::string_view::npos) return false;
+						Line.remove_prefix(NameStart);
+						const auto Name = Line.substr(0, Line.find_first_of(" \t\r("));
+						if (Name.empty() || Name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string_view::npos)
+							return false;
+						Names.push_back(Name);
+					}
+					else if (Directive != "include" && Directive != "if" && Directive != "ifdef" && Directive != "ifndef"
+						&& Directive != "elif" && Directive != "else" && Directive != "endif" && Directive != "undef") return false;
+				}
+			}
+			return true;
+		}
 	}
 
 	auto FShaderBuilder::BuildSourceDependencyManifest(
@@ -200,13 +273,98 @@ namespace Durin
 		return {};
 	}
 
+	auto FShaderBuilder::TryRefreshSourceTree(std::string_view Path, const FShaderDependencyKey& Key,
+		const FShaderSourceChangeBatch& Changes, const FCachedSourceTree& Previous,
+		std::span<const FShaderMacroDefinition> Macros, FShaderMetaData& OutMetaData)
+		-> std::shared_ptr<const FShaderSourceArtifacts>
+	{
+		if (!Previous.Artifacts || !Changes.bComplete || !Changes.bContentOnly || Changes.Paths.empty()) return {};
+		const auto ManifestPath = FShaderDependencyManifestStore::MakePath(Path, Key);
+		FShaderMetaData Old;
+		if (!ManifestStore.Load(ManifestPath, Old) || Old.SourceTreeSignature != Previous.Source->Fingerprint.ContentHash) return {};
+		for (const auto& Changed : Changes.Paths)
+			if (std::ranges::find(Old.PortableDependencies, Changed, &FShaderPortableDependency::VirtualPath) == Old.PortableDependencies.end())
+				return {};
+
+		std::vector<std::string_view> MacroNames;
+		if (!CollectMacroNames(*Previous.Artifacts, MacroNames)) return {};
+		for (const auto& Macro : Macros)
+		{
+			if (Macro.Name.empty() || Macro.Name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
+				return {};
+			MacroNames.push_back(Macro.Name);
+		}
+
+		std::vector<std::string> Paths;
+		for (const auto& Dependency : Old.Dependencies) Paths.push_back(Dependency.NormalizedPath);
+		FFileFingerprintCache FreshFiles;
+		FShaderMetaData Refreshed;
+		if (!ShaderCompileUtilities::BuildShaderMetaData(Paths, FreshFiles, Refreshed)
+			|| Refreshed.PortableDependencies.size() != Old.PortableDependencies.size()) return {};
+		auto Artifacts = ShaderCompileUtilities::CaptureSourceArtifacts(Refreshed);
+		if (!Artifacts || (*Artifacts)->GetFiles().size() != Previous.Artifacts->GetFiles().size()) return {};
+		for (const auto& [File, Bytes] : (*Artifacts)->GetFiles())
+		{
+			const auto Found = Previous.Artifacts->GetFiles().find(File);
+			if (Found == Previous.Artifacts->GetFiles().end()) return {};
+			const auto Before = SourceText(Found->second);
+			const auto After = SourceText(Bytes);
+			if (Before == After) continue;
+			if (!File.ends_with(".slang") || !std::ranges::contains(Changes.Paths, std::string_view(File).substr(0, File.size() - 6))
+				|| !IsReturnLiteralEdit(Before, After)
+				|| std::ranges::any_of(MacroNames, [&](std::string_view Name) { return Before.contains(Name) || After.contains(Name); })) return {};
+		}
+		if (!ManifestStore.Save(ManifestPath, Refreshed)) return {};
+		OutMetaData = std::move(Refreshed);
+		ManifestHits.fetch_add(1, std::memory_order_relaxed);
+		return std::move(*Artifacts);
+	}
+
+	auto FShaderBuilder::ApplySourceChanges(const FShaderSourceChangeBatch& Changes) -> void
+	{
+		const bool bCanRecheckFiles = Changes.bComplete && Changes.bContentOnly;
+		if (bCanRecheckFiles && Changes.Paths.empty()) return;
+
+		std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
+		LastSourceChanges = std::make_shared<const FShaderSourceChangeBatch>(Changes);
+		FileFingerprintCache.Clear();
+		for (auto& [Key, Tree] : SourceTreeFingerprintCache)
+		{
+			if (Tree.Validation == ESourceTreeValidation::Reparse) continue;
+			if (bCanRecheckFiles)
+			{
+				const bool bAffected = std::ranges::any_of(Changes.Paths, [&](const auto& Path) {
+					return std::ranges::binary_search(Tree.Source->DependencyPaths, Path);
+				});
+				if (!bAffected) continue;
+				if (Tree.Validation == ESourceTreeValidation::Current && Tree.Artifacts)
+				{
+					Tree.Validation = ESourceTreeValidation::RecheckKnownFiles;
+					Tree.PendingChanges = LastSourceChanges;
+					continue;
+				}
+			}
+			// A structural edit, missing evidence, or another edit to an unverified tree needs a new closure.
+			Tree.Validation = ESourceTreeValidation::Reparse;
+			Tree.PendingChanges.reset();
+		}
+	}
+
 	auto FShaderBuilder::BuildSourceTreeFingerprint(
 		std::string_view VirtualShaderPath,
 		const FShaderCompileOptions& Options,
 		FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult
 	{
 		OutFingerprint = {};
+		auto Tree = BuildSourceTree(VirtualShaderPath, Options);
+		if (!Tree) return std::unexpected(std::move(Tree.error()));
+		OutFingerprint = (*Tree)->Fingerprint;
+		return {};
+	}
 
+	auto FShaderBuilder::BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
+		-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string>
+	{
 		if (VirtualShaderPath.empty())
 		{
 			return std::unexpected(std::string("Shader type virtual shader path must not be empty"));
@@ -215,56 +373,103 @@ namespace Durin
 		{
 			std::vector<FShaderSourceDependencyFingerprint> Dependencies;
 			if (auto Result = BuildSourceDependencyManifest(VirtualShaderPath, Options, Dependencies); !Result)
-				return Result;
+				return std::unexpected(std::move(Result.error()));
 			FXxHash128Builder Hash;
 			Hash.Update("DurinCapturedShaderSources_v1");
+			FShaderSourceTree Tree;
+			Tree.DependencyPaths.reserve(Dependencies.size());
 			for (const auto& Dependency : Dependencies)
 			{
 				UpdateCanonicalHash(Hash, static_cast<uint64>(Dependency.VirtualPath.size()));
 				Hash.Update(Dependency.VirtualPath);
 				UpdateCanonicalHash(Hash, Dependency.ContentHash);
+				std::string_view Path = Dependency.VirtualPath;
+				if (Path.ends_with(".slang")) Path.remove_suffix(6);
+				Tree.DependencyPaths.emplace_back(Path);
 			}
-			OutFingerprint = {std::string(VirtualShaderPath), Hash.Finalize()};
-			return {};
+			std::ranges::sort(Tree.DependencyPaths);
+			Tree.DependencyPaths.erase(std::ranges::unique(Tree.DependencyPaths).begin(), Tree.DependencyPaths.end());
+			Tree.Fingerprint = {std::string(VirtualShaderPath), Hash.Finalize()};
+			return std::make_shared<const FShaderSourceTree>(std::move(Tree));
 		}
 		FShaderCompileOptions EffectiveOptions = Options;
 		EffectiveOptions.VirtualShaderPath = std::string(VirtualShaderPath);
 		EffectiveOptions.CompilerEnvironment = CompilerEnvironmentIdentity;
 		std::vector<FShaderMacroDefinition> NormalizedMacros;
-		if (auto Result = ShaderCompileUtilities::NormalizeMacros(EffectiveOptions, NormalizedMacros); !Result) return Result;
+		if (auto Result = ShaderCompileUtilities::NormalizeMacros(EffectiveOptions, NormalizedMacros); !Result)
+			return std::unexpected(std::move(Result.error()));
 		FShaderDependencyKey DependencyKey;
 		ShaderCompileUtilities::BuildDependencyKey(
 			VirtualShaderPath, NormalizedMacros,
 			EffectiveOptions.CompilerEnvironment, EffectiveOptions.Target, DependencyKey);
-		uint64 ReloadGeneration;
-		bool Fresh = false;
+		for (;;)
 		{
+			std::shared_ptr<const FShaderSourceChangeBatch> ObservedBatch;
+			FCachedSourceTree Previous;
+			bool bFresh;
+			{
+				std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
+				ObservedBatch = LastSourceChanges;
+				// An uncached tree has no verified closure to compare with earlier batches.
+				bFresh = ObservedBatch != nullptr;
+				if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value); Found != SourceTreeFingerprintCache.end())
+				{
+					if (Found->second.Validation == ESourceTreeValidation::Current)
+					{
+						SourceTreeFingerprintHits.fetch_add(1, std::memory_order_relaxed);
+						return Found->second.Source;
+					}
+					Previous = Found->second;
+				}
+			}
+
+			auto Cached = ResolveSourceTree(DependencyKey, EffectiveOptions, NormalizedMacros, Previous, bFresh);
 			std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
-			ReloadGeneration = GetShaderReloadGeneration();
-			if (SourceTreeFingerprintCacheGeneration != ReloadGeneration)
+			// Dependency resolution runs outside the cache lock. Retry if a batch arrived meanwhile.
+			if (ObservedBatch != LastSourceChanges) continue;
+			const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value);
+			if (Found != SourceTreeFingerprintCache.end() && Found->second.Validation == ESourceTreeValidation::Current)
 			{
-				Fresh = true; FileFingerprintCache.Clear();
-				SourceTreeFingerprintCache.clear();
-				SourceTreeSnapshotBytes = 0;
-				SourceTreeFingerprintCacheGeneration = ReloadGeneration;
+				return Found->second.Source;
 			}
-			if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value);
-				Found != SourceTreeFingerprintCache.end())
+			if (!Cached) return std::unexpected(std::move(Cached.error()));
+			if (Found != SourceTreeFingerprintCache.end())
 			{
-				OutFingerprint = {std::string(VirtualShaderPath), Found->second.ContentHash};
-				SourceTreeFingerprintHits.fetch_add(
-					1, std::memory_order_relaxed);
-				return {};
+				SourceTreeSnapshotBytes -= Found->second.SnapshotBytes;
+				SourceTreeFingerprintCache.erase(Found);
 			}
+			if (SourceTreeFingerprintCache.size() >= GMaximumSourceTreeFingerprintEntries)
+			{
+				const auto Evicted = SourceTreeFingerprintCache.begin();
+				SourceTreeSnapshotBytes -= Evicted->second.SnapshotBytes;
+				SourceTreeFingerprintCache.erase(Evicted);
+			}
+			if (Cached->SnapshotBytes > GMaximumSourceTreeSnapshotBytes - SourceTreeSnapshotBytes)
+			{
+				Cached->Artifacts.reset();
+				Cached->SnapshotBytes = 0;
+			}
+			SourceTreeSnapshotBytes += Cached->SnapshotBytes;
+			return SourceTreeFingerprintCache.emplace(DependencyKey.Value, std::move(*Cached)).first->second.Source;
 		}
+	}
+
+	auto FShaderBuilder::ResolveSourceTree(const FShaderDependencyKey& Key, const FShaderCompileOptions& Options,
+		const std::vector<FShaderMacroDefinition>& Macros, const FCachedSourceTree& Previous, bool bFresh)
+		-> std::expected<FCachedSourceTree, std::string>
+	{
+		const auto& Path = Options.VirtualShaderPath;
 		FShaderMetaData MetaData;
-		if (auto Result = ResolveSourceMetaData(VirtualShaderPath, FShaderPaths::SourcePath(VirtualShaderPath), EffectiveOptions, NormalizedMacros, MetaData, Fresh); !Result) return Result;
-		OutFingerprint = {
-			.VirtualPath = std::string(VirtualShaderPath),
-			.ContentHash = MetaData.SourceTreeSignature};
+		auto Artifacts = Previous.PendingChanges
+			? TryRefreshSourceTree(Path, Key, *Previous.PendingChanges, Previous, Macros, MetaData) : nullptr;
+		if (!Artifacts)
+		{
+			if (auto Result = ResolveSourceMetaData(Path, FShaderPaths::SourcePath(Path), Options, Macros, MetaData, bFresh); !Result)
+				return std::unexpected(std::move(Result.error()));
+		}
 		// Capture verifies the bytes against the metadata used for the fingerprint.
 		// Fingerprint-only callers can still use the identity if capture is unavailable.
-		FCachedSourceTree Cached{.ContentHash = MetaData.SourceTreeSignature};
+		FCachedSourceTree Cached;
 		uint64 SnapshotBytes = 0;
 		for (const auto& File : MetaData.Dependencies)
 		{
@@ -279,32 +484,22 @@ namespace Durin
 		}
 		if (SnapshotBytes <= GMaximumSourceTreeSnapshotBytes)
 		{
-			if (auto Artifacts = ShaderCompileUtilities::CaptureSourceArtifacts(MetaData))
+			if (!Artifacts)
 			{
-				Cached.Artifacts = std::move(*Artifacts);
+				if (auto Captured = ShaderCompileUtilities::CaptureSourceArtifacts(MetaData)) Artifacts = std::move(*Captured);
+			}
+			if (Artifacts)
+			{
+				Cached.Artifacts = std::move(Artifacts);
 				Cached.SnapshotBytes = SnapshotBytes;
 			}
 		}
-		std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
-		if (SourceTreeFingerprintCacheGeneration == ReloadGeneration && GetShaderReloadGeneration() == ReloadGeneration)
-		{
-			if (const auto Found = SourceTreeFingerprintCache.find(DependencyKey.Value); Found != SourceTreeFingerprintCache.end())
-			{
-				OutFingerprint.ContentHash = Found->second.ContentHash;
-				return {};
-			}
-			if (SourceTreeFingerprintCache.size() >= GMaximumSourceTreeFingerprintEntries)
-			{
-				const auto Evicted = SourceTreeFingerprintCache.begin();
-				SourceTreeSnapshotBytes -= Evicted->second.SnapshotBytes;
-				SourceTreeFingerprintCache.erase(Evicted);
-			}
-			if (Cached.SnapshotBytes > GMaximumSourceTreeSnapshotBytes - SourceTreeSnapshotBytes)
-				Cached = {.ContentHash = MetaData.SourceTreeSignature};
-			SourceTreeSnapshotBytes += Cached.SnapshotBytes;
-			SourceTreeFingerprintCache.emplace(DependencyKey.Value, std::move(Cached));
-		}
-		return {};
+		FShaderSourceTree Tree{.Fingerprint = {Path, MetaData.SourceTreeSignature}};
+		Tree.DependencyPaths.reserve(MetaData.PortableDependencies.size());
+		for (auto& Dependency : MetaData.PortableDependencies)
+			Tree.DependencyPaths.push_back(std::move(Dependency.VirtualPath));
+		Cached.Source = std::make_shared<const FShaderSourceTree>(std::move(Tree));
+		return Cached;
 	}
 
 	auto FShaderBuilder::GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput
@@ -398,7 +593,7 @@ namespace Durin
 	}
 
 	auto FShaderBuilder::CaptureExpectedSourceTree(const FShaderSourceTreeDescription& Tree, const FShaderCompileOptions& Options,
-		std::optional<uint64> SnapshotGeneration) -> FArtifactResult
+		bool bUseSnapshot) -> FArtifactResult
 	{
 		FShaderCompileOptions EnvironmentOptions;
 		EnvironmentOptions.Target = Options.Target;
@@ -427,21 +622,22 @@ namespace Durin
 			std::vector<FShaderMacroDefinition> NormalizedMacros;
 			if (auto Result = ShaderCompileUtilities::NormalizeMacros(EnvironmentOptions, NormalizedMacros); !Result)
 				return std::unexpected(Result.error());
-			if (SnapshotGeneration && Tree.bCompleteClosure)
+			bool bFresh = false;
+			if (Tree.bCompleteClosure)
 			{
 				FShaderDependencyKey Key;
 				ShaderCompileUtilities::BuildDependencyKey(Tree.VirtualPath, NormalizedMacros,
 					CompilerEnvironmentIdentity, Options.Target, Key);
 				std::lock_guard Lock(SourceTreeFingerprintCacheMutex);
-				if (SourceTreeFingerprintCacheGeneration == *SnapshotGeneration && GetShaderReloadGeneration() == *SnapshotGeneration)
-				{
-					const auto Found = SourceTreeFingerprintCache.find(Key.Value);
-					if (Found != SourceTreeFingerprintCache.end() && Found->second.ContentHash == Tree.ContentHash && Found->second.Artifacts)
-						return Found->second.Artifacts;
-				}
+				const auto Found = SourceTreeFingerprintCache.find(Key.Value);
+				const bool bCurrent = Found != SourceTreeFingerprintCache.end()
+					&& Found->second.Validation == ESourceTreeValidation::Current;
+				if (bUseSnapshot && bCurrent && Found->second.Source->Fingerprint.ContentHash == Tree.ContentHash && Found->second.Artifacts)
+					return Found->second.Artifacts;
+				bFresh = !bCurrent && LastSourceChanges != nullptr;
 			}
 			if (auto Result = ResolveSourceMetaData(Tree.VirtualPath, FShaderPaths::SourcePath(Tree.VirtualPath),
-				EnvironmentOptions, NormalizedMacros, Meta); !Result)
+				EnvironmentOptions, NormalizedMacros, Meta, bFresh); !Result)
 				return std::unexpected(Result.error());
 		}
 		if (Meta.SourceTreeSignature != Tree.ContentHash)
@@ -463,14 +659,12 @@ namespace Durin
 		if (Request.ExpectedSourceTree) Trees.insert(Trees.begin(), *Request.ExpectedSourceTree);
 		if (Trees.size() > 64) return std::unexpected(std::string("Generated shader source-root limit exceeded."));
 		if (!Trees.empty()) {
-			// Material stages use the complete trees already fingerprinted for this reload generation.
-			const auto SnapshotGeneration = Request.VirtualPath.starts_with("/Generated/MaterialStages/")
-				? std::optional{GetShaderReloadGeneration()} : std::nullopt;
+			const bool bUseSnapshot = Request.VirtualPath.starts_with("/Generated/MaterialStages/");
 			std::map<std::string, FSharedByteBuffer> Files;
 			std::vector<std::string> Roots;
 			uint64 TotalSourceBytes = 0;
 			for (const auto& Tree : Trees) {
-				auto Artifacts = CaptureExpectedSourceTree(Tree, Options, SnapshotGeneration);
+				auto Artifacts = CaptureExpectedSourceTree(Tree, Options, bUseSnapshot);
 				if (!Artifacts) return std::unexpected(Artifacts.error());
 				for (const auto& [Path, Bytes] : (*Artifacts)->GetFiles()) {
 					const auto [It, Added] = Files.emplace(Path, Bytes);
@@ -614,7 +808,8 @@ namespace Durin
 		{
 			return Result;
 		}
-		if (auto Result = ShaderCompileUtilities::BuildShaderMetaData(DependencyPaths, FileFingerprintCache, OutMetaData); !Result)
+		FFileFingerprintCache FreshFiles;
+		if (auto Result = ShaderCompileUtilities::BuildShaderMetaData(DependencyPaths, Fresh ? FreshFiles : FileFingerprintCache, OutMetaData); !Result)
 			return Result;
 		if (!ManifestStore.Save(ManifestPath, OutMetaData))
 		{

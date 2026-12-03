@@ -48,7 +48,12 @@ namespace Durin
 			return Builder->GetCompilerEnvironmentIdentity();
 		}
 
-		auto TakeChangedSourcePaths() -> std::optional<std::vector<std::string>> override { return SourceChanges->Take(); }
+		auto TakeSourceChanges() -> FShaderSourceChangeBatch override
+		{
+			auto Changes = SourceChanges->Take();
+			Builder->ApplySourceChanges(Changes);
+			return Changes;
+		}
 		auto BuildSourceDependencyManifest(
 			std::string_view VirtualShaderPath,
 			const FShaderCompileOptions& Options,
@@ -57,12 +62,10 @@ namespace Durin
 			return Builder->BuildSourceDependencyManifest(VirtualShaderPath, Options, OutDependencies);
 		}
 
-		auto BuildSourceTreeFingerprint(
-			std::string_view VirtualShaderPath,
-			const FShaderCompileOptions& Options,
-			FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult override
+		auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
+			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{
-			return Builder->BuildSourceTreeFingerprint(VirtualShaderPath, Options, OutFingerprint);
+			return Builder->BuildSourceTree(VirtualShaderPath, Options);
 		}
 
 		auto GetNativeLibraryProducerIdentity() -> std::expected<std::string, std::string> override

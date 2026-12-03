@@ -21,7 +21,6 @@ namespace Durin::MaterialReload
 			std::vector<std::string> Files;
 			std::map<FMaterialResource*, std::weak_ptr<FMaterialResource>> Subscribers;
 			std::optional<FXxHash128> LastHash;
-			bool HasManifest = false;
 		};
 		struct FIndex
 		{
@@ -42,18 +41,45 @@ namespace Durin::MaterialReload
 			return MakeMaterialShaderCompileOptions(Target, {.OpacityMaskThreshold = 0.5f});
 		}
 
-		auto Unsubscribe(FIndex& State, FMaterialResource& Resource, const FRootKey& Key) -> void
+		auto SetRootFiles(FIndex& State, const FRootKey& Key, FRoot& Root, std::vector<std::string> Files) -> void
 		{
-			const auto It = State.Roots.find(Key);
-			auto& Root = It->second;
-			Root.Subscribers.erase(&Resource);
-			if (!Root.Subscribers.empty()) return;
+			if (Files == Root.Files) return;
 			for (const auto& File : Root.Files)
 			{
 				auto Found = State.ByFile.find(File);
 				Found->second.erase(Key);
 				if (Found->second.empty()) State.ByFile.erase(Found);
 			}
+			for (const auto& File : Files) State.ByFile[File].insert(Key);
+			Root.Files = std::move(Files);
+		}
+
+		auto ResolveRoot(FIndex& State, const FRootKey& Key, FRoot& Root, IShaderBuildModule* Module) -> std::optional<FXxHash128>
+		{
+			if (Module)
+			{
+				if (auto Tree = Module->BuildSourceTree(Key.Path, Options(Key)); Tree)
+				{
+					auto Files = (*Tree)->DependencyPaths;
+					const auto Place = std::ranges::lower_bound(Files, Key.Path);
+					if (Place == Files.end() || *Place != Key.Path) Files.insert(Place, Key.Path);
+					SetRootFiles(State, Key, Root, std::move(Files));
+					State.Unresolved.erase(Key);
+					return (*Tree)->Fingerprint.ContentHash;
+				}
+			}
+			if (Root.Files.empty()) SetRootFiles(State, Key, Root, {Key.Path});
+			State.Unresolved.insert(Key);
+			return {};
+		}
+
+		auto Unsubscribe(FIndex& State, FMaterialResource& Resource, const FRootKey& Key) -> void
+		{
+			const auto It = State.Roots.find(Key);
+			auto& Root = It->second;
+			Root.Subscribers.erase(&Resource);
+			if (!Root.Subscribers.empty()) return;
+			SetRootFiles(State, Key, Root, {});
 			State.Unresolved.erase(Key);
 			State.Roots.erase(It);
 		}
@@ -107,18 +133,7 @@ namespace Durin::MaterialReload
 			auto [It, New] = State.Roots.try_emplace(Key);
 			auto& Root = It->second;
 			if (New)
-			{
-				Root.LastHash = FXxHash128{Key.Low, Key.High};
-				std::vector<FShaderSourceDependencyFingerprint> Manifest;
-				Root.HasManifest = bool(BuildShaderSourceDependencyManifest(Key.Path, Options(Key), Manifest));
-				if (!Root.HasManifest)
-					State.Unresolved.insert(Key);
-				Root.Files.push_back(Key.Path);
-				for (auto& File : Manifest) Root.Files.push_back(std::move(File.VirtualPath));
-				std::ranges::sort(Root.Files);
-				Root.Files.erase(std::unique(Root.Files.begin(), Root.Files.end()), Root.Files.end());
-				for (const auto& File : Root.Files) State.ByFile[File].insert(Key);
-			}
+				Root.LastHash = ResolveRoot(State, Key, Root, IShaderBuildModule::Get()).value_or(FXxHash128{Key.Low, Key.High});
 			Root.Subscribers.emplace(Resource.get(), Resource);
 		}
 		Previous = std::move(Keys);
@@ -139,9 +154,9 @@ namespace Durin::MaterialReload
 		const auto Generation = GetShaderReloadGeneration();
 		if (State.Generation == Generation) return;
 		State.Generation = Generation;
-		if (State.Roots.empty() && State.FailedEnvironments.empty()) return;
 		auto* Module = IShaderBuildModule::Get();
-		const auto Paths = Module ? Module->TakeChangedSourcePaths() : std::nullopt;
+		const auto Changes = Module ? Module->TakeSourceChanges() : FShaderSourceChangeBatch{};
+		if (State.Roots.empty() && State.FailedEnvironments.empty()) return;
 		const auto MarkAffected = [&](const auto& Subscribers) {
 			for (const auto& [Ptr, Weak] : Subscribers)
 				if (auto Resource = Weak.lock())
@@ -150,11 +165,11 @@ namespace Durin::MaterialReload
 					State.Affected.insert_or_assign(Ptr, Weak);
 				}
 		};
-		if (!Paths || !Paths->empty()) MarkAffected(State.FailedEnvironments);
+		if (!Changes.bComplete || !Changes.bContentOnly || !Changes.Paths.empty()) MarkAffected(State.FailedEnvironments);
 		std::set<FRootKey> Candidates = State.Unresolved;
-		if (Paths)
+		if (Changes.bComplete && Changes.bContentOnly)
 		{
-			for (const auto& Path : *Paths)
+			for (const auto& Path : Changes.Paths)
 			{
 				if (auto It = State.ByFile.find(Path); It != State.ByFile.end())
 					Candidates.insert(It->second.begin(), It->second.end());
@@ -164,19 +179,16 @@ namespace Durin::MaterialReload
 					Candidates.insert(It->second.begin(), It->second.end());
 			}
 		}
-		else for (const auto& [Key, Root] : State.Roots) Candidates.insert(Key);
+		else
+		{
+			// A new path or rename can shadow an existing import without being in the old file index.
+			for (const auto& [Key, Root] : State.Roots) Candidates.insert(Key);
+		}
 
 		for (const auto& Key : Candidates)
 		{
 			auto& Root = State.Roots.at(Key);
-			FShaderSourceDependencyFingerprint Fingerprint;
-			std::optional<FXxHash128> Hash;
-			if (BuildShaderSourceTreeFingerprint(Key.Path, Options(Key), Fingerprint))
-			{
-				Hash = Fingerprint.ContentHash;
-				if (Root.HasManifest) State.Unresolved.erase(Key);
-			}
-			else State.Unresolved.insert(Key);
+			const auto Hash = ResolveRoot(State, Key, Root, Module);
 			if (Hash == Root.LastHash) continue;
 			Root.LastHash = Hash;
 			MarkAffected(Root.Subscribers);
@@ -190,5 +202,10 @@ namespace Durin::MaterialReload
 		for (const auto& [Ptr, Weak] : Index().Affected) Result.push_back(Weak);
 		Index().Affected.clear();
 		return Result;
+	}
+
+	auto IsSourcePathIndexedForTests(std::string_view Path) -> bool
+	{
+		return Index().ByFile.contains(std::string(Path));
 	}
 }

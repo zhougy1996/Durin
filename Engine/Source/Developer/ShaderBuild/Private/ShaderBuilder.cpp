@@ -6,7 +6,10 @@ namespace Durin
 		: FShaderBuilder(std::make_shared<FShaderBuildService>(std::move(Hook))) {}
 
 	FShaderBuilder::FShaderBuilder(std::shared_ptr<FShaderBuildService> InService)
-		: BuildService(std::move(InService)), CompilerEnvironmentIdentity(BuildService->GetCompilerEnvironmentIdentity()) { SourceTreeFingerprintCacheGeneration = GetShaderReloadGeneration(); InitializeAsync(); }
+		: BuildService(std::move(InService)), CompilerEnvironmentIdentity(BuildService->GetCompilerEnvironmentIdentity())
+	{
+		InitializeAsync();
+	}
 
 	FShaderBuilder::~FShaderBuilder()
 	{

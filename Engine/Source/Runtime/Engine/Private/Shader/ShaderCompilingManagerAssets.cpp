@@ -123,6 +123,7 @@ namespace Durin
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
+			MaterialReload::TakeAffected();
 			const std::vector<DObject*> Objects =
 				GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
 			for (DObject* Object : Objects)

@@ -6,6 +6,7 @@
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialShaderReload.h"
 #include "Materials/MaterialTranslation.h"
 #include "BuildServiceBackendPrivate.h"
 #include "Misc/MountPathTestSupport.h"
@@ -345,6 +346,196 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_NE(Reconfigured.TranslationData->ConfigurationIdentity, BeforeConfig->TranslationData->ConfigurationIdentity);
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
+
+	{
+		SCOPED_TRACE("Renaming an untracked file shadows and then restores the Water lighting import");
+		constexpr std::string_view Pass = "/Engine/Material/SingleLayerWaterPass";
+		constexpr std::string_view StageName = "SingleLayerWaterFragmentMain";
+		constexpr std::string_view MountedModule = "/Engine/ReloadShadowProbe";
+		constexpr std::string_view StagedModule = "/Engine/Material/ReloadShadowProbeStaged";
+		constexpr std::string_view LocalModule = "/Engine/Material/ReloadShadowProbe";
+		const auto StagedFile = Shaders / "Material/ReloadShadowProbeStaged.slang";
+		const auto LocalFile = Shaders / "Material/ReloadShadowProbe.slang";
+		constexpr std::string_view MountedSource =
+			"module ReloadShadowProbe; public float ReloadShadowScale() { return 1.0f; }\n";
+		constexpr std::string_view LocalSource =
+			"module ReloadShadowProbe; public float ReloadShadowScale() { return 0.37f; }\n";
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(MountedSource)), Shaders / "ReloadShadowProbe.slang"));
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(LocalSource)), StagedFile));
+		ASSERT_FALSE(std::filesystem::exists(LocalFile));
+		Source->insert(Position + Scattering.size(), " ReloadShadowScale() *");
+		Source->insert(Source->find('\n') + 1, "\nimport ReloadShadowProbe;\n");
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Source)), Lighting));
+
+		const auto Reload = [&] {
+			AdvanceShaderReloadGeneration();
+			NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
+		};
+		Reload();
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		ASSERT_TRUE(Water->IsComplete());
+		const auto BeforeShadow = Water->GetGameThreadShaderMap();
+		const auto SurfaceBeforeShadow = Surface->GetGameThreadShaderMap();
+		ASSERT_TRUE(BeforeShadow && SurfaceBeforeShadow);
+		const auto FindStage = [&](const FMaterialShaderMap& Map) {
+			return std::ranges::find(Map.CompiledShaders, StageName, &FMaterialCompiledShader::SourceEntryPoint);
+		};
+		const auto BeforeStage = FindStage(*BeforeShadow);
+		ASSERT_NE(BeforeStage, BeforeShadow->CompiledShaders.end());
+		ASSERT_TRUE(Water->GetMaterialResource()->AcceptedGraphInput);
+		auto CurrentInput = *Water->GetMaterialResource()->AcceptedGraphInput;
+		CurrentInput.Environment.Dependencies = BeforeShadow->Dependencies;
+		const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(CurrentInput);
+		ASSERT_TRUE(Translation);
+		ASSERT_TRUE(Translation.Selection);
+		// Verify the resolved imports independently of the material index.
+		const auto& Options = Translation.Selection->ManifestOptions;
+		std::vector<FShaderSourceDependencyFingerprint> Manifest;
+		const auto HasDependency = [&](std::string_view Path) {
+			return std::ranges::contains(Manifest, Path, &FShaderSourceDependencyFingerprint::VirtualPath);
+		};
+		const auto OldManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
+		ASSERT_TRUE(OldManifest) << (OldManifest ? "" : OldManifest.error());
+		ASSERT_TRUE(HasDependency(MountedModule));
+		ASSERT_FALSE(HasDependency(StagedModule));
+		ASSERT_FALSE(HasDependency(LocalModule));
+		Submitted.clear();
+
+		// Neither endpoint of this rename was indexed by the old closure. Leave the mounted module intact.
+		std::error_code RenameError;
+		std::filesystem::rename(StagedFile, LocalFile, RenameError);
+		ASSERT_FALSE(RenameError) << RenameError.message();
+		Reload();
+		const auto BeforeDiscovery = GetShaderBuildStats();
+		EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		EXPECT_GT(GetShaderBuildStats().DependencyResolutions, BeforeDiscovery.DependencyResolutions);
+		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+
+		ASSERT_TRUE(Water->IsComplete());
+		EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceBeforeShadow);
+		EXPECT_EQ(Submitted, std::vector<std::string>{std::string(StageName)});
+		const auto AfterShadow = Water->GetGameThreadShaderMap();
+		ASSERT_TRUE(AfterShadow);
+		EXPECT_NE(AfterShadow->ShaderMapId, BeforeShadow->ShaderMapId);
+		EXPECT_EQ(AfterShadow->TranslationData, BeforeShadow->TranslationData);
+		const auto AfterStage = FindStage(*AfterShadow);
+		ASSERT_NE(AfterStage, AfterShadow->CompiledShaders.end());
+		EXPECT_NE(AfterStage->CodeHash, BeforeStage->CodeHash);
+		EXPECT_NE(AfterStage->InputHash, BeforeStage->InputHash);
+		const auto NewManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
+		ASSERT_TRUE(NewManifest) << (NewManifest ? "" : NewManifest.error());
+		EXPECT_TRUE(HasDependency(LocalModule));
+		EXPECT_FALSE(HasDependency(MountedModule));
+		EXPECT_TRUE(std::filesystem::exists(Shaders / "ReloadShadowProbe.slang"));
+		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
+
+		std::filesystem::rename(LocalFile, StagedFile, RenameError);
+		ASSERT_FALSE(RenameError) << RenameError.message();
+		ASSERT_FALSE(std::filesystem::exists(LocalFile));
+		Reload();
+		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+
+		ASSERT_TRUE(Water->IsComplete());
+		EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceBeforeShadow);
+		EXPECT_TRUE(Water->GetMaterialCompileStatus().IsCurrent());
+		const auto Restored = Water->GetGameThreadShaderMap();
+		ASSERT_TRUE(Restored);
+		EXPECT_EQ(Restored->ShaderMapId, BeforeShadow->ShaderMapId);
+		ASSERT_EQ(Restored->CompiledShaders.size(), BeforeShadow->CompiledShaders.size());
+		for (const auto& OriginalStage : BeforeShadow->CompiledShaders)
+		{
+			SCOPED_TRACE(OriginalStage.ShaderType);
+			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.ShaderType);
+			ASSERT_TRUE(RestoredStage);
+			EXPECT_EQ(RestoredStage->InputHash, OriginalStage.InputHash);
+			EXPECT_EQ(RestoredStage->CodeHash, OriginalStage.CodeHash);
+		}
+		const auto RestoredManifest = BuildShaderSourceDependencyManifest(Pass, Options, Manifest);
+		ASSERT_TRUE(RestoredManifest) << (RestoredManifest ? "" : RestoredManifest.error());
+		EXPECT_TRUE(HasDependency(MountedModule));
+		EXPECT_FALSE(HasDependency(LocalModule));
+		EXPECT_FALSE(HasDependency(StagedModule));
+		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(StagedModule));
+	}
+
+	{
+		SCOPED_TRACE("A shared shader dependency remains indexed until the last material retires");
+		constexpr std::string_view SharedPath = "/Engine/Material/MaterialVertexOutput";
+		constexpr std::string_view SharedRoot = "/Engine/MaterialCompilerEnvironment";
+		const auto SurfaceBeforeDetach = Surface->GetGameThreadShaderMap();
+		const auto WaterBeforeDetach = Water->GetGameThreadShaderMap();
+		ASSERT_TRUE(SurfaceBeforeDetach && WaterBeforeDetach);
+		EXPECT_EQ(SurfaceBeforeDetach->Target, WaterBeforeDetach->Target);
+		const auto FindRoot = [&](const FMaterialShaderMap& Map) {
+			return std::ranges::find(Map.Dependencies, SharedRoot, &FMaterialCompilerDependency::VirtualPath);
+		};
+		const auto SurfaceRoot = FindRoot(*SurfaceBeforeDetach);
+		const auto WaterRoot = FindRoot(*WaterBeforeDetach);
+		ASSERT_NE(SurfaceRoot, SurfaceBeforeDetach->Dependencies.end());
+		ASSERT_NE(WaterRoot, WaterBeforeDetach->Dependencies.end());
+		ASSERT_EQ(*SurfaceRoot, *WaterRoot);
+		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
+
+		// A manual authored edit retires the accepted program without scheduling its replacement.
+		const auto Retire = [](DMaterial& Material) {
+			Material.SetEditCompileMode(EMaterialEditCompileMode::Manual);
+			auto Roots = Material.CaptureRootInputs();
+			auto& Roughness = Roots.Get(EMaterialProperty::MP_Roughness);
+			Roughness = {};
+			Roughness.SetConstant({0.17321f});
+			std::vector<DMaterialExpression*> Expressions;
+			for (const auto& Expression : Material.GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
+			return Material.SetMaterialExpressions(Expressions, Roots);
+		};
+		ASSERT_TRUE(Retire(*Surface));
+		ASSERT_FALSE(Surface->GetGameThreadShaderMap());
+		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
+		const auto RetiredSurfaceRequest = Surface->GetMaterialCompileDebugInfo().RequestId;
+		const auto SurvivingWaterRequest = Water->GetMaterialCompileDebugInfo().RequestId;
+		Submitted.clear();
+
+		// Use a distinct source identity even when a previous test run left compiled outputs in DDC.
+		SharedSource->append(std::format("\n// Shared subscriber reload {}.\n", FGuid::NewGuid().ToString()));
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
+		const auto BeforeSharedReload = GetShaderBuildStats();
+		AdvanceShaderReloadGeneration();
+		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
+		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+
+		EXPECT_FALSE(Surface->GetGameThreadShaderMap());
+		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, RetiredSurfaceRequest);
+		EXPECT_EQ(Water->GetMaterialCompileDebugInfo().RequestId, SurvivingWaterRequest + 1);
+		ASSERT_TRUE(Water->IsComplete());
+		const auto Reloaded = Water->GetGameThreadShaderMap();
+		ASSERT_TRUE(Reloaded);
+		EXPECT_NE(Reloaded->ShaderMapId, WaterBeforeDetach->ShaderMapId);
+		std::vector<std::string> WaterEntries;
+		for (const auto& Stage : Reloaded->CompiledShaders) WaterEntries.push_back(Stage.SourceEntryPoint);
+		ASSERT_FALSE(WaterEntries.empty());
+		std::ranges::sort(WaterEntries);
+		std::ranges::sort(Submitted);
+		EXPECT_EQ(Submitted, WaterEntries);
+		EXPECT_EQ(GetShaderBuildStats().Compilations - BeforeSharedReload.Compilations, WaterEntries.size());
+		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
+
+		ASSERT_TRUE(Retire(*Water));
+		ASSERT_FALSE(Water->GetGameThreadShaderMap());
+		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
+	}
 #else
 	GTEST_SKIP() << "The DefaultWater asset requires the Water plugin.";
 #endif

@@ -34,6 +34,20 @@ namespace Durin
 		uint64 CacheMicroseconds = 0;
 	};
 
+	struct FShaderSourceChangeBatch
+	{
+		std::vector<std::string> Paths;
+		bool bComplete = false;
+		bool bContentOnly = false;
+	};
+
+	// The fingerprint and sorted, unique virtual dependency paths describe the same resolved closure.
+	struct FShaderSourceTree
+	{
+		FShaderSourceDependencyFingerprint Fingerprint;
+		std::vector<std::string> DependencyPaths;
+	};
+
 	// Owns every authoring-only Shader source, compiler, manifest, and DDC call.
 	class IShaderBuildModule : public IModuleInterface
 	{
@@ -72,10 +86,19 @@ namespace Durin
 			std::string_view VirtualShaderPath,
 			const FShaderCompileOptions& Options,
 			std::vector<FShaderSourceDependencyFingerprint>& OutDependencies) -> FShaderOperationResult = 0;
-		virtual auto BuildSourceTreeFingerprint(
+		virtual auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
+			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> = 0;
+		auto BuildSourceTreeFingerprint(
 			std::string_view VirtualShaderPath,
 			const FShaderCompileOptions& Options,
-			FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult = 0;
+			FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult
+		{
+			OutFingerprint = {};
+			auto Tree = BuildSourceTree(VirtualShaderPath, Options);
+			if (!Tree) return std::unexpected(std::move(Tree.error()));
+			OutFingerprint = (*Tree)->Fingerprint;
+			return {};
+		}
 		// Hashes stable mounted sources and compiler settings without retaining file bytes.
 		virtual auto GetCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
 		virtual auto GetStats() const -> FShaderBuildStats = 0;
@@ -85,8 +108,9 @@ namespace Durin
 			FByteBuffer& OutBytes,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
 			const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
-		// Game-thread reload consumer. A missing batch requires validating registered roots.
-		virtual auto TakeChangedSourcePaths() -> std::optional<std::vector<std::string>> { return {}; }
+		// Game-thread reload consumer. An incomplete batch requires validating registered roots.
+		// Drains the watcher and applies the batch to the source-tree cache before returning it.
+		virtual auto TakeSourceChanges() -> FShaderSourceChangeBatch { return {}; }
 	};
 
 	RENDERCORE_API auto GetShaderCookInputIdentity(

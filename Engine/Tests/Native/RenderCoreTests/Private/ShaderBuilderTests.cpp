@@ -566,8 +566,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Builder->GetStats().DependencyResolutions, 0u);
 		EXPECT_EQ(
 			Builder->GetStats().SourceTreeFingerprintHits, 1u);
-		const uint64 PreviousReloadGeneration = GetShaderReloadGeneration();
-		EXPECT_GT(AdvanceShaderReloadGeneration(), PreviousReloadGeneration);
+		Builder->ApplySourceChanges({});
 		FShaderSourceDependencyFingerprint ChangedFingerprint;
 		ASSERT_TRUE((Error = Builder->BuildSourceTreeFingerprint("/ShaderBuilderTests/Simple", Options, ChangedFingerprint))) << std::string(Error.error());
 		EXPECT_NE(ChangedFingerprint.ContentHash,
@@ -892,10 +891,13 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Request.Source = "import Simple; [shader(\"vertex\")] float4 Main(uint id : SV_VertexID) : SV_Position { return float4(1,0,0,1); }";
 		Request.EntryPoints = {"Main"}; Request.Frequencies = {EShaderFrequency::Vertex}; Request.AllowedImportVirtualPrefixes = {"/ShaderBuilderTests/"}; Request.ExpectedSourceTree = FShaderSourceTreeDescription{Before.VirtualPath, Before.ContentHash, {"Main"}, {EShaderFrequency::Vertex}};
 		const auto Rejected = Builder->GetOrCompileGenerated(Request); EXPECT_FALSE(Rejected); EXPECT_EQ(Rejected.Status, EShaderBuildStatus::Error);
-		AdvanceShaderReloadGeneration(); FShaderSourceDependencyFingerprint After; ASSERT_TRUE(Builder->BuildSourceTreeFingerprint("/ShaderBuilderTests/Simple", MakeCompileOptions(), After)); EXPECT_NE(Before.ContentHash, After.ContentHash);
+		Builder->ApplySourceChanges({.Paths = {"/ShaderBuilderTests/Simple"}, .bComplete = true, .bContentOnly = true});
+		FShaderSourceDependencyFingerprint After;
+		ASSERT_TRUE(Builder->BuildSourceTreeFingerprint("/ShaderBuilderTests/Simple", MakeCompileOptions(), After));
+		EXPECT_NE(Before.ContentHash, After.ContentHash);
 	}
 
-	TEST_F(FShaderBuilderTests, MaterialStageReusesVerifiedSourceTreeWithinReloadGeneration)
+	TEST_F(FShaderBuilderTests, MaterialStageReusesVerifiedSourceTreeUntilInvalidated)
 	{
 		constexpr std::string_view Environment = "/ShaderBuilderTests/Environment";
 		const auto Imported = GetBuilderTestRoot() / "Source/Simple.slang";
@@ -925,14 +927,14 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		const auto Timestamp = std::filesystem::last_write_time(Imported);
 		WriteTextFile(Imported, "float4 Offset() { return float4(2,0,0,1); }");
 		std::filesystem::last_write_time(Imported, Timestamp);
-		const auto SameGeneration = Builder->GetOrCompileGenerated(Request);
-		ASSERT_TRUE(SameGeneration) << FormatShaderCompilerErrors(SameGeneration.Errors);
-		ASSERT_EQ(SameGeneration.CompiledShaders.size(), 1u);
-		EXPECT_EQ(SameGeneration.CompiledShaders.front().CodeHash, First.CompiledShaders.front().CodeHash);
+		const auto Reused = Builder->GetOrCompileGenerated(Request);
+		ASSERT_TRUE(Reused) << FormatShaderCompilerErrors(Reused.Errors);
+		ASSERT_EQ(Reused.CompiledShaders.size(), 1u);
+		EXPECT_EQ(Reused.CompiledShaders.front().CodeHash, First.CompiledShaders.front().CodeHash);
 		EXPECT_EQ(Builder->GetStats().ManifestHits, BeforeReuse.ManifestHits);
 		EXPECT_EQ(Builder->GetStats().Compilations, BeforeReuse.Compilations + 1);
 
-		AdvanceShaderReloadGeneration();
+		Builder->ApplySourceChanges({.Paths = {"/ShaderBuilderTests/Simple"}, .bComplete = true, .bContentOnly = true});
 		const auto Stale = Builder->GetOrCompileGenerated(Request);
 		EXPECT_EQ(Stale.Status, EShaderBuildStatus::Error);
 		FShaderSourceDependencyFingerprint After;
@@ -943,6 +945,111 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_TRUE(Recompiled) << FormatShaderCompilerErrors(Recompiled.Errors);
 		ASSERT_EQ(Recompiled.CompiledShaders.size(), 1u);
 		EXPECT_NE(Recompiled.CompiledShaders.front().CodeHash, First.CompiledShaders.front().CodeHash);
+	}
+
+	TEST_F(FShaderBuilderTests, ReloadRefreshesOnlyProvenUnchangedDependencyLists)
+	{
+		constexpr std::string_view Root = "/ShaderBuilderTests/Environment";
+		const auto Source = GetBuilderTestRoot() / "Source";
+		WriteTextFile(Source / "Simple.slang", "public float Value() {\n    return 1.0;\n}\n");
+		WriteTextFile(Source / "Added.slang", "public float AddedValue() { return 3.0; }\n");
+		WriteTextFile(Source / "MacroAdded.slang", "public float MacroValue() { return 4.0; }\n");
+		const std::string Environment = "import Simple;\n#define ENABLE_EXTRA 0\n#if ENABLE_EXTRA\nimport MacroAdded;\n#endif\n";
+		WriteTextFile(Source / "Environment.slang", Environment);
+		Builder = std::make_unique<FShaderBuilder>();
+		const auto Options = MakeCompileOptions();
+		auto Tree = Builder->BuildSourceTree(Root, Options);
+		ASSERT_TRUE(Tree);
+		const auto InitialTree = *Tree;
+		EXPECT_EQ(Builder->BuildSourceTree(Root, Options), Tree);
+
+		const auto Reload = [&](std::string Changed, bool Complete, uint64 ExpectedParses) {
+			const auto Before = Builder->GetStats();
+			const auto Previous = (*Tree)->Fingerprint.ContentHash;
+			Builder->ApplySourceChanges({.Paths = {std::move(Changed)}, .bComplete = Complete, .bContentOnly = true});
+			Tree = Builder->BuildSourceTree(Root, Options);
+			ASSERT_TRUE(Tree);
+			EXPECT_NE((*Tree)->Fingerprint.ContentHash, Previous);
+			EXPECT_EQ(Builder->GetStats().DependencyResolutions - Before.DependencyResolutions, ExpectedParses);
+		};
+		const auto HasFile = [&](std::string_view File) {
+			return std::ranges::contains((*Tree)->DependencyPaths, File);
+		};
+		const auto Compile = [&] {
+			FGeneratedShaderCompileRequest Request;
+			Request.VirtualPath = "/Generated/MaterialStages/ReloadClosure";
+			Request.Source = "import Simple; [shader(\"vertex\")] float4 VertexMain(uint id : SV_VertexID) : SV_Position { return float4(Value(),0,0,1); }";
+			Request.EntryPoints = Options.EntryPoints;
+			Request.Frequencies = Options.Frequencies;
+			Request.AllowedImportVirtualPrefixes = {"/ShaderBuilderTests/"};
+			const auto& Fingerprint = (*Tree)->Fingerprint;
+			Request.ExpectedSourceTree = FShaderSourceTreeDescription{Fingerprint.VirtualPath, Fingerprint.ContentHash,
+				Options.EntryPoints, Options.Frequencies, Options.Macros, true};
+			return Builder->GetOrCompileGenerated(Request);
+		};
+		const auto Initial = Compile();
+		ASSERT_TRUE(Initial);
+		WriteTextFile(Source / "Simple.slang", "public float Value() {\n    return 2.0;\n}\n");
+		ASSERT_NO_FATAL_FAILURE(Reload("/ShaderBuilderTests/Simple", true, 0));
+		EXPECT_FALSE(HasFile("/ShaderBuilderTests/Added"));
+		const auto Literal = Compile();
+		ASSERT_TRUE(Literal);
+		EXPECT_NE(Literal.CompiledShaders.front().CodeHash, Initial.CompiledShaders.front().CodeHash);
+
+		WriteTextFile(Source / "Simple.slang", "import Added;\npublic float Value() { return AddedValue(); }\n");
+		ASSERT_NO_FATAL_FAILURE(Reload("/ShaderBuilderTests/Simple", true, 1));
+		EXPECT_TRUE(HasFile("/ShaderBuilderTests/Added"));
+		EXPECT_FALSE(std::ranges::contains(InitialTree->DependencyPaths, "/ShaderBuilderTests/Added"));
+		const auto Imported = Compile();
+		ASSERT_TRUE(Imported);
+		EXPECT_NE(Imported.CompiledShaders.front().CodeHash, Literal.CompiledShaders.front().CodeHash);
+
+		auto Enabled = Environment;
+		Enabled.replace(Enabled.find("EXTRA 0"), 7, "EXTRA 1");
+		WriteTextFile(Source / "Environment.slang", Enabled);
+		ASSERT_NO_FATAL_FAILURE(Reload("/ShaderBuilderTests/Environment", true, 1));
+		EXPECT_TRUE(HasFile("/ShaderBuilderTests/MacroAdded"));
+		EXPECT_TRUE(Compile());
+
+		WriteTextFile(Source / "Environment.slang", Environment);
+		ASSERT_NO_FATAL_FAILURE(Reload("/ShaderBuilderTests/Environment", false, 1));
+		EXPECT_FALSE(HasFile("/ShaderBuilderTests/MacroAdded"));
+	}
+
+	TEST_F(FShaderBuilderTests, MissingSourceChangeBatchForcesFullResolution)
+	{
+		constexpr std::string_view Root = "/ShaderBuilderTests/Environment";
+		const auto Source = GetBuilderTestRoot() / "Source";
+		const auto Imported = Source / "Simple.slang";
+		WriteTextFile(Imported, "public float Value() {\n    return 1.0;\n}\n");
+		WriteTextFile(Source / "Environment.slang", "import Simple;\n");
+		WriteTextFile(Source / "Unrelated.slang", "public float Other() { return 3.0; }\n");
+		Builder = std::make_unique<FShaderBuilder>();
+		const auto Options = MakeCompileOptions();
+		FShaderSourceDependencyFingerprint Before;
+		ASSERT_TRUE(Builder->BuildSourceTreeFingerprint(Root, Options, Before));
+		const auto WarmStats = Builder->GetStats();
+
+		WriteTextFile(Source / "Unrelated.slang", "public float Other() { return 4.0; }\n");
+		Builder->ApplySourceChanges({.Paths = {"/ShaderBuilderTests/Unrelated"}, .bComplete = true, .bContentOnly = true});
+		FShaderSourceDependencyFingerprint After;
+		ASSERT_TRUE(Builder->BuildSourceTreeFingerprint(Root, Options, After));
+		EXPECT_EQ(After, Before);
+		EXPECT_EQ(Builder->GetStats().SourceTreeFingerprintHits, WarmStats.SourceTreeFingerprintHits + 1);
+		EXPECT_EQ(Builder->GetStats().DependencyResolutions, WarmStats.DependencyResolutions);
+
+		const auto Timestamp = std::filesystem::last_write_time(Imported);
+		WriteTextFile(Imported, "public float Value() {\n    return 2.0;\n}\n");
+		std::filesystem::last_write_time(Imported, Timestamp);
+		Builder->ApplySourceChanges({});
+		ASSERT_TRUE(Builder->BuildSourceTreeFingerprint(Root, Options, After));
+		EXPECT_NE(After.ContentHash, Before.ContentHash);
+		EXPECT_EQ(Builder->GetStats().DependencyResolutions, WarmStats.DependencyResolutions + 1);
+		FShaderSourceDependencyFingerprint Reused;
+		ASSERT_TRUE(Builder->BuildSourceTreeFingerprint(Root, Options, Reused));
+		EXPECT_EQ(Reused, After);
+		EXPECT_EQ(Builder->GetStats().SourceTreeFingerprintHits, WarmStats.SourceTreeFingerprintHits + 2);
+		EXPECT_EQ(Builder->GetStats().DependencyResolutions, WarmStats.DependencyResolutions + 1);
 	}
 
 	TEST_F(FShaderBuilderTests,

@@ -354,12 +354,10 @@ namespace Durin
 #endif
 		const bool bMetal = IsMetalShaderTarget(SelectedTarget);
 		Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
-		FShaderSourceDependencyFingerprint SourceTree;
-		FShaderOperationResult ProviderError;
-		if (!(ProviderError = BuildShaderSourceTreeFingerprint("/Engine/MaterialCompilerEnvironment", Options, SourceTree)))
-		{
-			return std::unexpected(std::string(ProviderError.error()));
-		}
+		auto* ShaderBuild = IShaderBuildModule::Get();
+		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
+		auto BaseTree = ShaderBuild->BuildSourceTree("/Engine/MaterialCompilerEnvironment", Options);
+		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
 
 		FMaterialCompilerEnvironment Environment;
 		Environment.Target = SelectedTarget == MetalLibraryShaderTarget ? "metal-library-1"
@@ -374,8 +372,7 @@ namespace Durin
 			Limits.StageResources = std::min(Limits.StageResources, Capabilities->MaxFragmentResources);
 			Limits.UniformBufferBytes = std::min(Limits.UniformBufferBytes, Capabilities->MaxUniformBufferRange);
 		}
-		auto* ShaderBuild = IShaderBuildModule::Get();
-		const uint64 ShaderBuildVersion = ShaderBuild ? ShaderBuild->GetBuildVersion() : 0;
+		const uint64 ShaderBuildVersion = ShaderBuild->GetBuildVersion();
 		if (!ShaderBuildVersion)
 			return std::unexpected("Shader build identity is unavailable.");
 		const auto Adapter = ShaderBuild->GetCompileAdapterVersion();
@@ -390,12 +387,8 @@ namespace Durin
 			Environment.FeatureLevel = Configuration->FeatureLevel;
 		}
 		Environment.bIncludeEditorPasses = IncludeEditor;
-		Environment.Dependencies.push_back({
-			.VirtualPath = std::move(SourceTree.VirtualPath),
-			.ContentHash = SourceTree.ContentHash});
-		std::vector<FShaderSourceDependencyFingerprint> BaseClosure;
-		if (auto R = BuildShaderSourceDependencyManifest("/Engine/MaterialCompilerEnvironment", Options, BaseClosure); !R)
-			return std::unexpected(R.error());
+		const auto& Base = **BaseTree;
+		Environment.Dependencies.push_back({Base.Fingerprint.VirtualPath, Base.Fingerprint.ContentHash});
 		std::set<std::string> ExtraRoots;
 		auto ResolvedShaders = Selection ? std::make_shared<FResolvedMaterialShaders>() : nullptr;
 		if (ResolvedShaders)
@@ -410,9 +403,9 @@ namespace Durin
 			ExtraRoots.insert(Roots.begin(), Roots.end());
 		}
 		for (const auto& Root : ExtraRoots) {
-			if (std::ranges::any_of(BaseClosure, [&](const auto& D) { return D.VirtualPath == Root || D.VirtualPath == Root + ".slang"; })) continue;
+			if (std::ranges::binary_search(Base.DependencyPaths, Root)) continue;
 			FShaderSourceDependencyFingerprint Extra;
-			if (auto R = BuildShaderSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
+			if (auto R = ShaderBuild->BuildSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
 			Environment.Dependencies.push_back({Extra.VirtualPath, Extra.ContentHash});
 		}
 		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);

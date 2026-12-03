@@ -44,6 +44,9 @@ namespace Durin
 			std::string_view VirtualShaderPath,
 			const FShaderCompileOptions& Options,
 			FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult;
+		auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
+			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string>;
+		auto ApplySourceChanges(const FShaderSourceChangeBatch& Changes) -> void;
 
 		auto GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput;
 		auto CompileMounted(std::string_view VirtualShaderPath, const FShaderCompileOptions& CompileOptions,
@@ -79,15 +82,25 @@ namespace Durin
 
 		static constexpr size_t GMaximumSourceTreeFingerprintEntries = 128;
 		static constexpr uint64 GMaximumSourceTreeSnapshotBytes = 32ull * 1024 * 1024;
+		enum class ESourceTreeValidation { Current, RecheckKnownFiles, Reparse };
 		struct FCachedSourceTree
 		{
-			FXxHash128 ContentHash;
+			std::shared_ptr<const FShaderSourceTree> Source;
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts;
 			uint64 SnapshotBytes = 0;
+			ESourceTreeValidation Validation = ESourceTreeValidation::Current;
+			std::shared_ptr<const FShaderSourceChangeBatch> PendingChanges;
 		};
+		auto ResolveSourceTree(const FShaderDependencyKey& Key, const FShaderCompileOptions& Options,
+			const std::vector<FShaderMacroDefinition>& Macros, const FCachedSourceTree& Previous, bool bFresh)
+			-> std::expected<FCachedSourceTree, std::string>;
+		auto TryRefreshSourceTree(std::string_view VirtualShaderPath, const FShaderDependencyKey& Key,
+			const FShaderSourceChangeBatch& Changes, const FCachedSourceTree& Previous,
+			std::span<const FShaderMacroDefinition> Macros, FShaderMetaData& OutMetaData)
+			-> std::shared_ptr<const FShaderSourceArtifacts>;
 
 		auto CaptureExpectedSourceTree(const FShaderSourceTreeDescription& Tree, const FShaderCompileOptions& Options,
-			std::optional<uint64> SnapshotGeneration) -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>;
+			bool bUseSnapshot) -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>;
 
 		static auto ValidateGeneratedImports(
 			std::span<const std::string> DependencyPaths,
@@ -109,7 +122,7 @@ namespace Durin
 		std::unordered_map<FXxHash128, std::weak_ptr<std::mutex>> SourcePreparationLocks;
 		FShaderOutputCache OutputCache;
 		std::mutex SourceTreeFingerprintCacheMutex;
-		uint64 SourceTreeFingerprintCacheGeneration = 0;
+		std::shared_ptr<const FShaderSourceChangeBatch> LastSourceChanges;
 		uint64 SourceTreeSnapshotBytes = 0;
 		std::unordered_map<FXxHash128, FCachedSourceTree> SourceTreeFingerprintCache;
 		std::atomic_uint64_t DependencyResolutions = 0;
