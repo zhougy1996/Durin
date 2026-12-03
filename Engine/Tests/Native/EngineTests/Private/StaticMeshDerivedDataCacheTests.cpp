@@ -2352,7 +2352,8 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 TEST(FStaticMeshPayloadInspectionTests, MetadataModeDoesNotHashInlinePayloadOrRequireExternalStorage)
 {
 	using namespace Durin;
-	FAssetPackageField Field{.Name = "RenderData", .Kind = DurinCodeGen::EPropertyGenFlags::BulkData, .SourceFormatVersion = 11};
+	FAssetPackageField Field{.Name = "RenderData", .Kind = DurinCodeGen::EPropertyGenFlags::BulkData,
+		.SourceFormatVersion = ObjectPackage::DastV12FormatVersion};
 	auto Append = [&](const auto& Value) {
 		const auto Bytes = std::as_bytes(std::span(&Value, 1));
 		Field.Payload.insert(Field.Payload.end(), Bytes.begin(), Bytes.end());
