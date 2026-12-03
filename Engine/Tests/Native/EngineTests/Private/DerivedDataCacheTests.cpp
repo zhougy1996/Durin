@@ -1784,6 +1784,62 @@ TEST(FPublicCacheTests, BackendResourceLimitsApplyWithoutRequestStorageOptions)
 	}
 }
 
+TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
+{
+	FScopedCacheDirectory Directory("PublicCacheChunks");
+	const auto Key = MakeKey(FCacheBucket::FromString("ChunkRecord"), 'a');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3, 4})), FSharedByteBuffer::Take(Bytes({5}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = ECachePolicy::Store}));
+	const auto Selected = FValueId::FromName("Block").MakeIndexed(0);
+	const auto Unselected = FValueId::FromName("Block").MakeIndexed(1);
+	const auto Hash = Record.FindValue(Selected)->GetRawHash();
+	const auto& OtherValue = *Record.FindValue(Unselected);
+	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, BlobKey(OtherValue), "values/v1")));
+	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend({}, Scheduler, {.Concurrency = 8});
+	FRequestOwner Owner;
+	std::array<FCacheGetChunkResponse, 6> Responses;
+	size_t Calls = 0;
+	{
+		const std::array Requests{
+			FCacheGetChunkRequest{.Name = "Range", .Key = Key, .Id = Selected, .RawOffset = 1, .RawSize = 2, .RawHash = Hash},
+			FCacheGetChunkRequest{.Key = Key, .Id = Selected, .RawOffset = 3, .UserData = 1},
+			FCacheGetChunkRequest{.Key = Key, .Id = Selected, .RawOffset = UINT64_MAX, .UserData = 2},
+			FCacheGetChunkRequest{.Key = Key, .Id = Selected, .Policy = ECachePolicy::Query | ECachePolicy::SkipData, .UserData = 3},
+			FCacheGetChunkRequest{.Key = Key, .Id = Selected, .RawHash = OtherValue.GetRawHash(), .UserData = 4},
+			FCacheGetChunkRequest{.Key = Key, .Id = Unselected, .UserData = 5},
+		};
+		Cache->GetChunks(Requests, Owner, [&](auto Response) {
+			++Calls;
+			ASSERT_LT(Response.UserData, Responses.size());
+			Responses[Response.UserData] = std::move(Response);
+		});
+	}
+	ASSERT_EQ(Scheduler->Work.size(), Responses.size());
+	while (!Scheduler->Work.empty()) Scheduler->Run();
+	Owner.Wait();
+	ASSERT_EQ(Calls, Responses.size());
+	EXPECT_EQ(Responses[0].Status, EStatus::Ok);
+	EXPECT_EQ(Responses[0].Name, "Range");
+	EXPECT_EQ(Responses[0].Key, Key);
+	EXPECT_EQ(Responses[0].Id, Selected);
+	EXPECT_EQ(Responses[0].RawOffset, 1u);
+	EXPECT_EQ(Responses[0].RawHash, Hash);
+	EXPECT_EQ(Responses[0].RawSize, 2u);
+	EXPECT_TRUE(std::ranges::equal(Responses[0].RawData, Bytes({2, 3})));
+	EXPECT_EQ(Responses[1].Status, EStatus::Ok);
+	EXPECT_EQ(Responses[1].RawSize, 1u);
+	EXPECT_TRUE(std::ranges::equal(Responses[1].RawData, Bytes({4})));
+	EXPECT_EQ(Responses[2].Status, EStatus::Ok);
+	EXPECT_EQ(Responses[2].RawSize, 0u);
+	EXPECT_TRUE(Responses[2].RawData.IsEmpty());
+	EXPECT_EQ(Responses[3].Status, EStatus::Ok);
+	EXPECT_EQ(Responses[3].RawSize, 4u);
+	EXPECT_TRUE(Responses[3].RawData.IsEmpty());
+	EXPECT_EQ(Responses[4].Status, EStatus::Error);
+	EXPECT_EQ(Responses[5].Status, EStatus::Error);
+}
+
 TEST(FPublicCacheTests, PolicyOutlivesCallerStorageAndSelectsResidentData)
 {
 	FScopedCacheDirectory Directory("PublicCachePolicyLifetime");
@@ -2069,6 +2125,66 @@ TEST(FPublicCacheTests, PutValuePolicyOverwritesOnlySelectedValuesAndSkipDataRet
 	const std::array SkipData{FCachePutRequest{.Record = First, .Policy = ECachePolicy::Default | ECachePolicy::SkipData}};
 	Cache->Put(SkipData, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); for (const auto& Item : Response.Record.GetValues()) EXPECT_FALSE(Item.Value.HasData()); });
 	Owner.Wait();
+}
+
+TEST(FCacheStorageTests, SelectivePutRejectsUnusableUnwrittenContentAndKeepsExistingRecord)
+{
+	FScopedCacheDirectory Directory("IncompleteSelectivePut");
+	const auto Key = MakeKey(FCacheBucket::FromString("SelectivePut"), 'a');
+	const auto OtherKey = MakeKey(FCacheBucket::FromString("SelectivePut"), 'b');
+	const auto First = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1})), FSharedByteBuffer::Take(Bytes({2}))});
+	const auto Replacement = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({3})), FSharedByteBuffer::Take(Bytes({4}))});
+	const auto SkippedId = FValueId::FromName("Block").MakeIndexed(1);
+	const auto& Skipped = *Replacement.FindValue(SkippedId);
+	FCacheRecordPolicyBuilder PolicyBuilder(ECachePolicy::Store);
+	PolicyBuilder.AddValuePolicy(SkippedId, ECachePolicy::None);
+	const auto Policy = PolicyBuilder.Build();
+	auto& Cache = GetCacheBackend();
+	ASSERT_TRUE(Cache.Put({.Record = First, .Policy = ECachePolicy::Store}));
+	const auto PutReplacement = [&] { return Cache.Put({.Record = Replacement, .Policy = Policy}); };
+	const auto CheckOriginal = [&] {
+		const auto Read = Cache.Get({Key});
+		ASSERT_TRUE(Read && *Read);
+		for (const auto& Value : First.GetValues())
+			EXPECT_EQ((**Read).FindValue(Value.Id)->GetRawHash(), Value.Value.GetRawHash());
+	};
+
+	auto Missing = PutReplacement();
+	ASSERT_FALSE(Missing);
+	EXPECT_EQ(Missing.error().Code, ECacheError::MissingValue);
+	CheckOriginal();
+	const auto Blob = EntryPath(Directory, BlobKey(Skipped), "values/v1");
+	std::filesystem::create_directories(Blob.parent_path());
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes({9}), Blob));
+	auto Corrupt = PutReplacement();
+	ASSERT_FALSE(Corrupt);
+	EXPECT_EQ(Corrupt.error().Code, ECacheError::Corrupt);
+	CheckOriginal();
+
+	ASSERT_TRUE(Cache.Put({.Record = RecordWith(OtherKey, {Skipped.GetData()}), .Policy = ECachePolicy::Store}));
+	FCacheStoreStats Stats;
+	ASSERT_TRUE(Cache.Put({.Record = Replacement, .Stats = &Stats, .Policy = Policy}));
+	EXPECT_GE(Stats.BlobsReused, 1u);
+	const auto Read = Cache.Get({Key});
+	ASSERT_TRUE(Read && *Read);
+	EXPECT_EQ((**Read).FindValue(SkippedId)->GetRawHash(), Skipped.GetRawHash());
+}
+
+TEST(FCacheStorageTests, SelectivePutCanPublishSharedContentThroughAStoreEnabledValue)
+{
+	FScopedCacheDirectory Directory("SelectivePutSharedContent");
+	const auto Key = MakeKey(FCacheBucket::FromString("SelectivePut"), 'c');
+	const auto Data = FSharedByteBuffer::Take(Bytes({1, 2, 3}));
+	const auto Record = RecordWith(Key, {Data, Data});
+	const auto& Skipped = Record.GetValues()[0];
+	FCacheRecordPolicyBuilder PolicyBuilder(ECachePolicy::Store);
+	PolicyBuilder.AddValuePolicy(Skipped.Id, ECachePolicy::None);
+	FCacheStoreStats Stats;
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Stats, .Policy = PolicyBuilder.Build()}));
+	EXPECT_EQ(Stats.BlobsWritten, 1u);
+	const auto Read = GetCacheBackend().Get({Key});
+	ASSERT_TRUE(Read && *Read);
+	EXPECT_TRUE((**Read).FindValue(Skipped.Id)->HasData());
 }
 
 TEST(FPublicCacheTests, StoreReferencesReuseValidatedContentAndRejectMissingContent)

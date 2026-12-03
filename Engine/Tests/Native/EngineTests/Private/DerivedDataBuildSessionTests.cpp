@@ -1235,6 +1235,8 @@ TEST(FBuildContinuationTests, PublicCacheStatusControlsFallbackAndPreservesLocal
 		{ for (const auto& Request : Requests) { ++Gets; Complete(Request.MakeResponse(GetStatus)); } }
 		auto Put(std::span<const FCachePutRequest> Requests, IRequestOwner&, FOnCachePutComplete&& Complete) -> void override
 		{ for (const auto& Request : Requests) { ++Puts; Complete(Request.MakeResponse(PutStatus)); } }
+		auto GetChunks(std::span<const FCacheGetChunkRequest>, IRequestOwner&, FOnCacheGetChunkComplete&&) -> void override
+		{ FAIL() << "Unexpected chunk query"; }
 	};
 	for (const auto GetStatus : {EStatus::Error, EStatus::Canceled}) for (const auto PutStatus : {EStatus::Ok, EStatus::Error, EStatus::Canceled}) {
 		auto Cache = std::make_shared<FStatusCache>(); Cache->GetStatus = GetStatus; Cache->PutStatus = PutStatus;
@@ -1598,6 +1600,8 @@ TEST(FBuildSessionTests, DeferredSubmissionExceptionsCompleteWithError)
 	public:
 		auto Get(std::span<const FCacheGetRequest>, IRequestOwner&, FOnCacheGetComplete&&) -> void override { throw std::runtime_error("query failure"); }
 		auto Put(std::span<const FCachePutRequest>, IRequestOwner&, FOnCachePutComplete&&) -> void override { FAIL() << "Unexpected store"; }
+		auto GetChunks(std::span<const FCacheGetChunkRequest>, IRequestOwner&, FOnCacheGetChunkComplete&&) -> void override
+		{ FAIL() << "Unexpected chunk query"; }
 	};
 	for (bool Resolve : {false, true}) {
 		auto Scheduler = std::make_shared<FStageScheduler>();

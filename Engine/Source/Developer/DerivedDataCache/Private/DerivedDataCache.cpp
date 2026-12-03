@@ -238,13 +238,12 @@ namespace Durin::DerivedData
 				const uint64 RetainedBytes = ResidentBytes + Manifest->GetSize();
 				Stats.PeakWorkingSetBytes = std::max(Stats.PeakWorkingSetBytes, RetainedBytes);
 				std::unordered_set<FBlobContentKey, FBlobContentKeyHash> Published;
-				for (const auto& Item : Canonical.GetValues())
+				const auto EnsureContent = [&](const FValue& Item, bool CanWrite) -> std::expected<void, FCacheError>
 				{
-					if (!HasCachePolicy(Request.Policy.GetValuePolicy(Item.Id), ECachePolicy::StoreLocal)) continue;
 					if (Canceled()) return CancelError();
-					const FBlobContentKey Identity{Private::BlobIdentity(Item.Value), Item.Value.GetRawSize()};
-					if (!Published.emplace(Identity).second) continue;
-					const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Content"), Item.Value.GetRawHash());
+					const FBlobContentKey Identity{Private::BlobIdentity(Item), Item.GetRawSize()};
+					if (!Published.emplace(Identity).second) return {};
+					const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Content"), Item.GetRawHash());
 					const uint64 Workspace = Request.MaximumWorkingSetBytes - RetainedBytes;
 					const uint64 EncodedBudget = Request.MaximumEncodedBytes - EncodedBytes;
 					if (!EncodedBudget || !Workspace)
@@ -252,19 +251,21 @@ namespace Durin::DerivedData
 					// Validate raw identity as well as the envelope before trusting stored content.
 					// Leave this scope before compression so repair does not retain invalid bytes.
 					bool Reused = false;
+					bool Found = false;
 					{
 						uint64 ReadBytes = 0;
 						auto Existing = GCacheStorage.Get({Key, std::min(EncodedBudget, Workspace), ECacheStorageNamespace::Values, &ReadBytes, Request.ShouldCancel}, **Lease);
 						Stats.ReadBytes += ReadBytes;
 						Stats.PeakWorkingSetBytes = std::max(Stats.PeakWorkingSetBytes, RetainedBytes + ReadBytes);
-						if (!Existing && Existing.error().Code != ECacheError::Corrupt && Existing.error().Code != ECacheError::ValueTooLarge)
+						if (!Existing && (!CanWrite || (Existing.error().Code != ECacheError::Corrupt && Existing.error().Code != ECacheError::ValueTooLarge)))
 							return std::unexpected(std::move(Existing.error()));
 						if (Existing && *Existing)
 						{
+							Found = true;
 							const uint64 BlobBytes = (**Existing).GetSize();
 							Stats.PeakWorkingSetBytes = std::max(Stats.PeakWorkingSetBytes, RetainedBytes + BlobBytes);
-							auto Blob = FCompressedCacheValue::Load(std::move(**Existing), Item.Value.GetRawSize(), EncodedBudget);
-							if (Blob && Blob->GetRawHash() == Item.Value.GetRawHash() && Blob->GetRawSize() == Item.Value.GetRawSize())
+							auto Blob = FCompressedCacheValue::Load(std::move(**Existing), Item.GetRawSize(), EncodedBudget);
+							if (Blob && Blob->GetRawHash() == Item.GetRawHash() && Blob->GetRawSize() == Item.GetRawSize())
 							{
 								if (Blob->GetDecompressionWorkingBytes() > Workspace - BlobBytes)
 									return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Stored content verification exceeds persistence workspace."});
@@ -277,18 +278,32 @@ namespace Durin::DerivedData
 						}
 					}
 					if (Canceled()) return CancelError();
-					if (Reused) continue;
-					if (!Item.Value.HasData()) return std::unexpected(FCacheError{ECacheError::MissingValue, "A value selected for storage has no data."});
+					if (Reused) return {};
+					if (!CanWrite)
+						return std::unexpected(Found
+							? FCacheError{ECacheError::Corrupt, "An unwritten cache value references corrupt content."}
+							: FCacheError{ECacheError::MissingValue, "An unwritten cache value references missing content."});
+					if (!Item.HasData()) return std::unexpected(FCacheError{ECacheError::MissingValue, "A value selected for storage has no data."});
 					uint64 CodecBytes = 0;
-					auto Blob = FCompressedCacheValue::Compress(Item.Value, EncodedBudget, Workspace, &CodecBytes);
+					auto Blob = FCompressedCacheValue::Compress(Item, EncodedBudget, Workspace, &CodecBytes);
 					Stats.PeakWorkingSetBytes = std::max(Stats.PeakWorkingSetBytes, RetainedBytes + CodecBytes);
 					if (!Blob) return std::unexpected(std::move(Blob.error()));
-					++Stats.BlobsCompressed; Stats.CompressedBytes += Item.Value.GetRawSize();
+					++Stats.BlobsCompressed; Stats.CompressedBytes += Item.GetRawSize();
 					if (Canceled()) return CancelError();
 					EncodedBytes += Blob->GetEncoded().GetSize();
 					auto Saved = GCacheStorage.Put({Key, Blob->GetEncoded().GetBytes(), Blob->GetEncoded().GetSize(), ECacheStorageNamespace::Values}, **Lease);
 					if (!Saved) return std::unexpected(std::move(Saved.error()));
 					++Stats.BlobsWritten; Stats.WrittenBytes += Blob->GetEncoded().GetSize();
+					return {};
+				};
+				// A store-enabled value can supply content shared with an unwritten value.
+				for (const bool CanWrite : {true, false})
+				{
+					for (const auto& Item : Canonical.GetValues())
+					{
+						if (HasCachePolicy(Request.Policy.GetValuePolicy(Item.Id), ECachePolicy::StoreLocal) != CanWrite) continue;
+						if (auto Result = EnsureContent(Item.Value, CanWrite); !Result) return std::unexpected(std::move(Result.error()));
+					}
 				}
 				// All required content is complete before the manifest becomes visible.
 				if (Canceled()) return CancelError();

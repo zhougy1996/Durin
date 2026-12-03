@@ -23,6 +23,15 @@ Public requests do not carry storage budgets: backend configuration supplies
 These ceilings apply to both Get and Put; build-owned product validation remains
 separate from cache policy.
 
+`ICache::GetChunks` uses the same owner, dispatch limits, and one completion per
+item. Each request addresses one value in a record by key and non-null value ID.
+It can specify an offset, a maximum length, and an expected hash of the whole
+value. A successful response reports the full value hash and the clamped range
+length. Offsets at or beyond the value's end return an empty range. `SkipData`
+checks existence and returns range information without payload bytes. The
+current codec validates and decodes the selected whole value before returning
+a shared view of the requested range. Other values in the record are not read.
+
 `DerivedDataCacheRecord.h` defines immutable `FCacheRecord`, its builder, and
 `FCacheRecordLimits` independently of Build. A record contains a key, one opaque
 Compact Binary metadata object, and ID-addressed values. It exposes no producer
@@ -130,6 +139,10 @@ Codec format and parameters do not participate in action identity.
 
 The filesystem backend atomically stores bounded bytes with path containment.
 Put publishes every complete blob before atomically publishing the manifest.
+Values excluded from storage still require valid content before publication.
+A store-enabled value with the same content identity can supply that content
+in the same Put. Missing or corrupt content that policy forbids writing fails
+the Put and leaves any previously published manifest in place.
 Put visits each distinct versioned identity/raw-size pair once. Before encoding,
 it reads existing content under the request's remaining encoded/workspace bounds
 and validates both its envelope and raw identity. Valid content is reused without

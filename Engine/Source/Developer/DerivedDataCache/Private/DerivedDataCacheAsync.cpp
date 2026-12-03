@@ -169,6 +169,8 @@ namespace Durin::DerivedData::Private
 		}
 		auto Get(std::span<const FCacheGetRequest> Requests, IRequestOwner& Owner, FOnCacheGetComplete&& Completion) -> void override;
 		auto Put(std::span<const FCachePutRequest> Requests, IRequestOwner& Owner, FOnCachePutComplete&& Completion) -> void override;
+		auto GetChunks(std::span<const FCacheGetChunkRequest> Requests, IRequestOwner& Owner,
+			FOnCacheGetChunkComplete&& Completion) -> void override;
 		~FCache() override { Close(); Drain(); }
 	private:
 		auto Admit(const std::vector<TRefCountPtr<FCacheOperation>>& Operations, IRequestOwner& Owner)
@@ -261,6 +263,57 @@ namespace Durin::DerivedData::Private
 
 namespace Durin::DerivedData::Private
 {
+	auto FCache::GetChunks(std::span<const FCacheGetChunkRequest> Requests, IRequestOwner& Owner,
+		FOnCacheGetChunkComplete&& Completion) -> void
+	{
+		if (Requests.empty()) return;
+		require(static_cast<bool>(Completion));
+		FRequestBarrier Submission(Owner);
+		if (Requests.size() > State->Capacity)
+		{
+			ObserveCache({}, ECacheObservation::CapacityRejected);
+			const auto Status = Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error;
+			std::vector<FCacheGetChunkResponse> Responses;
+			Responses.reserve(Requests.size());
+			for (const auto& Request : Requests) Responses.push_back(Request.MakeResponse(Status));
+			FRequestBarrier CallbackBarrier(Owner, ERequestBarrierFlags::Priority);
+			for (auto& Response : Responses)
+			{
+				try { Completion(std::move(Response)); } catch (...) {}
+			}
+			return;
+		}
+
+		std::vector<FCacheGetRequest> Reads;
+		Reads.reserve(Requests.size());
+		std::vector<FCacheGetChunkRequest> Chunks(Requests.begin(), Requests.end());
+		for (const auto& Chunk : Chunks)
+		{
+			FCacheRecordPolicyBuilder Policy(ECachePolicy::None);
+			if (!Chunk.Id.IsNull() && HasCachePolicy(Chunk.Policy, ECachePolicy::Query))
+				Policy.AddValuePolicy(Chunk.Id, ECachePolicy::Query | (Chunk.Policy & ECachePolicy::SkipData));
+			Reads.push_back({.Key = Chunk.Key, .Policy = Policy.Build(), .Name = Chunk.Name, .UserData = Reads.size()});
+		}
+		Get(Reads, Owner, [Chunks = std::move(Chunks), Notify = std::move(Completion)](FCacheGetResponse Read) mutable {
+			const auto& Chunk = Chunks[Read.UserData];
+			auto Response = Chunk.MakeResponse(Read.Status);
+			if (Read.Status == EStatus::Ok)
+			{
+				const auto* Value = Read.Record.FindValue(Chunk.Id);
+				const bool SkipData = HasCachePolicy(Chunk.Policy, ECachePolicy::SkipData);
+				if (Value && (SkipData || Value->HasData()) && (Chunk.RawHash.IsZero() || Chunk.RawHash == Value->GetRawHash()))
+				{
+					const uint64 Offset = std::min(Chunk.RawOffset, Value->GetRawSize());
+					Response.RawSize = std::min(Chunk.RawSize, Value->GetRawSize() - Offset);
+					Response.RawHash = Value->GetRawHash();
+					if (!SkipData) Response.RawData = Value->GetData().MakeView(Offset, Response.RawSize);
+				}
+				else Response.Status = EStatus::Error;
+			}
+			Notify(std::move(Response));
+		});
+	}
+
 	auto FCache::Get(std::span<const FCacheGetRequest> Requests, IRequestOwner& Owner, FOnCacheGetComplete&& Completion) -> void
 	{
 		if (Requests.empty()) return;
@@ -329,6 +382,11 @@ namespace Durin::DerivedData::Private
 }
 namespace Durin::DerivedData
 {
+	auto FCacheGetChunkRequest::MakeResponse(EStatus Status) const -> FCacheGetChunkResponse
+	{
+		return {.Name = Name, .Key = Key, .Id = Id, .RawOffset = RawOffset, .UserData = UserData, .Status = Status};
+	}
+
 	auto FCacheGetRequest::MakeResponse(EStatus Status) const -> FCacheGetResponse
 	{
 		FCacheGetResponse Response{.Name = Name, .UserData = UserData, .Status = Status};
