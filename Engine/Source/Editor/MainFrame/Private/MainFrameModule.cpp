@@ -420,52 +420,20 @@ namespace Durin::MainFrame
 		auto DrawAssetEditorCloseConfirmation(FMainFrameContext& Context) -> void
 		{
 			auto* Editors = Context.AssetEditors.Get();
-			const auto Prompt = Editors ? Editors->GetPendingClosePrompt() : std::nullopt;
-			constexpr auto Popup = "Confirm Close Asset Editor###Durin.Editor.AssetCloseConfirmation";
-			if (Prompt) ImGui::OpenPopup(Popup);
-			else if (!ImGui::IsPopupOpen(Popup)) return;
-			if (!ImGui::BeginPopupModal(Popup, nullptr,
-				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
-				return;
-			if (!Prompt)
+			if (FAssetEditorToolkit::DrawCloseConfirmation(Editors ? Editors->GetNextCloseToolkit() : nullptr)
+				== EAssetEditorCloseResult::Cancelled)
 			{
-				ImGui::CloseCurrentPopup();
-				ImGui::EndPopup();
-				return;
+				Context.bExitRequested = false;
+				Context.bExitSaveFailed = false;
+				Context.PluginRestartProject.clear();
 			}
-
-			ImGui::TextWrapped(Prompt->bCanApply ? "Apply or save changes to \"%s\" before closing?"
-				: "Save changes to \"%s\" before closing?", Prompt->Label.c_str());
-			if (!Prompt->Error.empty()) ImGui::TextWrapped("%s", Prompt->Error.c_str());
-			ImGui::Spacing();
-			const auto Submit = [&](EAssetEditorCloseResponse Response) {
-				const auto Result = Editors->ResolvePendingClose(Prompt->RequestId, Response);
-				if (Result == EAssetEditorCloseResult::Cancelled)
-				{
-					Context.bExitRequested = false;
-					Context.bExitSaveFailed = false;
-					Context.PluginRestartProject.clear();
-				}
-				if (Result != EAssetEditorCloseResult::PendingConfirmation) ImGui::CloseCurrentPopup();
-			};
-			if (Prompt->bCanApply)
-			{
-				if (ImGui::Button("Apply and Close")) Submit(EAssetEditorCloseResponse::Apply);
-				ImGui::SameLine();
-			}
-			if (ImGui::Button("Save", ImVec2(100, 0))) Submit(EAssetEditorCloseResponse::Save);
-			ImGui::SameLine();
-			if (ImGui::Button("Discard", ImVec2(100, 0))) Submit(EAssetEditorCloseResponse::Discard);
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel", ImVec2(100, 0))) Submit(EAssetEditorCloseResponse::Cancel);
-			ImGui::EndPopup();
 		}
 
 		auto DrawExitConfirmation(FMainFrameContext& Context) -> void
 		{
 			if (!Context.bExitRequested) return;
 			auto* Editors = Context.AssetEditors.Get();
-			if (Editors && Editors->GetPendingClosePrompt()) return;
+			if (Editors && Editors->GetNextCloseToolkit()) return;
 			const auto Toolkits = Editors ? FToolkitManager::Get().GetToolkits(Editors) : std::vector<std::shared_ptr<FAssetEditorToolkit>>{};
 			const auto Prepare = [&] {
 				bool Ready = true;
@@ -1277,7 +1245,7 @@ namespace Durin
 			if (const auto Context = WeakContext.lock())
 			{
 				const auto* Editors = Context->AssetEditors.Get();
-				if (!Editors || !Editors->GetPendingClosePrompt()) Context->bExitRequested = true;
+				if (!Editors || !Editors->GetNextCloseToolkit()) Context->bExitRequested = true;
 			}
 		});
 		Context.ProjectBrowser->SetOpenProject([WeakContext](

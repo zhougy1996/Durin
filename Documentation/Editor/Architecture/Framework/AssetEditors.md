@@ -117,8 +117,9 @@ asset association indexes before broadcasting replacement associations.
 ## Methods, Close Policy, And Hosts
 
 `CloseWindow` requests permission through `OnRequestClose`, whose default asks the Toolkit to close each edited asset. Dirty assets
-request Save, Discard, or Cancel. Toolkits that support in-memory publication
-also offer Apply and Close. A veto or pending confirmation keeps the editor open.
+request Save, Discard, or Cancel when the Toolkit requires a package decision.
+Toolkits with private drafts and in-memory publication offer Apply and Close,
+Discard Draft and Close, or Cancel. A veto or pending confirmation keeps the editor open.
 `FToolkitManager::CloseToolkit` commits closing in this order:
 
 1. Mark closed and invoke the Toolkit's asset and window close hooks.
@@ -151,10 +152,14 @@ Native-window closure first requests editor permission. Closing one world-centri
 toolkit preserves other attachments. A grouped editor has one root and internal
 asset tabs.
 
-The asset editor subsystem owns one pending close per Toolkit and orders
-confirmations by arrival. MainFrame presents the oldest prompt and submits its
-decision using the request identity. Failed Save, Apply, or Discard retains the same
-request. Cancellation withdraws the request and cancels an enclosing MainFrame
+Each Toolkit owns its pending close, draws the confirmation independently of the
+document view, and validates and executes the selected action. The asset editor
+subsystem orders waiting Toolkits by arrival and routes the next tick to any
+approved window close. MainFrame asks the first waiting Toolkit to draw its
+confirmation even when the document view is not being drawn. Toolkits share the
+default package prompt and can provide their own prompt and actions. A failed
+Save, Apply, or Discard retains the same request. Cancellation withdraws the
+request and cancels an enclosing MainFrame
 exit or restart. A confirmed window close resumes through the Toolkit on the
 next admitted Editor tick. Closing a grouped editor's last asset also retires
 the Toolkit. Approved application exit routes through the Toolkit's close

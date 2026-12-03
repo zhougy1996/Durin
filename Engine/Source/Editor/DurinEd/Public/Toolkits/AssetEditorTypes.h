@@ -42,4 +42,12 @@ namespace Durin
 		Apply,
 	};
 
+	struct FAssetEditorClosePrompt
+	{
+		uint64 RequestId = 0;
+		std::string WindowId;
+		std::string Label;
+		std::string Error;
+	};
+
 }

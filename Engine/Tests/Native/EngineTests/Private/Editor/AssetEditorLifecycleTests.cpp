@@ -182,8 +182,9 @@ namespace
 		}
 		auto ResolveClose(EAssetEditorCloseResponse Response) -> EAssetEditorCloseResult
 		{
-			const auto Prompt = AssetEditorSubsystem->GetPendingClosePrompt();
-			return Prompt ? AssetEditorSubsystem->ResolvePendingClose(Prompt->RequestId, Response) : EAssetEditorCloseResult::Rejected;
+			const auto Toolkit = AssetEditorSubsystem->GetNextCloseToolkit();
+			const auto Prompt = Toolkit ? Toolkit->GetPendingClosePrompt() : std::nullopt;
+			return Prompt ? Toolkit->ResolvePendingClose(Prompt->RequestId, Response) : EAssetEditorCloseResult::Rejected;
 		}
 		auto TickHost() -> void
 		{
@@ -1187,7 +1188,7 @@ namespace
 		Package->MarkDirty();
 		Package->MarkAsNewlyCreated();
 		EXPECT_EQ(EAssetEditorCloseResult::Closed, Edit->GetToolkit()->RequestCloseAsset(*Object));
-		EXPECT_FALSE(AssetEditorSubsystem->GetPendingClosePrompt());
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 		EXPECT_TRUE(Package->IsNewlyCreated());
 		EXPECT_TRUE(Package->IsDirty());
 		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets(Args));
@@ -1198,7 +1199,7 @@ namespace
 		Package->MarkDirty();
 		EXPECT_TRUE(Edit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_TRUE(Package->IsDirty());
-		EXPECT_FALSE(AssetEditorSubsystem->GetPendingClosePrompt());
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 		EXPECT_TRUE(View->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
 	}
@@ -1509,17 +1510,19 @@ namespace
 			if (Event.Type == EAssetEditorEvent::CloseRequested) ++Requests;
 		});
 		EXPECT_FALSE(EditorInstance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
-		const auto Prompt = AssetEditorSubsystem->GetPendingClosePrompt();
+		const auto Prompt = Toolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Prompt);
 		EXPECT_FALSE(EditorInstance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
 		EXPECT_EQ(1, Requests);
 
+		EXPECT_EQ(EAssetEditorCloseResult::Rejected,
+			Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
 		EXPECT_EQ(EAssetEditorCloseResult::PendingConfirmation,
-			AssetEditorSubsystem->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
+			Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
 		EXPECT_EQ(EAssetEditorCloseResult::PendingConfirmation,
-			AssetEditorSubsystem->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
-		ASSERT_TRUE(AssetEditorSubsystem->GetPendingClosePrompt());
-		EXPECT_EQ(Prompt->RequestId, AssetEditorSubsystem->GetPendingClosePrompt()->RequestId);
+			Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
+		ASSERT_TRUE(Toolkit->GetPendingClosePrompt());
+		EXPECT_EQ(Prompt->RequestId, Toolkit->GetPendingClosePrompt()->RequestId);
 		EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).size());
 		EXPECT_EQ(1u, Toolkit->GetEditingObjects().size());
 		Toolkit->bSaveSucceeds = true;
@@ -1540,15 +1543,15 @@ namespace
 
 		Toolkit->bDirty = true;
 		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
-		const auto Prompt = AssetEditorSubsystem->GetPendingClosePrompt();
+		const auto Prompt = Toolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Prompt);
 		EXPECT_GT(Private::GetStrongObjectReferenceCount(Key), Roots);
 		FToolkitManager::Get().CloseToolkit(*Toolkit);
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 		EXPECT_EQ(Roots, Private::GetStrongObjectReferenceCount(Key));
-		EXPECT_FALSE(AssetEditorSubsystem->GetPendingClosePrompt());
-		EXPECT_EQ(EAssetEditorCloseResult::Rejected, AssetEditorSubsystem->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
+		EXPECT_EQ(EAssetEditorCloseResult::Rejected, Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
 		EXPECT_EQ(1, Toolkit->Closes);
 	}
 
@@ -1560,19 +1563,22 @@ namespace
 
 		for (auto* Asset : Toolkit->GetEditingObjects()) Toolkit->DirtyAssets.emplace(Asset);
 		EXPECT_FALSE(EditorInstance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
-		const auto Sequence = AssetEditorSubsystem->GetPendingClosePrompt()->RequestId;
+		const auto Sequence = Toolkit->GetPendingClosePrompt()->RequestId;
 		Toolkit->bSaveSucceeds = false;
 		EXPECT_EQ(EAssetEditorCloseResult::PendingConfirmation, ResolveClose(EAssetEditorCloseResponse::Save));
 		TickHost();
-		EXPECT_EQ(Sequence, AssetEditorSubsystem->GetPendingClosePrompt()->RequestId);
+		EXPECT_EQ(Sequence, Toolkit->GetPendingClosePrompt()->RequestId);
 		Toolkit->bSaveSucceeds = true;
 		EXPECT_EQ(EAssetEditorCloseResult::Closed, ResolveClose(EAssetEditorCloseResponse::Save));
 		TickHost();
-		ASSERT_TRUE(AssetEditorSubsystem->GetPendingClosePrompt());
+		const auto NextPrompt = Toolkit->GetPendingClosePrompt();
+		ASSERT_TRUE(NextPrompt);
+		EXPECT_NE(Sequence, NextPrompt->RequestId);
+		EXPECT_EQ(EAssetEditorCloseResult::Rejected, Toolkit->ResolvePendingClose(Sequence, EAssetEditorCloseResponse::Discard));
 		EXPECT_EQ(1u, Toolkit->GetEditingObjects().size());
 		EXPECT_EQ(EAssetEditorCloseResult::Cancelled, ResolveClose(EAssetEditorCloseResponse::Cancel));
 		TickHost();
-		EXPECT_FALSE(AssetEditorSubsystem->GetPendingClosePrompt());
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 		EXPECT_FALSE(EditorInstance->IsClosed());
 		EXPECT_FALSE(EditorInstance->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
 		EXPECT_EQ(EAssetEditorCloseResult::Closed, ResolveClose(EAssetEditorCloseResponse::Save));
@@ -1707,17 +1713,50 @@ namespace
 		std::dynamic_pointer_cast<FLifecycleTestToolkit>(B->GetToolkit())->bDirty = true;
 		EXPECT_FALSE(B->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		EXPECT_FALSE(A->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-		const auto First = AssetEditorSubsystem->GetPendingClosePrompt();
+		const auto FirstToolkit = AssetEditorSubsystem->GetNextCloseToolkit();
+		ASSERT_EQ(B->GetToolkit(), FirstToolkit);
+		const auto First = FirstToolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(First);
 		EXPECT_EQ(B->GetInstanceId(), First->WindowId);
 		EXPECT_FALSE(B->GetToolkit()->PrepareForExit());
-		EXPECT_EQ(EAssetEditorCloseResult::Cancelled, AssetEditorSubsystem->ResolvePendingClose(First->RequestId, EAssetEditorCloseResponse::Cancel));
-		const auto Second = AssetEditorSubsystem->GetPendingClosePrompt();
+		EXPECT_EQ(EAssetEditorCloseResult::Cancelled, FirstToolkit->ResolvePendingClose(First->RequestId, EAssetEditorCloseResponse::Cancel));
+		const auto SecondToolkit = AssetEditorSubsystem->GetNextCloseToolkit();
+		ASSERT_EQ(A->GetToolkit(), SecondToolkit);
+		const auto Second = SecondToolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Second);
 		EXPECT_EQ(A->GetInstanceId(), Second->WindowId);
-		EXPECT_EQ(EAssetEditorCloseResult::Rejected, AssetEditorSubsystem->ResolvePendingClose(First->RequestId, EAssetEditorCloseResponse::Save));
-		EXPECT_EQ(EAssetEditorCloseResult::Closed, AssetEditorSubsystem->ResolvePendingClose(Second->RequestId, EAssetEditorCloseResponse::Discard));
-		EXPECT_FALSE(AssetEditorSubsystem->GetPendingClosePrompt());
+		EXPECT_EQ(EAssetEditorCloseResult::Rejected, SecondToolkit->ResolvePendingClose(First->RequestId, EAssetEditorCloseResponse::Save));
+		EXPECT_EQ(EAssetEditorCloseResult::Closed, SecondToolkit->ResolvePendingClose(Second->RequestId, EAssetEditorCloseResponse::Discard));
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, HostDrawsCloseConfirmationWithoutDrawingTheToolkitDocument)
+	{
+		auto* Editor = Open({Asset("HiddenDocument")});
+		ASSERT_TRUE(Editor);
+		const auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Editor->GetToolkit());
+		ASSERT_TRUE(Toolkit);
+		Toolkit->bDirty = true;
+		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+
+		auto* Context = ImGui::CreateContext();
+		std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
+		auto& IO = ImGui::GetIO();
+		IO.IniFilename = nullptr;
+		IO.DisplaySize = ImVec2(1280, 720);
+		IO.DeltaTime = 1.0f / 60;
+		IO.Fonts->Build();
+		constexpr auto Popup = "Confirm Close Asset Editor###Durin.Editor.AssetCloseConfirmation";
+		ImGui::NewFrame();
+		EXPECT_EQ(FAssetEditorToolkit::DrawCloseConfirmation(AssetEditorSubsystem->GetNextCloseToolkit()), EAssetEditorCloseResult::PendingConfirmation);
+		EXPECT_TRUE(ImGui::IsPopupOpen(Popup));
+		ImGui::Render();
+
+		FToolkitManager::Get().CloseToolkit(*Toolkit);
+		ImGui::NewFrame();
+		EXPECT_EQ(FAssetEditorToolkit::DrawCloseConfirmation(AssetEditorSubsystem->GetNextCloseToolkit()), EAssetEditorCloseResult::Rejected);
+		EXPECT_FALSE(ImGui::IsPopupOpen(Popup));
+		ImGui::Render();
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, AdditionalEditorsRequireDistinctStableRoles)

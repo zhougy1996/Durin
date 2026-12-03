@@ -213,10 +213,10 @@ namespace
 		const auto SavedPosition = Source->GetRootPosition();
 		Working->SetRootPosition(OriginalPosition.first, OriginalPosition.second);
 		EXPECT_FALSE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-		const auto Prompt = AssetEditorSubsystem->GetPendingClosePrompt();
+		const auto Prompt = Toolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Prompt);
 		ASSERT_EQ(EAssetEditorCloseResult::Closed,
-			AssetEditorSubsystem->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
+			Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
 		FEditorEngineTestAccess::SetStartupState(*Host, EHostStartupState::Ready);
 		Host->Tick(0.0f, false);
 		EXPECT_TRUE(Toolkit->IsClosed());

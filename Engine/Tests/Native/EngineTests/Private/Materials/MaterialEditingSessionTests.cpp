@@ -40,8 +40,10 @@ namespace Durin::MaterialEditor
 {
 	struct FMaterialEditingSessionTestAccess
 	{
+		static auto Session(FAssetEditorToolkit& Toolkit) -> FMaterialEditingSession&
+		{ return *static_cast<FMaterialEditor&>(Toolkit).EditingSession; }
 		static auto Graph(FAssetEditorToolkit& Toolkit) -> DMaterialGraph&
-		{ return *static_cast<FMaterialEditor&>(Toolkit).EditingSession->Graph; }
+		{ return *Session(Toolkit).Graph; }
 	};
 }
 
@@ -157,12 +159,10 @@ TEST_F(FMaterialDocumentApplyTests, UndoRedoRepublishesAndApplyAndCloseDoesNotSa
 	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
 	EXPECT_EQ(GetRoughness(), Applied);
 	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
-	auto& Editors = *Host->GetAssetEditorSubsystem();
-	const auto Prompt = Editors.GetPendingClosePrompt();
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	EXPECT_TRUE(Prompt->bCanApply);
-	ASSERT_EQ(Editors.ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
-	EXPECT_FALSE(Editors.GetPendingClosePrompt());
+	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	EXPECT_NE(GetRoughness(), Applied);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
@@ -181,17 +181,49 @@ TEST_F(FMaterialDocumentApplyTests, ApplyAndCloseRetainsPromptOnSourceConflict)
 	const auto External = Source->GetNumericInputForProperty(Property)->Capture();
 
 	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
-	auto& Editors = *Host->GetAssetEditorSubsystem();
-	const auto Prompt = Editors.GetPendingClosePrompt();
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	EXPECT_EQ(Editors.ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::PendingConfirmation);
-	const auto Failed = Editors.GetPendingClosePrompt();
+	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::PendingConfirmation);
+	const auto Failed = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Failed);
 	EXPECT_EQ(Failed->RequestId, Prompt->RequestId);
 	EXPECT_NE(Failed->Error.find("source material changed"), std::string::npos);
 	EXPECT_EQ(Source->GetNumericInputForProperty(Property)->Capture(), External);
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_EQ(Editors.ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
+	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
+}
+
+TEST_F(FMaterialDocumentApplyTests, DiscardDraftAndClosePreservesAppliedMaterialWithoutSaving)
+{
+	const auto Data = FindPackageExact(Path);
+	ASSERT_TRUE(Data);
+	const auto SavedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(SavedBytes);
+	const auto Property = EMaterialProperty::MP_Roughness;
+	const auto ReadSource = [&] { return Source->GetNumericInputForProperty(Property)->Capture(); };
+	const auto Saved = ReadSource();
+	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
+	std::string Error;
+	ASSERT_TRUE(FMaterialEditingSessionTestAccess::Session(*Toolkit).FinishAndApply(Error)) << Error;
+	const auto Applied = ReadSource();
+	ASSERT_NE(Applied, Saved);
+	ASSERT_TRUE(Source->GetPackage()->IsDirty());
+	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
+	const TWeakObjectPtr<DMaterial> Original(Source);
+
+	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
+	ASSERT_TRUE(Prompt);
+	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save), EAssetEditorCloseResult::Rejected);
+	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
+	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
+	ASSERT_EQ(Original.Get(), Source);
+	EXPECT_EQ(ReadSource(), Applied);
+	EXPECT_TRUE(Source->GetPackage()->IsDirty());
+	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(ClosedBytes);
+	EXPECT_EQ(*ClosedBytes, *SavedBytes);
 }
 
 TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithoutEditingThem)

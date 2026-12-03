@@ -257,6 +257,32 @@ namespace Durin::MaterialEditor
 		return GetActiveAsset() == &Asset && ApplyDocument(EApplyMode::Wait) == EApplyResult::Complete;
 	}
 
+	auto FMaterialEditor::PrepareToDiscardDraft(DObject& Asset) -> bool
+	{
+		if (GetActiveAsset() != &Asset) return false;
+		if (bExecutingApply)
+		{
+			SetError("Material publication is in progress.");
+			return false;
+		}
+		if (RequestDeactivate()) return true;
+		SetError("Finish the active edit before closing the document.");
+		return false;
+	}
+
+	auto FMaterialEditor::DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>
+	{
+		ImGui::TextWrapped("Apply the draft changes to \"%s\" before closing?", Prompt.Label.c_str());
+		if (!Prompt.Error.empty()) ImGui::TextWrapped("%s", Prompt.Error.c_str());
+		ImGui::Spacing();
+		const bool bApply = ImGui::Button("Apply and Close");
+		ImGui::SameLine();
+		const bool bDiscard = ImGui::Button("Discard Draft and Close");
+		if (bApply) return EAssetEditorCloseResponse::Apply;
+		if (bDiscard) return EAssetEditorCloseResponse::Discard;
+		return std::nullopt;
+	}
+
 	auto FMaterialEditor::OnIsAssetDirty(const DObject&) const -> bool
 	{
 		if (Mode == EMaterialEditorMode::Function) return FunctionSession && FunctionSession->IsDirty();

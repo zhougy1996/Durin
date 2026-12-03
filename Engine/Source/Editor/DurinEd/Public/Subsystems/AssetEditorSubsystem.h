@@ -18,18 +18,6 @@ namespace Durin::MainFrame { struct FMainFrameContext; }
 
 namespace Durin
 {
-	enum class EAssetEditorCloseResult : uint8;
-	enum class EAssetEditorCloseResponse : uint8;
-
-	struct FAssetEditorClosePrompt
-	{
-		uint64 RequestId = 0;
-		std::string WindowId;
-		std::string Label;
-		bool bCanApply = false;
-		std::string Error;
-	};
-
 	// Tracks asset/editor associations per Editor host, independently of the main frame.
 	// Business calls run on the game thread. Callbacks may request shutdown/GC, but
 	// must not drive host updates, teardown, collection or provider unload themselves.
@@ -83,8 +71,7 @@ namespace Durin
 		// Registers one participation set for the affected open Toolkits and transaction history.
 		DURINED_API auto GetAllEditedAssets() -> std::vector<DObject*>;
 		DURINED_API auto GetAllOpenEditors() -> std::vector<IAssetEditorInstance*>;
-		DURINED_API auto GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>;
-		DURINED_API auto ResolvePendingClose(uint64 RequestId, EAssetEditorCloseResponse Response) -> EAssetEditorCloseResult;
+		DURINED_API auto GetNextCloseToolkit() const -> std::shared_ptr<FAssetEditorToolkit>;
 		DURINED_API auto CloseAllEditorsForAsset(DObject* Asset) -> int32;
 		DURINED_API auto CloseOtherEditors(DObject* Asset, IAssetEditorInstance* OnlyEditor) -> void;
 		DURINED_API auto CloseAllAssetEditors() -> bool;
@@ -116,20 +103,16 @@ namespace Durin
 		auto RemoveAssetAssociation(const FObjectKey& Key, IAssetEditorInstance* Instance, std::vector<FAssetEditorEvent>* Events) -> void;
 		auto FinishToolkitClose(FAssetEditorToolkit& Toolkit, DAssetEditor* Editor,
 			IAssetEditorInstance* Instance) -> void;
-		struct FPendingClose
+		struct FQueuedClose
 		{
-			FAssetEditorClosePrompt Prompt;
+			uint64 RequestId;
 			std::weak_ptr<FAssetEditorToolkit> Toolkit;
-			std::optional<EAssetEditorCloseReason> WindowReason;
-			FObjectKey Asset;
-			bool bResolving = false;
-			bool bResume = false;
 		};
-		auto FindPendingClose(const FAssetEditorToolkit& Toolkit) const -> std::shared_ptr<FPendingClose>;
-		auto QueueClose(FAssetEditorToolkit& Toolkit, FObjectKey Asset, std::string Label) -> void;
+		auto QueueClose(FAssetEditorToolkit& Toolkit) -> uint64;
+		auto RemoveQueuedClose(uint64 RequestId) -> void;
 		auto ResumeReadyCloseRequests() -> void;
 		std::map<std::string, TWeakObjectPtr<DClass>, std::less<>> RegisteredModes;
-		std::deque<std::shared_ptr<FPendingClose>> PendingCloses;
+		std::deque<FQueuedClose> PendingCloses;
 		uint64 NextCloseRequest = 1;
 
 		auto OnAssetRelocated(const FAssetData& Asset, const FSoftObjectPath& Previous) -> void;

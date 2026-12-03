@@ -109,9 +109,11 @@ namespace Durin
 	auto DAssetEditorSubsystem::CloseAssetEditorsForShutdown(bool bExitApproved) -> void
 	{
 		if (bClosingEditors) return;
-		PendingCloses.clear();
 		struct FStopScope { bool& Flag; explicit FStopScope(bool& Value) : Flag(Value) { Flag = true; } ~FStopScope() { Flag = false; } } StopScope(bClosingEditors);
-		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(this))
+		const auto Toolkits = FToolkitManager::Get().GetToolkits(this);
+		PendingCloses.clear();
+		for (const auto& Toolkit : Toolkits) Toolkit->ClearPendingClose();
+		for (const auto& Toolkit : Toolkits)
 		{
 			if (bExitApproved)
 			{

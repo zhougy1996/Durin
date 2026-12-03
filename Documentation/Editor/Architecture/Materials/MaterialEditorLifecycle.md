@@ -218,8 +218,11 @@ The toolbar, Save, history replay, and Apply and Close share the toolkit's Apply
 entry point. Save persists the source package after Apply succeeds. Apply and
 Close publishes to the in-memory source and closes the editor, leaving the
 source package dirty. A failed Apply keeps the draft and close confirmation open.
+The close confirmation offers Apply and Close, Discard Draft and Close, and Cancel.
+Discard Draft and Close releases the working copy and preserves any already-applied
+source changes in memory. The toolbar and application exit still offer Save.
 
-Function Discard drops only the draft and recreates it from the current in-memory
+The explicit function Discard command drops the draft and recreates it from the current in-memory
 source. Applied-but-unsaved source changes remain dirty and are not reverted.
 Explicit package reload asks the Toolkit for a replacement participant. It rejects
 a publishing or dirty draft and validates the prepared revision before commit.
@@ -237,7 +240,7 @@ old draft objects alive across GC. Replay targets those original objects, and
 only a transaction affecting the current working package can trigger publication
 from the open editor.
 
-Discard cancels pending Apply. If the source is clean, it simply recreates the
+The explicit base-material Discard command cancels pending Apply. If the source is clean, it recreates the
 working copy from the source. If the source has unsaved applied changes, the
 ordinary package-discard reload restores disk state and rebuilds the working
 copy. External package replacement also resets the working copy; relocation

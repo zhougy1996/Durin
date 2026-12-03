@@ -33,7 +33,7 @@ namespace Durin::MaterialEditor
 	enum class EMaterialEditorMode : uint8 { Material, Function };
 	inline const FAssetEditorToolkitId MaterialFunctionWorkspaceType("MaterialFunctionEditor");
 
-	class FMaterialEditor final : public FBaseAssetToolkit, public IAssetEditorApplyBeforeClose
+	class FMaterialEditor final : public FBaseAssetToolkit
 	{
 	public:
 		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
@@ -56,6 +56,9 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
 		auto OnRequestCloseAsset(DObject& Asset) -> EAssetEditorCloseResult override;
 		auto ApplyBeforeClose(DObject& Asset) -> bool override;
+		auto PrepareToDiscardDraft(DObject& Asset) -> bool override;
+		auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse override { return EAssetEditorCloseResponse::Apply; }
+		auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse> override;
 		MATERIALEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;
 		MATERIALEDITOR_API auto OnSaveActiveDocument() -> bool override;
 		MATERIALEDITOR_API auto OnCanUndo() const -> bool override;

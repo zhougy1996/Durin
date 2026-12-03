@@ -71,8 +71,8 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	ASSERT_TRUE(OutputNode->OnRenameNode("Saved Surface", false));
 	EXPECT_TRUE(Workspace->IsAssetDirty(*First));
 	EXPECT_EQ(Workspace->RequestCloseAsset(*First), EAssetEditorCloseResult::PendingConfirmation);
-	EXPECT_EQ(TestHost.GetAssetEditorSubsystem()->ResolvePendingClose(
-		TestHost.GetAssetEditorSubsystem()->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
+	EXPECT_EQ(Workspace->ResolvePendingClose(
+		Workspace->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
 	EXPECT_NE(First->GetFunctionSignature().Outputs[0].Name, "Saved Surface");
 	std::string ApplyError;
 	ASSERT_TRUE(FMaterialFunctionEditorTestAccess::Document(*Workspace, Resource).Publish(ApplyError)) << ApplyError;
@@ -228,14 +228,40 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAndClosePublishesWithoutSaving)
 	ASSERT_TRUE(Rename(*Document().Function(), "Applied on close"));
 	EXPECT_NE(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
 	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
-	auto& Editors = *Host->GetAssetEditorSubsystem();
-	const auto Prompt = Editors.GetPendingClosePrompt();
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	EXPECT_TRUE(Prompt->bCanApply);
-	ASSERT_EQ(Editors.ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
-	EXPECT_FALSE(Editors.GetPendingClosePrompt());
+	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
+	EXPECT_TRUE(Source->GetPackage()->IsDirty());
+	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(ClosedBytes);
+	EXPECT_EQ(*ClosedBytes, *SavedBytes);
+}
+
+TEST_F(FMaterialFunctionDocumentTests, DiscardDraftAndClosePreservesAppliedFunctionWithoutSaving)
+{
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate(Source->GetPackage()->GetPackagePath(), Path));
+	const auto Data = FindPackageExact(Path);
+	ASSERT_TRUE(Data);
+	const auto SavedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(SavedBytes);
+	ASSERT_TRUE(Rename(*Document().Function(), "Applied output"));
+	std::string Error;
+	ASSERT_TRUE(Document().Publish(Error)) << Error;
+	ASSERT_TRUE(Rename(*Document().Function(), "Discarded output"));
+	const auto AppliedRevision = Source->GetFunctionRevision();
+
+	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
+	ASSERT_TRUE(Prompt);
+	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
+	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
+	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, "Applied output");
+	EXPECT_EQ(Source->GetFunctionRevision(), AppliedRevision);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
 	ASSERT_TRUE(ClosedBytes);
@@ -328,8 +354,8 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsStayIsolatedAndUndoRedoPublis
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_EQ(EAssetEditorCloseResult::PendingConfirmation, Toolkit->RequestCloseAsset(*Source));
-	EXPECT_EQ(EAssetEditorCloseResult::Cancelled, Host->GetAssetEditorSubsystem()->ResolvePendingClose(
-		Host->GetAssetEditorSubsystem()->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel));
+	EXPECT_EQ(EAssetEditorCloseResult::Cancelled, Toolkit->ResolvePendingClose(
+		Toolkit->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel));
 	EXPECT_EQ("Draft", Working->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
 	ASSERT_TRUE(Toolkit->CanUndo());
