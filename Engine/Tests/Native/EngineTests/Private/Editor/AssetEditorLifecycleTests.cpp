@@ -957,21 +957,78 @@ namespace
 		ASSERT_TRUE(Panels);
 		const auto Path = (Testing::GetTestWorkDirectory() / "editor-panel-layout.yaml").generic_string();
 		std::filesystem::remove(Path);
-		EXPECT_TRUE(Toolkit->RestorePanelLayout(Path));
-		EXPECT_TRUE(Toolkit->SetPanelOpen("Preview", false));
-		EXPECT_TRUE(Toolkit->SetPanelOpen("Details", true));
+		ASSERT_TRUE(Toolkit->RestorePanelLayout(Path));
+		Toolkit->SetPanelOpen("Preview", false);
+		EXPECT_FALSE(Toolkit->IsPanelOpen("Preview"));
+		EXPECT_FALSE(std::filesystem::exists(Path));
+
+		{
+			ImGuiContext* Context = ImGui::CreateContext();
+			std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ContextGuard(Context, &ImGui::DestroyContext);
+			auto& IO = ImGui::GetIO();
+			IO.IniFilename = nullptr;
+			IO.DisplaySize = ImVec2(640, 480);
+			IO.Fonts->Build();
+			const auto DrawMenu = [&] {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowPos(ImVec2(20, 20));
+				ImGui::SetNextWindowSize(ImVec2(280, 180));
+				ImGui::Begin("Panel menu");
+				Toolkit->DrawWindowMenu();
+				const auto Min = ImGui::GetItemRectMin();
+				const auto Max = ImGui::GetItemRectMax();
+				ImGui::End();
+				ImGui::Render();
+				return ImVec2((Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f);
+			};
+			const auto DetailsItem = DrawMenu();
+			IO.AddMousePosEvent(DetailsItem.x, DetailsItem.y);
+			DrawMenu();
+			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+			DrawMenu();
+			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+			DrawMenu();
+		}
+		ASSERT_TRUE(Toolkit->IsPanelOpen("Details"));
+		EXPECT_FALSE(Toolkit->IsPanelOpen("Preview"));
+		ASSERT_TRUE(std::filesystem::exists(Path));
 		FLifecycleTestToolkit Restored;
 		auto RestoredPanels = Restored.RegisterUIExtension({.Panels = {{"Preview", "Preview", [] {}}, {"Details", "Details", [] {}, false}}});
 		ASSERT_TRUE(RestoredPanels);
 		EXPECT_TRUE(Restored.RestorePanelLayout(Path));
-		EXPECT_FALSE(Restored.IsPanelOpen("Preview"));
+		EXPECT_TRUE(Restored.IsPanelOpen("Preview"));
 		EXPECT_TRUE(Restored.IsPanelOpen("Details"));
 		Restored.ResetPanels();
 		EXPECT_TRUE(Restored.IsPanelOpen("Preview"));
 		EXPECT_FALSE(Restored.IsPanelOpen("Details"));
+		EXPECT_TRUE(Toolkit->RestorePanelLayout(Path));
+		EXPECT_TRUE(Toolkit->IsPanelOpen("Preview"));
+		EXPECT_FALSE(Toolkit->IsPanelOpen("Details"));
 		EXPECT_FALSE(Toolkit->RegisterUIExtension({.Panels = {{"New", "New", [] {}}, {"Preview", "Duplicate", [] {}}}}));
-		EXPECT_FALSE(Toolkit->SetPanelOpen("New", true));
+		Toolkit->SetPanelOpen("New", true);
+		EXPECT_FALSE(Toolkit->IsPanelOpen("New"));
 		std::filesystem::remove(Path);
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, PanelVisibilityRequiresRegistrationAndSurvivesReregistration)
+	{
+		FLifecycleTestToolkit Toolkit;
+		const auto RegisterPanel = [&] {
+			return Toolkit.RegisterUIExtension({.Panels = {{"Details", "Details", [] {}, false}}});
+		};
+		auto Registration = RegisterPanel();
+		ASSERT_TRUE(Registration);
+		EXPECT_FALSE(Toolkit.IsPanelOpen("Details"));
+		Toolkit.SetPanelOpen("Details", true);
+		EXPECT_TRUE(Toolkit.IsPanelOpen("Details"));
+
+		Registration.Reset();
+		EXPECT_FALSE(Toolkit.IsPanelOpen("Details"));
+		Toolkit.SetPanelOpen("Details", false);
+
+		Registration = RegisterPanel();
+		ASSERT_TRUE(Registration);
+		EXPECT_TRUE(Toolkit.IsPanelOpen("Details"));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, ViewAllowsInspectionToolsButRejectsMutatingCommands)

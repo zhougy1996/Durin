@@ -193,9 +193,11 @@ retains the toolkit.
 
 Runtime window and dock IDs belong to each `WindowId`. Stable layout profiles use
 `GetLayoutName`, `GetLayoutVersion`, and Edit/View method, excluding host mode,
-instance role, asset paths, and group hashes. Panel visibility is stored under
-`AssetEditorPanels/`; writes merge edited keys. Named dock templates use ImGui settings, with only the
-active toolkit updating the shared template.
+instance role, asset paths, and group hashes. `SetPanelOpen` changes visibility
+for the current window. Menu toggles, panel closes, and layout resets save the
+affected preferences under `AssetEditorPanels/` by merging edited keys. Named
+dock templates use ImGui settings, with only the active toolkit updating the
+shared template.
 
 Material preferences and graph viewports use version-3 files under
 `MaterialEditor/Profiles/`, keyed by the same profile. Resource relocation rekeys

@@ -178,7 +178,8 @@ namespace Durin
 		DURINED_API auto RegisterUIExtension(FToolkitUIExtension Extension) -> FToolkitUIRegistration;
 		DURINED_API auto InvokeCommand(std::string_view Id) -> bool;
 		DURINED_API auto CanInvokeCommand(std::string_view Id) const -> bool;
-		DURINED_API auto SetPanelOpen(std::string_view Id, bool bOpen) -> bool;
+		// Changes the current window. User layout actions persist panel preferences separately.
+		DURINED_API auto SetPanelOpen(std::string_view Id, bool bOpen) -> void;
 		DURINED_API auto IsPanelOpen(std::string_view Id) const -> bool;
 		DURINED_API auto ResetPanels() -> void;
 		DURINED_API auto DrawRegisteredUI() -> void;

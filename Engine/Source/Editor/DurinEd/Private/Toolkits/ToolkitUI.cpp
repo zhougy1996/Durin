@@ -19,26 +19,55 @@ namespace Durin
 		std::vector<FEntry> Entries;
 		std::unordered_map<std::string, bool> Visibility;
 		std::string FilePath;
-		mutable std::unordered_set<std::string> DirtyPanels;
+		std::unordered_map<std::string, bool> PendingPanelPreferences;
 		std::unordered_map<std::string, std::string> DockSignatures;
 		std::unordered_set<ImGuiID> RuntimeDockSpaces;
 		uint64 NextGeneration = 1;
 		bool bClosed = false;
 		bool bRestored = false;
-		auto Save() const -> bool
+		auto FindRegisteredPanel(std::string_view Id) const -> const FToolkitPanelSpawner*
 		{
-			if (FilePath.empty()) return true;
+			if (bClosed) return nullptr;
+			for (const auto& Entry : Entries)
+				for (const auto& Panel : Entry.Extension.Panels)
+					if (Panel.Id == Id) return &Panel;
+			return nullptr;
+		}
+		auto ReadPanelLayout(FYamlDocument& Document) const -> bool
+		{
+			std::error_code Error;
+			const bool Exists = std::filesystem::exists(FilePath, Error);
+			return !Error && (!Exists || Document.LoadFromFile(FilePath));
+		}
+		auto SavePanelPreferences() -> void
+		{
+			if (FilePath.empty() || PendingPanelPreferences.empty()) return;
 			FYamlDocument Document;
-			if (std::filesystem::exists(FilePath) && !Document.LoadFromFile(FilePath)) return false;
+			if (!ReadPanelLayout(Document))
+			{
+				DURIN_WARN("Could not read panel preferences from '{}'.", FilePath);
+				return;
+			}
 			auto Panels = Document.GetMutableRoot().GetRef("Panels");
 			if (!Panels.IsMap()) Panels = Document.GetMutableRoot().AddMap("Panels");
-			for (const auto& [Id, Open] : Visibility) if (DirtyPanels.contains(Id) || !Panels.GetView(Id).IsValid()) Panels.SetChildValue(Id, Open);
+			for (const auto& [Id, Open] : PendingPanelPreferences) Panels.SetChildValue(Id, Open);
 			std::error_code Error;
 			std::filesystem::create_directories(std::filesystem::path(FilePath).parent_path(), Error);
 			const auto Text = Document.ToString();
-			if (Error || !FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text.data(), Text.size())), std::filesystem::path(FilePath))) return false;
-			DirtyPanels.clear();
-			return true;
+			if (Error || !FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text.data(), Text.size())), std::filesystem::path(FilePath)))
+			{
+				DURIN_WARN("Could not save panel preferences to '{}'.", FilePath);
+				return;
+			}
+			PendingPanelPreferences.clear();
+		}
+		auto SetPanelPreference(std::string_view Id, bool Open) -> void
+		{
+			const auto* Panel = FindRegisteredPanel(Id);
+			if (!Panel) return;
+			Visibility.at(Panel->Id) = Open;
+			PendingPanelPreferences.insert_or_assign(Panel->Id, Open);
+			SavePanelPreferences();
 		}
 	};
 
@@ -80,9 +109,15 @@ namespace Durin
 			if (Command.Id.empty() || Command.Label.empty() || !Command.Execute || !Commands.insert(Command.Id).second) return Result;
 		if (Extension.Panels.empty() && Extension.Commands.empty()) return Result;
 		const auto Generation = UI->NextGeneration++;
-		for (const auto& Panel : Extension.Panels) UI->Visibility.try_emplace(Panel.Id, Panel.bInitiallyOpen);
+		if (!Extension.Panels.empty())
+		{
+			FYamlDocument Layout;
+			const auto SavedPanels = UI->bRestored && UI->ReadPanelLayout(Layout)
+				? Layout.GetRootView().GetView("Panels") : FYamlNodeView{};
+			for (const auto& Panel : Extension.Panels)
+				UI->Visibility.try_emplace(Panel.Id, SavedPanels.GetView(Panel.Id).GetBool(Panel.bInitiallyOpen));
+		}
 		UI->Entries.push_back({Generation, std::move(Extension)});
-		if (UI->bRestored) RestorePanelLayout(UI->FilePath);
 		Result.Release = [Weak = std::weak_ptr(UI), Generation] {
 			if (const auto State = Weak.lock()) std::erase_if(State->Entries, [&](const auto& Entry) { return Entry.Generation == Generation; });
 		};
@@ -120,24 +155,24 @@ namespace Durin
 			});
 		return Executed;
 	}
-	auto FBaseAssetToolkit::SetPanelOpen(std::string_view Id, bool Open) -> bool
+	auto FBaseAssetToolkit::SetPanelOpen(std::string_view Id, bool Open) -> void
 	{
-		if (UI->bClosed) return false;
-		for (const auto& Entry : UI->Entries)
-			for (const auto& Panel : Entry.Extension.Panels)
-				if (Panel.Id == Id) { UI->Visibility[Panel.Id] = Open; UI->DirtyPanels.insert(Panel.Id); return UI->Save(); }
-		return false;
+		if (const auto* Panel = UI->FindRegisteredPanel(Id)) UI->Visibility.at(Panel->Id) = Open;
 	}
 	auto FBaseAssetToolkit::IsPanelOpen(std::string_view Id) const -> bool
 	{
-		const auto It = UI->Visibility.find(std::string(Id));
-		return !UI->bClosed && It != UI->Visibility.end() && It->second;
+		const auto* Panel = UI->FindRegisteredPanel(Id);
+		return Panel && UI->Visibility.at(Panel->Id);
 	}
 	auto FBaseAssetToolkit::ResetPanels() -> void
 	{
 		for (const auto& Entry : UI->Entries)
-			for (const auto& Panel : Entry.Extension.Panels) { UI->Visibility[Panel.Id] = Panel.bInitiallyOpen; UI->DirtyPanels.insert(Panel.Id); }
-		UI->Save();
+			for (const auto& Panel : Entry.Extension.Panels)
+			{
+				UI->Visibility.at(Panel.Id) = Panel.bInitiallyOpen;
+				UI->PendingPanelPreferences.insert_or_assign(Panel.Id, Panel.bInitiallyOpen);
+			}
+		UI->SavePanelPreferences();
 		if (ImGui::GetCurrentContext())
 			if (GetEditorInstance())
 				ImGui::DockBuilderRemoveNode(TabLayout::MakeDockSpaceId(FAssetEditorToolkitId(GetPresentationRootKey(GetToolkitId().GetValue())), 1));
@@ -151,11 +186,11 @@ namespace Durin
 		}
 		UI->FilePath = std::move(FilePath);
 		UI->bRestored = true;
-		if (!std::filesystem::exists(UI->FilePath)) return true;
 		FYamlDocument Document;
-		if (!Document.LoadFromFile(UI->FilePath)) return false;
+		if (!UI->ReadPanelLayout(Document)) return false;
 		const auto Panels = Document.GetRootView().GetView("Panels");
-		for (auto& [Id, Open] : UI->Visibility) Open = Panels.GetView(Id).GetBool(Open);
+		for (auto& [Id, Open] : UI->Visibility)
+			if (!UI->PendingPanelPreferences.contains(Id)) Open = Panels.GetView(Id).GetBool(Open);
 		return true;
 	}
 	auto FBaseAssetToolkit::DrawWindowMenu() -> void
@@ -163,7 +198,10 @@ namespace Durin
 		const auto Snapshot = UI->Entries;
 		for (const auto& Entry : Snapshot)
 			for (const auto& Panel : Entry.Extension.Panels)
-				if (ImGui::MenuItem(Panel.Label.c_str(), nullptr, IsPanelOpen(Panel.Id))) SetPanelOpen(Panel.Id, !IsPanelOpen(Panel.Id));
+			{
+				const bool Open = IsPanelOpen(Panel.Id);
+				if (ImGui::MenuItem(Panel.Label.c_str(), nullptr, Open)) UI->SetPanelPreference(Panel.Id, !Open);
+			}
 	}
 	auto FBaseAssetToolkit::DrawRegisteredUI() -> void
 	{
@@ -194,7 +232,7 @@ namespace Durin
 					bool Open = true;
 					if (TabLayout::BeginDockablePanel(LayoutId, Panel.Label, Panel.Id, &Open, ImGuiWindowFlags_NoSavedSettings)) Panel.Draw();
 					ImGui::End();
-					if (!Open && StillAttached(Entry.Generation)) SetPanelOpen(Panel.Id, false);
+					if (!Open && StillAttached(Entry.Generation)) UI->SetPanelPreference(Panel.Id, false);
 				}
 		SaveDockLayout("Extensions", LayoutId, 1, PanelIds);
 	}
