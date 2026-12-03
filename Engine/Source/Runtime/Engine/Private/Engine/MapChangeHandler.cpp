@@ -121,8 +121,9 @@ namespace Durin
 		case EMapChangePhase::LoadingAssets:
 			if (!Assets) Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, DWorld::StaticClass());
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
-			if (Preload && (Preload->HasError() || Preload->WasCanceled())) return Fail("Primary map preload failed or was canceled.");
+			if (Preload && Preload->HasError()) return Fail(Preload->GetError()->ToString());
 			if (Assets->HasError()) return Fail(Assets->GetError()->ToString());
+			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Cancel();
 			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
 			SetPhase(EMapChangePhase::RegisteringWorld);
 			return;

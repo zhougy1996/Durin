@@ -186,10 +186,12 @@ miss never guesses a filename.
 Synchronous `LoadPackage` and `LoadObject<T>` return nullable pointers. The ordinary
 `LoadObject<T>(Path, Flags)` overload warns once on failure unless `NoWarn` or
 `Quiet` is set. The object diagnostic overload and `LoadPackage` leave presentation
-to the caller. An optional caller-owned `FAssetLoadReport` carries identity,
-dependency evidence and work counters. A final optional
+to the caller. An optional caller-owned `FAssetLoadReport` carries identity and
+work counters. A final optional
 `std::optional<UnifiedError::FError>* OutError` receives an owning cause on failure
-and is reset on success, including resident loads. Returned pointers observe existing
+and is reset on success, including resident loads. Dependency failures retain
+their original error ID and carry the dependency path in the error context.
+Returned pointers observe existing
 package residency; they add no GC owner or rollback guarantee.
 Use `NoWarn` when an ordinary object load expects failure as part of fallback or
 probing. Request the optional error when the caller displays,
@@ -218,15 +220,15 @@ diagnostics for unsaved or referenced packages.
 The optional caller-owned `FAssetLoadReport*` is a request summary: paths,
 catalog revision, file reads, mutation counts and compatibility counts. Public
 load calls reset it for each request, including resident hits and early rejection.
-The load result is the sole terminal error channel; reports and streamable handles
-do not duplicate that error inside a summary.
+The load result carries the terminal error. Streamable handles expose an optional
+error along with their load progress and counts.
 
 Detailed mutation records, identity normalization and deprecated-field routes live
 in `Asset/LoadAudit.h`. Tools opt in with `FScopedAssetLoadAudit`, which resets a
 caller-owned `FAssetLoadAudit`, collects synchronous loads and their dependencies
 executed in that scope, and restores the previous collector on exit. Nested scopes
 are independent, including exception unwinding. Async submission does not retain
-or inherit a collector; ordinary handles contain only the summary. The scope owns
+or inherit a collector. The scope owns
 no asset references and is not a completion or residency mechanism.
 
 Compatibility processing and canonical-resave recommendations always run.
@@ -234,8 +236,8 @@ Without an audit collector, the linker counts changes without constructing detai
 evidence records or their logical paths. Successful per-package application emits
 its optional evidence; mutation callbacks observed before a later root failure
 remain in the audit. Construct-free maintenance inspection retains its own explicit
-audit output and does not require live loading. CanonicalResave checks the summary's
-non-upgrade mutation count before saving.
+audit output and does not require live loading. CanonicalResave checks its scoped
+audit for non-upgrade mutations before saving.
 
 Read errors retain their category and diagnostic text. Resource registration and
 storage failures are translated at the asset boundary; their backend error types
@@ -640,9 +642,10 @@ completion stack supplies ordering, not a second residency map.
 Only internal dependency bindings can return skeletons. `FindResidentPackage`
 and ordinary residency enumeration exclude in-flight records; public package and
 object loads return `InUse` for incomplete packages. Raw Core object existence is
-not an asset readiness guarantee. Phases are Constructing, Skeleton (dependency
-and value restoration), ValuesRestored, Validated, PostLoading, then Ready or
-Failed. Terminal records are removed after completion. Loading restores Standalone from each serialized export.
+not an asset readiness guarantee. In-flight records track construction, skeleton
+availability, value restoration, PostLoad and failure. Group validation finishes
+before PostLoad begins. Completion removes the pending records. Loading restores
+Standalone from each serialized export.
 
 Hard-reference cycles form a strongly connected completion group. Every member
 restores values before any group graph validation, and every member validates

@@ -65,6 +65,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/WeakObjectPtr.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/FileTime.h"
 #include "Misc/Paths.h"
@@ -1997,7 +1998,9 @@ TEST_F(FAsyncAssetLoadTests, QueuedLoadsDoNotRetainAnAuditCollector)
 	using namespace Durin;
 	const auto Path = SaveAsset("QueuedLoadAudit");
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	GAuthoredPostLoadProbe = [](DObject& Object) {
+	bool bPostLoadCalled = false;
+	GAuthoredPostLoadProbe = [&](DObject& Object) {
+		bPostLoadCalled = true;
 		ReportAssetLoadMutation(&Object, "Async.PostLoad", "Deferred operation");
 	};
 	FAssetLoadAudit Audit;
@@ -2009,7 +2012,7 @@ TEST_F(FAsyncAssetLoadTests, QueuedLoadsDoNotRetainAnAuditCollector)
 	}
 	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
 	ASSERT_FALSE(Handle->HasError());
-	EXPECT_EQ(Handle->GetReport().NonUpgradeMutationCount, 1u);
+	EXPECT_TRUE(bPostLoadCalled);
 	EXPECT_TRUE(Audit.Mutations.empty());
 }
 
@@ -2502,7 +2505,6 @@ TEST_F(FAsyncAssetLoadTests, PointerLoadsResetReportsAndExposeOptionalDiagnostic
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/PointerLoadMissing.Missing", Missing));
 	EXPECT_EQ(LoadObject<DObject>(Missing, &Report), nullptr);
 	EXPECT_EQ(Report.RequestedObjectPath, Missing);
-	EXPECT_TRUE(Report.DependencyFailures.empty());
 }
 
 TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
@@ -2563,7 +2565,6 @@ TEST_F(FAsyncAssetLoadTests, SyncAndAsyncObjectFailuresPreserveTheSameRequestCon
 		ASSERT_FALSE(Contexts.empty());
 		EXPECT_EQ(Contexts.back().Key, "requested object");
 		EXPECT_EQ(Contexts.back().Value, ObjectPath.ToString());
-		EXPECT_EQ(Handle->GetReport().RequestedObjectPath, ObjectPath);
 	}
 	EXPECT_NE(LoadObject<DPackageAssetForTest>(ObjectPath, nullptr, &Error), nullptr);
 	EXPECT_FALSE(Error);
@@ -2585,13 +2586,26 @@ TEST_F(FAsyncAssetLoadTests, DetailedFailureIdentifiesMissingDependencyWithoutPa
 	ASSERT_TRUE(Entry);
 	ASSERT_TRUE(std::filesystem::remove(Entry->PhysicalPath));
 	FAssetLoadReport Report;
+	std::optional<UnifiedError::FError> Error;
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(RootPath);
-	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath, &Report), nullptr);
+	EXPECT_EQ(LoadObject<DPackageAssetForTest>(ObjectPath, &Report, &Error), nullptr);
 	EXPECT_EQ(Report.RequestedObjectPath, ObjectPath);
 	EXPECT_EQ(Report.ResolvedObjectPath, ObjectPath);
-	EXPECT_TRUE(std::ranges::any_of(Report.DependencyFailures, [&](const auto& Failure) {
-		return Failure.PackagePath == DependencyPath && Failure.Cause.Is(AssetLoadErrors::NotFound);
-	}));
+	FStreamableManager Manager;
+	const auto Async = Manager.RequestAsyncLoad(ObjectPath);
+	ASSERT_TRUE(PumpUntil([&] { return Async->IsComplete(); }));
+	for (const auto* Failure : {&std::as_const(Error), &Async->GetError()})
+	{
+		ASSERT_TRUE(*Failure);
+		EXPECT_TRUE((*Failure)->Is(AssetLoadErrors::NotFound));
+		const auto Contexts = (*Failure)->GetContexts();
+		EXPECT_TRUE(std::ranges::any_of(Contexts, [&](const auto& Context) {
+			return Context.Key == "dependency package" && Context.Value == DependencyPath.ToString();
+		}));
+		EXPECT_TRUE(std::ranges::any_of(Contexts, [&](const auto& Context) {
+			return Context.Key == "file" && Context.Value == Entry->PhysicalPath;
+		}));
+	}
 	EXPECT_EQ(FindResidentPackage(RootPath), nullptr);
 }
 
@@ -2619,6 +2633,11 @@ TEST_F(FAsyncAssetLoadTests, BatchPreservesSlotsDuplicatesAndPartialSuccess)
 	};
 	auto Handle = Manager.RequestAsyncLoad(std::move(Params));
 	EXPECT_FALSE(Handle->HasLoadCompleted());
+	int32 LoadedCount = 0, RequestedCount = 0;
+	Handle->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 0);
+	EXPECT_EQ(RequestedCount, 4);
+	EXPECT_FLOAT_EQ(Handle->GetLoadProgress(), 0.0f);
 	ASSERT_TRUE(PumpUntil([&] { return Callbacks == 1; }));
 	EXPECT_EQ(Handle->GetDebugName(), "MixedBatch");
 	EXPECT_TRUE(Handle->IsManaged());
@@ -2626,35 +2645,34 @@ TEST_F(FAsyncAssetLoadTests, BatchPreservesSlotsDuplicatesAndPartialSuccess)
 	EXPECT_EQ(Handle->GetRequestedAssets(), (std::vector<FSoftObjectPath>{Target, Missing, Target, {}}));
 	const auto Assets = Handle->GetLoadedAssets();
 	ASSERT_EQ(Assets.size(), 4u);
+	std::vector<DObject*> Appended{nullptr};
+	Handle->GetLoadedAssets(Appended);
+	EXPECT_EQ(Appended, (std::vector<DObject*>{nullptr, Assets[0], Assets[1], Assets[2], Assets[3]}));
 	ASSERT_NE(Assets[0], nullptr);
 	EXPECT_EQ(Assets[0], Assets[2]);
 	EXPECT_EQ(Assets[1], nullptr);
 	EXPECT_EQ(Assets[3], nullptr);
 	EXPECT_EQ(GPackageAssetPostLoadCount, Before + 1);
-	const auto Errors = Handle->GetTargetErrors();
-	ASSERT_EQ(Errors.size(), 4u);
-	EXPECT_FALSE(Errors[0].has_value());
-	ASSERT_TRUE(Errors[1]);
-	EXPECT_TRUE(Errors[1]->Is(AssetLoadErrors::NotFound));
-	EXPECT_FALSE(Errors[2].has_value());
-	ASSERT_TRUE(Errors[3]);
-	EXPECT_TRUE(Errors[3]->Is(AssetLoadErrors::InvalidPath));
-	EXPECT_EQ(Handle->GetError(), Errors[1]);
-	const auto Reports = Handle->GetLoadReports();
-	ASSERT_EQ(Reports.size(), 4u);
-	EXPECT_EQ(Reports[0].RequestedObjectPath, Target);
-	EXPECT_EQ(Reports[1].RequestedObjectPath, Missing);
-	EXPECT_TRUE(Handle->GetTargetErrors()[1].has_value());
+	ASSERT_TRUE(Handle->GetError());
+	EXPECT_TRUE(Handle->GetError()->Is(AssetLoadErrors::NotFound));
+	EXPECT_TRUE(std::ranges::any_of(Handle->GetError()->GetContexts(), [&](const auto& Context) {
+		return Context.Key == "requested object" && Context.Value == Missing.ToString();
+	}));
+	Handle->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 4);
+	EXPECT_EQ(RequestedCount, 4);
+	EXPECT_FLOAT_EQ(Handle->GetProgress(), 1.0f);
+	const auto Failure = Handle->GetError();
 	Handle->ReleaseHandle();
 	EXPECT_TRUE(Manager.GetActiveHandles().empty());
 	EXPECT_FALSE(Handle->IsManaged());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(Handle->GetLoadedAssets(), (std::vector<DObject*>{nullptr, nullptr, nullptr, nullptr}));
-	EXPECT_EQ(Handle->GetLoadReports()[1].RequestedObjectPath, Missing);
+	EXPECT_EQ(Handle->GetError(), Failure);
 }
 
-TEST_F(FAsyncAssetLoadTests, EmptyDiagnosticRetainsFailedSlotAndOriginThroughNestedAggregation)
+TEST_F(FAsyncAssetLoadTests, FirstErrorPreservesOriginThroughNestedAggregation)
 {
 	using namespace Durin;
 	constexpr Durin::UnifiedError::FErrorId Injected{"Tests", "EmptyDiagnostic"};
@@ -2688,32 +2706,38 @@ TEST_F(FAsyncAssetLoadTests, EmptyDiagnosticRetainsFailedSlotAndOriginThroughNes
 	ASSERT_EQ(Parent->GetState(), EAssetLoadState::Failed);
 	ASSERT_TRUE(Parent->GetError());
 	EXPECT_TRUE(Parent->GetError()->Is(Injected));
-	EXPECT_EQ(Parent->GetReport().RequestedObjectPath, MissingTarget);
-	const auto Errors = Parent->GetTargetErrors();
-	ASSERT_EQ(Errors.size(), 2u);
-	EXPECT_FALSE(Errors[0]);
-	ASSERT_TRUE(Errors[1]);
-	EXPECT_TRUE(Errors[1]->Is(Injected));
-	EXPECT_TRUE(Errors[1]->GetMessage().empty());
+	EXPECT_TRUE(Parent->GetError()->GetMessage().empty());
 	EXPECT_EQ(Parent->GetLoadedAssets(), (std::vector<DObject*>{Asset, nullptr}));
-	auto Nested = Manager.CreateCombinedHandle(std::array{Parent});
+	// The first object-target error takes precedence over an earlier package-only failure.
+	auto IdentityFailure = Manager.RequestSyncLoadPackage(MissingPath);
+	ASSERT_TRUE(IdentityFailure->GetRequestedAssets().empty());
+	ASSERT_TRUE(IdentityFailure->HasError());
+	auto Nested = Manager.CreateCombinedHandle(std::array{IdentityFailure, Parent});
+	Parent.reset();
 	ASSERT_TRUE(PumpUntil([&] { return Nested->IsComplete(); }));
 	ASSERT_TRUE(Nested->GetError());
 	EXPECT_TRUE(Nested->GetError()->Is(Injected));
-	EXPECT_EQ(Nested->GetReport().RequestedObjectPath, MissingTarget);
 	ASSERT_EQ(Nested->GetError()->GetContexts().size(), 1u);
 	EXPECT_EQ(Nested->GetError()->GetContexts()[0].Value, MissingTarget.ToString());
-	// Identity-only failures have no target slot; never attribute them to a successful peer.
-	auto IdentityFailure = FStreamableManager::CreateErrorHandle(Origin);
+	int32 LoadedCount = 0, RequestedCount = 0;
+	Nested->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 3);
+	EXPECT_EQ(RequestedCount, 3);
 	auto IdentityParent = Manager.CreateCombinedHandle(std::array{Good, IdentityFailure});
+	IdentityFailure.reset();
 	ASSERT_TRUE(PumpUntil([&] { return IdentityParent->IsComplete(); }));
 	ASSERT_EQ(IdentityParent->GetState(), EAssetLoadState::Failed);
 	ASSERT_TRUE(IdentityParent->GetError());
-	EXPECT_TRUE(IdentityParent->GetError()->Is(Injected));
-	EXPECT_FALSE(IdentityParent->GetReport().RequestedObjectPath.IsValid());
+	EXPECT_TRUE(IdentityParent->GetError()->Is(AssetLoadErrors::NotFound));
 	EXPECT_EQ(IdentityParent->GetLoadedAssets(), (std::vector<DObject*>{Asset}));
-	ASSERT_EQ(IdentityParent->GetTargetErrors().size(), 1u);
-	EXPECT_FALSE(IdentityParent->GetTargetErrors()[0]);
+	auto NestedIdentity = Manager.CreateCombinedHandle(std::array{IdentityParent});
+	IdentityParent.reset();
+	ASSERT_TRUE(PumpUntil([&] { return NestedIdentity->HasLoadCompleted(); }));
+	ASSERT_TRUE(NestedIdentity->GetError());
+	EXPECT_TRUE(NestedIdentity->GetError()->Is(AssetLoadErrors::NotFound));
+	EXPECT_TRUE(std::ranges::any_of(NestedIdentity->GetError()->GetContexts(), [&](const auto& Context) {
+		return Context.Key == "requested package" && Context.Value == MissingPath.ToString();
+	}));
 	ProcessAsyncLoading();
 	EXPECT_FALSE(bCallback);
 }
@@ -2788,6 +2812,7 @@ TEST_F(FAsyncAssetLoadTests, EmptyBatchesAreDeferredAndCancelDelegateRunsOnce)
 	Canceled->CancelHandle();
 	EXPECT_EQ(Cancellations, 1u);
 	EXPECT_FALSE(Canceled->HasLoadCompleted());
+	EXPECT_FALSE(Canceled->HasError());
 	EXPECT_FALSE(Canceled->IsActive());
 	auto Empty = Manager.RequestAsyncLoad(Params);
 	EXPECT_EQ(Completions, 0u);
@@ -2862,6 +2887,99 @@ TEST_F(FAsyncAssetLoadTests, CombinedLoadCompletionDoesNotWaitForChildPublicDele
 	ASSERT_TRUE(PumpUntil([&] { return bChildDelegateDelivered; }));
 }
 
+TEST_F(FAsyncAssetLoadTests, QueuedChildDelegateSurvivesCombinedHandleDroppingChild)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Path = SaveAsset("CombinedDropsQueuedChild");
+	uint32 ChildCallbacks = 0;
+	auto Child = Manager.RequestAsyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(Path),
+		[&](FStreamableHandle& Completed) {
+			EXPECT_NE(Completed.GetLoadedAsset(), nullptr);
+			++ChildCallbacks;
+		});
+	constexpr uint64 Frame = 250;
+	ProcessAsyncLoadingForFrame(Frame, 100.0, 100);
+	ASSERT_TRUE(Child->HasLoadCompleted());
+	ASSERT_EQ(ChildCallbacks, 0u);
+	const std::weak_ptr<FStreamableHandle> QueuedChild = Child;
+	auto Parent = Manager.CreateCombinedHandle(std::array{Child});
+	Child.reset();
+	ProcessAsyncLoadingForFrame(Frame, 100.0, 100);
+	ASSERT_TRUE(Parent->HasLoadCompleted());
+	EXPECT_EQ(ChildCallbacks, 0u);
+	EXPECT_FALSE(QueuedChild.expired());
+	ProcessAsyncLoadingForFrame(Frame + 1, 100.0, 100);
+	EXPECT_EQ(ChildCallbacks, 1u);
+	EXPECT_TRUE(QueuedChild.expired());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_NE(Parent->GetLoadedAsset(), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, CombinedRequestRetainsCompletedChildBeforeFirstPump)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Path = SaveAsset("CombinedRetainsBeforePump");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto Child = Manager.RequestSyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Child->GetLoadedAsset(), nullptr);
+	auto Parent = Manager.CreateCombinedHandle(std::array{Child});
+	EXPECT_FALSE(Parent->IsComplete());
+	Child->ReleaseHandle();
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(PumpUntil([&] { return Parent->HasLoadCompleted(); }));
+	EXPECT_NE(Parent->GetLoadedAsset(), nullptr);
+	Parent->ReleaseHandle();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, CombinedRequestObservesChildStartAndCancellationAfterLoad)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Resident = Testing::MakePackageLeafAssetObjectPathForTests(SaveAsset("CombinedCanceledResident"));
+	const auto ColdPackage = SaveAsset("CombinedStillLoading");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(ColdPackage));
+	auto Loaded = Manager.RequestSyncLoad(Resident);
+	auto Loading = Manager.RequestAsyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(ColdPackage));
+	uint32 ParentCallbacks = 0;
+	auto Parent = Manager.CreateCombinedHandle(std::array{Loaded, Loading}, [&](auto&) { ++ParentCallbacks; });
+	uint32 ResidentCallbacks = 0;
+	auto BudgetConsumer = Manager.RequestAsyncLoad(Resident, [&](auto&) { ++ResidentCallbacks; });
+	ProcessAsyncLoading(100.0, 100);
+	ASSERT_TRUE(BudgetConsumer->HasLoadCompleted());
+	ASSERT_EQ(Loading->GetState(), EAssetLoadState::Loading);
+	EXPECT_EQ(Parent->GetState(), EAssetLoadState::Loading);
+	int32 LoadedCount = 0, RequestedCount = 0;
+	Parent->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 1);
+	EXPECT_EQ(RequestedCount, 2);
+	EXPECT_FLOAT_EQ(Parent->GetLoadProgress(), 0.5f);
+	ASSERT_NE(Loaded->GetLoadedAsset(), nullptr);
+	EXPECT_EQ(Parent->GetLoadedAsset(), Loaded->GetLoadedAsset());
+
+	Loaded->CancelHandle();
+	Loading->ReleaseHandle();
+	ProcessAsyncLoading(100.0, 1);
+	EXPECT_EQ(ResidentCallbacks, 1u);
+	EXPECT_FALSE(Loading->IsComplete());
+	EXPECT_EQ(Parent->GetLoadedAsset(), nullptr);
+	EXPECT_FLOAT_EQ(Parent->GetProgress(), 0.5f);
+	ASSERT_TRUE(PumpUntil([&] { return Parent->HasLoadCompleted(); }));
+	EXPECT_FALSE(Parent->HasError());
+	EXPECT_FALSE(Loading->IsActive());
+	CollectGarbage(EObjectFlags::Standalone);
+	const auto Results = Parent->GetLoadedAssets();
+	ASSERT_EQ(Results.size(), 2u);
+	EXPECT_EQ(Results[0], nullptr);
+	EXPECT_NE(Results[1], nullptr);
+	EXPECT_EQ(ParentCallbacks, 0u);
+	ProcessAsyncLoading(100.0, 100);
+	EXPECT_EQ(ParentCallbacks, 1u);
+}
+
 TEST_F(FAsyncAssetLoadTests, CombinedParentsRetainIndependentlyWithoutCancelingSharedChildren)
 {
 	using namespace Durin;
@@ -2887,7 +3005,80 @@ TEST_F(FAsyncAssetLoadTests, CombinedParentsRetainIndependentlyWithoutCancelingS
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST_F(FAsyncAssetLoadTests, CombinedChildCancellationReportsFailureAndPreservesSuccessfulPeers)
+TEST_F(FAsyncAssetLoadTests, ReleasingCombinedParentDuringNotificationPreservesPeer)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Path = SaveAsset("CombinedReleaseDuringNotification");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto Child = Manager.RequestAsyncLoad(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	const std::array Children{Child};
+	auto ReleasedParent = Manager.CreateCombinedHandle(Children);
+	auto Peer = Manager.CreateCombinedHandle(Children);
+	ReleasedParent->ReleaseHandle();
+	Child->ReleaseHandle();
+	ASSERT_TRUE(PumpUntil([&] { return Peer->HasLoadCompleted(); }));
+	EXPECT_TRUE(ReleasedParent->HasLoadCompleted());
+	EXPECT_FALSE(ReleasedParent->IsActive());
+	EXPECT_FALSE(Child->IsActive());
+	EXPECT_FALSE(Peer->HasError());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_NE(Peer->GetLoadedAsset(), nullptr);
+	Peer->ReleaseHandle();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, ManagerSharesOneStrongReferenceAcrossHandles)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto PackagePath = SaveAsset("ManagerSharesReference");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
+	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath);
+	auto First = Manager.RequestSyncLoad(Path);
+	ASSERT_NE(First->GetLoadedAsset(), nullptr);
+	const FObjectKey Key(First->GetLoadedAsset());
+	const auto InitialCount = Private::GetStrongObjectReferenceCount(Key);
+	ASSERT_EQ(InitialCount, 1u);
+	auto Second = Manager.RequestSyncLoad(Path);
+	EXPECT_EQ(Second->GetLoadedAsset(), First->GetLoadedAsset());
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	First->ReleaseHandle();
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	Second->ReleaseHandle();
+	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, CrossManagerParentRetainsPackageExportsAfterChildManagerDestruction)
+{
+	using namespace Durin;
+	const auto Path = SaveAsset("CrossManagerPackageExport");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto ChildManager = std::make_unique<FStreamableManager>();
+	FStreamableManager ParentManager;
+	auto Child = ChildManager->RequestSyncLoadPackage(Path);
+	ASSERT_NE(Child->GetLoadedPackage(), nullptr);
+	const auto Exports = Child->GetLoadedPackage()->GetTopLevelAssets();
+	ASSERT_EQ(Exports.size(), 1u);
+	const FObjectKey ExportKey(Exports.front());
+	auto Parent = ParentManager.CreateCombinedHandle(std::array{Child});
+	ASSERT_TRUE(PumpUntil([&] { return Parent->HasLoadCompleted(); }));
+	ASSERT_FALSE(Parent->HasError());
+	ChildManager.reset();
+	EXPECT_TRUE(Child->WasCanceled());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_NE(ExportKey.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(Parent->GetLoadedPackage(), FindResidentPackage(Path));
+	Parent->ReleaseHandle();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(ExportKey.ResolveObjectPtr(), nullptr);
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, CombinedChildCancellationPreservesSuccessfulPeersWithoutAnError)
 {
 	using namespace Durin;
 	FStreamableManager Manager;
@@ -2900,16 +3091,51 @@ TEST_F(FAsyncAssetLoadTests, CombinedChildCancellationReportsFailureAndPreserves
 	const std::array Children{First, Second};
 	auto Parent = Manager.CreateCombinedHandle(Children);
 	First->CancelHandle();
+	EXPECT_TRUE(First->WasCanceled());
+	EXPECT_FALSE(First->GetError());
 	ASSERT_TRUE(PumpUntil([&] { return Parent->HasLoadCompleted(); }));
 	EXPECT_FALSE(Parent->WasCanceled());
 	EXPECT_TRUE(Parent->IsActive());
-	EXPECT_TRUE(Parent->GetError().has_value());
-	EXPECT_TRUE(Parent->GetTargetErrors()[0].has_value());
+	EXPECT_EQ(Parent->GetState(), EAssetLoadState::Succeeded);
+	EXPECT_FALSE(Parent->GetError());
+	int32 LoadedCount = 0, RequestedCount = 0;
+	Parent->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 1);
+	EXPECT_EQ(RequestedCount, 2);
+	EXPECT_FLOAT_EQ(Parent->GetLoadProgress(), 1.0f);
 	const auto Assets = Parent->GetLoadedAssets();
 	ASSERT_EQ(Assets.size(), 2u);
 	EXPECT_EQ(Assets[0], nullptr);
 	EXPECT_NE(Assets[1], nullptr);
 	EXPECT_FALSE(Second->WasCanceled());
+}
+
+TEST_F(FAsyncAssetLoadTests, AllCanceledChildrenCancelTheirCombinedRequest)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(SaveAsset("AllChildrenCanceled"));
+	auto First = Manager.RequestAsyncLoad(Path);
+	auto Second = Manager.RequestAsyncLoad(Path);
+	uint32 Cancellations = 0;
+	std::shared_ptr<FStreamableHandle> Joined, Reentered;
+	const std::array Children{First, Second};
+	auto Parent = Manager.CreateCombinedHandle(Children, [](auto&) { ADD_FAILURE(); }, {}, false, [&](auto&) {
+		++Cancellations;
+		Joined = Manager.CreateCombinedHandle(Children, {}, {}, false, [&](auto&) {
+			Reentered = Manager.CreateCombinedHandle(Children);
+		});
+	});
+	First->CancelHandle();
+	Second->CancelHandle();
+	ASSERT_TRUE(PumpUntil([&] { return Parent->IsComplete(); }));
+	EXPECT_TRUE(Parent->WasCanceled());
+	EXPECT_FALSE(Parent->HasLoadCompleted());
+	EXPECT_FALSE(Parent->HasError());
+	EXPECT_EQ(Cancellations, 1u);
+	ASSERT_TRUE(PumpUntil([&] { return Reentered && Reentered->IsComplete(); }));
+	EXPECT_TRUE(Joined->WasCanceled());
+	EXPECT_TRUE(Reentered->WasCanceled());
 }
 
 TEST_F(FAsyncAssetLoadTests, ManagerDestructionDetachesHandlesAndLeavesOtherManagerRequestsAlive)
@@ -2985,6 +3211,8 @@ TEST_F(FAsyncAssetLoadTests, DrainRejectsReentrantRequestsAndSnapshotsManagerReg
 	EXPECT_TRUE(Rejected->HasLoadCompleted());
 	EXPECT_TRUE(Rejected->GetError().has_value());
 	Rejected->CancelHandle();
+	EXPECT_TRUE(Rejected->HasError());
+	EXPECT_TRUE(Rejected->GetError()->Is(AssetLoadErrors::ShuttingDown));
 	ProcessAsyncLoading();
 	EXPECT_EQ(Cancels, 1u);
 	EXPECT_EQ(Completions, 0u);
@@ -3003,21 +3231,26 @@ TEST_F(FAsyncAssetLoadTests, NestedCombinedPackageHandlesRetainEveryChildRootAft
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SecondPath));
 	auto First = Manager.RequestSyncLoadPackage(FirstPath);
 	auto Second = Manager.RequestSyncLoadPackage(SecondPath);
-	const std::array Leaves{First, Second};
-	auto Inner = Manager.CreateCombinedHandle(Leaves);
-	const std::array Branch{Inner};
-	auto Outer = Manager.CreateCombinedHandle(Branch);
+	auto Inner = Manager.CreateCombinedHandle(std::array{First, Second});
+	auto Outer = Manager.CreateCombinedHandle(std::array{Inner});
 	ASSERT_TRUE(PumpUntil([&] { return Outer->HasLoadCompleted(); }));
 	EXPECT_FALSE(Outer->HasError());
-	const std::array PartialChildren{First, std::shared_ptr<FStreamableHandle>{}};
-	auto Partial = Manager.CreateCombinedHandle(PartialChildren, {}, "PartialPackages", true);
+	auto Partial = Manager.CreateCombinedHandle(std::array{First, std::shared_ptr<FStreamableHandle>{}}, {}, "PartialPackages", true);
 	ASSERT_TRUE(PumpUntil([&] { return Partial->HasLoadCompleted(); }));
 	EXPECT_TRUE(Partial->GetError().has_value());
 	EXPECT_TRUE(Partial->IsActive());
 	Partial->ReleaseHandle();
+	const std::weak_ptr<FStreamableHandle> FirstObserver = First;
+	const std::weak_ptr<FStreamableHandle> SecondObserver = Second;
+	const std::weak_ptr<FStreamableHandle> InnerObserver = Inner;
 	First->ReleaseHandle();
 	Second->ReleaseHandle();
-	Inner->ReleaseHandle();
+	First.reset();
+	Second.reset();
+	Inner.reset();
+	EXPECT_TRUE(FirstObserver.expired());
+	EXPECT_TRUE(SecondObserver.expired());
+	EXPECT_TRUE(InnerObserver.expired());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_NE(FindResidentPackage(FirstPath), nullptr);
 	EXPECT_NE(FindResidentPackage(SecondPath), nullptr);
@@ -3103,6 +3336,32 @@ TEST_F(FAsyncAssetLoadTests, ReleaseWhileLoadingRetainsUntilCompletionDelivery)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	EXPECT_EQ(Handle->GetLoadedPackage(), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, ReleaseAfterLoadWaitsForQueuedCompletion)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto PackagePath = SaveAsset("ReleaseAfterObjectLoad");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
+	const auto Target = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath);
+	uint32 Calls = 0;
+	auto Handle = Manager.RequestAsyncLoad(Target, [&](FStreamableHandle& Completed) {
+		EXPECT_TRUE(Completed.IsActive());
+		EXPECT_NE(Completed.GetLoadedAsset(), nullptr);
+		++Calls;
+	});
+	ASSERT_TRUE(PumpUntil([&] { return Handle->HasLoadCompleted(); }));
+	ASSERT_FALSE(Handle->HasError());
+	EXPECT_EQ(Calls, 0u);
+	Handle->ReleaseHandle();
+	EXPECT_TRUE(Handle->IsActive());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_NE(Handle->GetLoadedAsset(), nullptr);
+	ASSERT_TRUE(PumpUntil([&] { return Calls == 1; }));
+	EXPECT_FALSE(Handle->IsActive());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(Handle->GetLoadedAsset(), nullptr);
 }
 
 TEST_F(FAsyncAssetLoadTests, CancelQueuedCompletionSuppressesCallbackAndReleasesRetention)
@@ -3231,6 +3490,98 @@ TEST_F(FAsyncAssetLoadTests, ResidentCallbacksAreDeferredAndCanEnqueueWithoutRee
 	EXPECT_FALSE(Handle->IsComplete());
 	ASSERT_TRUE(PumpUntil([&] { return Callbacks == 2; }));
 	EXPECT_FALSE(Nested->HasError());
+}
+
+TEST_F(FAsyncAssetLoadTests, CompletionDelegateDelaysCountHostFrames)
+{
+	using namespace Durin;
+	struct FRestoreDelegateDelay
+	{
+		~FRestoreDelegateDelay() { SetStreamableDelegateDelayFrames(1); }
+	} RestoreDelay;
+	FStreamableManager Manager;
+	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(SaveAsset("DelegateDelayFrames"));
+	std::vector<int> Delivered;
+	constexpr uint64 FirstFrame = 100;
+	SetStreamableDelegateDelayFrames(3);
+	auto Long = Manager.RequestAsyncLoad(Path, [&](auto& Completed) {
+		EXPECT_TRUE(Completed.IsActive());
+		EXPECT_NE(Completed.GetLoadedAsset(), nullptr);
+		Delivered.push_back(3);
+	});
+	ProcessAsyncLoadingForFrame(FirstFrame, 100.0, 100);
+	ASSERT_TRUE(Long->HasLoadCompleted());
+	Long->ReleaseHandle();
+	EXPECT_TRUE(Long->IsActive());
+	SetStreamableDelegateDelayFrames(0);
+	auto Short = Manager.RequestAsyncLoad(Path, [&](auto&) { Delivered.push_back(1); });
+	ProcessAsyncLoadingForFrame(FirstFrame, 100.0, 100);
+	ASSERT_TRUE(Short->HasLoadCompleted());
+	EXPECT_TRUE(Delivered.empty());
+	ProcessAsyncLoadingForFrame(FirstFrame + 1, 100.0, 100);
+	EXPECT_EQ(Delivered, std::vector<int>{1});
+	ProcessAsyncLoadingForFrame(FirstFrame + 1, 100.0, 100);
+	EXPECT_EQ(Delivered, std::vector<int>{1});
+	ProcessAsyncLoadingForFrame(FirstFrame + 3, 100.0, 100);
+	EXPECT_EQ(Delivered, (std::vector<int>{1, 3}));
+	EXPECT_FALSE(Long->IsActive());
+}
+
+TEST_F(FAsyncAssetLoadTests, SingleObjectRequestCanCancelQueuedCompletionWithoutCancelingPeer)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Package = SaveAsset("SingleAsyncObjectCancel");
+	const auto Target = Testing::MakePackageLeafAssetObjectPathForTests(Package);
+	uint32 CancelCalls = 0;
+	uint32 PeerCalls = 0;
+	auto Request = Manager.RequestAsyncLoad({
+		.TargetsToStream = {Target},
+		.OnComplete = [](auto&) { ADD_FAILURE(); },
+		.OnCancel = [&](auto&) { ++CancelCalls; },
+		.bManageActiveHandle = true,
+		.DebugName = "Single async object",
+		.ExpectedClass = DPackageAssetForTest::StaticClass()});
+	auto Peer = Manager.RequestAsyncLoad(Target, [&](auto&) { ++PeerCalls; });
+	EXPECT_TRUE(Request->IsManaged());
+	EXPECT_EQ(Request->GetDebugName(), "Single async object");
+	EXPECT_FALSE(Request->IsComplete());
+	ProcessAsyncLoading(100.0, 100);
+	ASSERT_TRUE(Request->HasLoadCompleted());
+	ASSERT_NE(Request->GetLoadedAsset(), nullptr);
+	ASSERT_EQ(Request->GetLoadedAsset(), Peer->GetLoadedAsset());
+	EXPECT_EQ(PeerCalls, 0u);
+	Request->CancelHandle();
+	Request->CancelHandle();
+	EXPECT_TRUE(Request->WasCanceled());
+	EXPECT_FALSE(Request->HasError());
+	EXPECT_FALSE(Request->IsManaged());
+	EXPECT_EQ(CancelCalls, 1u);
+	ASSERT_TRUE(PumpUntil([&] { return PeerCalls == 1; }));
+	EXPECT_FALSE(Peer->WasCanceled());
+	EXPECT_NE(Peer->GetLoadedAsset(), nullptr);
+}
+
+TEST_F(FAsyncAssetLoadTests, AsyncRequestsPreservePriorityAndSubmissionOrder)
+{
+	using namespace Durin;
+	FStreamableManager Manager;
+	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(SaveAsset("AsyncRequestPriority"));
+	std::vector<int> DeliveryOrder;
+	auto Submit = [&](int Id, int32 Priority) {
+		return Manager.RequestAsyncLoad(Path, [&, Id](auto&) { DeliveryOrder.push_back(Id); },
+			DPackageAssetForTest::StaticClass(), Priority);
+	};
+	auto Low = Submit(0, 1);
+	auto FirstHigh = Submit(1, 10);
+	auto SecondHigh = Submit(2, 10);
+	ProcessAsyncLoading(100.0, 1);
+	EXPECT_TRUE(FirstHigh->HasLoadCompleted());
+	EXPECT_FALSE(SecondHigh->IsComplete());
+	EXPECT_FALSE(Low->IsComplete());
+	EXPECT_TRUE(DeliveryOrder.empty());
+	ASSERT_TRUE(PumpUntil([&] { return DeliveryOrder.size() == 3; }));
+	EXPECT_EQ(DeliveryOrder, (std::vector<int>{1, 2, 0}));
 }
 
 TEST_F(FAsyncAssetLoadTests, CancellationDoesNotCancelSharedPackageConsumer)
@@ -3370,7 +3721,10 @@ TEST_F(FAsyncAssetLoadTests, HardReferenceCyclePublishesOnlyAfterWholeComponentP
 	ASSERT_FALSE(Handle->HasError()) << (Handle->GetError() ? Handle->GetError()->ToString() : std::string{});
 	EXPECT_EQ(Notifications, 2u);
 	EXPECT_NE(FindResidentPackage(BPath), nullptr);
-	EXPECT_EQ(Handle->GetReport().PackageFileReadCount, 2u);
+	int32 LoadedCount = 0, RequestedCount = 0;
+	Handle->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 1);
+	EXPECT_EQ(RequestedCount, 1);
 }
 
 TEST_F(FAsyncAssetLoadTests, ConstructorCannotEscapeLiveLoadGuardThroughAsyncRequest)

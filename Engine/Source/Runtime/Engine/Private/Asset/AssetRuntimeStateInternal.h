@@ -20,7 +20,7 @@ namespace Durin
 		ENGINE_API auto Initialize(FAssetRuntimeConfiguration Configuration)
 			-> std::expected<void, UnifiedError::FError>;
 		ENGINE_API auto StopAcceptingRequests() -> void;
-		auto IsAcceptingRequests() const -> bool { return bAcceptingRequests; }
+		auto IsAcceptingRequests() const -> bool { return State == EState::Running; }
 		ENGINE_API auto CheckRequestAdmission() const -> std::expected<void, Durin::UnifiedError::FError>;
 		ENGINE_API auto Shutdown() -> void;
 		auto GetRuntimeConfiguration() const -> const FAssetRuntimeConfiguration&
@@ -41,7 +41,6 @@ namespace Durin
 		FAssetRuntimeConfiguration RuntimeConfiguration =
 			FAssetRuntimeConfiguration::Authored();
 		EState State = EState::Uninitialized;
-		bool bAcceptingRequests = false;
 		std::atomic<std::shared_ptr<const AssetPrivate::FCookedPackageDigests>> CookedPackageDigests;
 		FAssetLoadService Loader;
 		FAssetMutationCoordinator Mutations;

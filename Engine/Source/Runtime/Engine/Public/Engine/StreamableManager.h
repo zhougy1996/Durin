@@ -21,7 +21,8 @@ namespace Durin
 		const DClass* ExpectedClass = nullptr;
 	};
 
-	// GameThread request/retention owner; all instances share one loading backend.
+	// GameThread request owner. Each manager retains its streamable objects and all
+	// managers share one loading backend.
 	// Async completion is deferred, including resident hits and ordinary errors.
 	// Rejected admission returns a failed handle without callbacks. Release/cancel
 	// never forces collection. Destruction detaches callbacks and cancels consumers,

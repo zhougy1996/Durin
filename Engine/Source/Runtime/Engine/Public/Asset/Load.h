@@ -16,14 +16,6 @@
 
 namespace Durin
 {
-	// Identifies a dependency failure without parsing the loader's diagnostic text.
-	struct FAssetLoadDependencyFailure
-	{
-		FPackagePath PackagePath;
-		FSoftObjectPath ObjectPath;
-		UnifiedError::FError Cause;
-	};
-
 	// Request summary only. Errors belong to the load result; detailed evidence to LoadAudit.h.
 	struct FAssetLoadReport
 	{
@@ -43,7 +35,6 @@ namespace Durin
 		FSoftObjectPath RequestedObjectPath;
 		FSoftObjectPath ResolvedObjectPath;
 		std::vector<FSoftObjectPath> ObjectRedirectChain;
-		std::vector<FAssetLoadDependencyFailure> DependencyFailures;
 	};
 
 	enum class EObjectLoadFlags : uint8

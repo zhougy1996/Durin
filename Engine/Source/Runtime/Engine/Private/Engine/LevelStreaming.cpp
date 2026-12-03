@@ -132,6 +132,7 @@ namespace Durin
 			{
 				if (!Entry.Residency->IsComplete()) return;
 				if (Entry.Residency->HasError()) throw std::runtime_error(Entry.Residency->GetError()->ToString());
+				if (Entry.Residency->WasCanceled()) return UnloadStreamingLevel(Entry);
 				Source = Cast<DWorld>(Entry.Residency->GetLoadedAsset());
 			}
 			if (!Source || !Source->GetPersistentLevel()) throw std::runtime_error("Map has no persistent level.");

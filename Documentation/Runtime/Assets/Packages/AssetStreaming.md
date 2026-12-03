@@ -17,7 +17,8 @@ default manager so their lifetime continues past the scene operation.
 `RequestAsyncLoad(FStreamableAsyncLoadParams)` accepts `TargetsToStream`,
 `OnComplete`, `OnCancel`, `Priority`, `bManageActiveHandle` and `DebugName`.
 Durin's `ExpectedClass` extension validates every selected object. Single-object
-convenience overloads accept exact soft/top-level paths; synchronous requests
+convenience overloads accept exact soft/top-level paths. An async request with
+one object target uses a single handle. Synchronous requests
 accept a span of soft paths or one exact path. Package-only tools use
 `RequestSyncLoadPackage` / `RequestAsyncLoadPackage`, selecting a package without
 inventing an asset export. There are no free object request functions or
@@ -27,7 +28,8 @@ options are absent until implemented.
 Submission, observation, destruction and callbacks belong to GameThread.
 Async requests always return a handle. Empty requests succeed with no targets;
 invalid targets produce errors in their slots. Ordinary errors and resident
-hits complete through the pump, with callback delivery on a subsequent pump.
+hits complete through the pump. Public completion delegates are queued for a
+later frame.
 Guard or closed-runtime admission produces a terminal failed handle without
 callbacks. Sync requests finish before returning and have no callback.
 
@@ -63,39 +65,50 @@ actual native or reflected strong owner.
 ## Observation and retention
 
 `HasLoadCompleted` observes finished object loading, including partial failure.
-`WasCanceled` is independent: cancellation before loading finishes leaves
-completion false; cancellation after loading does not erase that historical
-completion. `IsComplete` is a terminal-state convenience including cancellation.
+`WasCanceled` observes the cancellation state. A request canceled before loading
+finishes is terminal with `HasLoadCompleted` false. Cancellation after loading
+preserves completion history and any existing load error. `IsComplete` includes
+cancellation.
 `IsActive` means the handle has not been released or canceled, following UE 5.8;
 a completed failed load remains active even with no loaded objects. A weak
 result can remain resident through another owner after release. Object completion says nothing
 about compilation or render-resource readiness.
 
-`GetRequestedAssets`, `GetLoadedAssets`, `GetTargetErrors` and `GetLoadReports`
-preserve input ordering and duplicates. Every object target has a slot, including
+`GetRequestedAssets` and `GetLoadedAssets` preserve input ordering and duplicates.
+Every object target has a slot, including
 invalid/missing targets whose object is null. Successful duplicate paths observe
 the same object. `GetLoadedAsset` selects the first slot, which can be null;
 `GetLoadedPackage` observes the first retained package, including package-only
 requests and combinations of packages. Class validation,
-subobject selection and redirects use ordinary loading, with diagnostics retained
-per target. `HasError` / `GetError` select the first failed input slot after
-completion. Errors are optional owning values, never empty-string sentinels.
-The selected report and cause come from the same failed slot, including nested
-combinations and failures with no message. A failure before target resolution keeps
-its own report instead of borrowing a successful peer's report. Partial success
-keeps its successful objects active.
+subobject selection and redirects use ordinary loading. `GetError` returns one
+optional error. A completed combination selects the first object-target error in
+input order, falling back to the first request-level error. The selected error
+retains its original context through nested combinations. Partial success keeps
+its successful objects active.
 
-Active requests retain selected objects and packages. `ReleaseHandle` drops
-only this request's ownership; before completion or while a callback is queued,
-release is deferred until delivery. Release never suppresses completion and
+`GetLoadedCount` reports completed and requested loads, including failed loads
+and duplicate inputs. A package-only request counts as one load. Cancellation
+preserves the count already completed and adds no error. `GetProgress` and
+`GetLoadProgress` return the completed fraction while pending, or zero when there
+are no requests. Once `HasLoadCompleted` is true, progress is one. Combined handles
+keep their counts after detaching their children.
+
+Each manager keeps one strong reference per object identity in its streamable
+items. Active requests hold counts on those entries for their selected objects,
+packages and package-request exports. A combined request acquires its own counts
+from its manager, including when a child uses a different manager. `ReleaseHandle`
+drops this request's counts and removes entries whose last owner released them.
+Release waits for loading to finish and for any queued completion callback to
+be delivered. Release never suppresses completion and
 never requests global GC. Destruction, cancellation and successful package-load
 publication likewise do not request collection merely because ownership changes.
 After release, successful result slots use weak identities
 and can become null after collection, while their historical reports remain.
 Editor Standalone flags retain individual objects independently of handles, as described in [Asset Residency](AssetResidency.md).
 
-`CancelHandle` suppresses undelivered completion, records cancellation, immediately
-drops this consumer's retention and invokes its cancel delegate at most once.
+`CancelHandle` suppresses undelivered completion, records cancellation in the
+handle state, immediately drops this consumer's retention and invokes its cancel
+delegate at most once. Cancellation creates no request or target error.
 Canceling an already released handle has no effect and preserves its result,
 error and completion history, including when its former manager is destroyed.
 It may be called in the queued-completion window. Moving callbacks out before
@@ -110,21 +123,27 @@ child public completion delegates may still be queued. Internal Engine policy
 publication precedes parent notification; public delegates keep their own deferred
 delivery.
 The optional cancel delegate does not implicitly cancel shared children.
+Child start and completion refresh their parents directly. Child cancellation
+queues affected parents for the pump so cancellation delegates run outside the
+child's cancellation stack.
 
 `CreateCombinedHandle` flattens children in child order and target order, retaining
 child observations and its own copy of each successfully loaded object's/package's
-GC ownership. It completes after every child reaches a terminal state; a canceled
-child contributes a cancellation error without canceling successful peers.
+GC ownership. It settles after every child reaches a terminal state. A canceled
+child leaves a null result slot and successful peers stay retained. When every
+child was canceled and there is no load error, the combined handle is canceled.
+An existing load error remains observable alongside canceled children.
 Null children fail the combination with InvalidPath. Empty combinations succeed.
 Children may already be completed or released; released results remain weak
 historical observations and are never silently reloaded.
 
-Canceling or releasing a combined parent never calls cancel/release on shared
-children. Another parent or direct caller can keep its request active. Internal
+Canceling or releasing a combined parent detaches its back-links from children.
+Shared children can remain active through another parent or a direct caller. Internal
 batch children are private consumers and are canceled when their owning batch
-is canceled. Parent retention is captured when children complete, before child
-deferred release. Once a parent completes it owns its results independently;
-later explicit child cancellation does not revoke the parent's committed roots.
+is canceled. A parent acquires existing child results on submission and captures
+new results when children complete, before any child deferred release. When a
+parent completes, it keeps its own results and GC roots and drops its child
+handles. Queued child delegates keep their own handles until delivery.
 
 Manager destruction invalidates owner links, detaches callbacks and cancels its
 tracked requests; surviving handles remain safe observations with no dangling
@@ -134,9 +153,16 @@ never stops backend work still needed by unrelated consumers.
 
 ## Pump and backend limits
 
-EngineLoop advances `ProcessAsyncLoading`; standalone tools/tests pump explicitly.
+EngineLoop passes the host frame to `ProcessAsyncLoadingForFrame`. Repeated
+pumps for the same frame share one delay tick. Standalone tools and tests can
+use `ProcessAsyncLoading`, which advances one delegate frame per pump.
+`SetStreamableDelegateDelayFrames` sets the delay for newly queued public
+completion delegates. The default and minimum are one frame, so the read leases
+from the completion pump can retire before delegate execution.
 Requests for the same root package share active reads across managers. Higher
-priority pending requests start first. The backend limits detached reads to two
+priority pending requests start first. Requests with equal priority keep their
+queue order. The loading service keeps execution paths, expected class and priority
+with each pending or in-flight request. The backend limits detached reads to two
 closures of at most 256 MiB of main-package bytes each. File leases are released
 before callback delivery. A changed catalog revision fails with StaleData;
 callers may retry. Main-file dependencies outside the captured closure fail

@@ -203,10 +203,10 @@ namespace Durin::AssetPrivate
 					if (!Linker.TryGetImport(Reference, Import) || !Import) { Invalid("Invalid hard-reference import."); return; }
 					if (!Bindings.ResolveExternalObject)
 					{ FailLoad(EArchiveFailureCode::InvalidObjectReference, Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "No resolver for package dependency."}); return; }
-					const auto Result = Bindings.ResolveExternalObject(Import->ObjectPath, Loaded);
+					auto Result = Bindings.ResolveExternalObject(Import->ObjectPath, Loaded);
 					if (!Result || !Loaded)
 					{
-						auto Error = Result ? UnifiedError::FError{AssetLoadErrors::MissingDependency, "Resolver returned no object."} : Result.error();
+						auto Error = Result ? UnifiedError::FError{AssetLoadErrors::MissingDependency, "Resolver returned no object."} : std::move(Result.error());
 						Error.PushContext("dependency", Import->ObjectPath.ToString());
 						FailLoad(EArchiveFailureCode::InvalidObjectReference, std::move(Error));
 						return;

@@ -18,11 +18,8 @@ namespace Durin
 	class FAssetLoadService
 	{
 	public:
-		FAssetLoadService(
-			FAssetRuntimeConfiguration& InRuntimeConfiguration,
-			bool& bInAcceptingRequests)
+		explicit FAssetLoadService(FAssetRuntimeConfiguration& InRuntimeConfiguration)
 			: RuntimeConfiguration(InRuntimeConfiguration)
-			, bAcceptingRequests(bInAcceptingRequests)
 		{
 		}
 
@@ -59,7 +56,7 @@ namespace Durin
 	private:
 		enum class ELoadPhase : uint8
 		{
-			Constructing, Skeleton, ValuesRestored, Validated, PostLoading, Ready, Failed
+			Constructing, Skeleton, ValuesRestored, PostLoading, Failed
 		};
 		struct FPendingLoad
 		{
@@ -92,7 +89,6 @@ namespace Durin
 			FAssetLoadReport* OutReport = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
 
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
-		bool& bAcceptingRequests;
 		std::unordered_map<FPackagePath, std::shared_ptr<FPendingLoad>> PendingLoads;
 		std::vector<std::shared_ptr<FPendingLoad>> CompletionStack;
 		uint64 NextLoadIndex = 0;
@@ -109,11 +105,9 @@ namespace Durin
 	public:
 		FAssetMutationCoordinator(
 			FAssetLoadService& InLoader,
-			FAssetRuntimeConfiguration& InRuntimeConfiguration,
-			bool& bInAcceptingRequests)
+			FAssetRuntimeConfiguration& InRuntimeConfiguration)
 			: Loader(InLoader)
 			, RuntimeConfiguration(InRuntimeConfiguration)
-			, bAcceptingRequests(bInAcceptingRequests)
 		{
 		}
 
@@ -138,6 +132,5 @@ namespace Durin
 
 		FAssetLoadService& Loader;
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
-		bool& bAcceptingRequests;
 	};
 }

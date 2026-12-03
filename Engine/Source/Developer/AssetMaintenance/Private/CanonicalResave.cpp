@@ -1,6 +1,7 @@
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/LoadAudit.h"
 #include "AssetMaintenance/CanonicalResave.h"
 #include "Engine/StreamableManager.h"
 #include "Asset/EditorBulkDataStorage.h"
@@ -343,7 +344,6 @@ namespace Durin
 				}
 				return std::expected<void, Durin::UnifiedError::FError>{};
 			};
-			FAssetLoadReport LoadReport;
 			if (!Package)
 			{
 				if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::LoadPackageDetailed, Index))
@@ -353,11 +353,18 @@ namespace Durin
 					Result.Diagnostic = "Injected canonical-resave load failure.";
 					return Result;
 				}
-				LoadHandle = GetStreamableManager().RequestSyncLoadPackage(PackagePlan.PackagePath);
-				LoadReport = LoadHandle->GetReport();
+				FAssetLoadAudit Audit;
+				{
+					FScopedAssetLoadAudit Scope(Audit);
+					LoadHandle = GetStreamableManager().RequestSyncLoadPackage(PackagePlan.PackagePath);
+				}
+				const bool bHasNonUpgradeMutation = std::ranges::any_of(Audit.Mutations, [](const FAssetLoadMutation& Mutation)
+				{
+					return Mutation.Kind == EAssetLoadMutationKind::NonUpgrade;
+				});
 				const bool Load = !LoadHandle->HasError();
 				Package = Load ? LoadHandle->GetLoadedPackage() : nullptr;
-				if (!Load || !Package || LoadReport.NonUpgradeMutationCount != 0)
+				if (!Load || !Package || bHasNonUpgradeMutation)
 				{
 					(void)ReleaseLoaded();
 					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;

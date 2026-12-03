@@ -18,6 +18,7 @@
 #include "AssetMutationReferenceInternal.h"
 #include "Asset/PackageResource.h"
 #include "AssetPackageCodec.h"
+#include "AssetPackageFileRead.h"
 #include "Asset/PackageVersionPolicy.h"
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
@@ -268,11 +269,8 @@ namespace Durin
 	}
 
 	FAssetRuntimeState::FAssetRuntimeState()
-		: Loader(RuntimeConfiguration, bAcceptingRequests)
-		, Mutations(
-			Loader,
-			RuntimeConfiguration,
-			bAcceptingRequests)
+		: Loader(RuntimeConfiguration)
+		, Mutations(Loader, RuntimeConfiguration)
 		, PackageRetirement([](DObject& Object) {
 			// Retirement follows actual graph teardown, not release of a user's references.
 			auto* Package = Cast<DPackage>(&Object);
@@ -320,7 +318,7 @@ namespace Durin
 			DPackage* Package = nullptr;
 			if (auto Result = LoadPackageFromPhysicalPath(
 				Path, Entry->PhysicalPath, Package, OutReport); !Result)
-				return std::unexpected(Result.error());
+				return std::unexpected(std::move(Result.error()));
 			return Package;
 		}();
 		if (Result && !*Result)
@@ -404,7 +402,7 @@ namespace Durin
 			OutReport->CatalogRevision = Resolution.CatalogRevision;
 			OutReport->FinalPath = Resolution.FinalPath.GetPackagePath();
 		}
-		if (!Result) return Finish(std::unexpected(Result.error()));
+		if (!Result) return Finish(std::unexpected(std::move(Result.error())));
 		DObject* Object = FindPackageObject(*Result, Resolution.FinalPath);
 		if (!Object)
 			return Finish(Error(Durin::AssetLoadErrors::NotFound, std::format(
@@ -543,48 +541,40 @@ namespace Durin
 			return Result;
 		};
 		auto Result = Resolve();
-		if (!Result && GActiveAssetLoadReport)
-			GActiveAssetLoadReport->DependencyFailures.push_back({
-				Path, {}, Result.error()});
+		if (!Result) Result.error().PushContext("dependency package", Path.ToString());
 		return Result;
 	}
 
 	auto FAssetLoadService::ResolveDependencyObject(FPendingLoad& Owner,
 		const FSoftObjectPath& Path, DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		auto Resolve = [&]() -> std::expected<void, Durin::UnifiedError::FError>
+		OutObject = nullptr;
+		const auto Resolution = Durin::ResolveAssetObjectPathForOperation(Path);
+		if (!Resolution)
 		{
-			OutObject = nullptr;
-			const auto Resolution = Durin::ResolveAssetObjectPathForOperation(Path);
-			if (!Resolution)
+			// Match the public object loader's resident fallback without bypassing load phases
+			// or projection fences. A catalog refresh need not evict completed objects.
+			if (Resolution.State == EAssetPathResolveState::NotFound
+				&& (IsPackageLoading(Path.GetPackagePath()) || FindResidentPackage(Path.GetPackagePath())))
 			{
-				// Match the public object loader's resident fallback without bypassing load phases
-				// or projection fences. A catalog refresh need not evict completed objects.
-				if (Resolution.State == EAssetPathResolveState::NotFound
-					&& (IsPackageLoading(Path.GetPackagePath()) || FindResidentPackage(Path.GetPackagePath())))
+				DPackage* Resident = nullptr;
+				if (auto Result = ResolveDependencyPackage(Owner, Path.GetPackagePath(), Resident); !Result)
+					return Result;
+				if (DObject* Object = FindPackageObject(Resident, Path))
 				{
-					DPackage* Resident = nullptr;
-					if (auto Result = ResolveDependencyPackage(Owner, Path.GetPackagePath(), Resident); !Result)
-						return Result;
-					if (DObject* Object = FindPackageObject(Resident, Path))
-					{
-						OutObject = Object;
-						return {};
-					}
+					OutObject = Object;
+					return {};
 				}
-				return ObjectPathResolutionError(Resolution);
 			}
-			DPackage* Package = nullptr;
-			if (auto Result = ResolveDependencyPackage(Owner, Resolution.FinalPath.GetPackagePath(), Package); !Result)
-				return Result;
-			OutObject = FindPackageObject(Package, Resolution.FinalPath);
-			return OutObject ? std::expected<void, Durin::UnifiedError::FError>{} : Error(Durin::AssetLoadErrors::MissingDependency, std::format("Dependency object '{}' is absent from its package.", Resolution.FinalPath.ToString()));
-		};
-		auto Result = Resolve();
-		if (!Result && GActiveAssetLoadReport)
-			GActiveAssetLoadReport->DependencyFailures.push_back({
-				Path.GetPackagePath(), Path, Result.error()});
-		return Result;
+			return ObjectPathResolutionError(Resolution);
+		}
+		DPackage* Package = nullptr;
+		if (auto Result = ResolveDependencyPackage(Owner, Resolution.FinalPath.GetPackagePath(), Package); !Result)
+			return Result;
+		OutObject = FindPackageObject(Package, Resolution.FinalPath);
+		if (!OutObject) return Error(AssetLoadErrors::MissingDependency,
+			std::format("Dependency object '{}' is absent from its package.", Resolution.FinalPath.ToString()));
+		return {};
 	}
 
 	auto FAssetLoadService::CompleteComponent(FPendingLoad& Root) -> std::expected<void, Durin::UnifiedError::FError>
@@ -603,7 +593,6 @@ namespace Durin
 				return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "Load component contains unrestored values.");
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ValidateComponent");
 			if (auto Result = Member->Validate(); !Result) return Result;
-			Member->Phase = ELoadPhase::Validated;
 		}
 		// Allocate the explicit operation's ownership entries before notifications.
 		if (GOwnedLoadPackages)
@@ -620,7 +609,6 @@ namespace Durin
 		}
 		for (const auto& Member : Group)
 		{
-			Member->Phase = ELoadPhase::Ready;
 			Member->bOwnResource = false;
 			PendingLoads.erase(Member->Path);
 			CompletionStack.pop_back();
@@ -705,23 +693,13 @@ namespace Durin
 			if (!Loaded && Record.bRestoring && Loaded.error().NativeError == std::errc::no_such_file_or_directory)
 				return Error(Durin::AssetLoadErrors::StaleData, "Package image is missing. Reload the full package.");
 			if (!Loaded)
-			{
-				auto Failure = UnifiedError::FError{
-					Loaded.error().NativeError == std::errc::no_such_file_or_directory
-						? AssetLoadErrors::NotFound : PackageReadErrors::IoError,
-					Loaded.error().GetMessage()};
-				Failure.PushContext("package", Path.ToString()).PushContext("file", std::string(PhysicalPath));
-				return std::unexpected(std::move(Failure));
-			}
+				return std::unexpected(AssetPrivate::MakePackageFileReadError(Path, std::string(PhysicalPath),
+					Loaded.error().NativeError, Loaded.error().GetMessage()));
 			FileBytes = std::move(*Loaded);
 			Bytes = FileBytes;
-			std::filesystem::path BulkPath(PhysicalPath);
-			BulkPath.replace_extension(".dbulk");
-			std::error_code BulkError;
-			if (std::filesystem::is_regular_file(BulkPath, BulkError))
-				PhysicalBulkBytes = std::filesystem::file_size(BulkPath, BulkError);
-			if (BulkError && BulkError != std::errc::no_such_file_or_directory)
-				return Error(Durin::PackageReadErrors::IoError, std::format("Asset {} bulk companion could not be inspected.", Path.ToString()));
+			auto BulkSize = AssetPrivate::ReadPackageBulkSize(Path, PhysicalPath);
+			if (!BulkSize) return std::unexpected(std::move(BulkSize.error()));
+			PhysicalBulkBytes = *BulkSize;
 		}
 		if (RuntimeConfiguration.IsCooked())
 		{
@@ -1020,7 +998,6 @@ namespace Durin
 		CookedPackageDigests.store(std::move(Digests));
 		RuntimeConfiguration = std::move(Configuration);
 		PackageSavePrivate::SetAsyncSaveAdmission(true);
-		bAcceptingRequests = true;
 		State = EState::Running;
 		return {};
 	}
@@ -1029,7 +1006,7 @@ namespace Durin
 	{
 		if (State == EState::Uninitialized)
 			return Error(AssetLoadErrors::NotInitialized, "Asset loading requires InitializeAssetRuntime before use.");
-		if (!bAcceptingRequests)
+		if (!IsAcceptingRequests())
 			return Error(Durin::AssetLoadErrors::ShuttingDown, "Asset requests are closed for shutdown.");
 		return {};
 	}
@@ -1037,8 +1014,7 @@ namespace Durin
 	auto FAssetRuntimeState::StopAcceptingRequests() -> void
 	{
 		if (!AssetPrivate::FAssetLiveLoadGuard::Check("StopAcceptingRequests", "")) return;
-		if (!bAcceptingRequests) return;
-		bAcceptingRequests = false;
+		if (!IsAcceptingRequests()) return;
 		State = EState::Stopping;
 		DURIN_DEBUG("Asset manager stopped accepting new requests");
 	}
@@ -1048,7 +1024,7 @@ namespace Durin
 	{
 		if (!AssetPrivate::FAssetLiveLoadGuard::Check("soft-object lookup", Path.ToString())) return nullptr;
 		CheckSoftObjectThread();
-		if (!bAcceptingRequests) return nullptr;
+		if (!FAssetRuntimeState::Get().IsAcceptingRequests()) return nullptr;
 		// Catalog, fence, and object-identity changes invalidate the private cache epoch.
 		if (Cached) return Cached;
 		const auto Resolution = ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = ExpectedClass});

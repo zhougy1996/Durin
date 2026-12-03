@@ -17,6 +17,7 @@
 #include "Engine/Engine.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/CookedMeshLoadManager.h"
+#include "Asset/StreamableHandle.h"
 #include "Components/PrimitiveComponent.h"
 #include "Shader/ShaderData.h"
 
@@ -412,7 +413,7 @@ namespace Durin
 			PumpGameThreadDeferredWork({.MaxCallbacks = 64, .MaxSeconds = 0.001});
 			PackageSavePrivate::PollAsyncSaves();
 			const double Remaining = std::chrono::duration<double, std::milli>(Deadline - std::chrono::steady_clock::now()).count();
-			if (Remaining > 0) ProcessAsyncLoading(Remaining, 1);
+			if (Remaining > 0) ProcessAsyncLoadingForFrame(GFrameCounter, Remaining, 1);
 			if (std::chrono::steady_clock::now() < Deadline)
 				FAssetCompilingManager::Get().ProcessAsyncTasks({.Deadline = Deadline});
 		}
@@ -420,7 +421,7 @@ namespace Durin
 		{
 			PumpGameThreadDeferredWork();
 			PackageSavePrivate::PollAsyncSaves();
-			ProcessAsyncLoading();
+			ProcessAsyncLoadingForFrame(GFrameCounter);
 			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 		}
 		if (bAdvanceHost && !GIsRequestingExit)

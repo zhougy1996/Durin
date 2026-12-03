@@ -1157,7 +1157,7 @@ namespace Durin::AssetPrivate
 					Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Dependency resolver returned no package."});
 				if (!Result)
 				{
-					return LinkerApplyError(Result.error());
+					return LinkerApplyError(std::move(Result.error()));
 				}
 			}
 

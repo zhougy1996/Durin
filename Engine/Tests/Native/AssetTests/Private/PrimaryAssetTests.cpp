@@ -111,7 +111,11 @@ TEST_F(FPrimaryAssetTests, ErrorHandlesDoNotRegisterOrLoadAndPreserveTheirError)
 	EXPECT_FALSE(Error->IsActive()); EXPECT_FALSE(Error->HasLoadCompleted());
 	EXPECT_FALSE(Error->IsManaged()); EXPECT_EQ(Error->GetOwningManager(), nullptr);
 	EXPECT_TRUE(Error->GetRequestedAssets().empty());
-	EXPECT_EQ(Error->GetReport().PackageFileReadCount, 0u);
+	int32 LoadedCount = -1, RequestedCount = -1;
+	Error->GetLoadedCount(LoadedCount, RequestedCount);
+	EXPECT_EQ(LoadedCount, 0);
+	EXPECT_EQ(RequestedCount, 0);
+	EXPECT_FLOAT_EQ(Error->GetProgress(), 0.0f);
 	Error->CancelHandle();
 	EXPECT_TRUE(Error->GetError().has_value());
 	ASSERT_TRUE(Error->GetError());
@@ -134,7 +138,6 @@ TEST_F(FPrimaryAssetTests, InvalidAndMissingIdsDoNotCreateUnloadableEntries)
 		return Context.Key == "primary asset" && Context.Value == Missing.ToString();
 	}));
 	EXPECT_TRUE(Unknown->GetRequestedAssets().empty());
-	EXPECT_EQ(Unknown->GetReport().PackageFileReadCount, 0u);
 	EXPECT_FALSE(Manager->UnloadPrimaryAsset(Missing));
 	const std::array MissingIds{Missing};
 	auto Preload = Manager->PreloadPrimaryAssets(MissingIds);
@@ -359,8 +362,8 @@ TEST_F(FPrimaryAssetTests, InitiatorCanCancelAJoinedBundleLoad)
 	ASSERT_NE(Joined, nullptr);
 	Original->CancelHandle();
 	Pump(Joined);
-	ASSERT_TRUE(Joined->GetError());
-	EXPECT_TRUE(Joined->GetError()->Is(AssetLoadErrors::Cancelled));
+	EXPECT_TRUE(Joined->WasCanceled());
+	EXPECT_FALSE(Joined->HasError());
 	EXPECT_FALSE(Manager->UnloadPrimaryAsset(Primary));
 }
 
@@ -508,8 +511,8 @@ TEST_F(FPrimaryAssetTests, ChangingPrimaryIdCancelsPendingLoadAndPreservesCommit
 	auto Reload = Manager->LoadPrimaryAsset(NewId, InFlight);
 	ASSERT_NE(Reload, nullptr);
 	Pump(Pending);
-	ASSERT_TRUE(Pending->GetError());
-	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::Cancelled));
+	EXPECT_TRUE(Pending->WasCanceled());
+	EXPECT_FALSE(Pending->HasError());
 	Pump(Reload);
 	ASSERT_FALSE(Reload->HasError());
 	EXPECT_EQ(Manager->GetPrimaryAssetObject(NewId), Data);
@@ -533,8 +536,8 @@ TEST_F(FPrimaryAssetTests, ChangingPrimaryIdDuringFirstLoadLeavesNoLoadedEntry)
 	ASSERT_NE(OldId, NewId);
 	PublishAssetRenamed(*Data, FSoftObjectPath(OldPath));
 	Pump(Pending);
-	ASSERT_TRUE(Pending->GetError());
-	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::Cancelled));
+	EXPECT_TRUE(Pending->WasCanceled());
+	EXPECT_FALSE(Pending->HasError());
 	EXPECT_FALSE(Manager->UnloadPrimaryAsset(OldId));
 	EXPECT_FALSE(Manager->UnloadPrimaryAsset(NewId));
 }
