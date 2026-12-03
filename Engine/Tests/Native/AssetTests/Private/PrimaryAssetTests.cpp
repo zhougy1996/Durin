@@ -609,6 +609,38 @@ TEST_F(FPrimaryAssetTests, CookUnknownDefersAndBundleReferencesRemainSeparate)
 	EXPECT_TRUE(FindPackageExact(Path("Root").GetPackagePath())->Dependencies.empty());
 }
 
+TEST_F(FPrimaryAssetTests, CookBundleReferencesFollowCatalogUpdatesAndRelocation)
+{
+	const auto Primary = Id("Scenario:Root");
+	const auto Source = Path("Root");
+	const auto Destination = Path("Moved");
+	const auto OldBundleAsset = Path("OldBundleAsset");
+	const auto NewBundleAsset = Path("NewBundleAsset");
+	FAssetBundleData Bundles;
+	ASSERT_TRUE(Bundles.AddBundleAsset(FName("Game"), OldBundleAsset));
+	Write("Root", Primary, Bundles);
+	ASSERT_TRUE(Manager->StartInitialLoading());
+	std::vector<FPackagePath> References;
+	Manager->ModifyCookReferences(Source.GetPackagePath(), References);
+	EXPECT_EQ(References, std::vector{OldBundleAsset.GetPackagePath()});
+
+	FAssetBundleData UpdatedBundles;
+	ASSERT_TRUE(UpdatedBundles.AddBundleAsset(FName("Game"), NewBundleAsset));
+	ASSERT_TRUE(UpdatedBundles.AddBundleAsset(FName("Editor"), NewBundleAsset));
+	Write("Root", Primary, UpdatedBundles);
+	References.clear();
+	Manager->ModifyCookReferences(Source.GetPackagePath(), References);
+	EXPECT_EQ(References, std::vector{NewBundleAsset.GetPackagePath()});
+
+	OnAssetRenamed().Broadcast({.AssetPath = Destination, .AssetClassName = "Durin::DObject",
+		.PrimaryAssetId = Primary, .AssetBundleData = UpdatedBundles}, FSoftObjectPath(Source));
+	References.clear();
+	Manager->ModifyCookReferences(Source.GetPackagePath(), References);
+	EXPECT_TRUE(References.empty());
+	Manager->ModifyCookReferences(Destination.GetPackagePath(), References);
+	EXPECT_EQ(References, std::vector{NewBundleAsset.GetPackagePath()});
+}
+
 TEST_F(FPrimaryAssetTests, CookRecursiveManagementIncludesHardClosureAndTerminatesCycles)
 {
 	Write("Leaf");
@@ -661,8 +693,8 @@ TEST_F(FPrimaryAssetTests, HigherPriorityPrimaryStopsLowerPriorityRecursiveManag
 	FAssetBundleData RootBundles; ASSERT_TRUE(RootBundles.AddBundleAsset(FName("Game"), Path("Child")));
 	Write("Root", Id("Scenario:Root"), RootBundles);
 	FAssetManagerSettings Settings;
-	Settings.PrimaryAssetRules[Id("Scenario:Root")].CookRule = EPrimaryAssetCookRule::AlwaysCook;
-	Settings.PrimaryAssetRules[Id("Scenario:Child")].Priority = 1;
+	Settings.PrimaryAssetRules[Id("Scenario:Root")] = {.Priority = -2, .CookRule = EPrimaryAssetCookRule::AlwaysCook};
+	Settings.PrimaryAssetRules[Id("Scenario:Child")].Priority = -1;
 	ASSERT_TRUE(Manager->StartInitialLoading(Settings));
 	std::vector<FPackagePath> Always, Never;
 	ASSERT_TRUE(Manager->ModifyCook(Always, Never));

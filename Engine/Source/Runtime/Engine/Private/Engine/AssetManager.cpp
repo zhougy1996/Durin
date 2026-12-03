@@ -24,6 +24,7 @@ namespace Durin
 		uint64 Revision = std::numeric_limits<uint64>::max();
 		uint64 NextGeneration = 0;
 		std::unordered_map<FPrimaryAssetId, FAssetData> Catalog;
+		std::optional<std::unordered_map<FPackagePath, std::vector<FPackagePath>>> CookBundleReferences;
 		std::unordered_map<FPrimaryAssetId, FPrimaryAssetRules> Rules;
 		std::unordered_set<FPrimaryAssetId> EditorOnly;
 		std::unordered_map<FPrimaryAssetId, FEntry> Loaded;
@@ -61,6 +62,7 @@ namespace Durin
 			const auto Prior = std::ranges::find_if(Current->Catalog, [&](const auto& Entry) { return Entry.second.AssetPath == Old.GetAssetPath(); });
 			if (Prior == Current->Catalog.end()) return;
 			const auto OldId = Prior->first;
+			Current->CookBundleReferences.reset();
 			Current->Catalog.erase(Prior);
 			if (!Asset.PrimaryAssetId.IsValid()) { Current->Rules.erase(OldId); Current->EditorOnly.erase(OldId); return; }
 			Current->Catalog[Asset.PrimaryAssetId] = Asset;
@@ -102,6 +104,7 @@ namespace Durin
 		State->Streamable.ClearRequests();
 		State->Loaded.clear();
 		State->Catalog.clear();
+		State->CookBundleReferences.reset();
 		State->Rules.clear();
 		State->EditorOnly.clear();
 	}
@@ -130,6 +133,7 @@ namespace Durin
 		// Persistent catalog only: neither live-object scanning nor asset construction.
 		const auto Snapshot = CaptureAssetCatalogSnapshot();
 		State->Revision = Snapshot.Revision;
+		State->CookBundleReferences.reset();
 		State->Catalog.clear(); State->Rules.clear(); State->EditorOnly.clear(); State->Diagnostics.clear();
 		std::unordered_set<FPrimaryAssetId> Duplicates;
 		std::vector<FAssetData> Assets;
@@ -224,10 +228,19 @@ namespace Durin
 	auto DAssetManager::ModifyCookReferences(const FPackagePath& Package, std::vector<FPackagePath>& PackagesToCook) -> void
 	{
 		RefreshCatalog();
-		for (const auto& [Id, Asset] : State->Catalog)
-			if (Asset.AssetPath.GetPackagePath() == Package)
+		if (!State->CookBundleReferences)
+		{
+			auto& References = State->CookBundleReferences.emplace();
+			for (const auto& [Id, Asset] : State->Catalog)
+			{
+				const auto SourcePackage = Asset.AssetPath.GetPackagePath();
 				for (const auto& Bundle : Asset.AssetBundleData.Bundles)
-					for (const auto& Path : Bundle.BundleAssets) PackagesToCook.push_back(Path.GetPackagePath());
+					for (const auto& Path : Bundle.BundleAssets) References[SourcePackage].push_back(Path.GetPackagePath());
+			}
+		}
+		const auto& References = *State->CookBundleReferences;
+		if (const auto Found = References.find(Package); Found != References.end())
+			PackagesToCook.insert(PackagesToCook.end(), Found->second.begin(), Found->second.end());
 		std::ranges::sort(PackagesToCook);
 		PackagesToCook.erase(std::unique(PackagesToCook.begin(), PackagesToCook.end()), PackagesToCook.end());
 	}
@@ -267,8 +280,15 @@ namespace Durin
 		const auto Snapshot = CaptureAssetRegistrySnapshot();
 		struct FAssignment { FPrimaryAssetId Id; FPrimaryAssetRules Rules; };
 		std::map<FPackagePath, std::vector<FAssignment>> Managers;
+		std::unordered_map<FPackagePath, int32> HighestPrimaryPriority;
 		std::vector<FPrimaryAssetId> Ids;
-		for (const auto& [Id, Asset] : State->Catalog) Ids.push_back(Id);
+		for (const auto& [Id, Asset] : State->Catalog)
+		{
+			Ids.push_back(Id);
+			const auto Priority = State->Rules.at(Id).Priority;
+			const auto [Entry, Inserted] = HighestPrimaryPriority.try_emplace(Asset.AssetPath.GetPackagePath(), Priority);
+			if (!Inserted) Entry->second = std::max(Entry->second, Priority);
+		}
 		std::ranges::sort(Ids, {}, &FPrimaryAssetId::ToString);
 		for (const auto Id : Ids)
 		{
@@ -285,9 +305,8 @@ namespace Durin
 				if (const auto Resolution = Snapshot.ResolvePackagePath(Path); Resolution) Path = Resolution.FinalPath;
 				if (!Visited.insert(Path).second) continue;
 				// A higher-priority primary takes ownership of its secondary closure.
-				if (std::ranges::any_of(Ids, [&](const auto Other) {
-					return State->Catalog.at(Other).AssetPath.GetPackagePath() == Path && State->Rules.at(Other).Priority > Rules.Priority;
-				})) continue;
+				if (const auto Highest = HighestPrimaryPriority.find(Path);
+					Highest != HighestPrimaryPriority.end() && Highest->second > Rules.Priority) continue;
 				Managers[Path].push_back({Id, Rules});
 				if (!Rules.bApplyRecursively) continue;
 				if (const auto* Package = Snapshot.Catalog.FindExact(Path))
