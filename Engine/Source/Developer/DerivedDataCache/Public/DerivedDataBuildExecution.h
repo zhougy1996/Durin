@@ -10,7 +10,12 @@ namespace Durin::DerivedData
 	// Execution facts are independent of the request completion status (EStatus).
 	enum class EBuildExecutionFlags : uint32
 	{
-		None = 0, CacheQueryHit = 1 << 0, BuildLocal = 1 << 1,
+		None = 0,
+		CacheQueryHit = 1 << 0,
+		BuildLocal = 1 << 1,
+		CacheStore = 1 << 2,    // The build submitted a cache store request.
+		CacheStoreHit = 1 << 3, // The cache reported a successful store.
+		CacheQuery = 1 << 4,    // The build submitted a cache query.
 	};
 	constexpr auto operator|(EBuildExecutionFlags A, EBuildExecutionFlags B) -> EBuildExecutionFlags
 	{ return EBuildExecutionFlags(uint32(A) | uint32(B)); }
@@ -53,8 +58,7 @@ namespace Durin::DerivedData
 	{
 	public:
 		constexpr FBuildPolicy(EBuildPolicy Policy = EBuildPolicy::Default) : Policy(Policy) {}
-		constexpr auto GetDefaultPolicy() const -> EBuildPolicy { return Policy; }
-		constexpr auto GetCombinedPolicy() const -> EBuildPolicy { return Policy; }
+		constexpr auto GetFlags() const -> EBuildPolicy { return Policy; }
 		constexpr auto Has(EBuildPolicy Flag) const -> bool { return (Policy & Flag) == Flag; }
 	private:
 		EBuildPolicy Policy;

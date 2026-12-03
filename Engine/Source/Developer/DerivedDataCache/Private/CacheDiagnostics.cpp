@@ -97,12 +97,15 @@ namespace Durin::DerivedData
 				if (!Result) { if (Result.error().Code != ECacheError::Canceled) ++C.StoreFailures; CountError(C, Result.error().Code); }
 			});
 		}
+		auto ObserveCacheAdmissionFailure(const FCacheKey& Key, ECacheError Error) -> void
+		{
+			Update(Key, [Error](auto& Counters) { CountError(Counters, Error); });
+		}
 		auto ObserveCache(const FCacheKey& Key, ECacheObservation Event, uint64 Nanoseconds) -> void
 		{
 			Update(Key, [&](auto& C) {
 				switch (Event)
 				{
-				case ECacheObservation::CapacityRejected: ++C.CapacityRejections; break;
 				case ECacheObservation::Fallback: ++C.BuildFallbacks; break;
 				case ECacheObservation::SchemaRejected: ++C.SchemaRejections; break;
 				case ECacheObservation::RecordRejected: ++C.InvalidRecords; break;

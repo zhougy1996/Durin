@@ -23,6 +23,7 @@ namespace Durin::DerivedData::Private
 		uint64 QueuedTurn = 0; // Protected by Cache->Mutex.
 		uint64 RetainedBytes = 0;
 		auto IsCanceled() const -> bool { return Canceled.load() || Group->IsCanceled(); }
+		auto GetKey() const -> FCacheKey { return PutRequest ? PutRequest->Record.GetKey() : GetRequest.Key; }
 		auto OnFinished() -> void override;
 		auto CancelPending() -> bool override;
 		auto Finish(FCacheGetResult GetResult, FCachePutResult PutResult) -> void;
@@ -42,6 +43,23 @@ namespace Durin::DerivedData::Private
 		auto Pump() -> void;
 	};
 	auto CanceledError() -> FCacheError { return {ECacheError::Canceled, "Asynchronous cache request canceled or dropped."}; }
+	auto LogCacheRequestError(std::string_view Operation, const FCacheKey& Key, std::string_view Name,
+		std::string_view Diagnostic, size_t RequestCount = 1) noexcept -> void
+	try
+	{
+		DURIN_WARN_CATEGORY("DerivedData", "Cache {} [{}/{}] '{}': {} ({} request(s))",
+			Operation, Key.GetBucket().ToString(), Key.ToString(), Name, Diagnostic, RequestCount);
+	}
+	catch (...) {} // Logging must not interrupt owner completion.
+
+	auto ReportOversizedCacheBatch(std::string_view Operation, const FCacheKey& FirstKey,
+		std::string_view FirstName, size_t RequestCount, EStatus Status) -> void
+	{
+		ObserveCacheAdmissionFailure({}, ECacheError::Capacity);
+		if (Status == EStatus::Error)
+			LogCacheRequestError(Operation, FirstKey, FirstName,
+				"Batch exceeds asynchronous cache item capacity.", RequestCount);
+	}
 	auto FCacheOperation::OnFinished() -> void
 	{
 		std::lock_guard Lock(Cache->Mutex);
@@ -52,8 +70,7 @@ namespace Durin::DerivedData::Private
 		if (IsCanceled()) { GetResult = std::unexpected(CanceledError()); PutResult = std::unexpected(CanceledError()); }
 		const FCacheError* Error = PutRequest ? (!PutResult ? &PutResult.error() : nullptr) : (!GetResult ? &GetResult.error() : nullptr);
 		if (Error && Error->Code != ECacheError::Canceled)
-			DURIN_WARN_CATEGORY("DerivedData", "Cache {} [{}]: {}", PutRequest ? "write" : "read",
-				(PutRequest ? PutRequest->Record.GetKey() : GetRequest.Key).ToString(), Error->Diagnostic);
+			LogCacheRequestError(PutRequest ? "write" : "read", GetKey(), Name, Error->Diagnostic);
 		{ std::lock_guard Lock(Cache->Mutex); if (Active) { --Cache->Active; Active = false; } }
 		// IO capacity is available before business callbacks; accounting remains until End completes.
 		if (!Cache->Scheduler->IsInline()) Cache->Pump();
@@ -87,7 +104,7 @@ namespace Durin::DerivedData::Private
 	auto FCacheOperation::Run() -> void
 	{
 		if (Started.exchange(true)) return;
-		ObserveCache(PutRequest ? PutRequest->Record.GetKey() : GetRequest.Key, ECacheObservation::AsyncStart,
+		ObserveCache(GetKey(), ECacheObservation::AsyncStart,
 			std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - QueuedAt).count());
 		FCacheGetResult Result = std::unexpected(CanceledError());
 		FCachePutResult Saved = std::unexpected(CanceledError());
@@ -232,11 +249,16 @@ namespace Durin::DerivedData::Private
 			catch (...) { Result = std::unexpected(FCacheError{ECacheError::StorageFailure, "Cache admission failed."}); }
 			if (Result) return;
 			const auto Status = Owner.IsCanceled() || Result.error().Code == ECacheError::Canceled ? EStatus::Canceled : EStatus::Error;
+			if (Status == EStatus::Error && !Operations.empty())
+			{
+				const auto& First = *Operations.front().GetReference();
+				LogCacheRequestError(First.PutRequest ? "write admission" : "read admission",
+					First.GetKey(), First.Name, Result.error().Diagnostic, Operations.size());
+			}
 			{
 				FRequestBarrier CallbackBarrier(Owner, ERequestBarrierFlags::Priority);
 				for (const auto& Op : Operations) {
-					if (Result.error().Code == ECacheError::Capacity)
-						ObserveCache(Op->PutRequest ? Op->PutRequest->Record.GetKey() : Op->GetRequest.Key, ECacheObservation::CapacityRejected);
+					ObserveCacheAdmissionFailure(Op->GetKey(), Result.error().Code);
 					try {
 						if (Op->GetCallback) Op->GetCallback(FCacheGetRequest{.Key = Op->GetRequest.Key, .Name = Op->Name, .UserData = Op->UserData}.MakeResponse(Status));
 						else Op->PutCallback({.Name = Op->Name, .Record = Op->PutRequest->Record, .Key = Op->PutRequest->Record.GetKey(), .UserData = Op->UserData, .Status = Status});
@@ -271,8 +293,8 @@ namespace Durin::DerivedData::Private
 		FRequestBarrier Submission(Owner);
 		if (Requests.size() > State->Capacity)
 		{
-			ObserveCache({}, ECacheObservation::CapacityRejected);
 			const auto Status = Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error;
+			ReportOversizedCacheBatch("chunk admission", Requests.front().Key, Requests.front().Name, Requests.size(), Status);
 			std::vector<FCacheGetChunkResponse> Responses;
 			Responses.reserve(Requests.size());
 			for (const auto& Request : Requests) Responses.push_back(Request.MakeResponse(Status));
@@ -320,9 +342,9 @@ namespace Durin::DerivedData::Private
 		require(static_cast<bool>(Completion));
 		FRequestBarrier Submission(Owner);
 		if (Requests.size() > State->Capacity) {
-			ObserveCache({}, ECacheObservation::CapacityRejected);
 			std::vector<FCacheGetResponse> Responses; Responses.reserve(Requests.size());
 			const auto Status = Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error;
+			ReportOversizedCacheBatch("read admission", Requests.front().Key, Requests.front().Name, Requests.size(), Status);
 			for (const auto& Request : Requests) Responses.push_back(Request.MakeResponse(Status));
 			{
 				FRequestBarrier CallbackBarrier(Owner, ERequestBarrierFlags::Priority);
@@ -350,9 +372,9 @@ namespace Durin::DerivedData::Private
 		require(static_cast<bool>(Completion));
 		FRequestBarrier Submission(Owner);
 		if (Requests.size() > State->Capacity) {
-			ObserveCache({}, ECacheObservation::CapacityRejected);
 			std::vector<FCachePutResponse> Responses; Responses.reserve(Requests.size());
 			const auto Status = Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error;
+			ReportOversizedCacheBatch("write admission", Requests.front().Record.GetKey(), Requests.front().Name, Requests.size(), Status);
 			for (const auto& Request : Requests) Responses.push_back(Request.MakeResponse(Status));
 			{
 				FRequestBarrier CallbackBarrier(Owner, ERequestBarrierFlags::Priority);

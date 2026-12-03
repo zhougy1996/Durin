@@ -322,6 +322,7 @@ TEST(FBuildContinuationTests, SchemaMismatchRejectsPositiveAndNegativeHits)
 		FRequestOwner RequestOwner;
 		Session->Build(Definition(), {}, BuildLocal ? EBuildPolicy::Default : EBuildPolicy::Cache, RequestOwner, [&](auto Completion) {
 			++Calls;
+			EXPECT_TRUE(HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQuery));
 			EXPECT_FALSE(HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit));
 			EXPECT_EQ(Completion.Status, BuildLocal ? EStatus::Ok : EStatus::Error);
 			EXPECT_EQ(HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::BuildLocal), BuildLocal);
@@ -1110,6 +1111,9 @@ TEST(FBuildContinuationTests, CancellationWhileStoreQueuedDiscardsLocalResultOnc
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture")); FRequestOwner Owner; uint32 Calls = 0;
 	Session->Build(Definition(), {}, EBuildPolicy::Build | EBuildPolicy::CacheStore, Owner, [&](auto Completion) {
 		++Calls; EXPECT_EQ(Completion.Status, EStatus::Canceled); EXPECT_TRUE(Completion.Output.IsValid());
+		EXPECT_TRUE(Completion.Output.GetValues().empty());
+		EXPECT_TRUE(HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheStore));
+		EXPECT_FALSE(HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheStoreHit));
 	});
 	EXPECT_EQ(Function->Builds, 1u); EXPECT_EQ(Calls, 0u); ASSERT_EQ(IO->Work.size(), 1u);
 	Owner.Cancel();
@@ -1224,7 +1228,7 @@ TEST(FRequestOwnerTests, PublicLaunchStillInvokesBodyForCanceledOwnerAndStoppedS
 	EXPECT_EQ(Calls, 2u);
 }
 
-TEST(FBuildContinuationTests, PublicCacheStatusControlsFallbackAndPreservesLocalOutputOnStoreError)
+TEST(FBuildContinuationTests, CacheStoreStatusRecordsOutcomeAndPreservesLocalOutput)
 {
 	class FStatusCache final : public ICache
 	{
@@ -1243,9 +1247,14 @@ TEST(FBuildContinuationTests, PublicCacheStatusControlsFallbackAndPreservesLocal
 		auto Service = CreateBuild({.Cache = Cache}); auto Function = std::make_shared<FFunction>(); ASSERT_TRUE(Service->Register(Function));
 		auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture")); FRequestOwner Owner; uint32 Calls = 0;
 		Session->Build(Definition(), {}, {}, Owner, [&](auto Result) {
-			const bool Canceled = GetStatus == EStatus::Canceled || PutStatus == EStatus::Canceled;
-			EXPECT_EQ(Result.Status, Canceled ? EStatus::Canceled : EStatus::Ok);
-			EXPECT_TRUE(Result.Output.IsValid()); ++Calls;
+			const bool BuiltLocally = GetStatus != EStatus::Canceled;
+			EXPECT_EQ(Result.Status, BuiltLocally ? EStatus::Ok : EStatus::Canceled);
+			EXPECT_TRUE(Result.Output.IsValid());
+			EXPECT_EQ(Result.Output.GetValues().size(), BuiltLocally ? 1u : 0u);
+			EXPECT_TRUE(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQuery));
+			EXPECT_EQ(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheStore), BuiltLocally);
+			EXPECT_EQ(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheStoreHit), BuiltLocally && PutStatus == EStatus::Ok);
+			++Calls;
 		});
 		Owner.Wait(); EXPECT_EQ(Calls, 1u);
 		EXPECT_EQ(Function->Builds, GetStatus == EStatus::Canceled ? 0u : 1u);

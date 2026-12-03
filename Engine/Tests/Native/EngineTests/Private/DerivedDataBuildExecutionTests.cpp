@@ -27,10 +27,22 @@ namespace
 	struct FFunction final : IBuildFunction
 	{
 		mutable uint32 Builds = 0; bool Fail = false, Throw = false, Log = false, ExecutionFail = false, ObserveFailure = false;
+		const FBuildInput* ExpectedInput = nullptr;
 		auto GetName() const -> std::string_view override { return "Execution.Fixture"; }
 		auto GetVersion() const -> uint32 override { return 1; }
 		auto Configure(FBuildConfigContext& C) const -> void override { C.SetConstantsSchema(1); C.SetOutput("Fixture.Output", 1); C.SetCacheBucket(FCacheBucket::FromString("Execution")); }
-		auto Build(FBuildContext& C) const -> void override { ++Builds; if (ExecutionFail) { if (ObserveFailure) { FCbWriter W; W.AddUInt64(17, "Code"); C.AddObservation(FValueId::FromName("Failure"), W.SaveObject().value()); C.AddValue(FValueId::FromName("Partial"), FSharedByteBuffer::Take(FByteBuffer(8))); } return C.FailExecution("temporary resource failure"); } if (Throw) throw std::runtime_error("fixture exception"); if (Fail) return C.AddError("deterministic failure"), void(); const auto* I = C.FindInput("Source"); if (!I) return C.AddError("missing input"), void(); C.AddValue(FValueId::FromName("Data"), I->Values[0].Data); if (Log) C.AddLog("Fixture", EBuildLogSeverity::Warning, "transient warning"); }
+		auto Build(FBuildContext& C) const -> void override
+		{
+			++Builds;
+			if (ExecutionFail) { if (ObserveFailure) { FCbWriter W; W.AddUInt64(17, "Code"); C.AddObservation(FValueId::FromName("Failure"), W.SaveObject().value()); C.AddValue(FValueId::FromName("Partial"), FSharedByteBuffer::Take(FByteBuffer(8))); } return C.FailExecution("temporary resource failure"); }
+			if (Throw) throw std::runtime_error("fixture exception");
+			if (Fail) return C.AddError("deterministic failure"), void();
+			const auto* Input = C.FindInput("Source");
+			if (ExpectedInput) EXPECT_EQ(Input, ExpectedInput);
+			if (!Input) return C.AddError("missing input"), void();
+			C.AddValue(FValueId::FromName("Data"), Input->Values[0].Data);
+			if (Log) C.AddLog("Fixture", EBuildLogSeverity::Warning, "transient warning");
+		}
 	};
 	struct FMemoryCache final : ICacheBackend
 	{
@@ -88,6 +100,9 @@ TEST(FBuildExecutionTests, ColdBuildPersistsAndWarmHitAvoidsResolve)
 {
 	FHarness H; auto Cold = H.Run(); ASSERT_EQ(Cold.Status, EStatus::Ok); EXPECT_EQ(H.Function->Builds, 1u); EXPECT_EQ(H.Resolver->Resolves, 1u); EXPECT_EQ(H.Cache->Puts, 1u); EXPECT_EQ(H.Resolver->Describes, 1u);
 	auto Warm = H.Run(); ASSERT_EQ(Warm.Status, EStatus::Ok); EXPECT_TRUE(HasBuildExecutionFlag(Warm.BuildStatus, EBuildExecutionFlags::CacheQueryHit)); EXPECT_EQ(H.Function->Builds, 1u); EXPECT_EQ(H.Resolver->Resolves, 1u); EXPECT_EQ(H.Resolver->Describes, 2u);
+	EXPECT_TRUE(HasBuildExecutionFlag(Cold.BuildStatus, EBuildExecutionFlags::CacheQuery));
+	EXPECT_FALSE(HasBuildExecutionFlag(Cold.BuildStatus, EBuildExecutionFlags::CacheQueryHit));
+	EXPECT_TRUE(HasBuildExecutionFlag(Warm.BuildStatus, EBuildExecutionFlags::CacheQuery));
 	ASSERT_TRUE(Cold.Output.IsValid()); ASSERT_TRUE(Warm.Output.IsValid());
 	ASSERT_EQ(Cold.Output.GetValues().size(), 1u); ASSERT_EQ(Warm.Output.GetValues().size(), 1u);
 	EXPECT_EQ(Cold.Output.GetValues()[0].Value.GetRawHash(), Warm.Output.GetValues()[0].Value.GetRawHash());
@@ -150,7 +165,10 @@ TEST(FBuildExecutionTests, UniformPoliciesControlQueryBuildAndStoreIndependently
 	EXPECT_EQ(Run(EBuildPolicy::Cache).Status, EStatus::Error);
 	EXPECT_EQ(H.Function->Builds, 0u);
 	EXPECT_EQ(H.Cache->Gets, 1u);
-	EXPECT_EQ(Run(EBuildPolicy::Build).Status, EStatus::Ok);
+	const auto BuildOnly = Run(EBuildPolicy::Build);
+	EXPECT_EQ(BuildOnly.Status, EStatus::Ok);
+	EXPECT_FALSE(HasBuildExecutionFlag(BuildOnly.BuildStatus, EBuildExecutionFlags::CacheQuery));
+	EXPECT_FALSE(HasBuildExecutionFlag(BuildOnly.BuildStatus, EBuildExecutionFlags::CacheQueryHit));
 	EXPECT_EQ(H.Cache->Gets, 1u);
 	EXPECT_EQ(H.Cache->Puts, 0u);
 	EXPECT_EQ(Run(EBuildPolicy::Build | EBuildPolicy::CacheStore).Status, EStatus::Ok);
@@ -243,19 +261,28 @@ TEST(FBuildExecutionTests, RequestDescriptionFailureCompletesWithoutProducerOrCa
 	EXPECT_EQ(H.Cache->Gets, 0u);
 }
 
-TEST(FBuildExecutionTests, CapturedInputsCanUseSessionResolver)
+TEST(FBuildExecutionTests, CapturedInputsAreOrderedAndBorrowedWithSessionResolver)
 {
 	FHarness H;
-	auto D = Definition();
-	FBuildInputsBuilder Builder; Builder.AddInput({.Identity = Ref(), .Values = {{"Data", FSharedByteBuffer::Take(FByteBuffer(32, std::byte{3}))}}}); auto Inputs = std::move(Builder).Build();
+	FBuildInputsBuilder Builder;
+	Builder.AddInput({.Identity = Ref(), .Values = {{"Zebra", {}}, {"Data", FSharedByteBuffer::Take(FByteBuffer(32, std::byte{3}))}}});
+	const auto Inputs = std::move(Builder).Build();
+	const auto& Input = Inputs.GetInputs().front();
+	ASSERT_EQ(Input.Values.front().Name, "Data");
+	H.Function->ExpectedInput = &Input;
 	FRequestOwner Owner;
 
 	uint32 Calls = 0;
-	H.Service->CreateSession("Fixture", H.Resolver).Build(std::move(D), std::move(Inputs), {}, Owner, [&](auto Result) { EXPECT_EQ(Result.Status, EStatus::Ok); ++Calls; });
-
-
+	H.Service->CreateSession("Fixture", H.Resolver).Build(Definition(), Inputs, {}, Owner, [&](auto Result) {
+		EXPECT_EQ(Result.Status, EStatus::Ok);
+		ASSERT_EQ(Result.Output.GetValues().size(), 1u);
+		EXPECT_EQ(Result.Output.GetValues().front().Value.GetRawSize(), 32u);
+		++Calls;
+	});
+	Owner.Wait();
 	EXPECT_EQ(Calls, 1u);
-	EXPECT_TRUE(Owner.Poll());
+	EXPECT_EQ(H.Resolver->Describes, 0u);
+	EXPECT_EQ(H.Resolver->Resolves, 0u);
 }
 
 TEST(FBuildExecutionTests, ConfiguredResolverIsReleasedAfterOwnerCompletes)

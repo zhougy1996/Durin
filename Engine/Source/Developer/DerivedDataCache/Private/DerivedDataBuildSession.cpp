@@ -37,6 +37,7 @@ namespace Durin::DerivedData
 			FBuildInputs Inputs;
 			FBuildPolicy Policy;
 			FCacheKey CacheKey; // Completion identity survives retiring action metadata.
+			bool CacheQuerySubmitted = false; // Protected by Mutex.
 			std::optional<FBuildCompleteParams> LocalCompletion;
 			FBuildCompletionCallback Callback;
 			auto Finish(FBuildCompleteParams Completion) -> void
@@ -48,6 +49,7 @@ namespace Durin::DerivedData
 					FBuildInputs RetiredInputs;
 					std::optional<FBuildCompleteParams> RetiredCompletion;
 					{ std::lock_guard Lock(Mutex); if (!Callback) return;
+						if (CacheQuerySubmitted) Completion.BuildStatus |= EBuildExecutionFlags::CacheQuery;
 						if (Group.IsCanceled() || Completion.Status == EStatus::Canceled) Completion = FBuildCompleteParams::Canceled(Completion.CacheKey, Completion.BuildStatus, std::move(Completion.Output));
 						Notify = std::exchange(Callback, {});
 						RetiredDefinition = std::exchange(Definition, {});
@@ -101,6 +103,7 @@ namespace Durin::DerivedData
 				}
 				if (!Policy.Has(EBuildPolicy::CacheQuery)) { ResolveData(); return; }
 				const std::array Requests{FCacheGetRequest{.Key = Action->GetKey(), .Name = Action->GetFunction().Name}};
+				{ std::lock_guard Lock(Mutex); CacheQuerySubmitted = true; }
 				Session->Cache->Get(Requests, Group, [Self = shared_from_this()](FCacheGetResponse Response) {
 					try { Self->ReceiveCache(std::move(Response)); } catch (...) { Self->Fail("Cache response failed."); }
 				});
@@ -129,8 +132,8 @@ namespace Durin::DerivedData
 				Session->Resolver->ResolveInputData(*Action, Group, [Self = shared_from_this()](FBuildInputDataResolvedParams&& Params) {
 					try {
 						if (Params.Status != EStatus::Ok) { Self->Fail("Build input data resolution failed.", Params.Status); return; }
-						FBuildInputsBuilder Builder; for (auto& Input : Params.Inputs) Builder.AddInput(std::move(Input));
-						{ std::lock_guard Lock(Self->Mutex); if (!Self->Callback) return; Self->Inputs = std::move(Builder).Build(); }
+						auto Resolved = FBuildInputs::FromInputs(std::move(Params.Inputs));
+						{ std::lock_guard Lock(Self->Mutex); if (!Self->Callback) return; Self->Inputs = std::move(Resolved); }
 						Self->ScheduleLocal();
 					} catch (...) { Self->Fail("Build input data completion failed."); }
 				});
@@ -148,14 +151,14 @@ namespace Durin::DerivedData
 				{ std::lock_guard Lock(Mutex); if (!Callback) return; Resolved = std::exchange(Inputs, {}); LocalAction = std::exchange(Action, {}); }
 				const auto Key = CacheKey;
 				try {
-					const auto View = Resolved.GetInputs(); std::vector<FBuildInput> Values(View.begin(), View.end()); Resolved = {};
-					auto Completion = ExecuteBuildLocal(*LocalAction, Session->Registry, std::move(Values), Policy, Session->Limits, Group);
+					auto Completion = ExecuteBuildLocal(*LocalAction, Session->Registry, std::move(Resolved), Policy, Session->Limits, Group);
 					if (Completion.Status != EStatus::Ok || !Policy.Has(EBuildPolicy::CacheStoreOnBuild) || Completion.Output.HasLogs()) { LocalAction.reset(); Finish(std::move(Completion)); return; }
 					auto Record = MakeBuildCacheRecord(Completion.CacheKey, Completion.Output, Session->Limits.Output);
 					if (!Record) { LocalAction.reset(); Finish(std::move(Completion)); return; }
 					const std::string Name(LocalAction->GetFunction().Name); LocalAction.reset();
-					{ std::lock_guard Lock(Mutex); if (!Callback) return; LocalCompletion = std::move(Completion); Definition.reset(); }
 					const std::array Requests{FCachePutRequest{.Record = std::move(*Record), .Policy = ECachePolicy::Store, .Name = Name}};
+					Completion.BuildStatus |= EBuildExecutionFlags::CacheStore;
+					{ std::lock_guard Lock(Mutex); if (!Callback) return; LocalCompletion = std::move(Completion); Definition.reset(); }
 					Session->Cache->Put(Requests, Group, [Self = shared_from_this()](FCachePutResponse Response) { Self->FinishStore(Response.Status); });
 				} catch (...) { Finish(FBuildCompleteParams::Error(Key, EBuildExecutionFlags::None, "Local build execution failed.")); }
 			}
@@ -163,7 +166,7 @@ namespace Durin::DerivedData
 			{
 				std::optional<FBuildCompleteParams> Completion;
 				{ std::lock_guard Lock(Mutex); if (!Callback || !LocalCompletion) return; Completion = std::exchange(LocalCompletion, {}); }
-				if (Status == EStatus::Canceled) Completion->Status = EStatus::Canceled;
+				if (Status == EStatus::Ok) Completion->BuildStatus |= EBuildExecutionFlags::CacheStoreHit;
 				Finish(std::move(*Completion));
 			}
 		};
@@ -250,7 +253,7 @@ namespace Durin::DerivedData
 		try {
 			Request->Session = Owner;
 			auto Fail = [&](std::string Diagnostic) { Request->Finish(FBuildCompleteParams::Error({}, EBuildExecutionFlags::None, std::move(Diagnostic))); };
-			if ((Policy.GetCombinedPolicy() & ~EBuildPolicy::Default) != EBuildPolicy::None) { Fail("Unsupported build policy flags."); return; }
+			if ((Policy.GetFlags() & ~EBuildPolicy::Default) != EBuildPolicy::None) { Fail("Unsupported build policy flags."); return; }
 			if (RequestOwner.IsCanceled()) { Request->Finish(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
 			auto Scheduler = Owner->Scheduler;
 			const auto& Data = *Request;

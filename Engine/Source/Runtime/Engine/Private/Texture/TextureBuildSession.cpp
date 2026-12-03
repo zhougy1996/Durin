@@ -10,10 +10,16 @@ namespace Durin::TexturePrivate
 {
 	namespace
 	{
+		// Admit a maximum-sized product with headroom for metadata and retained backing capacity.
+		constexpr DerivedData::FCacheDispatchLimits TextureCacheDispatchLimits{
+			.MaximumRetainedBytes = MaximumTexturePayloadBytes + DerivedData::FCacheDispatchLimits{}.MaximumRetainedBytes,
+		};
+
 		AssetPrivate::FResourceBuildSessions Sessions([] {
 			DerivedData::FBuildServiceOptions Options;
 			Options.BuildLimits.Input.MaximumTotalBytes = MaximumTextureSourceBytes + 16;
 			Options.BuildLimits.Output.MaximumTotalBytes = MaximumTexturePayloadBytes;
+			Options.CacheDispatchLimits = TextureCacheDispatchLimits;
 			return DerivedData::CreateBuildWithRegisteredFunctions(std::move(Options));
 		});
 	}
@@ -23,7 +29,10 @@ namespace Durin::TexturePrivate
 		std::shared_ptr<DerivedData::IBuild> Service;
 		if (Cache)
 		{
-			Service = DerivedData::Private::CreateBuildForBackend({.Cache = std::move(Cache)});
+			Service = DerivedData::Private::CreateBuildForBackend({
+				.Cache = std::move(Cache),
+				.CacheDispatchLimits = TextureCacheDispatchLimits,
+			});
 			require(Service->Register(MakeTexture2DBuildFunction()).has_value());
 			require(Service->Register(MakeTextureCubeBuildFunction()).has_value());
 			require(Service->Register(MakeVolumeTextureBuildFunction()).has_value());

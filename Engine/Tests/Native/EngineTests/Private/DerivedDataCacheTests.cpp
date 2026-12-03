@@ -1596,6 +1596,32 @@ TEST(FCacheDiagnosticsTests, BoundsBucketsAndObservesAdmissionWithoutChangingRes
 	EXPECT_GT(Stats.Total.QueueNanoseconds, 0u); Owner.Wait();
 }
 
+TEST(FCacheDiagnosticsTests, OversizedPublicBatchesCountOnceAndRetainTerminalResponses)
+{
+	Durin::DerivedData::Private::ResetCacheDiagnosticsForTests();
+	auto Backend = std::make_shared<FAsyncFixtureCache>();
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, {}, {.Capacity = 1});
+	const auto Key = MakeKey(FCacheBucket::FromString("OversizedBatch"), 'a');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
+	const auto Id = Record.GetValues().front().Id;
+	const std::array Reads{FCacheGetRequest{.Key = Key, .Name = "First read"}, FCacheGetRequest{.Key = Key}};
+	const std::array Writes{FCachePutRequest{.Record = Record, .Name = "First write"}, FCachePutRequest{.Record = Record}};
+	const std::array Chunks{FCacheGetChunkRequest{.Name = "First chunk", .Key = Key, .Id = Id}, FCacheGetChunkRequest{.Key = Key, .Id = Id}};
+	FRequestOwner Owner;
+	uint32 Calls = 0;
+	const auto OnRejected = [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; };
+	Cache->Get(Reads, Owner, OnRejected);
+	Cache->Put(Writes, Owner, OnRejected);
+	Cache->GetChunks(Chunks, Owner, OnRejected);
+	Owner.Wait();
+	EXPECT_EQ(Calls, 6u);
+	EXPECT_EQ(Backend->Gets, 0u);
+	EXPECT_EQ(Backend->Puts, 0u);
+	const auto Stats = GetCacheDiagnostics();
+	EXPECT_EQ(Stats.Total.CapacityRejections, 3u);
+	EXPECT_EQ(Stats.Total.AsyncStarts, 0u);
+}
+
 TEST(FCacheStorageTests, RecordTransactionsKeepTheirLeasedRootAcrossAllFiles)
 {
 	FScopedCacheDirectory First("TransactionRootFirst");

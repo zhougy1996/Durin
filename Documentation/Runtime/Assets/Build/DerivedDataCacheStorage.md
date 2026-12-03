@@ -193,9 +193,12 @@ cancellation, invalid/over-budget requests, Put/store failures, physical read/wr
 bytes, decoded and encoding-input bytes, encoding/reuse counts, and summed Get/Put
 nanoseconds. Build continuations separately count rejected schemas/records and
 fallback attempts when local production is allowed. Async dispatch counts starts,
-summed admission-to-start queue nanoseconds, and capacity rejection. Oversized
-batches count one rejection without iterating unbounded caller input. Injected test
-backends own their physical I/O metrics; dispatch/fallback observations still apply.
+summed admission-to-start queue nanoseconds, and admission failures by error
+category. Oversized batches count one rejection without a per-item diagnostic.
+Async failures log the operation, key, request name, and reason. An admission
+failure logs once per rejected batch, using the first request for context.
+Canceled responses do not produce warnings. Injected test backends own their
+physical I/O metrics; dispatch and fallback observations still apply.
 
 The table retains at most 64 bucket names (each already bounded by bucket validation)
 and one overflow aggregate. Snapshots copy bounded values; there are no per-key

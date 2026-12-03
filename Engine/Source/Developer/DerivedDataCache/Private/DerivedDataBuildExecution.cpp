@@ -41,7 +41,7 @@ namespace Durin::DerivedData::Private
 	}
 
 	auto ExecuteBuildLocal(const FBuildAction& Action, const FBuildRegistrySnapshot& Registry,
-		std::vector<FBuildInput> ResolvedInputs, const FBuildPolicy& Policy, const FBuildRequestLimits& Limits, IRequestOwner& Owner) -> FBuildCompleteParams
+		FBuildInputs ResolvedInputs, const FBuildPolicy& Policy, const FBuildRequestLimits& Limits, IRequestOwner& Owner) -> FBuildCompleteParams
 	{
 		const auto CacheKey = Action.GetKey();
 		EBuildExecutionFlags ExecutionFlags = EBuildExecutionFlags::None;
@@ -58,20 +58,32 @@ namespace Durin::DerivedData::Private
 			const auto Entry = Registry.Find(Action.GetFunction().Name);
 			if (!Entry) return Failed("Build function is not registered.");
 			if (!Policy.Has(EBuildPolicy::BuildLocal)) return Failed("No usable cache value is available and local build is disabled.");
-			auto* Inputs = &ResolvedInputs;
-			if (Inputs->size() != Action.GetInputs().size()) return Failed("Resolved input count mismatch.");
-			std::ranges::sort(*Inputs, {}, [](const FBuildInput& I) -> const std::string& { return I.Identity.Name; }); uint64 Total = 0;
-			for (size_t Index = 0; Index < Inputs->size(); ++Index)
+			const auto Inputs = ResolvedInputs.GetInputs();
+			const auto Identities = Action.GetInputs();
+			if (Inputs.size() != Identities.size()) return Failed("Resolved input count mismatch.");
+			uint64 Total = 0;
+			for (size_t Index = 0; Index < Inputs.size(); ++Index)
 			{
-				auto& Input = (*Inputs)[Index]; if (Input.Identity != Action.GetInputs()[Index]) return Failed("Resolved input identity mismatch."); std::ranges::sort(Input.Values, {}, &FBuildInputValue::Name); std::string_view Previous;
+				const auto& Input = Inputs[Index];
+				if (Input.Identity != Identities[Index]) return Failed("Resolved input identity mismatch.");
 				if (Input.Values.size() > std::min<uint32>(Limits.Input.MaximumValues, FBuildInput::MaximumValues)
 					|| Input.Metadata.GetSize() > Limits.Input.MaximumMetadataBytes
 					|| Input.Metadata.GetSize() > Limits.Input.MaximumTotalBytes - Total) return Failed("Resolved input table or metadata budget exceeded.");
 				Total += Input.Metadata.GetSize();
-				for (const auto& Value : Input.Values) { if (!Private::IsBuildValueIdentifier(Value.Name) || (!Previous.empty() && Previous >= Value.Name)) return Failed("Resolved input has invalid or duplicate value names."); Previous = Value.Name; if (Value.Data.GetSize() > Limits.Input.MaximumTotalBytes - Total) return Failed("Resolved input byte budget exceeded."); Total += Value.Data.GetSize(); }
+				std::string_view Previous;
+				for (const auto& Value : Input.Values)
+				{
+					if (!Private::IsBuildValueIdentifier(Value.Name) || (!Previous.empty() && Previous >= Value.Name))
+						return Failed("Resolved input has invalid or duplicate value names.");
+					Previous = Value.Name;
+					if (Value.Data.GetSize() > Limits.Input.MaximumTotalBytes - Total) return Failed("Resolved input byte budget exceeded.");
+					Total += Value.Data.GetSize();
+				}
 			}
 			ExecutionFlags |= EBuildExecutionFlags::BuildLocal;
-			FBuildOutputBuilder Builder = FBuildExecutionAccess::MakeOutputBuilder(Entry->Descriptor.OutputType, Entry->Descriptor.OutputSchema, Limits.Output); auto Context = FBuildExecutionAccess::MakeContext(Action, *Inputs, Builder, Owner); Entry->Function->Build(Context);
+			FBuildOutputBuilder Builder = FBuildExecutionAccess::MakeOutputBuilder(Entry->Descriptor.OutputType, Entry->Descriptor.OutputSchema, Limits.Output);
+			auto Context = FBuildExecutionAccess::MakeContext(Action, Inputs, Builder, Owner);
+			Entry->Function->Build(Context);
 			if (Owner.IsCanceled()) {
 				auto Output = std::move(Builder).Build();
 				return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags, Output ? std::move(*Output) : FBuildOutput{});
@@ -85,7 +97,8 @@ namespace Durin::DerivedData::Private
 				auto Output = std::move(Diagnostics).Build();
 				return Output ? Failed(*Failure, std::move(*Output)) : Failed(*Failure);
 			}
-			Inputs->clear(); auto Output = std::move(Builder).Build(); if (!Output) return Failed(Output.error());
+			ResolvedInputs = {};
+			auto Output = std::move(Builder).Build(); if (!Output) return Failed(Output.error());
 			if (Owner.IsCanceled()) return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags, std::move(*Output));
 			const auto Status = Output->HasError() ? EStatus::Error : EStatus::Ok;
 			return {CacheKey, std::move(*Output), ExecutionFlags, Status};

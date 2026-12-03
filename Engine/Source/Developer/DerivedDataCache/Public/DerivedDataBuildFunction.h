@@ -34,10 +34,11 @@ namespace Durin::DerivedData
 	{
 	public:
 		FBuildInputs() = default;
+		// Takes ownership and orders inputs and their values by name.
+		DERIVEDDATACACHE_API static auto FromInputs(std::vector<FBuildInput> Inputs) -> FBuildInputs;
 		auto IsValid() const -> bool { return Values != nullptr; }
 		auto GetInputs() const -> std::span<const FBuildInput> { return Values ? std::span<const FBuildInput>(*Values) : std::span<const FBuildInput>{}; }
 	private:
-		friend class FBuildInputsBuilder;
 		std::shared_ptr<const std::vector<FBuildInput>> Values;
 	};
 	class FBuildInputsBuilder
@@ -46,8 +47,7 @@ namespace Durin::DerivedData
 		auto AddInput(FBuildInput Input) -> void { Values.push_back(std::move(Input)); }
 		auto Build() && -> FBuildInputs
 		{
-			std::ranges::sort(Values, {}, [](const FBuildInput& Input) -> const std::string& { return Input.Identity.Name; });
-			FBuildInputs Result; Result.Values = std::make_shared<const std::vector<FBuildInput>>(std::move(Values)); return Result;
+			return FBuildInputs::FromInputs(std::move(Values));
 		}
 	private:
 		std::vector<FBuildInput> Values;

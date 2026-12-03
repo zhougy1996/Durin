@@ -4,6 +4,15 @@
 
 namespace Durin::DerivedData
 {
+	auto FBuildInputs::FromInputs(std::vector<FBuildInput> Inputs) -> FBuildInputs
+	{
+		std::ranges::sort(Inputs, {}, [](const FBuildInput& Input) -> const std::string& { return Input.Identity.Name; });
+		for (auto& Input : Inputs) std::ranges::sort(Input.Values, {}, &FBuildInputValue::Name);
+		FBuildInputs Result;
+		Result.Values = std::make_shared<const std::vector<FBuildInput>>(std::move(Inputs));
+		return Result;
+	}
+
 	auto Private::FBuildExecutionAccess::Configure(const IBuildFunction& Function) -> FBuildFunctionDescriptor
 	{
 		FBuildConfigContext Context; Context.Descriptor.Name = std::string(Function.GetName()); Context.Descriptor.Version = Function.GetVersion(); Function.Configure(Context); return std::move(Context.Descriptor);

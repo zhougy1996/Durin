@@ -52,12 +52,11 @@ source references. It contains neither live objects nor a cache key.
 `FBuildAction` binds the registered descriptor and resolved semantic input
 identities. Its canonical schema-2 bytes determine the XXH3-128 cache key.
 
-Definitions, actions, captured inputs, and outputs are created by move-only
-builders. `IBuild` exposes all four factories; direct vector-based construction
-is private. Builders own and bound their tables, reject duplicate or invalid
-names/IDs, canonicalize ordering at freeze, and publish immutable values only
-after successful validation. Constants retain typed bool, uint64, float, string,
-and XXH3-128 overloads.
+Callers construct definition, action, input, and output builders directly.
+`FBuildInputs::FromInputs` also accepts an owned table of materialized inputs.
+`IBuild` provides function registration and session creation. Definition, action,
+and output builders validate and canonicalize their tables when freezing them.
+Constants retain typed bool, uint64, float, string, and XXH3-128 overloads.
 
 The descriptor records function/version, constants schema, output type/schema,
 and bucket. Engine resource families use stable, flat bucket names: `Texture2D`,
@@ -97,9 +96,10 @@ asset or import file for captured state. Engine and ShaderBuild create captured
 resolver sessions while reusing the persistent service, scheduler and cache.
 Explicit materialized `FBuildInputs` may be supplied alongside a session resolver.
 
-Before producer invocation, DDC sorts input/value tables, rejects invalid or
+Creating immutable `FBuildInputs` orders the inputs and their value tables by name.
+Before producer invocation, DDC checks that read-only table for invalid or
 duplicate identifiers, verifies exact identities, and enforces metadata, value,
-byte, and working-set bounds. `FBuildContext` borrows the action and materialized
+and byte limits. `FBuildContext` borrows the action and materialized
 inputs and exposes cooperative cancellation. Asset compilation owners retain
 memory estimation, admission and reservations; producer context has no request
 working-set budget. Cache requests retain independent byte and codec limits.
@@ -201,8 +201,9 @@ Only the Build layer interprets these fields; cache storage validates generic
 record/attachment integrity. Partial cache queries may inspect the private build
 metadata view without claiming their unresolved values form a complete output.
 The adapter submits the resulting record to the cache. The cache encodes, compresses, and stores it. Record or
-cache-store failure cannot discard an already validated local output; completion
-remains successful and DDC logs the store failure. Fresh invalid producer output
+cache-store failure preserves successful completion with the validated local output.
+This also applies to a canceled store response while the request owner remains
+active. DDC logs store failures. Fresh invalid producer output
 and outputs containing errors or transient logs never reach persistence.
 
 The [cache storage contract](DerivedDataCacheStorage.md) owns the canonical CB
@@ -238,9 +239,10 @@ owner cancellation preserves existing messages, logs, observations and schema wh
 removing product values and metadata. Cancellation does not synthesize an error log;
 `Status` expresses cancellation independently of any existing producer errors.
 An already diagnostic-only canceled output is reused without rebuilding it.
-`BuildStatus` contains two `EBuildExecutionFlags` facts: cache hit and local build. These flags record the
-execution path; `EStatus` independently records success, failure or cancellation. Its fields contain no query/store bookkeeping,
-execution report, cache error, metric, timing, or internal phase identifier.
+`BuildStatus` records a submitted cache query (`CacheQuery`), a validated cache
+hit (`CacheQueryHit`), local execution, a submitted cache store (`CacheStore`),
+and a successful store response (`CacheStoreHit`).
+`EStatus` independently records overall success, failure, or cancellation.
 Optional observations live only in the returned cold output.
 
 Deterministic producer errors are bounded output messages. Non-deterministic
@@ -409,8 +411,8 @@ cannot discard it. Build has one completion boundary: a cache hit completes afte
 validation; a local build completes after its cache-store response, or immediately
 when no store is required. Store admission, encoding, dispatch, and backend
 failures preserve a successful local output. Error outputs complete without
-submitting Put. Cancellation observed before completion returns Canceled without
-output, including while persistence is queued or running. A completed store can
+submitting Put. Owner cancellation before completion returns Canceled and
+discards products, including while persistence is queued or running. A completed store can
 remain useful in the cache even if its canceled request discards the result.
 There is no early-result notification or separate result-ready state.
 
@@ -578,7 +580,12 @@ validates its request profile.
 
 Texture2D, TextureCube, and VolumeTexture use one texture-owned session for import,
 detached build, Cook and platform-cache owner work (including authored PostLoad
-and editor rebuilds). Noncanonical Cube inputs normalize before submission on the dispatch worker.
+and editor rebuilds). Their shared cache dispatcher admits up to 2.5 GiB of
+retained request data. The 2 GiB product ceiling plus 512 MiB of headroom allows
+large products, including their cache metadata and backing capacity, to enter
+the queue when sufficient budget remains. Codec and backend working-set ceilings
+are independent of this admission budget.
+Noncanonical Cube inputs normalize before submission on the dispatch worker.
 Completion supplies the cache
 key and hit fact. Recipe timing stays inside producer-local qualification paths;
 it is not part of DDC output or Engine request diagnostics. Their
