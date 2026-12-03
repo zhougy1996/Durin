@@ -1,4 +1,5 @@
 #include "Asset/RegistryOperations.h"
+#include "Engine/LevelPackageResolution.h"
 #include "EditorSupportDelegates.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -69,32 +70,7 @@ namespace Durin
 		if (!Resolution.FinalPackageData)
 			return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "The resolved default-level package has no registry metadata."});
 
-		FSoftObjectPath LevelPath;
-		uint32 LevelCount = 0;
-		for (const FAssetData& Asset :
-			Resolution.FinalPackageData->TopLevelAssets)
-		{
-			DClass* AssetClass = FindClassByQualifiedName(
-				FName(Asset.AssetClassName));
-			if (!AssetClass)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format("The default-level package '{}' contains the unknown top-level class '{}'.",
-						Resolution.FinalPath.ToString(), Asset.AssetClassName)});
-			if (!AssetClass->IsChildOf(DWorld::StaticClass())) continue;
-			++LevelCount;
-			if (!FSoftObjectPath::TryCreate(
-					Asset.AssetPath, std::span<const std::string>{}, LevelPath))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "The default-level package contains an invalid map World object path."});
-		}
-
-		if (LevelCount == 0)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format("The package '{}' requires a top-level World asset.",
-					Resolution.FinalPath.ToString())});
-		if (LevelCount > 1)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPackageType, std::format("The package '{}' contains multiple top-level World assets; a default-level package must contain exactly one.",
-					Resolution.FinalPath.ToString())});
-
-		OutLevelPath = std::move(LevelPath);
-		return {};
+		return Private::ResolveLevelWorld(Resolution.FinalPath, Resolution.FinalPackageData->TopLevelAssets, OutLevelPath);
 	}
 
 

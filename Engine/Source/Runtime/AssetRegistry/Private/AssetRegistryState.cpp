@@ -40,11 +40,10 @@ namespace Durin
 				Result.State = EAssetPathResolveState::Resolved;
 				return Result;
 			}
-			FSoftObjectPath ObjectPath;
-			if (!FSoftObjectPath::TryCreate(Data.TopLevelAssets.front().AssetPath,
-				std::span<const std::string>{}, ObjectPath)) return Result;
+			const auto& AssetPath = Data.TopLevelAssets.front().AssetPath;
+			if (!AssetPath.IsValid()) return Result;
 			const FObjectPathResolveResult Exact = ResolveAssetObjectPathInCatalog(
-				Assets, Fences, Revision, ObjectPath, Options);
+				Assets, Fences, Revision, FSoftObjectPath(AssetPath), Options);
 			Result.State = Exact.State;
 			Result.FinalPath = Exact.FinalPath.GetPackagePath();
 			Result.FinalPackageData = Exact.FinalPackageData;

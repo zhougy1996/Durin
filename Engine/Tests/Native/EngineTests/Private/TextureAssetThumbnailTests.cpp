@@ -60,8 +60,7 @@ protected:
 		AssetEditorSubsystem = Host->GetEditorSubsystem<Durin::DAssetEditorSubsystem>();
 		Durin::FPackagePath Path;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(Durin::Tests::FAssetThumbnailFixtureSet::ParentTexturePath, Path));
-		Durin::FSoftObjectPath ObjectPath;
-		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(MakeAssetPath(Path), std::span<const std::string>{}, ObjectPath));
+		const auto ObjectPath = Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path);
 		Args.AssetEditors = AssetEditorSubsystem;
 		Args.Assets = {{ObjectPath, Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()}};
 	}

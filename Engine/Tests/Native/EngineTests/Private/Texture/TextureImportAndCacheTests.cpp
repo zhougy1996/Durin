@@ -174,11 +174,9 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/Renamed", RenamedPath));
 	ASSERT_TRUE(RenameAssetForTest(AssetPath, RenamedPath));
 	Durin::FTopLevelAssetPath RenamedAssetPath;
-	Durin::FSoftObjectPath RenamedObjectPath;
 	ASSERT_TRUE(Durin::FTopLevelAssetPath::TryCreate(
 		RenamedPath, RenamedPath.GetPackageName(), RenamedAssetPath));
-	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(
-		RenamedAssetPath, std::span<const std::string>{}, RenamedObjectPath));
+	const Durin::FSoftObjectPath RenamedObjectPath(RenamedAssetPath);
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;
 		auto LoadedValue = Durin::LoadObject<Durin::DTexture2D>(RenamedObjectPath, nullptr, &LoadedValueError);

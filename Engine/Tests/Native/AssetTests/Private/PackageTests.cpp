@@ -223,12 +223,9 @@ namespace
 		std::string_view AssetName) -> Durin::FSoftObjectPath
 	{
 		Durin::FTopLevelAssetPath AssetPath;
-		Durin::FSoftObjectPath ObjectPath;
 		EXPECT_TRUE(Durin::FTopLevelAssetPath::TryCreate(
 			PackagePath, AssetName, AssetPath));
-		EXPECT_TRUE(Durin::FSoftObjectPath::TryCreate(
-			AssetPath, std::span<const std::string>{}, ObjectPath));
-		return ObjectPath;
+		return Durin::FSoftObjectPath(AssetPath);
 	}
 
 	static_assert(Durin::OrdinaryAssetPackageWriterVersion ==
@@ -2470,6 +2467,41 @@ TEST_F(FAsyncAssetLoadTests, BooleanAndDetailedSaveAgreeOnSuccessAndFailure)
 	EXPECT_TRUE(Rejected.Error->Is(AssetWriteErrors::InvalidData));
 	EXPECT_FALSE(IsPackageSaveCommitted(Rejected));
 	EXPECT_EQ(Rejected.Effect, ESavePackageEffect::None);
+}
+
+TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInvalidPath)
+{
+	using namespace Durin;
+	const auto PackagePath = SaveAsset("InvalidTopLevelLoad");
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath);
+	const FSoftObjectPath PackageIdentity(PackagePath);
+	for (const auto& InvalidPath : std::array{FTopLevelAssetPath{}, PackageIdentity.GetAssetPath()})
+	{
+		SCOPED_TRACE(InvalidPath.GetPackagePath().ToString());
+		FAssetLoadReport Report{
+			.RequestedPath = PackagePath, .FinalPath = PackagePath, .PackagePath = PackagePath,
+			.CatalogRevision = 123, .RedirectChain = {PackagePath}, .PackageFileReadCount = 1,
+			.RequestedObjectPath = ObjectPath, .ResolvedObjectPath = ObjectPath, .ObjectRedirectChain = {ObjectPath}};
+		std::optional<UnifiedError::FError> Error{std::in_place, AssetLoadErrors::NotFound, "Previous error"};
+		Error->PushContext("previous asset", ObjectPath.ToString());
+
+		EXPECT_EQ(LoadObject<DObject>(InvalidPath, &Report, &Error), nullptr);
+		ASSERT_TRUE(Error);
+		EXPECT_TRUE(Error->Is(AssetLoadErrors::InvalidPath));
+		EXPECT_EQ(Error->GetMessage(), "A top-level asset load requires a valid exact asset path.");
+		EXPECT_TRUE(Error->GetContexts().empty());
+		EXPECT_FALSE(Report.RequestedPath.IsValid());
+		EXPECT_FALSE(Report.FinalPath.IsValid());
+		EXPECT_FALSE(Report.PackagePath.IsValid());
+		EXPECT_EQ(Report.CatalogRevision, 0u);
+		EXPECT_TRUE(Report.RedirectChain.empty());
+		EXPECT_EQ(Report.PackageFileReadCount, 0u);
+		EXPECT_FALSE(Report.RequestedObjectPath.IsValid());
+		EXPECT_FALSE(Report.ResolvedObjectPath.IsValid());
+		EXPECT_TRUE(Report.ObjectRedirectChain.empty());
+		EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
+	}
 }
 
 TEST_F(FAsyncAssetLoadTests, PointerLoadsResetReportsAndExposeOptionalDiagnostics)
@@ -9772,11 +9804,9 @@ TEST(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAssets)
 	ASSERT_NE(LoadedPackage, nullptr);
 	ASSERT_EQ(LoadedPackage->GetTopLevelAssets().size(), 2u);
 	Durin::FTopLevelAssetPath SecondaryAssetPath;
-	Durin::FSoftObjectPath SecondaryObjectPath;
 	ASSERT_TRUE(Durin::FTopLevelAssetPath::TryCreate(
 		PackagePath, "Secondary", SecondaryAssetPath));
-	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(
-		SecondaryAssetPath, std::span<const std::string>{}, SecondaryObjectPath));
+	const Durin::FSoftObjectPath SecondaryObjectPath(SecondaryAssetPath);
 	DPackageAssetForTest* LoadedSecondary = nullptr;
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedValueError;

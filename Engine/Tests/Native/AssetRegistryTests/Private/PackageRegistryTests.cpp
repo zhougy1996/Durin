@@ -498,6 +498,35 @@ TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 	EXPECT_TRUE(Snapshot.ResolveAssetObjectPath(ObjectPath(Names[0])));
 }
 
+TEST(FPackageRegistryContractTests, SingleAssetPackageWithInvalidAssetPathReturnsNotFound)
+{
+	Durin::Testing::InitializeDObjectSystemForTests();
+	Durin::Testing::FScopedMountRegistryFixture Mounts;
+	Durin::Testing::RegisterMountPointForTests("/Owned/", ".");
+	const auto PackagePath = Path("/Owned/InvalidAsset");
+	ASSERT_TRUE(PackagePath.IsValid());
+	const FSoftObjectPath PackageOnly(PackagePath);
+	const auto& InvalidAssetPath = PackageOnly.GetAssetPath();
+	ASSERT_FALSE(InvalidAssetPath.IsValid());
+
+	FAssetRegistrySnapshot Snapshot;
+	Snapshot.Revision = 123;
+	Snapshot.Catalog.Assets.emplace(PackagePath, FPackageData{
+		.PackagePath = PackagePath,
+		.TopLevelAssets = {{.AssetPath = InvalidAssetPath, .AssetClassName = "Example::RegistryAsset"}},
+		.ObjectCount = 1});
+
+	const auto Result = Snapshot.ResolvePackagePath(PackagePath);
+
+	EXPECT_FALSE(Result);
+	EXPECT_EQ(Result.State, EAssetPathResolveState::NotFound);
+	EXPECT_EQ(Result.CatalogRevision, Snapshot.Revision);
+	EXPECT_EQ(Result.RequestedPath, PackagePath);
+	EXPECT_EQ(Result.FinalPath, PackagePath);
+	EXPECT_TRUE(Result.RedirectChain.empty());
+	EXPECT_FALSE(Result.FinalPackageData.has_value());
+}
+
 TEST(FPackageRegistryContractTests, OwnedQueriesResolveUnloadedTypesAndExactRedirectSuffixes)
 {
 	Durin::Testing::InitializeDObjectSystemForTests();

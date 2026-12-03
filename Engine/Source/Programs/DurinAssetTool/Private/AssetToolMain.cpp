@@ -1456,10 +1456,8 @@ int main(int ArgC, char** ArgV)
 				Row.SetChildValue("package", Package.PackagePath.ToString());
 				Row.SetChildValue("asset", Asset.AssetPath.ToString());
 				Row.SetChildValue("class", Asset.AssetClassName);
-				Durin::FSoftObjectPath Path;
-				Durin::DObject* Object = nullptr;
-				if (!Durin::FSoftObjectPath::TryCreate(Asset.AssetPath, std::span<const std::string>{}, Path)
-					|| !(Object = Durin::LoadObject<Durin::DObject>(Path)))
+				auto* Object = Durin::LoadObject<Durin::DObject>(Durin::FSoftObjectPath(Asset.AssetPath));
+				if (!Object)
 				{
 					Row.SetChildValue("status", "Load failed; rebuild required before writes");
 					bInventoryValid = false;

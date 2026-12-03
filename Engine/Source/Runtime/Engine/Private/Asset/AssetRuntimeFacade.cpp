@@ -75,14 +75,13 @@ namespace Durin
 	{
 		if (OutError) OutError->reset();
 		if (OutReport) *OutReport = {};
-		FSoftObjectPath ObjectPath;
-		if (!FSoftObjectPath::TryCreate(Path, std::span<const std::string>{}, ObjectPath))
+		if (!Path.IsValid())
 		{
 			if (OutError) OutError->emplace(AssetLoadErrors::InvalidPath,
 				"A top-level asset load requires a valid exact asset path.");
 			return nullptr;
 		}
-		return LoadObject(ObjectPath, ExpectedClass, OutReport, OutError);
+		return LoadObject(FSoftObjectPath(Path), ExpectedClass, OutReport, OutError);
 	}
 
 	auto SavePackageDetailed(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult

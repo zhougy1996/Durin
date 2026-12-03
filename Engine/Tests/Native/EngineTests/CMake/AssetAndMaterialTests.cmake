@@ -268,7 +268,9 @@ durin_add_native_test(AssetReferenceStoreTests
 		"LevelEditor-owned project reference-store white-box coverage avoids exporting private settings symbols."
 	SOURCES Private/Editor/ProjectDefaultLevelReferenceStoreTests.cpp Private/Editor/ProjectGameSettingsTests.cpp
 	PRIVATE_SOURCES ${_durin_level_editor_private}/Settings/ProjectDefaultLevelReferenceStore.cpp
-	INCLUDE_DIRECTORIES ${_durin_level_editor_private}
+	INCLUDE_DIRECTORIES
+		${_durin_level_editor_private}
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."

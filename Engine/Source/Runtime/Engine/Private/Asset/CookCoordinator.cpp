@@ -138,13 +138,6 @@ namespace Durin
 			}
 		}
 
-		auto MakeTopLevelObjectPath(
-			const FTopLevelAssetPath& AssetPath, FSoftObjectPath& OutPath) -> bool
-		{
-			return FSoftObjectPath::TryCreate(
-				AssetPath, std::span<const std::string>{}, OutPath);
-		}
-
 	} // namespace
 
 	auto CookPackageStatusName(ECookPackageStatus Status) -> std::string_view

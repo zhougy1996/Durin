@@ -6,7 +6,9 @@
 #include <gtest/gtest.h>
 
 #include "Asset/Load.h"
+#include "Asset/LoadErrors.h"
 #include "Asset/Testing.h"
+#include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
@@ -14,6 +16,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Engine/Level.h"
+#include "Engine/LevelPackageResolution.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Editor/EditorStartup.h"
 #include "Engine/World.h"
@@ -226,6 +229,29 @@ TEST(FProjectDefaultLevelReferenceStoreTests, ResolvesUniqueLevelWithoutInferrin
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
 	EXPECT_EQ(LevelPath.GetPackagePath(), LegacyPath);
 	EXPECT_EQ(LevelPath.GetAssetPath().GetAssetName(), "LegacyLevel");
+}
+
+TEST(FProjectDefaultLevelReferenceStoreTests, InvalidWorldPathPreservesOutputAndReportsCorruptFile)
+{
+	using namespace Durin;
+	FDefaultLevelScenario Scenario = BuildScenario("InvalidWorldPath");
+	auto MountFixture = ConfigureAssets(Scenario);
+	const auto PriorPath = Testing::MakePackageLeafAssetObjectPathForTests(Scenario.OldPath);
+	const auto ValidWorld = Testing::MakePackageLeafTopLevelAssetPathForTests(Scenario.NewPath);
+	const FSoftObjectPath PackageOnly(Scenario.NewPath);
+	ASSERT_FALSE(PackageOnly.GetAssetPath().IsValid());
+	const auto WorldClass = DWorld::StaticClass()->GetQualifiedName().ToString();
+	const std::array TopLevelAssets{
+		FAssetData{.AssetPath = ValidWorld, .AssetClassName = WorldClass},
+		FAssetData{.AssetPath = PackageOnly.GetAssetPath(), .AssetClassName = WorldClass}};
+	auto LevelPath = PriorPath;
+
+	const auto Result = Private::ResolveLevelWorld(Scenario.NewPath, TopLevelAssets, LevelPath);
+
+	ASSERT_FALSE(Result);
+	EXPECT_TRUE(Result.error().Is(PackageReadErrors::CorruptFile));
+	EXPECT_EQ(Result.error().GetMessage(), "The default-level package contains an invalid map World object path.");
+	EXPECT_EQ(LevelPath, PriorPath);
 }
 
 TEST(FProjectDefaultLevelReferenceStoreTests, RejectsPackageWithoutTopLevelLevel)

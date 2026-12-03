@@ -15,10 +15,7 @@ namespace Durin::Testing
 	{
 		FTopLevelAssetPath AssetPath;
 		require(FTopLevelAssetPath::TryCreate(PackagePath, AssetName, AssetPath));
-		FSoftObjectPath ObjectPath;
-		require(FSoftObjectPath::TryCreate(
-			AssetPath, std::span<const std::string>{}, ObjectPath));
-		return ObjectPath;
+		return FSoftObjectPath(AssetPath);
 	}
 
 	inline auto MakePackageLeafTopLevelAssetPathForTests(
