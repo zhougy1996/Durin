@@ -5,6 +5,7 @@
 #include "Engine/PrimaryDataAsset.h"
 #include "Engine/Level.h"
 #include "Asset/Asset.h"
+#include "Asset/PackageEditing.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
 #include "DObject/Package.h"
@@ -312,6 +313,57 @@ TEST_F(FPrimaryAssetTests, PrimaryStatePublishesAtLoadCompletionBeforePublicDele
 	EXPECT_TRUE(bDelivered);
 }
 
+TEST_F(FPrimaryAssetTests, EquivalentPendingBundleRequestsShareTheLoad)
+{
+	BundleFixture();
+	const auto Primary = Id("Scenario:Root");
+	const std::array Requested{FName("A"), FName("B")};
+	const std::array Reordered{FName("B"), FName("A"), FName("B")};
+	auto Original = Manager->LoadPrimaryAsset(Primary, Requested);
+	ASSERT_NE(Original, nullptr);
+	ASSERT_FALSE(Original->IsComplete());
+	const auto OriginalHandles = Manager->GetStreamableManager().GetActiveHandles();
+
+	int32 Completions = 0, Cancellations = 0;
+	auto Joined = Manager->LoadPrimaryAsset(Primary, Reordered,
+		{.OnComplete = [&](FStreamableHandle&) { ++Completions; }});
+	auto Abandoned = Manager->ChangeBundleStateForPrimaryAssets(std::span(&Primary, 1), Requested, {}, false,
+		{.OnCancel = [&](FStreamableHandle&) { ++Cancellations; }});
+	ASSERT_NE(Joined, nullptr);
+	ASSERT_NE(Abandoned, nullptr);
+	EXPECT_FALSE(Joined->IsComplete());
+	const auto ActiveHandles = Manager->GetStreamableManager().GetActiveHandles();
+	EXPECT_EQ(ActiveHandles.size(), OriginalHandles.size() + 2);
+	for (const auto& Handle : OriginalHandles) EXPECT_TRUE(std::ranges::contains(ActiveHandles, Handle));
+	Abandoned->CancelHandle();
+	EXPECT_EQ(Cancellations, 1);
+
+	Pump(Original);
+	Pump(Joined);
+	EXPECT_FALSE(Original->HasError());
+	EXPECT_FALSE(Joined->HasError());
+	EXPECT_EQ(Completions, 0);
+	EXPECT_EQ(Manager->GetPrimaryAssetBundleState(Primary), std::vector<FName>(Requested.begin(), Requested.end()));
+	ProcessAsyncLoading(10, 100);
+	EXPECT_EQ(Completions, 1);
+}
+
+TEST_F(FPrimaryAssetTests, InitiatorCanCancelAJoinedBundleLoad)
+{
+	BundleFixture();
+	const auto Primary = Id("Scenario:Root");
+	const std::array Bundles{FName("A")};
+	auto Original = Manager->LoadPrimaryAsset(Primary, Bundles);
+	auto Joined = Manager->LoadPrimaryAsset(Primary, Bundles);
+	ASSERT_NE(Original, nullptr);
+	ASSERT_NE(Joined, nullptr);
+	Original->CancelHandle();
+	Pump(Joined);
+	ASSERT_TRUE(Joined->GetError());
+	EXPECT_TRUE(Joined->GetError()->Is(AssetLoadErrors::Cancelled));
+	EXPECT_FALSE(Manager->UnloadPrimaryAsset(Primary));
+}
+
 TEST_F(FPrimaryAssetTests, BundlesLoadOnlyDeclaredTargetsAndFailuresPreserveCurrentState)
 {
 	BundleFixture();
@@ -421,6 +473,70 @@ TEST_F(FPrimaryAssetTests, StableLogicalIdsFollowRelocationAndNoWorkCompletesImm
 	EXPECT_FALSE(Manager->GetPrimaryAssetPath(Id("Scenario:Stable")).IsValid());
 	auto Missing = Manager->LoadPrimaryAsset(Id("Scenario:Stable")); Pump(Missing);
 	ASSERT_NE(Missing, nullptr); EXPECT_TRUE(Missing->HasError());
+}
+
+TEST_F(FPrimaryAssetTests, ChangingPrimaryIdCancelsPendingLoadAndPreservesCommittedState)
+{
+	const auto OldPath = Path("Data");
+	TStrongObjectPtr<DPackage> Package(CreatePackage(OldPath.GetPackagePath()));
+	auto* Data = NewObject<DPrimaryDataAsset>(Package.Get(), FName("Data"), EObjectFlags::Public);
+	const auto OldId = Data->GetPrimaryAssetId();
+	ASSERT_TRUE(SavePackageDetailed(Package.Get()));
+	ASSERT_TRUE(Manager->StartInitialLoading());
+
+	const std::array Committed{FName("Committed")}, InFlight{FName("InFlight")};
+	auto First = Manager->LoadPrimaryAsset(OldId, Committed);
+	ASSERT_NE(First, nullptr);
+	Pump(First);
+	ASSERT_FALSE(First->HasError());
+	First.reset();
+	auto Pending = Manager->LoadPrimaryAsset(OldId, InFlight);
+	ASSERT_NE(Pending, nullptr);
+	ASSERT_FALSE(Pending->IsComplete());
+	ASSERT_EQ(Manager->GetPrimaryAssetBundleState(OldId, true), std::vector<FName>(InFlight.begin(), InFlight.end()));
+
+	ASSERT_TRUE(Data->Rename(FName("Renamed")));
+	const auto NewId = Data->GetPrimaryAssetId();
+	ASSERT_NE(OldId, NewId);
+	PublishAssetRenamed(*Data, FSoftObjectPath(OldPath));
+	EXPECT_FALSE(Manager->UnloadPrimaryAsset(OldId));
+	EXPECT_EQ(Manager->GetPrimaryAssetObject(NewId), Data);
+	EXPECT_EQ(Manager->GetPrimaryAssetBundleState(NewId), std::vector<FName>(Committed.begin(), Committed.end()));
+	EXPECT_TRUE(Manager->GetPrimaryAssetBundleState(NewId, true).empty());
+	ASSERT_TRUE(SavePackageDetailed(Package.Get()));
+
+	auto Reload = Manager->LoadPrimaryAsset(NewId, InFlight);
+	ASSERT_NE(Reload, nullptr);
+	Pump(Pending);
+	ASSERT_TRUE(Pending->GetError());
+	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::Cancelled));
+	Pump(Reload);
+	ASSERT_FALSE(Reload->HasError());
+	EXPECT_EQ(Manager->GetPrimaryAssetObject(NewId), Data);
+	EXPECT_EQ(Manager->GetPrimaryAssetBundleState(NewId), std::vector<FName>(InFlight.begin(), InFlight.end()));
+}
+
+TEST_F(FPrimaryAssetTests, ChangingPrimaryIdDuringFirstLoadLeavesNoLoadedEntry)
+{
+	const auto OldPath = Path("Data");
+	TStrongObjectPtr<DPackage> Package(CreatePackage(OldPath.GetPackagePath()));
+	auto* Data = NewObject<DPrimaryDataAsset>(Package.Get(), FName("Data"), EObjectFlags::Public);
+	const auto OldId = Data->GetPrimaryAssetId();
+	ASSERT_TRUE(SavePackageDetailed(Package.Get()));
+	ASSERT_TRUE(Manager->StartInitialLoading());
+	auto Pending = Manager->LoadPrimaryAsset(OldId);
+	ASSERT_NE(Pending, nullptr);
+	ASSERT_FALSE(Pending->IsComplete());
+
+	ASSERT_TRUE(Data->Rename(FName("Renamed")));
+	const auto NewId = Data->GetPrimaryAssetId();
+	ASSERT_NE(OldId, NewId);
+	PublishAssetRenamed(*Data, FSoftObjectPath(OldPath));
+	Pump(Pending);
+	ASSERT_TRUE(Pending->GetError());
+	EXPECT_TRUE(Pending->GetError()->Is(AssetLoadErrors::Cancelled));
+	EXPECT_FALSE(Manager->UnloadPrimaryAsset(OldId));
+	EXPECT_FALSE(Manager->UnloadPrimaryAsset(NewId));
 }
 
 TEST_F(FPrimaryAssetTests, DeletingLoadedMetadataDoesNotTurnTheNextLoadIntoStaleNoWork)

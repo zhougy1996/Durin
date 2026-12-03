@@ -117,10 +117,12 @@ including unload followed by a fresh load. A batch reports failures while
 successful primaries can commit independently.
 
 Returned handles are observations with their own retention. Releasing them
-does not unload manager state. Explicit cancellation cancels still-current
-pending transitions; it cannot undo already committed work. A no-work request
-returns null and calls completion immediately. Other completion runs through
-the normal deferred streamable pump.
+does not unload manager state. A request with the same normalized bundle set
+and resolved target paths joins the pending load at its original priority.
+Explicit cancellation cancels still-current transitions started by that request.
+Joined transitions keep running for their initiator. A no-work request returns
+null and calls completion immediately. Other completion runs through the normal
+deferred streamable pump.
 
 `UnloadPrimaryAsset(s)` removes only manager ownership, without forcing GC.
 Caller streamable handles, native strong pointers, reflected owners and editor

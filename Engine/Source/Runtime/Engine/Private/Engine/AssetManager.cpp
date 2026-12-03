@@ -68,7 +68,19 @@ namespace Durin
 			{
 				if (const auto Rule = Current->Rules.find(OldId); Rule != Current->Rules.end()) { Current->Rules[Asset.PrimaryAssetId] = Rule->second; Current->Rules.erase(OldId); }
 				if (Current->EditorOnly.erase(OldId)) Current->EditorOnly.insert(Asset.PrimaryAssetId);
-				if (auto Entry = Current->Loaded.extract(OldId); !Entry.empty()) { Entry.key() = Asset.PrimaryAssetId; Current->Loaded.insert(std::move(Entry)); }
+				if (auto Entry = Current->Loaded.extract(OldId); !Entry.empty())
+				{
+					auto& Load = Entry.mapped();
+					// Pending work targets the old path and its callbacks are bound to the old ID.
+					if (Load.Pending) Load.Pending->CancelHandle();
+					if (Load.Current)
+					{
+						Load.Pending.reset();
+						Load.PendingBundles.clear();
+						Entry.key() = Asset.PrimaryAssetId;
+						Current->Loaded.insert(std::move(Entry));
+					}
+				}
 			}
 		});
 		State->Revision = std::numeric_limits<uint64>::max();
@@ -357,7 +369,7 @@ namespace Durin
 		RefreshCatalog();
 		std::vector<std::shared_ptr<FStreamableHandle>> Children;
 		std::vector<std::pair<FPrimaryAssetId, uint64>> Generations;
-		bool bAnyWork = false;
+		bool bNeedsObservation = false;
 		std::unordered_set<FPrimaryAssetId> Seen;
 		for (auto Requested : Ids)
 		{
@@ -372,13 +384,19 @@ namespace Durin
 			if (!Targets)
 			{
 				Children.push_back(FStreamableManager::CreateErrorHandle(std::move(Targets.error()), {.DebugName = Requested.ToString()}));
-				bAnyWork = true;
+				bNeedsObservation = true;
 				continue;
 			}
 			auto& Entry = State->Loaded[Id];
 			if (!Entry.Pending && Entry.Current && Desired == Entry.CurrentBundles && Entry.Current->GetRequestedAssets() == *Targets)
 			{ Children.push_back(Entry.Current); continue; }
-			bAnyWork = true;
+			bNeedsObservation = true;
+			if (Entry.Pending && !Entry.Pending->IsComplete() && Desired == Entry.PendingBundles
+				&& Entry.Pending->GetRequestedAssets() == *Targets)
+			{
+				Children.push_back(Entry.Pending);
+				continue;
+			}
 			const auto Generation = Entry.Generation = ++State->NextGeneration;
 			if (Entry.Pending) Entry.Pending->CancelHandle();
 			Entry.Pending.reset();
@@ -404,7 +422,7 @@ namespace Durin
 				if (!Entry.Current) State->Loaded.erase(It);
 			});
 		}
-		if (!bAnyWork)
+		if (!bNeedsObservation)
 		{
 			// UE returns null and calls completion immediately when nothing changes.
 			if (Params.OnComplete)
@@ -414,7 +432,7 @@ namespace Durin
 			}
 			return nullptr;
 		}
-		// The observer has its own roots. Releasing it cannot release a child retained by the manager.
+		// Each observation has its own roots and can cancel only the transitions it started.
 		std::weak_ptr<FPrimaryAssetManagerState> Weak = State;
 		auto OnCancel = [Weak, Generations = std::move(Generations), Callback = std::move(Params.OnCancel)](FStreamableHandle& Handle) {
 			if (auto State = Weak.lock(); State && State->bActive)
