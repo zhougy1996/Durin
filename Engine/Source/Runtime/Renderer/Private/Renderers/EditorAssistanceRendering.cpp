@@ -10,24 +10,21 @@
 
 namespace Durin
 {
-	#define DURIN_ATTACHMENT(Field, Result) \
-		MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::Field)>( \
-			#Field, offsetof(FParameters, Field), ERHIRenderTargetLoadAction::Load, \
-			ERHIRenderTargetStoreAction::Store, Result)
 	auto FEditorAssistancePassResources::GetRDGParametersMetadata()
 		-> const FRDGParametersMetadata*
 	{
 		using FParameters = FEditorAssistancePassResources;
+		static const auto Depth = RenderTargetLayouts::MakeEditorAssistanceOutput().DepthStencilAttachment;
 		static const std::array Members = {
-			DURIN_ATTACHMENT(EditorOutputFamily, ERHIAccess::ColorAttachmentReadWrite),
-			DURIN_ATTACHMENT(EditorOutputPresent, ERHIAccess::Present),
-			DURIN_ATTACHMENT(EditorOutputOffscreen, ERHIAccess::GraphicsShaderRead),
-			DURIN_ATTACHMENT(EditorDepth, ERHIAccess::DepthStencilReadWrite)};
+			MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::EditorOutput)>(
+				"EditorOutput", offsetof(FParameters, EditorOutput)),
+			MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::EditorDepth)>(
+				"EditorDepth", offsetof(FParameters, EditorDepth), Depth.LoadAction,
+				Depth.StoreAction, Depth.FinalAccess)};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<
 			FParameters>("FEditorAssistancePassResources", Members);
 		return &Metadata;
 	}
-	#undef DURIN_ATTACHMENT
 
 	auto FEditorAssistancePassParameters::GetRDGParametersMetadata()
 		-> const FRDGParametersMetadata*
@@ -46,103 +43,36 @@ namespace Durin
 		return &Metadata;
 	}
 
-	namespace
-	{
-		auto RecordEditorAssistance(FRHICommandListImmediate& CommandList,
-			const FSceneView& RenderView, FRHITexture* OutputTarget,
-			FRHITexture* DepthTarget, bool bPresentOutput, bool bFamilyOutput,
-			const RendererEditorAssistance::FPrepared& Prepared,
-			FEditorAssistanceRenderer& Renderer) -> void;
-
-		auto GetViewportOutput(bool bPresent)
-			-> RenderTargetLayouts::EViewportOutput
-		{
-			return bPresent ? RenderTargetLayouts::EViewportOutput::Present
-				: RenderTargetLayouts::EViewportOutput::Offscreen;
-		}
-	} // namespace
-
 	auto AddEditorAssistancePasses(
-		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> void
+		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> FRDGPassHandle
 	{
-		if (!Inputs.Prepared.HasDrawableOperation()) return;
+		if (!Inputs.Prepared.HasDrawableOperation()) return {};
 		auto* Renderer = &Inputs.Renderer;
 		const auto& RecordView = Inputs.View;
-		auto* OutputTarget = Inputs.OutputTarget;
 		const bool bPresentOutput = Inputs.bPresentOutput;
 		const auto& PreparedEditorAssistance = Inputs.Prepared;
 		auto Parameters = Graph.AllocParameters<FEditorAssistancePassParameters>();
 		Parameters->OutputReady = {Inputs.OutputReady};
-		const FRDGColorAttachmentParameter Output{
-			.Texture = Inputs.Output,
-			.Range = {GetTextureAspects(OutputTarget->GetFormat()), 0,
-				OutputTarget->GetNumMips(), 0, OutputTarget->GetArraySize()}};
-		if (Inputs.bFamilyOutput) Parameters->Resources.EditorOutputFamily = Output;
-		else if (bPresentOutput)
-			Parameters->Resources.EditorOutputPresent = Output;
-		else
-			Parameters->Resources.EditorOutputOffscreen = Output;
+		Parameters->Resources.EditorOutput = {Inputs.Output, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		Parameters->Resources.EditorDepth = {
 			.Texture = Inputs.SceneDepth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		const auto EditorAssistancePass =
-			Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
-				[Renderer,
-					RecordView = &RecordView, &PreparedEditorAssistance,
-					bPresentOutput, bFamilyOutput = Inputs.bFamilyOutput](FRHICommandListImmediate& Commands,
-					const FEditorAssistancePassParameters& PassParameters,
-					const FRDGParameterResolver& Resolver) {
-					if (!Resolver.ReadValue(PassParameters.OutputReady).IsSuccess()) return;
-					FRHITexture* Output = Resolver.GetColorAttachment(
-						bFamilyOutput ? PassParameters.Resources.EditorOutputFamily : PassParameters.Resources.EditorOutputPresent).Texture;
-					if (Output == nullptr)
-						Output = Resolver.GetColorAttachment(
-							PassParameters.Resources.EditorOutputOffscreen).Texture;
-					RecordEditorAssistance(
-							Commands, *RecordView,
-							Output, Resolver.GetDepthStencilAttachment(
-								PassParameters.Resources.EditorDepth).Texture,
-							bPresentOutput, bFamilyOutput, PreparedEditorAssistance, *Renderer);
-				});
-		Graph.MarkPassRoot(EditorAssistancePass,
-			bPresentOutput ? "present" : "offscreen-output");
+		return Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
+			[Renderer,
+				RecordView = &RecordView, &PreparedEditorAssistance,
+				bPresentOutput](FRHICommandListImmediate& Commands,
+				const FEditorAssistancePassParameters& PassParameters,
+				const FRDGParameterResolver& Resolver) {
+				if (!Resolver.ReadValue(PassParameters.OutputReady).IsSuccess()) return;
+				const auto Color = Resolver.GetColorAttachment(PassParameters.Resources.EditorOutput);
+				FRHIRenderPassInfo PassInfo{};
+				PassInfo.RenderTargetLayout = RenderTargetLayouts::MakeEditorAssistanceOutput(Color.Texture->GetFormat());
+				PassInfo.ColorRenderTargets[0] = Color.Texture;
+				PassInfo.DepthStencilRenderTarget = Resolver.GetDepthStencilAttachment(PassParameters.Resources.EditorDepth).Texture;
+				Commands.BeginRenderPass(PassInfo, bPresentOutput ? "EditorAssistancePresentRenderPass" : "EditorAssistanceOffscreenRenderPass");
+				Renderer->Draw_RenderThread(Commands, *RecordView, PreparedEditorAssistance);
+				Commands.EndRenderPass();
+			});
 	}
 
-	namespace
-	{
-	auto RecordEditorAssistance(
-		FRHICommandListImmediate& CommandList,
-		const FSceneView& RenderView,
-		FRHITexture* OutputTarget,
-		FRHITexture* DepthTarget,
-		bool bPresentOutput, bool bFamilyOutput,
-		const RendererEditorAssistance::FPrepared& Prepared,
-		FEditorAssistanceRenderer& Renderer
-	) -> void
-	{
-		if (!Prepared.HasDrawableOperation()) return;
-		const RenderTargetLayouts::EViewportOutput ViewportOutput =
-			GetViewportOutput(bPresentOutput);
-		FRHIRenderPassInfo EditorAssistancePassInfo{};
-		EditorAssistancePassInfo.RenderTargetLayout =
-			RenderTargetLayouts::MakeEditorAssistanceOutput(
-				ViewportOutput, OutputTarget->GetFormat());
-		if (bFamilyOutput)
-			EditorAssistancePassInfo.RenderTargetLayout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
-				OutputTarget->GetFormat(), ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Load);
-		EditorAssistancePassInfo.ColorRenderTargets[0] = OutputTarget;
-		EditorAssistancePassInfo.DepthStencilRenderTarget =
-			DepthTarget;
-		CommandList.BeginRenderPass(
-			EditorAssistancePassInfo,
-			bPresentOutput ? "EditorAssistancePresentRenderPass" : "EditorAssistanceOffscreenRenderPass"
-		);
-		Renderer.Draw_RenderThread(
-			CommandList,
-			RenderView,
-			Prepared
-		);
-		CommandList.EndRenderPass();
-	}
-	} // namespace
 } // namespace Durin

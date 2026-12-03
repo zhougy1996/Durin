@@ -2,6 +2,7 @@
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "RenderPipelineCreation.h"
+#include "Resources/RenderTargetLayouts.h"
 #include "Renderers/SimpleElement/EditorIconAtlas.h"
 #include "Misc/AssertionMacros.h"
 #include "RHI.h"
@@ -82,24 +83,27 @@ namespace Durin
 				.BlendMode = Key.BlendMode,
 				.DepthPriorityGroup = Key.DepthPriorityGroup,
 				.DepthConvention = Key.DepthConvention,
-				.Output = Key.Output,
 				.OutputFormat = OutputFormat,
 			};
 		}
 
 		auto MakePipelineName(const FSimplePipelineKey& Key) -> std::string
 		{
-			return std::format("SimpleElement{}{}{}{}Pipeline",
+			return std::format("SimpleElement{}{}{}Pipeline",
 				Key.ShaderClass == ESimpleElementShaderClass::Textured
 					? "Textured" : "Untextured",
 				Key.BlendMode == ESimpleElementBlendMode::Translucent
 					? "Translucent" : "Opaque",
 				Key.DepthPriorityGroup == ESceneDepthPriorityGroup::Foreground
-					? "Foreground" : "World",
-				Key.Output == RenderTargetLayouts::EViewportOutput::Present
-					? "Present" : "Offscreen");
+					? "Foreground" : "World");
 		}
 	} // namespace
+
+	struct FSimpleElementUploadBuffers
+	{
+		FBufferRHIRef VertexBuffer;
+		FBufferRHIRef IndexBuffer;
+	};
 
 	struct FSimpleElementRenderer::FState
 	{
@@ -112,10 +116,7 @@ namespace Durin
 		};
 
 		FBasePayload Base;
-		FBufferRHIRef VertexBuffer;
-		FBufferRHIRef IndexBuffer;
-		uint32 VertexCapacity = 0;
-		uint32 IndexCapacity = 0;
+		std::vector<std::shared_ptr<FSimpleElementUploadBuffers>> UploadPool;
 	};
 
 	FSimpleElementRenderer::FSimpleElementRenderer()
@@ -127,7 +128,6 @@ namespace Durin
 
 	auto FSimpleElementRenderer::Prepare_RenderThread(
 		FRHICommandListImmediate& CommandList, const FSceneView& View,
-		RenderTargetLayouts::EViewportOutput Output,
 		std::span<const FSimpleElement> AdditionalElements,
 		EPixelFormat OutputFormat)
 		-> FPreparedSimpleElementRendering
@@ -135,7 +135,7 @@ namespace Durin
 		check(IsInRenderingThread());
 		FPreparedSimpleElementRendering Prepared;
 		const FPreparedSimpleElements Collected =
-			FSimpleElementCollector::Collect(View, Output, AdditionalElements);
+			FSimpleElementCollector::Collect(View, AdditionalElements);
 		Prepared.Statistics = Collected.Statistics;
 		if (Collected.IsEmpty())
 			return Prepared;
@@ -228,34 +228,36 @@ namespace Durin
 		const uint32 IndexBytes =
 			static_cast<uint32>(Indices.size() * sizeof(uint32));
 
-		if (VertexBytes > State->VertexCapacity)
+		// A prepared view keeps its upload until all of its overlay draws have been recorded.
+		const auto Available = std::ranges::find_if(State->UploadPool, [](const auto& Pair) {
+			return Pair.use_count() == 1;
+		});
+		const auto& Upload = Available == State->UploadPool.end()
+			? State->UploadPool.emplace_back(std::make_shared<FSimpleElementUploadBuffers>()) : *Available;
+		if (!Upload->VertexBuffer || Upload->VertexBuffer->GetSize() < VertexBytes)
 		{
-			const uint32 Capacity = std::bit_ceil(VertexBytes);
-			FRHIBufferCreateDesc Desc = FRHIBufferCreateDesc::CreateVertex(
-				"SimpleElementVertexBuffer", Capacity);
-			Desc.Usage |= EBufferUsageFlags::Dynamic;
-			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(CommandList, Desc);
-			State->VertexBuffer = std::move(Buffer);
-			State->VertexCapacity = Capacity;
+			auto Desc = FRHIBufferCreateDesc::CreateVertex("SimpleElementVertexBuffer", std::bit_ceil(VertexBytes));
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			Upload->VertexBuffer = GDynamicRHI->RHICreateBuffer(CommandList, Desc);
 		}
-		if (IndexBytes > State->IndexCapacity)
+		if (!Upload->IndexBuffer || Upload->IndexBuffer->GetSize() < IndexBytes)
 		{
-			const uint32 Capacity = std::bit_ceil(IndexBytes);
-			FRHIBufferCreateDesc Desc = FRHIBufferCreateDesc::CreateIndex(
-				"SimpleElementIndexBuffer", Capacity, sizeof(uint32));
-			Desc.Usage |= EBufferUsageFlags::Dynamic;
-			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(CommandList, Desc);
-			State->IndexBuffer = std::move(Buffer);
-			State->IndexCapacity = Capacity;
+			auto Desc = FRHIBufferCreateDesc::CreateIndex("SimpleElementIndexBuffer", std::bit_ceil(IndexBytes), sizeof(uint32));
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			Upload->IndexBuffer = GDynamicRHI->RHICreateBuffer(CommandList, Desc);
 		}
-		if (!State->VertexBuffer || !State->IndexBuffer)
-			return Prepared;
-		CommandList.WriteBuffer(State->VertexBuffer, Vertices.data(), VertexBytes, 0);
-		CommandList.WriteBuffer(State->IndexBuffer, Indices.data(), IndexBytes, 0);
+		if (!Upload->VertexBuffer || !Upload->IndexBuffer) return Prepared;
+		auto WriteDiscard = [&](FRHIBuffer* Buffer, const void* Data, uint32 Size) {
+			void* Destination = CommandList.LockBuffer(Buffer, 0, Size, EResourceLockMode::WriteOnlyDiscard);
+			std::memcpy(Destination, Data, Size);
+			CommandList.UnlockBuffer(Buffer);
+		};
+		WriteDiscard(Upload->VertexBuffer, Vertices.data(), VertexBytes);
+		WriteDiscard(Upload->IndexBuffer, Indices.data(), IndexBytes);
 		const std::array BufferTransitions{
-			FRHIBufferTransition{State->VertexBuffer, 0, VertexBytes,
+			FRHIBufferTransition{Upload->VertexBuffer, 0, VertexBytes,
 				ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead},
-			FRHIBufferTransition{State->IndexBuffer, 0, IndexBytes,
+			FRHIBufferTransition{Upload->IndexBuffer, 0, IndexBytes,
 				ERHIAccess::TransferWrite, ERHIAccess::IndexBufferRead}};
 		CommandList.TransitionBuffers(BufferTransitions);
 
@@ -291,7 +293,7 @@ namespace Durin
 				if (!VertexShader || !FragmentShader || !Declaration || (bTextured && (!Base.EditorIconAtlas || !Base.Sampler)))
 					continue;
 				FGraphicsPipelineStateInitializer Initializer;
-				Initializer.RenderTargetLayout = RenderTargetLayouts::MakeEditorAssistanceOutput(Key.Output, Key.OutputFormat);
+				Initializer.RenderTargetLayout = RenderTargetLayouts::MakeEditorAssistanceOutput(Key.OutputFormat);
 				Initializer.BoundShaders.VertexShader = VertexShader;
 				Initializer.BoundShaders.FragmentShader = FragmentShader;
 				Initializer.VertexDeclaration = Declaration;
@@ -325,8 +327,7 @@ namespace Durin
 				.VertexOffset = Pending.VertexOffset,
 			});
 		}
-		Prepared.VertexCapacity = State->VertexCapacity;
-		Prepared.IndexCapacity = State->IndexCapacity;
+		if (!Prepared.Draws.empty()) Prepared.Upload = Upload;
 		return Prepared;
 	}
 
@@ -336,15 +337,15 @@ namespace Durin
 		ESceneDepthPriorityGroup DepthPriorityGroup) -> void
 	{
 		check(IsInRenderingThread());
-		if (!State->VertexBuffer || !State->IndexBuffer)
+		if (!Prepared.Upload)
 			return;
 		for (const FPreparedSimpleElementDraw& Draw : Prepared.Draws)
 		{
 			if (Draw.Key.DepthPriorityGroup != DepthPriorityGroup)
 				continue;
 			SetGraphicsPipelineState(CommandList, Prepared.Pipelines[Draw.PipelineIndex].Initializer);
-			CommandList.BindVertexBuffer(0, State->VertexBuffer, 0);
-			CommandList.BindIndexBuffer(State->IndexBuffer, 0);
+			CommandList.BindVertexBuffer(0, Prepared.Upload->VertexBuffer, 0);
+			CommandList.BindIndexBuffer(Prepared.Upload->IndexBuffer, 0);
 			const FSimpleStyleUniform Style;
 			if (Draw.Key.ShaderClass == ESimpleElementShaderClass::Textured)
 			{
@@ -377,9 +378,6 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		State->Base = {};
-		State->VertexBuffer = nullptr;
-		State->IndexBuffer = nullptr;
-		State->VertexCapacity = 0;
-		State->IndexCapacity = 0;
+		State->UploadPool.clear();
 	}
 } // namespace Durin

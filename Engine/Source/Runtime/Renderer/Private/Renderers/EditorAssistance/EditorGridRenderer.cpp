@@ -1,6 +1,7 @@
 #include "Renderers/EditorAssistance/EditorGridRenderer.h"
 
 #include "RenderPipelineCreation.h"
+#include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "CoreGlobals.h"
 #include "Misc/AssertionMacros.h"
@@ -63,7 +64,6 @@ namespace Durin
 	auto FEditorGridRenderer::Prepare_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FSceneView& View,
-		RenderTargetLayouts::EViewportOutput Output,
 		EPixelFormat OutputFormat,
 		FPrepared& Prepared) -> void
 	{
@@ -80,18 +80,9 @@ namespace Durin
 
 		if (!VertexShader.GetRHIShader(false) || !FragmentShader.GetRHIShader(false)) return;
 
-		const FPipelineKey Key{
-			.Feature = EFeature::EditorGrid,
-			.Output = Output,
-			.OutputFormat = OutputFormat,
-			.DepthMode = EDepthMode::Visible,
-			.DepthConvention = View.DepthConvention,
-		};
-
 		FGraphicsPipelineStateInitializer Initializer;
 		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeEditorAssistanceOutput(
-				Key.Output, Key.OutputFormat);
+			RenderTargetLayouts::MakeEditorAssistanceOutput(OutputFormat);
 		Initializer.BoundShaders.VertexShader =
 			VertexShader.GetRHIShader();
 		Initializer.BoundShaders.FragmentShader =
@@ -102,11 +93,10 @@ namespace Durin
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		Initializer.DepthStencilState = RHICreateDepthStencilState({
 			.bEnableTest = true,
-			.CompareOp = GetVisibleDepthCompareOp(Key.DepthConvention)});
+			.CompareOp = GetVisibleDepthCompareOp(View.DepthConvention)});
 		Initializer.PipelineLayout =
 			FragmentShader.GetPipelineLayout();
 
-		Prepared.EditorGridUniform = Uniform;
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
 			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, "EditorGridPipeline");
@@ -114,12 +104,12 @@ namespace Durin
 			FRenderPipelinePreparationBatch::Add(Request);
 			if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return;
 		}
-		Prepared.Pipelines.push_back({
-			.Key = Key,
+		Prepared.Grid = FPreparedGrid{
+			.Uniform = Uniform,
 			.PipelineVertexDeclaration = Initializer.VertexDeclaration,
 			.PipelineInitializer = Initializer,
-			.GridFragmentShader = FragmentShader,
-		});
+			.FragmentShader = FragmentShader,
+		};
 	}
 
 	auto FEditorGridRenderer::Draw_RenderThread(
@@ -127,31 +117,24 @@ namespace Durin
 		const FPrepared& Prepared) -> void
 	{
 		check(IsInRenderingThread());
-		const auto PreparedIt = std::ranges::find_if(
-			Prepared.Pipelines, [](const FPreparedPipeline& Item) {
-				return Item.Key.Feature == EFeature::EditorGrid;
-			});
-		const auto* Pipeline =
-			PreparedIt != Prepared.Pipelines.end() ? &PreparedIt->PipelineInitializer : nullptr;
-		if (!Prepared.EditorGridUniform.has_value()
-			|| PreparedIt == Prepared.Pipelines.end()
-			|| !Pipeline
+		const auto& Grid = Prepared.Grid;
+		if (!Grid
 			|| FullscreenGeometry.GetVertexBuffer_RenderThread() == nullptr
 			|| FullscreenGeometry.GetIndexBuffer_RenderThread() == nullptr)
 		{
 			return;
 		}
-		SetGraphicsPipelineState(CommandList, *Pipeline);
+		SetGraphicsPipelineState(CommandList, Grid->PipelineInitializer);
 		CommandList.BindVertexBuffer(
 			0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 		CommandList.BindIndexBuffer(
 			FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
 		FEditorGridFragmentShader::FParameters Parameters;
 		Parameters.Grid = CommandList.CreateUniformBufferRange(
-			&*Prepared.EditorGridUniform,
-			sizeof(*Prepared.EditorGridUniform));
+			&Grid->Uniform,
+			sizeof(Grid->Uniform));
 		SetShaderParameters(CommandList,
-			PreparedIt->GridFragmentShader,
+			Grid->FragmentShader,
 			Parameters);
 		CommandList.DrawIndexed(3, 0, 0);
 	}

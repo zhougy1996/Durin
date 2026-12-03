@@ -152,7 +152,7 @@ namespace Durin
 
 		auto RenderPreparedView(FRendererModule& Renderer, const FSceneViewFamily& Family, FRHITexture* Target,
 			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
-			const FRendererQualificationPolicy& Policy = {}) -> ERenderViewResult
+			const FRendererQualificationPolicy& Policy = {}, uint64* RecordedDraws = nullptr) -> ERenderViewResult
 		{
 			const auto Preparation = FRenderResourcePreparation::Create();
 			auto Result = ERenderViewResult::RendererResourcesPending;
@@ -166,7 +166,9 @@ namespace Durin
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;
 				}
+				const uint64 Before = Commands.GetNumRecordedDrawCommands();
 				Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+				if (RecordedDraws) *RecordedDraws = Commands.GetNumRecordedDrawCommands() - Before;
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 				return true;
 			});
@@ -278,7 +280,7 @@ namespace Durin
 			FRendererModule& Renderer,
 			FSceneInterface* Scene,
 			const FVector3& Forward,
-			bool bDrawGizmo = false
+			bool bDrawGizmo = false, uint64* RecordedDraws = nullptr
 		) -> Durin::FByteBuffer
 		{
 			auto Pixels = std::make_shared<Durin::FByteBuffer>();
@@ -308,7 +310,7 @@ namespace Durin
 					PDI.DrawLine(Center - FVector3(0.5, 0.0, 0.0),
 						Center + FVector3(0.5, 0.0, 0.0),
 						{0.0f, 1.0f, 0.0f, 1.0f},
-						ESceneDepthPriorityGroup::Foreground,
+						ESceneDepthPriorityGroup::World,
 						{.WidthPixels = 4.0f});
 					PDI.DrawSprite(Center + FVector3(0.0, 0.0, 0.75),
 						FVector2f(24.0f), FSimpleElementTexture::EditorIconAtlas(),
@@ -328,7 +330,7 @@ namespace Durin
 			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
 				[&](FRHICommandListImmediate& Commands) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
-				}), ERenderViewResult::Success);
+				}, {}, RecordedDraws), ERenderViewResult::Success);
 			EXPECT_FALSE(Family.GetViews().front().SimpleElements.IsSealed());
 			return std::move(*Pixels);
 		}
@@ -703,12 +705,14 @@ namespace Durin
 		SetViewRenderTelemetrySink(nullptr);
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
+		uint64 SimpleDraws = 0, GizmoDraws = 0;
 		const Durin::FByteBuffer SimpleElementPixels = RenderOverlayCapture(
-			Renderer, Scene.get(), SimpleElementForward);
+			Renderer, Scene.get(), SimpleElementForward, false, &SimpleDraws);
 		ASSERT_EQ(SimpleElementPixels.size(), 129u * 129u * 4u);
 		EXPECT_GT(CountVisiblePixels(SimpleElementPixels), 100u);
-		const auto GizmoPixels = RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward, true);
+		const auto GizmoPixels = RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward, true, &GizmoDraws);
 		ASSERT_EQ(GizmoPixels.size(), SimpleElementPixels.size());
+		EXPECT_EQ(GizmoDraws, SimpleDraws + 2); // One X-ray draw and one visible draw for the arrow.
 		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
 		ASSERT_TRUE(Renderer.RequestResourceInvalidation(
 			ERendererResourceInvalidationCause::Device).bSuccess);

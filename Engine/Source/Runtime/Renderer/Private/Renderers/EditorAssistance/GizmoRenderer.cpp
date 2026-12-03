@@ -1,6 +1,7 @@
 #include "Renderers/EditorAssistance/GizmoRenderer.h"
 
 #include "RenderPipelineCreation.h"
+#include "Resources/RenderTargetLayouts.h"
 #include "CoreGlobals.h"
 #include "Math/Operations.h"
 #include "Misc/AssertionMacros.h"
@@ -221,38 +222,6 @@ namespace Durin
 			}
 		}
 
-		auto GetDepthName(EDepthMode DepthMode) -> std::string_view
-		{
-			return DepthMode == EDepthMode::XRay ? "XRay" : "Visible";
-		}
-
-		auto GetTopologyName(EGizmoTopology Topology) -> std::string_view
-		{
-			return "Solid";
-		}
-
-		auto GetOutputName(RenderTargetLayouts::EViewportOutput Output)
-			-> std::string_view
-		{
-			return Output == RenderTargetLayouts::EViewportOutput::Present
-				? "Present"
-				: "Offscreen";
-		}
-
-		auto FindPreparedPipeline(
-			const FPrepared& Prepared,
-			EDepthMode DepthMode,
-			EGizmoTopology Topology) -> const FGraphicsPipelineStateInitializer*
-		{
-			const auto It = std::ranges::find_if(
-				Prepared.Pipelines,
-				[DepthMode, Topology](const FPreparedPipeline& Pipeline) {
-					return Pipeline.Key.Feature == EFeature::Gizmo
-						&& Pipeline.Key.DepthMode == DepthMode
-						&& Pipeline.Key.GizmoTopology == Topology;
-				});
-			return It != Prepared.Pipelines.end() ? &It->PipelineInitializer : nullptr;
-		}
 	} // namespace
 
 	struct FGizmoRenderer::FState
@@ -361,62 +330,37 @@ namespace Durin
 		}
 		const auto& Base = State->Base;
 
-		Prepared.bSolidGizmos = Request.bSolidGizmos;
-		for (const EGizmoTopology Topology : {
-				EGizmoTopology::Solid})
+		for (const EDepthMode DepthMode : {EDepthMode::XRay, EDepthMode::Visible})
 		{
-			const bool bRequested = Request.bSolidGizmos;
-			if (!bRequested)
-				continue;
-			for (const EDepthMode DepthMode : {
-					EDepthMode::XRay,
-					EDepthMode::Visible})
+			FGraphicsPipelineStateInitializer Initializer;
+			Initializer.RenderTargetLayout =
+				RenderTargetLayouts::MakeEditorAssistanceOutput(Request.OutputFormat);
+			Initializer.BoundShaders.VertexShader =
+				VertexShader.GetRHIShader();
+			Initializer.BoundShaders.FragmentShader =
+				FragmentShader.GetRHIShader();
+			Initializer.VertexDeclaration =
+				Base->VertexDeclaration;
+			Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
+			Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+			Initializer.DepthStencilState = RHICreateDepthStencilState({
+				.bEnableTest = DepthMode == EDepthMode::Visible,
+				.CompareOp = GetVisibleDepthCompareOp(Request.DepthConvention)});
+			Initializer.PipelineLayout =
+				FragmentShader.GetPipelineLayout();
+			if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 			{
-				const FPipelineKey Key{
-					.Feature = EFeature::Gizmo,
-					.Output = Request.Output,
-					.OutputFormat = Request.OutputFormat,
-					.DepthMode = DepthMode,
-					.DepthConvention = Request.DepthConvention,
-					.GizmoTopology = Topology,
-				};
-
-				const std::string PipelineName = std::format(
-					"Gizmo{}{}{}Pipeline",
-					GetTopologyName(Topology),
-					GetDepthName(DepthMode),
-					GetOutputName(Request.Output));
-				FGraphicsPipelineStateInitializer Initializer;
-				Initializer.RenderTargetLayout =
-					RenderTargetLayouts::MakeEditorAssistanceOutput(
-						Key.Output, Key.OutputFormat);
-				Initializer.BoundShaders.VertexShader =
-					VertexShader.GetRHIShader();
-				Initializer.BoundShaders.FragmentShader =
-					FragmentShader.GetRHIShader();
-				Initializer.VertexDeclaration =
-					Base->VertexDeclaration;
-				Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
-				Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-				Initializer.DepthStencilState = RHICreateDepthStencilState({
-					.bEnableTest = Key.DepthMode == EDepthMode::Visible,
-					.CompareOp = GetVisibleDepthCompareOp(Key.DepthConvention)});
-				Initializer.PipelineLayout =
-					FragmentShader.GetPipelineLayout();
-				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-				{
-					auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, FName(PipelineName));
-					if (!Request) continue;
-					FRenderPipelinePreparationBatch::Add(Request);
-					if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) continue;
-				}
-				Prepared.Pipelines.push_back({
-					.Key = Key,
-					.PipelineVertexDeclaration = Initializer.VertexDeclaration,
-					.PipelineInitializer = Initializer,
-					.GizmoVertexShader = VertexShader,
-				});
+				const FName PipelineName(DepthMode == EDepthMode::XRay ? "GizmoSolidXRayPipeline" : "GizmoSolidVisiblePipeline");
+				auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, PipelineName);
+				if (!Pipeline) continue;
+				FRenderPipelinePreparationBatch::Add(Pipeline);
+				if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) continue;
 			}
+			Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)] = FPreparedGizmoPipeline{
+				.PipelineVertexDeclaration = Initializer.VertexDeclaration,
+				.PipelineInitializer = Initializer,
+				.VertexShader = VertexShader,
+			};
 		}
 	}
 
@@ -434,17 +378,16 @@ namespace Durin
 		{
 			return;
 		}
+		const auto& Pipeline = Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)];
+		if (!Pipeline) return;
 		CommandList.BindVertexBuffer(0, Base->VertexBuffer, 0);
 		CommandList.BindIndexBuffer(Base->IndexBuffer, 0);
 		for (const FViewOverlayPrimitive& Primitive : View.OverlayPrimitives)
 		{
-			const EGizmoTopology Topology = EGizmoTopology::Solid;
-			const auto* Pipeline =
-				FindPreparedPipeline(Prepared, DepthMode, Topology);
 			const size_t ShapeIndex = static_cast<size_t>(Primitive.Shape);
 			if (ShapeIndex >= Base->MeshRanges.size())
 				continue;
-			SetGraphicsPipelineState(CommandList, *Pipeline);
+			SetGraphicsPipelineState(CommandList, Pipeline->PipelineInitializer);
 			const FGizmoMeshRange& Range = Base->MeshRanges[ShapeIndex];
 			FGizmoTransformUniform Uniform;
 			Uniform.LocalToClip = Math::TransposeToFloat(
@@ -455,16 +398,8 @@ namespace Durin
 			FGizmoVertexShader::FParameters Parameters;
 			Parameters.Transform = CommandList.CreateUniformBufferRange(
 				&Uniform, sizeof(Uniform));
-			const auto PreparedIt = std::ranges::find_if(
-				Prepared.Pipelines, [DepthMode, Topology](const FPreparedPipeline& Item) {
-					return Item.Key.Feature == EFeature::Gizmo
-						&& Item.Key.DepthMode == DepthMode
-						&& Item.Key.GizmoTopology == Topology;
-				});
-			if (PreparedIt == Prepared.Pipelines.end())
-				continue;
 			SetShaderParameters(CommandList,
-				PreparedIt->GizmoVertexShader,
+				Pipeline->VertexShader,
 				Parameters);
 			CommandList.DrawIndexed(
 				Range.IndexCount, Range.FirstIndex, Range.VertexOffset);

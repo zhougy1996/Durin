@@ -6,22 +6,30 @@
 
 namespace Durin
 {
-	using RendererEditorAssistance::EDepthMode;
 	using RendererEditorAssistance::EDrawOperation;
-	using RendererEditorAssistance::EFeature;
-	using RendererEditorAssistance::EGizmoTopology;
-	using RendererEditorAssistance::FPipelineKey;
 	using RendererEditorAssistance::FRequest;
-	using RenderTargetLayouts::EViewportOutput;
 
 	TEST(FRendererEditorAssistanceTests, EmptyViewRequestsNoAssistance)
 	{
 		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
-			FSceneView{}, EViewportOutput::Offscreen);
+			FSceneView{});
 		EXPECT_TRUE(Request.IsEmpty());
-		EXPECT_TRUE(FEditorAssistanceRenderer::GetRequiredPipelineKeys(Request).empty());
-		EXPECT_TRUE(FEditorAssistanceRenderer::BuildDrawableOperations(
-			Request, {}).empty());
+	}
+
+	TEST(FRendererEditorAssistanceTests, EachPreparedOverlayCanKeepThePassDrawable)
+	{
+		RendererEditorAssistance::FPrepared Prepared;
+		EXPECT_FALSE(Prepared.HasDrawableOperation());
+		Prepared.Grid.emplace();
+		EXPECT_TRUE(Prepared.HasDrawableOperation());
+		Prepared.Grid.reset();
+		for (auto& Pipeline : Prepared.GizmoPipelines)
+		{
+			Pipeline.emplace();
+			EXPECT_TRUE(Prepared.HasDrawableOperation());
+			Pipeline.reset();
+			EXPECT_FALSE(Prepared.HasDrawableOperation());
+		}
 	}
 
 	TEST(FEditorIconAtlasLayoutTests, UploadCoversEveryPackedIconTile)
@@ -40,33 +48,23 @@ namespace Durin
 	}
 
 	TEST(FRendererEditorAssistanceTests,
-		GridAndSolidGizmoRequestOnlySpecializedPipelines)
+		GridAndGizmoRequestCarriesViewDepthAndTargetFormat)
 	{
 		FSceneView View;
 		View.EditorGrid.bVisible = true;
 		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
-			View, EViewportOutput::Present);
-		const std::vector<FPipelineKey> Keys =
-			FEditorAssistanceRenderer::GetRequiredPipelineKeys(Request);
-		ASSERT_EQ(Keys.size(), 3u);
-		EXPECT_EQ(std::ranges::count_if(Keys, [](const FPipelineKey& Key) {
-			return Key.Feature == EFeature::EditorGrid
-				&& Key.DepthMode == EDepthMode::Visible;
-		}), 1);
-		EXPECT_EQ(std::ranges::count_if(Keys, [](const FPipelineKey& Key) {
-			return Key.Feature == EFeature::Gizmo
-				&& Key.GizmoTopology == EGizmoTopology::Solid;
-		}), 2);
-		EXPECT_TRUE(std::ranges::all_of(Keys, [](const FPipelineKey& Key) {
-			return Key.Output == EViewportOutput::Present
-				&& Key.DepthConvention == ESceneDepthConvention::ReversedZ;
-		}));
+			View, EPixelFormat::SBGRA8_UNORM);
+		EXPECT_TRUE(Request.bEditorGrid);
+		EXPECT_TRUE(Request.bSolidGizmos);
+		EXPECT_FALSE(Request.bSimpleElements);
+		EXPECT_EQ(Request.DepthConvention, ESceneDepthConvention::ReversedZ);
+		EXPECT_EQ(Request.OutputFormat, EPixelFormat::SBGRA8_UNORM);
 	}
 
 	TEST(FRendererEditorAssistanceTests,
-		SimpleElementsRequestExplicitForegroundAndWorldOperations)
+		SimpleElementsAloneRequestOnlySimpleElementPreparation)
 	{
 		FSceneView View;
 		FViewPrimitiveDrawInterface PDI(View);
@@ -76,16 +74,10 @@ namespace Durin
 			ESceneDepthPriorityGroup::World);
 		PDI.Seal();
 		const FRequest Request = FEditorAssistanceRenderer::AnalyzeRequest(
-			View, EViewportOutput::Offscreen);
+			View);
 		EXPECT_TRUE(Request.bSimpleElements);
-		EXPECT_TRUE(FEditorAssistanceRenderer::GetRequiredPipelineKeys(Request).empty());
-		const std::array Expected{
-			EDrawOperation::ForegroundSimpleElements,
-			EDrawOperation::WorldSimpleElements,
-		};
-		EXPECT_TRUE(std::ranges::equal(
-			FEditorAssistanceRenderer::BuildDrawableOperations(Request, {}),
-			Expected));
+		EXPECT_FALSE(Request.bEditorGrid);
+		EXPECT_FALSE(Request.bSolidGizmos);
 	}
 
 	TEST(FRendererEditorAssistanceTests,

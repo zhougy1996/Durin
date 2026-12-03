@@ -13,9 +13,7 @@ namespace Durin
 
 	struct FEditorAssistancePassResources final
 	{
-		std::optional<FRDGColorAttachmentParameter> EditorOutputFamily;
-		std::optional<FRDGColorAttachmentParameter> EditorOutputPresent;
-		std::optional<FRDGColorAttachmentParameter> EditorOutputOffscreen;
+		FRDGColorAttachmentBinding EditorOutput;
 		std::optional<FRDGDepthStencilAttachmentParameter> EditorDepth;
 
 		static RENDERER_API auto GetRDGParametersMetadata()
@@ -39,12 +37,10 @@ namespace Durin
 		FRDGTextureHandle Output;
 		FEditorAssistanceRenderer& Renderer;
 		FRDGTextureHandle SceneDepth;
-		FRHITexture* OutputTarget;
-		bool bFamilyOutput = false;
 		bool bPresentOutput;
 	};
 
 	inline constexpr std::string_view EditorAssistancePassName = "Scene.EditorAssistance";
 	auto AddEditorAssistancePasses(FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs)
-		-> void;
+		-> FRDGPassHandle;
 } // namespace Durin

@@ -337,22 +337,22 @@ namespace Durin
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
 	{
 		const auto& Logical = View.Logical;
-		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		const auto PostProcessPass = AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
-			.bHasEditorAssistance = Logical.EditorAssistance.HasDrawableOperation(),
 			.OutputReady = OutputReady,
 			.bPresentOutput = FamilyPipelineState.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
-		AddEditorAssistancePasses(Graph, { .View = View,
+		const auto EditorAssistancePass = AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = Logical.EditorAssistance, .OutputReady = OutputReady, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
-			.SceneDepth = SceneTextures.Depth, .OutputTarget = &Output,
-			.bFamilyOutput = FamilyPipelineState.bFamilyOutput,
+			.SceneDepth = SceneTextures.Depth,
 			.bPresentOutput = FamilyPipelineState.bPresentOutput});
+		Graph.MarkPassRoot(EditorAssistancePass ? EditorAssistancePass : PostProcessPass,
+			FamilyPipelineState.bPresentOutput ? "present" : "offscreen-output");
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures

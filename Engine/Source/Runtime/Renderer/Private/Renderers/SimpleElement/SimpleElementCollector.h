@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -30,8 +29,6 @@ namespace Durin
 		ESceneDepthPriorityGroup DepthPriorityGroup =
 			ESceneDepthPriorityGroup::World;
 		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
-		RenderTargetLayouts::EViewportOutput Output =
-			RenderTargetLayouts::EViewportOutput::Offscreen;
 		FSimpleElementTexture Texture;
 
 		auto operator==(const FSimpleElementBatchKey&) const -> bool = default;
@@ -78,7 +75,6 @@ namespace Durin
 			32ull * 1024ull * 1024ull;
 
 		RENDERER_API static auto Collect(const FSceneView& View,
-			RenderTargetLayouts::EViewportOutput Output,
 			std::span<const FSimpleElement> AdditionalElements = {})
 			-> FPreparedSimpleElements;
 	};

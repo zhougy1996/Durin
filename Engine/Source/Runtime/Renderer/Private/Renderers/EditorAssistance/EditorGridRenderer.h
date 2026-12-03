@@ -22,7 +22,6 @@ namespace Durin
 		auto Prepare_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FSceneView& View,
-			RenderTargetLayouts::EViewportOutput Output,
 			EPixelFormat OutputFormat,
 			RendererEditorAssistance::FPrepared& Prepared) -> void;
 		auto Draw_RenderThread(

@@ -7,7 +7,6 @@
 #include "Misc/CoreTypes.h"
 #include "RHIResources.h"
 #include "RendererAPI.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "Renderers/SimpleElement/SimpleElementRenderer.h"
 #include "SceneView.h"
 #include "Shader/GlobalShader.h"
@@ -26,43 +25,14 @@ namespace Durin
 
 namespace Durin::RendererEditorAssistance
 {
-	enum class EFeature : uint8
-	{
-		EditorGrid,
-		Gizmo,
-		SimpleElement,
-	};
-
 	enum class EDepthMode : uint8
 	{
 		XRay,
 		Visible,
 	};
 
-	enum class EGizmoTopology : uint8
-	{
-		NotApplicable,
-		Solid,
-	};
-
-	struct FPipelineKey
-	{
-		EFeature Feature = EFeature::EditorGrid;
-		RenderTargetLayouts::EViewportOutput Output =
-			RenderTargetLayouts::EViewportOutput::Offscreen;
-		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM;
-		EDepthMode DepthMode = EDepthMode::Visible;
-		ESceneDepthConvention DepthConvention =
-			ESceneDepthConvention::ForwardZ;
-		EGizmoTopology GizmoTopology = EGizmoTopology::NotApplicable;
-
-		auto operator==(const FPipelineKey&) const -> bool = default;
-	};
-
 	struct FRequest
 	{
-		RenderTargetLayouts::EViewportOutput Output =
-			RenderTargetLayouts::EViewportOutput::Offscreen;
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM;
 		ESceneDepthConvention DepthConvention =
 			ESceneDepthConvention::ForwardZ;
@@ -94,25 +64,31 @@ namespace Durin::RendererEditorAssistance
 		WorldSimpleElements,
 	};
 
-	struct FPreparedPipeline
+	struct FPreparedGrid
 	{
-		FPipelineKey Key;
+		EditorGridRendering::FEditorGridUniform Uniform;
 		FVertexDeclarationRHIRef PipelineVertexDeclaration;
 		FGraphicsPipelineStateInitializer PipelineInitializer;
-		TShaderMapRef<FEditorGridFragmentShader> GridFragmentShader;
-		TShaderMapRef<FGizmoVertexShader> GizmoVertexShader;
+		TShaderMapRef<FEditorGridFragmentShader> FragmentShader;
+	};
+
+	struct FPreparedGizmoPipeline
+	{
+		FVertexDeclarationRHIRef PipelineVertexDeclaration;
+		FGraphicsPipelineStateInitializer PipelineInitializer;
+		TShaderMapRef<FGizmoVertexShader> VertexShader;
 	};
 
 	struct FPrepared
 	{
-		std::optional<EditorGridRendering::FEditorGridUniform> EditorGridUniform;
-		bool bSolidGizmos = false;
-		std::vector<FPreparedPipeline> Pipelines;
+		std::optional<FPreparedGrid> Grid;
+		std::array<std::optional<FPreparedGizmoPipeline>, 2> GizmoPipelines;
 		FPreparedSimpleElementRendering SimpleElements;
 
 		auto HasDrawableOperation() const -> bool
 		{
-			return !Pipelines.empty() || !SimpleElements.IsEmpty();
+			return Grid || !SimpleElements.IsEmpty()
+				|| std::ranges::any_of(GizmoPipelines, [](const auto& Pipeline) { return Pipeline.has_value(); });
 		}
 	};
 } // namespace Durin::RendererEditorAssistance
@@ -125,7 +101,6 @@ namespace Durin
 	{
 	public:
 		using FRequest = RendererEditorAssistance::FRequest;
-		using FPipelineKey = RendererEditorAssistance::FPipelineKey;
 		using FPrepared = RendererEditorAssistance::FPrepared;
 		using EDrawOperation = RendererEditorAssistance::EDrawOperation;
 
@@ -139,15 +114,8 @@ namespace Durin
 
 		RENDERER_API static auto AnalyzeRequest(
 			const FSceneView& View,
-			RenderTargetLayouts::EViewportOutput Output,
-			std::span<const FSimpleElement> AdditionalElements = {},
-			EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM) -> FRequest;
-		RENDERER_API static auto GetRequiredPipelineKeys(
-			const FRequest& Request) -> std::vector<FPipelineKey>;
-		RENDERER_API static auto BuildDrawableOperations(
-			const FRequest& Request,
-			std::span<const FPipelineKey> AvailablePipelines)
-			-> std::vector<EDrawOperation>;
+			EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM,
+			std::span<const FSimpleElement> AdditionalElements = {}) -> FRequest;
 		RENDERER_API static auto GetDrawOrder()
 			-> std::span<const EDrawOperation>;
 

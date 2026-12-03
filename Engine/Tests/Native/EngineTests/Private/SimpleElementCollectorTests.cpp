@@ -36,8 +36,7 @@ namespace Durin
 		PDI.Seal();
 
 		const FPreparedSimpleElements Prepared =
-			FSimpleElementCollector::Collect(View,
-				RenderTargetLayouts::EViewportOutput::Offscreen);
+			FSimpleElementCollector::Collect(View);
 		ASSERT_EQ(Prepared.Statistics.AcceptedElementCount, 3u);
 		ASSERT_EQ(Prepared.Statistics.DroppedElementCount, 0u);
 		ASSERT_EQ(Prepared.Batches.size(), 3u);
@@ -77,8 +76,7 @@ namespace Durin
 			{.WidthPixels = 2.0f});
 		PDI.Seal();
 		const FPreparedSimpleElements Prepared =
-			FSimpleElementCollector::Collect(View,
-				RenderTargetLayouts::EViewportOutput::Present);
+			FSimpleElementCollector::Collect(View);
 		EXPECT_EQ(Prepared.Statistics.SubmittedElementCount, 2u);
 		EXPECT_EQ(Prepared.Statistics.AcceptedElementCount, 2u);
 		ASSERT_EQ(Prepared.Batches.size(), 2u);
@@ -99,8 +97,7 @@ namespace Durin
 		PDI.DrawPoint({0.0, 0.0, 0.5}, FVector4f(1.0f), 5.0f);
 		PDI.Seal();
 		const FPreparedSimpleElements Prepared =
-			FSimpleElementCollector::Collect(View,
-				RenderTargetLayouts::EViewportOutput::Offscreen);
+			FSimpleElementCollector::Collect(View);
 		EXPECT_EQ(Prepared.Statistics.AcceptedElementCount, 1u);
 		EXPECT_EQ(Prepared.Statistics.DroppedElementCount, 1u);
 		ASSERT_EQ(Prepared.Batches.size(), 1u);

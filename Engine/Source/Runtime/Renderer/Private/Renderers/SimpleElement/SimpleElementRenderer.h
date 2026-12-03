@@ -22,8 +22,6 @@ namespace Durin
 			ESceneDepthPriorityGroup::World;
 		ESceneDepthConvention DepthConvention =
 			ESceneDepthConvention::ForwardZ;
-		RenderTargetLayouts::EViewportOutput Output =
-			RenderTargetLayouts::EViewportOutput::Offscreen;
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM;
 
 		auto operator==(const FSimplePipelineKey&) const -> bool = default;
@@ -49,13 +47,14 @@ namespace Durin
 		int32 VertexOffset = 0;
 	};
 
+	struct FSimpleElementUploadBuffers;
+
 	struct FPreparedSimpleElementRendering
 	{
 		std::vector<FPreparedSimpleElementPipeline> Pipelines;
 		std::vector<FPreparedSimpleElementDraw> Draws;
 		FSimpleElementCollectionStatistics Statistics;
-		uint32 VertexCapacity = 0;
-		uint32 IndexCapacity = 0;
+		std::shared_ptr<const FSimpleElementUploadBuffers> Upload;
 
 		auto IsEmpty() const -> bool { return Draws.empty(); }
 	};
@@ -73,7 +72,6 @@ namespace Durin
 
 		auto Prepare_RenderThread(FRHICommandListImmediate& CommandList,
 			const FSceneView& View,
-			RenderTargetLayouts::EViewportOutput Output,
 			std::span<const FSimpleElement> AdditionalElements = {},
 			EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM)
 			-> FPreparedSimpleElementRendering;

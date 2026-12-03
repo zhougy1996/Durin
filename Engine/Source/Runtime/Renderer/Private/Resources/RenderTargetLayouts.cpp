@@ -22,7 +22,7 @@ namespace Durin::RenderTargetLayouts
 			FRHIAttachmentLayout Layout;
 			Layout.Format = EPixelFormat::D32;
 			Layout.LoadAction = LoadAction;
-			Layout.StoreAction = LoadAction == ERHIRenderTargetLoadAction::Load ? ERHIRenderTargetStoreAction::DontCare : ERHIRenderTargetStoreAction::Store;
+			Layout.StoreAction = ERHIRenderTargetStoreAction::Store;
 			Layout.InitialLayout = LoadAction == ERHIRenderTargetLoadAction::Load ? ERHITextureLayout::DepthStencilAttachment : ERHITextureLayout::Undefined;
 			Layout.InitialAccess = LoadAction == ERHIRenderTargetLoadAction::Load ? ERHIAccess::DepthStencilReadWrite : ERHIAccess::None;
 			Layout.FinalLayout = ERHITextureLayout::DepthStencilAttachment;
@@ -276,20 +276,12 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeEditorAssistanceOutput(EViewportOutput Output,
-		EPixelFormat OutputFormat) -> FRHIRenderTargetLayout
+	auto MakeEditorAssistanceOutput(EPixelFormat OutputFormat) -> FRHIRenderTargetLayout
 	{
-		const bool bPresent = Output == EViewportOutput::Present;
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
-		Layout.ColorAttachments[0].RenderTarget = MakeColorAttachment(
-			OutputFormat,
-			ERHIRenderTargetLoadAction::Load,
-			ERHITextureLayout::ColorAttachment,
-			ERHIAccess::ColorAttachmentReadWrite,
-			bPresent ? ERHITextureLayout::Present : ERHITextureLayout::ShaderReadOnly,
-			bPresent ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead
-		);
+		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
+			OutputFormat, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Load);
 		Layout.bHasDepthStencil = true;
 		Layout.DepthStencilAttachment = MakePreservedDepthAttachment(ERHIRenderTargetLoadAction::Load);
 		return Layout;

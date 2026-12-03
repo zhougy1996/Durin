@@ -82,8 +82,7 @@ namespace Durin
 				static_cast<float>(Clip.z), static_cast<float>(Clip.w)};
 		}
 
-		auto MakeKey(const FSimpleElement& Element, const FSceneView& View,
-			RenderTargetLayouts::EViewportOutput Output)
+		auto MakeKey(const FSimpleElement& Element, const FSceneView& View)
 			-> FSimpleElementBatchKey
 		{
 			FSimpleElementBatchKey Key{
@@ -93,7 +92,6 @@ namespace Durin
 				.BlendMode = Element.BlendMode,
 				.DepthPriorityGroup = Element.DepthPriorityGroup,
 				.DepthConvention = View.DepthConvention,
-				.Output = Output,
 			};
 			if (Element.Type == ESimpleElementType::Sprite)
 				Key.Texture = std::get<FSimpleElementSprite>(Element.Value).Texture;
@@ -221,7 +219,6 @@ namespace Durin
 	} // namespace
 
 	auto FSimpleElementCollector::Collect(const FSceneView& View,
-		RenderTargetLayouts::EViewportOutput Output,
 		std::span<const FSimpleElement> AdditionalElements)
 		-> FPreparedSimpleElements
 	{
@@ -253,7 +250,7 @@ namespace Durin
 					for (const FSimpleElement& Element : Elements)
 					{
 						const FSimpleElementBatchKey Key =
-							MakeKey(Element, View, Output);
+							MakeKey(Element, View);
 						if (Key.DepthPriorityGroup != Depth
 							|| Key.BlendMode != Blend
 							|| Key.ShaderClass != ShaderClass)

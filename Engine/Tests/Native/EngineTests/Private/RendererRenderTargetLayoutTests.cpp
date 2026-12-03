@@ -590,8 +590,7 @@ namespace Durin
 		const FRHIRenderTargetLayout PostProcess =
 			MakeScenePostProcessOutput(EPixelFormat::SBGRA8_UNORM);
 		const FRHIRenderTargetLayout EditorAssistance =
-			MakeEditorAssistanceOutput(
-				EViewportOutput::Present, EPixelFormat::SBGRA8_UNORM);
+			MakeEditorAssistanceOutput(EPixelFormat::SBGRA8_UNORM);
 
 		EXPECT_EQ(PostProcess.ColorAttachments[0].RenderTarget.Format,
 			EPixelFormat::SBGRA8_UNORM);
@@ -601,22 +600,22 @@ namespace Durin
 
 	TEST(FRendererRenderTargetLayoutTests, EditorAssistanceOutputLoadsPreservedColorAndDepth)
 	{
-		for (const EViewportOutput Output : {EViewportOutput::Offscreen, EViewportOutput::Present})
-		{
-			const FRHIRenderTargetLayout Layout = MakeEditorAssistanceOutput(Output);
+		const FRHIRenderTargetLayout Layout = MakeEditorAssistanceOutput();
 
-			ASSERT_TRUE(Layout.IsValid());
-			ASSERT_EQ(Layout.NumColorRenderTargets, 1);
-			ASSERT_TRUE(Layout.bHasDepthStencil);
-			EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
-			EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialLayout, ERHITextureLayout::ColorAttachment);
-			EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
-			EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
-			EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-			EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::DontCare);
-			EXPECT_EQ(Layout.DepthStencilAttachment.InitialLayout, ERHITextureLayout::DepthStencilAttachment);
-			EXPECT_EQ(Layout.DepthStencilAttachment.InitialAccess, ERHIAccess::DepthStencilReadWrite);
-		}
+		ASSERT_TRUE(Layout.IsValid());
+		ASSERT_EQ(Layout.NumColorRenderTargets, 1);
+		ASSERT_TRUE(Layout.bHasDepthStencil);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialLayout, ERHITextureLayout::ColorAttachment);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::Store);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
+		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
+		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
+		EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
+		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
+		EXPECT_EQ(Layout.DepthStencilAttachment.InitialLayout, ERHITextureLayout::DepthStencilAttachment);
+		EXPECT_EQ(Layout.DepthStencilAttachment.InitialAccess, ERHIAccess::DepthStencilReadWrite);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionRawTargetFreezesLayoutAndBudget)
@@ -683,15 +682,4 @@ namespace Durin
 		EXPECT_EQ(FRenderer::SelectRepresentative({{{true, 4.0f}, {true, 2.0f}, {true, 2.0f}, {true, 3.0f}}}), 2u);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, OutputVariantOwnsOnlyTheColorFinalTransition)
-	{
-		const FRHIRenderTargetLayout Offscreen = MakeEditorAssistanceOutput(EViewportOutput::Offscreen);
-		const FRHIRenderTargetLayout Present = MakeEditorAssistanceOutput(EViewportOutput::Present);
-
-		EXPECT_EQ(Offscreen.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_EQ(Offscreen.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(Present.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::Present);
-		EXPECT_EQ(Present.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::Present);
-		EXPECT_EQ(Offscreen.DepthStencilAttachment, Present.DepthStencilAttachment);
-	}
 } // namespace Durin

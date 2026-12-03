@@ -78,7 +78,7 @@ namespace Durin
 	} // namespace
 
 	auto AddPostProcessPasses(
-		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPostProcessFeatureInputs& Inputs) -> void
+		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPostProcessFeatureInputs& Inputs) -> FRDGPassHandle
 	{
 		FPostProcessRecorder Recorder{
 			Inputs.Renderer, std::move(Inputs.Draw), Inputs.Telemetry};
@@ -124,8 +124,7 @@ namespace Durin
 			Parameters->Resources.IsolatedDeferred = {
 				Inputs.Deferred.Isolated,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		const auto PostProcessPass =
-			Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, std::move(Parameters),
+		return Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, std::move(Parameters),
 			[Recorder = std::move(Recorder), &View, bPresentOutput](
 				FRHICommandListImmediate& Commands,
 				const FPostProcessPassParameters& PassParameters,
@@ -134,11 +133,6 @@ namespace Durin
 				Recorder.RenderPostProcess_RenderThread(
 					Commands, View, bPresentOutput, PassParameters, Resolver);
 			});
-		if (!Inputs.bHasEditorAssistance)
-		{
-			Graph.MarkPassRoot(PostProcessPass,
-				bPresentOutput ? "present" : "offscreen-output");
-		}
 	}
 
 	auto FPostProcessRecorder::RenderPostProcess_RenderThread(FRHICommandListImmediate& CommandList,

@@ -12,33 +12,6 @@ namespace Durin
 {
 	using namespace RendererEditorAssistance;
 
-	namespace
-	{
-		auto ContainsPipelineKey(
-			std::span<const FPipelineKey> Keys,
-			const FPipelineKey& Expected) -> bool
-		{
-			return std::ranges::contains(Keys, Expected);
-		}
-
-		auto MakePipelineKey(
-			const FRequest& Request,
-			EFeature Feature,
-			EDepthMode DepthMode,
-			EGizmoTopology GizmoTopology = EGizmoTopology::NotApplicable)
-			-> FPipelineKey
-		{
-			return {
-				.Feature = Feature,
-				.Output = Request.Output,
-				.OutputFormat = Request.OutputFormat,
-				.DepthMode = DepthMode,
-				.DepthConvention = Request.DepthConvention,
-				.GizmoTopology = GizmoTopology,
-			};
-		}
-	} // namespace
-
 	FEditorAssistanceRenderer::FEditorAssistanceRenderer(
 		FFullscreenGeometryResources& InFullscreenGeometry)
 		: EditorGridRenderer(std::make_unique<FEditorGridRenderer>(
@@ -53,92 +26,17 @@ namespace Durin
 
 	auto FEditorAssistanceRenderer::AnalyzeRequest(
 		const FSceneView& View,
-		RenderTargetLayouts::EViewportOutput Output,
-		std::span<const FSimpleElement> AdditionalElements,
-		EPixelFormat OutputFormat) -> FRequest
+		EPixelFormat OutputFormat,
+		std::span<const FSimpleElement> AdditionalElements) -> FRequest
 	{
 		FRequest Request;
-		Request.Output = Output;
 		Request.OutputFormat = OutputFormat;
 		Request.DepthConvention = View.DepthConvention;
 		Request.bEditorGrid = View.EditorGrid.bVisible;
 		Request.bSimpleElements = !View.SimpleElements.GetElements().empty()
 			|| !AdditionalElements.empty();
-		for (const FViewOverlayPrimitive& Primitive : View.OverlayPrimitives)
-			Request.bSolidGizmos = true;
+		Request.bSolidGizmos = !View.OverlayPrimitives.empty();
 		return Request;
-	}
-
-	auto FEditorAssistanceRenderer::GetRequiredPipelineKeys(
-		const FRequest& Request) -> std::vector<FPipelineKey>
-	{
-		std::vector<FPipelineKey> Keys;
-		if (Request.bEditorGrid)
-		{
-			Keys.push_back(MakePipelineKey(
-				Request, EFeature::EditorGrid, EDepthMode::Visible));
-		}
-		auto AddDepthVariants = [&Keys, &Request](
-			EFeature Feature,
-			EGizmoTopology GizmoTopology = EGizmoTopology::NotApplicable) {
-			Keys.push_back(MakePipelineKey(
-				Request, Feature, EDepthMode::XRay, GizmoTopology));
-			Keys.push_back(MakePipelineKey(
-				Request, Feature, EDepthMode::Visible, GizmoTopology));
-		};
-		if (Request.bSolidGizmos)
-			AddDepthVariants(EFeature::Gizmo, EGizmoTopology::Solid);
-		return Keys;
-	}
-
-	auto FEditorAssistanceRenderer::BuildDrawableOperations(
-		const FRequest& Request,
-		std::span<const FPipelineKey> AvailablePipelines)
-		-> std::vector<EDrawOperation>
-	{
-		auto HasFeaturePipeline = [&Request, AvailablePipelines](
-			EFeature Feature,
-			EDepthMode DepthMode,
-			EGizmoTopology GizmoTopology = EGizmoTopology::NotApplicable) {
-			return ContainsPipelineKey(
-				AvailablePipelines,
-				MakePipelineKey(Request, Feature, DepthMode, GizmoTopology));
-		};
-		auto HasGizmoPipeline = [&Request, &HasFeaturePipeline](
-			EDepthMode DepthMode) {
-			return Request.bSolidGizmos
-					&& HasFeaturePipeline(
-						EFeature::Gizmo, DepthMode, EGizmoTopology::Solid);
-		};
-
-		std::vector<EDrawOperation> Operations;
-		for (const EDrawOperation Operation : GetDrawOrder())
-		{
-			bool bDrawable = false;
-			switch (Operation)
-			{
-			case EDrawOperation::EditorGrid:
-				bDrawable = Request.bEditorGrid
-					&& HasFeaturePipeline(
-						EFeature::EditorGrid, EDepthMode::Visible);
-				break;
-			case EDrawOperation::XRayGizmos:
-				bDrawable = HasGizmoPipeline(EDepthMode::XRay);
-				break;
-			case EDrawOperation::ForegroundSimpleElements:
-				bDrawable = Request.bSimpleElements;
-				break;
-			case EDrawOperation::VisibleGizmos:
-				bDrawable = HasGizmoPipeline(EDepthMode::Visible);
-				break;
-			case EDrawOperation::WorldSimpleElements:
-				bDrawable = Request.bSimpleElements;
-				break;
-			}
-			if (bDrawable)
-				Operations.push_back(Operation);
-		}
-		return Operations;
 	}
 
 	auto FEditorAssistanceRenderer::GetDrawOrder()
@@ -165,7 +63,7 @@ namespace Durin
 		if (Request.bEditorGrid)
 		{
 			EditorGridRenderer->Prepare_RenderThread(
-				CommandList, View, Request.Output, Request.OutputFormat, Prepared);
+				CommandList, View, Request.OutputFormat, Prepared);
 		}
 		if (Request.bSolidGizmos)
 		{
@@ -175,7 +73,7 @@ namespace Durin
 		if (Request.bSimpleElements)
 		{
 			Prepared.SimpleElements = SimpleElementRenderer->Prepare_RenderThread(
-				CommandList, View, Request.Output, AdditionalElements,
+				CommandList, View, AdditionalElements,
 				Request.OutputFormat);
 		}
 		return Prepared;

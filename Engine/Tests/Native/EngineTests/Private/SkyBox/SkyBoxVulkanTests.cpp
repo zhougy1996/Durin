@@ -28,6 +28,7 @@
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneViewState.h"
@@ -727,6 +728,16 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 						ASSERT_NE(Overlay, Capture.Passes.end());
 						ASSERT_NE(Output, Capture.Passes.end());
 						EXPECT_LT(Output, Overlay);
+						const auto& Decisions = Capture.CullingDecisions;
+						auto ExpectOutputRoot = [&](std::string_view Name, bool bRoot) {
+							const auto Decision = std::ranges::find(Decisions, Name, &FRDGCullingDecision::Name);
+							ASSERT_NE(Decision, Decisions.end()) << Name;
+							EXPECT_FALSE(Decision->bCulled) << Name;
+							EXPECT_EQ(Decision->Reason == "offscreen-output", bRoot) << Name;
+						};
+						ExpectOutputRoot("View[0]/Scene.PostProcess", true);
+						ExpectOutputRoot("View[1]/Scene.PostProcess", false);
+						ExpectOutputRoot("View[1]/Scene.EditorAssistance", true);
 						EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 							return Resource.Name.ends_with("Scene.PostProcessValue");
 						}));
@@ -758,6 +769,50 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			GridView.EditorGrid.bVisible = true;
 			ASSERT_TRUE(Render(GridView, WithGrid));
 			EXPECT_NE(WithGrid, Plain);
+			// A single partial view also uses a shared-sized output. Compare both halves
+			// with the grid disabled and enabled to catch an attachment clear or spill.
+			FByteBuffer PartialPlain;
+			for (const bool bGrid : {false, true})
+			{
+				auto PartialView = GridView;
+				PartialView.EditorGrid.bVisible = bGrid;
+				FSceneViewFamily Partial(&Scene, PartialView, Family.Options);
+				Partial.bCaptureGraph = true;
+				auto PartialOutput = Output;
+				PartialOutput.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+					FByteBuffer Pixels;
+					const bool bRead = GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels);
+					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					ASSERT_TRUE(bRead);
+					ASSERT_EQ(Pixels.size(), 34u * 17u * 4u);
+					const auto& Reference = bGrid ? WithGrid : Plain;
+					for (size_t Row = 0; Row < 17; ++Row)
+					{
+						EXPECT_TRUE(std::ranges::equal(std::span(Pixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+							std::span(Reference).subspan(Row * 17 * 4, 17 * 4)));
+						if (bGrid)
+							EXPECT_TRUE(std::ranges::equal(std::span(Pixels).subspan(Row * 34 * 4, 17 * 4),
+								std::span(PartialPlain).subspan(Row * 34 * 4, 17 * 4)));
+					}
+					if (!bGrid) PartialPlain = std::move(Pixels);
+					else
+					{
+						ASSERT_TRUE(Outcome.GraphCapture);
+						const auto& Capture = *Outcome.GraphCapture;
+						const auto Texture = std::ranges::find(Capture.Resources, "Scene.Output", &FRDGResourceCapture::Name);
+						ASSERT_NE(Texture, Capture.Resources.end());
+						EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
+							return Transition.ResourceId == Texture->ResourceId && Transition.bFinal
+								&& Transition.Before == ERHIAccess::ColorAttachmentReadWrite
+								&& Transition.After == ERHIAccess::GraphicsShaderRead;
+						}), 1);
+					}
+				};
+				Renderer.BeginRenderingViewFamily(std::move(Partial), std::move(PartialOutput));
+				FlushRenderingCommands();
+				ASSERT_EQ(PartialPlain.size(), 34u * 17u * 4u);
+			}
 			Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 			ExpectedStatistics = 1;
 			Family.GetViews()[1] = FSceneView(GridView);
@@ -875,6 +930,66 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			});
 			FlushRenderingCommands();
 			EXPECT_NE(References[0], References[1]);
+			// The first overlay ends a render pass covering the full shared depth attachment.
+			// Both halves must still reject the part of the point behind the opaque triangle.
+			std::array<FByteBuffer, 2> OverlayReferences;
+			for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+			{
+				FByteBuffer Foreground;
+				for (const auto Group : {ESceneDepthPriorityGroup::Foreground, ESceneDepthPriorityGroup::World})
+				{
+					auto Camera = Cameras[Eye];
+					FViewPrimitiveDrawInterface PDI(Camera);
+					const double PointX = Eye == 0 ? -0.5 : 0.5;
+					PDI.DrawPoint(Camera.ViewLocation + FVector3(PointX, 0, 3), {0, 1, 0, 1}, 15.f, Group);
+					auto& Pixels = Group == ESceneDepthPriorityGroup::World ? OverlayReferences[Eye] : Foreground;
+					ASSERT_TRUE(RenderWithOptions(Camera, Pixels, Family.Options, ERenderMode::Lit));
+					if (Group == ESceneDepthPriorityGroup::World) Family.GetViews()[Eye] = FSceneView(Camera);
+				}
+				ASSERT_NE(OverlayReferences[Eye], References[Eye]) << Eye;
+				ASSERT_NE(OverlayReferences[Eye], Foreground) << Eye;
+			}
+			Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+			auto ExpectSplitMatches = [&](const std::array<FByteBuffer, 2>& Expected)
+			{
+				ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+				for (size_t Eye = 0; Eye < Expected.size(); ++Eye)
+				{
+					ASSERT_EQ(Expected[Eye].size(), 17u * 17u * 4u);
+					for (size_t Row = 0; Row < 17; ++Row)
+						EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+							std::span(Expected[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Eye << ", " << Row;
+				}
+			};
+			ExpectSplitMatches(OverlayReferences);
+
+			// Both upload pairs were sized for one point (4 vertices, 6 indices).
+			// Grow the right pair to 256 vertices and 384 indices while the left draw is pending.
+			auto DenseRight = Cameras[1];
+			{
+				FViewPrimitiveDrawInterface PDI(DenseRight);
+				for (int Y = 0; Y < 8; ++Y)
+					for (int X = 0; X < 8; ++X)
+						PDI.DrawPoint(DenseRight.ViewLocation + FVector3((X - 3.5) * 0.65, (Y - 3.5) * 0.65, 3),
+							{1, 0, 1, 1}, 1.5f, ESceneDepthPriorityGroup::Foreground);
+			}
+			Family.GetViews()[1] = FSceneView(DenseRight);
+			SplitPixels.clear();
+			Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+
+			// Render the large standalone reference afterwards so it cannot pre-grow the pool.
+			ASSERT_TRUE(RenderWithOptions(DenseRight, OverlayReferences[1], Family.Options, ERenderMode::Lit));
+			ASSERT_EQ(OverlayReferences[1].size(), References[1].size());
+			size_t ChangedPixels = 0;
+			for (size_t Byte = 0; Byte < References[1].size(); Byte += 4)
+				if (!std::ranges::equal(std::span(OverlayReferences[1]).subspan(Byte, 4), std::span(References[1]).subspan(Byte, 4)))
+					++ChangedPixels;
+			EXPECT_GE(ChangedPixels, 64u);
+			ExpectSplitMatches(OverlayReferences);
+			for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+				Family.GetViews()[Eye] = FSceneView(Cameras[Eye]);
 			auto Probe = std::make_unique<FCollectionProbe>();
 			auto* CollectionProbe = Probe.get();
 			const FPrimitiveComponentId ProbeId(5);

@@ -50,7 +50,6 @@ namespace Durin
 		FRDGTextureHandle Output;
 		FSceneTextureExtent Extent;
 		bool bGBufferDebug;
-		bool bHasEditorAssistance;
 		TRDGValueHandle<FSceneColorPassResult> OutputReady;
 		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;
@@ -58,5 +57,5 @@ namespace Durin
 
 	inline constexpr std::string_view PostProcessPassName = "Scene.PostProcess";
 	auto AddPostProcessPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPostProcessFeatureInputs& Inputs)
-		-> void;
+		-> FRDGPassHandle;
 } // namespace Durin

@@ -16,7 +16,6 @@
 #include "RDG/RDG.h"
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
@@ -38,13 +37,6 @@ namespace Durin
 				"Renderer rejected {} view-state identity {}.",
 				Reason, FSceneViewStateIdAccess::GetValue(Id)
 			);
-		}
-
-		auto GetViewportOutput(bool bPresent)
-			-> RenderTargetLayouts::EViewportOutput
-		{
-			return bPresent ? RenderTargetLayouts::EViewportOutput::Present
-				: RenderTargetLayouts::EViewportOutput::Offscreen;
 		}
 	} // namespace
 
@@ -442,11 +434,8 @@ namespace Durin
 		auto& EditorAssistanceRenderer = Service.EditorAssistanceRenderer;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
-			const RenderTargetLayouts::EViewportOutput ViewportOutput =
-				GetViewportOutput(FamilyPipelineState.bPresentOutput);
 			const RendererEditorAssistance::FRequest EditorAssistanceRequest =
-				FEditorAssistanceRenderer::AnalyzeRequest(ViewInfo, ViewportOutput, {},
-					Output.GetFormat());
+				FEditorAssistanceRenderer::AnalyzeRequest(ViewInfo, Output.GetFormat());
 			RendererEditorAssistance::FPrepared& PreparedEditorAssistance =
 				ViewInfo.Logical.EditorAssistance;
 			if (!EditorAssistanceRequest.IsEmpty())
