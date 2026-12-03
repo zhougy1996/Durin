@@ -131,7 +131,7 @@ namespace Durin
 			if (!Source)
 			{
 				if (!Entry.Residency->IsComplete()) return;
-				if (Entry.Residency->HasError()) throw std::runtime_error(Entry.Residency->GetError()->ToString());
+				if (const auto& Failure = Entry.Residency->GetError()) throw std::runtime_error(Failure->ToString());
 				if (Entry.Residency->WasCanceled()) return UnloadStreamingLevel(Entry);
 				Source = Cast<DWorld>(Entry.Residency->GetLoadedAsset());
 			}

@@ -433,7 +433,7 @@ namespace Durin
 				{
 					if (!Job.Load) return Fail("The thumbnail asset load is unavailable.");
 					if (!Job.Load->IsComplete()) return false;
-					if (Job.Load->HasError()) return Fail(Job.Load->GetError()->ToString());
+					if (const auto& Failure = Job.Load->GetError()) return Fail(Failure->ToString());
 					Object = Job.Load->GetLoadedAsset();
 					if (!Object || Object->GetClass()->GetQualifiedName().ToString() != Job.Work.Asset.AssetClassName)
 						return Fail("The thumbnail asset does not match its catalog class.");

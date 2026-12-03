@@ -88,9 +88,9 @@ namespace Durin::MaterialEditor
 		}
 		if (!SphereLoad) return std::unexpected("The thumbnail sphere load is unavailable.");
 		if (!SphereLoad->IsComplete()) return false;
-		if (SphereLoad->HasError())
+		if (const auto& Failure = SphereLoad->GetError())
 		{
-			auto Error = SphereLoad->GetError()->ToString();
+			auto Error = Failure->ToString();
 			SphereLoad.reset();
 			return std::unexpected(std::move(Error));
 		}

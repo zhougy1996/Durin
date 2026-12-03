@@ -181,8 +181,11 @@ namespace Durin
 					Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
 			}
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
-			if (Preload && Preload->HasError()) return Fail(Preload->GetError()->ToString());
-			if (Assets->HasError()) return Fail(Assets->GetError()->ToString());
+			if (Preload)
+			{
+				if (const auto& Failure = Preload->GetError()) return Fail(Failure->ToString());
+			}
+			if (const auto& Failure = Assets->GetError()) return Fail(Failure->ToString());
 			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Cancel();
 			if (!PackageWorldError.empty()) return Fail(std::move(PackageWorldError));
 			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
