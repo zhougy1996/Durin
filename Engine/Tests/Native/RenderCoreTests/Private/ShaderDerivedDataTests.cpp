@@ -482,7 +482,7 @@ namespace Durin
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull ^ (uint64{1} << 63)), First);
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull, ShaderCompileBuildFunctionVersion + 1), First);
 		EXPECT_FALSE(Key(Options, 0).IsValid());
-		EXPECT_EQ(First.ToString(), "22c80f4d77a417eea876ced01f16b79a");
+		EXPECT_EQ(First.ToString(), "301f798527d7cedee85558b0d2bf6b39");
 		Options.bForceRecompile = true;
 		EXPECT_EQ(Key(Options), First);
 		Options.EntryPoints[1] = "OtherMain";

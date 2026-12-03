@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Asset/DerivedDataCacheKeyProxy.h"
+#include "../DerivedDataBuildTestSupport.h"
+#include "Physics/PhysicsCookDerivedDataKey.h"
 #include "StaticMesh/StaticMeshDerivedDataKey.h"
 #include "StaticMesh/StaticMeshSource.h"
 #include "Serialization/Archive.h"
@@ -41,10 +43,10 @@ namespace Durin::Testing
 		auto Descriptor = GetStaticMeshBuildDescriptor();
 		Descriptor.Version = Input.FunctionVersion;
 		Descriptor.OutputSchema = Input.OutputSchemaVersion;
-		FBuildActionBuilder Builder(*Request, std::move(Descriptor));
-		Builder.AddInput({"Source", Input.SourceHash, "StaticMeshSource", StaticMeshSourceGeometryIdentityVersion, "StaticMesh.AuthoredGeometry", 1})
-			.AddInput({"Reconciliation", Input.ReconciliationHash, "StaticMeshReconciliation", 1, "StaticMesh.MaterialSlots", 1});
-		auto Definition = std::move(Builder).Build();
+		const std::array Identities{
+			FBuildInputReference{"Source", Input.SourceHash, "StaticMeshSource", StaticMeshSourceGeometryIdentityVersion, "StaticMesh.AuthoredGeometry", 1},
+			FBuildInputReference{"Reconciliation", Input.ReconciliationHash, "StaticMeshReconciliation", 1, "StaticMesh.MaterialSlots", 1}};
+		auto Definition = CreateFixtureBuildAction(*Request, std::move(Descriptor), Identities);
 		if (!Definition) return std::unexpected(FStaticMeshBuildKeyError{.Code = EStaticMeshBuildKeyError::Archive,
 			.TargetPlatform = Input.TargetPlatform, .ArchiveCode = EArchiveFailureCode::InvalidData});
 		return std::move(*Definition);
@@ -61,5 +63,46 @@ namespace Durin::Testing
 		auto Definition = MakeStaticMeshBuildAction(Input);
 		if (!Definition) return std::unexpected(Definition.error());
 		return FCacheKeyProxy(Definition->GetKey());
+	}
+
+	enum class EPhysicsCookKeyError : uint8 { None, UnsupportedTarget, Archive };
+	struct FPhysicsCookKeyError
+	{
+		EPhysicsCookKeyError Code = EPhysicsCookKeyError::None;
+		EAssetPayloadTargetPlatform TargetPlatform = EAssetPayloadTargetPlatform::Unknown;
+		std::optional<EArchiveFailureCode> ArchiveCode;
+		std::string ArchivePath;
+	};
+
+	// Synthetic collision input for cache-key contract tests.
+	struct FPhysicsCookKeyInput
+	{
+		FXxHash128 GeometryHash;
+		EBodySetupCollisionSourceMode SourceMode = EBodySetupCollisionSourceMode::None;
+		uint32 WeldToleranceBits = 0;
+		uint64 BuilderVersion = 0;
+		uint32 FunctionVersion = PhysicsCollisionBuildFunctionVersion;
+		uint32 OutputSchemaVersion = PhysicsCollisionOutputSchemaVersion;
+		EAssetPayloadTargetPlatform TargetPlatform = EAssetPayloadTargetPlatform::Unknown;
+
+	};
+
+	inline auto MakePhysicsCookBuildAction(const FPhysicsCookKeyInput& Input)
+		-> std::expected<DerivedData::FBuildAction, FPhysicsCookKeyError>
+	{
+		using namespace DerivedData;
+		if (Input.TargetPlatform != EAssetPayloadTargetPlatform::Win64)
+			return std::unexpected(FPhysicsCookKeyError{.Code = EPhysicsCookKeyError::UnsupportedTarget, .TargetPlatform = Input.TargetPlatform});
+		auto Request = MakePhysicsCookSessionDefinition(Input.SourceMode, Input.BuilderVersion, Input.WeldToleranceBits, Input.TargetPlatform);
+		if (!Request) return std::unexpected(FPhysicsCookKeyError{.Code = EPhysicsCookKeyError::Archive,
+			.TargetPlatform = Input.TargetPlatform, .ArchiveCode = EArchiveFailureCode::InvalidData});
+		auto Descriptor = GetPhysicsCookBuildDescriptor();
+		Descriptor.Version = Input.FunctionVersion;
+		Descriptor.OutputSchema = Input.OutputSchemaVersion;
+		const std::array Identities{FBuildInputReference{"Geometry", Input.GeometryHash, "CollisionGeometry", 1, "TriangleMesh.PositionsIndices", 1}};
+		auto Definition = CreateFixtureBuildAction(*Request, std::move(Descriptor), Identities);
+		if (!Definition) return std::unexpected(FPhysicsCookKeyError{.Code = EPhysicsCookKeyError::Archive,
+			.TargetPlatform = Input.TargetPlatform, .ArchiveCode = EArchiveFailureCode::InvalidData});
+		return std::move(*Definition);
 	}
 }

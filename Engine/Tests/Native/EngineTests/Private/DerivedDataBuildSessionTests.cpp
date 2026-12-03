@@ -735,6 +735,26 @@ TEST(FBuildSessionTests, InvalidRequestsCompleteExactlyOnce)
 	EXPECT_EQ(Calls, 2u);
 }
 
+TEST(FBuildSessionTests, CreateActionUsesTheRegisteredFunctionAndMatchesDefinitionSubmission)
+{
+	FFixture Fixture;
+	const auto Request = Definition();
+	const auto Action = Fixture.Service->CreateAction(Request, {});
+	ASSERT_TRUE(Action);
+	EXPECT_EQ(Action->GetFunction().Version, Fixture.Function->GetVersion());
+	EXPECT_FALSE(Fixture.Service->CreateAction(Definition("Missing.Function"), {}));
+	EXPECT_EQ(Fixture.Function->Builds.load(), 0u);
+
+	auto Session = Fixture.Service->CreateSession("Fixture", {}, CreateInlineBuildScheduler());
+	FRequestOwner Owner;
+	std::optional<FBuildCompleteParams> Completion;
+	Session.Build(Request, {}, Options(), Owner, [&](auto Result) { Completion = std::move(Result); });
+	Owner.Wait();
+	ASSERT_TRUE(Completion);
+	EXPECT_EQ(Completion->Status, EStatus::Ok);
+	EXPECT_EQ(Completion->CacheKey, Action->GetKey());
+}
+
 TEST(FBuildSessionTests, CallbackExceptionsDoNotBreakOwnerCompletion)
 {
 	FFixture Fixture;

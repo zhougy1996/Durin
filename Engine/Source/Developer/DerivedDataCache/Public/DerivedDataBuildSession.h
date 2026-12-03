@@ -45,6 +45,9 @@ namespace Durin::DerivedData
 		virtual ~IBuild() = default;
 		virtual auto Register(std::shared_ptr<const IBuildFunction> Function)
 			-> std::expected<void, std::string> = 0;
+		// Binds resolved identities to the currently registered function without submitting work.
+		virtual auto CreateAction(const FBuildDefinition& Definition, std::span<const FBuildInputReference> Identities)
+			-> std::expected<FBuildAction, std::string> = 0;
 		// The session groups named builds with a resolver and producer scheduler.
 		// Sessions without an explicit scheduler share this build system's default.
 		virtual auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver = {},

@@ -147,13 +147,13 @@ TEST(FTextureSourceTests, ZstdRecompressionPreservesIdentityBuffersAndRollback)
 		const auto Identity = Source.GetIdentity();
 		const auto Instance = Source.GetBulkData().GetInstanceId();
 		const auto Prior = Source.GetMipData().GetData();
-		const auto Key = BuildTexture2DDerivedDataKey({.SourceIdentity = Identity, .BuilderVersion = 0x123456789abcdef0ull,
+		const auto Key = Durin::Testing::BuildTexture2DDerivedDataKey({.SourceIdentity = Identity, .BuilderVersion = 0x123456789abcdef0ull,
 			.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game});
 		ASSERT_TRUE(Source.Recompress());
 		EXPECT_EQ(Source.GetCompression(), ETextureSourceCompression::Zstd);
 		EXPECT_EQ(Source.GetIdentity(), Identity);
 		EXPECT_EQ(Source.GetBulkData().GetInstanceId(), Instance);
-		EXPECT_EQ(BuildTexture2DDerivedDataKey({.SourceIdentity = Source.GetIdentity(), .BuilderVersion = 0x123456789abcdef0ull,
+		EXPECT_EQ(Durin::Testing::BuildTexture2DDerivedDataKey({.SourceIdentity = Source.GetIdentity(), .BuilderVersion = 0x123456789abcdef0ull,
 			.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}), Key);
 		EXPECT_TRUE(std::ranges::equal(Prior.GetBytes(), Pixels));
 		Source.ReleaseSourceMemory();
@@ -1752,7 +1752,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 		.TargetPlatform = Durin::ECookTargetPlatform::Win64,
 		.TargetProfile = Durin::ECookTargetProfile::Game};
 	std::string KeyError;
-	EXPECT_TRUE(Durin::BuildVolumeTextureDerivedDataKey(
+	EXPECT_TRUE(Durin::Testing::BuildVolumeTextureDerivedDataKey(
 		KeyInput, KeyError).IsValid()) << KeyError;
 	std::unique_ptr<Durin::FVolumeTexturePlatformData> First;
 	std::unique_ptr<Durin::FVolumeTexturePlatformData> Second;
@@ -1775,7 +1775,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	Second = BuildResult5 ? std::make_unique<Durin::FVolumeTexturePlatformData>(std::move(*BuildResult5)) : std::unique_ptr<Durin::FVolumeTexturePlatformData>{};
 	ASSERT_TRUE(BuildResult5) << (BuildResult5 ? std::string{} : FormatTextureBuildOperationError(BuildResult5.error()));
 	EXPECT_TRUE(std::ranges::equal(First->Mips.front().Voxels, Second->Mips.front().Voxels));
-	const auto Key = Durin::BuildVolumeTextureDerivedDataKey(KeyInput, KeyError);
+	const auto Key = Durin::Testing::BuildVolumeTextureDerivedDataKey(KeyInput, KeyError);
 	EXPECT_EQ(Probe->GetReadStats().RequestCount, 1u);
 
 	const auto CachePath = std::filesystem::path(Durin::FPaths::DerivedDataCacheDir())

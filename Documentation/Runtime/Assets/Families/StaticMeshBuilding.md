@@ -250,8 +250,9 @@ absolute filename plus the exact source hash, Assimp importer version, and
 import axes. Source organization is independent of the StaticMesh package
 path. Reimport reads the persisted file without copying, replacing, relocating,
 or deleting it. Legacy package-relative source fields are rejected. The
-render DDC action uses canonical schema 2, adapter function version 1, constants schema
-2, and shared-output schema 2. Its named `BuilderVersion` constant is the nonzero
+render DDC action uses the common [Action encoding](../Build/DerivedDataBuild.md#definitions-actions-and-identity),
+adapter function version 1, constants schema 2, and shared-output schema 2.
+Its named `BuilderVersion` constant is the nonzero
 opaque `uint64` returned by `IMeshBuilderModule::GetBuildVersion()`. The built-in
 module hashes a stable implementation identifier, `StaticMeshBuilderVersion`, and GLM version
 using canonical binary encoding and XXH3-64; future output-affecting library

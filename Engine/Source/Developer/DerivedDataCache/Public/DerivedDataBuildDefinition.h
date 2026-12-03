@@ -3,9 +3,13 @@
 #include "CoreMinimal.h"
 
 #include "DerivedDataValue.h"
+#include "Misc/Guid.h"
 
 namespace Durin::DerivedData
 {
+	// Changes when the common Action encoding or Build protocol becomes incompatible.
+	inline constexpr FGuid CurrentBuildSystemVersion{0x71101eaau, 0xac124727u, 0xb32c9437u, 0xf0ee2843u};
+
 	struct FBuildValueKey
 	{
 		FCacheKey BuildKey;
@@ -103,11 +107,13 @@ namespace Durin::DerivedData
 		std::optional<FBuildDefinitionError> Error;
 	};
 
-	// Frozen registered descriptor and resolved semantic identities, canonical schema 2.
+	// Frozen registered descriptor, protocol identity, and resolved semantic inputs.
 	class FBuildAction
 	{
 	public:
 		auto GetFunction() const -> const FBuildFunctionDescriptor& { return Function; }
+		auto GetFunctionVersion() const -> const FGuid& { return FunctionVersion; }
+		auto GetBuildSystemVersion() const -> const FGuid& { return BuildSystemVersion; }
 		auto GetConstants() const -> std::span<const FBuildConstant> { return Constants; }
 		auto GetInputs() const -> std::span<const FBuildInputReference> { return Inputs; }
 		auto GetKey() const -> const FCacheKey& { return Key; }
@@ -119,6 +125,8 @@ namespace Durin::DerivedData
 			-> std::expected<FBuildAction, FBuildDefinitionError>;
 		FBuildAction() = default;
 		FBuildFunctionDescriptor Function;
+		FGuid FunctionVersion;
+		FGuid BuildSystemVersion;
 		std::vector<FBuildConstant> Constants;
 		std::vector<FBuildInputReference> Inputs;
 		FByteBuffer CanonicalBytes;

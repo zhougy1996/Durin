@@ -53,12 +53,22 @@ shutdown releases that state. Closing the submission adapter stops admission.
 `FBuildDefinition` contains a function name, sorted constants, and named opaque
 source references. It contains neither live objects nor a cache key.
 `FBuildAction` binds the registered descriptor and resolved semantic input
-identities. Its canonical schema-2 bytes determine the XXH3-128 cache key.
+identities. Its canonical bytes determine the XXH3-128 cache key.
 
-Callers construct definition, action, input, and output builders directly.
+The common Action encoding writes two GUIDs. `BuildSystemVersion` identifies
+the common Action encoding and Build protocol. `FunctionVersion` combines a
+stable function-name hash with the descriptor's numeric recipe revision. A
+recipe revision changes that function's keys, while a new protocol GUID changes
+every Action key. Constants and output schema versions remain independent.
+
+Callers construct definition, input, and output builders directly.
 `FBuildInputs::FromInputs` also accepts an owned table of materialized inputs.
-`IBuild` provides function registration and session creation. Definition, action,
-and output builders validate and canonicalize their tables when freezing them.
+`IBuild` provides function registration, action preparation, and session creation.
+`IBuild::CreateAction` binds a definition and resolved input identities to the
+current registered function without submitting work. Definition-based session
+requests use the same preparation with the session's registry snapshot.
+Definition, action, and output builders validate and canonicalize their tables
+when freezing them.
 Constants retain typed bool, uint64, float, string, and XXH3-128 overloads.
 
 The descriptor records function/version, constants schema, output type/schema,
@@ -76,12 +86,9 @@ identity.
 Action encoding uses explicit little-endian widths, length-prefixed strings,
 constant tags, and sorted names. Negative float zero is normalized; non-finite
 floats, zero versions/hashes, invalid names, duplicates, and excessive tables
-are rejected. Action encoding remains schema 2. Texture2D uses function version
-3 and output schema 3 for structured mip metadata; other Texture, StaticMesh,
-and physics output schemas use version 2. Shader uses version 4 to bind its
-request path as well. These transitions intentionally
-cold-invalidate old records while authored and Cook payload bytes remain
-unchanged.
+are rejected. The replacement of the numeric Action encoding version with
+version GUIDs makes previous Action keys cold misses. Authored data and Cook
+payload formats retain their own versioning.
 
 ## Request inputs and resolution
 

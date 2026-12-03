@@ -35,6 +35,19 @@ namespace Durin::DerivedData
 			WriteInteger(Bytes, static_cast<uint64>(Hash.HashLow));
 			WriteInteger(Bytes, static_cast<uint64>(Hash.HashHigh));
 		}
+		auto WriteGuid(FByteBuffer& Bytes, const FGuid& Guid) -> void
+		{
+			WriteInteger(Bytes, Guid.A);
+			WriteInteger(Bytes, Guid.B);
+			WriteInteger(Bytes, Guid.C);
+			WriteInteger(Bytes, Guid.D);
+		}
+		auto MakeFunctionVersion(const FBuildFunctionDescriptor& Function) -> FGuid
+		{
+			// Reserve one word for the existing recipe revision so version bumps are lossless.
+			const auto NameHash = FXxHash128::HashBuffer(Function.Name);
+			return {uint32(NameHash.HashLow), uint32(NameHash.HashLow >> 32), uint32(NameHash.HashHigh), Function.Version};
+		}
 		auto NormalizeConstants(std::vector<FBuildConstant>& Constants) -> std::expected<void, FBuildDefinitionError>
 		{
 			if (Constants.size() > MaximumFields)
@@ -82,14 +95,16 @@ namespace Durin::DerivedData
 			return {};
 		}
 
-		auto EncodeAction(const FBuildFunctionDescriptor& Function, std::span<const FBuildConstant> Constants,
-			std::span<const FBuildInputReference> Inputs) -> FByteBuffer
+		auto EncodeAction(const FBuildAction& Action) -> FByteBuffer
 		{
+			const auto& Function = Action.GetFunction();
+			const auto Constants = Action.GetConstants();
+			const auto Inputs = Action.GetInputs();
 			FByteBuffer Bytes;
 			WriteString(Bytes, "Durin.DerivedData.BuildAction");
-			WriteInteger(Bytes, uint32{2}); // Independent of family payload schemas.
+			WriteGuid(Bytes, Action.GetBuildSystemVersion());
 			WriteString(Bytes, Function.Name);
-			WriteInteger(Bytes, static_cast<uint32>(Function.Version));
+			WriteGuid(Bytes, Action.GetFunctionVersion());
 			WriteInteger(Bytes, static_cast<uint32>(Function.ConstantsSchema));
 			WriteString(Bytes, Function.OutputType);
 			WriteInteger(Bytes, static_cast<uint32>(Function.OutputSchema));
@@ -189,10 +204,12 @@ namespace Durin::DerivedData
 			if (Inputs[Index].Name != Sources[Index].Name)
 				return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidInput, Inputs[Index].Name});
 		FBuildAction Result;
+		Result.FunctionVersion = MakeFunctionVersion(Function);
+		Result.BuildSystemVersion = CurrentBuildSystemVersion;
 		Result.Function = std::move(Function);
 		Result.Constants.assign(Definition.GetConstants().begin(), Definition.GetConstants().end());
 		Result.Inputs = std::move(Inputs);
-		Result.CanonicalBytes = EncodeAction(Result.Function, Result.Constants, Result.Inputs);
+		Result.CanonicalBytes = EncodeAction(Result);
 		Result.Key = FCacheKey::FromHash(Result.Function.Bucket, FXxHash128::HashBuffer(Result.CanonicalBytes));
 		return Result;
 	}

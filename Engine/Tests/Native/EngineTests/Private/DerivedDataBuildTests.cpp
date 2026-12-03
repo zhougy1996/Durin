@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "DerivedDataBuildDefinition.h"
+#include "Serialization/BinaryFormat.h"
 
 namespace
 {
@@ -87,6 +88,42 @@ TEST(FBuildDefinitionTests, EveryFunctionAndInputIdentityFieldInvalidatesTheKey)
 	auto ChangedConstant = Action(Function(), {{"Enabled", false}}, {Input()});
 	ASSERT_TRUE(ChangedConstant);
 	EXPECT_NE(ChangedConstant->GetKey(), Original.GetKey());
+}
+
+TEST(FBuildDefinitionTests, CanonicalActionWritesIndependentBuildAndFunctionGuids)
+{
+	const auto Original = Definition();
+	FBinaryReader Reader(Original.GetCanonicalBytes());
+	FGuid BuildVersion, FunctionVersion;
+	uint64 Length = 0;
+	FByteBuffer StringBytes;
+	ASSERT_TRUE(Reader.ReadU64(Length) && Reader.ReadBytes(StringBytes, Length, 128));
+	EXPECT_TRUE(std::ranges::equal(StringBytes, std::as_bytes(std::span{std::string_view("Durin.DerivedData.BuildAction")})));
+	ASSERT_TRUE(Reader.ReadGuid(BuildVersion));
+	ASSERT_TRUE(Reader.ReadU64(Length) && Reader.ReadBytes(StringBytes, Length, 128));
+	EXPECT_TRUE(std::ranges::equal(StringBytes, std::as_bytes(std::span{std::string_view("Fixture.Copy")})));
+	ASSERT_TRUE(Reader.ReadGuid(FunctionVersion));
+	EXPECT_EQ(BuildVersion, CurrentBuildSystemVersion);
+	EXPECT_EQ(BuildVersion, Original.GetBuildSystemVersion());
+	EXPECT_EQ(FunctionVersion, Original.GetFunctionVersion());
+	EXPECT_TRUE(FunctionVersion.IsValid());
+	EXPECT_NE(FunctionVersion, BuildVersion);
+
+	auto Descriptor = Function();
+	++Descriptor.Version;
+	const auto Revised = Action(Descriptor, {{"Enabled", true}}, {Input()});
+	ASSERT_TRUE(Revised);
+	EXPECT_NE(Revised->GetFunctionVersion(), FunctionVersion);
+	EXPECT_EQ(Revised->GetBuildSystemVersion(), BuildVersion);
+	EXPECT_NE(Revised->GetKey(), Original.GetKey());
+	--Descriptor.Version;
+	++Descriptor.ConstantsSchema;
+	++Descriptor.OutputSchema;
+	const auto RevisedSchemas = Action(Descriptor, {{"Enabled", true}}, {Input()});
+	ASSERT_TRUE(RevisedSchemas);
+	EXPECT_EQ(RevisedSchemas->GetFunctionVersion(), FunctionVersion);
+	EXPECT_EQ(RevisedSchemas->GetBuildSystemVersion(), BuildVersion);
+	EXPECT_NE(RevisedSchemas->GetKey(), Original.GetKey());
 }
 
 TEST(FBuildDefinitionTests, RejectsAmbiguousUnboundedAndNonFiniteDefinitions)

@@ -22,7 +22,7 @@
 #include "AssetForge/Builtins/Texture2DFactory.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "TexturePlatformDataTestFixtures.h"
-#include "Runtime/Engine/Private/Texture/TextureDerivedDataKey.h"
+#include "TextureDerivedDataKeyTestSupport.h"
 
 #include <bc7decomp.h>
 #include <gtest/gtest.h>
@@ -195,7 +195,7 @@ namespace
 				.AlphaCoverageThreshold = Texture.GetAlphaCoverageThreshold(),
 				.MaxResolution = Texture.GetMaxResolution(),
 				.bSRGB = Texture.IsSRGB()}).value();
-		return Durin::BuildTexture2DDerivedDataKey({
+		return Durin::Testing::BuildTexture2DDerivedDataKey({
 			.SourceIdentity = Request.Source.GetIdentity(), .Usage = Request.Settings.Usage,
 			.bSRGB = Durin::ResolveTexture2DSRGB(Request.Settings),
 			.CompressionQuality = Request.Settings.CompressionQuality,

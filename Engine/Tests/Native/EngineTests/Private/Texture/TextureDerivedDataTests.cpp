@@ -257,13 +257,13 @@ TEST(FTextureDerivedDataTests, CanonicalKeyCoversEverySemanticInput)
 		.TargetPlatform = Durin::ECookTargetPlatform::Win64,
 		.TargetProfile = Durin::ECookTargetProfile::Game};
 	const Durin::FCacheKeyProxy Baseline =
-		Durin::BuildTexture2DDerivedDataKey(Input);
-	// Canonical schema-2 action includes the flat resource-family bucket.
-	EXPECT_EQ(Baseline.ToString(), "7014571435cc2c28465c9687d9a7f67f");
+		Durin::Testing::BuildTexture2DDerivedDataKey(Input);
+	// The canonical Action includes the version GUIDs and the flat resource-family bucket.
+	EXPECT_EQ(Baseline.ToString(), "6e60e78462945221408048047e38b0b1");
 	EXPECT_EQ(Baseline.ToString().size(), 32u);
 
 	auto ExpectChange = [&Baseline](const Durin::FTexture2DBuildKeyInput& Changed) {
-		EXPECT_NE(Durin::BuildTexture2DDerivedDataKey(
+		EXPECT_NE(Durin::Testing::BuildTexture2DDerivedDataKey(
 			Changed), Baseline);
 	};
 	auto Changed = Input;
@@ -289,9 +289,6 @@ TEST(FTextureDerivedDataTests, CanonicalKeyCoversEverySemanticInput)
 	ExpectChange(Changed);
 	Changed = Input;
 	++Changed.BuilderVersion;
-	ExpectChange(Changed);
-	Changed = Input;
-	++Changed.OutputSchemaVersion;
 	ExpectChange(Changed);
 	Changed = Input;
 	Changed.TargetProfile = Durin::ECookTargetProfile::EditorValidation;
@@ -409,25 +406,25 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 		.TargetProfile = Durin::ECookTargetProfile::Game};
 	Durin::FCacheKeyProxy Baseline;
 	std::string Error;
-	Baseline = Durin::BuildTextureCubeDerivedDataKey(Input, Error);
+	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Input, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "bae81a49513303336ec715c063042cfb");
+	EXPECT_EQ(Baseline.ToString(), "642326fa2e5bd2b1eb8e1ebb62f45418");
 	EXPECT_EQ(Baseline.ToString().size(), 32u);
 
 	auto Changed = Input;
 	Changed.CanonicalSourceIdentity.HashLow++;
 	Durin::FCacheKeyProxy Key;
-	Key = Durin::BuildTextureCubeDerivedDataKey(Changed, Error);
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
 	Changed = Input;
 	Changed.bSRGB = false;
-	Key = Durin::BuildTextureCubeDerivedDataKey(Changed, Error);
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
 	Changed = Input;
 	++Changed.BuilderVersion;
-	Key = Durin::BuildTextureCubeDerivedDataKey(Changed, Error);
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
 
@@ -439,22 +436,22 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	Changed.ExposureEV = 1.0f;
 	Changed.TargetPlatform = Durin::ECookTargetPlatform::Win64;
 	Changed.TargetProfile = Durin::ECookTargetProfile::Game;
-	Baseline = Durin::BuildTextureCubeDerivedDataKey(Changed, Error);
+	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "a658456c071254176a0eac20e823c123");
+	EXPECT_EQ(Baseline.ToString(), "8f41c9700086aad38a303f168861310c");
 	auto ChangedPanorama = Changed;
 	ChangedPanorama.FaceDimension = 256;
-	Key = Durin::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
 	ChangedPanorama = Changed;
 	ChangedPanorama.ExposureEV = 2.0f;
-	Key = Durin::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
 	ChangedPanorama = Changed;
 	ChangedPanorama.ExposureEV = -0.0f;
-	EXPECT_FALSE(Durin::BuildTextureCubeDerivedDataKey(
+	EXPECT_FALSE(Durin::Testing::BuildTextureCubeDerivedDataKey(
 		ChangedPanorama, Error).IsValid());
 }
 
@@ -466,12 +463,12 @@ TEST(FTextureDerivedDataTests, TextureKeyValidationRejectsInvalidInputs)
 		ASSERT_FALSE(Input.IsValid(&Failure));
 		if constexpr (std::is_same_v<decltype(Input), FTexture2DBuildKeyInput>)
 		{
-			EXPECT_TRUE(BuildTexture2DDerivedDataKeyBytes(Input).empty());
+			EXPECT_FALSE(Durin::Testing::MakeTexture2DBuildAction(Input));
 		}
 		else
 		{
 			std::string Error;
-			EXPECT_TRUE(BuildVolumeTextureDerivedDataKeyBytes(Input, Error).empty());
+			EXPECT_FALSE(Durin::Testing::BuildVolumeTextureDerivedDataKey(Input, Error).IsValid());
 			EXPECT_FALSE(Error.empty());
 		}
 	};
@@ -483,7 +480,7 @@ TEST(FTextureDerivedDataTests, TextureKeyValidationRejectsInvalidInputs)
 	auto InvalidTexture = Texture;
 	InvalidTexture.Usage = static_cast<ETextureUsage>(255);
 	ExpectInvalid(InvalidTexture);
-	EXPECT_FALSE(BuildTexture2DDerivedDataKey(InvalidTexture).IsValid());
+	EXPECT_FALSE(Durin::Testing::BuildTexture2DDerivedDataKey(InvalidTexture).IsValid());
 	InvalidTexture = Texture;
 	InvalidTexture.AlphaCoverageThreshold = 1.0f;
 	ExpectInvalid(InvalidTexture);
@@ -522,7 +519,7 @@ TEST(FTextureDerivedDataTests, InvalidCubeKeyInputsFailBeforeWriting)
 		EXPECT_EQ(Expected.Code, ExpectedCode);
 		EXPECT_FALSE(Expected.Message.empty());
 		std::string Error;
-		EXPECT_TRUE(BuildTextureCubeDerivedDataKeyBytes(Invalid, Error).empty());
+		EXPECT_FALSE(Durin::Testing::BuildTextureCubeDerivedDataKey(Invalid, Error).IsValid());
 		EXPECT_FALSE(Error.empty());
 	};
 	auto Invalid = Input;
@@ -719,10 +716,10 @@ TEST(FTextureDerivedDataTests, CubeCanonicalSourceIdentityIncludesFaceOrder)
 		.BuilderVersion = 0x123456789abcdef0ull,
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
 	std::string Error;
-	const auto OriginalKey = BuildTextureCubeDerivedDataKey(Input, Error);
+	const auto OriginalKey = Durin::Testing::BuildTextureCubeDerivedDataKey(Input, Error);
 	ASSERT_TRUE(OriginalKey.IsValid()) << Error;
 	Input.CanonicalSourceIdentity = Reordered.GetIdentity();
-	const auto ReorderedKey = BuildTextureCubeDerivedDataKey(Input, Error);
+	const auto ReorderedKey = Durin::Testing::BuildTextureCubeDerivedDataKey(Input, Error);
 	ASSERT_TRUE(ReorderedKey.IsValid()) << Error;
 	EXPECT_NE(OriginalKey, ReorderedKey);
 }
@@ -931,9 +928,8 @@ TEST(FTexturePlatformSessionTests, PreparedCubeBlocksMustMatchCapturedCanonicalI
 	FRequestOwner Owner; FBuildInputMetaResolvedParams Metadata;
 	Valid->ResolveInputMeta(Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
 	ASSERT_EQ(Metadata.Status, EStatus::Ok);
-	FBuildActionBuilder ActionBuilder(Definition, GetTextureBuildDescriptor(ETextureBuildKind::TextureCube));
-	for (const auto& Identity : Metadata.Inputs) ActionBuilder.AddInput(Identity);
-	const auto Action = std::move(ActionBuilder).Build().value();
+	const auto Action = Durin::Testing::CreateFixtureBuildAction(Definition,
+		GetTextureBuildDescriptor(ETextureBuildKind::TextureCube), Metadata.Inputs).value();
 	const auto Resolve = [&](const std::shared_ptr<const IBuildInputResolver>& Resolver) {
 		FBuildInputDataResolvedParams Result;
 		{ FRequestBarrier Submission(Owner); Resolver->ResolveInputData(Action, Owner, [&](auto&& Params) { Result = std::move(Params); }); }
@@ -975,9 +971,8 @@ TEST(FTexturePlatformSessionTests, PreparedHDRCubeRejectsLDRAlternativeWithMatch
 	FRequestOwner Owner; FBuildInputMetaResolvedParams Metadata;
 	Valid->ResolveInputMeta(Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
 	ASSERT_EQ(Metadata.Status, EStatus::Ok);
-	FBuildActionBuilder ActionBuilder(Definition, GetTextureBuildDescriptor(ETextureBuildKind::TextureCube));
-	for (const auto& Identity : Metadata.Inputs) ActionBuilder.AddInput(Identity);
-	const auto Action = std::move(ActionBuilder).Build().value();
+	const auto Action = Durin::Testing::CreateFixtureBuildAction(Definition,
+		GetTextureBuildDescriptor(ETextureBuildKind::TextureCube), Metadata.Inputs).value();
 	const auto Resolve = [&](const std::shared_ptr<const IBuildInputResolver>& Resolver) {
 		FBuildInputDataResolvedParams Result;
 		{ FRequestBarrier Submission(Owner); Resolver->ResolveInputData(Action, Owner, [&](auto&& Params) { Result = std::move(Params); }); }
@@ -1056,7 +1051,7 @@ TEST(FTextureDerivedDataTests, BuilderIdentityAndAdapterVersionIndependentlyInva
 {
 	using namespace Durin;
 	auto Check = [](auto Input, auto MakeAction) {
-		const auto Baseline = MakeAction(Input);
+		const auto Baseline = MakeAction(Input, {});
 		ASSERT_TRUE(Baseline);
 		const auto Constants = Baseline->GetConstants();
 		const auto It = std::ranges::find(Constants, "BuilderVersion", &DerivedData::FBuildConstant::Name);
@@ -1066,35 +1061,30 @@ TEST(FTextureDerivedDataTests, BuilderIdentityAndAdapterVersionIndependentlyInva
 		EXPECT_EQ(*Identity, Input.BuilderVersion);
 		auto Changed = Input;
 		Changed.BuilderVersion ^= uint64{1} << 63;
-		const auto DifferentBuilder = MakeAction(Changed);
+		const auto DifferentBuilder = MakeAction(Changed, {});
 		ASSERT_TRUE(DifferentBuilder);
 		EXPECT_EQ(DifferentBuilder->GetFunction(), Baseline->GetFunction());
 		EXPECT_NE(DifferentBuilder->GetKey(), Baseline->GetKey());
-		Changed = Input;
-		++Changed.FunctionVersion;
-		const auto DifferentAdapter = MakeAction(Changed);
+		const auto NewFunctionVersion = Baseline->GetFunction().Version + 1;
+		const auto DifferentAdapter = MakeAction(Input, {.FunctionVersion = NewFunctionVersion});
 		ASSERT_TRUE(DifferentAdapter);
 		EXPECT_NE(DifferentAdapter->GetKey(), Baseline->GetKey());
-		EXPECT_EQ(DifferentAdapter->GetFunction().Version, Changed.FunctionVersion);
-		Changed = Input;
-		++Changed.OutputSchemaVersion;
-		const auto DifferentOutput = MakeAction(Changed);
+		EXPECT_EQ(DifferentAdapter->GetFunction().Version, NewFunctionVersion);
+		const auto DifferentOutput = MakeAction(Input, {.OutputSchemaVersion = Baseline->GetFunction().OutputSchema + 1});
 		ASSERT_TRUE(DifferentOutput);
 		EXPECT_NE(DifferentOutput->GetKey(), Baseline->GetKey());
 		Changed = Input;
 		Changed.BuilderVersion = 0;
-		EXPECT_FALSE(MakeAction(Changed));
-		Changed = Input;
-		Changed.FunctionVersion = 0;
-		EXPECT_FALSE(MakeAction(Changed));
+		EXPECT_FALSE(MakeAction(Changed, {}));
+		EXPECT_FALSE(MakeAction(Input, {.FunctionVersion = 0}));
 	};
 	Check(FTexture2DBuildKeyInput{.SourceIdentity = {1, 2}, .BuilderVersion = 0x123456789abcdef0ull,
-		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, MakeTexture2DBuildAction);
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, Durin::Testing::MakeTexture2DBuildAction);
 	Check(FTextureCubeBuildKeyInput{.CanonicalSourceIdentity = {1, 2}, .BuilderVersion = 0x123456789abcdef0ull,
-		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, MakeTextureCubeBuildAction);
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, Durin::Testing::MakeTextureCubeBuildAction);
 	Check(FVolumeTextureBuildKeyInput{.CanonicalSourceIdentity = {1, 2}, .Width = 1, .Height = 1, .Depth = 1,
 		.BuilderVersion = 0x123456789abcdef0ull,
-		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, MakeVolumeTextureBuildAction);
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, Durin::Testing::MakeVolumeTextureBuildAction);
 }
 
 TEST(FTextureDerivedDataTests, AdaptersRejectMismatchedBuilderIdentityBeforeReadingRecipeInputs)
@@ -1142,13 +1132,13 @@ TEST(FTextureDerivedDataTests, AdaptersRejectMismatchedBuilderIdentityBeforeRead
 		EXPECT_TRUE(Result->Output.IsValid());
 		EXPECT_NE((Result->Output.GetLogs().empty() ? std::string_view{} : std::string_view(Result->Output.GetLogs().front().Text)).find("identity does not match"), std::string_view::npos);
 	};
-	Check(MakeTexture2DBuildAction({.SourceIdentity = {1, 2},
+	Check(Durin::Testing::MakeTexture2DBuildAction({.SourceIdentity = {1, 2},
 		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::Texture2D) ^ 1ull,
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}), TexturePrivate::MakeTexture2DBuildFunction());
-	Check(MakeTextureCubeBuildAction({.CanonicalSourceIdentity = {1, 2},
+	Check(Durin::Testing::MakeTextureCubeBuildAction({.CanonicalSourceIdentity = {1, 2},
 		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::TextureCube) ^ 1ull,
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}), TexturePrivate::MakeTextureCubeBuildFunction());
-	Check(MakeVolumeTextureBuildAction({.CanonicalSourceIdentity = {1, 2}, .Width = 1, .Height = 1, .Depth = 1,
+	Check(Durin::Testing::MakeVolumeTextureBuildAction({.CanonicalSourceIdentity = {1, 2}, .Width = 1, .Height = 1, .Depth = 1,
 		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture) ^ 1ull,
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}), TexturePrivate::MakeVolumeTextureBuildFunction());
 }

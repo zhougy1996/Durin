@@ -1,4 +1,4 @@
-#include "Runtime/Engine/Private/Physics/PhysicsCookDerivedDataKey.h"
+#include "StaticMesh/StaticMeshDerivedDataKeyTestSupport.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "StaticMesh/StaticMeshBuildTestSupport.h"
 #include "Diagnostics/StaticMeshPayloadInspection.h"
@@ -968,20 +968,20 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage0Tests, Fre
 
 DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, ProductionKeyAndPayloadMatchFrozenGoldenBytes)
 {
-	const FPhysicsCookKeyInput KeyInput{
+	const Testing::FPhysicsCookKeyInput KeyInput{
 		.GeometryHash = {0x1111222233334444ull, 0xaaaabbbbccccddddull},
 		.SourceMode = EBodySetupCollisionSourceMode::TriangleMeshFromLOD0,
 		.WeldToleranceBits = std::bit_cast<uint32>(1.0e-5f),
 		.BuilderVersion = 0x123456789abcdef0ull,
 		.TargetPlatform = EAssetPayloadTargetPlatform::Win64};
 	std::string Error;
-	const auto Action = MakePhysicsCookBuildAction(KeyInput);
+	const auto Action = Testing::MakePhysicsCookBuildAction(KeyInput);
 	ASSERT_TRUE(Action);
 	const auto KeyBytes = Action->GetCanonicalBytes();
-	EXPECT_EQ(KeyBytes.size(), 375u);
-	EXPECT_EQ(FXxHash128::HashBuffer(KeyBytes).ToString(), "f9f3f9e64fd189c40d2b1686b5ea9d43");
+	EXPECT_EQ(KeyBytes.size(), 399u);
+	EXPECT_EQ(FXxHash128::HashBuffer(KeyBytes).ToString(), "8ab2887b8dd4b1edca2e8142bf3cfa6f");
 	EXPECT_EQ(Action->GetKey().ToString(),
-		"f9f3f9e64fd189c40d2b1686b5ea9d43");
+		"8ab2887b8dd4b1edca2e8142bf3cfa6f");
 
 	const FCollisionSourceFixture Tetra = MakeTetrahedron();
 	std::vector<FVector3> Positions;

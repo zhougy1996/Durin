@@ -25,7 +25,7 @@ namespace
 		return Input;
 	}
 
-	auto MakeCollisionKeyInput() -> Durin::FPhysicsCookKeyInput
+	auto MakeCollisionKeyInput() -> Durin::Testing::FPhysicsCookKeyInput
 	{
 		return {
 			.GeometryHash = {0x0123456789abcdefull, 0xfedcba9876543210ull},
@@ -48,7 +48,7 @@ TEST(FStaticMeshDerivedDataContractTests, KeyEncodingIsCanonicalAndDeterministic
 
 	EXPECT_EQ(First, Second);
 	EXPECT_EQ(Durin::Testing::BuildStaticMeshDerivedDataKey(Input).value().ToString(),
-		"38337437b57d4ec599f8b42b255f9747");
+		"e80ae6bb12bd5de3177d97ec88e0f5a6");
 }
 
 TEST(FStaticMeshDerivedDataContractTests, EverySemanticInputChangesTheKey)
@@ -86,14 +86,14 @@ TEST(FStaticMeshDerivedDataContractTests, EverySemanticInputChangesTheKey)
 
 TEST(FStaticMeshDerivedDataContractTests, CollisionKeyCoversCanonicalGeometryAndRecipe)
 {
-	const Durin::FPhysicsCookKeyInput Baseline =
+	const Durin::Testing::FPhysicsCookKeyInput Baseline =
 		MakeCollisionKeyInput();
-	const auto Action = Durin::MakePhysicsCookBuildAction(Baseline);
+	const auto Action = Durin::Testing::MakePhysicsCookBuildAction(Baseline);
 	ASSERT_TRUE(Action);
 	const auto Bytes = Action->GetCanonicalBytes();
 	ASSERT_FALSE(Bytes.empty());
 
-	const auto Repeated = Durin::MakePhysicsCookBuildAction(Baseline);
+	const auto Repeated = Durin::Testing::MakePhysicsCookBuildAction(Baseline);
 	ASSERT_TRUE(Repeated);
 	EXPECT_TRUE(std::ranges::equal(Bytes, Repeated->GetCanonicalBytes()));
 	EXPECT_EQ(Action->GetFunction().Version, Durin::PhysicsCollisionBuildFunctionVersion);
@@ -104,20 +104,20 @@ TEST(FStaticMeshDerivedDataContractTests, CollisionKeyCoversCanonicalGeometryAnd
 	EXPECT_EQ(*std::get_if<uint64>(&Identity->Value), Baseline.BuilderVersion);
 	auto MissingIdentity = Baseline;
 	MissingIdentity.BuilderVersion = 0;
-	EXPECT_FALSE(Durin::MakePhysicsCookBuildAction(MissingIdentity));
+	EXPECT_FALSE(Durin::Testing::MakePhysicsCookBuildAction(MissingIdentity));
 	EXPECT_EQ(std::ranges::find(Constants, "QueryPolicy", &Durin::DerivedData::FBuildConstant::Name), Constants.end());
 	const auto BaselineKey = Action->GetKey();
-	EXPECT_EQ(BaselineKey.ToString(), "278c71de4c580af89bdd1e063232233d");
+	EXPECT_EQ(BaselineKey.ToString(), "11aa7e1de294855eb7dd08c48ac21c38");
 
 	auto ExpectChanged = [&](auto Mutate)
 	{
-		Durin::FPhysicsCookKeyInput Changed = Baseline;
+		Durin::Testing::FPhysicsCookKeyInput Changed = Baseline;
 		Mutate(Changed);
-		const auto Action = Durin::MakePhysicsCookBuildAction(Changed);
+		const auto Action = Durin::Testing::MakePhysicsCookBuildAction(Changed);
 		if (Changed.TargetPlatform == Durin::EAssetPayloadTargetPlatform::Unknown)
 		{
 			ASSERT_FALSE(Action);
-			EXPECT_EQ(Action.error().Code, Durin::EPhysicsCookKeyError::UnsupportedTarget);
+			EXPECT_EQ(Action.error().Code, Durin::Testing::EPhysicsCookKeyError::UnsupportedTarget);
 		}
 		else
 		{
@@ -164,12 +164,12 @@ TEST(FStaticMeshDerivedDataContractTests, KeyRejectionOwnsTargetAndHasNoPartialO
 	EXPECT_EQ(RenderKey.error().TargetPlatform, static_cast<EAssetPayloadTargetPlatform>(99));
 	auto Collision = MakeCollisionKeyInput();
 	Collision.TargetPlatform = EAssetPayloadTargetPlatform::Unknown;
-	const auto CollisionAction = MakePhysicsCookBuildAction(Collision);
+	const auto CollisionAction = Testing::MakePhysicsCookBuildAction(Collision);
 	Collision = MakeCollisionKeyInput();
 	ASSERT_FALSE(CollisionAction);
-	EXPECT_EQ(CollisionAction.error().Code, EPhysicsCookKeyError::UnsupportedTarget);
+	EXPECT_EQ(CollisionAction.error().Code, Testing::EPhysicsCookKeyError::UnsupportedTarget);
 	EXPECT_EQ(CollisionAction.error().TargetPlatform, EAssetPayloadTargetPlatform::Unknown);
-	const auto Valid = MakePhysicsCookBuildAction(Collision);
+	const auto Valid = Testing::MakePhysicsCookBuildAction(Collision);
 	ASSERT_TRUE(Valid);
 	EXPECT_TRUE(Valid->GetKey().IsValid());
 }

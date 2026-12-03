@@ -92,6 +92,7 @@ namespace Durin::DerivedData
 			{
 				{ std::lock_guard Lock(Mutex); if (!Callback) return; }
 				if (Action) {
+					if (Action->GetBuildSystemVersion() != CurrentBuildSystemVersion) { Fail("Build action does not match the build system version."); return; }
 					const auto Entry = Session->Registry.Find(Action->GetFunction().Name);
 					if (!Entry) { Fail("Build function is not registered."); return; }
 					if (Action->GetFunction() != Entry->Descriptor) { Fail("Build action does not match the registered function."); return; }
@@ -187,10 +188,15 @@ namespace Durin::DerivedData
 					return std::unexpected("Publish a build function factory for this service.");
 				return Registry.Register(std::move(Function));
 			}
+			auto CreateAction(const FBuildDefinition& Definition, std::span<const FBuildInputReference> Identities)
+				-> std::expected<FBuildAction, std::string> override
+			{
+				return PrepareBuildAction(Definition, GetRegistrySnapshot(), Identities);
+			}
 			auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver,
 				std::shared_ptr<IBuildScheduler> Scheduler, FBuildSessionOptions SessionOptions) -> FBuildSession override
 			{
-				auto Snapshot = UseRegisteredFunctions ? GetBuildFunctionRegistrySnapshot() : Registry.Freeze();
+				auto Snapshot = GetRegistrySnapshot();
 				auto SessionCache = SessionOptions.Cache ? std::move(SessionOptions.Cache) : Options.Cache;
 				if (!SessionCache) {
 					std::lock_guard Lock(Mutex);
@@ -209,6 +215,10 @@ namespace Durin::DerivedData
 				return FBuildSession(std::move(SessionState));
 			}
 		private:
+			auto GetRegistrySnapshot() -> FBuildRegistrySnapshot
+			{
+				return UseRegisteredFunctions ? GetBuildFunctionRegistrySnapshot() : Registry.Freeze();
+			}
 			std::mutex Mutex;
 			FBuildRegistry Registry;
 			FBuildServiceOptions Options;

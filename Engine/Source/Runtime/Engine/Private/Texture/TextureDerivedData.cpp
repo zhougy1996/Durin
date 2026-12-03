@@ -7,9 +7,7 @@
 #include "Texture/TexturePayloadContainer.h"
 
 #if DURIN_WITH_EDITOR
-#include "DerivedDataCache/DerivedDataCache.h"
 #include "DerivedDataBuildDefinition.h"
-#include "TextureDerivedDataBuild.h"
 #include "TargetPlatform.h"
 #endif
 
@@ -75,7 +73,7 @@ namespace Durin
 	auto FTexture2DBuildKeyInput::IsValid(FArchiveFailure* OutFailure) const -> bool
 	{
 		if (OutFailure) *OutFailure = {};
-		if (!BuilderVersion || !FunctionVersion || !OutputSchemaVersion
+		if (!BuilderVersion
 			|| !IsSupportedTarget(TargetPlatform, TargetProfile)
 			|| !IsValidTextureUsage(Usage)
 			|| !IsValidTextureCompressionQuality(CompressionQuality)
@@ -92,7 +90,7 @@ namespace Durin
 	{
 		if (OutFailure) *OutFailure = {};
 
-		if (!BuilderVersion || !FunctionVersion || !OutputSchemaVersion
+		if (!BuilderVersion
 			|| !IsSupportedTarget(TargetPlatform, TargetProfile))
 		{
 			return InvalidBuildKey(OutFailure, EArchiveFailureCode::InvalidData,
@@ -122,7 +120,7 @@ namespace Durin
 	auto FVolumeTextureBuildKeyInput::IsValid(FArchiveFailure* OutFailure) const -> bool
 	{
 		if (OutFailure) *OutFailure = {};
-		if (!BuilderVersion || !FunctionVersion || !OutputSchemaVersion
+		if (!BuilderVersion
 			|| Width == 0 || Height == 0 || Depth == 0
 			|| Width > MaximumVolumeTextureDimension
 			|| Height > MaximumVolumeTextureDimension
@@ -155,118 +153,7 @@ namespace Durin
 		return {};
 	}
 
-	auto MakeTexture2DBuildAction(const FTexture2DBuildKeyInput& Input)
-		-> std::expected<DerivedData::FBuildAction, DerivedData::FBuildDefinitionError>
-	{
-		using namespace DerivedData;
-		if (!Input.IsValid())
-			return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidConstant, "Texture2D"});
-		auto Definition = TexturePrivate::MakeTexture2DSessionDefinition(Input);
-		if (!Definition) return std::unexpected(std::move(Definition.error()));
-		auto Descriptor = GetTextureBuildDescriptor(ETextureBuildKind::Texture2D);
-		Descriptor.Version = Input.FunctionVersion;
-		Descriptor.OutputSchema = Input.OutputSchemaVersion;
-		FBuildActionBuilder ActionBuilder(*Definition, Descriptor);
-		ActionBuilder.AddInput({"Source", Input.SourceIdentity, "TextureSource", TextureSourceSchemaVersion, "Texture2D.RGBA8", 1});
-		return std::move(ActionBuilder).Build();
-	}
-	auto MakeTextureCubeBuildAction(const FTextureCubeBuildKeyInput& Input)
-		-> std::expected<DerivedData::FBuildAction, DerivedData::FBuildDefinitionError>
-	{
-		using namespace DerivedData;
-		auto Definition = TexturePrivate::MakeTextureCubeSessionDefinition(Input);
-		if (!Definition) return std::unexpected(std::move(Definition.error()));
-		const bool Panorama = Input.SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
-		auto Descriptor = GetTextureBuildDescriptor(ETextureBuildKind::TextureCube);
-		Descriptor.Version = Input.FunctionVersion;
-		Descriptor.OutputSchema = Input.OutputSchemaVersion;
-		FBuildActionBuilder Builder(*Definition, Descriptor);
-		Builder.AddInput({"Source", Input.CanonicalSourceIdentity, "TextureSource", TextureSourceSchemaVersion,
-			Panorama ? "Panorama.RGBA32F" : "Cube.RGBA8", 1});
-		return std::move(Builder).Build();
-	}
-
-	auto MakeVolumeTextureBuildAction(const FVolumeTextureBuildKeyInput& Input)
-		-> std::expected<DerivedData::FBuildAction, DerivedData::FBuildDefinitionError>
-	{
-		using namespace DerivedData;
-		if (!Input.IsValid())
-			return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidConstant, "VolumeTexture"});
-		auto Definition = TexturePrivate::MakeVolumeTextureSessionDefinition(Input);
-		if (!Definition) return std::unexpected(std::move(Definition.error()));
-		auto Descriptor = GetTextureBuildDescriptor(ETextureBuildKind::VolumeTexture);
-		Descriptor.Version = Input.FunctionVersion;
-		Descriptor.OutputSchema = Input.OutputSchemaVersion;
-		FBuildActionBuilder ActionBuilder(*Definition, Descriptor);
-		ActionBuilder.AddInput({"Source", Input.CanonicalSourceIdentity, "TextureSource", TextureSourceSchemaVersion, "Volume.Voxels", 1});
-		return std::move(ActionBuilder).Build();
-	}
-
 #endif
-
-	auto BuildTexture2DDerivedDataKeyBytes(const FTexture2DBuildKeyInput& Input) -> FByteBuffer
-	{
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeTexture2DBuildAction(Input);
-		if (Definition)
-			return FByteBuffer(Definition->GetCanonicalBytes().begin(), Definition->GetCanonicalBytes().end());
-#endif
-		return {};
-	}
-
-	auto BuildTexture2DDerivedDataKey(const FTexture2DBuildKeyInput& Input) -> FCacheKeyProxy
-	{
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeTexture2DBuildAction(Input);
-		if (Definition) return FCacheKeyProxy(Definition->GetKey());
-#endif
-		return {};
-	}
-
-	auto BuildTextureCubeDerivedDataKeyBytes(const FTextureCubeBuildKeyInput& Input, std::string& OutError) -> FByteBuffer
-	{
-		OutError.clear();
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeTextureCubeBuildAction(Input);
-		if (Definition) return FByteBuffer(Definition->GetCanonicalBytes().begin(), Definition->GetCanonicalBytes().end());
-#endif
-		OutError = "Invalid TextureCube build definition.";
-		return {};
-	}
-
-	auto BuildTextureCubeDerivedDataKey(const FTextureCubeBuildKeyInput& Input, std::string& OutError) -> FCacheKeyProxy
-	{
-		OutError.clear();
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeTextureCubeBuildAction(Input);
-		if (Definition) return FCacheKeyProxy(Definition->GetKey());
-#endif
-		OutError = "Invalid TextureCube build definition.";
-		return {};
-	}
-
-	auto BuildVolumeTextureDerivedDataKeyBytes(const FVolumeTextureBuildKeyInput& Input, std::string& OutError) -> FByteBuffer
-	{
-		OutError.clear();
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeVolumeTextureBuildAction(Input);
-		if (Definition) return FByteBuffer(Definition->GetCanonicalBytes().begin(), Definition->GetCanonicalBytes().end());
-#endif
-		OutError = "Invalid VolumeTexture build definition.";
-		return {};
-	}
-
-	auto BuildVolumeTextureDerivedDataKey(const FVolumeTextureBuildKeyInput& Input, std::string& OutError) -> FCacheKeyProxy
-	{
-		OutError.clear();
-#if DURIN_WITH_EDITOR
-		auto Definition = MakeVolumeTextureBuildAction(Input);
-		if (Definition) return FCacheKeyProxy(Definition->GetKey());
-#endif
-		OutError = "Invalid VolumeTexture build definition.";
-		return {};
-	}
-
 #endif
 
 	auto FTexturePlatformData::Serialize(FArchive& Ar) -> void

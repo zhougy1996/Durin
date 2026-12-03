@@ -17,7 +17,7 @@ namespace Durin::TexturePrivate
 		-> std::shared_ptr<const DerivedData::IBuildFunction>;
 	ENGINE_API auto MakeTexture2DInputResolver(const FTextureSource& Source)
 		-> std::shared_ptr<const DerivedData::IBuildInputResolver>;
-	auto MakeTexture2DSessionDefinition(const FTexture2DBuildKeyInput& Input)
+	ENGINE_API auto MakeTexture2DSessionDefinition(const FTexture2DBuildKeyInput& Input)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
 	ENGINE_API auto MakeTexture2DSessionDefinition(const FTexture2DBuildRequest& Request)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
@@ -30,7 +30,7 @@ namespace Durin::TexturePrivate
 
 	ENGINE_API auto MakeVolumeTextureBuildFunction() -> std::shared_ptr<const DerivedData::IBuildFunction>;
 	ENGINE_API auto MakeVolumeTextureInputResolver(const FTextureSource& Source) -> std::shared_ptr<const DerivedData::IBuildInputResolver>;
-	auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildKeyInput& Input)
+	ENGINE_API auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildKeyInput& Input)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
 	ENGINE_API auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildRequest& Request)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
