@@ -673,7 +673,7 @@ itself invalidate unchanged runtime evidence.
 
 ## Required References
 
-- [Material compilation and cooked programs](../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle-and-cooked-programs)
+- [Material compilation](../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle) and [current Cook support](../Runtime/Rendering/Materials/MaterialSystem.md#cook-and-compatibility)
 - [Material stage selection and sharing](../Runtime/Rendering/Materials/MaterialShaderStages.md)
 - [Shader cache](../Runtime/Rendering/Shaders/ShaderCache.md)
 - [Global and fixed shaders](../Runtime/Rendering/Shaders/GlobalShaders.md)

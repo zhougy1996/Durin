@@ -669,7 +669,7 @@ version word, allowing algorithm upgrades without rejecting compatible cooked da
 
 Material translation consumes the captured graph in memory. ShaderBuild caches the resulting
 shader stages. The material manager owns request coalescing, cancellation and publication.
-See the [material compile lifecycle](../../Rendering/Materials/MaterialSystem.md#compile-lifecycle-and-cooked-programs).
+See the [material compile lifecycle](../../Rendering/Materials/MaterialSystem.md#compile-lifecycle).
 
 Cache success never means an asset is current, applied, GPU-ready, or
 physics-ready. Family freshness and object application checks remain authoritative;

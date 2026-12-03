@@ -1,1310 +1,304 @@
 # Material System
 
-Summary: Define material assets, parameters, render proxies, invalidation, passes, and fallback behavior.
+Summary: Define the ownership, compilation, publication, and rendering contracts for materials.
 
 Modules: Engine, Renderer, RenderCore
 
 Last reviewed: 2026-12-03
 
-Durin's material architecture keeps declaration ownership, instance resolution,
-editor presentation, and renderer consumption at explicit boundaries. During the compiler refactor,
-authored editor workflows are supported. Packages requiring a compiled material fail Cook preparation.
+Engine owns authored material assets, resolves instances and prepares render
+resources. RenderCore defines shader and binding contracts. Renderer consumes
+accepted shader stages and render-safe parameter snapshots. Authored materials
+compile through the editor. Packages requiring a compiled material currently
+fail Cook preparation.
 
-`Materials/MaterialTypes.h` is the authored/reflected parameter and static
-property surface. Renderer-facing layout, compatibility, immutable
-representation, builder, pipeline identity, and fallback declarations live in
-`Materials/MaterialRenderTypes.h`; `MaterialRenderProxy.h` includes that narrow
-surface directly. Their implementations are separated into authored schema,
-compiled-layout representation/builder, and diagnostics files. The production
-render boundary accepts only material-specific layout v6 data. Built-in role knowledge is confined to editor-owned standard function authoring and import binding.
+| Task | Contract |
+| --- | --- |
+| Edit graphs, function signatures, connections, defaults, or clipboard contents | [Graph operations](../../../Editor/Architecture/Materials/MaterialGraphOperations.md) |
+| Work with the editor canvas, previews, or Compile / Apply / Save | [Canvas](../../../Editor/Architecture/Materials/MaterialGraphCanvas.md) and [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md) |
+| Add an expression or change traversal, function expansion, or MIR input capture | [Expression building](MaterialExpressionBuilding.md) |
+| Change shader entries, vertex factories, or parameter bindings | [Shader stage selection and sharing](MaterialShaderStages.md) |
+| Read scene inputs, evaluate WPO, or vary material data per object | [Scene inputs](MaterialSceneInputs.md), [vertex evaluation](MaterialVertexEvaluation.md), and [primitive and instance data](MaterialCustomData.md) |
+| Discover loaded material dependents or handle reentrant notifications | [Scoped material queries](MaterialQueries.md) |
+| Inspect authored-file compatibility | [Material package versions](../../ObjectSystem/Versioning.md#material-package-versions) |
 
-## Single Layer Water
+## Authored assets and parameters
 
-Surface materials with Opaque or Masked blend mode can select Single Layer
-Water. The Single Layer Water terminal implements `DMaterialExpressionCustomOutput`.
-The terminal's `Build(MIR::FEmitter&)` publishes its four values together
-through `SetCustomOutputs`. MIR stores these roots separately from surface
-properties. The water color pass requests this group. Depth and ordinary
-surface passes generate only their own evaluation code.
-Connect scattering, absorption or PhaseG to enable the water volume. The terminal supplies RGB scattering and absorption per centimeter, scalar
-PhaseG and RGB Color Scale Behind Water.
-Disconnected inputs use zero coefficients, PhaseG zero and white scale. Water
-Opacity controls surface versus volume contributions independently of Opacity
-Mask, which controls coverage. The refraction method can disable distortion,
-use an authored index, derive the index from dielectric F0, or use Pixel Normal Offset.
-Pixel Normal Offset uses the view-space vertex normal minus the shading normal,
-scaled by the authored Refraction input minus one. A flat normal gives zero offset at any angle.
-Above water, the desktop pass offsets the background lookup using the view-space
-surface normal, IOR, horizontal projection scale and viewport dimensions. Depth
-bias and shallow water fade the offset near contact. The lookup stays inside the
-active viewport. Four bilinear taps from the opaque snapshot share depth and
-color weights. Foreground taps are rejected using the water fragment's view depth
-and screen-space slope. If all distorted taps are rejected, the original lookup
-supplies both depth and color. Orthographic lighting and sky reflections use parallel
-view rays. The compiler retains the water roots and passes in the compiled shader map. Numeric instance coefficients follow ordinary
-parameter update rules.
+`DMaterialInterface` is the asset and component-facing interface. A base
+`DMaterial` owns its domain, static properties, and typed root inputs and
+expressions through its authored fields and editor-only data. Expressions
+retain the material as their Outer. Per-property and packed Material Attributes
+connections are stored independently. The selected mode supplies the roots for
+compilation, while inactive connections and defaults remain available for editing.
 
-The editor uses a fixed water plane above an opaque bed with studio lighting.
-The production renderer owns [depth, shading and sky reflection](../Pipeline/GBuffer.md#single-layer-water)
-for the same shading model on ordinary meshes and the Water plugin surface.
+Concrete parameter expressions own their defaults and declaration metadata.
+`DMaterial::GetParameterDefinitions()` projects those expressions into a read-only
+schema. Nodes can share a parameter GUID when their definitions agree. Distinct
+parameters have case-insensitively unique names. The GUID supports editor rename
+tracking, and `FMaterialParameterInfo` identifies overrides by name, association,
+and index. Borrowed declaration views expire when their owner changes.
 
-## Results and diagnostics
+Graph replacement validates the complete candidate before installing it.
+Parameter defaults and display metadata stay outside shader identity. Editing a
+shared default updates all declarations for that parameter. The accepted
+layout contains only declarations reachable in the selected configuration.
+Editor controls use the [reachable parameter view](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views).
+Unused or incompatible overrides remain available for inspection and removal.
 
-Parameter mutations, stored override validation, expression ownership checks,
-static-property validation, parent-chain resolution, and canonical IR encoding
-return `std::expected<void, std::string>`. Failures carry a message with parameter
-identity and batch or storage index where relevant. Editor property rejection and
-transaction boundaries retain that text directly. Declaration-schema validation
-keeps its narrow `FMaterialParameterValidationResult`; consumers use its existing
-parameter error text without constructing a generic material error.
+### Material instances
 
-Build, normalization, source-generation, and compiler results use `bSucceeded`
-as their outcome and default to failure. Check the outcome before consuming
-payloads: empty output may succeed, while retained intermediate data does not
-establish success. Failed builds/encoders clear emitted output; property resolution publishes only validated candidates. Parameter batches validate
-all candidates before committing, and unchanged values do not notify consumers.
-Cancellation is a request outcome; invalid input and installation failures report ordinary failure. Semantic tests
-verify rejection, failure location, retained data, and notification behavior
-without depending on complete diagnostic wording.
-Asynchronous material results carry the same request association object registered
-on the resource, plus outcome, cache observation and compiled program. They do
-not copy request serials or input-version qualifiers. Diagnostics retain the original
-`FMaterialProgramDiagnostic` plus the request generation used for stale editor
-navigation. There is no second result-category taxonomy, copied asset path or
-program identity on each diagnostic, or task ID forwarded through result/status
-records. Failure details come from the original diagnostic; cancellation and
-installation failures come from the compile diagnostics.
-Synchronous and asynchronous asset compilation use one result assembly function,
-including source attribution, bounded diagnostics and retained and shared cache
-outcomes. Asset requests derive the target from their captured input and retain no
-intermediate program identity or expression-source copies. The asset submission
-entry is private to the manager and material lifecycle. GameThread publication
-checks both completion count and deadline between results; unprocessed results
-remain in the manager completion queue. FeatureLevel resources have no separate
-mailbox, completion mutex or worker callback protocol.
+`DMaterialInstanceConstant` is the persistent concrete instance. It stores an
+authored parent, typed local overrides, static switches, and independent
+property override flags. Values resolve through the bounded parent chain to
+the base declaration. A compatible named override can survive a change of
+parent, and an editor rename can preserve an override through its declaration
+GUID. Unmatched or retyped overrides are excluded from the active render values.
 
-`GetMaterialProgramStatistics` derives a detached value snapshot from the
-currently accepted compiler result. It reports explicit absent, current, or
-last-known-good state plus normalized IR nodes, active declarations, uniform and
-resource layout sizes, generated-source and checked compiled-code bytes,
-dependencies, phase timings, request duration, and cache outcome. It creates no
-cache and does not compile or load anything. `GetLoadedMaterialFamilyStatistics`
-scans only the current loaded authored root/instance family, excludes transient
-dynamic instances, and reports distinct accepted program and resolved static
-configurations with pending and failed owner counts.
+`DMaterialInstanceDynamic::Create` creates a transient instance with a fixed
+non-dynamic parent. Retain it through a reflected reference or an explicit GC
+root. Its Outer supplies naming context. It inherits the parent's selected
+accepted shader map and binds compatible local parameter values. It has no
+authored editor data or independent compilation. Its parent may be unprepared
+at creation. A Set requires a compatible active declaration, while Clear can
+remove a stored override that has since become orphaned.
 
-## Parameter Domain
-
-### Persistent and dynamic instance lifetimes
-
-`DMaterialInterface` creates the derived editor-data type in `PostInitProperties` for new authored objects.
-Loading and duplication restore the owned reference from the archive. The interface exposes it through
-`GetEditorOnlyData()`. Authored v7 packages require the interface-owned reference. Materials
-and constant instances return their concrete editor-data objects. Dynamic instances return null.
-
-`DMaterialInstance` is the abstract base for both instance types. Asset creation and
-scene import create `DMaterialInstanceConstant`. Its parent, static property overrides
-and typed parameter values participate in asset saving and editor transactions.
-Constant instances allow editor code to change the parent through `SetParentEditorOnly`.
-Packages that export the abstract `DMaterialInstance` class fail to load. The instance parameter format remains v7.
-
-`DMaterialInstanceDynamic::Create(Parent, Outer, Name)` returns the concrete dynamic type.
-The existing `DMaterialInstance::CreateDynamic` factory delegates to it. Both create a transient `DMaterialInstanceDynamic`
-with a fixed, valid non-dynamic material parent. Dynamic instances skip editor-data subobject creation. It returns null for invalid or
-over-depth chains. A parent without an accepted program is allowed; parameter
-Set updates require both a matching current declaration and the parent's accepted
-active parameter contract. `IsDynamicInstance()` exposes this immutable lifecycle.
-The existing typed setters and clear operations, and
-`ApplyDynamicParameterUpdates`, update only local runtime values and render state,
-without package dirtiness or compilation. A batch borrows Set/Clear records for
-one GameThread call. A named write stores its global `FMaterialParameterInfo`.
-A replacement declaration with the same name and type inherits that override.
-The batch rejects selectors that address the same parameter twice and publishes
-only after all records pass validation. Clear removes an orphan by its original parameter info even when the parent has no accepted program. Clearing an absent global parameter is a no-op. A rejected batch changes
-nothing. A fully no-op batch succeeds without publication; a changed batch advances
-render state, publishes, and notifies exactly once regardless of record count.
-Dynamic instances reject static overrides, import metadata edits and reflected editor edits.
-
-Dynamic instances reuse the parent's complete accepted rendering generation and
-overlay compatible local numeric/texture values. Parent updates reach their stable
-render proxies through the ordinary dependency query. Structural edits invalidate
-the parent's obsolete programs; pending or failed compilation and broken chains
-use fallback rather than promising the last successful appearance.
-Explicit and inherited compile scheduling never submits work for a dynamic owner.
-
-Callers retain instances in reflected strong references such as component material
-slots, or through the existing explicit GC roots. Outer provides naming context,
-not a lifetime root. Reflected parent and texture storage retains those objects
-while the instance lives. Package planning may inspect the normal field manifest,
-but transient instances are excluded from persisted graphs. Duplication and
-snapshot serialization are rejected, and authored instances cannot select a
-dynamic parent. Dynamic-parent chains are not supported. Because a dynamic
-instance cannot be a material parent, its parameter commit publishes its stable
-proxy and callback directly without a loaded-family dependency scan.
+`ApplyDynamicParameterUpdates` validates every Set/Clear record before
+publishing. Duplicate selectors or invalid values reject the batch. A changed
+batch publishes and notifies once, and a no-op leaves the render revision
+unchanged. Dynamic edits leave packages clean and reuse the shader map. A
+counted external texture reference is a transient dynamic value.
 
 ### World-scoped parameter collections
 
-`DMaterialParameterCollection` is a versioned top-level asset with at most 128
-numeric scalar/Vector2/Vector3/Vector4 declarations. Declaration GUIDs are stable,
-public names are case-insensitive, defaults are finite and canonical, and the
-GUID-sorted uniform layout is deterministic. Schema edits and default-only edits
-have separate revisions. Content Browser creation and the Material Parameter
-Collection workspace use ordinary reflected transactions, package Save/Discard,
-Undo/Redo, move, reload and deletion lifecycle.
-Validation and mutation return `std::expected<void, FMaterialParameterCollectionError>`;
-layout and payload construction return `std::expected<T, FMaterialParameterCollectionError>`.
-The error contains a failure code, record index, parameter GUID and diagnostic text;
-it has no success state. Callers check the expected before consuming its value or error.
+`DMaterialParameterCollection` owns numeric declarations, stable member GUIDs, and
+defaults. Each world has its own `DMaterialParameterCollectionSubsystem`.
+World updates resolve names to member IDs and publish one validated immutable
+payload for the batch. Members without overrides use the asset defaults, and
+renaming a member preserves the override associated with its GUID.
 
-Each world owns a `DMaterialParameterCollectionSubsystem`. A borrowed batch of
-name-addressed Set/Clear records resolves each name to its stable member ID before
-publishing a candidate payload. World overrides survive member renames.
-Duplicate, missing, nonfinite or type-invalid records reject
-the whole update. Changed, no-op and rejected commits have exact counters. Values
-fall back to asset defaults, and authored default edits refresh instantiated world
-states without material compilation. Worlds retain independent immutable
-snapshots. Each scene publication owns its snapshot in the ordered command
-stream, including across consumers, removal and later republication. Snapshot
-versions identify uniform-cache content; they do not reject queued publications.
-Collection updates do not mutate the asset, dirty material packages or publish
-material proxies.
+Collection layout changes invalidate dependent material configurations. Default
+and per-world value changes update the collection buffers without rebuilding
+shader maps, PSOs, or material proxies. Requests capture a detached collection
+layout. At installation the requesting resource resolves the live asset and
+checks layout compatibility. Renderer binds the accepted layout with the scene
+snapshot, using compatible defaults when world values are absent.
 
-### Parameter values and declarations
+### Configuration and invalidation
 
-Instance numeric overrides must be finite both before and after conversion to
-their stored representation. Native setters, reflected editing, and loaded-object
-validation reject nonfinite values before they can reach render publication.
+| Change | Effect |
+| --- | --- |
+| Selected expression behavior, function dependency, effective static switch, domain, blend, shading model, or masked threshold | Invalidate affected resources and prepare a new shader map through the compile lifecycle |
+| Parameter default, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
+| Two-sided state or depth-write policy | Update effective pipeline properties while retaining a compatible shader map |
+| Collection schema or collection values | Recompile for a changed schema, or refresh world bindings for value-only changes |
+| Node positions, labels, or canvas state | Update editor presentation outside the compiler input |
 
-- `DMaterialInterface` is the common asset/component-facing contract. Ordinary parameters use
-  `FMaterialParameterInfo` with a case-insensitive name, association, and index.
-  Authored declarations keep an expression GUID for editor rename tracking.
-- `FMaterialParameterValue` is a non-reflected C++ variant of scalar, Vector2,
-  Vector3, Vector4, or `FMaterialTextureValue`. `GetType()` derives its type from
-  the selected alternative. Checked accessors return that alternative by
-  reference; factories explicitly select a new alternative. Equality ignores
-  nonexistent inactive payloads. The texture alternative groups its object
-  reference, sampler and fallback; `AddReferencedObjects` visits and rewrites
-  only that active object reference. `ResolveTextureReference` prepares a copy for
-  publication: it retains `TextureReference` and clears the object pointer. The
-  native reference is transient and unreflected; authored writes reject it.
-  Dynamic instances can bind a counted external reference through
-  `SetTextureReferenceByInfo` in a parameter batch. This operation inherits the
-  declaration's texture dimension, sampler, and fallback. RenderThread consumes
-  the published value and rejects live object references.
-- Typed parameter expressions own common identity/presentation metadata and
-  their concrete default. Scalar ranges and texture usage belong to their
-  respective expression families. `FMaterialParameterDefinition` is a transient
-  derived view, with a checked declaration type. Its pointers expire on owner
-  revision changes. Parameter GUIDs are distinct from node GUIDs and names are
-  unique ignoring case across distinct parameters. Multiple nodes may share one
-  parameter GUID when their complete definitions agree. Disconnected references
-  remain until explicitly deleted.
-- `DMaterial::GetParameterDefinitions()` exposes a read-only, GUID-sorted
-  projection of the graph. There is no independently authored root parameter
-  table or table mutation API. Declaration derivation reads concrete parameter
-  expressions directly and coalesces identical definitions by
-  parameter GUID and rejects conflicting shared definitions or duplicate names,
-  node/parameter GUID collisions, oversized text, invalid metadata and non-finite
-  active defaults. Concrete expression classes determine declaration types.
-- `SetMaterialExpressions` validates and independently duplicates the candidate
-  before publishing its owned collection, outputs and derived schema. Shared rename
-  keeps node and parameter identities. Rebinding one node to another name uses that
-  parameter or creates a fresh parameter GUID. Retyping must leave valid links; GUID/type-mismatched instance
-  overrides remain inspectable orphans. Deleting an owner removes its connections
-  through the graph command boundary. Rejected edits leave revisions unchanged.
-- Parameter defaults and display metadata are excluded from shader identity. Default
-  edits update every referencing expression and the derived declaration atomically. A transient 128-bit edit fingerprint
-  records typed graph operations, connection selectors, call ports and callee handles;
-  it excludes parameter defaults and presentation, and is not a persisted shader key.
-  Material owners retain no universal Program or function-call table cache. Structural
-  code changes invalidate compilation. Compiler snapshots build detached typed IR with name/type parameter
-  declarations before worker enqueueing, retaining no authored texture pointers.
-- Parameter validation returns `FMaterialParameterValidationResult` with an
-  error and offending GUID. Graph replacement and compiler snapshots return
-  `FMaterialProgramValidationResult`; output snapshots are assigned only on
-  success. Editor commands retain bounded diagnostics and distinguish parameter
-  GUIDs from node GUIDs.
-- `DMaterialInstance::SetParameterValueByInfo(Info, Value)` derives the assignment type from the value
-  and rejects mismatched active declarations.
-  Render publication uses a separate selected value whose texture alternative
-  owns counted RHI references; no texture objects cross into the render thread.
-- `DMaterialInstance` references a parent material interface and persists separate
-  scalar, vector, and texture parameter-value arrays. Each authored record stores its parameter info, editor-only expression GUID
-  and concrete value; all vector widths use `FMaterialVectorParameterValue` with
-  `FVector4f` storage and a validated declaration-type marker. Reads restore the
-  declared width; writes clear unused components and compare at float precision.
-  Texture values include sampler/fallback policy.
-  `GetLocalParameterValueByInfo` reads a selected value directly from those arrays;
-  `VisitLocalParameterOverrides` enumerates parameter info, rename metadata, and values without an alternate cached
-  record array, and `GetLocalParameterValueCount` reports their combined size.
-  Reflected storage owns texture references. Duplicate authored GUIDs across arrays
-  fail property-edit admission and package serialization. The instance stores switch records in
-  `StaticParametersRuntime.StaticSwitchParameters`. Each record retains parameter info,
-  expression GUID, value, and override flag. Game code can read the records through
-  `GetStaticBoolOverrides`. Setting or clearing them requires `DURIN_WITH_EDITORONLY_DATA`.
-  A disabled switch retains its stored value and inherits the effective value from its parent.
-  Explicit equal-to-parent values remain overrides. The separately reflected
-  `FMaterialPropertyOverrides` has five flags that independently select blend,
-  shading, cutoff, two-sided and depth-write values. In editor builds, `SetPropertyOverrides`
-  validates the entire edit before applying it. Clearing a flag retains its
-  inactive value. Dynamic resolution walks the current
-  instance, its parent instances, and the root material, and reports the object
-  that supplied the value. Parameter lookup uses the name, association and index.
-  Current declarations are global with index -1. A compatible new parent can
-  supply the same named parameter under a different GUID. Within a material,
-  the expression GUID tracks a renamed declaration. Valid
-  type-mismatched overrides survive load as inspectable orphans. Parent cycles
-  are rejected. `ResolveMaterialProperties` iteratively resolves at most 64
-  owners on GameThread and returns effective authored values, canonical shader
-  values and supplying-owner handles. Missing roots, cycles and depth overflow
-  fail with a bounded diagnostic.
-- Parent or root-graph changes preserve overrides which are no longer reachable
-  as orphans for explicit editor removal. Orphans are never resolved into
-  render data, while reconnecting the same parameter GUID restores the retained
-  base value and override eligibility.
-- `DMaterial` owns one reflected static-property set: blend mode, shading model,
-  two-sided state, depth-write policy, and masked-opacity threshold. Instances
-  inherit each field through the canonical parent chain unless its local flag
-  is enabled. The Constant editor API `SetParentAndPropertyOverrides` applies a related parent/configuration
-  edit atomically with one request. Assets persist the current property schema.
-  Reflected proposals validate before mutation, and
-  Undo/Redo restores both values and independent intent.
-- Resolved static properties form a versioned shader-map identity (blend mode,
-  shading model, and mask threshold) nested in a pipeline identity (shader map,
-  two-sided state, and depth-write policy). The renderer lazily caches shader
-  maps by shader identity and PSOs by the complete effective pipeline identity,
-  so a pipeline-only change does not rebuild the shader map.
-  `CanonicalizeMaterialShaderProperties` uses cutoff `0.333f` outside Masked,
-  normalizes Masked signed zero, and excludes culling/depth from compiler input
-  identity. Authored inactive cutoffs remain unchanged. Material's opaque build
-  identity invalidates old algorithm keys; generated cutoff macros and accepted renderer
-  shader keys use the same canonical semantics.
-- Opaque sections disable blending; Masked sections additionally discard the
-  saturated OpacityMask constant/texture product only when it is strictly below
-  the static threshold; Translucent sections use straight-alpha blending and
-  deterministic per-view back-to-front center sorting. Automatic depth writes
-  are enabled for Opaque/Masked and disabled for Translucent, while explicit
-  depth policy overrides that default. One-sided materials cull back faces with
-  mirrored-transform winding correction; two-sided materials disable culling.
+`SetMaterialConfiguration` validates and publishes the domain, model, and blend
+combination together. Shader-affecting changes advance the authored generation
+and invalidate dependent resources. Root values and parameter identities
+survive changes in activation. Static, quality, and feature-level switches
+select branches before normalization, so only selected reachable expressions
+contribute requirements.
 
-The surface contract remains metallic/roughness PBR, but shader inputs are
-material-owned. The built-in template declares familiar BaseColor,
-tangent-space Normal, Metallic, Roughness, Ambient Occlusion, Emissive, Opacity,
-and OpacityMask values and Texture2D inputs. UV-channel, scale, offset, and
-rotation are ordinary numeric declarations and expressions. Sampler and fallback
-policy are typed data on each Texture2D value and preserve glTF minification,
-magnification, mip filtering, independent U/V addressing, and explicit white,
-black, or flat-RG-normal recovery.
-The standard template retains its published declaration GUIDs. Imported scene
-materials assign their own GUIDs. Callers can address either material through
-its named parameter interface.
-Engine compiles reachable declarations in name order into layout v6. Numeric
-fields occupy zero-padded 16-byte slots after the reserved view-control slot;
-Texture2D and TextureCube fields receive compact resource/sampler indices. Layout identity,
-counts, field types, offsets, and shader reflection are accepted as one schema.
-The view-control slot stores material time in x, reserves y, and stores lighting
-and specular-AA flags in z/w. Forward, GBuffer and masked-shadow draws supply the
-view's material time directly through this uniform; Time does not consume a
-vertex-to-fragment interpolator.
+Engine follows canonical parent and function dependencies for invalidation.
+Loaded dependent discovery and notification reentrancy follow the
+[material query contract](MaterialQueries.md). Editor searches that include
+unloaded assets use the asset catalog. Changing a component's assigned material
+updates scene bindings. It does not invalidate the material itself.
 
-`DMaterial` persists an owned `FMaterialExpressionCollection` and typed Surface
-outputs. Concrete reflected expression classes own only their applicable values,
-inputs and defaults; there is no authored Program, universal node, or separate call
-table. GUID connections preserve node, parameter and function-port identities.
-The material directly owns twelve named scalar, color and vector inputs, the packed
-`MaterialAttributes` connection and the mode bit. Make Material Attributes owns
-twelve named expression connections. Disconnected Make pins inherit the attribute definition. Dynamic Get/Set expressions identify selected
-attributes by GUID. The immutable
-`FMaterialAttributeDefinitionMap` owns property types, defaults, stage/space
-semantics, applicability and blend policy. WPO belongs to the same set.
-[Vertex evaluation](MaterialVertexEvaluation.md) owns vertex roots and interpolation. `DMaterialInstance` owns no expressions and resolves its root through
-the parent chain, independently of expression ordering.
+### Reusable functions
 
-Numeric inputs retain component arrays of length zero (absent) or one through four,
-validated against the concrete pin type. Connected defaults remain stored;
-disconnection restores them. TextureCoordinates retains a scalar channel default. Exposing a default creates a parameter expression and explicit
-connection. Functions own their signatures and cannot own root material parameters.
-Call expressions own the callee and GUID-keyed port bindings; absent optional call
-defaults select signature defaults. Required inputs without a value reject.
-Signature defaults may reference another input by ID.
+`DMaterialFunctionInterface` supplies the typed signature and dependency
+contract. The concrete function owns its authored body. Calls bind by port
+GUID, so renaming and reordering preserve compatible links. Removed or
+incompatible ports produce diagnostics. Functions receive material values from
+their callers. They do not own root material parameter declarations.
 
-TextureParameter owns a reflected DTexture reference and exposes typed Texture2D
-or TextureCube output 0. Its explicit dimension survives null resources,
-duplication, serialization and function expansion. Asset class, declaration
-dimension, MIR type, overrides and compiled layout must agree. Value-only setters
-cannot change the declared dimension. Samplers retain independent U/V/W
-addressing. Cube fallback supports white or black; flat RG normal and normal-map
-usage require Texture2D.
-TextureSampleParameter2D and TextureSampleParameterCube own a resource and
-optionally sample it; TextureSample2D and TextureSampleCube consume resource
-connections. Both sampling
-forms expose slots 0 RGBA, 1 RGB, 2 R, 3 G, 4 B, and 5 A; slot 6 is retired. Only the combined
-owner also exposes slot 7 with its declared resource type. Node building registers all sample outputs;
-normalization removes unreachable sampling and UV work when only the resource is
-consumed. Multiple consumers retain independent samples
-and coordinates. Both 2D sample forms accept a Float2 UV expression; a missing UV link reads
-mesh UV0 directly, without local transform settings. TextureCoordinates selects
-one channel through its scalar Channel input/default and outputs Float2.
-UV channel rounding/clamping remains floor(channel + 0.5), clamped to 0..3;
-missing mesh channels remain zero. Scaling, origin rotation in radians and offset
-are explicit upstream math expressions. Import and PBR recipes preserve their UV
-parameters using these operations; multiple samples can share the resulting Float2.
-Cube samples require a Float3 direction and Float3 gradients. Constant zero
-directions reject; generated reads guard dynamic zero/nonfinite directions with
-+X. All dimensions support Implicit, Level, Bias and Grad. Level supports
-Vertex/Pixel; the other modes require Pixel. Only active mip/gradient operands
-enter MIR, while inactive authored values remain stored. Typed Cube resources
-traverse detached translation, renderer binding and
-per-instance resource replacement. Renderer chooses a dimension-compatible
-fallback and validates the resident RHI texture against the compiled field.
-[Material scene inputs](MaterialSceneInputs.md) defines PostProcessInput0, read-only depth, viewport conversion and graph-owned resource binding.
-Synthetic expression source records retain authored node, input and call path.
-These authoring forms lower before normalization and do
-not change layout v6. Fresh materials start with an empty expression body and twelve unconnected property defaults including
-BaseColor `(0, 0, 0)`, Normal `(0, 0, 1)`, Metallic `0`, Roughness
-`0.5`, AmbientOcclusion `1`, Emissive `(0, 0, 0)`, Opacity `1`, and
-OpacityMask `1`, WPO `(0,0,0)`, Specular `0.5`, ClearCoat `1`, and
-ClearCoatRoughness `0.1`. DefaultLit executes Specular; coat properties retain
-inactive authored intent until their shading implementation is available. Aggregate
-mode selects one MaterialAttributes source. Per-property mode reads the named
-inputs. Both connection sets and retained fallbacks survive mode
-changes. Inactive known properties retain their authoring state and create no
-execution bindings. Graph validation rejects malformed retained defaults and
-incompatible selected values. Dynamic Get/Set selections require valid, unique
-attribute IDs.
-Authored graphs require version 10. Each connected input stores a hard
-reference to an expression in its owning graph and a signed 32-bit output index. Output
-version 7 stores the base material's expression collection and typed root inputs on
-its owned `DMaterialEditorOnlyData` subobject. Expressions retain the material as
-their Outer. The root coordinates and attributes-mode switch remain on the material.
-Loading a base material requires output version 7. Functions containing Make or Set share
-the output version and retain their existing field layout.
-Function ports use version 6. `asset material-foundation` recreates DefaultMaterial and the three
-standard functions at their existing Engine paths; use `--dry-run` to inspect
-the bounded write set. `asset material-rust --project Sandbox/Sandbox.dproject`
-recreates the four-map Sandbox sample at `/Game/Materials/Metal/M_MetalRust`.
-It preserves its texture paths and color/normal/scalar roles, writes canonical
-builtin texture parameter IDs and deterministic node IDs, and rejects missing
-required textures with the exact logical path. This explicit Editor tool writes
-a current recipe; it never reads or converts a retired graph, and is not a
-runtime compatibility path. No saved instance overrides exist for this sample;
-its old parameter identities are replaced by the named builtin texture identities.
-Import/template roles use an explicit property map; global attribute enumeration
-uses the definition map rather than assuming dense property ordinals.
-Authored instances require material-instance package version 7. Each authored instance owns a
-`DMaterialInstanceEditorOnlyData` subobject. Imported materials and instances
-share the editor-only `AssetImportData` field on `DMaterialInterface`.
-`MIR::FGraphBuilder::ValidateSurface` and `ValidateFunction` check
-concrete expressions directly before publication: identifiers, typed links,
-cycles, bounds, defaults, parameter metadata and function terminals. Local validation
-uses declared call-port types without inspecting a callee body, so a missing
-dependency remains editable. Those private validation values cannot escape as a
-compiler snapshot. Snapshot construction separately validates and expands the loaded
-function closure. Expressions register all outputs through a call-local emitter;
-the builder owns traversal and caches values separately for each function invocation.
-See [Material expression building](MaterialExpressionBuilding.md) for the emission,
-invocation, and result-publication contracts. Unconnected outputs use finite typed fallbacks. Duplication
-creates independently owned expression children while preserving their GUIDs;
-presentation names round trip without affecting rendering semantics.
-
-Pure math expressions are reflected graph children and persist through the same
-graph version as existing numeric expressions. Their adaptive scalar/vector
-widths and scalar broadcast are resolved by the shared MIR signature table.
-Geometric expressions follow the width and stage rules described by
-[Material expression building](MaterialExpressionBuilding.md). Constant folding,
-generated intrinsics, nested-function expansion, canonical identity, and
-diagnostics therefore use one compiler path; no material pass or render layout is
-added for these operations.
-
-Static bool declarations are reflected expressions keyed by valid stable GUIDs
-and unique names, bounded to 32 per root material. A base declaration supplies
-the default. Authored instances set and clear overrides by parameter info. On load
-or reparenting, declaration IDs restore missing names and track renamed switches.
-An enabled orphan rejects compilation. An unnamed orphan can be removed by its ID. These values belong to shader selection,
-not compiled layout v6, parameter collections, or dynamic material-instance
-mutation. Static, Quality, and Feature Level switches select before normalized IR
-and dependency discovery, so only the root-reachable selected branch contributes
-parameters, resources, functions, limits, source, and code.
-
-Every compile request names Low or High quality, an accepted RHI feature level
-of ES3_1, SM5, or SM6, and the sorted effective static-bool configuration.
-Renderer requests use the process quality and the Scene's immutable FeatureLevel,
-bounded by the active RHI capability. Editor previews recreate their Scene when
-the selected FeatureLevel changes. Program identity
-comes from the selected normalized program and environment, allowing equivalent
-selections to reuse one immutable compiler result while family diagnostics retain
-the distinct requested and static-configuration counts.
-
-Context and spatial-transform expressions use pass-owned data only when reachable.
-Runtime [Primitive and Instance custom data](MaterialCustomData.md) provides
-indexed numeric variation without separate material owners.
-Their World positions follow [camera relative rendering](../Scene/CameraRelativeRendering.md#material-positions).
-`MaterialView` contains material time and flags, camera world position,
-viewport origin/size and reciprocal size, plus World-to-View and View-to-World.
-Built-in geometry obtains Local-to-World, Normal-to-World, World-to-Local,
-bounds, transform flags, split origin and custom channels from selected
-[GPUScene records](../Scene/GPUScene.md#shader-access-and-submission). Named
-storage parameters carry Primitive, Instance, payload and selected IDs.
-Fragments needing object-space values use the selected Instance ID as well.
-`MaterialPrimitive` remains the explicit unsupported-factory
-uniform fallback. World-to-Clip belongs to `MaterialView`. Forward, GBuffer,
-masked shadow, hit proxy, preview and thumbnail share these access semantics. StaticMesh and SplineMesh
-publish their post-factory tangent basis. Reflection is reachability exact, so
-programs that do not consume a field or block do not bind it, and opaque shadow
-fragments require no surface-material resources.
-
-Base materials persist expression positions and labels by node GUID. The editor-only
-material fields `EditorX` and `EditorY` store root placement. Fresh roots use
-(1280, 0), which also preserves the legacy canvas fallback for packages without
-a terminal position row. Layout edits leave shader identity unchanged.
-
-The persisted program is authored state, not a render artifact. GameThread can
-snapshot it, parameter declarations, code-affecting static properties, target,
-Material build identity, compile adapter version, Shader build identity, and
-virtual dependency fingerprints into a detached value
-request. Normalization starts only from connected Surface inputs,
-removes dead and presentation-only state, canonicalizes
-commutative inputs and numeric bytes, and produces versioned typed IR plus a
-stable digest independent of authored node order, node GUIDs, and dynamic
-parameter/resource values. Two-sided state and depth policy remain pipeline-
-only and do not enter this program digest. MIR version 9 owns GUID-sorted typed
-attribute roots outside its ordinary node vector, including vertex WPO.
-Each root contains its identity, semantics and an earlier exact-typed expression
-or an inline finite literal. Aggregate construction lowers into these same roots
-before reachability and identity computation. A default material has zero ordinary
-IR nodes. Function calls expand into ordinary expressions before normalization; the editor
-retains the compact authored calls and their stable port identities.
-
-Collection expressions identify one collection asset and declaration. Compiler
-capture copies its detached layout/default payload and retains no collection object
-on worker threads. Function expansion propagates collection use through the same
-closure as ordinary expressions. A program may use at most four distinct
-collections. Collection GUID, schema and exact uniform layout participate in the
-program identity; asset defaults and per-world values do not.
-
-The default material compiler environment represents the dedicated
-`/Engine/MaterialCompilerEnvironment` dependency graph with one
-aggregate source-tree fingerprint. That root mirrors the generated source's
-reachable Material and Lighting modules and deliberately excludes BasePass
-vertex factories and pass implementation. ShaderBuild obtains it from the
-ordinary persisted shader manifest, so a warm startup validates file metadata
-without asking Slang to parse the graph or rereading source contents. Any
-reachable source change rebuilds the aggregate fingerprint and therefore
-selects a new material-program identity; the root virtual path is an identity
-anchor, not an extra shader compilation. ShaderBuild memoizes that aggregate for
-the current Shader reload generation, so every later material in the process
-reuses it without additional file-status queries. Applying an explicit Shader
-reload advances the generation and makes the next material compilation
-revalidate the manifest.
-
-The synchronous compiler lowers that IR to bounded deterministic Slang using
-stable stage-local vertex symbols and IR-index pixel symbols and exact floating-point bit expressions. ShaderBuild
-accepts the generated root as owned memory, resolves only allowlisted virtual
-imports, retains cache/artifact ownership, compiles forward, GBuffer, and
-masked-shadow and integer Hit Proxy fragments, and accepts only correctly typed reflected bindings
-from each pass's closed allowlist. Unused material textures, samplers, and
-uniform fields may therefore be optimized out; a default material contains no
-material texture-sample expressions or texture-role bindings.
-The complete value-owned result includes identity, IR, source, dependencies,
-the exact declared compiled stage set, phase timings, and bounded diagnostics; any failure
-retains no publishable partial stage set.
-
-The analyzed `FMaterialCompilationOutput` pairs canonical typed Shader requests
-with per-entry attribute, parameter, resource, collection, interpolation and
-context closures. Pass entry bodies and resource declarations live in owned
-Slang templates; generation emits material evaluation and composes those
-captured dependencies. See [stage selection and sharing](MaterialShaderStages.md)
-for execution-key, reflection and atomic admission rules.
-
-### Final surface evaluation
-
-The generated root calls `EvaluateMaterialSurface(FMaterialSurface)` in
-`Material/SurfaceMaterial.slang` once, for both per-property and aggregate inputs.
-Ordinary Surface expressions remain composable data until this final boundary.
-Forward, material previews, GBuffer/depth and masked-shadow fragments use the same
-generated evaluation. Opaque shadows do not need
-surface evaluation. The evaluator performs no texture lookup, normal decoding,
-factor composition, vertex-color multiplication or hidden parameter lookup.
-
-Base Color is linear reflectance clamped to 0..1, matching RGBA8 GBuffer transport
-for Lit and Unlit authoring. Metallic, Specular, AO, opacity and mask also clamp to 0..1;
-perceptual roughness clamps to 0.045..1 before specular AA. Emissive preserves
-nonnegative HDR with the retained authoring limits (65024,65024,64512).
-Opaque/masked Base Pass output seeds existing RGBA16F SceneColor directly;
-there is no separate Emissive GBuffer attachment. Deferred adds only lighting
-and preserves alpha. Forward composition still applies Emissive once.
-Use Emissive for HDR output, including Unlit materials. This evaluates values
-without rewriting retained literals or graph expressions.
-
-Nonfinite expression components use root defaults: 0.5 for Base Color and
-roughness, zero for metallic/emissive, and one for AO/opacity/mask. Decoded tangent
-normals normalize safely; nonfinite vectors, nonfinite squared lengths and squared
-lengths at most 1e-8 recover to (0,0,1). Authored nonfinite literals/defaults still
-fail validation. Mask rejection remains strictly below cutoff. BRDF and specular-AA
-helpers retain their independent numerical safeguards; AA bounds its newly
-computed roughness and deferred lighting does not apply AA again.
-
-### ClearCoat
-
-Surface ClearCoat accepts opaque/masked blending and rejects translucency.
-Active scalar attributes are ClearCoat (default 1, clamped 0..1) and
-ClearCoatRoughness (default 0.1, clamped 0.045..1), alongside DefaultLit inputs.
-Forward and GBuffer entries retain their reachable parameters; unrelated entries
-and inactive models do not bind coat parameters. Compiled output identity distinguishes
-the five-output coat fragment from the four-output DefaultLit fragment.
-
-The layer shares the mapped shading normal with the base. Let c be coat weight,
-rc its roughness, and Fc(x)=0.04+0.96*(1-saturate(x))^5. Each direct/local light
-uses `(1-c*Fc(NoV))*(1-c*Fc(NoL))*DefaultLit + c*CoatGGX`, with the existing
-GGX distribution and Smith visibility at rc, dielectric Fresnel Fc(VoH), and the
-same light attenuation/shadow visibility. Environment lighting uses
-`(1-c*Fc(NoV))^2*BaseIBL + c*CoatIBL`, with prefiltered radiance at rc and the
-existing split-sum LUT term `0.04*A+B`; AO applies to both layers. Weight zero
-branches to the exact DefaultLit result. Base specular-AA is unchanged; coat
-roughness uses the clamped authored value. Emissive is applied once afterward.
-No coat normal, refraction, absorption or area-light specialization is provided.
-The [GBuffer contract](../Pipeline/GBuffer.md#record-encoding) owns optional
-ModelData and common per-view MRT/PSO layouts; both octahedral normals remain.
-
-### DefaultLit Specular
-
-DefaultLit shares the same direct and environment BRDF in forward and deferred
-paths. Dielectric reflectance is `0.08 * saturate(Specular)`; metallic interpolation
-uses BaseColor, so Specular=0.5 preserves F0=0.04 and a fully metallic surface is
-independent of Specular. Nonfinite Specular falls back to 0.5. Unlit and
-PostProcess do not execute this property. Dynamic scalar changes update the
-existing uniform payload without compiling another program.
-
-Per-entry compilation requirements include reachable Specular parameters only
-for surface lighting entries. The updated pass ABI participates in canonical
-entry identity. Renderer packs Specular in the
-existing surface target, keeping three GBuffer records plus SceneColor for DefaultLit-only Specular views.
-An unconnected or constant 0.5 decodes exactly; dynamic/nondefault values use
-UNorm8 transport. Renderer owns the channel layout and compatibility flag in the
-[GBuffer contract](../Pipeline/GBuffer.md#record-encoding).
-
-### Decoded normal sample output
-
-Both sampling forms use RGB output index 1 for Float3 values. For a Normal texture
-resource, lowering decodes its RG channels into a tangent-space normal. RGBA and
-scalar channels retain encoded data. The internal DecodeNormalRG IR operation and
-shader helper remain compiler details; no authored decode expression exists.
-Indices 6 and 8 are invalid, while the sampled parameter's Texture resource stays
-at index 7. The canvas has no aliases for retired output pins.
-
-SampleNormal interpolates from the flat normal `(0,0,1)` to the decoded RGB value
-using Strength, then composes it with its Normal input through RNM's safe
-normalization. Strength zero is flat and strength one uses the sampled direction.
-Intermediate strengths operate in decoded vector space, replacing the former
-encoded-RG scaling rule. Structural imports already bake strength into their
-source images and consume RGB directly. Import recipe keys use version 4, so
-parents from previous semantics are not silently reused.
-
-## Reusable Functions and Standard Library
-
-`DMaterialFunctionInterface` is an abstract asset contract for typed signatures,
-semantic revisions and dependencies. `DMaterialFunction` owns its editable concrete
-expression collection and exposes a borrowed body for owning-thread validation and
-Build. Root materials own concrete expressions, including function calls with
-base-typed asset references and GUID bindings; instances retain no function graph.
-Function expression collections and presentation are `EditorOnly`.
-
-Ports have persistent GUIDs, names, types, ordering, required/advanced flags,
-typed defaults, and an evaluation-stage mask. Function bindings accept values
-of a compatible shape and shader stage. Calls bind by port GUID, and multi-output links retain output
-GUIDs rather than declaration indices. Reordering or renaming preserves wiring;
-deleting or incompatibly changing a used port produces a diagnostic. Functions
-accept Float, Float2, Float3, Float4, Texture2D, TextureCube and MaterialAttributes.
-`MakeMaterialAttributes`, `GetMaterialAttributes` and `SetMaterialAttributes`
-share the property registry. Get selections and Set bindings persist attribute
-GUIDs. Functions cannot own
-root parameter declarations; callers supply parameter expressions explicitly.
-Texture inputs carry resource, sampler and fallback together. Optional unbound
-textures use the declared white, black or flat-RG fallback; connected values keep
-the caller's complete sampling policy. Attribute defaults are literal-only,
-bounded GUID-keyed sets; omitted values use registry defaults.
-`BlendMaterialAttributes` lowers each numeric attribute to Lerp and safely
-normalizes blended normals; RNM remains an explicit composition operation.
-Surface Unlit uses EmissiveColor only. Retained parity recipes explicitly move
-the old saturated BaseColor contribution into EmissiveColor.
-
-GameThread traverses typed function bodies and emits detached IR directly. Each
-invocation substitutes independent bindings, validates required inputs, rejects
-recursion and missing/incompatible ports, and emits the existing opcode domain
-before normalization. Preview, editor admission and reload preparation validate
-typed dependency bodies and return owner/path/revision stamps only on success.
-No worker receives function bodies or follows live asset references.
-Limits are 256 nodes/1,024 links per authored graph, 64 inputs/16 outputs per
-function, 16 call levels, 64 distinct dependencies, 4,096 expanded nodes/16,384
-links, expression depth 64, 1 MiB per graph and 8 MiB per closure. Diagnostics
-retain the originating function, node and call stack for editor navigation.
-
-Semantic function edits, reload, relocation and dependency replacement invalidate
-loaded callers through the existing compilation manager. Publication rechecks
-the captured closure's live owner stamps; stale completion cannot publish after a
-nested edit. Presentation and authoring provenance do not change program identity.
-AssetForgeBuiltins ships three focused material functions under
-`/Engine/Materials/Functions`: `UVTransform`, `SampleNormal`, and `SampleORM`.
-UVTransform rotates scaled UVs and adds an offset. SampleNormal consumes decoded
-sampling results and provides strength and RNM composition. SampleORM samples once
-and exposes R occlusion, G roughness and B metallic. Whole-surface StandardPBR
-recipes are not shipped; authors can connect properties directly or create a
-project-specific function when shared processing is needed. Scene import does not
-depend on the shipped function library.
-
-Scene import builds editable material graphs from the source surface roles.
-Instance import uses the selected parent and overrides its matching reachable
-parameters. Both asset types retain the scene source and output identities in
-their import data. Equal linear ORM resources, UVs and
-samplers share one sample; different sampling requirements remain separate.
-Identity UVs stay local. Source samplers, transforms and alpha factors are retained;
-normal strength, emissive color and nonidentity occlusion strength are baked once.
-New scene parents and outputs remain private through compilation and persistence.
-Failed saves restore package/bulk bytes and discard candidates; successful saves
-publish the complete in-memory set together. Reused parents remain read-only.
-Repeating scene import with the same source and destination replaces matching
-source/output identities. Meshes, textures, material instance parameters and static
-settings are rebuilt from source; edits to generated outputs are discarded. The
-import dialog states this behavior. Store custom copies outside the import output
-directory. Unrelated occupied paths are rejected, and removed source outputs are
-retained for existing references. Shared parents are never overwritten. Successful
-replacement refreshes render/physics bindings; failed publication preserves the
-previous authored files and live references. Older outputs without source/output
-ownership metadata remain conflicts; there is no implicit ownership migration.
-
-Generated structural parents connect final property values directly to Surface.
-Engine's shared root evaluates numerical output policy. Reusable functions can
-return aggregate Surface values; resource-output sharing never implicitly merges
-separate UV operations. Function GUIDs have no special lowering rules.
-
-Material-library maintenance and explicit parent-template creation follow
-[Canonical Asset Resave](../../../Editor/Guides/CanonicalResave.md#material-recipe-initialization-and-reconstruction)
-and [Explicit PBR material template](../../../Editor/Guides/CanonicalResave.md#explicit-pbr-material-template).
-These commands preserve compatible authored implementations; scene import does
-not invoke template creation, and unsupported graphs require deliberate reconstruction.
+See [standard function authoring](../../../Editor/Architecture/Materials/MaterialGraphOperations.md#standard-function-authoring)
+for the Engine library and authoring recipes, and
+[expression building](MaterialExpressionBuilding.md#traversal-and-invocation-state)
+for expansion and invocation.
 
 ## Compile Lifecycle
 
-The GameThread captures the graph, expanded functions, declarations, source locations
-and effective properties into a detached request for one material resource.
-`FShaderCompilingManager` owns admission, request coalescing, stage jobs and
-completion. It participates in the [asset compilation aggregate](../../Assets/Build/AssetCompilation.md)
-as `Durin.Shader`. The material lifecycle owns edit scheduling and installation.
+Compiler preparation is per `FMaterialResource`, keyed by Backend, FeatureLevel,
+and Quality. A preview selection chooses an existing configuration or requests
+that configuration. It leaves other resource keys and their proxies intact.
+Explicit resource queries select the named prepared configuration.
 
-1. Validate the request, including builder and adapter versions, before coalescing.
-   The request key covers the captured input fingerprint, compiler, target, pass contract,
-   source dependencies and effective registered shader and vertex factory permutations.
-2. For ordinary asset requests, resolve the request key to a retained map ID and
-   call `FMaterialShaderMap::FindId` before translation. Each resident map remembers
-   its latest raw request and normalized source ordinals. Reconstruct locations from
-   the current capture. Eviction, replacement or clearing the map drops this association.
-3. On a miss, normalize the detached input and generate Slang in the compile task, then look up or join by the final
-   normalized program identity. Different raw requests can share the same final map.
-   Reuse compatible stage bytecode and compile the remaining [required stages](MaterialShaderStages.md).
-   Register a successful map before
-   retiring its in-flight identity.
-4. Deliver asynchronous asset results through the same mailbox on a hit or miss.
-   The GameThread checks the
-   resource still owns the request, binds current parameters and collection defaults,
-   validates the program and publishes it.
+1. The game thread captures effective properties, typed expressions, dependency
+   fingerprints, and source locations. Worker input is detached from mutable
+   authoring objects.
+2. Authored requests can look up a resident `FMaterialShaderMap` by shader-map
+   ID before translation. The authored ID accounts for base material state,
+   effective static overrides, referenced function and collection schema state,
+   and shader configuration and dependencies. Detached compiler requests can
+   join or reuse a map after deriving their program identity from normalized
+   input.
+3. On a miss, material translation runs in memory. It normalizes the selected
+   roots, derives requirements and the uniform expression layout, and generates
+   evaluation source. ShaderBuild compiles or reuses the required stage products.
+   The [shader cache contract](../Shaders/ShaderCache.md) owns persisted compiled
+   stage data and repair after cache corruption.
+4. `FShaderCompilingManager` assembles the complete map and makes it available
+   to compatible consumers. A resident hit and a new result use the same
+   resource validation and publication rules. The game thread checks the
+   current request association and binds the owner's collections and parameters
+   before installing the result. The proxy publication is ordered on the render
+   command stream.
 
-Each active shader build has one working `FMaterialShaderMap` with a nonzero
-`CompilingId`. The map holds the waiting material requests, grouped by their
-translation for diagnostic source attribution. A resource can query its ID with
-`GetGameThreadCompilingShaderMapId`; `FindCompilingShaderMap` resolves it while
-the build is active. The rendering result is finalized separately. Completion
-releases the active ID, and detaching one resource removes its dependency.
+The manager owns compilation, shared in-flight work, and completion delivery.
+The material lifecycle owns scheduling and installation. Subscribers keep their
+own request associations, cancellation, and diagnostic locations. Detaching
+one requester can leave a shared producer running for others. Selected asset
+finish resolves current work for that asset. Global finish and shutdown also
+drain detached work before task-system teardown. See
+[asset compilation](../../Assets/Build/AssetCompilation.md) for aggregate
+finish, cancellation, and shutdown.
 
-Subscribers keep independent cancellation, source attribution and configuration.
-Cancel the producer only when all subscriptions cancel. Wait for the shared
-owner's end boundary before retiring its work. Stopping admission still permits
-admitted requests to submit their remaining stage jobs and drain.
+An installed map can serve the same configuration during a compatible
+replacement. Structural edits that invalidate the installed contract clear
+incompatible resources and detach obsolete requests. An obsolete or canceled
+result cannot replace installed data. A current failure retires only its
+affected layer. A different configuration cannot inherit readiness from the
+previous selection. Shader reload refreshes demanded resources, while cold
+resources prepare again on demand.
 
-For changes to lookup or invalidation, run `MaterialCompileLifecycleTests`
-for publication and registration changes, and `MaterialCompilerTests` for
-translation repair and map sharing. Measure end-to-end retained hits with
-`FMaterialQualificationTests.RetainedShaderMapRequestToPublication` in qualification mode.
+`CacheResourceShadersForRendering` supports `None`, `Background`, and
+`Synchronous`. A resident hit can install on the game thread even in background
+mode. Synchronous preparation finishes the selected resource before returning.
+The [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#compile-apply-and-save)
+owns working-copy scheduling and Compile / Apply / Save.
+[Load preparation](../Pipeline/LoadPreparation.md) owns scene and PSO readiness.
 
-MaterialEditor selects a transient working-copy root edit policy: Automatic coalesces semantic edits for 400 ms, Manual
-leaves the authored revision unsubmitted, and Immediate preserves non-editor
-callers' existing behavior. Loaded instances inherit the root policy. Scheduled
-edit deadlines live in material-side scheduling state and use their own bounded
-queue, independently of feature-level preparation registrations. Status
-queries project whether an edit is scheduled. Scheduling takes no compiler
-snapshot and allocates no request ID until submission. Structural invalidation
-detaches obsolete resource requests and clears their accepted programs. This also
-applies to loaded callers of a committed function reload: Manual mode leaves them
-unsubmitted until explicit compilation restores programs for the root and its
-instances. Captured authored revisions prevent stale publication. Selected
-finish flushes scheduled automatic work; manual work requires an explicit request.
-Late results cannot replace a material with unsubmitted edits. Supported material,
-parent, function and Collection schema mutation boundaries invalidate affected
-owner revisions before publication. Publication does not rescan parent chains or
-function owners, compare static properties to detect missed notifications, or
-automatically resubmit obsolete results. Raw mutation bypassing those boundaries
-is unsupported. Replacement requests detach obsolete consumers without counting them as user
-cancellations; there is no separate supersession state or counter.
-See
-[Material editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#compile-apply-and-save)
-for toolbar and save behavior.
-The editor working copy has no scene dependents. Its compilation and dynamic
-edits affect only preview rendering; Apply copies authored state to the source
-root and requests its changed dependent variants. Runtime source identity and
-publication rules remain unchanged.
+### Results and diagnostics
 
-Material resources are uniquely keyed by immutable Backend, FeatureLevel and
-Quality. `SelectedResource` chooses the preview/default view; changing that
-selection never rekeys a resource, hides another configuration or replaces its
-proxy. Explicit level/quality getters always select the matching resource,
-independently of preview selection. Existing configuration proxies keep their
-identity and receive publication directly from their own resource.
+Check the result's outcome before using its payload. Empty output may be
+valid, while an incomplete result may carry diagnostic context. A failed
+candidate cannot publish a partial map. Cancellation, compiler failure, and
+installation failure remain distinguishable in the request lifecycle.
 
-The asset owns authored content and edit-submission revisions. Each resource
-stores one captured input stamp, installed content/environment revisions and a
-weak link to its current request. The manager and completion queue retain that
-same request object. Association identity determines whether a result can install;
-there is no separate pending boolean or request-ID copy in the result/index.
-Numeric request serials are diagnostic observations only. Public compile status
-is projected from these facts, rather than used as internal mutable storage.
-Semantic edits detach obsolete associations immediately. Shared work may continue
-for other consumers.
+Diagnostics retain typed node, input, and function origins where available.
+Editor navigation uses the request generation to reject obsolete locations.
+See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
+for location contracts. `GetMaterialCompileDebugInfo` exposes request state,
+and `GetMaterialProgramStatistics` and `GetLoadedMaterialFamilyStatistics`
+observe accepted programs and loaded owners without submitting compilation.
 
-For authored resources, `BuildShaderMapId` combines the base material state ID,
-the sorted referenced function state IDs and collection layout identities, the
-effective static switch values, and the shader configuration and dependencies.
-Instances inherit the base expression summary and resolve enabled overrides from
-parent to child. The first ID query can use this summary before capturing MIR.
-The encoded MIR digest identifies translation inputs independently.
-Authored cache requests look up the resident map by shader map ID.
-The shader map exposes its active parameter declarations, render layout and collection
-schemas through `GetUniformExpressionSet()`. An authored resident map can install as
-soon as it is published, including before the original request receives its result.
-The requesting material resolves collection assets from its base expression summary
-and validates their current layouts. Instance overrides remain local to the instance.
-The base graph retains source ordinals for editor diagnostics across requests. A
-resident hit restores missing expression locations only when the editor queries them.
-A complete resident hit installs on the game thread before
-the cache call returns, including in background mode. It increments the
-retained-hit counter. Compilation and pending-publication counts stay unchanged.
-Compiled and resident maps share resource validation, parameter binding and
-render-state publication. Render-thread updates remain asynchronous.
+### Cook and compatibility
 
-Resource cache and synchronous finish operate on one configuration. They validate
-the current input before waiting and repeat capture if the input changes while
-waiting. Asset finish enumerates that asset's outstanding resources and flushes
-scheduled edits, but does not submit manual edits or drain detached requests.
-Shader-job submission remains distinct from material capture and installation.
+Authored serialization stores typed expressions, links, and overrides under the
+[material package version domains](../../ObjectSystem/Versioning.md#material-package-versions).
+The version table and its linked declarations are the source of truth for
+accepted authored versions. The compiler's MIR version and the render layout
+version are defined separately by
+[`MIR::CurrentVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramCompiler.h)
+and [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h).
+The packed render representation is transient.
 
-Installed output remains available during replacement of the same configuration.
-Failure clears only that resource's render layer; cancellation and obsolete
-completions leave installed output intact. Running derives from the current
-association, and currentness compares installed content and Shader environment.
-Changing configuration selects a different resource, so the old configuration
-cannot masquerade as the selected one. Previously compiled configurations remain
-available. There are no Deferred or Rejected outcomes.
-`IsCompilationFinished` observes all pending resource associations for the asset;
-configuration queries observe exactly their requested resource. Global Shader
-changes stale installed output; demanded resources rebuild and cold resources
-rebuild on demand. Dynamic instances project their parent's resources.
-
-The shared compiling manager accepts queued requests and asset consumers without
-fixed count limits or an aggregate captured-input allowance. Queue memory grows
-with pending work; this is not a fixed-total-memory contract. TaskRuntime worker
-concurrency, the shared per-group Shader dispatch window, backend output limits
-and cache eviction govern execution and retention. Serialized translation input
-and output retain their 2 MiB and 8 MiB format bounds; unused container capacity
-is not a validity condition. Generated source retains its 1 MiB format bound,
-diagnostics retain their 64-record/512-byte limits, and shared in-process retention
-remains 128 identities and 256 MiB FIFO. Completed candidates are not rejected by
-a separate 8 MiB material-result allowance. Cleanup releases captures, outputs
-and request-owner dependencies independently of caller-held completed handles.
-A single request owner tracks translation, submission/callback barriers, CPU tasks
-and Shader handles. `IsCompiling` and `FinishCompilation` use that owner's shared
-end boundary; GameThread result publication remains
-the material lifecycle's separate responsibility.
-Equal identities share one flight and retained immutable result while keeping
-resource-local diagnostics and association lifetimes. Aggregate counters retain no asset or
-terminal-request history. Aggregate selected finish and advisory cancellation
-filter both material asset classes. Cancellation only withdraws publication and
-propagates cancellation; it never waits for worker retirement. Explicit finish
-operations on compile handles wait for request ends. Selected asset finish
-processes current resource publication without waiting for detached obsolete
-requests; global finish and shutdown drain all request owners. Shutdown
-closes admission, cancels work, explicitly drains CPU and Shader owners, discards
-the mailbox, and releases retained results before task-system teardown.
-The edit and resource queues each check at most 256 entries per pump. Withdrawing
-an edit deadline cannot deregister feature-level preparation.
-Selected finish flushes scheduled edits; stop-admission clears edit intents while
-already accepted resource requests can drain. Withdrawing an unsubmitted edit
-preserves the latest request outcome. Dynamic instances project their parent
-resource status and do not expose a separate compilation attempt.
-
-ShaderBuild owns compiled-output DDC and local dependency manifests as defined
-by [Shader Cache](../Shaders/ShaderCache.md). Material translation runs in memory. Captured source ordinals rebind diagnostics for each subscriber.
-Completion detaches consumers under the manager lock, builds per-consumer results
-outside it, then commits the mailbox under the lock. Detached completions remain
-visible to owner queries and cancellation, and their compile records remain retained
-until request end. Cancellation withdraws publication; shutdown drains these
-completions before clearing counters. Fanout exceptions deliver terminal failures.
-Collection binding shares schema validation and copy-on-write refresh at capture
-and publication. Authored compilation and resident hits both resolve live
-collections through the base expression summary. Compilation checks the captured
-schema and asset path as well. Missing objects or incompatible schemas reject the
-candidate without automatic resubmission.
-The material manager reports retained-result
-hits, shared in-flight work, and compilation. Corrupt Shader
-artifacts follow ShaderBuild's cache-miss/repair contract.
-
-`CacheResourceShadersForRendering(EMaterialShaderPrecompileMode)` defaults to
-`Background`; `None` starts no work and `Synchronous` finishes and installs the
-selected resource before returning, reusing current preparation. Failed resources stop automatic pumping. An explicit cache request can retry them.
-A cache demand survives invalidation while unfulfilled; after success it is not
-a permanent keep-warm request. Live configuration proxies supply ongoing demand.
-
-Material Cook preparation and cooked package serialization explicitly reject materials while the format is retired.
-
-Each prepared configuration has one game-thread `FMaterialResource` owning its
-request association, accepted shader map, effective static properties and resolved
-collection bindings. The shader map owns the compilation output and uniform
-expression set shared across consumers. Each proxy evaluates parameter values
-for its owner's active layout on the game thread and publishes render-safe values;
-compilation progress is derived from its request association. Canonical shader
-properties derive from the accepted properties. Admission validates the entire
-candidate before swapping. Values resolve through the bounded authored chain by
-parameter info and type against the variant's active layout; no packed parent bytes or
-parent compilation success are required. Removing a required declaration invalidates the incompatible resource. Dynamic edits refresh compatible
-values and dependent publications without compiling. A shader/pipeline edit
-retains the complete old configuration while pending; current failure clears
-the layer and uses normal ErrorMaterial fallback. Pipeline-only
-edits apply immediately when compatible with accepted shader properties.
-
-Existing transient owners can select an
-exact compatible parent program without compiling; this does not provide the
-separate M8 runtime-instance API. Missing/broken parent chains retire live child
-state with a dependency diagnostic and ErrorMaterial.
-
-`InspectMaterialParameterDependencies` is the UI-independent dependency
-authority. It traverses connected surface branches in fixed surface/input order,
-de-duplicates shared declarations by first use. Texture sampling contributes its
-explicit Texture2D and UV-expression dependencies; sampler/fallback data travels
-with the texture value rather than through a packed scalar role. Instance
-eligibility/orphans and local render layers consume this same
-snapshot. Serialized but unreachable values remain intact and are excluded from
-instance controls and active local bindings; base Details can still edit a selected disconnected owner.
-
-Production Renderer resource slots key generated shader maps, PSOs, diagnostics,
-and deterministic draw ordering by the material-program digest plus the exact
-pass and geometry-domain contract. On the rendering thread they combine the
-accepted generated local, spline or GPU-culling vertex artifact with `FragmentMain`,
-`GeometryFragmentMain`, `ShadowFragmentMain`, or `HitProxyFragmentMain` artifact and create a complete
-typed shader map transactionally. Opaque shadow retains the fixed material-
-resource-free fragment. StaticMesh, SplineMesh, Material
-Preview, and thumbnails therefore consume the same accepted surface program;
-none reads the authored graph or IR.
-
-Independent vertex factories retain their registered vertex stages unless they
-explicitly opt into the generated material vertex contract. An entry-point name
-shared with a generated stage does not grant that opt-in. Generated material
-fragments still compose with the independent factory's vertex stage; the owning
-[frame preparation contract](../Pipeline/RendererFramePreparation.md#ownership-boundary)
-defines the factory boundary.
-
-The scene snapshot supplies indexed collection buffers at material-set bindings
-3 through 6. Preparation shares each distinct accepted world snapshot across
-referencing draws and retains immutable uniform allocations across compatible
-submissions. Collection-backed Local geometry can reuse persistent commands;
-value changes refresh dependent binding packets without rebuilding their geometry
-or pipeline records. Forward, GBuffer and reachable masked
-shadow fragments bind the same compiler-declared order and layout; absent scene
-overrides use the compatible default payload. Opaque shadow remains
-material-resource-free and allocates no collection binding. Collection updates do
-not branch the geometry-family path or rebuild shader maps and pipelines.
-
-Engine represents those geometry/Pass resource sets with `FMeshMaterialShaderMap` and strongly owned
-`TMaterialShaderRef` values. Intrinsic generated fragments derive from
-`FMaterialShader`, including opaque shadow and PostProcess; Local and Spline
-vertex stages derive from `FMeshMaterialShader` and are reused by GBuffer.
-Compiled entries publish exact optimized named allocations. Per-owner C++/Slang
-metadata owns names, kinds and runtime policy; compiler reflection owns locations.
-Accepted maps retain schema/product identity, dimensions and constant layout; see
-[logical bindings](MaterialShaderStages.md#logical-bindings-and-runtime-projection).
-Registered types own compilation selection and exact execution identity; see
-[Shader/VF stage contracts](MaterialShaderStages.md). Mesh compatibility adds only a
-registered stable Vertex Factory descriptor, mesh-pass key, frequency, and
-local permutation to the existing Material identity. Runtime factory pointers,
-vertex declarations, streams, and PSO state remain outside shader identity.
-Each geometry family retains independent exact-set caches, bounded to 256 maps
-and 512 pipelines per cache, because the lower shader-resource cache already
-shares identical code/RHI resources and a second hierarchy would widen failure
-and eviction domains without demonstrated sharing. Maps retain no Material
-asset or render proxy.
-
-Renderer resource slots use a hash index with full-key equality and an LRU list.
-Mutable lookup promotes recency; const inspection does not. Slot indices remain
-stable for diagnostic names, and slot references survive insertion but not their
-own eviction or reset. Each geometry-family shader-map cache admits at most 256
-entries and 1 MiB of accounted slot storage; each pipeline cache admits at most
-512 entries and 2 MiB. The shared material-sampler cache admits at most 128
-entries and 256 KiB. Lowered count/byte budgets apply on hits as well as misses;
-byte pressure compacts the index, including on platforms where `rehash` cannot
-shrink it. These are per-cache limits, not a global renderer memory budget.
-
-Accounted bytes charge inline keys/payloads, both index and recency nodes, and
-two pointers per hash bucket. Node/link charges are conservative estimates,
-not allocator measurements. Transitive shared shader/RHI objects, diagnostic
-string allocations and driver memory are excluded. Payload-weight queries remain
-separate and caller-defined; they must not be interpreted as native GPU bytes.
-Eviction removes cache ownership only: prepared consumers retain their copied
-strong resource references. Failure memoization and shader/device/manual
-generation dependencies remain owned by each resource-creation slot. Persistent
-draw-command and Collection allocation caches have independent retention policies.
-
-Generated forward evaluation uses the same world normal frame, specular-AA,
-directional/local/environment lighting and shadow evaluation through compiled
-layout bindings.
-GBuffer uses the same evaluator and publishes the established octahedral
-normals, effective roughness, AO and implicit opaque opacity, and seeds
-Emissive into SceneColor. Shader reload
-rebuilds shader-dependent slots and device invalidation discards then lazily
-recreates device-dependent RHI resources from the retained accepted compiler
-result; neither operation reinterprets the authored program.
+Material Cook preparation and cooked serialization currently reject persistent
+materials that require compiled programs. The compiler's editor-pass setting
+still controls stage selection, including whether Surface requests HitProxy.
+See [declared shader usages](MaterialShaderStages.md#declared-usages) for the
+entry policy and [asset cooking](../../Assets/Build/Cooking.md) for package
+publication.
 
 ## Renderer Boundary
 
-`FSceneInterface::GetFeatureLevel` supplies the selection shared by primitive
-proxies, views, material bindings and PSO requests. `CreateScene(FeatureLevel)`
-rejects levels above the device capability; the no-argument overload selects the
-device level. FeatureLevel does not select Forward, Hybrid or GBuffer passes.
+The scene's feature level selects the material configuration for primitive
+proxies, views, and PSO requests. The device bounds the supported feature level.
+Pass selection remains a separate renderer decision. The explicit resource,
+shader-map, and proxy getters select prepared state. Preparation is a separate
+request.
 
-`CacheResourceShadersForRendering(FeatureLevel)` explicitly prepares a resource
-using the editor compiler queue. Different levels
-retain independent accepted programs and stable render proxies on one material.
-`GetMaterialResource(FeatureLevel)`, `GetGameThreadShaderMap(FeatureLevel)`
-and `GetRenderProxy(FeatureLevel)` only select prepared state. Scene consumers use
-these explicit overloads; legacy no-argument queries retain the default resource.
-Dynamic instances inherit the selected parent's program and apply local values;
-parameter mutation accepts parameters active in any prepared level. Edits,
-dependency changes and shader reload refresh requested resources through the
-existing material lifecycle. Finish, cancel and destruction cover these requests.
+- `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
+  `FUniformExpressionSet`. It carries exact stage requirements and bindings.
+  Identical stage code can share storage across maps.
+- `FMaterialResource` owns the installed map and the current request association
+  for the asset's configuration. It retains effective properties and resolved
+  collection bindings. Asset properties can describe a newer authored revision.
+- `FMaterialRenderProxy` evaluates the owner's parameters against the accepted
+  layout on the game thread and publishes render-safe values. The snapshot
+  retains counted texture references, sampler state, and fallback policy.
+- Renderer selects a pass and vertex factory, admits the required shader
+  set, prepares the pipeline, and binds the selected snapshot. Reflection
+  determines physical binding locations. Shader/vertex factory metadata
+  determines the logical parameter policy. Renderer consumes compiled contracts
+  without traversing authored graphs.
 
-`DMaterialInterface::GetMaterialResource` returns a borrowed game-thread resource
-without fallback, preparation or allocation. Dynamic instances select the parent's
-prepared resource. `GetGameThreadShaderMap` retains the shared shader map;
-`GetMaterialResourceProperties` reads effective properties; and
-`GetMaterialRenderParameters` resolves only the selected parameter values, including
-root defaults and compatible instance overrides. Removed or retyped declarations
-never read historical parameter values from a material resource. Structural edits
-invalidate all affected configurations, including resources without proxies.
-PSO collection consumes the shader map and effective properties directly,
-without resolving or copying parameters. Thumbnail preparation retains program,
-render-change revision and properties alongside its existing dependency checks;
-it does not capture a full parameter array. Asset `GetStaticProperties` continues
-to describe authored configuration, while resource properties describe the selected
-rendering generation. Materials expose no aggregate render-query snapshot API.
-`GetRenderProxy` provides the rendering endpoint, and only proxy resolution
-assembles `FMaterialRenderRepresentation`. Render-thread consumers that defer
-draws or bypass effects use `QueryMaterial_RenderThread` to observe the
-requested publication, including pending work. `GetMaterialNoFallback` selects
-only a usable requested program. `GetMaterialWithFallback` returns a drawable
-publication with its matching bindings. While a program is pending it selects
-the published default surface material when available. Failed materials and
-unavailable defaults use ErrorMaterial.
+The accepted shader map and effective pipeline properties suffice for PSO
+collection. Draws retain their map, immutable render representation, and
+uniform-expression cache through submission. Layout or binding validation
+rejects an incompatible packet before it can be drawn. Native uniform resources
+are evaluated lazily and reused while the selected publication permits it.
+Eviction of a cached map or pipeline releases the cache's ownership while
+prepared draws retain their own references. See
+[stage and binding admission](MaterialShaderStages.md#atomic-admission) and
+[frame preparation](../Pipeline/RendererFramePreparation.md#ownership-boundary).
 
-Static mesh passes test the candidate's feature level and shader map entries for
-the selected pass and vertex factory. A missing stage permits a default surface
-candidate with its own program and uniform bindings. Pass exclusion ends the
-attempt. Frame prewarming tracks the selected draw resources. A drawable fallback
-can complete prewarming while the authored program continues compiling.
-
-- `DStaticMesh` owns the ordered material-slot definitions. Each slot has a
-  mesh-local user-facing `Name`, exact imported `SourceName`, original
-  `SourceMaterialIndex`, and an optional default material. The vector index is
-  the stable slot identity; sections store only that compact index.
-- Reimport matches unique non-empty exact source names first and unique source
-  indices second. Matched entries keep their existing index, user name, and
-  default while source evidence is refreshed. Removed entries remain reserved,
-  new entries append, and section construction consumes the explicit imported-
-  to-stable map rather than searching historical source indices.
-- `DMeshComponent` persists a positional `OverrideMaterials` array shared by
-  StaticMesh and SplineMesh components. Geometry owners supply slot count,
-  name-to-index lookup, and default-material queries; the base owns indexed and
-  named mutation, reset, validation, property replay, and binding updates.
-  Binding updates are submitted immediately on the game thread through the scene.
-  Proxy creation, slot updates, and removal share the ordered render command queue;
-  updates carry material references and slot indices, not component revisions.
-  Asynchronous work must resolve current component state before submitting a binding.
-  Resolution for each current index is non-null component override, mesh
-  default, then the Engine-owned `/Engine/Materials/DefaultMaterial` proxy.
-  Empty assignments remain null in serialized component and mesh state; the
-  service binding is transient. Mesh assignment preserves the complete
-  array: shared indices apply immediately, entries beyond a smaller mesh are
-  dormant, and a later larger mesh reactivates them. Dormant entries bind no
-  dependency and never reach the scene proxy; Clear All removes them too.
-- Material-side code resolves accepted named fields into one immutable
-  `FMaterialRenderRepresentation` carried by `FMaterialRenderData` alongside
-  the static shader/pipeline identity. `FMaterialRenderRepresentationBuilder`
-  applies values by their bound field indices. The renderer consumes the
-  validated compiled binding contract and never performs GUID or `FName` lookup or
-  reads reflected material objects.
-- StaticMesh and SplineMesh use one Renderer-private material
-  selection path. It checks the selected representation before use. An unsupported layout records the shared
-  fallback reason, emits a renderer-specific `ShaderBinding` diagnostic, and
-  selects the code-constructed ErrorMaterial before shader-map or pipeline
-  selection. An incompatible terminal is a checked invariant and skips the
-  affected production draw.
-- Scene-proxy construction walks the current mesh slots in order and retains
-  one stable `FMaterialRenderProxyRef` binding per slot. A mesh assignment or
-  rebuilt mesh render layout replaces the proxy; dynamic parameter, static
-  identity, and parent changes publish through the existing proxy in place.
-- Dirty flags select updates to the proxy’s shader map,
-  effective base properties, instance parameters and compilation progress.
-  Instance value edits do not replace ShaderMaps or properties or invalidate static
-  draw lists. GameThread resolves the bounded authored chain; RenderThread never
-  traverses material objects or parent proxies.
-  The proxy uses `FMaterialInstanceParameterSet` for effective scalar, vector and
-  texture values. Each field is resolved against the owner's parameter hierarchy
-  using the shared uniform expression set. Editing root defaults or instance
-  overrides updates the affected proxies while retaining the shared shader map.
-  Dynamic instance updates likewise change active uniform payloads without shader
-  compilation; inactive parameter writes are rejected by instance reachability
-  admission, while the root may retain inactive authored defaults.
-- Each render command owns only its operation's arguments. Shader map installation,
-  property changes, parameter initialization and individual parameter changes
-  preserve stream order. A parameter consumer between changes A and B observes A.
-  `InitParameters_GameThread`/`InitParameters_RenderThread` replace the effective parameter
-  set for initialization, clear or parent/structure changes. Mutation entrypoints
-  identify changed parameters for `UpdateParameter_GameThread`; the proxy stores
-  no game-thread parameter mirror. Unchanged single-value commands may be rejected
-  on RenderThread. Whole-operation no-ops are rejected by the material mutation.
-  There is no whole-material queue/apply API, mutable mailbox or publication token.
-- Parameter changes invalidate cached values while preserving the proxy cache
-  and its collection buffers. A changed ShaderMap clears collection bindings.
-  Draw preparation reuses an equivalent uniform buffer or creates a replacement
-  when a new publication changes the bytes, resource table or layout. Explicit cache invalidation does not replace programs
-  or parameters. Native uniform evaluation remains lazy at the renderer binding
-  path, where counted textures and resource members are available.
-  A proxy owns its stable cache and publishes a shared reference in
-  `FMaterialRenderData`. Independent render data owns a separate cache even
-  when it uses the same parameter snapshot. Copies of that data share its cache.
-  The render thread allocates the uniform buffer on first evaluation.
-  Resolution also remains lazy: consecutive updates without a consumer resolve
-  only the resulting state. A dirty flag retains pre-start demand, and first
-  proxy admission initializes every required channel before later draw commands.
-- Component material assignment is a binding update, not material-content
-  invalidation. Immediate game-thread binding snapshots share the ordered command
-  stream with proxy creation and removal.
-- The static mesh shader implements Cook-Torrance GGX direct lighting and
-  split-sum image-based environment lighting, plus an unlit viewport mode.
-  Direct evaluation clamps perceptual roughness to `[0.045, 1]`; that positive
-  lower bound makes the GGX distribution denominator finite without an
-  independent epsilon floor. The distribution term uses the stable equivalent
-  form `(1 - NoH^2) + NoH^2 * alpha^2`, preserving the supported smooth-surface
-  peak. Standard-Lit surfaces apply renderer-owned specular antialiasing after
-  the final world-space shading normal is built: bounded screen derivatives of
-  that normal increase an effective perceptual roughness before both direct and
-  split-sum environment evaluation. The authored roughness, material render
-  representation, shader-map identity, and BRDF denominator remain unchanged.
-  `FSceneViewModeSettings::bEnableSpecularAA` defaults on and exists only as a
-  per-view development A/B seam; there is no material parameter or normal-map
-  payload change.
-  Missing role textures retain the selected material and use Renderer-owned
-  white, black, or flat-normal resources. Missing environment resources retain
-  the selected material and use the black environment set.
+[Mesh material slots](../Scene/StaticMeshRendering.md#material-binding-contract)
+resolve the positional component override, mesh default, and Engine default.
+Unassigned slots remain empty in authored data. Mesh assignment and scene
+publication preserve the current slot binding without modifying shared material
+assets.
 
 ### Default and Error Surfaces
 
-`FDefaultMaterialService` is initialized on the game thread from
-`DEngine::Init()` after Engine Content mounts and render-command admission are
-ready, before world or scene-proxy creation. It synchronously loads the exact
-base `DMaterial` at `/Engine/Materials/DefaultMaterial`, roots that asset, and
-retains one counted proxy for level, preview, and thumbnail consumers. Engine
-destruction detaches world, scene, viewport, preview, and thumbnail consumers,
-then shuts the service down before Engine and rendering shutdown.
+`FDefaultMaterialService` retains the authored
+`/Engine/Materials/DefaultMaterial` and its proxy after content mounts and before
+scene creation. Scene and preview consumers release it before Engine shutdown.
 
-Authored sky meshes use their material slots. Each cube capture creates a transient
-instance of the shared DefaultCubeSky parent on the game thread and sets
-SkyTexture, SkyTint, and SkyIntensity together. The view retains the instance
-proxy through submission. Its finalized texture binding must match the physical
-cube allocation registered for the RDG read. Procedural sky meshes resolve DefaultProceduralSky through their authored material slots.
+`QueryMaterial_RenderThread` exposes the requested publication, including
+pending work. `GetMaterialNoFallback` requires a usable requested map.
+`GetMaterialWithFallback` can select the ready default surface while the
+requested map is pending. Pass-specific admission checks exact stage and
+factory support, using the fallback's own map and parameter bindings if
+selected. An excluded pass ends the attempt.
 
-The authored default is opaque, lit, one-sided, automatic-depth-write black
-with BaseColor `(0, 0, 0)`, Normal `(0, 0, 1)`, Metallic `0`,
-Roughness `0.5`, AmbientOcclusion `1`, zero Emissive, unit Opacity and
-OpacityMask, and no textures. It is valid authored data and is not classified
-as an error.
+An invalid or failed material and an unavailable default can select the
+resource-free `GetErrorMaterialRenderData()` terminal. Its fixed shaders draw
+opaque magenta without material texture or environment bindings. Missing
+textures on a valid material use its declared white, black, or flat-normal
+fallback. They do not replace the surface with the error terminal.
 
-Invalid representation construction, material compilation, structural missing
-proxies, Renderer layout rejection, and unavailable default content converge
-on `GetErrorMaterialRenderData()`. This asset-independent v4 terminal uses the empty compiled layout and
-a zeroed view-control slot. Fixed fragment shaders emit opaque magenta without
-material descriptors; sampler and environment resolution are bypassed. It is
-unlit, two-sided and depth-writing with no texture, package, DDC,
-Cook, Engine, or RHI dependency. Whole-material diagnostics use the distinct
-reasons `UnassignedDefault`, `DefaultAssetUnavailable`, `MaterialDataInvalid`,
-`UnsupportedLayout`, and `MissingProxy`; normal default selection increments a
-counter without per-component logging, while default-asset failure logs once
-per service lifecycle. Texture and environment recovery do not increment these
-whole-material counters.
+## Surface evaluation
 
-## Versioned Render Representation
+The registry defines surface attributes and defaults. The generator evaluates
+the selected per-property or packed roots through the common surface evaluator.
+Unlit output uses Emissive. Base Color is bounded reflectance, and Emissive
+carries HDR light. Opaque/masked passes apply emission once. Pixels of opaque
+shadow fragments use no material resources, while a generated vertex shader may
+still need resources for WPO.
 
-`FMaterialRenderRepresentation` is an Engine-owned immutable snapshot with a
-layout identity, validated uniform payload, counted RHI texture references,
-typed sampler states, and explicit texture fallbacks. Compiled layout v6 is
-material-specific: it deterministically packs only reachable declarations and
-is validated against the accepted program and reflected pass bindings. Material
-assets persist authored values rather than this transient representation.
-Old render layouts require recompilation. The independent error terminal uses
-the same layout-v4 boundary as custom materials.
+ClearCoat supports opaque and masked surfaces. Its active weight and roughness
+add a dielectric coat to the base lighting. DefaultLit Specular sets dielectric
+F0 through `0.08 * saturate(Specular)`, with the default of `0.5` yielding
+`0.04`. Fully metallic surfaces derive F0 from Base Color. The
+[GBuffer contract](../Pipeline/GBuffer.md#record-encoding) owns the per-view
+outputs and transport for these attributes.
 
-Construction validates the version and identity, field counts, compact-index
-contiguity, types, sizes, alignment, non-overlapping ranges, finite values,
-zero padding, and resource counts before publication. Invalid construction
-returns the complete deterministic ErrorMaterial representation and a diagnostic;
-it never publishes a partially filled payload. The representation retains no
-reflected object or raw texture pointer.
+Normal texture RGB decodes RG into a tangent-space normal. RGBA and scalar
+channels retain encoded data. Function recipes and graph sampling commands are
+covered by [standard function authoring](../../../Editor/Architecture/Materials/MaterialGraphOperations.md#standard-function-authoring)
+and [compact input and texture authoring](../../../Editor/Architecture/Materials/MaterialGraphOperations.md#compact-input-and-texture-authoring).
 
-Each publication has a process-unique nonzero record ID and shared immutable
-storage. Proxy parameter snapshots share the immutable layout of the accepted Shader Map.
-Independent builders retain their own layout. Copying a representation preserves its ID and retains the layout,
-payload and resource arrays without copying them. A successful builder publication
-gets a new ID; failed construction selects the shared error terminal. Content
-hashing occurs during publication. IDs are runtime revision tokens, not serialized
-asset identities, shader generations or backend readiness proofs.
+### Single Layer Water
 
-Each draw retains its selected `FMaterialRenderData`. The program, immutable
-representation and uniform cache come from that selection. Compilation readiness
-is part of the selection and is independent of the parameter record ID. Prepared draws skip
-an unusable selection. A prepared mesh uniform range retains the RHI buffer
-used by that draw. Publishing changed parameter bytes or texture bindings
-preserves the buffer referenced by earlier draws.
-Texture references still resolve their current render-thread resources through
-the existing generation and readiness checks.
+Opaque and masked Surface materials can select Single Layer Water. Its terminal
+owns scattering, absorption, PhaseG, and color scale behind water as a separate
+group of MIR roots. The water color entry consumes the group, while depth and
+ordinary surface entries select their own requirements. Opacity controls the
+surface/volume contribution, and Opacity Mask controls coverage.
 
-The shader map's active declarations identify fields by name and layout index.
-On the game thread, the proxy resolves each active field through the requesting
-material's hierarchy. A layout change replaces the indexed values; an individual
-parameter edit updates the affected field. The indexed-write counter counts
-the effective values written into each representation.
+[Single Layer Water rendering](../Pipeline/GBuffer.md#single-layer-water)
+owns depth, refraction inputs, shading, and sky reflection. The
+[Water surface contract](../../World/WaterSurfaces.md) describes the plugin's
+mesh and authored material integration.
 
-`FMaterialRenderProxy` writes the resolved values into a representation builder,
-publishes only a complete representation, and keeps the existing cache,
-ordered-publication, lazy-resolution, startup-replay, and counted-resource contracts.
+### Environment Lighting
 
-## Renderer Surface Execution
-
-`FSceneRenderingService` owns one Renderer-private surface-material resource service.
-StaticMesh, SplineMesh and registered geometry factories consume compiled
-material layouts through common mesh-pass execution. The service copies the
-accepted uniform payload and resolves compact texture/sampler indices with
-explicit White, Black or FlatRGNormal fallbacks. Missing or unready textures
-select the declared fallback without retaining a raw RHI pointer beyond the
-current command submission. The resource-free error terminal bypasses texture,
-sampler and environment resolution and uses fixed magenta fragment shaders.
-The Renderer consumes compiled expressions without a fixed-role binding adapter;
-authored-format admission follows [Compatibility Boundary](#compatibility-boundary).
-
-The service owns generation-aware sampler slots keyed by the complete
-`FMaterialSamplerState`; identical states across registered geometry factories
-therefore share one device-generation sampler. Device invalidation and
-renderer shutdown release this owner once, while shader maps, pipelines,
-geometry resources remain family-owned. A failed
-sampler or incomplete resolved packet rejects the smallest owning draw or
-batch, preserving feature-local attempt/result accounting.
-
-Resolution is pass-aware. Opaque shadow draws retain a resource-free fragment
-but resolve material and view resources needed by their generated vertex stage.
-Opaque/masked shadow, Forward and GBuffer draws resolve the accepted layout and
-bind only resources present in validated stage reflection; only forward adds lighting, environment, and
-directional-shadow inputs. Irradiance, prefilter, BRDF LUT, and environment
-sampler are accepted only as a complete set and otherwise fall back together.
-Directional-shadow texture and sampler each retain their deterministic array
-and material-sampler fallback.
-
-## Dependency And Invalidation Model
-
-Material mutation publishes explicit render-thread commands. Replacing a
-component material assignment rebuilds its scene proxy; parameter changes
-publish through the stable proxy and dynamic-only changes reuse shader identity.
-
-- `DMaterialInstance::Parent` is the canonical relationship. A non-owning Engine
-  index maintains direct-child edges for loaded dependent discovery; dependency
-  tests walk the canonical chain iteratively with
-  a cycle guard. A material depends on itself; a base material has no other
-  material dependency.
-- Loaded child/dependent discovery, borrowed result lifetime before the host GC safe point, shared batch
-  contexts, and reentrant notifications follow [Scoped Material Queries](MaterialQueries.md).
-  Render publication refreshes effective parameter values on stable proxies;
-  each proxy receives the inherited values resolved on the game thread.
-- Relationships are canonical forward assignments, with no reverse component
-  collections or registered-value mirrors to reconcile after edits or loading.
-  Ordinary parameter mutation does not enumerate components or flush rendering.
-- Structural work uses the initiating subsystem's primitive and scene lifecycle
-  APIs. `FlushRenderingCommands()` is the explicit visibility boundary for tests,
-  import, preview, and save workflows.
-- Editor hierarchy queries that must include unloaded assets belong to the asset
-  registry and package systems, not the runtime material object relationship.
-- Static-mesh render-data changes use a separate on-demand loaded-component
-  scan and select components whose current mesh assignment equals the changed
-  mesh. Rebuilding render state then resolves current slot definitions,
-  defaults, and positional overrides directly from canonical storage.
-- Proxy diagnostics expose queued, applied and pending
-  update commands, copied logical parameter bytes, program/parameter/property
-  changes, uniform-cache invalidations, resolution-cache hit/miss,
-  and binding-update counts; these are fixed process aggregates, not a dependency
-  index. Dynamic-instance diagnostics separately count submitted records, changed,
-  no-op and rejected commits, and owner publications. Reset is GameThread-only and
-  requires relevant render work to be drained first.
-  Query counters are defined by [Material query diagnostics](MaterialQueries.md#diagnostics-and-validation).
-- A collection schema edit schedules every loaded material/function-dependent
-  owner through the ordinary compilation lifecycle and changes program identity.
-  A default-only edit refreshes proxy defaults and instantiated world
-  snapshots without changing identity or compile count. Runtime world updates
-  publish only the collection snapshot to that world's scene.
-
-## Configuration and Editor/Game Identity
-
-`SetMaterialConfiguration` admits the complete domain/model/blend combination
-before mutation. It publishes domain and static properties together, advances one
-authored generation for a shader-contract change, and invalidates affected
-consumers. A domain change invalidates dependents even if their static properties
-are unchanged. Pipeline-only property edits retain the existing shader policy.
-Domain/model changes preserve authored roots and parameter IDs; selected entries
-prune inactive attributes and resources.
-
-Editor and Game compilation retain separate family identities for their requested
-entry policy. Surface Editor families include HitProxy; Game families omit it.
-PostProcess has only its no-mesh fragment entry. Matching runtime entries preserve
-requirements, output layouts and shader bytecode across the policies.
-
-## Compatibility Boundary
-
-Materials and functions serialize typed expressions and connections. Material instances serialize
-typed parameter overrides. Package loading checks the required version domains before binding fields.
-The [material package version table](../../ObjectSystem/Versioning.md#material-package-versions)
-defines the supported graph, output, function and instance formats.
-
-Mesh components store positional overrides in `DMeshComponent::OverrideMaterials`.
-PostLoad validation preserves valid positional and dormant entries without dirtying the package.
-
-## Environment Lighting
-
-[Sky Lighting](../Features/SkyLighting.md) owns independent Sky Light components, ordinary
-HDR cube sources, procedural capture, GPU filtering, and generation lifetime.
-Forward and deferred materials sample the same complete irradiance/prefilter
-set and shared BRDF LUT. Intensity and specified-cube rotation are sample-time
-controls; missing eligible sources contribute black without affecting direct
-lighting or Emissive. Studio lighting is ordinary scene/component content.
-
-## Geometry and Editor Consumers
-
-[Static Mesh Rendering](../Scene/StaticMeshRendering.md) owns imported vertex semantics,
-source provenance, derived data, and Cook. Material consumers use its vertex
-factory and positional slot contract rather than defining another payload.
-[Material Editor Lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#preview-resources)
-owns editor preview lifetime; [Asset Thumbnails](../../../Editor/Architecture/Assets/AssetThumbnails.md)
-owns thumbnail fixtures, dependency keys, scheduling, and recovery.
-
-Long-term sequencing and current editor/rendering limitations are tracked in
-the [Material System Roadmap](../../../Roadmaps/MaterialSystem.md); executable work
-uses the bounded plans linked from that roadmap.
+Forward and deferred surface paths consume a compatible irradiance, prefilter,
+and BRDF LUT set. Missing eligible inputs use the black environment fallback.
+Environment changes are scene-owned bindings and do not change authored shader
+identity. [Sky Lighting](../Features/SkyLighting.md) owns capture, filtering,
+and generation lifetime.

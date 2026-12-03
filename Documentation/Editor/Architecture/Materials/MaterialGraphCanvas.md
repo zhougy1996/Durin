@@ -206,7 +206,7 @@ explicitly fans out one node's output or promotes it to a named parameter.
 Math operations expose one creation row per operation, with no vector-width suffix.
 Source-link creation selects the matching numeric shape; empty-canvas creation
 starts at Float (Float2 for Normalize). Pins display the resolved operand types
-after the graph applies the [connection rules](MaterialGraphOperations.md#inspection-and-commands).
+after the graph applies the [connection rules](MaterialGraphOperations.md#connections).
 
 World Position (Float3) and Time (Float) are input nodes with fixed output widths.
 World Position reads the surface position in world space. Time reads elapsed real
