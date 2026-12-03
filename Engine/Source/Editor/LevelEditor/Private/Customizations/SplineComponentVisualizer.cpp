@@ -1,6 +1,6 @@
 #include "Customizations/SplineEditorCustomizations.h"
 #include "Customizations/SplineEditorOperations.h"
-#include "Customizations/SplineEditorSelection.h"
+#include "ComponentElementSelection.h"
 #include "ILevelEditor.h"
 #include "DObject/Class.h"
 #include "Engine/Actor.h"
@@ -457,7 +457,7 @@ namespace Durin::LevelEditor
 			auto IsElementValid(const DActorComponent& Component, const FEditorSubElementSelection& Element) const -> bool override
 			{
 				const auto* Spline = Cast<DSplineComponent>(&Component);
-				return Spline && SplineEditorSelection::IsValidIndex(*Spline, Element);
+				return Spline && IsValidSplineElement(*Spline, Element);
 			}
 
 			void HandleElementClick(ILevelEditor& Editor, DActorComponent& Component,
@@ -466,7 +466,7 @@ namespace Durin::LevelEditor
 				auto* Spline = Cast<DSplineComponent>(&Component);
 				auto* Elements = Editor.GetMutableElementSelection();
 				auto* Selection = Editor.GetMutableSelectionSet();
-				if (!Spline || !Elements || !Selection || Editor.IsReadOnly() || !SplineEditorSelection::IsValidIndex(*Spline, Element)) return;
+				if (!Spline || !Elements || !Selection || Editor.IsReadOnly() || !IsValidSplineElement(*Spline, Element)) return;
 				if (Input.bLeftMouseDoubleClicked && Element.Kind == EEditorSubElementKind::Segment)
 				{
 					const uint32 Segment = static_cast<uint32>(Element.Index);

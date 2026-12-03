@@ -1,6 +1,6 @@
 #include "Customizations/SplineEditorCustomizations.h"
 #include "Customizations/SplineEditorOperations.h"
-#include "Customizations/SplineEditorSelection.h"
+#include "ComponentElementSelection.h"
 #include "LevelDetailCustomization.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "ILevelEditor.h"
@@ -20,7 +20,7 @@ namespace Durin::LevelEditor
 		auto EditSelectedPoints(FComponentElementSelection& Selection, DSplineComponent& Spline, bool bShouldTransact,
 			std::string Description, F&& Edit) -> bool
 		{
-			return EditSplinePoints(SplineEditorSelection::GetSelectedPointIndices(Selection, Spline), Spline, bShouldTransact,
+			return EditSplinePoints(GetSelectedSplinePointIndices(Selection, Spline), Spline, bShouldTransact,
 				std::move(Description), std::forward<F>(Edit));
 		}
 
@@ -94,7 +94,7 @@ namespace Durin::LevelEditor
 						MonaImGui::PropertyEdit::EndRow(ViewContext.bReadOnly);
 					}
 
-					const std::vector<uint32> Selected = SplineEditorSelection::GetSelectedPointIndices(*Elements, *Spline);
+					const std::vector<uint32> Selected = GetSelectedSplinePointIndices(*Elements, *Spline);
 					const std::string SelectionLabel = Selected.empty() ? "Selected Point"
 						: Selected.size() == 1 ? std::format("Selected Point ({}/{})", Selected.front() + 1, Spline->GetNumSplinePoints())
 						: std::format("Selected Points ({})", Selected.size());

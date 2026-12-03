@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "LevelEditorCustomizations.h"
+#include "Viewport/EditorVisualization.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 
 namespace Durin::LevelEditor

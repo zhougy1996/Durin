@@ -910,6 +910,7 @@ durin_add_native_test(StaticMeshMaterialTests
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
 	LIBRARIES
 		Core
 		CoreDObject

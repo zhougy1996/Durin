@@ -47,6 +47,7 @@ durin_add_native_test(RoadViewportQualificationTests
 	SOURCES Private/RoadViewportQualificationTests.cpp
 	PRIVATE_SOURCES
 		${_road_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+		${_road_level_editor_private}/Viewport/EditorVisualization.cpp
 		${_road_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 		${_road_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
 		${_road_level_editor_private}/Viewport/ViewportPickingService.cpp

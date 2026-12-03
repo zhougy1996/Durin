@@ -15,6 +15,7 @@ durin_add_native_test(SplineTests
 		${_durin_level_editor_private}/Customizations/SplineEditorCustomizations.cpp
 		${_durin_level_editor_private}/Customizations/SplineEditorOperations.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
 		${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 		${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
 		${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
@@ -70,6 +71,7 @@ durin_add_native_test(SkyBoxTests
 		Private/SkyBox/SkyBoxEditorTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
 	LIBRARIES Core CoreDObject Engine AssetTools MeshBuilder AssetForgeBuiltins RenderCore Renderer DurinEd
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	INCLUDE_DIRECTORIES

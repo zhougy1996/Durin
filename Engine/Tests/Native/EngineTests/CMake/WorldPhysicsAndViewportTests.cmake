@@ -97,6 +97,7 @@ set(_durin_viewport_test_sources
 	Private/Viewport/SceneViewportResourceTests.cpp
 	Private/Viewport/ViewportFoundationTests.cpp
 	Private/Viewport/ViewportProjectionTests.cpp
+	Private/Viewport/SplineViewportTests.cpp
 	Private/Viewport/ViewportCustomizationTests.cpp
 	Private/Viewport/ViewportInteractionTests.cpp
 	Private/Viewport/ViewportPickingContractTests.cpp

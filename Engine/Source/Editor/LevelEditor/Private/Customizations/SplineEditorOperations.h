@@ -10,6 +10,9 @@ namespace Durin::LevelEditor
 	class ILevelEditor;
 	class FComponentElementSelection;
 
+	auto IsValidSplineElement(const DSplineComponent& Spline, const FEditorSubElementSelection& Element) -> bool;
+	auto GetSelectedSplinePointIndices(const FComponentElementSelection& Selection, const DSplineComponent& Spline) -> std::vector<uint32>;
+
 	inline auto SplineElement(EEditorSubElementKind Kind, uint32 Index) -> FEditorSubElementSelection
 	{
 		return {Kind, static_cast<int32>(Index)};

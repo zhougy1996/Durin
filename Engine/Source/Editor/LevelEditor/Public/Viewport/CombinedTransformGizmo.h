@@ -83,6 +83,8 @@ namespace Durin
 		auto RebuildState(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, DTransactor* Transactions) -> bool;
 		auto BeginDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions,
 			std::shared_ptr<const LevelEditor::IComponentVisualizerInteraction> Interaction, LevelEditor::ILevelEditor* Editor, const FViewportClient* Viewport) -> bool;
+		bool UpdateDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View,
+			const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions);
 		bool CanContinueDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, DTransactor* Transactions);
 		auto ClearDrag() -> void;
 

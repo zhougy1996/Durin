@@ -198,6 +198,32 @@ namespace Durin
 		if (!StateTarget->IsCancelPending()) ClearDrag();
 	}
 
+	bool DCombinedTransformGizmo::UpdateDrag(const FTransformGizmoTargetSet& Targets, const FSceneView& View,
+		const FLevelEditorViewportInput& Input, DTransactor* Transactions)
+	{
+		const TGuardValue Guard(bUpdating, true);
+		auto Snap = SnapSettings;
+		Snap.bEnabled |= Input.bCtrl;
+		auto* Proxy = GetActiveTarget();
+		const auto& Initial = StateTarget->bDirectEdit ? DragStartFrame : Proxy->InitialFrame;
+		const auto Frame = ActiveHandle->Drag(View, Input.MousePosition, Initial, Snap);
+		if (!Frame) return true;
+		return InvokeTransformGizmoCallback("set transform", [&] {
+			if (!StateTarget->Interaction)
+			{
+				if (StateTarget->CanContinueWith(Transactions)) Proxy->SetTransform(*Frame);
+				return;
+			}
+			auto Delta = FViewportTransformDelta::Between(PreviousHandleFrame, *Frame);
+			PreviousHandleFrame = *Frame;
+			if (Delta.IsIdentity()) return;
+			if (StateTarget->Interaction->HandleInputDelta(*StateTarget->Viewport, Delta)) return;
+			if (StateTarget->bDirectEdit) throw std::logic_error("The tracking visualizer declined its drag frame.");
+			if (!Delta.IsIdentity() && StateTarget->CanContinueWith(Transactions))
+				Proxy->SetTransform(Delta.ApplyTo(Proxy->GetTransform()));
+		}) && (StateTarget->bDirectEdit ? StateTarget->CanContinueWith(Transactions) : CanContinueDrag(Targets, Transactions));
+	}
+
 	auto DCombinedTransformGizmo::Update(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions,
 		std::shared_ptr<const IComponentVisualizerInteraction> Interaction, ILevelEditor* Editor, const FViewportClient* Viewport) -> bool
 	{
@@ -217,31 +243,9 @@ namespace Durin
 			else if (!CanContinueDrag(Targets, Transactions)) CancelUpdate();
 			else
 			{
-				bool bSucceeded = true;
-				{
-					const TGuardValue Guard(bUpdating, true);
-					auto Snap = SnapSettings;
-					Snap.bEnabled |= Input.bCtrl;
-					auto* Proxy = GetActiveTarget();
-					const auto& Initial = StateTarget->bDirectEdit ? DragStartFrame : Proxy->InitialFrame;
-					if (const auto Frame = ActiveHandle->Drag(View, Input.MousePosition, Initial, Snap))
-						bSucceeded = InvokeTransformGizmoCallback("set transform", [&] {
-							if (!StateTarget->Interaction)
-							{
-								if (StateTarget->CanContinueWith(Transactions)) Proxy->SetTransform(*Frame);
-								return;
-							}
-							auto Delta = FViewportTransformDelta::Between(PreviousHandleFrame, *Frame);
-							PreviousHandleFrame = *Frame;
-							if (Delta.IsIdentity()) return;
-							if (StateTarget->Interaction->HandleInputDelta(*StateTarget->Viewport, Delta)) return;
-							if (StateTarget->bDirectEdit) throw std::logic_error("The tracking visualizer declined its drag frame.");
-							if (!Delta.IsIdentity() && StateTarget->CanContinueWith(Transactions))
-								Proxy->SetTransform(Delta.ApplyTo(Proxy->GetTransform()));
-						}) && (StateTarget->bDirectEdit ? StateTarget->CanContinueWith(Transactions) : CanContinueDrag(Targets, Transactions));
-				}
-				if (!bSucceeded) { CancelUpdate(); return false; }
-				return true;
+				if (UpdateDrag(Targets, View, Input, Transactions)) return true;
+				CancelUpdate();
+				return false;
 			}
 			return IsDragging() ? GUndo != nullptr : RefreshSelection();
 		}

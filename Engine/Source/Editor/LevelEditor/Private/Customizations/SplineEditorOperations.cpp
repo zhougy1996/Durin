@@ -1,5 +1,5 @@
 #include "Customizations/SplineEditorOperations.h"
-#include "Customizations/SplineEditorSelection.h"
+#include "ComponentElementSelection.h"
 #include "ILevelEditor.h"
 #include "LevelEditorSelectionSet.h"
 #include "Math/Operations.h"
@@ -46,6 +46,23 @@ namespace Durin::LevelEditor
 		}
 	} // namespace
 
+	auto IsValidSplineElement(const DSplineComponent& Spline, const FEditorSubElementSelection& Element) -> bool
+	{
+		const uint32 Count = Element.Kind == EEditorSubElementKind::Segment
+			? Spline.GetNumSplineSegments() : Spline.GetNumSplinePoints();
+		return Element.IsValid() && static_cast<uint32>(Element.Index) < Count;
+	}
+
+	auto GetSelectedSplinePointIndices(const FComponentElementSelection& Selection, const DSplineComponent& Spline) -> std::vector<uint32>
+	{
+		std::vector<uint32> Result;
+		if (Selection.GetSelectedComponent() != &Spline) return Result;
+		for (const FEditorSubElementSelection& Element : Selection.GetElements())
+			if (Element.Kind == EEditorSubElementKind::Point)
+				Result.push_back(static_cast<uint32>(Element.Index));
+		return Result;
+	}
+
 	auto AppendPoint(FComponentElementSelection& Selection, DSplineComponent& Spline, bool bShouldTransact) -> bool
 	{
 		return EditAndSelectPoint(Selection, Spline, bShouldTransact, "Append Spline Point", [&]() -> std::optional<uint32> {
@@ -57,7 +74,7 @@ namespace Durin::LevelEditor
 
 	auto DuplicateSelected(FComponentElementSelection& Selection, DSplineComponent& Spline, bool bShouldTransact) -> bool
 	{
-		const auto Selected = SplineEditorSelection::GetSelectedPointIndices(Selection, Spline);
+		const auto Selected = GetSelectedSplinePointIndices(Selection, Spline);
 		if (Selected.empty()) return false;
 		return CommitSplineEdit(Spline, bShouldTransact, "Duplicate Spline Points", [&] {
 			auto Sorted = Selected;
@@ -79,7 +96,7 @@ namespace Durin::LevelEditor
 
 	auto DeleteSelectedSplinePoints(FComponentElementSelection& Selection, DSplineComponent& Spline, bool bShouldTransact) -> bool
 	{
-		auto Indices = SplineEditorSelection::GetSelectedPointIndices(Selection, Spline);
+		auto Indices = GetSelectedSplinePointIndices(Selection, Spline);
 		if (Indices.empty() || Indices.size() == Spline.GetNumSplinePoints()) return false;
 		return EditAndSelectPoint(Selection, Spline, bShouldTransact, "Delete Spline Points", [&]() -> std::optional<uint32> {
 			const uint32 First = std::ranges::min(Indices);
@@ -101,7 +118,7 @@ namespace Durin::LevelEditor
 	{
 		const auto* BeforeCancel = Editor.GetElementSelection();
 		if (!BeforeCancel) return false;
-		const auto Indices = SplineEditorSelection::GetSelectedPointIndices(*BeforeCancel, Spline);
+		const auto Indices = GetSelectedSplinePointIndices(*BeforeCancel, Spline);
 		if (std::ranges::none_of(Indices, [&](uint32 Index) {
 			const auto* Point = Spline.GetSplinePoint(Index);
 			return Point && NeedsTangentModeEdit(*Point, Mode);
