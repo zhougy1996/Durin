@@ -24,7 +24,14 @@ namespace Durin
 		std::vector<FRDGTextureParameter> TextureViews;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		std::vector<RDGPrivate::FGraphPass> Passes;
-		std::vector<FRDGCompileError> DeclarationErrors;
+		std::optional<FRDGCompileError> FirstDeclarationError;
+
+		template<typename ErrorType>
+		auto RecordDeclarationError(ErrorType&& Error) -> void
+		{
+			if (!FirstDeclarationError) FirstDeclarationError.emplace(std::forward<ErrorType>(Error));
+		}
+
 		bool bEnableCulling = false;
 		FRDGBudget Budget;
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;

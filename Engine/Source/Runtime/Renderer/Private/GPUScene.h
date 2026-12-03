@@ -24,6 +24,12 @@ namespace Durin
 	};
 
 	class FGPUScene;
+
+	namespace RendererPrivate
+	{
+		auto RequiresGPUSceneResourceRecovery(const FRDGBuilder& Graph) -> bool;
+	}
+
 	// Non-owning scene membership identity; resolving never retains SceneInfo storage.
 	struct FPrimitiveSceneInfoRef
 	{

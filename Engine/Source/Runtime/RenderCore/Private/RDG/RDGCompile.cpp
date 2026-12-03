@@ -791,8 +791,8 @@ namespace Durin
 		FScopedMicrosecondTimer ValidationTimer(State->Phases.ValidationMicroseconds);
 		if (State->PendingConstructions != 0)
 			return std::unexpected(ERDGStateError::StorageIncomplete);
-		if (!State->DeclarationErrors.empty())
-			return std::unexpected(State->DeclarationErrors.front());
+		if (State->FirstDeclarationError)
+			return std::unexpected(*State->FirstDeclarationError);
 		if (State->Resources.size() > State->Budget.MaxResources)
 			return std::unexpected(SafetyLimit(ERDGLimit::Resources, State->Resources.size(), State->Budget.MaxResources));
 		size_t TotalUses = 0;

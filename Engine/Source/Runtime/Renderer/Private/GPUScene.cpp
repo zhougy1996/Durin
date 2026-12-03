@@ -7,6 +7,13 @@
 
 namespace Durin
 {
+	auto RendererPrivate::RequiresGPUSceneResourceRecovery(const FRDGBuilder& Graph) -> bool
+	{
+		const auto& Result = Graph.GetExecutionResult();
+		// Failures after compilation may have already dispatched writes.
+		return Result && !Result->has_value() && GetRDGExecutionStatus(*Result) != ERDGExecutionStatus::CompileFailed;
+	}
+
 	struct FGPUSceneUpdate
 	{
 		uint64 GraphId = 0;
@@ -453,9 +460,7 @@ namespace Durin
 		const auto& Execution = Graph.GetExecutionResult();
 		if (!Execution || !Execution->has_value() || Pending->ResourceGeneration != State->ResourceGeneration)
 		{
-			// Compilation failure cannot have recorded writes. Later failures may
-			// have dispatched a prefix: replace native storage before retry/reuse.
-			if (Execution && !Execution->has_value() && GetRDGExecutionStatus(*Execution) != ERDGExecutionStatus::CompileFailed) ReleaseRHI();
+			if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) ReleaseRHI();
 			return false;
 		}
 		require(Pending->Primitive && Pending->Instance && Pending->Payload);
@@ -595,8 +600,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (Graph.GetGPUCompletion()) State->LastUse = Graph.GetGPUCompletion();
-		else if (Graph.GetExecutionResult() && !Graph.GetExecutionResult()->has_value()
-			&& GetRDGExecutionStatus(*Graph.GetExecutionResult()) != ERDGExecutionStatus::CompileFailed) ReleaseRHI();
+		else if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) ReleaseRHI();
 	}
 	auto FGPUScene::FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>
 	{

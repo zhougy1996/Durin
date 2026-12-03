@@ -3849,8 +3849,10 @@ namespace Durin
 				const FRDGParameterResolver&) {
 				bExecuted = true;
 			});
-		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-		EXPECT_FALSE(Result.has_value());
+		Builder.AddDispatchHint({});
+		auto Result = Builder.Execute(GetCommandList());
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(HasRDGTestReason(Result.error(), ERDGUseError::TextureRangeInvalid));
 		EXPECT_FALSE(bExecuted);
 	}
 

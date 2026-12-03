@@ -320,14 +320,14 @@ namespace Durin
 		RequireBuilding();
 		if (!LayoutResult)
 		{
-			State->DeclarationErrors.push_back(LayoutResult.error());
+			State->RecordDeclarationError(LayoutResult.error());
 			return nullptr;
 		}
 		if ((*LayoutResult)->Metadata != Metadata
 			|| Metadata->StructSize != Size
 			|| Metadata->StructAlignment != Alignment)
 		{
-			State->DeclarationErrors.push_back(FRDGMetadataError{ERDGMetadataError::ParameterLayoutMismatch,
+			State->RecordDeclarationError(FRDGMetadataError{ERDGMetadataError::ParameterLayoutMismatch,
 				FRDGMetadataErrorContext{.ExpectedSize = Size,
 					.ActualSize = Metadata ? Metadata->StructSize : 0,
 					.ExpectedAlignment = Alignment,
@@ -364,7 +364,7 @@ namespace Durin
 		if (Name.empty() || StableTypeName.empty() || TypeIdentity == nullptr
 			|| Size == 0 || Alignment == 0 || Destroy == nullptr)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ValueStorageInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ValueStorageInvalid,
 				FRDGIdentityErrorContext{.Name = std::string(Name),
 					.TypeName = std::string(StableTypeName),
 					.Expected = Size,
@@ -377,7 +377,7 @@ namespace Durin
 			if (Existing.ValueTypeIdentity == TypeIdentity
 				&& Existing.ValueTypeName != StableTypeName)
 			{
-				State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ValueTypeNameChanged,
+				State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ValueTypeNameChanged,
 					FRDGIdentityErrorContext{.Name = std::string(Name),
 						.OtherName = Existing.ValueTypeName,
 						.TypeName = std::string(StableTypeName)}});
@@ -386,7 +386,7 @@ namespace Durin
 			if (Existing.ValueTypeIdentity != TypeIdentity
 				&& Existing.ValueTypeName == StableTypeName)
 			{
-				State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ValueTypeNameReused,
+				State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ValueTypeNameReused,
 					FRDGIdentityErrorContext{.Name = std::string(Name),
 						.TypeName = std::string(StableTypeName)}});
 				return nullptr;
@@ -445,7 +445,7 @@ namespace Durin
 				const uint32 ExistingIndex = Existing->second;
 				const auto& Canonical = State->Resources[ExistingIndex];
 				if (!ExternalContractsEqual(Canonical, Resource))
-					State->DeclarationErrors.push_back(FRDGExternalConflictError{ResourceContract(Canonical), ResourceContract(Resource)});
+					State->RecordDeclarationError(FRDGExternalConflictError{ResourceContract(Canonical), ResourceContract(Resource)});
 				return {State->Owner, ExistingIndex};
 			}
 		}
@@ -486,12 +486,12 @@ namespace Durin
 		const auto Desc = GetTextureDesc(Texture);
 		if (!Desc)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::ResourceHandleInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::ResourceHandleInvalid});
 			return std::nullopt;
 		}
 		if (!EnumHasAllFlags(Desc->Flags, RequiredUsage))
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::RequiredAccessInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::RequiredAccessInvalid});
 			return std::nullopt;
 		}
 		if (Range.Aspects == ERHITextureAspect::None
@@ -503,7 +503,7 @@ namespace Durin
 			|| (RequiredUsage == ETextureCreateFlags::Storage
 				&& (Range.Aspects != ERHITextureAspect::Color || Range.NumMips != 1)))
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::TextureRangeInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::TextureRangeInvalid});
 			return std::nullopt;
 		}
 		const auto Index = static_cast<uint32>(State->TextureViews.size());
@@ -555,7 +555,7 @@ namespace Durin
 				const uint32 ExistingIndex = Existing->second;
 				const auto& Canonical = State->Resources[ExistingIndex];
 				if (!ExternalContractsEqual(Canonical, Resource))
-					State->DeclarationErrors.push_back(FRDGExternalConflictError{ResourceContract(Canonical), ResourceContract(Resource)});
+					State->RecordDeclarationError(FRDGExternalConflictError{ResourceContract(Canonical), ResourceContract(Resource)});
 				return {State->Owner, ExistingIndex};
 			}
 		}
@@ -586,13 +586,13 @@ namespace Durin
 		if (Texture.Owner != State->Owner || Texture.Index >= State->Resources.size()
 			|| State->Resources[Texture.Index].Kind != ERDGResourceKind::Texture)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::ResourceHandleInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::ResourceHandleInvalid});
 			return nullptr;
 		}
 		const auto& Desc = State->Resources[Texture.Index].TextureDesc;
 		if (!EnumHasAllFlags(Desc.Flags, ETextureCreateFlags::DestinationCopy))
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::RequiredAccessInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::RequiredAccessInvalid});
 			return nullptr;
 		}
 		return &Desc;
@@ -607,7 +607,7 @@ namespace Durin
 		auto Data = FRHITextureUploadData::Pack2D(*Desc, Mip, Layer, Region, SourcePitch, Source);
 		if (!Data)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::TextureRangeInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::TextureRangeInvalid});
 			return {};
 		}
 		return QueueTextureUploadData(Texture, std::move(*Data));
@@ -622,7 +622,7 @@ namespace Durin
 		auto Data = FRHITextureUploadData::Pack3D(*Desc, Mip, Region, RowPitch, DepthPitch, Source);
 		if (!Data)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::TextureRangeInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::TextureRangeInvalid});
 			return {};
 		}
 		return QueueTextureUploadData(Texture, std::move(*Data));
@@ -650,7 +650,7 @@ namespace Durin
 		RequireBuilding();
 		if (Data.empty())
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::BufferRangeInvalid});
 			return {};
 		}
@@ -663,7 +663,7 @@ namespace Durin
 		RequireBuilding();
 		if (Data.empty())
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::BufferRangeInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::BufferRangeInvalid});
 			return {};
 		}
 		return QueueBufferUploadData(Buffer, Offset, FRHIBufferUploadData::Take(std::move(Data)));
@@ -676,7 +676,7 @@ namespace Durin
 		if (Buffer.Owner != State->Owner || Buffer.Index >= State->Resources.size()
 			|| State->Resources[Buffer.Index].Kind != ERDGResourceKind::Buffer)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::ResourceHandleInvalid});
 			return {};
 		}
@@ -684,7 +684,7 @@ namespace Durin
 		if (Data.empty() || Data.size() > UINT32_MAX
 			|| Offset > Desc.Size || Data.size() > Desc.Size - Offset)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::BufferRangeInvalid,
 				FRDGUseErrorContext{.ResourceIndex = Buffer.Index,
 					.BufferOffset = Offset, .BufferSize = Data.size(),
@@ -693,7 +693,7 @@ namespace Durin
 		}
 		if (!EnumHasAllFlags(Desc.Usage, EBufferUsageFlags::DestinationCopy))
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::RequiredAccessInvalid});
 			return {};
 		}
@@ -721,13 +721,13 @@ namespace Durin
 		RequireBuilding();
 		if (Stride == 0 || Data.empty() || Data.size() % Stride != 0)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::BufferRangeInvalid});
 			return {};
 		}
 		if (Data.size() > UINT32_MAX)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::BufferRangeInvalid});
+			State->RecordDeclarationError(FRDGUseError{ERDGUseError::BufferRangeInvalid});
 			return {};
 		}
 		const auto Buffer = CreateBuffer({.Buffer = FRHIBufferDesc(
@@ -745,7 +745,7 @@ namespace Durin
 		if (Stride == 0 || Data.empty() || Data.size() > UINT32_MAX
 			|| Data.size() % Stride != 0)
 		{
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::BufferRangeInvalid});
 			return {};
 		}
@@ -779,7 +779,7 @@ namespace Durin
 			|| State->Resources[Texture.Index].Kind
 				!= ERDGResourceKind::Texture)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::TextureExtractionHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::TextureExtractionHandleInvalid,
 				FRDGIdentityErrorContext{.Index = Texture.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -787,7 +787,7 @@ namespace Durin
 		if (Destination == nullptr || FinalAccess == ERHIAccess::None
 			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::TextureExtractionInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::TextureExtractionInvalid,
 				FRDGIdentityErrorContext{.Index = Texture.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -799,7 +799,7 @@ namespace Durin
 					|| Existing.TextureDestination == Destination;
 			}))
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::TextureExtractionDuplicate,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::TextureExtractionDuplicate,
 				FRDGIdentityErrorContext{.Index = Texture.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -817,7 +817,7 @@ namespace Durin
 			|| State->Resources[Buffer.Index].Kind
 				!= ERDGResourceKind::Buffer)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::BufferExtractionHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::BufferExtractionHandleInvalid,
 				FRDGIdentityErrorContext{.Index = Buffer.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -825,7 +825,7 @@ namespace Durin
 		if (Destination == nullptr || FinalAccess == ERHIAccess::None
 			|| EnumHasAnyFlags(FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::BufferExtractionInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::BufferExtractionInvalid,
 				FRDGIdentityErrorContext{.Index = Buffer.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -837,7 +837,7 @@ namespace Durin
 					|| Existing.BufferDestination == Destination;
 			}))
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::BufferExtractionDuplicate,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::BufferExtractionDuplicate,
 				FRDGIdentityErrorContext{.Index = Buffer.Index,
 					.Actual = static_cast<uint64>(FinalAccess)}});
 			return;
@@ -883,7 +883,7 @@ namespace Durin
 			|| Allocation->Data != Parameters || Allocation->Layout != Layout
 			|| !Allocation->bConstructed)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ParameterAllocationInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ParameterAllocationInvalid,
 				FRDGIdentityErrorContext{.Name = std::string(Name),
 					.TypeName = Metadata && Metadata->StructName ? Metadata->StructName : "FParameters",
 					.Index = AllocationIndex}});
@@ -891,7 +891,7 @@ namespace Durin
 		}
 		if (Allocation->bFrozen)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ParameterAllocationSubmitted,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ParameterAllocationSubmitted,
 				FRDGIdentityErrorContext{.Name = std::string(Name),
 					.TypeName = Metadata && Metadata->StructName ? Metadata->StructName : "FParameters",
 					.Index = AllocationIndex}});
@@ -960,7 +960,7 @@ namespace Durin
 		{
 			if (auto* Context = &UseError.error().Context)
 				Context->PassIndex = static_cast<uint32>(State->Passes.size());
-			State->DeclarationErrors.push_back(std::move(UseError.error()));
+			State->RecordDeclarationError(std::move(UseError.error()));
 			return {};
 		}
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
@@ -973,13 +973,13 @@ namespace Durin
 		RequireBuilding();
 		if (Pass.Owner != State->Owner || Pass.Index >= State->Passes.size())
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::PassHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::PassHandleInvalid,
 				FRDGIdentityErrorContext{.Index = Pass.Index}});
 			return false;
 		}
 		if (State->Passes[Pass.Index].ParameterLayout != nullptr)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ManualUseOnParameterizedPass,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ManualUseOnParameterizedPass,
 				FRDGIdentityErrorContext{.Name = State->Passes[Pass.Index].Name,
 					.Index = Pass.Index}});
 			return false;
@@ -994,7 +994,7 @@ namespace Durin
 		RequireBuilding();
 		if (Pass.Owner != State->Owner || Pass.Index >= State->Passes.size())
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::RootHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::RootHandleInvalid,
 				FRDGIdentityErrorContext{.Index = Pass.Index}});
 			return;
 		}
@@ -1007,7 +1007,7 @@ namespace Durin
 		RequireBuilding();
 		if (Pass.Owner != State->Owner || Pass.Index >= State->Passes.size())
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::PassHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::PassHandleInvalid,
 				FRDGIdentityErrorContext{.Index = Pass.Index}});
 			return;
 		}
@@ -1033,7 +1033,7 @@ namespace Durin
 					Context.ResourceName = State->Resources[Use.ResourceIndex].Name;
 			}
 			Context.Access = Access;
-			State->DeclarationErrors.push_back(FRDGUseError{
+			State->RecordDeclarationError(FRDGUseError{
 				ERDGUseError::RasterBindingUnsupported, std::move(Context)});
 		};
 		uint32 Colors = 0, Depths = 0;
@@ -1065,7 +1065,7 @@ namespace Durin
 		if (Pass.Owner != State->Owner || Pass.Index >= State->Passes.size()
 			|| (bEligible && State->Passes[Pass.Index].Type != ERDGPassType::Compute))
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::AsyncPassInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::AsyncPassInvalid,
 				FRDGIdentityErrorContext{.Index = Pass.Index}});
 			return;
 		}
@@ -1102,7 +1102,7 @@ namespace Durin
 		RequireBuilding();
 		if (Consumer.Owner != State->Owner || Consumer.Index >= State->Passes.size())
 		{
-			State->DeclarationErrors.push_back(FRDGDependencyError{ERDGDependencyError::ConsumerHandleInvalid, Producer.Index, Consumer.Index});
+			State->RecordDeclarationError(FRDGDependencyError{ERDGDependencyError::ConsumerHandleInvalid, Producer.Index, Consumer.Index});
 			return;
 		}
 		State->Passes[Consumer.Index].Prerequisites.push_back(
@@ -1232,7 +1232,7 @@ namespace Durin
 		if (!CanDeclareManualUse(Pass)) return;
 		if (Use != ERDGUse::Read && Use != ERDGUse::Write)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ValueDirectionInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ValueDirectionInvalid,
 				FRDGIdentityErrorContext{.Name = State->Passes[Pass.Index].Name,
 					.Index = Pass.Index,
 					.OtherIndex = Index,
@@ -1243,7 +1243,7 @@ namespace Durin
 			|| State->Resources[Index].ValueTypeIdentity == nullptr
 			|| State->Resources[Index].ValueTypeIdentity != TypeIdentity)
 		{
-			State->DeclarationErrors.push_back(FRDGIdentityError{ERDGIdentityError::ValueHandleInvalid,
+			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ValueHandleInvalid,
 				FRDGIdentityErrorContext{.Name = State->Passes[Pass.Index].Name,
 					.Index = Pass.Index,
 					.OtherIndex = Index,

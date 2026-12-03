@@ -52,8 +52,7 @@ namespace Durin
 		{
 			GPUScene->FinishInstanceIdUpload(Graph, Upload);
 			if (Graph.GetGPUCompletion()) Upload->LastUse = Graph.GetGPUCompletion();
-			else if (Graph.GetExecutionResult() && !Graph.GetExecutionResult()->has_value()
-				&& GetRDGExecutionStatus(*Graph.GetExecutionResult()) != ERDGExecutionStatus::CompileFailed) Upload->LastUse = {};
+			else if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) Upload->LastUse = {};
 		}
 		return bCommitted;
 	}
