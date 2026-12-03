@@ -20,7 +20,7 @@ namespace Durin::Testing
 		check(BuildDefaultMaterialCompilerEnvironment(Environment));
 		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment));
 		check(Snapshot);
-		const auto Normalized = MIR::Normalize(Snapshot.Snapshot->Input);
+		const auto Normalized = PrepareMaterialProgram(Snapshot.Snapshot->Input);
 		check(Normalized);
 		return {Normalized.Identity, Normalized.MaterialIdentity};
 	}

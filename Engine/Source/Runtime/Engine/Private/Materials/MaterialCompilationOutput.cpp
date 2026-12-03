@@ -10,15 +10,6 @@ namespace Durin
 			+ (D.Entry == EMaterialShaderEntry::GBuffer && P.ShadingModel == EMaterialShadingModel::ClearCoat ? 0x100u : 0u);
 		return {MaterialProgramFormatVersion, {0x4d415450, 0x4f555450, 1, Tag}};
 	}
-	auto GetMaterialCompilationProperties(const FMaterialStaticProperties& Properties, const FMaterialShaderEntrySet& Entries) -> std::set<EMaterialProperty>
-	{
-		std::set<EMaterialProperty> Demanded;
-		for (const auto& Entry : Entries)
-			for (const auto Property : FindMaterialShaderEntry(Entry)->GetRequiredProperties(Properties))
-				Demanded.insert(Property);
-		return Demanded;
-	}
-
 	static auto AccumulateMaterialContext(FMaterialProgramRequirements& Result, const MIR::FNode& Node) -> void
 	{
 		if (const auto* External = std::get_if<MIR::EExternal>(&Node.Instruction))
@@ -66,154 +57,198 @@ namespace Durin
 		}
 	}
 
-	auto BuildMaterialProgramRequirements(const MIR::FModule& IR) -> FMaterialProgramRequirements
+	auto ResolveMaterialEntryRoots(const FMaterialShaderEntryDescriptor& Entry,
+		const FMaterialStaticProperties& Properties) -> FMaterialEntryRootSelection
 	{
-		FMaterialProgramRequirements Result;
-		Result.bMaterialView = Result.bViewport = IR.Domain == EMaterialDomain::PostProcess;
-		for (const auto& Node : IR.Nodes) AccumulateMaterialContext(Result, Node);
-		return Result;
+		FMaterialEntryRootSelection Roots;
+		for (const auto Property : Entry.GetRequiredProperties(Properties))
+			Roots.Attributes.push_back(FMaterialAttributeDefinitionMap::GetID(Property));
+		for (const auto& Family : GetMaterialCustomOutputs())
+			if (Family.Entry == Entry.Entry)
+				for (const auto& Slot : Family.Outputs) Roots.CustomOutputs.push_back(Slot.Id);
+		return Roots;
 	}
 
-
-	auto AnalyzeMaterialEntries(const MIR::FModule& IR, const FMaterialStaticProperties& Properties,
-		const FMaterialShaderEntrySet& Selected) -> FMaterialEntryAnalysis
+	auto FMaterialEntryRootSelection::GetRequiredIDs() const -> std::vector<FGuid>
 	{
-		FMaterialEntryAnalysis Analysis;
+		auto IDs = Attributes;
+		IDs.insert(IDs.end(), CustomOutputs.begin(), CustomOutputs.end());
+		std::ranges::sort(IDs);
+		IDs.erase(std::ranges::unique(IDs).begin(), IDs.end());
+		return IDs;
+	}
+
+	static auto CollectEntryResources(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+		FLinkedMaterialEntry& Entry, bool bVertex) -> void
+	{
+		auto& Requirements = Entry.Requirements;
+		for (const auto Index : Entry.Nodes)
+		{
+			const auto& Node = IR.Nodes[Index];
+			if (bVertex) AccumulateMaterialContext(Requirements.Context, Node);
+			if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Instruction))
+				Requirements.SceneTextures.push_back({Read->SceneTextureId, Read->Filter, true});
+			if (!bVertex && std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
+				Requirements.Interpolators.push_back(Node.GetSemantics());
+			if (const auto* Collection = std::get_if<MIR::FCollectionParameter>(&Node.Instruction))
+				Requirements.CollectionIDs.push_back(Collection->CollectionId);
+			if (!MIR::Matches(Node.Instruction, MIR::EParameter::Parameter)
+				&& !MIR::Matches(Node.Instruction, MIR::EParameter::TextureParameter)) continue;
+			const auto Id = Node.GetParameterId();
+			Requirements.ParameterIDs.push_back(Id);
+			for (const auto& Field : Layout.Fields)
+				if (Field.ParameterId == Id && Field.Storage == EMaterialRenderFieldStorage::Resource)
+					Requirements.ResourceIndices.push_back(uint16(Field.CompactIndex));
+		}
+		const auto Unique = [](auto& Values) {
+			std::ranges::sort(Values);
+			Values.erase(std::ranges::unique(Values).begin(), Values.end());
+		};
+		std::ranges::sort(Requirements.SceneTextures, [](const auto& A, const auto& B) {
+			return std::tie(A.InputId, A.Filter) < std::tie(B.InputId, B.Filter);
+		});
+		Requirements.SceneTextures.erase(std::ranges::unique(Requirements.SceneTextures).begin(), Requirements.SceneTextures.end());
+		Unique(Requirements.ParameterIDs);
+		Unique(Requirements.ResourceIndices);
+		Unique(Requirements.CollectionIDs);
+	}
+
+	auto LinkMaterialEvaluation(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+		const FResolvedMaterialShaders& Selection, bool bLinkWholeMaterial) -> FLinkedMaterialEvaluation
+	{
+		FLinkedMaterialEvaluation Evaluation;
+		Evaluation.Domain = IR.Domain;
+		Evaluation.ModuleRequirements.bMaterialView = Evaluation.ModuleRequirements.bViewport = IR.Domain == EMaterialDomain::PostProcess;
 		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
 		{
 			const auto& Node = IR.Nodes[Index];
-			if (MIR::Matches(Node.Instruction, MIR::FVertexInterpolator{}))
-				Analysis.Interpolators.push_back(Index);
+			AccumulateMaterialContext(Evaluation.ModuleRequirements, Node);
+			if (std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
+				Evaluation.Interpolators.push_back({Index, Node.Inputs[0], Node.GetSemantics()});
 			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
 				for (uint32 Component = 0; Component <= static_cast<uint32>(Node.ResultType); ++Component)
-					Analysis.CustomDataSlots[Read->Op == MIR::ECustomData::InstanceCustomData][(Read->Index + Component) / 4] = true;
+					Evaluation.CustomDataSlots[Read->Op == MIR::ECustomData::InstanceCustomData][(Read->Index + Component) / 4] = true;
 		}
 
-		// Vertex temporaries follow DAG postorder so unrelated pixel edits cannot
-		// renumber them. Varying slots follow normalized module order across passes.
+		// Vertex order is independent of the normalized pixel numbering.
 		std::vector<bool> Visited(IR.Nodes.size());
 		const auto VisitVertex = [&](this auto&& Visit, uint32 Index) -> void {
 			if (Visited[Index]) return;
 			Visited[Index] = true;
 			for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
-			Analysis.VertexNodes.push_back(Index);
+			Evaluation.VertexNodes.push_back(Index);
 		};
 		const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
 		if (Offset.bExpression) VisitVertex(Offset.ExpressionIndex);
-		for (const auto Index : Analysis.Interpolators) VisitVertex(IR.Nodes[Index].Inputs[0]);
+		for (const auto& Interpolator : Evaluation.Interpolators) VisitVertex(Interpolator.VertexValue);
 
-		const auto AnalyzePixel = [&](const FMaterialEntryAnalysis::FEntry* Entry) {
+		const auto LinkPixel = [&](FLinkedMaterialEntry& Entry) {
 			std::fill(Visited.begin(), Visited.end(), false);
-			FMaterialPixelClosure Closure;
-			Closure.Context.bMaterialView = Closure.Context.bViewport = IR.Domain == EMaterialDomain::PostProcess;
+			auto& Context = Entry.Requirements.Context;
+			Context.bMaterialView = Context.bViewport = IR.Domain == EMaterialDomain::PostProcess;
 			const auto VisitPixel = [&](this auto&& Visit, uint32 Index) -> void {
 				if (Visited[Index]) return;
 				Visited[Index] = true;
 				const auto& Node = IR.Nodes[Index];
-				Closure.Nodes.push_back(Index);
-				AccumulateMaterialContext(Closure.Context, Node);
-				if (!MIR::Matches(Node.Instruction, MIR::FVertexInterpolator{}))
+				Entry.Nodes.push_back(Index);
+				AccumulateMaterialContext(Context, Node);
+				if (!std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
 					for (const auto Input : Node.Inputs) Visit(Input);
 			};
-			const auto VisitRoot = [&](const MIR::FModule::FAttributeRoot& Root) {
-				if (Root.bExpression && Root.LegalStages == EMaterialEvaluationStage::Pixel)
-					VisitPixel(Root.ExpressionIndex);
-			};
-			const auto Active = [&](const auto& Root) {
-				return !Entry || std::ranges::contains(Entry->AttributeIDs, Root.AttributeID);
-			};
-			for (const auto& Root : IR.AttributeRoots) if (Active(Root)) VisitRoot(Root);
-			for (const auto& Root : IR.CustomOutputRoots) if (Active(Root)) VisitRoot(Root);
-			std::ranges::sort(Closure.Nodes);
-			return Closure;
+			for (const auto* Roots : {&Entry.AttributeRoots, &Entry.CustomOutputRoots})
+				for (const auto& Root : *Roots)
+					if (Root.bExpression && Root.LegalStages == EMaterialEvaluationStage::Pixel)
+						VisitPixel(Root.ExpressionIndex);
+			std::ranges::sort(Entry.Nodes);
 		};
-		Analysis.AllPixel = AnalyzePixel(nullptr);
-		for (const auto& Name : Selected)
+
+		if (bLinkWholeMaterial)
 		{
-			const auto* Entry = FindMaterialShaderEntry(Name);
-			auto& Contract = Analysis.Entries[Name];
-			for (const auto Property : Entry->GetRequiredProperties(Properties))
-				Contract.AttributeIDs.push_back(FMaterialAttributeDefinitionMap::GetID(Property));
-			for (const auto& Family : GetMaterialCustomOutputs())
-				if (Family.Entry == Entry->Entry)
-					for (const auto& Slot : Family.Outputs) Contract.AttributeIDs.push_back(Slot.Id);
-			if (Entry->Frequency != EShaderFrequency::Vertex)
-			{
-				Contract.Pixel = AnalyzePixel(&Contract);
-				Analysis.bVertexSuppliesSceneInstanceId |= Contract.Pixel.Context.bMaterialPrimitive;
-			}
+			Evaluation.WholePixel.AttributeRoots = IR.AttributeRoots;
+			Evaluation.WholePixel.CustomOutputRoots = IR.CustomOutputRoots;
+			LinkPixel(Evaluation.WholePixel);
 		}
-		return Analysis;
+		const auto Mask = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask);
+		for (const auto& [Name, Selected] : Selection.Entries)
+		{
+			const auto& Descriptor = *FindMaterialShaderEntry(Name);
+			const bool bVertex = Descriptor.Frequency == EShaderFrequency::Vertex;
+			auto& Entry = Evaluation.Entries[Name];
+			auto& Requirements = Entry.Requirements;
+			Requirements.AttributeIDs = Selected.Roots.GetRequiredIDs();
+			const auto Demands = [&](FGuid Id) { return std::ranges::contains(Selected.Roots.Attributes, Id); };
+			Requirements.bUsesMask = Demands(Mask);
+			Requirements.bUsesWPO = Demands(Offset.AttributeID) && (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
+			Entry.AttributeRoots = IR.AttributeRoots;
+			for (auto& Root : Entry.AttributeRoots)
+			{
+				// Vertex source also uses authored pixel specular to define a shared macro.
+				if (Demands(Root.AttributeID) || (bVertex && Root.LegalStages == EMaterialEvaluationStage::Pixel)) continue;
+				Root.bExpression = false;
+				Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
+			}
+			for (const auto& Root : IR.CustomOutputRoots)
+				if (std::ranges::contains(Selected.Roots.CustomOutputs, Root.AttributeID))
+					Entry.CustomOutputRoots.push_back(Root);
+			if (bVertex)
+			{
+				Entry.Nodes = Evaluation.VertexNodes;
+				for (const auto& Interpolator : Evaluation.Interpolators)
+					Requirements.Interpolators.push_back(Interpolator.Semantics);
+			}
+			else
+			{
+				LinkPixel(Entry);
+				Evaluation.bVertexSuppliesSceneInstanceId |= Requirements.Context.bMaterialPrimitive;
+			}
+			if (Descriptor.Entry == EMaterialShaderEntry::PostProcess)
+				Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, true});
+			CollectEntryResources(IR, Layout, Entry, bVertex);
+		}
+		return Evaluation;
 	}
 
-	static auto BuildMaterialEntryRequirements(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+	static auto DescribeMaterialEntry(const FMaterialShaderEntryDescriptor& Descriptor,
+		const FMaterialRenderLayout& Layout, const FMaterialStaticProperties& Properties,
+		const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity) -> FMaterialShaderEntryRequest
+	{
+		FMaterialShaderEntryRequest Request;
+		Request.Shader = {
+			.Material = {.RenderLayout = Layout.Identity, .ProgramIdentity = Identity, .BlendMode = Properties.BlendMode,
+				.ShadingModel = Properties.ShadingModel, .OpacityMaskThreshold = CanonicalizeMaterialShaderProperties(Properties).OpacityMaskThreshold},
+			.ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name),
+			.Target = Environment.Target, .PermutationId = Descriptor.PermutationId, .Frequency = Descriptor.Frequency,
+			.PassContractVersion = Environment.PassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
+		if (Descriptor.VertexFactory)
+			Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
+		return Request;
+	}
+
+	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
-		-> FMaterialCompilationOutput
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity,
+		const FLinkedMaterialEvaluation& Evaluation) -> FMaterialCompilationOutput
 	{
 		FMaterialCompilationOutput Result;
-		Result.Domain = IR.Domain; Result.bIncludeEditorPasses = Environment.bIncludeEditorPasses; Result.Quality = Environment.Quality; Result.FeatureLevel = Environment.FeatureLevel; Result.StaticProperties = CanonicalizeMaterialShaderProperties(Properties);
-		Result.UniformExpressionSet.Layout = Layout; Result.UniformExpressionSet.ActiveParameters.assign(Parameters.begin(), Parameters.end());
-		Result.Requirements = BuildMaterialProgramRequirements(IR);
+		Result.Domain = Evaluation.Domain;
+		Result.bIncludeEditorPasses = Environment.bIncludeEditorPasses;
+		Result.Quality = Environment.Quality;
+		Result.FeatureLevel = Environment.FeatureLevel;
+		Result.StaticProperties = CanonicalizeMaterialShaderProperties(Properties);
+		Result.UniformExpressionSet.Layout = Layout;
+		Result.UniformExpressionSet.ActiveParameters.assign(Parameters.begin(), Parameters.end());
+		Result.Requirements = Evaluation.ModuleRequirements;
 		Result.UniformExpressionSet.CollectionLayouts.assign(Collections.begin(), Collections.end());
 		for (auto& Collection : Result.UniformExpressionSet.CollectionLayouts) { Collection.AssetPath.clear(); Collection.DefaultPayload.clear(); }
-		for (const auto& Entry : Selected)
+		for (const auto& [Name, Plan] : Evaluation.Entries)
 		{
-			const auto& Descriptor = *FindMaterialShaderEntry(Entry);
-			const bool Vertex = Descriptor.Frequency == EShaderFrequency::Vertex;
-			FMaterialShaderEntryRequest Request;
-			Request.Shader = {.Material = {.RenderLayout = Layout.Identity, .ProgramIdentity = Identity, .BlendMode = Properties.BlendMode, .ShadingModel = Properties.ShadingModel, .OpacityMaskThreshold = CanonicalizeMaterialShaderProperties(Properties).OpacityMaskThreshold}, .ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name), .Target = Environment.Target, .PermutationId = Descriptor.PermutationId, .Frequency = Descriptor.Frequency, .PassContractVersion = Environment.PassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
-			if (Descriptor.VertexFactory) Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
-			auto& Requirements = Request.Requirements;
-			if (Descriptor.Entry == EMaterialShaderEntry::PostProcess) Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0, EMaterialSceneTextureFilter::Linear, true});
-			const auto& Closure = Analysis.Entries.at(Entry);
-			Requirements.AttributeIDs = Closure.AttributeIDs;
-			const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
-			Requirements.bUsesWPO = std::ranges::contains(Closure.AttributeIDs, Offset.AttributeID)
-				&& (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
-			Requirements.bUsesMask = std::ranges::contains(Closure.AttributeIDs, FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
-			const auto& Nodes = Vertex ? Analysis.VertexNodes : Closure.Pixel.Nodes;
-			Requirements.Context = Closure.Pixel.Context;
-			if (Vertex)
-				for (const auto Index : Analysis.Interpolators)
-					Requirements.Interpolators.push_back(IR.Nodes[Index].GetSemantics());
-			for (const auto Index : Nodes)
-			{
-				const auto& Node = IR.Nodes[Index];
-				if (Vertex) AccumulateMaterialContext(Requirements.Context, Node);
-				if (MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneDepth))
-				{
-					const auto Read = Node.GetSceneTextureRead();
-					Requirements.SceneTextures.push_back({Read.SceneTextureId, Read.Filter, true});
-				}
-				if (!Vertex && MIR::Matches(Node.GetInstruction(), MIR::FVertexInterpolator{})) Requirements.Interpolators.push_back(Node.GetSemantics());
-				if (MIR::Matches(Node.GetInstruction(), MIR::FCollectionParameter{}))
-					Requirements.CollectionIDs.push_back(Node.GetCollectionParameter().CollectionId);
-				if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) && !MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) continue;
-				Requirements.ParameterIDs.push_back(Node.GetParameterId());
-				for (const auto& Field : Layout.Fields)
-					if (Field.ParameterId == Node.GetParameterId() && Field.Storage == EMaterialRenderFieldStorage::Resource)
-						Requirements.ResourceIndices.push_back(uint16(Field.CompactIndex));
-			}
-			const auto Unique = [](auto& Values) { std::ranges::sort(Values); Values.erase(std::ranges::unique(Values).begin(), Values.end()); };
-			std::ranges::sort(Requirements.SceneTextures, [](const auto& A, const auto& B) { return std::tie(A.InputId, A.Filter) < std::tie(B.InputId, B.Filter); });
-			Requirements.SceneTextures.erase(std::ranges::unique(Requirements.SceneTextures).begin(), Requirements.SceneTextures.end());
-			Unique(Requirements.AttributeIDs); Unique(Requirements.ParameterIDs); Unique(Requirements.ResourceIndices); Unique(Requirements.CollectionIDs);
-			Result.Entries.push_back(std::move(Request));
+			auto Entry = DescribeMaterialEntry(*FindMaterialShaderEntry(Name), Layout, Properties, Environment, Identity);
+			Entry.Requirements = Plan.Requirements;
+			if (auto Schema = BuildMaterialParameterSchema(Name, Layout, Collections))
+				Entry.ParameterSchemaIdentity = Schema->Identity;
+			Result.Entries.push_back(std::move(Entry));
 		}
 		std::ranges::sort(Result.Entries, [](const auto& A, const auto& B) { return MaterialShaderIdentityLess(A.Shader, B.Shader); });
-		return Result;
-	}
-
-	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity, const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis)
-		-> FMaterialCompilationOutput
-	{
-		auto Result = BuildMaterialEntryRequirements(IR, Layout, Parameters, Collections, Properties, Environment, Identity, Selected, Analysis);
-		for (auto& Entry : Result.Entries)
-			if (auto Schema = BuildMaterialParameterSchema(Entry.Shader.ShaderType, Layout, Collections))
-				Entry.ParameterSchemaIdentity = Schema->Identity;
 		return Result;
 	}
 
@@ -227,14 +262,21 @@ namespace Durin
 			|| Output.StaticProperties != CanonicalizeMaterialShaderProperties(Output.StaticProperties)) return InvalidOutput;
 		FMaterialCompilerEnvironment Environment; Environment.Target = Target; Environment.Quality = Output.Quality; Environment.FeatureLevel = Output.FeatureLevel;
 		Environment.bIncludeEditorPasses = Output.bIncludeEditorPasses;
-		MIR::FModule ExpectedIR; ExpectedIR.Domain = Output.Domain;
-		const auto BuildExpected = [&](const FMaterialShaderEntrySet& Names) {
-			return BuildMaterialEntryRequirements(ExpectedIR, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.ActiveParameters, Output.UniformExpressionSet.CollectionLayouts,
-				Output.StaticProperties, Environment, Identity, Names, AnalyzeMaterialEntries(ExpectedIR, Output.StaticProperties, Names));
-		};
-		const auto Expected = Selected ? BuildExpected(*Selected) : BuildExpected(
-			SelectMaterialShaderEntries(Output.StaticProperties, Environment.bIncludeEditorPasses, Output.Domain, &Environment));
-		if (Output.Entries.size() > MaterialProgramMaxShaderEntries || Output.Entries.size() != Expected.Entries.size() || Stages.size() != Output.Entries.size()) return InvalidOutput;
+		const auto Names = Selected ? *Selected
+			: SelectMaterialShaderEntries(Output.StaticProperties, Environment.bIncludeEditorPasses, Output.Domain, &Environment);
+		if (Output.Entries.size() > MaterialProgramMaxShaderEntries || Output.Entries.size() != Names.size()
+			|| Stages.size() != Output.Entries.size()) return InvalidOutput;
+		std::vector<FMaterialShaderEntryRequest> Expected;
+		for (const auto& Name : Names)
+		{
+			const auto& Descriptor = *FindMaterialShaderEntry(Name);
+			auto Entry = DescribeMaterialEntry(Descriptor, Output.UniformExpressionSet.Layout, Output.StaticProperties, Environment, Identity);
+			Entry.Requirements.AttributeIDs = ResolveMaterialEntryRoots(Descriptor, Output.StaticProperties).GetRequiredIDs();
+			Entry.Requirements.bUsesMask = std::ranges::binary_search(Entry.Requirements.AttributeIDs,
+				FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
+			Expected.push_back(std::move(Entry));
+		}
+		std::ranges::sort(Expected, [](const auto& A, const auto& B) { return MaterialShaderIdentityLess(A.Shader, B.Shader); });
 		const auto Canonical = [](const auto& Values) {
 			return std::ranges::is_sorted(Values) && std::adjacent_find(Values.begin(), Values.end()) == Values.end();
 		};
@@ -242,12 +284,12 @@ namespace Durin
 		{
 			const FMaterialLayoutValidationResult Rejected{.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
 			auto& Entry = Output.Entries[Index]; const auto& Required = Entry.Requirements;
-			if (Entry.Shader != Expected.Entries[Index].Shader || Entry.Mesh != Expected.Entries[Index].Mesh
-				|| Required.AttributeIDs != Expected.Entries[Index].Requirements.AttributeIDs
+			if (Entry.Shader != Expected[Index].Shader || Entry.Mesh != Expected[Index].Mesh
+				|| Required.AttributeIDs != Expected[Index].Requirements.AttributeIDs
 				|| !Canonical(Required.ParameterIDs) || !Canonical(Required.ResourceIndices) || !Canonical(Required.CollectionIDs)
 				|| (Output.Domain == EMaterialDomain::Surface && !Required.SceneTextures.empty()) || Required.Interpolators.size() > MaterialProgramMaxVertexInterpolators) return Rejected;
 			if ((Required.bUsesWPO && Entry.Shader.Frequency != EShaderFrequency::Vertex)
-				|| Required.bUsesMask != Expected.Entries[Index].Requirements.bUsesMask
+				|| Required.bUsesMask != Expected[Index].Requirements.bUsesMask
 				|| !std::ranges::all_of(Required.Interpolators, IsValidMaterialValueSemantics)) return Rejected;
 			if (Output.Domain == EMaterialDomain::PostProcess && (!Required.Context.bMaterialView || !Required.Context.bViewport
 				|| Required.Context.bMaterialPrimitive || Required.Context.bObjectTransforms || Required.Context.bBoundsCenter
@@ -272,7 +314,7 @@ namespace Durin
 			if constexpr (requires { Shader->ShaderType; })
 				if (Shader->ShaderType != Entry.Shader.ShaderType) return Rejected;
 			if (Shader->SourceEntryPoint != Entry.Shader.EntryPoint || Shader->Frequency != Entry.Shader.Frequency) return Rejected;
-			const auto Schema = BuildMaterialParameterSchema(Expected.Entries[Index].Shader.ShaderType, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
+			const auto Schema = BuildMaterialParameterSchema(Expected[Index].Shader.ShaderType, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
 			if (!Schema || Entry.ParameterSchemaIdentity != Schema->Identity
 				|| Entry.ParameterSchemaIdentity == FXxHash128{} || !ProcessBindings(Entry, *Shader, *Schema))
 				return Rejected;

@@ -132,14 +132,14 @@ namespace
 		return true;
 	}
 
-	auto Normalize(const DMaterial& Material) -> MIR::FNormalizationResult
+	auto PrepareAuthoredMaterialProgram(const DMaterial& Material) -> FMaterialProgramPreparationResult
 	{
 		FMaterialCompilerEnvironment Environment;
 		Environment.CompilerIdentity = "material-graph-operations-test";
 		Environment.Target = "vulkan-spirv-1.5";
 		auto Capture = SnapshotMaterialCompilerInput(Material, Environment);
 		if (!Capture) return {.Diagnostics = std::move(Capture.Diagnostics)};
-		return MIR::Normalize(Capture.Snapshot->Input);
+		return PrepareMaterialProgram(Capture.Snapshot->Input);
 	}
 
 	auto MakeExpandedGraphMaterial(const char* Name) -> DMaterial*

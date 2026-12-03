@@ -5,6 +5,9 @@
 
 namespace Durin::MaterialBuildPrivate
 {
+	// Checks the canonical format's structural constraints and returns its encoded size.
+	auto ValidateCanonicalIR(const MIR::FModule& IR) -> std::expected<size_t, std::string>;
+
 	inline constexpr uint8 InvalidInstructionNumber = 255;
 
 	inline auto EncodeInstruction(const MIR::FInstruction& Instruction) -> uint8

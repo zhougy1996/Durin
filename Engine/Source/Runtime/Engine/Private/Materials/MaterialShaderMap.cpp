@@ -11,15 +11,11 @@ namespace Durin
 	FMaterialShaderMap::FMaterialShaderMap(const FMaterialShaderMap& Other)
 		: CompilationOutput(Other.CompilationOutput), Dependencies(Other.Dependencies), CompiledShaders(Other.CompiledShaders), ShaderMapId(Other.ShaderMapId),
           CompilerIdentity(Other.CompilerIdentity), Target(Other.Target), PassContractVersion(Other.PassContractVersion),
-		  RequiredEntries(Other.RequiredEntries), DebugData(Other.DebugData),
+		  RequiredEntries(Other.RequiredEntries), TranslationData(Other.TranslationData), SourceMap(Other.SourceMap),
 		  MaterialIdentity(Other.MaterialIdentity),
           CompileTime(Other.CompileTime) {}
 	auto FMaterialCompilerResult::GetShaderMap() const -> const FMaterialShaderMap&
 	{ static const FMaterialShaderMap Empty; return ShaderMap ? *ShaderMap : Empty; }
-	auto FMaterialShaderMap::GetDebugData() const -> const FMaterialProgramDebugData&
-	{ static const FMaterialProgramDebugData Empty; return DebugData ? *DebugData : Empty; }
-	auto FMaterialCompilerResult::GetDebugData() const -> const FMaterialProgramDebugData&
-	{ return GetShaderMap().GetDebugData(); }
 	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
 	{
 		FResolvedMaterialProperties Properties;
@@ -104,12 +100,13 @@ namespace Durin
 	}
 	namespace
 	{
-		auto DebugBytes(const std::shared_ptr<const FMaterialProgramDebugData>& Debug) -> uint64
+		auto TranslationBytes(const FMaterialProgramTranslationData* Translation) -> uint64
 		{
-			if (!Debug) return 0;
-			uint64 Bytes = sizeof(*Debug) + Debug->GeneratedSource.capacity() + Debug->IR.Nodes.capacity() * sizeof(MIR::FNode);
-			Bytes += Debug->SourceIndices.capacity() * sizeof(FMaterialTranslationSourceIndex);
-			for (const auto& Node : Debug->IR.Nodes)
+			if (!Translation) return 0;
+			const auto& IR = Translation->IR;
+			uint64 Bytes = sizeof(*Translation) + IR.Nodes.capacity() * sizeof(MIR::FNode)
+				+ (IR.AttributeRoots.capacity() + IR.CustomOutputRoots.capacity()) * sizeof(MIR::FModule::FAttributeRoot);
+			for (const auto& Node : IR.Nodes)
 			{
 				Bytes += Node.Inputs.capacity() * sizeof(uint32);
 				if (const auto* Name = Node.GetParameterName()) Bytes += Name->capacity();
@@ -127,10 +124,11 @@ namespace Durin
 
 	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
 	{
-		uint64 Size = sizeof(*this) + CompilerIdentity.capacity() + Target.capacity() + DebugBytes(DebugData)
+		uint64 Size = sizeof(*this) + CompilerIdentity.capacity() + Target.capacity() + TranslationBytes(TranslationData.get())
 			+ CollectionBytes(CompilationOutput.UniformExpressionSet.CollectionLayouts)
 			+ CompilationOutput.UniformExpressionSet.ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
 			+ CompilationOutput.UniformExpressionSet.Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
+		if (SourceMap) Size += sizeof(*SourceMap) + SourceMap->capacity() * sizeof(FMaterialTranslationSourceIndex);
 		Size += RequiredEntries.capacity() * sizeof(std::string) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
 		for (const auto& Parameter : CompilationOutput.UniformExpressionSet.ActiveParameters)
 			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
@@ -208,7 +206,9 @@ namespace Durin
 		if (Found != Programs.end()) {
 			// The same process can load stripped packages and author the same shader ID.
 			// Keep one resident entry and preserve the data required by its current consumer.
-			if (!Replace && bool(ShaderMap->DebugData) == bool(Found->second.Map->DebugData)) return Found->second.Map;
+			const auto& Resident = Found->second.Map;
+			if (!Replace && bool(ShaderMap->TranslationData) == bool(Resident->TranslationData)
+				&& bool(ShaderMap->SourceMap) == bool(Resident->SourceMap)) return Resident;
 			Bytes -= Found->second.Size(); Programs.erase(Found); std::erase(Order, ShaderMap->ShaderMapId);
 		}
 		while (!Order.empty() && (Programs.size() >= 128 || Bytes + Size > MaxCacheBytes)) {

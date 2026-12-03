@@ -52,9 +52,9 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(Connected.ShaderMap);
 	EXPECT_NE(Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		ShaderChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity);
-	const auto& ConnectedIR = Connected.ShaderMap->GetDebugData().IR;
+	const auto& ConnectedIR = Connected.ShaderMap->TranslationData->IR;
 	ASSERT_FALSE(ConnectedIR.Nodes.empty());
-	EXPECT_EQ(ConnectedIR, ShaderChanged.ShaderMap->GetDebugData().IR);
+	EXPECT_EQ(ConnectedIR, ShaderChanged.ShaderMap->TranslationData->IR);
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	ASSERT_TRUE(Edited.Apply(*Base));
@@ -62,7 +62,7 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(ProgramChanged.ShaderMap);
 	EXPECT_NE(ProgramChanged.PlanningPassIdentity.ShaderMap.ProgramIdentity,
 		Connected.PlanningPassIdentity.ShaderMap.ProgramIdentity);
-	EXPECT_NE(ProgramChanged.ShaderMap->GetDebugData().IR, ConnectedIR);
+	EXPECT_NE(ProgramChanged.ShaderMap->TranslationData->IR, ConnectedIR);
 	EXPECT_EQ(ProgramChanged.ShaderMap,
 		Instance->GetGameThreadShaderMap());
 

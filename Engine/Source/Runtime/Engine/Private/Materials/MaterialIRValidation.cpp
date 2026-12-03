@@ -1,6 +1,7 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialCompileTestSupport.h"
+#include "MaterialInstructionEncoding.h"
 
 namespace Durin
 {
@@ -53,11 +54,9 @@ namespace Durin
 				Result.Diagnostics.push_back({.Message = "IR parameter declaration is invalid or duplicated."});
 				return Result;
 			}
-		FByteBuffer Canonical;
-		const auto Error = MIR::EncodeCanonical(IR, Canonical);
-		if (!Error)
+		if (const auto Structure = MaterialBuildPrivate::ValidateCanonicalIR(IR); !Structure)
 		{
-			Result.Diagnostics.push_back({.Message = Error.error()});
+			Result.Diagnostics.push_back({.Message = Structure.error()});
 			return Result;
 		}
 		// Validate the detached IR directly before indexed source generation.

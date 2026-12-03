@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Materials/MaterialCompileRequestKey.h"
 
+#include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin
@@ -10,16 +11,34 @@ namespace Durin
 	struct FMaterialCompilationConfiguration;
 	struct FMaterialCachedExpressionData;
 	class DMaterialParameterCollection;
+	struct FMaterialEntryRootSelection
+	{
+		std::vector<FGuid> Attributes;
+		std::vector<FGuid> CustomOutputs;
+		auto GetRequiredIDs() const -> std::vector<FGuid>;
+	};
+	auto ResolveMaterialEntryRoots(const FMaterialShaderEntryDescriptor& Entry,
+		const FMaterialStaticProperties& Properties) -> FMaterialEntryRootSelection;
+
+	struct FMaterialGraphRoots
+	{
+		std::set<FGuid> Attributes;
+		// Required by the shading model even when its color pass is excluded.
+		std::vector<FMaterialCustomOutputDefinition> RequiredCustomOutputs;
+	};
+
 	struct FResolvedMaterialShaders
 	{
 		struct FEntry
 		{
+			FMaterialEntryRootSelection Roots;
 			std::vector<std::string> SourceRoots;
 			std::vector<size_t> SourceTrees;
 			std::vector<FShaderMacroDefinition> Macros;
 		};
 		FMaterialShaderEntrySet Names;
 		std::map<std::string, FEntry, std::less<>> Entries;
+		FMaterialGraphRoots GraphRoots;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		// Indices into Dependencies, in canonical path order.
 		std::vector<size_t> ExplicitDependencies, SourceTrees;
@@ -29,7 +48,6 @@ namespace Durin
 	using FMaterialShaderSelection = std::shared_ptr<const FResolvedMaterialShaders>;
 	auto ResolveMaterialShaders(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Env,
 		EMaterialDomain Domain) -> FMaterialShaderSelection;
-	auto GetMaterialCompilationProperties(const FMaterialStaticProperties& Properties, const FMaterialShaderEntrySet& Entries) -> std::set<EMaterialProperty>;
 	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages, const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult;
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
@@ -62,29 +80,34 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment, FMaterialShaderSelection& Selection,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> std::shared_ptr<const FMaterialCachedCompilerInput>;
 
-	// Indices refer to the immutable normalized module. Pixel order follows its
-	// topological numbering; vertex order follows WPO and then varying slots.
-	struct FMaterialPixelClosure
+	// Node indices refer to the normalized module used to link the plan.
+	struct FLinkedMaterialEntry
 	{
 		std::vector<uint32> Nodes;
-		FMaterialProgramRequirements Context;
+		std::vector<MIR::FModule::FAttributeRoot> AttributeRoots;
+		std::vector<MIR::FModule::FAttributeRoot> CustomOutputRoots;
+		FMaterialEntryRequirements Requirements;
 	};
-	struct FMaterialEntryAnalysis
+	struct FLinkedMaterialEvaluation
 	{
-		std::vector<uint32> Interpolators;
+		EMaterialDomain Domain = EMaterialDomain::Surface;
+		FMaterialProgramRequirements ModuleRequirements;
+		struct FInterpolator
+		{
+			uint32 ReadNode;
+			uint32 VertexValue;
+			FMaterialValueSemantics Semantics;
+		};
+		// Positions in this vector define the shared varying slots.
+		std::vector<FInterpolator> Interpolators;
 		std::array<std::array<bool, 8>, 2> CustomDataSlots{};
 		std::vector<uint32> VertexNodes;
-		FMaterialPixelClosure AllPixel;
+		FLinkedMaterialEntry WholePixel;
 		bool bVertexSuppliesSceneInstanceId = false;
-		struct FEntry
-		{
-			std::vector<FGuid> AttributeIDs;
-			FMaterialPixelClosure Pixel;
-		};
-		std::map<std::string, FEntry, std::less<>> Entries;
+		std::map<std::string, FLinkedMaterialEntry, std::less<>> Entries;
 	};
-	auto AnalyzeMaterialEntries(const MIR::FModule& IR, const FMaterialStaticProperties& Properties,
-		const FMaterialShaderEntrySet& Selected) -> FMaterialEntryAnalysis;
+	auto LinkMaterialEvaluation(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+		const FResolvedMaterialShaders& Selection, bool bLinkWholeMaterial = false) -> FLinkedMaterialEvaluation;
 
 	// Detached CPU product. Shader binaries and publication success exist only
 	// in FMaterialShaderMap, constructed by final assembly.
@@ -96,12 +119,13 @@ namespace Durin
 		std::string Target;
 		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		FMaterialShaderEntrySet RequiredEntries;
-		FMaterialEntryAnalysis Analysis;
+		FLinkedMaterialEvaluation Evaluation;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		FMaterialShaderSelection Selection;
 		FXxHash128 MaterialIdentity{};
 		std::vector<FMaterialCompiledShader> CompiledShaders;
-		std::shared_ptr<const FMaterialProgramDebugData> DebugData;
+		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
+		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
 		float CompileTime = 0;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		FMaterialCompilerResourceLimits ResourceLimits;
@@ -109,8 +133,8 @@ namespace Durin
 		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok; }
 	};
 
-	auto GenerateNormalizedMaterialProgram(const MIR::FCompilerInput& Input, MIR::FNormalizationResult&& Normalized,
-		FMaterialTranslatedProgram& Result, FMaterialProgramDebugData& Debug) -> void;
+	auto GeneratePreparedMaterialProgram(const MIR::FCompilerInput& Input, FMaterialProgramPreparationResult&& Prepared,
+		FMaterialTranslatedProgram& Result, FXxHash128 InputIdentity) -> void;
 	ENGINE_API auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>;
 	struct FShaderCompileJob
 	{
@@ -120,7 +144,6 @@ namespace Durin
 	};
 	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
 		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>;
-	auto BuildMaterialProgramRequirements(const MIR::FModule& IR) -> FMaterialProgramRequirements;
 	auto BuildMaterialConfigurationIdentity(const FMaterialStaticProperties& StaticProperties,
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
 		const FMaterialRenderLayout& Layout, const FResolvedMaterialShaders& Selection) -> FXxHash128;
@@ -141,11 +164,10 @@ namespace Durin
 			const std::vector<FMaterialTranslationSourceIndex>& SourceIndices) -> void;
 	}
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string;
-	namespace MIR { auto Normalize(const FCompilerInput& Input, const FResolvedMaterialShaders& Selection,
-		std::vector<FMaterialCompiledShader>* Stages) -> FNormalizationResult; }
-	auto BuildMaterialCompilationOutput(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
+	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, const FResolvedMaterialShaders& Selection,
+		std::vector<FMaterialCompiledShader>* Stages) -> FMaterialProgramPreparationResult;
+	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity,
-		const FMaterialShaderEntrySet& Selected, const FMaterialEntryAnalysis& Analysis) -> FMaterialCompilationOutput;
-	auto ValidateMaterialNormalizationEnvironment(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult;
+		const FLinkedMaterialEvaluation& Evaluation) -> FMaterialCompilationOutput;
 }

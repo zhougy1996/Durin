@@ -25,7 +25,7 @@
 
 namespace Durin
 {
-	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(std::optional<EMaterialShadingModel> Model) -> void
+	auto MIR::FGraphBuilderImpl::BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void
 	{
 		std::set<std::string_view> Seen;
 		for (const auto& [Id, Expression] : Expressions)
@@ -36,7 +36,7 @@ namespace Durin
 			if (!Seen.insert(Name).second) { Fail(std::format("Duplicate custom material output {}.", Name)); return; }
 			if (bValidateAuthoring) AuthoringCodeHash.UpdateValue(Id);
 			const auto& Family = Output->GetOutputDefinition();
-			if (Model && Family.ShadingModel != *Model)
+			if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
 			{ Fail(std::format("{} is incompatible with the selected shading model.", Name)); return; }
 			BuildExpression(*Output);
 			if (!Result.Diagnostics.empty()) return;
@@ -44,14 +44,15 @@ namespace Durin
 				if (!std::ranges::contains(Result.IR.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
 				{ Fail(std::format("{} did not emit {}.", Name, Slot.Name)); return; }
 		}
-		for (const auto& Family : GetMaterialCustomOutputs())
-			if (Model == Family.ShadingModel && !Seen.contains(Family.FunctionName))
-				Fail(std::format("The selected shading model requires {}.", Family.FunctionName));
+		if (Demanded)
+			for (const auto& Family : Demanded->RequiredCustomOutputs)
+				if (!Seen.contains(Family.FunctionName))
+					Fail(std::format("The selected shading model requires {}.", Family.FunctionName));
 	}
 
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::FinishSurface(const RootOwner& Outputs,
-		EMaterialDomain Domain, const std::set<EMaterialProperty>* Demanded, std::optional<EMaterialShadingModel> Model,
+		EMaterialDomain Domain, const FMaterialGraphRoots* Demanded,
 		std::optional<uint32> PreviewOutput)
 		-> MIR::FBuildResult
 	{
@@ -71,7 +72,7 @@ namespace Durin
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
 		AuthoringCodeHash.UpdateValue(UseAttributes);
 		uint32 Aggregate = UseAttributes ? PreviewOutput.value_or(MIR::InvalidIndex) : MIR::InvalidIndex;
-		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->empty()))
+		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
 		{
 			Aggregate = ResolveIndex(Attributes);
 			if (Aggregate != MIR::InvalidIndex && GetNode(Aggregate).ResultType != EMaterialProgramValueType::MaterialAttributes)
@@ -79,7 +80,7 @@ namespace Durin
 		}
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
-			if (Demanded && !Demanded->contains(Definition.Property)) continue;
+			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
 			auto& Root = Result.IR.GetAttribute(Definition.Property);
 			uint32 Index = MIR::InvalidIndex;
 			if (!UseAttributes || !Demanded)
@@ -126,7 +127,7 @@ namespace Durin
 			Root.bExpression = true; Root.ExpressionIndex = Index;
 		}
 
-		if (Result.Diagnostics.empty() && !PreviewOutput) BuildCustomOutputs(Model);
+		if (Result.Diagnostics.empty() && !PreviewOutput) BuildCustomOutputs(Demanded);
 		return Finish({});
 	}
 
@@ -179,7 +180,7 @@ namespace Durin
 	}
 
 	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Function,
-		const FMaterialFunctionPort& Output, const std::set<EMaterialProperty>* Demanded) -> FBuildResult
+		const FMaterialFunctionPort& Output, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
 		Signature = &Function.GetFunctionSignature();
 		FunctionPath = Function.GetObjectPath();
@@ -201,7 +202,7 @@ namespace Durin
 		const auto Value = Roots.bUseMaterialAttributes ? OutputValue.GetIndex() : nullptr;
 		const auto PreviewValue = Value ? *Value : FunctionPreviewColor(OutputValue, Output.Type);
 		if (!Result.Diagnostics.empty()) return Finish({});
-		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, {}, PreviewValue);
+		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
 	}
 #endif
 
@@ -360,8 +361,7 @@ namespace Durin
 		const auto Properties = Material.GetStaticProperties();
 		const auto Domain = Owner->GetDomain();
 		if (ForCompilation && !Selection) Selection = ResolveMaterialShaders(Properties, Environment, Domain);
-		const auto Demanded = ForCompilation
-			? std::optional(GetMaterialCompilationProperties(Properties, Selection->Names)) : std::nullopt;
+		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
 		if (Function) Owners.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
 		MIR::FGraphBuilderImpl Context(Expressions, {.FindFunction = [&](const DMaterialFunctionInterface& Function)
@@ -372,9 +372,8 @@ namespace Durin
 			return Concrete->GetExpressionBody();
 		}, .Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
 			.StaticBools = Environment.StaticBools}, ForCompilation);
-		auto Built = Function ? Context.FinishFunctionPreview(*Function, *PreviewOutput, Demanded ? &*Demanded : nullptr)
-			: Context.FinishSurface(*Owner, Domain, Demanded ? &*Demanded : nullptr,
-				ForCompilation ? std::optional{Properties.ShadingModel} : std::nullopt);
+		auto Built = Function ? Context.FinishFunctionPreview(*Function, *PreviewOutput, Demanded)
+			: Context.FinishSurface(*Owner, Domain, Demanded);
 		if (!Built)
 		{
 			Result.Diagnostics = std::move(Built.Diagnostics);
@@ -634,8 +633,8 @@ namespace Durin
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = FindExpressionOwner(Material);
-		if (!Base || !Map.DebugData) return {};
-		const auto& SourceIndices = Map.DebugData->SourceIndices;
+		if (!Base || !Map.SourceMap) return {};
+		const auto& SourceIndices = *Map.SourceMap;
 		const auto Summary = Base->GetCachedExpressionData();
 		auto& Cache = Summary->ExpressionSources;
 		auto It = Cache.find(Map.ShaderMapId);

@@ -286,7 +286,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	auto InitialCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(InitialCapture);
 	auto& Initial = InitialCapture.Snapshot->Input;
-	const auto Before = MIR::Normalize(Initial);
+	const auto Before = PrepareMaterialProgram(Initial);
 	ASSERT_TRUE(Before);
 	// Mutating a copied compiler input cannot affect either the owner or the original snapshot.
 	auto Detached = Initial;
@@ -295,7 +295,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	auto SnapshotCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(SnapshotCapture);
 	auto& Snapshot = SnapshotCapture.Snapshot->Input;
-	const auto Direct = MIR::Normalize(Snapshot);
+	const auto Direct = PrepareMaterialProgram(Snapshot);
 	ASSERT_TRUE(Direct);
 	EXPECT_EQ(Direct.CanonicalBytes, Before.CanonicalBytes);
 	EXPECT_EQ(Snapshot.IR, Initial.IR);
@@ -1170,7 +1170,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(CompilerInput.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
-	const auto Normalized = MIR::Normalize(CompilerInput);
+	const auto Normalized = PrepareMaterialProgram(CompilerInput);
 	ASSERT_TRUE(Normalized);
 	const auto Source = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
 	ASSERT_TRUE(Source);
@@ -2456,6 +2456,6 @@ TEST(FMaterialExpressionTests, SceneReadsInFunctionsInheritTheExecutingDomain)
     MIR::FCompilerInput Input{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)};
     Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
     ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-    EXPECT_FALSE(MIR::Normalize(Input));
-    Input.IR.Domain = EMaterialDomain::PostProcess; EXPECT_TRUE(MIR::Normalize(Input));
+    EXPECT_FALSE(PrepareMaterialProgram(Input));
+    Input.IR.Domain = EMaterialDomain::PostProcess; EXPECT_TRUE(PrepareMaterialProgram(Input));
 }

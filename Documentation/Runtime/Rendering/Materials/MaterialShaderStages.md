@@ -97,9 +97,12 @@ remains conservative and reads no uncaptured filesystem fallback. Registered
 VF sources need not reside in the built-in VertexFactory directory. The Engine
 mount prefix bounds imports; the verified capture determines the available files.
 
-After normalization and static selection, `AnalyzeMaterialEntries` records the
-demanded roots and ordered MIR node indices for each selected entry. Both
-compilation requirements and Slang emission consume this analysis.
+Shader selection resolves each entry's attribute and custom output roots
+before graph capture. After normalization, `LinkMaterialEvaluation` uses
+those roots to produce projected roots, ordered MIR node indices and resource
+requirements. It also records the shared interpolator and custom-data slots. Slang emission
+uses the linked roots and evaluation order, and compilation output publishes
+the entry requirements from the same plan.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
@@ -108,8 +111,15 @@ and material evaluation context. Logical scene inputs remain empty for Surface.
 The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
 
-Stage generation reads the immutable module through each entry's active roots
-and uses the shared interpolator and custom-data slot layout. Shadow/HitProxy
+Stage generation reads values from the normalized module through the linked
+plan. Authored maps retain that module and the translation identities in
+`TranslationData`. Hot reload reconstructs the plan from this payload and
+uses the separately retained source map to rebind diagnostics. Ordinary
+compilation emits selected stages. Explicit whole-material source and combined
+compile requests link and emit the whole material on demand. The returned
+source belongs to the caller. Cooked admission derives expected entry and root
+identities from descriptors and validates the stored contract and reflection.
+Shadow/HitProxy
 therefore do not gain bindings from unrelated surface expressions. Shared
 layout/varying changes and pixel IR symbol numbering can still invalidate a request. Vertex symbols use dense local
 indices, preserving reuse across pixel edits. Vertex and pixel requests retain

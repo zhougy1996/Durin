@@ -101,7 +101,8 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	const auto BaseSources = Base->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
-	const auto& Indices = Program->GetDebugData().SourceIndices;
+	ASSERT_TRUE(Program->SourceMap);
+	const auto& Indices = *Program->SourceMap;
 	ASSERT_EQ(Sources.size(), Indices.size());
 	for (size_t Index = 0; Index < Sources.size(); ++Index)
 	{

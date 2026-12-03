@@ -5,6 +5,7 @@
 #include "FMaterialEditor.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Widgets/MaterialParameterPanelModel.h"
@@ -98,11 +99,28 @@ namespace Durin::MaterialEditor
 					static_cast<unsigned long long>(Statistics.UniformPayloadBytes),
 					static_cast<unsigned long long>(Statistics.TextureCount),
 					static_cast<unsigned long long>(Statistics.SamplerCount));
-				ImGui::Text("Source / shaders / code: %llu B / %llu / %llu B%s",
-					static_cast<unsigned long long>(Statistics.GeneratedSourceBytes),
+				ImGui::Text("Shaders / code: %llu / %llu B%s",
 					static_cast<unsigned long long>(Statistics.CompiledShaderCount),
 					static_cast<unsigned long long>(Statistics.CompiledCodeBytes),
 					Statistics.bSizeOverflow ? " (overflow)" : "");
+				if (const auto Program = Material->GetGameThreadShaderMap(); Program && Program->TranslationData)
+				{
+					auto* Storage = ImGui::GetStateStorage();
+					const auto SourceSize = ImGui::GetID("WholeMaterialSourceSize");
+					if (ImGui::Button("Measure source size"))
+					{
+						const auto Generated = GenerateMaterialProgramSlang(*Program);
+						Storage->SetInt(SourceSize, Generated ? static_cast<int>(Generated.Source.size()) : -1);
+						ImGui::OpenPopup("WholeMaterialSourceSize");
+					}
+					if (ImGui::BeginPopup("WholeMaterialSourceSize"))
+					{
+						const int Size = Storage->GetInt(SourceSize, -1);
+						if (Size >= 0) ImGui::Text("Whole-material Slang: %d B", Size);
+						else ImGui::TextUnformatted("Whole-material Slang unavailable");
+						ImGui::EndPopup();
+					}
+				}
 				ImGui::Text("Dependencies: %llu; compile: %.3f ms",
 					static_cast<unsigned long long>(Statistics.DependencyCount),
 					static_cast<double>(Statistics.CompileTime) * 1000.0);

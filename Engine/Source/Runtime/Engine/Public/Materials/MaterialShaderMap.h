@@ -31,7 +31,9 @@ namespace Durin
 		std::string Target;
 		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		FMaterialShaderEntrySet RequiredEntries = GetDefaultMaterialShaderEntries();
-		std::shared_ptr<const FMaterialProgramDebugData> DebugData;
+		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
+		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
+		auto HasAuthoredTranslation() const -> bool { return TranslationData && SourceMap; }
 		FXxHash128 MaterialIdentity{};
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
@@ -47,7 +49,6 @@ namespace Durin
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }
 		ENGINE_API auto HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool;
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
-		ENGINE_API auto GetDebugData() const -> const FMaterialProgramDebugData&;
 		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Zero for finalized maps. A compiling map is discoverable only while its build is active.

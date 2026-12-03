@@ -775,14 +775,14 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			<< " resources=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
 			<< " uniform_fields=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
 			<< " uniform_bytes=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
-			<< " generated_bytes=" << PbrProgram->GetDebugData().GeneratedSource.size() << '\n';
+			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*PbrProgram).Source.size() << '\n';
 		const auto ImportedProgram = ReloadedMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(ImportedProgram, nullptr);
 		std::cout << "[FunctionMigrationBaseline] case=imported-texture-and-factor"
 			<< " resources=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
 			<< " uniform_fields=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
 			<< " uniform_bytes=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
-			<< " generated_bytes=" << ImportedProgram->GetDebugData().GeneratedSource.size() << '\n';
+			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*ImportedProgram).Source.size() << '\n';
 		ASSERT_TRUE(Durin::UnloadPackage(PbrMeshPath));
 		for (const auto& Output : PbrImport.Outputs)
 			if (Output.AssetClassName == Durin::DMaterial::StaticClass()->GetQualifiedName().ToString())

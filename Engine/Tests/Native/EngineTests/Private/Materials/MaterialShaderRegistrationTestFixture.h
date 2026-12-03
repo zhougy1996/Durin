@@ -16,6 +16,7 @@ namespace
 	std::atomic<bool> UseAlternateFactory = false;
 	std::atomic<bool> UseAlternateShaderMacro = false;
 	std::atomic<bool> UseAlternateShaderType = false;
+	std::atomic<uint32> M15RequiredPropertiesCalls = 0;
 	// A registered extension reuses Local geometry code without changing compiler selection.
 	auto GetM15TestFactory() -> const Durin::FVertexFactoryType*
 	{
@@ -36,7 +37,10 @@ namespace
 	{
 	public:
 		static auto GetMaterialCompilationDescription() -> Durin::FMaterialShaderEntryDescriptor
-		{ return {.Entry = Durin::EMaterialShaderEntry::LocalVertex, .GetRequiredProperties = [](const FMaterialStaticProperties&) { return std::vector{EMaterialProperty::MP_WorldPositionOffset}; },
+		{ return {.Entry = Durin::EMaterialShaderEntry::LocalVertex, .GetRequiredProperties = [](const FMaterialStaticProperties&) {
+				++M15RequiredPropertiesCalls;
+				return std::vector{EMaterialProperty::MP_WorldPositionOffset};
+			},
 			.GeometryUsage = 8, .PassUsage = 1,
 			.PermutationId = 37, .VertexFactory = &GetM15TestFactory}; }
 		static auto ShouldCompileMaterialPermutation(const Durin::FMaterialShaderPermutationParameters& P) -> bool

@@ -221,7 +221,7 @@ namespace Durin
 			std::lock_guard Lock(MaterialMutex);
 			// Cache lookup and joining observe the same handoff as completion.
 			auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId);
-			if (Cached && !Cached->DebugData) Cached.reset(); // Authored compilation needs translation source locations.
+			if (Cached && !Cached->HasAuthoredTranslation()) Cached.reset();
 			if (Cached) TraceTranslationStep(ETranslationStep::ResidentHit);
 			if (Cached) return {ECompileAction::UseRetained, std::move(Cached)};
 			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);
@@ -437,8 +437,12 @@ namespace Durin
 		Result.RequiredEntries = Map.RequiredEntries;
 		Result.ActiveCollections = Map.GetUniformExpressionSet().CollectionLayouts;
 		Result.ResourceLimits = Env.ResourceLimits;
-		Result.DebugData = Map.DebugData;
-		Result.Analysis = AnalyzeMaterialEntries(Result.DebugData->IR, Result.StaticProperties, Result.RequiredEntries);
+		Result.TranslationData = Map.TranslationData;
+		Result.SourceMap = Map.SourceMap;
+		Result.Evaluation = LinkMaterialEvaluation(Result.TranslationData->IR, Result.UniformExpressionSet.Layout,
+			*Result.Selection);
+		for (auto& Entry : Result.Entries)
+			Entry.Requirements = Result.Evaluation.Entries.at(Entry.Shader.ShaderType).Requirements;
 		TraceTranslationStep(ETranslationStep::Reuse);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
@@ -463,8 +467,8 @@ namespace Durin
 			}
 			if (const auto& Map = Compilation->ResidentShaderMap)
 			{
-				if (Map->DebugData && CanRebindMaterialSources(Input->Sources, Map->DebugData->SourceIndices))
-					Compilation->SourceIndices = Map->DebugData->SourceIndices;
+				if (Map->SourceMap && CanRebindMaterialSources(Input->Sources, *Map->SourceMap))
+					Compilation->SourceIndices = *Map->SourceMap;
 				return CompleteCompilation(Compilation, {.Output = {.ShaderMap = Map,
 					.Status = EMaterialProgramStatus::Ok}, .RetainedHit = true});
 			}
@@ -484,7 +488,7 @@ namespace Durin
 	auto MaterialBuildPrivate::FMaterialCompilation::ProcessTranslation(std::shared_ptr<FMaterialCompilation> Compilation, FMaterialTranslatedProgram Translation) -> void
 	{
 		if (FShaderCompilingManager::PollBuildCancellation(Compilation)) return CompleteCompilation(Compilation, {.Output = FMaterialCompilerResult{.Status = EMaterialProgramStatus::Canceled}});
-		if (Translation.DebugData) Compilation->SourceIndices = Translation.DebugData->SourceIndices;
+		if (Translation.SourceMap) Compilation->SourceIndices = *Translation.SourceMap;
 		if (!Translation) return CompleteCompilation(Compilation, {.Output = FinalizeMaterialShaderMap(std::move(Translation), {})});
 		if (Compilation->Input->Environment.BaseMaterialId.IsValid())
 		{
@@ -588,7 +592,8 @@ namespace Durin
 		Artifact->PassContractVersion = Translation.PassContractVersion;
 		Artifact->RequiredEntries = std::move(Translation.RequiredEntries);
 		Artifact->MaterialIdentity = Translation.MaterialIdentity;
-		Artifact->DebugData = std::move(Translation.DebugData);
+		Artifact->TranslationData = std::move(Translation.TranslationData);
+		Artifact->SourceMap = std::move(Translation.SourceMap);
 		FMaterialCompilerResult Result{.Quality = Translation.Quality, .FeatureLevel = Translation.FeatureLevel};
 		Result.ActiveCollections = std::move(Translation.ActiveCollections);
 		Result.ShaderMap = Artifact;

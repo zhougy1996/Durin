@@ -7,7 +7,7 @@
 
 #include "Materials/MaterialExpressionBuild.h"
 
-namespace Durin { class DMaterialFunction; }
+namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
 namespace Durin::MIR
 {
@@ -55,15 +55,14 @@ namespace Durin::MIR
 		auto GetNode(uint32 Index) const -> const FNode& { return Result.IR.Nodes.at(Index); }
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
 		auto FinishFunctionPreview(const DMaterialFunction& Function, const FMaterialFunctionPort& Output,
-			const std::set<EMaterialProperty>* Demanded) -> FBuildResult;
+			const FMaterialGraphRoots* Demanded) -> FBuildResult;
 		template<typename RootOwner>
 		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
-			const std::set<EMaterialProperty>* Demanded = nullptr,
-			std::optional<EMaterialShadingModel> Model = {}, std::optional<uint32> PreviewOutput = {}) -> FBuildResult;
+			const FMaterialGraphRoots* Demanded = nullptr, std::optional<uint32> PreviewOutput = {}) -> FBuildResult;
 	private:
 		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue;
 		auto FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32;
-		auto BuildCustomOutputs(std::optional<EMaterialShadingModel> Model) -> void;
+		auto BuildCustomOutputs(const FMaterialGraphRoots* Demanded) -> void;
 		friend class FEmitter;
 		auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
 		struct FSharedState

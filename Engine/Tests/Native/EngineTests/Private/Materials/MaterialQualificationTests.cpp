@@ -674,14 +674,14 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 				Input.Environment.Quality = QualityLevel;
 				Input.Environment.FeatureLevel = FeatureLevel;
 				Input.Environment.StaticBools = StaticBools;
-				auto Normalized = MIR::Normalize(Input);
+				auto Normalized = PrepareMaterialProgram(Input);
 				ASSERT_TRUE(Normalized);
 				MaximumCanonicalBytes = std::max<uint64>(MaximumCanonicalBytes,
 					Normalized.CanonicalBytes.size());
 				auto Program = MIR::Compile(Input);
 				ASSERT_TRUE(Program);
 				MaximumGeneratedBytes = std::max<uint64>(MaximumGeneratedBytes,
-					Program.GetDebugData().GeneratedSource.size());
+					Durin::GenerateMaterialProgramSlang(Program.GetShaderMap()).Source.size());
 				Programs.push_back(std::move(Program));
 			}
 		std::unordered_set<FMaterialShaderMapId> Identities;

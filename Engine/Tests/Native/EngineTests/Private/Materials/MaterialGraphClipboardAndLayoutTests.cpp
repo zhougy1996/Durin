@@ -409,7 +409,7 @@ TEST(FMaterialGraphOperationsTests,
 	const auto BeforeProgram = CaptureExpressions(*Material);
 	const FMaterialGraphPresentation BeforePresentation =
 		Material->GetMaterialGraphPresentation();
-	const MIR::FNormalizationResult BeforeIdentity = Normalize(*Material);
+	const FMaterialProgramPreparationResult BeforeIdentity = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(BeforeIdentity);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	auto InvalidPosition = Payload;
@@ -426,7 +426,7 @@ TEST(FMaterialGraphOperationsTests,
 	std::unordered_set<FGuid> OriginalIds(AllNodes.begin(), AllNodes.end());
 	for (const FGuid& Id : Pasted.value())
 		EXPECT_FALSE(OriginalIds.contains(Id));
-	const MIR::FNormalizationResult AfterIdentity = Normalize(*Material);
+	const FMaterialProgramPreparationResult AfterIdentity = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(AfterIdentity);
 	EXPECT_EQ(AfterIdentity.CanonicalBytes, BeforeIdentity.CanonicalBytes);
 	ASSERT_TRUE(Transactions->Undo());

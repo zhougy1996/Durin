@@ -6111,7 +6111,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
             FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
             for (const auto& Diagnostic:Material->GetMaterialCompileDiagnostics()) ADD_FAILURE()<<Diagnostic.Message;
             ASSERT_TRUE(Material->GetGameThreadShaderMap());
-            EXPECT_EQ(Material->GetGameThreadShaderMap()->GetDebugData().GeneratedSource.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
+            EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
         }
         std::array<TStrongObjectPtr<DMaterialInstance>,2> Instances{
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[0].Get())),
@@ -6523,7 +6523,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
 				ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
-			EXPECT_EQ(Material->GetGameThreadShaderMap()->GetDebugData().GeneratedSource.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
+			EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
 		}
 		std::array<TStrongObjectPtr<DMaterialInstance>, 2> Instances{
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[0].Get())),

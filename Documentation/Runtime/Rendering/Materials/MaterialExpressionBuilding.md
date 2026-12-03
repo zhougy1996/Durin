@@ -27,6 +27,10 @@ mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
 an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
 `MIR::Normalize`, `MIR::EncodeCanonical`, and `MIR::Compile`.
+`MIR::Normalize` returns the normalized value graph, roots and remapped source
+locations. `PrepareMaterialProgram` validates the compiler environment and
+bindings, builds the material layout, encodes the normalized graph and
+computes the configuration, material and ShaderMap identities.
 
 Canonical MIR stores numeric shape and evaluation stage in value records.
 Transform instructions store their source and destination spaces. Encoding and decoding map those
@@ -304,6 +308,10 @@ before a graph edit or asynchronous dispatch.
 
 ## Validation and publication
 
+Validation and canonical encoding share the format's structural and byte-size
+checks. Validation measures the encoded size without writing a buffer.
+Encoding allocates its output only after these checks succeed.
+
 Normalized `MIR::Validate` rejects authored-only function, coordinate, sample
 parameter, Surface accessor/override, AppendVector, and static-selection
 operations before source generation, even when those nodes are unreachable.
@@ -357,6 +365,11 @@ remains independent of later capture attempts or owner edits.
 
 On the owning thread, capture selects shader entries from the material domain,
 the requested instance's effective static properties and the compiler environment.
+The resolved shader selection records each entry's attribute and custom
+output roots. Capture and normalization share the union of selected attribute
+roots and the shading model's required custom output families. A required
+family still participates in capture and normalization when its color entry
+is excluded.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
 Only traversed function bodies contribute owner stamps. Each stamp records the

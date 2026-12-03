@@ -23,13 +23,13 @@ namespace Durin::MaterialBuildPrivate
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
 		const auto Map = Resource.GetGameThreadShaderMap();
-		if (!Map || !Map->DebugData || Map->MaterialIdentity.IsZero() || InputIdentity.IsZero()) return {};
-		const auto& Stored = *Map->DebugData;
+		if (!Map || !Map->HasAuthoredTranslation() || Map->MaterialIdentity.IsZero() || InputIdentity.IsZero()) return {};
+		const auto& Stored = *Map->TranslationData;
 		if (Stored.InputIdentity != InputIdentity || Input.Environment.Quality != Current.Quality
 			|| Input.Environment.FeatureLevel != Current.FeatureLevel
 			|| Stored.ConfigurationIdentity != BuildMaterialConfigurationIdentity(Input.StaticProperties, Current, Map->GetUniformExpressionSet().CollectionLayouts,
 				Map->GetUniformExpressionSet().Layout, Selection)) return {};
-		if (!CanRebindMaterialSources(Input.Sources, Stored.SourceIndices)) return {};
+		if (!CanRebindMaterialSources(Input.Sources, *Map->SourceMap)) return {};
 		return Map;
 	}
 

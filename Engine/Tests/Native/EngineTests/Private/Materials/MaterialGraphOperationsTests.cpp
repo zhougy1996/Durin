@@ -972,7 +972,7 @@ TEST(FMaterialGraphOperationsTests, RootCommandsRespectExtendedPropertiesAndSpat
 		EXPECT_TRUE(Material->GetExpressionInputForProperty(Property)->IsConnected());
 		EXPECT_FALSE(MaterialEditing::CanPromoteSurfaceOutput(*Material, Property));
 	}
-	EXPECT_TRUE(Normalize(*Material));
+	EXPECT_TRUE(PrepareAuthoredMaterialProgram(*Material));
 }
 
 TEST(FMaterialGraphOperationsTests,
@@ -1003,7 +1003,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_NEAR(BaseColor.x, 0.2, 1.e-6);
 	EXPECT_NEAR(BaseColor.y, 0.3, 1.e-6);
 	EXPECT_NEAR(BaseColor.z, 0.4, 1.e-6);
-	const auto PromotedGraph = Normalize(*Material);
+	const auto PromotedGraph = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(PromotedGraph);
 	const auto& PromotedDependencies = PromotedGraph.ActiveParameters;
 	ASSERT_EQ(PromotedDependencies.size(), 1u);
@@ -1034,7 +1034,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
 	EXPECT_EQ(ReadMaterialNumericDefault(*Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor), EMaterialProperty::MP_BaseColor),
 		(std::vector<float>{EditedBaseColor.X, EditedBaseColor.Y, EditedBaseColor.Z}));
-	const auto DisconnectedGraph = Normalize(*Material);
+	const auto DisconnectedGraph = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(DisconnectedGraph);
 	EXPECT_TRUE(DisconnectedGraph.ActiveParameters.empty());
 
@@ -1055,7 +1055,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(NormalSample->TextureUsage, ETextureUsage::Normal);
 	EXPECT_EQ(NormalSample->DefaultValue.TextureFallback, EMaterialTextureFallback::FlatRGNormal);
 	EXPECT_FALSE(NormalSample->UV.Connection.IsConnected());
-	const MIR::FNormalizationResult Normalized = Normalize(*Material);
+	const FMaterialProgramPreparationResult Normalized = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(Normalized);
 	EXPECT_EQ(std::ranges::count_if(Normalized.IR.Nodes, [](const auto& Node) {
 		return MIR::Matches(Node.Instruction, MIR::ETexture::TextureSample2D);

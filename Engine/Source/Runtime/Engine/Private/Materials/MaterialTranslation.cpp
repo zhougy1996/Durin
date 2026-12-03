@@ -27,14 +27,11 @@ namespace Durin::MaterialBuildPrivate
 		if (GIsGameThreadIdInitialized && IsInGameThread()) ++GameThreadProducers;
 		FMaterialTranslatedProgram Product;
 		Product.Selection = std::move(Selection);
-		auto Normalized = MIR::Normalize(Input, *Product.Selection, &Product.CompiledShaders);
-		const bool HasNormalizedIR = bool(Normalized);
-		auto NormalizedSources = std::move(Normalized.Sources);
-		auto Debug = std::make_shared<FMaterialProgramDebugData>();
-		Debug->InputIdentity = InputIdentity;
-		Debug->ConfigurationIdentity = Normalized.ConfigurationIdentity;
-		GenerateNormalizedMaterialProgram(Input, std::move(Normalized), Product, *Debug);
-		const auto& Sources = Debug->IR.Nodes.empty() ? Input.Sources : NormalizedSources;
+		auto Prepared = PrepareMaterialProgram(Input, *Product.Selection, &Product.CompiledShaders);
+		auto NormalizedSources = std::move(Prepared.Sources);
+		GeneratePreparedMaterialProgram(Input, std::move(Prepared), Product, InputIdentity);
+		const auto& Sources = Product.TranslationData && !Product.TranslationData->IR.Nodes.empty()
+			? NormalizedSources : Input.Sources;
 		for (auto& Diagnostic : Product.Diagnostics)
 		{
 			if (Diagnostic.NodeId.IsValid() || (Diagnostic.LocationKind != EMaterialProgramDiagnosticLocationKind::Node
@@ -43,8 +40,8 @@ namespace Durin::MaterialBuildPrivate
 			if (Source == Sources.end()) continue;
 			SetDiagnosticOrigin(Diagnostic, *Source);
 		}
-		if (HasNormalizedIR) Debug->SourceIndices = IndexMaterialSources(NormalizedSources);
-		Product.DebugData = std::move(Debug);
+		if (Product.TranslationData)
+			Product.SourceMap = std::make_shared<const FMaterialTranslationSourceMap>(IndexMaterialSources(NormalizedSources));
 		ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count());
 		return Product;
 	}

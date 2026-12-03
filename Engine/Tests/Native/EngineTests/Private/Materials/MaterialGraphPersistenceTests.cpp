@@ -963,7 +963,7 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 		if (Packed) ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
 		const auto Snapshot = SnapshotMaterialCompilerInput(*Instance, {.CompilerIdentity = "RootInputBaseline"});
 		ASSERT_TRUE(Snapshot) << FormatMaterialProgramDiagnostics(Snapshot.Diagnostics);
-		const auto Normalized = MIR::Normalize(Snapshot.Snapshot->Input);
+		const auto Normalized = PrepareMaterialProgram(Snapshot.Snapshot->Input);
 		ASSERT_TRUE(Normalized) << FormatMaterialProgramDiagnostics(Normalized.Diagnostics);
 		const auto Generated = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
 		ASSERT_TRUE(Generated);
@@ -1022,7 +1022,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	const auto Surface = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(Surface);
 	ASSERT_EQ(Surface.Snapshot->FunctionOwners.size(), 1u);
-	const auto Original = MIR::Normalize(Surface.Snapshot->Input);
+	const auto Original = PrepareMaterialProgram(Surface.Snapshot->Input);
 	ASSERT_TRUE(Original) << FormatMaterialProgramDiagnostics(Original.Diagnostics);
 
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
@@ -1057,7 +1057,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	ASSERT_TRUE(Reference->SetMaterialExpressions({}, ReferenceInputs));
 	const auto Clean = SnapshotMaterialCompilerInput(*Reference, Environment);
 	ASSERT_TRUE(Clean);
-	const auto Expected = MIR::Normalize(Clean.Snapshot->Input);
+	const auto Expected = PrepareMaterialProgram(Clean.Snapshot->Input);
 	ASSERT_TRUE(Expected);
 	auto* LoadedCall = Cast<DMaterialExpressionFunctionCall>(Hidden.Connection.Expression.Get());
 	ASSERT_TRUE(LoadedCall);
@@ -1103,7 +1103,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	ASSERT_TRUE(Individual);
 	EXPECT_TRUE(Individual.Snapshot->FunctionOwners.empty());
 	EXPECT_TRUE(Individual.Snapshot->Input.Sources.empty());
-	const auto IndividualCompiled = MIR::Normalize(Individual.Snapshot->Input);
+	const auto IndividualCompiled = PrepareMaterialProgram(Individual.Snapshot->Input);
 	ASSERT_TRUE(IndividualCompiled);
 	EXPECT_EQ(IndividualCompiled.MaterialIdentity, Expected.MaterialIdentity);
 	LoadedCall->Function = SavedFunction.Get();
@@ -1136,7 +1136,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	const auto Restored = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(Restored);
 	EXPECT_EQ(Restored.Snapshot->FunctionOwners.size(), 1u);
-	const auto Compiled = MIR::Normalize(Restored.Snapshot->Input);
+	const auto Compiled = PrepareMaterialProgram(Restored.Snapshot->Input);
 	ASSERT_TRUE(Compiled);
 	EXPECT_EQ(Compiled.MaterialIdentity, Original.MaterialIdentity);
 	SavedFunction.Reset();

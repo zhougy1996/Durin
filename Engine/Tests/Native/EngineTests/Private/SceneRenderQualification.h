@@ -903,7 +903,7 @@ namespace Durin
 			std::filesystem::create_directories(Directory);
 			const auto Program = LitMaterial->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
-			const auto& Source = Program->GetDebugData().GeneratedSource;
+			const auto& Source = Durin::GenerateMaterialProgramSlang(*Program).Source;
 			if (!Source.empty())
 			{
 				std::ofstream Shader(std::filesystem::path(Directory) / "ForwardMaterial.slang");

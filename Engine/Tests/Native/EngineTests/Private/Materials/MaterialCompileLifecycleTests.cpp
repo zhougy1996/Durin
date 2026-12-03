@@ -114,7 +114,7 @@ namespace
 		Input.Environment.BaseMaterialId.Invalidate(); // Exercise detached MIR content addressing.
 		auto Other = Input;
 		Other.IR.Nodes.push_back({.Instruction = MIR::FConstant{FMaterialProgramLiteral{.739f}}, .ResultType = EMaterialProgramValueType::Float});
-		ASSERT_EQ(MIR::Normalize(Input).Identity, MIR::Normalize(Other).Identity);
+		ASSERT_EQ(PrepareMaterialProgram(Input).Identity, PrepareMaterialProgram(Other).Identity);
 		const auto Before = GetMaterialCompilationStatistics();
 		const auto Joins = MaterialBuildPrivate::GetMaterialProgramCompileStatsForTests().Joins;
 		ASSERT_TRUE(Private::FMaterialCompilationLifecycle::Submit(*A, Input)); ASSERT_TRUE(Cache->Entered.WaitFor(5));
@@ -680,27 +680,28 @@ TEST_F(FMaterialAsyncCompileTests, SynchronousAndAsynchronousResultsAgreeOnShare
 	EXPECT_EQ(A->GetGameThreadShaderMap()->ShaderMapId, B->GetGameThreadShaderMap()->ShaderMapId);
 }
 
-TEST_F(FMaterialAsyncCompileTests, ResidentMapGainsDebugDataWithoutChangingIdentity)
+TEST_F(FMaterialAsyncCompileTests, ResidentMapGainsAuthoredTranslationWithoutChangingIdentity)
 {
 	using namespace Durin;
-	auto* Material = MakeObject<DMaterial>("ResidentMapDebugData");
+	auto* Material = MakeObject<DMaterial>("ResidentMapTranslation");
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	const auto Authored = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Authored->DebugData);
-	auto WithoutDebug = std::make_shared<FMaterialShaderMap>(*Authored);
-	WithoutDebug->DebugData.reset();
-	ASSERT_EQ(FMaterialShaderMap::Register(WithoutDebug), WithoutDebug);
-	EXPECT_EQ(FMaterialShaderMap::FindId(Authored->ShaderMapId), WithoutDebug);
-	EXPECT_EQ(FMaterialShaderMap::Register(std::make_shared<FMaterialShaderMap>(*WithoutDebug)), WithoutDebug);
+	ASSERT_TRUE(Authored->HasAuthoredTranslation());
+	auto Cooked = std::make_shared<FMaterialShaderMap>(*Authored);
+	Cooked->TranslationData.reset();
+	Cooked->SourceMap.reset();
+	ASSERT_EQ(FMaterialShaderMap::Register(Cooked), Cooked);
+	EXPECT_EQ(FMaterialShaderMap::FindId(Authored->ShaderMapId), Cooked);
+	EXPECT_EQ(FMaterialShaderMap::Register(std::make_shared<FMaterialShaderMap>(*Cooked)), Cooked);
 
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	const auto Recompiled = Material->GetGameThreadShaderMap();
-	EXPECT_EQ(Recompiled->ShaderMapId, WithoutDebug->ShaderMapId);
-	EXPECT_TRUE(Recompiled->DebugData);
-	EXPECT_EQ(FMaterialShaderMap::FindId(WithoutDebug->ShaderMapId), Recompiled);
-	EXPECT_FALSE(WithoutDebug->DebugData);
+	EXPECT_EQ(Recompiled->ShaderMapId, Cooked->ShaderMapId);
+	EXPECT_TRUE(Recompiled->HasAuthoredTranslation());
+	EXPECT_EQ(FMaterialShaderMap::FindId(Cooked->ShaderMapId), Recompiled);
+	EXPECT_FALSE(Cooked->HasAuthoredTranslation());
 }
 
 TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequestingResource)
@@ -922,7 +923,7 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 		if (Index != 0 && Index != 7)
 			ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, Properties}));
 		Input.StaticProperties = Instance->GetStaticProperties();
-		const auto Normalized = Durin::MIR::Normalize(Input);
+		const auto Normalized = Durin::PrepareMaterialProgram(Input);
 		ASSERT_TRUE(Normalized);
 		if (std::ranges::find(Identities, Normalized.Identity) == Identities.end())
 			Identities.push_back(Normalized.Identity);
@@ -1094,7 +1095,7 @@ TEST_F(FMaterialAsyncCompileTests, LatestGenerationReplacesTheAcceptedProgram)
 	ASSERT_TRUE(Durin::BuildDefaultMaterialCompilerEnvironment(Environment));
 	auto Latest = Durin::SnapshotMaterialCompilerInput(*First, std::move(Environment));
 	ASSERT_TRUE(Latest);
-	const auto Expected = Durin::MIR::Normalize(Latest.Snapshot->Input);
+	const auto Expected = Durin::PrepareMaterialProgram(Latest.Snapshot->Input);
 	ASSERT_TRUE(Expected);
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(First->GetGameThreadShaderMap());
@@ -1447,10 +1448,9 @@ TEST(FMaterialCompileLifecycleTests,
 	const FMaterialProgramStatistics Current = GetMaterialProgramStatistics(*Root);
 	EXPECT_EQ(Current.State, EMaterialProgramStatisticsState::Current);
 	EXPECT_EQ(Current.ProgramIdentity, Program->ShaderMapId);
-	EXPECT_EQ(Current.NormalizedIRNodeCount, Program->GetDebugData().IR.Nodes.size());
+	EXPECT_EQ(Current.NormalizedIRNodeCount, Program->TranslationData->IR.Nodes.size());
 	EXPECT_EQ(Current.ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
 	EXPECT_EQ(Current.UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
-	EXPECT_EQ(Current.GeneratedSourceBytes, Program->GetDebugData().GeneratedSource.size());
 	EXPECT_EQ(Current.CompiledShaderCount, Program->CompiledShaders.size());
 	EXPECT_EQ(Current.DependencyCount, Program->Dependencies.size());
 	uint64 ExpectedCodeBytes = 0;
@@ -1649,7 +1649,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelPreparationRejectsStaleAuthoredRe
 	Environment.FeatureLevel = ERHIFeatureLevel::ES3_1;
 	auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
 	ASSERT_TRUE(Snapshot);
-	const auto Expected = MIR::Normalize(Snapshot.Snapshot->Input);
+	const auto Expected = PrepareMaterialProgram(Snapshot.Snapshot->Input);
 	ASSERT_TRUE(Expected);
 	EXPECT_EQ(Selected.ShaderMap->ShaderMapId, Expected.Identity);
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetCompilationOutput().FeatureLevel, ERHIFeatureLevel::SM5);

@@ -125,11 +125,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	EXPECT_EQ(Fingerprinted, std::vector<std::string>{"SingleLayerWaterFragmentMain"});
 	Fingerprinted.clear();
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
-	EXPECT_EQ(NewWaterMap.DebugData, OriginalWaterMap.DebugData);
+	EXPECT_EQ(NewWaterMap.TranslationData, OriginalWaterMap.TranslationData);
+	EXPECT_EQ(NewWaterMap.SourceMap, OriginalWaterMap.SourceMap);
 	EXPECT_EQ(Water->GetMaterialResource()->AcceptedGraphInput, WaterGraphInput);
 	const auto ReloadedSources = Water->GetAcceptedExpressionSources();
-	ASSERT_TRUE(NewWaterMap.DebugData);
-	const auto& SourceIndices = NewWaterMap.DebugData->SourceIndices;
+	ASSERT_TRUE(NewWaterMap.HasAuthoredTranslation());
+	const auto& SourceIndices = *NewWaterMap.SourceMap;
 	ASSERT_FALSE(SourceIndices.empty());
 	ASSERT_EQ(ReloadedSources.size(), SourceIndices.size());
 	for (size_t Index = 0; Index < SourceIndices.size(); ++Index)
@@ -271,7 +272,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Surface->IsComplete());
 	const auto& Edited = *Surface->GetGameThreadShaderMap();
-	EXPECT_NE(Edited.DebugData->InputIdentity, BeforeGraph->DebugData->InputIdentity);
+	EXPECT_NE(Edited.TranslationData->InputIdentity, BeforeGraph->TranslationData->InputIdentity);
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::WalkGraph));
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
@@ -340,8 +341,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Water->IsComplete());
 	const auto& Reconfigured = *Water->GetGameThreadShaderMap();
-	EXPECT_EQ(Reconfigured.DebugData->InputIdentity, BeforeConfig->GetDebugData().InputIdentity);
-	EXPECT_NE(Reconfigured.DebugData->ConfigurationIdentity, BeforeConfig->GetDebugData().ConfigurationIdentity);
+	EXPECT_EQ(Reconfigured.TranslationData->InputIdentity, BeforeConfig->TranslationData->InputIdentity);
+	EXPECT_NE(Reconfigured.TranslationData->ConfigurationIdentity, BeforeConfig->TranslationData->ConfigurationIdentity);
 	EXPECT_TRUE(std::ranges::contains(TranslationSteps, ETranslationStep::Translate));
 	EXPECT_FALSE(std::ranges::contains(TranslationSteps, ETranslationStep::Reuse));
 #else

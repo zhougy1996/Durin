@@ -109,7 +109,6 @@ namespace Durin
 		uint64 UniformPayloadBytes = 0;
 		uint64 TextureCount = 0;
 		uint64 SamplerCount = 0;
-		uint64 GeneratedSourceBytes = 0;
 		uint64 CompiledShaderCount = 0;
 		uint64 CompiledCodeBytes = 0;
 		uint64 DependencyCount = 0;

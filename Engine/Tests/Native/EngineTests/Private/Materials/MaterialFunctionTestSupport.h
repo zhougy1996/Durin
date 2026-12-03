@@ -109,8 +109,8 @@ namespace
 		return Context.FinishSurface(Outputs);
 	}
 
-	auto NormalizeTypedExpressions(std::span<Durin::DMaterialExpression* const> Expressions,
-		const Durin::FMaterialRootInputs& Outputs) -> Durin::MIR::FNormalizationResult
+	auto PrepareTypedExpressions(std::span<Durin::DMaterialExpression* const> Expressions,
+		const Durin::FMaterialRootInputs& Outputs) -> Durin::FMaterialProgramPreparationResult
 	{
 		auto Built = BuildTypedExpressions(Expressions, Outputs);
 		if (!Built) return {.Diagnostics = std::move(Built.Diagnostics)};
@@ -119,7 +119,7 @@ namespace
 		Input.Parameters = std::move(Built.Parameters);
 		Input.Sources = std::move(Built.Sources);
 		Input.Environment.CompilerIdentity = "TypedFunctionExpressionTest";
-		return Durin::MIR::Normalize(Input);
+		return Durin::PrepareMaterialProgram(Input);
 	}
 }
 

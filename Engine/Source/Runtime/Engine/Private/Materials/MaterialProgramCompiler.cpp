@@ -61,6 +61,21 @@ namespace Durin
 			using Type = std::underlying_type_t<TValue>;
 		};
 
+		struct FCanonicalIRSize
+		{
+			size_t Bytes = 0;
+
+			auto Add(size_t Count, size_t Width = 1) -> void
+			{
+				constexpr size_t Limit = MaterialProgramMaxCanonicalBytes;
+				// Saturate before multiplication, including for malformed variable-length fields.
+				if (Bytes > Limit || Count > (Limit - Bytes) / Width)
+					Bytes = Limit + 1;
+				else
+					Bytes += Count * Width;
+			}
+		};
+
 		auto IsCommutative(const MIR::FInstruction& Opcode) -> bool
 		{
 			return MIR::Matches(Opcode, MIR::EOperator::Add)
@@ -87,6 +102,33 @@ namespace Durin
 			}
 		}
 
+		template <typename TValue>
+		auto AppendLittleEndian(FCanonicalIRSize& Size, TValue) -> void
+			requires std::is_integral_v<TValue> || std::is_enum_v<TValue>
+		{
+			Size.Add(sizeof(typename TCanonicalIntegerType<TValue>::Type));
+		}
+
+		auto AppendIRText(FByteBuffer& Bytes, std::string_view Text) -> void
+		{
+			for (const char Ch : Text) Bytes.push_back(static_cast<std::byte>(Ch));
+		}
+
+		auto AppendIRText(FCanonicalIRSize& Size, std::string_view Text) -> void
+		{
+			Size.Add(Text.size());
+		}
+
+		auto AppendIRInputs(FByteBuffer& Bytes, std::span<const uint32> Inputs) -> void
+		{
+			for (const uint32 Input : Inputs) AppendLittleEndian(Bytes, Input);
+		}
+
+		auto AppendIRInputs(FCanonicalIRSize& Size, std::span<const uint32> Inputs) -> void
+		{
+			Size.Add(Inputs.size(), sizeof(uint32));
+		}
+
 		auto AppendString(
 			FByteBuffer& Bytes,
 			std::string_view Value) -> void
@@ -97,7 +139,8 @@ namespace Durin
 				reinterpret_cast<const std::byte*>(Value.data() + Value.size()));
 		}
 
-		auto AppendGuid(FByteBuffer& Bytes, const FGuid& Guid) -> void
+		template <typename TSink>
+		auto AppendGuid(TSink& Bytes, const FGuid& Guid) -> void
 		{
 			AppendLittleEndian(Bytes, Guid.A);
 			AppendLittleEndian(Bytes, Guid.B);
@@ -110,8 +153,9 @@ namespace Durin
 			return Value == 0.0f ? 0u : std::bit_cast<uint32>(Value);
 		}
 
+		template <typename TSink>
 		auto AppendLiteral(
-			FByteBuffer& Bytes,
+			TSink& Bytes,
 			const FMaterialProgramLiteral& Literal) -> void
 		{
 			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.X));
@@ -120,20 +164,22 @@ namespace Durin
 			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.W));
 		}
 
+		template <typename TSink>
 		auto AppendIRNode(
-			FByteBuffer& Bytes,
-			const MIR::FNode& Node) -> void
+			TSink& Bytes,
+			const MIR::FNode& Node,
+			std::span<const uint32> Inputs) -> void
 		{
 			AppendLittleEndian(Bytes, MaterialBuildPrivate::EncodeInstruction(Node.Instruction));
 			AppendLittleEndian(Bytes, Node.ResultType);
 			AppendLittleEndian(Bytes, Node.LegalStages);
 			AppendLittleEndian(Bytes, Node.ScalarBroadcastMask);
-			AppendLittleEndian(Bytes, static_cast<uint32>(Node.Inputs.size()));
-			for (uint32 Input : Node.Inputs) AppendLittleEndian(Bytes, Input);
+			AppendLittleEndian(Bytes, static_cast<uint32>(Inputs.size()));
+			AppendIRInputs(Bytes, Inputs);
 			AppendLiteral(Bytes, Node.GetLiteral());
 			const auto* Name = Node.GetParameterName();
 			AppendLittleEndian(Bytes, static_cast<uint32>(Name ? Name->size() : 0));
-			if (Name) for (const char Ch : *Name) Bytes.push_back(static_cast<std::byte>(Ch));
+			if (Name) AppendIRText(Bytes, *Name);
 			AppendLittleEndian(Bytes, Node.GetSwizzle().Length);
 			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[0]);
 			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[1]);
@@ -148,6 +194,40 @@ namespace Durin
 			{ AppendLittleEndian(Bytes, Read->SceneTextureId); AppendLittleEndian(Bytes, Read->Filter); }
 			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
 				AppendLittleEndian(Bytes, Read->Index);
+		}
+
+		template <typename TSink>
+		auto AppendIRNode(TSink& Bytes, const MIR::FNode& Node) -> void
+		{
+			AppendIRNode(Bytes, Node, Node.Inputs);
+		}
+
+		template <typename TSink>
+		auto AppendIRHeader(TSink& Bytes, const MIR::FModule& IR) -> void
+		{
+			AppendIRText(Bytes, "DurinMaterialProgramIR");
+			AppendLittleEndian(Bytes, uint8{0});
+			AppendLittleEndian(Bytes, IR.Version);
+			AppendLittleEndian(Bytes, static_cast<uint32>(IR.Nodes.size()));
+		}
+
+		template <typename TSink>
+		auto AppendIRDomain(TSink& Bytes, const MIR::FModule& IR) -> void
+		{
+			AppendLittleEndian(Bytes, IR.Domain);
+			AppendLittleEndian(Bytes, static_cast<uint8>(IR.bAggregateAttributes));
+			AppendLittleEndian(Bytes, IR.AggregateAttributesIndex);
+		}
+
+		template <typename TSink>
+		auto AppendIRRoot(TSink& Bytes, const MIR::FModule::FAttributeRoot& Root) -> void
+		{
+			AppendGuid(Bytes, Root.AttributeID);
+			AppendLittleEndian(Bytes, static_cast<uint8>(Root.bExpression));
+			AppendLittleEndian(Bytes, Root.ExpressionIndex);
+			AppendLittleEndian(Bytes, Root.Type);
+			AppendLittleEndian(Bytes, Root.LegalStages);
+			AppendLiteral(Bytes, Root.Literal);
 		}
 
 		auto MakeNormalizationFailure(std::string Message)
@@ -206,6 +286,10 @@ namespace Durin
 		else for (const auto& D : GetMaterialShaderEntries()) AddEntry(D);
 		return {ExtraRoots.begin(), ExtraRoots.end()};
 	}
+
+	static auto ResolveMaterialGraphRoots(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
+		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void;
+	static auto ValidateMaterialCompilerEnvironment(const MIR::FCompilerInput& Input) -> std::string;
 
 	static auto CaptureShaderContracts(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
 		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void;
@@ -363,7 +447,7 @@ namespace Durin
 
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string
 	{
-		if (auto Validation = ValidateMaterialNormalizationEnvironment(Input); !Validation) return FormatMaterialProgramDiagnostics(Validation.Diagnostics);
+		if (auto Error = ValidateMaterialCompilerEnvironment(Input); !Error.empty()) return Error;
 		if (Input.Environment.BuilderVersion != GetMaterialBuildVersion() || Input.Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		if (Input.Sources.size() > MaterialFunctionMaxExpandedNodes) return "IR source metadata count exceeds its bound.";
@@ -378,16 +462,13 @@ namespace Durin
 		return {};
 	}
 
-	auto ValidateMaterialNormalizationEnvironment(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult
+	static auto ValidateMaterialCompilerEnvironment(const MIR::FCompilerInput& Input) -> std::string
 	{
-		MIR::FNormalizationResult Result;
 		const auto StaticPropertiesError = ValidateMaterialStaticProperties(
 			Input.StaticProperties);
 		if (!StaticPropertiesError)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				StaticPropertiesError.error()));
-			return Result;
+			return StaticPropertiesError.error();
 		}
 		if (Input.Environment.CompilerIdentity.empty()
 			|| Input.Environment.BuilderVersion == 0
@@ -400,9 +481,7 @@ namespace Durin
 			|| Input.Environment.PassContractVersion == 0
 			|| Input.Environment.Dependencies.size() > 64)
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"Material compiler environment identity, target, pass contract, or dependency bounds are invalid."));
-			return Result;
+			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		}
 		if (!IsSupportedMaterialQualityLevel(Input.Environment.Quality)
 			|| !IsSupportedMaterialFeatureLevel(Input.Environment.FeatureLevel)
@@ -410,18 +489,14 @@ namespace Durin
 			|| !std::ranges::is_sorted(Input.Environment.StaticBools, {},
 				&FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId))
 		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"Material compiler environment identity, target, pass contract, or dependency bounds are invalid."));
-			return Result;
+			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		}
 		for (size_t Index = 0; Index < Input.Environment.StaticBools.size(); ++Index)
 			if (!Input.Environment.StaticBools[Index].DeclarationId.IsValid()
 				|| (Index && Input.Environment.StaticBools[Index - 1].DeclarationId
 					== Input.Environment.StaticBools[Index].DeclarationId))
 			{
-				Result.Diagnostics.push_back(MakeNormalizationFailure(
-					"Material compiler environment identity, target, pass contract, or dependency bounds are invalid."));
-				return Result;
+				return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 			}
 		for (size_t Index = 0;
 			Index < Input.Environment.Dependencies.size(); ++Index)
@@ -439,62 +514,25 @@ namespace Durin
 				|| Dependency.VirtualPath.ends_with("/.")
 				|| Dependency.ContentHash.IsZero())
 			{
-				Result.Diagnostics.push_back(MakeNormalizationFailure(
-					"Material compiler dependency manifest contains an invalid entry."));
-				return Result;
+				return "Material compiler dependency manifest contains an invalid entry.";
 			}
 			for (size_t Other = 0; Other < Index; ++Other)
 				if (Input.Environment.Dependencies[Other].VirtualPath
 					== Dependency.VirtualPath)
 				{
-					Result.Diagnostics.push_back(MakeNormalizationFailure(
-						"Material compiler dependency manifest contains a duplicate virtual path."));
-					return Result;
+					return "Material compiler dependency manifest contains a duplicate virtual path.";
 				}
 		}
 
-		Result.bSucceeded = true;
-		return Result;
+		return {};
 	}
 
-	auto MIR::Normalize(const MIR::FCompilerInput& Input) -> MIR::FNormalizationResult
-	{
-		return Normalize(Input, *ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.IR.Domain), nullptr);
-	}
+	namespace MIR { static auto NormalizeSelectedGraph(const FCompilerInput& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult; }
 
-	auto MIR::Normalize(const MIR::FCompilerInput& Input, const FResolvedMaterialShaders& Selection,
-		std::vector<FMaterialCompiledShader>* Stages) -> MIR::FNormalizationResult
+	auto MIR::NormalizeSelectedGraph(const FCompilerInput& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult
 	{
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::Normalize);
-		MIR::FNormalizationResult Result;
-		const auto EnvironmentValidation = ValidateMaterialNormalizationEnvironment(Input);
-		if (!EnvironmentValidation) return EnvironmentValidation;
-		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
-		{ Result.Diagnostics.push_back(MakeNormalizationFailure(Valid.error())); return Result; }
-		if (Input.Collections.size() > MaterialParameterCollectionMaxPerMaterial)
-		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"IR parameter declaration count exceeds its bound."));
-			return Result;
-		}
-		if (Input.Collections.size() + 5 > Input.Environment.ResourceLimits.UniformBuffers)
-		{
-			Result.Diagnostics.push_back(MakeNormalizationFailure(
-				"IR parameter declaration count exceeds its bound."));
-			return Result;
-		}
-		std::unordered_set<FGuid> CollectionIds;
-		for (const auto& Collection : Input.Collections)
-			if (!Collection.CollectionId.IsValid()
-				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
-				|| !CollectionIds.insert(Collection.CollectionId).second
-				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout,
-					Input.Environment.ResourceLimits))
-			{
-				Result.Diagnostics.push_back(MakeNormalizationFailure(
-					"IR parameter declaration is invalid or duplicated."));
-				return Result;
-			}
+		FNormalizationResult Result;
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
 		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
 		if (Input.Sources.size() > MaterialFunctionMaxExpandedNodes)
@@ -537,13 +575,8 @@ namespace Durin
 				Node.Instruction = Swizzle;
 			}
 		}
-		struct FStructuralKey
-		{
-			FByteBuffer Header;
-			std::vector<uint32> Inputs;
-		};
 		const auto Count = Nodes.size();
-		std::vector<FStructuralKey> Keys(Count);
+		std::vector<FByteBuffer> KeyHeaders(Count);
 		// Memoization is optional: cap entries linearly even for adversarial DAGs.
 		std::unordered_map<uint64, int8> Comparisons;
 		const size_t MaxComparisonEntries = Count * 8;
@@ -552,12 +585,13 @@ namespace Durin
 			const uint64 Pair = (uint64(std::min(A, B)) << 32) | std::max(A, B);
 			if (const auto Cached = Comparisons.find(Pair); Cached != Comparisons.end())
 				return A < B ? Cached->second : -Cached->second;
-			const auto& Left = Keys[A];
-			const auto& Right = Keys[B];
-			int8 Order = Left.Header < Right.Header ? -1 : Left.Header > Right.Header ? 1 : 0;
-			for (size_t Index = 0; Order == 0 && Index < std::min(Left.Inputs.size(), Right.Inputs.size()); ++Index)
-				Order = Compare(Left.Inputs[Index], Right.Inputs[Index]);
-			if (Order == 0) Order = Left.Inputs.size() < Right.Inputs.size() ? -1 : Left.Inputs.size() > Right.Inputs.size() ? 1 : 0;
+			const auto HeaderOrder = KeyHeaders[A] <=> KeyHeaders[B];
+			int8 Order = HeaderOrder < 0 ? -1 : HeaderOrder > 0 ? 1 : 0;
+			const auto& LeftInputs = Nodes[A].Inputs;
+			const auto& RightInputs = Nodes[B].Inputs;
+			for (size_t Index = 0; Order == 0 && Index < std::min(LeftInputs.size(), RightInputs.size()); ++Index)
+				Order = Compare(LeftInputs[Index], RightInputs[Index]);
+			if (Order == 0) Order = LeftInputs.size() < RightInputs.size() ? -1 : LeftInputs.size() > RightInputs.size() ? 1 : 0;
 			// Recursive calls can rehash; retain no map reference across them.
 			if (Comparisons.size() < MaxComparisonEntries)
 				Comparisons.emplace(Pair, A < B ? Order : -Order);
@@ -566,33 +600,36 @@ namespace Durin
 		// Validation guarantees topological order, so all child keys already exist.
 		for (size_t Index = 0; Index < Count; ++Index)
 		{
-			Keys[Index].Inputs = Nodes[Index].Inputs;
-			if (IsCommutative(Nodes[Index].GetInstruction()) && Keys[Index].Inputs.size() == 2
-				&& Compare(Keys[Index].Inputs[1], Keys[Index].Inputs[0]) < 0)
+			auto& Node = Nodes[Index];
+			if (IsCommutative(Node.GetInstruction()) && Node.Inputs.size() == 2
+				&& Compare(Node.Inputs[1], Node.Inputs[0]) < 0)
 			{
-				std::swap(Keys[Index].Inputs[0], Keys[Index].Inputs[1]);
+				std::swap(Node.Inputs[0], Node.Inputs[1]);
 				// Operand metadata must follow the canonical operand permutation.
-				const auto Mask = Nodes[Index].ScalarBroadcastMask;
-				Nodes[Index].ScalarBroadcastMask = ((Mask & 1u) << 1) | ((Mask & 2u) >> 1);
+				const auto Mask = Node.ScalarBroadcastMask;
+				Node.ScalarBroadcastMask = ((Mask & 1u) << 1) | ((Mask & 2u) >> 1);
 			}
-			auto Header = Nodes[Index];
-			Header.Inputs.clear();
-			AppendIRNode(Keys[Index].Header, Header);
+			auto& Header = KeyHeaders[Index];
+			// Child indices follow the header once their values have been canonicalized.
+			FCanonicalIRSize HeaderSize;
+			AppendIRNode(HeaderSize, Node, {});
+			Header.reserve(HeaderSize.Bytes + Node.Inputs.size() * sizeof(uint32));
+			AppendIRNode(Header, Node, {});
 		}
 		constexpr uint32 InvalidIndex = 0xffffffffu;
 		std::vector<uint32> Indices(Count, InvalidIndex);
 		MIR::FModule IR;
 		IR.Domain = Input.IR.Domain;
 		IR.AttributeRoots = Input.IR.AttributeRoots;
-		for (const auto& Family : GetMaterialCustomOutputs())
-			if (Family.ShadingModel == Input.StaticProperties.ShadingModel)
-				for (const auto& Slot : Family.Outputs)
-				{
-					auto& Root = IR.GetCustomOutput(Slot.Id);
-					const auto& Sources = Input.IR.CustomOutputRoots;
-					const auto Source = std::ranges::find(Sources, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID);
-					if (Source != Sources.end()) Root = *Source;
-				}
+		for (const auto& Family : Roots.RequiredCustomOutputs)
+			for (const auto& Slot : Family.Outputs)
+			{
+				const auto& Sources = Input.IR.CustomOutputRoots;
+				const auto Source = std::ranges::find(Sources, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID);
+				if (Source != Sources.end()) IR.CustomOutputRoots.push_back(*Source);
+				else IR.CustomOutputRoots.push_back({.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
+					.LegalStages = Slot.Semantics.Stages, .Literal = Slot.DefaultValue});
+			}
 		IR.bAggregateAttributes = Input.IR.bAggregateAttributes;
 		IR.AggregateAttributesIndex = Input.IR.AggregateAttributesIndex;
 		const auto HashKey = [](const FByteBuffer& Key) { return FXxHash64::HashBuffer(Key).HashValue; };
@@ -601,7 +638,7 @@ namespace Durin
 			if (Indices[Index] != InvalidIndex) return Indices[Index];
 			auto Node = Nodes[Index];
 			Node.Inputs.clear();
-			for (const auto Child : Keys[Index].Inputs) Node.Inputs.push_back(Emit(Child));
+			for (const auto Child : Nodes[Index].Inputs) Node.Inputs.push_back(Emit(Child));
 			const auto NewIndex = static_cast<uint32>(IR.Nodes.size());
 			if (MIR::MatchesAny(Node.Instruction, MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
 				|| std::holds_alternative<MIR::FOperator>(Node.Instruction)
@@ -609,8 +646,8 @@ namespace Durin
 			{
 				// The header includes canonical immediates, result semantics and the
 				// permuted broadcast mask. Operands now refer to canonical values.
-				auto Key = std::move(Keys[Index].Header);
-				for (const uint32 Child : Node.Inputs) AppendLittleEndian(Key, Child);
+				auto Key = std::move(KeyHeaders[Index]);
+				AppendIRInputs(Key, Node.Inputs);
 				const auto [Existing, Inserted] = PureValues.emplace(std::move(Key), NewIndex);
 				if (!Inserted) return Indices[Index] = Existing->second;
 			}
@@ -633,20 +670,19 @@ namespace Durin
 			IR.bAggregateAttributes = false;
 		}
 		{
-			const auto Demanded = GetMaterialCompilationProperties(Input.StaticProperties, Selection.Names);
 			for (auto& Root : IR.AttributeRoots)
 				if (const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
-					Definition && !Demanded.contains(Definition->Property))
+					Definition && !Roots.Attributes.contains(Root.AttributeID))
 				{
 					Root.bExpression = false;
 					Root.Literal = Definition->DefaultValue;
 				}
 
 			IR.AggregateAttributesIndex = 0;
-			for (auto* Roots : {&IR.AttributeRoots, &IR.CustomOutputRoots})
+			for (auto* RootGroup : {&IR.AttributeRoots, &IR.CustomOutputRoots})
 			{
-				std::ranges::sort(*Roots, {}, &MIR::FModule::FAttributeRoot::AttributeID);
-				for (auto& Root : *Roots)
+				std::ranges::sort(*RootGroup, {}, &MIR::FModule::FAttributeRoot::AttributeID);
+				for (auto& Root : *RootGroup)
 				{
 					if (Root.bExpression) { Root.ExpressionIndex = Emit(Root.ExpressionIndex); Root.Literal = {}; }
 					else
@@ -669,6 +705,65 @@ namespace Durin
 			Remapped.ExpressionIndex = Expression;
 		}
 		std::ranges::stable_sort(Result.Sources, {}, &MIR::FSource::ExpressionIndex);
+		if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain)
+		{
+			Result.Diagnostics.push_back(MakeNormalizationFailure(Domain.error()));
+			return Result;
+		}
+		Result.IR = std::move(IR);
+		Result.bSucceeded = true;
+		return Result;
+	}
+
+	auto MIR::Normalize(const FCompilerInput& Input) -> FNormalizationResult
+	{
+		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
+			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
+		FResolvedMaterialShaders Selection;
+		ResolveMaterialGraphRoots(Selection, Input.StaticProperties, Input.Environment, Input.IR.Domain);
+		return NormalizeSelectedGraph(Input, Selection.GraphRoots);
+	}
+
+	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult
+	{
+		return PrepareMaterialProgram(Input, *ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.IR.Domain), nullptr);
+	}
+
+	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, const FResolvedMaterialShaders& Selection,
+		std::vector<FMaterialCompiledShader>* Stages) -> FMaterialProgramPreparationResult
+	{
+		FMaterialProgramPreparationResult Result;
+		if (auto Error = ValidateMaterialCompilerEnvironment(Input); !Error.empty())
+			return {.Diagnostics = {MakeNormalizationFailure(std::move(Error))}};
+		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
+			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
+		if (Input.Collections.size() > MaterialParameterCollectionMaxPerMaterial)
+		{
+			Result.Diagnostics.push_back(MakeNormalizationFailure(
+				"IR parameter declaration count exceeds its bound."));
+			return Result;
+		}
+		if (Input.Collections.size() + 5 > Input.Environment.ResourceLimits.UniformBuffers)
+		{
+			Result.Diagnostics.push_back(MakeNormalizationFailure(
+				"IR parameter declaration count exceeds its bound."));
+			return Result;
+		}
+		std::unordered_set<FGuid> CollectionIds;
+		for (const auto& Collection : Input.Collections)
+			if (!Collection.CollectionId.IsValid()
+				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
+				|| !CollectionIds.insert(Collection.CollectionId).second
+				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout,
+					Input.Environment.ResourceLimits))
+			{
+				Result.Diagnostics.push_back(MakeNormalizationFailure(
+					"IR parameter declaration is invalid or duplicated."));
+				return Result;
+			}
+		auto Graph = MIR::NormalizeSelectedGraph(Input, Selection.GraphRoots);
+		if (!Graph) return {.Diagnostics = std::move(Graph.Diagnostics)};
+		auto& IR = Graph.IR;
 		for (const auto& Node : IR.Nodes)
 			if (MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter))
 			{
@@ -716,8 +811,6 @@ namespace Durin
 			Result.Diagnostics.push_back(MakeNormalizationFailure(std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)));
 			return Result;
 		}
-		if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain)
-		{ Result.Diagnostics.push_back(MakeNormalizationFailure(Domain.error())); return Result; }
 		const auto Error = MIR::EncodeCanonical(IR, Result.CanonicalBytes);
 		if (!Error)
 		{
@@ -730,93 +823,99 @@ namespace Durin
 		Result.MaterialIdentity = HashMaterialIdentity(Result.CanonicalBytes, Result.ConfigurationIdentity);
 		Result.Identity = ResolveMaterialShaderMapIdentity(Input.Environment, Input.StaticProperties, Result.MaterialIdentity, Selection, Stages);
 		Result.IR = std::move(IR);
+		Result.Sources = std::move(Graph.Sources);
 		Result.bSucceeded = Result.Identity.IsValid();
 		if (!Result.bSucceeded) Result.Diagnostics.push_back(MakeNormalizationFailure("Material IR identity unexpectedly resolved to zero."));
 		return Result;
 	}
 
-	auto MIR::EncodeCanonical(
-		const MIR::FModule& IR,
-		FByteBuffer& OutBytes) -> std::expected<void, std::string>
+	auto MaterialBuildPrivate::ValidateCanonicalIR(const MIR::FModule& IR) -> std::expected<size_t, std::string>
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::EncodeCanonicalIR);
-		OutBytes.clear();
-		if (IR.Version != MaterialProgramFormatVersion
-			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
-		{
+		if (IR.Version != MaterialProgramFormatVersion || IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
 			return std::unexpected("Material IR version, node count, or surface output count is invalid.");
-		}
-		constexpr std::string_view Domain = "DurinMaterialProgramIR";
-		OutBytes.insert(OutBytes.end(),
-			reinterpret_cast<const std::byte*>(Domain.data()),
-			reinterpret_cast<const std::byte*>(Domain.data() + Domain.size()));
-		OutBytes.push_back(std::byte{0});
-		AppendLittleEndian(OutBytes, IR.Version);
-		AppendLittleEndian(OutBytes, static_cast<uint32>(IR.Nodes.size()));
-		for (const MIR::FNode& Node : IR.Nodes)
+
+		FCanonicalIRSize Size;
+		AppendIRHeader(Size, IR);
+		for (const auto& Node : IR.Nodes)
 		{
 			if (!Node.HasValidInstruction()
-				|| MaterialBuildPrivate::EncodeInstruction(Node.Instruction) == MaterialBuildPrivate::InvalidInstructionNumber
+				|| EncodeInstruction(Node.Instruction) == InvalidInstructionNumber
 				|| !IsValidMaterialValueSemantics(Node.GetSemantics()))
-			{
-				OutBytes.clear();
 				return std::unexpected("Material IR contains an invalid instruction or value semantics.");
-			}
-			AppendIRNode(OutBytes, Node);
+			AppendIRNode(Size, Node);
 		}
+
 		if (IR.Domain > EMaterialDomain::PostProcess)
-		{ OutBytes.clear(); return std::unexpected("Unsupported material domain."); }
-		AppendLittleEndian(OutBytes, IR.Domain);
-		AppendLittleEndian(OutBytes, static_cast<uint8>(IR.bAggregateAttributes));
-		AppendLittleEndian(OutBytes, IR.AggregateAttributesIndex);
+			return std::unexpected("Unsupported material domain.");
+		AppendIRDomain(Size, IR);
 		if (IR.bAggregateAttributes
 			&& (IR.AggregateAttributesIndex >= IR.Nodes.size()
-				|| IR.Nodes[IR.AggregateAttributesIndex].ResultType
-					!= EMaterialProgramValueType::MaterialAttributes
-				|| !MaterialStagesContain(
-					IR.Nodes[IR.AggregateAttributesIndex].LegalStages,
-					EMaterialEvaluationStage::Pixel)))
-		{
-			OutBytes.clear();
+				|| IR.Nodes[IR.AggregateAttributesIndex].ResultType != EMaterialProgramValueType::MaterialAttributes
+				|| !MaterialStagesContain(IR.Nodes[IR.AggregateAttributesIndex].LegalStages, EMaterialEvaluationStage::Pixel)))
 			return std::unexpected("Material IR aggregate Surface Root expression is invalid.");
-		}
 		if (IR.AttributeRoots.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size())
-		{
-			OutBytes.clear();
 			return std::unexpected("Material IR attribute schema is incomplete.");
-		}
+
 		for (const auto* Group : {&IR.AttributeRoots, &IR.CustomOutputRoots})
 		{
-			auto Roots = *Group;
-			const bool Custom = Group == &IR.CustomOutputRoots;
-			std::ranges::sort(Roots, {}, &MIR::FModule::FAttributeRoot::AttributeID);
+			const auto& Roots = *Group;
+			const bool bCustom = Group == &IR.CustomOutputRoots;
 			std::unordered_set<FGuid> Seen;
-			AppendLittleEndian(OutBytes, uint32(Roots.size()));
-			for (const auto& Input : Roots)
+			AppendLittleEndian(Size, uint32(Roots.size()));
+			for (const auto& Root : Roots)
 			{
-				const auto* Field = FMaterialAttributeDefinitionMap::Find(Input.AttributeID);
-				const auto* Slot = FindMaterialCustomOutputSlot(Input.AttributeID);
-				const auto* Semantics = Custom ? (Slot ? &Slot->Semantics : nullptr) : (Field ? &Field->Semantics : nullptr);
-				if (!Semantics || !Seen.insert(Input.AttributeID).second || Input.GetSemantics() != *Semantics
-					|| !std::isfinite(Input.Literal.X) || !std::isfinite(Input.Literal.Y)
-					|| !std::isfinite(Input.Literal.Z) || !std::isfinite(Input.Literal.W)
-					|| (Input.bExpression && (Input.ExpressionIndex >= IR.Nodes.size() || IR.Nodes[Input.ExpressionIndex].ResultType != Input.Type)))
-				{ OutBytes.clear(); return std::unexpected("Material IR attribute root is invalid."); }
-				AppendGuid(OutBytes, Input.AttributeID);
-				AppendLittleEndian(OutBytes, static_cast<uint8>(Input.bExpression));
-				AppendLittleEndian(OutBytes, Input.ExpressionIndex);
-				AppendLittleEndian(OutBytes, Input.Type);
-				AppendLittleEndian(OutBytes, Input.LegalStages);
-				AppendLiteral(OutBytes, Input.Literal);
+				const auto* Field = bCustom ? nullptr : FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
+				const auto* Slot = bCustom ? FindMaterialCustomOutputSlot(Root.AttributeID) : nullptr;
+				const auto* Semantics = Field ? &Field->Semantics : Slot ? &Slot->Semantics : nullptr;
+				if (!Semantics || !Seen.insert(Root.AttributeID).second || Root.GetSemantics() != *Semantics
+					|| !std::isfinite(Root.Literal.X) || !std::isfinite(Root.Literal.Y)
+					|| !std::isfinite(Root.Literal.Z) || !std::isfinite(Root.Literal.W)
+					|| (Root.bExpression && (Root.ExpressionIndex >= IR.Nodes.size() || IR.Nodes[Root.ExpressionIndex].ResultType != Root.Type)))
+					return std::unexpected("Material IR attribute root is invalid.");
+				AppendIRRoot(Size, Root);
 			}
 		}
 
-		if (OutBytes.size() > MaterialProgramMaxCanonicalBytes)
-		{
-			OutBytes.clear();
+		if (Size.Bytes > MaterialProgramMaxCanonicalBytes)
 			return std::unexpected("Material IR canonical bytes exceed the supported byte bound.");
+		return Size.Bytes;
+	}
+
+	auto MIR::EncodeCanonical(const MIR::FModule& IR, FByteBuffer& OutBytes) -> std::expected<void, std::string>
+	{
+		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::EncodeCanonicalIR);
+		OutBytes.clear();
+		const auto Size = MaterialBuildPrivate::ValidateCanonicalIR(IR);
+		if (!Size) return std::unexpected(Size.error());
+
+		OutBytes.reserve(*Size);
+		AppendIRHeader(OutBytes, IR);
+		for (const auto& Node : IR.Nodes) AppendIRNode(OutBytes, Node);
+		AppendIRDomain(OutBytes, IR);
+		for (const auto* Group : {&IR.AttributeRoots, &IR.CustomOutputRoots})
+		{
+			auto Roots = *Group;
+			std::ranges::sort(Roots, {}, &MIR::FModule::FAttributeRoot::AttributeID);
+			AppendLittleEndian(OutBytes, uint32(Roots.size()));
+			for (const auto& Root : Roots) AppendIRRoot(OutBytes, Root);
 		}
+		check(OutBytes.size() == *Size);
 		return {};
+	}
+
+	static auto ResolveMaterialGraphRoots(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
+		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void
+	{
+		Selection.Names = SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, Domain, &Environment);
+		for (const auto& Family : GetMaterialCustomOutputs())
+			if (Family.ShadingModel == Properties.ShadingModel)
+				Selection.GraphRoots.RequiredCustomOutputs.push_back(Family);
+		for (const auto& Name : Selection.Names)
+		{
+			auto& Roots = Selection.Entries[Name].Roots;
+			Roots = ResolveMaterialEntryRoots(*FindMaterialShaderEntry(Name), Properties);
+			Selection.GraphRoots.Attributes.insert(Roots.Attributes.begin(), Roots.Attributes.end());
+		}
 	}
 
 	// Both the pre-translation request and final map depend on the effective registered permutations.
@@ -825,15 +924,14 @@ namespace Durin
 	{
 		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResolveShaders);
-		auto& Selected = Selection.Names;
+		ResolveMaterialGraphRoots(Selection, StaticProperties, Environment, Domain);
 		auto& Bytes = Selection.Contract;
-		Selected = SelectMaterialShaderEntries(StaticProperties, Environment.bIncludeEditorPasses, Domain, &Environment);
-		AppendLittleEndian(Bytes, static_cast<uint32>(Selected.size()));
-		for (const auto& Name : Selected)
+		AppendLittleEndian(Bytes, static_cast<uint32>(Selection.Names.size()));
+		for (const auto& Name : Selection.Names)
 		{
 			const auto& D = *FindMaterialShaderEntry(Name);
 			AppendString(Bytes, D.ShaderType); AppendString(Bytes, D.Name); AppendString(Bytes, D.PassSource);
-			auto& Entry = Selection.Entries[Name];
+			auto& Entry = Selection.Entries.at(Name);
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
 			const auto Parameters = BuildMaterialParameterSchema(Name, {}, {});
 			const auto Schema = Parameters ? Parameters->Identity : FXxHash128{};

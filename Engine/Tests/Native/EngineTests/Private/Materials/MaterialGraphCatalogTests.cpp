@@ -277,7 +277,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
 		SurfaceId);
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
-	const auto Normalized = Normalize(*Material);
+	const auto Normalized = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(Normalized);
 	EXPECT_FALSE(Normalized.IR.bAggregateAttributes);
 	// Both authoring modes normalize to final per-property output roots.

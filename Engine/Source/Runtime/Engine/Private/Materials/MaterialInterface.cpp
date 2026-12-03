@@ -288,7 +288,7 @@ namespace Durin
 			? EMaterialProgramStatisticsState::Current
 			: EMaterialProgramStatisticsState::LastKnownGood;
 		Result.ProgramIdentity = Program->ShaderMapId;
-		Result.NormalizedIRNodeCount = Program->GetDebugData().IR.Nodes.size();
+		if (Program->TranslationData) Result.NormalizedIRNodeCount = Program->TranslationData->IR.Nodes.size();
 		Result.ActiveParameterCount = Program->GetUniformExpressionSet().ActiveParameters.size();
 		Result.UniformPayloadBytes = Program->GetUniformExpressionSet().Layout.UniformPayloadSize;
 		Result.TextureCount = std::ranges::count_if(Program->GetUniformExpressionSet().Layout.Fields,
@@ -297,7 +297,6 @@ namespace Durin
 					&& (Field.Type == EMaterialRenderValueType::Texture2D || Field.Type == EMaterialRenderValueType::TextureCube);
 			});
 		Result.SamplerCount = Result.TextureCount;
-		Result.GeneratedSourceBytes = Program->GetDebugData().GeneratedSource.size();
 		Result.CompiledShaderCount = Program->CompiledShaders.size();
 		Result.DependencyCount = Program->Dependencies.size();
 		Result.CompileTime = Program->CompileTime;
@@ -427,14 +426,14 @@ namespace Durin
 		const auto Resource = shared_from_this();
 		std::shared_ptr<const FMaterialCachedCompilerInput> Snapshot;
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->DebugData && IsMaterialCompilationAcceptingRequests())
+		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->HasAuthoredTranslation() && IsMaterialCompilationAcceptingRequests())
 		{
 			Private::FMaterialCompilationLifecycle::ResetRequest(Owner, Resource);
 			Material = FWeakObjectPtr(&Owner);
 			bRequested = false;
 			CacheInfo = {.bRetainedHit = true};
 			Snapshot = FindCapturedMaterialInput(Owner, Id);
-			AcceptedInputIdentity = Resident->DebugData->InputIdentity;
+			AcceptedInputIdentity = Resident->TranslationData->InputIdentity;
 			AcceptedGraphInput = Snapshot && Snapshot->InputIdentity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
 			CachedCompilerInput = Snapshot;
 			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
