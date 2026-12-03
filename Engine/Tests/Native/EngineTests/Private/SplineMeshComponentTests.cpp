@@ -1015,8 +1015,7 @@ TEST(FSplineMeshComponentTests, LevelPackageRoundTripsAuthoredFieldsAndRebuildsD
 
 	DObject* LoadedObject = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedObject = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -1142,8 +1141,7 @@ TEST(FSplineMeshActorTests, RebuildsIndexedSegmentsFromSplineMutations)
 	EXPECT_TRUE(UnloadPackage(Path));
 	DObject* LoadedObject = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedObject = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

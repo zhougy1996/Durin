@@ -155,8 +155,7 @@ TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotDefinitionsRoundTripWithDef
 
 	Durin::DStaticMesh* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -354,8 +353,7 @@ TEST(FStaticMeshMaterialTests, FixedRowAssignmentRoundTripsByIndex)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MeshPath));
 	Component = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DStaticMeshComponent>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ComponentPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DStaticMeshComponent>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ComponentPath), Durin::EObjectLoadFlags::NoWarn);
 		Component = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -464,8 +462,7 @@ namespace
 
 		TComponent* Loaded = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<TComponent>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ComponentPath), nullptr, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<TComponent>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ComponentPath), Durin::EObjectLoadFlags::NoWarn);
 			Loaded = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}

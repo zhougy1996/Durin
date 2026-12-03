@@ -238,8 +238,7 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesSixFaceAsset)
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Durin::DTextureCube* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -261,9 +260,8 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesSixFaceAsset)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCubeTests/RenamedCube", RenamedPath));
 	ASSERT_TRUE(RenameAssetForTest(AssetPath, RenamedPath));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
 		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-			RenamedPath, RenamedPath.GetPackageName()), nullptr, &LoadedValueError);
+			RenamedPath, RenamedPath.GetPackageName()), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -515,8 +513,7 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesPanoramaAsset)
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Durin::DTextureCube* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -533,9 +530,8 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesPanoramaAsset)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCubeTests/RenamedPanorama", RenamedPath));
 	ASSERT_TRUE(RenameAssetForTest(AssetPath, RenamedPath));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
 		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-			RenamedPath, RenamedPath.GetPackageName()), nullptr, &LoadedValueError);
+			RenamedPath, RenamedPath.GetPackageName()), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -580,9 +576,8 @@ TEST(FTextureCubeTests, HDRPanoramaPreservesRadianceAcrossRebuildAndReload)
 	ASSERT_TRUE(Durin::UnloadPackage(Path));
 	Durin::DTextureCube* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
 		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-		Path, Path.GetPackageName()), nullptr, &LoadedValueError);
+		Path, Path.GetPackageName()), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -800,8 +795,7 @@ TEST(FTextureCubeTests, ReimportsPanoramaAtomicallyAndPreservesValidDataOnFailur
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Durin::DTextureCube* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DTextureCube>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

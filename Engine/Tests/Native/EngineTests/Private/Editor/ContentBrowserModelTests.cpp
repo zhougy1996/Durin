@@ -1556,8 +1556,7 @@ TEST_F(FContentBrowserModelTests, DuplicatesAssetGraphWithFirstAvailableCopyName
 			.lexically_normal().generic_string());
 	DMaterial* Duplicate = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(DuplicatePath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(DuplicatePath), Durin::EObjectLoadFlags::NoWarn);
 		Duplicate = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -1575,8 +1574,7 @@ TEST_F(FContentBrowserModelTests, DuplicatesAssetGraphWithFirstAvailableCopyName
 		Testing::MakePackageLeafTopLevelAssetPathForTests(PastedPath).ToString());
 	DMaterial* Pasted = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PastedPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PastedPath), Durin::EObjectLoadFlags::NoWarn);
 		Pasted = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -3708,7 +3706,6 @@ TEST_F(FContentBrowserModelTests, MixedContentCopyDuplicatesAssetAndPreservesSou
 
 TEST_F(FContentBrowserModelTests, PasteKeepsDirtyCopyAndExplicitSaveFailureAllowsRetry)
 {
-	std::optional<Durin::UnifiedError::FError> LoadedCopyError;
 	FPackagePath Source;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/PasteSaveFailure", Source));
 	DMaterial* Material = nullptr;
@@ -3725,7 +3722,7 @@ TEST_F(FContentBrowserModelTests, PasteKeepsDirtyCopyAndExplicitSaveFailureAllow
 	EXPECT_TRUE(OperationWarning.empty());
 	FSoftObjectPath CopyPath;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate(TestVirtualPath(ResultItem), CopyPath));
-	auto LoadedCopy = LoadObject<DMaterial>(CopyPath, nullptr, &LoadedCopyError);
+	auto LoadedCopy = LoadObject<DMaterial>(CopyPath, Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(LoadedCopy);
 	auto* Copy = LoadedCopy;
 	ASSERT_NE(Copy, nullptr);

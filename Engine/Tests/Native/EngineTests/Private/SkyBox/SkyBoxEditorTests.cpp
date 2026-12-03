@@ -109,8 +109,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 
 	Durin::DLevel* LoadedLevel = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), Durin::EObjectLoadFlags::NoWarn);
 		LoadedLevel = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -235,8 +234,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 
 	Durin::DLevel* LoadedLevel = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LevelPath), Durin::EObjectLoadFlags::NoWarn);
 		LoadedLevel = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

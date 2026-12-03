@@ -332,8 +332,7 @@ TEST(FPrimitiveComponentCollisionEditingTests, LevelPackageAndDuplicatePreserveC
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DLevel* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

@@ -1945,9 +1945,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 
 TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkData)
 {
-	std::optional<Durin::UnifiedError::FError> CorruptLoadError;
 	std::optional<Durin::UnifiedError::FError> LoadedError;
-	std::optional<Durin::UnifiedError::FError> MissingLoadError;
 	std::optional<Durin::UnifiedError::FError> WarmLoadedError;
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
@@ -2035,7 +2033,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		EditorBulkDataFiles.front().generic_string() + ".held";
 	std::filesystem::rename(EditorBulkDataFiles.front(), HeldCompanion);
 	const auto MissingLoad =
-		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &MissingLoadError);
+		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Texture = MissingLoad;
 	EXPECT_FALSE(MissingLoad);
 	EXPECT_EQ(Texture, nullptr);
@@ -2050,7 +2048,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		std::as_bytes(std::span(CorruptCompanion)),
 		EditorBulkDataFiles.front().generic_string()));
 	const auto CorruptLoad =
-		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &CorruptLoadError);
+		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Texture = CorruptLoad;
 	EXPECT_FALSE(CorruptLoad);
 	EXPECT_EQ(Texture, nullptr);
@@ -2207,8 +2205,6 @@ TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
 TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBulk)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
-	std::optional<Durin::UnifiedError::FError> MissingError;
-	std::optional<Durin::UnifiedError::FError> RejectedError;
 	std::optional<Durin::UnifiedError::FError> WarmLoadedError;
 	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
@@ -2322,7 +2318,7 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 		CorruptBytes, Companions.front()));
 	LoadedTexture = nullptr;
 	const auto Rejected =
-		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &RejectedError);
+		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		LoadedTexture = Rejected;
 	EXPECT_FALSE(Rejected);
 	EXPECT_EQ(LoadedTexture, nullptr);
@@ -2336,7 +2332,7 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	ASSERT_TRUE(std::filesystem::remove(Companions.front()));
 	LoadedTexture = nullptr;
 	const auto Missing =
-		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &MissingError);
+		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		LoadedTexture = Missing;
 	EXPECT_FALSE(Missing);
 	EXPECT_EQ(LoadedTexture, nullptr);
@@ -2593,8 +2589,7 @@ TEST(FTexture2DTests, MaximumResolutionSelectsMipAlignedBaseLevel)
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Durin::DTexture2D* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 		ASSERT_TRUE(Loaded->FinishCachePlatformData());
@@ -2863,8 +2858,7 @@ TEST(FTexture2DTests, PreservesLinearBuildSettingAndRebuildsColorSpace)
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Durin::DTexture2D* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 		ASSERT_TRUE(Loaded->FinishCachePlatformData());

@@ -80,7 +80,10 @@ namespace
 		auto Body = CaptureFunctionExpressions(Caller);
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
 		const auto& Output = Callee.GetFunctionSignature().Outputs[0];
-		Call->Id = Id; Call->Function = &Callee; Call->FunctionOutputs = {{Output.Id, Output.Type}};
+		Call->Id = Id;
+		Call->Function = &Callee;
+		// Initialize the port bindings even when constructing a deliberately cyclic fixture.
+		Call->UpdateFromFunctionResource(false);
 		for (const auto& Expression : Body)
 			if (auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Expression.Get()))
 				Terminal->Source = {Call.Get(), 0, Output.Id};
@@ -141,8 +144,7 @@ namespace
 			ASSERT_TRUE(Durin::UnloadPackage(Path));
 			Texture = nullptr;
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = Durin::LoadObject<T>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+				auto LoadedValue = Durin::LoadObject<T>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 				Texture = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
@@ -173,8 +175,7 @@ namespace
 			ASSERT_TRUE(Durin::UnloadPackage(Path));
 			Texture = nullptr;
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = Durin::LoadObject<T>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+				auto LoadedValue = Durin::LoadObject<T>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 				Texture = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
@@ -362,7 +363,8 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	{
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
-		Call->Id = RootCall; Call->Function = Wrapper.Get(); Call->FunctionOutputs = {{Output.Id, Output.Type}};
+		Call->Id = RootCall;
+		ASSERT_TRUE(Call->SetMaterialFunction(Wrapper.Get()));
 		const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
 		FMaterialRootInputs Outputs;
 		Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
@@ -370,9 +372,12 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	}
 	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialCompileDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialCompileDiagnostics()[0].Message);
 	const auto SavedIdentity = Material->GetGameThreadShaderMap()->ShaderMapId;
+	const auto SavedFunctionState = Function->GetStateId();
+	const auto SavedWrapperState = Wrapper->GetStateId();
 	auto Signature = Function->GetFunctionSignature();
 	Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.15f;
 	ASSERT_TRUE(PublishFunctionExpressions(*Function, CaptureFunctionExpressions(*Function), Signature));
+	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	ASSERT_TRUE(Material->CompileEdits());
 	const auto Accepted = Material->GetGameThreadShaderMap();
 	ASSERT_NE(Accepted->ShaderMapId, SavedIdentity);
@@ -388,6 +393,8 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	Function = Cast<DMaterialFunction>(FindResidentPackage(Path)->FindTopLevelAsset(Name));
 	ASSERT_NE(Function, nullptr);
 	EXPECT_NE(FObjectKey(Function), OldHandle);
+	EXPECT_EQ(Function->GetStateId(), SavedFunctionState);
+	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	EXPECT_TRUE(std::ranges::any_of(Wrapper->GetExpressionCollection().Expressions, [&](const auto& Expression) {
 		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
@@ -646,7 +653,6 @@ TEST_F(FAssetPackageReloadTests, SecondPackagePreparationFailurePreservesTheWhol
 
 TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatchesPreserveTheCursor)
 {
-	std::optional<Durin::UnifiedError::FError> ReloadedError;
 	using namespace Durin;
 	std::array<FPackagePath, 2> Paths;
 	std::array<DTexture2D*, 2> Textures{};
@@ -765,7 +771,7 @@ TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatch
 	EXPECT_FALSE(Transactions->CanRedo());
 	for (size_t Index = 0; Index < Paths.size(); ++Index)
 	{
-		auto* Reloaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Paths[Index]), nullptr, &ReloadedError);
+		auto* Reloaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Paths[Index]), Durin::EObjectLoadFlags::NoWarn);
 		ASSERT_TRUE(Reloaded);
 		EXPECT_EQ(Reloaded->IsSRGB(), SavedSRGB[Index]);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Reloaded);
@@ -918,8 +924,7 @@ TEST_F(FAssetPackageReloadTests, SkyLightUndoRedoAndPackageReopenPreserveSourceA
     ASSERT_TRUE(UnloadPackage(Path));
     ASkyLightActor* Reopened=nullptr;
     {
-        std::optional<Durin::UnifiedError::FError> LoadedValueError;
-        auto LoadedValue = LoadObject<ASkyLightActor>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+        auto LoadedValue = LoadObject<ASkyLightActor>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
         Reopened = LoadedValue;
         ASSERT_TRUE(LoadedValue);
     }

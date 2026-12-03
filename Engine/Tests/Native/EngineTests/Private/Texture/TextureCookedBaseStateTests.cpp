@@ -86,7 +86,6 @@ namespace
 
 TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentities)
 {
-	std::optional<Durin::UnifiedError::FError> AsyncReloadError;
 	std::optional<Durin::UnifiedError::FError> Texture2DLoadError;
 	std::optional<Durin::UnifiedError::FError> TextureCubeLoadError;
 	std::optional<Durin::UnifiedError::FError> VolumeLoadError;
@@ -194,7 +193,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_FALSE(Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting);
 	// Background work can also finish without installing a deferred executor.
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-	const auto AsyncReload = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), nullptr, &AsyncReloadError);
+	const auto AsyncReload = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(AsyncReload);
 	EXPECT_FALSE(AsyncReload->HasPlatformData());
 	EXPECT_FALSE(AsyncReload->IsAsyncCacheComplete());

@@ -417,7 +417,6 @@ TEST_F(FMaterialParameterCollectionTests,
 TEST(FMaterialParameterCollectionPersistenceTests,
 	AssetRoundTripPreservesIdentitySchemaDefaultsAndCanonicalLayout)
 {
-	std::optional<Durin::UnifiedError::FError> LoadedResultError;
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	InitializeDObjectSystem();
@@ -483,7 +482,7 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	MarkObjectHierarchyAsGarbage(AuthoringMaterial);
 	ASSERT_TRUE(UnloadPackage(Path));
 
-	const auto LoadedResult = LoadObject<DMaterialParameterCollection>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedResultError);
+	const auto LoadedResult = LoadObject<DMaterialParameterCollection>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(LoadedResult);
 	auto* Loaded = LoadedResult;
 	EXPECT_EQ(Loaded->GetCollectionId(), CollectionId);

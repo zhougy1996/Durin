@@ -268,8 +268,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	ASSERT_TRUE(MaterialPath.IsValid());
 	Durin::DMaterial* LiveMaterial = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), Durin::EObjectLoadFlags::NoWarn);
 		LiveMaterial = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -747,8 +746,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		ASSERT_TRUE(PbrMeshPath.IsValid());
 		Durin::DStaticMesh* PbrMesh = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PbrMeshPath), nullptr, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PbrMeshPath), Durin::EObjectLoadFlags::NoWarn);
 			PbrMesh = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}

@@ -488,8 +488,7 @@ TEST(FMaterialGraphPersistenceTests, TextureCoordinatesRetainChannelLinkAndDefau
 	ASSERT_TRUE(UnloadPackage(Path));
 	Material = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedError;
-		const auto Loaded = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
+		const auto Loaded = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		ASSERT_TRUE(Loaded);
 		Material = Loaded;
 	}
@@ -538,8 +537,7 @@ TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirI
 	ASSERT_TRUE(UnloadPackage(Path));
 	Material = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Material = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

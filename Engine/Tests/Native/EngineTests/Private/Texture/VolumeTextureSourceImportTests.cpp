@@ -437,14 +437,12 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 	DVolumeTexture* ReloadedBase = nullptr;
 	DVolumeTexture* ReloadedDetail = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(BaseAssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(BaseAssetPath), Durin::EObjectLoadFlags::NoWarn);
 		ReloadedBase = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(DetailAssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(DetailAssetPath), Durin::EObjectLoadFlags::NoWarn);
 		ReloadedDetail = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -566,8 +564,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(CompanionBytes, SourceStoragePath));
 	DVolumeTexture* CorruptLoad = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		CorruptLoad = LoadedValue;
 		EXPECT_FALSE(LoadedValue);
 	}

@@ -441,9 +441,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 		ASSERT_TRUE(Durin::UnloadPackage(CookedPath));
 		CookedMesh = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
 			auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakeTopLevelAssetObjectPathForTests(
-			CookedPath, AuthoredPath.GetPackageName()), nullptr, &LoadedValueError);
+			CookedPath, AuthoredPath.GetPackageName()), Durin::EObjectLoadFlags::NoWarn);
 			CookedMesh = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}

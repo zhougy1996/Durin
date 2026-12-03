@@ -292,14 +292,12 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Weather = nullptr;
 	Volume = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(WeatherPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(WeatherPath), Durin::EObjectLoadFlags::NoWarn);
 		Weather = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DVolumeTexture>(Testing::MakePackageLeafAssetObjectPathForTests(VolumePath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DVolumeTexture>(Testing::MakePackageLeafAssetObjectPathForTests(VolumePath), Durin::EObjectLoadFlags::NoWarn);
 		Volume = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

@@ -100,8 +100,7 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 	ASSERT_TRUE(UnloadPackage(MaterialPath));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), Durin::EObjectLoadFlags::NoWarn);
 		Material = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

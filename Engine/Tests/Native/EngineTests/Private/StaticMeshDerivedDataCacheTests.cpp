@@ -335,7 +335,6 @@ TEST(FStaticMeshLODTests, BuildAndCacheKeepSharedCoordinatesAndMaterialsAcrossLO
 
 TEST(FStaticMeshLODTests, FileImportReimportsAllSourcesAndFailedLODLeavesAcceptedAssetUnchanged)
 {
-	std::optional<Durin::UnifiedError::FError> ReloadedError;
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	auto Fixture = ImportCacheFixture("StaticMeshAuthoredLODImport", true);
@@ -364,7 +363,7 @@ TEST(FStaticMeshLODTests, FileImportReimportsAllSourcesAndFailedLODLeavesAccepte
 	EXPECT_EQ(Fixture.Mesh->GetRenderData(), AcceptedRender);
 	ASSERT_TRUE(SavePackage(Fixture.Mesh->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
-	const auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), nullptr, &ReloadedError);
+	const auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(Reloaded);
 	Fixture.Mesh = Reloaded;
 	FinishMeshBuildForTests(*Fixture.Mesh);
@@ -563,8 +562,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdWarmAndSourceUnavailableLoadsFollowEd
 	ASSERT_TRUE(std::filesystem::remove(ObjectPath));
 
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Fixture.Mesh = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -580,8 +578,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdWarmAndSourceUnavailableLoadsFollowEd
 
 	ASSERT_TRUE(std::filesystem::remove(Fixture.SourcePath));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Fixture.Mesh = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -610,8 +607,7 @@ TEST(FStaticMeshDerivedDataCacheTests, CorruptionRecoveryIsNonPersistentAndFailu
 	std::filesystem::last_write_time(PackagePath, PackageTimeBeforeRecovery);
 
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Fixture.Mesh = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -760,7 +756,6 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeedsNeitherProxyNorEditorSource)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
-	std::optional<Durin::UnifiedError::FError> ReloadedError;
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	auto Primary = ImportCacheFixture("StaticMeshComplexProxyPrimary", true);
@@ -787,7 +782,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ComplexProxyRoundTripsAndCookedSplineNeed
 			&& Dependency.LogicalName == Proxy.AssetPath.ToString();
 	}));
 	ASSERT_TRUE(UnloadPackage(Primary.AssetPath));
-	const auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Primary.AssetPath), nullptr, &ReloadedError);
+	const auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Primary.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(Reloaded);
 	Primary.Mesh = Reloaded;
 	FinishMeshBuildForTests(*Primary.Mesh);
@@ -1458,8 +1453,7 @@ TEST(FStaticMeshSourceResidencyTests, ExistingAuthoredPackageAndDuplicateRetainC
 	Fixture.Mesh = nullptr;
 	DStaticMesh* Mesh = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<Durin::DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<Durin::DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Mesh = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -2107,8 +2101,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CookProjectsMissingCpuDataWithoutPubli
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 	FStaticMeshWorkerBarrier Barrier;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<Durin::DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<Durin::DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Fixture.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Fixture.Mesh = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

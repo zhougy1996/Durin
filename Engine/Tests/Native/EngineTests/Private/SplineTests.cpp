@@ -760,8 +760,7 @@ TEST(FSplineComponentTests, LevelPackageRoundTripsControlPointsAndLoopKey)
 
 	Durin::DObject* LoadedObject = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedObject = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

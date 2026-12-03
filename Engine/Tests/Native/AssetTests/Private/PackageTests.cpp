@@ -2558,6 +2558,7 @@ TEST_F(FAsyncAssetLoadTests, ObjectLoadsWarnByDefaultAndHonorWarningFlags)
 	const auto Cursor = Logger.ReadRecords(0, 1).NewestAvailableSequence + 1;
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath), nullptr);
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, EObjectLoadFlags::NoWarn), nullptr);
+	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::NoWarn), nullptr);
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath.GetAssetPath(), EObjectLoadFlags::Quiet), nullptr);
 	std::optional<UnifiedError::FError> Error;
 	EXPECT_EQ(LoadObject<DPackage>(ObjectPath, nullptr, &Error), nullptr);
@@ -4050,14 +4051,12 @@ TEST_F(FAsyncAssetLoadTests, HardReferenceCyclePublishesOnlyAfterWholeComponentP
 	const auto BPath = SaveAsset("AsyncCycleB");
 	DPackageAssetForTest *A = nullptr, *B = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(APath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(APath), Durin::EObjectLoadFlags::NoWarn);
 		A = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(BPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(BPath), Durin::EObjectLoadFlags::NoWarn);
 		B = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -4550,8 +4549,7 @@ TEST(FPackageAssetTests, SaveOmitsTransientSubtreesAndTheirHardReferences)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DObject* Loaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Loaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5499,8 +5497,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRel
 	ASSERT_NE(GetPackageResourceManager().FindPackage(BulkPath.ToString()), nullptr);
 	DBulkPackageAssetForTest* Retained = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(BulkPath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(BulkPath), Durin::EObjectLoadFlags::NoWarn);
 		Retained = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5562,8 +5559,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	AssetStructTest::RejectDefaultReference = true;
 	AssetStructTest::DefaultReferenceCallbacks = 0;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		EXPECT_FALSE(LoadedValue);
 	}
@@ -5571,8 +5567,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	EXPECT_EQ(AssetStructTest::DefaultReferenceCallbacks, 1u);
 	AssetStructTest::RejectDefaultReference = false;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5686,8 +5681,7 @@ TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComp
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5697,8 +5691,7 @@ TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComp
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5728,8 +5721,7 @@ TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingD
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	Defaults->Vector = FVector3(7.0, 8.0, 9.0);
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5745,8 +5737,7 @@ TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingD
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	Defaults->Vector = FVector3(1.0, 2.0, 3.0);
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5787,8 +5778,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		WriteTestBytes(File, Encoded.PackageBytes);
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 			Asset = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -5808,8 +5798,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		WriteTestBytes(File, Encoded.PackageBytes);
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 			Asset = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -5944,8 +5933,7 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 		WriteTestBytes(File, Encoded.PackageBytes);
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+			auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 			Asset = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -5969,8 +5957,7 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 	}));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -5985,8 +5972,7 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -6378,8 +6364,7 @@ TEST(FPackageAssetTests, PreparedGraphsRetainSavedLazyBulkWithoutReplacingLiveRe
 	ASSERT_TRUE(SavePackage(Live->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Source.PackagePath));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Source.PackagePath), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Source.PackagePath), Durin::EObjectLoadFlags::NoWarn);
 		Live = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -6931,7 +6916,6 @@ TEST(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 
 TEST(FPackageAssetTests, PackageLoadFailureCleansUpAndAllowsRetry)
 {
-	std::optional<Durin::UnifiedError::FError> LoadedError;
 	using namespace Durin;
 	InitializeAssetTests();
 	FPackagePath Path;
@@ -6957,7 +6941,7 @@ TEST(FPackageAssetTests, PackageLoadFailureCleansUpAndAllowsRetry)
 	EXPECT_EQ(Asset, nullptr);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto Loaded = LoadObject<DAuthoredArchiveAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedError);
+	const auto Loaded = LoadObject<DAuthoredArchiveAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	Asset = Loaded;
 	ASSERT_TRUE(Loaded);
 	EXPECT_FALSE(Rejected);
@@ -7157,8 +7141,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	ASSERT_TRUE(SavePackage(Live->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Live = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -7302,7 +7285,6 @@ TEST(FPackageAssetTests, OrdinarySaveSurvivesUnrelatedRegistryScanFailure)
 
 TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 {
-	std::optional<Durin::UnifiedError::FError> ReloadedError;
 	using namespace Durin;
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
@@ -7323,8 +7305,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -7354,7 +7335,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	EXPECT_TRUE(Retry.GetResult()) << (Retry.GetResult().Error ? Retry.GetResult().Error->ToString() : std::string{});
 	EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 	ASSERT_TRUE(UnloadPackage(Path));
-	const auto Reloaded = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ReloadedError);
+	const auto Reloaded = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(Reloaded);
 	const auto SavedPayload = Reloaded->Payload.GetPayload().GetResult();
 	ASSERT_TRUE(SavedPayload);
@@ -7843,8 +7824,7 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesLoadsAndRollsBackExternalClosure)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LivePath));
 	DPackageAssetForTest* Reloaded = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LivePath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(LivePath), Durin::EObjectLoadFlags::NoWarn);
 		Reloaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -7907,8 +7887,7 @@ TEST(FPackageAssetTests, InlineSaveKeepsObsoleteCompanionRemovalAfterProjectionF
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 		DBulkPackageAssetForTest* Reloaded = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+			auto LoadedValue = LoadObject<DBulkPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 			Reloaded = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -7946,8 +7925,7 @@ TEST(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 
 	DObject* LoadedObject = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DObject>(MakeFormerMainObjectPath(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DObject>(MakeFormerMainObjectPath(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedObject = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -8013,8 +7991,7 @@ TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 	EXPECT_TRUE(Redirector->TopLevelAssets.front().IsRedirector());
 	DPackageAssetForTest* Resolved = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(SourcePath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(SourcePath), Durin::EObjectLoadFlags::NoWarn);
 		Resolved = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -8120,8 +8097,7 @@ TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 	EXPECT_TRUE(Alias->TopLevelAssets.front().IsRedirector());
 	DSoftPackageAssetForTest* ReloadedOwner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), Durin::EObjectLoadFlags::NoWarn);
 		ReloadedOwner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -8529,8 +8505,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 			EXPECT_EQ(ProbeCalls, 1u);
 			EXPECT_EQ(Rollbacks, Phase * 4 + Operation + 1);
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, nullptr, &LoadedValueError);
+				auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, Durin::EObjectLoadFlags::NoWarn);
 				Target = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
@@ -9809,8 +9784,7 @@ TEST(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAssets)
 	const Durin::FSoftObjectPath SecondaryObjectPath(SecondaryAssetPath);
 	DPackageAssetForTest* LoadedSecondary = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(SecondaryObjectPath, nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(SecondaryObjectPath, Durin::EObjectLoadFlags::NoWarn);
 		LoadedSecondary = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -9873,8 +9847,7 @@ TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DImportMetadataOwnerForTest* LoadedOwner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DImportMetadataOwnerForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DImportMetadataOwnerForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		LoadedOwner = LoadedValue;
 		LoadedOwnerRoot = LoadedOwner;
 		ASSERT_TRUE(LoadedValue);
@@ -9929,7 +9902,6 @@ TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 
 TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePostLoad)
 {
-	std::optional<Durin::UnifiedError::FError> ResultError;
 	using namespace Durin;
 	InitializeAssetTests();
 	FPackagePath Path;
@@ -9951,8 +9923,7 @@ TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePos
 	DImportMetadataOwnerForTest::GraphPostLoadCount = 0;
 	Owner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Owner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -9977,7 +9948,7 @@ TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePos
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DImportMetadataOwnerForTest::GraphPostLoadCount = 0;
 	Owner = nullptr;
-	const auto Result = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError);
+	const auto Result = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	Owner = Result;
 	EXPECT_FALSE(Result);
 	EXPECT_FALSE(Result);
@@ -10143,8 +10114,7 @@ TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescend
 	LoadedOwnerRoot.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
+		auto LoadedValue = LoadObject<DImportMetadataOwnerForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Owner = LoadedValue;
 		LoadedOwnerRoot = Owner;
 		ASSERT_TRUE(LoadedValue);
@@ -10271,7 +10241,6 @@ TEST(FPackageAssetTests, CoreRegisteredPackageIsResidentWithoutAssetLayerAdoptio
 
 TEST(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 {
-	std::optional<Durin::UnifiedError::FError> DraftLoadResultError;
 	InitializeAssetTests();
 	Durin::FPackagePath Path, AliasPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/SoftObjectTarget", Path));
@@ -10288,7 +10257,7 @@ TEST(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 	EXPECT_TRUE(Created->GetPackage()->IsNewlyCreated());
 	DPackageAssetForTest* DraftLoad = nullptr;
 	const auto DraftLoadResult =
-		Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &DraftLoadResultError);
+		Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		DraftLoad = DraftLoadResult;
 	EXPECT_TRUE(DraftLoadResult);
 	EXPECT_EQ(DraftLoad, Created);
@@ -10382,8 +10351,7 @@ TEST(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	Owner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), Durin::EObjectLoadFlags::NoWarn);
 		Owner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -10434,8 +10402,7 @@ TEST(FPackageAssetTests, ResidentUnloadRequiresExplicitUnsavedDiscard)
 
 	Published = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PublishedPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(PublishedPath), Durin::EObjectLoadFlags::NoWarn);
 		Published = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -10623,8 +10590,7 @@ TEST(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetL
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 	DSoftPackageAssetForTest* LoadedOwner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), Durin::EObjectLoadFlags::NoWarn);
 		LoadedOwner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -10761,8 +10727,7 @@ TEST(FPackageAssetTests, SoftInspectionRejectsMalformedPayloadsAndPreservesUnkno
 		}
 	ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(OmittedPath));
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OmittedPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OmittedPath), Durin::EObjectLoadFlags::NoWarn);
 		Omitted = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -11130,8 +11095,7 @@ TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath), (std::vector<Durin::FPackagePath>{NewPath}));
 	DSoftPackageAssetForTest* ReloadedOwner = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(UnloadedOwnerPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(UnloadedOwnerPath), Durin::EObjectLoadFlags::NoWarn);
 		ReloadedOwner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -12339,7 +12303,6 @@ TEST(FPackageAssetTests, RuntimeStrongReferencePreventsUnloadAndRestoresResidenc
 
 TEST(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
 {
-	std::optional<Durin::UnifiedError::FError> ResultError;
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/Corrupt", Path));
@@ -12351,7 +12314,7 @@ TEST(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
 	const std::filesystem::path File = Durin::Testing::GetTestWorkDirectory() / "Assets" / "Corrupt.dasset";
 	std::filesystem::resize_file(File, 12);
 	Durin::DObject* Loaded = nullptr;
-	const auto Result = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ResultError);
+	const auto Result = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 	Loaded = Result;
 	EXPECT_FALSE(Result);
 	EXPECT_FALSE(Result);
@@ -12980,8 +12943,7 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	Durin::DObject* Reloaded = nullptr;
 	const uint64 RevisionBeforeLoad = Durin::GetAssetCatalogRevision();
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(FirstPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(FirstPath), Durin::EObjectLoadFlags::NoWarn);
 		Reloaded = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -13028,8 +12990,7 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	Durin::FPaths::SetDerivedDataCacheDirForTests(BlockedCacheRoot.generic_string());
 	ImportedAsset = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ImportedPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ImportedPath), Durin::EObjectLoadFlags::NoWarn);
 		ImportedAsset = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
@@ -13112,8 +13073,7 @@ TEST(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationWit
 	const std::filesystem::path OwnerFile = OwnerData->PhysicalPath;
 	const auto PreservedTime = std::filesystem::last_write_time(OwnerFile);
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), Durin::EObjectLoadFlags::NoWarn);
 		Owner = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

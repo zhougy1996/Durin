@@ -336,8 +336,7 @@ TEST(FMaterialThumbnailRendererTests,
 		Durin::FThumbnailVisualContract::SphereAssetPath, SpherePath));
 	Durin::DObject* SphereObject = nullptr;
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<Durin::DObject>(SpherePath, nullptr, &LoadedValueError);
+		auto LoadedValue = Durin::LoadObject<Durin::DObject>(SpherePath, Durin::EObjectLoadFlags::NoWarn);
 		SphereObject = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}

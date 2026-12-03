@@ -904,8 +904,7 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 	{
 		Durin::DObject* Object = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 			Object = LoadedValue;
 			EXPECT_TRUE(LoadedValue);
 		}
@@ -950,8 +949,7 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 	{
 		Durin::DObject* Object = nullptr;
 		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedValueError);
+			auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 			Object = LoadedValue;
 			ASSERT_TRUE(LoadedValue);
 		}
@@ -1058,8 +1056,7 @@ TEST(FSceneImportTests, FbxSceneImportRejectsImplicitUpdates)
 	EXPECT_TRUE(Repeated.ImportedPackages.empty());
 	for (const auto& Output : Imported.Outputs)
 	{
-		std::optional<Durin::UnifiedError::FError> LoadedError;
-		auto Loaded = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedError);
+		auto Loaded = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		ASSERT_TRUE(Loaded);
 		EXPECT_TRUE(IsOneTimeModelImportedAsset(*Loaded));
 		EXPECT_FALSE(FReimportManager::GetCapabilities(*Loaded).bCanReimport);
@@ -1072,7 +1069,6 @@ TEST(FSceneImportTests, LegacyStandaloneModelReceiptsRemainReadableWithoutReimpo
 	using namespace Durin::AssetForge::Builtins;
 	for (const bool bFbx : {false, true})
 	{
-		std::optional<Durin::UnifiedError::FError> ReloadedError;
 		const auto Fixture = InitializeFixture(bFbx ? "LegacyFbx" : "LegacyGltf", bFbx
 				? "StaticModelMaterials/PhongMaterial.fbx" : "StaticModelMaterials/RenderedOpaqueDataUri.gltf");
 		const auto Imported = ImportStaticMeshForTest(Fixture.Source, bFbx ? "/SceneImportTests/LegacyFbxGeometry" : "/SceneImportTests/LegacyGltfGeometry");
@@ -1090,7 +1086,7 @@ TEST(FSceneImportTests, LegacyStandaloneModelReceiptsRemainReadableWithoutReimpo
 		ASSERT_TRUE(UnloadPackage(Path));
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		ASSERT_TRUE(std::filesystem::remove(Fixture.Source));
-		auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &ReloadedError);
+		auto Reloaded = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		ASSERT_TRUE(Reloaded);
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Reloaded);
 		EXPECT_NE(Reloaded->GetRenderData(), nullptr);
@@ -1197,8 +1193,7 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 	for (const auto& Output : Imported.Outputs)
 		if (Output.Role == "Material")
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedValueError);
+				auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 				Instance = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
@@ -1319,8 +1314,7 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 	for (const auto& Output : First.Outputs)
 		if (Output.Role == "Material")
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedValueError);
+				auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 				Instance = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
@@ -1344,8 +1338,7 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 		{
 			DMaterialInstance* Reused = nullptr;
 			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), nullptr, &LoadedValueError);
+				auto LoadedValue = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath), Durin::EObjectLoadFlags::NoWarn);
 				Reused = LoadedValue;
 				ASSERT_TRUE(LoadedValue);
 			}
