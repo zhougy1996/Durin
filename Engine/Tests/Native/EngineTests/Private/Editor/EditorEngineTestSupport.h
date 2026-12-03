@@ -62,6 +62,7 @@ namespace Durin
 		static auto SetStartupState(DEditorEngine& Editor, EHostStartupState State, std::string Error = {}) -> void
 		{ Editor.StartupState = State; Editor.StartupError = std::move(Error); }
 		static auto InitializeProjectWorkspace(DEditorEngine& Editor) -> bool { return Editor.InitializeProjectWorkspace(); }
+		static auto LoadDefaultMapAtStartup(DEditorEngine& Editor) -> void { Editor.LoadDefaultMapAtStartup(); }
 		static auto InitializeWorkspaces(DEditorEngine& Editor) -> bool { return Editor.InitializeWorkspaces(); }
 
 		static auto BindMainFrameModule(DEditorEngine& Editor, IMainFrameModule* Module) -> IMainFrameModule*

@@ -109,7 +109,6 @@ namespace Durin::LevelEditor
 		auto ResetViewportPreferences() -> bool;
 		auto LoadProjectSettings() -> bool;
 		auto SaveProjectSettings() -> bool;
-		auto ApplyFixedUpDefaultLevelPath(const FPackagePath& Path) -> void;
 		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto SetError(std::string Message) -> void;
 		auto StartPlay(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void;
@@ -136,8 +135,8 @@ namespace Durin::LevelEditor
 		bool bWasActive = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;
 		FEditorSettingsPageRegistration ProjectSettingsPage;
-		TSoftObjectPtr<DWorld> DefaultLevel;
-		TSoftObjectPtr<DWorld> PendingDefaultLevel;
+		TSoftObjectPtr<DWorld> StartupLevel;
+		TSoftObjectPtr<DWorld> PendingStartupLevel;
 		std::string EditorError;
 		bool bReleased = false;
 	};

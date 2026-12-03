@@ -144,15 +144,12 @@ TEST(FProjectDefaultLevelReferenceStoreTests, FixUpRewritesYamlAndPreservesOther
 {
 	FDefaultLevelScenario Scenario = BuildScenario("Rewrite");
 	auto MountFixture = ConfigureAssets(Scenario);
-	Durin::FPackagePath NotifiedPath;
 	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
-		[&](const Durin::FPackagePath& Path) { NotifiedPath = Path; },
 		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
 	ASSERT_TRUE(Durin::FixupPackageFilesForTesting(
 		std::span{&Scenario.OldPath, 1},
 		Durin::EPackageAliasFixupTestMode::RewriteAndDelete).Result);
-	EXPECT_EQ(NotifiedPath, Scenario.NewPath);
 	EXPECT_EQ(Durin::FindPackageExact(
 		Scenario.OldPath), nullptr);
 	const Durin::FYamlDocument Settings = LoadSettings(Scenario);
@@ -167,9 +164,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, VerificationFailureRetainsPublishe
 {
 	FDefaultLevelScenario Scenario = BuildScenario("Restore");
 	auto MountFixture = ConfigureAssets(Scenario);
-	Durin::FPackagePath NotifiedPath;
 	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
-		[&](const Durin::FPackagePath& Path) { NotifiedPath = Path; },
 		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
 	Durin::SetAssetRedirectorFixupFailurePointForTesting(
@@ -181,7 +176,6 @@ TEST(FProjectDefaultLevelReferenceStoreTests, VerificationFailureRetainsPublishe
 	Durin::SetAssetRedirectorFixupFailurePointForTesting(
 		Durin::EAssetRedirectorFixupFailurePoint::None);
 	EXPECT_TRUE(!Result && Result.error().Is(Durin::AssetWriteErrors::IoError));
-	EXPECT_EQ(NotifiedPath, Scenario.NewPath);
 	const auto Alias = Durin::FindPackageExact(
 		Scenario.OldPath);
 	ASSERT_NE(Alias, nullptr);
@@ -196,7 +190,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, CookContributesCanonicalRootWithou
 	FDefaultLevelScenario Scenario = BuildScenario("CookRoot");
 	auto MountFixture = ConfigureAssets(Scenario);
 	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
-		Durin::LevelEditor::FProjectDefaultLevelReferenceStore::FPathChanged{}, [&] { return &Scenario.Project; });
+		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
 
 	Durin::FAssetReferenceStoreSnapshot Snapshot;
@@ -299,6 +293,10 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionFollowsRedirectsA
 {
 	FDefaultLevelScenario Scenario = BuildScenario("StartupResolution");
 	auto MountFixture = ConfigureAssets(Scenario);
+	{
+		std::ofstream Settings(Scenario.Root / "Configs" / "Project.yaml", std::ios::app);
+		Settings << "Editor:\n  StartupMap: " << Scenario.OldPath.GetView() << '\n';
+	}
 	Durin::FSoftObjectPath Path;
 	std::string Error;
 	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
@@ -320,7 +318,8 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionAcceptsNoLevelAnd
 	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
 	EXPECT_TRUE(Error.empty());
-	for (const auto Text : {"Game: [", "Game:\n  DefaultLevel: not-an-absolute-package\n"})
+	for (const auto Text : {"Editor: [", "Editor: []\n", "Editor:\n  StartupMap: []\n",
+		"Editor:\n  StartupMap: not-an-absolute-package\n"})
 	{
 		std::ofstream Settings(Scenario.Root / "Configs" / "Project.yaml");
 		Settings << Text;
@@ -335,13 +334,16 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionRejectsMissingAnd
 {
 	FDefaultLevelScenario Scenario = BuildScenario("StartupInvalidAssets");
 	auto MountFixture = ConfigureAssets(Scenario);
-	auto Store = Durin::FProjectGameSettingsStore::ForProject(Scenario.Project);
-	ASSERT_TRUE(Store.SaveDefaultLevel("/DefaultLevelTests/Levels/Missing"));
+	const auto WriteStartupMap = [&](std::string_view StartupMap) {
+		std::ofstream Settings(Scenario.Root / "Configs" / "Project.yaml");
+		Settings << "Editor:\n  StartupMap: " << StartupMap << '\n';
+	};
+	WriteStartupMap("/DefaultLevelTests/Levels/Missing");
 	Durin::FSoftObjectPath Path;
 	std::string Error;
 	EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Error.empty());
-	ASSERT_TRUE(Store.SaveDefaultLevel(Scenario.NewPath.ToString()));
+	WriteStartupMap(Scenario.NewPath.GetView());
 	auto* Package = Durin::FindResidentPackage(Scenario.NewPath);
 	ASSERT_NE(Package, nullptr);
 	ASSERT_NE(Durin::NewObject<Durin::DWorld>(Package, "Secondary"), nullptr);
@@ -351,27 +353,33 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionRejectsMissingAnd
 	EXPECT_FALSE(Error.empty());
 }
 
-TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapOverridesTheGameDefault)
+TEST(FProjectDefaultLevelReferenceStoreTests, SavesAndClearsEditorStartupMapIndependentlyOfTheGameDefault)
 {
 	auto Scenario = BuildScenario("EditorStartupMap");
 	auto MountFixture = ConfigureAssets(Scenario);
-	const auto ConfigPath = Scenario.Root / "Configs" / "Project.yaml";
-	const auto GameDefault = "/DefaultLevelTests/Levels/Missing";
-	const auto WriteSettings = [&](std::string_view StartupMap) {
-		std::ofstream Settings(ConfigPath);
-		Settings << "Game:\n  DefaultLevel: " << GameDefault << "\nEditor:\n  StartupMap: '" << StartupMap << "'\n";
-	};
+	{
+		std::ofstream Settings(Scenario.Root / "Configs" / "Project.yaml", std::ios::app);
+		Settings << "Editor:\n  Preserve: Keep\n";
+	}
 	Durin::FSoftObjectPath Path;
 	std::string Error;
-	WriteSettings(Scenario.NewPath.GetView());
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
-	EXPECT_EQ(Path.GetPackagePath(), Scenario.NewPath);
-	Durin::FProjectGameSettings Game;
-	ASSERT_TRUE(Durin::FProjectGameSettingsStore::ForProject(Scenario.Project).Load(Game));
-	EXPECT_EQ(Game.DefaultLevel, GameDefault);
-	WriteSettings("");
 	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
+	const auto Selected = Durin::Testing::MakePackageLeafAssetObjectPathForTests(Scenario.NewPath);
+	ASSERT_TRUE(Durin::EditorStartup::SaveStartupLevel(Scenario.Project, Selected, Error)) << Error;
+	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	EXPECT_EQ(Path, Selected);
+	const auto Saved = LoadSettings(Scenario);
+	const auto Editor = Saved.GetRootView().GetView("Editor");
+	EXPECT_EQ(Editor.GetView("StartupMap").GetString(), Scenario.NewPath.GetView());
+	EXPECT_EQ(Editor.GetView("Preserve").GetString(), "Keep");
+	EXPECT_EQ(Saved.GetRootView().GetView("RootValue").GetInt(), 17);
+	ASSERT_TRUE(Durin::EditorStartup::SaveStartupLevel(Scenario.Project, {}, Error)) << Error;
+	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	EXPECT_FALSE(Path.IsValid());
+	Durin::FProjectGameSettings Game;
+	ASSERT_TRUE(Durin::FProjectGameSettingsStore::ForProject(Scenario.Project).Load(Game));
+	EXPECT_EQ(Game.DefaultLevel, Scenario.OldPath.GetView());
 }
 
 TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapRejectsNonWorldAssetsAndCrossMountRedirects)

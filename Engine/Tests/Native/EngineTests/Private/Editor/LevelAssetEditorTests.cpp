@@ -13,6 +13,8 @@
 #include "Tools/EditorToolSubsystem.h"
 #include "Transactions/Transactor.h"
 #include "Misc/FeedbackContext.h"
+#include "Notifications/Notification.h"
+#include "Project/Project.h"
 #include "ContentBrowserAssetDataSource.h"
 #include "ContentBrowserAssetDataPayload.h"
 
@@ -250,8 +252,15 @@ namespace
 		std::vector<FAssetOpenTarget> Targets;
 		const DAssetDefinition* Definition = nullptr;
 		int Prompts = 0;
+		int ErrorReports = 0;
 		std::string Diagnostic;
-		FFeedbackContext Feedback{{}, [this](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) Diagnostic += Message; }};
+		FFeedbackContext Feedback{{}, [this](ELogLevel Level, std::string_view Message) {
+			if (Level >= ELogLevel::Error)
+			{
+				++ErrorReports;
+				Diagnostic += Message;
+			}
+		}};
 		FScopedFeedbackContext FeedbackScope{Feedback};
 		auto SetUp() -> void override
 		{
@@ -899,6 +908,7 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, FailedLoadReplacesEvenASurvivingWorld)
 	{
+		const auto PreviousErrorReports = ErrorReports;
 		bool Failed = false;
 		const auto Handle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType Type) {
 			if (Type == EMapChangeType::TearDownWorld && !std::exchange(Failed, true))
@@ -906,6 +916,7 @@ namespace
 		});
 		EXPECT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
 		Host->MapChanged.Remove(Handle);
+		EXPECT_EQ(ErrorReports - PreviousErrorReports, 1);
 		EXPECT_NE(Diagnostic.find("teardown interrupted"), std::string::npos);
 		EXPECT_NE(OriginalWorld.Get(), Host->GetEditorWorld());
 		if (auto* Retired = OriginalWorld.Get()) EXPECT_TRUE(Retired->IsShutdownRequested());
@@ -917,7 +928,9 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, InvalidMapAdmissionPreservesWorldAndReportsError)
 	{
+		const auto PreviousErrorReports = ErrorReports;
 		EXPECT_FALSE(FEditorFileUtils::LoadMap("/LevelDiskReload/Missing.Missing"));
+		EXPECT_EQ(ErrorReports - PreviousErrorReports, 1);
 		EXPECT_FALSE(Diagnostic.empty());
 		EXPECT_TRUE(OriginalWorld.IsValid());
 		EXPECT_EQ(Host->GetEditorWorld(), World);
@@ -928,16 +941,19 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, WrongWorldObjectInExistingMapPackageLeavesCurrentWorldIntact)
 	{
-		const auto WrongPath = Target.AssetPath.GetPackagePath().ToString() + ".MissingWorld";
+		FSoftObjectPath WrongPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Target.AssetPath.GetPackagePath().ToString() + ".MissingWorld", WrongPath));
+		const auto PreviousErrorReports = ErrorReports;
 		const auto Generation = Host->GetSceneGeneration();
 		const auto Deinitializations = FMapLifecycleSubsystem::Deinitializations;
 		auto& Modes = GLevelEditorModeTools(*Host);
 		ASSERT_EQ(Modes.GetActiveModeId(), "Select");
 		int MapNotifications = 0;
 		const auto Handle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType) { ++MapNotifications; });
-		EXPECT_FALSE(FEditorFileUtils::LoadMap(WrongPath));
+		EXPECT_FALSE(Host->Map_Load(WrongPath));
 		Host->MapChanged.Remove(Handle);
 
+		EXPECT_EQ(ErrorReports - PreviousErrorReports, 1);
 		EXPECT_NE(Diagnostic.find("The requested object is not the map package's level."), std::string::npos);
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_TRUE(OriginalWorld.IsValid());
@@ -949,6 +965,33 @@ namespace
 		EXPECT_EQ(Modes.GetActiveModeId(), "Select");
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, StartupMapFailurePostsWarningAndPreservesWorld)
+	{
+		FWorkspaceProjectTestScope Project;
+		const auto SettingsPath = std::filesystem::path(GetCurrentProject()->ProjectDir) / "Configs" / "Project.yaml";
+		{
+			std::ofstream Settings(SettingsPath);
+			Settings << "Editor:\n  StartupMap: /Game/Levels/Missing\n";
+			Settings.close();
+			ASSERT_TRUE(Settings.good());
+		}
+		auto& Notifications = Host->GetNotificationManager();
+		Notifications.Tick(0.0f);
+		const auto PreviousNotifications = Notifications.GetHistory().size();
+		const auto PreviousErrorReports = ErrorReports;
+
+		FEditorEngineTestAccess::LoadDefaultMapAtStartup(*Host);
+		Notifications.Tick(0.0f);
+
+		ASSERT_EQ(Notifications.GetHistory().size(), PreviousNotifications + 1);
+		const auto& Warning = Notifications.GetHistory().back();
+		EXPECT_EQ(Warning.Type, ENotificationType::Warning);
+		EXPECT_EQ(Warning.Message, "Could not open the editor startup map");
+		EXPECT_NE(Warning.Details.find("/Game/Levels/Missing"), std::string::npos);
+		EXPECT_EQ(ErrorReports, PreviousErrorReports);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
 	}
 
 	TEST(FLevelAssetEditorTests, SuccessiveEditorLifetimesOwnLevelEditorsAndRejectViewAndRestore)

@@ -19,12 +19,9 @@ namespace Durin::LevelEditor
 		: public IAssetReferenceStore
 	{
 	public:
-		using FPathChanged = std::function<void(const FPackagePath&)>;
 		using FProjectResolver = std::function<const FProjectInfo*()>;
 
-		explicit FProjectDefaultLevelReferenceStore(
-			FPathChanged InPathChanged = {},
-			FProjectResolver InProjectResolver = {});
+		explicit FProjectDefaultLevelReferenceStore(FProjectResolver InProjectResolver = {});
 
 		auto CaptureSnapshot(
 			FAssetReferenceStoreSnapshot& OutSnapshot)
@@ -39,7 +36,6 @@ namespace Durin::LevelEditor
 			-> std::expected<void, UnifiedError::FError> override;
 
 	private:
-		FPathChanged PathChanged;
 		FProjectResolver ProjectResolver;
 	};
 }

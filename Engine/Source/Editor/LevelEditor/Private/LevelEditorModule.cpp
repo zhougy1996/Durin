@@ -109,12 +109,7 @@ namespace Durin
 		Integration->Provider = FModuleStartup::GetModuleName();
 		Integration->StaticMeshPlacement = RegisterStaticMeshActorFactory();
 		ProjectDefaultLevelReferenceStoreHandle = RegisterAssetReferenceStore(
-			std::make_shared<FProjectDefaultLevelReferenceStore>(
-				[](const FPackagePath& Path) {
-					for (const auto& Toolkit : FToolkitManager::Get().GetToolkits())
-						if (!Toolkit->IsClosed())
-							if (auto Workspace = std::dynamic_pointer_cast<FLevelEditorToolkit>(Toolkit)) Workspace->ApplyFixedUpDefaultLevelPath(Path);
-				}));
+			std::make_shared<FProjectDefaultLevelReferenceStore>());
 
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(AStaticMeshActor::StaticClass(),

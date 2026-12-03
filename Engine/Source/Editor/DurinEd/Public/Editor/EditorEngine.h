@@ -157,7 +157,7 @@ namespace Durin
 		// Notifications release UI references; the editor engine owns teardown and loading.
 		TMulticastDelegate<void(DWorld*, EMapChangeType)> MapChanged;
 		// Synchronous engine operation; file utilities own failure recovery and feedback.
-		DURINED_API auto Map_Load(const FSoftObjectPath& Path, std::string& Error) -> bool;
+		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
 		DURINED_API auto NewMap() -> DWorld*;
 		DURINED_API auto CloseMap(std::string& Error) -> bool;
 		DURINED_API auto SaveMapAs(const FPackagePath& Path, std::string& Error) -> bool;
@@ -197,7 +197,7 @@ namespace Durin
 
 		auto InitializeProjectWorkspace() -> bool;
 		auto InitializeWorkspaces() -> bool;
-		auto LoadDefaultMapAtStartup() -> void;
+		DURINED_API auto LoadDefaultMapAtStartup() -> void;
 		auto LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap,
 			bool* OutReplacementStarted = nullptr) -> bool;
 		auto InitEditorInternal(const FEngineInitContext& Context) -> bool;

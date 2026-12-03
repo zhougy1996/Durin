@@ -124,8 +124,8 @@ process result and shutdown ordering.
 
 Once services are Ready, DurinEd attempts the editor startup map. Set
 `Editor.StartupMap` in `Configs/Project.yaml` to choose an editor map independently
-of `Game.DefaultLevel`. An empty value skips the load. Projects without the
-editor setting continue to use the game default as their editor startup map.
+of `Game.DefaultLevel`. The Editor startup map field in Project Settings edits
+`Editor.StartupMap`. An empty or absent value skips the load.
 Startup keeps the initial empty world until the candidate map is ready to
 publish. A failed load reports its reason through editor feedback and leaves
 the workspace available. A successful load publishes through the normal map

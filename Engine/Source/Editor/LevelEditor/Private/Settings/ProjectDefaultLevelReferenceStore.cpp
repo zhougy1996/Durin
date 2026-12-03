@@ -113,10 +113,8 @@ namespace Durin::LevelEditor
 	}
 
 	FProjectDefaultLevelReferenceStore::FProjectDefaultLevelReferenceStore(
-		FPathChanged InPathChanged,
 		FProjectResolver InProjectResolver)
-		: PathChanged(std::move(InPathChanged))
-		, ProjectResolver(std::move(InProjectResolver))
+		: ProjectResolver(std::move(InProjectResolver))
 	{
 		if (!ProjectResolver)
 			ProjectResolver = [] { return GetCurrentProject(); };
@@ -206,7 +204,6 @@ namespace Durin::LevelEditor
 		std::optional<UnifiedError::FError> Error;
 		if (!SaveSettingsBytes(Current.SettingsFile, Prepared.Payload, &Error))
 			return std::unexpected(std::move(*Error));
-		if (PathChanged) PathChanged(Prepared.Rewrites.front().DestinationPath);
 		return {};
 	}
 }

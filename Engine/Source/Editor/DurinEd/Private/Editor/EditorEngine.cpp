@@ -38,6 +38,7 @@
 #include "Editor/IMainFrameModule.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModularFeature.h"
+#include "Misc/FeedbackContext.h"
 #include "Threading/RunnableThread.h"
 #include "Project/Project.h"
 #include "Profiling/Profiling.h"
@@ -257,8 +258,9 @@ namespace Durin
 		if (Previous && !Cast<DPackage>(Previous->GetOuter())) MarkObjectHierarchyAsGarbage(Previous);
 	}
 
-	auto DEditorEngine::Map_Load(const FSoftObjectPath& Path, std::string& Error) -> bool
+	auto DEditorEngine::Map_Load(const FSoftObjectPath& Path) -> bool
 	{
+		std::string Error;
 		bool bReplacementStarted = false;
 		bool bSucceeded = false;
 		try { bSucceeded = LoadEditorMap(Path, Error, false, &bReplacementStarted); }
@@ -271,6 +273,7 @@ namespace Durin
 			catch (const std::exception& Exception) { Error += std::format(" Blank map creation failed: {}", Exception.what()); }
 			catch (...) { Error += " Blank map creation failed."; }
 		}
+		if (!bSucceeded) FFeedbackContext::Get().Error(Error.empty() ? "Map loading failed." : Error);
 		return bSucceeded;
 	}
 

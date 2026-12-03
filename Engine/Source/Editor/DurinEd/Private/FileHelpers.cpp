@@ -54,10 +54,7 @@ namespace Durin
 		FSoftObjectPath Path;
 		if (!FSoftObjectPath::TryCreate(Filename, Path))
 		{ FFeedbackContext::Get().Error("Invalid map path: " + Filename); return false; }
-		std::string Error;
-		const bool Succeeded = Editor->Map_Load(Path, Error);
-		if (!Succeeded) FFeedbackContext::Get().Error(Error.empty() ? "Map loading failed." : Error);
-		return Succeeded;
+		return Editor->Map_Load(Path);
 	}
 
 	auto DEditorLoadingAndSavingUtils::LoadMap(const std::string& Filename) -> DWorld*

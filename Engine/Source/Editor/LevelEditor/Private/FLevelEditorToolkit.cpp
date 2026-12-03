@@ -18,7 +18,6 @@
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
-#include "Engine/ProjectGameSettings.h"
 #include "Engine/World.h"
 #include "Lifecycle/LevelLifecycleController.h"
 #include "Workspace/LevelEditorContext.h"
@@ -150,7 +149,7 @@ namespace Durin::LevelEditor
 			.Description = "Settings shared by the current project. Apply saves the default startup level.",
 			.bProject = true,
 			.Draw = [this](std::string& Error) { DrawProjectSettings(Error); },
-			.OnOpen = [this] { (void)LoadProjectSettings(); PendingDefaultLevel = DefaultLevel; },
+			.OnOpen = [this] { (void)LoadProjectSettings(); PendingStartupLevel = StartupLevel; },
 		});
 	}
 
@@ -277,7 +276,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::LoadProjectSettings() -> bool
 	{
-		DefaultLevel.Reset();
+		StartupLevel.Reset();
 		const FProjectInfo* Project = GetCurrentProject();
 		if (!Project) return false;
 		FSoftObjectPath Path;
@@ -287,7 +286,7 @@ namespace Durin::LevelEditor
 			SetError(std::move(Error));
 			return false;
 		}
-		if (Path.IsValid()) DefaultLevel = std::move(Path);
+		if (Path.IsValid()) StartupLevel = std::move(Path);
 		return true;
 	}
 
@@ -299,47 +298,14 @@ namespace Durin::LevelEditor
 			SetError("No project is open.");
 			return false;
 		}
-		const FPackagePath& DefaultLevelPath =
-			DefaultLevel.ToSoftObjectPath().GetPackagePath();
-		if (!DefaultLevel.IsNull()
-			&& !DefaultLevelPath.GetView().starts_with(Project->MountRoot))
+		std::string Error;
+		if (!EditorStartup::SaveStartupLevel(*Project, PendingStartupLevel.ToSoftObjectPath(), Error))
 		{
-			SetError("The default level must belong to the current project.");
+			SetError(std::move(Error));
 			return false;
 		}
-		FSoftObjectPath ResolvedLevelPath;
-		const auto Resolution = DefaultLevel.IsNull()
-			? std::expected<void, Durin::UnifiedError::FError>{}
-			: ResolveLevelPackage(DefaultLevelPath, ResolvedLevelPath);
-		if (!Resolution
-			|| (!DefaultLevel.IsNull()
-				&& ResolvedLevelPath != DefaultLevel.ToSoftObjectPath()))
-		{
-			SetError(Resolution
-				? "Select the top-level World asset for this map package."
-				: Resolution.error().ToString());
-			return false;
-		}
-		const FProjectGameSettingsResult SaveResult =
-			FProjectGameSettingsStore::ForProject(*Project).SaveDefaultLevel(
-				DefaultLevelPath.ToString());
-		if (!SaveResult)
-		{
-			SetError(SaveResult.Message);
-			return false;
-		}
+		StartupLevel = PendingStartupLevel;
 		return true;
-	}
-
-	auto FLevelEditorToolkit::ApplyFixedUpDefaultLevelPath(
-		const FPackagePath& Path) -> void
-	{
-		FSoftObjectPath LevelPath;
-		if (!ResolveLevelPackage(Path, LevelPath)) return;
-		const bool bPendingMatchesSaved = PendingDefaultLevel == DefaultLevel;
-		DefaultLevel = LevelPath;
-		if (bPendingMatchesSaved)
-			PendingDefaultLevel = std::move(LevelPath);
 	}
 
 	auto FLevelEditorToolkit::GetToolkitId() const -> const FAssetEditorToolkitId&
@@ -604,7 +570,7 @@ namespace Durin::LevelEditor
 		if (bPlaying) ImGui::BeginDisabled();
 		if (ImGui::MenuItem("Project Settings..."))
 		{
-			PendingDefaultLevel = DefaultLevel;
+			PendingStartupLevel = StartupLevel;
 			FEditorSettingsRegistry::Get().RequestOpen("project.general.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))));
 		}
 		if (bPlaying) ImGui::EndDisabled();
@@ -657,19 +623,19 @@ namespace Durin::LevelEditor
 			ImGui::Spacing();
 			ImGui::SeparatorText("Editor");
 			ImGui::AlignTextToFramePadding();
-			ImGui::TextDisabled("Default level");
+			ImGui::TextDisabled("Editor startup map");
 			ImGui::SameLine(MonaImGui::ScaleUI(130.0f));
 			ImGui::SetNextItemWidth(-1.0f);
 			static std::array<char, 128> LevelSearchText{};
 			const FAssetPickerResult PickerResult = AssetPicker::Draw({
-				.ComboId = "##DefaultLevel",
-				.SearchId = "##DefaultLevelSearch",
+				.ComboId = "##StartupLevel",
+				.SearchId = "##StartupLevelSearch",
 				.SearchHint = "Search levels...",
 				.RequiredClass = DWorld::StaticClass(),
 				.ClassPolicy = EAssetClassPolicy::Exact,
 				.AssignmentMode = EAssetAssignmentMode::AssetPath,
 				.CurrentSelectionPath =
-					PendingDefaultLevel.ToSoftObjectPath().ToString(),
+					PendingStartupLevel.ToSoftObjectPath().ToString(),
 				.SearchText = LevelSearchText,
 				.bAllowNone = true,
 				.NoneLabel = "None",
@@ -677,7 +643,7 @@ namespace Durin::LevelEditor
 					std::string_view SelectionPath, std::string& OutError) {
 					if (SelectionPath.empty())
 					{
-						PendingDefaultLevel.Reset();
+						PendingStartupLevel.Reset();
 						return true;
 					}
 					FTopLevelAssetPath AssetPath;
@@ -701,7 +667,7 @@ namespace Durin::LevelEditor
 						OutError = "Select the top-level World asset for this map package.";
 						return false;
 					}
-					PendingDefaultLevel = std::move(LevelPath);
+					PendingStartupLevel = std::move(LevelPath);
 					return true;
 				},
 				.PathPrefixFilter = Project->MountRoot,
@@ -716,15 +682,13 @@ namespace Durin::LevelEditor
 		const float ButtonWidth = MonaImGui::ScaleUI(86.0f);
 		const float ButtonGap = ImGui::GetStyle().ItemSpacing.x;
 		ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ButtonWidth * 2.0f - ButtonGap);
-		if (ImGui::Button("Revert", ImVec2(ButtonWidth, 0.0f))) { PendingDefaultLevel = DefaultLevel; OutError.clear(); }
+		if (ImGui::Button("Revert", ImVec2(ButtonWidth, 0.0f))) { PendingStartupLevel = StartupLevel; OutError.clear(); }
 		ImGui::SameLine();
-		const bool bCanApply = Project && PendingDefaultLevel != DefaultLevel;
+		const bool bCanApply = Project && PendingStartupLevel != StartupLevel;
 		if (!bCanApply) ImGui::BeginDisabled();
 		if (ImGui::Button("Apply", ImVec2(ButtonWidth, 0.0f)))
 		{
-			const TSoftObjectPtr<DWorld> PreviousDefaultLevel = DefaultLevel;
-			DefaultLevel = PendingDefaultLevel;
-			if (!SaveProjectSettings()) { DefaultLevel = PreviousDefaultLevel; OutError = EditorError; }
+			if (!SaveProjectSettings()) OutError = EditorError;
 			else OutError.clear();
 		}
 		if (!bCanApply) ImGui::EndDisabled();
