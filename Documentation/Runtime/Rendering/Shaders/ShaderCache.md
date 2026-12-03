@@ -4,7 +4,7 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-03
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
@@ -12,13 +12,13 @@ RenderCore owns source-independent request/value types, `DSHD` encoding, the
 `DSLB` cooked-library schema/reader, shader-map resource code and RHI publication.
 Engine owns typed Global/Material maps, their preparation, and the shared
 `FShaderCompilingManager` registered directly with the asset compilation framework.
-DerivedDataCache owns immutable build definitions, persistent sessions, and the
+DerivedDataCache owns immutable build definitions, build sessions, and the
 shared lookup/resolve/build/validate/cache protocol. Its public cache boundary
 uses structured `FCacheRecord` values; encoding, compression, validation, and byte
 storage remain private. Sessions accept inline or Core task scheduler adapters.
-ShaderBuild registers its compiler function under the
-[shared protocol](../../Assets/Build/DerivedDataBuild.md) and retains Shader policy,
-compiler scheduling, and single-flight ownership.
+ShaderBuild registers its Shader compilation and Metal library functions under
+the [shared protocol](../../Assets/Build/DerivedDataBuild.md#ownership) and owns
+Shader policy, compiler scheduling, and single-flight.
 
 Plugin shader source roots are descriptor-derived `/Plugins/<Id>/` mounts,
 published from Projects' frozen resource snapshot before ShaderBuild freezes

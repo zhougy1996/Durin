@@ -4,7 +4,7 @@ Summary: Define the local build service, immutable request inputs, canonical act
 
 Modules: DerivedDataCache, Engine, ShaderBuild
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-03
 
 ## Ownership
 
@@ -18,7 +18,7 @@ representation is supported. Cook preparation consumes these family services
 before serialization and keeps package publication outside DDC.
 
 `DerivedDataCache` owns the process-wide production `IBuild`, function registry,
-immutable definitions/actions/inputs/outputs, persistent sessions, execution,
+immutable definitions/actions/inputs/outputs, build sessions, execution,
 and the backend-neutral structured-record cache. The cache boundary accepts and
 returns `FCacheRecord`; serialization, compression, integrity validation, and
 private byte storage remain below it. The module depends only on Core. The
@@ -28,25 +28,30 @@ the inline adapter executes on the caller, while the task adapter borrows
 the running Core task system. Neither adapter acquires asset memory reservations.
 
 Engine implements the Texture2D, TextureCube, VolumeTexture, StaticMesh render,
-physics collision, and Material translation build functions. TextureCompressor
+and physics collision build functions. TextureCompressor
 and MeshBuilder publish their Engine adapter factories for the duration of module
-startup through shutdown. Physics and Material publish static factories in the
+startup through shutdown. Physics publishes a static factory in the
 process-resident Engine code so standalone native clients can build without
-starting an editor host. ShaderBuild owns its shader function.
+starting an editor host. ShaderBuild owns the Shader compilation and Metal
+library build functions.
 Each family owns typed assembly, business-error translation, scheduling,
 reservations, object mutation/freshness checks, and publication. TextureCompressor and MeshBuilder
 remain pure recipe modules; ShaderBuild retains compiler scheduling, LRU, and
 single-flight.
 
-Texture, StaticMesh, and physics create sessions through the module-wide
-`GetBuild()`. Their `FResourceBuildSessions` holders keep family-specific limits
-and cache dispatchers. Asset compilation cancels and joins request owners before
-producer modules unload. Holders release their cache and test overrides outside
-acquisition locks. ShaderBuild owns the Slang compiler state and Material module
-cache at module lifetime. Its submission adapter registers functions with an
-isolated build system. Accepted requests retain the compiler state through their
-registered function, and the Shader builder drains their owners before module
-shutdown releases that state. Closing the submission adapter stops admission.
+Texture, StaticMesh, and physics use the module-wide `GetBuild()` to create a
+session for each submission. Their `FResourceBuildSessions` holders share the
+family limits and cache dispatcher across submissions. Asset compilation cancels
+and joins request owners before producer modules unload. Holders release their
+cache and test overrides outside acquisition locks.
+
+ShaderBuild owns the Slang compiler state and Slang module cache at module
+lifetime. Its build service registers the Shader and Metal library functions
+with an isolated `IBuild`. Each submission creates a session with the request's
+resolver when one is supplied, using the service's shared scheduler and cache.
+Accepted Shader requests retain the compiler state through their registered
+function. The Shader builder drains request owners before module shutdown
+releases that state. Closing the build service stops admission.
 
 ## Definitions, actions, and identity
 
@@ -283,7 +288,7 @@ inputs, or dispatch rejection. These failures become
 errors stay inside dispatch; registration validates function configuration.
 Session creation returns a session handle directly and has no admission-result wrapper. An empty completion callback is accepted and normalized to a no-op.
 
-## Persistent sessions and lifecycle
+## Sessions and lifecycle
 
 `GetBuild()` uses the process-wide factory registry. It enumerates
 `IBuildFunctionFactory` through
@@ -331,8 +336,8 @@ the cache implementation. Sessions use the build system's shared default cache
 or an explicitly supplied cache dispatcher. Default and asset-family dispatchers
 use Core BlockingIO while Core is running and inline execution during bootstrap.
 Injected `ICache` implementations are consumed through their public Get/Put
-contract. Synchronous callers
-submit through the same session and wait on their request owner.
+contract. Synchronous callers submit through the same build pipeline and wait
+on their request owner.
 Sessions are move-only resource handles, not request owners. Releasing a session
 or build service does not cancel admitted work. The request retains the registry,
 resolver, scheduler and cache until completion. Asset and shader managers cancel
@@ -557,14 +562,14 @@ Request owners cancel and join accepted builds through registered request comple
 and callback exit. Session release does not cancel requests. Stale
 thunks retain no producer/resolver owners after their request completes.
 
-Texture2D and TextureCube compilation owners submit through a persistent task-scheduled session.
+Texture2D and TextureCube compilation owners submit through task-scheduled sessions.
 They release their dispatch worker immediately and retain a build request owner
 until callback completion, then apply its detached result on GameThread. Owner
 priority follows the request; concurrency and estimated memory stay reserved
 across asynchronous stages. See [Asset Compilation](AssetCompilation.md#initial-compiling-managers).
-Material translation and generated Shader submission also own persistent task
-sessions. Material normalization/generation, Shader preparation and CPU assembly
-are separate detached continuations; neither producer waits for nested cache I/O.
+Material normalization and Shader-source generation, Shader preparation, and CPU
+assembly run as separate detached continuations. Shader compilation uses the
+task-scheduled build pipeline for generated requests.
 Engine asset families and ShaderBuild use the same session configuration for
 synchronous and asynchronous work, binding the captured resolver on creation.
 Each synchronous caller owns a
@@ -593,9 +598,9 @@ projections, payload codecs and producer versions. The package publisher owns
 CookState reuse identity separately through explicit serializer identity/version. Platform resolution supplies capabilities while the family boundary
 validates its request profile.
 
-Texture2D, TextureCube, and VolumeTexture use one texture-owned session for import,
-detached build, Cook and platform-cache owner work (including authored PostLoad
-and editor rebuilds). Their shared cache dispatcher admits up to 2.5 GiB of
+Texture2D, TextureCube, and VolumeTexture share texture-owned submission
+configuration for import, detached build, Cook, and platform-cache owner work
+(including authored PostLoad and editor rebuilds). Their shared cache dispatcher admits up to 2.5 GiB of
 retained request data. The 2 GiB product ceiling plus 512 MiB of headroom allows
 large products, including their cache metadata and backing capacity, to enter
 the queue when sufficient budget remains. Codec and backend working-set ceilings
@@ -664,23 +669,21 @@ alternatives; HDR output mode, linear color policy, and panorama layout follow
 the alternative rather than optional flags. Authoring metadata remains available
 for source preservation and application without changing cached representations.
 
-StaticMesh render and physics collision each use a family-owned session with
-separate definitions/actions and request inputs. StaticMesh render owners use a
-persistent task-backed session; synchronous Build and detached import retain
-the same session with owner waiting. Cook executes its detached synchronous builder adapter on a
-worker after owner-thread capture; package admission and teardown follow
-[Cooking](Cooking.md#object-lifecycle-and-selection). Both share input validation, request limits and typed output
-consumption. Owner callbacks retain detached build completions, and the GameThread
-pump dispatches CPU assembly and ray preparation after build-owner completion.
-The captured builder version defines the asynchronous request. Physics keeps its
-independent collision session and worker path. Source/reconciliation
-identity, working-set admission, generation checks, typed construction, collision editor
-gating, and publication remain unchanged. Serialized and native physics
-validation protect different trust boundaries and remain separate.
+StaticMesh render and physics collision have separate definitions, actions, and
+captured inputs. Within each family, synchronous and asynchronous callers share
+submission and typed output consumption. Synchronous callers wait on their
+request owner. StaticMesh Cook runs its synchronous builder adapter on a worker
+after owner-thread capture. Package admission and teardown follow
+[Cooking](Cooking.md#object-lifecycle-and-selection). The captured MeshBuilder
+version defines the asynchronous render request. Owner callbacks retain detached
+completions, and the GameThread pump dispatches render assembly and ray
+preparation after build-owner completion. The physics compilation manager owns
+collision assembly and publication. Serialized and native physics validation
+protect their respective trust boundaries.
 
-ShaderBuild captures immutable dependency metadata into request inputs, reuses
-one persistent named service session, and keeps its compiler single-flight, LRU,
-waiter cancellation, filesystem bounds, and dependency-content verification.
+ShaderBuild captures immutable dependency metadata into request inputs and owns
+compiler single-flight, LRU, waiter cancellation, filesystem bounds, and
+dependency-content verification.
 Its nonzero opaque 64-bit build identity composes private producer revisions and
 compiler dependencies. A named `BuilderVersion` constant is checked before recipe
 decoding. The build function version tracks adapter behavior, the constants
@@ -691,9 +694,13 @@ The output binds fixed entry IDs and Compact Binary metadata to the virtual shad
 path. Cook production identity includes those versions, the library producer revision
 and DSHD/DSLB schemas. Both runtime codecs use schema 5 with no producer
 version word, allowing algorithm upgrades without rejecting compatible cooked data. Shader counters derive from completion status and build-status facts.
+Shader and Metal library consumers retry a semantically rejected cache hit once
+with cache queries disabled when local execution is allowed and the request is
+active. Cache-only results, cancellation, and request output-budget failures complete without retry.
 
-Material translation consumes the captured graph in memory. ShaderBuild caches the resulting
-shader stages. The material manager owns request coalescing, cancellation and publication.
+The Material compilation manager translates the captured graph in memory to
+generate Shader requests. ShaderBuild caches the compiled stages. The Material
+manager owns Material request coalescing, cancellation, and shader-map publication.
 See the [material compile lifecycle](../../Rendering/Materials/MaterialSystem.md#compile-lifecycle).
 
 Cache success never means an asset is current, applied, GPU-ready, or

@@ -105,6 +105,32 @@ namespace Durin
 			}
 			return {};
 		}
+		// Admission errors leave Completion with the caller. Admitted work owns it.
+		static auto SubmitRenderBuild(FStaticMeshBuildRequest& Request, std::optional<uint64> BuilderVersion,
+			DerivedData::IRequestOwner& Owner, uint64 MaximumWorkingSetBytes,
+			DerivedData::FBuildCompletionCallback& Completion) -> std::expected<void, std::string>
+		{
+			if (auto Validation = ValidateRenderRequest(Request, MaximumWorkingSetBytes); !Validation)
+				return std::unexpected(std::move(Validation.error()));
+			if (!BuilderVersion)
+			{
+				const auto* Module = IMeshBuilderModule::Get();
+				if (!Module) return std::unexpected(MakeAssetBuildDiagnostic("The MeshBuilder module is unavailable."));
+				BuilderVersion = Module->GetBuildVersion();
+			}
+			auto Definition = MakeStaticMeshSessionDefinition(uint32(Request.Settings.MaterialSlots.size()), *BuilderVersion);
+			if (!Definition) return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh build definition is invalid."));
+
+			using DerivedData::EBuildPolicy;
+			const auto Policy = Request.bPersistDerivedData ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
+			auto Resolver = MakeRenderInputResolver(Request);
+			// The resolver retains canonical bulk before the optional decoded geometry is released.
+			Request.Source.ReleaseGeometry();
+			auto Session = Sessions.Get(std::move(Resolver));
+			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
+			return {};
+		}
+
 		auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, DerivedData::FBuildCompleteParams Completion,
 			uint64 MaximumWorkingSetBytes) -> FRenderBuildResult
 		{
@@ -125,13 +151,6 @@ namespace Durin
 			DerivedData::FBuildCompletionCallback Completion) -> void
 		{
 			if (IsCancellationRequested && IsCancellationRequested()) { Completion(DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)); return; }
-			if (auto Validation = ValidateRenderRequest(Request, MaximumWorkingSetBytes); !Validation) { Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Validation.error()))); return; }
-			auto Definition = MakeStaticMeshSessionDefinition(uint32(Request.Settings.MaterialSlots.size()), BuilderVersion);
-			if (!Definition) { Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "StaticMesh build definition is invalid.")); return; }
-			DerivedData::FBuildPolicy Policy = Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery;
-			auto Resolver = MakeRenderInputResolver(Request);
-			Request.Source.ReleaseGeometry();
-			auto Session = Sessions.Get(std::move(Resolver));
 
 			std::function<void()> CompletionHook;
 			{
@@ -146,12 +165,9 @@ namespace Durin
 					if (bSuccess) Hook();
 				};
 			}
-			Session.Build(std::move(*Definition), {}, Policy, Owner, std::move(Completion));
-
+			if (auto Submitted = SubmitRenderBuild(Request, BuilderVersion, Owner, MaximumWorkingSetBytes, Completion); !Submitted)
+				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Submitted.error())));
 		}
-	}
-	namespace StaticMeshPrivate
-	{
 
 		auto ShutdownBuildSessions() -> void
 		{ Sessions.Reset(); }
@@ -180,24 +196,19 @@ namespace Durin
 	auto BuildStaticMeshRenderData(FStaticMeshBuildRequest Request,
 		uint64 MaximumWorkingSetBytes) -> std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string>
 	{
-#if DURIN_WITH_EDITOR
-		if (auto Validation = StaticMeshPrivate::ValidateRenderRequest(Request, MaximumWorkingSetBytes); !Validation)
-			return std::unexpected(std::move(Validation.error()));
-#endif
 #if !DURIN_WITH_EDITOR
 		return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh build orchestration is unavailable outside editor builds."));
 #else
-		const auto* Module = IMeshBuilderModule::Get();
-		if (!Module) return std::unexpected(MakeAssetBuildDiagnostic("The MeshBuilder module is unavailable."));
-		auto Definition = MakeStaticMeshSessionDefinition(uint32(Request.Settings.MaterialSlots.size()), Module->GetBuildVersion());
-		if (!Definition) return std::unexpected(MakeAssetBuildDiagnostic(
-			"StaticMesh build definition is invalid."));
-		auto Inputs = StaticMeshPrivate::MakeRenderInputResolver(Request);
-		// The resolver retains canonical bulk, not the request's optional decoded residency.
-		Request.Source.ReleaseGeometry();
-		DerivedData::FBuildPolicy Policy = Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery;
-		auto Built = Sessions.Build(std::move(*Definition), std::move(Inputs), Policy, Request.RequestOwner);
-		return StaticMeshPrivate::ConsumeRenderBuild(Request.Settings, std::move(Built), MaximumWorkingSetBytes);
+		std::optional<DerivedData::FRequestOwner> LocalOwner;
+		auto& Owner = Request.RequestOwner ? *Request.RequestOwner : LocalOwner.emplace();
+		std::optional<DerivedData::FBuildCompleteParams> Result;
+		DerivedData::FBuildCompletionCallback Complete = [&](auto&& Value) { Result.emplace(std::move(Value)); };
+		if (auto Submitted = StaticMeshPrivate::SubmitRenderBuild(Request, std::nullopt, Owner, MaximumWorkingSetBytes, Complete); !Submitted)
+			return std::unexpected(std::move(Submitted.error()));
+
+		Owner.Wait();
+		require(Result.has_value());
+		return StaticMeshPrivate::ConsumeRenderBuild(Request.Settings, std::move(*Result), MaximumWorkingSetBytes);
 #endif
 	}
 #endif

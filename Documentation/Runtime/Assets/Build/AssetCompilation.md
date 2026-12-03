@@ -4,7 +4,7 @@ Summary: Define the Engine-owned object-aware compilation aggregate, class routi
 
 Modules: Engine, Launch, TextureCompressor, MeshBuilder
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-03
 
 `FAssetCompilingManager` is the one process authority for asynchronous asset
 compilation. Launch starts it after Core task scheduling and pumps it once per
@@ -218,8 +218,8 @@ texture DDC session seam returns `FBuildCompleteParams` directly, translating an
 admission failure into `EStatus::Error` rather than wrapping completion in another
 expected result.
 
-Texture2D and TextureCube dispatch run on the CPU executor and submit
-to a persistent task-scheduled build session. Interactive/background priority is
+Texture2D and TextureCube dispatch run on the CPU executor and create a build
+session for each captured request. Interactive/background priority is
 forwarded to both Core dispatch and the build request owner. LaunchTask accepts
 valid work directly; manager request and memory limits remain separate from
 scheduler queueing. Dispatch returns without waiting for cache I/O or a producer.
@@ -233,7 +233,8 @@ Queued requests canceled before admission also receive a terminal business resul
 See [Derived Data Build](DerivedDataBuild.md#ownership).
 The GameThread pump applies results and invokes observers without another deferred
 task. Diagnostics retain no task handles, build owners or input/result payloads
-after delivery. Synchronous detached/import/Cook adapters use the same session and wait on their request owner.
+after delivery. Synchronous detached, import, and Cook adapters use the same
+build pipeline and wait on their request owner.
 
 Retirement has two boundaries. Compute slots and estimated working bytes are
 released only after producer completion and DDC owner `Poll()` confirms callback
@@ -413,8 +414,8 @@ repeats until every compiler is drained, including physics work submitted during
 render publication. Aggregate shutdown stops admission and retires both families;
 local render-manager shutdown leaves the physics service available.
 
-Render owners dispatch a persistent asynchronous DDC session and release their
-Core worker during cache reads and persistence. Each record owns a plain DDC
+Render owners submit each captured request through a DDC session and release
+their Core worker during cache reads and persistence. Each record owns a plain DDC
 `FRequestOwner` for priority, cancellation and retirement. DDC callbacks publish only
 detached completion data. Dispatch releases its asset execution slot when its CPU
 function returns, even while its DDC requests remain pending. The asset scheduler

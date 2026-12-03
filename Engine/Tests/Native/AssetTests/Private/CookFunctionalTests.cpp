@@ -2244,7 +2244,8 @@ TEST_F(FCookFunctionalTests, DetachedCancellationRetainsRunningBuildUntilComplet
 	auto Function = std::make_shared<FCancelableFunction>();
 	auto Service = CreateBuild();
 	ASSERT_TRUE(Service->Register(Function));
-	AssetPrivate::FResourceBuildSessions Sessions([Service] { return Service; });
+	AssetPrivate::FResourceBuildSessions Sessions(FBuildRequestLimits{});
+	Sessions.SetBuildForTests(std::move(Service));
 	auto Definition = FBuildDefinitionBuilder("Cook.Cancellation").Build();
 	ASSERT_TRUE(Definition);
 	FCookPackagePreparationOptions Options{.TargetPlatform = GetHostCookPlatform(), .TargetProfile = ECookTargetProfile::Game};

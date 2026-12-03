@@ -1,4 +1,5 @@
 #include "DerivedDataRequestOwner.h"
+#include "DerivedDataBuildExecution.h"
 
 #include "ShaderBuilder.h"
 #include "Threading/RunnableThread.h"
@@ -15,6 +16,14 @@ namespace Durin
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderCallbacks;
 		auto CanceledShader() -> FShaderCompilerOutput { return {.Status = EShaderBuildStatus::Canceled}; }
+
+		auto CanRebuildRejectedCacheHit(const DerivedData::FBuildCompleteParams& Completion,
+			DerivedData::FBuildPolicy Policy, const DerivedData::IRequestOwner& Owner) -> bool
+		{
+			using namespace DerivedData;
+			return Completion.Status == EStatus::Ok && Policy.Has(EBuildPolicy::BuildLocal | EBuildPolicy::CacheQuery)
+				&& HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit) && !Owner.IsCanceled();
+		}
 	}
 	struct FShaderBuilder::FAsyncState : std::enable_shared_from_this<FAsyncState>
 	{
@@ -202,13 +211,14 @@ namespace Durin
 				return Subscriber->Finish(std::move(Subscriber->NativeOutput));
 			auto Request = MakeMetalLibraryBuildRequest(Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex], Subscriber->NativeProducer);
 			if (!Request) return Subscriber->Finish(FShaderCompilerOutput::Failure(Request.error()));
-			Durin::DerivedData::FBuildPolicy Policy = (Query && !Subscriber->Request->bForceRecompile ? EBuildPolicy::CacheQuery : EBuildPolicy::None)
+			const FBuildPolicy Policy = (Query && !Subscriber->Request->bForceRecompile ? EBuildPolicy::CacheQuery : EBuildPolicy::None)
 				| (Subscriber->Options.bNativeCacheOnly ? EBuildPolicy::None : EBuildPolicy::Build) | EBuildPolicy::CacheStore;
 			Builder->BuildService->Submit(std::move(*Request), Subscriber->RequestOwner,
-				[Self = shared_from_this(), Subscriber, Query](FBuildCompleteParams Completion) {
+				[Self = shared_from_this(), Subscriber, Policy](FBuildCompleteParams Completion) {
 					try
 					{
-						if (Completion.Status == EStatus::Canceled) return Subscriber->Finish(CanceledShader());
+						if (Completion.Status == EStatus::Canceled || Subscriber->Canceled.load())
+							return Subscriber->Finish(CanceledShader());
 						if (Completion.Status != EStatus::Ok)
 							return Subscriber->Finish(FShaderCompilerOutput::Failure(std::string(Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text))));
 						if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Subscriber->Request->MaximumOutputBytes}))
@@ -216,7 +226,8 @@ namespace Durin
 						const auto* Value = Completion.Output.FindValue(FValueId::FromName("Library"));
 						if (!Value || !ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()))
 						{
-							if (Query && HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) return Self->SubmitNative(Subscriber, false);
+							if (CanRebuildRejectedCacheHit(Completion, Policy, Subscriber->RequestOwner))
+								return Self->SubmitNative(Subscriber, false);
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Invalid cached Metal library."));
 						}
 						auto& Shader = Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex];
@@ -232,48 +243,48 @@ namespace Durin
 					}
 					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library completion failed.")); }
 				}, Policy);
-
 		}
 		auto SubmitFlight(const std::shared_ptr<FFlight>& Flight, bool Query = true) -> void
 		{
-			try {
 			using namespace DerivedData;
-			Durin::DerivedData::FBuildPolicy Policy = Query && !Flight->Prepared->Options.bForceRecompile ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheStore;
-			Builder->BuildService->Submit(*Flight->Session, Flight->Owner,
-				[Self = shared_from_this(), Flight, Query](FBuildCompleteParams Completion) {
-					try
-					{
-					FShaderCompilerOutput Output;
-					if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::BuildLocal)) Self->Builder->Compilations.fetch_add(1);
-					if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
-					else if (Completion.Status == EStatus::Ok)
-					{
+			try
+			{
+				const FBuildPolicy Policy = Query && !Flight->Prepared->Options.bForceRecompile ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheStore;
+				Builder->BuildService->Submit(*Flight->Session, Flight->Owner,
+					[Self = shared_from_this(), Flight, Policy](FBuildCompleteParams Completion) {
+						try
+						{
+							FShaderCompilerOutput Output;
+							if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::BuildLocal)) Self->Builder->Compilations.fetch_add(1);
+							if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
+							else if (Completion.Status == EStatus::Ok)
+							{
 								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Prepared->Request->MaximumOutputBytes}))
 									return Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader output exceeds the request output budget."));
-						if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) Self->Builder->DdcHits.fetch_add(1);
-						auto Built = ShaderSharedOutput::Assemble(Flight->Prepared->Options, Completion.Output);
-						if (!Built && Query && HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit) && !Flight->Owner.IsCanceled()) { Self->SubmitFlight(Flight, false); return; }
-						Output = std::move(Built);
-						if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Prepared->OutputKey, Output, Completion.Output);
-					}
-					else
-					{
-						std::string Diagnostic((Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text)));
-						for (const auto& Message : Completion.Output.GetMessages())
-							{
-								if (!Diagnostic.empty()) Diagnostic += '\n';
-								Diagnostic.append(Message.Text, 0, ShaderBuildDiagnosticMaxBytes - std::min(Diagnostic.size(), ShaderBuildDiagnosticMaxBytes));
-								if (Diagnostic.size() >= ShaderBuildDiagnosticMaxBytes) break;
+								if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) Self->Builder->DdcHits.fetch_add(1);
+								Output = ShaderSharedOutput::Assemble(Flight->Prepared->Options, Completion.Output);
+								if (Output.Status == EShaderBuildStatus::Error && CanRebuildRejectedCacheHit(Completion, Policy, Flight->Owner))
+									return Self->SubmitFlight(Flight, false);
+								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Prepared->OutputKey, Output, Completion.Output);
 							}
-						Output.Errors = ShaderSharedOutput::ReadErrors(Completion.Output);
-						if (Output.Errors.empty()) Output.AddError(std::move(Diagnostic));
-					}
-					Self->Complete(Flight, std::move(Output));
-					}
-					catch (...) { Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
-				}, Policy);
-
-			} catch (...) { Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+							else
+							{
+								std::string Diagnostic(Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text));
+								for (const auto& Message : Completion.Output.GetMessages())
+								{
+									if (!Diagnostic.empty()) Diagnostic += '\n';
+									Diagnostic.append(Message.Text, 0, ShaderBuildDiagnosticMaxBytes - std::min(Diagnostic.size(), ShaderBuildDiagnosticMaxBytes));
+									if (Diagnostic.size() >= ShaderBuildDiagnosticMaxBytes) break;
+								}
+								Output.Errors = ShaderSharedOutput::ReadErrors(Completion.Output);
+								if (Output.Errors.empty()) Output.AddError(std::move(Diagnostic));
+							}
+							Self->Complete(Flight, std::move(Output));
+						}
+						catch (...) { Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+					}, Policy);
+			}
+			catch (...) { Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
 		}
 	};
 	auto FShaderBuilder::FAsyncState::FSubscriber::RequestCancel() -> bool

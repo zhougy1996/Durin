@@ -4,7 +4,7 @@ Summary: Define authored, derived, cooked, and runtime asset-data ownership and 
 
 Modules: Engine, RenderCore, DerivedDataCache, MeshBuilder, TextureCompressor, AssetForgeBuiltins
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-03
 
 Durin separates asset identity, authoring input, rebuildable derived data, and
 deployable runtime data. File suffixes describe those lifecycle contracts, not
@@ -328,8 +328,8 @@ See [Static mesh building](../Families/StaticMeshBuilding.md) and
 
 Build contracts remain owned by Engine, and both build modules publicly depend
 on Engine. Private family preparation and synchronous/asynchronous product seams
-are grouped in `TextureBuildInternal.h`; DDC definitions, input resolvers and
-persistent-session lifecycle are grouped in `TextureDerivedDataBuild.h`. Cube and
+are grouped in `TextureBuildInternal.h`. `TextureDerivedDataBuild.h` declares
+the DDC definitions, captured input resolvers, and submission entry points. Cube and
 Texture2D asynchronous seams complete once with `DerivedData::EStatus`, a product
 and an owned diagnostic. Cancellation carries no product or error wrapper; the
 request owner remains alive through callback retirement. `Texture2DData.h` carries source/settings values and CPU platform

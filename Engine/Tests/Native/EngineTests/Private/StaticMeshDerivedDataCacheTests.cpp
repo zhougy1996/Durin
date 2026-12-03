@@ -1528,7 +1528,17 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousConstructionCompletesWhileS
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(std::move(Input)));
-	const auto Product = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false});
+	const auto Product = [&] {
+		std::atomic_uint32_t AsyncCompletions = 0;
+		struct FResetHook
+		{
+			~FResetHook() { AssetPrivate::SetStaticMeshBuildCompletionHookForTests({}); }
+		} ResetHook;
+		AssetPrivate::SetStaticMeshBuildCompletionHookForTests([&] { ++AsyncCompletions; });
+		auto Result = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false});
+		EXPECT_EQ(AsyncCompletions.load(), 0u);
+		return Result;
+	}();
 	ASSERT_TRUE(Product) << Product.error();
 	ASSERT_NE(*Product, nullptr);
 	EXPECT_EQ((*Product)->LODResources.front().IndexBuffer.GetNumIndices(), Indices.size());

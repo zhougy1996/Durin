@@ -248,6 +248,46 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Builder->GetStats().Compilations, 0u);
 		EXPECT_EQ(Builder->GetStats().DdcHits, 2u);
 	}
+
+	TEST_F(FShaderBuilderTests, CacheOnlyMetalRequestReportsRejectedLibrary)
+	{
+		using namespace DerivedData;
+		struct FCache final : ICacheBackend
+		{
+			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
+			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
+			{
+				if (++Gets == 1) return std::optional<FCacheRecord>{}; // Source MSL is built on a miss.
+				FBuildOutputBuilder Output("Metal.Library", 1);
+				Output.AddValue(FValueId::FromName("Library"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
+				return std::optional{DerivedData::Private::MakeBuildCacheRecord(Request.Key, std::move(Output).Build().value()).value()};
+			}
+			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
+			{
+				++Puts;
+				return Request.Record;
+			}
+		};
+		auto Cache = std::make_shared<FCache>();
+		auto Service = std::make_shared<FShaderBuildService>(std::function<void(std::string_view)>{},
+			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
+		Builder = std::make_unique<FShaderBuilder>(Service);
+		FGeneratedShaderCompileRequest Request;
+		Request.VirtualPath = "/Generated/CacheOnlyMetal";
+		Request.Source = "[shader(\"fragment\")] float4 Main() : SV_Target0 { return float4(1,0,0,1); }";
+		Request.EntryPoints = {"Main"};
+		Request.Frequencies = {EShaderFrequency::Fragment};
+		Request.Target = MetalLibraryShaderTarget;
+		FShaderCompilerOutput Output;
+		auto Handle = Builder->CompileGenerated(Request,
+			{.bInlineExecution = true, .NativeProducerIdentity = "cache-only-test", .bNativeCacheOnly = true},
+			[&](auto Result) { Output = std::move(Result); });
+		ASSERT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
+		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
+		EXPECT_NE(FormatShaderCompilerErrors(Output.Errors).find("Invalid cached Metal library."), std::string::npos);
+		EXPECT_EQ(Cache->Gets.load(), 2u);
+		EXPECT_EQ(Cache->Puts.load(), 1u);
+	}
 #endif
 
 	TEST_F(FShaderBuilderTests, CorruptDdcValueIsRecompiledAndRepaired)
@@ -300,7 +340,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			{
 				++Gets;
 				if (!Record || !InvalidProduct) return Record;
-				FBuildOutputBuilder Output("Shader.Output", 1);
+				const auto Descriptor = GetShaderBuildDescriptor();
+				FBuildOutputBuilder Output(Descriptor.OutputType, Descriptor.OutputSchema);
 				Output.AddValue(FValueId("Metadata"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
 				return std::optional{Durin::DerivedData::Private::MakeBuildCacheRecord(Request.Key, std::move(Output).Build().value()).value()};
 			}
@@ -316,6 +357,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		const auto Repaired = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()); ASSERT_TRUE(Repaired) << FormatShaderCompilerErrors(Repaired.Errors);
 		EXPECT_EQ(Repaired.CompiledShaders.front().CodeHash, Cold.CompiledShaders.front().CodeHash);
 		EXPECT_EQ(Builder->GetStats().Compilations, 1u); EXPECT_EQ(Cache->Gets, 2u); EXPECT_EQ(Cache->Puts, 2u);
+		EXPECT_EQ(Builder->GetStats().DdcHits, 1u);
 		Builder.reset(); Cache->InvalidProduct = false;
 		Builder = std::make_unique<FShaderBuilder>(MakeService());
 		EXPECT_TRUE(Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()));
@@ -368,6 +410,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Builder->GetStats().Compilations, 1u);
 		Builder.reset(); Builder = std::make_unique<FShaderBuilder>();
 		EXPECT_FALSE(Builder->GetOrCompileGenerated(Request));
+		EXPECT_EQ(Builder->GetStats().Compilations, 0u);
 		Request.MaximumOutputBytes = 256ull * 1024 * 1024;
 		EXPECT_TRUE(Builder->GetOrCompileGenerated(Request));
 		EXPECT_EQ(Builder->GetStats().DdcHits, 1u);

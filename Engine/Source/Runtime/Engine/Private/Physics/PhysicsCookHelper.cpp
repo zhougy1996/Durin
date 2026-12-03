@@ -37,12 +37,15 @@ namespace Durin
 			DerivedData::FBuildCompletionCallback Completion) -> void
 		{
 			auto Definition = MakePhysicsCookSessionDefinition(Input.GetMode(), FCollisionCookedData::GetBuildVersion(), 0, Input.GetTargetPlatform());
-			if (!Definition) { Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "Physics build definition is invalid.")); return; }
-			auto Session = PhysicsSessions.Get(PhysicsPrivate::MakeCollisionInputResolver(Input));
-
-		DerivedData::FBuildPolicy Policy = Input.ShouldPersist() ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery;
-			Session.Build(std::move(*Definition), {}, Policy, Owner, std::move(Completion));
-
+			if (!Definition)
+			{
+				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "Physics build definition is invalid."));
+				return;
+			}
+			using DerivedData::EBuildPolicy;
+			const auto Policy = Input.ShouldPersist() ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
+			auto Session = PhysicsSessions.Get(MakeCollisionInputResolver(Input));
+			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
 		}
 		auto ConsumeCookBuild(EBodySetupCollisionSourceMode Mode,
 			DerivedData::FBuildCompleteParams Completion) -> std::expected<FPhysicsCookResult, std::string>
@@ -120,13 +123,8 @@ namespace Durin
 			Input.GetIndices().GetRetainedCapacityBytes() / sizeof(uint32), MaximumWorkingSetBytes))
 			return std::unexpected(MakeAssetBuildDiagnostic("Physics cook input and working set exceed the reservation.", "Cook"));
 #if DURIN_WITH_EDITOR
-		auto Definition = MakePhysicsCookSessionDefinition(Input.GetMode(), FCollisionCookedData::GetBuildVersion(), 0, Input.GetTargetPlatform());
-		if (!Definition) return std::unexpected(MakeAssetBuildDiagnostic("Physics build definition is invalid.", "Cook"));
-		auto Session = PhysicsSessions.Get(PhysicsPrivate::MakeCollisionInputResolver(Input));
-
-		DerivedData::FBuildPolicy Policy = Input.ShouldPersist() ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery;
 		std::optional<DerivedData::FBuildCompleteParams> Completion;
-		Session.Build(std::move(*Definition), {}, Policy, Owner, [&](auto Value) { Completion.emplace(std::move(Value)); });
+		PhysicsPrivate::DispatchCookBuild(Input, Owner, [&](auto&& Value) { Completion.emplace(std::move(Value)); });
 
 		Owner.Wait();
 		require(Completion.has_value());
