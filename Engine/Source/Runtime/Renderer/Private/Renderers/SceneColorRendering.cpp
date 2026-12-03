@@ -12,38 +12,8 @@
 
 namespace Durin
 {
-	auto FSceneColorPassResources::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FSceneColorPassResources;
-		static const std::array Members = {
-			MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::InstanceCulling)>("InstanceCulling", offsetof(FParameters, InstanceCulling), FInstanceCullingDrawParams::GetRDGParametersMetadata()),
-			MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)),
-			MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneColorOutput)>("SceneColorOutput", offsetof(FParameters, SceneColorOutput)),
-			MakeRDGDepthStencilAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneDepthOutput)>("SceneDepthOutput", offsetof(FParameters, SceneDepthOutput))
-		};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FSceneColorPassResources", Members);
-		return &Metadata;
-	}
-
-	auto FSceneColorPassParameters::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FSceneColorPassParameters;
-		static const std::array Members = {
-			MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::BaseScene), FSceneColorPassResult>(
-				"BaseScene", offsetof(FParameters, BaseScene)
-			),
-			MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::Completion), FSceneColorPassResult>(
-				"Completion", offsetof(FParameters, Completion)
-			),
-			MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::Resources)>("Resources", offsetof(FParameters, Resources), FSceneColorPassResources::GetRDGParametersMetadata())
-		};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FSceneColorPassParameters", Members);
-		return &Metadata;
-	}
+	DURIN_DEFINE_RDG_PARAMETERS(FSceneColorPassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FSceneColorPassParameters)
 
 	namespace
 	{

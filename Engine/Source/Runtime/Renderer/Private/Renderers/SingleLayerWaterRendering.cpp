@@ -8,6 +8,7 @@
 #include "Shader/ShaderCompilerCore.h"
 
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Math/Operations.h"
 #include "RHICommandList.h"
@@ -153,56 +154,31 @@ namespace Durin
 			RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
 		}
 
-#define WATER_READ(Field) MakeRDGTextureAccessMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))
-#define WATER_TEXTURE(Field) MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))
-#define WATER_COLOR(Field) MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))
-#define WATER_DEPTH(Field) MakeRDGDepthStencilAttachmentBindingMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))
-#define WATER_VALUE(Field, Type) MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::Field), Type>(#Field, offsetof(FParameters, Field))
+		#define DURIN_WATER_DEPTH_FIELDS(Field) \
+			Field(Base, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+			Field(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata) \
+			Field(Coverage, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+			Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		DURIN_DECLARE_RDG_PARAMETERS(FWaterDepthParameters, , DURIN_WATER_DEPTH_FIELDS);
+		#undef DURIN_WATER_DEPTH_FIELDS
+		DURIN_DEFINE_RDG_PARAMETERS(FWaterDepthParameters)
 
-		struct FDepthParameters
-		{
-			TRDGValueRead<FSceneColorPassResult> Base;
-			FRDGDepthStencilAttachmentBinding Depth;
-			FRDGColorAttachmentBinding Coverage;
-			TRDGValueWrite<FSceneColorPassResult> Completion;
-
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using FParameters = FDepthParameters;
-				static const std::array Members{WATER_VALUE(Base, FSceneColorPassResult),
-					WATER_DEPTH(Depth), WATER_COLOR(Coverage), WATER_VALUE(Completion, FSceneColorPassResult)};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterDepthParameters", Members);
-				return &Metadata;
-			}
-		};
-
-		struct FShadingParameters
-		{
-			TRDGValueRead<FSceneColorPassResult> Nearest;
-			FRDGTextureAccess BackgroundColor, BackgroundDepth, Coverage;
-			std::optional<FRDGTextureParameter> Irradiance, BrdfLut;
-			std::optional<FRDGTextureAccess> DirectionalShadow;
-			FRDGDepthStencilAttachmentBinding SceneDepth;
-			FRDGColorAttachmentBinding Color, NormalRoughness, SpecularF0;
-			TRDGValueWrite<FSceneColorPassResult> Completion;
-
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using FParameters = FShadingParameters;
-				static const std::array Members{WATER_VALUE(Nearest, FSceneColorPassResult), WATER_READ(BackgroundColor),
-					WATER_READ(BackgroundDepth), WATER_READ(Coverage), WATER_TEXTURE(Irradiance), WATER_TEXTURE(BrdfLut),
-					WATER_READ(DirectionalShadow), WATER_DEPTH(SceneDepth), WATER_COLOR(Color),
-					WATER_COLOR(NormalRoughness), WATER_COLOR(SpecularF0), WATER_VALUE(Completion, FSceneColorPassResult)};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("FWaterShadingParameters", Members);
-				return &Metadata;
-			}
-		};
-
-#undef WATER_TEXTURE
-#undef WATER_READ
-#undef WATER_COLOR
-#undef WATER_DEPTH
-#undef WATER_VALUE
+		#define DURIN_WATER_SHADING_FIELDS(Field) \
+			Field(Nearest, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+			Field(BackgroundColor, (FRDGTextureAccess), MakeRDGTextureAccessMetadata) \
+			Field(BackgroundDepth, (FRDGTextureAccess), MakeRDGTextureAccessMetadata) \
+			Field(Coverage, (FRDGTextureAccess), MakeRDGTextureAccessMetadata) \
+			Field(Irradiance, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+			Field(BrdfLut, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+			Field(DirectionalShadow, (std::optional<FRDGTextureAccess>), MakeRDGTextureAccessMetadata) \
+			Field(SceneDepth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata) \
+			Field(Color, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+			Field(NormalRoughness, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+			Field(SpecularF0, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+			Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		DURIN_DECLARE_RDG_PARAMETERS(FWaterShadingParameters, , DURIN_WATER_SHADING_FIELDS);
+		#undef DURIN_WATER_SHADING_FIELDS
+		DURIN_DEFINE_RDG_PARAMETERS(FWaterShadingParameters)
 
 		auto DrawWaterSurfaces(FRHICommandListImmediate& Commands, const FSceneView& View, const FParallelMeshDrawCommandPass& Draws,
 			FRHITexture* BackgroundColor, FRHITexture* BackgroundDepth, FRHITexture* Coverage, EWaterVolumeReadback Readback) -> bool
@@ -308,13 +284,13 @@ namespace Durin
 				DrawWaterSnapshot_RenderThread(Commands, View, Geometry, Draw, P, R);
 			});
 
-		auto Depth = Graph.AllocParameters<FDepthParameters>();
+		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		Depth->Base = {Base.Completion};
 		Depth->Depth = {Base.Depth, DepthRange};
 		Depth->Coverage = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Depth->Completion = {DepthDone};
 		(void)Graph.AddRasterPass("Water.NearestDepth", std::move(Depth),
-			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FDepthParameters& P, const FRDGParameterResolver& R) {
+			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Base);
 				if (!Result.IsSuccess()) return;
@@ -324,7 +300,7 @@ namespace Durin
 					if (!Draw.SubmitDraw(Commands, &Cache)) { Result.Result = ERenderViewResult::RendererResourcesUnavailable; break; }
 			});
 
-		auto Shading = Graph.AllocParameters<FShadingParameters>();
+		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
 		Shading->Nearest = {DepthDone};
 		Shading->BackgroundColor = Read(BackgroundColor);
 		Shading->BackgroundDepth = Read(BackgroundDepth);
@@ -340,7 +316,7 @@ namespace Durin
 		Shading->SpecularF0 = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->Completion = {ShadingDone};
 		(void)Graph.AddPass("Water.Shading", ERDGPassType::Graphics, std::move(Shading),
-			[&View, &Draws, Readback](FRHICommandListImmediate& Commands, const FShadingParameters& P, const FRDGParameterResolver& R) {
+			[&View, &Draws, Readback](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Nearest);
 				if (!Result.IsSuccess()) return;

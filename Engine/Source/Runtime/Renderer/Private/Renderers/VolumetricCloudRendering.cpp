@@ -21,62 +21,10 @@
 
 namespace Durin
 {
-	#define DURIN_MANAGED_TEXTURE(Field) \
-		MakeRDGManagedTextureMetadata<FParameters, decltype(FParameters::Field)>( \
-			#Field, offsetof(FParameters, Field), ERHIAccess::GraphicsShaderRead, true, ERHIAccess::GraphicsShaderRead)
-	#define DURIN_DEFINE_METADATA(TypeName, ...) \
-		auto TypeName::GetRDGParametersMetadata() -> const FRDGParametersMetadata* \
-		{ using FParameters = TypeName; static const std::array Members = {__VA_ARGS__}; \
-		static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>( \
-			#TypeName, Members); return &Metadata; }
-	#define DURIN_GRAPHICS_READ(Field) \
-		MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field)>( \
-			#Field, offsetof(FParameters, Field))
-	#define DURIN_COMPUTE_READ(Field) \
-		MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field), ERDGPassType::Compute>( \
-			#Field, offsetof(FParameters, Field))
-
-	DURIN_DEFINE_METADATA(FVolumetricCloudSpatialPassResources,
-		DURIN_GRAPHICS_READ(SceneDepth), DURIN_COMPUTE_READ(SceneDepthCompute),
-		DURIN_GRAPHICS_READ(CloudBaseDensity),
-		DURIN_GRAPHICS_READ(CloudDetailDensity), DURIN_GRAPHICS_READ(CloudWeather),
-		DURIN_COMPUTE_READ(CloudBaseDensityCompute),
-		DURIN_COMPUTE_READ(CloudDetailDensityCompute),
-		DURIN_COMPUTE_READ(CloudWeatherCompute),
-		DURIN_MANAGED_TEXTURE(CloudFragmentOutput),
-		MakeRDGComputeTextureWriteMetadata<FParameters, decltype(FParameters::CloudComputeOutput)>(
-			"CloudComputeOutput", offsetof(FParameters, CloudComputeOutput)));
-	DURIN_DEFINE_METADATA(FVolumetricCloudCompositePassResources,
-		DURIN_GRAPHICS_READ(SceneColor), DURIN_GRAPHICS_READ(SceneDepth),
-		DURIN_GRAPHICS_READ(CloudBaseDensity),
-		DURIN_GRAPHICS_READ(CloudDetailDensity), DURIN_GRAPHICS_READ(CloudWeather),
-		DURIN_GRAPHICS_READ(CloudShadowVisibility), DURIN_GRAPHICS_READ(CloudFragment),
-		DURIN_GRAPHICS_READ(CloudCompute),
-		DURIN_MANAGED_TEXTURE(CloudCompositeOutput));
-
-	#define DURIN_VALUE(Field, Type) \
-		MakeRDGValueParameterMemberMetadata<FParameters, \
-			decltype(FParameters::Field), Type>(#Field, offsetof(FParameters, Field))
-	#define DURIN_NESTED(Type) MakeRDGNestedParameterMemberMetadata<FParameters, \
-		decltype(FParameters::Resources)>("Resources", offsetof(FParameters, Resources), \
-			Type::GetRDGParametersMetadata())
-	DURIN_DEFINE_METADATA(FVolumetricCloudSpatialPassParameters,
-		DURIN_VALUE(BaseScene, FSceneColorPassResult),
-		DURIN_VALUE(Completion, FVolumetricCloudSpatialPassResult),
-		DURIN_NESTED(FVolumetricCloudSpatialPassResources));
-	DURIN_DEFINE_METADATA(FVolumetricCloudCompositePassParameters,
-		DURIN_VALUE(BaseScene, FSceneColorPassResult),
-		DURIN_VALUE(Spatial, FVolumetricCloudSpatialPassResult),
-		DURIN_VALUE(CloudShadow, FVolumetricCloudShadowPassResult),
-		DURIN_VALUE(Completion, FSceneColorPassResult),
-		DURIN_NESTED(FVolumetricCloudCompositePassResources));
-
-	#undef DURIN_NESTED
-	#undef DURIN_VALUE
-	#undef DURIN_COMPUTE_READ
-	#undef DURIN_GRAPHICS_READ
-	#undef DURIN_DEFINE_METADATA
-	#undef DURIN_MANAGED_TEXTURE
+	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters)
+	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
 
 	namespace
 	{

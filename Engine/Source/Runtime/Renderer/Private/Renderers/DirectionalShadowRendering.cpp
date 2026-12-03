@@ -2,6 +2,7 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 
@@ -16,34 +17,19 @@ namespace Durin
 {
 	namespace
 	{
-		struct FCascadeParameters
-		{
-			TRDGValueWrite<FStaticMeshRenderObservations> Completion;
-			FDirectionalShadowPassResources Resources;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FCascadeParameters;
-				static const std::array Members = {
-					MakeRDGValueParameterMemberMetadata<P, decltype(P::Completion), FStaticMeshRenderObservations>("Completion", offsetof(P, Completion)),
-					MakeRDGNestedParameterMemberMetadata<P, decltype(P::Resources)>("Resources", offsetof(P, Resources), FDirectionalShadowPassResources::GetRDGParametersMetadata())};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FDirectionalShadowCascadeParameters", Members);
-				return &Metadata;
-			}
-		};
-		struct FCompleteParameters
-		{
-			TRDGValueWrite<FDirectionalShadowPassResult> Completion;
-			std::array<std::optional<TRDGValueRead<FStaticMeshRenderObservations>>, DirectionalShadowCascadeCount> Cascades;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FCompleteParameters;
-				static const std::array Members = {
-					MakeRDGValueParameterMemberMetadata<P, decltype(P::Completion), FDirectionalShadowPassResult>("Completion", offsetof(P, Completion)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(P::Cascades), FStaticMeshRenderObservations>("Cascades", offsetof(P, Cascades))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FDirectionalShadowCompleteParameters", Members);
-				return &Metadata;
-			}
-		};
+		#define DURIN_SHADOW_CASCADE_FIELDS(Field) \
+			Field(Completion, (TRDGValueWrite<FStaticMeshRenderObservations>), MakeRDGValueFieldMetadata) \
+			Field(Resources, (FDirectionalShadowPassResources), MakeRDGNestedFieldMetadata)
+		DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowCascadeParameters, , DURIN_SHADOW_CASCADE_FIELDS);
+		#undef DURIN_SHADOW_CASCADE_FIELDS
+		DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowCascadeParameters)
+
+		#define DURIN_SHADOW_COMPLETE_FIELDS(Field) \
+			Field(Completion, (TRDGValueWrite<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata) \
+			Field(Cascades, (std::array<std::optional<TRDGValueRead<FStaticMeshRenderObservations>>, DirectionalShadowCascadeCount>), MakeRDGValueFieldMetadata)
+		DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowCompleteParameters, , DURIN_SHADOW_COMPLETE_FIELDS);
+		#undef DURIN_SHADOW_COMPLETE_FIELDS
+		DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowCompleteParameters)
 
 		auto RecordDirectionalShadow(
 			FRHICommandListImmediate& CommandList,
@@ -65,39 +51,8 @@ namespace Durin
 		}
 	} // namespace
 
-	auto FDirectionalShadowPassResources::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FDirectionalShadowPassResources;
-		static const std::array Members = {
-			MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::InstanceCulling)>("InstanceCulling", offsetof(FParameters, InstanceCulling), FInstanceCullingDrawParams::GetRDGParametersMetadata()),
-			MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::DirectionalShadowOutput)>(
-				"DirectionalShadowOutput",
-				offsetof(FParameters, DirectionalShadowOutput),
-				ERHIRenderTargetLoadAction::Clear,
-				ERHIRenderTargetStoreAction::Store,
-				ERHIAccess::GraphicsShaderRead)};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FDirectionalShadowPassResources", Members);
-		return &Metadata;
-	}
-
-	auto FDirectionalShadowPassParameters::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FDirectionalShadowPassParameters;
-		static const std::array Members = {
-			MakeRDGValueParameterMemberMetadata<FParameters,
-				decltype(FParameters::Completion), FDirectionalShadowPassResult>(
-					"Completion", offsetof(FParameters, Completion)),
-			MakeRDGNestedParameterMemberMetadata<FParameters,
-				decltype(FParameters::Resources)>("Resources",
-					offsetof(FParameters, Resources),
-					FDirectionalShadowPassResources::GetRDGParametersMetadata())};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FDirectionalShadowPassParameters", Members);
-		return &Metadata;
-	}
+	DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowPassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowPassParameters)
 
 	auto AddDirectionalShadowPasses(
 		FRDGBuilder& Graph, const FDirectionalShadowFeatureInputs& Inputs)
@@ -132,14 +87,14 @@ namespace Durin
 			{
 				const auto RecordingPolicy = Policy == "parallel" || (Policy != "serial" && DrawCount >= 256)
 					? ERDGRecordingPolicy::Parallel : ERDGRecordingPolicy::Serial;
-				auto Complete = Graph.AllocParameters<FCompleteParameters>();
+				auto Complete = Graph.AllocParameters<FDirectionalShadowCompleteParameters>();
 				Complete->Completion = {.Value = DirectionalShadow};
 				for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 				{
 					const auto Value = Graph.CreateValue<FStaticMeshRenderObservations>(
 						std::format("Scene.DirectionalShadow.Cascade{}", Cascade), "shadow-cascade-observations");
 					Complete->Cascades[Cascade] = TRDGValueRead<FStaticMeshRenderObservations>{.Value = Value};
-					auto Pass = Graph.AllocParameters<FCascadeParameters>();
+					auto Pass = Graph.AllocParameters<FDirectionalShadowCascadeParameters>();
 					Pass->Resources.InstanceCulling[Cascade] = Resolved->DirectionalShadow->StaticMeshes[Cascade].GetInstanceCullingDrawParams(Graph);
 					Pass->Completion = {.Value = Value};
 					Pass->Resources.DirectionalShadowOutput = {
@@ -149,7 +104,7 @@ namespace Durin
 					(void)Graph.AddRecordingPass(std::format("Scene.DirectionalShadow.Cascade{}", Cascade),
 						ERDGPassType::Graphics, std::move(Pass),
 						[Recording = *Recordings[Cascade], Prepared, Bindings](FRHICommandList& Commands,
-							const FCascadeParameters& Parameters, const FRDGParameterResolver& Resolver) {
+							const FDirectionalShadowCascadeParameters& Parameters, const FRDGParameterResolver& Resolver) {
 							check(Resolver.GetDepthStencilAttachment(Parameters.Resources.DirectionalShadowOutput).Texture == Recording.Target);
 							Resolver.WriteValue(Parameters.Completion) = FDirectionalShadowRenderer::RecordCascade(
 								Commands, Recording, *Prepared, *Bindings);
@@ -157,7 +112,7 @@ namespace Durin
 				}
 				const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, std::move(Complete),
 					[Target = Recordings[0]->Target, Count, Resolved, Telemetry](FRHICommandListImmediate& Commands,
-						const FCompleteParameters& Parameters, const FRDGParameterResolver& Resolver) {
+						const FDirectionalShadowCompleteParameters& Parameters, const FRDGParameterResolver& Resolver) {
 						std::array<FStaticMeshRenderObservations, DirectionalShadowCascadeCount> Counts;
 						for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 							Counts[Cascade] = Resolver.ReadValue(*Parameters.Cascades[Cascade]);

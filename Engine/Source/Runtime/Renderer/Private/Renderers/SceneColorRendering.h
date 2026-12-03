@@ -8,33 +8,27 @@
 #include "Renderers/SceneRenderResults.h"
 
 #include "Renderers/BaseSceneRendering.h"
-#include "RDG/RDGParameters.h"
+#include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
 	class FStaticMeshRenderer;
 	struct FSceneRenderTelemetry;
 
-	struct FSceneColorPassResources final
-	{
-		FInstanceCullingDrawParams InstanceCulling;
-		std::optional<FRDGBufferAccess> LocalLights;
-		FRDGColorAttachmentBinding SceneColorOutput;
-		FRDGDepthStencilAttachmentBinding SceneDepthOutput;
+	#define DURIN_SCENE_COLOR_PASS_RESOURCES(Field) \
+		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata) \
+		Field(LocalLights, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
+		Field(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+		Field(SceneDepthOutput, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API, DURIN_SCENE_COLOR_PASS_RESOURCES);
+	#undef DURIN_SCENE_COLOR_PASS_RESOURCES
 
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
-	struct FSceneColorPassParameters final
-	{
-		TRDGValueRead<FSceneColorPassResult> BaseScene;
-		TRDGValueWrite<FSceneColorPassResult> Completion;
-		FSceneColorPassResources Resources;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
+	#define DURIN_SCENE_COLOR_PASS_PARAMETERS(Field) \
+		Field(BaseScene, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(Resources, (FSceneColorPassResources), MakeRDGNestedFieldMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FSceneColorPassParameters, RENDERER_API, DURIN_SCENE_COLOR_PASS_PARAMETERS);
+	#undef DURIN_SCENE_COLOR_PASS_PARAMETERS
 
 	struct FSceneColorFeatureInputs final
 	{

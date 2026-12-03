@@ -17,29 +17,9 @@
 
 namespace Durin
 {
-#define DURIN_TEXTURE(Field)                                               \
-	MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field)>( \
-		#Field, offsetof(FParameters, Field)                               \
-	)
-#define DURIN_DEFINE_METADATA(TypeName, ...)                                       \
-	auto TypeName::GetRDGParametersMetadata() -> const FRDGParametersMetadata*     \
-	{                                                                              \
-		using FParameters = TypeName;                                              \
-		static const std::array Members = {__VA_ARGS__};                           \
-		static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>( \
-			#TypeName, Members                                                     \
-		);                                                                         \
-		return &Metadata;                                                          \
-	}
-
-	DURIN_DEFINE_METADATA(FDeferredDirectionalLightingPassResources, MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)), DURIN_TEXTURE(DirectionalShadow), DURIN_TEXTURE(GBuffer), DURIN_TEXTURE(BasePassColor), DURIN_TEXTURE(ModelData), DURIN_TEXTURE(SceneDepth), MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::AmbientOcclusion)>("AmbientOcclusion", offsetof(FParameters, AmbientOcclusion), FAmbientOcclusionLightingParameters::GetRDGParametersMetadata()), DURIN_TEXTURE(ContactVisibility), DURIN_TEXTURE(CloudShadowVisibility), DURIN_TEXTURE(DefaultWhite), DURIN_TEXTURE(DefaultShadowArray), DURIN_TEXTURE(EnvironmentIrradiance), DURIN_TEXTURE(EnvironmentPrefiltered), DURIN_TEXTURE(EnvironmentBrdfLut));
-
-	DURIN_DEFINE_METADATA(FDeferredLightingInputParameters, MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::DirectionalShadow), FDirectionalShadowPassResult>("DirectionalShadow", offsetof(FParameters, DirectionalShadow)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::GBufferCompletion), FGBufferPassResult>("GBufferCompletion", offsetof(FParameters, GBufferCompletion)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::AmbientOcclusion), FGroundTruthAmbientOcclusionPassResult>("AmbientOcclusion", offsetof(FParameters, AmbientOcclusion)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::ContactShadow), FContactShadowVisibilityPassResult>("ContactShadow", offsetof(FParameters, ContactShadow)), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::CloudShadow), FVolumetricCloudShadowPassResult>("CloudShadow", offsetof(FParameters, CloudShadow)), MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::Resources)>("Resources", offsetof(FParameters, Resources), FDeferredDirectionalLightingPassResources::GetRDGParametersMetadata()));
-
-	DURIN_DEFINE_METADATA(FDeferredDirectionalLightingPassParameters, MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::Inputs)>("Inputs", offsetof(FParameters, Inputs), FDeferredLightingInputParameters::GetRDGParametersMetadata()), MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::Completion), FIsolatedDeferredPassResult>("Completion", offsetof(FParameters, Completion)), MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::IsolatedDeferredOutput)>("IsolatedDeferredOutput", offsetof(FParameters, IsolatedDeferredOutput), ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead));
-
-#undef DURIN_DEFINE_METADATA
-#undef DURIN_TEXTURE
+	DURIN_DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FDeferredLightingInputParameters)
+	DURIN_DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters)
 
 	namespace
 	{

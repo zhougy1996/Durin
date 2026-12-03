@@ -10,38 +10,8 @@
 
 namespace Durin
 {
-	auto FEditorAssistancePassResources::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FEditorAssistancePassResources;
-		static const auto Depth = RenderTargetLayouts::MakeEditorAssistanceOutput().DepthStencilAttachment;
-		static const std::array Members = {
-			MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::EditorOutput)>(
-				"EditorOutput", offsetof(FParameters, EditorOutput)),
-			MakeRDGAttachmentMetadata<FParameters, decltype(FParameters::EditorDepth)>(
-				"EditorDepth", offsetof(FParameters, EditorDepth), Depth.LoadAction,
-				Depth.StoreAction, Depth.FinalAccess)};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FEditorAssistancePassResources", Members);
-		return &Metadata;
-	}
-
-	auto FEditorAssistancePassParameters::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FEditorAssistancePassParameters;
-		static const std::array Members = {
-			MakeRDGValueParameterMemberMetadata<FParameters,
-				decltype(FParameters::OutputReady), FSceneColorPassResult>(
-					"OutputReady", offsetof(FParameters, OutputReady)),
-			MakeRDGNestedParameterMemberMetadata<FParameters,
-				decltype(FParameters::Resources)>("Resources",
-					offsetof(FParameters, Resources),
-					FEditorAssistancePassResources::GetRDGParametersMetadata())};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<
-			FParameters>("FEditorAssistancePassParameters", Members);
-		return &Metadata;
-	}
+	DURIN_DEFINE_RDG_PARAMETERS(FEditorAssistancePassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FEditorAssistancePassParameters)
 
 	auto AddEditorAssistancePasses(
 		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> FRDGPassHandle

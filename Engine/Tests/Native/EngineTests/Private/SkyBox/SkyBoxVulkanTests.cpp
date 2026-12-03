@@ -120,6 +120,26 @@ namespace
 		return Result;
 	}
 
+	void CreateOcclusionTriangle(Durin::DStaticMesh*& OcclusionMesh, Durin::DMaterial*& OcclusionMaterial,
+		Durin::DStaticMeshComponent*& OcclusionComponent)
+	{
+		OcclusionMesh = Durin::DStaticMesh::CreateDebugTriangle();
+		OcclusionMaterial = Durin::NewObject<Durin::DMaterial>();
+		const auto OcclusionMaterialValidation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*OcclusionMaterial);
+		ASSERT_TRUE(OcclusionMaterialValidation);
+		Durin::FMaterialStaticProperties OcclusionProperties;
+		OcclusionProperties.bTwoSided = true;
+		ASSERT_TRUE(OcclusionMaterial->SetStaticProperties(OcclusionProperties));
+		ASSERT_TRUE(OcclusionMaterial->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), {1.0, 0.0, 0.0}));
+		Durin::DObject* OcclusionMaterialCompilationObject = OcclusionMaterial;
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
+			std::span<Durin::DObject* const>(&OcclusionMaterialCompilationObject, 1));
+		ASSERT_TRUE(OcclusionMaterial->GetMaterialCompileStatus().IsCurrent());
+		OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
+		OcclusionComponent->SetStaticMesh(OcclusionMesh);
+		OcclusionComponent->SetMaterial(OcclusionMaterial);
+	}
+
 	auto ProjectPanoramaFixture(
 		const std::filesystem::path& Path,
 		const Durin::AssetForge::Builtins::FTextureCubePanoramaImportSettings& Settings,
@@ -148,10 +168,33 @@ namespace
 
 static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const std::filesystem::path& CaptureDirectory);
 
-TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax)
+class FSkyBoxVulkanTests : public testing::Test
 {
-	InitializeDObjectSystem();
-	Durin::InitializeAssetCompilingManager();
+protected:
+	static void SetUpTestSuite()
+	{
+		using namespace Durin;
+		InitializeDObjectSystem();
+		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
+		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		InitializeAssetCompilingManager();
+		FModuleManager::Get().LoadModuleChecked("RenderCore");
+		ASSERT_TRUE(RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+		InitRenderingThread();
+	}
+
+	static void TearDownTestSuite()
+	{
+		using namespace Durin;
+		ShutdownAssetCompilingManager();
+		ShutdownRenderingThread();
+		RHIExit();
+		ShutdownTaskSystem();
+	}
+};
+
+TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax)
+{
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	std::vector<Durin::FMountPoint> MountDefinitions(
@@ -167,13 +210,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeTaskScheduler());
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
 
 	Durin::FRendererModule Renderer;
 	Durin::FScenePtr SceneOwner = Renderer.CreateScene();
@@ -256,21 +292,10 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 		SourceColors[FaceIndex] =
 			MapSrgbReferenceThroughDisplay(SourceColors[FaceIndex]);
 	}
-	auto* OcclusionMesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* OcclusionMaterial = Durin::NewObject<Durin::DMaterial>();
-	const auto OcclusionMaterialValidation = Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*OcclusionMaterial);
-	ASSERT_TRUE(OcclusionMaterialValidation);
-	Durin::FMaterialStaticProperties OcclusionProperties;
-	OcclusionProperties.bTwoSided = true;
-	ASSERT_TRUE(OcclusionMaterial->SetStaticProperties(OcclusionProperties));
-	ASSERT_TRUE(OcclusionMaterial->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), {1.0, 0.0, 0.0}));
-	Durin::DObject* OcclusionMaterialCompilationObject = OcclusionMaterial;
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
-		std::span<Durin::DObject* const>(&OcclusionMaterialCompilationObject, 1));
-	ASSERT_TRUE(OcclusionMaterial->GetMaterialCompileStatus().IsCurrent());
-	auto* OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
-	OcclusionComponent->SetStaticMesh(OcclusionMesh);
-	OcclusionComponent->SetMaterial(OcclusionMaterial);
+	Durin::DStaticMesh* OcclusionMesh = nullptr;
+	Durin::DMaterial* OcclusionMaterial = nullptr;
+	Durin::DStaticMeshComponent* OcclusionComponent = nullptr;
+	ASSERT_NO_FATAL_FAILURE(CreateOcclusionTriangle(OcclusionMesh, OcclusionMaterial, OcclusionComponent));
 	auto OcclusionProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
 		OcclusionComponent->CreateSceneProxy()
 	);
@@ -930,66 +955,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			});
 			FlushRenderingCommands();
 			EXPECT_NE(References[0], References[1]);
-			// The first overlay ends a render pass covering the full shared depth attachment.
-			// Both halves must still reject the part of the point behind the opaque triangle.
-			std::array<FByteBuffer, 2> OverlayReferences;
-			for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
-			{
-				FByteBuffer Foreground;
-				for (const auto Group : {ESceneDepthPriorityGroup::Foreground, ESceneDepthPriorityGroup::World})
-				{
-					auto Camera = Cameras[Eye];
-					FViewPrimitiveDrawInterface PDI(Camera);
-					const double PointX = Eye == 0 ? -0.5 : 0.5;
-					PDI.DrawPoint(Camera.ViewLocation + FVector3(PointX, 0, 3), {0, 1, 0, 1}, 15.f, Group);
-					auto& Pixels = Group == ESceneDepthPriorityGroup::World ? OverlayReferences[Eye] : Foreground;
-					ASSERT_TRUE(RenderWithOptions(Camera, Pixels, Family.Options, ERenderMode::Lit));
-					if (Group == ESceneDepthPriorityGroup::World) Family.GetViews()[Eye] = FSceneView(Camera);
-				}
-				ASSERT_NE(OverlayReferences[Eye], References[Eye]) << Eye;
-				ASSERT_NE(OverlayReferences[Eye], Foreground) << Eye;
-			}
-			Renderer.BeginRenderingViewFamily(Family, Output);
-			FlushRenderingCommands();
-			auto ExpectSplitMatches = [&](const std::array<FByteBuffer, 2>& Expected)
-			{
-				ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
-				for (size_t Eye = 0; Eye < Expected.size(); ++Eye)
-				{
-					ASSERT_EQ(Expected[Eye].size(), 17u * 17u * 4u);
-					for (size_t Row = 0; Row < 17; ++Row)
-						EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
-							std::span(Expected[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Eye << ", " << Row;
-				}
-			};
-			ExpectSplitMatches(OverlayReferences);
-
-			// Both upload pairs were sized for one point (4 vertices, 6 indices).
-			// Grow the right pair to 256 vertices and 384 indices while the left draw is pending.
-			auto DenseRight = Cameras[1];
-			{
-				FViewPrimitiveDrawInterface PDI(DenseRight);
-				for (int Y = 0; Y < 8; ++Y)
-					for (int X = 0; X < 8; ++X)
-						PDI.DrawPoint(DenseRight.ViewLocation + FVector3((X - 3.5) * 0.65, (Y - 3.5) * 0.65, 3),
-							{1, 0, 1, 1}, 1.5f, ESceneDepthPriorityGroup::Foreground);
-			}
-			Family.GetViews()[1] = FSceneView(DenseRight);
-			SplitPixels.clear();
-			Renderer.BeginRenderingViewFamily(Family, Output);
-			FlushRenderingCommands();
-
-			// Render the large standalone reference afterwards so it cannot pre-grow the pool.
-			ASSERT_TRUE(RenderWithOptions(DenseRight, OverlayReferences[1], Family.Options, ERenderMode::Lit));
-			ASSERT_EQ(OverlayReferences[1].size(), References[1].size());
-			size_t ChangedPixels = 0;
-			for (size_t Byte = 0; Byte < References[1].size(); Byte += 4)
-				if (!std::ranges::equal(std::span(OverlayReferences[1]).subspan(Byte, 4), std::span(References[1]).subspan(Byte, 4)))
-					++ChangedPixels;
-			EXPECT_GE(ChangedPixels, 64u);
-			ExpectSplitMatches(OverlayReferences);
-			for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
-				Family.GetViews()[Eye] = FSceneView(Cameras[Eye]);
 			auto Probe = std::make_unique<FCollectionProbe>();
 			auto* CollectionProbe = Probe.get();
 			const FPrimitiveComponentId ProbeId(5);
@@ -1470,10 +1435,155 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	RendererLifecycle.Shutdown();
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::ShutdownTaskSystem();
-	Durin::RHIExit();
-	Durin::ShutdownAssetCompilingManager();
+}
+
+TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
+{
+	using namespace Durin;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
+	FRendererModule Renderer;
+	FModuleTestHarness Lifecycle("SplitViewOverlayRendererTest");
+	Lifecycle.Start(Renderer);
+	auto SceneOwner = Renderer.CreateScene();
+	auto& Scene = static_cast<FScene&>(*SceneOwner);
+	DStaticMesh* Mesh = nullptr;
+	DMaterial* Material = nullptr;
+	DStaticMeshComponent* Component = nullptr;
+
+	const auto CheckPixels = [&] {
+		ASSERT_TRUE(InitializeDefaultMaterialService());
+		ASSERT_NO_FATAL_FAILURE(CreateOcclusionTriangle(Mesh, Material, Component));
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(1), Component->CreateSceneProxy(),
+			glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
+		FDirectionalLightSceneData Sun;
+		Sun.Direction = {0, 0, -1};
+		Sun.Intensity = 1;
+		Sun.bCastShadows = false;
+		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(1), Sun), nullptr);
+
+		FTextureRHIRef ReferenceTarget, SplitTarget;
+		EnqueueRenderCommand("CreateOverlayValidationTargets", [&](FRHICommandListImmediate& Commands) {
+			FSkyValidationFrame Frame(Commands);
+			auto MakeTarget = [&](const char* Name, uint32 Width) {
+				return GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+					Name, Width, 17, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable |
+						ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			};
+			ReferenceTarget = MakeTarget("OverlayReference", 17);
+			SplitTarget = MakeTarget("SplitViewOverlay", 34);
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(ReferenceTarget && SplitTarget);
+		auto RenderReference = [&](FSceneViewInitOptions View, FByteBuffer& Pixels) {
+			View.UnconstrainedViewRect = {};
+			bool bRead = false;
+			const auto Result = RenderPreparedSkyView(Renderer, Scene, View, ReferenceTarget, {}, nullptr,
+				[&](FRHICommandListImmediate& Commands) {
+					bRead = GDynamicRHI->RHIReadTexture2D(Commands, ReferenceTarget, 0, 0, Pixels);
+				});
+			return Result == ERenderViewResult::Success && bRead;
+		};
+		FSceneViewFamily Family;
+		Family.Scene = &Scene;
+		std::array<FByteBuffer, 2> References;
+		std::array<FSceneViewInitOptions, 2> Cameras;
+		for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+		{
+			auto& Camera = Cameras[Eye];
+			Camera.ViewLocation = FVector3(Eye * 0.25, 0, 0);
+			Camera.ViewMatrix = MakePrincipalAxisViewMatrix({0, 0, 1}, Camera.ViewLocation);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
+			Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
+			Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
+			Camera.ViewFamily = &Family;
+			AddSceneView(Camera);
+			ASSERT_TRUE(RenderReference(Camera, References[Eye]));
+		}
+		ASSERT_NE(References[0], References[1]);
+		FByteBuffer SplitPixels;
+		FViewFamilyOutput Output;
+		Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+			++GRenderFrameCounterRenderThread;
+			GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			return SplitTarget;
+		};
+		Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+			if (Outcome.Result == ERenderViewResult::Success)
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
+			GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+		};
+		// The first overlay ends a render pass covering the full shared depth attachment.
+		// Both halves must still reject the part of the point behind the opaque triangle.
+		std::array<FByteBuffer, 2> OverlayReferences;
+		for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+		{
+			FByteBuffer Foreground;
+			for (const auto Group : {ESceneDepthPriorityGroup::Foreground, ESceneDepthPriorityGroup::World})
+			{
+				auto Camera = Cameras[Eye];
+				FViewPrimitiveDrawInterface PDI(Camera);
+				const double PointX = Eye == 0 ? -0.5 : 0.5;
+				PDI.DrawPoint(Camera.ViewLocation + FVector3(PointX, 0, 3), {0, 1, 0, 1}, 15.f, Group);
+				auto& Pixels = Group == ESceneDepthPriorityGroup::World ? OverlayReferences[Eye] : Foreground;
+				ASSERT_TRUE(RenderReference(Camera, Pixels));
+				if (Group == ESceneDepthPriorityGroup::World) Family.GetViews()[Eye] = FSceneView(Camera);
+			}
+			ASSERT_NE(OverlayReferences[Eye], References[Eye]) << Eye;
+			ASSERT_NE(OverlayReferences[Eye], Foreground) << Eye;
+		}
+		Renderer.BeginRenderingViewFamily(Family, Output);
+		FlushRenderingCommands();
+		auto ExpectSplitMatches = [&](const std::array<FByteBuffer, 2>& Expected)
+		{
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Eye = 0; Eye < Expected.size(); ++Eye)
+			{
+				ASSERT_EQ(Expected[Eye].size(), 17u * 17u * 4u);
+				for (size_t Row = 0; Row < 17; ++Row)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(Expected[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Eye << ", " << Row;
+			}
+		};
+		ExpectSplitMatches(OverlayReferences);
+
+		// Both upload pairs were sized for one point (4 vertices, 6 indices).
+		// Grow the right pair to 256 vertices and 384 indices while the left draw is pending.
+		auto DenseRight = Cameras[1];
+		{
+			FViewPrimitiveDrawInterface PDI(DenseRight);
+			for (int Y = 0; Y < 8; ++Y)
+				for (int X = 0; X < 8; ++X)
+					PDI.DrawPoint(DenseRight.ViewLocation + FVector3((X - 3.5) * 0.65, (Y - 3.5) * 0.65, 3),
+						{1, 0, 1, 1}, 1.5f, ESceneDepthPriorityGroup::Foreground);
+		}
+		Family.GetViews()[1] = FSceneView(DenseRight);
+		SplitPixels.clear();
+		Renderer.BeginRenderingViewFamily(Family, Output);
+		FlushRenderingCommands();
+
+		// Render the large standalone reference afterwards so it cannot pre-grow the pool.
+		ASSERT_TRUE(RenderReference(DenseRight, OverlayReferences[1]));
+		ASSERT_EQ(OverlayReferences[1].size(), References[1].size());
+		size_t ChangedPixels = 0;
+		for (size_t Byte = 0; Byte < References[1].size(); Byte += 4)
+			if (!std::ranges::equal(std::span(OverlayReferences[1]).subspan(Byte, 4), std::span(References[1]).subspan(Byte, 4)))
+				++ChangedPixels;
+		EXPECT_GE(ChangedPixels, 64u);
+		ExpectSplitMatches(OverlayReferences);
+	};
+	CheckPixels();
+	FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
+	FlushRenderingCommands();
+	if (Component) MarkAsGarbage(Component);
+	if (Mesh) MarkAsGarbage(Mesh);
+	if (Material) MarkAsGarbage(Material);
+	ShutdownDefaultMaterialService();
+	CollectGarbage(EObjectFlags::NoFlags);
+	Lifecycle.Shutdown();
+	FlushRenderingCommands();
 }
 
 static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const std::filesystem::path& CaptureDirectory)

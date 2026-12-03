@@ -18,8 +18,9 @@ namespace Durin
 	template<typename Owner, typename Member>
 	auto MakeRDGNestedFieldMetadata(const char* Name, uint32 Offset)
 	{
+		using Element = typename TRDGParameterMemberTraits<Member>::ValueType;
 		return MakeRDGNestedParameterMemberMetadata<Owner, Member>(
-			Name, Offset, Member::GetRDGParametersMetadata());
+			Name, Offset, Element::GetRDGParametersMetadata());
 	}
 }
 

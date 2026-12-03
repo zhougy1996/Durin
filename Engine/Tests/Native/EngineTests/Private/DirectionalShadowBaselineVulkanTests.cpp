@@ -1168,6 +1168,23 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			{
 				if (!Parameter.FieldPath.ends_with(".Resources.DirectionalShadowOutput")) continue;
 				ASSERT_TRUE(Parameter.bPresent);
+				EXPECT_EQ(Parameter.Access, Durin::ERHIAccess::DepthStencilReadWrite);
+				EXPECT_EQ(Parameter.LoadAction, Durin::ERHIRenderTargetLoadAction::Clear);
+				EXPECT_EQ(Parameter.StoreAction, Durin::ERHIRenderTargetStoreAction::Store);
+				EXPECT_TRUE(Parameter.bPassManagedTransition);
+				EXPECT_EQ(Parameter.ResultAccess, Durin::ERHIAccess::GraphicsShaderRead);
+				for (uint32 Index = 0; Index < Durin::DirectionalShadowCascadeCount; ++Index)
+				{
+					const auto Leaf = std::format(".Resources.InstanceCulling[{}].InstanceIdsBuffer", Index);
+					const auto& Fields = GLastSceneRenderGraphCapture.Parameters;
+					const auto Binding = std::ranges::find_if(Fields, [&](const auto& Field) {
+						return Field.PassDeclarationIndex == Parameter.PassDeclarationIndex && Field.FieldPath.ends_with(Leaf);
+					});
+					ASSERT_NE(Binding, Fields.end()) << Leaf;
+					if (Index < Parameter.TextureRange.FirstArrayLayer
+						|| Index >= Parameter.TextureRange.FirstArrayLayer + Parameter.TextureRange.NumArrayLayers)
+						EXPECT_FALSE(Binding->bPresent) << Leaf;
+				}
 				for (uint32 Layer = Parameter.TextureRange.FirstArrayLayer;
 					Layer < Parameter.TextureRange.FirstArrayLayer + Parameter.TextureRange.NumArrayLayers; ++Layer)
 				{
@@ -1185,6 +1202,30 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				const auto CascadePasses = std::ranges::count_if(GLastSceneRenderGraphCapture.Passes,
 					[](const auto& Pass) { return Pass.Name.starts_with("Scene.DirectionalShadow.Cascade"); });
 				EXPECT_EQ(CascadePasses, Policy == "immediate" ? 0u : GLastTelemetry.DirectionalShadow.ShadowCascadeCount);
+				if (Policy != "immediate")
+				{
+					const auto& Capture = GLastSceneRenderGraphCapture;
+					const auto& Fields = Capture.Parameters;
+					for (uint32 Cascade = 0; Cascade < CascadePasses; ++Cascade)
+					{
+						SCOPED_TRACE(Cascade);
+						const auto Producer = std::ranges::find(Capture.Passes,
+							std::format("Scene.DirectionalShadow.Cascade{}", Cascade), &Durin::FRDGPassCapture::Name);
+						ASSERT_NE(Producer, Capture.Passes.end());
+						const auto Written = std::ranges::find_if(Fields, [&](const auto& Field) {
+							return Field.PassDeclarationIndex == Producer->DeclarationIndex
+								&& Field.FieldPath == "FDirectionalShadowCascadeParameters.Completion";
+						});
+						const auto Read = std::ranges::find(Fields,
+							std::format("FDirectionalShadowCompleteParameters.Cascades[{}]", Cascade), &Durin::FRDGParameterCapture::FieldPath);
+						ASSERT_NE(Written, Fields.end());
+						ASSERT_NE(Read, Fields.end());
+						ASSERT_TRUE(Written->bPresent && Read->bPresent);
+						EXPECT_EQ(Written->Use, Durin::ERDGUse::Write);
+						EXPECT_EQ(Read->Use, Durin::ERDGUse::Read);
+						EXPECT_EQ(Read->ResourceId, Written->ResourceId);
+					}
+				}
 			}
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 1u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowValidReceiverViews, 1u);
@@ -1275,6 +1316,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	ASSERT_EQ(DepthCaptures.size(), 3u);
 	for (uint32 Layer = 0; Layer < Durin::DirectionalShadowCascadeCount; ++Layer)
 	{
+		const auto& Immediate = Statistics[RecordingParityStart].Telemetry.DirectionalShadow.ShadowCascades[Layer];
+		ASSERT_GT(Immediate.SuccessfulDraws, 0u) << Layer;
+		for (const size_t Index : {RecordingParityStart + 1, RecordingParityStart + 2})
+		{
+			SCOPED_TRACE(Fixtures[Index].Name);
+			const auto& Recorded = Statistics[Index].Telemetry.DirectionalShadow.ShadowCascades[Layer];
+			EXPECT_EQ(Recorded.AttemptedDraws, Immediate.AttemptedDraws) << Layer;
+			EXPECT_EQ(Recorded.SuccessfulDraws, Immediate.SuccessfulDraws) << Layer;
+		}
 		const auto& Reference = DepthCaptures[0][Layer];
 		ASSERT_EQ(Reference.size(), static_cast<size_t>(Durin::DirectionalShadowResolution)
 			* Durin::DirectionalShadowResolution * sizeof(float));
