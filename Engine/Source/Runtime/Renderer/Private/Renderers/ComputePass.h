@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "PipelineStateCache.h"
-#include "RDG/RDGShaderPass.h"
+#include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/Shader.h"
@@ -37,16 +37,17 @@ namespace Durin::RendererPrivate
 	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
 		TRDGParametersRef<typename ShaderType::FParameters>&& Parameters,
 		const TShaderMapRef<ShaderType>& Shader, const FComputePipelineStateRef& Pipeline,
-		std::array<uint32, 3> GroupCount, std::initializer_list<std::string_view> PreserveBindings = {})
+		std::array<uint32, 3> GroupCount)
 		-> FRDGPassHandle
 	{
 		requiref(Pipeline && Pipeline->GetState() == ERHIPipelineState::Ready,
 			"AddComputePass requires a ready compute pipeline");
-		return Durin::AddComputePass(Graph, Name, std::move(Parameters), {Shader.GetShader()},
+		ClearUnusedGraphResources(Parameters, Shader);
+		return Graph.AddPass(Name, ERDGPassType::Compute, std::move(Parameters),
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
 				const typename ShaderType::FParameters& P, const FRDGParameterResolver& Resolver) {
 				DispatchComputeShaderWithPipeline(Commands, Shader, P, Resolver, GroupCount,
 					[&](FRHICommandListImmediate& Cmd) { Cmd.SetComputePipelineState(Pipeline); });
-			}, PreserveBindings);
+			});
 	}
 }

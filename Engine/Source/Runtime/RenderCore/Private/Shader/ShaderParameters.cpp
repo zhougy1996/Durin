@@ -171,8 +171,7 @@ namespace Durin
 	}
 
 	auto RDGPrivate::ClearUnusedGraphResourcesImpl(void* Parameters,
-		const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders,
-		std::span<const std::string_view> PreserveBindings) -> void
+		const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders) -> void
 	{
 		if (Shaders.empty() || Layout.ShaderBindings.empty()) return;
 
@@ -186,14 +185,6 @@ namespace Durin
 			if (!BindingToLeafIndices) return;
 			for (const uint32 LeafIndex : **BindingToLeafIndices)
 				if (LeafIndex != UINT32_MAX) RetainedLeaves[LeafIndex] = true;
-		}
-
-		for (const auto Name : PreserveBindings)
-		{
-			const auto Binding = std::ranges::find_if(Layout.ShaderBindings,
-				[Name](const FRDGParameterShaderBinding& Candidate) { return Candidate.Name == Name; });
-			if (Binding == Layout.ShaderBindings.end()) return;
-			RetainedLeaves[Binding->LeafIndex] = true;
 		}
 
 		auto* Bytes = static_cast<std::byte*>(Parameters);

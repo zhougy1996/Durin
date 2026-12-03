@@ -428,22 +428,19 @@ parameters. The optional `BeforeDraw` callback runs inside the RDG raster pass,
 before binding shader parameters and drawing. Returning `false` skips parameter
 binding and drawing. RDG still applies the attachment load and clear actions.
 
-Use the callback overloads from `RDG/RDGShaderPass.h` for custom recording. Pass the selected
-shader instances for every stage and permutation the callback may submit. All
-these helpers clear unused graph bindings before registration and accept
-`PreserveBindings` for fields also used directly by the callback. Fullscreen passes use
-graph-owned raster boundaries by default. With the callback overload, supply
-`std::nullopt` when the callback manages the native render pass and attachment
+These Renderer helpers use their selected shaders to clear unused graph bindings
+before registering the pass. The fullscreen helper uses graph-owned raster
+boundaries. For custom recording, use `AddRasterPass` for graph-owned boundaries
+or `AddPass` when the callback owns the native render pass and attachment
 transitions.
 
-For custom registration, call `ClearUnusedGraphResources` before `AddPass` with the retained shader instances for
-every stage and permutation the pass may submit. The helper clears reflected
-graph fields absent from every supplied binding table, including every element
-of an unused array. Fixed-function uses and other pass-only graph fields stay
-declared. For a shader-bound field also accessed directly by the pass, supply
-its shader binding name in `PreserveBindings`. Supply the complete shader set at
-once. An empty set, an unavailable shader, a failed layout join, or an unknown
-preservation name leaves the parameters intact.
+A custom pass can explicitly call `ClearUnusedGraphResources` before registration
+when its annotated fields are used exclusively as shader bindings. Supply the
+selected shader instances for every stage and permutation the pass may submit
+in one call. The helper clears annotated fields absent from every supplied
+binding table, including every element of an unused array. Fixed-function uses
+and other unannotated graph fields stay declared. An empty shader set, an
+unavailable shader, or a failed layout join leaves the parameters intact.
 
 During its callback, a pass obtains a non-copyable
 `FRDGShaderParameterScope` scope from the exact submitted object and

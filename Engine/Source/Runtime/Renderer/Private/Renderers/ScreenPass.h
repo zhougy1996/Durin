@@ -2,8 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "PipelineStateCache.h"
-#include "RDG/RDGShaderPass.h"
+#include "RDG/RDG.h"
 #include "Shader/GlobalShader.h"
+#include "Shader/Shader.h"
 #include "RHI.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/ScreenPassTypes.h"
@@ -67,11 +68,11 @@ namespace Durin::RendererPrivate
 		const FFullscreenGeometryResources& Geometry,
 		const TPreparedFullscreenPass<PixelShaderType>& Draw,
 		const FSceneViewRect& OutputRect, BeforeDrawFunction BeforeDraw = nullptr,
-		std::initializer_list<std::string_view> PreserveBindings = {}, const FRDGRasterPassOptions& RasterOptions = {})
+		const FRDGRasterPassOptions& RasterOptions = {})
 		-> FRDGPassHandle
 	{
-		return Durin::AddFullscreenPass(Graph, Name, std::move(Parameters),
-			{Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()},
+		ClearUnusedGraphResources(Parameters, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
+		return Graph.AddRasterPass(Name, std::move(Parameters),
 			[&Geometry, Draw, OutputRect, BeforeDraw = std::move(BeforeDraw)](
 				FRHICommandListImmediate& Commands, const typename PixelShaderType::FParameters& P,
 				const FRDGParameterResolver& Resolver) mutable {
@@ -79,6 +80,6 @@ namespace Durin::RendererPrivate
 					if (!BeforeDraw(P, Resolver)) return;
 				DrawScreenPass(Commands, Geometry, OutputRect, Draw.Pipeline,
 					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P, Resolver); });
-			}, PreserveBindings, RasterOptions);
+			}, RasterOptions);
 	}
 }

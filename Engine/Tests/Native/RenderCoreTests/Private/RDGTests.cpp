@@ -3,7 +3,6 @@
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
-#include "RDG/RDGShaderPass.h"
 
 #include "RHICommandList.h"
 #include "RHIContext.h"
@@ -937,7 +936,7 @@ namespace Durin
 			RDG_PARAMETER_FIELD(Nested, (FComposedTextureArrayParameters), MakeRDGNestedFieldMetadata)
 			RDG_PARAMETER_FIELD(FirstInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
 			RDG_PARAMETER_FIELD(SecondInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
-			RDG_PARAMETER_FIELD(PassInput, (FRDGTextureParameter), MakeGraphSampledTextureMetadata)
+			RDG_PARAMETER_FIELD(PassInput, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferParameter), MakeRDGIndirectArgumentMetadata)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FPrunedPassParameters)
@@ -2687,7 +2686,7 @@ namespace Durin
 			"array extent does not match");
 	}
 
-	TEST_F(FRDGTests, FullscreenPassClearsUnusedResourcesAcrossPermutationsAndPreservesPassUses)
+	TEST_F(FRDGTests, ShaderPruningKeepsBindingsAcrossShadersAndPreservesPassUses)
 	{
 		FRDGBuilder Builder;
 		Builder.EnablePassCulling();
@@ -2719,8 +2718,8 @@ namespace Durin
 		ASSERT_EQ(Parameters->SecondInput.Texture, Input);
 
 		bool bExecuted = false;
-		const auto Consumer = AddFullscreenPass(Builder, "Consume", std::move(Parameters),
-			{&First, &Second},
+		ClearUnusedGraphResources(Parameters, {&First, &Second});
+		const auto Consumer = Builder.AddPass("Consume", ERDGPassType::Graphics, std::move(Parameters),
 			[&](FRHICommandListImmediate&, const FPrunedPassParameters& Frozen, const FRDGParameterResolver&) {
 				for (const auto& Element : Frozen.Nested.Textures)
 					EXPECT_FALSE(Element.Texture);
@@ -2729,7 +2728,7 @@ namespace Durin
 				EXPECT_EQ(Frozen.PassInput.Texture, Input);
 				EXPECT_EQ(Frozen.Arguments.Buffer, Arguments);
 				bExecuted = true;
-			}, {"PassInput"}, std::nullopt);
+			});
 		Builder.MarkPassRoot(Consumer);
 		const auto Result = Builder.Execute(GetCommandList());
 		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
@@ -2739,7 +2738,7 @@ namespace Durin
 		EXPECT_FALSE(Builder.GetCullingDecisions()[1].bCulled);
 	}
 
-	TEST_F(FRDGTests, ComputePassClearsUnboundResourceBeforeRegistration)
+	TEST_F(FRDGTests, ShaderPruningClearsUnboundComputeResourceBeforeRegistration)
 	{
 		FRDGBuilder Builder;
 		const auto Backing = MakeRefCount<FRHIBuffer>(
@@ -2757,7 +2756,8 @@ namespace Durin
 		const FPruningTestShader Shader(Resources);
 
 		bool bExecuted = false;
-		const auto Pass = AddComputePass(Builder, "Compute", std::move(Parameters), {&Shader},
+		ClearUnusedGraphResources(Parameters, {&Shader});
+		const auto Pass = Builder.AddPass("Compute", ERDGPassType::Compute, std::move(Parameters),
 			[&](FRHICommandListImmediate&, const FComposedComputeBufferParameters& Frozen,
 				const FRDGParameterResolver&) {
 				EXPECT_EQ(Frozen.InputBuffer.Buffer, Input);

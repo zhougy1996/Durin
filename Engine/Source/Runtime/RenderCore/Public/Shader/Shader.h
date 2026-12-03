@@ -712,37 +712,32 @@ namespace Durin
 	namespace RDGPrivate
 	{
 		RENDERCORE_API auto ClearUnusedGraphResourcesImpl(void* Parameters,
-			const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders,
-			std::span<const std::string_view> PreserveBindings) -> void;
+			const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders) -> void;
 	}
 
-	// Call before AddPass with the actual shader instances the pass may submit.
-	// Pass-only fields are preserved. List any shader bindings also used directly by the pass.
+	// Call before registration for fields used only as shader bindings. Supply every shader
+	// the pass may submit. Unannotated fields are preserved.
 	template<CRDGParameters ParameterStruct>
 	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
-		std::span<const FShader* const> Shaders,
-		std::span<const std::string_view> PreserveBindings = {}) -> void
+		std::span<const FShader* const> Shaders) -> void
 	{
 		if (const auto* Layout = GetRDGParameterLayout<ParameterStruct>(); Layout)
-			RDGPrivate::ClearUnusedGraphResourcesImpl(std::addressof(Parameters.Get()), *Layout, Shaders, PreserveBindings);
+			RDGPrivate::ClearUnusedGraphResourcesImpl(std::addressof(Parameters.Get()), *Layout, Shaders);
 	}
 
 	template<CRDGParameters ParameterStruct>
 	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
-		std::initializer_list<const FShader*> Shaders,
-		std::initializer_list<std::string_view> PreserveBindings = {}) -> void
+		std::initializer_list<const FShader*> Shaders) -> void
 	{
 		ClearUnusedGraphResources(Parameters,
-			std::span<const FShader* const>(Shaders.begin(), Shaders.size()),
-			std::span<const std::string_view>(PreserveBindings.begin(), PreserveBindings.size()));
+			std::span<const FShader* const>(Shaders.begin(), Shaders.size()));
 	}
 
 	template<CRDGParameters ParameterStruct, typename ShaderType>
 	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
-		const TShaderRef<ShaderType>& Shader,
-		std::initializer_list<std::string_view> PreserveBindings = {}) -> void
+		const TShaderRef<ShaderType>& Shader) -> void
 	{
-		ClearUnusedGraphResources(Parameters, {Shader.GetShader()}, PreserveBindings);
+		ClearUnusedGraphResources(Parameters, {Shader.GetShader()});
 	}
 
 	template<typename ShaderType>
