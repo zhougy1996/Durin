@@ -104,13 +104,13 @@ TEST(FPathIdentityContractTests, RejectsAmbiguousNoncanonicalAndBoundedSpellings
 		EXPECT_EQ(PackagePath.ToString(), "/Game/Keep");
 	}
 	for (const std::string_view Invalid : {
-		"/Game/A", "/Game/A.", "/Game/A.Asset.Child", "/Game/A.Asset:Child"})
+		"/Game/A", "/Game/A.", "/Game/A.None", "/Game/A.Asset.Child", "/Game/A.Asset:Child"})
 	{
 		EXPECT_FALSE(Durin::FTopLevelAssetPath::TryCreate(Invalid, AssetPath)) << Invalid;
 		EXPECT_EQ(AssetPath.ToString(), "/Game/Keep.Asset");
 	}
 	for (const std::string_view Invalid : {
-		"/Game/A", "/Game/A.Asset:", "/Game/A.Asset:.Child",
+		"/Game/A:Child", "/Game/A.None", "/Game/A.Asset:", "/Game/A.Asset:.Child",
 		"/Game/A.Asset:Child.", "/Game/A.Asset:Child..Grandchild",
 		"/Game/A.Asset:Child:Grandchild"})
 	{
@@ -122,6 +122,28 @@ TEST(FPathIdentityContractTests, RejectsAmbiguousNoncanonicalAndBoundedSpellings
 	EXPECT_FALSE(Durin::FSoftObjectPath::TryCreate(
 		std::format("/Game/A.Asset:{}", OversizedComponent), ObjectPath));
 	EXPECT_EQ(ObjectPath.ToString(), "/Game/Keep.Asset:Child");
+}
+
+TEST(FPathIdentityContractTests, SoftPathCanIdentifyThePackageItself)
+{
+	auto Fixture = PathMountFixture();
+	ASSERT_TRUE(Fixture.IsValid()) << Fixture.GetError();
+	Durin::FSoftObjectPath Package;
+	Durin::FSoftObjectPath Lower;
+	Durin::FSoftObjectPath Asset;
+	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Game/A", Package));
+	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreateSerializedReference("/Game/a", Lower));
+	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Game/A.A", Asset));
+	EXPECT_TRUE(Package.IsValid());
+	EXPECT_TRUE(Package.IsPackage());
+	EXPECT_FALSE(Package.IsTopLevelAsset());
+	EXPECT_FALSE(Asset.IsPackage());
+	EXPECT_TRUE(Package.GetSubobjectNames().empty());
+	EXPECT_EQ(Package.ToString(), "/Game/A");
+	EXPECT_EQ(Durin::FSoftObjectPath(Asset.GetPackagePath()), Package);
+	EXPECT_EQ(Package, Lower);
+	EXPECT_NE(Package, Asset);
+	EXPECT_EQ(std::hash<Durin::FSoftObjectPath>{}(Package), std::hash<Durin::FSoftObjectPath>{}(Lower));
 }
 
 TEST(FPathIdentityContractTests, EqualityHashingAndOrderingAreCaseInsensitiveAndDeterministic)

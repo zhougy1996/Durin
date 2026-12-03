@@ -3,8 +3,12 @@
 
 #include "AssetMaintenance/CanonicalResave.h"
 #include "AssetMaintenance/CompatibilityAudit.h"
+#include "Asset/Load.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/Package.h"
 #include "DObject/PackageFormat.h"
-#include "DObject/PackageFormat.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Hash/XxHash.h"
 #include "Json/Json.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -273,4 +277,71 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewAndSaveFailurePreserv
 	AfterRepeat = std::move(*AfterRepeatRead);
 	EXPECT_EQ(AfterRepeat, Before);
 	ASSERT_TRUE(UnloadPackage(Path));
+}
+
+TEST_F(FAssetMaintenanceContractTests, CanonicalResaveRestoresAndRetainsPartiallyResidentExports)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Path = MakePath("/Maintenance/PartialResidency");
+	DTexture2D* Kept = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Kept));
+	auto* Package = Kept->GetPackage();
+	auto* Missing = NewObject<DTexture2D>(Package, "Missing", EObjectFlags::Public);
+	ASSERT_NE(Missing, nullptr);
+	const auto SourceImage = Image::FImage::TryCreate({.Width = 1, .Height = 1,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4, std::byte{17}));
+	ASSERT_TRUE(SourceImage);
+	for (auto* Texture : {Kept, Missing})
+	{
+		FTextureSource Source;
+		ASSERT_TRUE(Source.Init2D(SourceImage->GetView(), 4, 0, ETextureSourceCompression::Raw));
+		Texture->SetSource(std::move(Source));
+		auto Platform = std::make_unique<FTexturePlatformData>();
+		Platform->PixelFormat = EPixelFormat::RGBA8_UNORM;
+		Platform->Mips.push_back({.Pixels = FSharedByteBuffer::Take(FByteBuffer(4, std::byte{17})),
+			.Width = 1, .Height = 1, .RowPitch = 4});
+		Texture->SetPlatformData(std::move(Platform));
+	}
+	ASSERT_TRUE(SavePackageDetailed(Package));
+	ASSERT_EQ(Package->GetTopLevelAssets().size(), 2u);
+	TStrongObjectPtr<DTexture2D> KeptOwner(Kept);
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(FindResidentPackage(Path), Package);
+	ASSERT_FALSE(Package->IsFullyLoaded());
+	ASSERT_EQ(Package->FindTopLevelAsset(FName("Missing")), nullptr);
+
+	const auto Entry = FindPackageExact(Path);
+	ASSERT_TRUE(Entry);
+	const auto Before = FFileHelper::LoadFileToArray(Entry->PhysicalPath);
+	ASSERT_TRUE(Before);
+	const FAssetPackageCompatibilityRecord Record{
+		.PackagePath = Path, .PhysicalPath = Entry->PhysicalPath,
+		.Fingerprint = {.FileSize = Before->size(),
+			.LastWriteTimeTicks = FileTime::ToStableTicks(std::filesystem::last_write_time(Entry->PhysicalPath)),
+			.ContentHash = FXxHash128::HashBuffer(*Before)},
+		.TopLevelAssets = Entry->TopLevelAssets,
+		.Inspection = EAssetCompatibilityInspection::Ready,
+		.Compatibility = EAssetPackageCompatibility::Compatible};
+	auto Plan = PlanAssetCanonicalResaves(std::array{Record}, {.Packages = {Path}, .bAllowPlainResave = true});
+	std::vector<FName> Prepared;
+	const auto Result = ApplyAssetCanonicalResaves(std::move(Plan), {},
+		{.PrepareLoadedAsset = [&](const FPackagePath&, DObject* Asset) -> std::expected<void, UnifiedError::FError> {
+			CollectGarbage(EObjectFlags::Standalone);
+			EXPECT_TRUE(Package->IsFullyLoaded());
+			EXPECT_NE(Package->FindTopLevelAsset(FName("Missing")), nullptr);
+			Prepared.push_back(Asset->GetFName());
+			return {};
+		}});
+	ASSERT_EQ(Result.Status, EAssetCanonicalResaveApplyStatus::Succeeded) << Result.Diagnostic;
+	ASSERT_EQ(Result.Plan.Packages.size(), 1u);
+	EXPECT_EQ(Result.Plan.Packages[0].Status, EAssetCanonicalResavePackageStatus::Resaved);
+	EXPECT_EQ(Prepared.size(), 2u);
+	EXPECT_TRUE(std::ranges::contains(Prepared, FName("Missing")));
+	EXPECT_TRUE(std::ranges::contains(Prepared, Kept->GetFName()));
+	EXPECT_EQ(Package->FindTopLevelAsset(Kept->GetFName()), Kept);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(Package->FindTopLevelAsset(FName("Missing")), nullptr);
+	KeptOwner.Reset();
+	EXPECT_TRUE(UnloadPackage(Path));
 }

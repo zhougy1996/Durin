@@ -95,7 +95,9 @@ Package identities are extensionless `FPackagePath` values such as
 an explicit asset name, for example
 `FTopLevelAssetPath("/Game/Levels/TestLevel.TestLevel")`; a complete object path
 may append a relative Outer chain such as
-`FSoftObjectPath("/Game/Levels/TestLevel.TestLevel:Root.Component")`. The first
+`FSoftObjectPath("/Game/Levels/TestLevel.TestLevel:Root.Component")`.
+`FSoftObjectPath` also represents the package itself when the asset name and
+subobject path are absent. `IsPackage()` identifies that form. The first
 package-path segment must match a registered mount and resolves relative to
 that mount's single content directory. Optional importer source hints use a
 separate explicitly based physical-path contract and never resolve through
@@ -206,9 +208,8 @@ For bounded ownership, use `FStreamableManager::RequestSyncLoad` or `RequestAsyn
 `Engine/StreamableManager.h`. Both return the same `FStreamableHandle`. Active
 successful handles strongly retain the selected package/object. Loading adds no
 implicit runtime cache pin. Editor Standalone retention is visible on each asset object.
-`ReleaseHandle()` and handle destruction release only that handle's strong
-references and request scheduled GC. They never collect synchronously, return
-`InUse`, or require another user to surrender its references. Other handles,
+[`ReleaseHandle()`](AssetStreaming.md#observation-and-retention) and handle
+destruction drop that handle's strong references. Other handles,
 Worlds, reflected references and native strong owners continue to retain shared
 graphs. Package resources retire only when the actual graph retires.
 
@@ -285,8 +286,9 @@ Choose a reference by ownership and loading behavior:
 | Reflected `TSoftObjectPtr<T>` | Typed exact-object identity without eager loading or retention. It persists an authored `FSoftObjectPath` and keeps only an invalidatable weak runtime cache. |
 | `FPackagePath` or path string | Service-defined package identity whose owner specifies persistence, move, and load behavior explicitly. |
 
-An invalid default `FSoftObjectPath` is the null soft-reference value; non-null
-values pass the ordinary exact-object path factory.
+An invalid default `FSoftObjectPath` is the null soft-reference value. A typed
+soft reference resolves only exact object paths, so a package-only path yields
+no object through `Get()` or `LoadSynchronous()`.
 `Get()` looks up an already loaded object without file I/O, follows catalog
 redirects, and refreshes its weak cache automatically. An independently loaded
 object is visible to every matching soft reference; cache invalidation does not

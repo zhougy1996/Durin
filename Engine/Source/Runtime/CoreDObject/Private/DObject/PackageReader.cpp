@@ -236,7 +236,8 @@ namespace Durin::ObjectPackage
 						EPackageReaderReason::ImportRecord, "Imports[" + std::to_string(Index) + "]");
 				FSoftObjectPath ObjectPath;
 				if (ObjectId != 0 || !OuterIndex.IsNull()
-					|| !FSoftObjectPath::TryCreateSerializedReference(Names[PackageId - 1], ObjectPath))
+					|| !FSoftObjectPath::TryCreateSerializedReference(Names[PackageId - 1], ObjectPath)
+					|| ObjectPath.IsPackage())
 				{
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidTable,
 						EPackageReaderReason::ImportPath,
@@ -305,8 +306,8 @@ namespace Durin::ObjectPackage
 					return Fail(Diagnostic, EPackageReaderFailure::NonCanonical,
 						EPackageReaderReason::TopLevelOrder,
 						"Registry.TopLevelAssets[" + std::to_string(Index) + "]");
-				if (RedirectId && !FSoftObjectPath::TryCreateSerializedReference(
-					Names[RedirectId - 1], RedirectDestination))
+				if (RedirectId && (!FSoftObjectPath::TryCreateSerializedReference(
+					Names[RedirectId - 1], RedirectDestination) || RedirectDestination.IsPackage()))
 					return Fail(Diagnostic, EPackageReaderFailure::NonCanonical,
 						EPackageReaderReason::RedirectPath,
 						"Registry.TopLevelAssets[" + std::to_string(Index) + "]");

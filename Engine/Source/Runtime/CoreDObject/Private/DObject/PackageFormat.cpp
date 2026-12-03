@@ -454,6 +454,9 @@ namespace Durin::ObjectPackage
 							EPackageWriterReason::TopLevelExportMismatch,
 							Asset.AssetPath.ToString());
 					}
+					if (Asset.RedirectDestination.IsPackage())
+						return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
+							EPackageWriterReason::InvalidSoftPath, "Summary.TopLevelAssets.RedirectDestination");
 					if (!AddName(Frozen.Names, Asset.AssetPath.ToString(), Diagnostic, "Summary.TopLevelAssets.AssetPath")
 						|| !AddName(Frozen.Names, Asset.ClassName, Diagnostic, "Summary.TopLevelAssets.ClassName")
 						|| !AddName(Frozen.Names, Asset.RedirectDestination.ToString(), Diagnostic,
@@ -476,7 +479,7 @@ namespace Durin::ObjectPackage
 			if (!ResolvePaths(Linker, true, Frozen.ImportPaths, Diagnostic)
 				|| !ResolvePaths(Linker, false, Frozen.ExportPaths, Diagnostic)) return false;
 			for (const FPackageImport& Import : Linker.Imports)
-				if (!Import.ObjectPath.IsValid() || !Import.Outer.IsNull()
+				if (!Import.ObjectPath.IsValid() || Import.ObjectPath.IsPackage() || !Import.Outer.IsNull()
 					|| !AddName(Frozen.Names, Import.ObjectPath.ToString(), Diagnostic, "Imports.ObjectPath")
 					|| !AddName(Frozen.Names, Import.ClassName, Diagnostic, "Imports.ClassName", true)) return false;
 			for (const FPackageExport& Export : Linker.Exports)

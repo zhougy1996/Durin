@@ -4,7 +4,6 @@
 #include "Asset/LoadErrors.h"
 #include "Asset/LoadAudit.h"
 #include "AssetMaintenance/CanonicalResave.h"
-#include "Engine/StreamableManager.h"
 #include "Asset/EditorBulkDataStorage.h"
 #include "Asset/PackageSerialization.h"
 
@@ -13,6 +12,8 @@
 #include "Hash/XxHash.h"
 #include "Json/Json.h"
 #include "DObject/Package.h"
+#include "DObject/ObjectLifecycle.h"
+#include "DObject/StrongObjectPtr.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FileTime.h"
 #include "Misc/Paths.h"
@@ -328,9 +329,9 @@ namespace Durin
 					&& static_cast<bool>(RegistryRestored);
 			};
 
-			std::shared_ptr<FStreamableHandle> LoadHandle;
 			DPackage* Package = FindResidentPackage(PackagePlan.PackagePath);
 			const bool bWasLoaded = Package != nullptr;
+			std::vector<FStrongObjectPtr> Residency;
 			std::vector<std::pair<DTexture*, FTextureSource>> Originals;
 			bool bStorageCommitted = false;
 			const auto ReleaseLoaded = [&]() {
@@ -338,14 +339,12 @@ namespace Durin
 					for (auto& [Texture, Source] : Originals)
 						(void)Texture->ReplaceSourceStorage(std::move(Source));
 				Originals.clear();
-				if (!bWasLoaded && LoadHandle)
-				{
-					LoadHandle->ReleaseHandle();
+				Residency.clear();
+				if (!bWasLoaded)
 					CollectGarbage(Durin::EObjectFlags::Standalone); // Explicit offline batch boundary, after dropping local source values.
-				}
 				return std::expected<void, Durin::UnifiedError::FError>{};
 			};
-			if (!Package)
+			if (!Package || !Package->IsFullyLoaded())
 			{
 				if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::LoadPackageDetailed, Index))
 				{
@@ -355,27 +354,28 @@ namespace Durin
 					return Result;
 				}
 				FAssetLoadAudit Audit;
+				std::optional<UnifiedError::FError> LoadError;
 				{
 					FScopedAssetLoadAudit Scope(Audit);
-					LoadHandle = GetStreamableManager().RequestSyncLoadPackage(PackagePlan.PackagePath);
+					Package = LoadPackage(PackagePlan.PackagePath, nullptr, &LoadError);
 				}
 				const bool bHasNonUpgradeMutation = std::ranges::any_of(Audit.Mutations, [](const FAssetLoadMutation& Mutation)
 				{
 					return Mutation.Kind == EAssetLoadMutationKind::NonUpgrade;
 				});
-				const bool Load = !LoadHandle->HasError();
-				Package = Load ? LoadHandle->GetLoadedPackage() : nullptr;
-				if (!Load || !Package || bHasNonUpgradeMutation)
+				if (!Package || !Package->IsFullyLoaded() || bHasNonUpgradeMutation)
 				{
 					(void)ReleaseLoaded();
 					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
 					Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed;
 					Result.Diagnostic = std::format("CanonicalResaveLoadRejected: {}",
-						Load ? "load reported compatibility or mutation risk" : LoadHandle->GetError()->ToString());
-					Result.Cause = LoadHandle->GetError();
+						LoadError ? LoadError->ToString() : "load reported compatibility or mutation risk");
+					Result.Cause = std::move(LoadError);
 					return Result;
 				}
 			}
+			Residency.emplace_back(Package);
+			for (DObject* Asset : Package->GetTopLevelAssets()) Residency.emplace_back(Asset);
 			if (Options.PrepareLoadedAsset)
 			{
 				std::expected<void, UnifiedError::FError> Prepared;

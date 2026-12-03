@@ -40,19 +40,10 @@ namespace Durin
 		ENGINE_API auto RequestAsyncLoad(const FSoftObjectPath& Path,
 			FStreamableDelegate OnComplete = {}, const DClass* ExpectedClass = nullptr,
 			int32 Priority = 0) -> std::shared_ptr<FStreamableHandle>;
-		ENGINE_API auto RequestAsyncLoad(const FTopLevelAssetPath& Path,
-			FStreamableDelegate OnComplete = {}, const DClass* ExpectedClass = nullptr,
-			int32 Priority = 0) -> std::shared_ptr<FStreamableHandle>;
 		ENGINE_API auto RequestSyncLoad(std::span<const FSoftObjectPath> Targets,
 			bool bManageActiveHandle = false) -> std::shared_ptr<FStreamableHandle>;
 		ENGINE_API auto RequestSyncLoad(const FSoftObjectPath& Path,
 			const DClass* ExpectedClass = nullptr) -> std::shared_ptr<FStreamableHandle>;
-		ENGINE_API auto RequestSyncLoad(const FTopLevelAssetPath& Path,
-			const DClass* ExpectedClass = nullptr) -> std::shared_ptr<FStreamableHandle>;
-		// Package tools select a package, never an inferred asset export.
-		ENGINE_API auto RequestAsyncLoadPackage(const FPackagePath& Path,
-			FStreamableDelegate OnComplete = {}, int32 Priority = 0) -> std::shared_ptr<FStreamableHandle>;
-		ENGINE_API auto RequestSyncLoadPackage(const FPackagePath& Path) -> std::shared_ptr<FStreamableHandle>;
 		// Parents retain child observations and their own successful objects. Parent
 		// cancellation/release never calls cancel/release on a shared child.
 		ENGINE_API auto CreateCombinedHandle(std::span<const std::shared_ptr<FStreamableHandle>> Children,

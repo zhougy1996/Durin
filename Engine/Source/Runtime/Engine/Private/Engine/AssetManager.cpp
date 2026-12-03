@@ -435,7 +435,7 @@ namespace Durin
 				if (!Handle.HasError() && !Handle.WasCanceled())
 				{
 					Entry.Current = Entry.Pending;
-					Entry.CurrentBundles = Entry.PendingBundles;
+					Entry.CurrentBundles = std::move(Entry.PendingBundles);
 				}
 				Entry.Pending.reset(); Entry.PendingBundles.clear();
 				if (!Entry.Current) State->Loaded.erase(It);

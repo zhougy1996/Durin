@@ -4,19 +4,15 @@
 #include "Asset/LoadErrors.h"
 #include "AssetAsyncLoadInternal.h"
 #include "AssetObjectLoadTiming.h"
-#include "AssetPackageFileRead.h"
 #include "AssetRuntimeStateInternal.h"
 #include "AssetLiveLoadGuard.h"
-#include "Asset/Redirector.h"
 #include "Asset/RegistryOperations.h"
+#include "StreamableAsyncLoader.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
-#include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
+#include "DObject/SoftObjectPtr.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Misc/FileHelper.h"
-#include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
 
 namespace Durin
 {
@@ -27,87 +23,83 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		// Bound detached data independently of scheduler queue capacity.
-		constexpr uint64 MaximumClosureBytes = 256ull * 1024 * 1024;
 		constexpr size_t MaximumConcurrentReads = 2;
-		auto ReadInputs(std::vector<FPackageData> Sources, const Tasks::FCancellationToken& Token)
-			-> FAsyncPackageInputs
+
+		auto FindResidentTarget(const FSoftObjectPath& Path) -> DObject*
 		{
-			FAsyncPackageInputs Inputs;
-			uint64 RetainedBytes = 0;
-			for (const auto& Source : Sources)
-			{
-				if (Token.IsCanceled()) break;
-				auto& Input = Inputs[Source.PackagePath];
-				Input.PhysicalPath = Source.PhysicalPath;
-				Input.Access = FPackageFileAccess::TryReadPackage(Input.PhysicalPath);
-				if (!Input.Access)
-				{
-					Input.Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, "Package output is being written."});
-					continue;
-				}
-				std::error_code Error;
-				const auto Size = std::filesystem::file_size(Input.PhysicalPath, Error);
-				if (Error)
-					Input.Result = std::unexpected(AssetPrivate::MakePackageFileReadError(Source.PackagePath,
-						Input.PhysicalPath, Error, Error.message()));
-				else if (Size > MaximumClosureBytes - RetainedBytes)
-					Input.Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, "Async package closure exceeds the 256 MiB read budget."});
-				else
-				{
-					auto Loaded = FFileHelper::LoadFileToArray(Input.PhysicalPath);
-					if (!Loaded)
-						Input.Result = std::unexpected(AssetPrivate::MakePackageFileReadError(Source.PackagePath,
-							Input.PhysicalPath, Loaded.error().NativeError, Loaded.error().GetMessage()));
-					else if (Loaded->size() > MaximumClosureBytes - RetainedBytes)
-						Input.Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Package size changed during async read."});
-					else Input.Bytes = std::move(*Loaded);
-				}
-				RetainedBytes += Input.Bytes.size();
-				if (!Input.Result) continue;
-				auto BulkSize = AssetPrivate::ReadPackageBulkSize(Source.PackagePath, Input.PhysicalPath);
-				if (BulkSize) Input.BulkBytes = *BulkSize;
-				else Input.Result = std::unexpected(std::move(BulkSize.error()));
-			}
-			return Inputs;
+			if (Path.IsPackage()) return FindResidentPackage(Path.GetPackagePath());
+			return FSoftObjectPtr(Path).Get();
 		}
 	}
 
 	using FStreamableAggregateRefreshQueue = std::vector<std::weak_ptr<FStreamableHandle>>;
 
+	struct FStreamableItem
+	{
+		FStreamableItem(FSoftObjectPath InPath, DObject* InTarget) : Path(std::move(InPath)), Target(InTarget) {}
+
+		FSoftObjectPath Path;
+		FStrongObjectPtr Target;
+		// Object slots remember the package acquired with the target.
+		std::shared_ptr<FStreamableItem> Package;
+		size_t HandleCount = 0;
+	};
+
 	// Handles keep only a weak owner link, so observations can outlive a manager.
 	struct FStreamableManagerState
 	{
-		struct FStreamableItem
-		{
-			explicit FStreamableItem(FObjectKey Key) : Target(Key) {}
-			FStrongObjectPtr Target;
-			size_t HandleCount = 0;
-		};
-
 		FStreamableManager* Owner = nullptr;
 		bool bDestroying = false;
 		std::vector<std::weak_ptr<FStreamableHandle>> Requests;
 		std::vector<std::shared_ptr<FStreamableHandle>> Managed;
-		std::unordered_map<FObjectKey, FStreamableItem> StreamableItems;
+		// A path can be reused while an earlier handle still retains the moved object.
+		std::unordered_multimap<FSoftObjectPath, std::shared_ptr<FStreamableItem>> StreamableItems;
 		std::weak_ptr<FStreamableAggregateRefreshQueue> AggregateRefreshes;
 
-		auto AddReference(FObjectKey Key) -> void
+		auto FindOrCreateItem(DObject* Object, const FStreamableItem* Package = nullptr) -> std::shared_ptr<FStreamableItem>
 		{
-			++StreamableItems.try_emplace(Key, Key).first->second.HandleCount;
+			check(Object);
+			FSoftObjectPath Path;
+			if (const auto* Package = Cast<DPackage>(Object)) Path = FSoftObjectPath(Package->GetPackagePathIdentity());
+			else FSoftObjectPath::TryCreate(Object->GetObjectPath(), Path);
+			const auto [Begin, End] = StreamableItems.equal_range(Path);
+			for (auto It = Begin; It != End; ++It)
+			{
+				const auto& Item = It->second;
+				if (Item->Target.Get() == Object && (!Package || !Item->Package || Item->Package.get() == Package))
+					return Item;
+			}
+			return std::make_shared<FStreamableItem>(std::move(Path), Object);
 		}
 
-		auto RemoveReference(FObjectKey Key) -> void
+		auto AddReferences(std::span<const std::shared_ptr<FStreamableItem>> Items) -> void
 		{
-			const auto It = StreamableItems.find(Key);
-			check(It != StreamableItems.end() && It->second.HandleCount > 0);
-			if (--It->second.HandleCount == 0) StreamableItems.erase(It);
+			size_t Acquired = 0;
+			try
+			{
+				for (const auto& Item : Items)
+				{
+					if (Item->HandleCount == 0) StreamableItems.emplace(Item->Path, Item);
+					++Item->HandleCount;
+					++Acquired;
+				}
+			}
+			catch (...)
+			{
+				for (const auto& Item : Items.first(Acquired)) RemoveReference(Item);
+				throw;
+			}
 		}
 
-		auto GetStreamed(FObjectKey Key) const -> DObject*
+		auto RemoveReference(const std::shared_ptr<FStreamableItem>& Item) -> void
 		{
-			const auto It = StreamableItems.find(Key);
-			return It == StreamableItems.end() ? nullptr : It->second.Target.Get();
+			check(Item->HandleCount > 0);
+			if (--Item->HandleCount != 0) return;
+			const auto [Begin, End] = StreamableItems.equal_range(Item->Path);
+			const auto It = std::find_if(Begin, End, [&](const auto& Entry) { return Entry.second == Item; });
+			check(It != End);
+			StreamableItems.erase(It);
+			Item->Target.Reset();
 		}
 	};
 	namespace
@@ -119,131 +111,185 @@ namespace Durin
 		}
 	}
 
-	struct FStreamableHandle::FImpl
+	auto FStreamableHandle::RecordFailure(const UnifiedError::FError& Error) -> void
 	{
-		EAssetLoadState State = EAssetLoadState::Pending;
-		std::optional<UnifiedError::FError> Failure;
-		int32 LoadedCount = 0;
-		int32 RequestedCount = 0;
-		FStreamableDelegate Callback;
-		FStreamableDelegate CancelCallback;
-		FStreamableDelegate LoadCompletedCallback;
-		bool bLoadCompleted = false;
-		bool bFailureHasTarget = false;
-		bool bAggregate = false;
-		bool bOwnChildren = false;
-		std::weak_ptr<FStreamableManagerState> Manager;
-		std::string DebugName;
-		std::vector<FSoftObjectPath> Targets;
-		std::vector<FObjectKey> TargetObjects;
-		std::vector<std::shared_ptr<FStreamableHandle>> Children;
-		std::vector<std::weak_ptr<FStreamableHandle>> Parents;
-		// Ordered identities remain available after release for nested combinations.
-		std::vector<FObjectKey> RetainedObjects;
-		FObjectKey LoadedPackage;
-		FObjectKey LoadedObject;
-		bool bReleased = false;
-		bool bReleaseWhenLoaded = false;
+		if (Failure) return;
+		Failure = Error;
+		for (const auto& WeakParent : Parents)
+			if (const auto Parent = WeakParent.lock()) Parent->RecordFailure(Error);
+	}
 
-		auto ShouldRelease() const -> bool
+	auto FStreamableHandle::DetachFromChildren() -> void
+	{
+		for (const auto& Child : Children)
+			std::erase_if(Child->Parents, [this](const auto& WeakParent) {
+				const auto LinkedParent = WeakParent.lock();
+				return !LinkedParent || LinkedParent.get() == this;
+			});
+	}
+
+	auto FStreamableHandle::GetLoadedTarget(size_t Slot) const -> DObject*
+	{
+		if (bReleased) return bLoadCompleted ? FindResidentTarget(Targets[Slot]) : nullptr;
+		return GetRetainedObject(LoadedTargets[Slot]);
+	}
+
+	auto FStreamableHandle::GetRetainedObject(const std::shared_ptr<FStreamableItem>& Item) const -> DObject*
+	{
+		if (!Item) return nullptr;
+		if (!bReleased) return Item->Target.Get();
+		return FindResidentTarget(Item->Path);
+	}
+
+	auto FStreamableHandle::ForEachRetainedObject(auto&& Visit) const -> void
+	{
+		for (const auto& Item : RetainedObjects) Visit(Item);
+		if (bAggregate) return;
+		for (const auto& Item : LoadedTargets)
 		{
-			return bReleaseWhenLoaded && bLoadCompleted && !Callback;
+			if (!Item) continue;
+			if (Item->Package) Visit(Item->Package);
+			Visit(Item);
+		}
+	}
+
+	auto FStreamableHandle::RetainTarget(size_t Slot, DObject* Object) -> void
+	{
+		const auto Owner = Manager.lock();
+		check(Owner && !bReleased && Object);
+		DPackage* Package = Object->GetPackage();
+		check(Package);
+		auto PackageItem = Owner->FindOrCreateItem(Package);
+		if (Object == Package)
+		{
+			Owner->AddReferences(std::span(&PackageItem, 1));
+			LoadedTargets[Slot] = std::move(PackageItem);
+			return;
 		}
 
-		auto DetachFromChildren(const FStreamableHandle* Parent) -> void
+		auto ObjectItem = Owner->FindOrCreateItem(Object, PackageItem.get());
+		const std::array Items{PackageItem, ObjectItem};
+		Owner->AddReferences(Items);
+		ObjectItem->Package = std::move(PackageItem);
+		LoadedTargets[Slot] = std::move(ObjectItem);
+	}
+
+	auto FStreamableHandle::SetRetainedObjects(std::vector<std::shared_ptr<FStreamableItem>> Items) -> void
+	{
+		if (Items == RetainedObjects) return;
+		const auto Owner = Manager.lock();
+		check(Owner && !bReleased);
+		Owner->AddReferences(Items);
+		for (const auto& Item : RetainedObjects) Owner->RemoveReference(Item);
+		RetainedObjects = std::move(Items);
+	}
+
+	auto FStreamableHandle::RefreshFromChildren(bool bPublish) -> bool
+	{
+		const auto Owner = Manager.lock();
+		check(Owner && !bReleased);
+		bool bComplete = true;
+		int32 CompletedCount = 0;
+		std::vector<std::shared_ptr<FStreamableItem>> Retained;
+		std::vector<std::shared_ptr<FStreamableItem>> Loaded;
+		if (bPublish) Loaded.reserve(Targets.size());
+		std::shared_ptr<FStreamableItem> FirstPackage;
+		std::unordered_map<DObject*, size_t> RetainedIndices;
+		auto RetainOnce = [&](DObject* Object) -> const std::shared_ptr<FStreamableItem>& {
+			const auto [It, bInserted] = RetainedIndices.try_emplace(Object, Retained.size());
+			if (bInserted)
+			{
+				Retained.push_back(Owner->FindOrCreateItem(Object));
+				if (!FirstPackage && Cast<DPackage>(Object)) FirstPackage = Retained.back();
+			}
+			return Retained[It->second];
+		};
+		for (const auto& Child : Children)
 		{
-			for (const auto& Child : Children)
-				std::erase_if(Child->Impl->Parents, [Parent](const auto& WeakParent) {
-					const auto LinkedParent = WeakParent.lock();
-					return !LinkedParent || LinkedParent.get() == Parent;
+			const auto& ChildState = *Child;
+			const bool bChildComplete = ChildState.bLoadCompleted || ChildState.bCanceled;
+			bComplete &= bChildComplete;
+			if (bPublish && ChildState.bLoadStarted && !bChildComplete) bLoadStarted = true;
+			CompletedCount += ChildState.LoadedCount;
+			if (!ChildState.bCanceled)
+				ChildState.ForEachRetainedObject([&](const auto& Item) {
+					if (DObject* Root = ChildState.GetRetainedObject(Item)) RetainOnce(Root);
 				});
-		}
-
-		auto GetLoadedObject(FObjectKey Key) const -> DObject*
-		{
-			if (Key.IsNull()) return nullptr;
-			if (!bReleased)
-				if (const auto Owner = Manager.lock()) return Owner->GetStreamed(Key);
-			return Key.ResolveObjectPtr();
-		}
-
-		auto SetRetainedObjects(std::vector<FObjectKey> Keys) -> void
-		{
-			std::unordered_set<FObjectKey> Seen;
-			std::erase_if(Keys, [&](FObjectKey Key) { return Key.IsNull() || !Seen.insert(Key).second; });
-			if (Keys == RetainedObjects) return;
-			const auto Owner = Manager.lock();
-			check(Owner && !bReleased);
-			size_t Acquired = 0;
-			try
+			if (!bPublish) continue;
+			for (size_t Slot = 0; Slot < ChildState.Targets.size(); ++Slot)
 			{
-				for (FObjectKey Key : Keys)
+				DObject* Object = ChildState.bCanceled ? nullptr : ChildState.GetLoadedTarget(Slot);
+				if (Object)
 				{
-					Owner->AddReference(Key);
-					++Acquired;
+					if (DPackage* Package = Object->GetPackage()) RetainOnce(Package);
+					Loaded.push_back(RetainOnce(Object));
 				}
+				else Loaded.emplace_back();
 			}
-			catch (...)
-			{
-				for (size_t Index = 0; Index < Acquired; ++Index) Owner->RemoveReference(Keys[Index]);
-				throw;
-			}
-			for (FObjectKey Key : RetainedObjects) Owner->RemoveReference(Key);
-			RetainedObjects = std::move(Keys);
 		}
-	};
+		SetRetainedObjects(std::move(Retained));
+		LoadedCount = CompletedCount;
+		if (bPublish)
+		{
+			LoadedTargets = std::move(Loaded);
+			LoadedPackage = std::move(FirstPackage);
+		}
+		return bPublish && bComplete;
+	}
 
-	FStreamableHandle::FStreamableHandle() : Impl(std::make_unique<FImpl>()) {}
+	auto FStreamableHandle::ShouldCancelAfterChildrenComplete() const -> bool
+	{
+		return !Failure && !Children.empty() && std::ranges::all_of(Children, [](const auto& Child) {
+			return Child->bCanceled;
+		});
+	}
+
+	FStreamableHandle::FStreamableHandle() = default;
 	FStreamableHandle::~FStreamableHandle() { CheckAsyncLoadThread(); ReleaseRetention(); }
-	auto FStreamableHandle::SetLoadCompletedCallback(FStreamableDelegate Callback) -> void
+	auto FStreamableHandle::SetLoadCompletedCallback(FStreamableDelegate NewCallback) -> void
 	{
 		CheckAsyncLoadThread();
-		if (IsComplete()) Callback(*this);
-		else Impl->LoadCompletedCallback = std::move(Callback);
+		if (IsComplete()) NewCallback(*this);
+		else LoadCompletedCallback = std::move(NewCallback);
 	}
-	auto FStreamableHandle::GetState() const -> EAssetLoadState { CheckAsyncLoadThread(); return Impl->State; }
 	auto FStreamableHandle::IsComplete() const -> bool
 	{
-		const auto State = GetState();
-		return State == EAssetLoadState::Succeeded || State == EAssetLoadState::Failed || State == EAssetLoadState::Cancelled;
+		CheckAsyncLoadThread();
+		return bLoadCompleted || bCanceled;
 	}
 	auto FStreamableHandle::IsActive() const -> bool
 	{
 		CheckAsyncLoadThread();
-		return !Impl->bReleased && !WasCanceled();
+		return !bReleased && !bCanceled;
 	}
 
-	auto FStreamableHandle::HasLoadCompleted() const -> bool { CheckAsyncLoadThread(); return Impl->bLoadCompleted; }
-	auto FStreamableHandle::WasCanceled() const -> bool { return GetState() == EAssetLoadState::Cancelled; }
-	auto FStreamableHandle::HasError() const -> bool { CheckAsyncLoadThread(); return Impl->Failure.has_value(); }
+	auto FStreamableHandle::HasLoadStarted() const -> bool { CheckAsyncLoadThread(); return bLoadStarted; }
+	auto FStreamableHandle::HasLoadCompleted() const -> bool { CheckAsyncLoadThread(); return bLoadCompleted; }
+	auto FStreamableHandle::WasCanceled() const -> bool { CheckAsyncLoadThread(); return bCanceled; }
+	auto FStreamableHandle::HasError() const -> bool { CheckAsyncLoadThread(); return Failure.has_value(); }
 	auto FStreamableHandle::GetError() const -> const std::optional<UnifiedError::FError>&
 	{
 		CheckAsyncLoadThread();
-		return Impl->Failure;
+		return Failure;
 	}
-	auto FStreamableHandle::GetRequestedAssets() const -> const std::vector<FSoftObjectPath>& { CheckAsyncLoadThread(); return Impl->Targets; }
-	auto FStreamableHandle::GetLoadedCount(int32& LoadedCount, int32& RequestedCount) const -> void
+	auto FStreamableHandle::GetRequestedAssets() const -> const std::vector<FSoftObjectPath>& { CheckAsyncLoadThread(); return Targets; }
+	auto FStreamableHandle::GetLoadedCount(int32& OutLoadedCount, int32& OutRequestedCount) const -> void
 	{
 		CheckAsyncLoadThread();
-		LoadedCount = Impl->LoadedCount;
-		RequestedCount = Impl->RequestedCount;
+		OutLoadedCount = LoadedCount;
+		OutRequestedCount = RequestedCount;
 	}
 	auto FStreamableHandle::GetProgress() const -> float
 	{
 		CheckAsyncLoadThread();
-		if (Impl->bLoadCompleted) return 1.0f;
-		return Impl->RequestedCount ? static_cast<float>(Impl->LoadedCount) / Impl->RequestedCount : 0.0f;
+		if (bLoadCompleted) return 1.0f;
+		return RequestedCount ? static_cast<float>(LoadedCount) / RequestedCount : 0.0f;
 	}
 	auto FStreamableHandle::GetLoadedAssets(std::vector<DObject*>& OutAssets) const -> void
 	{
 		CheckAsyncLoadThread();
-		if (!Impl->bAggregate)
-		{
-			if (!Impl->Targets.empty()) OutAssets.push_back(Impl->GetLoadedObject(Impl->LoadedObject));
-			return;
-		}
-		OutAssets.reserve(OutAssets.size() + Impl->TargetObjects.size());
-		for (FObjectKey Key : Impl->TargetObjects) OutAssets.push_back(Impl->GetLoadedObject(Key));
+		OutAssets.reserve(OutAssets.size() + Targets.size());
+		for (size_t Slot = 0; Slot < Targets.size(); ++Slot) OutAssets.push_back(GetLoadedTarget(Slot));
 	}
 	auto FStreamableHandle::GetLoadedAssets() const -> std::vector<DObject*>
 	{
@@ -254,75 +300,75 @@ namespace Durin
 	auto FStreamableHandle::GetLoadedAsset() const -> DObject*
 	{
 		CheckAsyncLoadThread();
-		if (Impl->Targets.empty()) return nullptr;
-		return Impl->GetLoadedObject(Impl->bAggregate ? Impl->TargetObjects.front() : Impl->LoadedObject);
+		return Targets.empty() ? nullptr : GetLoadedTarget(0);
 	}
-	auto FStreamableHandle::GetDebugName() const -> const std::string& { CheckAsyncLoadThread(); return Impl->DebugName; }
+	auto FStreamableHandle::GetDebugName() const -> const std::string& { CheckAsyncLoadThread(); return DebugName; }
 	auto FStreamableHandle::GetOwningManager() const -> FStreamableManager*
 	{
 		CheckAsyncLoadThread();
 		if (!IsActive()) return nullptr;
-		const auto Owner = Impl->Manager.lock();
+		const auto Owner = Manager.lock();
 		return Owner ? Owner->Owner : nullptr;
 	}
 	auto FStreamableHandle::IsManaged() const -> bool
 	{
 		CheckAsyncLoadThread();
-		const auto Owner = Impl->Manager.lock();
+		const auto Owner = Manager.lock();
 		return Owner && std::ranges::any_of(Owner->Managed, [this](const auto& Handle) { return Handle.get() == this; });
 	}
 	auto FStreamableHandle::GetLoadedPackage() const -> DPackage*
 	{
 		CheckAsyncLoadThread();
-		return Cast<DPackage>(Impl->GetLoadedObject(Impl->LoadedPackage));
+		if (!bAggregate)
+			for (const auto& Item : LoadedTargets)
+				if (Item) return Cast<DPackage>(GetRetainedObject(Item->Package ? Item->Package : Item));
+		return Cast<DPackage>(GetRetainedObject(LoadedPackage));
 	}
 	auto FStreamableHandle::ReleaseRetention() -> void
 	{
-		if (Impl->bReleased) return;
+		if (bReleased) return;
 		const auto KeepAlive = weak_from_this().lock();
-		Impl->bReleased = true;
-		Impl->bReleaseWhenLoaded = false;
-		if (const auto Owner = Impl->Manager.lock())
+		bReleased = true;
+		bReleaseWhenLoaded = false;
+		if (const auto Owner = Manager.lock())
 		{
-			for (FObjectKey Key : Impl->RetainedObjects) Owner->RemoveReference(Key);
+			ForEachRetainedObject([&](const auto& Item) { Owner->RemoveReference(Item); });
 			std::erase_if(Owner->Managed, [this](const auto& Handle) { return Handle.get() == this; });
 		}
-		Impl->DetachFromChildren(this);
-		auto Children = std::exchange(Impl->Children, {});
-		Impl->Parents.clear();
-		if (Impl->bOwnChildren)
-			for (const auto& Child : Children) if (!Child->IsComplete()) Child->CancelHandle();
+		DetachFromChildren();
+		Children.clear();
+		Parents.clear();
 	}
 	auto FStreamableHandle::ReleaseHandle() -> void
 	{
 		CheckAsyncLoadThread();
 		if (!IsActive()) return;
-		Impl->bReleaseWhenLoaded = true;
-		if (Impl->ShouldRelease()) ReleaseRetention();
+		if (bLoadCompleted) ReleaseRetention();
+		else bReleaseWhenLoaded = true;
 	}
 	auto FStreamableHandle::CancelHandle() -> void
 	{
 		CheckAsyncLoadThread();
 		if (!IsActive()) return;
 		const auto KeepAlive = weak_from_this().lock();
-		Impl->State = EAssetLoadState::Cancelled;
-		Impl->Callback = {};
-		Impl->LoadCompletedCallback = {};
-		auto Callback = std::move(Impl->CancelCallback);
-		auto Parents = std::exchange(Impl->Parents, {});
+		bCanceled = true;
+		Callback = {};
+		LoadCompletedCallback = {};
+		auto OnCancel = std::move(CancelCallback);
+		auto ParentsToRefresh = std::exchange(Parents, {});
 		ReleaseRetention();
-		if (Impl->bAggregate || !Parents.empty())
-			if (const auto Owner = Impl->Manager.lock())
+		if (bAggregate || !ParentsToRefresh.empty())
+			if (const auto Owner = Manager.lock())
 				if (const auto Refreshes = Owner->AggregateRefreshes.lock())
 				{
 					// Let the pump settle canceled combinations outside the caller's cancellation stack.
-					if (Impl->bAggregate) Refreshes->push_back(weak_from_this());
-					Refreshes->insert(Refreshes->end(), std::make_move_iterator(Parents.begin()),
-						std::make_move_iterator(Parents.end()));
+					if (bAggregate) Refreshes->push_back(weak_from_this());
+					Refreshes->insert(Refreshes->end(), std::make_move_iterator(ParentsToRefresh.begin()),
+						std::make_move_iterator(ParentsToRefresh.end()));
 				}
-		if (Callback)
+		if (OnCancel)
 		{
-			try { Callback(*this); }
+			try { OnCancel(*this); }
 			catch (...) { DURIN_ERROR("Async asset cancellation callback threw an exception."); }
 		}
 	}
@@ -371,26 +417,27 @@ namespace Durin
 
 	class FAssetLoadRequestService
 	{
+		using FLoadResult = std::expected<DObject*, UnifiedError::FError>;
+
 		struct FRequest
 		{
 			std::shared_ptr<FStreamableHandle> Handle;
-			FPackagePath PackagePath;
-			std::optional<FSoftObjectPath> ObjectPath;
+			size_t Slot = 0;
 			const DClass* ExpectedClass = nullptr;
 			int32 Priority = 0;
+
+			auto GetPath() const -> const FSoftObjectPath& { return Handle->Targets[Slot]; }
 		};
 
 		struct FJob
 		{
 			FPackagePath Path;
-			uint64 Revision = 0;
+			FStreamableAsyncLoader::FPackageRead Read;
 			std::vector<FRequest> Requests;
-			Tasks::TTask<FAsyncPackageInputs> Read;
-			Tasks::FCancellationToken Cancellation;
 		};
 		std::vector<FRequest> Pending;
 		FStreamableDelegateDelayHelper DelayedDelegates;
-		std::vector<std::shared_ptr<FJob>> Jobs;
+		std::vector<std::unique_ptr<FJob>> Jobs;
 		std::unordered_map<const FStreamableHandle*, std::shared_ptr<FStreamableHandle>> PendingAggregates;
 		std::shared_ptr<FStreamableAggregateRefreshQueue> AggregateRefreshes = std::make_shared<FStreamableAggregateRefreshQueue>();
 		bool bProcessing = false;
@@ -415,38 +462,20 @@ namespace Durin
 
 		auto StartLoading(const std::shared_ptr<FStreamableHandle>& Handle) -> void
 		{
-			Handle->Impl->State = EAssetLoadState::Loading;
-			RefreshParents(Handle->Impl->Parents);
+			if (Handle->bLoadStarted) return;
+			Handle->bLoadStarted = true;
+			RefreshParents(Handle->Parents);
 		}
 
-		auto Complete(const std::shared_ptr<FStreamableHandle>& Handle, std::expected<void, Durin::UnifiedError::FError> Result,
-			DPackage* Package = nullptr, DObject* Object = nullptr) -> void
+		auto Complete(const std::shared_ptr<FStreamableHandle>& Handle) -> void
 		{
 			if (Handle->IsComplete()) return;
-			auto& State = *Handle->Impl;
-			if (Result && !State.bAggregate)
-			{
-				const FObjectKey PackageKey(Package);
-				const FObjectKey ObjectKey(Object);
-				std::vector<FObjectKey> Retained{PackageKey, ObjectKey};
-				if (Package && State.Targets.empty())
-					for (DObject* Export : Package->GetTopLevelAssets()) Retained.emplace_back(Export);
-				State.SetRetainedObjects(std::move(Retained));
-				State.LoadedPackage = PackageKey;
-				State.LoadedObject = ObjectKey;
-			}
-			if (!State.bAggregate)
-			{
-				State.LoadedCount = State.RequestedCount;
-				State.bFailureHasTarget = !Result && !State.Targets.empty();
-			}
-			if (!Result) State.Failure = std::move(Result.error());
+			auto& State = *Handle;
 			State.bLoadCompleted = true;
-			State.State = Result ? EAssetLoadState::Succeeded : EAssetLoadState::Failed;
 			if (State.bAggregate)
 			{
 				PendingAggregates.erase(Handle.get());
-				State.DetachFromChildren(Handle.get());
+				State.DetachFromChildren();
 				State.Children.clear();
 			}
 			// Keep links to still-pending parents for a possible cancellation after loading.
@@ -455,197 +484,143 @@ namespace Durin
 			// Capture parents before a child's deferred release can drop its GC roots.
 			RefreshParents(std::move(Parents));
 			if (State.Callback) DelayedDelegates.AddDelegate(Handle);
-			else if (State.ShouldRelease()) Handle->ReleaseRetention();
-			if (!Handle->IsActive())
-				if (const auto Owner = State.Manager.lock())
-					std::erase_if(Owner->Managed, [&](const auto& Entry) { return Entry == Handle; });
+			if (State.bReleaseWhenLoaded) Handle->ReleaseHandle();
 		}
 
-		auto RefreshAggregate(const std::shared_ptr<FStreamableHandle>& Handle, bool bPublish = true) -> void
+		auto CompleteRequest(const FRequest& Request, const FLoadResult& Result) -> void
+		{
+			const auto& Handle = Request.Handle;
+			if (Handle->IsComplete()) return;
+			auto& State = *Handle;
+			if (!Result) State.RecordFailure(Result.error());
+			else State.RetainTarget(Request.Slot, *Result);
+			if (++State.LoadedCount == State.RequestedCount) Complete(Handle);
+			else RefreshParents(State.Parents);
+		}
+
+		auto FailRequest(const FRequest& Request, UnifiedError::FError Error) -> void
+		{
+			const auto& Path = Request.GetPath();
+			Error.PushContext(Path.IsPackage() ? "requested package" : "requested object", Path.ToString());
+			CompleteRequest(Request, std::unexpected(std::move(Error)));
+		}
+
+		auto RefreshAggregate(const std::shared_ptr<FStreamableHandle>& Handle) -> void
 		{
 			if (Handle->IsComplete())
 			{
 				PendingAggregates.erase(Handle.get());
 				return;
 			}
-			auto& State = *Handle->Impl;
-			bool bComplete = true;
-			bool bAllCanceled = !State.Children.empty();
-			const FStreamableHandle::FImpl* FirstFailure = nullptr;
-			int32 LoadedCount = 0;
-			size_t Slot = 0;
-			std::vector<FObjectKey> Retained;
-			FObjectKey FirstPackage;
-			for (const auto& Child : State.Children)
-			{
-				const auto& ChildState = *Child->Impl;
-				const bool bChildCanceled = Child->WasCanceled();
-				if (!Child->IsComplete()) bComplete = false;
-				bAllCanceled &= bChildCanceled;
-				if (bPublish && Child->GetState() == EAssetLoadState::Loading) State.State = EAssetLoadState::Loading;
-				LoadedCount += ChildState.LoadedCount;
-				if (ChildState.Failure && (!FirstFailure || (!FirstFailure->bFailureHasTarget && ChildState.bFailureHasTarget)))
-					FirstFailure = &ChildState;
-				if (!bChildCanceled)
-					for (FObjectKey Key : ChildState.RetainedObjects)
-						if (DObject* Root = ChildState.GetLoadedObject(Key))
-						{
-							Retained.push_back(Key);
-							if (FirstPackage.IsNull() && Cast<DPackage>(Root)) FirstPackage = Key;
-						}
-				if (!bPublish) continue;
-				for (size_t Index = 0; Index < ChildState.Targets.size(); ++Index, ++Slot)
-				{
-					const FObjectKey Key = ChildState.bAggregate ? ChildState.TargetObjects[Index] : ChildState.LoadedObject;
-					State.TargetObjects[Slot] = bChildCanceled ? FObjectKey{} : Key;
-				}
-			}
-			State.LoadedCount = LoadedCount;
-			State.SetRetainedObjects(std::move(Retained));
-			if (!bPublish) return;
-			State.LoadedPackage = FirstPackage;
-			if (!bComplete)
+			auto& State = *Handle;
+			if (!State.RefreshFromChildren())
 			{
 				// Ancestors can observe and retain partial results before this aggregate settles.
-				RefreshParents(State.Parents);
-				return;
+				return RefreshParents(State.Parents);
 			}
-			if (FirstFailure)
-			{
-				State.bFailureHasTarget = FirstFailure->bFailureHasTarget;
-				return Complete(Handle, std::unexpected(*FirstFailure->Failure));
-			}
-			if (bAllCanceled)
+			if (State.ShouldCancelAfterChildrenComplete())
 			{
 				PendingAggregates.erase(Handle.get());
 				return Handle->CancelHandle();
 			}
-			Complete(Handle, {});
+			Complete(Handle);
 		}
 
 		auto Apply(const FRequest& Request, const FAsyncPackageInputs* Inputs = nullptr) -> void
 		{
 			const auto& Handle = Request.Handle;
 			if (Handle->IsComplete()) return;
-			AssetPrivate::FObjectLoadTimingSession TimingSession(Request.PackagePath);
-			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Request.PackagePath, AssetPrivate::EObjectLoadPhase::ObjectApplication);
+			const auto& Path = Request.GetPath();
+			AssetPrivate::FObjectLoadTimingSession TimingSession(Path.GetPackagePath());
+			AssetPrivate::FScopedObjectLoadPhase ApplyTiming(Path.GetPackagePath(), AssetPrivate::EObjectLoadPhase::ObjectApplication);
 			auto& Loader = FAssetRuntimeState::Get().GetLoadService();
-			DPackage* Package = nullptr;
-			DObject* Object = nullptr;
-			std::expected<void, Durin::UnifiedError::FError> Result;
-			{
-				// Preserve the synchronous loader's SCC ordering, rollback and publication.
-				// No uncaptured dependency may silently perform disk I/O on GameThread.
-				const auto* Previous = std::exchange(Loader.AsyncInputs, Inputs);
-				struct FRestore { decltype(Loader.AsyncInputs)& Slot; decltype(Previous) Value;
-					~FRestore() { Slot = Value; } } Restore{Loader.AsyncInputs, Previous};
-				if (Request.ObjectPath)
-				{
-					auto Loaded = Loader.LoadObjectDetailed(*Request.ObjectPath, Request.ExpectedClass);
-					Object = Loaded.value_or(nullptr);
-					if (!Loaded) Result = std::unexpected(std::move(Loaded.error()));
-					Package = Object ? Object->GetPackage() : nullptr;
-				}
-				else
-				{
-					auto Loaded = Loader.LoadPackageDetailed(Request.PackagePath);
-					Package = Loaded.value_or(nullptr);
-					if (!Loaded) Result = std::unexpected(std::move(Loaded.error()));
-				}
-			}
-			Complete(Handle, std::move(Result), Package, Object);
+			CompleteRequest(Request, Loader.LoadWithInputs(Path, Request.ExpectedClass, Inputs));
 		}
 
-		auto MakeRequest(const std::shared_ptr<FStreamableManagerState>& Owner,
-			FPackagePath PackagePath, std::optional<FSoftObjectPath> ObjectPath,
-			const DClass* ExpectedClass, int32 Priority = 0) -> FRequest
+		auto CheckAdmission(std::string_view Operation, std::string_view Path) const
+			-> std::expected<void, UnifiedError::FError>
 		{
-			auto Handle = std::shared_ptr<FStreamableHandle>(new FStreamableHandle());
-			auto& State = *Handle->Impl;
-			State.Manager = Owner;
-			if (ObjectPath) State.Targets.push_back(*ObjectPath);
-			State.RequestedCount = 1;
-			return {std::move(Handle), std::move(PackagePath), std::move(ObjectPath), ExpectedClass, Priority};
+			if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check(Operation, Path); !Guard) return Guard;
+			if (bStopping)
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::ShuttingDown, "Streamable requests are draining."});
+			return FAssetRuntimeState::Get().CheckRequestAdmission();
 		}
 
 	public:
+		enum class EMode { Async, Sync };
+
 		auto Request(const std::shared_ptr<FStreamableManagerState>& Owner,
-			FPackagePath PackagePath, std::optional<FSoftObjectPath> ObjectPath,
-			const DClass* ExpectedClass, FStreamableDelegate Callback, int32 Priority)
+			FStreamableAsyncLoadParams Params, EMode Mode = EMode::Async)
 			-> std::shared_ptr<FStreamableHandle>
 		{
 			CheckAsyncLoadThread();
-			auto Request = MakeRequest(Owner, std::move(PackagePath), std::move(ObjectPath), ExpectedClass, Priority);
-			auto Handle = Request.Handle;
-			// Rejected lifetime/guard admissions must never enqueue work for later escape.
-			auto Admission = AssetPrivate::FAssetLiveLoadGuard::Check("async load", Request.PackagePath.ToString());
-			if (Admission && bStopping) Admission = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ShuttingDown, "Streamable requests are draining."});
-			if (Admission) Admission = FAssetRuntimeState::Get().CheckRequestAdmission();
+			auto Handle = std::shared_ptr<FStreamableHandle>(new FStreamableHandle());
+			auto& State = *Handle;
+			State.Manager = Owner;
+			State.DebugName = std::move(Params.DebugName);
+			State.Targets = std::move(Params.TargetsToStream);
+			State.LoadedTargets.resize(State.Targets.size());
+			State.RequestedCount = static_cast<int32>(State.Targets.size());
+			const FPackagePath FirstPackage = State.Targets.size() == 1 ? State.Targets.front().GetPackagePath() : FPackagePath{};
+			auto Admission = CheckAdmission(Mode == EMode::Async ? "async load" : "sync load", FirstPackage.ToString());
 			if (!Admission)
-				Complete(Handle, std::move(Admission));
-			else
 			{
-				Handle->Impl->Callback = std::move(Callback);
-				Pending.push_back(std::move(Request));
+				if (State.RequestedCount == 1) FailRequest({Handle}, std::move(Admission.error()));
+				else
+				{
+					State.RecordFailure(Admission.error());
+					Complete(Handle);
+				}
+				return Handle;
+			}
+
+			State.Callback = std::move(Params.OnComplete);
+			State.CancelCallback = std::move(Params.OnCancel);
+			if (State.RequestedCount == 0 && Mode == EMode::Sync) Complete(Handle);
+			const size_t SlotCount = std::max(size_t{1}, State.Targets.size());
+			for (size_t Slot = 0; Slot < SlotCount && !Handle->IsComplete(); ++Slot)
+			{
+				FRequest Request{Handle, Slot, Params.ExpectedClass, Params.Priority};
+				if (Mode == EMode::Async) Pending.push_back(std::move(Request));
+				else if (!Request.GetPath().IsValid())
+					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::InvalidPath, "A load request requires a valid package or object path."});
+				else Apply(Request);
 			}
 			return Handle;
 		}
 
-		auto RequestSync(const std::shared_ptr<FStreamableManagerState>& Owner,
-			FPackagePath PackagePath, std::optional<FSoftObjectPath> ObjectPath,
-			const DClass* ExpectedClass) -> std::shared_ptr<FStreamableHandle>
-		{
-			CheckAsyncLoadThread();
-			auto Request = MakeRequest(Owner, std::move(PackagePath), std::move(ObjectPath), ExpectedClass);
-			auto Admission = AssetPrivate::FAssetLiveLoadGuard::Check("sync load", Request.PackagePath.ToString());
-			if (Admission && bStopping) Admission = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ShuttingDown, "Streamable requests are draining."});
-			if (Admission) Admission = FAssetRuntimeState::Get().CheckRequestAdmission();
-			if (Admission && (!Request.PackagePath.IsValid()
-				|| (Request.ObjectPath && !Request.ObjectPath->IsValid())))
-				Admission = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "A load request requires a valid package or object path."});
-			if (Admission) Apply(Request);
-			else Complete(Request.Handle, std::move(Admission));
-			return std::move(Request.Handle);
-		}
-
 		auto Combine(const std::shared_ptr<FStreamableManagerState>& Owner,
 			std::span<const std::shared_ptr<FStreamableHandle>> Children,
-			FStreamableDelegate Callback, bool bOwnChildren, bool bDeferred) -> std::shared_ptr<FStreamableHandle>
+			FStreamableDelegate Callback) -> std::shared_ptr<FStreamableHandle>
 		{
 			CheckAsyncLoadThread();
 			auto Handle = std::shared_ptr<FStreamableHandle>(new FStreamableHandle());
-			auto& State = *Handle->Impl;
+			auto& State = *Handle;
 			State.Manager = Owner;
 			State.bAggregate = true;
-			State.bOwnChildren = bOwnChildren;
-			State.Callback = std::move(Callback);
-			auto Admission = AssetPrivate::FAssetLiveLoadGuard::Check("combined load", "");
-			if (Admission && bStopping) Admission = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ShuttingDown, "Streamable requests are draining."});
-			if (Admission) Admission = FAssetRuntimeState::Get().CheckRequestAdmission();
+			auto Admission = CheckAdmission("combined load", "");
 			if (!Admission)
 			{
-				State.Callback = {};
-				Complete(Handle, Admission);
+				State.RecordFailure(Admission.error());
+				Complete(Handle);
 				return Handle;
 			}
+			State.Callback = std::move(Callback);
 			for (const auto& Input : Children)
 			{
-				const auto Child = Input ? Input : RequestSync(Owner, {}, {}, nullptr);
+				const auto Child = Input ? Input : Request(Owner, {.TargetsToStream = {FSoftObjectPath{}}}, EMode::Sync);
 				State.Children.push_back(Child);
-				State.RequestedCount += Child->Impl->RequestedCount;
+				State.RequestedCount += Child->RequestedCount;
 				const auto& Targets = Child->GetRequestedAssets();
 				State.Targets.insert(State.Targets.end(), Targets.begin(), Targets.end());
-				if (Child->IsActive()) Child->Impl->Parents.push_back(Handle);
+				if (Child->IsActive()) Child->Parents.push_back(Handle);
+				if (const auto& Failure = Child->GetError()) State.RecordFailure(*Failure);
 			}
-			State.TargetObjects.resize(State.Targets.size());
-			if (bDeferred)
-			{
-				// Adopt already-loaded child roots before the caller can release those children.
-				RefreshAggregate(Handle, /*bPublish=*/false);
-				PendingAggregates.emplace(Handle.get(), Handle);
-				AggregateRefreshes->push_back(Handle);
-			}
-			else RefreshAggregate(Handle);
+			State.LoadedTargets.resize(State.Targets.size());
+			// Adopt already-loaded child roots before the caller can release those children.
+			State.RefreshFromChildren(/*bPublish=*/false);
+			PendingAggregates.emplace(Handle.get(), Handle);
+			AggregateRefreshes->push_back(Handle);
 			return Handle;
 		}
 
@@ -681,32 +656,29 @@ namespace Durin
 			{
 				auto Handle = DelayedDelegates.TakeReadyHandle();
 				if (!Handle) break;
-				auto Callback = std::exchange(Handle->Impl->Callback, {});
+				auto Callback = std::exchange(Handle->Callback, {});
 				if (Callback)
 				{
 					try { Callback(*Handle); }
 					catch (...) { DURIN_ERROR("Async asset load completion callback threw an exception."); }
 					++Completed;
 				}
-				if (Handle->Impl->ShouldRelease()) Handle->ReleaseRetention();
 			}
 			for (size_t Index = 0; Index < Jobs.size() && HasBudget();)
 			{
 				auto& Job = *Jobs[Index];
 				std::erase_if(Job.Requests, [](const FRequest& Request) { return Request.Handle->IsComplete(); });
-				if (Job.Requests.empty()) Job.Cancellation.Cancel();
-				if (!Job.Read.IsCompleted()) { ++Index; continue; }
+				if (Job.Requests.empty()) Job.Read.Cancel();
+				if (!Job.Read.IsReady()) { ++Index; continue; }
 				auto Finished = std::move(Jobs[Index]);
 				Jobs.erase(Jobs.begin() + Index);
 				++Completed;
-				if (Finished->Cancellation.IsCanceled()) continue;
-				const auto Inputs = std::move(Finished->Read.GetResult());
-				const bool bStale = Finished->Revision != GetAssetCatalogRevision();
+				if (Finished->Read.IsCanceled()) continue;
+				const auto Inputs = Finished->Read.TakeInputs();
 				for (const auto& Request : Finished->Requests)
 				{
-					if (bStale) Complete(Request.Handle, std::unexpected(UnifiedError::FError{AssetLoadErrors::StaleData,
-						"Asset catalog changed during async loading; retry the request."}));
-					else Apply(Request, &Inputs);
+					if (Inputs) Apply(Request, &*Inputs);
+					else FailRequest(Request, Inputs.error());
 				}
 			}
 			RefreshQueuedAggregates();
@@ -721,28 +693,30 @@ namespace Durin
 				const auto& Handle = Request.Handle;
 				if (Handle->IsComplete()) continue;
 				if (!HasBudget()) { Pending.push_back(std::move(Request)); continue; }
+				if (Handle->RequestedCount == 0) { Complete(Handle); ++Completed; continue; }
 				if (!FAssetRuntimeState::Get().IsAcceptingRequests())
 				{
-					Complete(Handle, std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ShuttingDown, "Asset loading is closed."}));
+					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::ShuttingDown, "Asset loading is closed."});
 					++Completed; continue;
 				}
-				FPackagePath Root = Request.PackagePath;
-				if (Request.ObjectPath)
+				const auto& Path = Request.GetPath();
+				FPackagePath Root = Path.GetPackagePath();
+				if (!Path.IsPackage())
 				{
-					const auto Resolution = ResolveAssetObjectPathForOperation(*Request.ObjectPath,
+					const auto Resolution = ResolveAssetObjectPathForOperation(Path,
 						{.ExpectedClass = Request.ExpectedClass});
 					if (!Resolution) { Apply(Request, &EmptyInputs); ++Completed; continue; }
 					Root = Resolution.FinalPath.GetPackagePath();
 				}
 				if (!Root.IsValid())
 				{
-					Complete(Handle, std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Async load requires a valid package path."}));
+					FailRequest(Request, UnifiedError::FError{AssetLoadErrors::InvalidPath, "Async load requires a valid package path."});
 					++Completed; continue;
 				}
 				if (auto* Resident = FindResidentPackage(Root); Resident && Resident->IsFullyLoaded())
 				{ Apply(Request, &EmptyInputs); ++Completed; continue; }
 				const auto Existing = std::ranges::find_if(Jobs, [&](const auto& Job) { return Job->Path == Root; });
-				if (Existing != Jobs.end() && !(*Existing)->Cancellation.IsCanceled())
+				if (Existing != Jobs.end() && !(*Existing)->Read.IsCanceled())
 				{
 					auto& Consumers = (*Existing)->Requests;
 					Consumers.push_back(std::move(Request));
@@ -750,34 +724,14 @@ namespace Durin
 					continue;
 				}
 				if (Jobs.size() >= MaximumConcurrentReads) { Pending.push_back(std::move(Request)); continue; }
-				if (!IsTaskSchedulerRunning())
+				auto Read = FStreamableAsyncLoader::StartPackageRead(Root);
+				if (!Read)
 				{
-					Complete(Handle, std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, "Async loading requires a running task scheduler."}));
+					FailRequest(Request, std::move(Read.error()));
 					++Completed; continue;
 				}
-				auto Job = std::make_shared<FJob>();
-				Job->Path = Root;
-				Job->Revision = GetAssetCatalogRevision();
+				auto Job = std::make_unique<FJob>(std::move(Root), std::move(*Read));
 				Job->Requests.push_back(std::move(Request));
-				std::vector<FPackageData> Sources;
-				std::vector<FPackagePath> Paths{Root};
-				std::unordered_set<FPackagePath> Visited;
-				while (!Paths.empty())
-				{
-					const auto Path = Paths.back(); Paths.pop_back();
-					if (!Visited.insert(Path).second) continue;
-					if (auto* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) continue;
-					const auto Entry = FindPackageExact(Path);
-					if (!Entry) continue; // Only the live serializer decides which dependencies are needed.
-					Paths.insert(Paths.end(), Entry->Dependencies.begin(), Entry->Dependencies.end());
-					for (const auto& Asset : Entry->TopLevelAssets)
-						if (Asset.IsRedirector()) Paths.push_back(Asset.RedirectDestination.GetPackagePath());
-					Sources.push_back(*Entry);
-				}
-				Job->Read = Tasks::LaunchTask("Asset.PackageRead",
-					[Sources = std::move(Sources), Job]() mutable {
-						return ReadInputs(std::move(Sources), Job->Cancellation);
-					}, Tasks::ETaskThread::BlockingIO);
 				auto Started = Job->Requests.front().Handle;
 				Jobs.push_back(std::move(Job));
 				StartLoading(Started);
@@ -813,8 +767,8 @@ namespace Durin
 			for (auto& Job : Reads)
 			{
 				for (const auto& Request : Job->Requests) Request.Handle->CancelHandle();
-				Job->Cancellation.Cancel();
-				(void)Job->Read.Wait();
+				Job->Read.Cancel();
+				Job->Read.Wait();
 			}
 			AggregateRefreshes->clear();
 		}
@@ -825,17 +779,13 @@ namespace Durin
 	{
 		CheckAsyncLoadThread();
 		auto Handle = std::shared_ptr<FStreamableHandle>(new FStreamableHandle());
-		auto& Impl = *Handle->Impl;
-		Impl.State = EAssetLoadState::Cancelled;
-		Impl.bReleased = true;
-		Impl.Failure = std::move(Error);
-		Impl.DebugName = std::move(Params.DebugName);
-		Impl.Targets = std::move(Params.TargetsToStream);
-		Impl.bAggregate = true;
-		Impl.TargetObjects.resize(Impl.Targets.size());
-		Impl.RequestedCount = static_cast<int32>(Impl.Targets.size());
-		Impl.LoadedCount = Impl.RequestedCount;
-		Impl.bFailureHasTarget = !Impl.Targets.empty();
+		Handle->bCanceled = true;
+		Handle->bReleased = true;
+		Handle->RecordFailure(Error);
+		Handle->DebugName = std::move(Params.DebugName);
+		Handle->Targets = std::move(Params.TargetsToStream);
+		Handle->RequestedCount = static_cast<int32>(Handle->Targets.size());
+		Handle->LoadedCount = Handle->RequestedCount;
 		return Handle;
 	}
 
@@ -861,86 +811,48 @@ namespace Durin
 		for (const auto& Weak : Requests)
 			if (const auto Handle = Weak.lock())
 			{
-				Handle->Impl->Callback = {};
-				Handle->Impl->CancelCallback = {};
-				Handle->Impl->LoadCompletedCallback = {};
+				Handle->Callback = {};
+				Handle->CancelCallback = {};
+				Handle->LoadCompletedCallback = {};
 				Handle->CancelHandle();
 			}
 		State->Managed.clear();
 	}
 	auto FStreamableManager::Track(std::shared_ptr<FStreamableHandle> Handle, bool bManaged) -> std::shared_ptr<FStreamableHandle>
 	{
-		check(Handle->Impl->Manager.lock() == State);
+		check(Handle->Manager.lock() == State);
 		std::erase_if(State->Requests, [](const auto& Weak) { return Weak.expired(); });
 		State->Requests.push_back(Handle);
-		if (State->bDestroying) { Handle->Impl->Callback = {}; Handle->Impl->CancelCallback = {}; Handle->CancelHandle(); }
+		if (State->bDestroying) { Handle->Callback = {}; Handle->CancelCallback = {}; Handle->CancelHandle(); }
 		else if (bManaged && Handle->IsActive()) State->Managed.push_back(Handle);
 		return Handle;
 	}
 	auto FStreamableManager::RequestAsyncLoad(FStreamableAsyncLoadParams Params) -> std::shared_ptr<FStreamableHandle>
 	{
-		auto& Loader = AsyncLoader();
-		std::shared_ptr<FStreamableHandle> Handle;
-		if (Params.TargetsToStream.size() == 1)
-		{
-			const auto& Path = Params.TargetsToStream.front();
-			Handle = Loader.Request(State, Path.GetPackagePath(), Path, Params.ExpectedClass,
-				std::move(Params.OnComplete), Params.Priority);
-		}
-		else
-		{
-			std::vector<std::shared_ptr<FStreamableHandle>> Children;
-			Children.reserve(Params.TargetsToStream.size());
-			for (const auto& Path : Params.TargetsToStream)
-				Children.push_back(Loader.Request(State, Path.GetPackagePath(), Path, Params.ExpectedClass, {}, Params.Priority));
-			Handle = Loader.Combine(State, Children, std::move(Params.OnComplete), true, true);
-		}
-		if (!Handle->IsComplete()) Handle->Impl->CancelCallback = std::move(Params.OnCancel);
-		Handle->Impl->DebugName = std::move(Params.DebugName);
-		return Track(std::move(Handle), Params.bManageActiveHandle);
+		const bool bManaged = Params.bManageActiveHandle;
+		return Track(AsyncLoader().Request(State, std::move(Params)), bManaged);
 	}
 	auto FStreamableManager::RequestAsyncLoad(const FSoftObjectPath& Path, FStreamableDelegate Callback,
 		const DClass* ExpectedClass, int32 Priority) -> std::shared_ptr<FStreamableHandle>
 	{
 		return RequestAsyncLoad({.TargetsToStream = {Path}, .OnComplete = std::move(Callback), .Priority = Priority, .ExpectedClass = ExpectedClass});
 	}
-	auto FStreamableManager::RequestAsyncLoad(const FTopLevelAssetPath& Path, FStreamableDelegate Callback,
-		const DClass* ExpectedClass, int32 Priority) -> std::shared_ptr<FStreamableHandle>
-	{
-		FSoftObjectPath ObjectPath;
-		FSoftObjectPath::TryCreate(Path, std::span<const std::string>{}, ObjectPath);
-		return RequestAsyncLoad(ObjectPath, std::move(Callback), ExpectedClass, Priority);
-	}
 	auto FStreamableManager::RequestSyncLoad(std::span<const FSoftObjectPath> Targets, bool bManaged) -> std::shared_ptr<FStreamableHandle>
 	{
-		std::vector<std::shared_ptr<FStreamableHandle>> Children;
-		for (const auto& Path : Targets) Children.push_back(AsyncLoader().RequestSync(State, Path.GetPackagePath(), Path, nullptr));
-		return Track(AsyncLoader().Combine(State, Children, {}, true, false), bManaged);
+		return Track(AsyncLoader().Request(State, {.TargetsToStream = {Targets.begin(), Targets.end()}},
+			FAssetLoadRequestService::EMode::Sync), bManaged);
 	}
 	auto FStreamableManager::RequestSyncLoad(const FSoftObjectPath& Path, const DClass* ExpectedClass) -> std::shared_ptr<FStreamableHandle>
 	{
-		return Track(AsyncLoader().RequestSync(State, Path.GetPackagePath(), Path, ExpectedClass));
-	}
-	auto FStreamableManager::RequestSyncLoad(const FTopLevelAssetPath& Path, const DClass* ExpectedClass) -> std::shared_ptr<FStreamableHandle>
-	{
-		FSoftObjectPath ObjectPath;
-		FSoftObjectPath::TryCreate(Path, std::span<const std::string>{}, ObjectPath);
-		return RequestSyncLoad(ObjectPath, ExpectedClass);
-	}
-	auto FStreamableManager::RequestAsyncLoadPackage(const FPackagePath& Path, FStreamableDelegate Callback, int32 Priority) -> std::shared_ptr<FStreamableHandle>
-	{
-		return Track(AsyncLoader().Request(State, Path, {}, nullptr, std::move(Callback), Priority));
-	}
-	auto FStreamableManager::RequestSyncLoadPackage(const FPackagePath& Path) -> std::shared_ptr<FStreamableHandle>
-	{
-		return Track(AsyncLoader().RequestSync(State, Path, {}, nullptr));
+		return Track(AsyncLoader().Request(State, {.TargetsToStream = {Path}, .ExpectedClass = ExpectedClass},
+			FAssetLoadRequestService::EMode::Sync));
 	}
 	auto FStreamableManager::CreateCombinedHandle(std::span<const std::shared_ptr<FStreamableHandle>> Children,
 		FStreamableDelegate Callback, std::string DebugName, bool bManaged, FStreamableDelegate OnCancel) -> std::shared_ptr<FStreamableHandle>
 	{
-		auto Handle = AsyncLoader().Combine(State, Children, std::move(Callback), false, true);
-		if (!Handle->IsComplete()) Handle->Impl->CancelCallback = std::move(OnCancel);
-		Handle->Impl->DebugName = std::move(DebugName);
+		auto Handle = AsyncLoader().Combine(State, Children, std::move(Callback));
+		if (!Handle->IsComplete()) Handle->CancelCallback = std::move(OnCancel);
+		Handle->DebugName = std::move(DebugName);
 		return Track(std::move(Handle), bManaged);
 	}
 	auto FStreamableManager::GetActiveHandles() const -> std::vector<std::shared_ptr<FStreamableHandle>>

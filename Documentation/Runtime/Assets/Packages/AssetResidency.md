@@ -9,13 +9,14 @@ Last reviewed: 2026-11-16
 
 A synchronous load returns a borrowed pointer. Strong reflected or native references
 and active streamable handles retain objects across garbage collection. An object
-request retains its target. A package request retains its top-level exports for
-the lifetime of the handle. Soft references and package lookup are non-owning.
+request retains its target. A package request retains the package itself.
+Callers that need particular exports across collection hold their own strong
+references to those exports. Soft references and package lookup are non-owning.
 Releasing the last owner allows a later collection.
 
 A reachable object keeps its Outer alive. A package indexes its direct exports
-for lookup and serialization. Unreferenced sibling exports can be collected
-while another export keeps the package alive. Collection removes dead exports
+for lookup and serialization. Unreferenced exports can be collected while the
+package remains resident. Collection removes dead exports
 from the index. Loading a partially collected package reconstructs missing
 exports, preserves existing object identities and leaves their edited values
 intact. Package capture requires a fully loaded package.

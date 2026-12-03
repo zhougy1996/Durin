@@ -2,18 +2,15 @@
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/StreamableManager.h"
 #include "Asset/Load.h"
-#include "Asset/Cook.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetRuntimeTestSupport.h"
-#include "Physics/BodySetup.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RoadNet/RoadPropertyEditValidation.h"
 #include "RoadNet/RoadNetActor.h"
 #include "RoadNet/RoadNetBuilder.h"
 #include "Components/SplineMeshComponent.h"
 #include "StaticMesh/StaticMesh.h"
-#include "StaticMesh/StaticMeshSource.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/PackageInspection.h"
 #include "Engine/Level.h"
@@ -23,16 +20,19 @@
 #include "Actors/Pawn.h"
 #include "DObject/DurinPropertyTypes.h"
 #if DURIN_WITH_EDITOR
+#include "Asset/AssetCompilingManager.h"
+#include "Asset/Cook.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
+#include "Modules/ModuleManager.h"
+#include "Physics/BodySetup.h"
+#include "StaticMesh/StaticMeshCompilation.h"
+#include "StaticMesh/StaticMeshSource.h"
 #endif
 #include "DObject/Package.h"
 #include "Math/Operations.h"
 #include "Asset/Asset.h"
 #include "Asset/Mutation.h"
-#include "Asset/AssetCompilingManager.h"
-#include "StaticMesh/StaticMeshCompilation.h"
-#include "Modules/ModuleManager.h"
 #include "Threading/TaskRuntime.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
@@ -94,6 +94,7 @@ namespace
 	}
 }
 
+#if DURIN_WITH_EDITOR
 TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstruction)
 {
 	InitializeTaskScheduler(2);
@@ -139,6 +140,7 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
 	if (auto* Body = Mesh->GetBodySetup()) Body->FinishPhysicsMeshes();
 }
+#endif
 
 TEST(RoadSceneIntegration, RecreationFailureCleanupRecoveryAndDetach)
 {
@@ -575,10 +577,16 @@ TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 	ASSERT_TRUE(UnloadPackage(World->GetPackage()));
 }
 
-#endif
-
+// The fixture cooks its cell packages before switching the runtime to cooked mode.
 TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime)
 {
+	const bool bOwnScheduler = !IsTaskSchedulerRunning();
+	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+	struct FSchedulerScope
+	{
+		bool bOwn;
+		~FSchedulerScope() { if (bOwn) ShutdownTaskSystem(); }
+	} Scheduler{bOwnScheduler};
 	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::CreateTestFixtureDirectory("RoadCellCook");
@@ -627,7 +635,8 @@ TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime
 			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[i], Asset));
 			ASSERT_TRUE(Asset->SetDefinition(Cell, Error)) << Error;
 			ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-			ASSERT_TRUE(Cook.AddPackage(Name, Asset->GetPackage()));
+			const auto Added = Cook.AddPackage(Name, Asset->GetPackage());
+			ASSERT_TRUE(Added) << FormatCookPlanError(Added.Error);
 		}
 		ASSERT_TRUE(PublishCookContext(Cook, CookRoot));
 	}
@@ -653,6 +662,7 @@ TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime
 			if (Handle) Previous[i] = Cast<DRoadNet>(Handle->GetLoadedAsset());
 			if (Wanted && !Handle)
 			{
+				SCOPED_TRACE(Paths[i].ToString());
 				ASSERT_FALSE(FindResidentPackage(Paths[i]));
 				Handle = GetStreamableManager().RequestAsyncLoad(
 					Testing::MakePackageLeafAssetObjectPathForTests(Paths[i]), {}, DRoadNet::StaticClass());
@@ -660,6 +670,8 @@ TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 				while (!Handle->IsComplete() && std::chrono::steady_clock::now() < Deadline)
 					ProcessAsyncLoading();
+				const auto& Error = Handle->GetError();
+				ASSERT_FALSE(Error.has_value()) << Error->ToString();
 				ASSERT_TRUE(Handle->HasLoadCompleted());
 			}
 			if (!Wanted && Handle)
@@ -703,3 +715,4 @@ TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime
 		}
 	}
 }
+#endif

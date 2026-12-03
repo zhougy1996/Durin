@@ -39,6 +39,7 @@
 #include "Misc/FileHelper.h"
 
 #include "Misc/Paths.h"
+#include "Templates/GuardValue.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::AssetPrivate
@@ -124,6 +125,12 @@ namespace Durin
 		auto ObjectPathResolutionError(
 			const FObjectPathResolveResult& Resolution) -> std::expected<void, Durin::UnifiedError::FError>
 		{
+			auto RedirectError = [&](UnifiedError::FErrorId Id, std::string Message) {
+				auto Result = Error(Id, std::move(Message));
+				if (Resolution.FinalPath.IsValid() && Resolution.FinalPath != Resolution.RequestedPath)
+					Result.error().PushContext("redirect path", Resolution.FinalPath.ToString());
+				return Result;
+			};
 			switch (Resolution.State)
 			{
 			case EAssetPathResolveState::Resolved:
@@ -131,33 +138,19 @@ namespace Durin
 			case EAssetPathResolveState::ProjectionPending:
 				return ProjectionPendingError(Resolution.FinalPath.GetPackagePath());
 			case EAssetPathResolveState::NotFound:
-				return Error(Durin::AssetLoadErrors::NotFound, std::format(
-					"Object {} is not present in the registry.",
-					Resolution.RequestedPath.ToString()));
+				return Error(AssetLoadErrors::NotFound, "The object is not present in the registry.");
 			case EAssetPathResolveState::MissingRedirectTarget:
-				return Error(Durin::AssetLoadErrors::NotFound, std::format(
-					"Object redirect {} has a missing target {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
+				return RedirectError(AssetLoadErrors::NotFound, "The object redirect target is missing.");
 			case EAssetPathResolveState::RedirectCycle:
-				return Error(Durin::AssetLoadErrors::CircularDependency, std::format(
-					"Object redirect {} contains a cycle at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
+				return RedirectError(AssetLoadErrors::CircularDependency, "The object redirect contains a cycle.");
 			case EAssetPathResolveState::RedirectDepthExceeded:
-				return Error(Durin::AssetLoadErrors::CircularDependency, std::format(
-					"Object redirect {} exceeds the maximum redirect depth at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
+				return RedirectError(AssetLoadErrors::CircularDependency, "The object redirect exceeds the maximum depth.");
 			case EAssetPathResolveState::UnknownTargetClass:
-				return Error(Durin::AssetLoadErrors::UnknownClass, std::format(
-					"Object {} resolves to a target with an unavailable reflected class.",
-					Resolution.RequestedPath.ToString()));
+				return RedirectError(AssetLoadErrors::UnknownClass, "The target's reflected class is unavailable.");
 			case EAssetPathResolveState::RedirectTypeMismatch:
-				return Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-					"Object {} resolves to a target with an incompatible class.",
-					Resolution.RequestedPath.ToString()));
+				return RedirectError(AssetLoadErrors::TypeMismatch, "The target has an incompatible class.");
 			case EAssetPathResolveState::CorruptRedirector:
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format(
-					"CorruptRedirector: object {} traverses invalid redirect metadata at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
+				return RedirectError(PackageReadErrors::CorruptFile, "CorruptRedirector: invalid object redirect metadata.");
 			}
 			return Error(Durin::PackageReadErrors::CorruptFile, "Object resolution returned an unknown state.");
 		}
@@ -310,12 +303,11 @@ namespace Durin
 				return std::unexpected(Result.error());
 			}
 			if (IsPackageLoading(Path))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, std::format("Package '{}' is not ready for public loading.", Path.ToString())});
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InUse, "The package is not ready for public loading."});
 			if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
 			const FPackageCatalogEntry Entry = Durin::FindPackageExact(Path);
 			if (!Entry)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::NotFound, std::format(
-					"Package {} is not present in the registry.", Path.ToString())});
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::NotFound, "The package is not present in the registry."});
 			DPackage* Package = nullptr;
 			if (auto Result = LoadPackageFromPhysicalPath(
 				Path, Entry->PhysicalPath, Package, OutReport); !Result)
@@ -333,21 +325,43 @@ namespace Durin
 		const DClass* ExpectedClass,
 		FAssetLoadReport* OutReport) -> std::expected<DObject*, Durin::UnifiedError::FError>
 	{
-		if (OutReport) *OutReport = {
-			.RequestedPath = Path.GetPackagePath(),
-			.PackagePath = Path.GetPackagePath(),
-			.RequestedObjectPath = Path};
-		auto Finish = [&](std::expected<void, Durin::UnifiedError::FError> Result, DObject* Object = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>
+		if (OutReport) *OutReport = {.PackagePath = Path.GetPackagePath()};
+		auto Finish = [&](std::expected<void, Durin::UnifiedError::FError> Result, DObject* Object = nullptr,
+			const FObjectPathResolveResult* Resolution = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>
 		{
+			// Package loading resets its own report. Add object request information after it returns.
 			if (OutReport)
 			{
 				OutReport->RequestedPath = Path.GetPackagePath();
 				OutReport->RequestedObjectPath = Path;
+				if (Resolution)
+				{
+					OutReport->FinalPath = Resolution->FinalPath.GetPackagePath();
+					OutReport->ResolvedObjectPath = Resolution->FinalPath;
+					OutReport->CatalogRevision = Resolution->CatalogRevision;
+					OutReport->ObjectRedirectChain = Resolution->RedirectChain;
+					if (Object)
+					{
+						OutReport->PackagePath = OutReport->FinalPath;
+						OutReport->RedirectChain.clear();
+						for (const FSoftObjectPath& Redirect : Resolution->RedirectChain)
+							OutReport->RedirectChain.push_back(Redirect.GetPackagePath());
+						if (Resolution->FinalAssetData)
+							OutReport->FinalAssetClassName = Resolution->FinalAssetData->AssetClassName;
+					}
+				}
+				else if (Object)
+				{
+					OutReport->FinalPath = Path.GetPackagePath();
+					OutReport->ResolvedObjectPath = Path;
+				}
 			}
 			if (Result && !Object)
 				Result = std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, "The object loader returned no object."});
 			if (!Result)
 			{
+				if (Resolution && *Resolution && Resolution->FinalPath != Path)
+					Result.error().PushContext("resolved object", Resolution->FinalPath.ToString());
 				Result.error().PushContext("requested object", Path.ToString());
 				return std::unexpected(std::move(Result.error()));
 			}
@@ -355,7 +369,7 @@ namespace Durin
 		};
 		if (auto Result = AssetPrivate::FAssetLiveLoadGuard::Check("object load", Path.ToString()); !Result)
 			return Finish(Result);
-		if (!Path.IsValid())
+		if (!Path.IsValid() || Path.IsPackage())
 			return Finish(Error(Durin::AssetLoadErrors::InvalidPath, "An object load requires an exact object path."));
 		if (auto Result = FAssetRuntimeState::Get().CheckRequestAdmission(); !Result)
 			return Finish(Result);
@@ -370,63 +384,30 @@ namespace Durin
 				DPackage* Resident = FindResidentPackage(Path.GetPackagePath());
 				DObject* ResidentObject = Resident ? FindPackageObject(Resident, Path) : nullptr;
 				if (ResidentObject && (!ExpectedClass || ResidentObject->IsA(ExpectedClass)))
-				{
-					if (OutReport)
-					{
-						OutReport->FinalPath = Path.GetPackagePath();
-						OutReport->ResolvedObjectPath = Path;
-					}
 					return Finish({}, ResidentObject);
-				}
 			}
-			if (OutReport)
-			{
-				OutReport->CatalogRevision = Resolution.CatalogRevision;
-				OutReport->FinalPath = Resolution.FinalPath.GetPackagePath();
-				OutReport->ResolvedObjectPath = Resolution.FinalPath;
-				OutReport->ObjectRedirectChain = Resolution.RedirectChain;
-			}
-			return Finish(ObjectPathResolutionError(Resolution));
-		}
-		if (OutReport)
-		{
-			OutReport->FinalPath = Resolution.FinalPath.GetPackagePath();
-			OutReport->ResolvedObjectPath = Resolution.FinalPath;
-			OutReport->CatalogRevision = Resolution.CatalogRevision;
-			OutReport->ObjectRedirectChain = Resolution.RedirectChain;
+			return Finish(ObjectPathResolutionError(Resolution), nullptr, &Resolution);
 		}
 		auto Result = LoadPackageDetailed(Resolution.FinalPath.GetPackagePath(), OutReport);
-		if (OutReport)
-		{
-			OutReport->ResolvedObjectPath = Resolution.FinalPath;
-			OutReport->ObjectRedirectChain = Resolution.RedirectChain;
-			OutReport->CatalogRevision = Resolution.CatalogRevision;
-			OutReport->FinalPath = Resolution.FinalPath.GetPackagePath();
-		}
-		if (!Result) return Finish(std::unexpected(std::move(Result.error())));
+		if (!Result) return Finish(std::unexpected(std::move(Result.error())), nullptr, &Resolution);
 		DObject* Object = FindPackageObject(*Result, Resolution.FinalPath);
 		if (!Object)
-			return Finish(Error(Durin::AssetLoadErrors::NotFound, std::format(
-				"Object {} is not present in its loaded package.",
-				Resolution.FinalPath.ToString())));
+			return Finish(Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package."), nullptr, &Resolution);
 		if (ExpectedClass && !Object->IsA(ExpectedClass))
-			return Finish(Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-				"Object {} is not a {}.", Resolution.FinalPath.ToString(),
-				ExpectedClass->GetQualifiedName())));
-		if (OutReport)
-		{
-			OutReport->RequestedPath = Path.GetPackagePath();
-			OutReport->FinalPath = Resolution.FinalPath.GetPackagePath();
-			OutReport->PackagePath = Resolution.FinalPath.GetPackagePath();
-			OutReport->CatalogRevision = Resolution.CatalogRevision;
-			OutReport->RedirectChain.clear();
-			for (const FSoftObjectPath& Redirect : Resolution.RedirectChain)
-				OutReport->RedirectChain.push_back(Redirect.GetPackagePath());
-			if (Resolution.FinalAssetData)
-				OutReport->FinalAssetClassName =
-					Resolution.FinalAssetData->AssetClassName;
-		}
-		return Finish({}, Object);
+			return Finish(Error(AssetLoadErrors::TypeMismatch, std::format(
+				"The loaded object does not match expected class {}.", ExpectedClass->GetQualifiedName())), nullptr, &Resolution);
+		return Finish({}, Object, &Resolution);
+	}
+
+	auto FAssetLoadService::LoadWithInputs(const FSoftObjectPath& Path,
+		const DClass* ExpectedClass, const FAsyncPackageInputs* Inputs) -> std::expected<DObject*, UnifiedError::FError>
+	{
+		// Apply through the usual load graph. An async load can only read captured package inputs.
+		TGuardValue InputScope(AsyncInputs, Inputs);
+		if (!Path.IsPackage()) return LoadObjectDetailed(Path, ExpectedClass);
+		if (ExpectedClass && !DPackage::StaticClass()->IsChildOf(ExpectedClass))
+			return std::unexpected(UnifiedError::FError{AssetLoadErrors::TypeMismatch, "The expected class cannot accept a package."});
+		return LoadPackageDetailed(Path.GetPackagePath());
 	}
 
 	auto FAssetLoadService::LoadPackageFromPhysicalPath(
@@ -567,7 +548,9 @@ namespace Durin
 					return {};
 				}
 			}
-			return ObjectPathResolutionError(Resolution);
+			auto Result = ObjectPathResolutionError(Resolution);
+			Result.error().PushContext("dependency object", Path.ToString());
+			return Result;
 		}
 		DPackage* Package = nullptr;
 		if (auto Result = ResolveDependencyPackage(Owner, Resolution.FinalPath.GetPackagePath(), Package); !Result)

@@ -556,7 +556,7 @@ namespace Durin
 				return;
 			}
 			Job.LoadedOverride = TStrongObjectPtr<DObject>(Manager.GetLoadedObjectOverride(Request.Asset.AssetClassName));
-			if (!Job.LoadedOverride) Job.Load = GetStreamableManager().RequestAsyncLoad(Request.Asset.AssetPath);
+			if (!Job.LoadedOverride) Job.Load = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Request.Asset.AssetPath));
 			if (!FinishPreparation(Job)) Park(Job);
 		}
 

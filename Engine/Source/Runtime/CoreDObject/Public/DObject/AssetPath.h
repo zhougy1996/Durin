@@ -58,6 +58,7 @@ namespace Durin
 	private:
 		static auto Parse(std::string_view InPath, FPackagePath& OutPath, bool bSerializedReference) -> std::expected<void, FObjectPathError>;
 		friend class FTopLevelAssetPath;
+		friend class FSoftObjectPath;
 		COREDOBJECT_API static auto Validate(std::string_view InPath) -> std::expected<void, FObjectPathError>;
 		explicit FPackagePath(FName InPath) : Path(std::move(InPath)) {}
 		FName Path;
@@ -114,21 +115,24 @@ namespace Durin
 		std::string_view Path; friend class FSoftObjectPath;
 	};
 
+	// Identifies a package, a top-level asset, or a subobject.
 	class FSoftObjectPath
 	{
 	public:
 		FSoftObjectPath() = default;
+		explicit FSoftObjectPath(const FPackagePath& InPath) { AssetPath.PackagePath = InPath; }
 		explicit FSoftObjectPath(const FTopLevelAssetPath& InPath) : AssetPath(InPath) {}
 		static auto TryCreate(std::string_view InPath, FSoftObjectPath& OutPath) -> bool { return TryCreateWithDiagnostic(InPath, OutPath).has_value(); }
 		COREDOBJECT_API static auto TryCreateWithDiagnostic(std::string_view InPath, FSoftObjectPath& OutPath) -> std::expected<void, FObjectPathError>;
 		COREDOBJECT_API static auto TryCreateSerializedReference(std::string_view InPath, FSoftObjectPath& OutPath) -> bool;
 		COREDOBJECT_API static auto TryCreate(const FTopLevelAssetPath& InAssetPath, std::span<const std::string> InSubobjectNames, FSoftObjectPath& OutPath) -> bool;
 		COREDOBJECT_API static auto TryCreate(const FTopLevelAssetPath& InAssetPath, FSubobjectPathView InSubobjectNames, FSoftObjectPath& OutPath) -> bool;
-		auto IsValid() const -> bool { return AssetPath.IsValid(); }
+		auto IsValid() const -> bool { return GetPackagePath().IsValid(); }
+		auto IsPackage() const -> bool { return IsValid() && AssetPath.AssetName.IsNone(); }
 		auto GetAssetPath() const -> const FTopLevelAssetPath& { return AssetPath; }
 		auto GetPackagePath() const -> const FPackagePath& { return AssetPath.GetPackagePath(); }
 		auto GetSubobjectNames() const -> FSubobjectPathView { return FSubobjectPathView(SubobjectPath); }
-		auto IsTopLevelAsset() const -> bool { return IsValid() && SubobjectPath.empty(); }
+		auto IsTopLevelAsset() const -> bool { return AssetPath.IsValid() && SubobjectPath.empty(); }
 		COREDOBJECT_API auto AppendTo(std::string& Out) const -> void;
 		COREDOBJECT_API auto ToString() const -> std::string;
 		COREDOBJECT_API auto operator==(const FSoftObjectPath& Other) const -> bool;

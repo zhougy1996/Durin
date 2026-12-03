@@ -13,7 +13,6 @@ namespace Durin
 {
 	class FStrongObjectPtr;
 	struct FAsyncPackageInput;
-	class FAssetLoadRequestService;
 	// Owns incomplete load components and coordinates completed package residency.
 	class FAssetLoadService
 	{
@@ -30,6 +29,8 @@ namespace Durin
 			const FSoftObjectPath& Path,
 			const DClass* ExpectedClass,
 			FAssetLoadReport* OutReport = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>;
+		auto LoadWithInputs(const FSoftObjectPath& Path, const DClass* ExpectedClass,
+			const std::unordered_map<FPackagePath, FAsyncPackageInput>* Inputs) -> std::expected<DObject*, UnifiedError::FError>;
 		auto FindLoadedObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			DObject* Cached) -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
@@ -96,7 +97,6 @@ namespace Durin
 		const std::unordered_map<FPackagePath, FAsyncPackageInput>* AsyncInputs = nullptr;
 
 		friend class FAssetMutationCoordinator;
-		friend class FAssetLoadRequestService;
 	};
 
 	// Coordinates persistent asset mutations across catalog, residency, and disk.

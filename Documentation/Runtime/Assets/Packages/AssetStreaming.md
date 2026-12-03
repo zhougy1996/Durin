@@ -16,18 +16,18 @@ default manager so their lifetime continues past the scene operation.
 
 `RequestAsyncLoad(FStreamableAsyncLoadParams)` accepts `TargetsToStream`,
 `OnComplete`, `OnCancel`, `Priority`, `bManageActiveHandle` and `DebugName`.
-Durin's `ExpectedClass` extension validates every selected object. Single-object
-convenience overloads accept exact soft/top-level paths. An async request with
-one object target uses a single handle. Synchronous requests
-accept a span of soft paths or one exact path. Package-only tools use
-`RequestSyncLoadPackage` / `RequestAsyncLoadPackage`, selecting a package without
-inventing an asset export. There are no free object request functions or
-mandatory expected-result wrappers. Stalled start, download, JIT and update
-options are absent until implemented.
+Durin's `ExpectedClass` extension validates every selected object. A request
+stores all its target slots on one handle. An `FSoftObjectPath` can identify a
+package such as `/Game/Road`, a top-level asset such as `/Game/Road.Road`, or a
+subobject. Requests can mix these paths in the same batch.
+Construct an `FSoftObjectPath` from a package or top-level asset path before
+passing it to `RequestSyncLoad` or `RequestAsyncLoad`. Streamable requests are
+submitted through the manager and return a handle. Stalled start, download, JIT
+and update options are absent until implemented.
 
 Submission, observation, destruction and callbacks belong to GameThread.
-Async requests always return a handle. Empty requests succeed with no targets;
-invalid targets produce errors in their slots. Ordinary errors and resident
+Async requests always return a handle. Empty requests succeed with no targets,
+and invalid targets leave null result slots. Ordinary errors and resident
 hits complete through the pump. Public completion delegates are queued for a
 later frame.
 Guard or closed-runtime admission produces a terminal failed handle without
@@ -36,7 +36,7 @@ callbacks. Sync requests finish before returning and have no callback.
 `FStreamableManager::CreateErrorHandle` returns an unmanaged, unregistered,
 terminal canceled handle carrying its supplied `UnifiedError::FError`.
 Its optional load parameters supply the debug name and target identities; supplied
-targets have null object slots and the same error in every slot. It starts no load,
+targets have null object slots. It starts no load,
 invokes no completion callback and does not report HasLoadCompleted. It can be created without a
 live manager instance, following the role of UE's
 [CreateErrorHandle](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/FStreamableManager/CreateErrorHandle).
@@ -64,27 +64,31 @@ actual native or reflected strong owner.
 
 ## Observation and retention
 
+`HasLoadStarted` reports whether the handle has observed an in-flight package
+read. A resident hit can finish without starting a read.
 `HasLoadCompleted` observes finished object loading, including partial failure.
 `WasCanceled` observes the cancellation state. A request canceled before loading
 finishes is terminal with `HasLoadCompleted` false. Cancellation after loading
 preserves completion history and any existing load error. `IsComplete` includes
 cancellation.
 `IsActive` means the handle has not been released or canceled, following UE 5.8;
-a completed failed load remains active even with no loaded objects. A weak
-result can remain resident through another owner after release. Object completion says nothing
+a completed failed load remains active even with no loaded objects. Released
+handles can observe assets that remain resident through another owner. Object completion says nothing
 about compilation or render-resource readiness.
 
 `GetRequestedAssets` and `GetLoadedAssets` preserve input ordering and duplicates.
-Every object target has a slot, including
-invalid/missing targets whose object is null. Successful duplicate paths observe
+Every target has a slot, including a package target whose result is the loaded
+`DPackage`. Failed targets have null slots at completion.
+Successful duplicate paths observe
 the same object. `GetLoadedAsset` selects the first slot, which can be null;
 `GetLoadedPackage` observes the first retained package, including package-only
 requests and combinations of packages. Class validation,
-subobject selection and redirects use ordinary loading. `GetError` returns one
-optional error. A completed combination selects the first object-target error in
-input order, falling back to the first request-level error. The selected error
-retains its original context through nested combinations. Partial success keeps
-its successful objects active.
+subobject selection and redirects use ordinary loading. Each handle keeps the
+first error it receives. A combination receives existing child errors in input
+order when created and later errors as children report them. `GetError` can expose
+that error before the combination finishes loading and preserves its original
+context through nested combinations. Partial success keeps its successful objects
+active.
 
 `GetLoadedCount` reports completed and requested loads, including failed loads
 and duplicate inputs. A package-only request counts as one load. Cancellation
@@ -93,17 +97,23 @@ preserves the count already completed and adds no error. `GetProgress` and
 are no requests. Once `HasLoadCompleted` is true, progress is one. Combined handles
 keep their counts after detaching their children.
 
-Each manager keeps one strong reference per object identity in its streamable
-items. Active requests hold counts on those entries for their selected objects,
-packages and package-request exports. A combined request acquires its own counts
+Each manager indexes its streamable items by object or package path. Each item
+holds a strong reference to the loaded instance. Active requests hold counts on
+entries for their selected objects and packages. A package target keeps the
+package resident while independently unreferenced exports remain collectible.
+`HasLoadCompleted` records request completion even if some exports are later
+collected. A combined request acquires its own counts
 from its manager, including when a child uses a different manager. `ReleaseHandle`
 drops this request's counts and removes entries whose last owner released them.
-Release waits for loading to finish and for any queued completion callback to
-be delivered. Release never suppresses completion and
-never requests global GC. Destruction, cancellation and successful package-load
+Release takes effect at load completion, or immediately for a completed load,
+following UE 5.8. A queued completion still runs and sees any assets that remain
+resident. A callback that requires residency across GC must keep a strong owner
+until it is done using the assets. Destruction, release, cancellation and successful package-load
 publication likewise do not request collection merely because ownership changes.
-After release, successful result slots use weak identities
-and can become null after collection, while their historical reports remain.
+After release, a completed handle resolves requested object paths and recorded
+package paths against resident content. A result can become null after collection,
+or observe a newly loaded instance at the same path. Queries start no loads and
+preserve completion counts and errors.
 Editor Standalone flags retain individual objects independently of handles, as described in [Asset Residency](AssetResidency.md).
 
 `CancelHandle` suppresses undelivered completion, records cancellation in the
@@ -134,13 +144,13 @@ child leaves a null result slot and successful peers stay retained. When every
 child was canceled and there is no load error, the combined handle is canceled.
 An existing load error remains observable alongside canceled children.
 Null children fail the combination with InvalidPath. Empty combinations succeed.
-Children may already be completed or released; released results remain weak
-historical observations and are never silently reloaded.
+Children may already be completed or released. A released child can contribute
+currently resident results by path without starting any loads.
 
 Canceling or releasing a combined parent detaches its back-links from children.
-Shared children can remain active through another parent or a direct caller. Internal
-batch children are private consumers and are canceled when their owning batch
-is canceled. A parent acquires existing child results on submission and captures
+Shared children can remain active through another parent or a direct caller.
+Canceling a batch withdraws all its pending slots from the shared loader.
+A parent acquires existing child results on submission and captures
 new results when children complete, before any child deferred release. When a
 parent completes, it keeps its own results and GC roots and drops its child
 handles. Queued child delegates keep their own handles until delivery.

@@ -147,7 +147,13 @@ namespace Durin
 		if (!InPackagePath.IsValid()) return FailPath(EObjectPathError::MissingPackagePath, EObjectPathPart::Asset, InAssetName);
 		if (auto Result = ValidateComponent(InAssetName, EObjectPathPart::AssetName, FName::MaxSize - 1); !Result) return Result;
 		if (InPackagePath.GetView().size() + 1 + InAssetName.size() > MaximumObjectPathBytes) return FailPath(EObjectPathError::PathTooLong, EObjectPathPart::Asset, InPackagePath.ToString() + "." + std::string(InAssetName), MaximumObjectPathBytes);
-		FTopLevelAssetPath Candidate; Candidate.PackagePath = InPackagePath; Candidate.AssetName = FName(InAssetName, -1); OutPath = std::move(Candidate); return {};
+		const FName Name(InAssetName, -1);
+		if (Name.IsNone()) return FailPath(EObjectPathError::EmptyComponent, EObjectPathPart::AssetName, InAssetName);
+		FTopLevelAssetPath Candidate;
+		Candidate.PackagePath = InPackagePath;
+		Candidate.AssetName = Name;
+		OutPath = std::move(Candidate);
+		return {};
 	}
 	auto FTopLevelAssetPath::GetAssetName() const -> std::string_view { return AssetName.IsNone() ? std::string_view{} : AssetName.GetDisplayNameEntry()->MakeView(); }
 	auto FTopLevelAssetPath::AppendTo(std::string& Out) const -> void { if (!IsValid()) return; Out.append(PackagePath.GetView()); Out.push_back('.'); Out.append(GetAssetName()); }
@@ -171,6 +177,15 @@ namespace Durin
 	{
 		if (InPath.size() > MaximumObjectPathBytes) return FailPath(EObjectPathError::PathTooLong, EObjectPathPart::Object, InPath, MaximumObjectPathBytes);
 		const size_t Colon = InPath.find(':'); if (Colon != std::string_view::npos && InPath.find(':', Colon + 1) != std::string_view::npos) return FailPath(EObjectPathError::MultipleSubobjectSeparators, EObjectPathPart::Object, InPath);
+		const size_t Slash = InPath.find_last_of('/');
+		const size_t LeafStart = Slash == std::string_view::npos ? 0 : Slash + 1;
+		if (Colon == std::string_view::npos && InPath.find('.', LeafStart) == std::string_view::npos)
+		{
+			FPackagePath Package;
+			if (auto Result = FPackagePath::Parse(InPath, Package, bSerializedReference); !Result) return Result;
+			OutPath = FSoftObjectPath(Package);
+			return {};
+		}
 		FTopLevelAssetPath Asset;
 		if (auto Result = FTopLevelAssetPath::Parse(InPath.substr(0, Colon), Asset, bSerializedReference); !Result) return Result;
 		std::string Suffix; size_t Index = 0;
@@ -209,7 +224,12 @@ namespace Durin
 		OutPath = std::move(Candidate);
 		return true;
 	}
-	auto FSoftObjectPath::AppendTo(std::string& Out) const -> void { if (!IsValid()) return; AssetPath.AppendTo(Out); if (!SubobjectPath.empty()) { Out.push_back(':'); Out += SubobjectPath; } }
+	auto FSoftObjectPath::AppendTo(std::string& Out) const -> void
+	{
+		if (IsPackage()) { Out.append(GetPackagePath().GetView()); return; }
+		AssetPath.AppendTo(Out);
+		if (!SubobjectPath.empty()) { Out.push_back(':'); Out += SubobjectPath; }
+	}
 	auto FSoftObjectPath::ToString() const -> std::string
 	{
 		std::string Result;

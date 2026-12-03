@@ -139,7 +139,8 @@ namespace Durin::AssetPrivate
 					|| !ReadAssetManagementMetadata(Reader, Asset.PrimaryAssetId, Asset.AssetBundleData)
 					|| !FTopLevelAssetPath::TryCreate(AssetPathString, Asset.AssetPath)
 					|| (!RedirectPathString.empty()
-						&& !FSoftObjectPath::TryCreateSerializedReference(RedirectPathString, Asset.RedirectDestination)))
+						&& (!FSoftObjectPath::TryCreateSerializedReference(RedirectPathString, Asset.RedirectDestination)
+							|| Asset.RedirectDestination.IsPackage())))
 				{
 					OutWarning = "Ignoring invalid top-level asset metadata in asset registry cache.";
 					OutEntries.clear();

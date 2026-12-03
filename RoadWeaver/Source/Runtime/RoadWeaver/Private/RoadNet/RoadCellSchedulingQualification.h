@@ -37,7 +37,7 @@ namespace Durin::RoadNet
 		// Dispatch the cold package read. The loader applies worker results on a
 		// later pump, so withdrawal here cannot race game-thread publication.
 		ProcessAsyncLoading(8, 64);
-		if (Old->GetState() != EAssetLoadState::Loading || FindResidentPackage(Path)) return false;
+		if (!Old->HasLoadStarted() || Old->IsComplete() || FindResidentPackage(Path)) return false;
 		if (!Withdraw() || !Old->WasCanceled() || Old->IsActive()) return false;
 		DURIN_INFO("RoadWeaver Cell_1_0: in-flight request cancelled; no Level or resident package");
 

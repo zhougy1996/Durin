@@ -772,7 +772,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(SavePackage(Mesh->GetPackage()));
 	ASSERT_FALSE(Material->GetGameThreadShaderMap());
 
-	const auto AssetPath = Testing::MakePackageLeafTopLevelAssetPathForTests(MeshPath);
+	const auto AssetPath = Testing::MakePackageLeafAssetObjectPathForTests(MeshPath);
 	auto ExtensionOwner = Durin::MakeThumbnailRenderer<StaticMeshEditor::DStaticMeshThumbnailRenderer>();
 	auto& Extension = *ExtensionOwner;
 	const auto Catalog = FindPackageExact(MeshPath);

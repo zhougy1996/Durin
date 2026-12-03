@@ -95,7 +95,7 @@ namespace Durin
 	auto FSoftObjectPtr::Get(const DClass* ExpectedClass) const -> DObject*
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (IsNull()) return nullptr;
+		if (IsNull() || AuthoredPath.IsPackage()) return nullptr;
 		DObject* Object = CacheEpoch == GSoftObjectCacheEpoch.load(std::memory_order_acquire) ? WeakObject.Get() : nullptr;
 		if (GSoftObjectPathOperations.Resolve)
 		{
@@ -126,7 +126,7 @@ namespace Durin
 	auto FSoftObjectPtr::LoadSynchronous(const DClass* ExpectedClass) const -> DObject*
 	{
 		if (DObject* Object = Get(ExpectedClass)) return Object;
-		if (IsNull() || !GSoftObjectPathOperations.Load) return nullptr;
+		if (IsNull() || AuthoredPath.IsPackage() || !GSoftObjectPathOperations.Load) return nullptr;
 		DObject* Object = GSoftObjectPathOperations.Load(AuthoredPath, ExpectedClass);
 		if (!IsSoftObjectTarget(Object, ExpectedClass))
 		{
