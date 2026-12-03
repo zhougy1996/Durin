@@ -234,8 +234,13 @@ namespace Durin::PropertyEditor
 		return SetValueWithFlags(FStructValue{Type, Value}, Flags);
 	}
 
-	static auto PreparePropertyWrite(DObject* Owner, bool bTransactional) -> bool
+	static auto PreparePropertyWrite(const FPropertyEditTarget& Target, DObject* Owner,
+		EPropertyValueSetFlags::Type Flags, std::optional<FScopedTransaction>& Scope) -> bool
 	{
+		if (!CanApplyEditorEdit()) return false;
+		const bool bTransactional = !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
+		Scope.emplace("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
+			Owner, bTransactional && !(Flags & EPropertyValueSetFlags::NotTransactable));
 		if (!CanApplyEditorEdit() || !IsValid(Owner)) return false;
 		if (!bTransactional || !GUndo) return true;
 		if (!Owner->IsTemplateObject()) Owner->SetFlags(EObjectFlags::Transactional);
@@ -283,11 +288,9 @@ namespace Durin::PropertyEditor
 			return Fail(EPropertyWriteFailure::Access, "The editor is shutting down.");
 		if (!IsEditablePath(Target)) return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
 
-		if (!CanApplyEditorEdit()) return Fail(EPropertyWriteFailure::Access, "The property edit is unavailable.");
-		const bool bTransactional = !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
-		FScopedTransaction Scope("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
-			Owner.Get(), bTransactional && !(Flags & EPropertyValueSetFlags::NotTransactable));
-		if (!PreparePropertyWrite(Owner.Get(), bTransactional)) return Fail(EPropertyWriteFailure::Access, "The property edit is unavailable.");
+		std::optional<FScopedTransaction> Scope;
+		if (!PreparePropertyWrite(Target, Owner.Get(), Flags, Scope))
+			return Fail(EPropertyWriteFailure::Access, "The property edit is unavailable.");
 		if (!IsEditablePath(Target))
 			return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
 		FPropertyValueSnapshotPayload Before;
@@ -312,11 +315,8 @@ namespace Durin::PropertyEditor
 		if (!Owner || (GEditor && GEditor->IsShutdownRequested()))
 			return Fail("The property edit target is unavailable.");
 
-		if (!CanApplyEditorEdit()) return Fail("The property edit is unavailable.");
-		const bool bTransactional = !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
-		FScopedTransaction Scope("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
-			Owner.Get(), bTransactional && !(Flags & EPropertyValueSetFlags::NotTransactable));
-		if (!PreparePropertyWrite(Owner.Get(), bTransactional)) return Fail("The property edit is unavailable.");
+		std::optional<FScopedTransaction> Scope;
+		if (!PreparePropertyWrite(Target, Owner.Get(), Flags, Scope)) return Fail("The property edit is unavailable.");
 
 		FPropertyValueSnapshotPayload Before;
 		if (const auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
