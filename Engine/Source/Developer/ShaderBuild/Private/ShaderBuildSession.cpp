@@ -16,12 +16,43 @@
 
 namespace Durin
 {
+	namespace ShaderBuildPrivate
+	{
+		struct FShaderCompilerState
+		{
+			FSlangShaderCompiler Compiler;
+			std::unique_ptr<FSlangModuleCache> MaterialModules = std::make_unique<FSlangModuleCache>();
+			const std::string Environment = Compiler.GetEnvironmentIdentity();
+			const uint64 BuildVersion = ShaderBuildPrivate::BuildVersion(Environment);
+			std::function<void(std::string_view)> BeforeGeneratedCompile;
+			std::atomic_uint64_t ProducerMicroseconds = 0;
+		};
+
+		auto MakeShaderCompilerState(std::function<void(std::string_view)> BeforeGeneratedCompile)
+			-> std::shared_ptr<FShaderCompilerState>
+		{
+			auto Compiler = std::make_shared<FShaderCompilerState>();
+			Compiler->BeforeGeneratedCompile = std::move(BeforeGeneratedCompile);
+			return Compiler;
+		}
+
+		auto ResetShaderCompilerForTests(FShaderCompilerState& Compiler, EModuleCacheReset Modules) -> void
+		{
+			if (Modules == EModuleCacheReset::Disable)
+				Compiler.MaterialModules.reset();
+			else if (Modules == EModuleCacheReset::Clear || !Compiler.MaterialModules)
+				Compiler.MaterialModules = std::make_unique<FSlangModuleCache>();
+			Compiler.ProducerMicroseconds = 0;
+		}
+	}
+
 	auto GetShaderBuildDescriptor() -> DerivedData::FBuildFunctionDescriptor
 	{
 		return {"Durin.Shader.Compile", ShaderCompileBuildFunctionVersion, ShaderCompileConstantsSchemaVersion,
 			"Shader.Output", ShaderCompileOutputSchemaVersion, DerivedData::FCacheBucket::FromString("Shader")};
 	}
 	using namespace DerivedData;
+	using ShaderBuildPrivate::FShaderCompilerState;
 	namespace
 	{
 		auto Indexed(std::string_view Prefix, uint64 Index, std::string_view Suffix = {}) -> std::string
@@ -52,7 +83,7 @@ namespace Durin
 			if (!Bytes) return {};
 			FBinaryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
 			FOptions Result; uint32 Version = 0, Generated = 0, Count = 0;
-			if (!Reader.ReadU32(Version) || Version != 3
+			if (!Reader.ReadU32(Version) || Version != ShaderCompileConstantsSchemaVersion
 				|| !Reader.ReadString(Result.Value.VirtualShaderPath, ShaderCaptureLimits::MaximumPathBytes) || Result.Value.VirtualShaderPath.empty()
 				|| !Reader.ReadString(Result.Value.CompilerEnvironment, 32768)) return {};
 			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
@@ -159,19 +190,10 @@ namespace Durin
 				return OnResolved({std::vector{std::move(Input)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 		};
-		struct FCompilerService
-		{
-			FSlangShaderCompiler Compiler;
-			std::unique_ptr<FSlangModuleCache> MaterialModules = std::make_unique<FSlangModuleCache>();
-			const std::string Environment = Compiler.GetEnvironmentIdentity();
-			const uint64 BuildVersion = ShaderBuildPrivate::BuildVersion(Environment);
-			std::function<void(std::string_view)> BeforeGeneratedCompile;
-			std::atomic_uint64_t ProducerMicroseconds = 0;
-		};
 		class FFunction final : public IBuildFunction
 		{
 		public:
-			explicit FFunction(std::shared_ptr<FCompilerService> InService) : Service(std::move(InService)) {}
+			explicit FFunction(std::shared_ptr<FShaderCompilerState> InCompiler) : Compiler(std::move(InCompiler)) {}
 			auto GetName() const -> std::string_view override { return "Durin.Shader.Compile"; }
 			auto GetVersion() const -> uint32 override { return ShaderCompileBuildFunctionVersion; }
 			auto Configure(FBuildConfigContext& Context) const -> void override
@@ -180,7 +202,7 @@ namespace Durin
 			{
 				auto Fail = [&](std::string Text) { Context.AddError(std::move(Text)); };
 				const auto* BuilderVersion = Context.FindConstant<uint64>("BuilderVersion");
-				if (!BuilderVersion || !*BuilderVersion || *BuilderVersion != Service->BuildVersion)
+				if (!BuilderVersion || !*BuilderVersion || *BuilderVersion != Compiler->BuildVersion)
 					return Context.FailExecution("Shader builder identity does not match the build request.");
 				auto Options = ReadOptions(Context); const auto* InputPtr = Context.FindInput("Closure");
 				if (!Options || !InputPtr) return Fail(Invalid());
@@ -223,20 +245,20 @@ namespace Durin
 					Meta.SourceTreeSignature = Combined.Finalize();
 				}
 				FShaderVariantKey Variant; ShaderCompileUtilities::BuildVariantKey(Options->Value.VirtualShaderPath, Meta, Options->Value.Macros, Options->Value.CompilerEnvironment, Options->Value.Target, Variant);
-				if (Variant.Value != Input.Identity.Identity || Options->Value.CompilerEnvironment != Service->Environment)
+				if (Variant.Value != Input.Identity.Identity || Options->Value.CompilerEnvironment != Compiler->Environment)
 					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerOutput::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
 				if (Context.IsCanceled()) return;
 				const auto ProducerBegin = std::chrono::steady_clock::now();
 				auto Product = Options->Generated
-					? Service->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value, Service->BeforeGeneratedCompile,
-						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? Service->MaterialModules.get() : nullptr)
-					: Service->Compiler.Compile(Options->Value.VirtualShaderPath, Options->Value);
-				Service->ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
+					? Compiler->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value, Compiler->BeforeGeneratedCompile,
+						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? Compiler->MaterialModules.get() : nullptr)
+					: Compiler->Compiler.Compile(Options->Value.VirtualShaderPath, Options->Value);
+				Compiler->ProducerMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
 					std::chrono::steady_clock::now() - ProducerBegin).count(), std::memory_order_relaxed);
 				ShaderSharedOutput::Write(Context, Options->Value, Product);
 			}
-		private: std::shared_ptr<FCompilerService> Service;
+		private: std::shared_ptr<FShaderCompilerState> Compiler;
 		};
 	}
 	namespace
@@ -245,7 +267,8 @@ namespace Durin
 		auto WriteSessionOptions(TWriter& Writer, const FShaderCompileOptions& Options,
 			const std::vector<std::string>& Roots, bool Generated) -> void
 		{
-			Writer.WriteU32(3); Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
+			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
+			Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
 			Writer.WriteU32(uint32(Options.Target.Platform)); Writer.WriteU32(uint32(Options.Target.Backend));
 			Writer.WriteU32(uint32(Options.Target.IntermediateFormat)); Writer.WriteU32(uint32(Options.Target.OutputFormat));
 			Writer.WriteU64(Options.Target.SettingsDigest.HashLow); Writer.WriteU64(Options.Target.SettingsDigest.HashHigh);
@@ -352,15 +375,14 @@ namespace Durin
 				return Result;
 			}
 		};
-		std::shared_ptr<FCompilerService> Compiler = std::make_shared<FCompilerService>();
-		std::shared_ptr<FObservedCache> Cache;
-		std::string Environment = Compiler->Environment;
-		std::shared_ptr<IBuild> Service;
+		const std::shared_ptr<FShaderCompilerState> Compiler;
+		const std::shared_ptr<FObservedCache> Cache = std::make_shared<FObservedCache>();
+		std::shared_ptr<IBuild> Build;
 		std::mutex Mutex;
-		bool Closed = false;
-		auto Open(DerivedData::Private::FBuildBackendOptions Options) -> void
+		FState(std::shared_ptr<FShaderCompilerState> InCompiler, DerivedData::Private::FBuildBackendOptions Options)
+			: Compiler(std::move(InCompiler))
 		{
-			Cache = std::make_shared<FObservedCache>();
+			require(Compiler);
 			Cache->Backend = Options.Cache ? std::move(Options.Cache) : std::shared_ptr<ICacheBackend>(&GetCacheBackend(), [](ICacheBackend*) {});
 			Options.Cache = Cache;
 			FBuildRequestLimits Limits;
@@ -374,43 +396,30 @@ namespace Durin
 				Limits.Output.MaximumTotalBytes = std::min(Limits.Output.MaximumTotalBytes, ShaderCompiledOutput::MaximumValueBytes);
 			}
 			Options.BuildLimits = Limits;
-			Service = Durin::DerivedData::Private::CreateBuildForBackend(std::move(Options));
-			require(Service->Register(std::make_shared<FFunction>(Compiler)));
-			require(Service->Register(CreateMetalLibraryBuildFunction()));
-			Compiler->ProducerMicroseconds = 0; Closed = false;
+			Build = Durin::DerivedData::Private::CreateBuildForBackend(std::move(Options));
+			require(Build->Register(std::make_shared<FFunction>(Compiler)));
+			require(Build->Register(CreateMetalLibraryBuildFunction()));
 		}
 	};
 	FShaderBuildService::FShaderBuildService(std::function<void(std::string_view)> Hook, DerivedData::Private::FBuildBackendOptions Options)
-		: State(std::make_unique<FState>())
-	{
-		State->Compiler->BeforeGeneratedCompile = std::move(Hook);
-		State->Open(std::move(Options));
-	}
+		: FShaderBuildService(ShaderBuildPrivate::MakeShaderCompilerState(std::move(Hook)), std::move(Options)) {}
+	FShaderBuildService::FShaderBuildService(std::shared_ptr<FShaderCompilerState> Compiler, DerivedData::Private::FBuildBackendOptions Options)
+		: State(std::make_unique<FState>(std::move(Compiler), std::move(Options))) {}
 	FShaderBuildService::~FShaderBuildService() { Close(); }
-	auto FShaderBuildService::ResetCacheForTests(DerivedData::Private::FBuildBackendOptions Options, ShaderBuildPrivate::EModuleCacheReset Modules) -> void
-	{
-		Close();
-		std::lock_guard Lock(State->Mutex);
-		if (Modules == ShaderBuildPrivate::EModuleCacheReset::Disable)
-			State->Compiler->MaterialModules.reset();
-		else if (Modules == ShaderBuildPrivate::EModuleCacheReset::Clear || !State->Compiler->MaterialModules)
-			State->Compiler->MaterialModules = std::make_unique<FSlangModuleCache>();
-		State->Open(std::move(Options));
-	}
 	auto FShaderBuildService::GetBuildVersion() const -> uint64 { return State->Compiler->BuildVersion; }
-	auto FShaderBuildService::GetCompilerEnvironmentIdentity() const -> const std::string& { return State->Environment; }
+	auto FShaderBuildService::GetCompilerEnvironmentIdentity() const -> const std::string& { return State->Compiler->Environment; }
 	auto FShaderBuildService::GetProducerMicroseconds() const -> uint64 { return State->Compiler->ProducerMicroseconds.load(); }
 	auto FShaderBuildService::GetCacheMicroseconds() const -> uint64 { return State->Cache->Microseconds.load(); }
 	auto FShaderBuildService::Submit(FShaderSessionRequest Request, IRequestOwner& Owner, FBuildCompletionCallback Completion, FBuildPolicy Policy)
 		-> void
 	{
-		std::shared_ptr<IBuild> Service;
+		std::shared_ptr<IBuild> Build;
 		{
 			std::lock_guard Lock(State->Mutex);
-			if (!State->Closed) Service = State->Service;
+			Build = State->Build;
 		}
-		if (!Service) { Completion(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
-		auto Session = Service->CreateSession("ShaderBuild", std::move(Request.Resolver));
+		if (!Build) { Completion(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
+		auto Session = Build->CreateSession("ShaderBuild", std::move(Request.Resolver));
 		Session.Build(std::move(Request.Definition), {}, Policy, Owner, std::move(Completion));
 	}
 	auto FShaderBuildService::Execute(FShaderSessionRequest Request, FBuildPolicy Policy)
@@ -430,11 +439,7 @@ namespace Durin
 		std::shared_ptr<IBuild> Retired;
 		{
 			std::lock_guard Lock(State->Mutex);
-			if (State->Closed) return;
-			State->Closed = true;
-			Retired = State->Service;
+			Retired = std::move(State->Build);
 		}
-		std::lock_guard Lock(State->Mutex);
-		State->Service.reset();
 	}
 }

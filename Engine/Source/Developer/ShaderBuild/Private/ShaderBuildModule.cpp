@@ -24,11 +24,9 @@ namespace Durin
 		auto ResetService(DerivedData::Private::FBuildBackendOptions Options, ShaderBuildPrivate::EModuleCacheReset Modules) -> void
 		{
 			AdvanceShaderReloadGeneration();
-			if (Builder) Builder->Close();
-			if (BuildService) BuildService->Close();
-			Builder.reset();
-			BuildService->ResetCacheForTests(std::move(Options), Modules);
-			Builder = std::make_unique<FShaderBuilder>(BuildService);
+			StopBuilds();
+			ShaderBuildPrivate::ResetShaderCompilerForTests(*Compiler, Modules);
+			StartBuilds(std::move(Options));
 		}
 		auto CompileMounted(std::string_view Path, const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
@@ -103,8 +101,8 @@ namespace Durin
 			ActiveModule = this;
 			FShaderPaths::InitDefaultMountPoints();
 			SourceChanges = std::make_unique<FShaderSourceChanges>();
-			BuildService = std::make_shared<FShaderBuildService>();
-			Builder = std::make_unique<FShaderBuilder>(BuildService);
+			Compiler = ShaderBuildPrivate::MakeShaderCompilerState();
+			StartBuilds();
 			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
 			requiref(Backend.has_value(), "Invalid RHI backend for ShaderBuild startup");
 			const auto TargetPlatform = *Backend == ERHIBackend::Metal
@@ -118,13 +116,24 @@ namespace Durin
 		auto ShutdownModule() -> void override
 		{
 			ActiveModule = nullptr;
+			StopBuilds();
+			Compiler.reset();
+			ShutdownShaderData();
+		}
+	private:
+		auto StartBuilds(DerivedData::Private::FBuildBackendOptions Options = {}) -> void
+		{
+			BuildService = std::make_shared<FShaderBuildService>(Compiler, std::move(Options));
+			Builder = std::make_unique<FShaderBuilder>(BuildService);
+		}
+		auto StopBuilds() -> void
+		{
 			if (Builder) Builder->Close();
 			if (BuildService) BuildService->Close();
 			Builder.reset();
 			BuildService.reset();
-			ShutdownShaderData();
 		}
-	private:
+		std::shared_ptr<ShaderBuildPrivate::FShaderCompilerState> Compiler;
 		std::shared_ptr<FShaderBuildService> BuildService;
 		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;

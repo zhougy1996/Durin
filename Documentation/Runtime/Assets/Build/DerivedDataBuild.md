@@ -42,8 +42,11 @@ Texture, StaticMesh, and physics create sessions through the module-wide
 `GetBuild()`. Their `FResourceBuildSessions` holders keep family-specific limits
 and cache dispatchers. Asset compilation cancels and joins request owners before
 producer modules unload. Holders release their cache and test overrides outside
-acquisition locks. ShaderBuild uses an isolated build system with explicit
-registration for its compiler environment.
+acquisition locks. ShaderBuild owns the Slang compiler state and Material module
+cache at module lifetime. Its submission adapter registers functions with an
+isolated build system. Accepted requests retain the compiler state through their
+registered function, and the Shader builder drains their owners before module
+shutdown releases that state. Closing the submission adapter stops admission.
 
 ## Definitions, actions, and identity
 
@@ -673,7 +676,10 @@ one persistent named service session, and keeps its compiler single-flight, LRU,
 waiter cancellation, filesystem bounds, and dependency-content verification.
 Its nonzero opaque 64-bit build identity composes private producer revisions and
 compiler dependencies. A named `BuilderVersion` constant is checked before recipe
-decoding; adapter version 4, constants schema 2 and output schema 6 are separate.
+decoding. The build function version tracks adapter behavior, the constants
+schema tracks request encoding, and the output schema tracks the shared output
+layout. The function descriptor and both ends of the `Options` codec use
+`ShaderCompileConstantsSchemaVersion` for the request schema.
 The output binds fixed entry IDs and Compact Binary metadata to the virtual shader
 path. Cook production identity includes those versions, the library producer revision
 and DSHD/DSLB schemas. Both runtime codecs use schema 5 with no producer

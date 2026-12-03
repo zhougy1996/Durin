@@ -13,6 +13,8 @@
 #include "Shader/ShaderCompiledOutput.h"
 #include "ShaderBuildSession.h"
 #include "ShaderOutputTestSupport.h"
+#include "Threading/Task.h"
+#include "Threading/ThreadEvent.h"
 
 #include "gtest/gtest.h"
 
@@ -242,6 +244,65 @@ namespace Durin
 		EXPECT_TRUE(Result.Output.GetValues().empty());
 	}
 
+	TEST_F(FShaderDerivedDataTests, ClosingShaderSubmissionRetainsAdmittedCompilerState)
+	{
+		using namespace DerivedData;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		class FBlockedCache final : public ICacheBackend
+		{
+		public:
+			mutable FThreadEvent Entered;
+			mutable FThreadEvent Release;
+			auto Get(const FCacheGetBackendRequest&) const -> FCacheGetResult override
+			{
+				Entered.Trigger();
+				EXPECT_TRUE(Release.WaitFor(10));
+				return std::optional<FCacheRecord>{};
+			}
+			auto Put(const FCachePutBackendRequest&) const -> FCachePutResult override
+			{
+				ADD_FAILURE() << "Invalid build should not be cached";
+				return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Unexpected store"});
+			}
+		};
+		auto Cache = std::make_shared<FBlockedCache>();
+		std::optional<FBuildCompleteParams> Admitted, Rejected;
+		FRequestOwner AdmittedOwner, RejectedOwner;
+		struct FReleaseCache { FThreadEvent& Event; ~FReleaseCache() { Event.Trigger(); } } ReleaseCache{Cache->Release};
+
+		auto CompilerCapture = std::make_shared<int>(1);
+		std::weak_ptr<int> CompilerCaptureWeak = CompilerCapture;
+		auto Service = std::make_unique<FShaderBuildService>(
+			[Capture = std::move(CompilerCapture)](std::string_view) { (void)Capture; },
+			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
+		auto Options = MakeOptions();
+		Options.CompilerEnvironment = Service->GetCompilerEnvironmentIdentity();
+		auto Request = MakeShaderSessionRequest(Options, FShaderVariantKey{.Value = {17, 29}},
+			Service->GetBuildVersion() ^ (uint64{1} << 63), {}, std::nullopt,
+			[]() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> {
+				return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
+			});
+		ASSERT_TRUE(Request);
+
+		Service->Submit(*Request, AdmittedOwner, [&](auto Result) { Admitted = std::move(Result); });
+		ASSERT_TRUE(Cache->Entered.WaitFor(5));
+		Service->Close();
+		Service->Submit(std::move(*Request), RejectedOwner, [&](auto Result) { Rejected = std::move(Result); });
+		Service.reset();
+		EXPECT_FALSE(CompilerCaptureWeak.expired());
+		ASSERT_TRUE(Rejected);
+		EXPECT_EQ(Rejected->Status, EStatus::Canceled);
+
+		Cache->Release.Trigger();
+		AdmittedOwner.Wait();
+		ASSERT_TRUE(Admitted);
+		EXPECT_EQ(Admitted->Status, EStatus::Error);
+		EXPECT_TRUE(Admitted->Output.HasError());
+		EXPECT_TRUE(CompilerCaptureWeak.expired());
+	}
+
 	TEST_F(FShaderDerivedDataTests, SingleStagePayloadMatchesGoldenBytes)
 	{
 		FShaderCompileOptions Options = MakeOptions();
@@ -400,6 +461,7 @@ namespace Durin
 				"00112233445566778899aabbccddeeff"),
 			.Hex = "00112233445566778899aabbccddeeff"};
 		FShaderCompileOptions Options = MakeOptions();
+		Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
 		auto Key = [&](const FShaderCompileOptions& RequestOptions, uint64 BuilderVersion = 0x123456789abcdef0ull,
 			uint32 FunctionVersion = ShaderCompileBuildFunctionVersion) -> DerivedData::FCacheKey {
 			auto Request = MakeShaderSessionRequest(RequestOptions, Variant, BuilderVersion, {}, std::nullopt,
@@ -420,8 +482,7 @@ namespace Durin
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull ^ (uint64{1} << 63)), First);
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull, ShaderCompileBuildFunctionVersion + 1), First);
 		EXPECT_FALSE(Key(Options, 0).IsValid());
-		// New action identity cannot alias the frozen pre-session key.
-		EXPECT_NE(First.ToString(), "34e7cc7d296f3588e078eec6cd12b469");
+		EXPECT_EQ(First.ToString(), "22c80f4d77a417eea876ced01f16b79a");
 		Options.bForceRecompile = true;
 		EXPECT_EQ(Key(Options), First);
 		Options.EntryPoints[1] = "OtherMain";
